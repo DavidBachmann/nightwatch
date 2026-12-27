@@ -1,0 +1,120 @@
+{
+  "class_uid": 2005,
+  "class_name": "Incident Finding",
+  "category_uid": 2,
+  "category_name": "Findings",
+  "activity_id": 3,
+  "activity_name": "Close",
+  "type_uid": 200503,
+  "type_name": "Incident Finding: Close",
+  "time": 1798345200000,
+  "start_time": 1798342860000,
+  "end_time": 1798342860000,
+  "resolved_time": 1798345200000,
+  "severity_id": 5,
+  "severity": "Critical",
+  "status_id": 4,
+  "status": "Resolved",
+  "status_code": "resolved",
+  "confidence_id": 3,
+  "confidence": "High",
+  "verdict_id": 4,
+  "verdict": "Suspicious",
+  "message": "Suspected integration credential misuse",
+  "desc": "No approved job accounts for 847 of 859 requests through analytics-sync, and scheduler coverage is complete. The evidence cannot identify the caller.",
+  "assignee_group": {
+    "name": "Nightwatch operators"
+  },
+  "finding_info_list": [
+    {
+      "uid": "NW-42",
+      "title": "Suspected integration credential misuse",
+      "created_time": 1798342930000,
+      "analytic": {
+        "name": "integration_read_surge",
+        "type_id": 1,
+        "type": "Rule"
+      },
+      "attacks": [
+        {
+          "technique": {
+            "uid": "T1550",
+            "name": "Use Alternate Authentication Material"
+          },
+          "sub_technique": {
+            "uid": "T1550.001",
+            "name": "Application Access Token"
+          }
+        },
+        {
+          "technique": {
+            "uid": "T1119",
+            "name": "Automated Collection"
+          }
+        }
+      ],
+      "related_events": [
+        {
+          "uid": "E1",
+          "title": "Signal",
+          "created_time": 1798342986000
+        },
+        {
+          "uid": "E2",
+          "title": "Identity audit",
+          "created_time": 1798342987000
+        },
+        {
+          "uid": "E3",
+          "title": "Activity",
+          "created_time": 1798342988000
+        },
+        {
+          "uid": "E4",
+          "title": "Deployment history",
+          "created_time": 1798342989000
+        },
+        {
+          "uid": "E5",
+          "title": "Scheduler",
+          "created_time": 1798342990000
+        },
+        {
+          "uid": "E6",
+          "title": "Access ledger",
+          "created_time": 1798342991000
+        },
+        {
+          "uid": "E7",
+          "title": "Provider notice",
+          "created_time": 1798342992000
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "Nightwatch",
+      "version": "v1.4.0"
+    }
+  },
+  "unmapped": {
+    "service": "analytics",
+    "environment": "demo",
+    "integration_ref": "analytics-sync",
+    "credential_ref": "cred-17",
+    "verification": "verified",
+    "confidence_reasons": [
+      "Scheduler coverage is complete.",
+      "The evidence counts match the signal.",
+      "No approved job accounts for the requests above the baseline.",
+      "Every supporting check answered."
+    ],
+    "recommended_action": {
+      "type": "review_suspension_and_rotation",
+      "rationale": "847 requests match no approved job while coverage is complete.",
+      "impact": "Pausing the connection will delay analytics updates."
+    }
+  }
+}

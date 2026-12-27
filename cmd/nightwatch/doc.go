@@ -23,10 +23,13 @@
 // (default http://localhost:8081) with the token in NIGHTWATCH_TOKEN:
 //
 //	nightwatch incidents
-//	nightwatch inspect NW-42 [-json|-markdown]
+//	nightwatch inspect NW-42 [-json|-markdown|-ocsf]
 //	nightwatch acknowledge NW-42 [-by NAME]
 //	nightwatch resolve NW-42 -reason TEXT
 //	nightwatch test-page [-wait DURATION] [-notifier-config FILE]
+//
+// With -ocsf, inspect prints the case as an OCSF Incident Finding (class
+// 2005) in JSON, for a SIEM or a data lake.
 //
 // The test page has a fixed text. It goes through the page outbox and the
 // notifier like a real page, but it opens no case and wakes no investigator.

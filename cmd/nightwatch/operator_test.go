@@ -136,6 +136,44 @@ func TestInspectFormats(t *testing.T) {
 	}
 }
 
+func TestInspectOCSF(t *testing.T) {
+	operatorAPI(t)
+	var out bytes.Buffer
+	if err := run([]string{"inspect", "-ocsf", "NW-42"}, &out, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var event struct {
+		ClassUID        int `json:"class_uid"`
+		FindingInfoList []struct {
+			UID string `json:"uid"`
+		} `json:"finding_info_list"`
+		Metadata struct {
+			Product struct {
+				Version string `json:"version"`
+			} `json:"product"`
+		} `json:"metadata"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &event); err != nil || event.ClassUID != 2005 ||
+		len(event.FindingInfoList) != 1 || event.FindingInfoList[0].UID != "NW-42" || event.Metadata.Product.Version != version {
+		t.Errorf("inspect -ocsf = %s, %v; want an Incident Finding for NW-42 from version %s", out.String(), err, version)
+	}
+	if !strings.HasPrefix(out.String(), "{\n  \"class_uid\": 2005,\n") || !strings.HasSuffix(out.String(), "}\n") {
+		t.Errorf("inspect -ocsf is not indented JSON with a final newline:\n%s", out.String())
+	}
+
+	for _, args := range [][]string{
+		{"inspect", "NW-42", "-ocsf", "-json"},
+		{"inspect", "-markdown", "NW-42", "-ocsf"},
+		{"inspect", "-ocsf", "-json", "-markdown", "NW-42"},
+	} {
+		out.Reset()
+		err := run(args, &out, io.Discard)
+		if err == nil || !strings.Contains(err.Error(), "choose one of -json, -markdown and -ocsf") || out.Len() != 0 {
+			t.Errorf("run(%q) = %v with output %q; want the flag conflict error and no output", args, err, out.String())
+		}
+	}
+}
+
 func TestIncidentsAndToken(t *testing.T) {
 	operatorAPI(t)
 	var out bytes.Buffer

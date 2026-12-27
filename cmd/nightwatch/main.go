@@ -34,7 +34,7 @@ commands:
 
 operator commands (NIGHTWATCH_URL, default http://localhost:8081, and NIGHTWATCH_TOKEN):
   incidents     list the incidents
-  inspect       show one case: inspect NW-42 [-json|-markdown]
+  inspect       show one case: inspect NW-42 [-json|-markdown|-ocsf]
   acknowledge   record that you have seen a case: acknowledge NW-42
   resolve       close a case: resolve NW-42 -reason "..."
   test-page     send one test page with a fixed text, and wait for the receipt

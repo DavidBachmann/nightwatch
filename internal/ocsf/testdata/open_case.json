@@ -1,0 +1,66 @@
+{
+  "class_uid": 2005,
+  "class_name": "Incident Finding",
+  "category_uid": 2,
+  "category_name": "Findings",
+  "activity_id": 1,
+  "activity_name": "Create",
+  "type_uid": 200501,
+  "type_name": "Incident Finding: Create",
+  "time": 1798348268000,
+  "start_time": 1798348200000,
+  "end_time": 1798348320000,
+  "severity_id": 3,
+  "severity": "Medium",
+  "status_id": 1,
+  "status": "New",
+  "status_code": "triaging",
+  "message": "Unusual integration activity",
+  "assignee_group": {
+    "name": "Nightwatch operators"
+  },
+  "finding_info_list": [
+    {
+      "uid": "NW-43",
+      "title": "Unusual integration activity",
+      "created_time": 1798348268000,
+      "analytic": {
+        "name": "unusual_integration_activity",
+        "type_id": 1,
+        "type": "Rule"
+      },
+      "attacks": [
+        {
+          "technique": {
+            "uid": "T1550",
+            "name": "Use Alternate Authentication Material"
+          },
+          "sub_technique": {
+            "uid": "T1550.001",
+            "name": "Application Access Token"
+          }
+        }
+      ],
+      "related_events": [
+        {
+          "uid": "E1",
+          "title": "Signal",
+          "created_time": 1798348269000
+        }
+      ]
+    }
+  ],
+  "metadata": {
+    "version": "1.10.0",
+    "product": {
+      "name": "Nightwatch",
+      "version": "v1.4.0"
+    }
+  },
+  "unmapped": {
+    "service": "analytics",
+    "environment": "demo",
+    "integration_ref": "analytics-sync",
+    "credential_ref": "cred-17"
+  }
+}

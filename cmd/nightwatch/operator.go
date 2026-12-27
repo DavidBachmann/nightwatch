@@ -13,6 +13,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/ocsf"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
@@ -86,12 +87,13 @@ func runInspect(args []string, stdout, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	asJSON := fs.Bool("json", false, "print the case as JSON")
 	asMarkdown := fs.Bool("markdown", false, "print the case file in Markdown")
+	asOCSF := fs.Bool("ocsf", false, "print the case as an OCSF Incident Finding in JSON")
 	caseID, err := parseCaseArgs(fs, args)
 	if err != nil {
 		return err
 	}
-	if *asJSON && *asMarkdown {
-		return errors.New("inspect: choose -json or -markdown, not both")
+	if (*asJSON && *asMarkdown) || (*asOCSF && (*asJSON || *asMarkdown)) {
+		return errors.New("inspect: choose one of -json, -markdown and -ocsf")
 	}
 	c, err := operatorClient()
 	if err != nil {
@@ -112,6 +114,13 @@ func runInspect(args []string, stdout, stderr io.Writer) error {
 		return err
 	case *asMarkdown:
 		watchman.RenderMarkdown(stdout, v)
+	case *asOCSF:
+		b, err := json.MarshalIndent(ocsf.FromCase(v, version), "", "  ")
+		if err != nil {
+			return fmt.Errorf("format OCSF: %w", err)
+		}
+		_, err = stdout.Write(append(b, '\n'))
+		return err
 	default:
 		watchman.RenderTerminal(stdout, v)
 	}

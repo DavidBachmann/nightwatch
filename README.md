@@ -58,7 +58,7 @@ ATT&CK     The rule that opened this case watches for these techniques. The
 Case closed: the case-closed email arrived 23ms after the resolution, with NW-42.md (10,228 bytes).
 ```
 
-The page went out before the first model call. The confidence level and the MITRE ATT&CK mapping come from code, not from the model. At the end, the simulation resolves the case as an operator would, and the case file arrives by email.
+The page went out before the first model call. The confidence level and the MITRE ATT&CK mapping come from code, not from the model. At the end, the simulation resolves the case as an operator would, and the case file arrives by email. `nightwatch inspect NW-42 -ocsf` prints the same case as an OCSF Incident Finding, so a SIEM can ingest it.
 
 ### Same spike, two answers
 

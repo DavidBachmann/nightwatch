@@ -15,6 +15,7 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
 - **`nightwatch simulate`.** The whole system on one laptop, with no Fly.io account: the attack, the approved backfill and a model outage, through the real services. A scorecard mode (`-repeat N`) reports correct answers, false alarms, missed attacks, cost and how often the rule-based report took over. Each run checks that the page went out before the first model call, then resolves the case and checks the case file email.
 - **Standard vocabulary.** Every rule carries MITRE ATT&CK technique IDs, and every checked report carries a confidence level. Code sets both from the evidence, never the model. A case file is built once, so a retried email sends the same bytes.
 - **`nightwatch setup`.** Guided onboarding, from a Fly.io account to a test email in your inbox. It shows a plan and asks once before it changes anything, and a second run does only what is missing. It never replaces a private network connection that it did not create. `nightwatch test-page` sends a page with a fixed text through the real outbox, without a case.
+- **OCSF export.** `nightwatch inspect NW-42 -ocsf` prints a case as an OCSF 1.10.0 Incident Finding for a SIEM or a data lake. Code sets every value, and only checked answers add report text.
 
 ## In progress, until January 1, 2027
 
@@ -28,7 +29,6 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
   - Nothing merges or deploys without your approval.
 - **Source-aware investigation.** An opt-in, read-only view of your repositories and releases, so the investigator can check whether a deployment explains a signal.
 - Tracing of every model and tool call with the OpenTelemetry conventions for generative AI.
-- Case export as OCSF incident findings.
 - An operator feedback loop. Nightwatch learns nothing from feedback until a person approves it.
 - Scheduler receipts in a standard signing envelope (DSSE).
 - Learned baselines and live audit feeds in place of fixed baselines.
