@@ -1,23 +1,117 @@
 # Nightwatch
 
-**Your app returned 84,291 records in one minute. Was that your scheduled sync?**
+**Two crawls read the same 84,291 records. Only one has a signed receipt from the scheduler.**
 
-Nightwatch is an open-source security agent for developers who run their own services on Fly.io. It watches how your services use their integration credentials. Your app sends it short audit events: which integration read what, how much, and from which region. When a credential reads far more than its baseline, Nightwatch emails you within about a minute, before any AI runs. An investigator then wakes on a Fly Sprite. It checks the activity against private evidence, such as the signed receipts of your scheduled jobs. A second email brings its verdict, with a confidence level that code sets from the evidence. The private case page holds the full report, and every claim in it cites the evidence behind it.
+Nightwatch is an open-source security agent that you host on Fly.io. It monitors how your services use their integration credentials, and it pages you when a credential reads far more than its baseline.
 
-Nightwatch only reads and reports. It never looks at your code and needs no access to your repositories. It never changes your code or infrastructure, never opens pull requests, and never probes or attacks anything. It tells you what happened, what the evidence shows, where the evidence ends and what it recommends. You decide what to do.
+Watchman, a rule engine with no model, queues an email page when it closes the one-minute window. An investigation starts only after that page has an outcome. The investigator then checks whether signed scheduler receipts account for the requests, and reports suspected misuse only when the evidence supports it. Watchman checks the report against evidence that it fetches itself, and code sets the confidence level.
 
-It runs in your own Fly.io organization with three Sprites connectors: a model provider, email, and a route to its own private evidence service. No Sprite holds a third-party key.
+The investigator runs on a Fly Sprite with a route to a private evidence service. A second Sprite sends the email. Sprites connectors give each Sprite its own services, and the connector gateway adds the API keys, so no Sprite holds a third-party key.
 
-We built Nightwatch for [Fly.io Hack-mas](https://fly.io/hackmas/), December 26, 2026 through January 1, 2027. The [roadmap](ROADMAP.md) lists what is built and what comes next.
+Nightwatch reads audit events and reports. It does not read your source code, change your infrastructure or open pull requests. It recommends an action, and you decide what to do.
 
-## What a case looks like
+We built Nightwatch for [Fly.io Hack-mas](https://fly.io/hackmas/), December 26, 2026 to January 1, 2027. The [roadmap](ROADMAP.md) lists what is built and what comes next.
 
-This is the trimmed output of `go run ./cmd/nightwatch simulate -scenario attack` on a laptop. The services are the real ones. A fixed script plays the model, and a local stand-in plays Resend.
+## How scheduler receipts change the assessment
+
+Read volume alone cannot tell an approved backfill from misuse. Nightwatch matches the requests against receipts that your scheduler signs. We ran the two cases below on Fly.io on December 27, 2026, with DeepSeek V4.1 Flash through OpenRouter as the Expert model. Both runs send the same crawl, with the same credential, the same records and the same provider advisory.
+
+| | Attack run (NW-42) | Control run (NW-43) |
+| --- | --- | --- |
+| Signed scheduler receipt for the crawl | None | Covers every crawl request |
+| `match_jobs` | 12 matched, 847 unmatched, coverage complete | 859 matched, 0 unmatched, coverage complete |
+| Assessment | `suspected_misuse`, confidence high | `attributed_to_approved_job`, confidence high |
+| Recommended action | Preserve the evidence and escalate | Review the provider's guidance |
+| First page accepted by Resend | 3.0 s after the case opened | 2.6 s after the case opened |
+| Checked report sent by email | 25 s after the case opened | 27 s after the case opened |
+| Model cost | $0.0005 for 3 model calls | $0.0005 for 3 model calls |
+
+In both runs, Resend accepted the first page before Watchman woke the investigator. A person closed both cases, and each case file arrived by email. Nightwatch never revokes, blocks or deploys anything.
+
+## Try it on your laptop
+
+You need Go 1.26.1 or later and a copy of this repository. You do not need a Fly.io account.
+
+```sh
+go run ./cmd/nightwatch simulate
+```
+
+The simulation runs the Nightwatch services on loopback addresses and sends the attack, the approved backfill and a model outage through them. A script supplies the model's answers, and a local stand-in receives the email, so nothing leaves your computer. With `-repeat N`, the scorecard counts correct answers, false alarms, missed attacks, cost and how often the rule-based report took over. The [simulation guide](docs/simulate.md) explains the options, including runs against a real model.
+
+## What your app must provide
+
+- **Read events.** Your app posts each completed integration read to Watchman with its source token. An event names the service, the integration, the credential, a request reference, a region reference and the outcome. The [intake contract](docs/design.md#intake-contract) shows an example.
+- **Response receipts.** Your app posts to the evidence service which records each request returned, as opaque references.
+- **Scheduler receipts.** Your scheduler signs a receipt for each approved job, with Ed25519 in a DSSE envelope. The receipt lists the job's request references and how far its coverage reaches.
+- **A baseline per credential.** Watchman's config sets the expected reads per minute and the expected regions.
+
+Watchman counts successful reads in each UTC minute. A read surge needs at least 500 reads and ten times the baseline, and it opens a critical case. A read from a region outside the baseline opens a moderate case for a short triage. A credential with no baseline gets only the 500-read rule.
+
+## How it uses Sprites and connectors
+
+1. **Watchman** runs on a Fly Machine and has no model. It opens a case and queues the page.
+2. **The investigator** sleeps on a Sprite until Watchman wakes it with a signed request. For a critical case, the Expert model chooses evidence queries, with at most 5 model calls and 12 tool calls. For a moderate case, a smaller Guard model makes one query and decides whether a person must look.
+3. **The evidence service** runs on the Fly private network. It answers with counts, coverage flags and opaque references only.
+4. **Watchman checks the answer** against evidence that it fetches itself. If an Expert report fails the check, or the model is down, a rule-based report takes its place.
+5. **The notifier** is a second Sprite. It sends fixed-text emails through the Resend connector, and the case file when a person resolves the case.
+
+```mermaid
+flowchart TD
+    A["Your app on Fly.io<br/>sends audit events"] --> W{"Watchman<br/>fixed rules, no model"}
+    W -- "normal activity" --> A
+    W -- "read surge" --> C["Critical case NW-42"]
+    C -- "page first" --> P["Notifier Sprite<br/>emails the owner"]
+    C -- "then investigate" --> I["Investigator Sprite wakes<br/>Expert: at most 5 model calls<br/>and 12 tool calls"]
+    W -- "new region" --> G["Moderate case<br/>Guard triage on the<br/>investigator Sprite"]
+    I -- "case grant, bounded tool calls" --> E[("Private evidence service<br/>counts, coverage, signed receipts")]
+    E --> I
+    G -- "one tool call" --> E
+    E --> G
+    I --> V{"Watchman re-checks the answer<br/>against evidence it fetches itself"}
+    G --> V
+    V -- "passes" --> U["Update email and<br/>private case page"]
+    V -- "an Expert report fails, or the model is down" --> D["Rule-based report"]
+    D --> U
+    U --> H["A person acknowledges<br/>and decides what to do"]
+    H --> X["Resolved: the case file<br/>goes to the owner by email"]
+```
+
+A Guard result that matches approved work needs no person, so it sends no email. Every other triage result sends one. The model never closes a case.
+
+## Security controls and limitations
+
+Nightwatch limits what each part can do if an attacker controls it.
+
+- The connector gateway holds the OpenRouter and Resend keys. No Sprite stores one.
+- Each connector admits only one Sprite, by label. The investigator cannot use the email connector, and the notifier cannot use the model connector.
+- Each Sprite has an egress policy that allows only the connector gateway. The investigator also reaches the evidence service on port 8080 through the Fly private network connection, and nothing else there.
+- Watchman's Sprites token can send HTTP requests to port 8080 on the two Sprites. It cannot run commands on them. Each Sprite accepts only requests that Watchman signed with Ed25519 for that Sprite.
+- Each investigation gets a short-lived case grant for one case, a fixed list of tools and a time window.
+- The evidence service limits the fields that the model receives: counts, coverage flags and opaque references. Tests plant marker strings in every private field and fail if one reaches the model.
+- Each observation and recommended action cites evidence IDs. The investigator and Watchman both check the references and compare the assessment with the counts.
+- OpenRouter requests disable provider fallback and providers that store or train on prompts.
+- `nightwatch doctor` tests the connector access, the egress policies and Watchman's token from inside each part.
+
+A model can still draw a weak conclusion from valid evidence, and attribution depends on the security of the scheduler's signing key. The [threat model](docs/threat-model.md) lists what each part can and cannot do, and what stays open. [SECURITY.md](SECURITY.md) maps the OWASP Top 10 lists for LLM and agentic applications to these controls.
+
+## Deploy it on Fly.io
+
+Deployment needs a Fly.io organization, `fly` 0.5.42 or later, Go, and a Sprites organization token. You also need a Resend account and an OpenRouter key or credits. You add both connectors in the Sprites dashboard while setup waits.
+
+```sh
+go install ./cmd/nightwatch
+nightwatch setup
+```
+
+Setup shows a plan with the expected monthly cost and asks once before it changes anything. It creates the Fly apps, the two Sprites, the private network connection and the egress policies. Then it runs the doctor and sends a test email after you confirm it. A second run does only what is missing. An organization has only one Fly private network connection, so setup stops if one exists that it did not create. The [deploy guide](docs/deploy.md) covers each step, and the [connectors guide](docs/connectors.md) covers each connector.
+
+At December 2026 prices, the two always-on Machines and their volumes cost about $4.68 a month in iad, and about $9.06 with the demo apps. Each Sprite costs about $0.06 for each hour it is awake, and both sleep between cases. One Expert investigation with Claude Opus 5.5 costs about $0.30; a small model costs a fraction of a cent. Resend and OpenRouter bill you directly.
+
+## An example case
+
+This is trimmed output from `go run ./cmd/nightwatch simulate -scenario attack`.
 
 ```text
-== attack: a crawl that no approved job explains ==
-Model: scripted. Fixed rules play the investigator's model. No language model runs.
-
 +0.1s   page sent by email (update 1)
           Subject: NW-42 · Critical · An integration exceeded its normal read volume. Investigation is running.
 +0.2s   investigator woke: recipe integration-activity.v1
@@ -58,92 +152,11 @@ ATT&CK     The rule that opened this case watches for these techniques. The
 Case closed: the case-closed email arrived 23ms after the resolution, with NW-42.md (10,228 bytes).
 ```
 
-The page went out before the first model call. The confidence level and the MITRE ATT&CK mapping come from code, not from the model. At the end, the simulation resolves the case as an operator would, and the case file arrives by email. `nightwatch inspect NW-42 -ocsf` prints the same case as an OCSF Incident Finding, so a SIEM can ingest it.
+The report names what the evidence does not show. The confidence level and the MITRE ATT&CK mapping come from code, not from the model. On a deployed instance, `nightwatch inspect NW-42 -ocsf` exports the case as an OCSF Incident Finding.
 
-### Same spike, two answers
+## Current limitations
 
-An alert on volume alone cannot tell a breach from a backfill. Nightwatch checks who approved the work. The simulation and the live demo run the same crawl twice, with the same credential, records and provider advisory.
-
-| | Attack run | Control run |
-| --- | --- | --- |
-| Signed scheduler receipt for the crawl | None | Covers every crawl request |
-| `match_jobs` | 12 matched, 847 unmatched, coverage complete | Every request matched, coverage complete |
-| Assessment | `suspected_misuse` | `attributed_to_approved_job` |
-| Recommendation | Review suspension and rotation | Review the provider's guidance |
-
-A person closes both cases. Nightwatch never revokes, blocks or deploys anything.
-
-## How it works
-
-1. **Watchman** is an always-on rule engine on a Fly Machine. It counts reads per credential in one-minute windows. A read surge opens a critical case and queues an email page at once. A read from a new region opens a moderate case for triage.
-2. **The investigator** sleeps on a Sprite until Watchman wakes it. For a critical case, the Expert model chooses evidence queries: at most 5 model calls and 12 tool calls. For a moderate case, a smaller Guard model makes one query and decides whether a person must look.
-3. **The evidence service** is private. It holds the audit data and answers with counts, coverage flags and opaque references only.
-4. **Watchman checks the answer** against evidence that it fetches itself. If an Expert report fails the check, or the model is down, a rule-based report takes its place.
-5. **The notifier** is a second Sprite. It sends fixed-text emails through the Resend connector, and the case file when a person resolves the case.
-
-```mermaid
-flowchart TD
-    A["Your app on Fly.io<br/>sends audit events"] --> W{"Watchman<br/>fixed rules, no model"}
-    W -- "normal activity" --> A
-    W -- "read surge" --> C["Critical case NW-42"]
-    C -- "page first" --> P["Notifier Sprite<br/>emails the owner"]
-    C -- "then investigate" --> I["Investigator Sprite wakes<br/>Expert: at most 5 model calls<br/>and 12 tool calls"]
-    W -- "new region" --> G["Moderate case<br/>Guard triage on the<br/>investigator Sprite"]
-    I -- "case grant, bounded tool calls" --> E[("Private evidence service<br/>counts, coverage, signed receipts")]
-    E --> I
-    G -- "one tool call" --> E
-    E --> G
-    I --> V{"Watchman re-checks the answer<br/>against evidence it fetches itself"}
-    G --> V
-    V -- "passes" --> U["Update email and<br/>private case page"]
-    V -- "an Expert report fails, or the model is down" --> D["Rule-based report"]
-    D --> U
-    U --> H["A person acknowledges<br/>and decides what to do"]
-    H --> X["Resolved: the case file<br/>goes to the owner by email"]
-```
-
-A Guard result that matches approved work needs no person, so it sends no email. Every other triage result sends one. The model never closes a case.
-
-## Why it is safe to run
-
-An agent that reads your audit trail is a target. Nightwatch limits what a taken-over part can do.
-
-- **No keys in any Sprite.** The OpenRouter and Resend keys live in Sprites connectors. The connector gateway adds them on the way out.
-- **One private destination.** The Fly private network connector admits only the investigator, and only `<prefix>-evidence.internal` on port 8080.
-- **Watchman can only knock.** Its Sprites token has the `proxy` action on two Sprites and one port. It cannot run commands on them. Each Sprite accepts only requests that Watchman signed with Ed25519.
-- **Case grants.** Each investigation gets a short-lived grant for one case, a fixed list of tools and a time window.
-- **Strict disclosure.** The model sees counts, coverage flags and opaque references. It never sees region names, job IDs, approvers, record references or raw logs. Tests plant marker strings in every private field and fail if one leaks.
-- **Claims need evidence.** Every claim cites an evidence ID. The investigator and Watchman both reject invented IDs, verdicts that contradict the counts, and words that claim proof.
-- **Pages never wait for a model.** A read surge pages before inference, and a model outage ends in the rule-based report.
-- **Approved models only.** OpenRouter requests forbid fallback routes and providers that store or train on prompts.
-- **Checked boundaries.** `nightwatch doctor` checks from inside each Sprite that it reaches only its own connectors.
-
-The [threat model](docs/threat-model.md) lists what an attacker gets from each part, and what stays open. [SECURITY.md](SECURITY.md) maps the OWASP Top 10 lists for LLM and agentic applications to these controls.
-
-## Try it on your laptop
-
-You need Go and a clone of this repository. You do not need a Fly.io account, Sprites or an internet connection.
-
-```sh
-go run ./cmd/nightwatch simulate
-```
-
-The command runs the attack, the approved backfill and a model outage through the real services on loopback addresses. It prints each case as the on-call person sees it and ends with a scorecard. With `-repeat N`, the scorecard counts correct answers, false alarms, missed attacks, cost and how often the rule-based report took over. The [simulate guide](docs/simulate.md) explains the options, including runs against a real model.
-
-## Deploy it on Fly.io
-
-```sh
-go install ./cmd/nightwatch
-nightwatch setup
-```
-
-Setup takes a Fly.io organization to a working Nightwatch: the Fly apps, two Sprites, the private network connection, a doctor report and a test email. It shows a plan and asks once before it changes anything. A second run does only what is missing. You add the OpenRouter and Resend connectors in the Sprites dashboard while setup waits. The [deploy guide](docs/deploy.md) covers each step, and the [connectors guide](docs/connectors.md) covers each connector.
-
-Without the demo, the two always-on Machines cost about $4.38 a month. Both Sprites sleep between cases, and a quiet service makes no model calls. One Expert investigation with Claude Opus 5.5 costs about $0.30.
-
-## What it does not do yet
-
-Nightwatch has one complete recipe: suspected misuse of an integration credential. It uses fixed baselines. The live demo uses synthetic records, identity history and a fictional advisory. Notify-and-report is the default and stays the default. An opt-in fix mode, a read-only view of your releases and learned baselines are in the roadmap's Next list. The [design document](docs/design.md) marks each planned part.
+Nightwatch has one complete investigation recipe: suspected misuse of an integration credential. Baselines are fixed values in the config. The demo uses synthetic records, identity history and a fictional advisory. Nightwatch reports findings and recommends actions; an opt-in mode that proposes fixes, a read-only view of releases and learned baselines are in the roadmap's Next list. The [design document](docs/design.md) marks each planned part.
 
 ## Documentation
 
