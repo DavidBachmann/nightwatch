@@ -16,6 +16,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
 	"github.com/DavidBachmann/nightwatch/internal/notify"
+	"github.com/DavidBachmann/nightwatch/internal/tracing"
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
@@ -197,7 +198,25 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, ln, opLn ne
 	if err != nil {
 		return err
 	}
-	w := New(cfg, Deps{Store: store, Notifier: notifier, Investigator: inv, Evidence: ev, Clock: clock.System{}, Log: log})
+	deps := Deps{Store: store, Notifier: notifier, Investigator: inv, Evidence: ev, Clock: clock.System{}, Log: log}
+	if cfg.Tracing.Enabled() {
+		tp, err := tracing.New(cfg.Tracing, log)
+		if err != nil {
+			return err
+		}
+		// Deferred calls run after the loops and the running jobs have
+		// stopped, so the last spans are queued before this export.
+		defer func() {
+			ctx, cancel := context.WithTimeout(context.Background(), tracing.ShutdownTimeout)
+			defer cancel()
+			if err := tp.Shutdown(ctx); err != nil {
+				log.Warn("tracing shutdown: queued spans dropped", "err", err)
+			}
+		}()
+		deps.Tracer = tp
+		log.Info("job tracing on", "service_name", cfg.Tracing.ServiceName)
+	}
+	w := New(cfg, deps)
 
 	if ln == nil {
 		if ln, err = net.Listen("tcp", cfg.ListenAddr); err != nil {

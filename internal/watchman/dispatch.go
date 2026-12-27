@@ -14,6 +14,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/grant"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
+	"github.com/DavidBachmann/nightwatch/internal/tracing"
 )
 
 const (
@@ -115,7 +116,8 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 	}
 	// The send time goes on record first: after a restart, it tells how
 	// long the investigator may still run this job.
-	switch err := w.store.MarkJobSent(ctx, c, w.clock.Now()); {
+	sentAt := w.clock.Now()
+	switch err := w.store.MarkJobSent(ctx, c, sentAt); {
 	case errors.Is(err, cases.ErrStaleFence):
 		w.log.Warn("job not sent: a later claim owns the job or it has finished", "case_id", c.CaseID(), "job_id", c.ID)
 		return
@@ -124,15 +126,23 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 		return
 	}
 	res, err := w.investigator.Run(ctx, job)
-	if err == nil {
-		err = checkAnswer(c.Step, job.JobID, res)
-	}
 	if err != nil {
+		w.traceAttempt(c, job, sentAt, nil, "", runFailure(ctx, err))
+		w.jobFailed(ctx, c, fmt.Errorf("run the job: %w", err))
+		return
+	}
+	if err := checkAnswer(c.Step, job.JobID, res); err != nil {
+		failure := tracing.FailureInvalidAnswer
+		if res.Status == investigator.StatusFailed {
+			failure = tracing.FailureInvestigator
+		}
+		w.traceAttempt(c, job, sentAt, &res, "", failure)
 		w.jobFailed(ctx, c, fmt.Errorf("run the job: %w", err))
 		return
 	}
 	outcome, err := w.checkResult(ctx, c, factsSignal(sig, evidenceID), res)
 	if err != nil {
+		w.traceAttempt(c, job, sentAt, &res, "", tracing.FailureCanceled)
 		w.jobFailed(ctx, c, err)
 		return
 	}
@@ -141,6 +151,14 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 		"verification", outcome.Verification, "state", outcome.State}
 	// The result is in hand, so it is recorded even during shutdown.
 	err = w.store.RecordJobResult(context.WithoutCancel(ctx), c, outcome, w.clock.Now())
+	failure := ""
+	switch {
+	case errors.Is(err, cases.ErrStaleFence):
+		failure = tracing.FailureDiscarded
+	case err != nil:
+		failure = tracing.FailureNotRecorded
+	}
+	w.traceAttempt(c, job, sentAt, &res, outcome.Verification, failure)
 	switch {
 	case errors.Is(err, cases.ErrStaleFence):
 		w.log.Warn("job result discarded: a later claim owns the job or it has finished", attrs...)
@@ -154,6 +172,35 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 	default:
 		w.log.Info("job result recorded", attrs...)
 	}
+}
+
+// traceAttempt hands an attempt that reached the investigator to the
+// tracer, so every model and tool call is traced, whatever the outcome. res
+// is nil when Watchman has no answer. failure is empty when Watchman
+// recorded the result.
+func (w *Watchman) traceAttempt(c cases.JobClaim, job investigator.Job, sentAt time.Time,
+	res *investigator.Result, v cases.Verification, failure string) {
+	a := tracing.Attempt{
+		CaseID: c.CaseID(), JobID: job.JobID, Attempt: c.Attempt, Role: job.Role, Recipe: job.Recipe,
+		Verification: string(v), Failure: failure, SentAt: sentAt, EndedAt: w.clock.Now(),
+	}
+	if res != nil {
+		a.Answered, a.Status, a.Trace, a.Usage = true, res.Status, res.Trace, res.Usage
+	}
+	w.tracer.RecordAttempt(a)
+}
+
+// runFailure names the reason the investigator call returned no answer.
+func runFailure(ctx context.Context, err error) string {
+	switch {
+	case ctx.Err() != nil:
+		return tracing.FailureCanceled
+	case jobRunning(err):
+		return tracing.FailureJobRunning
+	case errors.Is(err, context.DeadlineExceeded):
+		return tracing.FailureTimeout
+	}
+	return tracing.FailureNoResult
 }
 
 // jobSignal returns the signal that the job froze when it was queued, so

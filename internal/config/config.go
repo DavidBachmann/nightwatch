@@ -7,8 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"net"
+	"net/http"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +42,7 @@ type Config struct {
 	Grant            Grant        `json:"grant"`
 	Operator         Operator     `json:"operator"`
 	WakeSigning      WakeSigning  `json:"wake_signing"`
+	Tracing          Tracing      `json:"tracing"`
 }
 
 // Source is an approved collector.
@@ -128,6 +134,38 @@ type WakeSigning struct {
 	PrivateKeyEnv string             `json:"private_key_env"`
 	PrivateKey    ed25519.PrivateKey `json:"-"`
 }
+
+// Tracing exports the spans of each recorded job attempt to an
+// OpenTelemetry collector over OTLP/HTTP. Export is off while Endpoint is
+// empty.
+type Tracing struct {
+	// Endpoint is the OTLP/HTTP traces URL, such as
+	// https://collector.example.com:4318/v1/traces. A URL without a path
+	// gets /v1/traces.
+	Endpoint string `json:"endpoint"`
+	// HeadersEnv maps each extra request header, such as the header of a
+	// collector's API key, to the environment variable that holds its
+	// value.
+	HeadersEnv map[string]string `json:"headers_env"`
+	Headers    map[string]string `json:"-"`
+	// ServiceName is the service.name resource attribute of every span.
+	ServiceName string `json:"service_name"`
+	// ModelProvider is the gen_ai.provider.name of model call spans. It
+	// must match model.provider in the investigator config.
+	ModelProvider string `json:"model_provider"`
+}
+
+// Enabled reports whether Watchman exports spans.
+func (t Tracing) Enabled() bool { return t.Endpoint != "" }
+
+// Defaults of the tracing section.
+const (
+	DefaultTracingServiceName   = "nightwatch-watchman"
+	DefaultTracingModelProvider = "openrouter"
+)
+
+// tracingModelProviders are the investigator's model providers.
+var tracingModelProviders = []string{"openrouter", "anthropic"}
 
 // Duration is a time.Duration written in JSON as a string such as "10s".
 type Duration time.Duration
@@ -247,6 +285,15 @@ func (o Operator) GoString() string { return o.String() }
 // LogValue keeps the token out of logs.
 func (o Operator) LogValue() slog.Value { return slog.StringValue(o.String()) }
 
+// String returns the tracing settings as JSON without the header values.
+func (t Tracing) String() string { return redactedJSON(t) }
+
+// GoString makes %#v print the redacted JSON too.
+func (t Tracing) GoString() string { return t.String() }
+
+// LogValue keeps the header values out of logs.
+func (t Tracing) LogValue() slog.Value { return slog.StringValue(t.String()) }
+
 func redactedJSON(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -275,6 +322,7 @@ func defaults() Config {
 		Evidence:     Evidence{URL: DefaultEvidenceURL, TokenEnv: DefaultEvidenceTokenEnv},
 		Grant:        Grant{KeyEnv: DefaultGrantKeyEnv},
 		Operator:     Operator{ListenAddr: DefaultOperatorAddr, TokenEnv: DefaultOperatorTokenEnv},
+		Tracing:      Tracing{ServiceName: DefaultTracingServiceName, ModelProvider: DefaultTracingModelProvider},
 	}
 }
 
@@ -320,6 +368,15 @@ func parse(data []byte, getenv func(string) string) (Config, error) {
 	}
 	if cfg.Grant.KeyEnv != "" {
 		cfg.Grant.Key = []byte(getenv(cfg.Grant.KeyEnv))
+	}
+	for name, env := range cfg.Tracing.HeadersEnv {
+		if env == "" {
+			continue
+		}
+		if cfg.Tracing.Headers == nil {
+			cfg.Tracing.Headers = map[string]string{}
+		}
+		cfg.Tracing.Headers[name] = getenv(env)
 	}
 
 	problems := cfg.validate()
@@ -498,7 +555,88 @@ func (c Config) validate() []error {
 	if err := wakesig.CheckKeyID(c.WakeSigning.KeyID); err != nil {
 		add("wake_signing.key_id: %w", err)
 	}
+
+	if c.Tracing.Enabled() {
+		problems = append(problems, c.tracingProblems()...)
+	} else if len(c.Tracing.HeadersEnv) > 0 {
+		add("tracing.headers_env needs tracing.endpoint")
+	}
 	return problems
+}
+
+// headerNamePattern is an HTTP field name: an RFC 9110 token.
+var headerNamePattern = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
+
+// tracingProblems checks an enabled tracing section. Its messages name
+// headers and variables, never a header value.
+func (c Config) tracingProblems() []error {
+	var problems []error
+	add := func(format string, args ...any) {
+		problems = append(problems, fmt.Errorf(format, args...))
+	}
+	t := c.Tracing
+	if err := checkBaseURL(t.Endpoint); err != nil {
+		add("tracing.endpoint %v", err)
+	} else if u, _ := url.Parse(t.Endpoint); u.Scheme == "http" && len(t.HeadersEnv) > 0 && !privateHost(u.Hostname()) {
+		add("tracing.endpoint must use https when tracing.headers_env is set, unless the host is loopback, .internal or .flycast")
+	}
+	seen := map[string]bool{}
+	for _, name := range slices.Sorted(maps.Keys(t.HeadersEnv)) {
+		env, value := t.HeadersEnv[name], t.Headers[name]
+		canonical := http.CanonicalHeaderKey(name)
+		switch {
+		case !headerNamePattern.MatchString(name):
+			add("tracing.headers_env: %q is not a valid header name", name)
+		case canonical == "Content-Type" || canonical == "Content-Encoding" || canonical == "Content-Length":
+			add("tracing.headers_env: the exporter sets %s itself", canonical)
+		case seen[canonical]:
+			add("tracing.headers_env names %s twice", canonical)
+		}
+		seen[canonical] = true
+		switch {
+		case env == "":
+			add("tracing.headers_env: header %s needs an environment variable", name)
+		case value == "":
+			add("tracing: environment variable %s is unset or empty", env)
+		case !singleLine(value):
+			add("tracing: environment variable %s must hold a header value on one line", env)
+		case value == c.Operator.Token:
+			add("tracing: the value in %s is also the operator token; a collector must not receive it", env)
+		default:
+			if other := c.secretHolding(value); other != "" {
+				add("tracing: the value in %s is also %s; a collector must not receive it", env, other)
+			}
+		}
+	}
+	if strings.TrimSpace(t.ServiceName) == "" {
+		add("tracing.service_name must not be empty")
+	}
+	if !slices.Contains(tracingModelProviders, t.ModelProvider) {
+		add("tracing.model_provider must be openrouter or anthropic, as in the investigator config")
+	}
+	return problems
+}
+
+// privateHost reports whether traffic to host stays off the internet: a
+// loopback host or a host on the Fly private network, which WireGuard
+// encrypts.
+func privateHost(host string) bool {
+	if host == "localhost" || strings.HasSuffix(host, ".internal") || strings.HasSuffix(host, ".flycast") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// singleLine reports whether s holds no control characters other than tab,
+// as an HTTP header value must.
+func singleLine(s string) bool {
+	for _, b := range []byte(s) {
+		if (b < 0x20 && b != '\t') || b == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // secretHolding names the other secret that equals token, or returns "".

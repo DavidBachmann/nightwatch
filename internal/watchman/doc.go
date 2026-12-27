@@ -5,7 +5,7 @@
 // Intake, evaluation, delivery and dispatch run in separate goroutines and
 // do bounded work per tick, so a slow notifier or investigator never blocks
 // intake. The package defines the interfaces it depends on (Clock, Store,
-// Notifier, Investigator, Evidence).
+// Notifier, Investigator, Evidence, Tracer).
 //
 // The dispatcher runs each job on the investigator Sprite. For each attempt
 // it registers the signal with the evidence service, mints a case grant,
@@ -15,6 +15,9 @@
 // stays on record, and operators see report.Deterministic instead. Watchman
 // rates the report that operators see with report.Confidence. The result,
 // the incident's new state and the second page commit in one transaction.
+// Every attempt that reaches the investigator then goes to the Tracer,
+// which exports OpenTelemetry spans when tracing is on; see package
+// tracing.
 //
 // The operator view listens on its own address. It serves a JSON API, the
 // HTML case pages and, on resolution, queues the Markdown case file for

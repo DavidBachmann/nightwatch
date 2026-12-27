@@ -45,6 +45,7 @@ Three things decide what Nightwatch believes. Protect each of them like a produc
 - Each Sprite's egress policy denies every public domain and allows the connector gateway. A connector service that accepts uploads can still carry out data that a Sprite holds. For the investigator, that is the strict projection of the cases it serves.
 - A Resend key may be able to send from every domain in its Resend account. Give Nightwatch a separate Resend team with no domain of value, as [the connectors guide](connectors.md#resend) explains.
 - Evidence requests use plain HTTP on the Fly private network, which runs over WireGuard. Every request still carries a signed case grant.
+- When tracing is on, the operator's OpenTelemetry collector is a new destination. It receives case IDs, job IDs, model and tool names, token counts, statuses and times, and never case text or evidence values. Watchman follows no redirect from it, and requires https when it sends an API key, except to loopback, `.internal` or `.flycast` hosts.
 - No cost cap spans several jobs. A credit limit on the provider key is the hard spending cap.
 - One operator token covers every operator action. Roles and single sign-on are on the roadmap.
 - The evidence tables only grow. Retention means exporting the database file and starting a new one, and that rotation is not built.

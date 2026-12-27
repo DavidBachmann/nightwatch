@@ -14,6 +14,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/notify"
+	"github.com/DavidBachmann/nightwatch/internal/tracing"
 )
 
 // Work bounds per loop tick.
@@ -88,12 +89,25 @@ type Evidence interface {
 	Evidence(ctx context.Context, caseID string) ([]client.OperatorEvidence, error)
 }
 
-// Deps are the parts of Watchman that talk to other components.
+// Tracer exports the spans of a job attempt whose result Watchman recorded.
+// It must return at once, even when its collector is slow or down.
+type Tracer interface {
+	RecordAttempt(a tracing.Attempt)
+}
+
+// noTracer exports nothing. Watchman uses it when tracing is off.
+type noTracer struct{}
+
+func (noTracer) RecordAttempt(tracing.Attempt) {}
+
+// Deps are the parts of Watchman that talk to other components. A nil
+// Tracer turns tracing off.
 type Deps struct {
 	Store        Store
 	Notifier     Notifier
 	Investigator Investigator
 	Evidence     Evidence
+	Tracer       Tracer
 	Clock        Clock
 	Log          *slog.Logger
 }
@@ -104,6 +118,7 @@ type Watchman struct {
 	notifier     Notifier
 	investigator Investigator
 	evidence     Evidence
+	tracer       Tracer
 	clock        Clock
 	log          *slog.Logger
 	auth         *ingest.Authenticator
@@ -142,11 +157,16 @@ func New(cfg config.Config, d Deps) *Watchman {
 	for _, b := range cfg.Baselines {
 		baselines[b.Key()] = detect.Baseline{ExpectedPerMinute: b.ExpectedPerMinute, ExpectedRegions: b.ExpectedRegions}
 	}
+	tracer := d.Tracer
+	if tracer == nil {
+		tracer = noTracer{}
+	}
 	return &Watchman{
 		store:            d.Store,
 		notifier:         d.Notifier,
 		investigator:     d.Investigator,
 		evidence:         d.Evidence,
+		tracer:           tracer,
 		clock:            d.Clock,
 		log:              d.Log,
 		auth:             ingest.NewAuthenticator(sources),

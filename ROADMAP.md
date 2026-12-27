@@ -16,10 +16,12 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
 - **Standard vocabulary.** Every rule carries MITRE ATT&CK technique IDs, and every checked report carries a confidence level. Code sets both from the evidence, never the model. A case file is built once, so a retried email sends the same bytes.
 - **`nightwatch setup`.** Guided onboarding, from a Fly.io account to a test email in your inbox. It shows a plan and asks once before it changes anything, and a second run does only what is missing. It never replaces a private network connection that it did not create. `nightwatch test-page` sends a page with a fixed text through the real outbox, without a case.
 - **OCSF export.** `nightwatch inspect NW-42 -ocsf` prints a case as an OCSF 1.10.0 Incident Finding for a SIEM or a data lake. Code sets every value, and only checked answers add report text.
+- **Tracing.** Watchman exports a trace of every job attempt over OTLP/HTTP, with a span per model call and per tool call in the OpenTelemetry GenAI conventions v0.1.0. Spans hold names, counts, statuses and times, never case text or evidence values. Span lengths are upper bounds until the investigator records start times.
+- **The live demo.** On December 27, 2026, the attack run and the approved-backfill run went through a real deployment on Fly.io. The attack case ended as suspected misuse and the backfill case as attributed to an approved job, both with confidence high. In both, the first page reached Resend before the investigator woke.
 
 ## In progress, until January 1, 2027
 
-- **The live demo.** The attack run and the approved-backfill run against a real Fly.io app.
+- **Releases.** A tagged release builds the binaries with checksums and a signed build provenance attestation. A published container image is still needed, so that setup works without a source checkout.
 
 ## Next
 
@@ -28,13 +30,11 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
   - Only that Sprite's connector can write, and only to the repositories you choose, so the investigator never gets write access.
   - Nothing merges or deploys without your approval.
 - **Source-aware investigation.** An opt-in, read-only view of your repositories and releases, so the investigator can check whether a deployment explains a signal.
-- Tracing of every model and tool call with the OpenTelemetry conventions for generative AI.
 - An operator feedback loop. Nightwatch learns nothing from feedback until a person approves it.
 - A switch to refuse the older receipt JSON, once every scheduler signs DSSE envelopes.
 - Learned baselines and live audit feeds in place of fixed baselines.
 - More investigation recipes: identity, configuration and deployment integrity.
 - Team escalation policies, roles and single sign-on.
-- A published container image and release binaries, so setup needs no source checkout.
 
 ## Not planned
 

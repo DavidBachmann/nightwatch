@@ -108,7 +108,7 @@ Traffic only flows in the directions shown. Fly Machines cannot open connections
 
 | Component | Placement and lifetime | Owns | Failure behavior |
 |---|---|---|---|
-| Watchman | Always-on Fly Machine | Intake, rules, case records, dispatch and delivery | `GET /healthz` reports the last event, the oldest pending page and failed pages. An outside monitor that reads it is the operator's to add. |
+| Watchman | Always-on Fly Machine | Intake, rules, case records, dispatch, delivery and optional trace export | `GET /healthz` reports the last event, the oldest pending page and failed pages. An outside monitor that reads it is the operator's to add. A failing trace collector never delays a page; Watchman drops spans and logs a warning. |
 | Investigator | One durable Sprites 2 Sprite | Guard, Expert, the bounded tool loop and finished job results for 24 hours | Watchman retains pending jobs, and the evidence service retains evidence. |
 | Broker (planned) | Optional trusted service for later releases | Worker creation, deadlines, teardown and result capture | It refuses new replays when cleanup fails. |
 | Replay workers (planned) | Disposable environments for one release and one fixture each | Test execution and temporary files | They expire independently of model completion. |

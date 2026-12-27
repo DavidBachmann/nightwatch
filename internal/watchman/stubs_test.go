@@ -30,6 +30,8 @@ type evidenceStub struct {
 	down bool
 	// listDown fails only the evidence route, after a signal succeeded.
 	listDown bool
+	// listHook runs at the start of each request to the evidence route.
+	listHook func(*http.Request)
 	rows     []client.OperatorEvidence
 	signals  []client.Signal
 	auth     []string
@@ -52,6 +54,12 @@ func newEvidenceStub(t *testing.T) *evidenceStub {
 		w.Write([]byte(`{"evidence_id": "E1"}`))
 	})
 	mux.HandleFunc("GET /v1/cases/{case_id}/evidence", func(w http.ResponseWriter, r *http.Request) {
+		e.mu.Lock()
+		hook := e.listHook
+		e.mu.Unlock()
+		if hook != nil {
+			hook(r)
+		}
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		e.auth = append(e.auth, r.Header.Get("Authorization"))
@@ -80,6 +88,12 @@ func (e *evidenceStub) setDown(down bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.down = down
+}
+
+func (e *evidenceStub) setListHook(hook func(*http.Request)) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.listHook = hook
 }
 
 func (e *evidenceStub) setListDown(down bool) {

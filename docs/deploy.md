@@ -199,6 +199,34 @@ The `nightwatch` CLI reads the same token. Set it without printing it:
 export NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/nightwatch.operator-token")"
 ```
 
+## Tracing
+
+Watchman can send a trace of every job attempt to an OpenTelemetry collector over OTLP/HTTP. Each trace has a root span for the attempt, a span for each model call and a span for each tool call, in the OpenTelemetry GenAI conventions v0.1.0. Tracing is off by default.
+
+To turn it on, first stage the collector's API key as a secret of the Watchman app. `fly secrets import` reads `NAME=VALUE` lines from standard input, so the key stays out of your shell history. Type `NIGHTWATCH_TRACING_KEY=` and the key, then press Ctrl-D:
+
+```sh
+fly secrets import --stage -a nightwatch-watchman
+```
+
+Then add a `tracing` section to `deploy/watchman.json` and run `nightwatch setup` again. The new config changes the image, so setup deploys Watchman again.
+
+```json
+"tracing": {
+  "endpoint": "https://collector.example.com/v1/traces",
+  "headers_env": {"x-api-key": "NIGHTWATCH_TRACING_KEY"},
+  "service_name": "nightwatch-watchman",
+  "model_provider": "openrouter"
+}
+```
+
+- `endpoint` is the full traces URL. A URL without a path gets `/v1/traces`.
+- `headers_env` maps each request header to the environment variable that holds its value. With headers, the endpoint must use https, unless its host is loopback or ends in `.internal` or `.flycast`.
+- `model_provider` must match `model.provider` in the investigator config.
+- The standard `OTEL_EXPORTER_OTLP_*` variables have no effect.
+
+Spans hold case IDs, job IDs, model and tool names, token counts, statuses and times. They never hold prompts, model output, tool arguments, tool results or evidence values. Watchman follows no redirect from the collector, so the key reaches only the endpoint you name. A slow or failing collector never delays a page: Watchman drops spans when its queue is full, and logs one warning for each failed export. The investigator records only the end of each step, so a span can be longer than its step; `nightwatch.span.timing` says `upper_bound`.
+
 ## Cost
 
 At December 2026 prices, a shared-cpu-1x Machine with 256 MB costs about $2.19 a month in iad. With the demo, the four always-on Machines cost about $8.76 a month; without it, the two cost $4.38. The two 1 GB volumes add about $0.30 a month. Each crawl Machine lives for about a minute. A Sprite costs about $0.06 for each hour it is awake, and both Sprites sleep between cases. One Expert investigation with Claude Opus 5.5 costs about $0.30 in OpenRouter credits. The plan screen shows these figures for the models you choose.

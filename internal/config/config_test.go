@@ -382,3 +382,129 @@ func TestOperatorTokenMustBeItsOwn(t *testing.T) {
 		t.Errorf("own operator token: %v", err)
 	}
 }
+
+// withTracing returns the minimal config with a tracing section.
+func withTracing(section string) string {
+	return strings.Replace(minimal, "{", `{"tracing": `+section+`,`, 1)
+}
+
+func tracingEnv(extra map[string]string) func(string) string {
+	vars := map[string]string{
+		"NIGHTWATCH_ACCESS_AUDIT_TOKEN":      "source-secret",
+		"NIGHTWATCH_SPRITES_TOKEN":           "sprites-secret",
+		"NIGHTWATCH_WAKE_SIGNING_KEY":        base64.StdEncoding.EncodeToString(signingSeed),
+		"NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN": "evidence-secret",
+		"NIGHTWATCH_GRANT_KEY":               grantSecret,
+		"NIGHTWATCH_OPERATOR_TOKEN":          operatorSecret,
+	}
+	maps.Copy(vars, extra)
+	return env(vars)
+}
+
+func TestTracingOffByDefault(t *testing.T) {
+	cfg, err := parse([]byte(minimal), demoEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := cfg.Tracing
+	if tr.Enabled() || tr.ServiceName != DefaultTracingServiceName || tr.ModelProvider != DefaultTracingModelProvider || tr.Headers != nil {
+		t.Errorf("tracing = %s, want it off with the defaults", tr)
+	}
+	// A section without an endpoint leaves tracing off too.
+	if cfg, err = parse([]byte(withTracing(`{"service_name": "watchman"}`)), demoEnv); err != nil || cfg.Tracing.Enabled() {
+		t.Errorf("tracing without an endpoint = %s, %v; want it off", cfg.Tracing, err)
+	}
+}
+
+func TestTracingConfig(t *testing.T) {
+	key := map[string]string{"NIGHTWATCH_TRACING_KEY": "tracing-secret"}
+	section := `{"endpoint": "https://collector.example.com:4318/v1/traces",
+		"headers_env": {"X-Api-Key": "NIGHTWATCH_TRACING_KEY"}, "service_name": "watchman-prod", "model_provider": "anthropic"}`
+	cfg, err := parse([]byte(withTracing(section)), tracingEnv(key))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr := cfg.Tracing
+	if !tr.Enabled() || tr.Endpoint != "https://collector.example.com:4318/v1/traces" || tr.Headers["X-Api-Key"] != "tracing-secret" ||
+		tr.ServiceName != "watchman-prod" || tr.ModelProvider != "anthropic" {
+		t.Errorf("tracing = %s, %d headers read; want the section with the key from the environment", tr, len(tr.Headers))
+	}
+	for name, out := range map[string]string{
+		"config String": cfg.String(), "String": tr.String(), "%#v": fmt.Sprintf("%#v", tr), "%+v": fmt.Sprintf("%+v", tr),
+	} {
+		if strings.Contains(out, "tracing-secret") || !strings.Contains(out, "NIGHTWATCH_TRACING_KEY") {
+			t.Errorf("%s = %s, want the variable name and not its value", name, out)
+		}
+	}
+
+	// Plain HTTP is fine without headers, and with headers to a host that
+	// the internet never sees.
+	for endpoint, headers := range map[string]string{
+		"http://collector.example.com:4318":   "",
+		"http://127.0.0.1:4318":               `, "headers_env": {"Authorization": "NIGHTWATCH_TRACING_KEY"}`,
+		"http://localhost:4318":               `, "headers_env": {"Authorization": "NIGHTWATCH_TRACING_KEY"}`,
+		"http://otel-collector.internal:4318": `, "headers_env": {"Authorization": "NIGHTWATCH_TRACING_KEY"}`,
+		"http://otel.flycast":                 `, "headers_env": {"Authorization": "NIGHTWATCH_TRACING_KEY"}`,
+	} {
+		section := `{"endpoint": "` + endpoint + `"` + headers + `}`
+		if _, err := parse([]byte(withTracing(section)), tracingEnv(key)); err != nil {
+			t.Errorf("endpoint %s: %v", endpoint, err)
+		}
+	}
+}
+
+func TestTracingRejects(t *testing.T) {
+	key := map[string]string{"NIGHTWATCH_TRACING_KEY": "tracing-secret"}
+	tests := []struct {
+		name    string
+		section string
+		env     map[string]string
+		want    string
+	}{
+		{"relative endpoint", `{"endpoint": "collector:4318"}`, nil, "tracing.endpoint must be an absolute http or https URL"},
+		{"endpoint with query", `{"endpoint": "https://c.example.com/v1/traces?key=tracing-secret"}`, nil,
+			"tracing.endpoint must not contain a query"},
+		{"endpoint with credentials", `{"endpoint": "https://user:tracing-secret@c.example.com"}`, nil,
+			"tracing.endpoint must not contain credentials"},
+		{"key over plain http", `{"endpoint": "http://c.example.com:4318", "headers_env": {"X-Api-Key": "NIGHTWATCH_TRACING_KEY"}}`, key,
+			"tracing.endpoint must use https"},
+		{"headers without endpoint", `{"headers_env": {"X-Api-Key": "NIGHTWATCH_TRACING_KEY"}}`, key,
+			"tracing.headers_env needs tracing.endpoint"},
+		{"unset variable", `{"endpoint": "https://c.example.com", "headers_env": {"X-Api-Key": "NIGHTWATCH_TRACING_KEY"}}`, nil,
+			"tracing: environment variable NIGHTWATCH_TRACING_KEY is unset or empty"},
+		{"no variable", `{"endpoint": "https://c.example.com", "headers_env": {"X-Api-Key": ""}}`, nil,
+			"header X-Api-Key needs an environment variable"},
+		{"two lines", `{"endpoint": "https://c.example.com", "headers_env": {"X-Api-Key": "NIGHTWATCH_TRACING_KEY"}}`,
+			map[string]string{"NIGHTWATCH_TRACING_KEY": "tracing-secret\r\nX-Other: 1"}, "must hold a header value on one line"},
+		{"bad header name", `{"endpoint": "https://c.example.com", "headers_env": {"X Api Key": "NIGHTWATCH_TRACING_KEY"}}`, key,
+			`"X Api Key" is not a valid header name`},
+		{"exporter header", `{"endpoint": "https://c.example.com", "headers_env": {"content-type": "NIGHTWATCH_TRACING_KEY"}}`, key,
+			"the exporter sets Content-Type itself"},
+		{"same header twice",
+			`{"endpoint": "https://c.example.com", "headers_env": {"X-Api-Key": "NIGHTWATCH_TRACING_KEY", "x-api-key": "NIGHTWATCH_TRACING_KEY"}}`,
+			key, "tracing.headers_env names X-Api-Key twice"},
+		{"evidence token", `{"endpoint": "https://c.example.com", "headers_env": {"Authorization": "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN"}}`, nil,
+			"the value in NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN is also the evidence token"},
+		{"operator token", `{"endpoint": "https://c.example.com", "headers_env": {"Authorization": "NIGHTWATCH_OPERATOR_TOKEN"}}`, nil,
+			"the value in NIGHTWATCH_OPERATOR_TOKEN is also the operator token"},
+		{"unknown provider", `{"endpoint": "https://c.example.com", "model_provider": "openai"}`, nil,
+			"tracing.model_provider must be openrouter or anthropic"},
+		{"empty service name", `{"endpoint": "https://c.example.com", "service_name": " "}`, nil,
+			"tracing.service_name must not be empty"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := parse([]byte(withTracing(tt.section)), tracingEnv(tt.env))
+			if err == nil {
+				t.Fatal("parse() succeeded, want an error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error does not mention %q:\n%v", tt.want, err)
+			}
+			if strings.Contains(err.Error(), "tracing-secret") || strings.Contains(err.Error(), "evidence-secret") ||
+				strings.Contains(err.Error(), operatorSecret) {
+				t.Errorf("error message contains a secret: %v", err)
+			}
+		})
+	}
+}
