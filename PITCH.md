@@ -574,27 +574,31 @@ The incident page leads with impact, first observation, current status and the r
 
 ### Evidence API
 
-The private listener accepts authenticated case queries. It derives tenant, permitted objects and time bounds from the grant. The investigator requests a bounded summary of the observed window.
+The private listener accepts authenticated case queries. It derives the credential, permitted tools and time bounds from the case grant and the case signal, never from tool arguments. The investigator requests a bounded summary of the observed window with `POST /v1/tools/match_jobs` and the grant as bearer token.
 
 ```json
 {
-  "case": "NW-42",
-  "tool": "match_jobs",
-  "window_ref": "E1"
+  "case_id": "NW-42",
+  "args": {"window_start": "2026-12-27T03:41:00Z", "window_end": "2026-12-27T03:42:00Z"}
 }
 ```
 
-The response distinguishes complete coverage from missing evidence. The demo's control run changes the matched count to 847 and the unmatched count to zero.
+The response distinguishes complete coverage from missing evidence. In the attack run, the sync job's 12 requests match its signed receipts and the crawl matches nothing. The control run adds a signed backfill receipt, so every request matches.
 
 ```json
 {
   "status": "ok",
-  "evidence": ["E6"],
+  "evidence_id": "E6",
+  "collected_at": "2026-12-27T03:43:12Z",
   "coverage": "complete",
-  "matched_requests": 0,
-  "unmatched_requests": 847
+  "truncated": false,
+  "data": {"matched_requests": 12, "unmatched_requests": 847, "coverage": "complete", "job_refs": ["J1"]},
+  "gaps": [],
+  "error_code": ""
 }
 ```
+
+`J1` is an opaque reference. Only the operator projection, which Watchman reads with its own token, maps it to the real job ID and approver.
 
 ### Internal API
 
