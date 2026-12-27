@@ -296,6 +296,11 @@ type fakeSprites struct {
 	policyReads  int
 	// policyStatus, when set, is the status of every policy read.
 	policyStatus int
+	// restartOnFirstRules makes a Sprite's first rules cold-restart it, as
+	// the live API does: its policy reads answer 503 sprite_unavailable
+	// until the next read of the Sprite finds it running again.
+	restartOnFirstRules bool
+	restarting          map[string]bool
 }
 
 func newFakeSprites(t *testing.T, ev *events, token string) *fakeSprites {
@@ -362,6 +367,10 @@ func (s *fakeSprites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(s.policyStatus, map[string]any{"error": "unavailable"})
 			return
 		}
+		if s.restarting[policySprite] {
+			reply(http.StatusServiceUnavailable, map[string]any{"error": "sprite_unavailable"})
+			return
+		}
 		rules := s.policies[policySprite]
 		if rules == nil {
 			rules = []any{}
@@ -374,14 +383,22 @@ func (s *fakeSprites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if s.storePolicy != nil {
 			rules = s.storePolicy(rules)
 		}
+		if s.restartOnFirstRules && len(s.policies[policySprite]) == 0 && len(rules) > 0 {
+			if s.restarting == nil {
+				s.restarting = map[string]bool{}
+			}
+			s.restarting[policySprite] = true
+		}
 		s.policies[policySprite] = rules
 		reply(http.StatusOK, map[string]any{"rules": rules})
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/sprites/"):
-		sp, ok := s.sprites[strings.TrimPrefix(path, "/sprites/")]
+		name := strings.TrimPrefix(path, "/sprites/")
+		sp, ok := s.sprites[name]
 		if !ok {
 			reply(http.StatusNotFound, map[string]any{"error": "not_found"})
 			return
 		}
+		delete(s.restarting, name)
 		reply(http.StatusOK, sp)
 	case r.Method == http.MethodPost && path == "/sprites":
 		name, _ := body["name"].(string)

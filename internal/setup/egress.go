@@ -128,6 +128,11 @@ func (r *run) setEgress(ctx context.Context, sp spriteRole, want []doctor.Egress
 	if err := r.sprites.SetEgressPolicy(ctx, sp.name, want); err != nil {
 		return err
 	}
+	// The first rules cold-restart the Sprite, and the policy route answers
+	// 503 sprite_unavailable until it runs again, so the read-back waits.
+	if err := r.awaitSprite(ctx, sp.name); err != nil {
+		return err
+	}
 	got, err := r.sprites.EgressPolicy(ctx, sp.name)
 	if err != nil {
 		return fmt.Errorf("the Sprites API accepted the egress policy of %s, but setup cannot read it back: %w", sp.name, err)
@@ -142,7 +147,7 @@ func (r *run) setEgress(ctx context.Context, sp spriteRole, want []doctor.Egress
 			sp.name, printable(doctor.FormatEgressRules(got), false), doctor.FormatEgressRules(want), r.org, sp.name)
 	}
 	r.say("set the egress policy of %s: %s", sp.name, egressPlan(want))
-	return r.awaitSprite(ctx, sp.name)
+	return nil
 }
 
 // awaitSprite waits until the Sprite runs again after a policy write, which

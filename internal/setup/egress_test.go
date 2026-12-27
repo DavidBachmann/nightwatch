@@ -332,6 +332,28 @@ func TestEgressPolicyRecordedWhenItExists(t *testing.T) {
 	}
 }
 
+// The live API cold-restarts a Sprite on its first rules, and the policy
+// route answers 503 sprite_unavailable until the Sprite runs again. Setup
+// must wait for the Sprite before it reads the policy back.
+func TestEgressReadBackWaitsForTheRestart(t *testing.T) {
+	h := withConnectors(newHarness(t))
+	existingSprites(h)
+	h.api.restartOnFirstRules = true
+	out, err := h.run(context.Background(), yes, Auto{})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	assertOrder(t, h.ev.all(), []string{
+		"api set egress policy nightwatch-investigator",
+		"sprites exec nightwatch-investigator true",
+		"api set egress policy nightwatch-notifier",
+		"sprites exec nightwatch-notifier true",
+	})
+	if !strings.Contains(out, "set the egress policy of nightwatch-investigator") {
+		t.Errorf("no confirmation of the investigator's policy:\n%s", out)
+	}
+}
+
 func TestEgressPolicyWaitsForTheSprite(t *testing.T) {
 	h := withConnectors(newHarness(t))
 	existingSprites(h)
