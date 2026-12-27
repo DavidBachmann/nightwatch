@@ -1,0 +1,375 @@
+package notifier
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/mail"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/wakesig"
+)
+
+// The delivery destinations and the export destination.
+const (
+	ProviderSlack  = "slack"
+	ProviderResend = "resend"
+	ProviderBox    = "box"
+)
+
+// fileIDPlaceholder marks where Box.VersionPath takes the file ID.
+const fileIDPlaceholder = "{file_id}"
+
+// Config is the notifier configuration. It holds no secrets: the connector
+// gateway adds every provider credential, and checking a request signature
+// needs only Watchman's public key.
+type Config struct {
+	ListenAddr string `json:"listen_addr"`
+	// CaseLinkBase must equal Watchman's notifier.case_link_base. Every
+	// case_link must start with it.
+	CaseLinkBase string `json:"case_link_base"`
+	// Primary is the destination of every page: "slack" or "resend".
+	Primary string `json:"primary"`
+	// ProviderTimeout bounds one call through the gateway.
+	ProviderTimeout Duration `json:"provider_timeout"`
+	// StateDir holds the receipt and nonce files. It must be on the
+	// Sprite's disk, which keeps it while the Sprite sleeps.
+	StateDir    string      `json:"state_dir"`
+	WakeSigning WakeSigning `json:"wake_signing"`
+	// A nil provider section means the provider is not used.
+	Slack  *Slack  `json:"slack,omitempty"`
+	Resend *Resend `json:"resend,omitempty"`
+	Box    *Box    `json:"box,omitempty"`
+}
+
+// WakeSigning holds Watchman's public key, which checks request signatures.
+type WakeSigning struct {
+	KeyID string `json:"key_id"`
+	// PublicKey is the standard base64 Ed25519 public key.
+	PublicKey string `json:"public_key"`
+}
+
+// Slack posts pages to one channel through the Slack (Bot) connector.
+type Slack struct {
+	// Connector is the lookup name for `sprite-env connectors find`.
+	Connector       string `json:"connector"`
+	ChannelID       string `json:"channel_id"`
+	PostMessagePath string `json:"post_message_path"`
+}
+
+// Resend emails pages to a fixed recipient list through the Resend connector.
+type Resend struct {
+	Connector  string   `json:"connector"`
+	From       string   `json:"from"`
+	To         []string `json:"to"`
+	EmailsPath string   `json:"emails_path"`
+}
+
+// Box files exported case records in one folder through the Box connector.
+// The upload paths through the gateway are not documented yet, so both are
+// settings.
+type Box struct {
+	Connector  string `json:"connector"`
+	FolderID   string `json:"folder_id"`
+	UploadPath string `json:"upload_path"`
+	// VersionPath must contain {file_id} once.
+	VersionPath string `json:"version_path"`
+}
+
+// Duration is a time.Duration written in JSON as a string such as "20s".
+type Duration time.Duration
+
+// UnmarshalJSON parses a Go duration string.
+func (d *Duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("duration must be a string such as \"20s\": %w", err)
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return fmt.Errorf("duration %q: %w", s, err)
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// MarshalJSON writes the duration as a string such as "20s".
+func (d Duration) MarshalJSON() ([]byte, error) {
+	return json.Marshal(time.Duration(d).String())
+}
+
+const (
+	// maxProviderTimeout stays below the gateway's 120-second limit.
+	maxProviderTimeout = Duration(110 * time.Second)
+	// maxRecipients is Resend's limit for one email.
+	maxRecipients = 50
+)
+
+var (
+	// connectorName follows the connector lookup rule: no leading '-', which
+	// sprite-env would read as a flag, and only plain characters.
+	connectorName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	slackChannelID = regexp.MustCompile(`^[CG][A-Z0-9]{8,20}$`)
+	boxID          = regexp.MustCompile(`^[0-9]{1,32}$`)
+	upstreamPath   = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
+)
+
+// The defaults of the top-level settings.
+const (
+	defaultListenAddr      = "0.0.0.0:8080"
+	defaultProviderTimeout = Duration(20 * time.Second)
+	defaultStateDir        = "/home/sprite/nightwatch/state"
+)
+
+// withDefaults fills empty settings with their defaults. LoadConfig fills the
+// top-level defaults before it decodes, so an explicit "0s" or "" in the
+// file stays and fails validation.
+func (c Config) withDefaults() Config {
+	if c.ListenAddr == "" {
+		c.ListenAddr = defaultListenAddr
+	}
+	if c.ProviderTimeout == 0 {
+		c.ProviderTimeout = defaultProviderTimeout
+	}
+	if c.StateDir == "" {
+		c.StateDir = defaultStateDir
+	}
+	return c.withSectionDefaults()
+}
+
+func (c Config) withSectionDefaults() Config {
+	if c.Slack != nil {
+		s := *c.Slack
+		s.Connector = orDefault(s.Connector, "slack_bot")
+		s.PostMessagePath = orDefault(s.PostMessagePath, "/api/chat.postMessage")
+		c.Slack = &s
+	}
+	if c.Resend != nil {
+		r := *c.Resend
+		r.Connector = orDefault(r.Connector, "resend")
+		r.EmailsPath = orDefault(r.EmailsPath, "/emails")
+		c.Resend = &r
+	}
+	if c.Box != nil {
+		b := *c.Box
+		b.Connector = orDefault(b.Connector, "box")
+		b.UploadPath = orDefault(b.UploadPath, "/api/2.0/files/content")
+		b.VersionPath = orDefault(b.VersionPath, "/api/2.0/files/"+fileIDPlaceholder+"/content")
+		c.Box = &b
+	}
+	return c
+}
+
+func orDefault(v, def string) string {
+	if v == "" {
+		return def
+	}
+	return v
+}
+
+// LoadConfig reads the config file at path, fills defaults and validates the
+// result. The error lists every problem found.
+func LoadConfig(path string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config: %w", err)
+	}
+	cfg, err := parseConfig(data)
+	if err != nil {
+		return Config{}, fmt.Errorf("config %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+func parseConfig(data []byte) (Config, error) {
+	cfg := Config{ListenAddr: defaultListenAddr, ProviderTimeout: defaultProviderTimeout, StateDir: defaultStateDir}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return Config{}, fmt.Errorf("decode: %w", err)
+	}
+	cfg = cfg.withSectionDefaults()
+	if err := cfg.validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+func (c Config) validate() error {
+	var problems []error
+	add := func(format string, args ...any) {
+		problems = append(problems, fmt.Errorf(format, args...))
+	}
+
+	if c.ListenAddr == "" {
+		add("listen_addr is required")
+	}
+	if err := checkBaseURL(c.CaseLinkBase); err != nil {
+		add("case_link_base %v", err)
+	}
+	if c.ProviderTimeout <= 0 || c.ProviderTimeout > maxProviderTimeout {
+		add("provider_timeout must be above 0s and at most %s", time.Duration(maxProviderTimeout))
+	}
+	if !filepath.IsAbs(c.StateDir) {
+		add("state_dir must be an absolute path")
+	}
+
+	if err := wakesig.CheckKeyID(c.WakeSigning.KeyID); err != nil {
+		add("wake_signing.key_id: %w", err)
+	}
+	if c.WakeSigning.PublicKey == "" {
+		add("wake_signing.public_key is required")
+	} else if _, err := wakesig.ParsePublicKey(c.WakeSigning.PublicKey); err != nil {
+		add("wake_signing.public_key: %w", err)
+	}
+
+	switch c.Primary {
+	case ProviderSlack:
+		if c.Slack == nil {
+			add("primary is slack, but the slack section is missing")
+		}
+	case ProviderResend:
+		if c.Resend == nil {
+			add("primary is resend, but the resend section is missing")
+		}
+	case "":
+		add("primary is required: slack or resend")
+	default:
+		add("primary %q is unknown: use slack or resend", c.Primary)
+	}
+
+	if s := c.Slack; s != nil {
+		if !slackChannelID.MatchString(s.ChannelID) {
+			add("slack.channel_id must be a channel ID such as C0123456789")
+		}
+		checkConnector(add, "slack", s.Connector)
+		checkPath(add, "slack.post_message_path", s.PostMessagePath)
+	}
+
+	if r := c.Resend; r != nil {
+		if _, err := mail.ParseAddress(r.From); err != nil {
+			add("resend.from must be an email address: %v", err)
+		}
+		if len(r.To) == 0 || len(r.To) > maxRecipients {
+			add("resend.to must list 1 to %d recipients", maxRecipients)
+		}
+		seen := map[string]bool{}
+		for i, to := range r.To {
+			a, err := mail.ParseAddress(to)
+			switch {
+			case err != nil:
+				add("resend.to[%d] must be an email address: %v", i, err)
+			case seen[strings.ToLower(a.Address)]:
+				add("resend.to[%d] is a duplicate", i)
+			default:
+				seen[strings.ToLower(a.Address)] = true
+			}
+		}
+		checkConnector(add, "resend", r.Connector)
+		checkPath(add, "resend.emails_path", r.EmailsPath)
+	}
+
+	if b := c.Box; b != nil {
+		if !boxID.MatchString(b.FolderID) {
+			add("box.folder_id must be a numeric Box folder ID")
+		}
+		checkConnector(add, "box", b.Connector)
+		checkPath(add, "box.upload_path", b.UploadPath)
+		if strings.Count(b.VersionPath, fileIDPlaceholder) != 1 {
+			add("box.version_path must contain %s once", fileIDPlaceholder)
+		} else {
+			checkPath(add, "box.version_path", strings.Replace(b.VersionPath, fileIDPlaceholder, "0", 1))
+		}
+	}
+
+	if len(problems) > 0 {
+		return fmt.Errorf("invalid config:\n%w", errors.Join(problems...))
+	}
+	return nil
+}
+
+func checkConnector(add func(string, ...any), section, name string) {
+	if !connectorName.MatchString(name) {
+		add("%s.connector must be 1 to 64 letters, digits and ._- that start with a letter or digit", section)
+	}
+}
+
+// checkPath accepts an absolute path of plain segments, without a query, so a
+// setting can never point the gateway call anywhere else.
+func checkPath(add func(string, ...any), field, p string) {
+	if !upstreamPath.MatchString(p) {
+		add("%s must be an absolute path of letters, digits and ._~- such as /api/chat.postMessage", field)
+		return
+	}
+	for _, seg := range strings.Split(p[1:], "/") {
+		if seg == "." || seg == ".." {
+			add("%s must not contain . or .. segments", field)
+			return
+		}
+	}
+}
+
+// checkBaseURL accepts an absolute http or https URL without credentials,
+// query or fragment. A path is allowed.
+func checkBaseURL(raw string) error {
+	if raw == "" {
+		return errors.New("is required")
+	}
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil, u.Scheme != "http" && u.Scheme != "https", u.Host == "":
+		return errors.New("must be an absolute http or https URL")
+	case u.User != nil:
+		return errors.New("must not contain credentials")
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#"):
+		return errors.New("must not contain a query or a fragment")
+	}
+	return nil
+}
+
+// The config holds no secrets, so String and GoString print it as JSON, the
+// same format as Watchman's config.
+
+// String returns the config as JSON.
+func (c Config) String() string { return asJSON(c) }
+
+// GoString makes %#v print the same JSON as String.
+func (c Config) GoString() string { return c.String() }
+
+// String returns the settings as JSON.
+func (w WakeSigning) String() string { return asJSON(w) }
+
+// GoString makes %#v print the same JSON as String.
+func (w WakeSigning) GoString() string { return w.String() }
+
+// String returns the settings as JSON.
+func (s Slack) String() string { return asJSON(s) }
+
+// GoString makes %#v print the same JSON as String.
+func (s Slack) GoString() string { return s.String() }
+
+// String returns the settings as JSON.
+func (r Resend) String() string { return asJSON(r) }
+
+// GoString makes %#v print the same JSON as String.
+func (r Resend) GoString() string { return r.String() }
+
+// String returns the settings as JSON.
+func (b Box) String() string { return asJSON(b) }
+
+// GoString makes %#v print the same JSON as String.
+func (b Box) GoString() string { return b.String() }
+
+func asJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return fmt.Sprintf("<config: %v>", err)
+	}
+	return string(b)
+}

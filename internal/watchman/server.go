@@ -15,6 +15,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
 	"github.com/DavidBachmann/nightwatch/internal/notify"
+	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
 const shutdownTimeout = 10 * time.Second
@@ -113,6 +114,16 @@ func writeJSON(rw http.ResponseWriter, status int, body any) {
 	json.NewEncoder(rw).Encode(body)
 }
 
+// newNotifierClient returns the client for the notifier Sprite. It signs
+// every request for the notifier audience with the wake-signing key.
+func newNotifierClient(cfg config.Config, clk Clock) (*notify.Client, error) {
+	signer, err := wakesig.NewSigner(cfg.WakeSigning.KeyID, cfg.WakeSigning.PrivateKey, wakesig.AudienceNotifier, clk)
+	if err != nil {
+		return nil, err
+	}
+	return notify.NewClient(cfg.Notifier.URL, cfg.Notifier.Token, signer, time.Duration(cfg.Notifier.Timeout))
+}
+
 // Serve runs Watchman with cfg until ctx is done, then shuts down: it stops
 // intake, waits for the loops and closes the database.
 func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
@@ -126,7 +137,7 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	defer store.Close()
 
-	notifier, err := notify.NewClient(cfg.Notifier.URL, cfg.Notifier.Token, time.Duration(cfg.Notifier.Timeout))
+	notifier, err := newNotifierClient(cfg, clock.System{})
 	if err != nil {
 		return err
 	}

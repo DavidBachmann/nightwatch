@@ -1,8 +1,11 @@
 package notify
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +15,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/clock"
+	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
 var message = Message{
@@ -24,24 +30,44 @@ var message = Message{
 	CaseLink:   "https://nightwatch.example/cases/NW-42",
 }
 
+var signingKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, ed25519.SeedSize))
+
+func newSigner(t *testing.T) *wakesig.Signer {
+	t.Helper()
+	s, err := wakesig.NewSigner("watchman-1", signingKey, wakesig.AudienceNotifier, clock.System{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
 func TestDeliverAccepted(t *testing.T) {
+	// The notifier's verifier checks each request on the server.
+	verifier, err := wakesig.NewVerifier(wakesig.AudienceNotifier,
+		map[string]ed25519.PublicKey{"watchman-1": signingKey.Public().(ed25519.PublicKey)}, clock.System{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	var got struct {
 		method, path, auth, key, accept string
 		body                            map[string]any
+		verifyErr                       error
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		got.method, got.path = r.Method, r.URL.Path
 		got.auth = r.Header.Get("Authorization")
 		got.key = r.Header.Get("Idempotency-Key")
 		got.accept = r.Header.Get("Accept")
-		if err := json.NewDecoder(r.Body).Decode(&got.body); err != nil {
+		raw, _ := io.ReadAll(r.Body)
+		got.verifyErr = verifier.Verify(r, raw)
+		if err := json.Unmarshal(raw, &got.body); err != nil {
 			t.Errorf("decode request body: %v", err)
 		}
 		w.Write([]byte(`{"status": "accepted", "provider": "slack", "provider_ref": "1766806920.000100"}`))
 	}))
 	defer srv.Close()
 
-	c, err := NewClient(srv.URL+"/", "sprites-token", time.Second)
+	c, err := NewClient(srv.URL+"/", "sprites-token", newSigner(t), time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -57,6 +83,9 @@ func TestDeliverAccepted(t *testing.T) {
 	}
 	if got.auth != "Bearer sprites-token" || got.key != "NW-42/1/primary" || got.accept != "application/json" {
 		t.Errorf("headers: auth=%q key=%q accept=%q", got.auth, got.key, got.accept)
+	}
+	if got.verifyErr != nil {
+		t.Errorf("the notifier verifier rejects the request: %v", got.verifyErr)
 	}
 	want := map[string]any{
 		"delivery_id": float64(7),
@@ -86,6 +115,14 @@ func TestDeliverUncertain(t *testing.T) {
 		{"server error", func(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
 		}, "status 500"},
+		{"provider failure names its code", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			w.Write([]byte(`{"status": "failed", "provider": "slack", "error_code": "not_in_channel", "retryable": false}`))
+		}, "status 502, error code not_in_channel"},
+		{"connector problem names its code", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte(`{"status": "unavailable", "provider": "slack", "error_code": "connector_not_connected"}`))
+		}, "status 503, error code connector_not_connected"},
 		{"redirect is not followed", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "https://elsewhere.example/", http.StatusTemporaryRedirect)
 		}, "status 307"},
@@ -115,7 +152,7 @@ func TestDeliverUncertain(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			srv := httptest.NewServer(tt.handler)
 			defer srv.Close()
-			c, err := NewClient(srv.URL, "sprites-token", 100*time.Millisecond)
+			c, err := NewClient(srv.URL, "sprites-token", newSigner(t), 100*time.Millisecond)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -128,12 +165,38 @@ func TestDeliverUncertain(t *testing.T) {
 }
 
 func TestNewClientJoinsPath(t *testing.T) {
-	c, err := NewClient("https://notifier.example/base/", "t", time.Second)
+	c, err := NewClient("https://notifier.example/base/", "t", newSigner(t), time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.url != "https://notifier.example/base/v1/deliver" {
 		t.Errorf("endpoint = %q", c.url)
+	}
+}
+
+func TestNewClientRequiresSigner(t *testing.T) {
+	if _, err := NewClient("https://notifier.example/", "t", nil, time.Second); err == nil {
+		t.Fatal("NewClient() without a signer succeeded")
+	}
+}
+
+type failingSigner struct{}
+
+func (failingSigner) Sign(*http.Request, []byte) error { return errors.New("no key") }
+
+func TestDeliverStopsWhenSigningFails(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { calls.Add(1) }))
+	defer srv.Close()
+	c, err := NewClient(srv.URL, "t", failingSigner{}, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Deliver(context.Background(), "k", message); err == nil || !strings.Contains(err.Error(), "sign request") {
+		t.Fatalf("Deliver() error = %v, want a signing error", err)
+	}
+	if n := calls.Load(); n != 0 {
+		t.Errorf("notifier got %d requests, want none", n)
 	}
 }
 
@@ -152,7 +215,7 @@ func TestDeliverReusesConnection(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	c, err := NewClient(srv.URL, "t", time.Second)
+	c, err := NewClient(srv.URL, "t", newSigner(t), time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,5 +226,31 @@ func TestDeliverReusesConnection(t *testing.T) {
 	}
 	if n := conns.Load(); n != 1 {
 		t.Errorf("client opened %d connections, want 1", n)
+	}
+}
+
+// Only a short identifier from the error body reaches the error text.
+func TestDeliverDropsUnsafeErrorCode(t *testing.T) {
+	for name, body := range map[string]string{
+		"text":      `{"error_code": "Channel <#C1> not found"}`,
+		"too long":  `{"error_code": "` + strings.Repeat("a", 65) + `"}`,
+		"not JSON":  `upstream said no`,
+		"non-ASCII": `{"error_code": "fehlgeschlagen_ü"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusBadGateway)
+				w.Write([]byte(body))
+			}))
+			defer srv.Close()
+			c, err := NewClient(srv.URL, "t", newSigner(t), time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = c.Deliver(context.Background(), "k", message)
+			if err == nil || err.Error() != "notifier returned status 502" {
+				t.Errorf("Deliver() error = %v, want only the status", err)
+			}
+		})
 	}
 }

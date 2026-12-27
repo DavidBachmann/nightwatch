@@ -18,6 +18,7 @@ const (
 	// maxReceiptField bounds provider and provider_ref, which the outbox
 	// stores.
 	maxReceiptField = 128
+	maxErrorCode    = 64
 )
 
 // Message is the request body of POST /v1/deliver. It carries only the
@@ -43,25 +44,38 @@ type response struct {
 	Status      string `json:"status"`
 	Provider    string `json:"provider"`
 	ProviderRef string `json:"provider_ref"`
+	ErrorCode   string `json:"error_code"`
+}
+
+// Signer signs a request for the notifier. *wakesig.Signer with the notifier
+// audience implements it.
+type Signer interface {
+	Sign(req *http.Request, body []byte) error
 }
 
 // Client sends messages to the notifier Sprite.
 type Client struct {
-	url   string
-	token string
-	http  *http.Client
+	url    string
+	token  string
+	signer Signer
+	http   *http.Client
 }
 
-// NewClient returns a Client for the notifier at baseURL. timeout bounds each
-// request, including reading the response.
-func NewClient(baseURL, token string, timeout time.Duration) (*Client, error) {
+// NewClient returns a Client for the notifier at baseURL. The token is for the
+// Sprite proxy, and signer proves to the notifier that Watchman sent the
+// request. timeout bounds each request, including reading the response.
+func NewClient(baseURL, token string, signer Signer, timeout time.Duration) (*Client, error) {
 	endpoint, err := url.JoinPath(baseURL, "v1", "deliver")
 	if err != nil {
 		return nil, fmt.Errorf("notifier URL: %w", err)
 	}
+	if signer == nil {
+		return nil, errors.New("notifier client needs a request signer")
+	}
 	return &Client{
-		url:   endpoint,
-		token: token,
+		url:    endpoint,
+		token:  token,
+		signer: signer,
 		http: &http.Client{
 			Timeout: timeout,
 			// A redirect could carry the bearer token to another host, so
@@ -87,6 +101,9 @@ func (c *Client) Deliver(ctx context.Context, key string, m Message) (Receipt, e
 	req.Header.Set("Idempotency-Key", key)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
+	if err := c.signer.Sign(req, body); err != nil {
+		return Receipt{}, fmt.Errorf("sign request: %w", err)
+	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -99,10 +116,15 @@ func (c *Client) Deliver(ctx context.Context, key string, m Message) (Receipt, e
 		resp.Body.Close()
 	}()
 
+	var r response
 	if resp.StatusCode != http.StatusOK {
+		// The error code, such as not_in_channel, tells the operator what to
+		// fix. It lands in the delivery's last error.
+		if json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&r) == nil && safeErrorCode(r.ErrorCode) {
+			return Receipt{}, fmt.Errorf("notifier returned status %d, error code %s", resp.StatusCode, r.ErrorCode)
+		}
 		return Receipt{}, fmt.Errorf("notifier returned status %d", resp.StatusCode)
 	}
-	var r response
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&r); err != nil {
 		return Receipt{}, fmt.Errorf("decode notifier response: %w", err)
 	}
@@ -115,4 +137,18 @@ func (c *Client) Deliver(ctx context.Context, key string, m Message) (Receipt, e
 		return Receipt{}, fmt.Errorf("notifier receipt field exceeds %d bytes", maxReceiptField)
 	}
 	return Receipt{Provider: r.Provider, ProviderRef: r.ProviderRef}, nil
+}
+
+// safeErrorCode accepts 1 to 64 lower-case letters, digits and underscores,
+// so no other text from the response reaches the outbox.
+func safeErrorCode(code string) bool {
+	if code == "" || len(code) > maxErrorCode {
+		return false
+	}
+	for _, c := range []byte(code) {
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_') {
+			return false
+		}
+	}
+	return true
 }

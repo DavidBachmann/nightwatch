@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/notifier"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
@@ -19,6 +20,7 @@ const usage = `usage: nightwatch <command> [flags]
 
 commands:
   watchman   run the always-on rule engine
+  notifier   run the notifier service on its Sprite
   demo-app   run the demo analytics API
   demo       run a demo job: sync, crawl, backfill-plan, backfill-receipt or advisory
   keys       print fresh secrets for every app: keys generate
@@ -45,6 +47,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return nil
 	case "watchman":
 		return runWatchman(args[1:], stdout, stderr)
+	case "notifier":
+		return runNotifier(args[1:], stdout, stderr)
 	case "demo-app":
 		return runDemoApp(args[1:], stdout, stderr)
 	case "demo":
@@ -84,4 +88,37 @@ func runWatchman(args []string, stdout, stderr io.Writer) error {
 		stop()
 	}()
 	return watchman.Serve(ctx, cfg, log)
+}
+
+func runNotifier(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("notifier", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	configPath := fs.String("config", "", "path to the JSON config file")
+	check := fs.Bool("check", false, "validate the config file and exit")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *configPath == "" {
+		fs.Usage()
+		return errors.New("notifier: -config is required")
+	}
+
+	cfg, err := notifier.LoadConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	if *check {
+		fmt.Fprintf(stdout, "notifier: config %s is valid\n", *configPath)
+		return nil
+	}
+
+	log := slog.New(slog.NewJSONHandler(stdout, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		// A second Ctrl-C ends the process at once.
+		stop()
+	}()
+	return notifier.Run(ctx, cfg, log)
 }

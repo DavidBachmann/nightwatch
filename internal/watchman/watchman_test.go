@@ -3,6 +3,7 @@ package watchman
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -22,6 +23,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/notify"
+	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
 const (
@@ -122,6 +124,10 @@ func testConfig(notifierURL string) config.Config {
 			RetryCap:     config.Duration(60 * time.Second),
 			MaxAttempts:  3,
 		},
+		WakeSigning: config.WakeSigning{
+			KeyID:      "watchman-1",
+			PrivateKey: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, ed25519.SeedSize)),
+		},
 	}
 }
 
@@ -147,7 +153,7 @@ func newHarness(t *testing.T, respond func(int, http.ResponseWriter, *http.Reque
 	t.Cleanup(func() { store.Close() })
 
 	clk := clock.NewFake(minute.Add(-30 * time.Second))
-	notifier, err := notify.NewClient(cfg.Notifier.URL, cfg.Notifier.Token, time.Duration(cfg.Notifier.Timeout))
+	notifier, err := newNotifierClient(cfg, clk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -888,5 +894,38 @@ func TestBackoff(t *testing.T) {
 		if got := backoff(attempt, 3*time.Second, huge, 0.999); got <= 0 || got > huge {
 			t.Errorf("backoff(%d) with a huge cap = %v", attempt, got)
 		}
+	}
+}
+
+// Watchman's notifier client signs for the notifier audience with the key
+// from the config, so the notifier's verifier accepts its requests.
+func TestNotifierClientSignsForNotifier(t *testing.T) {
+	verified := make(chan error, 1)
+	var verifier *wakesig.Verifier
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		verified <- verifier.Verify(r, body)
+		accept(w)
+	}))
+	defer srv.Close()
+	cfg := testConfig(srv.URL)
+	clk := clock.NewFake(minute)
+	var err error
+	verifier, err = wakesig.NewVerifier(wakesig.AudienceNotifier, map[string]ed25519.PublicKey{
+		cfg.WakeSigning.KeyID: cfg.WakeSigning.PrivateKey.Public().(ed25519.PublicKey),
+	}, clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	c, err := newNotifierClient(cfg, clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Deliver(ctx, "inst/NW-42/1/primary", notify.Message{DeliveryID: 1, CaseID: "NW-42", UpdateNo: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-verified; err != nil {
+		t.Errorf("the notifier verifier rejects Watchman's request: %v", err)
 	}
 }

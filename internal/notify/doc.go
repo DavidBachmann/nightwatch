@@ -2,6 +2,9 @@
 // contract, POST /v1/deliver.
 //
 // It sends one templated message per call and reports the provider receipt.
+// Each request carries the Sprite proxy's bearer token and a request
+// signature for the notifier audience, so the notifier can check that
+// Watchman sent it.
 // Any result other than an explicit acceptance is an error, and the caller
 // treats it as an uncertain outcome. The package must never send raw event
 // data or credential values, and must never retry on its own: the outbox owns

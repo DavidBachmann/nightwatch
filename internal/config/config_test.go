@@ -1,6 +1,9 @@
 package config
 
 import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -12,9 +15,19 @@ func env(vars map[string]string) func(string) string {
 	return func(k string) string { return vars[k] }
 }
 
+// signingSeed has distinctive bytes, so a test can spot them in output.
+var signingSeed = func() []byte {
+	b := make([]byte, ed25519.SeedSize)
+	for i := range b {
+		b[i] = byte(200 + i)
+	}
+	return b
+}()
+
 var demoEnv = env(map[string]string{
 	"NIGHTWATCH_ACCESS_AUDIT_TOKEN": "source-secret",
 	"NIGHTWATCH_SPRITES_TOKEN":      "sprites-secret",
+	"NIGHTWATCH_WAKE_SIGNING_KEY":   base64.StdEncoding.EncodeToString(signingSeed),
 })
 
 func TestLoadExample(t *testing.T) {
@@ -34,16 +47,20 @@ func TestLoadExample(t *testing.T) {
 	if got := cfg.Notifier.Token; got != "sprites-secret" {
 		t.Errorf("notifier token = %q, want it read from the environment", got)
 	}
+	if ws := cfg.WakeSigning; ws.KeyID != "watchman-1" || !bytes.Equal(ws.PrivateKey, ed25519.NewKeyFromSeed(signingSeed)) {
+		t.Errorf("wake signing = key ID %q, key read: %v; want the key from the environment", ws.KeyID, ws.PrivateKey != nil)
+	}
 	b := cfg.Baselines[0]
 	if b.IntegrationRef != "analytics-sync" || b.CredentialRef != "cred-17" || b.ExpectedPerMinute != 12 ||
-		len(b.ExpectedRegions) != 1 || b.ExpectedRegions[0] != "region-1" {
+		len(b.ExpectedRegions) != 1 || b.ExpectedRegions[0] != "fly-iad" {
 		t.Errorf("baseline = %+v, want the demo baseline", b)
 	}
 }
 
 const minimal = `{
 	"sources": [{"name": "access-audit", "token_env": "NIGHTWATCH_ACCESS_AUDIT_TOKEN", "kinds": ["read.completed"]}],
-	"notifier": {"url": "http://localhost:9000", "token_env": "NIGHTWATCH_SPRITES_TOKEN", "case_link_base": "http://localhost/cases"}
+	"notifier": {"url": "http://localhost:9000", "token_env": "NIGHTWATCH_SPRITES_TOKEN", "case_link_base": "http://localhost/cases"},
+	"wake_signing": {"key_id": "watchman-1", "private_key_env": "NIGHTWATCH_WAKE_SIGNING_KEY"}
 }`
 
 func TestParseDefaults(t *testing.T) {
@@ -85,6 +102,7 @@ func TestParseRejects(t *testing.T) {
 			want: []string{
 				"environment variable NIGHTWATCH_ACCESS_AUDIT_TOKEN is unset",
 				"environment variable NIGHTWATCH_SPRITES_TOKEN is unset",
+				"environment variable NIGHTWATCH_WAKE_SIGNING_KEY is unset",
 			},
 		},
 		{
@@ -119,6 +137,8 @@ func TestParseRejects(t *testing.T) {
 				"notifier.case_link_base is required",
 				"notifier.retry_cap must be between notifier.retry_base and 1h0m0s",
 				"notifier.max_attempts must be between 1 and 100",
+				"wake_signing.key_id: wakesig: key ID must have 1 to 64 characters",
+				"wake_signing.private_key_env is required",
 			},
 		},
 		{
@@ -157,6 +177,29 @@ func TestParseRejects(t *testing.T) {
 			want:   []string{"notifier.case_link_base must not contain a query or a fragment"},
 		},
 		{
+			name:   "signing key that does not parse",
+			config: strings.Replace(minimal, `"key_id": "watchman-1"`, `"key_id": "watchman 1"`, 1),
+			env: env(map[string]string{
+				"NIGHTWATCH_ACCESS_AUDIT_TOKEN": "a",
+				"NIGHTWATCH_SPRITES_TOKEN":      "b",
+				"NIGHTWATCH_WAKE_SIGNING_KEY":   "same-token",
+			}),
+			want: []string{
+				"wake_signing.key_id: wakesig: key ID may hold only letters",
+				"wake_signing: environment variable NIGHTWATCH_WAKE_SIGNING_KEY: wakesig: private key is not standard base64",
+			},
+		},
+		{
+			name:   "signing key of the wrong length",
+			config: minimal,
+			env: env(map[string]string{
+				"NIGHTWATCH_ACCESS_AUDIT_TOKEN": "a",
+				"NIGHTWATCH_SPRITES_TOKEN":      "b",
+				"NIGHTWATCH_WAKE_SIGNING_KEY":   base64.StdEncoding.EncodeToString(signingSeed[:16]),
+			}),
+			want: []string{"private key has 16 bytes"},
+		},
+		{
 			name:   "relative case link",
 			config: strings.Replace(minimal, "http://localhost/cases", "/cases", 1),
 			env:    demoEnv,
@@ -188,9 +231,9 @@ func TestStringAndLogValueHideSecrets(t *testing.T) {
 	}
 	var logs strings.Builder
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	log.Info("config", "config", cfg, "source", cfg.Sources[0], "notifier", cfg.Notifier)
+	log.Info("config", "config", cfg, "source", cfg.Sources[0], "notifier", cfg.Notifier, "wake_signing", cfg.WakeSigning)
 	json := slog.New(slog.NewJSONHandler(&logs, nil))
-	json.Info("config", "config", cfg, "source", cfg.Sources[0], "notifier", cfg.Notifier)
+	json.Info("config", "config", cfg, "source", cfg.Sources[0], "notifier", cfg.Notifier, "wake_signing", cfg.WakeSigning)
 
 	outputs := map[string]string{
 		"String":       cfg.String(),
@@ -198,12 +241,22 @@ func TestStringAndLogValueHideSecrets(t *testing.T) {
 		"%+v":          fmt.Sprintf("%+v", cfg),
 		"%v source":    fmt.Sprintf("%v", cfg.Sources[0]),
 		"%+v notifier": fmt.Sprintf("%+v", cfg.Notifier),
+		"%+v signing":  fmt.Sprintf("%+v", cfg.WakeSigning),
+		"%#v":          fmt.Sprintf("%#v", cfg),
+		"%#v source":   fmt.Sprintf("%#v", cfg.Sources[0]),
+		"%#v notifier": fmt.Sprintf("%#v", cfg.Notifier),
+		"%#v signing":  fmt.Sprintf("%#v", cfg.WakeSigning),
 		"slog":         logs.String(),
 	}
+	seedText := base64.StdEncoding.EncodeToString(signingSeed)
 	for name, out := range outputs {
-		if strings.Contains(out, "source-secret") || strings.Contains(out, "sprites-secret") {
+		if strings.Contains(out, "source-secret") || strings.Contains(out, "sprites-secret") ||
+			strings.Contains(out, seedText) || strings.Contains(out, "200 201 202") || strings.Contains(out, "c8c9ca") {
 			t.Errorf("%s shows a secret: %s", name, out)
 		}
+	}
+	if !strings.Contains(cfg.WakeSigning.String(), "NIGHTWATCH_WAKE_SIGNING_KEY") {
+		t.Errorf("WakeSigning.String() lost the variable name: %s", cfg.WakeSigning)
 	}
 	if !strings.Contains(cfg.String(), `"lateness":"10s"`) || !strings.Contains(cfg.String(), "NIGHTWATCH_SPRITES_TOKEN") {
 		t.Errorf("String() lost non-secret settings: %s", cfg.String())

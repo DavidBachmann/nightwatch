@@ -2,6 +2,7 @@ package config
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
+	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
 // Config is the Watchman configuration. Fields tagged `json:"-"` hold secrets
@@ -21,13 +23,14 @@ type Config struct {
 	ListenAddr   string `json:"listen_addr"`
 	DatabasePath string `json:"database_path"`
 	// CaseIDStart is the number of the first incident, as in NW-42.
-	CaseIDStart      int        `json:"case_id_start"`
-	Lateness         Duration   `json:"lateness"`
-	EvaluateInterval Duration   `json:"evaluate_interval"`
-	DeliverInterval  Duration   `json:"deliver_interval"`
-	Sources          []Source   `json:"sources"`
-	Baselines        []Baseline `json:"baselines"`
-	Notifier         Notifier   `json:"notifier"`
+	CaseIDStart      int         `json:"case_id_start"`
+	Lateness         Duration    `json:"lateness"`
+	EvaluateInterval Duration    `json:"evaluate_interval"`
+	DeliverInterval  Duration    `json:"deliver_interval"`
+	Sources          []Source    `json:"sources"`
+	Baselines        []Baseline  `json:"baselines"`
+	Notifier         Notifier    `json:"notifier"`
+	WakeSigning      WakeSigning `json:"wake_signing"`
 }
 
 // Source is an approved collector.
@@ -72,6 +75,15 @@ type Notifier struct {
 	MaxAttempts  int      `json:"max_attempts"`
 }
 
+// WakeSigning is the key that signs every request to a Sprite. The Sprites
+// hold the matching public key under the same key ID.
+type WakeSigning struct {
+	KeyID string `json:"key_id"`
+	// PrivateKeyEnv names the variable that holds the base64 Ed25519 seed.
+	PrivateKeyEnv string             `json:"private_key_env"`
+	PrivateKey    ed25519.PrivateKey `json:"-"`
+}
+
 // Duration is a time.Duration written in JSON as a string such as "10s".
 type Duration time.Duration
 
@@ -106,11 +118,17 @@ func (d Duration) MarshalJSON() ([]byte, error) {
 // fields carry the json:"-" tag.
 func (c Config) String() string { return redactedJSON(c) }
 
+// GoString makes %#v print the redacted JSON too.
+func (c Config) GoString() string { return c.String() }
+
 // LogValue keeps secrets out of logs.
 func (c Config) LogValue() slog.Value { return slog.StringValue(c.String()) }
 
 // String returns the source as JSON without its token.
 func (s Source) String() string { return redactedJSON(s) }
+
+// GoString makes %#v print the redacted JSON too.
+func (s Source) GoString() string { return s.String() }
 
 // LogValue keeps the token out of logs.
 func (s Source) LogValue() slog.Value { return slog.StringValue(s.String()) }
@@ -118,8 +136,20 @@ func (s Source) LogValue() slog.Value { return slog.StringValue(s.String()) }
 // String returns the notifier settings as JSON without the token.
 func (n Notifier) String() string { return redactedJSON(n) }
 
+// GoString makes %#v print the redacted JSON too.
+func (n Notifier) GoString() string { return n.String() }
+
 // LogValue keeps the token out of logs.
 func (n Notifier) LogValue() slog.Value { return slog.StringValue(n.String()) }
+
+// String returns the signing settings as JSON without the private key.
+func (w WakeSigning) String() string { return redactedJSON(w) }
+
+// GoString makes %#v print the redacted JSON too.
+func (w WakeSigning) GoString() string { return w.String() }
+
+// LogValue keeps the private key out of logs.
+func (w WakeSigning) LogValue() slog.Value { return slog.StringValue(w.String()) }
 
 func redactedJSON(v any) string {
 	b, err := json.Marshal(v)
@@ -178,7 +208,13 @@ func parse(data []byte, getenv func(string) string) (Config, error) {
 		cfg.Notifier.Token = getenv(cfg.Notifier.TokenEnv)
 	}
 
-	if problems := cfg.validate(); len(problems) > 0 {
+	problems := cfg.validate()
+	if key, err := readSigningKey(cfg.WakeSigning.PrivateKeyEnv, getenv); err != nil {
+		problems = append(problems, err)
+	} else {
+		cfg.WakeSigning.PrivateKey = key
+	}
+	if len(problems) > 0 {
 		return Config{}, fmt.Errorf("invalid config:\n%w", errors.Join(problems...))
 	}
 	return cfg, nil
@@ -285,7 +321,28 @@ func (c Config) validate() []error {
 	if n.MaxAttempts < 1 || n.MaxAttempts > maxAttempts {
 		add("notifier.max_attempts must be between 1 and %d", maxAttempts)
 	}
+
+	if err := wakesig.CheckKeyID(c.WakeSigning.KeyID); err != nil {
+		add("wake_signing.key_id: %w", err)
+	}
 	return problems
+}
+
+// readSigningKey reads and parses the signing key. Its errors name the
+// variable and never the value.
+func readSigningKey(env string, getenv func(string) string) (ed25519.PrivateKey, error) {
+	if env == "" {
+		return nil, errors.New("wake_signing.private_key_env is required")
+	}
+	raw := getenv(env)
+	if raw == "" {
+		return nil, fmt.Errorf("wake_signing: environment variable %s is unset or empty", env)
+	}
+	key, err := wakesig.ParsePrivateKey(raw)
+	if err != nil {
+		return nil, fmt.Errorf("wake_signing: environment variable %s: %w", env, err)
+	}
+	return key, nil
 }
 
 // checkBaseURL accepts an absolute http or https URL without credentials,
