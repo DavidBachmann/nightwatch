@@ -1,7 +1,7 @@
 # Shared steps of scripts/demo-attack.sh and scripts/demo-control.sh.
 # Source this file; do not run it.
 #
-# Both runs send the same traffic: three crawl shards in ams, sin and gru
+# Both runs send the same traffic: three crawl shards in fra, sin and gru
 # that read every page of the demo API inside one UTC minute, plus a few
 # retries. The shards run as short-lived Machines in the <prefix>-demo-crawl
 # app, whose only secret is the integration credential, from the image of the
@@ -32,7 +32,7 @@ demo_app=$prefix-demo
 sync_app=$prefix-demo-sync
 watchman_app=$prefix-watchman
 target=https://$prefix-demo.fly.dev
-regions="ams sin gru"
+regions="fra sin gru"
 # 843 pages and 4 retries make 847 requests, the number in the README.
 retries=${NIGHTWATCH_DEMO_RETRIES:-4}
 whole_number NIGHTWATCH_DEMO_RETRIES "$retries" 0

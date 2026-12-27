@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run the attack half of the demo. The script loads the provider advisory,
-# then crawls the demo API from ams, sin and gru with the integration
+# then crawls the demo API from fra, sin and gru with the integration
 # credential, all in the same UTC minute, as someone with a leaked credential
 # would. No approved job explains that traffic, so Watchman pages and the
 # investigator should report suspected misuse.

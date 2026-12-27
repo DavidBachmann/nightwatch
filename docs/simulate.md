@@ -19,7 +19,7 @@ Each scenario starts a fresh installation in a temporary directory, with new key
 
 Every service listens on a loopback address and checks the same signatures and tokens as in production. The command removes the directory when the scenario ends.
 
-The traffic is one minute of the live demo, three minutes in the past, so Watchman closes the window at once. The approved sync job makes 12 requests and the scheduler signs a receipt for them. A crawl from fly-ams, fly-sin and fly-gru makes 847 requests: it reads all 84,291 records and reads 4 pages twice. The fictional provider advisory overlaps the minute. The events reach Watchman, and the response receipts and scheduler receipts reach the evidence service, through their real HTTP APIs.
+The traffic is one minute of the live demo, three minutes in the past, so Watchman closes the window at once. The approved sync job makes 12 requests and the scheduler signs a receipt for them. A crawl from fly-fra, fly-sin and fly-gru makes 847 requests: it reads all 84,291 records and reads 4 pages twice. The fictional provider advisory overlaps the minute. The events reach Watchman, and the response receipts and scheduler receipts reach the evidence service, through their real HTTP APIs.
 
 ## Checks on every run
 
