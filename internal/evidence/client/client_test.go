@@ -1,0 +1,264 @@
+package client
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+// stub serves one handler and records what reached it.
+func stub(t *testing.T, h http.HandlerFunc) *httptest.Server {
+	t.Helper()
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newClient(t *testing.T, base string, edit ...func(*Config)) *Client {
+	t.Helper()
+	cfg := Config{BaseURL: base}
+	for _, e := range edit {
+		e(&cfg)
+	}
+	c, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+const envelopeOK = `{"status":"ok","evidence_id":"E6","collected_at":"2026-12-27T03:43:12Z","coverage":"complete","truncated":false,
+	"data":{"matched_requests":12,"unmatched_requests":847,"coverage":"complete","job_refs":["J1"]},"gaps":[],"error_code":""}`
+
+func TestToolSendsGrantAndDecodesEnvelope(t *testing.T) {
+	var got struct {
+		path, auth, contentType string
+		body                    map[string]json.RawMessage
+	}
+	srv := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		got.path, got.auth, got.contentType = r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("Content-Type")
+		json.NewDecoder(r.Body).Decode(&got.body)
+		io.WriteString(w, envelopeOK)
+	})
+	c := newClient(t, srv.URL+"/").WithToken("grant-token")
+	env, err := c.Tool(context.Background(), "match_jobs", "NW-42", json.RawMessage(`{"window_start":"2026-12-27T03:41:00Z"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.path != "/v1/tools/match_jobs" || got.auth != "Bearer grant-token" || got.contentType != "application/json" {
+		t.Errorf("request = %+v", got)
+	}
+	if string(got.body["case_id"]) != `"NW-42"` || string(got.body["args"]) != `{"window_start":"2026-12-27T03:41:00Z"}` {
+		t.Errorf("body = %s %s", got.body["case_id"], got.body["args"])
+	}
+	if env.Status != "ok" || env.EvidenceID != "E6" || env.Coverage != "complete" ||
+		!env.CollectedAt.Equal(time.Date(2026, 12, 27, 3, 43, 12, 0, time.UTC)) || !strings.Contains(string(env.Data), `"job_refs":["J1"]`) {
+		t.Errorf("envelope = %+v", env)
+	}
+}
+
+func TestToolSendsEmptyArgsAsObject(t *testing.T) {
+	var args string
+	srv := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		json.NewDecoder(r.Body).Decode(&body)
+		args = string(body["args"])
+		io.WriteString(w, envelopeOK)
+	})
+	if _, err := newClient(t, srv.URL).Tool(context.Background(), "get_identity_history", "NW-42", nil); err != nil {
+		t.Fatal(err)
+	}
+	if args != "{}" {
+		t.Errorf("args = %s, want {}", args)
+	}
+}
+
+func TestToolReturnsEnvelopeForRefusals(t *testing.T) {
+	srv := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		io.WriteString(w, `{"status":"denied","evidence_id":"E7","coverage":"not_applicable","data":{},
+			"gaps":[{"code":"tool_not_granted","detail":"The grant does not allow this tool."}],"error_code":"tool_not_granted"}`)
+	})
+	env, err := newClient(t, srv.URL).Tool(context.Background(), "get_deployment", "NW-42", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if env.Status != "denied" || env.ErrorCode != "tool_not_granted" || len(env.Gaps) != 1 || env.Gaps[0].Code != "tool_not_granted" {
+		t.Errorf("envelope = %+v", env)
+	}
+}
+
+func TestToolRejectsResponsesThatAreNotEnvelopes(t *testing.T) {
+	for name, h := range map[string]http.HandlerFunc{
+		"error body": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+			io.WriteString(w, `{"error":"missing token","code":"unauthenticated"}`)
+		},
+		"not JSON": func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			io.WriteString(w, `<html>bad gateway</html>`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := stub(t, h)
+			_, err := newClient(t, srv.URL).Tool(context.Background(), "match_jobs", "NW-42", nil)
+			var se *StatusError
+			if !errors.As(err, &se) {
+				t.Fatalf("err = %v, want *StatusError", err)
+			}
+		})
+	}
+}
+
+func TestNeverFollowsRedirects(t *testing.T) {
+	var followed atomic.Bool
+	target := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		followed.Store(true)
+		io.WriteString(w, envelopeOK)
+	})
+	srv := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL+"/v1/tools/match_jobs", http.StatusTemporaryRedirect)
+	})
+	_, err := newClient(t, srv.URL).WithToken("grant").Tool(context.Background(), "match_jobs", "NW-42", nil)
+	var se *StatusError
+	if !errors.As(err, &se) || se.StatusCode != http.StatusTemporaryRedirect {
+		t.Fatalf("err = %v, want a redirect StatusError", err)
+	}
+	if followed.Load() {
+		t.Error("the client followed the redirect")
+	}
+}
+
+func TestBoundsTheResponseBody(t *testing.T) {
+	srv := stub(t, func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"status":"ok","data":"`+strings.Repeat("x", 2048)+`"}`)
+	})
+	c := newClient(t, srv.URL, func(c *Config) { c.MaxResponseBytes = 1024 })
+	if _, err := c.Tool(context.Background(), "match_jobs", "NW-42", nil); err == nil || !strings.Contains(err.Error(), "larger than 1024 bytes") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestTimesOutEachCall(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	t.Cleanup(srv.Close)
+	t.Cleanup(func() { close(release) })
+	c := newClient(t, srv.URL, func(c *Config) { c.Timeout = 50 * time.Millisecond })
+	start := time.Now()
+	_, err := c.Tool(context.Background(), "match_jobs", "NW-42", nil)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want a deadline error", err)
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("call took %s", d)
+	}
+}
+
+func TestRejectsBadInputBeforeAnyRequest(t *testing.T) {
+	var calls atomic.Int32
+	srv := stub(t, func(w http.ResponseWriter, _ *http.Request) { calls.Add(1) })
+	c := newClient(t, srv.URL)
+	ctx := context.Background()
+	if _, err := c.Tool(ctx, "../operator", "NW-42", nil); err == nil {
+		t.Error("a bad tool name passed")
+	}
+	if _, err := c.Tool(ctx, "match_jobs", "NW-42/../x", nil); err == nil {
+		t.Error("a bad case ID passed")
+	}
+	if _, err := c.Tool(ctx, "match_jobs", "NW-42", json.RawMessage(`{"a":`)); err == nil {
+		t.Error("invalid args passed")
+	}
+	if _, err := c.Evidence(ctx, "?x"); err == nil {
+		t.Error("a bad case ID passed Evidence")
+	}
+	if calls.Load() != 0 {
+		t.Errorf("%d requests reached the server", calls.Load())
+	}
+}
+
+func TestNewChecksTheBaseURL(t *testing.T) {
+	for _, raw := range []string{"", "nightwatch-evidence.internal:8080", "ftp://host", "http://user:pw@host", "http://host?x=1", "http://host#f"} {
+		if _, err := New(Config{BaseURL: raw}); err == nil {
+			t.Errorf("New(%q) succeeded", raw)
+		}
+	}
+	if _, err := New(Config{BaseURL: "http://nightwatch-evidence.internal:8080"}); err != nil {
+		t.Errorf("New with the evidence URL: %v", err)
+	}
+}
+
+func TestDefaultTransportUsesNoProxy(t *testing.T) {
+	c := newClient(t, "http://nightwatch-evidence.internal:8080")
+	tr, ok := c.http.Transport.(*http.Transport)
+	if !ok || tr.Proxy != nil {
+		t.Fatalf("transport = %T with proxy set", c.http.Transport)
+	}
+}
+
+func TestSignalPostsAndReturnsEvidenceID(t *testing.T) {
+	var got Signal
+	var path, auth string
+	srv := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		path, auth = r.URL.Path, r.Header.Get("Authorization")
+		json.NewDecoder(r.Body).Decode(&got)
+		io.WriteString(w, `{"evidence_id":"E1"}`)
+	})
+	start := time.Date(2026, 12, 27, 3, 41, 0, 0, time.UTC)
+	sig := Signal{Code: "integration_read_surge", Service: "analytics", Environment: "demo",
+		IntegrationRef: "analytics-sync", CredentialRef: "cred-17", WindowStart: start, WindowEnd: start.Add(time.Minute),
+		ObservedRequests: 859, ExpectedRequests: 12, RegionsObserved: 4, RegionsExpected: 1}
+	id, err := newClient(t, srv.URL).WithToken("watchman-token").Signal(context.Background(), "NW-42", sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "E1" || path != "/v1/cases/NW-42/signals" || auth != "Bearer watchman-token" || got != sig {
+		t.Errorf("id %s, path %s, auth %s, body %+v", id, path, auth, got)
+	}
+}
+
+func TestSignalReturnsServiceErrorCode(t *testing.T) {
+	srv := stub(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		io.WriteString(w, `{"error":"the case already has a different signal","code":"signal_conflict"}`)
+	})
+	_, err := newClient(t, srv.URL).Signal(context.Background(), "NW-42", Signal{})
+	var se *StatusError
+	if !errors.As(err, &se) || se.StatusCode != http.StatusConflict || se.Code != "signal_conflict" {
+		t.Fatalf("err = %v", err)
+	}
+	if strings.Contains(err.Error(), "different signal") {
+		t.Errorf("error carries the service message: %v", err)
+	}
+}
+
+func TestEvidenceListsRows(t *testing.T) {
+	srv := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/cases/NW-42/evidence" {
+			t.Errorf("request %s %s", r.Method, r.URL.Path)
+		}
+		io.WriteString(w, `{"case_id":"NW-42","evidence":[
+			{"case_id":"NW-42","evidence_id":"E1","kind":"signal","status":"ok","gaps":[],"strict":{},"operator":{"signal":{}}},
+			{"case_id":"NW-42","evidence_id":"E2","kind":"tool","tool":"match_jobs","status":"ok","gaps":[],"strict":{"matched_requests":12},"operator":{"jobs":[]}}]}`)
+	})
+	rows, err := newClient(t, srv.URL).WithToken("watchman-token").Evidence(context.Background(), "NW-42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 || rows[1].Tool != "match_jobs" || string(rows[1].Strict) != `{"matched_requests":12}` {
+		t.Errorf("rows = %+v", rows)
+	}
+}

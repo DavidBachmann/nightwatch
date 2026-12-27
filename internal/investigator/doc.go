@@ -1,0 +1,48 @@
+// Package investigator is the service that runs on the investigator Sprite.
+//
+// Watchman wakes it with a signed POST /v1/jobs/run and keeps the request
+// open while the job runs, which keeps the Sprite awake. The service checks
+// the wake signature headers before it reads the body, then the signature
+// over the body, then runs the job's recipe:
+//
+//   - integration-activity.v1 (the Expert) lets a model choose evidence
+//     queries within fixed limits: five model calls, twelve tool calls, the
+//     job deadline and a cost cap. The model must gather match_jobs,
+//     summarize_exposure and check_advisory for the signal window before
+//     submit_report, and the report must pass report.Validate. One repair
+//     round is allowed.
+//   - integration-triage.v1 (the Guard) lets a smaller model make one
+//     evidence query and submit a triage.
+//
+// Facts come from report.BuildFacts, the same function Watchman uses. A
+// result for a window other than the signal window stays citable, but it is
+// never a fact, so a narrow or empty window cannot decide the case.
+//
+// Every evidence result is filtered again through a per-tool allowlist before
+// it reaches the model. When the model fails, runs out of budget, calls or
+// time, or submits two invalid reports, the Expert gathers the missing
+// signal-window evidence itself and returns report.Deterministic with status
+// needs_human. When the model connector is not connected, every job runs
+// that way.
+//
+// The cost cap applies per job. It reserves each call's highest possible
+// cost before the call, including a configured fallback model. A monthly
+// cap across jobs is future work.
+//
+// The state directory holds two files of JSON lines: the accepted wake
+// nonces, so a replayed request fails after a restart too, and the finished
+// job results for 24 hours, so Watchman's retry of a job ID gets the same
+// answer after the Sprite restarts its services on a wake. A job that was
+// running when the process died runs again on retry. Without a working
+// state directory the service does not start, and a nonce that cannot be
+// written refuses the request with 503.
+//
+// Routes:
+//
+//	POST /v1/jobs/run  run one job and return its result
+//	GET  /healthz      report whether a model is connected
+//
+// The service holds no secrets. It must never send model reasoning, prompts,
+// model error text or evidence data to a log or to the trace, act on
+// anything it finds, or return a model report that failed validation.
+package investigator

@@ -1,0 +1,328 @@
+package client
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// DefaultTimeout bounds one call. The evidence service bounds its own work
+// per tool call by the same amount.
+const DefaultTimeout = 10 * time.Second
+
+// DefaultMaxResponseBytes bounds the response body that the client reads.
+const DefaultMaxResponseBytes = 4 << 20
+
+var (
+	toolNamePattern  = regexp.MustCompile(`^[a-z_]{1,64}$`)
+	errorCodePattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
+	caseIDPattern    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
+)
+
+// Config configures a Client.
+type Config struct {
+	// BaseURL is the evidence service, such as
+	// http://nightwatch-evidence.internal:8080.
+	BaseURL string
+	// HTTPClient sends the requests. Nil means a client whose transport
+	// uses no proxy. The client never follows redirects, whatever this
+	// client's policy is.
+	HTTPClient *http.Client
+	// Timeout bounds one call. Zero means DefaultTimeout.
+	Timeout time.Duration
+	// MaxResponseBytes bounds one response body. Zero means
+	// DefaultMaxResponseBytes.
+	MaxResponseBytes int64
+}
+
+// Client calls the evidence service. It is safe for concurrent use.
+type Client struct {
+	base    string
+	token   string
+	http    *http.Client
+	timeout time.Duration
+	maxBody int64
+}
+
+// New checks cfg and returns a client without a token. Use WithToken to add
+// one.
+func New(cfg Config) (*Client, error) {
+	if err := checkBaseURL(cfg.BaseURL); err != nil {
+		return nil, fmt.Errorf("evidence client: base URL %w", err)
+	}
+	hc := &http.Client{Transport: directTransport()}
+	if cfg.HTTPClient != nil {
+		copied := *cfg.HTTPClient
+		hc = &copied
+	}
+	// A redirect would send the bearer token's request to another URL.
+	hc.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+
+	c := &Client{
+		base:    strings.TrimSuffix(cfg.BaseURL, "/"),
+		http:    hc,
+		timeout: cfg.Timeout,
+		maxBody: cfg.MaxResponseBytes,
+	}
+	if c.timeout <= 0 {
+		c.timeout = DefaultTimeout
+	}
+	if c.maxBody <= 0 {
+		c.maxBody = DefaultMaxResponseBytes
+	}
+	return c, nil
+}
+
+// directTransport is a copy of the default transport without a proxy.
+func directTransport() *http.Transport {
+	t := &http.Transport{}
+	if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+		t = dt.Clone()
+	}
+	t.Proxy = nil
+	return t
+}
+
+// WithToken returns a copy of c that sends token as its bearer token: a case
+// grant for Tool, or the Watchman token for Signal and Evidence.
+func (c *Client) WithToken(token string) *Client {
+	copied := *c
+	copied.token = token
+	return &copied
+}
+
+// Envelope is the evidence service's answer to every tool call.
+type Envelope struct {
+	// Status is ok, missing, denied, ambiguous, timeout or invalid.
+	Status string `json:"status"`
+	// EvidenceID is empty when the service could not tie the call to a case.
+	EvidenceID  string          `json:"evidence_id"`
+	CollectedAt time.Time       `json:"collected_at"`
+	Coverage    string          `json:"coverage"`
+	Truncated   bool            `json:"truncated"`
+	Data        json.RawMessage `json:"data"`
+	Gaps        []Gap           `json:"gaps"`
+	ErrorCode   string          `json:"error_code"`
+}
+
+// Gap names evidence that a result lacks. Detail is the service's fixed text
+// for Code.
+type Gap struct {
+	Code   string `json:"code"`
+	Detail string `json:"detail"`
+}
+
+// StatusError is an HTTP response the client cannot use: an error from an
+// ingest or operator route, a redirect, or a tool response that is not an
+// envelope. Code is the service's error code when it sent one.
+type StatusError struct {
+	StatusCode int
+	Code       string
+}
+
+func (e *StatusError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("evidence service answered HTTP %d (%s)", e.StatusCode, e.Code)
+	}
+	return fmt.Sprintf("evidence service answered HTTP %d", e.StatusCode)
+}
+
+// Tool calls one tool for a case. It returns the envelope whenever the
+// service sends one, whatever the HTTP status, because a denied or invalid
+// call is still an answer. An error means no envelope arrived.
+func (c *Client) Tool(ctx context.Context, name, caseID string, args json.RawMessage) (Envelope, error) {
+	if !toolNamePattern.MatchString(name) {
+		return Envelope{}, errors.New("evidence client: tool name must be 1 to 64 lowercase letters or '_'")
+	}
+	if err := checkCaseID(caseID); err != nil {
+		return Envelope{}, err
+	}
+	if len(args) == 0 {
+		args = json.RawMessage(`{}`)
+	}
+	body, err := json.Marshal(struct {
+		CaseID string          `json:"case_id"`
+		Args   json.RawMessage `json:"args"`
+	}{caseID, args})
+	if err != nil {
+		return Envelope{}, fmt.Errorf("evidence client: encode %s args: %w", name, err)
+	}
+	status, raw, err := c.do(ctx, http.MethodPost, "/v1/tools/"+name, body)
+	if err != nil {
+		return Envelope{}, err
+	}
+	var env Envelope
+	if err := json.Unmarshal(raw, &env); err != nil || env.Status == "" {
+		return Envelope{}, &StatusError{StatusCode: status}
+	}
+	return env, nil
+}
+
+// Signal is the body of POST /v1/cases/{case_id}/signals: the window that
+// opened a case.
+type Signal struct {
+	Code             string    `json:"code"`
+	Service          string    `json:"service"`
+	Environment      string    `json:"environment"`
+	IntegrationRef   string    `json:"integration_ref"`
+	CredentialRef    string    `json:"credential_ref"`
+	WindowStart      time.Time `json:"window_start"`
+	WindowEnd        time.Time `json:"window_end"`
+	ObservedRequests int       `json:"observed_requests"`
+	ExpectedRequests int       `json:"expected_requests"`
+	RegionsObserved  int       `json:"regions_observed"`
+	RegionsExpected  int       `json:"regions_expected"`
+}
+
+// Signal registers a case signal and returns its evidence ID. The first
+// signal of a case is E1. Posting the same signal again returns its ID.
+func (c *Client) Signal(ctx context.Context, caseID string, s Signal) (string, error) {
+	if err := checkCaseID(caseID); err != nil {
+		return "", err
+	}
+	body, err := json.Marshal(s)
+	if err != nil {
+		return "", fmt.Errorf("evidence client: encode signal: %w", err)
+	}
+	var out struct {
+		EvidenceID string `json:"evidence_id"`
+	}
+	if err := c.call(ctx, http.MethodPost, "/v1/cases/"+caseID+"/signals", body, &out); err != nil {
+		return "", err
+	}
+	if out.EvidenceID == "" {
+		return "", errors.New("evidence client: signal response has no evidence_id")
+	}
+	return out.EvidenceID, nil
+}
+
+// OperatorEvidence is one evidence row as Watchman sees it: the strict
+// projection that the investigator got and the operator projection beside
+// it.
+type OperatorEvidence struct {
+	CaseID      string          `json:"case_id"`
+	EvidenceID  string          `json:"evidence_id"`
+	Kind        string          `json:"kind"`
+	Tool        string          `json:"tool"`
+	Status      string          `json:"status"`
+	Coverage    string          `json:"coverage"`
+	Truncated   bool            `json:"truncated"`
+	ErrorCode   string          `json:"error_code"`
+	Gaps        []Gap           `json:"gaps"`
+	CollectedAt time.Time       `json:"collected_at"`
+	GrantJTI    string          `json:"grant_jti"`
+	Request     json.RawMessage `json:"request"`
+	Strict      json.RawMessage `json:"strict"`
+	Operator    json.RawMessage `json:"operator"`
+}
+
+// Evidence returns every evidence row of a case in order.
+func (c *Client) Evidence(ctx context.Context, caseID string) ([]OperatorEvidence, error) {
+	if err := checkCaseID(caseID); err != nil {
+		return nil, err
+	}
+	var out struct {
+		Evidence []OperatorEvidence `json:"evidence"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/v1/cases/"+caseID+"/evidence", nil, &out); err != nil {
+		return nil, err
+	}
+	return out.Evidence, nil
+}
+
+// call sends a request to an ingest or operator route and decodes a 200
+// answer into dst. Other statuses become a *StatusError with the service's
+// error code; its message is dropped, because it may quote the request.
+func (c *Client) call(ctx context.Context, method, path string, body []byte, dst any) error {
+	status, raw, err := c.do(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		var e struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		if !errorCodePattern.MatchString(e.Code) {
+			e.Code = ""
+		}
+		return &StatusError{StatusCode: status, Code: e.Code}
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return fmt.Errorf("evidence client: decode %s response: %w", path, err)
+	}
+	return nil
+}
+
+// do sends one request and returns the status and the body. A redirect is a
+// *StatusError.
+func (c *Client) do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	var r io.Reader
+	if body != nil {
+		r = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, r)
+	if err != nil {
+		return 0, nil, fmt.Errorf("evidence client: build request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return 0, nil, fmt.Errorf("evidence client: %s %s: %w", method, path, err)
+	}
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, c.maxBody+1))
+	if err != nil {
+		return 0, nil, fmt.Errorf("evidence client: read %s response: %w", path, err)
+	}
+	if int64(len(raw)) > c.maxBody {
+		return 0, nil, fmt.Errorf("evidence client: %s response is larger than %d bytes", path, c.maxBody)
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return 0, nil, &StatusError{StatusCode: resp.StatusCode}
+	}
+	return resp.StatusCode, raw, nil
+}
+
+func checkCaseID(id string) error {
+	if !caseIDPattern.MatchString(id) {
+		return errors.New("evidence client: case ID must be 1 to 64 letters, digits, '-' or '_'")
+	}
+	return nil
+}
+
+// checkBaseURL accepts an absolute http or https URL without credentials,
+// query or fragment.
+func checkBaseURL(raw string) error {
+	if raw == "" {
+		return errors.New("is required")
+	}
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil:
+		return errors.New("does not parse")
+	case u.Scheme != "http" && u.Scheme != "https", u.Host == "":
+		return fmt.Errorf("%q must be an absolute http or https URL", raw)
+	case u.User != nil:
+		return errors.New("must not hold credentials")
+	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+		return fmt.Errorf("%q must not have a query or fragment", raw)
+	}
+	return nil
+}

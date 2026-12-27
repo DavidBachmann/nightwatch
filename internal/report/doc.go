@@ -1,0 +1,42 @@
+// Package report defines the investigation report and the Guard triage, and
+// the rules that every report must pass before it reaches an operator.
+//
+// BuildFacts decides what a case's evidence establishes. A result becomes a
+// fact only when its status is ok and, for a tool with a window, its window
+// equals the signal window. The investigator and Watchman both call it, so
+// both judge a report against the same facts.
+//
+// Validate checks a report against those facts and returns every problem it
+// finds, so a model can repair them all in one round. It checks citations,
+// lengths and characters, that attribution repeats the match_jobs result,
+// and that the assessment and the recommended action fit the facts:
+//
+//   - Complete coverage with unmatched requests allows suspected_misuse or
+//     insufficient_evidence. Complete coverage without unmatched requests
+//     allows attributed_to_approved_job, no_issue_observed or
+//     insufficient_evidence. Partial, none or unknown coverage allows
+//     insufficient_evidence or suspected_misuse. A signal that counted
+//     requests while the evidence shows none allows only
+//     insufficient_evidence.
+//   - suspected_misuse and insufficient_evidence call for
+//     review_suspension_and_rotation or preserve_evidence_and_escalate.
+//     attributed_to_approved_job and no_issue_observed call for
+//     review_provider_guidance unless the advisory check found that no
+//     advisory applies; then attributed_to_approved_job may also observe,
+//     and no_issue_observed must observe.
+//
+// No text may claim proof. Every free-text field of a report and a triage
+// fails when it holds "confirmed", "proven", "proves" or "proof" as a whole
+// word in any letter case, unless the word right before it is "not" or
+// "no". So "not confirmed", "no proof" and "unconfirmed" pass, and "breach
+// confirmed" fails. No assessment value claims confirmed theft either.
+//
+// Deterministic builds a report from the facts alone with fixed templates.
+// The investigator uses it when the model fails. It takes the cautious
+// choice wherever the facts leave room, and it always passes Validate when
+// the facts include the signal.
+//
+// The package performs no I/O and holds no state. It must never accept a
+// report that cites evidence the case does not hold, or a report whose
+// attribution differs from the match_jobs result for the signal window.
+package report

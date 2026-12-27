@@ -1,0 +1,302 @@
+package investigator
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+
+	"github.com/DavidBachmann/nightwatch/internal/model"
+	"github.com/DavidBachmann/nightwatch/internal/report"
+)
+
+// The reasons a job falls back, as the trace names them.
+const (
+	reasonNotConnected   = "model_not_connected"
+	reasonModelError     = "model_error"
+	reasonModelStopped   = "model_stopped"
+	reasonBudget         = "budget"
+	reasonModelCallLimit = "model_call_limit"
+	reasonToolCallLimit  = "tool_call_limit"
+	reasonDeadline       = "deadline"
+	reasonValidation     = "validation_failed"
+)
+
+// modelLoop lets the model gather evidence and submit its answer within the
+// recipe's limits. It returns "" when a submission was accepted, and
+// otherwise the reason it stopped.
+func (j *jobRun) modelLoop(ctx context.Context) string {
+	if j.s.provider == nil {
+		return reasonNotConnected
+	}
+	signal, err := json.Marshal(struct {
+		CaseID string `json:"case_id"`
+		Signal Signal `json:"signal"`
+	}{j.job.CaseID, j.job.Signal})
+	if err != nil {
+		return reasonModelError
+	}
+	msgs := []model.Message{{Role: model.RoleUser, Parts: []model.Part{model.Text{Text: string(signal)}}}}
+	tools := j.recipe.modelTools()
+
+	for {
+		if ctx.Err() != nil {
+			return reasonDeadline
+		}
+		if j.usage.ModelCalls >= j.recipe.maxModelCalls {
+			return reasonModelCallLimit
+		}
+		req := model.Request{
+			Model:           j.modelID,
+			System:          j.recipe.system,
+			Messages:        msgs,
+			Tools:           tools,
+			MaxOutputTokens: j.recipe.maxOutputTokens,
+		}
+		reserved := j.reserve(req)
+		if j.spent+reserved > j.costCap {
+			return reasonBudget
+		}
+		j.usage.ModelCalls++
+		resp, err := j.s.provider.Complete(ctx, req)
+		j.settle(resp, err, reserved)
+		j.traceModel(resp, err)
+		if err != nil {
+			if ctx.Err() != nil {
+				return reasonDeadline
+			}
+			// Only the kind and the status reach the log: a provider message
+			// can quote a refusal or the prompt.
+			attrs := []any{"job_id", j.job.JobID, "model", j.modelID, "error_kind", errorKind(err)}
+			var me *model.Error
+			if errors.As(err, &me) && me.StatusCode != 0 {
+				attrs = append(attrs, "status_code", me.StatusCode)
+			}
+			j.s.log.Warn("model call failed", attrs...)
+			return reasonModelError
+		}
+		// Replay goes back unchanged inside this turn, so a provider can
+		// check its signed reasoning blocks.
+		turn, err := resp.AssistantMessage()
+		if err != nil {
+			return reasonModelError
+		}
+		msgs = append(msgs, turn)
+
+		switch {
+		case resp.StopReason == model.StopEndTurn && len(resp.ToolCalls) == 0:
+			msgs = append(msgs, model.Message{Role: model.RoleUser, Parts: []model.Part{
+				model.Text{Text: fmt.Sprintf("Call %s now.", j.recipe.terminal.Name)},
+			}})
+			continue
+		case resp.StopReason != model.StopToolUse || len(resp.ToolCalls) == 0:
+			return reasonModelStopped
+		}
+
+		parts, stop := j.runTurn(ctx, resp.ToolCalls)
+		if j.accepted() {
+			return ""
+		}
+		if stop != "" {
+			return stop
+		}
+		msgs = append(msgs, model.Message{Role: model.RoleUser, Parts: parts})
+	}
+}
+
+// runTurn answers every tool call of one model turn, in call order. Evidence
+// calls run at once; the terminal tool runs after them. It returns a reason
+// when the job must stop.
+func (j *jobRun) runTurn(ctx context.Context, calls []model.ToolCall) ([]model.Part, string) {
+	parts := make([]model.Part, len(calls))
+	var pending []pendingCall
+	var terminals []int
+	attempted, overLimit := 0, 0
+	rejected := map[string]int{}
+	for i, c := range calls {
+		if c.Name == j.recipe.terminal.Name {
+			terminals = append(terminals, i)
+			continue
+		}
+		attempted++
+		if j.modelToolCalls >= j.recipe.maxToolCalls {
+			overLimit++
+			rejected["tool_call_limit"]++
+			parts[i] = errorResult(c.ID, "tool_call_limit",
+				fmt.Sprintf("This job has used all %d tool calls. Call %s now.", j.recipe.maxToolCalls, j.recipe.terminal.Name))
+			continue
+		}
+		j.modelToolCalls++
+		if !j.recipe.allows(c.Name) {
+			rejected["unknown_tool"]++
+			parts[i] = errorResult(c.ID, "unknown_tool", "This recipe does not offer that tool. Use only the tools in the tool list.")
+			continue
+		}
+		t, _ := lookupEvidenceTool(c.Name)
+		args, err := t.parseArgs(c.Arguments)
+		if err != nil {
+			rejected["invalid_args"]++
+			parts[i] = errorResult(c.ID, "invalid_args",
+				"The arguments do not match the tool's schema. Times are RFC 3339, and window_end must be after window_start.")
+			continue
+		}
+		pending = append(pending, pendingCall{index: i, callID: c.ID, tool: c.Name, args: args})
+	}
+	if len(rejected) > 0 {
+		j.traceRejected(rejected)
+	}
+
+	for k, f := range j.fetchAll(ctx, pending) {
+		j.record(f)
+		p := pending[k]
+		if f.err != nil {
+			parts[p.index] = errorResult(p.callID, "evidence_unavailable", "The evidence service did not answer.")
+			continue
+		}
+		parts[p.index] = toolResultFor(p.callID, p.tool, f.env)
+	}
+
+	for k, i := range terminals {
+		if k > 0 {
+			parts[i] = errorResult(calls[i].ID, "duplicate_submission", "Only the first submission of a turn counts.")
+			continue
+		}
+		var res model.ToolResult
+		if j.recipe.terminal.Name == toolSubmitReport {
+			res = j.submitReport(calls[i])
+		} else {
+			res = j.submitTriage(calls[i])
+		}
+		parts[i] = res
+		if j.accepted() {
+			return parts, ""
+		}
+		if j.failures >= j.recipe.maxFailures {
+			return parts, reasonValidation
+		}
+	}
+
+	// A turn that asks only for evidence beyond the limit shows that the
+	// model will not finish within the recipe.
+	if attempted > 0 && overLimit == attempted && len(terminals) == 0 {
+		return parts, reasonToolCallLimit
+	}
+	return parts, ""
+}
+
+// traceRejected adds one trace entry for the calls of a turn that never
+// reached the evidence service: how many, and why. It names no tool, because
+// a rejected name is model text.
+func (j *jobRun) traceRejected(reasons map[string]int) {
+	codes := slices.Sorted(maps.Keys(reasons))
+	total := 0
+	parts := make([]string, len(codes))
+	for i, code := range codes {
+		total += reasons[code]
+		parts[i] = fmt.Sprintf("%s=%d", code, reasons[code])
+	}
+	j.addTrace(TraceEntry{Kind: TraceTool, Name: "rejected_calls", Status: "rejected",
+		Detail: fmt.Sprintf("count=%d %s", total, strings.Join(parts, " "))})
+}
+
+// submission is the argument object of submit_report. Source is not part of
+// it: the investigator sets it.
+type submission struct {
+	Assessment        report.Assessment    `json:"assessment"`
+	Summary           string               `json:"summary"`
+	Observations      []report.Observation `json:"observations"`
+	Hypotheses        []report.Hypothesis  `json:"hypotheses"`
+	Unknowns          []string             `json:"unknowns"`
+	RecommendedAction report.Action        `json:"recommended_action"`
+	Attribution       report.Attribution   `json:"attribution"`
+}
+
+// report returns the submission as a model report, with empty lists in place
+// of missing ones so that the JSON never holds null lists.
+func (s submission) report() report.Report {
+	r := report.Report{
+		Assessment:        s.Assessment,
+		Summary:           s.Summary,
+		Observations:      nonNil(s.Observations),
+		Hypotheses:        nonNil(s.Hypotheses),
+		Unknowns:          nonNil(s.Unknowns),
+		RecommendedAction: s.RecommendedAction,
+		Attribution:       s.Attribution,
+		Source:            report.SourceModel,
+	}
+	r.RecommendedAction.Evidence = nonNil(r.RecommendedAction.Evidence)
+	for i := range r.Observations {
+		r.Observations[i].Evidence = nonNil(r.Observations[i].Evidence)
+	}
+	for i := range r.Hypotheses {
+		r.Hypotheses[i].Evidence = nonNil(r.Hypotheses[i].Evidence)
+	}
+	return r
+}
+
+// submitReport checks a submit_report call. It accepts the report only after
+// the required evidence has answered and the report passes report.Validate.
+func (j *jobRun) submitReport(c model.ToolCall) model.ToolResult {
+	if missing := j.missingRequired(); len(missing) > 0 {
+		j.addTrace(TraceEntry{Kind: TraceValidation, Name: toolSubmitReport, Status: "missing_evidence",
+			Detail: strings.Join(missing, ", ")})
+		content, _ := json.Marshal(struct {
+			Error   string   `json:"error"`
+			Message string   `json:"message"`
+			Missing []string `json:"missing"`
+		}{"required_evidence_missing", "Call these tools for the signal window, then call submit_report again.", missing})
+		return model.ToolResult{CallID: c.ID, Content: content, IsError: true}
+	}
+
+	var problems []report.Problem
+	var sub submission
+	if err := decodeStrict(c.Arguments, &sub); err != nil {
+		problems = []report.Problem{{Field: "arguments", Message: "must be one JSON object that matches the submit_report schema, with no other fields"}}
+	} else {
+		r := sub.report()
+		if problems = report.Validate(r, j.facts()); problems == nil {
+			j.report = &r
+			j.addTrace(TraceEntry{Kind: TraceValidation, Name: toolSubmitReport, Status: "accepted"})
+			return model.ToolResult{CallID: c.ID, Content: json.RawMessage(`{"status":"accepted"}`)}
+		}
+	}
+	return j.reject(c.ID, toolSubmitReport, problems)
+}
+
+// submitTriage checks a submit_triage call against report.ValidateTriage.
+func (j *jobRun) submitTriage(c model.ToolCall) model.ToolResult {
+	var problems []report.Problem
+	var t report.Triage
+	if err := decodeStrict(c.Arguments, &t); err != nil {
+		problems = []report.Problem{{Field: "arguments", Message: "must be one JSON object that matches the submit_triage schema, with no other fields"}}
+	} else if problems = report.ValidateTriage(t, j.facts()); problems == nil {
+		t.Missing, t.Evidence = nonNil(t.Missing), nonNil(t.Evidence)
+		j.triage = &t
+		j.addTrace(TraceEntry{Kind: TraceValidation, Name: toolSubmitTriage, Status: "accepted"})
+		return model.ToolResult{CallID: c.ID, Content: json.RawMessage(`{"status":"accepted"}`)}
+	}
+	return j.reject(c.ID, toolSubmitTriage, problems)
+}
+
+// reject counts a failed submission and returns its problems to the model.
+// The problems are the validator's own text and quote no model text.
+func (j *jobRun) reject(callID, tool string, problems []report.Problem) model.ToolResult {
+	j.failures++
+	j.addTrace(TraceEntry{Kind: TraceValidation, Name: tool, Status: "rejected", Detail: problemSummary(problems)})
+	content, _ := json.Marshal(struct {
+		Error    string           `json:"error"`
+		Message  string           `json:"message"`
+		Problems []report.Problem `json:"problems"`
+	}{"submission_rejected", fmt.Sprintf("Fix every problem and call %s again.", tool), problems})
+	return model.ToolResult{CallID: callID, Content: content, IsError: true}
+}
+
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}

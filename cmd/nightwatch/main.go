@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
@@ -19,12 +20,13 @@ import (
 const usage = `usage: nightwatch <command> [flags]
 
 commands:
-  watchman   run the always-on rule engine
-  evidence   run the private evidence service
-  notifier   run the notifier service on its Sprite
-  demo-app   run the demo analytics API
-  demo       run a demo job: sync, crawl, backfill-plan, backfill-receipt or advisory
-  keys       print fresh secrets for every app: keys generate
+  watchman      run the always-on rule engine
+  evidence      run the private evidence service
+  notifier      run the notifier service on its Sprite
+  investigator  run the investigator service on its Sprite
+  demo-app      run the demo analytics API
+  demo          run a demo job: sync, crawl, backfill-plan, backfill-receipt or advisory
+  keys          print fresh secrets for every app: keys generate
 `
 
 func main() {
@@ -52,6 +54,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runEvidence(args[1:], stdout, stderr)
 	case "notifier":
 		return runNotifier(args[1:], stdout, stderr)
+	case "investigator":
+		return runInvestigator(args[1:], stdout, stderr)
 	case "demo-app":
 		return runDemoApp(args[1:], stdout, stderr)
 	case "demo":
@@ -124,4 +128,37 @@ func runNotifier(args []string, stdout, stderr io.Writer) error {
 		stop()
 	}()
 	return notifier.Run(ctx, cfg, log)
+}
+
+func runInvestigator(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("investigator", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	configPath := fs.String("config", "", "path to the JSON config file")
+	check := fs.Bool("check", false, "load and validate the config, then exit")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *configPath == "" {
+		fs.Usage()
+		return errors.New("investigator: -config is required")
+	}
+
+	cfg, err := investigator.LoadConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	if *check {
+		fmt.Fprintln(stdout, "investigator config is valid")
+		return nil
+	}
+
+	log := slog.New(slog.NewJSONHandler(stdout, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		// A second Ctrl-C ends the process at once.
+		stop()
+	}()
+	return investigator.Run(ctx, cfg, log)
 }
