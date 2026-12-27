@@ -142,17 +142,20 @@ func allowedAssessments(f Facts) ([]Assessment, string) {
 		return []Assessment{AssessmentInsufficientEvidence},
 			"the evidence for the signal window holds fewer requests than the signal counted"
 	case f.Jobs == nil:
-		return []Assessment{AssessmentInsufficientEvidence, AssessmentSuspectedMisuse},
-			"no match_jobs result for the signal window exists"
+		return []Assessment{AssessmentInsufficientEvidence},
+			"no match_jobs result for the signal window exists, so attribution is unknown"
 	case attr.Coverage == CoverageComplete && attr.UnmatchedRequests > 0:
 		return []Assessment{AssessmentSuspectedMisuse, AssessmentInsufficientEvidence},
 			fmt.Sprintf("coverage is complete and %d requests match no approved job", attr.UnmatchedRequests)
 	case attr.Coverage == CoverageComplete:
 		return []Assessment{AssessmentAttributed, AssessmentNoIssueObserved, AssessmentInsufficientEvidence},
 			"coverage is complete and every request matches an approved job"
+	case attr.UnmatchedRequests > 0:
+		return []Assessment{AssessmentInsufficientEvidence},
+			fmt.Sprintf("scheduler coverage is %s, so unmatched requests may belong to jobs that the scheduler has not reported yet", attr.Coverage)
 	default:
-		return []Assessment{AssessmentInsufficientEvidence, AssessmentSuspectedMisuse},
-			fmt.Sprintf("scheduler coverage is %s", attr.Coverage)
+		return []Assessment{AssessmentInsufficientEvidence},
+			fmt.Sprintf("scheduler coverage is %s, so the scheduler has not vouched for every approved job in the window", attr.Coverage)
 	}
 }
 

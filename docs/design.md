@@ -777,7 +777,7 @@ The demo uses synthetic audit records, fixed baselines and expected case outcome
 | Successful responses with repeated records | The count excludes duplicate record references. Missing IDs prevent a distinct count. | Built |
 | Matching advisory alone | The report preserves uncertainty about theft and retention. | Built |
 | Approved backfill | All 847 crawl requests match the approved job. The provider notice still receives separate review. | Built |
-| Partial job coverage | The summary separates matched, unexplained and unknown requests. | Built |
+| Partial job coverage | The report gives matched and unmatched counts separately and treats unmatched requests as unattributed. The assessment is `insufficient_evidence`. | Built |
 | Guard path | A new-region event exercises the Guard without an automatic critical page. | Built |
 | Duplicate, delayed and reordered events | Counts remain correct. The incident has one logical initial page. | Built |
 | Model outage or malformed response | The rule-based report replaces the model's, and the page still goes out. | Built (`simulate -scenario model-off`) |

@@ -65,9 +65,9 @@ func TestConfidenceOfTheDemoRuns(t *testing.T) {
 		{
 			name:       "partial coverage",
 			facts:      demoFacts(&Jobs{EvidenceID: "E5", Matched: 12, Unmatched: 847, Coverage: CoveragePartial}),
-			assessment: AssessmentSuspectedMisuse,
+			assessment: AssessmentInsufficientEvidence,
 			level:      LevelLow,
-			reasons:    []string{reasonCoveragePartial},
+			reasons:    []string{reasonUnsettled, reasonCoveragePartial},
 		},
 		{
 			name:       "lost receipts",

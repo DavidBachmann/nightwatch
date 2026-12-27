@@ -15,8 +15,10 @@
 //   - Complete coverage with unmatched requests allows suspected_misuse or
 //     insufficient_evidence. Complete coverage without unmatched requests
 //     allows attributed_to_approved_job, no_issue_observed or
-//     insufficient_evidence. Partial, none or unknown coverage allows
-//     insufficient_evidence or suspected_misuse. When match_jobs or
+//     insufficient_evidence. Partial or none coverage allows only
+//     insufficient_evidence, because the scheduler has not vouched for every
+//     approved job in the window. Without a match_jobs result, attribution
+//     is unknown, so only insufficient_evidence is allowed. When match_jobs or
 //     compare_activity for the signal window counts fewer requests than the
 //     signal, only insufficient_evidence is allowed.
 //   - suspected_misuse and insufficient_evidence call for

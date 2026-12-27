@@ -54,7 +54,7 @@ type recipe struct {
 func activityRecipe() recipe {
 	return recipe{
 		name:          RecipeActivity,
-		promptVersion: "expert.v4",
+		promptVersion: "expert.v5",
 		system:        expertPrompt,
 		tools: []string{toolIdentityHistory, toolCompareActivity, toolGetDeployment,
 			toolMatchJobs, toolSummarizeExposure, toolCheckAdvisory},
@@ -118,7 +118,8 @@ Rules:
 Assessment, by the match_jobs result for the signal window:
 - Complete coverage with unmatched requests: suspected_misuse or insufficient_evidence.
 - Complete coverage without unmatched requests: attributed_to_approved_job or insufficient_evidence. Use no_issue_observed only when the signal and the evidence both show no requests.
-- Partial or no coverage, or no result: insufficient_evidence or suspected_misuse.
+- Partial or no coverage: insufficient_evidence only. Unmatched requests may belong to jobs that the scheduler has not reported yet.
+- No match_jobs result for the signal window: insufficient_evidence only, because attribution is unknown.
 - match_jobs or compare_activity for the signal window counts fewer requests than the signal: insufficient_evidence only.
 
 Recommended action, by assessment:

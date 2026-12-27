@@ -241,16 +241,20 @@ func TestValidateReturnsEveryProblem(t *testing.T) {
 	}
 }
 
-func TestPartialCoverageAllowsInsufficientEvidenceAndSuspectedMisuse(t *testing.T) {
+// Unmatched requests in a window that the scheduler has not fully reported
+// may belong to approved jobs it reports later, so attribution is unknown.
+func TestPartialCoverageAllowsOnlyInsufficientEvidence(t *testing.T) {
 	f := attackFacts()
 	f.Jobs = &Jobs{EvidenceID: "E2", Matched: 12, Unmatched: 847, Coverage: CoveragePartial}
-	for _, a := range []Assessment{AssessmentInsufficientEvidence, AssessmentSuspectedMisuse} {
-		r := validReport()
-		r.Assessment = a
-		r.Attribution.Coverage = CoveragePartial
-		if ps := Validate(r, f); ps != nil {
-			t.Errorf("%s: problems = %v", a, ps)
-		}
+	r := validReport()
+	r.Assessment = AssessmentInsufficientEvidence
+	r.Attribution.Coverage = CoveragePartial
+	if ps := Validate(r, f); ps != nil {
+		t.Errorf("insufficient_evidence: problems = %v", ps)
+	}
+	r.Assessment = AssessmentSuspectedMisuse
+	if !slices.Contains(fields(Validate(r, f)), "assessment") {
+		t.Errorf("suspected_misuse with partial coverage passed")
 	}
 }
 
@@ -401,11 +405,13 @@ func TestAssessmentRules(t *testing.T) {
 		{"complete, all matched, more than the signal", &Jobs{EvidenceID: "E2", Matched: 900, Coverage: CoverageComplete}, 859,
 			[]Assessment{AssessmentAttributed, AssessmentNoIssueObserved, AssessmentInsufficientEvidence}},
 		{"partial", &Jobs{EvidenceID: "E2", Matched: 12, Unmatched: 847, Coverage: CoveragePartial}, 859,
-			[]Assessment{AssessmentInsufficientEvidence, AssessmentSuspectedMisuse}},
+			[]Assessment{AssessmentInsufficientEvidence}},
+		{"partial, all matched", &Jobs{EvidenceID: "E2", Matched: 859, Coverage: CoveragePartial}, 859,
+			[]Assessment{AssessmentInsufficientEvidence}},
 		{"none", &Jobs{EvidenceID: "E2", Unmatched: 859, Coverage: CoverageNone}, 859,
-			[]Assessment{AssessmentInsufficientEvidence, AssessmentSuspectedMisuse}},
+			[]Assessment{AssessmentInsufficientEvidence}},
 		{"no match_jobs fact", nil, 859,
-			[]Assessment{AssessmentInsufficientEvidence, AssessmentSuspectedMisuse}},
+			[]Assessment{AssessmentInsufficientEvidence}},
 	}
 	for _, tc := range cases {
 		for _, a := range all {
