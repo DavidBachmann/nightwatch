@@ -31,8 +31,9 @@ type DeliveryKind string
 const (
 	// KindPage is a message to a person, sent to POST /v1/deliver.
 	KindPage DeliveryKind = "page"
-	// KindExport is the case file, sent to POST /v1/export. Watchman renders
-	// it at the first attempt and stores it as the payload.
+	// KindExport is the case file, sent to POST /v1/export. An attempt
+	// renders it and stores it as the payload before the send, and later
+	// attempts send the stored file.
 	KindExport DeliveryKind = "export"
 	// KindTest is a test page with a fixed text, sent to POST /v1/deliver.
 	// It belongs to no incident.
@@ -63,8 +64,8 @@ type Delivery struct {
 	LastError   string
 	Provider    string
 	ProviderRef string
-	// Payload is the stored case file of an export. It is nil until the
-	// first attempt stores it, and for pages. Only ClaimDelivery loads it.
+	// Payload is the stored case file of an export. It is nil until an
+	// attempt stores it, and for pages. Only ClaimDelivery loads it.
 	Payload []byte
 }
 
@@ -214,12 +215,14 @@ func (s *Store) FreezePayload(ctx context.Context, d Delivery, payload []byte, n
 }
 
 // ReleaseDelivery returns an interrupted claim. The attempt does not count,
-// and the delivery is due again at now.
+// and the delivery is due again at now. The reason goes to the audit log
+// only: last_error keeps the error of the last counted attempt, because
+// ClaimJob reads it as an outcome of the page.
 func (s *Store) ReleaseDelivery(ctx context.Context, d Delivery, reason string, now time.Time) error {
 	return s.recordResult(ctx, d, now, "interrupted, attempt not counted: "+reason,
-		`UPDATE deliveries SET attempts = attempts - 1, next_try = ?, last_error = ?, updated_at = ?
+		`UPDATE deliveries SET attempts = attempts - 1, next_try = ?, updated_at = ?
 		WHERE id = ? AND status = 'pending' AND attempts = ?`,
-		formatTime(now), reason, formatTime(now), d.ID, d.Attempts)
+		formatTime(now), formatTime(now), d.ID, d.Attempts)
 }
 
 func (s *Store) recordResult(ctx context.Context, d Delivery, now time.Time, result, update string, args ...any) error {

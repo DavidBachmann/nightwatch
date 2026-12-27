@@ -85,17 +85,31 @@ func (w *Watchman) send(ctx context.Context, d cases.Delivery) (notify.Receipt, 
 	})
 }
 
+// errCaseFileWaits fails an export attempt whose case file would hold no
+// evidence. The attempt counts, and the next attempt renders the file again.
+var errCaseFileWaits = errors.New("the evidence service did not answer, so the case file waits for the next attempt")
+
 // exportPayload returns the stored case file of an export. The first
-// attempt renders the file and stores it before the send. The case file
+// attempt that renders the file stores it before the send. The case file
 // holds live data, and a provider that accepted a timed-out send refuses
 // the same idempotency key with a different payload.
+//
+// While the evidence service is down, the first (maxAttempts-1)/2 attempts
+// store nothing, so a short outage does not fix a file without evidence for
+// every retry. The next attempt stores the file without evidence, and the
+// notifier keeps the rest of the attempts. A shutdown also cancels the
+// evidence call, so it stores nothing.
 func (w *Watchman) exportPayload(ctx context.Context, d cases.Delivery) ([]byte, error) {
 	if len(d.Payload) > 0 {
 		return d.Payload, nil
 	}
-	file, err := w.caseFile(ctx, d.IncidentID)
+	file, evidenceDown, err := w.caseFile(ctx, d.IncidentID)
 	if err != nil {
 		return nil, fmt.Errorf("render the case file: %w", err)
+	}
+	waits := (w.retry.maxAttempts - 1) / 2
+	if evidenceDown && (d.Attempts <= waits || ctx.Err() != nil) {
+		return nil, errCaseFileWaits
 	}
 	if err := w.store.FreezePayload(ctx, d, file, w.clock.Now()); err != nil {
 		return nil, err

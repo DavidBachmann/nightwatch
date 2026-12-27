@@ -153,6 +153,14 @@ func (s *Store) PendingJobs(ctx context.Context, limit int) ([]Job, error) {
 // attempt, increments the fence and moves lease_until to now plus lease, so
 // the job becomes due again if this process dies before it records a
 // result. A due job of a resolved incident never runs: ClaimJob cancels it.
+//
+// A job waits while the first page of its incident has no outcome, so a
+// person hears about the case before any model runs. The first page has an
+// outcome when the provider accepted it, when it used up its attempts, or
+// when a counted attempt ended uncertain, which sets last_error. An attempt
+// in flight has no outcome. The notifier timeout bounds it, and after a
+// crash the delivery lease, which is twice that timeout. So a notifier
+// outage delays a job but never stops it.
 func (s *Store) ClaimJob(ctx context.Context, now time.Time, lease time.Duration) (JobClaim, bool, error) {
 	var (
 		c     JobClaim
@@ -171,6 +179,12 @@ func (s *Store) ClaimJob(ctx context.Context, now time.Time, lease time.Duration
 			JOIN incidents i ON i.id = j.incident_id
 			JOIN windows w ON w.id = j.window_id
 			WHERE j.status = 'pending' AND j.lease_until <= ?
+				AND NOT EXISTS (
+					SELECT 1 FROM deliveries d
+					WHERE d.incident_id = j.incident_id AND d.kind = 'page'
+						AND d.status = 'pending' AND d.last_error = ''
+						AND d.update_no = (SELECT MIN(update_no) FROM deliveries
+							WHERE incident_id = j.incident_id AND kind = 'page'))
 			ORDER BY j.lease_until, j.id
 			LIMIT 1`, formatTime(now)).Scan(&c.ID, &c.IncidentID, &step, &created, &c.Attempt, &c.Fence, &lastSent,
 			&c.Signal.Reads, &c.Signal.Regions, &c.Signal.ExpectedRequests, &c.Signal.ExpectedRegions,

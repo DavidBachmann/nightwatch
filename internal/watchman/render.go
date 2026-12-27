@@ -208,6 +208,9 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 	if v.Notice != "" {
 		p("\nNote: %s\n", md(v.Notice))
 	}
+	if v.EvidenceError != "" {
+		p("\nNote: %s\n", md(v.EvidenceError))
+	}
 
 	if r := v.Report; r != nil {
 		p("\n## Report\n\nSummary: %s\n\n", mdClip(r.Summary))
@@ -250,7 +253,7 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 	p("\n## Evidence\n\n")
 	switch {
 	case v.EvidenceError != "":
-		p("%s\n", md(v.EvidenceError))
+		p("No evidence. The note at the top says why.\n")
 	case len(v.Evidence) == 0:
 		p("No evidence yet.\n")
 	default:

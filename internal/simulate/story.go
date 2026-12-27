@@ -61,8 +61,9 @@ type entry struct {
 }
 
 // writeStory writes what happened in one run, in time order: the traffic,
-// the first page, the investigator's steps, the report, update 2 and the
-// case view as nightwatch inspect shows it.
+// the first page, the investigator's steps, the report, update 2, whether
+// the page came before the model, the case view as nightwatch inspect shows
+// it, and the case-closed email.
 func writeStory(w io.Writer, cfg Config, r RunResult) {
 	fmt.Fprintf(w, "== %s: %s ==\n%s\n\n", r.Scenario, scenarioTitle(r.Scenario), modelLine(cfg, r.Scenario))
 	if !r.minute.IsZero() {
@@ -105,6 +106,9 @@ func writeStory(w io.Writer, cfg Config, r RunResult) {
 			fmt.Fprintln(w, strings.TrimRight(stamp+l, " "))
 		}
 	}
+	if line := orderLine(r); line != "" {
+		fmt.Fprintf(w, "\n%s\n", line)
+	}
 	if r.Error != "" {
 		fmt.Fprintf(w, "\nThe run did not finish: %s\n", printable(r.Error))
 	}
@@ -112,7 +116,42 @@ func writeStory(w io.Writer, cfg Config, r RunResult) {
 		fmt.Fprintf(w, "\nCase view, as nightwatch inspect %s shows it:\n\n", r.CaseID)
 		watchman.RenderTerminal(w, r.view)
 	}
+	if line := caseFileLine(r); line != "" {
+		fmt.Fprintf(w, "\n%s\n", line)
+	}
 	fmt.Fprintln(w)
+}
+
+// orderLine says whether the first page reached the gateway before the
+// first model call. It is empty when either one did not happen.
+func orderLine(r RunResult) string {
+	if r.pageAt.IsZero() || r.firstModelCall.IsZero() {
+		return ""
+	}
+	if r.PageBeforeModel {
+		return fmt.Sprintf("Page before model: the page reached the email stand-in %s before the first model call.",
+			r.firstModelCall.Sub(r.pageAt).Round(time.Millisecond))
+	}
+	return fmt.Sprintf("Page before model: no. The first model call came %s before the page reached the email stand-in.",
+		r.pageAt.Sub(r.firstModelCall).Round(time.Millisecond))
+}
+
+// caseFileLine says when the case-closed email arrived and what it carried.
+// It is empty when the email did not arrive.
+func caseFileLine(r RunResult) string {
+	m := r.caseFile
+	if m.At.IsZero() {
+		return ""
+	}
+	files := []string{}
+	for _, a := range m.Attachments {
+		files = append(files, fmt.Sprintf("%s (%s bytes)", printable(a.Filename), count(len(a.Content))))
+	}
+	if len(files) == 0 {
+		files = append(files, "no attachment")
+	}
+	return fmt.Sprintf("Case closed: the case-closed email arrived %s after the resolution, with %s.",
+		m.At.Sub(r.resolvedAt).Round(time.Millisecond), strings.Join(files, ", "))
 }
 
 func writeTraffic(w io.Writer, r RunResult) {
@@ -181,18 +220,20 @@ func reportLines(cfg Config, r RunResult, verification string) []string {
 // writeRunLine writes one line per run for a repeated scenario.
 func writeRunLine(w io.Writer, r RunResult) {
 	outcome := "correct"
-	if !r.Correct {
-		outcome = "WRONG"
-	}
-	if r.Error != "" {
+	switch {
+	case r.Error != "":
 		outcome = "FAILED: " + printable(r.Error)
+	case !r.PageBeforeModel:
+		outcome = "WRONG: a model call came before the page"
+	case !r.Correct:
+		outcome = "WRONG"
 	}
 	writer := "model"
 	if r.RuleBased() {
 		writer = "rule-based"
 	}
-	fmt.Fprintf(w, "%-10s run %-3d %-27s %-12s %-11s page %5.1fs  update %5.1fs  $%.4f  %s\n",
-		r.Scenario, r.Run, r.Assessment, r.State, writer, r.PageSeconds, r.UpdateSeconds, r.CostUSD, outcome)
+	fmt.Fprintf(w, "%-10s run %-3d %-27s %-12s %-11s page %5.1fs  update %5.1fs  case file %5.2fs  $%.4f  %s\n",
+		r.Scenario, r.Run, r.Assessment, r.State, writer, r.PageSeconds, r.UpdateSeconds, r.CaseFileSeconds, r.CostUSD, outcome)
 }
 
 // wrap breaks text into lines of at most width runes at spaces.

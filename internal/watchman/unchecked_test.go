@@ -34,7 +34,7 @@ func (h *harness) views() (CaseView, string) {
 	}
 	var term strings.Builder
 	RenderTerminal(&term, v)
-	file, err := h.w.caseFile(ctx, 42)
+	file, _, err := h.w.caseFile(ctx, 42)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestCaseFileStructureSurvivesReportText(t *testing.T) {
 		t.Fatalf("result = %+v, want the hostile text to pass the report check", r)
 	}
 
-	file, err := h.w.caseFile(ctx, 42)
+	file, _, err := h.w.caseFile(ctx, 42)
 	if err != nil {
 		t.Fatal(err)
 	}

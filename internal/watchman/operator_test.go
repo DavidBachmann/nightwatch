@@ -2,6 +2,7 @@ package watchman
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
@@ -68,7 +69,7 @@ func (h *harness) caseJSON(path string) CaseView {
 func reportedCase(t *testing.T, control bool, adjust ...func(*config.Config)) *harness {
 	t.Helper()
 	h := newHarness(t, alwaysAccept, adjust...)
-	h.openSpike()
+	h.evaluateSpike()
 	h.evidence.setRows(demoRows(control))
 	rep := attackReport()
 	if control {
@@ -382,7 +383,7 @@ func TestExportRetrySendsTheStoredCaseFile(t *testing.T) {
 
 	// The live data changes: a new render would show other evidence.
 	h.evidence.setRows(demoRows(true))
-	rerendered, err := h.w.caseFile(ctx, 42)
+	rerendered, _, err := h.w.caseFile(ctx, 42)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,6 +406,171 @@ func TestExportRetrySendsTheStoredCaseFile(t *testing.T) {
 	}
 	if d := h.deliveries()[len(ds)-1]; d.Status != cases.DeliveryAccepted || d.Attempts != 2 {
 		t.Errorf("export = %+v, want accepted on attempt 2", d)
+	}
+}
+
+// resolveForExport resolves NW-42 with an export queued as update 3.
+func (h *harness) resolveForExport() {
+	h.t.Helper()
+	status, _, body := h.operatorCall("POST", "/v1/incidents/NW-42/resolution", "bearer "+operatorToken,
+		`{"reason": "Rotated the credential"}`)
+	if status != http.StatusOK || !strings.Contains(body, `"export_queued":true`) {
+		h.t.Fatalf("resolve = %d %s, want the export queued", status, body)
+	}
+}
+
+// storedCaseFile returns the case file that the export of NW-42 stored, or
+// nil.
+func (h *harness) storedCaseFile() []byte {
+	h.t.Helper()
+	db, err := sql.Open("sqlite", h.dbPath+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer db.Close()
+	var payload []byte
+	if err := db.QueryRowContext(ctx, `SELECT payload FROM deliveries WHERE kind = 'export' AND incident_id = 42`).
+		Scan(&payload); err != nil {
+		h.t.Fatal(err)
+	}
+	return payload
+}
+
+func exportedFile(t *testing.T, e map[string]string) string {
+	t.Helper()
+	file, err := base64.StdEncoding.DecodeString(e["content_base64"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(file)
+}
+
+// While the evidence service is down, an export attempt sends nothing and
+// stores nothing, so the retries do not repeat a file without evidence. The
+// attempt counts. Once the service is back, the next attempt sends the full
+// file and stores it.
+func TestExportWaitsForTheEvidenceService(t *testing.T) {
+	h := reportedCase(t, false, func(c *config.Config) { c.Notifier.Export = config.ExportEmail })
+	h.resolveForExport()
+	h.evidence.setDown(true)
+	h.w.deliverDue(ctx)
+
+	if _, exports := h.notifier.exported(); len(exports) != 0 {
+		t.Fatalf("exports = %d while the evidence service was down, want none", len(exports))
+	}
+	d := h.deliveries()[2]
+	if d.Kind != cases.KindExport || d.Status != cases.DeliveryPending || d.Attempts != 1 ||
+		!strings.Contains(d.LastError, "evidence service did not answer") {
+		t.Fatalf("export = %+v, want pending after a counted attempt", d)
+	}
+	if file := h.storedCaseFile(); file != nil {
+		t.Fatalf("stored case file = %.100q, want none while the evidence service was down", file)
+	}
+
+	h.evidence.setDown(false)
+	h.clock.Advance(time.Minute)
+	h.w.deliverDue(ctx)
+	_, exports := h.notifier.exported()
+	if len(exports) != 1 {
+		t.Fatalf("exports = %d, want one once the evidence service is back", len(exports))
+	}
+	file := exportedFile(t, exports[0])
+	if !strings.Contains(file, "| E7 | Provider notice | ok") || strings.Contains(file, evidenceMissingFromFile) {
+		t.Errorf("case file = %.600s, want the evidence", file)
+	}
+	if stored := h.storedCaseFile(); string(stored) != file {
+		t.Errorf("stored case file differs from the sent one")
+	}
+	if d := h.deliveries()[2]; d.Status != cases.DeliveryAccepted || d.Attempts != 2 {
+		t.Errorf("export = %+v, want accepted on attempt 2", d)
+	}
+}
+
+// When the evidence service stays down, the attempt after the waits stores
+// and sends the file without evidence, once, and the file names what is
+// missing, once, before the report.
+func TestExportWithoutEvidenceGoesAfterTheWaits(t *testing.T) {
+	h := reportedCase(t, false, func(c *config.Config) {
+		c.Notifier.Export = config.ExportEmail
+		c.Notifier.MaxAttempts = 5
+	})
+	h.resolveForExport()
+	h.evidence.setDown(true)
+	for range h.cfg.Notifier.MaxAttempts {
+		h.w.deliverDue(ctx)
+		h.clock.Advance(time.Minute)
+	}
+
+	_, exports := h.notifier.exported()
+	if len(exports) != 1 {
+		t.Fatalf("exports = %d, want one", len(exports))
+	}
+	// 5 attempts: 2 wait for the evidence service, and the third sends.
+	if d := h.deliveries()[2]; d.Status != cases.DeliveryAccepted || d.Attempts != 3 {
+		t.Errorf("export = %+v, want accepted on attempt 3", d)
+	}
+	file := exportedFile(t, exports[0])
+	if !strings.HasPrefix(file, "# NW-42 Suspected integration credential misuse") || !strings.Contains(file, "Rotated the credential") {
+		t.Errorf("case file = %.300s, want the case heading and the reason", file)
+	}
+	note := strings.Index(file, "Note: "+evidenceMissingFromFile)
+	if note < 0 || note > strings.Index(file, "## Report") || strings.Count(file, evidenceMissingFromFile) != 1 ||
+		!strings.Contains(file, "## Evidence\n\nNo evidence. The note at the top says why.") {
+		t.Errorf("case file = %s\nwant the missing evidence named once, before the report", file)
+	}
+	if strings.Contains(file, "| E7 |") {
+		t.Error("the case file holds evidence rows")
+	}
+	if stored := h.storedCaseFile(); string(stored) != file {
+		t.Errorf("stored case file differs from the sent one")
+	}
+}
+
+// The waits for the evidence service leave attempts for the notifier. With
+// 3 attempts, the first waits, the second stores the file without evidence
+// and meets a notifier error, and the third sends the stored file.
+func TestExportKeepsNotifierAttemptsAfterTheWaits(t *testing.T) {
+	h := reportedCase(t, false, func(c *config.Config) { c.Notifier.Export = config.ExportEmail })
+	h.notifier.setExportRespond(func(call int, w http.ResponseWriter, r *http.Request) {
+		if call == 1 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		acceptExport(w)
+	})
+	h.resolveForExport()
+	h.evidence.setDown(true)
+	for range 2 {
+		h.w.deliverDue(ctx)
+		h.clock.Advance(time.Minute)
+	}
+	h.evidence.setDown(false)
+	for range 2 {
+		h.w.deliverDue(ctx)
+		h.clock.Advance(time.Minute)
+	}
+
+	keys, exports := h.notifier.exported()
+	if len(exports) != 2 || keys[0] != keys[1] || !maps.Equal(exports[0], exports[1]) {
+		t.Fatalf("exports = %d with keys %q, want the same request twice", len(exports), keys)
+	}
+	if d := h.deliveries()[2]; d.Status != cases.DeliveryAccepted || d.Attempts != 3 {
+		t.Errorf("export = %+v, want accepted on attempt 3", d)
+	}
+	if file := exportedFile(t, exports[1]); !strings.Contains(file, evidenceMissingFromFile) {
+		t.Errorf("case file = %.600s, want the stored file without evidence", file)
+	}
+}
+
+// The Markdown names missing evidence once, at the top, for a live view as
+// for a case file.
+func TestMarkdownNamesMissingEvidenceOnce(t *testing.T) {
+	var b strings.Builder
+	RenderMarkdown(&b, CaseView{CaseID: "NW-42", Title: "Integration read surge", EvidenceError: evidenceUnavailable})
+	md := b.String()
+	if strings.Count(md, evidenceUnavailable) != 1 || !strings.Contains(md, "\nNote: "+evidenceUnavailable) ||
+		!strings.Contains(md, "## Evidence\n\nNo evidence. The note at the top says why.") {
+		t.Errorf("markdown = %s\nwant the evidence note once, at the top", md)
 	}
 }
 

@@ -434,6 +434,11 @@ func TestReleaseDelivery(t *testing.T) {
 	if ds[0].Status != DeliveryPending || ds[0].Attempts != 0 || !ds[0].NextTry.Equal(stopped) {
 		t.Errorf("released delivery = %+v, want pending, attempt not counted, due at once", ds[0])
 	}
+	// The reason goes to the audit log only, so the page still shows no
+	// outcome.
+	if ds[0].LastError != "" {
+		t.Errorf("last error = %q, want none after a release", ds[0].LastError)
+	}
 	if err := s.ReleaseDelivery(ctx, d, "again", stopped); !errors.Is(err, ErrNotPending) {
 		t.Errorf("second release: error = %v, want ErrNotPending", err)
 	}

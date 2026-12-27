@@ -4,7 +4,7 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
 
 ## Built
 
-- **Watchman.** Authenticated event intake, one-minute windows, the read-surge and new-region rules, and cases stored in SQLite with a page outbox. It pages before any model runs.
+- **Watchman.** Authenticated event intake, one-minute windows, the read-surge and new-region rules, and cases stored in SQLite with a page outbox. It pages before any model runs: no investigation starts until the case's first page has an outcome.
 - **Evidence service.** A private service on the Fly network with six investigation tools. The model sees only counts, coverage flags and opaque references. Signed case grants limit each investigation to one case, a set of tools and a time window. Approved jobs prove themselves with Ed25519-signed scheduler receipts.
 - **Investigator.** A bounded tool loop on a Sprite: at most 5 model calls, 12 tool calls and a cost cap per case. Every report cites evidence IDs and passes rule tables for assessments and actions. A rule-based report takes over when the model fails. A small Guard model triages ambiguous signals.
 - **Model layer.** OpenRouter and Anthropic adapters behind one interface. In production, every call goes through a Sprites connector, so no Sprite holds a model key.
@@ -12,7 +12,7 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
 - **Demo.** An analytics API with 84,291 synthetic records, an approved sync job that signs receipts, and one crawler for both the attack and the approved backfill.
 - **Dispatcher and case page.** Watchman wakes the investigator with a signed request and a fresh case grant, and re-checks every report against evidence it fetches itself. An answer it cannot check never appears anywhere. It sends the update email, serves a private case page, and offers the `incidents`, `inspect`, `acknowledge` and `resolve` commands.
 - **`nightwatch doctor`.** Checks that each Sprite reaches only its own connectors, that Watchman's token can wake a sleeping Sprite but not run commands on it, and that no other connector in the organization admits a Nightwatch Sprite.
-- **`nightwatch simulate`.** The whole system on one laptop, with no Fly.io account: the attack, the approved backfill and a model outage, through the real services. A scorecard mode (`-repeat N`) reports correct answers, false alarms, missed attacks, cost and how often the rule-based report took over.
+- **`nightwatch simulate`.** The whole system on one laptop, with no Fly.io account: the attack, the approved backfill and a model outage, through the real services. A scorecard mode (`-repeat N`) reports correct answers, false alarms, missed attacks, cost and how often the rule-based report took over. Each run checks that the page went out before the first model call, then resolves the case and checks the case file email.
 - **Standard vocabulary.** Every rule carries MITRE ATT&CK technique IDs, and every checked report carries a confidence level. Code sets both from the evidence, never the model. A case file is built once, so a retried email sends the same bytes.
 - **`nightwatch setup`.** Guided onboarding, from a Fly.io account to a test email in your inbox. It shows a plan and asks once before it changes anything, and a second run does only what is missing. It never replaces a private network connection that it did not create. `nightwatch test-page` sends a page with a fixed text through the real outbox, without a case.
 

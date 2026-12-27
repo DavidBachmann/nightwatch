@@ -90,12 +90,19 @@ func TestSimulateJSON(t *testing.T) {
 			RuleBasedRate float64 `json:"rule_based_rate"`
 			CorrectRate   float64 `json:"correct_rate"`
 		} `json:"scenarios"`
+		Runs []struct {
+			PageBeforeModel bool    `json:"page_before_model"`
+			CaseFileSeconds float64 `json:"case_file_seconds"`
+		} `json:"runs"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &sc); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, stdout.String())
 	}
 	if sc.Model != "scripted" || len(sc.Scenarios) != 1 || sc.Scenarios[0].RuleBasedRate != 1 || sc.Scenarios[0].CorrectRate != 1 {
 		t.Errorf("scorecard = %+v", sc)
+	}
+	if len(sc.Runs) != 1 || !sc.Runs[0].PageBeforeModel || sc.Runs[0].CaseFileSeconds <= 0 {
+		t.Errorf("runs = %+v, want the page before the model and the case-closed email", sc.Runs)
 	}
 	if !strings.Contains(stderr.String(), "page sent by email (update 1)") || !strings.Contains(stderr.String(), "SCENARIO") {
 		t.Errorf("stderr lacks the story or the table:\n%s", stderr.String())

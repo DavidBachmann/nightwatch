@@ -32,7 +32,7 @@ type email struct {
 
 type attachment struct {
 	Filename string
-	Bytes    int
+	Content  []byte
 }
 
 // gateway stands in for the connector gateway in front of Resend. It accepts
@@ -94,7 +94,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			resendError(w, http.StatusUnprocessableEntity, "validation_error", "Each attachment needs a filename and base64 content.")
 			return
 		}
-		m.Attachments = append(m.Attachments, attachment{Filename: a.Filename, Bytes: len(content)})
+		m.Attachments = append(m.Attachments, attachment{Filename: a.Filename, Content: content})
 	}
 	if m.From == "" || len(m.To) == 0 || m.Subject == "" || m.Text == "" {
 		resendError(w, http.StatusUnprocessableEntity, "validation_error", "An email needs from, to, subject and text.")
@@ -156,7 +156,7 @@ func (m email) render(w io.Writer, prefix string) {
 	fmt.Fprintf(&b, "To:      %s\n", strings.Join(m.To, ", "))
 	fmt.Fprintf(&b, "Subject: %s\n", m.Subject)
 	for _, a := range m.Attachments {
-		fmt.Fprintf(&b, "Attached: %s (%s bytes)\n", a.Filename, count(a.Bytes))
+		fmt.Fprintf(&b, "Attached: %s (%s bytes)\n", a.Filename, count(len(a.Content)))
 	}
 	b.WriteString("\n")
 	b.WriteString(strings.TrimRight(m.Text, "\n"))

@@ -10,7 +10,10 @@
 // the real HTTP APIs with the real tokens: access events to Watchman, and
 // response receipts and signed scheduler receipts to the evidence service.
 // It waits until the case reaches reported or needs_human and both emails
-// are out, and reads the case through the operator API.
+// are out, and reads the case through the operator API. Then it resolves
+// the case through the operator API and waits for the case-closed email,
+// which carries the case file. A run is wrong when a model call comes
+// before the first page reaches the email stand-in.
 //
 // A scenario decides the traffic and the model. The attack has no approved
 // job behind the crawl. The control adds a signed backfill receipt for

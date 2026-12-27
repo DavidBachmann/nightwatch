@@ -19,7 +19,11 @@ import (
 // Fixed notes for the views.
 const (
 	evidenceUnavailable = "The evidence service did not answer, so this view holds no evidence. Everything else is current."
-	answerUnchecked     = "The investigator answered, but Watchman could not check the answer: the evidence service did not respond. " +
+	// evidenceMissingFromFile takes the place of evidenceUnavailable in a
+	// case file, which is a copy and not a live view.
+	evidenceMissingFromFile = "The evidence service did not answer when Watchman wrote this file. " +
+		"The evidence is missing from this file."
+	answerUnchecked = "The investigator answered, but Watchman could not check the answer: the evidence service did not respond. " +
 		"The case page shows the checked report once the evidence service is back."
 )
 
@@ -250,15 +254,21 @@ func (w *Watchman) caseView(ctx context.Context, id int64) (CaseView, error) {
 	return buildCaseView(rec, rows, err != nil), nil
 }
 
-// caseFile renders the Markdown case file of an incident.
-func (w *Watchman) caseFile(ctx context.Context, id int64) ([]byte, error) {
+// caseFile renders the Markdown case file of an incident. evidenceDown
+// reports that the evidence service did not answer, so the file holds no
+// evidence and says so.
+func (w *Watchman) caseFile(ctx context.Context, id int64) (file []byte, evidenceDown bool, err error) {
 	v, err := w.caseView(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	evidenceDown = v.EvidenceError != ""
+	if evidenceDown {
+		v.EvidenceError = evidenceMissingFromFile
 	}
 	var b strings.Builder
 	RenderMarkdown(&b, v)
-	return []byte(b.String()), nil
+	return []byte(b.String()), evidenceDown, nil
 }
 
 func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenceDown bool) CaseView {

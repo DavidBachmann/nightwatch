@@ -28,6 +28,19 @@ func openedCase(t *testing.T, opts Options) *Store {
 	return s
 }
 
+// sendFirstPage records that the provider accepted the first page at at, so
+// the job of its incident may run.
+func sendFirstPage(t *testing.T, s *Store, at time.Time) {
+	t.Helper()
+	d, ok, err := s.ClaimDelivery(ctx, at, time.Minute)
+	if err != nil || !ok || d.Kind != KindPage || d.UpdateNo != 1 {
+		t.Fatalf("ClaimDelivery() = %+v, %v, %v; want the first page", d, ok, err)
+	}
+	if err := s.MarkAccepted(ctx, d, "resend", "email-1", at); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func claim(t *testing.T, s *Store, at time.Time) JobClaim {
 	t.Helper()
 	c, ok, err := s.ClaimJob(ctx, at, time.Minute)
@@ -53,6 +66,7 @@ func TestClaimJobFreezesSignalAndFences(t *testing.T) {
 	ingestAll(t, s, reads("late", 4, minute, "region-3"), minute.Add(80*time.Second))
 
 	at := minute.Add(90 * time.Second)
+	sendFirstPage(t, s, at)
 	c := claim(t, s, at)
 	want := JobSignal{Signal: detect.ReadSurge, Key: cred, WindowStart: minute, Reads: 5, Regions: 2,
 		ExpectedRequests: 12, ExpectedRegions: 1}
@@ -112,6 +126,7 @@ func TestClaimJobFreezesSignalAndFences(t *testing.T) {
 
 func TestRecordJobResultRollsBack(t *testing.T) {
 	s := openedCase(t, demo)
+	sendFirstPage(t, s, minute.Add(90*time.Second))
 	c := claim(t, s, minute.Add(90*time.Second))
 	if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail_delivery BEFORE INSERT ON deliveries
 		BEGIN SELECT RAISE(ABORT, 'injected delivery failure'); END`); err != nil {
@@ -140,6 +155,7 @@ func TestRecordJobResultRollsBack(t *testing.T) {
 func TestJobOutcomes(t *testing.T) {
 	s := openedCase(t, demo)
 	at := minute.Add(90 * time.Second)
+	sendFirstPage(t, s, at)
 
 	c := claim(t, s, at)
 	if err := s.ReleaseJob(ctx, c, "context canceled", at, at); err != nil {
@@ -184,6 +200,7 @@ func TestJobOutcomes(t *testing.T) {
 
 func TestResultForResolvedIncidentKeepsState(t *testing.T) {
 	s := openedCase(t, demo)
+	sendFirstPage(t, s, minute.Add(90*time.Second))
 	c := claim(t, s, minute.Add(90*time.Second))
 	if _, err := s.Resolve(ctx, 42, "dana", "Owner reviewed it", "", minute.Add(100*time.Second)); err != nil {
 		t.Fatal(err)
@@ -324,6 +341,7 @@ func TestMigrationFromVersionOne(t *testing.T) {
 func TestReleaseLeasesAtStartup(t *testing.T) {
 	s := openedCase(t, demo)
 	at := minute.Add(90 * time.Second)
+	sendFirstPage(t, s, at)
 	c := claim(t, s, at)
 
 	restart := at.Add(5 * time.Second)
@@ -363,6 +381,111 @@ func TestClaimJobCancelsJobsOfResolvedIncidents(t *testing.T) {
 	}
 	if got := auditActions(t, s); !strings.HasSuffix(got, "incident.resolved job.cancelled") {
 		t.Errorf("audit = %s, want the cancellation recorded", got)
+	}
+}
+
+// A job waits until the first page of its incident has an outcome, and then
+// runs whatever the outcome is: a notifier outage must not stop the case.
+func TestJobWaitsForFirstPageOutcome(t *testing.T) {
+	at := minute.Add(90 * time.Second)
+	for _, tt := range []struct {
+		name string
+		// attempt records what happened to the first attempt of the page.
+		attempt func(s *Store, d Delivery) error
+		runs    bool
+	}{
+		{"attempt in flight", func(*Store, Delivery) error { return nil }, false},
+		{"accepted", func(s *Store, d Delivery) error { return s.MarkAccepted(ctx, d, "resend", "email-1", at) }, true},
+		{"failed", func(s *Store, d Delivery) error { return s.MarkFailed(ctx, d, "status 422", at) }, true},
+		{"uncertain", func(s *Store, d Delivery) error {
+			return s.ScheduleRetry(ctx, d, "timeout", at.Add(time.Hour), at)
+		}, true},
+		{"retry in flight after an uncertain attempt", func(s *Store, d Delivery) error {
+			if err := s.ScheduleRetry(ctx, d, "timeout", at, at); err != nil {
+				return err
+			}
+			_, _, err := s.ClaimDelivery(ctx, at, time.Minute)
+			return err
+		}, true},
+		// A shutdown cut the attempt short, so it says nothing about the
+		// notifier, and the page goes again before the job.
+		{"interrupted by shutdown", func(s *Store, d Delivery) error {
+			return s.ReleaseDelivery(ctx, d, "context canceled", at)
+		}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			s := openedCase(t, demo)
+			if _, ok, err := s.ClaimJob(ctx, at, time.Minute); ok || err != nil {
+				t.Fatalf("ClaimJob() before the page was tried = %v, %v; want no job", ok, err)
+			}
+			d, ok, err := s.ClaimDelivery(ctx, at, time.Minute)
+			if err != nil || !ok || d.UpdateNo != 1 {
+				t.Fatalf("ClaimDelivery() = %+v, %v, %v; want the first page", d, ok, err)
+			}
+			if err := tt.attempt(s, d); err != nil {
+				t.Fatal(err)
+			}
+			c, ok, err := s.ClaimJob(ctx, at, time.Minute)
+			if err != nil || ok != tt.runs {
+				t.Fatalf("ClaimJob() = %v, %v; want %v", ok, err, tt.runs)
+			}
+			if ok && (c.IncidentID != 42 || c.Attempt != 1) {
+				t.Errorf("claim = %+v, want attempt 1 of the NW-42 job", c)
+			}
+		})
+	}
+}
+
+// An incident whose severity sends no page does not wait. A job that waits
+// for its page does not hold up the jobs of other incidents.
+func TestWaitingJobDoesNotHoldOthers(t *testing.T) {
+	s := openStore(t, demo)
+	next := minute.Add(time.Minute)
+	ingestAll(t, s, reads("a", 3, minute, "region-1"), minute)
+	ingestAll(t, s, reads("b", 3, next, "region-1"), next)
+	if _, err := s.EvaluateWindow(ctx, windowID(t, s, minute), minute.Add(70*time.Second), fire(detect.ReadSurge)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EvaluateWindow(ctx, windowID(t, s, next), next.Add(70*time.Second), fire(detect.UnusualActivity)); err != nil {
+		t.Fatal(err)
+	}
+	ds, err := s.Deliveries(ctx)
+	if err != nil || len(ds) != 1 || ds[0].IncidentID != 42 {
+		t.Fatalf("deliveries = %+v, %v; want only the page of NW-42", ds, err)
+	}
+
+	at := next.Add(90 * time.Second)
+	c := claim(t, s, at)
+	if c.IncidentID != 43 || c.Step != StepTriage {
+		t.Errorf("claim = NW-%d %s, want the NW-43 triage while NW-42 waits for its page", c.IncidentID, c.Step)
+	}
+	if _, ok, err := s.ClaimJob(ctx, at, time.Minute); ok || err != nil {
+		t.Fatalf("ClaimJob() = %v, %v; want NW-42 to wait", ok, err)
+	}
+	sendFirstPage(t, s, at)
+	if c := claim(t, s, at); c.IncidentID != 42 {
+		t.Errorf("claim after the page = NW-%d, want NW-42", c.IncidentID)
+	}
+}
+
+// Only the first page holds a job. A later page that is still pending does
+// not.
+func TestOnlyFirstPageHoldsJob(t *testing.T) {
+	s := openedCase(t, demo)
+	at := minute.Add(90 * time.Second)
+	sendFirstPage(t, s, at)
+	if err := s.inTx(ctx, func(tx *sql.Tx) error {
+		inc, err := incidentByID(ctx, tx, 42)
+		if err != nil {
+			return err
+		}
+		return s.queueDelivery(ctx, tx, inc, queuedDelivery{kind: KindPage, destination: "primary", severity: inc.Severity,
+			symptom: "later page", observedAt: at}, at)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c := claim(t, s, at); c.IncidentID != 42 {
+		t.Errorf("claim = NW-%d, want NW-42 while update 2 is pending", c.IncidentID)
 	}
 }
 

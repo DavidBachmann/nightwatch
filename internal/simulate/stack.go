@@ -1,6 +1,7 @@
 package simulate
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -47,6 +48,12 @@ const (
 	caseIDStart  = 42
 	startTimeout = 30 * time.Second
 	stopTimeout  = 30 * time.Second
+	// The run resolves each case as this operator, with this reason. The
+	// reason holds no character that the case file escapes, so the check
+	// finds it as written.
+	closeActor      = "simulate"
+	closeReason     = "Simulated run: the operator closed the case."
+	caseFileTimeout = 30 * time.Second
 )
 
 // secrets are the fresh keys and tokens of one run. They live only in
@@ -194,10 +201,10 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		Lateness:         config.Duration(10 * time.Second),
 		EvaluateInterval: config.Duration(100 * time.Millisecond),
 		DeliverInterval:  config.Duration(100 * time.Millisecond),
-		// Dispatch runs less often than delivery, so the page usually leaves
-		// in the tick before the job does. Watchman itself does not order
-		// the two.
-		DispatchInterval: config.Duration(400 * time.Millisecond),
+		// Dispatch runs more often than delivery. Without Watchman's rule
+		// that a job waits for its first page, the model would run before
+		// the page leaves, so the order check tests the rule, not the timing.
+		DispatchInterval: config.Duration(50 * time.Millisecond),
 		Sources:          []config.Source{{Name: eventSource, TokenEnv: envAccessAudit, Kinds: []string{ingest.KindReadCompleted, ingest.KindHeartbeat}}},
 		Baselines: []config.Baseline{{
 			Service: service, Environment: environment, IntegrationRef: integrationRef, CredentialRef: credentialRef,
@@ -206,7 +213,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		Notifier: config.Notifier{
 			URL: url(notifierLn), TokenEnv: envSprites, Destination: "primary", CaseLinkBase: caseLinkBase,
 			Timeout: config.Duration(10 * time.Second), RetryBase: config.Duration(time.Second),
-			RetryCap: config.Duration(5 * time.Second), MaxAttempts: 5,
+			RetryCap: config.Duration(5 * time.Second), MaxAttempts: 5, Export: config.ExportEmail,
 		},
 		Investigator: config.Investigator{URL: url(investigatorLn), TokenEnv: envSprites, Deadline: config.Duration(o.deadline)},
 		Evidence:     config.Evidence{URL: st.evidenceURL, TokenEnv: envEvidenceWatchman},
@@ -390,6 +397,58 @@ func (st *stack) waitForCase(ctx context.Context, timeout time.Duration) (watchm
 			return v, nil
 		}
 	}
+}
+
+// closeCase resolves the case through the operator API, as an operator
+// would, and waits for the case-closed email at the gateway. It returns the
+// email and the time of the resolution.
+func (st *stack) closeCase(ctx context.Context, caseID string, timeout time.Duration) (email, time.Time, error) {
+	before := len(st.gateway.emails())
+	resolvedAt := time.Now()
+	resp, err := st.operator.Resolve(ctx, caseID, closeActor, closeReason)
+	if err != nil {
+		return email{}, resolvedAt, fmt.Errorf("resolve the case: %w", err)
+	}
+	if !resp.ExportQueued {
+		return email{}, resolvedAt, errors.New("the resolution queued no case file")
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		// Both pages are out, and a resolved case gets no more pages, so the
+		// next email is the case-closed email.
+		if sent := st.gateway.emails(); len(sent) > before {
+			return sent[before], resolvedAt, nil
+		}
+		select {
+		case <-ctx.Done():
+			return email{}, resolvedAt, fmt.Errorf("the case-closed email did not arrive within %s", timeout)
+		case e := <-st.exits:
+			st.running--
+			return email{}, resolvedAt, fmt.Errorf("the %s stopped while the case closed: %w", e.name, errOrUnexpected(e.err))
+		case <-tick.C:
+		}
+	}
+}
+
+// checkCaseFile checks that the case-closed email carries the case file as
+// its only attachment, and that the file shows the case and its resolution.
+func checkCaseFile(m email, caseID string) error {
+	if len(m.Attachments) != 1 {
+		return fmt.Errorf("the case-closed email has %d attachments, want 1", len(m.Attachments))
+	}
+	a := m.Attachments[0]
+	switch {
+	case a.Filename != caseID+".md":
+		return fmt.Errorf("the case-closed email attaches %q, want %s.md", printable(a.Filename), caseID)
+	case !bytes.HasPrefix(a.Content, []byte("# "+caseID+" ")):
+		return errors.New("the attached case file does not start with the case heading")
+	case !bytes.Contains(a.Content, []byte(closeReason)):
+		return errors.New("the attached case file does not hold the resolution reason")
+	}
+	return nil
 }
 
 func finished(v watchman.CaseView) bool {

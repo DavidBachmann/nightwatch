@@ -45,6 +45,14 @@ func TestRun(t *testing.T) {
 			if r.PageSeconds <= 0 || r.UpdateSeconds <= 0 {
 				t.Errorf("page at %.3fs, update 2 at %.3fs; both must arrive", r.PageSeconds, r.UpdateSeconds)
 			}
+			// Every scenario pages, and Watchman holds the job until the page
+			// has an outcome, so the page reaches the gateway first.
+			if r.pageAt.IsZero() || r.firstModelCall.IsZero() || !r.pageAt.Before(r.firstModelCall) || !r.PageBeforeModel {
+				t.Errorf("first page at %v, first model call at %v; want both, the page first", r.pageAt, r.firstModelCall)
+			}
+			if r.CaseFileSeconds <= 0 || checkCaseFile(r.caseFile, r.CaseID) != nil {
+				t.Errorf("case-closed email after %.3fs: %+v", r.CaseFileSeconds, r.caseFile.Attachments)
+			}
 			if r.CostUSD != 0 {
 				t.Errorf("cost = %f, want 0 without a real model", r.CostUSD)
 			}
@@ -62,13 +70,6 @@ func TestRun(t *testing.T) {
 			case ModelOff:
 				checkOutcome(t, r, RunResult{Assessment: "suspected_misuse", State: "needs_human", Source: "deterministic",
 					Recommendation: "review_suspension_and_rotation", Matched: 12, Unmatched: 847, Coverage: "complete"})
-				// The page and the job leave from separate Watchman loops, so
-				// their order is timing, not a rule. The test checks that the
-				// page needs no model: it arrives while every model call fails.
-				if r.firstModelCall.IsZero() {
-					t.Fatal("the offline model was never called")
-				}
-				t.Logf("first page %s before the first model call", r.firstModelCall.Sub(r.pageAt))
 			}
 			if !r.Correct {
 				t.Error("run is not counted as correct")
@@ -114,6 +115,9 @@ func TestRun(t *testing.T) {
 	if s := parsed.Scenarios[1]; s.Scenario != "control" || s.FalseAlarms == nil || *s.FalseAlarms != 0 {
 		t.Errorf("control row in JSON = %+v, want a false_alarms count of 0", s)
 	}
+	if run := parsed.Runs[0]; run["page_before_model"] != true || run["case_file_seconds"] == nil || run["page_seconds"] == nil {
+		t.Errorf("run in JSON = %v, want page_before_model, case_file_seconds and page_seconds", run)
+	}
 
 	var table bytes.Buffer
 	if err := sc.WriteTable(&table); err != nil {
@@ -134,6 +138,10 @@ func TestRun(t *testing.T) {
 	if err != nil || !bytes.HasPrefix(b, []byte("# NW-42 Activity attributed to an approved job")) {
 		t.Errorf("control case file starts %.60q, %v", b, err)
 	}
+	if control := sc.Runs[2]; control.Scenario != Control || len(control.caseFile.Attachments) != 1 ||
+		!bytes.Equal(b, control.caseFile.Attachments[0].Content) {
+		t.Error("the control case file differs from the attachment of its case-closed email")
+	}
 
 	var story bytes.Buffer
 	writeStory(&story, Config{Model: Scripted}, sc.Runs[0])
@@ -145,8 +153,11 @@ func TestRun(t *testing.T) {
 		"match_jobs",
 		"report by the scripted model",
 		"update 2 sent by email",
+		"Page before model: the page reached the email stand-in",
 		"Case view, as nightwatch inspect NW-42 shows it:",
 		"Suspected integration credential misuse",
+		"Case closed: the case-closed email arrived",
+		"with NW-42.md (",
 	)
 }
 
@@ -413,7 +424,8 @@ func TestGatewayAnswersLikeResend(t *testing.T) {
 		t.Errorf("email with attachment = %d", status)
 	}
 	sent := g.emails()
-	if len(sent) != 2 || len(sent[1].Attachments) != 1 || sent[1].Attachments[0] != (attachment{Filename: "NW-42.md", Bytes: 8}) {
+	if len(sent) != 2 || len(sent[1].Attachments) != 1 || sent[1].Attachments[0].Filename != "NW-42.md" ||
+		string(sent[1].Attachments[0].Content) != "# NW-42\n" {
 		t.Errorf("emails = %+v", sent)
 	}
 }

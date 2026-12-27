@@ -166,10 +166,18 @@ type RunResult struct {
 	// 2. Zero means the email did not arrive.
 	PageSeconds   float64 `json:"page_seconds"`
 	UpdateSeconds float64 `json:"update_seconds"`
-	ModelCalls    int     `json:"model_calls"`
-	ToolCalls     int     `json:"tool_calls"`
-	CostUSD       float64 `json:"cost_usd"`
-	Correct       bool    `json:"correct"`
+	// PageBeforeModel reports that the gateway took the first page, and
+	// took it before the first model call when one ran. A run without it is
+	// wrong, whatever its outcome.
+	PageBeforeModel bool `json:"page_before_model"`
+	// CaseFileSeconds runs from the moment the run resolved the case to the
+	// moment the gateway took the case-closed email. Zero means the email did
+	// not arrive.
+	CaseFileSeconds float64 `json:"case_file_seconds"`
+	ModelCalls      int     `json:"model_calls"`
+	ToolCalls       int     `json:"tool_calls"`
+	CostUSD         float64 `json:"cost_usd"`
+	Correct         bool    `json:"correct"`
 	// Error says why the run did not finish.
 	Error string `json:"error,omitempty"`
 
@@ -181,6 +189,10 @@ type RunResult struct {
 	firstModelCall time.Time
 	pageAt         time.Time
 	updateAt       time.Time
+	// caseFile is the case-closed email. Its time is zero when it did not
+	// arrive.
+	caseFile   email
+	resolvedAt time.Time
 }
 
 // RuleBased reports whether the rule-based report took over.
@@ -213,7 +225,8 @@ func (e expectation) String() string {
 }
 
 func (e expectation) met(r RunResult) bool {
-	return r.Error == "" && r.Assessment == string(e.assessment) && r.State == e.state && r.RuleBased() == e.ruleBased
+	return r.Error == "" && r.PageBeforeModel && r.Assessment == string(e.assessment) && r.State == e.state &&
+		r.RuleBased() == e.ruleBased
 }
 
 // Run runs each scenario cfg.Repeat times, each time on a fresh
@@ -308,6 +321,18 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		res.Error = err.Error()
 	}
 	res.fill(v, st.gateway.emails(), rec.firstCall())
+	if res.Error != "" {
+		return res
+	}
+	m, resolvedAt, err := st.closeCase(ctx, res.CaseID, caseFileTimeout)
+	if err == nil {
+		res.caseFile, res.resolvedAt = m, resolvedAt
+		res.CaseFileSeconds = seconds(m.At.Sub(resolvedAt))
+		err = checkCaseFile(m, res.CaseID)
+	}
+	if err != nil {
+		res.Error = err.Error()
+	}
 	return res
 }
 
@@ -363,20 +388,28 @@ func (r *RunResult) fill(v watchman.CaseView, emails []email, firstModelCall tim
 			r.UpdateSeconds = seconds(r.updateAt.Sub(r.trafficIn))
 		}
 	}
+	r.PageBeforeModel = !r.pageAt.IsZero() && (firstModelCall.IsZero() || r.pageAt.Before(firstModelCall))
 }
 
 func seconds(d time.Duration) float64 { return d.Round(time.Millisecond).Seconds() }
 
-// writeCaseFile writes the Markdown case file of a run. The file holds
-// private evidence, so only the user may read it.
+// writeCaseFile writes the Markdown case file of a run: the attachment of
+// the case-closed email, or the case view when the run did not get that
+// far. The file holds private evidence, so only the user may read it.
 func writeCaseFile(dir string, repeat int, r RunResult) error {
 	name := fmt.Sprintf("%s-%s.md", r.CaseID, r.Scenario)
 	if repeat > 1 {
 		name = fmt.Sprintf("%s-%s-run%d.md", r.CaseID, r.Scenario, r.Run)
 	}
-	var b strings.Builder
-	watchman.RenderMarkdown(&b, r.view)
-	if err := os.WriteFile(filepath.Join(dir, name), []byte(b.String()), 0o600); err != nil {
+	var content []byte
+	if a := r.caseFile.Attachments; len(a) == 1 {
+		content = a[0].Content
+	} else {
+		var b strings.Builder
+		watchman.RenderMarkdown(&b, r.view)
+		content = []byte(b.String())
+	}
+	if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {
 		return fmt.Errorf("write the case file: %w", err)
 	}
 	return nil

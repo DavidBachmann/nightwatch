@@ -20,9 +20,9 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
-// openSpike posts the demo spike and evaluates it, so NW-42 has a queued
+// evaluateSpike posts the demo spike and evaluates it, so NW-42 has a queued
 // investigate job and its first page.
-func (h *harness) openSpike() {
+func (h *harness) evaluateSpike() {
 	h.t.Helper()
 	h.mustPost(readEvents("spike", spikeReads, minute, "region-1", "region-2", "region-3")...)
 	h.clock.Set(complete)
@@ -30,6 +30,14 @@ func (h *harness) openSpike() {
 	if incs := h.incidents(); len(incs) != 1 {
 		h.t.Fatalf("incidents = %+v, want NW-42", incs)
 	}
+}
+
+// openSpike evaluates the demo spike and sends the first page, so the job
+// of NW-42 may run.
+func (h *harness) openSpike() {
+	h.t.Helper()
+	h.evaluateSpike()
+	h.w.deliverDue(ctx)
 }
 
 // dispatch runs one dispatch tick and waits for the jobs it started.
@@ -118,8 +126,8 @@ func TestDispatchStoresResultAndQueuesUpdate(t *testing.T) {
 	if d.UpdateNo != 2 || d.Kind != cases.KindPage || d.Symptom != want || !d.ObservedAt.Equal(signalEnd) {
 		t.Errorf("update 2 = %+v, want the fixed symptom %q", d, want)
 	}
-	wantActions := []string{"incident.opened", "job.queued", "page.queued", "job.claimed", "job.result",
-		"incident.state", "page.queued"}
+	wantActions := []string{"incident.opened", "job.queued", "page.queued", "delivery.attempt", "delivery.result",
+		"job.claimed", "job.result", "incident.state", "page.queued"}
 	if got := actions(rec); !slices.Equal(got, wantActions) {
 		t.Errorf("audit = %v\nwant %v", got, wantActions)
 	}
@@ -550,6 +558,56 @@ func TestShutdownReleasesJob(t *testing.T) {
 	c, ok, err := h.store.ClaimJob(ctx, h.clock.Now(), time.Minute)
 	if err != nil || !ok || c.Attempt != 1 || c.Fence != 2 {
 		t.Errorf("claim after release = %+v, %v, %v; want attempt 1 with fence 2", c, ok, err)
+	}
+}
+
+// The investigator wakes only after the first page has an outcome. While
+// the notifier holds the page, the job waits. When the notifier times out,
+// the page is uncertain and the job runs: a notifier outage must not stop
+// the case.
+func TestJobWaitsWhileFirstPageIsInFlight(t *testing.T) {
+	received := make(chan struct{}, 1)
+	h := newHarness(t, func(_ int, w http.ResponseWriter, r *http.Request) {
+		io.Copy(io.Discard, r.Body)
+		received <- struct{}{}
+		<-r.Context().Done()
+	}, func(c *config.Config) { c.Notifier.Timeout = config.Duration(300 * time.Millisecond) })
+	h.evaluateSpike()
+	h.evidence.setRows(demoRows(false))
+	h.investigator.setRespond(answer(modelAnswer("reported", attackReport())))
+
+	h.dispatch()
+	if n := len(h.investigator.received()); n != 0 {
+		t.Fatalf("investigator calls = %d before the page was tried, want 0", n)
+	}
+
+	done := make(chan struct{})
+	go func() {
+		h.w.deliverDue(ctx)
+		close(done)
+	}()
+	select {
+	case <-received:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the notifier was never called")
+	}
+	h.dispatch()
+	if n := len(h.investigator.received()); n != 0 {
+		t.Fatalf("investigator calls = %d while the page was in flight, want 0", n)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("deliverDue did not return after the notifier timeout")
+	}
+
+	h.dispatch()
+	rec := h.record(42)
+	if d := rec.Deliveries[0]; d.Status != cases.DeliveryPending || !strings.Contains(d.LastError, "Client.Timeout") {
+		t.Errorf("first page = %+v, want pending as uncertain", d)
+	}
+	if j := rec.Jobs[0]; len(h.investigator.received()) != 1 || j.Status != cases.JobDone {
+		t.Errorf("job = %+v after %d investigator calls, want done after the uncertain page", j, len(h.investigator.received()))
 	}
 }
 
