@@ -1,0 +1,53 @@
+name: release
+
+# A tag such as v0.1.0 builds the nightwatch binaries, attests their build
+# provenance, and publishes them as a GitHub release. Nothing runs without a
+# tag.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  binaries:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      # Actions are pinned to a commit, because a tag can move.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: check
+        run: make check
+      - name: build
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          mkdir dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${target%/*}
+            arch=${target#*/}
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath \
+              -ldflags "-s -w -X main.version=$VERSION" \
+              -o "dist/nightwatch-$VERSION-$os-$arch" ./cmd/nightwatch
+          done
+          (cd dist && sha256sum nightwatch-* > SHA256SUMS)
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/nightwatch-*
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: |
+          gh release create "$VERSION" dist/* --verify-tag --title "$VERSION" \
+            --notes "Binaries of nightwatch $VERSION. Check a download against SHA256SUMS, and its build provenance with: gh attestation verify <file> --repo $GITHUB_REPOSITORY"
