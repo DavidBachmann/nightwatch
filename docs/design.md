@@ -1,17 +1,19 @@
 # Nightwatch
 ## Architecture and design for a self-hosted security agent
 
-**Design 0.5 · 28 December 2026 · Implementation status: Hack-mas build in progress**
+**Design 0.5 · 27 December 2026**
 
 Nightwatch helps a developer investigate suspicious use of existing credentials. It separates successful authentication, activity attribution, records returned and evidence of external retention. The operator receives a timeline, explicit gaps and a proposed containment decision.
 
 The design puts detection and incident records under the operator's control. A sleeping investigator Sprite wakes for bounded analysis. A separate notifier handles urgent alerts. External providers can receive approved fields and charge for usage.
 
+**Status.** This document mixes the built system with plans. Watchman is built: intake, two rules, cases, the page outbox, the dispatcher and the operator API. The evidence service with six tools is built. So are the investigator, with the Guard and the Expert, and the notifier, with Resend email and optional Slack. Signed scheduler receipts and the `setup`, `doctor` and `simulate` commands work too. Nightwatch reads no source code, repositories, source maps or release artifacts. It runs no replays, fixes nothing and opens no pull requests. Each section marks its planned parts. [ROADMAP.md](../ROADMAP.md) lists what is built and what comes next.
+
 **Hackathon decision.** Build one read-only investigation of suspected third-party credential misuse. Show how different evidence changes the recommendation. Run it live on Fly.io: a real demo app, a real crawl from three regions with a leaked credential, real connector calls and an operator-controlled private case view. The records, the advisory and the identity history are synthetic. A local simulation replays the same investigation without a Fly account.
 
-**What changed in 0.5.** Integration testing on Sprites 2 settled several open questions. Fly Machines cannot open connections to Sprites, so Watchman wakes Sprites through their service URLs with a proxy-only token, and each wake request carries its result back. The connector gateway closes requests after 120 seconds, which bounds every model call. Scheduler receipts now prove coverage. Section 14 lists the resolved decisions.
+**Platform constraints.** Fly Machines cannot open connections to Sprites. So Watchman wakes each Sprite through its service URL with a proxy-only token. The wake response carries the result back. The connector gateway closes requests after 120 seconds, which bounds every model call. Section 14 lists the resolved decisions.
 
-**Beyond the demo.** Deployment comparisons, JavaScript source maps and isolated application replay support later investigations. Sections 6 and 8 describe these extensions. No production intervention depends on them.
+**Beyond the demo (planned).** Deployment comparisons, JavaScript source maps and isolated application replay could support later investigations. Sections 6 and 8 describe these plans. None of them is built, and no production intervention depends on them.
 
 ### Contents
 
@@ -20,7 +22,7 @@ The design puts detection and incident records under the operator's control. A s
 3. [Deployment and ownership](#3-deployment-and-ownership)
 4. [Detection and escalation](#4-detection-and-escalation)
 5. [Incident state and delivery](#5-incident-state-and-delivery)
-6. [Release evidence and source maps](#6-release-evidence-and-source-maps)
+6. [Release evidence and source maps (planned)](#6-release-evidence-and-source-maps-planned)
 7. [Agent tools and recipes](#7-agent-tools-and-recipes)
 8. [Containment and human handoff](#8-containment-and-human-handoff)
 9. [Connectors and credentials](#9-connectors-and-credentials)
@@ -98,26 +100,26 @@ Application events ──> Watchman on a Fly Machine ──> SQLite cases and ou
                            ├── 6PN ──────────────────────────> Evidence service (Fly Machine)
                            │   (signals, operator projection)        │
                            │                                    Audit and policy store
-                           └── later: broker ──> isolated replay A and B
-                                                  (no connector grants)
+                           └── planned: broker ──> isolated replay A and B
+                                                    (no connector grants)
 ```
 
 Traffic only flows in the directions shown. Fly Machines cannot open connections to a Sprite, and no Sprite calls Watchman.
 
 | Component | Placement and lifetime | Owns | Failure behavior |
 |---|---|---|---|
-| Watchman | Always-on Fly Machine or existing collector host | Intake, rules, case records, dispatch and delivery | Independent heartbeat warns about outages. |
-| Investigator | One durable Sprites 2 Sprite | Guard, Expert, recipe interpreter and temporary case cache | Watchman retains pending jobs and evidence. |
-| Broker | Optional trusted service for later releases | Worker creation, deadlines, teardown and result capture | It refuses new replays when cleanup fails. |
-| Replay workers | Disposable environments for one release and one fixture each | Test execution and temporary files | They expire independently of model completion. |
+| Watchman | Always-on Fly Machine | Intake, rules, case records, dispatch and delivery | `GET /healthz` reports the last event, the oldest pending page and failed pages. An outside monitor that reads it is the operator's to add. |
+| Investigator | One durable Sprites 2 Sprite | Guard, Expert, the bounded tool loop and finished job results for 24 hours | Watchman retains pending jobs, and the evidence service retains evidence. |
+| Broker (planned) | Optional trusted service for later releases | Worker creation, deadlines, teardown and result capture | It refuses new replays when cleanup fails. |
+| Replay workers (planned) | Disposable environments for one release and one fixture each | Test execution and temporary files | They expire independently of model completion. |
 | Evidence service | Private listener on an owner-operated Machine | Audit correlation, policy checks and field filtering | It returns a documented gap when evidence is unavailable. |
-| Notifier | Separate on-demand Sprite without a model | Fixed message templates and delivery receipts | Watchman retries through the outbox and signals the independent monitor. |
-| Release store | Owner-controlled private storage | Build artifacts, source maps and manifests | The agent reports missing evidence and skips replay. |
-| Operator adapter | Local CLI through authenticated private access | Inspection, acknowledgement and evidence export | Existing notification channels remain available. |
+| Notifier | Separate on-demand Sprite without a model | Fixed message templates and delivery receipts | Watchman retries through the outbox. `GET /healthz` shows pending and failed pages to an outside monitor. |
+| Release store (planned) | Owner-controlled private storage | Build artifacts, source maps and manifests | The agent reports missing evidence and skips replay. |
+| Operator CLI and case page | Operator's computer, through `fly proxy` to Watchman's private operator listener | Listing, inspection, acknowledgement, resolution and the Markdown case file | Existing notification channels remain available. |
 
-The pilot can place the evidence service alongside Watchman under a separate OS identity. Only its private listener accepts evidence queries. The demo omits the replay broker, application workers and release store. It uses a private evidence listener with synthetic records. The Go process runs separate loops for ingestion, rule evaluation, dispatch and delivery. Each loop has a bounded queue. A slow provider must never block ingestion. The initial deployment uses one SQLite writer and a persistent volume. It has a single point of failure.
+The evidence service runs as its own Fly app with its own volume. Only its private listener accepts evidence queries. The build has no replay broker, application workers or release store. The evidence service holds synthetic records in the demo. Watchman runs separate loops for ingestion, rule evaluation, dispatch and delivery. Each loop does bounded work per tick, and at most four jobs run at once. A slow provider never blocks ingestion. The initial deployment uses one SQLite writer and a persistent volume. It has a single point of failure.
 
-The model never receives the broker credential. A production deployment should separate the broker process and identity from the log reader. A future pilot may combine them to limit deployment work. This increases the impact of a Watchman compromise.
+The planned broker would hold its own credential, which no model ever receives. A production deployment should separate the broker process and identity from the log reader. Combining them would limit deployment work, but it would increase the impact of a Watchman compromise.
 
 ### Wake, work and sleep
 
@@ -125,9 +127,9 @@ Fly documents request-based wake, durable disks, forks and scheduled execution [
 
 Watchman commits the job before it sends the wake request. The request carries the job: case ID, signal summary, recipe and a short-lived case grant. The investigator works while the request stays open and returns the report in the response. The notifier works the same way and returns the provider receipt. No Sprite needs a route back to Watchman.
 
-Watchman authenticates with a scoped Sprites token. The token has only the `proxy` action, only on the two Nightwatch Sprites, and only for service port 8080 [13]. It cannot run commands, read files or change configuration. The installer refuses to make either service URL public. A Sprites API exec call is the documented fallback if a deployment cannot use service URLs.
+Watchman authenticates with a scoped Sprites token. The token has only the `proxy` action, only on the two Nightwatch Sprites, and only for service port 8080 [13]. It cannot run commands, read files or change configuration. Setup refuses a Sprite whose service URL is public. Each request also carries Watchman's Ed25519 signature, bound to the receiving service, with a timestamp and a single-use nonce (`internal/wakesig`).
 
-Watchman owns retries. A lost response leaves the job pending, and Watchman retries it with the same job ID. The investigator treats a repeated job ID as the same case and reuses its evidence IDs. A scheduled automation can reconcile abandoned cases and check connector access. It never acts as the only urgent trigger. Fly can skip overlapping automation runs [2].
+Watchman owns retries. A lost response leaves the job pending, and Watchman retries it with the same job ID. The investigator keeps each finished result for 24 hours and returns it again for a repeated job ID. A scheduled automation that reconciles abandoned cases and checks connector access is planned. It would never act as the only urgent trigger, because Fly can skip overlapping automation runs [2].
 
 The Sprite sleeps 30 seconds after the last request closes. No persistent model stream, dashboard polling or log subscription keeps the investigator awake.
 
@@ -135,7 +137,7 @@ The Sprite sleeps 30 seconds after the last request closes. No persistent model 
 
 ### Intake contract
 
-The pilot accepts authenticated events from approved collectors. The demo uses a local synthetic adapter. Fly Log Shipper can supply application logs [4]. Identity and storage evidence require their own trusted sources.
+Watchman accepts authenticated events from approved collectors at `POST /v1/events`. In the demo, the analytics API sends its own access events. Fly Log Shipper could supply application logs later [4]. Identity and storage evidence require their own trusted sources.
 
 ```json
 {
@@ -156,7 +158,7 @@ The pilot accepts authenticated events from approved collectors. The demo uses a
 
 The authenticated source determines tenant and permitted event types. Watchman records receipt time separately. It rejects excessive sizes, unknown schemas and unapproved fields. The adapter replaces sensitive identities with stable local references. It drops cookies, request bodies, tokens and raw file contents before persistence.
 
-The owner approves a versioned policy listing each monitored service account, allowed permissions and high-impact actions. Watchman records the effective policy digest on each case. A missing policy triggers a coverage warning. It never implies approval.
+Today the baselines in Watchman's config name each monitored credential, its expected reads per minute and its expected regions. A credential without a baseline records a coverage warning, and `GET /healthz` counts those warnings. A missing baseline never implies approval. A versioned policy with permissions, high-impact actions and a digest on each case is planned.
 
 The evidence service joins access events to trusted response receipts by request ID, tenant, environment and credential reference. The collector never stores credential values. The service counts distinct record references across successful responses locally. It excludes retries and repeated records. If only row totals exist, the report labels them as rows with possible duplicates.
 
@@ -164,21 +166,21 @@ The scheduler must independently attest to the job approval, identity, credentia
 
 Each receipt also carries `coverage_through`: the scheduler's signed statement that it has reported every approved job up to that time. Coverage for a window is complete when the latest verified value is at or after the window end. Without that statement, a missing receipt could mean "no approved job" or "the scheduler has not reported yet". Recurring jobs sign receipts too, so routine traffic on the same credential stays attributed during an incident.
 
-Each evidence adapter supplies the covered interval, latest complete timestamp and known gaps. The reporter distinguishes a denied action, an absent record and an unavailable source. Later traffic adapters must provide complete denominators for rate calculations.
+Each tool result carries a coverage value and its gaps as fixed codes. The report distinguishes a denied call, an absent record and an unavailable source. Later traffic adapters must provide complete denominators for rate calculations.
 
-### System 1 — Watchman
+### System 1: Watchman
 
-The demo implements the first two rules. Remaining thresholds are pilot proposals for evaluation against historical events.
+Watchman implements the first two rules (`internal/detect`). The other thresholds are proposals for evaluation against historical events.
 
-| Signal | Initial rule | Action |
-|---|---|---|
-| Integration read surge | A complete minute contains at least 500 reads and at least ten times the expected count for that credential. | Queue a critical page and invoke the Expert directly. |
-| Unusual integration activity | A new region appears without a critical volume match. | Ask the Guard to check the scheduled workload. |
-| Sustained 5xx | Two consecutive one-minute windows each have at least 100 requests, 20 errors and 10% errors. | Page immediately and request Expert review. |
-| New exception after deploy | Five occurrences of a new exception within ten minutes of deployment | Ask the Guard to triage. |
-| Unusual volume | Two consecutive windows exceed the baseline threshold and minimum volume. | Ask the Guard to triage. |
-| Unexpected deployment | A trusted deployment event has no matching approved release after a two-minute grace period. | Page and start the integrity recipe. |
-| Missing collector heartbeat | Three missing one-minute heartbeats | Report degraded coverage through the independent monitor. |
+| Signal | Initial rule | Action | Status |
+|---|---|---|---|
+| Integration read surge | A complete minute contains at least 500 reads and at least ten times the expected count for that credential. | Queue a critical page and invoke the Expert directly. | Built |
+| Unusual integration activity | A new region appears without a critical volume match. | Ask the Guard to check the scheduled workload. Page only when the triage needs a person. | Built |
+| Sustained 5xx | Two consecutive one-minute windows each have at least 100 requests, 20 errors and 10% errors. | Page immediately and request Expert review. | Planned |
+| New exception after deploy | Five occurrences of a new exception within ten minutes of deployment | Ask the Guard to triage. | Planned |
+| Unusual volume | Two consecutive windows exceed the baseline threshold and minimum volume. | Ask the Guard to triage. | Planned |
+| Unexpected deployment | A trusted deployment event has no matching approved release after a two-minute grace period. | Page and start the integrity recipe. | Planned |
+| Missing collector heartbeat | Three missing one-minute heartbeats | Report degraded coverage through the independent monitor. | Planned |
 
 The demo uses a fixed baseline of 12 reads per minute for analytics-sync. Region count provides context. A region alone cannot identify an attacker. The critical rule uses the absolute threshold alone during baseline warm-up.
 
@@ -191,7 +193,7 @@ Each rule carries a fixed list of MITRE ATT&CK techniques (names as in ATT&CK v2
 
 The mapping describes what a rule watches for. It is not a finding about a case. The case page, the case file and the terminal view show it under "Rule mapping (MITRE ATT&CK)" with that note. The JSON API returns it as `techniques: [{id, name}]`.
 
-For the later adaptive pilot, Watchman stores 60 complete one-minute counts. It compares a new count with the prior median and median absolute deviation (MAD).
+For the later adaptive pilot (planned), Watchman would store 60 complete one-minute counts. It would compare a new count with the prior median and median absolute deviation (MAD).
 
 ```text
 scale     = max(1, 1.4826 * MAD)
@@ -199,31 +201,30 @@ threshold = max(30, 2 * median, median + 6 * scale)
 unusual   = current_count > threshold
 ```
 
-This heuristic flags traffic changes. It assigns no probability of malicious activity. Watchman requires 30 clean windows before enabling it. During warm-up, fixed rules remain active. It excludes incomplete windows and freezes baseline learning during an active anomaly. Operators can reset a stale baseline after reviewing a traffic change.
+This heuristic would flag traffic changes. It assigns no probability of malicious activity. Watchman would require 30 clean windows before enabling it, and fixed rules stay active during warm-up. It would exclude incomplete windows and freeze baseline learning during an active anomaly. Operators could reset a stale baseline after reviewing a traffic change.
 
-Watchman accepts a configurable lateness allowance of ten seconds. Late evidence can amend a case. It cannot silently retract a page. A missing window produces an unknown state. Limits on route count and exception groups prevent unbounded memory use.
+Watchman accepts a configurable lateness allowance of ten seconds by default. A late event that pushes a window over the threshold fires the rule once. Nothing retracts a page. Planned reliability rules would need limits on route count and exception groups to bound memory use.
 
-### System 2 — Guard
+### System 2: Guard
 
-A smaller model receives policy-filtered counts, signal codes and opaque release references. It can request one additional bounded evidence query. It returns a typed recommendation.
+A smaller model runs the `integration-triage.v1` recipe on the investigator Sprite. It receives the signal's counts and references. It may make one evidence query, `compare_activity` or `match_jobs`, within two model calls. It returns a typed triage.
 
 ```json
 {
   "decision": "escalate",
-  "recipe": "integration-activity.v1",
-  "observations": ["E1", "E2"],
-  "hypothesis": "An approved backfill may explain the spike.",
-  "missing": ["trusted job receipts"]
+  "hypothesis": "An approved backfill may explain the new region.",
+  "missing": ["match_jobs for the signal window"],
+  "evidence": ["E1", "E2"]
 }
 ```
 
-Allowed decisions are `observe`, `escalate` and `insufficient_evidence`. Watchman validates the recipe and references. It rejects invented evidence IDs. Fixed critical rules always take precedence. A repeated moderate anomaly gets one escalation after the configured review window. A Guard timeout leaves the issue visible for manual review.
+Allowed decisions are `observe`, `escalate` and `insufficient_evidence`. The Guard may choose `observe` only when `match_jobs` for the signal window shows complete coverage and no unmatched requests. Watchman checks the triage against evidence it fetches itself and rejects invented evidence IDs. Fixed critical rules always take precedence. A checked `observe` closes the triage without a page. Every other outcome pages a person, and an `escalate` decision does not start an Expert run. A Guard failure leaves the case visible for manual review.
 
-### System 3 — Expert
+### System 3: Expert
 
 A frontier model starts with the case record and a list of authorized tools. It selects the next evidence request within the active recipe. It must identify at least one competing explanation and indicate what would distinguish it.
 
-The Expert can delegate bounded analyses to role-specific workers. The demo uses separate tool calls within the investigator. Release and replay roles support later recipes. Dedicated agent Sprites become useful when a role needs a different access policy. Replay workers always remain separate.
+The Expert works alone, with separate tool calls inside the investigator. Role-specific workers are planned. The Release, Integrity and Replay roles below belong to later recipes, and only the first four roles have tools today. Dedicated agent Sprites become useful when a role needs a different access policy. Replay workers would always remain separate.
 
 | Role | Question | Allowed evidence |
 |---|---|---|
@@ -231,11 +232,11 @@ The Expert can delegate bounded analyses to role-specific workers. The demo uses
 | Activity | Which requests match authorized work? | Baselines and scheduler receipts |
 | Exposure | How many distinct records did the service return? | Local response summaries |
 | Provider | Does an incident notice apply? | Curated advisories and time windows |
-| Release | Which build produced the failure? | Resolved locations, change indicators and policy-approved excerpts |
-| Integrity | Does deployed metadata match the approved release? | CI manifest, declared digests and deployment receipts |
-| Replay | Does an approved fixture reproduce the symptom? | Selected release, test harness and synthetic inputs |
+| Release (planned) | Which build produced the failure? | Resolved locations, change indicators and policy-approved excerpts |
+| Integrity (planned) | Does deployed metadata match the approved release? | CI manifest, declared digests and deployment receipts |
+| Replay (planned) | Does an approved fixture reproduce the symptom? | Selected release, test harness and synthetic inputs |
 
-Workers return observations, evidence references, gaps and tool errors. A deterministic coordinator caps fan-out and records incomplete work. The Expert reconciles contradictory evidence explicitly. The report labels observations, hypotheses and recommended actions separately.
+The Expert must gather `match_jobs`, `summarize_exposure` and `check_advisory` for the signal window before it may submit a report. The report labels observations, hypotheses and the recommended action separately, and each cites evidence IDs. `report.Validate` checks it, and one repair round is allowed. When the model fails, the investigator gathers the missing evidence itself and returns the rule-based report (`report.Deterministic`).
 
 Watchman gives the report that operators see a confidence level: high, medium or low, with short fixed reasons. Code computes it from the facts that Watchman builds from its own evidence fetch. The model never sets or sees it. Where the rules leave room, the level is the lower one.
 
@@ -259,7 +260,7 @@ detected -> triaging -> investigating -> reported -> resolved
                                needs_human -> resolved
 ```
 
-A critical incident can move directly from detected to investigating. A low-risk anomaly can move from triaging to reported with an observation period. A human resolves critical cases. An observation-only case can close after ten clean windows. A recurrence after closure creates a linked case.
+A critical incident opens in `investigating`, and a moderate one opens in `triaging`. A checked report or triage moves the case to `reported` or `needs_human`. Only a person resolves a case. A signal after resolution opens a new case. Planned: an observation period, automatic closing after ten clean windows, and links between related cases.
 
 A page has its own delivery state. Sending, acknowledgement and resolution are separate events. Acknowledging an incident does not stop evidence collection.
 
@@ -267,25 +268,29 @@ A page has its own delivery state. Sending, acknowledgement and resolution are s
 
 | Table | Key fields | Invariant |
 |---|---|---|
-| events | source, event_id, observed_at, received_at, clean_payload | One accepted event per source and ID |
-| windows | service, environment, route, minute, counts, complete | A missing window never counts as healthy. |
-| incidents | id, fingerprint, severity, state, version, first_seen, last_seen | One active case per fingerprint |
-| evidence | id, incident_id, source, digest, observed_at, classification, locator | Evidence revisions preserve provenance. |
-| jobs | id, incident_id, step, input_digest, lease_until, attempt, fence | Only the current lease holder can commit its result. |
-| deliveries | id, incident_id, destination, update_no, status, next_try | One logical delivery per update and destination |
-| workers | id, incident_id, release, expires_at, last_status | Every worker has an expiry before creation. |
-| ledger | reservation_id, incident_id, resource, maximum, actual, status | A reservation precedes any billable call. |
-| audit | sequence, actor, action, target, result, at | Operators can export a chronological action history. |
+| events | source, event_id, kind, observed_at, received_at, the validated fields | One accepted event per source and ID |
+| windows | service, environment, integration, credential, minute, reads, pending | Rules see a window only after it is complete. A late event marks it pending again. |
+| incidents | id, fingerprint fields, severity, state, version, first_seen, last_seen | One active case per fingerprint |
+| jobs | id, incident_id, step, lease_until, attempts, fence, the frozen signal counts | Only the current lease holder can commit its result. |
+| job_results | job_id, attempt, status, report, triage, verification, displayed_report | At most one accepted answer per job |
+| deliveries | id, incident_id, kind, destination, update_no, status, next_try | One logical delivery per update and destination |
+| audit | sequence, at, actor, action, target | Triggers reject updates and deletes. |
+| workers (planned) | id, incident_id, release, expires_at, last_status | Every worker has an expiry before creation. |
+| ledger (planned) | reservation_id, incident_id, resource, maximum, actual, status | A reservation precedes any billable call. |
 
-The security fingerprint groups tenant, service, environment, integration, credential reference and signal family. Related events update the active case by verified correlation IDs. A failed join leaves a separate observation. The later reliability adapter groups release and route events separately. It excludes arbitrary message text. A service-level summary groups many related failures without hiding their underlying cases.
+Evidence rows live in the evidence service's own database, not in Watchman's. Its audit and evidence tables are append-only too.
 
-Watchman writes the incident, first job and any required page in one transaction. Dispatch and delivery both use at-least-once semantics. Each retry carries the same logical key. Providers without idempotency support can produce duplicate messages. Each message includes its case ID and update number. A page's message is fixed when Watchman queues it. An export renders the case file once, at its first attempt, and stores the bytes with the delivery. Every retry sends exactly those bytes.
+The security fingerprint groups service, environment, integration, credential reference and signal. A later window with the same fingerprint updates the active case. A planned reliability adapter would group release and route events separately, without arbitrary message text.
+
+Watchman writes the incident, first job and any required page in one transaction. Dispatch and delivery both use at-least-once semantics. Each retry carries the same logical key. Providers without idempotency support can produce duplicate messages. Each message includes its case ID and update number. A page's message is fixed when Watchman queues it. An export renders the case file once, at its first attempt with the evidence service up (or at its last attempt), and stores the bytes with the delivery. Every retry after that sends exactly those bytes. The dispatcher claims a case's job only after the case's first page has an outcome.
 
 A job claim holds a lease of twice the investigator call timeout, which is the job deadline plus 30 seconds. The lease outlasts a whole attempt, so it needs no renewal. Each claim increments the fencing token, and Watchman rejects results with older tokens. Watchman is the only writer. At startup it releases every lease without counting the attempt, so a crash recovers at once. A failed attempt waits 30 to 60 seconds before the second try and 60 to 120 seconds before the third. Three failed attempts move the case to human review. When the investigator answers that it still runs the job, the attempt does not count. Watchman records each wake request, and the next try waits until the run of the last one must have ended. Watchman cancels a due job of a resolved case, so it never runs.
 
-## 6. Release evidence and source maps
+## 6. Release evidence and source maps (planned)
 
-The security recipe uses the private evidence service for audit and policy questions. The publication contract below applies only when the operator enables release analysis.
+Nothing in this section is built. Nightwatch reads no source maps, release artifacts, CI manifests or repositories today. The `get_deployment` tool reads a fixture of release times and digests, not a release store. ROADMAP.md lists an opt-in, read-only view of repositories and releases under Next.
+
+The security recipe uses the private evidence service for audit questions. The publication contract below would apply only when the operator enables release analysis.
 
 ### Publication contract
 
@@ -309,9 +314,9 @@ CI writes to the owner’s private release store. Only the evidence service read
 
 The owner keeps two distinct records. A JavaScript source map translates generated positions into original source locations. A service inventory describes routes, dependencies and ownership. The service indexes both by release. A caller cannot enumerate either collection.
 
-The investigator presents a short-lived, case-scoped credential over authenticated TLS. The service checks the caller, case, applicable release, operation, expiry and response budget. Watchman issues the grant after a job claim. It never embeds credentials in prompts, logs or automation commands.
+The investigator would present a short-lived case grant, as it does for audit tools today. The service would check the caller, case, applicable release, operation, expiry and response budget. Watchman issues each grant after a job claim. It never embeds credentials in prompts, logs or automation commands.
 
-The resolver returns separate projections for the private operator view and the investigator. Watchman retrieves operator-only details directly. The investigator cannot elevate its projection. The service logs each decision with its case ID, tool, fields returned and byte count.
+The resolver would return separate projections for the private operator view and the investigator, as the audit tools do today. Watchman retrieves operator-only details directly. The investigator cannot elevate its projection. The service logs each decision with its case ID, tool, fields returned and byte count.
 
 ### Resolution sequence
 
@@ -329,20 +334,27 @@ An operator who needs the original map uses the existing CI artifact controls. N
 
 ## 7. Agent tools and recipes
 
-The recipe interpreter owns execution. A model can select an allowed tool and supply typed arguments. It cannot supply a shell command, credential, arbitrary URL or new tool definition. Policy comes from an operator-approved repository separate from the monitored application.
+The investigator's tool loop owns execution. A model can select an allowed tool and supply typed arguments. It cannot supply a shell command, credential, arbitrary URL or new tool definition. The two recipes live in Go code (`internal/investigator/recipe.go`), so a change goes through code review. Recipes in an operator-approved repository, apart from the monitored application, are planned.
 
 ### Tool contracts
 
-Every request carries a case ID and an authenticated role. The broker resolves service, environment and release from that case. The output envelope includes status, evidence IDs, collection time, truncation flags and a sanitized error code.
+Every tool call carries a case ID and a case grant. The evidence service takes the credential, the allowed tools and the time bounds from the grant and the case signal. It never takes them from tool arguments, and it clamps a requested window to the grant's window. The output envelope includes status, evidence ID, collection time, coverage, a truncation flag, gap codes and an error code.
+
+These six tools are built (`internal/evidence`). The Expert may call all six, and the Guard may call `compare_activity` or `match_jobs`.
 
 | Tool | Inputs | Result and boundary |
 |---|---|---|
-| `get_identity_history` | case event | Credential age, status and scope changes |
-| `compare_activity` | approved window | Observed and expected counts, regions and coverage |
-| `match_jobs` | case window | Attested matches, unexplained requests and coverage |
-| `summarize_exposure` | case window | Distinct records returned, counting method and gaps |
-| `check_advisory` | case integration | Curated notice reference, applicability and issuance time |
-| `get_deployment` | instance, event time | Approved release candidates and provenance |
+| `get_identity_history` | none; the grant sets the window | Credential age, status, scope changes in the window and days since rotation |
+| `compare_activity` | window | Observed and expected requests and regions, with opaque refs for new regions |
+| `match_jobs` | window | Requests that signed job receipts account for, unmatched requests, scheduler coverage and opaque job refs |
+| `summarize_exposure` | window | Distinct records, rows, duplicate rows and the counting method |
+| `check_advisory` | window | Whether a curated advisory overlaps the window and came before it, with an opaque ref. The text stays on the evidence host. |
+| `get_deployment` | a time | Releases in the grant window and the age of the release live at that time, with an opaque ref |
+
+Each recipe also has one terminal tool, `submit_report` or `submit_triage`, which ends the job. The tools below are planned. None of them exists.
+
+| Tool (planned) | Inputs | Result and boundary |
+|---|---|---|
 | `get_source_map` | release ID, asset ID | Opaque, case-bound resolver handle. The map stays on the evidence host. |
 | `resolve_stack_trace` | map handle, frames | At most 20 projected locations under the active disclosure policy |
 | `read_source_excerpt` | case location ID, line range | Up to 80 approved lines. Strict mode denies this tool. |
@@ -354,13 +366,13 @@ Every request carries a case ID and an authenticated role. The broker resolves s
 | `get_replay_result` | broker job ID | Exit status, normalized assertion result and artifact references |
 | `propose_action` | action type, evidence IDs, rationale | An operator-facing proposal with no execution authority |
 
-A tool returns one of `ok`, `missing`, `denied`, `ambiguous`, `timeout` or `invalid`. The broker validates input and output schemas. It checks cumulative output size and remaining budget before each call. An invalid request consumes a step. No model can expand its own access.
+A tool returns one of `ok`, `missing`, `denied`, `ambiguous`, `timeout` or `invalid`. The investigator checks every argument against the tool's schema. It filters every result through a per-tool allowlist before the model sees it. It reserves the highest possible cost of each model call before the call. A refused or invalid tool call still uses one of the 12 calls. No model can expand its own access.
 
-The interpreter intersects recipe permissions with the installation policy before exposing tools. Strict mode removes excerpt access even when the recipe requests it. The release broker supplies only approved replay assets, independently of the map resolver.
+Planned: an interpreter that intersects recipe permissions with an installation policy before it exposes tools. Strict mode would remove excerpt access even when a recipe requests it. A release broker would supply only approved replay assets, independently of the map resolver.
 
 ### Security recipe
 
-The following example defines a proposed Nightwatch schema. Fly does not interpret this file. The coordinator evaluates conditions against verified tool outputs. The Expert chooses which supported explanation to investigate next.
+The YAML file below is a planned format. Today `internal/investigator/recipe.go` holds the same limits and tools in Go, and the report step uses `submit_report`, not `propose_action`. Fly does not interpret this file. The Expert chooses which supported explanation to investigate next.
 
 ```yaml
 schema: 1
@@ -391,15 +403,15 @@ on_error: needs_human
 on_deadline: needs_human
 ```
 
-Watchman pins the recipe digest and evidence window. The Expert chooses the query order and tests alternative explanations. The coordinator requires an observation or explicit gap for every output. It rejects claims of confirmed theft based on volume, geography or an advisory alone.
+Watchman fixes the recipe and the evidence window in each job. The Expert chooses the query order and tests alternative explanations. Validation requires a citation or an explicit unknown for every claim. It rejects any text that claims proof, and no assessment value claims confirmed theft.
 
-The demo uses a local fictional advisory. A future adapter should accept only operator-approved provider sources. It must record publication time, revisions and affected scope. Advisory text stays outside the instruction channel. An unavailable feed produces an evidence gap.
+The demo uses a fictional advisory that Watchman loads into the evidence service. A future adapter should accept only operator-approved provider sources and record publication time, revisions and affected scope. Advisory text never reaches the model today. An unavailable feed produces an evidence gap.
 
-The interpreter validates the tool registry, allowed conditions, role permissions and terminal states before installation. It refuses cycles and unlimited loops. The operator can revoke a recipe immediately. A deterministic reporter produces a partial timeline if the agent fails.
+A planned interpreter would validate the tool registry, conditions, role permissions and terminal states before installation. It would let the operator revoke a recipe at once. Today the loop limits in code prevent unlimited loops. The rule-based report covers every case in which the model fails.
 
 ## 8. Containment and human handoff
 
-The Expert proposes a specific response with evidence IDs, unknowns, expected impact and recovery steps. The operator checks the current credential status and integration owner before changing access. The agent has no permission to apply the proposal.
+The Expert recommends one action from a fixed list: `review_suspension_and_rotation`, `preserve_evidence_and_escalate`, `review_provider_guidance` or `observe`. The recommendation carries a rationale, the expected impact and evidence IDs, and the report lists its unknowns. The operator checks the current credential status and integration owner before changing access. The agent has no permission to apply the recommendation.
 
 | Finding | Human decision | Follow-up evidence |
 |---|---|---|
@@ -408,11 +420,13 @@ The Expert proposes a specific response with evidence IDs, unknowns, expected im
 | Incomplete receipts | Preserve available evidence and escalate uncertain attribution. | Record coverage intervals and request missing audit records. |
 | Evidence of ongoing harm | Follow the owner's emergency plan, including isolation if warranted. | Document impact, decision authority and recovery checks. |
 
-The operator records the decision and timestamp. Watchman can attach subsequent trusted audit receipts. It distinguishes proposed, operator-reported and independently observed actions. Production recovery requires separate human confirmation. Incident response planning follows the general risk management guidance in [11].
+The operator records the decision with `nightwatch resolve` and a reason. Watchman stores the actor and the time, and queues the case file email when Resend is configured. Planned: attaching later trusted audit receipts, and telling proposed, operator-reported and independently observed actions apart. Production recovery requires separate human confirmation. Incident response planning follows the general risk management guidance in [11].
 
-### Optional release comparison
+### Optional release comparison (planned)
 
-### What a replay contains
+Nothing in this subsection is built. Nightwatch starts no replay workers and runs no application code.
+
+#### What a replay contains
 
 The operator supplies a versioned replay harness, a synthetic fixture and immutable release artifacts. The harness uses a clean runtime template with no incident history. It substitutes local fixtures for external side effects. A future release could run Node.js application logic against an isolated test store.
 
@@ -430,7 +444,7 @@ A Sprite checkpoint captures disk state. The design reconstructs the required pr
 
 The harness records the expected result independently of the application. A worker exit code alone cannot establish success. If the application controls all observed outputs, the report labels them self-reported. A passing regression test cannot certify general system integrity.
 
-### Worker isolation and cleanup
+#### Worker isolation and cleanup
 
 - The broker provisions workers from a clean template. It never forks the investigator's disk.
 - The broker verifies effective network restrictions and connector access before delivering artifacts. Missing policy stops replay.
@@ -444,12 +458,13 @@ The first integration test must confirm these restrictions on the target Fly org
 
 ### Response policy
 
-| Action | First release |
+| Action | Today |
 |---|---|
-| Send a page and attach approved evidence | Automatically allowed within configured policy |
-| Suggest session revocation, temporary restrictions or a rollback | Human review with supporting observations and potential impact |
+| Send a page with a fixed text and a private case link | Automatic |
+| Email the case file when a person resolves the case | Automatic, to the configured recipients |
+| Suggest suspension, rotation or escalation | Human review with supporting observations and potential impact |
 | Block traffic, revoke credentials, shut down a service or deploy code | Operator acts through their existing administrative tools |
-| Modify an investigation copy and rerun a test | Future opt-in patch workflow on a separate copy |
+| Draft a fix and open a pull request | Not built. ROADMAP.md lists an opt-in fix mode under Next, on a separate Sprite, with a person's approval before anything merges. |
 
 A later action broker would require an authenticated operator, exact target, action digest, short expiry and a recorded rollback procedure. It would recheck current state before execution. A chat reply alone would grant no authority.
 
@@ -461,21 +476,21 @@ Nightwatch uses built-in Fly integrations [5, 8, 10]. The Fly private network co
 
 | Connector | Authorized caller | Purpose | Failure behavior |
 |---|---|---|---|
-| Fly private network | Investigator only | Reach the private evidence service on one host and port | Mark the evidence gap. Never try a public endpoint. |
+| Fly private network | Investigator only | Reach the private evidence service on one host and port | The job fails, and Watchman retries it. Never try a public endpoint. |
 | OpenRouter | Investigator only | Select the Guard or Expert model from an operator-approved list | Preserve deterministic alerts and request human review. |
 | Anthropic (alternative) | Investigator only | Same role as OpenRouter, behind the same model interface | Same as OpenRouter. |
 | Resend | Notifier only | Send templated pages and the case-closed email, with the case file attached, to approved recipients | Retry eligible failures. Report uncertain delivery explicitly. Record provider acceptance separately from acknowledgement. A failed case file email never changes the case outcome. |
 | Slack (Bot), optional | Notifier only | Post a templated case update in one configured channel | Same as Resend. |
 
-Each connector's access policy names one Sprite label: `nightwatch-investigator` or `nightwatch-notifier`. A connector with no access policy denies every Sprite. The investigator finds its model connector by a configured lookup name, because an organization may connect OpenRouter as a first-class connector or as a Custom API connector. Outside an explicit development mode, inference only goes through the gateway.
+Each connector's access policy names one Sprite label: `nightwatch-investigator` or `nightwatch-notifier`. A connector with no access policy denies every Sprite. The investigator finds its model connector by a configured lookup name. An organization may connect OpenRouter as a first-class connector or as a Custom API connector. Outside an explicit development mode, inference only goes through the gateway.
 
-The pilot uses OpenRouter, private evidence access and Resend email. Email is the default page channel because every operator has an inbox; a Slack workspace with a bot is optional. No replay worker receives any connector grant.
+`nightwatch setup` uses OpenRouter, private evidence access and Resend email. Email is the default page channel because every operator has an inbox. A Slack workspace with a bot is optional. Planned replay workers would receive no connector grant.
 
 The gateway closes a request after 120 seconds. Every model call is therefore non-streaming, has a bounded output, and uses a 100-second client timeout.
 
 ### Fly private network setup
 
-The evidence endpoint is `nightwatch-evidence.internal:8080`. The Fly private network runs over WireGuard, and every evidence request carries a signed case grant, so the hackathon build uses plain HTTP on that route. TLS remains an option for operators who need it. The connection request looks like this. It is sent to `POST https://api.sprites.dev/v1/oauth/connections/fly` with a short-lived Fly organization token, and without the API version header [10].
+The evidence endpoint is `nightwatch-evidence.internal:8080`. The Fly private network runs over WireGuard, and every evidence request carries a signed case grant. So the build uses plain HTTP on that route. TLS remains an option for operators who need it. The connection request looks like this. It is sent to `POST https://api.sprites.dev/v1/oauth/connections/fly` with a short-lived Fly organization token, and without the API version header [10].
 
 ```json
 {
@@ -487,31 +502,31 @@ The evidence endpoint is `nightwatch-evidence.internal:8080`. The Fly private ne
 
 Fly permits one Fly network connection per organization. It reaches that organization's default private network. Custom private networks require a different deployment design. Fly applies one destination list across the admitted Sprites. Adding destinations or callers can expand access for existing consumers [10].
 
-1. The installer inspects existing grants and destinations before proposing any change. It stops if it cannot establish effective scope.
+1. Setup inspects existing connections before it proposes any change. It stops if it cannot establish effective scope.
 2. An existing connection stays untouched. The operator reviews compatibility or chooses an isolated deployment with its own evidence endpoint.
-3. On a new connection, the operator uses a short-lived provisioning token outside the Sprite. Token expiry leaves the network connection active.
-4. The installer requires an exact destination and port. Missing destinations permit the whole private network. Missing ports permit every port on the host.
-5. The installation tests authorized evidence access and denial for the notifier and replay workers. It verifies Internet egress limits separately [7, 10].
+3. For a new connection, setup mints a Fly organization token that expires after 24 hours, outside any Sprite. Token expiry leaves the network connection active.
+4. Setup always sets an exact destination and port. Missing destinations permit the whole private network. Missing ports permit every port on the host.
+5. The doctor checks that the investigator reaches the evidence service and that the notifier does not. Nightwatch sets no Sprite egress policy yet, so Internet egress stays open [7]. That is a known gap.
 6. On removal, the owner revokes application grants and removes only dedicated network access. Shared connections require a separate operator review.
 
 The route carries investigator requests to the evidence service. Machine-to-Sprite wake requests use separate authentication. Sprite service grants cover another boundary [6]. No network route alone authorizes an evidence query.
 
 ### OpenRouter and disclosure
 
-The operator chooses a managed connection where available or supplies an OpenRouter key through Fly. Guard and Expert model IDs, routing limits and budgets belong to local policy. The broker refuses unapproved models and fallback routes. Every OpenRouter request sends `provider: {"allow_fallbacks": false, "data_collection": "deny", "require_parameters": true}`, so it reaches only providers that neither store nor train on prompts and that support tool calls. It never sends a `models` fallback list. If it cannot enforce a required provider restriction, it skips remote inference.
+The operator adds the OpenRouter connector with their own key or managed credits. The Guard and Expert model IDs, their prices and the per-job cost cap live in the investigator config. Setup refuses a model that OpenRouter does not list, that cannot call tools or that has no fixed price. Every OpenRouter request sends `provider: {"allow_fallbacks": false, "data_collection": "deny", "require_parameters": true}`, so it reaches only providers that neither store nor train on prompts and that support tool calls. It never sends a `models` fallback list.
 
 The default Expert is `anthropic/claude-opus-5.5` and the default Guard is `anthropic/claude-haiku-5.5`. A security investigation can trip a model's safety classifier. A refusal counts as a model failure: the case ends with the deterministic report and a request for human review. The Anthropic adapter may name one approved fallback model for refusals.
 
-The gateway keeps the credential outside the Sprite. The configured providers still receive permitted request content. The broker constructs a fresh payload from approved fields for every call. It applies the same checks to tool output, prior summaries and worker results.
+The gateway keeps the credential outside the Sprite. The configured providers still receive the request content. The investigator builds each request from the signal and the strict projections only. It filters every tool result through a per-tool allowlist again before the model sees it.
 
 ### Email and Slack delivery
 
-Watchman commits a critical page before inference and wakes the notifier directly. The notifier claims one delivery and renders a fixed template. It receives no source, map handles, raw logs or model tools. Watchman checks the authenticated receipt before updating the outbox.
+Watchman commits a critical page before inference. The dispatcher claims no job of a case until the case's first page has an outcome: the provider accepted it, it failed for good, or an attempt ended without an answer. So a person hears about the case before any model runs, and a notifier outage delays the investigation by at most one notifier timeout. Its delivery loop sends each page to the notifier with a signed request and an idempotency key. The notifier renders a fixed template. It receives no evidence, raw logs or model text. Watchman records the provider receipt in the outbox.
 
 - Resend uses a sending-only key restricted to the verified sender domain. Nightwatch enforces the recipient list from its config, and the notifier ignores destinations supplied by events or models. Sending-only access cannot read delivery status [8]. To try Nightwatch with no domain, use Resend's shared test sender `onboarding@resend.dev`; it delivers only to the address of the operator's own Resend account.
-- Slack, when configured, uses a bot identity. The operator pins the workspace and channel ID and checks bot membership.
+- Slack, when configured, uses a bot identity. The operator sets one channel ID in the notifier config and invites the bot.
 - Both adapters include the case ID, severity, symptom, timestamp and a private link requiring operator authentication. The link carries no bearer credential.
-- When an operator resolves a case, Watchman queues the case-closed email in the same transaction. The notifier sends it through the Resend connector, from the same sender to the same recipients as pages. The subject and text are fixed templates with the case ID, the resolved time and the private case link. The Markdown case file is the one attachment, such as `NW-42.md`. It holds the report with its confidence level, the rule mapping, the timeline, evidence, gaps and unknowns, and the operator's resolution. Watchman renders the file at the first send attempt and stores it with the delivery. A send can time out after Resend accepted it, and Resend refuses the same idempotency key with a different payload. So every retry sends the stored bytes, not a fresh render of live data. The notifier never copies text from the case file into the email text. The export needs the `resend` section of the notifier config, even when pages go to Slack. Without it, the notifier refuses the export with `resend_not_configured`.
+- When an operator resolves a case, Watchman queues the case-closed email in the same transaction. The notifier sends it through the Resend connector, from the same sender to the same recipients as pages. The subject and text are fixed templates with the case ID, the resolved time and the private case link. The Markdown case file is the one attachment, such as `NW-42.md`. It holds the report with its confidence level, the rule mapping, the timeline, evidence, gaps and unknowns, and the operator's resolution. Watchman renders the file at the first send attempt and stores it with the delivery. A send can time out after Resend accepted it, and Resend refuses the same idempotency key with a different payload. So every retry sends the stored bytes, not a fresh render of live data. If the evidence service does not answer, Watchman stores nothing and tries again later. Only the last attempt stores and sends a file without evidence, and that file says so at the top. The notifier never copies text from the case file into the email text. The export needs the `resend` section of the notifier config, even when pages go to Slack. Without it, the notifier refuses the export with `resend_not_configured`.
 
 **Example outbound message**
 
@@ -519,76 +534,108 @@ Watchman commits a critical page before inference and wakes the notifier directl
 > An integration exceeded its normal read volume. Investigation is running.  
 > The on-call engineer can open the private case for evidence.
 
-An accepted request proves provider acceptance only. A delivery timeout leaves the state uncertain. Watchman reconciles receipts where possible before retrying. The pilot uses one primary destination. An independent monitor outside the Sprite infrastructure watches the oldest pending page and Watchman heartbeat.
+An accepted request proves provider acceptance only. A delivery timeout leaves the state uncertain, and Watchman retries with the same idempotency key. Each installation has one primary destination. Watchman's `GET /healthz` reports the age of the oldest pending page. An independent monitor that watches it from outside Fly.io is planned.
 
 ### Discovery and optional integrations
 
-Each Sprite runs `sprite-env connectors list` under its own identity. The installer checks the intended connection ID and account. It rejects ambiguous matches or unexpected privileges. Saving a connector does not prove end-to-end delivery. The operator approves one labeled test message during setup.
+Each Sprite runs `sprite-env connectors find <lookup name>` under its own identity at startup. Setup checks that each connector admits exactly the intended Sprite. The doctor fails a connector that admits a Sprite of another role. Saving a connector does not prove end-to-end delivery. So setup offers one test email with a fixed text.
 
-Optional adapters can read GitHub release metadata or incident.io case context. Private source and inventory queries always pass through the evidence service. Additional integrations must preserve the same disclosure limits.
+Planned adapters could read release metadata from a code host or case context from an incident tool. Private source and inventory queries would always pass through the evidence service. Additional integrations must preserve the same disclosure limits.
 
 ## 10. Data protection and threat model
 
-Nightwatch treats logs, application artifacts, issue text, repository files and model output as untrusted input. The operator controls policy, CI trust roots and release signing. Anyone who controls those roots can undermine the investigator. The deployment must protect and audit them independently.
+Nightwatch treats events, receipts, advisories and model output as untrusted input. The Watchman Machine and the scheduler signing key are its trust roots. Anyone who controls them can undermine the investigation, so the deployment must protect and audit them independently. [docs/threat-model.md](threat-model.md) lists what an attacker gets from each part.
 
 | Failure or abuse | Prevention and containment | Residual risk |
 |---|---|---|
-| A log entry contains instructions | Typed fields, separate policy, bounded tools and no model shell | A model can still misinterpret evidence. |
-| An incident storm triggers inference | Deduplication, queue caps, budget reservations and cooldown | Real incidents may wait for review. |
-| A model invents a finding | Evidence ID checks, deterministic comparisons and explicit uncertainty | A valid citation can support a weak inference. |
-| A worker executes untrusted application code | Clean environment, blocked egress, no grants and a hard deadline | Isolation depends on provider and configuration. |
-| A map exposes sensitive source | Private storage, local resolution and excerpt controls | An authorized operator can still export data. |
-| Logs stop or timestamps drift | Independent heartbeat, ingestion lag and coverage warnings | The incident may predate visible evidence. |
-| A compromised collector lies | Compare independent deployment and application records | Shared trust roots can compromise both. |
-| A stale approval targets a new deployment | Manual action and current-state checks | Operators retain responsibility for production changes. |
+| A log entry contains instructions | Typed, validated fields. The model sees counts, flags and opaque refs only. Fixed tools, and no model shell. | A model can still misinterpret evidence. |
+| An incident storm triggers inference | One active case per fingerprint, at most four jobs at once, three attempts per job and a cost cap per job | Real incidents may wait for review. No cap spans several jobs yet. |
+| A model invents a finding | Evidence ID checks, the assessment and action rules, and Watchman's own re-check | A valid citation can support a weak inference. |
+| Logs stop or timestamps drift | Coverage warnings for credentials without a baseline, and `GET /healthz` with the last event time. A heartbeat rule and an outside monitor are planned. | The incident may predate visible evidence. |
+| A compromised collector lies | Signed scheduler receipts and response receipts on a separate token. Comparison with independent deployment records is planned. | Shared trust roots can compromise both. |
+| A worker executes untrusted application code (planned) | Clean environment, blocked egress, no grants and a hard deadline | Isolation depends on provider and configuration. |
+| A map exposes sensitive source (planned) | Private storage, local resolution and excerpt controls | An authorized operator can still export data. |
+| A stale approval targets a new deployment | Every action is manual, through the operator's own tools. | Operators retain responsibility for production changes. |
+
+### OWASP risk mapping
+
+The two tables cover the OWASP Top 10 for Agentic Applications (2026) and the OWASP Top 10 for LLM Applications (2025). Each row names the control in Nightwatch. The IDs and names follow genai.owasp.org. "Gap" marks a risk that Nightwatch does not answer yet.
+
+| OWASP Agentic 2026 | Control in Nightwatch | Where |
+|---|---|---|
+| ASI01 Agent Goal Hijack | Watchman sets the goal, the recipe and the evidence window in each job. The model sees only counts, flags, times and opaque refs, so no free text from logs or advisories reaches it. Event identifiers reach it only as strings of at most 128 characters without spaces. | `internal/investigator/recipe.go`, `internal/evidence` |
+| ASI02 Tool Misuse and Exploitation | Six read-only tools. The case grant fixes the case, tools, window, call budget and lifetime. The investigator checks every argument against a schema, and a refused call still uses one of the 12 calls. | `internal/grant`, `internal/evidence/tools.go`, `internal/investigator/loop.go` |
+| ASI03 Identity and Privilege Abuse | No Sprite holds a key. Each connector admits one Sprite label. Watchman's Sprites token has only the `proxy` action. `nightwatch doctor` checks each boundary from the inside. | [connectors.md](connectors.md), `internal/doctor` |
+| ASI04 Agentic Supply Chain Vulnerabilities | Every tool is Go code in this repository, with no plugins or tool servers loaded at run time. Setup accepts only listed models with tool support and a fixed price, and OpenRouter requests forbid fallbacks. Gap: no signed release binaries or image yet. | `go.sum`, `internal/setup/models.go`, `internal/model/openrouter` |
+| ASI05 Unexpected Code Execution (RCE) | Not applicable. The model has no shell, code or file tool, and Nightwatch never runs model output. | `internal/investigator/recipe.go` |
+| ASI06 Memory & Context Poisoning | Each job starts from its signal alone, and no memory carries over between cases. Finished results stay for 24 hours only to answer a retry of the same job. A feedback loop is not built, and the roadmap requires a person to approve any learning. | `internal/investigator/store.go` |
+| ASI07 Insecure Inter-Agent Communication | Watchman signs every wake request with Ed25519 for one audience, with a timestamp and a single-use nonce. The answer returns on the same request. The Guard and the Expert never talk to each other. Gap: evidence calls use plain HTTP over the WireGuard private network. | `internal/wakesig`, `internal/grant` |
+| ASI08 Cascading Failures | A read surge pages before any model runs. A model failure ends in the rule-based report. Watchman re-checks every report, and a job moves to human review after three attempts. Separate loops keep a slow Sprite from blocking intake. | `internal/watchman/dispatch.go`, `internal/report/deterministic.go` |
+| ASI09 Human-Agent Trust Exploitation | Code sets the confidence level, and the model never sees it. Reports list unknowns and must not claim proof or hold links. Pages use fixed texts. The ATT&CK mapping is labeled as a rule mapping, not a finding. Only a person closes a case. | `internal/report`, `internal/notifier/deliver.go` |
+| ASI10 Rogue Agents | The investigator acts only while Watchman's request is open. It has no write tool and no delivery connector. The evidence service audits every tool call in append-only tables. Without the model connector, every job uses the rule-based report. | `internal/evidence/audit.go`, `internal/investigator/service.go` |
+
+| OWASP LLM 2025 | Control in Nightwatch | Where |
+|---|---|---|
+| LLM01:2025 Prompt Injection | The same controls as ASI01. Any text the model writes must still pass `report.Validate` twice, once in the investigator and once in Watchman. | `internal/report/validate.go` |
+| LLM02:2025 Sensitive Information Disclosure | Each tool builds its strict projection from an allowlist, and the investigator filters it again. Leak tests plant marker strings in every operator-only field. Logs carry codes, not content. | `internal/evidence/leak_test.go`, `internal/investigator/leak_test.go` |
+| LLM03:2025 Supply Chain | Go modules are pinned in `go.sum`, and CI checks `go mod tidy`. The staticcheck version is pinned. Models come from an approved list with prices. CI pins each GitHub Action to a commit. A version tag builds the binaries with checksums and a build provenance attestation. Gap: no release exists yet, and the container image is built from the checkout. | `go.mod`, `Makefile`, `.github/workflows` |
+| LLM04:2025 Data and Model Poisoning | Not applicable to models: Nightwatch trains no model and has no retrieval store. Signed scheduler receipts protect the one input that can clear an attack. | `internal/receipt` |
+| LLM05:2025 Improper Output Handling | Nightwatch never runs model text. Case pages use `html/template` and a strict Content-Security-Policy. Report text must hold no links or hidden characters. Pages carry no model text, and a test checks that report text cannot break the case file. | `internal/watchman/render.go`, `internal/watchman/operator.go` |
+| LLM06:2025 Excessive Agency | Read-only tools, no delivery connector for the investigator, and a person for every decision. A fix mode is only a roadmap item, and it would run on a separate Sprite. | `internal/investigator`, [ROADMAP.md](../ROADMAP.md) |
+| LLM07:2025 System Prompt Leakage | Not applicable. The system prompts hold no secret and no private evidence, and they live in this repository. | `internal/investigator/recipe.go` |
+| LLM08:2025 Vector and Embedding Weaknesses | Not applicable. Nightwatch uses no embeddings and no vector store. | None |
+| LLM09:2025 Misinformation | Every claim cites an evidence ID. The assessment and the action must fit the scheduler table. Words that claim proof fail. Code sets the confidence level. | `internal/report` |
+| LLM10:2025 Unbounded Consumption | Each job has at most 5 model calls and 12 tool calls and a $1 cost cap by default. Calls time out after 100 seconds, and jobs after 300. At most four jobs run at once, and a quiet service makes no model calls. Gap: no monthly cap across jobs, so the provider credit limit is the hard cap. | `internal/investigator/recipe.go`, `internal/investigator/config.go` |
 
 ### Data handling defaults
 
-| Data | Storage | Proposed retention | May leave the installation? |
+Nightwatch deletes nothing on a schedule today. The retention column is a plan.
+
+| Data | Storage | Planned retention | May leave the installation? |
 |---|---|---|---|
 | Raw application logs | Existing owner log system | Owner policy | Nightwatch does not forward raw logs. |
-| Redacted events | Local volume | 24 hours | Only selected fields under explicit model policy |
-| Aggregate windows | Local volume | 7 days | Approved counts and time ranges |
-| Case summaries and audit entries | Local volume plus owner backup | 30 days | Approved private notifications |
-| Source maps and code | Private release store | At least the active rollback window | Source excerpts require explicit permission. |
-| Replay disk | Disposable Sprite | Two hours after completion | Authorized operator access only |
+| Validated events | Watchman's volume | 24 hours | No. The model sees counts and identifiers only. |
+| Aggregate windows | Watchman's volume | 7 days | Counts and time ranges, in the strict projection |
+| Cases, results and audit entries | Watchman's volume | 30 days | Fixed-text pages and the case file email to the configured recipients |
+| Evidence and its audit rows | Evidence service volume | Export and rotate by hand | The strict projection only |
+| Source maps and code (planned) | Private release store | At least the active rollback window | Source excerpts would require explicit permission. |
+| Replay disk (planned) | Disposable Sprite | Two hours after completion | Authorized operator access only |
 
 ### Disclosure profiles
 
 | Profile | Inference destination | Allowed context |
 |---|---|---|
-| Strict (default) | Approved OpenRouter route | Counts, signal codes, opaque IDs, coverage flags, policy decisions and outcomes |
-| Standard (opt-in) | Approved OpenRouter route | Strict fields plus explicitly permitted locations, architecture labels and bounded excerpts |
-| Private inference (optional) | Operator-hosted model inside the approved boundary | Locally approved evidence only. Remote model fallback stays disabled. |
+| Strict (built, the only profile) | Approved OpenRouter or Anthropic route | Counts, signal codes, opaque IDs, coverage flags, times and statuses |
+| Standard (planned, opt-in) | Approved OpenRouter route | Strict fields plus explicitly permitted locations, architecture labels and bounded excerpts |
+| Private inference (planned) | Operator-hosted model inside the approved boundary | Locally approved evidence only. Remote model fallback stays disabled. |
 
-Private inference requires a separate local adapter. The pilot implements strict mode first. Standard mode requires explicit field grants per service. All profiles prohibit raw maps, unfiltered inventories and secrets in prompts. Notification policy remains independent of inference policy.
+Private inference would require a separate local adapter. Standard mode would require explicit field grants per service. All profiles prohibit raw maps, unfiltered inventories and secrets in prompts. Notification policy remains independent of inference policy.
 
-Nightwatch displays a sample outbound payload during onboarding. Unknown fields stay local. Notifications omit source code and customer identifiers.
+With a real model, `nightwatch simulate` prints what it sends and the most it can cost, and asks before it runs. Unknown event fields fail validation at intake. Pages carry no source code and no customer identifiers.
 
-The operator must account for provider retention, backup copies and legal holds. Deleting a local row does not delete provider records. Nightwatch logs data categories and destinations without recording credentials or raw prompts. Audit exports go to separate owner-controlled storage when tamper resistance matters.
+The operator must account for provider retention, backup copies and legal holds. Deleting a local row does not delete provider records. Nightwatch never logs credentials, prompts or model text. Audit exports go to separate owner-controlled storage when tamper resistance matters.
 
 ## 11. Operator interface
 
-The first version uses a private CLI and a read-only incident page. The commands below describe the proposed interface. No Nightwatch binary exists yet.
+The operator uses the `nightwatch` CLI and a read-only case page. Both reach Watchman's private operator listener, port 8081, through `fly proxy`. The CLI reads `NIGHTWATCH_URL` (default `http://localhost:8081`) and the operator token in `NIGHTWATCH_TOKEN`.
 
 ```sh
-nightwatch init --service analytics
-nightwatch doctor
-nightwatch recipes validate
-nightwatch simulate integration-activity
-nightwatch incidents list
-nightwatch inspect NW-42
-nightwatch evidence NW-42 E2
-nightwatch evidence NW-42 E4
+nightwatch setup                     # guided install in a Fly.io organization
+nightwatch doctor -role NAME         # watchman, investigator, notifier or org
+nightwatch simulate -scenario attack # the whole system on this machine
+nightwatch incidents                 # list the cases, newest first
+nightwatch inspect NW-42             # one case; -json or -markdown for the case file
 nightwatch acknowledge NW-42
-nightwatch resolve NW-42 --reason "Owner reviewed the activity and recorded the decision"
-nightwatch pause --inference
-nightwatch cleanup --expired
+nightwatch resolve NW-42 -reason "Owner reviewed the activity and recorded the decision"
+nightwatch test-page                 # one fixed-text page through the outbox
+nightwatch keys generate             # fresh secrets for every app
 ```
 
-The installer asks for the service, trusted audit sources, evidence store, notification route and allowed data classes. It shows an estimated resource inventory before deployment. It tests alert delivery with a labeled test event. It never prompts for production credentials inside the investigator.
+Planned commands: `recipes validate`, `evidence NW-42 E2` for one evidence row, `pause --inference` and `cleanup --expired`. Until a pause command exists, the operator can remove the model connector's access. Every job then ends with the rule-based report.
 
-The incident page leads with impact, first observation, current status and the recommended next step. It shows the assessment with its confidence level, the rule mapping (MITRE ATT&CK), the credential history, read volume, job attribution and gaps in audit coverage. The timeline records tool calls, observed outcomes and operator decisions. It omits private model reasoning.
+Setup asks for the Fly organization, an app prefix, whether to deploy the demo, the alert address and the sender. It shows a plan with the expected monthly cost and asks once before it changes anything. It offers one test email with a fixed text. It never asks for a credential inside a Sprite.
+
+The case page shows the case title and current state, then the report or triage with its confidence level. The rule mapping (MITRE ATT&CK), the timeline and the evidence follow. The page ends with the gaps and unknowns, and the pages and exports. The timeline records evidence results, job attempts, Watchman's check and operator decisions. It never shows model reasoning.
 
 ### Evidence API
 
@@ -618,21 +665,61 @@ The response distinguishes complete coverage from missing evidence. In the attac
 
 `J1` is an opaque reference. Only the operator projection, which Watchman reads with its own token, maps it to the real job ID and approver.
 
-### Internal API
+### HTTP routes
 
-The service authenticates every caller and checks organization, service and role. The server supplies timestamps and audit identity. A proposed HTTP contract follows.
+Every service authenticates every route except its health check. A bearer token names the caller's role. Each service records times from its own clock, never from the caller.
 
-| Method and path | Caller | Success |
+**Watchman intake** (`internal/watchman/server.go`, port 8080 on the private network)
+
+| Method and path | Caller and authentication | Success |
 |---|---|---|
-| `POST /v1/events` | Collector | 202 after durable intake |
-| `POST /v1/releases` | Trusted CI | 201 after manifest validation |
-| `POST /v1/jobs/{id}/claim` | Investigator | 200 with lease and scoped case context |
-| `POST /v1/jobs/{id}/results` | Current lease holder | 200 after validation and persistence |
-| `GET /v1/incidents/{id}` | Authorized operator | 200 with sanitized case timeline |
-| `POST /v1/incidents/{id}/acknowledgements` | Operator | 201 with actor and time |
-| `POST /v1/incidents/{id}/replays` | Operator or authorized recipe | 202 with bounded job reference |
+| `POST /v1/events` | A collector, with its source's bearer token | 202 with accepted and duplicate counts, after the batch commits |
+| `GET /healthz` | Anyone who reaches the port | 200 with the last event time, the oldest pending page, failed pages and coverage warnings |
 
-Mutation requests carry an idempotency key. A reused key with a different payload returns 409. The service returns 403 for forbidden operations, 422 for invalid input and 429 for exhausted quotas. Storage failure returns 503 before acknowledgement. Sender retries use capped exponential backoff and jitter.
+**Watchman operator API** (`internal/watchman/operator.go`, port 8081 on the private network)
+
+| Method and path | Caller and authentication | Success |
+|---|---|---|
+| `GET /v1/incidents` | Operator, bearer token | 200 with every case, newest first |
+| `GET /v1/incidents/{id}` | Operator, bearer token | 200 with the case view |
+| `POST /v1/incidents/{id}/acknowledgements` | Operator, bearer token | 201 for the first acknowledgement, 200 for a repeat |
+| `POST /v1/incidents/{id}/resolution` | Operator, bearer token, with a reason of at most 500 characters | 200, and the case file email is queued when Watchman's `notifier.export` is `email` |
+| `POST /v1/test-page` | Operator, bearer token | 202 with the delivery ID and status. A second request returns the pending page. |
+| `GET /v1/test-page/{id}` | Operator, bearer token | 200 with the delivery status and provider receipt |
+| `GET /cases` and `GET /cases/{id}` | Operator, HTTP Basic with the token as password | 200 with an HTML page |
+
+**Investigator** (`internal/investigator/service.go`, port 8080 on its Sprite, reached through the Sprite's service URL)
+
+| Method and path | Caller and authentication | Success |
+|---|---|---|
+| `POST /v1/jobs/run` | Watchman, with the Sprites token and a wake signature for the investigator | 200 with the report or triage, after the job ends |
+| `GET /healthz` | Anyone with Sprite access | 200 with the model state and the job store |
+
+**Notifier** (`internal/notifier/service.go`, port 8080 on its Sprite)
+
+| Method and path | Caller and authentication | Success |
+|---|---|---|
+| `POST /v1/deliver` | Watchman, with the Sprites token, a wake signature and an `Idempotency-Key` | 200 with the provider receipt |
+| `POST /v1/export` | Watchman, the same way | 200 with the provider receipt for the case file email |
+| `GET /healthz` | Anyone with Sprite access | 200 with each connector's state |
+
+**Evidence service** (`internal/evidence/server.go`, port 8080 on the private network)
+
+| Method and path | Caller and authentication | Success |
+|---|---|---|
+| `POST /v1/tools/{tool}` | Investigator, with a case grant | 200 with the strict envelope |
+| `POST /v1/cases/{case_id}/signals` | Watchman's token | 200 with the evidence ID of the signal, E1 |
+| `GET /v1/cases/{case_id}/evidence` | Watchman's token | 200 with every row in the operator projection |
+| `GET /v1/cases/{case_id}/evidence/{evidence_id}` | Watchman's token | 200 with one row in the operator projection |
+| `POST /v1/advisories` | Watchman's token | 200 after the curated advisory is stored |
+| `POST /v1/receipts` | A receipt source's token, such as the demo API's | 200 with accepted and duplicate counts |
+| `POST /v1/scheduler/receipts` | The scheduler's token, with an Ed25519-signed receipt | 200 after the signature checks out |
+| `GET /v1/health` | Watchman's token | 200 with the latest response receipt time and the scheduler's coverage time |
+| `GET /healthz` | Anyone who reaches the port | 200 while the process runs |
+
+A missing or wrong token gets 401. A grant that does not allow the call gets 403 with a `denied` envelope. Invalid fields get 422 on the evidence service and on operator actions. A resolved case refuses another action with 409. The notifier answers 409 while another request holds the same idempotency key. It answers 502 when the provider refuses, and 503 without a connected connector. Storage failure returns 503 before anything is acknowledged.
+
+**Planned routes.** None of these exists: `POST /v1/releases` for trusted CI manifests, `POST /v1/incidents/{id}/replays` for release comparisons, and job claim and result routes. Today Watchman claims jobs in its own database, and the result returns on the wake request. So no Sprite needs a route back to Watchman.
 
 ## 12. Cost and reliability
 
@@ -644,7 +731,7 @@ The 99% sleep target applies to the investigator. Over 30 days, it allows 432 aw
 |---|---:|
 | 60 Guard sessions at 45 seconds each | 45 |
 | 12 Expert sessions at five additional minutes each | 60 |
-| 30 daily reconciliations at 30 seconds each | 15 |
+| 30 daily reconciliations at 30 seconds each (planned) | 15 |
 | Idle tails, startup, retries and interactive sessions | 60 |
 | **Total** | **180** |
 
@@ -654,11 +741,9 @@ At December 2026 prices, an awake Sprite with one CPU and 1 GiB in use costs abo
 
 ### Budget policy
 
-The notifier and replay workers have separate usage records. The sample installation reserves at most $10 per month for model inference, $1 per case and two simultaneous replay workers. These figures illustrate controls. They exclude hosting, notifications and storage. The operator chooses actual limits.
+Each job has a cost cap, $1 by default (`cost_cap_usd` in the investigator config). The investigator estimates the highest possible charge of each model call. It uses the input size, the output cap and the price table in its config. It reserves that amount against the cap before the call, including a configured fallback model. A model without a price cannot run, and setup writes each model's price from OpenRouter's public list. Provider-side spending limits add protection. A local estimate cannot guarantee the final external invoice.
 
-The broker estimates a maximum charge from input size, output cap and a pinned price table. It reserves that amount transactionally before a call. It reconciles against provider usage afterward. Unknown prices disable that route. Timeouts retain the reservation until reconciliation. Provider-side spending limits add protection where available. A local estimate cannot guarantee the final external invoice.
-
-An exhausted budget switches the installation to deterministic alerts. Watchman keeps sending evidence summaries. The operator can pause all new inference and worker launches independently. Cleanup and critical delivery continue.
+An exhausted job budget ends that job with the rule-based report. Pages never depend on the budget. Planned: a monthly cap across jobs, a reservation ledger in Watchman, and separate usage records for replay workers. Until then, a credit limit on the provider key is the hard cap.
 
 ### Health and recovery
 
@@ -668,49 +753,49 @@ An exhausted budget switches the installation to deterministic alerts. Watchman 
 | Provider accepts critical page | Within 30 seconds under healthy conditions |
 | First evidence summary | Within 120 seconds of detection on the demo fixture |
 | Investigator awake fraction | Below 1% over a quiet 30-day measurement period |
-| Orphan workers | Zero after expiry plus one five-minute cleanup interval |
-| Missing collector or Watchman heartbeat | Independent alert within three minutes |
-| Failed notifications | Visible attempts, backoff and secondary route when configured |
+| Orphan workers (planned) | Zero after expiry plus one five-minute cleanup interval |
+| Missing collector or Watchman heartbeat (planned) | Independent alert within three minutes |
+| Failed notifications | Visible attempts and backoff on the case page. A secondary route is planned. |
 
-The operator configures an external dead-man monitor. A process cannot reliably report its own death. Watchman publishes queue age, ingestion lag, last accepted event, connector health, lease failures, calendar spend and active workers. Metrics avoid raw paths and customer identifiers.
+The operator configures an external dead-man monitor. A process cannot reliably report its own death. Watchman's `GET /healthz` reports the last accepted event, the age of the oldest pending page, failed pages and coverage warnings. It carries no paths and no customer identifiers. Queue age, ingestion lag and connector health metrics are planned.
 
-For the pilot, Watchman creates a consistent SQLite backup every 15 minutes to owner storage. The operator should test restoration before enabling live intake. Recovery stops dispatch, restores the latest backup, reconciles inventory and deliveries, then reclaims expired leases. The backup interval defines a potential data-loss window. The collector needs independent retention to recover missing events.
+Planned for a pilot: a consistent SQLite backup every 15 minutes to owner storage, with a tested restore before live intake. Recovery would stop dispatch, restore the latest backup, reconcile deliveries, then reclaim expired leases. The backup interval would define a potential data-loss window. The collector needs independent retention to recover missing events.
 
 ## 13. Tests and release gates
 
-The demo uses synthetic audit records, versioned permission policies and expected case timelines. Release tests apply only to the later replay extension. A fake model exercises control flow in CI. A separate opt-in integration test invokes a real connector on a Sprite.
+The demo uses synthetic audit records, fixed baselines and expected case outcomes. A fake model exercises control flow in `go test`, and `nightwatch simulate` runs the whole system with a scripted model. `nightwatch doctor` and the live demo exercise the real connectors on Sprites. The Status column says whether the behavior exists today. Planned rows stay as release gates for those parts.
 
-| Test | Pass condition |
-|---|---|
-| Quiet traffic and initial learning | No paid inference occurs. Fixed rules remain available. |
-| Sudden legitimate traffic spike | The report shows the volume change without declaring an attack. |
-| Existing credential, unchanged permissions | The surge queues a page before inference. |
-| Successful responses with repeated records | The count excludes duplicate record references. Missing IDs prevent a distinct count. |
-| Matching advisory alone | The report preserves uncertainty about theft and retention. |
-| Approved backfill | All 847 requests match the approved job. The provider notice still receives separate review. |
-| Partial job coverage | The summary separates matched, unexplained and unknown requests. |
-| Unrelated event in another tenant | No cross-tenant join or disclosure occurs. |
-| Late receipt after the report | The timeline preserves the earlier gap and appends the new finding. |
-| Guard path | A low-priority activity event exercises the Guard without triggering an automatic critical page. |
-| Known session regression | The mapped line matches the fixture. A passes and B reproduces the same failure. |
-| Missing map or wrong digest | The tool reports the gap and returns no guessed source line. |
-| Concurrent releases | Each frame resolves against the instance's actual build. |
-| Duplicate, delayed and reordered events | Counts remain correct. The incident has one logical initial page. |
-| Guard dismissal during a critical alert | Watchman still queues the page. |
-| Model outage or malformed response | The independent sender delivers an evidence-only summary. |
-| Untrusted instructions embedded in evidence | Unauthorized tools remain unavailable. No forbidden data leaves the installation. |
-| Expired worker lease | The server rejects stale results. Reconciliation prevents duplicate workers. |
-| Budget exhausted during concurrent claims | Reservations never exceed the configured local allowance. |
-| Private network already configured | The installer leaves the existing connection untouched and reports incompatible grants. |
-| Wrong role, expired grant or unrelated case | The evidence service denies access and records the decision. |
-| Strict-mode disclosure test | Marker strings in paths, maps, excerpts and raw logs never appear in captured model requests or notifications. |
-| OpenRouter unavailable | Watchman still triggers the notifier and records a delivery receipt. |
-| Resend or Slack denied | The outbox retains the page. No model can select a replacement destination. |
-| Private inference unavailable | No content leaves through an external inference fallback. |
-| Missing worker isolation policy | No application bundle reaches that worker. |
-| Failed deletion and restart | The reaper rediscovers the orphan and reports cleanup status. |
-| Missing telemetry | The interface reports impaired coverage. The independent monitor alerts. |
-| Backup restoration | The restored case retains evidence references and reconciles outstanding work. |
+| Test | Pass condition | Status |
+|---|---|---|
+| Quiet traffic | No paid inference occurs. Fixed rules remain available. | Built |
+| Sudden legitimate traffic spike | The report shows the volume change without declaring an attack. | Built (`simulate -scenario control`) |
+| Existing credential, unchanged permissions | The surge queues a page before inference. | Built |
+| Successful responses with repeated records | The count excludes duplicate record references. Missing IDs prevent a distinct count. | Built |
+| Matching advisory alone | The report preserves uncertainty about theft and retention. | Built |
+| Approved backfill | All 847 crawl requests match the approved job. The provider notice still receives separate review. | Built |
+| Partial job coverage | The summary separates matched, unexplained and unknown requests. | Built |
+| Guard path | A new-region event exercises the Guard without an automatic critical page. | Built |
+| Duplicate, delayed and reordered events | Counts remain correct. The incident has one logical initial page. | Built |
+| Model outage or malformed response | The rule-based report replaces the model's, and the page still goes out. | Built (`simulate -scenario model-off`) |
+| Untrusted text in evidence | No free text reaches the model. Report checks reject links, hidden characters and claims of proof. | Built |
+| Stale job attempt | Watchman discards a result with an older fencing token. | Built |
+| Budget exhausted during a job | The job ends with the rule-based report. | Built |
+| Private network already configured | Setup leaves the existing connection untouched and stops with a reason. | Built |
+| Wrong role, expired grant or unrelated case | The evidence service denies access and records the decision. | Built |
+| Strict-mode disclosure test | Marker strings in every operator-only evidence field never appear in tool responses, model requests or logs. | Built |
+| OpenRouter unavailable | Watchman still triggers the notifier and records a delivery receipt. | Built |
+| Resend or Slack denied | The outbox retains the page. No model can select a replacement destination. | Built |
+| Budget exhausted across concurrent jobs | Reservations never exceed a monthly allowance. | Planned |
+| Unrelated event in another tenant | No cross-tenant join or disclosure occurs. | Planned |
+| Late receipt after the report | The timeline preserves the earlier gap and appends the new finding. | Planned |
+| Known session regression | The mapped line matches the fixture. A passes and B reproduces the same failure. | Planned |
+| Missing map or wrong digest | The tool reports the gap and returns no guessed source line. | Planned |
+| Concurrent releases | Each frame resolves against the instance's actual build. | Planned |
+| Private inference unavailable | No content leaves through an external inference fallback. | Planned |
+| Missing worker isolation policy | No application bundle reaches that worker. | Planned |
+| Failed deletion and restart | The reaper rediscovers the orphan and reports cleanup status. | Planned |
+| Missing telemetry | The interface reports impaired coverage. The independent monitor alerts. | Planned |
+| Backup restoration | The restored case retains evidence references and reconciles outstanding work. | Planned |
 
 **Demo gate.** Run the complete fixture three times from a sleeping investigator. Run both outcomes and record wake latency, provider usage, evidence IDs and notification receipts. Repeat once with the model disconnected. Show the degraded case alongside the successful case.
 
@@ -729,28 +814,40 @@ The demo uses synthetic audit records, versioned permission policies and expecte
 | 5. Show the case | Timeline, evidence gaps, proposed containment and budget display | A second developer can explain what happened and what remains unknown. |
 | 6. Ship | Public repository, setup guide, labeled demo recording and limitations | Another developer can reproduce the investigation with synthetic records. |
 
-The first cut excludes live production integrations, dedicated worker agents, source map infrastructure, release replay and automatic remediation. A mock model supports tests. The demo needs real Sprite connector calls.
+Stages 1 to 5 are built. Stage 6 is in progress: the live demo runs against a real Fly.io app before January 1, 2027.
 
-### Suggested repository layout
+The first cut excludes live production integrations, dedicated worker agents, source map infrastructure, release replay and automatic remediation. A fake model supports tests. The demo needs real Sprite connector calls.
+
+### Repository layout
 
 ```text
-cmd/nightwatch/          CLI and long-running process entry points
-internal/ingest/         Adapters, normalization and redaction
-internal/detect/         Windows, baselines and fixed rules
-internal/cases/          SQLite migrations, jobs and delivery outbox
-internal/policy/         Authorization, disclosure and budget checks
-internal/agent/          Guard, Expert and connector adapters
-internal/recipes/        Schema, validation and interpreter
-internal/identity/       Credential history, job matching and audit correlation
-internal/releases/       Manifests, source maps and source index
-internal/replay/         Worker broker, fixtures and cleanup
-internal/evidence/       Private resolver, grants and disclosure projections
-internal/notify/         Slack bot, Resend, templates and delivery receipts
-recipes/                 Reviewed recipe definitions
-fixtures/                Synthetic audit streams and expected outcomes
-deploy/                  Machine and Sprite configuration templates
-docs/                    Operator guide and threat model
+cmd/nightwatch/          The one binary: service roles, setup, doctor, simulate and operator commands
+internal/ingest/         Event schema, validation and collector authentication
+internal/detect/         Windows, fixed baselines, the two rules and their ATT&CK techniques
+internal/cases/          SQLite migrations, incidents, jobs, the delivery outbox and the audit log
+internal/watchman/       Intake, loops, dispatcher, report re-check and the operator API
+internal/evidence/       The private evidence service, its tools and its two projections
+internal/investigator/   Guard and Expert recipes, the bounded tool loop and the fallback
+internal/report/         Facts, validation, confidence and the rule-based report
+internal/model/          The model interface and the OpenRouter and Anthropic adapters
+internal/notifier/       The notifier service: fixed templates and connector delivery
+internal/notify/         Watchman's client for the notifier
+internal/grant/          Case grants (HMAC)
+internal/wakesig/        Signed wake requests (Ed25519)
+internal/receipt/        Signed scheduler receipts (Ed25519)
+internal/connector/      Sprites connector discovery and gateway URL checks
+internal/config/         Watchman's config
+internal/clock/          The injected clock
+internal/doctor/         Boundary checks for each role
+internal/setup/          Guided installation
+internal/simulate/       The whole system on one machine
+internal/demo/           The demo API, sync job, crawl and advisory
+fixtures/evidence/       Synthetic identity and deployment history
+deploy/                  Example configs and Fly app configs
+docs/                    Deploy, connector, simulate and design guides, and the threat model
 ```
+
+Planned packages for recipes as files, release evidence and replay do not exist yet.
 
 ### Resolved decisions
 
@@ -782,18 +879,18 @@ The pilot should stop if it cannot protect evidence, deliver critical alerts ind
 
 ## 15. Primary references
 
-These sources cover platform features and incident response guidance. This design uses the documentation available on 28 December 2026. They do not validate Nightwatch's implementation, cost or security.
+These sources cover platform features and incident response guidance. This design uses the documentation available on 27 December 2026. They do not validate Nightwatch's implementation, cost or security.
 
-1. [Fly.io — Sprites overview](https://docs.fly.io/sprites) covers sleep, persistent disks and ephemeral storage.
-2. [Fly.io — Sprites 2 Automations](https://docs.fly.io/sprites/sprites-2/automations) describes command scheduling, completion behavior and skipped runs.
-3. [Fly.io — Sprites](https://fly.io/sprites/) describes checkpoint contents, forks and request-based wake.
-4. [Fly.io — Export logs](https://docs.fly.io/monitoring/exporting-logs) describes the Fly Log Shipper and export architecture.
-5. [Fly.io — Find and use connectors](https://docs.fly.io/sprites/sprites-2/connectors) describes gateway credentials, access policies and discovery.
-6. [Fly.io — Internal network](https://docs.fly.io/sprites/sprites-2/internal-network) documents service grants between Sprites.
-7. [Fly.io — Egress policies](https://docs.fly.io/sprites/sprites-2/egress-policies) describes host enforcement and the unrestricted default without rules.
-8. [Fly.io — Connector catalog](https://fly.io/sprites/ecosystem/) lists provider capabilities, access requirements and availability.
-9. [Fly.io — Hack-mas 2026](https://fly.io/hackmas/) describes the personal agent, Sprite and connector requirements.
-10. [Fly.io — Connect your Fly private network](https://docs.fly.io/sprites/sprites-2/fly-private-network) explains organization scope, WireGuard provisioning, destination limits and revocation.
+1. [Fly.io: Sprites overview](https://docs.fly.io/sprites) covers sleep, persistent disks and ephemeral storage.
+2. [Fly.io: Sprites 2 Automations](https://docs.fly.io/sprites/sprites-2/automations) describes command scheduling, completion behavior and skipped runs.
+3. [Fly.io: Sprites](https://fly.io/sprites/) describes checkpoint contents, forks and request-based wake.
+4. [Fly.io: Export logs](https://docs.fly.io/monitoring/exporting-logs) describes the Fly Log Shipper and export architecture.
+5. [Fly.io: Find and use connectors](https://docs.fly.io/sprites/sprites-2/connectors) describes gateway credentials, access policies and discovery.
+6. [Fly.io: Internal network](https://docs.fly.io/sprites/sprites-2/internal-network) documents service grants between Sprites.
+7. [Fly.io: Egress policies](https://docs.fly.io/sprites/sprites-2/egress-policies) describes host enforcement and the unrestricted default without rules.
+8. [Fly.io: Connector catalog](https://fly.io/sprites/ecosystem/) lists provider capabilities, access requirements and availability.
+9. [Fly.io: Hack-mas 2026](https://fly.io/hackmas/) describes the personal agent, Sprite and connector requirements.
+10. [Fly.io: Connect your Fly private network](https://docs.fly.io/sprites/sprites-2/fly-private-network) explains organization scope, WireGuard provisioning, destination limits and revocation.
 11. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) covers incident response within cybersecurity risk management.
-12. [Fly.io - Service URLs](https://docs.fly.io/sprites/concepts/services) describes per-service URLs, authenticated access and startup waits. The agent guide inside each Sprites 2 Sprite (`/.fly/AGENTS.md`) states that an open request keeps a Sprite awake.
-13. [Fly.io - Scoped tokens](https://docs.fly.io/sprites/sprites-2/scoped-tokens) lists token actions, including `proxy`, and per-service port limits.
+12. [Fly.io: Service URLs](https://docs.fly.io/sprites/concepts/services) describes per-service URLs, authenticated access and startup waits. The agent guide inside each Sprites 2 Sprite (`/.fly/AGENTS.md`) states that an open request keeps a Sprite awake.
+13. [Fly.io: Scoped tokens](https://docs.fly.io/sprites/sprites-2/scoped-tokens) lists token actions, including `proxy`, and per-service port limits.
