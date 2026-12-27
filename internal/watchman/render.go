@@ -1,0 +1,375 @@
+package watchman
+
+import (
+	"bytes"
+	"embed"
+	"encoding/json"
+	"fmt"
+	"html/template"
+	"io"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+//go:embed templates/*.html
+var templateFiles embed.FS
+
+// Bounds on what a page or file shows of one value. Checked reports stay
+// well inside them; they protect the views from an unchecked report and
+// from large evidence values.
+const (
+	maxShownRunes  = 600
+	maxValueRunes  = 200
+	maxShownFields = 60
+)
+
+var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
+	"stamp":  stamp,
+	"clock":  func(t time.Time) string { return t.UTC().Format("15:04:05") },
+	"join":   strings.Join,
+	"clip":   func(s string) string { return clip(s, maxShownRunes) },
+	"fields": fields,
+}).ParseFS(templateFiles, "templates/*.html"))
+
+func stamp(t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	return t.UTC().Format("2006-01-02 15:04:05 UTC")
+}
+
+// clip shortens s to at most n runes.
+func clip(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n-1]) + "..."
+}
+
+// field is one value of an evidence projection, with its JSON path as the
+// key.
+type field struct {
+	Key   string
+	Value string
+}
+
+// fields flattens a JSON object into sorted key and value pairs. A list of
+// plain values becomes one comma-separated value.
+func fields(raw json.RawMessage) []field {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if dec.Decode(&v) != nil {
+		return nil
+	}
+	var out []field
+	flatten("", v, &out)
+	if len(out) > maxShownFields {
+		out = append(out[:maxShownFields], field{Key: "...", Value: fmt.Sprintf("%d more values", len(out)-maxShownFields)})
+	}
+	return out
+}
+
+func flatten(prefix string, v any, out *[]field) {
+	switch x := v.(type) {
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		slices.Sort(keys)
+		for _, k := range keys {
+			key := k
+			if prefix != "" {
+				key = prefix + "." + k
+			}
+			flatten(key, x[k], out)
+		}
+	case []any:
+		if plain := plainList(x); plain != nil {
+			*out = append(*out, field{Key: prefix, Value: clip(strings.Join(plain, ", "), maxValueRunes)})
+			return
+		}
+		for i, e := range x {
+			flatten(prefix+"["+strconv.Itoa(i)+"]", e, out)
+		}
+	default:
+		*out = append(*out, field{Key: prefix, Value: clip(scalar(x), maxValueRunes)})
+	}
+}
+
+// plainList returns the values of a list without objects or lists, or nil.
+func plainList(list []any) []string {
+	out := make([]string, 0, len(list))
+	for _, e := range list {
+		switch e.(type) {
+		case map[string]any, []any:
+			return nil
+		}
+		out = append(out, scalar(e))
+	}
+	if len(out) == 0 {
+		return []string{"none"}
+	}
+	return out
+}
+
+func scalar(v any) string {
+	switch x := v.(type) {
+	case nil:
+		return "null"
+	case string:
+		return x
+	case json.Number:
+		return x.String()
+	case bool:
+		return strconv.FormatBool(x)
+	}
+	return fmt.Sprint(v)
+}
+
+// RenderCasePage writes the HTML case page.
+func RenderCasePage(w io.Writer, v CaseView) error {
+	return pageTemplates.ExecuteTemplate(w, "case", v)
+}
+
+// RenderCasesPage writes the HTML list of cases.
+func RenderCasesPage(w io.Writer, list []IncidentSummary) error {
+	return pageTemplates.ExecuteTemplate(w, "cases", list)
+}
+
+// printable replaces control and format characters, so text from evidence
+// or a report cannot move the cursor in a terminal or break a Markdown
+// line.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+// markdownEscaper escapes the characters that Markdown or embedded HTML
+// would read as markup. The renderer also never starts a line with field
+// text, so a value cannot open a heading, a list or a fenced block.
+var markdownEscaper = strings.NewReplacer(
+	`\`, `\\`, "`", "\\`", "~", `\~`, "*", `\*`, "_", `\_`, "[", `\[`, "]", `\]`,
+	"<", "&lt;", ">", "&gt;", "&", "&amp;", "|", `\|`, "#", `\#`,
+)
+
+func md(s string) string { return markdownEscaper.Replace(printable(s)) }
+
+func mdClip(s string) string { return md(clip(s, maxShownRunes)) }
+
+// RenderMarkdown writes the case file: the same content as the case page,
+// in Markdown.
+func RenderMarkdown(w io.Writer, v CaseView) {
+	p := func(format string, args ...any) { fmt.Fprintf(w, format, args...) }
+
+	p("# %s %s\n\n", md(v.CaseID), md(v.Title))
+	p("**%s** · %s · %s on %s (%s), %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
+		md(v.IntegrationRef), md(v.CredentialRef), md(v.Service), md(v.Environment))
+	impact := "Not known yet."
+	if v.Impact != "" {
+		impact = mdClip(v.Impact)
+	}
+	p("- **Impact:** %s\n", impact)
+	status := md(v.StatusLabel)
+	if v.Verification != "" {
+		status += ", report " + md(v.Verification) + " by Watchman"
+	}
+	p("- **Status:** %s\n", status)
+	p("- **Next step:** %s", md(v.NextStep))
+	if v.Rationale != "" {
+		p(" %s", mdClip(v.Rationale))
+	}
+	p("\n- **First seen:** %s\n", stamp(v.FirstSeen))
+	if a := v.Acknowledged; a != nil {
+		p("- **Acknowledged:** %s by %s\n", stamp(a.At), md(a.By))
+	}
+	if r := v.Resolved; r != nil {
+		p("- **Resolved:** %s by %s: %s\n", stamp(r.At), md(r.By), md(r.Reason))
+	}
+	if v.Verification == "rejected" {
+		p("\nWatchman rejected the investigator's answer, because it does not match the evidence. "+
+			"This file shows the deterministic report, built from the evidence alone. Fields that failed: %s.\n",
+			md(strings.Join(v.Problems, ", ")))
+	}
+	if v.Notice != "" {
+		p("\nNote: %s\n", md(v.Notice))
+	}
+
+	if r := v.Report; r != nil {
+		p("\n## Report\n\nSummary: %s\n\n", mdClip(r.Summary))
+		p("Assessment %s. Attribution: %d requests matched approved jobs, %d did not, scheduler coverage %s. Written by: %s.\n\n",
+			md(string(r.Assessment)), r.Attribution.MatchedRequests, r.Attribution.UnmatchedRequests,
+			md(string(r.Attribution.Coverage)), md(string(r.Source)))
+		p("### Observations\n\n")
+		for _, o := range r.Observations {
+			p("- Observation (%s): %s\n", md(strings.Join(o.Evidence, ", ")), mdClip(o.Text))
+		}
+		p("\n### Hypotheses\n\n")
+		for _, h := range r.Hypotheses {
+			p("- Hypothesis, %s (%s): %s What would tell it apart: %s\n", md(string(h.Status)),
+				md(strings.Join(h.Evidence, ", ")), mdClip(h.Text), mdClip(h.WouldDistinguish))
+		}
+	}
+	if t := v.Triage; t != nil {
+		p("\n## Triage\n\nDecision: **%s** (%s). Hypothesis: %s\n", md(string(t.Decision)),
+			md(strings.Join(t.Evidence, ", ")), mdClip(t.Hypothesis))
+	}
+
+	p("\n## Timeline\n\n| Time (UTC) | Source | What happened | Evidence |\n|---|---|---|---|\n")
+	for _, e := range v.Timeline {
+		ref := e.EvidenceID
+		if e.Status != "" {
+			ref = strings.TrimSpace(ref + " " + e.Status)
+		}
+		p("| %s | %s | %s | %s |\n", e.At.UTC().Format("15:04:05"), md(e.Source), mdClip(e.Text), md(ref))
+	}
+
+	p("\n## Evidence\n\n")
+	switch {
+	case v.EvidenceError != "":
+		p("%s\n", md(v.EvidenceError))
+	case len(v.Evidence) == 0:
+		p("No evidence yet.\n")
+	default:
+		p("| ID | Source | Status | Seen by the model (strict) | Private (operator, never sent to a model) |\n|---|---|---|---|---|\n")
+		for _, e := range v.Evidence {
+			status := e.Status
+			if e.Coverage != "" {
+				status += ", coverage " + e.Coverage
+			}
+			p("| %s | %s | %s | %s | %s |\n", md(e.EvidenceID), md(e.Label), md(status),
+				mdFields(fields(e.Strict)), mdFields(fields(e.Operator)))
+		}
+	}
+
+	p("\n## Gaps and unknowns\n\n")
+	if len(v.Gaps) == 0 && len(v.Unknowns) == 0 {
+		p("None recorded.\n")
+	}
+	for _, g := range v.Gaps {
+		p("- Gap: %s\n", md(g))
+	}
+	for _, u := range v.Unknowns {
+		p("- Unknown: %s\n", mdClip(u))
+	}
+
+	p("\n## Pages and exports\n\n")
+	if len(v.Deliveries) == 0 {
+		p("No pages yet.\n")
+		return
+	}
+	for _, d := range v.Deliveries {
+		p("- Update %d, %s to %s: %s. %s\n", d.UpdateNo, md(d.Kind), md(d.Destination), md(d.Status), md(d.Symptom))
+	}
+}
+
+func mdFields(fs []field) string {
+	if len(fs) == 0 {
+		return "none"
+	}
+	parts := make([]string, len(fs))
+	for i, f := range fs {
+		parts[i] = md(f.Key) + ": " + md(f.Value)
+	}
+	return strings.Join(parts, "<br>")
+}
+
+// Terminal layout: time, source and text columns, as in the README.
+const (
+	termTimeWidth   = 8
+	termSourceWidth = 21
+	termTextWidth   = 51
+)
+
+// RenderTerminal writes the case view for a terminal.
+func RenderTerminal(w io.Writer, v CaseView) {
+	t := func(s string) string { return printable(s) }
+	fmt.Fprintf(w, "%-8s%-49s%s\n", t(v.CaseID), t(v.Title), t(v.StatusLabel))
+	fmt.Fprintf(w, "%s%s %s on %s (%s), %s/%s\n\n", strings.Repeat(" ", termTimeWidth), t(v.Severity), t(v.Signal),
+		t(v.IntegrationRef), t(v.CredentialRef), t(v.Service), t(v.Environment))
+
+	last := ""
+	for _, e := range v.Timeline {
+		at := e.At.UTC().Format("15:04")
+		if at == last {
+			at = ""
+		} else {
+			last = at
+		}
+		text := t(e.Text)
+		if e.EvidenceID != "" {
+			text = e.EvidenceID + " " + text
+		}
+		lines := wrap(text, termTextWidth)
+		fmt.Fprintf(w, "%-8s%-21s%s\n", at, t(clip(e.Source, termSourceWidth-1)), lines[0])
+		for _, l := range lines[1:] {
+			fmt.Fprintf(w, "%s%s\n", strings.Repeat(" ", termTimeWidth+termSourceWidth), l)
+		}
+	}
+	fmt.Fprintln(w)
+
+	block := func(label string, texts ...string) {
+		for i, text := range texts {
+			if i > 0 {
+				label = ""
+			}
+			lines := wrap(t(clip(text, maxShownRunes)), termTimeWidth+termSourceWidth+termTextWidth-11)
+			fmt.Fprintf(w, "%-11s%s\n", label, lines[0])
+			for _, l := range lines[1:] {
+				fmt.Fprintf(w, "%-11s%s\n", "", l)
+			}
+		}
+	}
+	if v.EvidenceError != "" {
+		block("Evidence", v.EvidenceError)
+	}
+	if v.Verification == "rejected" {
+		block("Check", "Watchman rejected the investigator's answer and shows the deterministic report.")
+	}
+	if v.Notice != "" {
+		block("Check", v.Notice)
+	}
+	if len(v.Unknowns) > 0 {
+		block("Unknown", v.Unknowns...)
+	}
+	block("Decision", v.NextStep)
+	if v.Impact != "" {
+		block("Impact", v.Impact)
+	}
+	if a := v.Acknowledged; a != nil {
+		block("Acked", fmt.Sprintf("%s by %s", stamp(a.At), a.By))
+	}
+	if r := v.Resolved; r != nil {
+		block("Resolved", fmt.Sprintf("%s by %s: %s", stamp(r.At), r.By, r.Reason))
+	}
+}
+
+// wrap breaks text into lines of at most width runes at spaces. A longer
+// word gets a line of its own.
+func wrap(text string, width int) []string {
+	words := strings.Fields(text)
+	if len(words) == 0 {
+		return []string{""}
+	}
+	var lines []string
+	line := words[0]
+	for _, word := range words[1:] {
+		if utf8.RuneCountInString(line)+1+utf8.RuneCountInString(word) > width {
+			lines = append(lines, line)
+			line = word
+			continue
+		}
+		line += " " + word
+	}
+	return append(lines, line)
+}

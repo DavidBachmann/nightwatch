@@ -132,8 +132,8 @@ func TestOpen(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fk); err != nil {
 		t.Fatal(err)
 	}
-	if mode != "wal" || version != 1 || fk != 1 {
-		t.Errorf("journal_mode=%s user_version=%d foreign_keys=%d, want wal 1 1", mode, version, fk)
+	if mode != "wal" || version != 2 || fk != 1 {
+		t.Errorf("journal_mode=%s user_version=%d foreign_keys=%d, want wal 2 1", mode, version, fk)
 	}
 	if n := count(t, s, "events"); n != 1 {
 		t.Errorf("events after reopen = %d, want 1", n)

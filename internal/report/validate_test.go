@@ -528,3 +528,24 @@ func TestHiddenCharactersAreRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestLinksAreRejected(t *testing.T) {
+	for _, text := range []string{"See https://evil.test for details.", "Visit WWW.evil.test now.", "ftp://x"} {
+		r := validReport()
+		r.Summary = text
+		r.Hypotheses[0].WouldDistinguish = text
+		got := fields(Validate(r, attackFacts()))
+		if !slices.Contains(got, "summary") || !slices.Contains(got, "hypotheses[0].would_distinguish") {
+			t.Errorf("%q passed: %v", text, got)
+		}
+		tr := Triage{Decision: DecisionEscalate, Hypothesis: text, Evidence: []string{"E2"}}
+		if got := fields(ValidateTriage(tr, attackFacts())); !slices.Contains(got, "hypothesis") {
+			t.Errorf("triage hypothesis %q passed: %v", text, got)
+		}
+	}
+	r := validReport()
+	r.Summary = "The www team runs the sync at 03:41 UTC."
+	if got := fields(Validate(r, attackFacts())); slices.Contains(got, "summary") {
+		t.Errorf("plain text failed: %v", got)
+	}
+}

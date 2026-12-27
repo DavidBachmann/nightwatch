@@ -5,6 +5,7 @@
   "lateness": "10s",
   "evaluate_interval": "1s",
   "deliver_interval": "1s",
+  "dispatch_interval": "1s",
   "sources": [
     {
       "name": "access-audit",
@@ -30,7 +31,24 @@
     "timeout": "30s",
     "retry_base": "2s",
     "retry_cap": "60s",
-    "max_attempts": 10
+    "max_attempts": 10,
+    "export": "box"
+  },
+  "investigator": {
+    "url": "https://nightwatch-investigator.example",
+    "token_env": "NIGHTWATCH_SPRITES_TOKEN",
+    "deadline": "300s"
+  },
+  "evidence": {
+    "url": "http://nightwatch-evidence.internal:8080",
+    "token_env": "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN"
+  },
+  "grant": {
+    "key_env": "NIGHTWATCH_GRANT_KEY"
+  },
+  "operator": {
+    "listen_addr": ":8081",
+    "token_env": "NIGHTWATCH_OPERATOR_TOKEN"
   },
   "wake_signing": {
     "key_id": "watchman-1",

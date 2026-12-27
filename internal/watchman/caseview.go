@@ -1,0 +1,719 @@
+package watchman
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
+	"github.com/DavidBachmann/nightwatch/internal/investigator"
+	"github.com/DavidBachmann/nightwatch/internal/report"
+)
+
+// Fixed notes for the views.
+const (
+	evidenceUnavailable = "The evidence service did not answer, so this view holds no evidence. Everything else is current."
+	answerUnchecked     = "The investigator answered, but Watchman could not check the answer: the evidence service did not respond. " +
+		"The case page shows the checked report once the evidence service is back."
+)
+
+// Patterns for the trace entries the investigator sends. Entries that do
+// not match are left out, because the investigator is less trusted than
+// Watchman.
+var (
+	traceStatusPattern = regexp.MustCompile(`^[a-z_]{1,32}$`)
+	// modelIDPattern matches an OpenRouter ID such as
+	// anthropic/claude-opus-5.5 and an Anthropic ID such as claude-opus-5-5.
+	// A ':' before the first '/' fails, so a URL never matches.
+	modelIDPattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*(/[a-z0-9._:-]+)?$`)
+	evidenceIDPattern = regexp.MustCompile(`^E[1-9][0-9]{0,8}$`)
+)
+
+// traceKinds are the trace entry kinds the investigator writes.
+var traceKinds = map[string]bool{
+	investigator.TraceRecipe: true, investigator.TraceModel: true, investigator.TraceTool: true,
+	investigator.TraceValidation: true, investigator.TraceFallback: true,
+}
+
+// traceNames are the fixed names the investigator gives entries other than
+// model calls: the evidence tools, its recipes, its terminal tools and its
+// fallbacks.
+var traceNames = map[string]bool{
+	report.ToolIdentityHistory: true, report.ToolCompareActivity: true, report.ToolGetDeployment: true,
+	report.ToolMatchJobs: true, report.ToolSummarizeExposure: true, report.ToolCheckAdvisory: true,
+	investigator.RecipeActivity: true, investigator.RecipeTriage: true,
+	"submit_report": true, "submit_triage": true, "rejected_calls": true,
+	"deterministic": true, "insufficient_evidence": true,
+}
+
+// modelID reports a model ID that a view may show.
+func modelID(id string) bool { return modelIDPattern.MatchString(id) && !strings.Contains(id, "www.") }
+
+// toolLabels name each evidence tool by the source it reads.
+var toolLabels = map[string]string{
+	report.ToolIdentityHistory:   "Identity audit",
+	report.ToolCompareActivity:   "Activity",
+	report.ToolGetDeployment:     "Deployment history",
+	report.ToolMatchJobs:         "Scheduler",
+	report.ToolSummarizeExposure: "Access ledger",
+	report.ToolCheckAdvisory:     "Provider notice",
+}
+
+// CaseView is one incident as operators see it. GET /v1/incidents/{id}
+// returns it as JSON, and the case page, the case file and the CLI render
+// it. Every text in it is fixed text, operator input, evidence data or a
+// report that passed Watchman's check. Text that Watchman could not check
+// never appears.
+type CaseView struct {
+	CaseID         string    `json:"case_id"`
+	Title          string    `json:"title"`
+	State          string    `json:"state"`
+	StatusLabel    string    `json:"status_label"`
+	Severity       string    `json:"severity"`
+	Signal         string    `json:"signal"`
+	Service        string    `json:"service"`
+	Environment    string    `json:"environment"`
+	IntegrationRef string    `json:"integration_ref"`
+	CredentialRef  string    `json:"credential_ref"`
+	FirstSeen      time.Time `json:"first_seen"`
+	LastSeen       time.Time `json:"last_seen"`
+	OpenedAt       time.Time `json:"opened_at"`
+	Assessment     string    `json:"assessment"`
+	// Impact, NextStep and Rationale lead the case page.
+	Impact    string `json:"impact"`
+	NextStep  string `json:"next_step"`
+	Rationale string `json:"rationale"`
+	// Verification is Watchman's check of the latest answer: verified,
+	// rejected or unverified. It is empty before any answer. Notice
+	// explains an unverified answer.
+	Verification string          `json:"verification"`
+	Notice       string          `json:"notice"`
+	Problems     []string        `json:"problems"`
+	Acknowledged *OperatorAction `json:"acknowledged"`
+	Resolved     *OperatorAction `json:"resolved"`
+	// Report is the report operators see: the investigator's when it
+	// passes the check, else the deterministic one. It is nil while no
+	// checked report exists.
+	Report        *report.Report  `json:"report"`
+	Triage        *report.Triage  `json:"triage"`
+	Timeline      []TimelineEntry `json:"timeline"`
+	Evidence      []EvidenceView  `json:"evidence"`
+	EvidenceError string          `json:"evidence_error"`
+	Gaps          []string        `json:"gaps"`
+	Unknowns      []string        `json:"unknowns"`
+	Deliveries    []DeliveryView  `json:"deliveries"`
+	Jobs          []JobView       `json:"jobs"`
+}
+
+// OperatorAction is an acknowledgement or a resolution.
+type OperatorAction struct {
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason,omitempty"`
+}
+
+// TimelineEntry is one step of the case.
+type TimelineEntry struct {
+	At         time.Time `json:"at"`
+	Source     string    `json:"source"`
+	Text       string    `json:"text"`
+	EvidenceID string    `json:"evidence_id,omitempty"`
+	Status     string    `json:"status,omitempty"`
+}
+
+// EvidenceView is one evidence row. Strict is what the model saw; Operator
+// is private and never reaches a model.
+type EvidenceView struct {
+	EvidenceID  string          `json:"evidence_id"`
+	Kind        string          `json:"kind"`
+	Tool        string          `json:"tool"`
+	Label       string          `json:"label"`
+	Status      string          `json:"status"`
+	Coverage    string          `json:"coverage"`
+	Truncated   bool            `json:"truncated"`
+	ErrorCode   string          `json:"error_code"`
+	Gaps        []client.Gap    `json:"gaps"`
+	CollectedAt time.Time       `json:"collected_at"`
+	Strict      json.RawMessage `json:"strict"`
+	Operator    json.RawMessage `json:"operator"`
+}
+
+// DeliveryView is one page or export of the case.
+type DeliveryView struct {
+	UpdateNo    int    `json:"update_no"`
+	Kind        string `json:"kind"`
+	Destination string `json:"destination"`
+	Status      string `json:"status"`
+	Symptom     string `json:"symptom"`
+	Attempts    int    `json:"attempts"`
+	Provider    string `json:"provider"`
+	ProviderRef string `json:"provider_ref"`
+	LastError   string `json:"last_error"`
+}
+
+// JobView is one job of the case with the result Watchman accepted.
+type JobView struct {
+	Step      string         `json:"step"`
+	Status    string         `json:"status"`
+	Attempts  int            `json:"attempts"`
+	LastError string         `json:"last_error"`
+	Result    *JobResultView `json:"result"`
+}
+
+// JobResultView describes the investigator's answer: Watchman's check when
+// the answer arrived, the trace without its details, and the usage. The
+// answer's text stays in the database for audit and never reaches a view.
+type JobResultView struct {
+	Attempt      int                 `json:"attempt"`
+	Status       string              `json:"status"`
+	Verification string              `json:"verification"`
+	Problems     []string            `json:"problems"`
+	ReceivedAt   time.Time           `json:"received_at"`
+	Trace        []TraceView         `json:"trace"`
+	Usage        *investigator.Usage `json:"usage"`
+}
+
+// TraceView is one trace entry without its detail. Fields that do not match
+// a fixed pattern are left empty.
+type TraceView struct {
+	At         time.Time `json:"at"`
+	Kind       string    `json:"kind"`
+	Name       string    `json:"name"`
+	Status     string    `json:"status"`
+	EvidenceID string    `json:"evidence_id"`
+}
+
+// IncidentSummary is one row of GET /v1/incidents.
+type IncidentSummary struct {
+	CaseID         string     `json:"case_id"`
+	Title          string     `json:"title"`
+	State          string     `json:"state"`
+	StatusLabel    string     `json:"status_label"`
+	Severity       string     `json:"severity"`
+	Signal         string     `json:"signal"`
+	IntegrationRef string     `json:"integration_ref"`
+	CredentialRef  string     `json:"credential_ref"`
+	Assessment     string     `json:"assessment"`
+	FirstSeen      time.Time  `json:"first_seen"`
+	OpenedAt       time.Time  `json:"opened_at"`
+	AcknowledgedAt *time.Time `json:"acknowledged_at"`
+	ResolvedAt     *time.Time `json:"resolved_at"`
+}
+
+func summarize(inc cases.Incident) IncidentSummary {
+	s := IncidentSummary{
+		CaseID:         inc.CaseID(),
+		Title:          title(inc.Assessment, inc.Fingerprint.Signal),
+		State:          string(inc.State),
+		StatusLabel:    statusLabel(inc.State),
+		Severity:       string(inc.Severity),
+		Signal:         string(inc.Fingerprint.Signal),
+		IntegrationRef: inc.Fingerprint.Key.IntegrationRef,
+		CredentialRef:  inc.Fingerprint.Key.CredentialRef,
+		Assessment:     inc.Assessment,
+		FirstSeen:      inc.FirstSeen,
+		OpenedAt:       inc.OpenedAt,
+	}
+	if !inc.AcknowledgedAt.IsZero() {
+		s.AcknowledgedAt = &inc.AcknowledgedAt
+	}
+	if !inc.ResolvedAt.IsZero() {
+		s.ResolvedAt = &inc.ResolvedAt
+	}
+	return s
+}
+
+// caseView reads the case and fetches its evidence live. When the evidence
+// service does not answer, the view says so and holds everything else.
+func (w *Watchman) caseView(ctx context.Context, id int64) (CaseView, error) {
+	rec, err := w.store.CaseRecord(ctx, id)
+	if err != nil {
+		return CaseView{}, err
+	}
+	rows, err := w.evidence.Evidence(ctx, rec.Incident.CaseID())
+	if err != nil {
+		w.log.Warn("evidence service did not answer for the case view", "case_id", rec.Incident.CaseID(), "err", err)
+	}
+	return buildCaseView(rec, rows, err != nil), nil
+}
+
+// caseFile renders the Markdown case file of an incident.
+func (w *Watchman) caseFile(ctx context.Context, id int64) ([]byte, error) {
+	v, err := w.caseView(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	RenderMarkdown(&b, v)
+	return []byte(b.String()), nil
+}
+
+func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenceDown bool) CaseView {
+	inc := rec.Incident
+	v := CaseView{
+		CaseID:         inc.CaseID(),
+		State:          string(inc.State),
+		StatusLabel:    statusLabel(inc.State),
+		Severity:       string(inc.Severity),
+		Signal:         string(inc.Fingerprint.Signal),
+		Service:        inc.Fingerprint.Key.Service,
+		Environment:    inc.Fingerprint.Key.Environment,
+		IntegrationRef: inc.Fingerprint.Key.IntegrationRef,
+		CredentialRef:  inc.Fingerprint.Key.CredentialRef,
+		FirstSeen:      inc.FirstSeen,
+		LastSeen:       inc.LastSeen,
+		OpenedAt:       inc.OpenedAt,
+		Assessment:     inc.Assessment,
+		Problems:       []string{},
+		Timeline:       []TimelineEntry{},
+		Evidence:       []EvidenceView{},
+		Gaps:           []string{},
+		Unknowns:       []string{},
+		Deliveries:     []DeliveryView{},
+		Jobs:           []JobView{},
+	}
+	if !inc.AcknowledgedAt.IsZero() {
+		v.Acknowledged = &OperatorAction{By: inc.AcknowledgedBy, At: inc.AcknowledgedAt}
+	}
+	if !inc.ResolvedAt.IsZero() {
+		v.Resolved = &OperatorAction{By: inc.ResolvedBy, At: inc.ResolvedAt, Reason: inc.Resolution}
+	}
+
+	var (
+		answered *cases.JobRecord
+		signal   *cases.JobSignal
+	)
+	for i, j := range rec.Jobs {
+		v.Jobs = append(v.Jobs, jobView(j))
+		if signal == nil {
+			signal = j.Signal
+		}
+		if j.Result != nil {
+			answered = &rec.Jobs[i]
+		}
+	}
+	for _, d := range rec.Deliveries {
+		v.Deliveries = append(v.Deliveries, DeliveryView{
+			UpdateNo: d.UpdateNo, Kind: string(d.Kind), Destination: d.Destination, Status: string(d.Status),
+			Symptom: d.Symptom, Attempts: d.Attempts, Provider: d.Provider, ProviderRef: d.ProviderRef, LastError: d.LastError,
+		})
+	}
+
+	var facts *report.Facts
+	if evidenceDown {
+		v.EvidenceError = evidenceUnavailable
+	} else {
+		for _, r := range rows {
+			v.Evidence = append(v.Evidence, evidenceView(r))
+		}
+		facts = viewFacts(rows, signal)
+	}
+
+	var shown shownAnswer
+	if answered != nil {
+		shown = answerToShow(*answered, facts)
+		v.Verification = string(shown.verification)
+		v.Problems = append(v.Problems, shown.problems...)
+		v.Report, v.Triage = shown.report, shown.triage
+		if shown.verification == cases.Unverified {
+			v.Notice = answerUnchecked
+		}
+	}
+	if v.Report != nil {
+		v.Assessment = string(v.Report.Assessment)
+	}
+	v.Title = title(v.Assessment, inc.Fingerprint.Signal)
+
+	v.Impact, v.NextStep, v.Rationale = leadText(inc.State, v.Report, v.Triage, answered != nil, shown.verification)
+	var trace json.RawMessage
+	if answered != nil {
+		trace = answered.Result.Trace
+	}
+	v.Timeline = timeline(rec, v.Evidence, facts, trace, evidenceDown)
+	v.Gaps = gaps(v.Evidence, facts)
+	if v.Report != nil {
+		v.Unknowns = append(v.Unknowns, v.Report.Unknowns...)
+	} else if v.Triage != nil {
+		v.Unknowns = append(v.Unknowns, v.Triage.Missing...)
+	}
+	return v
+}
+
+// shownAnswer is the part of the investigator's answer that a view may show.
+type shownAnswer struct {
+	report       *report.Report
+	triage       *report.Triage
+	verification cases.Verification
+	problems     []string
+}
+
+// answerToShow returns what a view may show of the stored answer. An answer
+// that Watchman checked when it arrived keeps that outcome, so the page, the
+// case list, the second page and the timeline agree. An answer that arrived
+// unchecked is checked now against fresh facts: a report that fails gives
+// way to the deterministic report, and a triage that fails shows nothing.
+// Without fresh facts it shows nothing. A Guard job never shows a report,
+// and an Expert job never shows a triage.
+func answerToShow(j cases.JobRecord, facts *report.Facts) shownAnswer {
+	r := j.Result
+	switch {
+	case r.Verification != cases.Unverified:
+		a := shownAnswer{verification: r.Verification, problems: r.Problems}
+		switch {
+		case j.Step != cases.StepTriage:
+			a.report = decodeReport(r.DisplayedReport)
+		case r.Verification == cases.Verified:
+			a.triage = decodeTriage(r.Triage)
+		}
+		return a
+	case facts == nil:
+		return shownAnswer{verification: cases.Unverified}
+	}
+
+	if j.Step == cases.StepTriage {
+		t := decodeTriage(r.Triage)
+		if t == nil {
+			return shownAnswer{verification: cases.Rejected, problems: []string{"triage"}}
+		}
+		if problems := report.ValidateTriage(*t, *facts); problems != nil {
+			return shownAnswer{verification: cases.Rejected, problems: problemFields(problems)}
+		}
+		return shownAnswer{triage: t, verification: cases.Verified}
+	}
+	if rep := decodeReport(r.Report); rep != nil {
+		problems := report.Validate(*rep, *facts)
+		if problems == nil {
+			return shownAnswer{report: rep, verification: cases.Verified}
+		}
+		d := report.Deterministic(*facts)
+		return shownAnswer{report: &d, verification: cases.Rejected, problems: problemFields(problems)}
+	}
+	d := report.Deterministic(*facts)
+	return shownAnswer{report: &d, verification: cases.Rejected, problems: []string{"report"}}
+}
+
+func jobView(j cases.JobRecord) JobView {
+	jv := JobView{Step: string(j.Step), Status: string(j.Status), Attempts: j.Attempts, LastError: j.LastError}
+	if r := j.Result; r != nil {
+		jv.Result = &JobResultView{
+			Attempt: r.Attempt, Status: r.Status, Verification: string(r.Verification),
+			Problems: append([]string{}, r.Problems...), ReceivedAt: r.ReceivedAt,
+			Trace: traceViews(r.Trace), Usage: usageView(r.Usage),
+		}
+	}
+	return jv
+}
+
+// traceViews returns the trace without details. The investigator is less
+// trusted than Watchman, so only fields that match a fixed pattern stay.
+func traceViews(raw json.RawMessage) []TraceView {
+	var trace []investigator.TraceEntry
+	out := []TraceView{}
+	if json.Unmarshal(raw, &trace) != nil {
+		return out
+	}
+	for _, t := range trace {
+		if !traceKinds[t.Kind] {
+			continue
+		}
+		e := TraceView{At: t.At, Kind: t.Kind}
+		if (t.Kind == investigator.TraceModel && modelID(t.Name)) || (t.Kind != investigator.TraceModel && traceNames[t.Name]) {
+			e.Name = t.Name
+		}
+		if traceStatusPattern.MatchString(t.Status) {
+			e.Status = t.Status
+		}
+		if evidenceIDPattern.MatchString(t.EvidenceID) {
+			e.EvidenceID = t.EvidenceID
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+func usageView(raw json.RawMessage) *investigator.Usage {
+	var u investigator.Usage
+	if json.Unmarshal(raw, &u) != nil {
+		return nil
+	}
+	if !modelID(u.Model) {
+		u.Model = ""
+	}
+	return &u
+}
+
+func evidenceView(r client.OperatorEvidence) EvidenceView {
+	label := toolLabels[r.Tool]
+	if r.Kind != evidenceKindTool {
+		label = "Signal"
+	} else if label == "" {
+		label = r.Tool
+	}
+	gaps := r.Gaps
+	if gaps == nil {
+		gaps = []client.Gap{}
+	}
+	return EvidenceView{
+		EvidenceID: r.EvidenceID, Kind: r.Kind, Tool: r.Tool, Label: label, Status: r.Status, Coverage: r.Coverage,
+		Truncated: r.Truncated, ErrorCode: r.ErrorCode, Gaps: gaps, CollectedAt: r.CollectedAt,
+		Strict: r.Strict, Operator: r.Operator,
+	}
+}
+
+// viewFacts builds the facts of the case from the live evidence and the
+// job's frozen signal, the same way the dispatcher does. It returns nil
+// without a signal row.
+func viewFacts(rows []client.OperatorEvidence, signal *cases.JobSignal) *report.Facts {
+	if signal == nil {
+		return nil
+	}
+	i := slices.IndexFunc(rows, func(r client.OperatorEvidence) bool { return r.Kind != evidenceKindTool })
+	if i < 0 {
+		return nil
+	}
+	s := report.Signal{
+		EvidenceID:       rows[i].EvidenceID,
+		IntegrationRef:   signal.Key.IntegrationRef,
+		WindowStart:      signal.WindowStart,
+		WindowEnd:        signal.WindowEnd(),
+		ObservedRequests: signal.Reads,
+		ExpectedRequests: signal.ExpectedRequests,
+		RegionsObserved:  signal.Regions,
+		RegionsExpected:  signal.ExpectedRegions,
+	}
+	f := report.BuildFacts(s, evidenceItems(rows))
+	return &f
+}
+
+func decodeReport(raw json.RawMessage) *report.Report {
+	if raw == nil {
+		return nil
+	}
+	var r report.Report
+	if json.Unmarshal(raw, &r) != nil {
+		return nil
+	}
+	return &r
+}
+
+func decodeTriage(raw json.RawMessage) *report.Triage {
+	if raw == nil {
+		return nil
+	}
+	var t report.Triage
+	if json.Unmarshal(raw, &t) != nil {
+		return nil
+	}
+	return &t
+}
+
+func title(assessment string, signal detect.Signal) string {
+	switch report.Assessment(assessment) {
+	case report.AssessmentSuspectedMisuse:
+		return "Suspected integration credential misuse"
+	case report.AssessmentAttributed:
+		return "Activity attributed to an approved job"
+	case report.AssessmentInsufficientEvidence:
+		return "Evidence cannot settle the case"
+	case report.AssessmentNoIssueObserved:
+		return "No issue observed"
+	}
+	if signal == detect.ReadSurge {
+		return "Integration read surge"
+	}
+	return "Unusual integration activity"
+}
+
+func statusLabel(s cases.State) string {
+	if s == cases.StateNeedsHuman {
+		return "HUMAN REVIEW"
+	}
+	return strings.ToUpper(string(s))
+}
+
+var nextSteps = map[report.ActionType]string{
+	report.ActionReviewSuspension:       "Review suspension and rotation with the integration owner.",
+	report.ActionReviewProviderGuidance: "Review the provider guidance for this credential.",
+	report.ActionPreserveAndEscalate:    "Preserve the evidence and escalate to the integration owner.",
+	report.ActionObserve:                "Keep observing. Nothing needs to change now.",
+}
+
+var triageSteps = map[report.Decision]string{
+	report.DecisionObserve:              "Keep observing. The triage found approved work.",
+	report.DecisionEscalate:             "Review the activity. The triage asks for a closer look.",
+	report.DecisionInsufficientEvidence: "Review the activity. The triage could not settle the case.",
+}
+
+// leadText returns the impact, the next step and its rationale. A resolved
+// case has no next step. An unchecked answer gives only a fixed next step.
+func leadText(state cases.State, r *report.Report, t *report.Triage, answered bool, v cases.Verification) (impact, next, rationale string) {
+	switch {
+	case state == cases.StateResolved:
+		if r != nil {
+			impact = r.RecommendedAction.Impact
+		}
+		return impact, "None. The case is resolved.", ""
+	case r != nil:
+		next = nextSteps[r.RecommendedAction.Type]
+		if next == "" {
+			next = "Review the case."
+		}
+		return r.RecommendedAction.Impact, next, r.RecommendedAction.Rationale
+	case t != nil:
+		next = triageSteps[t.Decision]
+		if next == "" {
+			next = "Review the case."
+		}
+		return "", next, t.Hypothesis
+	case v == cases.Unverified:
+		return "", "Reload this page once the evidence service responds. Until then, review the evidence by hand.", ""
+	case state == cases.StateNeedsHuman && !answered:
+		return "", "Review the evidence by hand. The investigation could not finish.", ""
+	case state == cases.StateNeedsHuman:
+		return "", "Review the case. Watchman could not use the investigator's answer.", ""
+	}
+	return "", "Wait for the investigation. The evidence so far is below.", ""
+}
+
+// timeline merges the audit log with the evidence rows. Tool calls come
+// from the evidence service, which Watchman trusts. Only when it does not
+// answer do they come from the investigator's trace.
+func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts, trace json.RawMessage, evidenceDown bool) []TimelineEntry {
+	kinds := map[string]cases.Delivery{}
+	for _, d := range rec.Deliveries {
+		kinds[d.Key()] = d
+	}
+	var out []TimelineEntry
+	for _, a := range rec.Audit {
+		if e, ok := auditEntry(a, kinds); ok {
+			out = append(out, e)
+		}
+	}
+
+	observed := map[string]string{}
+	if facts != nil {
+		for _, o := range report.Deterministic(*facts).Observations {
+			if len(o.Evidence) == 1 {
+				observed[o.Evidence[0]] = o.Text
+			}
+		}
+	}
+	for _, e := range evidence {
+		text := observed[e.EvidenceID]
+		if text == "" {
+			text = fmt.Sprintf("%s answered %s", e.Tool, e.Status)
+			if e.Kind != evidenceKindTool {
+				text = "Watchman registered the signal."
+			}
+			if e.ErrorCode != "" {
+				text += " (" + e.ErrorCode + ")"
+			}
+			text += "."
+		}
+		source := e.Label
+		if e.Kind != evidenceKindTool && rec.Incident.Fingerprint.Key.IntegrationRef != "" {
+			source = rec.Incident.Fingerprint.Key.IntegrationRef
+		}
+		out = append(out, TimelineEntry{At: e.CollectedAt, Source: source, Text: text, EvidenceID: e.EvidenceID, Status: e.Status})
+	}
+	if evidenceDown {
+		out = append(out, traceEntries(trace)...)
+	}
+	slices.SortStableFunc(out, func(a, b TimelineEntry) int { return a.At.Compare(b.At) })
+	return out
+}
+
+// auditEntry turns an audit row into a timeline entry. Claims, queued
+// deliveries and attempts are left out: the results tell the story.
+func auditEntry(a cases.AuditEntry, deliveries map[string]cases.Delivery) (TimelineEntry, bool) {
+	e := TimelineEntry{At: a.At, Source: "Watchman"}
+	switch a.Action {
+	case cases.AuditIncidentOpened:
+		e.Text = "Opened the case: " + a.Result + "."
+	case cases.AuditIncidentUpdated:
+		e.Text = "Updated the case: " + a.Result + "."
+	case cases.AuditJobQueued:
+		e.Text = "Queued the " + a.Result + " job."
+	case cases.AuditJobClaimed:
+		e.Text = "Woke the investigator: " + a.Result + "."
+	case cases.AuditJobResult:
+		e.Source, e.Text = "Investigator", "Job "+a.Result+"."
+	case cases.AuditReportRejected:
+		e.Text = "Rejected the investigator's report and showed the deterministic report. Fields that failed: " +
+			strings.TrimPrefix(a.Result, "problems: ") + "."
+	case cases.AuditIncidentState:
+		e.Text = "Case state: " + a.Result + "."
+	case cases.AuditJobCancelled:
+		e.Text = "Cancelled a job: " + a.Result + "."
+	case cases.AuditIncidentAcknowledged:
+		e.Source, e.Text = a.Actor, "Acknowledged the case."
+	case cases.AuditIncidentResolved:
+		e.Source, e.Text = a.Actor, "Resolved the case: "+a.Result
+	case cases.AuditDeliveryResult:
+		d, ok := deliveries[a.Target]
+		if !ok {
+			return TimelineEntry{}, false
+		}
+		e.Source = "Notifier"
+		if d.Kind == cases.KindExport {
+			e.Text = "Case file export: " + a.Result + "."
+		} else {
+			e.Text = fmt.Sprintf("Page %d: %s.", d.UpdateNo, a.Result)
+		}
+	default:
+		return TimelineEntry{}, false
+	}
+	return e, true
+}
+
+// traceEntries returns the calls of known evidence tools in the
+// investigator's trace. Only fields that match fixed patterns are kept.
+func traceEntries(raw json.RawMessage) []TimelineEntry {
+	var trace []investigator.TraceEntry
+	if json.Unmarshal(raw, &trace) != nil {
+		return nil
+	}
+	var out []TimelineEntry
+	for _, t := range trace {
+		label, known := toolLabels[t.Name]
+		if t.Kind != investigator.TraceTool || !known {
+			continue
+		}
+		e := TimelineEntry{At: t.At, Source: label, Text: "Called " + t.Name + ", as the investigator reports it."}
+		if evidenceIDPattern.MatchString(t.EvidenceID) {
+			e.EvidenceID = t.EvidenceID
+		}
+		if traceStatusPattern.MatchString(t.Status) {
+			e.Status = t.Status
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// gaps lists the gaps the evidence rows report and the required results
+// that the case lacks for the signal window.
+func gaps(evidence []EvidenceView, facts *report.Facts) []string {
+	out := []string{}
+	for _, e := range evidence {
+		for _, g := range e.Gaps {
+			text := fmt.Sprintf("%s %s: %s", e.EvidenceID, e.Tool, g.Code)
+			if g.Detail != "" {
+				text += ". " + g.Detail
+			}
+			out = append(out, text)
+		}
+	}
+	if facts != nil {
+		for _, tool := range facts.Missing {
+			out = append(out, "No usable "+tool+" result for the signal window.")
+		}
+	}
+	return out
+}

@@ -48,6 +48,10 @@ type Verdict struct {
 	Signal detect.Signal
 	// Uncovered means the credential has no baseline.
 	Uncovered bool
+	// ExpectedRequests and ExpectedRegions come from the baseline. A new
+	// incident's job keeps them with its signal.
+	ExpectedRequests int
+	ExpectedRegions  int
 }
 
 // Rule decides about a complete window. A Rule must be pure, because it runs
@@ -92,7 +96,7 @@ func (s *Store) EvaluateWindow(ctx context.Context, id int64, now time.Time, rul
 			}
 		}
 		if ev.Signal != "" {
-			if ev.Incident, ev.Opened, err = s.recordFiring(ctx, tx, id, w, ev.Signal, now); err != nil {
+			if ev.Incident, ev.Opened, err = s.recordFiring(ctx, tx, id, w, verdict, now); err != nil {
 				return err
 			}
 		}

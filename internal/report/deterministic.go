@@ -12,6 +12,13 @@ const defaultIntegration = "the integration"
 // plainRef matches a ref that is safe to put in template text as it is.
 var plainRef = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
 
+// plainText reports a ref that template text may hold. A ref that looks
+// like a web address or holds a proof word would make the report fail
+// Validate.
+func plainText(ref string) bool {
+	return plainRef.MatchString(ref) && !hasLink(ref) && proofWord(ref) == ""
+}
+
 // Fixed texts that several templates share.
 const (
 	escalateImpact = "Escalation keeps the integration running while a person reviews the case."
@@ -28,7 +35,7 @@ const (
 func Deterministic(f Facts) Report {
 	attr := f.attribution()
 	b := builder{f: f, integration: defaultIntegration}
-	if plainRef.MatchString(f.Signal.IntegrationRef) {
+	if plainText(f.Signal.IntegrationRef) {
 		b.integration = f.Signal.IntegrationRef
 	}
 
@@ -292,7 +299,7 @@ func (b builder) observations() []Observation {
 	}
 	if i := f.Identity; i != nil {
 		status := "unknown"
-		if plainRef.MatchString(i.Status) {
+		if plainText(i.Status) {
 			status = i.Status
 		}
 		add(i.EvidenceID, "The credential is %d days old, its status is %s, and its scopes changed %d times in the grant window.",

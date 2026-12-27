@@ -13,6 +13,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/clock"
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
 	"github.com/DavidBachmann/nightwatch/internal/notify"
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
@@ -124,8 +125,40 @@ func newNotifierClient(cfg config.Config, clk Clock) (*notify.Client, error) {
 	return notify.NewClient(cfg.Notifier.URL, cfg.Notifier.Token, signer, time.Duration(cfg.Notifier.Timeout))
 }
 
+// newInvestigator returns the client for the investigator Sprite. It signs
+// every request for the investigator audience, and each call may last the
+// job deadline plus 30 seconds.
+func newInvestigator(cfg config.Config, clk Clock) (*investigatorClient, error) {
+	signer, err := wakesig.NewSigner(cfg.WakeSigning.KeyID, cfg.WakeSigning.PrivateKey, wakesig.AudienceInvestigator, clk)
+	if err != nil {
+		return nil, err
+	}
+	return newInvestigatorClient(cfg.Investigator.URL, cfg.Investigator.Token, signer,
+		newDispatchPolicy(time.Duration(cfg.Investigator.Deadline)).timeout)
+}
+
+// newEvidence returns the evidence client with Watchman's token.
+func newEvidence(cfg config.Config) (*client.Client, error) {
+	c, err := client.New(client.Config{BaseURL: cfg.Evidence.URL})
+	if err != nil {
+		return nil, err
+	}
+	return c.WithToken(cfg.Evidence.Token), nil
+}
+
+func newServer(h http.Handler) *http.Server {
+	return &http.Server{
+		Handler:           h,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+}
+
 // Serve runs Watchman with cfg until ctx is done, then shuts down: it stops
-// intake, waits for the loops and closes the database.
+// both listeners, waits for the loops and running jobs and closes the
+// database.
 func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	store, err := cases.Open(ctx, cfg.DatabasePath, cases.Options{
 		CaseIDStart:  int64(cfg.CaseIDStart),
@@ -141,19 +174,26 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	w := New(cfg, store, notifier, clock.System{}, log)
+	inv, err := newInvestigator(cfg, clock.System{})
+	if err != nil {
+		return err
+	}
+	ev, err := newEvidence(cfg)
+	if err != nil {
+		return err
+	}
+	w := New(cfg, Deps{Store: store, Notifier: notifier, Investigator: inv, Evidence: ev, Clock: clock.System{}, Log: log})
 
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	srv := &http.Server{
-		Handler:           w.Handler(),
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      30 * time.Second,
-		IdleTimeout:       60 * time.Second,
+	opLn, err := net.Listen("tcp", cfg.Operator.ListenAddr)
+	if err != nil {
+		ln.Close()
+		return fmt.Errorf("listen for operators: %w", err)
 	}
+	srv, opSrv := newServer(w.Handler()), newServer(w.OperatorHandler())
 
 	loopCtx, stopLoops := context.WithCancel(ctx)
 	defer stopLoops()
@@ -163,22 +203,25 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 		close(loopsDone)
 	}()
 
-	serveErr := make(chan error, 1)
-	go func() { serveErr <- srv.Serve(ln) }()
-	log.Info("watchman started", "addr", ln.Addr().String(), "database", cfg.DatabasePath)
+	serveErr := make(chan error, 2)
+	go func() { serveErr <- fmt.Errorf("http server: %w", srv.Serve(ln)) }()
+	go func() { serveErr <- fmt.Errorf("operator server: %w", opSrv.Serve(opLn)) }()
+	log.Info("watchman started", "addr", ln.Addr().String(), "operator_addr", opLn.Addr().String(),
+		"database", cfg.DatabasePath)
 
 	var runErr error
 	select {
 	case <-ctx.Done():
 		log.Info("watchman shutting down")
-	case err := <-serveErr:
-		runErr = fmt.Errorf("http server: %w", err)
+	case runErr = <-serveErr:
 	}
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Error("http shutdown", "err", err)
+	for _, s := range []*http.Server{srv, opSrv} {
+		if err := s.Shutdown(shutdownCtx); err != nil {
+			log.Error("http shutdown", "err", err)
+		}
 	}
 	stopLoops()
 	<-loopsDone

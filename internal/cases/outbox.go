@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
@@ -24,13 +25,25 @@ const (
 	DeliveryFailed   DeliveryStatus = "failed"
 )
 
-// Delivery is one logical page in the outbox. Its message fields were fixed
-// when it was queued.
+// DeliveryKind says which notifier route a delivery uses.
+type DeliveryKind string
+
+const (
+	// KindPage is a message to a person, sent to POST /v1/deliver.
+	KindPage DeliveryKind = "page"
+	// KindExport is the case file, sent to POST /v1/export. Watchman renders
+	// it when it sends the delivery.
+	KindExport DeliveryKind = "export"
+)
+
+// Delivery is one logical page or export in the outbox. A page's message
+// fields were fixed when it was queued.
 type Delivery struct {
 	ID             int64
 	InstallationID string
 	IncidentID     int64
 	UpdateNo       int
+	Kind           DeliveryKind
 	Destination    string
 	Status         DeliveryStatus
 	Severity       detect.Severity
@@ -55,20 +68,21 @@ func (d Delivery) Key() string {
 	return fmt.Sprintf("%s/%s/%d/%s", d.InstallationID, d.CaseID(), d.UpdateNo, d.Destination)
 }
 
-const deliveryColumns = `id, incident_id, update_no, destination, status, severity, symptom, observed_at, case_link,
-	attempts, next_try, last_error, provider, provider_ref`
+const deliveryColumns = `id, incident_id, update_no, kind, destination, status, severity, symptom, observed_at,
+	case_link, attempts, next_try, last_error, provider, provider_ref`
 
 func (s *Store) scanDelivery(row scanner) (Delivery, error) {
 	var (
-		d                 Delivery
-		status, severity  string
-		observed, nextTry string
+		d                      Delivery
+		kind, status, severity string
+		observed, nextTry      string
 	)
-	if err := row.Scan(&d.ID, &d.IncidentID, &d.UpdateNo, &d.Destination, &status, &severity, &d.Symptom,
+	if err := row.Scan(&d.ID, &d.IncidentID, &d.UpdateNo, &kind, &d.Destination, &status, &severity, &d.Symptom,
 		&observed, &d.CaseLink, &d.Attempts, &nextTry, &d.LastError, &d.Provider, &d.ProviderRef); err != nil {
 		return Delivery{}, err
 	}
 	d.InstallationID = s.installationID
+	d.Kind = DeliveryKind(kind)
 	d.Status = DeliveryStatus(status)
 	d.Severity = detect.Severity(severity)
 	var err error
@@ -81,9 +95,10 @@ func (s *Store) scanDelivery(row scanner) (Delivery, error) {
 	return d, nil
 }
 
-// ClaimDelivery takes the oldest pending delivery that is due at now. It
-// counts the attempt and moves next_try to now plus lease, so the delivery
-// becomes due again if this process dies before it records a result.
+// ClaimDelivery takes the oldest pending page that is due at now, or else the
+// oldest due export. It counts the attempt and moves next_try to now plus
+// lease, so the delivery becomes due again if this process dies before it
+// records a result.
 func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, lease time.Duration) (Delivery, bool, error) {
 	var (
 		d     Delivery
@@ -91,9 +106,11 @@ func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, lease time.Dur
 	)
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
+		// Pages go before exports: a person waits for a page, nobody waits
+		// for a case file.
 		d, err = s.scanDelivery(tx.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries
 			WHERE status = 'pending' AND next_try <= ?
-			ORDER BY next_try, id
+			ORDER BY kind = 'export', next_try, id
 			LIMIT 1`, formatTime(now)))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
@@ -108,7 +125,7 @@ func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, lease time.Dur
 			d.Attempts, formatTime(d.NextTry), formatTime(now), d.ID); err != nil {
 			return fmt.Errorf("claim delivery: %w", err)
 		}
-		return appendAudit(ctx, tx, now, auditDeliveryTry, d.Key(), fmt.Sprintf("attempt %d", d.Attempts))
+		return appendAudit(ctx, tx, now, AuditDeliveryTry, d.Key(), fmt.Sprintf("attempt %d", d.Attempts))
 	})
 	if err != nil {
 		return Delivery{}, false, err
@@ -163,7 +180,7 @@ func (s *Store) recordResult(ctx context.Context, d Delivery, now time.Time, res
 		} else if n == 0 {
 			return ErrNotPending
 		}
-		return appendAudit(ctx, tx, now, auditDeliveryResult, d.Key(), result)
+		return appendAudit(ctx, tx, now, AuditDeliveryResult, d.Key(), result)
 	})
 	if err != nil {
 		return fmt.Errorf("record result of delivery %s attempt %d: %w", d.Key(), d.Attempts, err)
@@ -173,7 +190,11 @@ func (s *Store) recordResult(ctx context.Context, d Delivery, now time.Time, res
 
 // Deliveries returns all deliveries in queue order.
 func (s *Store) Deliveries(ctx context.Context) ([]Delivery, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries ORDER BY id`)
+	return s.queryDeliveries(ctx, s.db, `SELECT `+deliveryColumns+` FROM deliveries ORDER BY id`)
+}
+
+func (s *Store) queryDeliveries(ctx context.Context, q querier, query string, args ...any) ([]Delivery, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query deliveries: %w", err)
 	}
@@ -190,4 +211,41 @@ func (s *Store) Deliveries(ctx context.Context) ([]Delivery, error) {
 		return nil, fmt.Errorf("query deliveries: %w", err)
 	}
 	return out, nil
+}
+
+// queuedDelivery is a delivery to add to the outbox.
+type queuedDelivery struct {
+	kind        DeliveryKind
+	destination string
+	severity    detect.Severity
+	symptom     string
+	observedAt  time.Time
+}
+
+// queueDelivery adds the incident's next update to the outbox and audits
+// it. Pages and exports share one update sequence per incident.
+func (s *Store) queueDelivery(ctx context.Context, tx *sql.Tx, inc Incident, q queuedDelivery, now time.Time) error {
+	var next int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(update_no), 0) + 1 FROM deliveries WHERE incident_id = ?`,
+		inc.ID).Scan(&next); err != nil {
+		return fmt.Errorf("allocate update number: %w", err)
+	}
+	caseLink, err := url.JoinPath(s.opts.CaseLinkBase, inc.CaseID())
+	if err != nil {
+		return fmt.Errorf("build case link: %w", err)
+	}
+	d := Delivery{InstallationID: s.installationID, IncidentID: inc.ID, UpdateNo: next, Destination: q.destination}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO deliveries (incident_id, update_no, kind, destination, severity, symptom, observed_at, case_link,
+			next_try, created_at, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.IncidentID, d.UpdateNo, q.kind, d.Destination, q.severity, q.symptom, formatTime(q.observedAt), caseLink,
+		formatTime(now), formatTime(now), formatTime(now)); err != nil {
+		return fmt.Errorf("insert delivery: %w", err)
+	}
+	action := AuditPageQueued
+	if q.kind == KindExport {
+		action = AuditExportQueued
+	}
+	return appendAudit(ctx, tx, now, action, d.Key(), "pending")
 }

@@ -1,8 +1,25 @@
 // Package watchman wires Watchman together: the HTTP intake server, the
-// window evaluation loop and the delivery loop.
+// window evaluation loop, the delivery loop, the dispatch loop and the
+// private operator view.
 //
-// Intake, evaluation and delivery run in separate goroutines and do bounded
-// work per tick, so a slow or failing notifier never blocks intake. The
-// package defines the interfaces it depends on (Clock, Store, Notifier). It
-// must never call a model, and it must never log tokens or event payloads.
+// Intake, evaluation, delivery and dispatch run in separate goroutines and
+// do bounded work per tick, so a slow notifier or investigator never blocks
+// intake. The package defines the interfaces it depends on (Clock, Store,
+// Notifier, Investigator, Evidence).
+//
+// The dispatcher runs each job on the investigator Sprite. For each attempt
+// it registers the signal with the evidence service, mints a case grant,
+// sends a signed POST /v1/jobs/run and waits for the result. Watchman is the
+// trust root: it checks every report again with report.BuildFacts and
+// report.Validate, against evidence it fetches itself. A report that fails
+// stays on record, and operators see report.Deterministic instead. The
+// result, the incident's new state and the second page commit in one
+// transaction.
+//
+// The operator view listens on its own address. It serves a JSON API, the
+// HTML case pages and, on resolution, queues the Markdown case file for
+// export. It never shows model reasoning.
+//
+// The package must never call a model, and it must never log tokens, grants,
+// event payloads or report text.
 package watchman

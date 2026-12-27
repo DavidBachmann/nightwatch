@@ -29,6 +29,12 @@ commands:
   keys          print fresh secrets for every app: keys generate
   doctor        check that a role reaches only what it should: doctor -role NAME
   version       print the version
+
+operator commands (NIGHTWATCH_URL, default http://localhost:8081, and NIGHTWATCH_TOKEN):
+  incidents     list the incidents
+  inspect       show one case: inspect NW-42 [-json|-markdown]
+  acknowledge   record that you have seen a case: acknowledge NW-42
+  resolve       close a case: resolve NW-42 -reason "..."
 `
 
 func main() {
@@ -68,6 +74,14 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runDoctor(args[1:], stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
+	case "incidents":
+		return runIncidents(args[1:], stdout, stderr)
+	case "inspect":
+		return runInspect(args[1:], stdout, stderr)
+	case "acknowledge":
+		return runAcknowledge(args[1:], stdout, stderr)
+	case "resolve":
+		return runResolve(args[1:], stdout, stderr)
 	default:
 		fmt.Fprint(stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])

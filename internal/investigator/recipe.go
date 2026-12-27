@@ -54,7 +54,7 @@ type recipe struct {
 func activityRecipe() recipe {
 	return recipe{
 		name:          RecipeActivity,
-		promptVersion: "expert.v3",
+		promptVersion: "expert.v4",
 		system:        expertPrompt,
 		tools: []string{toolIdentityHistory, toolCompareActivity, toolGetDeployment,
 			toolMatchJobs, toolSummarizeExposure, toolCheckAdvisory},
@@ -70,7 +70,7 @@ func activityRecipe() recipe {
 func triageRecipe() recipe {
 	return recipe{
 		name:            RecipeTriage,
-		promptVersion:   "guard.v3",
+		promptVersion:   "guard.v4",
 		system:          guardPrompt,
 		tools:           []string{toolCompareActivity, toolMatchJobs},
 		terminal:        model.Tool{Name: toolSubmitTriage, Description: submitTriageDescription, Schema: json.RawMessage(submitTriageSchema)},
@@ -113,6 +113,7 @@ Rules:
 8. Copy attribution exactly from the match_jobs result for the signal window. When no such result exists, report matched_requests 0, unmatched_requests 0 and coverage none.
 9. Word rule: no text may contain "confirmed", "proven", "proves" or "proof" as a whole word, in any letter case, unless the word right before it is "not" or "no". Volume, geography or an advisory alone cannot prove misuse.
 10. Keep the summary to two sentences and every other text to one or two short sentences, in plain text without line breaks.
+11. Reports contain no URLs: no text may contain "://" or "www.".
 
 Assessment, by the match_jobs result for the signal window:
 - Complete coverage with unmatched requests: suspected_misuse or insufficient_evidence.
@@ -157,6 +158,7 @@ Rules:
 4. Cite at least one evidence ID, and only IDs that you have seen.
 5. Word rule: no text may contain "confirmed", "proven", "proves" or "proof" as a whole word, in any letter case, unless the word right before it is "not" or "no".
 6. Keep the hypothesis and each missing item to one short sentence in plain text.
+7. Triage text contains no URLs: no text may contain "://" or "www.".
 
 A scheduler_coverage_partial or scheduler_coverage_none code means unmatched requests may be approved work that the scheduler has not reported yet.`
 

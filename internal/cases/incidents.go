@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"net/url"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
@@ -17,6 +16,9 @@ type State string
 const (
 	StateTriaging      State = "triaging"
 	StateInvestigating State = "investigating"
+	StateReported      State = "reported"
+	StateNeedsHuman    State = "needs_human"
+	StateResolved      State = "resolved"
 )
 
 // Step is the kind of work a job asks the investigator to do.
@@ -34,7 +36,7 @@ type Fingerprint struct {
 	Signal detect.Signal
 }
 
-// Incident is a case record.
+// Incident is a case record. A zero time means the event has not happened.
 type Incident struct {
 	ID          int64
 	Fingerprint Fingerprint
@@ -43,6 +45,15 @@ type Incident struct {
 	Version     int
 	FirstSeen   time.Time
 	LastSeen    time.Time
+	OpenedAt    time.Time
+	// Assessment is the assessment of the report that operators see. It
+	// is empty until an investigation reports.
+	Assessment     string
+	AcknowledgedAt time.Time
+	AcknowledgedBy string
+	ResolvedAt     time.Time
+	ResolvedBy     string
+	Resolution     string
 }
 
 // CaseID returns the incident's case ID, such as NW-42.
@@ -71,7 +82,8 @@ func symptom(s detect.Signal) string {
 // recordFiring opens an incident for the signal's fingerprint, or updates the
 // active one. Only a new incident queues a job and an initial page, so a
 // repeated firing never pages twice.
-func (s *Store) recordFiring(ctx context.Context, tx *sql.Tx, windowID int64, w detect.Window, signal detect.Signal, now time.Time) (Incident, bool, error) {
+func (s *Store) recordFiring(ctx context.Context, tx *sql.Tx, windowID int64, w detect.Window, v Verdict, now time.Time) (Incident, bool, error) {
+	signal := v.Signal
 	fp := Fingerprint{Key: w.Key, Signal: signal}
 	inc, found, err := activeIncident(ctx, tx, fp)
 	if err != nil {
@@ -92,7 +104,7 @@ func (s *Store) recordFiring(ctx context.Context, tx *sql.Tx, windowID int64, w 
 		if inc, _, err = activeIncident(ctx, tx, fp); err != nil {
 			return Incident{}, false, err
 		}
-		if err := appendAudit(ctx, tx, now, auditIncidentUpdated, inc.CaseID(),
+		if err := appendAudit(ctx, tx, now, AuditIncidentUpdated, inc.CaseID(),
 			fmt.Sprintf("window %s fired, version %d", seen, inc.Version)); err != nil {
 			return Incident{}, false, err
 		}
@@ -110,6 +122,7 @@ func (s *Store) recordFiring(ctx context.Context, tx *sql.Tx, windowID int64, w 
 		Version:     1,
 		FirstSeen:   w.MinuteStart,
 		LastSeen:    w.MinuteStart,
+		OpenedAt:    now,
 	}
 	state, step, page := response(inc.Severity)
 	inc.State = state
@@ -125,32 +138,29 @@ func (s *Store) recordFiring(ctx context.Context, tx *sql.Tx, windowID int64, w 
 	if err := linkWindow(ctx, tx, inc.ID, windowID); err != nil {
 		return Incident{}, false, err
 	}
-	if err := appendAudit(ctx, tx, now, auditIncidentOpened, inc.CaseID(), fmt.Sprintf("%s %s", inc.Severity, signal)); err != nil {
+	if err := appendAudit(ctx, tx, now, AuditIncidentOpened, inc.CaseID(), fmt.Sprintf("%s %s", inc.Severity, signal)); err != nil {
 		return Incident{}, false, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO jobs (incident_id, step, created_at) VALUES (?, ?, ?)`,
-		inc.ID, step, formatTime(now)); err != nil {
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO jobs (incident_id, step, created_at, updated_at, window_id, signal_reads, signal_regions,
+			signal_expected_requests, signal_expected_regions)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		inc.ID, step, formatTime(now), formatTime(now), windowID, w.Reads, len(w.Regions),
+		v.ExpectedRequests, v.ExpectedRegions); err != nil {
 		return Incident{}, false, fmt.Errorf("insert job: %w", err)
 	}
-	if err := appendAudit(ctx, tx, now, auditJobQueued, inc.CaseID(), string(step)); err != nil {
+	if err := appendAudit(ctx, tx, now, AuditJobQueued, inc.CaseID(), string(step)); err != nil {
 		return Incident{}, false, err
 	}
 
 	if page {
-		d := Delivery{InstallationID: s.installationID, IncidentID: inc.ID, UpdateNo: 1, Destination: s.opts.Destination}
-		caseLink, err := url.JoinPath(s.opts.CaseLinkBase, inc.CaseID())
-		if err != nil {
-			return Incident{}, false, fmt.Errorf("build case link: %w", err)
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO deliveries (incident_id, update_no, destination, severity, symptom, observed_at, case_link,
-				next_try, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			d.IncidentID, d.UpdateNo, d.Destination, inc.Severity, symptom(signal), formatTime(w.End()), caseLink,
-			formatTime(now), formatTime(now), formatTime(now)); err != nil {
-			return Incident{}, false, fmt.Errorf("insert delivery: %w", err)
-		}
-		if err := appendAudit(ctx, tx, now, auditPageQueued, d.Key(), "pending"); err != nil {
+		if err := s.queueDelivery(ctx, tx, inc, queuedDelivery{
+			kind:        KindPage,
+			destination: s.opts.Destination,
+			severity:    inc.Severity,
+			symptom:     symptom(signal),
+			observedAt:  w.End(),
+		}, now); err != nil {
 			return Incident{}, false, err
 		}
 	}
@@ -167,7 +177,8 @@ func linkWindow(ctx context.Context, tx *sql.Tx, incidentID, windowID int64) err
 }
 
 const incidentColumns = `id, service, environment, integration_ref, credential_ref, signal, severity, state,
-	version, first_seen, last_seen`
+	version, first_seen, last_seen, opened_at, assessment, acknowledged_at, acknowledged_by, resolved_at, resolved_by,
+	resolution`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -175,24 +186,38 @@ type scanner interface {
 
 func scanIncident(row scanner) (Incident, error) {
 	var (
-		inc             Incident
-		first, last     string
-		signal, sev, st string
+		inc                    Incident
+		first, last, opened    string
+		acknowledged, resolved string
+		signal, sev, st        string
 	)
 	if err := row.Scan(&inc.ID, &inc.Fingerprint.Key.Service, &inc.Fingerprint.Key.Environment,
 		&inc.Fingerprint.Key.IntegrationRef, &inc.Fingerprint.Key.CredentialRef, &signal, &sev, &st,
-		&inc.Version, &first, &last); err != nil {
+		&inc.Version, &first, &last, &opened, &inc.Assessment, &acknowledged, &inc.AcknowledgedBy,
+		&resolved, &inc.ResolvedBy, &inc.Resolution); err != nil {
 		return Incident{}, err
 	}
 	inc.Fingerprint.Signal = detect.Signal(signal)
 	inc.Severity = detect.Severity(sev)
 	inc.State = State(st)
-	var err error
-	if inc.FirstSeen, err = parseTime(first); err != nil {
-		return Incident{}, err
-	}
-	if inc.LastSeen, err = parseTime(last); err != nil {
-		return Incident{}, err
+	for _, f := range []struct {
+		from string
+		to   *time.Time
+	}{
+		{first, &inc.FirstSeen},
+		{last, &inc.LastSeen},
+		{opened, &inc.OpenedAt},
+		{acknowledged, &inc.AcknowledgedAt},
+		{resolved, &inc.ResolvedAt},
+	} {
+		if f.from == "" {
+			continue
+		}
+		t, err := parseTime(f.from)
+		if err != nil {
+			return Incident{}, err
+		}
+		*f.to = t
 	}
 	return inc, nil
 }

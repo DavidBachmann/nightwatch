@@ -148,18 +148,33 @@ type execer interface {
 
 // Audit actions.
 const (
-	auditIncidentOpened  = "incident.opened"
-	auditIncidentUpdated = "incident.updated"
-	auditJobQueued       = "job.queued"
-	auditPageQueued      = "page.queued"
-	auditDeliveryTry     = "delivery.attempt"
-	auditDeliveryResult  = "delivery.result"
+	AuditIncidentOpened       = "incident.opened"
+	AuditIncidentUpdated      = "incident.updated"
+	AuditIncidentState        = "incident.state"
+	AuditIncidentAcknowledged = "incident.acknowledged"
+	AuditIncidentResolved     = "incident.resolved"
+	AuditJobQueued            = "job.queued"
+	AuditJobClaimed           = "job.claimed"
+	AuditJobResult            = "job.result"
+	AuditJobCancelled         = "job.cancelled"
+	AuditReportRejected       = "report.rejected"
+	AuditPageQueued           = "page.queued"
+	AuditExportQueued         = "export.queued"
+	AuditDeliveryTry          = "delivery.attempt"
+	AuditDeliveryResult       = "delivery.result"
 )
 
+// actorWatchman is the audit actor for everything Watchman does on its own.
+const actorWatchman = "watchman"
+
 func appendAudit(ctx context.Context, db execer, at time.Time, action, target, result string) error {
+	return appendAuditAs(ctx, db, at, actorWatchman, action, target, result)
+}
+
+func appendAuditAs(ctx context.Context, db execer, at time.Time, actor, action, target, result string) error {
 	_, err := db.ExecContext(ctx,
-		`INSERT INTO audit (at, actor, action, target, result) VALUES (?, 'watchman', ?, ?, ?)`,
-		formatTime(at), action, target, result)
+		`INSERT INTO audit (at, actor, action, target, result) VALUES (?, ?, ?, ?, ?)`,
+		formatTime(at), actor, action, target, result)
 	if err != nil {
 		return fmt.Errorf("append audit %s: %w", action, err)
 	}

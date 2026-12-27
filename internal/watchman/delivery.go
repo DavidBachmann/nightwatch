@@ -3,6 +3,7 @@ package watchman
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"time"
 
@@ -54,8 +55,21 @@ func (w *Watchman) deliverDue(ctx context.Context) {
 	}
 }
 
-func (w *Watchman) deliver(ctx context.Context, d cases.Delivery) {
-	receipt, sendErr := w.notifier.Deliver(ctx, d.Key(), notify.Message{
+// send sends a page, or renders and uploads the case file of an export.
+func (w *Watchman) send(ctx context.Context, d cases.Delivery) (notify.Receipt, error) {
+	if d.Kind == cases.KindExport {
+		file, err := w.caseFile(ctx, d.IncidentID)
+		if err != nil {
+			return notify.Receipt{}, fmt.Errorf("render the case file: %w", err)
+		}
+		return w.notifier.Export(ctx, notify.Export{
+			CaseID:      d.CaseID(),
+			FileName:    d.CaseID() + ".md",
+			ContentType: "text/markdown; charset=utf-8",
+			Content:     file,
+		})
+	}
+	return w.notifier.Deliver(ctx, d.Key(), notify.Message{
 		DeliveryID: d.ID,
 		CaseID:     d.CaseID(),
 		UpdateNo:   d.UpdateNo,
@@ -64,6 +78,10 @@ func (w *Watchman) deliver(ctx context.Context, d cases.Delivery) {
 		ObservedAt: d.ObservedAt,
 		CaseLink:   d.CaseLink,
 	})
+}
+
+func (w *Watchman) deliver(ctx context.Context, d cases.Delivery) {
+	receipt, sendErr := w.send(ctx, d)
 
 	// A send cut short by shutdown says nothing about the notifier.
 	interrupted := sendErr != nil && ctx.Err() != nil
@@ -72,29 +90,30 @@ func (w *Watchman) deliver(ctx context.Context, d cases.Delivery) {
 	ctx = context.WithoutCancel(ctx)
 	now := w.clock.Now()
 	attrs := []any{"case_id", d.CaseID(), "delivery_key", d.Key(), "attempt", d.Attempts}
+	noun := string(d.Kind)
 
 	var err error
 	switch {
 	case sendErr == nil:
 		if err = w.store.MarkAccepted(ctx, d, receipt.Provider, receipt.ProviderRef, now); err == nil {
-			w.log.Info("page accepted by provider", append(attrs, "provider", receipt.Provider)...)
+			w.log.Info(noun+" accepted by provider", append(attrs, "provider", receipt.Provider)...)
 		}
 
 	case interrupted:
 		if err = w.store.ReleaseDelivery(ctx, d, sendErr.Error(), now); err == nil {
-			w.log.Warn("page delivery interrupted by shutdown, attempt not counted", attrs...)
+			w.log.Warn(noun+" delivery interrupted by shutdown, attempt not counted", attrs...)
 		}
 
 	case d.Attempts >= w.retry.maxAttempts:
 		if err = w.store.MarkFailed(ctx, d, sendErr.Error(), now); err == nil {
-			w.log.Error("page failed: delivery used up its attempts without a provider acceptance",
+			w.log.Error(noun+" failed: delivery used up its attempts without a provider acceptance",
 				append(attrs, "err", sendErr)...)
 		}
 
 	default:
 		nextTry := now.Add(backoff(d.Attempts, w.retry.base, w.retry.cap, rand.Float64()))
 		if err = w.store.ScheduleRetry(ctx, d, sendErr.Error(), nextTry, now); err == nil {
-			w.log.Warn("page delivery uncertain, retry scheduled", append(attrs, "next_try", nextTry, "err", sendErr)...)
+			w.log.Warn(noun+" delivery uncertain, retry scheduled", append(attrs, "next_try", nextTry, "err", sendErr)...)
 		}
 	}
 

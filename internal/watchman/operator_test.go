@@ -1,0 +1,450 @@
+package watchman
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"flag"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/investigator"
+)
+
+var update = flag.Bool("update", false, "rewrite the golden files in testdata")
+
+// operatorCall sends a request to the operator listener. auth is "bearer
+// TOKEN", "basic PASSWORD" or empty.
+func (h *harness) operatorCall(method, path, auth, body string) (int, http.Header, string) {
+	h.t.Helper()
+	var r io.Reader
+	if body != "" {
+		r = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, h.operator.URL+path, r)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	switch kind, secret, _ := strings.Cut(auth, " "); kind {
+	case "bearer":
+		req.Header.Set("Authorization", "Bearer "+secret)
+	case "basic":
+		req.SetBasicAuth("anyone", secret)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header, string(b)
+}
+
+func (h *harness) caseJSON(path string) CaseView {
+	h.t.Helper()
+	status, _, body := h.operatorCall(http.MethodGet, path, "bearer "+operatorToken, "")
+	if status != http.StatusOK {
+		h.t.Fatalf("GET %s = %d %s", path, status, body)
+	}
+	var v CaseView
+	if err := json.Unmarshal([]byte(body), &v); err != nil {
+		h.t.Fatal(err)
+	}
+	return v
+}
+
+// reportedCase runs the demo case through the dispatcher and sends both
+// pages.
+func reportedCase(t *testing.T, control bool, adjust ...func(*config.Config)) *harness {
+	t.Helper()
+	h := newHarness(t, alwaysAccept, adjust...)
+	h.openSpike()
+	h.evidence.setRows(demoRows(control))
+	rep := attackReport()
+	if control {
+		rep = controlReport()
+	}
+	send := answer(modelAnswer("reported", rep))
+	h.investigator.setRespond(func(call int, job investigator.Job, w http.ResponseWriter, r *http.Request) {
+		// The job takes 20 seconds, while the evidence service collects
+		// E1 to E7.
+		h.clock.Advance(20 * time.Second)
+		send(call, job, w, r)
+	})
+	h.clock.Set(complete.Add(2 * time.Second))
+	h.w.deliverDue(ctx)
+	h.clock.Set(minute.Add(2 * time.Minute))
+	h.dispatch()
+	h.clock.Set(minute.Add(2*time.Minute + 25*time.Second))
+	h.w.deliverDue(ctx)
+	return h
+}
+
+func TestOperatorAuth(t *testing.T) {
+	h := newHarness(t, alwaysAccept)
+	h.openSpike()
+	tests := []struct {
+		method, path, auth string
+		status             int
+	}{
+		{"GET", "/v1/incidents", "", http.StatusUnauthorized},
+		{"GET", "/v1/incidents", "bearer wrong-token", http.StatusUnauthorized},
+		{"GET", "/v1/incidents", "basic " + operatorToken, http.StatusUnauthorized},
+		{"GET", "/v1/incidents", "bearer " + operatorToken, http.StatusOK},
+		{"GET", "/v1/incidents/NW-42", "bearer " + operatorToken[:10], http.StatusUnauthorized},
+		{"GET", "/v1/incidents/NW-42", "bearer " + operatorToken, http.StatusOK},
+		{"POST", "/v1/incidents/NW-42/acknowledgements", "", http.StatusUnauthorized},
+		{"POST", "/v1/incidents/NW-42/resolution", "bearer " + evidenceToken, http.StatusUnauthorized},
+		{"HEAD", "/v1/incidents/NW-42", "bearer " + operatorToken, http.StatusMethodNotAllowed},
+		{"POST", "/v1/incidents", "", http.StatusUnauthorized},
+		{"POST", "/v1/incidents", "bearer " + operatorToken, http.StatusMethodNotAllowed},
+		{"GET", "/v1/incidents/NW-42/resolution", "bearer " + operatorToken, http.StatusMethodNotAllowed},
+		{"DELETE", "/cases/NW-42", "", http.StatusUnauthorized},
+		{"POST", "/cases/NW-42", "basic " + operatorToken, http.StatusMethodNotAllowed},
+		{"GET", "/cases", "", http.StatusUnauthorized},
+		{"GET", "/cases", "bearer " + operatorToken, http.StatusUnauthorized},
+		{"GET", "/cases", "basic wrong-token", http.StatusUnauthorized},
+		{"GET", "/cases", "basic " + operatorToken, http.StatusOK},
+		{"GET", "/cases/NW-42", "basic " + operatorToken, http.StatusOK},
+		{"GET", "/cases/NW-7", "basic " + operatorToken, http.StatusNotFound},
+		{"GET", "/cases/42", "basic " + operatorToken, http.StatusNotFound},
+	}
+	for _, tt := range tests {
+		t.Run(tt.method+" "+tt.path+" "+strings.Fields(tt.auth + " none")[0], func(t *testing.T) {
+			status, header, _ := h.operatorCall(tt.method, tt.path, tt.auth, "")
+			if status != tt.status {
+				t.Errorf("status = %d, want %d", status, tt.status)
+			}
+			if status == http.StatusUnauthorized && (header.Get("WWW-Authenticate") == "" || header.Get("Allow") != "") {
+				t.Errorf("401 with WWW-Authenticate %q and Allow %q; want a challenge and no Allow", header.Get("WWW-Authenticate"), header.Get("Allow"))
+			}
+			if status == http.StatusMethodNotAllowed && header.Get("Allow") != "GET" && header.Get("Allow") != "POST" {
+				t.Errorf("Allow = %q, want the one method that works", header.Get("Allow"))
+			}
+		})
+	}
+	_, header, _ := h.operatorCall("GET", "/cases", "", "")
+	if got := header.Get("WWW-Authenticate"); !strings.HasPrefix(got, "Basic ") {
+		t.Errorf("page challenge = %q, want Basic so a browser asks for the token", got)
+	}
+	_, header, _ = h.operatorCall("GET", "/cases/NW-42", "basic "+operatorToken, "")
+	if csp := header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") {
+		t.Errorf("Content-Security-Policy = %q", csp)
+	}
+	if strings.Contains(h.logs.String(), operatorToken) {
+		t.Error("the operator token reached the log")
+	}
+}
+
+func TestIncidentDetail(t *testing.T) {
+	h := reportedCase(t, false)
+	v := h.caseJSON("/v1/incidents/NW-42")
+	if v.State != "needs_human" || v.Verification != "verified" || v.Report == nil || len(v.Jobs) != 1 || len(v.Deliveries) != 2 {
+		t.Fatalf("case = %+v", v)
+	}
+	if len(v.Evidence) != 7 || v.EvidenceError != "" {
+		t.Errorf("evidence = %d rows, error %q; want 7 rows", len(v.Evidence), v.EvidenceError)
+	}
+	if r := v.Jobs[0].Result; r == nil || len(r.Trace) != len(demoTrace()) || r.Usage == nil || r.Usage.ToolCalls != 6 {
+		t.Errorf("job result = %+v, want the trace and the usage", r)
+	}
+	_, _, body := h.operatorCall(http.MethodGet, "/v1/incidents/NW-42", "bearer "+operatorToken, "")
+	if hasMarker(body) || strings.Contains(body, `"detail"`) {
+		t.Errorf("the API shows the investigator's raw answer or trace details: %.300s", body)
+	}
+	found := false
+	for _, e := range v.Timeline {
+		if e.EvidenceID == "E5" && e.Source == "Scheduler" && strings.Contains(e.Text, "847 requests match no approved job") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("timeline has no match_jobs entry from the evidence service: %+v", v.Timeline)
+	}
+
+	h.evidence.setDown(true)
+	v = h.caseJSON("/v1/incidents/NW-42")
+	if v.EvidenceError == "" || len(v.Evidence) != 0 {
+		t.Errorf("evidence error %q with %d rows, want the outage named", v.EvidenceError, len(v.Evidence))
+	}
+	if v.Report == nil || len(v.Deliveries) != 2 || len(v.Jobs) != 1 || v.Title != "Suspected integration credential misuse" {
+		t.Errorf("case without evidence = %+v, want everything else", v)
+	}
+	traced := false
+	for _, e := range v.Timeline {
+		if e.EvidenceID == "E5" && strings.Contains(e.Text, "as the investigator reports it") {
+			traced = true
+		}
+		if strings.Contains(e.Text, "steal_data") {
+			t.Errorf("timeline shows an unknown tool from the trace: %+v", e)
+		}
+	}
+	if !traced {
+		t.Errorf("timeline without evidence has no tool calls from the trace: %+v", v.Timeline)
+	}
+
+	status, _, body := h.operatorCall("GET", "/cases/NW-42", "basic "+operatorToken, "")
+	if status != http.StatusOK || !strings.Contains(body, "The evidence service did not answer") {
+		t.Errorf("case page without evidence = %d, want 200 that names the outage", status)
+	}
+}
+
+func TestAcknowledgeKeepsInvestigating(t *testing.T) {
+	h := newHarness(t, alwaysAccept)
+	h.openSpike()
+	h.clock.Advance(time.Minute)
+	status, _, body := h.operatorCall("POST", "/v1/incidents/NW-42/acknowledgements", "bearer "+operatorToken, `{"actor": "dana"}`)
+	var first ActionResponse
+	json.Unmarshal([]byte(body), &first)
+	if status != http.StatusCreated || first.By != "dana" || !first.At.Equal(h.clock.Now()) || first.State != "investigating" {
+		t.Fatalf("acknowledge = %d %s", status, body)
+	}
+	h.clock.Advance(time.Minute)
+	status, _, body = h.operatorCall("POST", "/v1/incidents/NW-42/acknowledgements", "bearer "+operatorToken, "")
+	var again ActionResponse
+	json.Unmarshal([]byte(body), &again)
+	if status != http.StatusOK || again.By != "dana" || !again.At.Equal(first.At) {
+		t.Errorf("repeat = %d %s, want the first acknowledgement", status, body)
+	}
+	if status, _, _ := h.operatorCall("POST", "/v1/incidents/NW-42/acknowledgements", "bearer "+operatorToken, `{"actor": "a b"}`); status != http.StatusUnprocessableEntity {
+		t.Errorf("bad actor = %d, want 422", status)
+	}
+
+	// The investigation still runs.
+	h.evidence.setRows(demoRows(false))
+	h.investigator.setRespond(answer(modelAnswer("reported", attackReport())))
+	h.dispatch()
+	v := h.caseJSON("/v1/incidents/NW-42")
+	if v.State != "needs_human" || v.Acknowledged == nil || v.Acknowledged.By != "dana" || v.Report == nil {
+		t.Errorf("case = %s, acknowledged %+v; want the investigation finished and acknowledged", v.State, v.Acknowledged)
+	}
+}
+
+func TestResolveClosesFingerprint(t *testing.T) {
+	h := newHarness(t, alwaysAccept)
+	h.openSpike()
+	status, _, body := h.operatorCall("POST", "/v1/incidents/NW-42/resolution", "bearer "+operatorToken,
+		`{"reason": "Owner reviewed the activity and recorded the decision", "actor": "dana"}`)
+	var res ActionResponse
+	json.Unmarshal([]byte(body), &res)
+	if status != http.StatusOK || res.State != "resolved" || res.By != "dana" || res.ExportQueued {
+		t.Fatalf("resolve = %d %s", status, body)
+	}
+	if status, _, _ := h.operatorCall("POST", "/v1/incidents/NW-42/resolution", "bearer "+operatorToken, `{"reason": "again"}`); status != http.StatusConflict {
+		t.Errorf("second resolve = %d, want 409", status)
+	}
+	if status, _, _ := h.operatorCall("POST", "/v1/incidents/NW-42/acknowledgements", "bearer "+operatorToken, ""); status != http.StatusConflict {
+		t.Errorf("acknowledge after resolve = %d, want 409", status)
+	}
+
+	next := minute.Add(5 * time.Minute)
+	h.mustPost(readEvents("again", spikeReads, next, "region-1")...)
+	h.clock.Set(next.Add(70 * time.Second))
+	h.w.evaluateWindows(ctx)
+	incs := h.incidents()
+	if len(incs) != 2 || incs[0].State != cases.StateResolved || incs[1].CaseID() != "NW-43" || incs[1].State != cases.StateInvestigating {
+		t.Fatalf("incidents = %+v, want NW-42 resolved and NW-43 open", incs)
+	}
+	status, _, body = h.operatorCall("GET", "/v1/incidents", "bearer "+operatorToken, "")
+	var list struct{ Incidents []IncidentSummary }
+	json.Unmarshal([]byte(body), &list)
+	if status != http.StatusOK || len(list.Incidents) != 2 || list.Incidents[0].CaseID != "NW-43" {
+		t.Errorf("list = %d %s, want NW-43 first", status, body)
+	}
+	if n := len(h.deliveries()); n != 2 {
+		t.Errorf("deliveries = %d, want one page per case and no export", n)
+	}
+}
+
+func TestResolveReasonValidation(t *testing.T) {
+	h := newHarness(t, alwaysAccept)
+	h.openSpike()
+	tests := []struct {
+		name, path, body string
+		status           int
+	}{
+		{"no body", "/v1/incidents/NW-42/resolution", "", http.StatusUnprocessableEntity},
+		{"no reason", "/v1/incidents/NW-42/resolution", `{"actor": "dana"}`, http.StatusUnprocessableEntity},
+		{"blank reason", "/v1/incidents/NW-42/resolution", `{"reason": "   "}`, http.StatusUnprocessableEntity},
+		{"too long", "/v1/incidents/NW-42/resolution", `{"reason": "` + strings.Repeat("é", 501) + `"}`, http.StatusUnprocessableEntity},
+		{"control character", "/v1/incidents/NW-42/resolution", `{"reason": "done\u001b[2J"}`, http.StatusUnprocessableEntity},
+		{"direction override", "/v1/incidents/NW-42/resolution", `{"reason": "done\u202e"}`, http.StatusUnprocessableEntity},
+		{"unknown field", "/v1/incidents/NW-42/resolution", `{"reason": "done", "state": "open"}`, http.StatusBadRequest},
+		{"not JSON", "/v1/incidents/NW-42/resolution", `reason=done`, http.StatusBadRequest},
+		{"oversized", "/v1/incidents/NW-42/resolution", `{"reason": "` + strings.Repeat("a", 5000) + `"}`, http.StatusRequestEntityTooLarge},
+		{"unknown case", "/v1/incidents/NW-7/resolution", `{"reason": "done"}`, http.StatusNotFound},
+		{"bad case ID", "/v1/incidents/42/resolution", `{"reason": "done"}`, http.StatusNotFound},
+		{"at the limit", "/v1/incidents/NW-42/resolution", `{"reason": "` + strings.Repeat("é", 500) + `"}`, http.StatusOK},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if status, _, body := h.operatorCall("POST", tt.path, "bearer "+operatorToken, tt.body); status != tt.status {
+				t.Errorf("status = %d %.200s, want %d", status, body, tt.status)
+			}
+		})
+	}
+}
+
+func TestExportQueuedOnResolveOnlyWithBox(t *testing.T) {
+	for _, export := range []string{"", config.ExportBox} {
+		t.Run("export="+export, func(t *testing.T) {
+			h := reportedCase(t, false, func(c *config.Config) { c.Notifier.Export = export })
+			h.clock.Advance(time.Minute)
+			if status, _, body := h.operatorCall("POST", "/v1/incidents/NW-42/acknowledgements", "bearer "+operatorToken, ""); status != http.StatusCreated {
+				t.Fatalf("acknowledge = %d %s", status, body)
+			}
+			if n := len(h.deliveries()); n != 2 {
+				t.Fatalf("deliveries after acknowledge = %d, want no export", n)
+			}
+			status, _, body := h.operatorCall("POST", "/v1/incidents/NW-42/resolution", "bearer "+operatorToken, `{"reason": "Rotated the credential"}`)
+			if status != http.StatusOK {
+				t.Fatalf("resolve = %d %s", status, body)
+			}
+			h.w.deliverDue(ctx)
+
+			ds := h.deliveries()
+			exports := h.notifier.exported()
+			if export == "" {
+				if len(ds) != 2 || len(exports) != 0 {
+					t.Errorf("deliveries %d, exports %d; want no export without box", len(ds), len(exports))
+				}
+				return
+			}
+			if len(ds) != 3 || ds[2].Kind != cases.KindExport || ds[2].Destination != "box" || ds[2].UpdateNo != 3 ||
+				ds[2].Status != cases.DeliveryAccepted || ds[2].ProviderRef != "1234567" {
+				t.Fatalf("export delivery = %+v", ds[len(ds)-1])
+			}
+			if len(exports) != 1 || exports[0]["case_id"] != "NW-42" || exports[0]["file_name"] != "NW-42.md" ||
+				exports[0]["content_type"] != "text/markdown; charset=utf-8" {
+				t.Fatalf("exports = %v", exports)
+			}
+			md, err := base64.StdEncoding.DecodeString(exports[0]["content_base64"])
+			if err != nil || !strings.HasPrefix(string(md), "# NW-42 Suspected integration credential misuse") ||
+				!strings.Contains(string(md), "Rotated the credential") || hasMarker(string(md)) {
+				t.Errorf("exported case file = %.300s (%v)", md, err)
+			}
+			if keys, _ := h.notifier.calls(); len(keys) != 2 {
+				t.Errorf("pages = %d, want the export kept off the page route", len(keys))
+			}
+		})
+	}
+}
+
+// golden compares got with testdata/name, or rewrites it with -update.
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	path := filepath.Join("testdata", name)
+	if *update {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("%v; run go test -run %s -update to create it", err, t.Name())
+	}
+	if got != string(want) {
+		t.Errorf("%s differs from the golden file; run with -update after checking the change.\ngot:\n%s", name, got)
+	}
+}
+
+func TestCasePageGolden(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		control bool
+	}{{"attack", false}, {"control", true}} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := reportedCase(t, tt.control)
+			h.clock.Set(minute.Add(4 * time.Minute))
+			if tt.control {
+				h.operatorCall("POST", "/v1/incidents/NW-42/resolution", "bearer "+operatorToken,
+					`{"reason": "The approved backfill explains the spike. Provider guidance reviewed.", "actor": "dana"}`)
+			} else {
+				h.operatorCall("POST", "/v1/incidents/NW-42/acknowledgements", "bearer "+operatorToken, `{"actor": "dana"}`)
+			}
+			status, _, page := h.operatorCall("GET", "/cases/NW-42", "basic "+operatorToken, "")
+			if status != http.StatusOK {
+				t.Fatalf("GET /cases/NW-42 = %d", status)
+			}
+			if hasMarker(page) {
+				t.Error("the case page shows model reasoning")
+			}
+			if strings.Contains(page, "<script>") || !strings.Contains(page, "&lt;script&gt;") {
+				t.Error("evidence text is not escaped")
+			}
+			for _, label := range []string{"Seen by the model", "Private", "Next step", "Impact"} {
+				if !strings.Contains(page, label) {
+					t.Errorf("the case page lacks %q", label)
+				}
+			}
+			golden(t, "case_"+tt.name+".html", page)
+
+			if tt.control {
+				return
+			}
+			v, err := h.w.caseView(ctx, 42)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var md strings.Builder
+			RenderMarkdown(&md, v)
+			if hasMarker(md.String()) || strings.Contains(md.String(), "<script>") {
+				t.Error("the case file shows model reasoning or raw markup")
+			}
+			golden(t, "case_attack.md", md.String())
+		})
+	}
+}
+
+func TestCasesPage(t *testing.T) {
+	h := reportedCase(t, false)
+	status, _, page := h.operatorCall("GET", "/cases", "basic "+operatorToken, "")
+	if status != http.StatusOK || !strings.Contains(page, `href="/cases/NW-42"`) ||
+		!strings.Contains(page, "Suspected integration credential misuse") {
+		t.Errorf("GET /cases = %d\n%s", status, page)
+	}
+}
+
+// A browser sends the stored password to every request for the origin. Only
+// a cross-site navigation, such as the case link in an email, may pass.
+func TestCasePagesRefuseCrossSiteSubresources(t *testing.T) {
+	h := newHarness(t, alwaysAccept)
+	h.openSpike()
+	tests := []struct {
+		site, mode string
+		status     int
+	}{
+		{"cross-site", "navigate", http.StatusOK},
+		{"cross-site", "no-cors", http.StatusForbidden},
+		{"cross-site", "cors", http.StatusForbidden},
+		{"cross-site", "", http.StatusForbidden},
+		{"same-origin", "cors", http.StatusOK},
+		{"none", "navigate", http.StatusOK},
+		{"", "", http.StatusOK},
+	}
+	for _, tt := range tests {
+		req, _ := http.NewRequest(http.MethodGet, h.operator.URL+"/cases/NW-42", nil)
+		req.SetBasicAuth("anyone", operatorToken)
+		if tt.site != "" {
+			req.Header.Set("Sec-Fetch-Site", tt.site)
+		}
+		if tt.mode != "" {
+			req.Header.Set("Sec-Fetch-Mode", tt.mode)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tt.status {
+			t.Errorf("Sec-Fetch-Site %q, Sec-Fetch-Mode %q: status %d, want %d", tt.site, tt.mode, resp.StatusCode, tt.status)
+		}
+	}
+}

@@ -1,0 +1,344 @@
+package watchman
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
+)
+
+const (
+	maxOperatorBody    = 4 << 10
+	maxReasonRunes     = 500
+	defaultActor       = "operator"
+	caseSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+)
+
+var (
+	caseIDPath   = regexp.MustCompile(`^NW-([1-9][0-9]{0,17})$`)
+	actorPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$`)
+)
+
+// OperatorHandler returns the routes of the private operator listener. The
+// API takes the operator token as a bearer token. The HTML pages take it
+// as the password of HTTP Basic authentication, with any user name, so a
+// browser can open them.
+//
+//	GET  /v1/incidents
+//	GET  /v1/incidents/{id}
+//	POST /v1/incidents/{id}/acknowledgements
+//	POST /v1/incidents/{id}/resolution
+//	GET  /cases
+//	GET  /cases/{id}
+//
+// The patterns carry no method, so authentication runs before the method
+// check: a caller without the token learns nothing about the routes.
+func (w *Watchman) OperatorHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/v1/incidents", w.requireBearer(http.MethodGet, w.handleListIncidents))
+	mux.HandleFunc("/v1/incidents/{id}", w.requireBearer(http.MethodGet, w.handleGetIncident))
+	mux.HandleFunc("/v1/incidents/{id}/acknowledgements", w.requireBearer(http.MethodPost, w.handleAcknowledge))
+	mux.HandleFunc("/v1/incidents/{id}/resolution", w.requireBearer(http.MethodPost, w.handleResolve))
+	mux.HandleFunc("/cases", w.requireBasic(w.handleCasesPage))
+	mux.HandleFunc("/cases/{id}", w.requireBasic(w.handleCasePage))
+	return mux
+}
+
+// operatorToken compares fixed-size digests in constant time.
+func (w *Watchman) operatorToken(token string) bool {
+	if token == "" {
+		return false
+	}
+	digest := sha256.Sum256([]byte(token))
+	return subtle.ConstantTimeCompare(digest[:], w.operatorDigest[:]) == 1
+}
+
+func (w *Watchman) requireBearer(method string, next http.HandlerFunc) http.HandlerFunc {
+	return func(rw http.ResponseWriter, r *http.Request) {
+		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
+		if !strings.EqualFold(scheme, "Bearer") || !w.operatorToken(strings.TrimSpace(token)) {
+			w.log.Info("operator request rejected", "path", r.URL.Path, "status", http.StatusUnauthorized)
+			rw.Header().Set("WWW-Authenticate", "Bearer")
+			writeError(rw, http.StatusUnauthorized, "missing or invalid operator token")
+			return
+		}
+		if !allowMethod(rw, r, method) {
+			return
+		}
+		rw.Header().Set("Cache-Control", "no-store")
+		next(rw, r)
+	}
+}
+
+// requireBasic guards the HTML pages. A browser sends the stored password to
+// any request for the origin, also to one that another site starts. So a
+// cross-site request passes only as a navigation, such as the case link in
+// a page; an image, a fetch or a form from another site does not.
+func (w *Watchman) requireBasic(next http.HandlerFunc) http.HandlerFunc {
+	return func(rw http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Sec-Fetch-Site") == "cross-site" && r.Header.Get("Sec-Fetch-Mode") != "navigate" {
+			w.log.Info("operator request rejected", "path", r.URL.Path, "status", http.StatusForbidden)
+			http.Error(rw, "Open the case page directly.", http.StatusForbidden)
+			return
+		}
+		_, password, ok := r.BasicAuth()
+		if !ok || !w.operatorToken(password) {
+			w.log.Info("operator request rejected", "path", r.URL.Path, "status", http.StatusUnauthorized)
+			rw.Header().Set("WWW-Authenticate", `Basic realm="Nightwatch", charset="UTF-8"`)
+			http.Error(rw, "Enter the operator token as the password.", http.StatusUnauthorized)
+			return
+		}
+		if !allowMethod(rw, r, http.MethodGet) {
+			return
+		}
+		h := rw.Header()
+		h.Set("Cache-Control", "no-store")
+		h.Set("Content-Security-Policy", caseSecurityPolicy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		next(rw, r)
+	}
+}
+
+// allowMethod answers 405 for any method but the route's own. HEAD is
+// refused too: it would make the evidence service record an operator read
+// whose data never leaves.
+func allowMethod(rw http.ResponseWriter, r *http.Request, method string) bool {
+	if r.Method != method {
+		rw.Header().Set("Allow", method)
+		writeError(rw, http.StatusMethodNotAllowed, "use "+method)
+		return false
+	}
+	return true
+}
+
+// incidentID parses a case ID such as NW-42 from the path.
+func incidentID(r *http.Request) (int64, bool) {
+	m := caseIDPath.FindStringSubmatch(r.PathValue("id"))
+	if m == nil {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(m[1], 10, 64)
+	return id, err == nil
+}
+
+func (w *Watchman) handleListIncidents(rw http.ResponseWriter, r *http.Request) {
+	list, err := w.incidentList(r)
+	if err != nil {
+		writeError(rw, http.StatusServiceUnavailable, "incidents could not be read")
+		return
+	}
+	writeJSON(rw, http.StatusOK, map[string]any{"incidents": list})
+}
+
+// incidentList returns every incident, newest first.
+func (w *Watchman) incidentList(r *http.Request) ([]IncidentSummary, error) {
+	incs, err := w.store.Incidents(r.Context())
+	if err != nil {
+		w.log.Error("read incidents", "err", err)
+		return nil, err
+	}
+	list := make([]IncidentSummary, 0, len(incs))
+	for _, inc := range slices.Backward(incs) {
+		list = append(list, summarize(inc))
+	}
+	return list, nil
+}
+
+func (w *Watchman) handleGetIncident(rw http.ResponseWriter, r *http.Request) {
+	v, status := w.operatorCase(r)
+	if status != http.StatusOK {
+		writeError(rw, status, http.StatusText(status))
+		return
+	}
+	writeJSON(rw, http.StatusOK, v)
+}
+
+// operatorCase loads the case of the request path. The status says why
+// there is no view.
+func (w *Watchman) operatorCase(r *http.Request) (CaseView, int) {
+	id, ok := incidentID(r)
+	if !ok {
+		return CaseView{}, http.StatusNotFound
+	}
+	v, err := w.caseView(r.Context(), id)
+	switch {
+	case errors.Is(err, cases.ErrNotFound):
+		return CaseView{}, http.StatusNotFound
+	case err != nil:
+		w.log.Error("read case", "case_id", cases.CaseID(id), "err", err)
+		return CaseView{}, http.StatusServiceUnavailable
+	}
+	return v, http.StatusOK
+}
+
+// ActionResponse answers an acknowledgement or a resolution.
+type ActionResponse struct {
+	CaseID string    `json:"case_id"`
+	State  string    `json:"state"`
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason,omitempty"`
+	// ExportQueued reports that the case file goes to the export
+	// destination.
+	ExportQueued bool `json:"export_queued,omitempty"`
+}
+
+type actionRequest struct {
+	Actor  string `json:"actor"`
+	Reason string `json:"reason"`
+}
+
+// readAction reads an optional JSON body with an actor and a reason. It
+// answers the request itself and returns false when the body is invalid.
+func readAction(rw http.ResponseWriter, r *http.Request) (actionRequest, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxOperatorBody))
+	if err != nil {
+		writeError(rw, http.StatusRequestEntityTooLarge, "the body exceeds 4 KiB")
+		return actionRequest{}, false
+	}
+	var req actionRequest
+	if len(bytes.TrimSpace(body)) > 0 {
+		dec := json.NewDecoder(bytes.NewReader(body))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			writeError(rw, http.StatusBadRequest, "the body must be a JSON object with actor and reason")
+			return actionRequest{}, false
+		}
+	}
+	switch {
+	case req.Actor == "":
+		req.Actor = defaultActor
+	case !actorPattern.MatchString(req.Actor):
+		writeError(rw, http.StatusUnprocessableEntity, "actor must be 1 to 64 letters, digits, '.', '_', '@' or '-'")
+		return actionRequest{}, false
+	}
+	return req, true
+}
+
+func (w *Watchman) handleAcknowledge(rw http.ResponseWriter, r *http.Request) {
+	id, ok := incidentID(r)
+	if !ok {
+		writeError(rw, http.StatusNotFound, "no such incident")
+		return
+	}
+	req, ok := readAction(rw, r)
+	if !ok {
+		return
+	}
+	inc, created, err := w.store.Acknowledge(r.Context(), id, req.Actor, w.clock.Now())
+	if !w.actionError(rw, id, err) {
+		return
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+		w.log.Info("incident acknowledged", "case_id", inc.CaseID(), "actor", req.Actor)
+	}
+	writeJSON(rw, status, ActionResponse{CaseID: inc.CaseID(), State: string(inc.State), By: inc.AcknowledgedBy, At: inc.AcknowledgedAt})
+}
+
+func (w *Watchman) handleResolve(rw http.ResponseWriter, r *http.Request) {
+	id, ok := incidentID(r)
+	if !ok {
+		writeError(rw, http.StatusNotFound, "no such incident")
+		return
+	}
+	req, ok := readAction(rw, r)
+	if !ok {
+		return
+	}
+	if msg := checkReason(req.Reason); msg != "" {
+		writeError(rw, http.StatusUnprocessableEntity, msg)
+		return
+	}
+	reason := strings.TrimSpace(req.Reason)
+	inc, err := w.store.Resolve(r.Context(), id, req.Actor, reason, w.exportTo, w.clock.Now())
+	if !w.actionError(rw, id, err) {
+		return
+	}
+	w.log.Info("incident resolved", "case_id", inc.CaseID(), "actor", req.Actor, "export", w.exportTo)
+	writeJSON(rw, http.StatusOK, ActionResponse{
+		CaseID: inc.CaseID(), State: string(inc.State), By: inc.ResolvedBy, At: inc.ResolvedAt, Reason: inc.Resolution,
+		ExportQueued: w.exportTo != "",
+	})
+}
+
+// checkReason returns why a resolution reason is invalid, or "".
+func checkReason(reason string) string {
+	reason = strings.TrimSpace(reason)
+	switch {
+	case reason == "":
+		return "reason is required"
+	case !utf8.ValidString(reason):
+		return "reason must be valid UTF-8"
+	case utf8.RuneCountInString(reason) > maxReasonRunes:
+		return "reason must be at most 500 characters"
+	}
+	for _, c := range reason {
+		if unicode.IsControl(c) || unicode.In(c, unicode.Cf, unicode.Zl, unicode.Zp) {
+			return "reason must not contain control or format characters"
+		}
+	}
+	return ""
+}
+
+// actionError answers a failed operator action and returns false. It
+// returns true when err is nil.
+func (w *Watchman) actionError(rw http.ResponseWriter, id int64, err error) bool {
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, cases.ErrNotFound):
+		writeError(rw, http.StatusNotFound, "no such incident")
+	case errors.Is(err, cases.ErrResolved):
+		writeError(rw, http.StatusConflict, "the incident is already resolved")
+	default:
+		w.log.Error("operator action", "case_id", cases.CaseID(id), "err", err)
+		writeError(rw, http.StatusServiceUnavailable, "the action was not stored")
+	}
+	return false
+}
+
+func (w *Watchman) handleCasesPage(rw http.ResponseWriter, r *http.Request) {
+	list, err := w.incidentList(r)
+	if err != nil {
+		http.Error(rw, "Incidents could not be read.", http.StatusServiceUnavailable)
+		return
+	}
+	w.writePage(rw, func(b *bytes.Buffer) error { return RenderCasesPage(b, list) })
+}
+
+func (w *Watchman) handleCasePage(rw http.ResponseWriter, r *http.Request) {
+	v, status := w.operatorCase(r)
+	if status != http.StatusOK {
+		http.Error(rw, http.StatusText(status), status)
+		return
+	}
+	w.writePage(rw, func(b *bytes.Buffer) error { return RenderCasePage(b, v) })
+}
+
+// writePage renders into a buffer first, so a template error never sends a
+// half page.
+func (w *Watchman) writePage(rw http.ResponseWriter, render func(*bytes.Buffer) error) {
+	var b bytes.Buffer
+	if err := render(&b); err != nil {
+		w.log.Error("render page", "err", err)
+		http.Error(rw, "The page could not be rendered.", http.StatusInternalServerError)
+		return
+	}
+	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+	rw.Write(b.Bytes())
+}

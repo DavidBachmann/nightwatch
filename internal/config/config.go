@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/grant"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
@@ -23,14 +24,19 @@ type Config struct {
 	ListenAddr   string `json:"listen_addr"`
 	DatabasePath string `json:"database_path"`
 	// CaseIDStart is the number of the first incident, as in NW-42.
-	CaseIDStart      int         `json:"case_id_start"`
-	Lateness         Duration    `json:"lateness"`
-	EvaluateInterval Duration    `json:"evaluate_interval"`
-	DeliverInterval  Duration    `json:"deliver_interval"`
-	Sources          []Source    `json:"sources"`
-	Baselines        []Baseline  `json:"baselines"`
-	Notifier         Notifier    `json:"notifier"`
-	WakeSigning      WakeSigning `json:"wake_signing"`
+	CaseIDStart      int          `json:"case_id_start"`
+	Lateness         Duration     `json:"lateness"`
+	EvaluateInterval Duration     `json:"evaluate_interval"`
+	DeliverInterval  Duration     `json:"deliver_interval"`
+	DispatchInterval Duration     `json:"dispatch_interval"`
+	Sources          []Source     `json:"sources"`
+	Baselines        []Baseline   `json:"baselines"`
+	Notifier         Notifier     `json:"notifier"`
+	Investigator     Investigator `json:"investigator"`
+	Evidence         Evidence     `json:"evidence"`
+	Grant            Grant        `json:"grant"`
+	Operator         Operator     `json:"operator"`
+	WakeSigning      WakeSigning  `json:"wake_signing"`
 }
 
 // Source is an approved collector.
@@ -73,6 +79,43 @@ type Notifier struct {
 	RetryBase    Duration `json:"retry_base"`
 	RetryCap     Duration `json:"retry_cap"`
 	MaxAttempts  int      `json:"max_attempts"`
+	// Export names the notifier's export destination for the case file of
+	// a resolved incident. Empty means no export.
+	Export string `json:"export"`
+}
+
+// ExportBox is the only export destination the notifier offers.
+const ExportBox = "box"
+
+// Investigator is the investigator Sprite that runs each job.
+type Investigator struct {
+	URL      string `json:"url"`
+	TokenEnv string `json:"token_env"`
+	Token    string `json:"-"`
+	// Deadline bounds one job on the investigator.
+	Deadline Duration `json:"deadline"`
+}
+
+// Evidence is the private evidence service. Watchman registers each signal
+// there and fetches the evidence to check every report.
+type Evidence struct {
+	URL      string `json:"url"`
+	TokenEnv string `json:"token_env"`
+	Token    string `json:"-"`
+}
+
+// Grant is the HMAC key for case grants. The evidence service holds the
+// same key and reads it as raw bytes too.
+type Grant struct {
+	KeyEnv string `json:"key_env"`
+	Key    []byte `json:"-"`
+}
+
+// Operator is the private listener for the operator API and the case pages.
+type Operator struct {
+	ListenAddr string `json:"listen_addr"`
+	TokenEnv   string `json:"token_env"`
+	Token      string `json:"-"`
 }
 
 // WakeSigning is the key that signs every request to a Sprite. The Sprites
@@ -107,6 +150,21 @@ const (
 	maxExpectedPerMinute = 1_000_000
 	maxRetryCap          = Duration(time.Hour)
 	maxAttempts          = 100
+	// maxDeadline is the longest job the investigator runs.
+	maxDeadline = Duration(300 * time.Second)
+)
+
+// minOperatorToken keeps a short, guessable operator token out of a config.
+const minOperatorToken = 16
+
+// Defaults that match the names in deploy/watchman.example.json and the
+// output of nightwatch keys generate.
+const (
+	DefaultEvidenceURL      = "http://nightwatch-evidence.internal:8080"
+	DefaultEvidenceTokenEnv = "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN"
+	DefaultGrantKeyEnv      = "NIGHTWATCH_GRANT_KEY"
+	DefaultOperatorAddr     = ":8081"
+	DefaultOperatorTokenEnv = "NIGHTWATCH_OPERATOR_TOKEN"
 )
 
 // MarshalJSON writes the duration as a string such as "10s".
@@ -151,6 +209,42 @@ func (w WakeSigning) GoString() string { return w.String() }
 // LogValue keeps the private key out of logs.
 func (w WakeSigning) LogValue() slog.Value { return slog.StringValue(w.String()) }
 
+// String returns the investigator settings as JSON without the token.
+func (i Investigator) String() string { return redactedJSON(i) }
+
+// GoString makes %#v print the redacted JSON too.
+func (i Investigator) GoString() string { return i.String() }
+
+// LogValue keeps the token out of logs.
+func (i Investigator) LogValue() slog.Value { return slog.StringValue(i.String()) }
+
+// String returns the evidence settings as JSON without the token.
+func (e Evidence) String() string { return redactedJSON(e) }
+
+// GoString makes %#v print the redacted JSON too.
+func (e Evidence) GoString() string { return e.String() }
+
+// LogValue keeps the token out of logs.
+func (e Evidence) LogValue() slog.Value { return slog.StringValue(e.String()) }
+
+// String returns the grant settings as JSON without the key.
+func (g Grant) String() string { return redactedJSON(g) }
+
+// GoString makes %#v print the redacted JSON too.
+func (g Grant) GoString() string { return g.String() }
+
+// LogValue keeps the key out of logs.
+func (g Grant) LogValue() slog.Value { return slog.StringValue(g.String()) }
+
+// String returns the operator settings as JSON without the token.
+func (o Operator) String() string { return redactedJSON(o) }
+
+// GoString makes %#v print the redacted JSON too.
+func (o Operator) GoString() string { return o.String() }
+
+// LogValue keeps the token out of logs.
+func (o Operator) LogValue() slog.Value { return slog.StringValue(o.String()) }
+
 func redactedJSON(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -167,6 +261,7 @@ func defaults() Config {
 		Lateness:         Duration(10 * time.Second),
 		EvaluateInterval: Duration(time.Second),
 		DeliverInterval:  Duration(time.Second),
+		DispatchInterval: Duration(time.Second),
 		Notifier: Notifier{
 			Destination: "primary",
 			Timeout:     Duration(30 * time.Second),
@@ -174,6 +269,10 @@ func defaults() Config {
 			RetryCap:    Duration(60 * time.Second),
 			MaxAttempts: 10,
 		},
+		Investigator: Investigator{Deadline: maxDeadline},
+		Evidence:     Evidence{URL: DefaultEvidenceURL, TokenEnv: DefaultEvidenceTokenEnv},
+		Grant:        Grant{KeyEnv: DefaultGrantKeyEnv},
+		Operator:     Operator{ListenAddr: DefaultOperatorAddr, TokenEnv: DefaultOperatorTokenEnv},
 	}
 }
 
@@ -204,8 +303,21 @@ func parse(data []byte, getenv func(string) string) (Config, error) {
 			cfg.Sources[i].Token = getenv(cfg.Sources[i].TokenEnv)
 		}
 	}
-	if cfg.Notifier.TokenEnv != "" {
-		cfg.Notifier.Token = getenv(cfg.Notifier.TokenEnv)
+	for _, secret := range []struct {
+		env string
+		dst *string
+	}{
+		{cfg.Notifier.TokenEnv, &cfg.Notifier.Token},
+		{cfg.Investigator.TokenEnv, &cfg.Investigator.Token},
+		{cfg.Evidence.TokenEnv, &cfg.Evidence.Token},
+		{cfg.Operator.TokenEnv, &cfg.Operator.Token},
+	} {
+		if secret.env != "" {
+			*secret.dst = getenv(secret.env)
+		}
+	}
+	if cfg.Grant.KeyEnv != "" {
+		cfg.Grant.Key = []byte(getenv(cfg.Grant.KeyEnv))
 	}
 
 	problems := cfg.validate()
@@ -243,6 +355,9 @@ func (c Config) validate() []error {
 	}
 	if c.DeliverInterval <= 0 {
 		add("deliver_interval must be positive")
+	}
+	if c.DispatchInterval <= 0 {
+		add("dispatch_interval must be positive")
 	}
 
 	if len(c.Sources) == 0 {
@@ -321,11 +436,89 @@ func (c Config) validate() []error {
 	if n.MaxAttempts < 1 || n.MaxAttempts > maxAttempts {
 		add("notifier.max_attempts must be between 1 and %d", maxAttempts)
 	}
+	if n.Export != "" && n.Export != ExportBox {
+		add("notifier.export must be empty or %q", ExportBox)
+	}
+
+	inv := c.Investigator
+	if err := checkBaseURL(inv.URL); err != nil {
+		add("investigator.url %v", err)
+	}
+	switch {
+	case inv.TokenEnv == "":
+		add("investigator.token_env is required")
+	case inv.Token == "":
+		add("investigator: environment variable %s is unset or empty", inv.TokenEnv)
+	}
+	if inv.Deadline <= 0 || inv.Deadline > maxDeadline {
+		add("investigator.deadline must be between 1s and %s", time.Duration(maxDeadline))
+	}
+
+	if err := checkBaseURL(c.Evidence.URL); err != nil {
+		add("evidence.url %v", err)
+	}
+	switch {
+	case c.Evidence.TokenEnv == "":
+		add("evidence.token_env is required")
+	case c.Evidence.Token == "":
+		add("evidence: environment variable %s is unset or empty", c.Evidence.TokenEnv)
+	}
+
+	switch {
+	case c.Grant.KeyEnv == "":
+		add("grant.key_env is required")
+	case len(c.Grant.Key) == 0:
+		add("grant: environment variable %s is unset or empty", c.Grant.KeyEnv)
+	case len(c.Grant.Key) < grant.MinKeyBytes:
+		add("grant: environment variable %s must hold at least %d bytes", c.Grant.KeyEnv, grant.MinKeyBytes)
+	}
+
+	op := c.Operator
+	switch {
+	case op.ListenAddr == "":
+		add("operator.listen_addr is required")
+	case op.ListenAddr == c.ListenAddr:
+		add("operator.listen_addr must differ from listen_addr, so the case pages never share the intake listener")
+	}
+	switch {
+	case op.TokenEnv == "":
+		add("operator.token_env is required")
+	case op.Token == "":
+		add("operator: environment variable %s is unset or empty", op.TokenEnv)
+	case len(op.Token) < minOperatorToken:
+		add("operator: environment variable %s must hold at least %d characters", op.TokenEnv, minOperatorToken)
+	default:
+		if name := c.secretHolding(op.Token); name != "" {
+			add("operator: the token in %s is also %s; give operators their own token", op.TokenEnv, name)
+		}
+	}
 
 	if err := wakesig.CheckKeyID(c.WakeSigning.KeyID); err != nil {
 		add("wake_signing.key_id: %w", err)
 	}
 	return problems
+}
+
+// secretHolding names the other secret that equals token, or returns "".
+// An operator token that another component also holds would let that
+// component read every case.
+func (c Config) secretHolding(token string) string {
+	for _, src := range c.Sources {
+		if src.Token == token {
+			return "the token of source " + src.Name
+		}
+	}
+	switch token {
+	case c.Evidence.Token:
+		return "the evidence token"
+	case string(c.Grant.Key):
+		return "the grant key"
+	case c.Notifier.Token:
+		return "the notifier token"
+	case c.Investigator.Token:
+		return "the investigator token"
+	}
+	return ""
 }
 
 // readSigningKey reads and parses the signing key. Its errors name the

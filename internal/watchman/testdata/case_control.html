@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NW-42 Activity attributed to an approved job - Nightwatch</title>
+<style>
+body { font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; color: #1d1d1f; background: #fafafa; margin: 0; }
+main { max-width: 1180px; margin: 0 auto; padding: 24px 32px 48px; }
+h1 { font-size: 28px; margin: 8px 0; }
+h2 { font-size: 20px; margin: 32px 0 8px; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
+h3 { font-size: 16px; margin: 16px 0 4px; }
+a { color: #0b57d0; }
+.nav { margin: 0; font-size: 14px; }
+.case { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #555; }
+.muted { color: #666; font-size: 14px; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 4px; background: #e8e8ed; font-size: 13px; font-weight: 600; letter-spacing: 0.02em; }
+.state-needs_human { background: #fde2e1; color: #a1160a; }
+.state-investigating, .state-triaging, .state-detected { background: #fff4d6; color: #7a5200; }
+.state-reported { background: #e3f1ff; color: #0b4a8f; }
+.state-resolved { background: #e4f5e8; color: #1e6b33; }
+.lead { background: #fff; border: 1px solid #ddd; border-left: 6px solid #a1160a; border-radius: 6px; padding: 12px 20px; margin: 16px 0; }
+.lead dl { display: grid; grid-template-columns: 140px 1fr; gap: 6px 16px; margin: 0; }
+.lead dt { font-weight: 600; color: #555; }
+.lead dd { margin: 0; }
+.warn { background: #fff4d6; border-radius: 4px; padding: 8px 12px; }
+table { border-collapse: collapse; width: 100%; background: #fff; font-size: 14px; }
+th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; vertical-align: top; }
+th { background: #f0f0f3; }
+table.kv { font-size: 13px; }
+table.kv td { border: none; border-bottom: 1px solid #eee; padding: 2px 6px; }
+table.kv td:first-child { color: #555; white-space: nowrap; }
+td.time, td.id { white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.strict { background: #f7fbff; }
+.private { background: #fff8f5; }
+.label { font-size: 12px; font-weight: 600; text-transform: uppercase; color: #555; }
+ul { margin: 4px 0; padding-left: 22px; }
+.cite { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #555; font-size: 13px; }
+</style>
+</head>
+<body>
+<main>
+<p class="nav"><a href="/cases">All cases</a></p>
+<h1><span class="case">NW-42</span> Activity attributed to an approved job</h1>
+<p><span class="badge state-resolved">RESOLVED</span> <span class="badge">critical</span> integration_read_surge on analytics-sync (cred-17), analytics/demo</p>
+
+<section class="lead">
+<dl>
+<dt>Impact</dt><dd>A guidance review does not change the integration.</dd>
+<dt>Status</dt><dd>RESOLVED, report verified by Watchman</dd>
+<dt>Next step</dt><dd><strong>None. The case is resolved.</strong></dd>
+<dt>First seen</dt><dd>2026-12-27 03:41:00 UTC</dd>
+<dt>Resolved</dt><dd>2026-12-27 03:45:00 UTC by dana: The approved backfill explains the spike. Provider guidance reviewed.</dd>
+</dl>
+</section>
+
+<h2>Report</h2>
+<p>Signed job receipts account for all 859 requests through analytics-sync in the window. A provider advisory overlaps the window and needs a separate review.</p>
+<p class="muted">Assessment attributed_to_approved_job. Attribution: 859 requests matched approved jobs, 0 did not, scheduler coverage complete. Written by: model.</p>
+<h3>Observations</h3>
+<ul>
+<li>Signed job receipts for the sync job and an approved backfill account for every request. <span class="cite">E5</span></li>
+<li>A provider advisory for this integration overlaps the window. <span class="cite">E7</span></li>
+</ul>
+<h3>Hypotheses</h3>
+<table>
+<tr><th>Hypothesis</th><th>Status</th><th>Evidence</th><th>What would tell it apart</th></tr>
+<tr><td>The approved backfill explains the spike.</td><td>supported</td><td class="id">E5</td><td>Requests in the window that no signed receipt lists.</td></tr>
+</table>
+
+<h2>Timeline</h2>
+<table>
+<tr><th>Time (UTC)</th><th>Source</th><th>What happened</th><th>Evidence</th></tr>
+<tr><td class="time">03:42:10</td><td>Watchman</td><td>Opened the case: critical integration_read_surge.</td><td class="id"></td></tr>
+<tr><td class="time">03:42:10</td><td>Watchman</td><td>Queued the investigate job.</td><td class="id"></td></tr>
+<tr><td class="time">03:42:12</td><td>Notifier</td><td>Page 1: accepted by slack.</td><td class="id"></td></tr>
+<tr><td class="time">03:43:00</td><td>Watchman</td><td>Woke the investigator: attempt 1 of the investigate job.</td><td class="id"></td></tr>
+<tr><td class="time">03:43:06</td><td>analytics-sync</td><td>analytics-sync made 859 requests in the signal window against a baseline of 12, from 3 regions against 1 expected.</td><td class="id">E1 ok</td></tr>
+<tr><td class="time">03:43:07</td><td>Identity audit</td><td>The credential is 183 days old, its status is active, and its scopes changed 0 times in the grant window.</td><td class="id">E2 ok</td></tr>
+<tr><td class="time">03:43:08</td><td>Activity</td><td>The evidence service counted 859 requests on the credential against 12 expected, from 3 regions against 1 expected.</td><td class="id">E3 ok</td></tr>
+<tr><td class="time">03:43:09</td><td>Deployment history</td><td>0 releases were deployed in the grant window.</td><td class="id">E4 ok</td></tr>
+<tr><td class="time">03:43:10</td><td>Scheduler</td><td>The scheduler has reported every approved job for the window. Signed job receipts account for 859 requests, and 0 requests match no approved job.</td><td class="id">E5 ok</td></tr>
+<tr><td class="time">03:43:11</td><td>Access ledger</td><td>Successful responses returned 84291 distinct records in 84291 rows.</td><td class="id">E6 ok</td></tr>
+<tr><td class="time">03:43:12</td><td>Provider notice</td><td>A curated provider advisory for this integration overlaps the window.</td><td class="id">E7 ok</td></tr>
+<tr><td class="time">03:43:20</td><td>Investigator</td><td>Job attempt 1 answered reported; Watchman&#39;s check: verified.</td><td class="id"></td></tr>
+<tr><td class="time">03:43:20</td><td>Watchman</td><td>Case state: reported, assessment attributed_to_approved_job.</td><td class="id"></td></tr>
+<tr><td class="time">03:43:25</td><td>Notifier</td><td>Page 2: accepted by slack.</td><td class="id"></td></tr>
+<tr><td class="time">03:45:00</td><td>dana</td><td>Resolved the case: The approved backfill explains the spike. Provider guidance reviewed.</td><td class="id"></td></tr>
+</table>
+
+<h2>Evidence</h2>
+<table>
+<tr><th>ID</th><th>Source</th><th>Status</th><th class="strict"><span class="label">Seen by the model</span><br>strict projection</th><th class="private"><span class="label">Private</span><br>operator projection, never sent to a model</th></tr>
+<tr>
+<td class="id">E1</td>
+<td>Signal<br><span class="muted">03:43:06</span></td>
+<td>ok<br>coverage complete</td>
+<td class="strict"><table class="kv">
+<tr><td>code</td><td>integration_read_surge</td></tr>
+<tr><td>credential_ref</td><td>cred-17</td></tr>
+<tr><td>environment</td><td>demo</td></tr>
+<tr><td>expected_requests</td><td>12</td></tr>
+<tr><td>integration_ref</td><td>analytics-sync</td></tr>
+<tr><td>observed_requests</td><td>859</td></tr>
+<tr><td>regions_expected</td><td>1</td></tr>
+<tr><td>regions_observed</td><td>3</td></tr>
+<tr><td>service</td><td>analytics</td></tr>
+<tr><td>window_end</td><td>2026-12-27T03:42:00Z</td></tr>
+<tr><td>window_start</td><td>2026-12-27T03:41:00Z</td></tr>
+</table></td>
+<td class="private"><table class="kv">
+<tr><td>received_at</td><td>2026-12-27T03:42:10Z</td></tr>
+<tr><td>signal.code</td><td>integration_read_surge</td></tr>
+<tr><td>signal.credential_ref</td><td>cred-17</td></tr>
+<tr><td>signal.environment</td><td>demo</td></tr>
+<tr><td>signal.expected_requests</td><td>12</td></tr>
+<tr><td>signal.integration_ref</td><td>analytics-sync</td></tr>
+<tr><td>signal.observed_requests</td><td>859</td></tr>
+<tr><td>signal.regions_expected</td><td>1</td></tr>
+<tr><td>signal.regions_observed</td><td>3</td></tr>
+<tr><td>signal.service</td><td>analytics</td></tr>
+<tr><td>signal.window_end</td><td>2026-12-27T03:42:00Z</td></tr>
+<tr><td>signal.window_start</td><td>2026-12-27T03:41:00Z</td></tr>
+</table></td>
+</tr>
+<tr>
+<td class="id">E2</td>
+<td>Identity audit<br><span class="cite">get_identity_history</span><br><span class="muted">03:43:07</span></td>
+<td>ok<br>coverage complete</td>
+<td class="strict"><table class="kv">
+<tr><td>age_days</td><td>183</td></tr>
+<tr><td>last_rotated_days</td><td>null</td></tr>
+<tr><td>scope_changes_in_window</td><td>0</td></tr>
+<tr><td>status</td><td>active</td></tr>
+</table></td>
+<td class="private"><table class="kv">
+<tr><td>credential_ref</td><td>cred-17</td></tr>
+<tr><td>owner</td><td>data-team@example.test</td></tr>
+<tr><td>scopes</td><td>events:read</td></tr>
+</table></td>
+</tr>
+<tr>
+<td class="id">E3</td>
+<td>Activity<br><span class="cite">compare_activity</span><br><span class="muted">03:43:08</span></td>
+<td>ok<br>coverage complete</td>
+<td class="strict"><table class="kv">
+<tr><td>expected_requests</td><td>12</td></tr>
+<tr><td>new_region_refs</td><td>R1, R2</td></tr>
+<tr><td>observed_requests</td><td>859</td></tr>
+<tr><td>regions_expected</td><td>1</td></tr>
+<tr><td>regions_observed</td><td>3</td></tr>
+</table></td>
+<td class="private"><table class="kv">
+<tr><td>expected_regions</td><td>fly-iad</td></tr>
+<tr><td>new_regions</td><td>fly-ams, fly-sin</td></tr>
+</table></td>
+</tr>
+<tr>
+<td class="id">E4</td>
+<td>Deployment history<br><span class="cite">get_deployment</span><br><span class="muted">03:43:09</span></td>
+<td>ok<br>coverage complete</td>
+<td class="strict"><table class="kv">
+<tr><td>last_release_age_minutes</td><td>4320</td></tr>
+<tr><td>release_ref</td><td>D1</td></tr>
+<tr><td>releases_in_window</td><td>0</td></tr>
+</table></td>
+<td class="private"><table class="kv">
+<tr><td>deployed_by</td><td>ci@example.test</td></tr>
+<tr><td>release</td><td>v2026.12.24-1</td></tr>
+</table></td>
+</tr>
+<tr>
+<td class="id">E5</td>
+<td>Scheduler<br><span class="cite">match_jobs</span><br><span class="muted">03:43:10</span></td>
+<td>ok<br>coverage complete</td>
+<td class="strict"><table class="kv">
+<tr><td>coverage</td><td>complete</td></tr>
+<tr><td>job_refs</td><td>J1, J2</td></tr>
+<tr><td>matched_requests</td><td>859</td></tr>
+<tr><td>unmatched_requests</td><td>0</td></tr>
+</table></td>
+<td class="private"><table class="kv">
+<tr><td>credential_ref</td><td>cred-17</td></tr>
+<tr><td>dataset_scope</td><td>analytics.events</td></tr>
+<tr><td>jobs[0].approved_by</td><td>ops-lead@example.test</td></tr>
+<tr><td>jobs[0].job_id</td><td>sync-0341</td></tr>
+<tr><td>jobs[0].requests</td><td>12</td></tr>
+<tr><td>jobs[1].approved_by</td><td>data-lead@example.test</td></tr>
+<tr><td>jobs[1].job_id</td><td>backfill-2026-12</td></tr>
+<tr><td>jobs[1].requests</td><td>847</td></tr>
+<tr><td>observed_requests</td><td>859</td></tr>
+</table></td>
+</tr>
+<tr>
+<td class="id">E6</td>
+<td>Access ledger<br><span class="cite">summarize_exposure</span><br><span class="muted">03:43:11</span></td>
+<td>ok<br>coverage complete</td>
+<td class="strict"><table class="kv">
+<tr><td>counting_method</td><td>distinct_record_refs</td></tr>
+<tr><td>distinct_records</td><td>84291</td></tr>
+<tr><td>duplicate_rows</td><td>0</td></tr>
+<tr><td>rows_returned</td><td>84291</td></tr>
+</table></td>
+<td class="private"><table class="kv">
+<tr><td>dataset_scope</td><td>analytics.events</td></tr>
+<tr><td>tables</td><td>events_2026_12</td></tr>
+</table></td>
+</tr>
+<tr>
+<td class="id">E7</td>
+<td>Provider notice<br><span class="cite">check_advisory</span><br><span class="muted">03:43:12</span></td>
+<td>ok<br>coverage complete</td>
+<td class="strict"><table class="kv">
+<tr><td>advisory_ref</td><td>A1</td></tr>
+<tr><td>applies</td><td>true</td></tr>
+<tr><td>issued_before_window</td><td>true</td></tr>
+<tr><td>overlap_minutes</td><td>1</td></tr>
+</table></td>
+<td class="private"><table class="kv">
+<tr><td>advisory_id</td><td>VENDOR-2026-117</td></tr>
+<tr><td>title</td><td>Vendor token exposure &lt;script&gt;alert(1)&lt;/script&gt;</td></tr>
+</table></td>
+</tr>
+</table>
+
+<h2>Gaps and unknowns</h2>
+<ul>
+<li>Whether the provider advisory affects this credential.</li>
+</ul>
+
+<h2>Pages and exports</h2>
+<table>
+<tr><th>Update</th><th>Kind</th><th>Destination</th><th>Status</th><th>Message</th><th>Provider</th></tr>
+<tr><td>1</td><td>page</td><td>primary</td><td>accepted</td><td>An integration exceeded its normal read volume. Investigation is running.</td><td>slack</td></tr>
+<tr><td>2</td><td>page</td><td>primary</td><td>accepted</td><td>Investigation finished: an approved job accounts for the activity. Review the case when you can.</td><td>slack</td></tr>
+</table>
+</main>
+</body>
+</html>

@@ -1,0 +1,28 @@
+{{define "cases"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cases - Nightwatch</title>
+{{template "style"}}
+</head>
+<body>
+<main>
+<h1>Nightwatch cases</h1>
+{{if .}}<table>
+<tr><th>Case</th><th>Finding</th><th>Status</th><th>Severity</th><th>Integration</th><th>Opened</th><th>Acknowledged</th></tr>
+{{range .}}<tr>
+<td class="id"><a href="/cases/{{.CaseID}}">{{.CaseID}}</a></td>
+<td>{{.Title}}</td>
+<td><span class="badge state-{{.State}}">{{.StatusLabel}}</span></td>
+<td>{{.Severity}}</td>
+<td>{{.IntegrationRef}} ({{.CredentialRef}})</td>
+<td class="time">{{stamp .OpenedAt}}</td>
+<td class="time">{{with .AcknowledgedAt}}{{stamp .}}{{else}}no{{end}}</td>
+</tr>
+{{end}}</table>
+{{else}}<p>No cases yet.</p>
+{{end}}</main>
+</body>
+</html>
+{{end}}

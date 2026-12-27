@@ -3,6 +3,7 @@ package notify
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 // Limits on what the client reads from the notifier.
 const (
 	maxResponseBytes = 64 << 10
+	// MaxExportBytes is the largest file the notifier exports.
+	MaxExportBytes = 1 << 20
 	// maxReceiptField bounds provider and provider_ref, which the outbox
 	// stores.
 	maxReceiptField = 128
@@ -31,6 +34,22 @@ type Message struct {
 	Symptom    string    `json:"symptom"`
 	ObservedAt time.Time `json:"observed_at"`
 	CaseLink   string    `json:"case_link"`
+}
+
+// Export is one file for POST /v1/export. The notifier uploads it to its
+// configured Box folder.
+type Export struct {
+	CaseID      string
+	FileName    string
+	ContentType string
+	Content     []byte
+}
+
+type exportBody struct {
+	CaseID        string `json:"case_id"`
+	FileName      string `json:"file_name"`
+	ContentType   string `json:"content_type"`
+	ContentBase64 string `json:"content_base64"`
 }
 
 // Receipt is the provider's acceptance of a message. Acceptance is not
@@ -55,10 +74,11 @@ type Signer interface {
 
 // Client sends messages to the notifier Sprite.
 type Client struct {
-	url    string
-	token  string
-	signer Signer
-	http   *http.Client
+	url       string
+	exportURL string
+	token     string
+	signer    Signer
+	http      *http.Client
 }
 
 // NewClient returns a Client for the notifier at baseURL. The token is for the
@@ -69,13 +89,18 @@ func NewClient(baseURL, token string, signer Signer, timeout time.Duration) (*Cl
 	if err != nil {
 		return nil, fmt.Errorf("notifier URL: %w", err)
 	}
+	exportURL, err := url.JoinPath(baseURL, "v1", "export")
+	if err != nil {
+		return nil, fmt.Errorf("notifier URL: %w", err)
+	}
 	if signer == nil {
 		return nil, errors.New("notifier client needs a request signer")
 	}
 	return &Client{
-		url:    endpoint,
-		token:  token,
-		signer: signer,
+		url:       endpoint,
+		exportURL: exportURL,
+		token:     token,
+		signer:    signer,
 		http: &http.Client{
 			Timeout: timeout,
 			// A redirect could carry the bearer token to another host, so
@@ -93,12 +118,38 @@ func (c *Client) Deliver(ctx context.Context, key string, m Message) (Receipt, e
 	if err != nil {
 		return Receipt{}, fmt.Errorf("encode message: %w", err)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.url, bytes.NewReader(body))
+	return c.post(ctx, c.url, body, http.Header{"Idempotency-Key": {key}})
+}
+
+// Export uploads one file. A nil error means the provider stored it. The
+// notifier keeps no idempotency record for exports: a retry after an
+// uncertain outcome uploads a new version of the same file.
+func (c *Client) Export(ctx context.Context, e Export) (Receipt, error) {
+	if len(e.Content) == 0 || len(e.Content) > MaxExportBytes {
+		return Receipt{}, fmt.Errorf("export must hold 1 to %d bytes, not %d", MaxExportBytes, len(e.Content))
+	}
+	body, err := json.Marshal(exportBody{
+		CaseID:        e.CaseID,
+		FileName:      e.FileName,
+		ContentType:   e.ContentType,
+		ContentBase64: base64.StdEncoding.EncodeToString(e.Content),
+	})
+	if err != nil {
+		return Receipt{}, fmt.Errorf("encode export: %w", err)
+	}
+	return c.post(ctx, c.exportURL, body, nil)
+}
+
+// post sends one signed request and reads the notifier's answer.
+func (c *Client) post(ctx context.Context, endpoint string, body []byte, header http.Header) (Receipt, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return Receipt{}, fmt.Errorf("build request: %w", err)
 	}
+	for name, values := range header {
+		req.Header[name] = values
+	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	req.Header.Set("Idempotency-Key", key)
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	if err := c.signer.Sign(req, body); err != nil {

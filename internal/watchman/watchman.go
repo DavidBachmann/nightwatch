@@ -2,6 +2,7 @@ package watchman
 
 import (
 	"context"
+	"crypto/sha256"
 	"log/slog"
 	"sync"
 	"time"
@@ -9,7 +10,9 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
+	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/notify"
 )
 
@@ -17,6 +20,9 @@ import (
 const (
 	maxWindowsPerTick    = 100
 	maxDeliveriesPerTick = 10
+	// maxRunningJobs bounds the jobs that wait on the investigator at once,
+	// so one slow job never holds up the jobs of other cases.
+	maxRunningJobs = 4
 )
 
 // Clock tells Watchman the time.
@@ -40,36 +46,91 @@ type Store interface {
 	MarkFailed(ctx context.Context, d cases.Delivery, reason string, now time.Time) error
 	ReleaseDelivery(ctx context.Context, d cases.Delivery, reason string, now time.Time) error
 
+	// Dispatch.
+	ClaimJob(ctx context.Context, now time.Time, lease time.Duration) (cases.JobClaim, bool, error)
+	RecordJobResult(ctx context.Context, c cases.JobClaim, o cases.JobOutcome, now time.Time) error
+	ScheduleJobRetry(ctx context.Context, c cases.JobClaim, reason string, nextTry, now time.Time) error
+	FailJob(ctx context.Context, c cases.JobClaim, reason, symptom string, now time.Time) error
+	MarkJobSent(ctx context.Context, c cases.JobClaim, now time.Time) error
+	DeferJob(ctx context.Context, c cases.JobClaim, reason string, dueAt, now time.Time) error
+	ReleaseJob(ctx context.Context, c cases.JobClaim, reason string, dueAt, now time.Time) error
+	ReleaseLeases(ctx context.Context, now time.Time) (int, error)
+
+	// Operator view.
+	Incidents(ctx context.Context) ([]cases.Incident, error)
+	CaseRecord(ctx context.Context, id int64) (cases.CaseRecord, error)
+	Acknowledge(ctx context.Context, id int64, actor string, now time.Time) (cases.Incident, bool, error)
+	Resolve(ctx context.Context, id int64, actor, reason, exportDestination string, now time.Time) (cases.Incident, error)
+
 	Health(ctx context.Context) (cases.Health, error)
 }
 
-// Notifier sends one page. A nil error means the provider accepted it. Any
-// error means the outcome is uncertain.
+// Notifier sends one page or one export. A nil error means the provider
+// accepted it. Any error means the outcome is uncertain.
 type Notifier interface {
 	Deliver(ctx context.Context, key string, m notify.Message) (notify.Receipt, error)
+	Export(ctx context.Context, e notify.Export) (notify.Receipt, error)
+}
+
+// Investigator runs one job on the investigator Sprite and returns its
+// result. Any error means there is no usable result.
+type Investigator interface {
+	Run(ctx context.Context, job investigator.Job) (investigator.Result, error)
+}
+
+// Evidence is the part of the evidence service that Watchman calls with its
+// own token.
+type Evidence interface {
+	Signal(ctx context.Context, caseID string, s client.Signal) (string, error)
+	Evidence(ctx context.Context, caseID string) ([]client.OperatorEvidence, error)
+}
+
+// Deps are the parts of Watchman that talk to other components.
+type Deps struct {
+	Store        Store
+	Notifier     Notifier
+	Investigator Investigator
+	Evidence     Evidence
+	Clock        Clock
+	Log          *slog.Logger
 }
 
 // Watchman is the always-on rule engine.
 type Watchman struct {
-	store     Store
-	notifier  Notifier
-	clock     Clock
-	log       *slog.Logger
-	auth      *ingest.Authenticator
-	baselines map[detect.CredentialKey]detect.Baseline
+	store        Store
+	notifier     Notifier
+	investigator Investigator
+	evidence     Evidence
+	clock        Clock
+	log          *slog.Logger
+	auth         *ingest.Authenticator
+	baselines    map[detect.CredentialKey]detect.Baseline
 
 	lateness         time.Duration
 	evaluateInterval time.Duration
 	deliverInterval  time.Duration
+	dispatchInterval time.Duration
 	retry            retryPolicy
+	dispatch         dispatchPolicy
+
+	grantKey []byte
+	// operatorDigest is the SHA-256 of the operator token. Comparing
+	// fixed-size digests keeps the comparison constant-time.
+	operatorDigest [sha256.Size]byte
+	exportTo       string
 
 	// uncoveredLogged holds the credentials whose missing baseline this
 	// process has logged. Only the evaluation loop touches it.
 	uncoveredLogged map[detect.CredentialKey]bool
+
+	// jobSlots holds one token per running job. running tracks those jobs,
+	// so Run can wait for them to record their outcome.
+	jobSlots chan struct{}
+	running  sync.WaitGroup
 }
 
 // New returns a Watchman for a validated config.
-func New(cfg config.Config, store Store, notifier Notifier, clock Clock, log *slog.Logger) *Watchman {
+func New(cfg config.Config, d Deps) *Watchman {
 	sources := make([]ingest.Source, 0, len(cfg.Sources))
 	for _, s := range cfg.Sources {
 		sources = append(sources, ingest.Source{Name: s.Name, Token: s.Token, Kinds: s.Kinds})
@@ -79,15 +140,18 @@ func New(cfg config.Config, store Store, notifier Notifier, clock Clock, log *sl
 		baselines[b.Key()] = detect.Baseline{ExpectedPerMinute: b.ExpectedPerMinute, ExpectedRegions: b.ExpectedRegions}
 	}
 	return &Watchman{
-		store:            store,
-		notifier:         notifier,
-		clock:            clock,
-		log:              log,
+		store:            d.Store,
+		notifier:         d.Notifier,
+		investigator:     d.Investigator,
+		evidence:         d.Evidence,
+		clock:            d.Clock,
+		log:              d.Log,
 		auth:             ingest.NewAuthenticator(sources),
 		baselines:        baselines,
 		lateness:         time.Duration(cfg.Lateness),
 		evaluateInterval: time.Duration(cfg.EvaluateInterval),
 		deliverInterval:  time.Duration(cfg.DeliverInterval),
+		dispatchInterval: time.Duration(cfg.DispatchInterval),
 		retry: retryPolicy{
 			base:        time.Duration(cfg.Notifier.RetryBase),
 			cap:         time.Duration(cfg.Notifier.RetryCap),
@@ -96,16 +160,26 @@ func New(cfg config.Config, store Store, notifier Notifier, clock Clock, log *sl
 			// attempt makes a delivery due again early.
 			lease: 2 * time.Duration(cfg.Notifier.Timeout),
 		},
+		dispatch:        newDispatchPolicy(time.Duration(cfg.Investigator.Deadline)),
+		grantKey:        cfg.Grant.Key,
+		operatorDigest:  sha256.Sum256([]byte(cfg.Operator.Token)),
+		exportTo:        cfg.Notifier.Export,
 		uncoveredLogged: map[detect.CredentialKey]bool{},
+		jobSlots:        make(chan struct{}, maxRunningJobs),
 	}
 }
 
-// Run runs the evaluation and delivery loops until ctx is done.
+// Run runs the evaluation, delivery and dispatch loops until ctx is done.
+// It first releases the job claims of a previous process. It returns after
+// every running job has recorded its outcome.
 func (w *Watchman) Run(ctx context.Context) {
+	w.releaseLeases(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateWindows) })
 	wg.Go(func() { runEvery(ctx, w.deliverInterval, w.deliverDue) })
+	wg.Go(func() { runEvery(ctx, w.dispatchInterval, w.dispatchDue) })
 	wg.Wait()
+	w.running.Wait()
 }
 
 func runEvery(ctx context.Context, interval time.Duration, fn func(context.Context)) {
@@ -166,6 +240,19 @@ func (w *Watchman) evaluateWindows(ctx context.Context) {
 	}
 }
 
+// releaseLeases returns the job claims that a previous process left. Watchman
+// is the only writer, so none of them can still run, and a crash recovers at
+// once instead of after the lease.
+func (w *Watchman) releaseLeases(ctx context.Context) {
+	n, err := w.store.ReleaseLeases(ctx, w.clock.Now())
+	switch {
+	case err != nil:
+		w.log.Error("release job leases at startup", "err", err)
+	case n > 0:
+		w.log.Warn("released job leases of a previous process, attempts not counted", "jobs", n)
+	}
+}
+
 // applyRules is the cases.Rule. It must stay pure, because the store runs it
 // inside the write transaction.
 func (w *Watchman) applyRules(win detect.Window) cases.Verdict {
@@ -175,5 +262,5 @@ func (w *Watchman) applyRules(win detect.Window) cases.Verdict {
 		return cases.Verdict{Signal: signal, Uncovered: true}
 	}
 	signal, _ := detect.Evaluate(win, &b)
-	return cases.Verdict{Signal: signal}
+	return cases.Verdict{Signal: signal, ExpectedRequests: b.ExpectedPerMinute, ExpectedRegions: len(b.ExpectedRegions)}
 }

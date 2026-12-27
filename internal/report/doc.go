@@ -43,6 +43,9 @@
 // line and paragraph separators, variation selectors and other characters
 // that render as nothing. A field with nothing else is empty.
 //
+// Free text must not hold a link: "://" or "www." in any letter case fails,
+// so no report text can turn into a link on a page or in a case file.
+//
 // Deterministic builds a report from the facts alone with fixed templates.
 // The investigator uses it when the model fails. It takes the cautious
 // choice wherever the facts leave room, and it always passes Validate when

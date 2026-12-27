@@ -262,7 +262,7 @@ The security fingerprint groups tenant, service, environment, integration, crede
 
 Watchman writes the incident, first job and any required page in one transaction. Dispatch and delivery both use at-least-once semantics. Each retry carries the same logical key. Providers without idempotency support can produce duplicate messages. Each message includes its case ID and update number.
 
-Jobs renew a 90-second lease every 30 seconds. A new claim increments the fencing token. Watchman rejects results with older tokens. Three failed attempts move the case to human review. The next attempt first checks for existing workers and prior provider receipts.
+A job claim holds a lease of twice the investigator call timeout, which is the job deadline plus 30 seconds. The lease outlasts a whole attempt, so it needs no renewal. Each claim increments the fencing token, and Watchman rejects results with older tokens. Watchman is the only writer. At startup it releases every lease without counting the attempt, so a crash recovers at once. A failed attempt waits 30 to 60 seconds before the second try and 60 to 120 seconds before the third. Three failed attempts move the case to human review. When the investigator answers that it still runs the job, the attempt does not count. Watchman records each wake request, and the next try waits until the run of the last one must have ended. Watchman cancels a due job of a resolved case, so it never runs.
 
 ## 6. Release evidence and source maps
 

@@ -240,6 +240,15 @@ func (c *checker) prose(field, s string, limit int) {
 	if w := proofWord(s); w != "" {
 		c.add(field, "must not say %q; the evidence cannot prove misuse (\"not %s\" is fine)", w, w)
 	}
+	if hasLink(s) {
+		c.add(field, "must not hold a link or web address")
+	}
+}
+
+// hasLink reports text that a viewer could turn into a link: a scheme
+// separator or a "www." host, in any letter case.
+func hasLink(s string) bool {
+	return strings.Contains(s, "://") || strings.Contains(strings.ToLower(s), "www.")
 }
 
 // proofWord returns the first of the words "confirmed", "proven", "proves"

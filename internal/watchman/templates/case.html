@@ -1,0 +1,83 @@
+{{define "case"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.CaseID}} {{.Title}} - Nightwatch</title>
+{{template "style"}}
+</head>
+<body>
+<main>
+<p class="nav"><a href="/cases">All cases</a></p>
+<h1><span class="case">{{.CaseID}}</span> {{.Title}}</h1>
+<p><span class="badge state-{{.State}}">{{.StatusLabel}}</span> <span class="badge">{{.Severity}}</span> {{.Signal}} on {{.IntegrationRef}} ({{.CredentialRef}}), {{.Service}}/{{.Environment}}</p>
+
+<section class="lead">
+<dl>
+<dt>Impact</dt><dd>{{with .Impact}}{{clip .}}{{else}}Not known yet.{{end}}</dd>
+<dt>Status</dt><dd>{{.StatusLabel}}{{with .Verification}}, report {{.}} by Watchman{{end}}</dd>
+<dt>Next step</dt><dd><strong>{{.NextStep}}</strong>{{with .Rationale}}<br>{{clip .}}{{end}}</dd>
+<dt>First seen</dt><dd>{{stamp .FirstSeen}}</dd>
+{{with .Acknowledged}}<dt>Acknowledged</dt><dd>{{stamp .At}} by {{.By}}</dd>
+{{end}}{{with .Resolved}}<dt>Resolved</dt><dd>{{stamp .At}} by {{.By}}: {{.Reason}}</dd>
+{{end}}</dl>
+{{if eq .Verification "rejected"}}<p class="warn">Watchman rejected the investigator's answer, because it does not match the evidence. This page shows the deterministic report, built from the evidence alone. Fields that failed: {{join .Problems ", "}}.</p>
+{{end}}{{with .Notice}}<p class="warn">{{.}}</p>
+{{end}}</section>
+
+{{with .Report}}<h2>Report</h2>
+<p>{{clip .Summary}}</p>
+<p class="muted">Assessment {{.Assessment}}. Attribution: {{.Attribution.MatchedRequests}} requests matched approved jobs, {{.Attribution.UnmatchedRequests}} did not, scheduler coverage {{.Attribution.Coverage}}. Written by: {{.Source}}.</p>
+<h3>Observations</h3>
+<ul>
+{{range .Observations}}<li>{{clip .Text}} <span class="cite">{{join .Evidence ", "}}</span></li>
+{{end}}</ul>
+<h3>Hypotheses</h3>
+<table>
+<tr><th>Hypothesis</th><th>Status</th><th>Evidence</th><th>What would tell it apart</th></tr>
+{{range .Hypotheses}}<tr><td>{{clip .Text}}</td><td>{{.Status}}</td><td class="id">{{join .Evidence ", "}}</td><td>{{clip .WouldDistinguish}}</td></tr>
+{{end}}</table>
+{{end}}{{with .Triage}}<h2>Triage</h2>
+<p>Decision: <strong>{{.Decision}}</strong>. {{clip .Hypothesis}} <span class="cite">{{join .Evidence ", "}}</span></p>
+{{end}}
+<h2>Timeline</h2>
+<table>
+<tr><th>Time (UTC)</th><th>Source</th><th>What happened</th><th>Evidence</th></tr>
+{{range .Timeline}}<tr><td class="time">{{clock .At}}</td><td>{{.Source}}</td><td>{{clip .Text}}</td><td class="id">{{.EvidenceID}}{{with .Status}} {{.}}{{end}}</td></tr>
+{{end}}</table>
+
+<h2>Evidence</h2>
+{{with .EvidenceError}}<p class="warn">{{.}}</p>
+{{else}}{{if .Evidence}}<table>
+<tr><th>ID</th><th>Source</th><th>Status</th><th class="strict"><span class="label">Seen by the model</span><br>strict projection</th><th class="private"><span class="label">Private</span><br>operator projection, never sent to a model</th></tr>
+{{range .Evidence}}<tr>
+<td class="id">{{.EvidenceID}}</td>
+<td>{{.Label}}{{with .Tool}}<br><span class="cite">{{.}}</span>{{end}}<br><span class="muted">{{clock .CollectedAt}}</span></td>
+<td>{{.Status}}{{with .Coverage}}<br>coverage {{.}}{{end}}{{if .Truncated}}<br>truncated{{end}}{{with .ErrorCode}}<br>{{.}}{{end}}</td>
+<td class="strict">{{template "fields" fields .Strict}}</td>
+<td class="private">{{template "fields" fields .Operator}}</td>
+</tr>
+{{end}}</table>
+{{else}}<p>No evidence yet.</p>
+{{end}}{{end}}
+<h2>Gaps and unknowns</h2>
+{{if or .Gaps .Unknowns}}<ul>
+{{range .Gaps}}<li>{{.}}</li>
+{{end}}{{range .Unknowns}}<li>{{clip .}}</li>
+{{end}}</ul>
+{{else}}<p>None recorded.</p>
+{{end}}
+<h2>Pages and exports</h2>
+{{if .Deliveries}}<table>
+<tr><th>Update</th><th>Kind</th><th>Destination</th><th>Status</th><th>Message</th><th>Provider</th></tr>
+{{range .Deliveries}}<tr><td>{{.UpdateNo}}</td><td>{{.Kind}}</td><td>{{.Destination}}</td><td>{{.Status}}{{if gt .Attempts 1}} after {{.Attempts}} attempts{{end}}{{with .LastError}}<br><span class="muted">{{.}}</span>{{end}}</td><td>{{.Symptom}}</td><td>{{.Provider}}</td></tr>
+{{end}}</table>
+{{else}}<p>No pages yet.</p>
+{{end}}</main>
+</body>
+</html>
+{{end}}
+
+{{define "fields"}}{{if .}}<table class="kv">
+{{range .}}<tr><td>{{.Key}}</td><td>{{.Value}}</td></tr>
+{{end}}</table>{{else}}<span class="muted">none</span>{{end}}{{end}}

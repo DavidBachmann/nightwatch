@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"log/slog"
+	"maps"
 	"strings"
 	"testing"
 	"time"
@@ -24,10 +25,18 @@ var signingSeed = func() []byte {
 	return b
 }()
 
+const (
+	grantSecret    = "grant-secret-grant-secret-grant-secret"
+	operatorSecret = "operator-secret-operator"
+)
+
 var demoEnv = env(map[string]string{
-	"NIGHTWATCH_ACCESS_AUDIT_TOKEN": "source-secret",
-	"NIGHTWATCH_SPRITES_TOKEN":      "sprites-secret",
-	"NIGHTWATCH_WAKE_SIGNING_KEY":   base64.StdEncoding.EncodeToString(signingSeed),
+	"NIGHTWATCH_ACCESS_AUDIT_TOKEN":      "source-secret",
+	"NIGHTWATCH_SPRITES_TOKEN":           "sprites-secret",
+	"NIGHTWATCH_WAKE_SIGNING_KEY":        base64.StdEncoding.EncodeToString(signingSeed),
+	"NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN": "evidence-secret",
+	"NIGHTWATCH_GRANT_KEY":               grantSecret,
+	"NIGHTWATCH_OPERATOR_TOKEN":          operatorSecret,
 })
 
 func TestLoadExample(t *testing.T) {
@@ -55,11 +64,24 @@ func TestLoadExample(t *testing.T) {
 		len(b.ExpectedRegions) != 1 || b.ExpectedRegions[0] != "fly-iad" {
 		t.Errorf("baseline = %+v, want the demo baseline", b)
 	}
+	if inv := cfg.Investigator; inv.Token != "sprites-secret" || time.Duration(inv.Deadline) != 300*time.Second {
+		t.Errorf("investigator = token read: %v, deadline %v", inv.Token != "", time.Duration(inv.Deadline))
+	}
+	if cfg.Evidence.URL != "http://nightwatch-evidence.internal:8080" || cfg.Evidence.Token != "evidence-secret" {
+		t.Errorf("evidence = %s, token read: %v", cfg.Evidence, cfg.Evidence.Token != "")
+	}
+	if string(cfg.Grant.Key) != grantSecret || cfg.Operator.Token != operatorSecret || cfg.Operator.ListenAddr != ":8081" {
+		t.Errorf("grant and operator = %s %s, want the keys from the environment", cfg.Grant, cfg.Operator)
+	}
+	if cfg.Notifier.Export != ExportBox {
+		t.Errorf("notifier.export = %q, want box", cfg.Notifier.Export)
+	}
 }
 
 const minimal = `{
 	"sources": [{"name": "access-audit", "token_env": "NIGHTWATCH_ACCESS_AUDIT_TOKEN", "kinds": ["read.completed"]}],
 	"notifier": {"url": "http://localhost:9000", "token_env": "NIGHTWATCH_SPRITES_TOKEN", "case_link_base": "http://localhost/cases"},
+	"investigator": {"url": "http://localhost:9001", "token_env": "NIGHTWATCH_SPRITES_TOKEN"},
 	"wake_signing": {"key_id": "watchman-1", "private_key_env": "NIGHTWATCH_WAKE_SIGNING_KEY"}
 }`
 
@@ -71,8 +93,20 @@ func TestParseDefaults(t *testing.T) {
 	n := cfg.Notifier
 	if cfg.CaseIDStart != 1 || time.Duration(cfg.Lateness) != 10*time.Second || n.Destination != "primary" ||
 		time.Duration(n.Timeout) != 30*time.Second || time.Duration(n.RetryBase) != 2*time.Second ||
-		time.Duration(n.RetryCap) != 60*time.Second || n.MaxAttempts != 10 {
+		time.Duration(n.RetryCap) != 60*time.Second || n.MaxAttempts != 10 || n.Export != "" {
 		t.Errorf("defaults not applied: %+v", cfg)
+	}
+	if time.Duration(cfg.DispatchInterval) != time.Second || time.Duration(cfg.Investigator.Deadline) != 300*time.Second {
+		t.Errorf("dispatch defaults not applied: %+v", cfg)
+	}
+	if e := cfg.Evidence; e.URL != DefaultEvidenceURL || e.TokenEnv != DefaultEvidenceTokenEnv || e.Token != "evidence-secret" {
+		t.Errorf("evidence defaults not applied: %s", e)
+	}
+	if cfg.Grant.KeyEnv != DefaultGrantKeyEnv || string(cfg.Grant.Key) != grantSecret {
+		t.Errorf("grant defaults not applied: %s", cfg.Grant)
+	}
+	if o := cfg.Operator; o.ListenAddr != DefaultOperatorAddr || o.TokenEnv != DefaultOperatorTokenEnv || o.Token != operatorSecret {
+		t.Errorf("operator defaults not applied: %s", o)
 	}
 }
 
@@ -101,8 +135,58 @@ func TestParseRejects(t *testing.T) {
 			env:    env(nil),
 			want: []string{
 				"environment variable NIGHTWATCH_ACCESS_AUDIT_TOKEN is unset",
-				"environment variable NIGHTWATCH_SPRITES_TOKEN is unset",
+				"notifier: environment variable NIGHTWATCH_SPRITES_TOKEN is unset",
+				"investigator: environment variable NIGHTWATCH_SPRITES_TOKEN is unset",
+				"evidence: environment variable NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN is unset",
+				"grant: environment variable NIGHTWATCH_GRANT_KEY is unset",
+				"operator: environment variable NIGHTWATCH_OPERATOR_TOKEN is unset",
 				"environment variable NIGHTWATCH_WAKE_SIGNING_KEY is unset",
+			},
+		},
+		{
+			name:   "operator token shared with the evidence service",
+			config: minimal,
+			env: env(map[string]string{
+				"NIGHTWATCH_ACCESS_AUDIT_TOKEN":      "source-secret",
+				"NIGHTWATCH_SPRITES_TOKEN":           "sprites-secret",
+				"NIGHTWATCH_WAKE_SIGNING_KEY":        base64.StdEncoding.EncodeToString(signingSeed),
+				"NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN": "same-token-same-token",
+				"NIGHTWATCH_GRANT_KEY":               grantSecret,
+				"NIGHTWATCH_OPERATOR_TOKEN":          "same-token-same-token",
+			}),
+			want: []string{"operator: the token in NIGHTWATCH_OPERATOR_TOKEN is also the evidence token"},
+		},
+		{
+			name: "dispatch and operator settings",
+			config: `{
+				"dispatch_interval": "0s",
+				"sources": [{"name": "a", "token_env": "NIGHTWATCH_ACCESS_AUDIT_TOKEN", "kinds": ["heartbeat"]}],
+				"notifier": {"url": "http://localhost:9000", "token_env": "NIGHTWATCH_SPRITES_TOKEN", "case_link_base": "http://localhost/cases",
+					"export": "dropbox"},
+				"investigator": {"url": "http://localhost:9001?x=1", "deadline": "301s"},
+				"evidence": {"url": "", "token_env": ""},
+				"grant": {"key_env": "SHORT_KEY"},
+				"operator": {"listen_addr": ":8080", "token_env": "SHORT_TOKEN"},
+				"wake_signing": {"key_id": "watchman-1", "private_key_env": "NIGHTWATCH_WAKE_SIGNING_KEY"}
+			}`,
+			env: env(map[string]string{
+				"NIGHTWATCH_ACCESS_AUDIT_TOKEN": "a",
+				"NIGHTWATCH_SPRITES_TOKEN":      "b",
+				"NIGHTWATCH_WAKE_SIGNING_KEY":   base64.StdEncoding.EncodeToString(signingSeed),
+				"SHORT_KEY":                     "same-token",
+				"SHORT_TOKEN":                   "same-token",
+			}),
+			want: []string{
+				"dispatch_interval must be positive",
+				`notifier.export must be empty or "box"`,
+				"investigator.url must not contain a query or a fragment",
+				"investigator.token_env is required",
+				"investigator.deadline must be between 1s and 5m0s",
+				"evidence.url is required",
+				"evidence.token_env is required",
+				"grant: environment variable SHORT_KEY must hold at least 32 bytes",
+				"operator.listen_addr must differ from listen_addr",
+				"operator: environment variable SHORT_TOKEN must hold at least 16 characters",
 			},
 		},
 		{
@@ -231,9 +315,11 @@ func TestStringAndLogValueHideSecrets(t *testing.T) {
 	}
 	var logs strings.Builder
 	log := slog.New(slog.NewTextHandler(&logs, nil))
-	log.Info("config", "config", cfg, "source", cfg.Sources[0], "notifier", cfg.Notifier, "wake_signing", cfg.WakeSigning)
+	sections := []any{"config", cfg, "source", cfg.Sources[0], "notifier", cfg.Notifier, "wake_signing", cfg.WakeSigning,
+		"investigator", cfg.Investigator, "evidence", cfg.Evidence, "grant", cfg.Grant, "operator", cfg.Operator}
+	log.Info("config", sections...)
 	json := slog.New(slog.NewJSONHandler(&logs, nil))
-	json.Info("config", "config", cfg, "source", cfg.Sources[0], "notifier", cfg.Notifier, "wake_signing", cfg.WakeSigning)
+	json.Info("config", sections...)
 
 	outputs := map[string]string{
 		"String":       cfg.String(),
@@ -246,11 +332,18 @@ func TestStringAndLogValueHideSecrets(t *testing.T) {
 		"%#v source":   fmt.Sprintf("%#v", cfg.Sources[0]),
 		"%#v notifier": fmt.Sprintf("%#v", cfg.Notifier),
 		"%#v signing":  fmt.Sprintf("%#v", cfg.WakeSigning),
+		"%#v grant":    fmt.Sprintf("%#v", cfg.Grant),
+		"%+v grant":    fmt.Sprintf("%+v", cfg.Grant),
+		"%#v operator": fmt.Sprintf("%#v", cfg.Operator),
+		"%+v evidence": fmt.Sprintf("%+v", cfg.Evidence),
+		"%+v inv":      fmt.Sprintf("%+v", cfg.Investigator),
 		"slog":         logs.String(),
 	}
 	seedText := base64.StdEncoding.EncodeToString(signingSeed)
 	for name, out := range outputs {
 		if strings.Contains(out, "source-secret") || strings.Contains(out, "sprites-secret") ||
+			strings.Contains(out, "evidence-secret") || strings.Contains(out, "grant-secret") ||
+			strings.Contains(out, operatorSecret) || strings.Contains(out, "103 114 97") ||
 			strings.Contains(out, seedText) || strings.Contains(out, "200 201 202") || strings.Contains(out, "c8c9ca") {
 			t.Errorf("%s shows a secret: %s", name, out)
 		}
@@ -260,5 +353,32 @@ func TestStringAndLogValueHideSecrets(t *testing.T) {
 	}
 	if !strings.Contains(cfg.String(), `"lateness":"10s"`) || !strings.Contains(cfg.String(), "NIGHTWATCH_SPRITES_TOKEN") {
 		t.Errorf("String() lost non-secret settings: %s", cfg.String())
+	}
+}
+
+func TestOperatorTokenMustBeItsOwn(t *testing.T) {
+	base := map[string]string{
+		"NIGHTWATCH_ACCESS_AUDIT_TOKEN":      "source-secret-source-secret",
+		"NIGHTWATCH_SPRITES_TOKEN":           "sprites-secret-sprites-secret",
+		"NIGHTWATCH_WAKE_SIGNING_KEY":        base64.StdEncoding.EncodeToString(signingSeed),
+		"NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN": "evidence-secret-evidence-secret",
+		"NIGHTWATCH_GRANT_KEY":               grantSecret,
+	}
+	for name, shared := range map[string]string{
+		"source token of access-audit": "NIGHTWATCH_ACCESS_AUDIT_TOKEN",
+		"evidence token":               "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN",
+		"grant key":                    "NIGHTWATCH_GRANT_KEY",
+		"investigator token":           "NIGHTWATCH_SPRITES_TOKEN",
+	} {
+		vars := maps.Clone(base)
+		vars["NIGHTWATCH_OPERATOR_TOKEN"] = vars[shared]
+		_, err := parse([]byte(minimal), env(vars))
+		if err == nil || !strings.Contains(err.Error(), "NIGHTWATCH_OPERATOR_TOKEN is also") {
+			t.Errorf("operator token equal to the %s: error = %v", name, err)
+		}
+	}
+	base["NIGHTWATCH_OPERATOR_TOKEN"] = operatorSecret
+	if _, err := parse([]byte(minimal), env(base)); err != nil {
+		t.Errorf("own operator token: %v", err)
 	}
 }

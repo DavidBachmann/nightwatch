@@ -250,3 +250,25 @@ func TestDeterministicPartialCoverageWithNothingUnmatched(t *testing.T) {
 		t.Errorf("summary = %q", r.Summary)
 	}
 }
+
+// A ref that looks like a web address or holds a proof word stays out of
+// the text, so the report still passes Validate.
+func TestDeterministicLeavesOutUnsafeRefs(t *testing.T) {
+	for _, ref := range []string{"www.sync-partner.test", "proof-sync", "confirmed", "proven.api", "PROOF", "sync.Proves"} {
+		f := attackFacts()
+		f.Signal.IntegrationRef = ref
+		f.Identity = &Identity{EvidenceID: "E2", AgeDays: 3, Status: ref}
+		r := Deterministic(f)
+		if ps := Validate(r, f); ps != nil {
+			t.Errorf("ref %q: Validate() = %v", ref, ps)
+		}
+		if strings.Contains(r.Summary, ref) {
+			t.Errorf("ref %q appears in the summary: %q", ref, r.Summary)
+		}
+	}
+	f := attackFacts()
+	f.Signal.IntegrationRef = "analytics-sync"
+	if r := Deterministic(f); !strings.Contains(r.Summary, "analytics-sync") {
+		t.Errorf("a plain ref is left out: %q", r.Summary)
+	}
+}

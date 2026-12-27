@@ -254,3 +254,56 @@ func TestDeliverDropsUnsafeErrorCode(t *testing.T) {
 		})
 	}
 }
+
+func TestExport(t *testing.T) {
+	verifier, err := wakesig.NewVerifier(wakesig.AudienceNotifier,
+		map[string]ed25519.PublicKey{"watchman-1": signingKey.Public().(ed25519.PublicKey)}, clock.System{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var (
+		path, auth, key string
+		body            map[string]string
+		verifyErr       error
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path, auth, key = r.URL.Path, r.Header.Get("Authorization"), r.Header.Get("Idempotency-Key")
+		raw, _ := io.ReadAll(r.Body)
+		verifyErr = verifier.Verify(r, raw)
+		json.Unmarshal(raw, &body)
+		w.Write([]byte(`{"status": "accepted", "provider": "box", "provider_ref": "1234567"}`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(srv.URL, "sprites-token", newSigner(t), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := c.Export(context.Background(), Export{
+		CaseID: "NW-42", FileName: "NW-42.md", ContentType: "text/markdown; charset=utf-8", Content: []byte("# NW-42\n"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt != (Receipt{Provider: "box", ProviderRef: "1234567"}) {
+		t.Errorf("receipt = %+v", receipt)
+	}
+	if path != "/v1/export" || auth != "Bearer sprites-token" || key != "" || verifyErr != nil {
+		t.Errorf("path %s, auth %q, idempotency key %q, signature %v", path, auth, key, verifyErr)
+	}
+	want := map[string]string{
+		"case_id": "NW-42", "file_name": "NW-42.md", "content_type": "text/markdown; charset=utf-8",
+		"content_base64": "IyBOVy00Mgo=",
+	}
+	for k, v := range want {
+		if body[k] != v {
+			t.Errorf("body %s = %q, want %q", k, body[k], v)
+		}
+	}
+
+	for _, content := range [][]byte{nil, make([]byte, MaxExportBytes+1)} {
+		if _, err := c.Export(context.Background(), Export{CaseID: "NW-42", FileName: "a.md", ContentType: "text/markdown", Content: content}); err == nil {
+			t.Errorf("Export of %d bytes succeeded, want an error before any request", len(content))
+		}
+	}
+}

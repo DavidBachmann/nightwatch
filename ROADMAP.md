@@ -10,11 +10,12 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
 - **Model layer.** OpenRouter and Anthropic adapters behind one interface. In production, every call goes through a Sprites connector, so no Sprite holds a model key.
 - **Notifier.** Email through Resend, with Slack as an option, and export of the finished case file to Box. Watchman signs every wake request, and the notifier holds only the public key.
 - **Demo.** An analytics API with 84,291 synthetic records, an approved sync job that signs receipts, and one crawler for both the attack and the approved backfill.
+- **Dispatcher and case page.** Watchman wakes the investigator with a signed request and a fresh case grant, and re-checks every report against evidence it fetches itself. An answer it cannot check never appears anywhere. It sends the update email, serves a private case page, and offers the `incidents`, `inspect`, `acknowledge` and `resolve` commands.
+- **`nightwatch doctor`.** Checks that each Sprite reaches only its own connectors, that Watchman's token can wake a sleeping Sprite but not run commands on it, and that no other connector in the organization admits a Nightwatch Sprite.
 
 ## In progress, until January 1, 2027
 
-- **Dispatcher and case page.** Watchman wakes the investigator, re-checks every report against evidence it fetches itself, sends the update email and serves a private case page and command-line tools.
-- **`nightwatch doctor`.** Checks that each Sprite reaches only its own connectors, that Watchman's token can wake a Sprite but not run commands on it, and that nothing else in the organization can use them.
+- **Case-closed email.** When a case is resolved, the owner gets the case file by email. This replaces the export to Box.
 - **`nightwatch setup`.** Guided onboarding, from a Fly.io account to a test email in your inbox, safe to run again.
 - **`nightwatch simulate`.** The whole system on one laptop with no Fly.io account. A scorecard mode reports correct and false alarms, missed attacks, cost and how often the rule-based report took over.
 - **Standard vocabulary.** MITRE ATT&CK technique IDs and a confidence level on every case, both set by code, not by the model.

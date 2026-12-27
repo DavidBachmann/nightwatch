@@ -27,9 +27,15 @@ import (
 )
 
 const (
-	auditToken  = "audit-token"
-	deployToken = "deploy-token"
+	auditToken    = "audit-token"
+	deployToken   = "deploy-token"
+	spritesToken  = "sprites-token"
+	evidenceToken = "evidence-token"
+	operatorToken = "operator-token-for-tests"
 )
+
+// grantKey is the HMAC key that Watchman and the evidence stand-in share.
+var grantKey = bytes.Repeat([]byte("k"), 32)
 
 var (
 	ctx = context.Background()
@@ -39,16 +45,26 @@ var (
 	cred     = detect.CredentialKey{Service: "analytics", Environment: "demo", IntegrationRef: "analytics-sync", CredentialRef: "cred-17"}
 )
 
-// notifierStub is the notifier Sprite. respond answers the nth call,
-// counting from 1.
+// notifierStub is the notifier Sprite. respond answers the nth page,
+// counting from 1. Every export is accepted by Box.
 type notifierStub struct {
 	mu       sync.Mutex
 	keys     []string
 	messages []notify.Message
+	exports  []map[string]string
 	respond  func(call int, w http.ResponseWriter, r *http.Request)
 }
 
 func (n *notifierStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/v1/export" {
+		var e map[string]string
+		json.NewDecoder(r.Body).Decode(&e)
+		n.mu.Lock()
+		n.exports = append(n.exports, e)
+		n.mu.Unlock()
+		w.Write([]byte(`{"status": "accepted", "provider": "box", "provider_ref": "1234567"}`))
+		return
+	}
 	var m notify.Message
 	json.NewDecoder(r.Body).Decode(&m)
 	n.mu.Lock()
@@ -63,6 +79,12 @@ func (n *notifierStub) calls() ([]string, []notify.Message) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	return slices.Clone(n.keys), slices.Clone(n.messages)
+}
+
+func (n *notifierStub) exported() []map[string]string {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	return slices.Clone(n.exports)
 }
 
 func accept(w http.ResponseWriter) {
@@ -90,13 +112,18 @@ func (b *syncBuffer) String() string {
 }
 
 type harness struct {
-	t        *testing.T
-	clock    *clock.Fake
-	store    *cases.Store
-	w        *Watchman
-	api      *httptest.Server
-	notifier *notifierStub
-	logs     *syncBuffer
+	t            *testing.T
+	clock        *clock.Fake
+	store        *cases.Store
+	dbPath       string
+	cfg          config.Config
+	w            *Watchman
+	api          *httptest.Server
+	operator     *httptest.Server
+	notifier     *notifierStub
+	evidence     *evidenceStub
+	investigator *investigatorStub
+	logs         *syncBuffer
 }
 
 func testConfig(notifierURL string) config.Config {
@@ -106,6 +133,7 @@ func testConfig(notifierURL string) config.Config {
 		Lateness:         config.Duration(10 * time.Second),
 		EvaluateInterval: config.Duration(10 * time.Millisecond),
 		DeliverInterval:  config.Duration(10 * time.Millisecond),
+		DispatchInterval: config.Duration(10 * time.Millisecond),
 		Sources: []config.Source{
 			{Name: "access-audit", Token: auditToken, Kinds: []string{"read.completed", "heartbeat"}},
 			{Name: "deploy-log", Token: deployToken, Kinds: []string{"heartbeat"}},
@@ -116,7 +144,7 @@ func testConfig(notifierURL string) config.Config {
 		}},
 		Notifier: config.Notifier{
 			URL:          notifierURL,
-			Token:        "sprites-token",
+			Token:        spritesToken,
 			Destination:  "primary",
 			CaseLinkBase: "https://nightwatch.example/cases",
 			Timeout:      config.Duration(2 * time.Second),
@@ -124,6 +152,10 @@ func testConfig(notifierURL string) config.Config {
 			RetryCap:     config.Duration(60 * time.Second),
 			MaxAttempts:  3,
 		},
+		Investigator: config.Investigator{URL: "http://127.0.0.1:1", Token: spritesToken, Deadline: config.Duration(300 * time.Second)},
+		Evidence:     config.Evidence{URL: "http://127.0.0.1:1", Token: evidenceToken},
+		Grant:        config.Grant{Key: grantKey},
+		Operator:     config.Operator{ListenAddr: "127.0.0.1:0", Token: operatorToken},
 		WakeSigning: config.WakeSigning{
 			KeyID:      "watchman-1",
 			PrivateKey: ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, ed25519.SeedSize)),
@@ -136,13 +168,17 @@ func newHarness(t *testing.T, respond func(int, http.ResponseWriter, *http.Reque
 	stub := &notifierStub{respond: respond}
 	notifierSrv := httptest.NewServer(stub)
 	t.Cleanup(notifierSrv.Close)
+	ev := newEvidenceStub(t)
+	inv := newInvestigatorStub(t)
 
 	cfg := testConfig(notifierSrv.URL)
+	cfg.Evidence.URL, cfg.Investigator.URL = ev.srv.URL, inv.srv.URL
 	for _, f := range adjust {
 		f(&cfg)
 	}
 
-	store, err := cases.Open(ctx, filepath.Join(t.TempDir(), "nightwatch.db"), cases.Options{
+	dbPath := filepath.Join(t.TempDir(), "nightwatch.db")
+	store, err := cases.Open(ctx, dbPath, cases.Options{
 		CaseIDStart:  int64(cfg.CaseIDStart),
 		Destination:  cfg.Notifier.Destination,
 		CaseLinkBase: cfg.Notifier.CaseLinkBase,
@@ -157,13 +193,27 @@ func newHarness(t *testing.T, respond func(int, http.ResponseWriter, *http.Reque
 	if err != nil {
 		t.Fatal(err)
 	}
+	invClient, err := newInvestigator(cfg, clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	evClient, err := newEvidence(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	logs := &syncBuffer{}
 	log := slog.New(slog.NewTextHandler(io.MultiWriter(t.Output(), logs), nil))
-	w := New(cfg, store, notifier, clk, log)
+	w := New(cfg, Deps{Store: store, Notifier: notifier, Investigator: invClient, Evidence: evClient, Clock: clk, Log: log})
+	inv.setVerifier(newInvestigatorVerifier(t, cfg, clk))
 	api := httptest.NewServer(w.Handler())
 	t.Cleanup(api.Close)
+	op := httptest.NewServer(w.OperatorHandler())
+	t.Cleanup(op.Close)
+	// Jobs that tests start must finish before the servers close.
+	t.Cleanup(w.running.Wait)
 
-	return &harness{t: t, clock: clk, store: store, w: w, api: api, notifier: stub, logs: logs}
+	return &harness{t: t, clock: clk, store: store, dbPath: dbPath, cfg: cfg, w: w, api: api, operator: op,
+		notifier: stub, evidence: ev, investigator: inv, logs: logs}
 }
 
 func readEvent(id string, at time.Time, region string) map[string]any {
