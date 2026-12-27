@@ -19,6 +19,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/clock"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
+	"github.com/DavidBachmann/nightwatch/internal/observe"
 )
 
 var appNow = time.Date(2026, 12, 27, 3, 41, 7, 0, time.UTC)
@@ -325,16 +326,46 @@ func TestAppRecordsEveryRequest(t *testing.T) {
 			t.Errorf("logs contain the secret %q", secret)
 		}
 	}
-	// A log mapping reads the method and the route template as separate
-	// fields, so the live feed can pair with this app.
-	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
-		var entry struct{ Msg, Method, Route string }
-		if err := json.Unmarshal([]byte(line), &entry); err != nil || entry.Msg != "request" {
-			continue
+	checkFirstRun(t, logs.Bytes())
+}
+
+// checkFirstRun runs the demo's untouched log output through automatic
+// mapping, as a developer's first `nightwatch investigate` would, with no
+// hand-written mapping and no answers.
+func checkFirstRun(t *testing.T, output []byte) {
+	t.Helper()
+	lines := bytes.Split(bytes.TrimSpace(output), []byte("\n"))
+	m, questions := observe.Propose(lines)
+	for _, q := range questions {
+		if q.Kind == observe.QuestionUnsupported || q.Kind == observe.QuestionRoutes {
+			t.Fatalf("automatic mapping stops on the demo output: %s: %s", q.Kind, q.Text)
 		}
-		if entry.Method != "GET" || !strings.HasPrefix(entry.Route, "/") || strings.Contains(entry.Route, " ") {
-			t.Errorf("request log has method %q and route %q, want GET and a route template", entry.Method, entry.Route)
+	}
+	// The demo accepts reusable client IDs, so nothing confirms that request
+	// IDs are unique, and the counts stay in completion lines.
+	if m.RequestIDsUnique {
+		t.Error("the proposed mapping confirms unique request IDs by itself")
+	}
+	m.Source = "demo-api"
+	imp, err := observe.Read(context.Background(), bytes.NewReader(output), m, observe.ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := imp.Stats; s.Lines != 13 || s.Accepted != 11 || s.Success != 8 || s.Denied != 2 || s.ClientError != 1 {
+		t.Errorf("stats = %+v, want 13 lines, 11 accepted, 8 success, 2 denied, 1 client error", s)
+	}
+	for _, o := range imp.Observations {
+		if o.Operation != "GET /v1/records" {
+			t.Errorf("operation %q, want GET /v1/records", o.Operation)
 		}
+	}
+
+	// A generic "request" message is not a completion marker: without the
+	// explicit marker, automatic mapping must stop and say why.
+	generic := bytes.ReplaceAll(output, []byte(`"msg":"request.completed"`), []byte(`"msg":"request"`))
+	_, questions = observe.Propose(bytes.Split(bytes.TrimSpace(generic), []byte("\n")))
+	if len(questions) == 0 || questions[0].Kind != observe.QuestionUnsupported {
+		t.Errorf("a generic request message was accepted as a completion: %+v", questions)
 	}
 }
 

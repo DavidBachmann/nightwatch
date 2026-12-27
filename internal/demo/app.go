@@ -294,11 +294,12 @@ func (a *app) handleRecords(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.record(rc)
-	// The method and the route template are separate fields, as in common
-	// request logs, so a log mapping can read them. r.Pattern holds both,
-	// such as "GET /v1/records".
+	// One line per completed request, with an explicit completion marker, so
+	// a log mapping can tell it from other lines. The method and the route
+	// template are separate fields, as in common request logs. r.Pattern
+	// holds both, such as "GET /v1/records".
 	_, route, _ := strings.Cut(r.Pattern, " ")
-	a.log.Info("request",
+	a.log.Info("request.completed",
 		"method", r.Method,
 		"route", route,
 		"status", status,
