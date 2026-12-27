@@ -506,6 +506,13 @@ func TestReinstallInstallsBothSpritesAgain(t *testing.T) {
 	if countPrefix(evs, "fly deploy --app") != 0 {
 		t.Errorf("-reinstall deployed apps: %q", evs)
 	}
+	// fly sprites file push writes as root, and exec runs as the user
+	// sprite, so the release switch must run with sudo.
+	for _, sprite := range []string{"nightwatch-investigator", "nightwatch-notifier"} {
+		if countPrefix(evs, "sprites exec "+sprite+" sudo") != 1 {
+			t.Errorf("the release switch on %s did not run with sudo: %q", sprite, evs)
+		}
+	}
 }
 
 func TestTokenActionsWithoutRotateWarns(t *testing.T) {

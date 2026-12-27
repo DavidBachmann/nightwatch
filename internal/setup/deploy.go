@@ -231,12 +231,16 @@ func (r *run) install(ctx context.Context, sp spriteRole) error {
 		return err
 	}
 	script := fmt.Sprintf(`set -e
+chown -R root:root %[4]s
 chmod 0755 %[1]s/nightwatch
 chmod 0644 %[1]s/%[2]s.json
 ln -sfn releases/%[3]s %[4]s/current.new
 mv -Tf %[4]s/current.new %[4]s/current
 cd %[4]s/releases && ls -1 | sort -r | tail -n +4 | xargs -r rm -rf --`, dir, sp.role, release, spriteHome)
-	if _, err := r.deps.Fly.SpriteExec(ctx, r.org, sp.name, "sh", "-c", script); err != nil {
+	// fly sprites file push writes as root, and fly sprites exec runs as the
+	// user sprite, so the switch needs sudo. The release tree stays owned
+	// by root: the service runs as sprite and cannot change its own binary.
+	if _, err := r.deps.Fly.SpriteExec(ctx, r.org, sp.name, "sudo", "-n", "sh", "-c", script); err != nil {
 		return err
 	}
 	err = r.deps.Fly.SpriteService(ctx, ServiceRequest{
