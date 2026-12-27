@@ -144,8 +144,19 @@ func (h *harness) postReceipts(receipts []responseReceiptJSON) {
 	}
 }
 
-// postJobReceipt signs r with the scheduler key and posts it.
+// postJobReceipt signs r in a DSSE envelope with the scheduler key and
+// posts it.
 func (h *harness) postJobReceipt(r receipt.Receipt) (int, []byte) {
+	h.t.Helper()
+	env, err := receipt.SignEnvelope(h.schedulerKey, r)
+	if err != nil {
+		h.t.Fatalf("sign: %v", err)
+	}
+	return h.do("POST", "/v1/scheduler/receipts", testSchedulerToken, env)
+}
+
+// postReceiptJSON signs r in the older receipt JSON format and posts it.
+func (h *harness) postReceiptJSON(r receipt.Receipt) (int, []byte) {
 	h.t.Helper()
 	sig, err := receipt.Sign(h.schedulerKey, r)
 	if err != nil {

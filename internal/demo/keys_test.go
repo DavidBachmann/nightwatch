@@ -113,10 +113,11 @@ func TestGenerateKeys(t *testing.T) {
 	}
 	r := receipt.Receipt{JobID: "j", JobKind: receipt.KindBackfill, ApprovedBy: "a", CredentialRef: "c", DatasetScope: "s",
 		WindowStart: appNow, WindowEnd: appNow.Add(time.Minute), CoverageThrough: appNow, SignedAt: appNow}
-	if r.Signature, err = receipt.Sign(schedulerKey, r); err != nil {
+	env, err := receipt.SignEnvelope(schedulerKey, r)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := receipt.Verify(schedulerPub, r); err != nil {
+	if _, _, err := receipt.VerifyEnvelope(schedulerPub, env); err != nil {
 		t.Errorf("the scheduler key pair does not match: %v", err)
 	}
 

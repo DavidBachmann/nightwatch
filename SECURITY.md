@@ -33,7 +33,7 @@ The trust roots are the Watchman Machine, the scheduler signing key and the Fly.
 - The [threat model](docs/threat-model.md) lists what an attacker gets from each part, and the residual risks.
 - [docs/design.md, section 10](docs/design.md#10-data-protection-and-threat-model) has the full OWASP table and the data handling rules.
 - Each tool in `internal/evidence` builds its strict projection from its own allowlist struct. The investigator filters each result again. Leak tests plant marker strings in every operator-only field.
-- `internal/grant` (HMAC case grants), `internal/wakesig` (Ed25519 wake signatures) and `internal/receipt` (Ed25519 scheduler receipts) hold the three signing schemes. Changes there need tests for tampering, and for expiry and replay where they apply.
+- `internal/grant` (HMAC case grants), `internal/wakesig` (Ed25519 wake signatures) and `internal/receipt` (Ed25519 scheduler receipts in DSSE envelopes) hold the three signing schemes. Changes there need tests for tampering, and for expiry and replay where they apply.
 
 ## OWASP mapping
 

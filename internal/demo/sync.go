@@ -143,23 +143,22 @@ func (j *syncJob) sendReceipt(ctx context.Context, m *syncMinute, timeout time.D
 		CoverageThrough: now,
 		SignedAt:        now,
 	}
-	sig, err := receipt.Sign(j.cfg.SchedulerKey, r)
+	env, err := receipt.SignEnvelope(j.cfg.SchedulerKey, r)
 	if err != nil {
 		return fmt.Errorf("sign receipt %s: %w", r.JobID, err)
 	}
-	r.Signature = sig
-	j.wg.Go(func() { j.post(ctx, r, timeout) })
+	j.wg.Go(func() { j.post(ctx, r, env, timeout) })
 	return nil
 }
 
-func (j *syncJob) post(ctx context.Context, r receipt.Receipt, timeout time.Duration) {
+func (j *syncJob) post(ctx context.Context, r receipt.Receipt, env receipt.Envelope, timeout time.Duration) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer cancel()
 	var status string
 	err := retry(ctx, j.backoff,
 		func(ctx context.Context) error {
 			var err error
-			status, err = postJobReceipt(ctx, j.client, j.cfg.Evidence, r)
+			status, err = postJobReceipt(ctx, j.client, j.cfg.Evidence, env)
 			return err
 		},
 		func(attempt int, err error) {
@@ -172,14 +171,14 @@ func (j *syncJob) post(ctx context.Context, r receipt.Receipt, timeout time.Dura
 	j.log.Info("scheduler receipt stored", "job_id", r.JobID, "requests", len(r.RequestRefs), "status", status)
 }
 
-// postJobReceipt posts a signed job receipt and returns the evidence
+// postJobReceipt posts a job receipt envelope and returns the evidence
 // service's status: "accepted" or "duplicate".
-func postJobReceipt(ctx context.Context, client *http.Client, evidence Endpoint, r receipt.Receipt) (string, error) {
+func postJobReceipt(ctx context.Context, client *http.Client, evidence Endpoint, env receipt.Envelope) (string, error) {
 	var out struct {
 		Status string `json:"status"`
 	}
 	url := strings.TrimSuffix(evidence.URL, "/") + "/v1/scheduler/receipts"
-	if err := postJSON(ctx, client, url, evidence.Token, r, &out); err != nil {
+	if err := postJSON(ctx, client, url, evidence.Token, env, &out); err != nil {
 		return "", err
 	}
 	return out.Status, nil

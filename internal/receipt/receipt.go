@@ -22,6 +22,11 @@ const (
 const (
 	MaxFieldBytes  = 256
 	MaxRequestRefs = 10000
+	// MaxCanonicalBytes keeps a DSSE envelope under the evidence service's
+	// 1 MiB body limit. Base64 makes the payload 4/3 as long, so 768,000
+	// bytes become 1,024,000. The other 24,576 bytes hold the rest of the
+	// envelope, with room for MaxEnvelopeSignatures signatures.
+	MaxCanonicalBytes = 768_000
 )
 
 // ErrBadSignature means the signature is missing, malformed, or does not
@@ -32,8 +37,8 @@ var ErrBadSignature = errors.New("receipt: bad signature")
 // scheduler cannot vouch for jobs after the moment it signs.
 var ErrCoverageAfterSigning = errors.New("receipt: coverage_through is after signed_at")
 
-// Receipt is a scheduler job receipt. Its JSON form is the body of
-// POST /v1/scheduler/receipts.
+// Receipt is a scheduler job receipt. Its JSON form, with Signature, is the
+// older body of POST /v1/scheduler/receipts. An Envelope is the newer one.
 type Receipt struct {
 	JobID         string `json:"job_id"`
 	JobKind       string `json:"job_kind"`
@@ -140,7 +145,7 @@ func checkString(name, value string) error {
 }
 
 // Canonical returns the bytes that the signature covers. It fails when the
-// receipt is invalid.
+// receipt is invalid or the bytes exceed MaxCanonicalBytes.
 func (r Receipt) Canonical() ([]byte, error) {
 	if err := r.Validate(); err != nil {
 		return nil, err
@@ -167,7 +172,11 @@ func (r Receipt) Canonical() ([]byte, error) {
 	if err := enc.Encode(c); err != nil {
 		return nil, fmt.Errorf("receipt: encode: %w", err)
 	}
-	return bytes.TrimSuffix(buf.Bytes(), []byte("\n")), nil
+	b := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	if len(b) > MaxCanonicalBytes {
+		return nil, fmt.Errorf("receipt: canonical encoding has %d bytes, the limit is %d", len(b), MaxCanonicalBytes)
+	}
+	return b, nil
 }
 
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }

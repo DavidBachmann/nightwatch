@@ -3,7 +3,6 @@ package simulate
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -214,16 +213,15 @@ func refsOf(rs []request) []string {
 }
 
 // postJobReceipt signs r for the minute's window with the scheduler key and
-// posts it.
+// posts it in a DSSE envelope.
 func (st *stack) postJobReceipt(ctx context.Context, r receipt.Receipt, minute time.Time) error {
 	r.CredentialRef, r.DatasetScope = credentialRef, datasetScope
 	r.WindowStart, r.WindowEnd = minute, minute.Add(time.Minute)
-	sig, err := receipt.Sign(ed25519.PrivateKey(st.secrets.schedulerKey), r)
+	env, err := receipt.SignEnvelope(st.secrets.schedulerKey, r)
 	if err != nil {
 		return err
 	}
-	r.Signature = sig
-	return st.post(ctx, st.evidenceURL+"/v1/scheduler/receipts", st.secrets.scheduler, r)
+	return st.post(ctx, st.evidenceURL+"/v1/scheduler/receipts", st.secrets.scheduler, env)
 }
 
 // post sends body as JSON with a bearer token and expects a 2xx answer.

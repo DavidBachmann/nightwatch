@@ -43,7 +43,8 @@ func testSchedulerKey() ed25519.PrivateKey {
 	return ed25519.NewKeyFromSeed(seed)
 }
 
-// jobReceipts stands in for the evidence service's scheduler route.
+// jobReceipts stands in for the evidence service's scheduler route. It
+// keeps only envelopes that verify with testSchedulerKey.
 type jobReceipts struct {
 	mu       sync.Mutex
 	receipts []receipt.Receipt
@@ -56,10 +57,16 @@ func (j *jobReceipts) server(t *testing.T, token string) *httptest.Server {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		var rc receipt.Receipt
+		var env receipt.Envelope
 		dec := json.NewDecoder(r.Body)
 		dec.DisallowUnknownFields()
-		if err := dec.Decode(&rc); err != nil {
+		if err := dec.Decode(&env); err != nil {
+			t.Errorf("evidence stand-in: %v", err)
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			return
+		}
+		rc, _, err := receipt.VerifyEnvelope(testSchedulerKey().Public().(ed25519.PublicKey), env)
+		if err != nil {
 			t.Errorf("evidence stand-in: %v", err)
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			return
@@ -145,7 +152,6 @@ func TestSyncSignsOneReceiptPerMinute(t *testing.T) {
 		}
 	}
 
-	pub := testSchedulerKey().Public().(ed25519.PublicKey)
 	got := stored.byID()
 	want := []struct {
 		jobID  string
@@ -166,12 +172,6 @@ func TestSyncSignsOneReceiptPerMinute(t *testing.T) {
 		if !ok {
 			t.Errorf("no receipt %s", wr.jobID)
 			continue
-		}
-		if err := r.Validate(); err != nil {
-			t.Errorf("%s: Validate: %v", wr.jobID, err)
-		}
-		if err := receipt.Verify(pub, r); err != nil {
-			t.Errorf("%s: Verify: %v", wr.jobID, err)
 		}
 		if r.JobKind != receipt.KindScheduledSync || r.ApprovedBy != "scheduler" || r.CredentialRef != "cred-17" ||
 			r.DatasetScope != "analytics.records" || !r.WindowStart.Equal(wr.minute) || !r.WindowEnd.Equal(wr.minute.Add(time.Minute)) {

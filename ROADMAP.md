@@ -5,7 +5,7 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
 ## Built
 
 - **Watchman.** Authenticated event intake, one-minute windows, the read-surge and new-region rules, and cases stored in SQLite with a page outbox. It pages before any model runs: no investigation starts until the case's first page has an outcome.
-- **Evidence service.** A private service on the Fly network with six investigation tools. The model sees only counts, coverage flags and opaque references. Signed case grants limit each investigation to one case, a set of tools and a time window. Approved jobs prove themselves with Ed25519-signed scheduler receipts.
+- **Evidence service.** A private service on the Fly network with six investigation tools. The model sees only counts, coverage flags and opaque references. Signed case grants limit each investigation to one case, a set of tools and a time window. Approved jobs prove themselves with Ed25519-signed scheduler receipts in DSSE envelopes.
 - **Investigator.** A bounded tool loop on a Sprite: at most 5 model calls, 12 tool calls and a cost cap per case. Every report cites evidence IDs and passes rule tables for assessments and actions. A rule-based report takes over when the model fails. A small Guard model triages ambiguous signals.
 - **Model layer.** OpenRouter and Anthropic adapters behind one interface. In production, every call goes through a Sprites connector, so no Sprite holds a model key.
 - **Notifier.** Email through Resend, with Slack as an option. When a case is resolved, the owner gets the case file by email. Watchman signs every wake request, and the notifier holds only the public key.
@@ -30,7 +30,7 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
 - **Source-aware investigation.** An opt-in, read-only view of your repositories and releases, so the investigator can check whether a deployment explains a signal.
 - Tracing of every model and tool call with the OpenTelemetry conventions for generative AI.
 - An operator feedback loop. Nightwatch learns nothing from feedback until a person approves it.
-- Scheduler receipts in a standard signing envelope (DSSE).
+- A switch to refuse the older receipt JSON, once every scheduler signs DSSE envelopes.
 - Learned baselines and live audit feeds in place of fixed baselines.
 - More investigation recipes: identity, configuration and deployment integrity.
 - Team escalation policies, roles and single sign-on.

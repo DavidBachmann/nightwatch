@@ -75,8 +75,9 @@ func backfillRequestIDs(runKey []byte, minute time.Time, pages, retries int) []s
 }
 
 // PostBackfillReceipt signs one backfill receipt that lists every request of
-// the backfill crawl, and posts it to the evidence service. It returns the
-// receipt and the service's status: "accepted" or "duplicate".
+// the backfill crawl, and posts it to the evidence service in a DSSE
+// envelope. It returns the receipt and the service's status: "accepted" or
+// "duplicate".
 //
 // It refuses once the crawl minute has ended. Two seconds after that minute
 // ends, the sync job signs a receipt that declares complete scheduler
@@ -109,12 +110,11 @@ func postBackfillReceipt(ctx context.Context, client *http.Client, clk clockRead
 		CoverageThrough: now,
 		SignedAt:        now,
 	}
-	sig, err := receipt.Sign(cfg.SchedulerKey, r)
+	env, err := receipt.SignEnvelope(cfg.SchedulerKey, r)
 	if err != nil {
 		return receipt.Receipt{}, "", fmt.Errorf("sign backfill receipt: %w", err)
 	}
-	r.Signature = sig
-	status, err := postJobReceipt(ctx, client, cfg.Evidence, r)
+	status, err := postJobReceipt(ctx, client, cfg.Evidence, env)
 	if err != nil {
 		return r, "", fmt.Errorf("post backfill receipt: %w", err)
 	}

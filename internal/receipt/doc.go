@@ -20,10 +20,29 @@
 // trailing zeros of the fraction dropped, and no fraction when it is zero.
 // So 03:41:00.500 UTC is "2026-12-27T03:41:00.5Z" and a whole second is
 // "2026-12-27T03:41:00Z". request_refs keeps its order and is [] when empty.
-// coverage_through must not be after signed_at. Keys are base64 (standard
-// encoding with padding).
+// coverage_through must not be after signed_at. The encoding must not
+// exceed MaxCanonicalBytes. Keys are base64 (standard encoding with padding).
 //
-// The scheduler and the demo jobs use Sign and ParsePrivateKey. The evidence
-// service must use only Verify and ParsePublicKey, and must never hold a
-// private key. This package must never log a key.
+// A scheduler sends a receipt in a DSSE envelope (Dead Simple Signing
+// Envelope, protocol 1.0.2). The payload is the canonical encoding, and
+// payloadType is PayloadType. The signature covers the DSSE
+// pre-authentication encoding (PAE) of both:
+//
+//	"DSSEv1" SP LEN(payloadType) SP payloadType SP LEN(payload) SP payload
+//
+// SP is one space, and LEN is the byte length in ASCII decimal. So a
+// signature made for another payload type never verifies as a job receipt.
+// SignEnvelope sets keyid to the OpenSSH SHA256 fingerprint of the public
+// key. DSSE does not authenticate keyid, so VerifyEnvelope ignores it. One
+// signature that verifies with the configured key is enough. Payload and
+// signatures may use standard or URL-safe base64. The payload must equal the
+// canonical encoding byte for byte.
+//
+// The older format is the receipt JSON with a signature field. Its signature
+// covers the canonical encoding itself, without the PAE. Sign and Verify
+// handle it, and the evidence service still accepts it.
+//
+// The scheduler and the demo jobs use SignEnvelope and ParsePrivateKey. The
+// evidence service must use only VerifyEnvelope, Verify and ParsePublicKey,
+// and must never hold a private key. This package must never log a key.
 package receipt

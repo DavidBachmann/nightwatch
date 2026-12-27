@@ -314,19 +314,36 @@ func (s *service) rejectIngest(w http.ResponseWriter, r *http.Request, caller st
 // decodeBody reads one JSON object from the request into dst. It rejects
 // bodies over maxBodyBytes, unknown fields and trailing data.
 func decodeBody(r *http.Request, dst any) *requestError {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
-	if err != nil {
-		return badRequest(http.StatusBadRequest, "read body: %v", err)
-	}
-	if len(body) > maxBodyBytes {
-		return badRequest(http.StatusRequestEntityTooLarge, "body exceeds %d bytes", maxBodyBytes)
+	body, e := readBody(r)
+	if e != nil {
+		return e
 	}
 	return decodeStrict(body, dst)
 }
 
+// readBody reads the request body and rejects one over maxBodyBytes.
+func readBody(r *http.Request) ([]byte, *requestError) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
+	if err != nil {
+		return nil, badRequest(http.StatusBadRequest, "read body: %v", err)
+	}
+	if len(body) > maxBodyBytes {
+		return nil, badRequest(http.StatusRequestEntityTooLarge, "body exceeds %d bytes", maxBodyBytes)
+	}
+	return body, nil
+}
+
 func decodeStrict(data []byte, dst any) *requestError {
+	return decodeJSON(data, dst, true)
+}
+
+// decodeJSON reads one JSON object from data into dst and rejects trailing
+// data. With strict set, it also rejects unknown fields.
+func decodeJSON(data []byte, dst any, strict bool) *requestError {
 	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
+	if strict {
+		dec.DisallowUnknownFields()
+	}
 	if err := dec.Decode(dst); err != nil {
 		var syntax *json.SyntaxError
 		if errors.As(err, &syntax) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, io.EOF) {

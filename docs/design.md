@@ -162,7 +162,7 @@ Today the baselines in Watchman's config name each monitored credential, its exp
 
 The evidence service joins access events to trusted response receipts by request ID, tenant, environment and credential reference. The collector never stores credential values. The service counts distinct record references across successful responses locally. It excludes retries and repeated records. If only row totals exist, the report labels them as rows with possible duplicates.
 
-The scheduler must independently attest to the job approval, identity, credential, time, dataset scope and request IDs. Caller-supplied job labels cannot establish a match. The scheduler signs each receipt with Ed25519, and the evidence service holds only the public key. The service verifies the signature before attributing any request. It returns counts and opaque evidence IDs.
+The scheduler must independently attest to the job approval, identity, credential, time, dataset scope and request IDs. Caller-supplied job labels cannot establish a match. The scheduler signs each receipt with Ed25519 in a DSSE envelope (Dead Simple Signing Envelope, version 1.0.2). The payload type is `application/vnd.nightwatch.job-receipt+json`. The signature covers DSSE's pre-authentication encoding, so a signature made for another payload type never verifies as a receipt. The payload must be the receipt's canonical JSON, byte for byte. The canonical JSON may hold at most 768,000 bytes, so the envelope fits the 1 MiB body limit. The evidence service holds only the public key and ignores `keyid`. It verifies the signature before it attributes any request. It still accepts the older receipt JSON with a `signature` field, and it records which format arrived. It returns counts and opaque evidence IDs.
 
 Each receipt also carries `coverage_through`: the scheduler's signed statement that it has reported every approved job up to that time. Coverage for a window is complete when the latest verified value is at or after the window end. Without that statement, a missing receipt could mean "no approved job" or "the scheduler has not reported yet". Recurring jobs sign receipts too, so routine traffic on the same credential stays attributed during an incident.
 
@@ -717,7 +717,7 @@ Every service authenticates every route except its health check. A bearer token 
 | `GET /v1/cases/{case_id}/evidence/{evidence_id}` | Watchman's token | 200 with one row in the operator projection |
 | `POST /v1/advisories` | Watchman's token | 200 after the curated advisory is stored |
 | `POST /v1/receipts` | A receipt source's token, such as the demo API's | 200 with accepted and duplicate counts |
-| `POST /v1/scheduler/receipts` | The scheduler's token, with an Ed25519-signed receipt | 200 after the signature checks out |
+| `POST /v1/scheduler/receipts` | The scheduler's token, with an Ed25519-signed receipt in a DSSE envelope. The older signed receipt JSON still works. | 200 after the signature checks out |
 | `GET /v1/health` | Watchman's token | 200 with the latest response receipt time and the scheduler's coverage time |
 | `GET /healthz` | Anyone who reaches the port | 200 while the process runs |
 

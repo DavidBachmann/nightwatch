@@ -3,7 +3,6 @@ package demo
 import (
 	"bytes"
 	"context"
-	"crypto/ed25519"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -176,9 +175,9 @@ func TestBackfillReceiptMatchesCrawlRequestIDs(t *testing.T) {
 	if err != nil || status != "accepted" {
 		t.Fatalf("postBackfillReceipt = %q, %v", status, err)
 	}
-	posted := stored.byID()["backfill-7"]
-	if err := receipt.Verify(testSchedulerKey().Public().(ed25519.PublicKey), posted); err != nil {
-		t.Fatalf("Verify: %v", err)
+	posted, ok := stored.byID()["backfill-7"]
+	if !ok {
+		t.Fatal("evidence got no verified receipt backfill-7")
 	}
 	if !slices.Equal(posted.RequestRefs, r.RequestRefs) {
 		t.Error("the posted receipt differs from the returned one")
