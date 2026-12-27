@@ -211,6 +211,8 @@ const (
 	AuditWatchMode            = "watch.mode"
 	AuditWatchDisconnected    = "watch.disconnected"
 	AuditWatchApprovalRefused = "watch.approval_refused"
+	AuditWatchCaseFiles       = "watch.case_files"
+	AuditDeliveryReleased     = "delivery.released"
 	AuditNoticeQueued         = "notice.queued"
 )
 
@@ -237,12 +239,16 @@ type Health struct {
 	OldestPendingDeliveryAt time.Time
 	FailedDeliveries        int
 	OldestFailedDeliveryAt  time.Time
+	// HeldDeliveries counts the pages and case files that wait for an
+	// operator to release them. OldestPendingDeliveryAt leaves them out.
+	HeldDeliveries int
 	// CoverageWarnings counts credentials that have windows but no baseline.
 	CoverageWarnings int
 }
 
-// Health returns the latest accepted event time, the outbox backlog and
-// failures, and the number of credentials without a baseline.
+// Health returns the latest accepted event time, the outbox backlog,
+// failures and held deliveries, and the number of credentials without a
+// baseline.
 func (s *Store) Health(ctx context.Context) (Health, error) {
 	var (
 		h                                    Health
@@ -253,11 +259,12 @@ func (s *Store) Health(ctx context.Context) (Health, error) {
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 			(SELECT MAX(received_at) FROM events),
-			(SELECT MIN(created_at) FROM deliveries WHERE status = 'pending' AND kind != 'test'),
+			(SELECT MIN(created_at) FROM deliveries WHERE status = 'pending' AND kind != 'test' AND NOT `+heldDeliverySQL+`),
 			(SELECT COUNT(*) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error <> ?),
 			(SELECT MIN(created_at) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error <> ?),
+			(SELECT COUNT(*) FROM deliveries WHERE status = 'pending' AND `+heldDeliverySQL+`),
 			(SELECT COUNT(*) FROM coverage_warnings)`, CancelledHeldDelivery, CancelledHeldDelivery,
-	).Scan(&lastEvent, &oldestPending, &h.FailedDeliveries, &oldestFail, &h.CoverageWarnings)
+	).Scan(&lastEvent, &oldestPending, &h.FailedDeliveries, &oldestFail, &h.HeldDeliveries, &h.CoverageWarnings)
 	if err != nil {
 		return Health{}, fmt.Errorf("read health: %w", err)
 	}

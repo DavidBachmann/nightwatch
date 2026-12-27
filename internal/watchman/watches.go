@@ -81,19 +81,26 @@ type WatchView struct {
 	// them. Neither names a recipient.
 	ApprovedRoute    string `json:"approved_route,omitempty"`
 	RecipientVersion string `json:"recipient_version,omitempty"`
-	// DeliveryWarning says why the outbox holds the watch's pages, and the
-	// next step. It is null while the pages can go out.
+	// CaseFileVersion is the private version of the Resend recipients that
+	// the watch's case-file approval covers. Without it, the case files of
+	// the watch's cases stay private.
+	CaseFileVersion string `json:"case_file_version,omitempty"`
+	// DeliveryWarning says why the watch does not page or the outbox holds
+	// its pages or case files, and the next step. It is null while nothing
+	// waits.
 	DeliveryWarning *DeliveryWarning `json:"delivery_warning"`
 }
 
-// DeliveryWarning says why the outbox holds pages and what the operator
-// does next.
+// DeliveryWarning says why a watch does not page or the outbox holds pages
+// or case files, and what the operator does next.
 type DeliveryWarning struct {
-	// Code is recipients_changed, route_not_configured or
-	// no_recipient_version.
+	// Code is recipients_changed, route_not_configured,
+	// no_recipient_version, case_files_unapproved, case_files_refused or
+	// held_backlog.
 	Code string `json:"code"`
 	Text string `json:"text"`
-	// HeldPages and HeldCaseFiles count the pages and case files that wait.
+	// HeldPages and HeldCaseFiles count the pages and case files that wait,
+	// private, for an operator.
 	HeldPages     int `json:"held_pages"`
 	HeldCaseFiles int `json:"held_case_files"`
 }
@@ -104,10 +111,15 @@ var warningReasons = map[string]string{
 	cases.WarningRouteNotConfigured: "Route %s is no longer in the notifier config, so the notifier refuses the pages of this watch.",
 	cases.WarningNoRecipientVersion: "The watch was enabled before Watchman recorded which recipients a test page reached, " +
 		"so it does not page.",
+	cases.WarningCaseFilesUnapproved: "No email test page approved the recipients of this watch's case files, " +
+		"so they stay private.",
+	cases.WarningCaseFilesRefused: "The Resend recipients changed after the case-file test page, so the case files " +
+		"of this watch stay private.",
+	cases.WarningHeldBacklog: "Pages and case files that Watchman queued before the watch's current approval stay private.",
 }
 
-// deliveryWarning returns the fixed warning of w's hold code with the held
-// pages and case files, or nil for "".
+// deliveryWarning returns the fixed warning of w's code with the held pages
+// and case files, or nil for "".
 func deliveryWarning(w cases.Watch, code string, pages, caseFiles int) *DeliveryWarning {
 	if code == "" {
 		return nil
@@ -118,13 +130,29 @@ func deliveryWarning(w cases.Watch, code string, pages, caseFiles int) *Delivery
 	} else if strings.Contains(reason, "%s") {
 		reason = fmt.Sprintf(reason, w.ApprovedRoute)
 	}
-	next := fmt.Sprintf("Send a new test page with nightwatch watch test %s, then enable the watch again with "+
-		"nightwatch watch enable %s. The waiting pages then go to the recipients of that test page.", w.WatchID(), w.WatchID())
+	id := w.WatchID()
+	var next string
+	switch code {
+	case cases.WarningCaseFilesUnapproved, cases.WarningCaseFilesRefused:
+		next = fmt.Sprintf("To send case files by email, run nightwatch watch test %s -route resend, "+
+			"then nightwatch watch case-files %s.", id, id)
+	case cases.WarningHeldBacklog:
+		next = fmt.Sprintf("To send them to the current recipients, run nightwatch watch release %s.", id)
+	default:
+		next = fmt.Sprintf("Send a new test page with nightwatch watch test %s, then enable the watch again with "+
+			"nightwatch watch enable %s.", id, id)
+		if pages+caseFiles > 0 {
+			next += " Enabling asks whether the waiting ones go to the new recipients too."
+		}
+	}
 	if !w.Connected() {
 		next = "The watch is disconnected, so Watchman cancels what waits."
 	}
-	return &DeliveryWarning{Code: code, HeldPages: pages, HeldCaseFiles: caseFiles,
-		Text: reason + " " + heldText(pages, caseFiles) + " " + next}
+	held := heldText(pages, caseFiles)
+	if code == cases.WarningHeldBacklog {
+		reason, held = held, reason
+	}
+	return &DeliveryWarning{Code: code, HeldPages: pages, HeldCaseFiles: caseFiles, Text: reason + " " + held + " " + next}
 }
 
 // heldText says what waits in the outbox.
@@ -196,7 +224,8 @@ func watchView(w cases.Watch) WatchView {
 		Conflicts:        w.Conflicts,
 		ApprovedRoute:    w.ApprovedRoute,
 		RecipientVersion: w.ApprovedVersion,
-		DeliveryWarning:  deliveryWarning(w, w.DeliveryWarning(), w.PendingPages, w.PendingCaseFiles),
+		CaseFileVersion:  w.FilesVersion,
+		DeliveryWarning:  deliveryWarning(w, w.DeliveryWarning(), w.HeldPages, w.HeldCaseFiles),
 	}
 	if c := w.OpenCase; c != nil {
 		ref := watchCaseRef(*c)
@@ -403,9 +432,16 @@ func (w *Watchman) handleAddWatch(rw http.ResponseWriter, r *http.Request) {
 	writeJSON(rw, http.StatusCreated, watchView(wa))
 }
 
+// watchActionRequest is the body of a watch action. Mode is for a mode
+// change. Route is for a test page: "" for the primary route, or slack or
+// resend. Release is for an enabling or a case-file approval: true sends
+// the held pages and case files on under the new approval, and false keeps
+// them private.
 type watchActionRequest struct {
-	Actor string `json:"actor"`
-	Mode  string `json:"mode"`
+	Actor   string `json:"actor"`
+	Mode    string `json:"mode"`
+	Route   string `json:"route"`
+	Release bool   `json:"release"`
 }
 
 // readWatchAction reads the watch ID from the path and the optional body.
@@ -438,7 +474,13 @@ func (w *Watchman) handleWatchTestPage(rw http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	wa, d, err := w.store.QueueWatchTestPage(r.Context(), id, req.Actor, w.clock.Now())
+	switch req.Route {
+	case "", notifierRouteSlack, cases.ExportRoute:
+	default:
+		writeError(rw, http.StatusUnprocessableEntity, "route must be empty for the primary route, slack or resend")
+		return
+	}
+	wa, d, err := w.store.QueueWatchTestPage(r.Context(), id, req.Route, req.Actor, w.clock.Now())
 	if !w.watchError(rw, id, err) {
 		return
 	}
@@ -464,14 +506,27 @@ type WatchReceipt struct {
 	// evaluation had not read yet. The action recorded them first, in the
 	// mode the watch had.
 	LateMatches int `json:"late_matches"`
-	// TestPage is the accepted test page that allowed enabling.
+	// TestPage is the accepted test page that allowed enabling or approved
+	// case files.
 	TestPage *TestPageResponse `json:"test_page,omitempty"`
-	// Released counts the pages and case files that wait in the outbox
-	// when an enabling records an approval. They go to its recipients.
+	// Released counts the held pages and case files that this action sent
+	// on under the current approvals.
 	Released int `json:"released"`
 	// Cancelled counts the held pages and case files that a disconnect
 	// cancelled, because no approval can release them any more.
 	Cancelled int `json:"cancelled"`
+	// Recovery is set when an enabling ends a time without paging.
+	Recovery *RecoveryView `json:"recovery,omitempty"`
+}
+
+// RecoveryView counts what a time without paging cost: how long the watch
+// did not page and the recovery actions. The actions are the test pages
+// since the watch stopped paging and this enabling.
+type RecoveryView struct {
+	HeldSince       time.Time `json:"held_since"`
+	UnpagedSeconds  int64     `json:"unpaged_seconds"`
+	TestPages       int       `json:"test_pages"`
+	RecoveryActions int       `json:"recovery_actions"`
 }
 
 func watchReceipt(c cases.WatchChange, by string, at time.Time) WatchReceipt {
@@ -479,6 +534,10 @@ func watchReceipt(c cases.WatchChange, by string, at time.Time) WatchReceipt {
 		Watch: watchView(c.Watch), PreviousMode: string(c.Previous), Changed: c.Changed, By: by, At: at,
 		Cases: []WatchCaseRef{}, PendingPages: c.PendingPages, LateMatches: c.LateMatches, Released: c.Released,
 		Cancelled: c.Cancelled,
+	}
+	if rc := c.Recovery; rc != nil {
+		out.Recovery = &RecoveryView{HeldSince: rc.HeldSince, UnpagedSeconds: int64(at.Sub(rc.HeldSince) / time.Second),
+			TestPages: rc.TestPages, RecoveryActions: rc.TestPages + 1}
 	}
 	for _, wc := range c.Cases {
 		ref := watchCaseRef(wc)
@@ -512,7 +571,7 @@ func (w *Watchman) handleWatchMode(rw http.ResponseWriter, r *http.Request) {
 		err error
 	)
 	if mode == cases.WatchEnabled {
-		c, err = w.enableWatch(r.Context(), id, req.Actor, now)
+		c, err = w.enableWatch(r.Context(), id, req.Release, req.Actor, now)
 	} else {
 		c, err = w.store.SetWatchMode(r.Context(), id, mode, req.Actor, now)
 	}
@@ -557,35 +616,88 @@ type staleTestPageError struct {
 
 func (e *staleTestPageError) Error() string {
 	if e.stale.Code == notify.CodeRouteNotConfigured {
-		return fmt.Sprintf("route %s of test page %d is no longer in the notifier config; send a new test page and enable again",
+		return fmt.Sprintf("route %s of test page %d is no longer in the notifier config; send a new test page and try again",
 			e.stale.Route, e.testPage)
 	}
 	return fmt.Sprintf("the recipients of route %s changed after test page %d, so the test page does not cover them; "+
-		"send a new test page and enable again", e.stale.Route, e.testPage)
+		"send a new test page and try again", e.stale.Route, e.testPage)
 }
 
-// errApprovalUnchecked refuses an enabling when the notifier did not answer
+// errApprovalUnchecked refuses an approval when the notifier did not answer
 // the approval check.
 var errApprovalUnchecked = errors.New("the notifier did not confirm the tested recipients, so the watch stays as it was; try again")
 
+// notifierRouteSlack is the notifier route that posts to Slack. Its other
+// route, cases.ExportRoute, sends email.
+const notifierRouteSlack = "slack"
+
+// confirmApproval asks the notifier whether a is still current. No
+// transaction is open during the check.
+func (w *Watchman) confirmApproval(ctx context.Context, id int64, a cases.Approval) error {
+	err := w.notifier.CheckApproval(ctx, notify.Approval{Route: a.Route, RecipientVersion: a.RecipientVersion})
+	var stale *notify.StaleApprovalError
+	switch {
+	case errors.As(err, &stale):
+		return &staleTestPageError{testPage: a.TestPageID, stale: stale}
+	case err != nil:
+		w.log.Warn("approval check failed", "watch_id", cases.WatchID(id), "err", err)
+		return errApprovalUnchecked
+	}
+	return nil
+}
+
 // enableWatch enables the watch with the approval of its latest test page,
 // after the notifier confirms that the page's recipients are still the
-// route's recipients. No transaction is open during the check.
-func (w *Watchman) enableWatch(ctx context.Context, id int64, actor string, now time.Time) (cases.WatchChange, error) {
+// route's recipients. release also sends the held pages and case files on.
+func (w *Watchman) enableWatch(ctx context.Context, id int64, release bool, actor string, now time.Time) (cases.WatchChange, error) {
 	a, err := w.store.WatchApproval(ctx, id)
 	if err != nil {
 		return cases.WatchChange{}, err
 	}
-	err = w.notifier.CheckApproval(ctx, notify.Approval{Route: a.Route, RecipientVersion: a.RecipientVersion})
-	var stale *notify.StaleApprovalError
-	switch {
-	case errors.As(err, &stale):
-		return cases.WatchChange{}, &staleTestPageError{testPage: a.TestPageID, stale: stale}
-	case err != nil:
-		w.log.Warn("approval check failed", "watch_id", cases.WatchID(id), "err", err)
-		return cases.WatchChange{}, errApprovalUnchecked
+	if err := w.confirmApproval(ctx, id, a); err != nil {
+		return cases.WatchChange{}, err
 	}
-	return w.store.EnableWatch(ctx, id, a, actor, now)
+	return w.store.EnableWatch(ctx, id, a, release, actor, now)
+}
+
+// handleWatchCaseFiles approves the email recipients of the watch's case
+// files with its latest test page, which must have gone to route resend,
+// after the notifier confirms them. The watch's mode does not change.
+func (w *Watchman) handleWatchCaseFiles(rw http.ResponseWriter, r *http.Request) {
+	id, req, ok := readWatchAction(rw, r)
+	if !ok {
+		return
+	}
+	now := w.clock.Now()
+	a, err := w.store.CaseFilesApproval(r.Context(), id)
+	if err == nil {
+		err = w.confirmApproval(r.Context(), id, a)
+	}
+	var c cases.WatchChange
+	if err == nil {
+		c, err = w.store.ApproveCaseFiles(r.Context(), id, a, req.Release, req.Actor, now)
+	}
+	if !w.watchError(rw, id, err) {
+		return
+	}
+	w.log.Info("watch case files approved", "watch_id", c.Watch.WatchID(), "released", c.Released, "actor", req.Actor)
+	writeJSON(rw, http.StatusOK, watchReceipt(c, req.Actor, now))
+}
+
+// handleWatchRelease sends the watch's held pages and case files on under
+// its current approvals.
+func (w *Watchman) handleWatchRelease(rw http.ResponseWriter, r *http.Request) {
+	id, req, ok := readWatchAction(rw, r)
+	if !ok {
+		return
+	}
+	now := w.clock.Now()
+	c, err := w.store.ReleaseHeld(r.Context(), id, req.Actor, now)
+	if !w.watchError(rw, id, err) {
+		return
+	}
+	w.log.Info("watch held deliveries released", "watch_id", c.Watch.WatchID(), "released", c.Released, "actor", req.Actor)
+	writeJSON(rw, http.StatusOK, watchReceipt(c, req.Actor, now))
 }
 
 // watchError answers a failed watch action and returns false. It returns

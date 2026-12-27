@@ -1,6 +1,7 @@
 package cases
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"testing"
@@ -203,34 +204,140 @@ func TestNoticeOncePerHold(t *testing.T) {
 	}
 }
 
-// A watch that was never enabled has no approval and holds nothing: the
-// case file of its case goes out without one, as for every other case.
-func TestCaseFileOfObserveOnlyWatchGoesOut(t *testing.T) {
+// acceptTestPageOn sends the watch's test page to route and accepts it with
+// a receipt for route and version.
+func acceptTestPageOn(t *testing.T, s *Store, w Watch, route, version string, at time.Time) {
+	t.Helper()
+	_, tp, err := s.QueueWatchTestPage(ctx, w.ID, route, "jon", at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok, err := s.ClaimDelivery(ctx, at, time.Minute)
+	if err != nil || !ok || d.ID != tp.ID || d.ApprovedRoute != route {
+		t.Fatalf("ClaimDelivery() = %+v, %v, %v; want the test page for route %q", d, ok, err, route)
+	}
+	if err := s.MarkAccepted(ctx, d, Receipt{Provider: route, ProviderRef: "ref", Route: route, RecipientVersion: version}, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// resolveWatchCase resolves the open case of the watch with the email
+// export.
+func resolveWatchCase(t *testing.T, s *Store, w Watch, at time.Time) {
+	t.Helper()
+	got := watchFromList(t, s, w.ID)
+	if got.OpenCase == nil {
+		t.Fatalf("%s has no open case", w.WatchID())
+	}
+	if _, err := s.Resolve(ctx, got.OpenCase.ID, "sara", "checked", "email", at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+const slackVersion = "5ac05ac05ac05ac05ac05ac05ac05ac0"
+
+// A watch that was never enabled has no case-file approval, so the case
+// file of its case stays private. An email test page and the case-file
+// approval let future case files go out. The waiting one goes out only
+// after a release.
+func TestCaseFileWaitsForCaseFileApproval(t *testing.T) {
 	s := openStore(t, demo)
 	w := addWatch(t, s, exportRule)
 	record(t, s, completions("export", 1, export, vendorKey, 200, exportStart), exportStart.Add(time.Second))
 	evaluateAll(t, s, exportStart.Add(time.Second), 100)
-	incs, err := s.Incidents(ctx)
-	if err != nil || len(incs) != 1 {
-		t.Fatalf("incidents = %+v, %v", incs, err)
+	resolveWatchCase(t, s, w, exportStart)
+	if got := watchFromList(t, s, w.ID); got.HeldCaseFiles != 1 || got.DeliveryWarning() != WarningCaseFilesUnapproved {
+		t.Errorf("watch = %+v, warning %q", got, got.DeliveryWarning())
 	}
-	if _, err := s.Resolve(ctx, incs[0].ID, "sara", "checked", "email", exportStart); err != nil {
-		t.Fatal(err)
-	}
-	if got := watchFromList(t, s, w.ID); got.PageHold() != "" || got.DeliveryWarning() != "" || got.PendingCaseFiles != 1 {
-		t.Errorf("watch = %+v, hold %q; want no hold", got, got.PageHold())
-	}
-	e, ok, err := s.ClaimDelivery(ctx, exportStart, time.Minute)
-	if err != nil || !ok || e.Kind != KindExport || e.NamesApproval() {
-		t.Errorf("claim = %+v, %v, %v; want the case file without an approval", e, ok, err)
+	if e, ok, err := s.ClaimDelivery(ctx, exportStart.Add(time.Hour), time.Minute); err != nil || ok {
+		t.Fatalf("claim = %+v, %v, %v; want the case file private", e, ok, err)
 	}
 	if r, err := s.ReviewHolds(ctx, exportStart); err != nil || r.Notice != nil || r.Cancelled != 0 {
 		t.Errorf("ReviewHolds() = %+v, %v; want nothing", r, err)
 	}
+
+	acceptTestPageOn(t, s, w, "slack", slackVersion, exportStart)
+	if _, err := s.CaseFilesApproval(ctx, w.ID); !errors.Is(err, ErrNoTestPage) || !strings.Contains(err.Error(), "route slack") {
+		t.Errorf("case-file approval from a Slack test page: %v", err)
+	}
+	acceptTestPageOn(t, s, w, "resend", testedVersion, exportStart)
+	a, err := s.CaseFilesApproval(ctx, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.ApproveCaseFiles(ctx, w.ID, a, false, "sara", exportStart)
+	if err != nil || !c.Changed || c.Watch.Mode != WatchObserveOnly || c.Watch.FilesVersion != testedVersion ||
+		c.Watch.HeldCaseFiles != 1 || c.Watch.DeliveryWarning() != WarningHeldBacklog {
+		t.Fatalf("approve case files = %+v, %v", c, err)
+	}
+	if e, ok, err := s.ClaimDelivery(ctx, exportStart.Add(time.Hour), time.Minute); err != nil || ok {
+		t.Fatalf("claim = %+v, %v, %v; want the earlier case file private", e, ok, err)
+	}
+	if r, err := s.ReleaseHeld(ctx, w.ID, "sara", exportStart); err != nil || r.Released != 1 {
+		t.Fatalf("release = %+v, %v", r, err)
+	}
+	e, ok, err := s.ClaimDelivery(ctx, exportStart, time.Minute)
+	if err != nil || !ok || e.Kind != KindExport || e.ApprovedRoute != ExportRoute || e.ApprovedVersion != testedVersion {
+		t.Errorf("claim = %+v, %v, %v; want the case file with the case-file approval", e, ok, err)
+	}
 }
 
-// The case file of a watch case waits with its page while the approval is
-// refused, and goes out with the new approval.
+// A watch that pages through Slack has no approval for email. Its case file
+// stays private, and a refused case-file approval leaves its paging alone.
+func TestSlackApprovalKeepsCaseFilesPrivate(t *testing.T) {
+	s := openStore(t, demo)
+	w := addWatch(t, s, exportRule)
+	acceptTestPageOn(t, s, w, "resend", testedVersion, watchNow)
+	a, err := s.CaseFilesApproval(ctx, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApproveCaseFiles(ctx, w.ID, a, false, "jon", watchNow); err != nil {
+		t.Fatal(err)
+	}
+	acceptTestPageOn(t, s, w, "slack", slackVersion, watchNow)
+	c, err := tryEnable(s, w.ID, "jon", watchNow)
+	if err != nil || c.Watch.ApprovedRoute != "slack" || c.Watch.FilesVersion != testedVersion {
+		t.Fatalf("enable = %+v, %v", c, err)
+	}
+
+	// The Resend recipients change. The check refuses the case-file approval
+	// only.
+	if ok, err := s.RefuseApproval(ctx, w.ID, "resend", testedVersion, WarningRecipientsChanged, watchNow); err != nil || !ok {
+		t.Fatalf("refusal = %t, %v", ok, err)
+	}
+	got := watchFromList(t, s, w.ID)
+	if got.ApprovalRefused != "" || got.FilesRefused != WarningRecipientsChanged || got.PageHold() != "" ||
+		got.DeliveryWarning() != "" || !got.HeldSince.IsZero() {
+		t.Errorf("watch = %+v, want paging on and no warning before a case file waits", got)
+	}
+	if n := count(t, s, "deliveries WHERE kind = 'notice'"); n != 0 {
+		t.Errorf("notices = %d, want none: paging still works", n)
+	}
+
+	page := queueWatchPage(t, s)
+	d, ok, err := s.ClaimDelivery(ctx, exportStart.Add(time.Second), time.Minute)
+	if err != nil || !ok || d.ID != page.ID || d.ApprovedRoute != "slack" || d.ApprovedVersion != slackVersion {
+		t.Fatalf("claim = %+v, %v, %v; want the page on route slack", d, ok, err)
+	}
+	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "slack", ProviderRef: "ts", Route: "slack", RecipientVersion: slackVersion},
+		exportStart.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	resolveWatchCase(t, s, w, exportStart.Add(time.Minute))
+	if got := watchFromList(t, s, w.ID); got.HeldCaseFiles != 1 || got.DeliveryWarning() != WarningCaseFilesRefused {
+		t.Errorf("watch = %+v, warning %q", got, got.DeliveryWarning())
+	}
+	if e, ok, err := s.ClaimDelivery(ctx, exportStart.Add(time.Hour), time.Minute); err != nil || ok {
+		t.Errorf("claim = %+v, %v, %v; want the case file private", e, ok, err)
+	}
+	if r, err := s.ReleaseHeld(ctx, w.ID, "sara", exportStart.Add(time.Hour)); err != nil || r.Released != 0 {
+		t.Errorf("release under a refused case-file approval = %+v, %v; want nothing released", r, err)
+	}
+}
+
+// The case file of a watch case waits while the approval is refused, and
+// goes out when the new approval releases it.
 func TestHeldCaseFileGoesOutWithNewApproval(t *testing.T) {
 	s := openStore(t, demo)
 	w := addWatch(t, s, exportRule)
@@ -267,9 +374,8 @@ func TestHeldCaseFileGoesOutWithNewApproval(t *testing.T) {
 	}
 
 	acceptTestPage(t, s, w, changedVersion)
-	c, err := tryEnable(s, w.ID, "sara", at)
-	if err != nil || c.Released != 1 {
-		t.Fatalf("enable again = %+v, %v", c, err)
+	if c := enableReleasing(t, s, w.ID, "sara", at); c.Released != 1 || c.Watch.HeldCaseFiles != 0 {
+		t.Fatalf("enable again with the release = %+v", c)
 	}
 	e, ok, err := s.ClaimDelivery(ctx, at, time.Minute)
 	if err != nil || !ok || e.Kind != KindExport || e.ApprovedRoute != "resend" || e.ApprovedVersion != changedVersion || !e.NamesApproval() {

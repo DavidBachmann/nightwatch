@@ -263,15 +263,29 @@ func validNotice(req deliverRequest) (notice, string) {
 	return notice{Count: len(req.WatchIDs) + req.MoreWatches, List: list}, ""
 }
 
-// deliverTest sends the fixed test text through the primary provider. It
-// reads only the delivery ID from the request. Its receipt names the route
-// and recipient version that a watch may then approve.
+// deliverTest sends the fixed test text through the route that the request
+// names, or through the primary provider. It reads only the delivery ID and
+// the route from the request. Its receipt names the route and recipient
+// version that a watch may then approve.
 func (s *service) deliverTest(w http.ResponseWriter, r *http.Request, req deliverRequest, key string) {
 	if req.DeliveryID < 1 {
 		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, "invalid_delivery_id")
 		return
 	}
 	provider := s.cfg.Primary
+	switch req.Route {
+	case "":
+	case ProviderSlack, ProviderResend:
+		if _, ok := s.versions[req.Route]; !ok {
+			s.log.Info("request rejected", "route", routeDeliver, "status", http.StatusConflict, "error_code", codeRouteNotConfigured)
+			writeJSON(w, http.StatusConflict, rejectedResponse{Status: "rejected", Provider: req.Route, ErrorCode: codeRouteNotConfigured})
+			return
+		}
+		provider = req.Route
+	default:
+		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, "invalid_route")
+		return
+	}
 	attrs := []any{"kind", kindTest, "delivery_id", req.DeliveryID, "provider", provider}
 	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "test page", key: key, provider: provider, attrs: attrs},
 		func(base string) (string, error) {

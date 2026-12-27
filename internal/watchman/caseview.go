@@ -421,18 +421,19 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		if inc.State != cases.StateResolved {
 			v.NextStep = watchNextStep
 		}
-		pages, caseFiles := 0, 0
+		held := *wa
+		held.HeldPages, held.HeldCaseFiles = 0, 0
 		for _, d := range rec.Deliveries {
 			switch {
-			case d.Status != cases.DeliveryPending:
+			case !wa.Holds(d):
 			case d.Kind == cases.KindPage:
-				pages++
+				held.HeldPages++
 			case d.Kind == cases.KindExport:
-				caseFiles++
+				held.HeldCaseFiles++
 			}
 		}
-		if hold := wa.PageHold(); hold != "" && pages+caseFiles > 0 {
-			v.DeliveryWarning = deliveryWarning(*wa, hold, pages, caseFiles)
+		if held.HeldPages+held.HeldCaseFiles > 0 {
+			v.DeliveryWarning = deliveryWarning(held, held.DeliveryWarning(), held.HeldPages, held.HeldCaseFiles)
 		}
 	}
 	return v

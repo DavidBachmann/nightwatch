@@ -114,7 +114,7 @@ func enableWatch(t *testing.T, s *Store, w Watch) WatchChange {
 // that names route resend and version.
 func acceptTestPage(t *testing.T, s *Store, w Watch, version string) Delivery {
 	t.Helper()
-	_, tp, err := s.QueueWatchTestPage(ctx, w.ID, "jon", watchNow)
+	_, tp, err := s.QueueWatchTestPage(ctx, w.ID, "", "jon", watchNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,14 +128,29 @@ func acceptTestPage(t *testing.T, s *Store, w Watch, version string) Delivery {
 	return d
 }
 
-// tryEnable enables the watch as Watchman does, with a notifier that
-// confirms every approval.
+// tryEnable enables the watch for future pages, as Watchman does, with a
+// notifier that confirms every approval.
 func tryEnable(s *Store, id int64, actor string, now time.Time) (WatchChange, error) {
 	a, err := s.WatchApproval(ctx, id)
 	if err != nil {
 		return WatchChange{}, err
 	}
-	return s.EnableWatch(ctx, id, a, actor, now)
+	return s.EnableWatch(ctx, id, a, false, actor, now)
+}
+
+// enableReleasing enables the watch as tryEnable does, and releases its held
+// pages and case files under the new approval.
+func enableReleasing(t *testing.T, s *Store, id int64, actor string, now time.Time) WatchChange {
+	t.Helper()
+	a, err := s.WatchApproval(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.EnableWatch(ctx, id, a, true, actor, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
 }
 
 func casePages(t *testing.T, s *Store) []Delivery {
@@ -434,7 +449,7 @@ func TestEnableNeedsAcceptedTestPage(t *testing.T) {
 	if _, err := tryEnable(s, w.ID, "jon", watchNow); !errors.Is(err, ErrNoTestPage) {
 		t.Errorf("enable without a test page: %v", err)
 	}
-	_, tp, err := s.QueueWatchTestPage(ctx, w.ID, "jon", watchNow)
+	_, tp, err := s.QueueWatchTestPage(ctx, w.ID, "", "jon", watchNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -529,7 +544,7 @@ func TestPauseAndDisconnect(t *testing.T) {
 	if _, err := tryEnable(s, w.ID, "jon", exportStart); !errors.Is(err, ErrWatchDisconnected) {
 		t.Errorf("enable after disconnect: %v", err)
 	}
-	if _, _, err := s.QueueWatchTestPage(ctx, w.ID, "jon", exportStart); !errors.Is(err, ErrWatchDisconnected) {
+	if _, _, err := s.QueueWatchTestPage(ctx, w.ID, "", "jon", exportStart); !errors.Is(err, ErrWatchDisconnected) {
 		t.Errorf("test page after disconnect: %v", err)
 	}
 	record(t, s, completions("gone", 1, export, vendorKey, 200, exportStart.Add(5*time.Minute)), exportStart.Add(5*time.Minute))

@@ -70,6 +70,8 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux.HandleFunc("/v1/watches/preview", w.requireBearer(http.MethodPost, w.handlePreviewWatch))
 	mux.HandleFunc("/v1/watches/{id}/test-page", w.requireBearer(http.MethodPost, w.handleWatchTestPage))
 	mux.HandleFunc("/v1/watches/{id}/mode", w.requireBearer(http.MethodPost, w.handleWatchMode))
+	mux.HandleFunc("/v1/watches/{id}/case-files", w.requireBearer(http.MethodPost, w.handleWatchCaseFiles))
+	mux.HandleFunc("/v1/watches/{id}/release", w.requireBearer(http.MethodPost, w.handleWatchRelease))
 	mux.HandleFunc("/v1/watches/{id}/disconnection", w.requireBearer(http.MethodPost, w.handleDisconnectWatch))
 	mux.HandleFunc("/v1/coverage", w.requireBearer(http.MethodGet, w.handleCoverage))
 	mux.HandleFunc("/cases", w.requireBasic(w.handleCasesPage))

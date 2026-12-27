@@ -180,17 +180,35 @@ func (c *OperatorClient) PreviewWatch(ctx context.Context, req AddWatchRequest) 
 	return out, c.doJSON(ctx, http.MethodPost, "/v1/watches/preview", req, &out)
 }
 
-// WatchTestPage asks Watchman to send one test page for the watch. GET
+// WatchTestPage asks Watchman to send one test page for the watch, through
+// route or, when route is "", through the primary route. GET
 // /v1/test-page/{delivery_id} then reads its receipt.
-func (c *OperatorClient) WatchTestPage(ctx context.Context, watchID, actor string) (WatchTestPageResponse, error) {
+func (c *OperatorClient) WatchTestPage(ctx context.Context, watchID, route, actor string) (WatchTestPageResponse, error) {
 	var out WatchTestPageResponse
-	return out, c.watchAction(ctx, watchID, "test-page", watchActionRequest{Actor: actor}, &out)
+	return out, c.watchAction(ctx, watchID, "test-page", watchActionRequest{Actor: actor, Route: route}, &out)
 }
 
-// SetWatchMode moves the watch to observe_only, enabled or paused.
-func (c *OperatorClient) SetWatchMode(ctx context.Context, watchID, mode, actor string) (WatchReceipt, error) {
+// SetWatchMode moves the watch to observe_only, enabled or paused. For
+// enabled, release also sends the held pages and case files on under the
+// new approval.
+func (c *OperatorClient) SetWatchMode(ctx context.Context, watchID, mode string, release bool, actor string) (WatchReceipt, error) {
 	var out WatchReceipt
-	return out, c.watchAction(ctx, watchID, "mode", watchActionRequest{Actor: actor, Mode: mode}, &out)
+	return out, c.watchAction(ctx, watchID, "mode", watchActionRequest{Actor: actor, Mode: mode, Release: release}, &out)
+}
+
+// ApproveCaseFiles approves the email recipients of the watch's case files
+// with its latest test page on route resend. release also sends the held
+// case files on.
+func (c *OperatorClient) ApproveCaseFiles(ctx context.Context, watchID string, release bool, actor string) (WatchReceipt, error) {
+	var out WatchReceipt
+	return out, c.watchAction(ctx, watchID, "case-files", watchActionRequest{Actor: actor, Release: release}, &out)
+}
+
+// ReleaseHeld sends the watch's held pages and case files on under its
+// current approvals.
+func (c *OperatorClient) ReleaseHeld(ctx context.Context, watchID, actor string) (WatchReceipt, error) {
+	var out WatchReceipt
+	return out, c.watchAction(ctx, watchID, "release", watchActionRequest{Actor: actor}, &out)
 }
 
 // DisconnectWatch stops the watch for good.

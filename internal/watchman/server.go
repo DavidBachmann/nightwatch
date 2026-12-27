@@ -80,7 +80,10 @@ type healthResponse struct {
 	OldestPendingDeliveryAgeSeconds *int64     `json:"oldest_pending_delivery_age_seconds"`
 	FailedDeliveries                int        `json:"failed_deliveries"`
 	OldestFailedDeliveryAt          *time.Time `json:"oldest_failed_delivery_at"`
-	CoverageWarnings                int        `json:"coverage_warnings"`
+	// HeldDeliveries counts the pages and case files that wait, private,
+	// for an operator. The pending age leaves them out.
+	HeldDeliveries   int `json:"held_deliveries"`
+	CoverageWarnings int `json:"coverage_warnings"`
 }
 
 func (w *Watchman) handleHealth(rw http.ResponseWriter, r *http.Request) {
@@ -93,6 +96,7 @@ func (w *Watchman) handleHealth(rw http.ResponseWriter, r *http.Request) {
 	resp := healthResponse{
 		Status:           "ok",
 		FailedDeliveries: h.FailedDeliveries,
+		HeldDeliveries:   h.HeldDeliveries,
 		CoverageWarnings: h.CoverageWarnings,
 	}
 	if !h.LastEventAt.IsZero() {

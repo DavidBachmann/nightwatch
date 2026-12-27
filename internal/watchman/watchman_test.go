@@ -948,6 +948,7 @@ func TestHealthz(t *testing.T) {
 		"oldest_pending_delivery_age_seconds": nil,
 		"failed_deliveries":                   float64(0),
 		"oldest_failed_delivery_at":           nil,
+		"held_deliveries":                     float64(0),
 		"coverage_warnings":                   float64(0),
 	}
 	if len(body) != len(want) {

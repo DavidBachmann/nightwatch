@@ -50,10 +50,13 @@ type Store interface {
 	Watches(ctx context.Context) ([]cases.Watch, error)
 	PreviewWatch(ctx context.Context, rule detect.Watch) (cases.WatchPreview, error)
 	WatchProgress(ctx context.Context) (cases.WatchProgress, error)
-	QueueWatchTestPage(ctx context.Context, id int64, actor string, now time.Time) (cases.Watch, cases.Delivery, error)
+	QueueWatchTestPage(ctx context.Context, id int64, route, actor string, now time.Time) (cases.Watch, cases.Delivery, error)
 	SetWatchMode(ctx context.Context, id int64, mode cases.WatchMode, actor string, now time.Time) (cases.WatchChange, error)
 	WatchApproval(ctx context.Context, id int64) (cases.Approval, error)
-	EnableWatch(ctx context.Context, id int64, a cases.Approval, actor string, now time.Time) (cases.WatchChange, error)
+	EnableWatch(ctx context.Context, id int64, a cases.Approval, release bool, actor string, now time.Time) (cases.WatchChange, error)
+	CaseFilesApproval(ctx context.Context, id int64) (cases.Approval, error)
+	ApproveCaseFiles(ctx context.Context, id int64, a cases.Approval, release bool, actor string, now time.Time) (cases.WatchChange, error)
+	ReleaseHeld(ctx context.Context, id int64, actor string, now time.Time) (cases.WatchChange, error)
 	DisconnectWatch(ctx context.Context, id int64, actor string, now time.Time) (cases.WatchChange, error)
 
 	// Outbox.

@@ -538,7 +538,9 @@ Watchman commits a critical page before inference. The dispatcher claims no job 
 > An integration exceeded its normal read volume. Investigation is running.  
 > The on-call engineer can open the private case for evidence.
 
-An accepted request proves provider acceptance only. A delivery timeout leaves the state uncertain, and Watchman retries with the same idempotency key. Each installation has one primary route, which takes test pages, notices and the pages of the built-in alert rules. A watch pages through the route that its accepted test page reached, and only while the notifier reports the same recipient version for that route. The case file of a watch case follows that approval when the route is resend. Otherwise it goes to the Resend recipients, as for every other case. A message under an approval gets its own Resend idempotency key per recipient version, so a page that a new approval released never collides with an earlier attempt to the old recipients. Watchman's `GET /healthz` reports the age of the oldest pending page. An independent monitor that watches it from outside Fly.io is planned.
+An accepted request proves provider acceptance only. A delivery timeout leaves the state uncertain, and Watchman retries with the same idempotency key. Each installation has one primary route, which takes notices, the pages of the built-in alert rules and test pages that name no other route. A watch pages through the route that its accepted test page reached, and only while the notifier reports the same recipient version for that route. A watch case's case file goes by email only under the watch's case-file approval: an accepted test page on route resend that approved the recipients of its case files. Enabling with a test page on route resend gives both approvals. Without a case-file approval the case file stays private, also for a watch that pages through Slack or only observes. The pages and case files of the built-in alert rules need no approval, and they go to the configured recipients, as before.
+
+Each page and case file of a watch case carries the approval that was in force when Watchman queued it, and it names that approval to the notifier. It goes out only while that approval is the watch's current, unrefused approval of its kind. So when an operator approves new recipients, older pages and case files stay private as a backlog. The operator chooses at the enabling whether they go to the new recipients too, or releases them later. A message under an approval gets its own Resend idempotency key per recipient version, so a released message never collides with an earlier attempt to the old recipients. Watchman's `GET /healthz` reports the age of the oldest pending page and, apart from it, the number of held pages and case files. An independent monitor that watches it from outside Fly.io is planned.
 
 ### Discovery and optional integrations
 
@@ -678,7 +680,7 @@ Every service authenticates every route except its health check. A bearer token 
 | Method and path | Caller and authentication | Success |
 |---|---|---|
 | `POST /v1/events` | A collector, with its source's bearer token | 202 with accepted and duplicate counts, after the batch commits |
-| `GET /healthz` | Anyone who reaches the port | 200 with the last event time, the oldest pending page, failed pages and coverage warnings |
+| `GET /healthz` | Anyone who reaches the port | 200 with the last event time, the oldest pending page, failed pages, held pages and case files, and coverage warnings |
 
 **Watchman operator API** (`internal/watchman/operator.go`, port 8081 on the private network)
 
@@ -690,6 +692,10 @@ Every service authenticates every route except its health check. A bearer token 
 | `POST /v1/incidents/{id}/resolution` | Operator, bearer token, with a reason of at most 500 characters | 200, and the case file email is queued when Watchman's `notifier.export` is `email` |
 | `POST /v1/test-page` | Operator, bearer token | 202 with the delivery ID and status. A second request returns the pending page. |
 | `GET /v1/test-page/{id}` | Operator, bearer token | 200 with the delivery status and provider receipt |
+| `POST /v1/watches/{id}/test-page` | Operator, bearer token, with an optional `route` of `resend` or `slack` | 202 with the queued test page |
+| `POST /v1/watches/{id}/mode` | Operator, bearer token, with the mode and, for `enabled`, `release` | 200 with the receipt: the released count and, after a time without paging, its length and recovery actions |
+| `POST /v1/watches/{id}/case-files` | Operator, bearer token, with `release` | 200 after the notifier confirms the watch's latest test page on route resend |
+| `POST /v1/watches/{id}/release` | Operator, bearer token | 200 with the count of held pages and case files that go out under the current approvals |
 | `GET /cases` and `GET /cases/{id}` | Operator, HTTP Basic with the token as password | 200 with an HTML page |
 
 **Investigator** (`internal/investigator/service.go`, port 8080 on its Sprite, reached through the Sprite's service URL)

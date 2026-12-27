@@ -353,13 +353,15 @@ func (h *harness) restartWatchman() {
 	h.t.Cleanup(h.operator.Close)
 }
 
-// reapprove sends a new test page for W-1 and enables it again. It returns
-// the operator answers and the receipt.
-func (h *harness) reapprove(actor string) ([]string, WatchReceipt) {
+// reapprove sends a new test page for W-1 and enables it again. release
+// also sends the held pages and case files on. It returns the operator
+// answers and the receipt.
+func (h *harness) reapprove(actor string, release bool) ([]string, WatchReceipt) {
 	h.t.Helper()
 	answers := []string{h.mustOperator(http.MethodPost, "/v1/watches/W-1/test-page", `{"actor": "`+actor+`"}`, http.StatusAccepted)}
 	h.w.deliverDue(ctx)
-	body := h.mustOperator(http.MethodPost, "/v1/watches/W-1/mode", `{"actor": "`+actor+`", "mode": "enabled"}`, http.StatusOK)
+	body := h.mustOperator(http.MethodPost, "/v1/watches/W-1/mode",
+		fmt.Sprintf(`{"actor": %q, "mode": "enabled", "release": %t}`, actor, release), http.StatusOK)
 	var r WatchReceipt
 	if err := json.Unmarshal([]byte(body), &r); err != nil {
 		h.t.Fatal(err)
@@ -442,10 +444,25 @@ func TestChangedRecipientsHoldThePage(t *testing.T) {
 	h.restartWatchman()
 	check("after a restart")
 
-	more, r := h.reapprove("sara")
+	// Enabling for future pages keeps the held page private. The receipt
+	// counts the time without paging and the recovery actions.
+	more, r := h.reapprove("sara", false)
 	answers = append(answers, more...)
-	if !r.Changed || r.Released != 1 || r.Watch.DeliveryWarning != nil || r.TestPage == nil {
+	if !r.Changed || r.Released != 0 || r.TestPage == nil || r.Watch.DeliveryWarning == nil ||
+		r.Watch.DeliveryWarning.Code != cases.WarningHeldBacklog || r.Watch.DeliveryWarning.HeldPages != 1 {
 		t.Errorf("enable again = %+v", r)
+	}
+	if rc := r.Recovery; rc == nil || rc.TestPages != 1 || rc.RecoveryActions != 2 || rc.UnpagedSeconds != int64(2*time.Hour/time.Second) {
+		t.Errorf("recovery = %+v, want 2 hours without paging and 2 actions", rc)
+	}
+	h.w.deliverDue(ctx)
+	if n := len(live.provider.recorded()); n != 3 {
+		t.Fatalf("provider got %d messages, want no page before the release", n)
+	}
+	release := h.mustOperator(http.MethodPost, "/v1/watches/W-1/release", `{"actor": "sara"}`, http.StatusOK)
+	answers = append(answers, release)
+	if err := json.Unmarshal([]byte(release), &r); err != nil || r.Released != 1 || r.Watch.DeliveryWarning != nil {
+		t.Errorf("release = %+v, %v", r, err)
 	}
 	h.w.deliverDue(ctx)
 	h.clock.Advance(time.Hour)
@@ -547,7 +564,7 @@ func TestReleasedPageReachesNewRecipientsOnce(t *testing.T) {
 	live.start(live.config(h, func(c *notifier.Config) { c.Resend.To = []string{secondPager} }))
 	h.clock.Advance(time.Hour)
 	h.w.deliverDue(ctx)
-	_, r := h.reapprove("sara")
+	_, r := h.reapprove("sara", true)
 	if r.Released != 1 {
 		t.Errorf("enable again released %d, want the held page", r.Released)
 	}
@@ -598,7 +615,7 @@ func TestHeldCaseFileGoesToNewRecipients(t *testing.T) {
 		t.Errorf("warning = %+v, want the held case file", dw)
 	}
 
-	more, r := h.reapprove("sara")
+	more, r := h.reapprove("sara", true)
 	if r.Released != 1 {
 		t.Errorf("enable again released %d, want the case file", r.Released)
 	}

@@ -19,9 +19,11 @@
 // the recipient version of that route: an HMAC-SHA256 of the route's
 // connector and recipients, cut to 128 bits. The key is a random file in
 // Config.StateDir that never leaves the Sprite, so Watchman sees when the
-// recipients change but never who they are. A page of a watch names the
-// route and version of its accepted test page, and so does the case file of
-// a watch case when that route is resend. The service sends such a message
+// recipients change but never who they are. A test page can name its route,
+// so an operator can approve the email recipients of case files while pages
+// go to Slack. A page of a watch names the route and version of an accepted
+// test page, and the case file of a watch case names a version on route
+// resend. The service sends such a message
 // through that route only while the version matches, whichever route is
 // primary. Otherwise it answers 409 with recipients_changed or
 // route_not_configured and sends nothing. It gives Resend the key of such a

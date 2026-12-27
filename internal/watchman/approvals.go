@@ -16,12 +16,13 @@ import (
 // any case needs a page.
 const approvalCheckInterval = 10 * time.Minute
 
-// checkApprovals asks the notifier about the approval of every enabled
-// watch and records each refusal, so the watch list and the coverage view
-// show it before a match. Then it reviews the holds: it cancels what a
-// disconnect left held, and queues one notice when a watch newly needs a
-// new test page, also for a watch from before recipient versions. A
-// notifier that does not answer changes nothing.
+// checkApprovals asks the notifier about the page approval of every enabled
+// watch and the case-file approval of every connected watch, and records
+// each refusal, so the watch list and the coverage view show it before a
+// match. Then it reviews the holds: it cancels what a disconnect left held,
+// and queues one notice when a watch newly needs a new test page, also for
+// a watch from before recipient versions. A notifier that does not answer
+// changes nothing.
 func (w *Watchman) checkApprovals(ctx context.Context) {
 	list, err := w.store.Watches(ctx)
 	if err != nil {
@@ -30,32 +31,46 @@ func (w *Watchman) checkApprovals(ctx context.Context) {
 	}
 	checked := map[notify.Approval]error{}
 	for _, wa := range list {
-		if !wa.Connected() || wa.Mode != cases.WatchEnabled || wa.PageHold() != "" {
+		if !wa.Connected() {
 			continue
 		}
-		a := notify.Approval{Route: wa.ApprovedRoute, RecipientVersion: wa.ApprovedVersion}
-		err, done := checked[a]
-		if !done {
-			err = w.notifier.CheckApproval(ctx, a)
-			checked[a] = err
-			if err != nil && !errors.As(err, new(*notify.StaleApprovalError)) {
-				w.log.Warn("approval check failed; the watches keep their approval", "route", a.Route, "err", err)
-			}
+		var approvals []notify.Approval
+		if wa.Mode == cases.WatchEnabled && wa.PageHold() == "" {
+			approvals = append(approvals, notify.Approval{Route: wa.ApprovedRoute, RecipientVersion: wa.ApprovedVersion})
 		}
-		var stale *notify.StaleApprovalError
-		if !errors.As(err, &stale) {
-			continue
+		if wa.FilesHold() == "" {
+			approvals = append(approvals, notify.Approval{Route: cases.ExportRoute, RecipientVersion: wa.FilesVersion})
 		}
-		recorded, err := w.store.RefuseApproval(ctx, wa.ID, a.Route, a.RecipientVersion, stale.Code, w.clock.Now())
-		switch {
-		case err != nil:
-			w.log.Error("record the refused approval", "watch_id", wa.WatchID(), "err", err)
-		case recorded:
-			w.log.Warn("approval refused: the recipients changed after the test page; send a new test page and enable the watch again",
-				"watch_id", wa.WatchID(), "route", a.Route, "error_code", stale.Code)
+		for _, a := range approvals {
+			w.checkApproval(ctx, wa, a, checked)
 		}
 	}
 	w.reviewHolds(ctx)
+}
+
+// checkApproval asks the notifier about a once per check and records a
+// refusal for wa.
+func (w *Watchman) checkApproval(ctx context.Context, wa cases.Watch, a notify.Approval, checked map[notify.Approval]error) {
+	err, done := checked[a]
+	if !done {
+		err = w.notifier.CheckApproval(ctx, a)
+		checked[a] = err
+		if err != nil && !errors.As(err, new(*notify.StaleApprovalError)) {
+			w.log.Warn("approval check failed; the watches keep their approval", "route", a.Route, "err", err)
+		}
+	}
+	var stale *notify.StaleApprovalError
+	if !errors.As(err, &stale) {
+		return
+	}
+	recorded, err := w.store.RefuseApproval(ctx, wa.ID, a.Route, a.RecipientVersion, stale.Code, w.clock.Now())
+	switch {
+	case err != nil:
+		w.log.Error("record the refused approval", "watch_id", wa.WatchID(), "err", err)
+	case recorded:
+		w.log.Warn("approval refused: the recipients changed after the test page; send a new test page and approve again",
+			"watch_id", wa.WatchID(), "route", a.Route, "error_code", stale.Code)
+	}
 }
 
 // reviewHolds runs the store's hold review and logs what it did.

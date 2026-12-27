@@ -90,6 +90,36 @@ func TestApprovedPageKeyLimit(t *testing.T) {
 	}
 }
 
+// A test page can name a route other than the primary one, so an operator
+// can approve the email recipients of case files while pages go to Slack.
+func TestTestPageOnNamedRoute(t *testing.T) {
+	h := newHarness(t, resendOK)
+	if h.cfg.Primary != ProviderSlack {
+		t.Fatalf("primary = %s, want slack", h.cfg.Primary)
+	}
+	status, resp := h.deliver([]byte(`{"kind": "test", "delivery_id": 17, "route": "resend"}`), "inst/test/17/primary")
+	if status != http.StatusOK || resp["route"] != "resend" || resp["recipient_version"] != h.svc.versions[ProviderResend] {
+		t.Fatalf("test page on route resend = %d %v", status, resp)
+	}
+	if calls := h.gateway.recorded(); len(calls) != 1 || !strings.HasSuffix(calls[0].path, "/emails") {
+		t.Errorf("gateway calls = %d, want one email", len(calls))
+	}
+	if status, resp := h.deliver([]byte(`{"kind": "test", "delivery_id": 18, "route": "pager"}`), "inst/test/18/primary"); status != http.StatusUnprocessableEntity ||
+		resp["error_code"] != "invalid_route" {
+		t.Errorf("unknown route = %d %v", status, resp)
+	}
+	h.cfg.Slack = nil
+	h.cfg.Primary = ProviderResend
+	h.restart()
+	if status, resp := h.deliver([]byte(`{"kind": "test", "delivery_id": 19, "route": "slack"}`), "inst/test/19/primary"); status != http.StatusConflict ||
+		resp["error_code"] != "route_not_configured" {
+		t.Errorf("route without a section = %d %v", status, resp)
+	}
+	if n := len(h.gateway.recorded()); n != 1 {
+		t.Errorf("gateway calls = %d, want 1", n)
+	}
+}
+
 func approvedExport(t *testing.T, route, version string) []byte {
 	return exportBody(t, func(m map[string]any) { m["route"], m["recipient_version"] = route, version })
 }

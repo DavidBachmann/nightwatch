@@ -62,7 +62,7 @@ func (w *Watchman) deliverDue(ctx context.Context) {
 func (w *Watchman) send(ctx context.Context, d cases.Delivery) (notify.Receipt, error) {
 	switch d.Kind {
 	case cases.KindTest:
-		return w.notifier.Deliver(ctx, d.Key(), notify.Message{Kind: notify.KindTest, DeliveryID: d.ID})
+		return w.notifier.Deliver(ctx, d.Key(), notify.Message{Kind: notify.KindTest, DeliveryID: d.ID, Route: d.ApprovedRoute})
 	case cases.KindNotice:
 		var ids []string
 		if err := json.Unmarshal(d.Payload, &ids); err != nil || len(ids) == 0 {
@@ -166,8 +166,15 @@ func (w *Watchman) deliver(ctx context.Context, d cases.Delivery) {
 	// delivery waits until an operator approves the current recipients.
 	case errors.As(sendErr, &stale) && d.NamesApproval():
 		if err = w.store.HoldDelivery(ctx, d, stale.Code, now); err == nil {
-			w.log.Warn(noun+" held: the notifier refused the approved recipients; send a new test page and enable the watch again",
+			w.log.Warn(noun+" held: the notifier refused the approved recipients; send a new test page and approve again",
 				append(attrs, "route", d.ApprovedRoute, "error_code", stale.Code)...)
+		}
+
+	// A test page for a route that the notifier does not have can never go
+	// out.
+	case errors.As(sendErr, &stale) && d.Kind == cases.KindTest:
+		if err = w.store.MarkFailed(ctx, d, sendErr.Error(), now); err == nil {
+			w.log.Warn("test page failed: the notifier does not have the route", append(attrs, "route", d.ApprovedRoute)...)
 		}
 
 	case d.Attempts >= w.retry.maxAttempts:

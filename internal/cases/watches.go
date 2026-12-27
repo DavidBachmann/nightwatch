@@ -23,18 +23,27 @@ var (
 	ErrNoTestPage = errors.New("enabling needs an accepted test page on the delivery route")
 )
 
-// The reasons why the outbox holds the pages of a watch. Each needs the
-// same next step: a new test page, then enabling the watch again.
+// The reasons why a watch does not page, or why the outbox holds pages or
+// case files of its cases.
 const (
-	// WarningRecipientsChanged: the notifier refused a page, because the
-	// recipients of the approved route changed after the test page.
+	// WarningRecipientsChanged: the notifier refused an approval, because
+	// the recipients of its route changed after the test page.
 	WarningRecipientsChanged = "recipients_changed"
-	// WarningRouteNotConfigured: the notifier refused a page, because the
-	// approved route is no longer in its config.
+	// WarningRouteNotConfigured: the notifier refused an approval, because
+	// its route is no longer in the notifier config.
 	WarningRouteNotConfigured = "route_not_configured"
 	// WarningNoRecipientVersion: the watch has no approved recipient
 	// version, because it was enabled before Watchman recorded them.
 	WarningNoRecipientVersion = "no_recipient_version"
+	// WarningCaseFilesUnapproved: case files wait, and no email test page
+	// approved their recipients for this watch.
+	WarningCaseFilesUnapproved = "case_files_unapproved"
+	// WarningCaseFilesRefused: case files wait, and the notifier refused
+	// the watch's case-file approval.
+	WarningCaseFilesRefused = "case_files_refused"
+	// WarningHeldBacklog: pages or case files from before the watch's
+	// current approval wait for an operator to release them.
+	WarningHeldBacklog = "held_backlog"
 )
 
 // WatchExistsError means that a connected watch already holds the rule.
@@ -88,6 +97,17 @@ type Watch struct {
 	// ApprovalRefused is the code with which the notifier refused a page
 	// under this approval, or "".
 	ApprovalRefused string
+	// FilesTestPageID, FilesVersion and FilesRefused are the case-file
+	// approval: the accepted test page on route resend that approved the
+	// recipients of the watch's case files, its recipient version and the
+	// code of a refusal. Enabling with a test page on route resend sets them
+	// too.
+	FilesTestPageID int64
+	FilesVersion    string
+	FilesRefused    string
+	// HeldSince is when the watch stopped paging because its approval was
+	// refused or missing. It is zero while the watch can page.
+	HeldSince time.Time
 	// LastInScopeAt is the completion time of the latest observation from
 	// the watch's app and environment, of any operation and outcome.
 	LastInScopeAt  time.Time
@@ -97,18 +117,20 @@ type Watch struct {
 	// conflicting observations in its scope, by its credential when it has
 	// one, that involve its operation. Only Watches sets them.
 	// PendingPages and PendingCaseFiles count the pages and case files of
-	// its cases that wait in the outbox. Watches and the watch actions set
-	// them.
+	// its cases that wait in the outbox, and HeldPages and HeldCaseFiles the
+	// ones among them that the outbox holds. Watches and the watch actions
+	// set them.
 	OpenCase         *WatchCase
 	Conflicts        int
 	PendingPages     int
 	PendingCaseFiles int
+	HeldPages        int
+	HeldCaseFiles    int
 }
 
-// PageHold returns why the outbox holds the watch's pages and case files,
-// or "" when they go out. A watch that was never enabled has no approval
-// and holds nothing: it never pages, and its case files go out as those of
-// every other case. heldWatchSQL is the same rule in SQL.
+// PageHold returns why the watch does not page, or "" when it can. A watch
+// that was never enabled has no approval and no page to hold.
+// heldWatchSQL is the same rule in SQL.
 func (w Watch) PageHold() string {
 	switch {
 	case w.ApprovalRefused != "":
@@ -119,12 +141,47 @@ func (w Watch) PageHold() string {
 	return ""
 }
 
-// DeliveryWarning returns PageHold while it matters: while the watch is
-// enabled, or while a page or case file of it waits. It reads the pending
-// counts, so only a watch from Watches has it.
+// FilesHold returns why the watch's case files cannot go by email, or ""
+// when its case-file approval is current.
+func (w Watch) FilesHold() string {
+	switch {
+	case w.FilesRefused != "":
+		return WarningCaseFilesRefused
+	case w.FilesVersion == "":
+		return WarningCaseFilesUnapproved
+	}
+	return ""
+}
+
+// Holds reports whether the outbox holds d, a delivery of a case of w.
+// heldDeliverySQL is the same rule in SQL.
+func (w Watch) Holds(d Delivery) bool {
+	if d.Status != DeliveryPending {
+		return false
+	}
+	switch d.Kind {
+	case KindPage:
+		return d.ApprovedVersion == "" || w.ApprovalRefused != "" || d.ApprovedVersion != w.ApprovedVersion
+	case KindExport:
+		return d.ApprovedVersion == "" || w.FilesRefused != "" || d.ApprovedVersion != w.FilesVersion
+	}
+	return false
+}
+
+// DeliveryWarning returns the most pressing reason why the watch does not
+// page or the outbox holds deliveries of its cases, or "". A page hold
+// counts while the watch is enabled or has held deliveries. It reads the
+// counts, so only a watch from Watches or a watch action has it.
 func (w Watch) DeliveryWarning() string {
-	if (w.Mode == WatchEnabled && w.Connected()) || w.PendingPages+w.PendingCaseFiles > 0 {
-		return w.PageHold()
+	held := w.HeldPages + w.HeldCaseFiles
+	if hold := w.PageHold(); hold != "" && (w.Mode == WatchEnabled && w.Connected() || held > 0) {
+		return hold
+	}
+	if hold := w.FilesHold(); hold != "" && w.HeldCaseFiles > 0 {
+		return hold
+	}
+	if held > 0 {
+		return WarningHeldBacklog
 	}
 	return ""
 }
@@ -168,16 +225,26 @@ type WatchChange struct {
 	// disconnect that the evaluation had not read yet. The change recorded
 	// them first, in the mode the watch had.
 	LateMatches int
-	// TestPage is the test page that allowed enabling. Only a change to
-	// enabled sets it.
+	// TestPage is the test page that allowed enabling, or that approved
+	// case files. Only those actions set it.
 	TestPage *Delivery
-	// Released counts the pages and case files of the watch's cases that
-	// wait in the outbox when an enabling records an approval. They go out
-	// under that approval, to its recipients.
+	// Released counts the held pages and case files that a release sent on
+	// under the watch's current approvals.
 	Released int
 	// Cancelled counts the held pages and case files that a disconnect
 	// cancelled, because no approval can release them any more.
 	Cancelled int
+	// Recovery is set when an enabling ends a time without paging.
+	Recovery *Recovery
+}
+
+// Recovery describes the time without paging that an enabling ended.
+type Recovery struct {
+	// HeldSince is when the watch stopped paging.
+	HeldSince time.Time
+	// TestPages counts the test pages that operators sent for the watch
+	// since then. With the enabling, they are the recovery actions.
+	TestPages int
 }
 
 // Approval is what an operator approves when enabling a watch: the
@@ -191,22 +258,23 @@ type Approval struct {
 
 const watchColumns = `id, source, service, environment, operation, credential_ref, mapping_version, mode, start_after,
 	pages_after, created_by, created_at, test_page_id, enabled_test_page_id, enabled_by, enabled_at, last_in_scope_at,
-	disconnected_by, disconnected_at, approved_route, approved_version, approval_refused`
+	disconnected_by, disconnected_at, approved_route, approved_version, approval_refused, files_test_page_id,
+	files_version, files_refused, held_since`
 
 func scanWatch(row scanner) (Watch, error) {
 	var (
-		w                                             Watch
-		mode, created, enabled, inScope, disconnected string
-		testPage, enabledTestPage                     sql.NullInt64
+		w                                                        Watch
+		mode, created, enabled, inScope, disconnected, heldSince string
+		testPage, enabledTestPage, filesTestPage                 sql.NullInt64
 	)
 	if err := row.Scan(&w.ID, &w.Rule.Source, &w.Rule.Service, &w.Rule.Environment, &w.Rule.Operation,
 		&w.Rule.CredentialRef, &w.MappingVersion, &mode, &w.StartAfter, &w.PagesAfter, &w.CreatedBy, &created, &testPage,
 		&enabledTestPage, &w.EnabledBy, &enabled, &inScope, &w.DisconnectedBy, &disconnected, &w.ApprovedRoute,
-		&w.ApprovedVersion, &w.ApprovalRefused); err != nil {
+		&w.ApprovedVersion, &w.ApprovalRefused, &filesTestPage, &w.FilesVersion, &w.FilesRefused, &heldSince); err != nil {
 		return Watch{}, err
 	}
 	w.Mode = WatchMode(mode)
-	w.TestPageID, w.EnabledTestPageID = testPage.Int64, enabledTestPage.Int64
+	w.TestPageID, w.EnabledTestPageID, w.FilesTestPageID = testPage.Int64, enabledTestPage.Int64, filesTestPage.Int64
 	for _, f := range []struct {
 		from string
 		to   *time.Time
@@ -215,6 +283,7 @@ func scanWatch(row scanner) (Watch, error) {
 		{enabled, &w.EnabledAt},
 		{inScope, &w.LastInScopeAt},
 		{disconnected, &w.DisconnectedAt},
+		{heldSince, &w.HeldSince},
 	} {
 		if f.from == "" {
 			continue
@@ -289,22 +358,69 @@ func (s *Store) Watches(ctx context.Context) ([]Watch, error) {
 		).Scan(&w.Conflicts); err != nil {
 			return nil, fmt.Errorf("count the conflicts of %s: %w", w.WatchID(), err)
 		}
-		if w.PendingPages, w.PendingCaseFiles, err = pendingWatchDeliveries(ctx, s.db, w.ID); err != nil {
+		if err := countWatchDeliveries(ctx, s.db, w); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
 }
 
-// pendingWatchDeliveries counts the pages and the case files of the watch's
-// cases that wait in the outbox.
-func pendingWatchDeliveries(ctx context.Context, q querier, id int64) (pages, caseFiles int, err error) {
-	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE kind = 'page'), COUNT(*) FILTER (WHERE kind = 'export')
+// countWatchDeliveries sets the counts of the pages and case files of the
+// watch's cases that wait in the outbox, and of the held ones among them.
+func countWatchDeliveries(ctx context.Context, q querier, w *Watch) error {
+	if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FILTER (WHERE kind = 'page'), COUNT(*) FILTER (WHERE kind = 'export'),
+			COUNT(*) FILTER (WHERE kind = 'page' AND `+heldDeliverySQL+`),
+			COUNT(*) FILTER (WHERE kind = 'export' AND `+heldDeliverySQL+`)
 		FROM deliveries WHERE status = 'pending' AND incident_id IN (SELECT id FROM incidents WHERE watch_id = ?)`,
-		id).Scan(&pages, &caseFiles); err != nil {
-		return 0, 0, fmt.Errorf("count the pending deliveries of %s: %w", WatchID(id), err)
+		w.ID).Scan(&w.PendingPages, &w.PendingCaseFiles, &w.HeldPages, &w.HeldCaseFiles); err != nil {
+		return fmt.Errorf("count the pending deliveries of %s: %w", w.WatchID(), err)
 	}
-	return pages, caseFiles, nil
+	return nil
+}
+
+// refuseVersion records that the notifier refused version on route, for
+// the approvals of watch id that hold it: the page approval, and on route
+// resend the case-file approval. A refused page approval also starts the
+// time without paging. It audits each new refusal with what, and reports
+// which approvals got a new refusal.
+func refuseVersion(ctx context.Context, tx *sql.Tx, id int64, route, version, code, what string, now time.Time) (page, files bool, err error) {
+	if version == "" {
+		return false, false, nil
+	}
+	r, err := tx.ExecContext(ctx, `UPDATE watches SET approval_refused = ?, updated_at = ?,
+			held_since = CASE WHEN held_since = '' THEN ? ELSE held_since END
+		WHERE id = ? AND approved_route = ? AND approved_version = ? AND approval_refused = ''`,
+		code, formatTime(now), formatTime(now), id, route, version)
+	if err != nil {
+		return false, false, fmt.Errorf("record the refusal on %s: %w", WatchID(id), err)
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return false, false, fmt.Errorf("record the refusal on %s: %w", WatchID(id), err)
+	}
+	if page = n == 1; page {
+		if err := appendAudit(ctx, tx, now, AuditWatchApprovalRefused, WatchID(id),
+			fmt.Sprintf("%s: the page approval on route %s is refused with %s", what, route, code)); err != nil {
+			return false, false, err
+		}
+	}
+	if route != ExportRoute {
+		return page, false, nil
+	}
+	if r, err = tx.ExecContext(ctx, `UPDATE watches SET files_refused = ?, updated_at = ?
+		WHERE id = ? AND files_version = ? AND files_refused = ''`, code, formatTime(now), id, version); err != nil {
+		return false, false, fmt.Errorf("record the refusal on %s: %w", WatchID(id), err)
+	}
+	if n, err = r.RowsAffected(); err != nil {
+		return false, false, fmt.Errorf("record the refusal on %s: %w", WatchID(id), err)
+	}
+	if files = n == 1; files {
+		if err := appendAudit(ctx, tx, now, AuditWatchApprovalRefused, WatchID(id),
+			fmt.Sprintf("%s: the case-file approval is refused with %s", what, code)); err != nil {
+			return false, false, err
+		}
+	}
+	return page, files, nil
 }
 
 // cancelHeldDeliveries cancels the held pages and case files of a
@@ -428,7 +544,8 @@ type HoldReview struct {
 	Notice *Delivery
 }
 
-// ReviewHolds cancels the held deliveries of disconnected watches and
+// ReviewHolds cancels the held deliveries of disconnected watches, starts
+// the time without paging of a watch from before recipient versions, and
 // queues a notice when a watch newly needs a new test page. Watchman runs it
 // at start, which covers watches from before recipient versions, and after
 // each approval check.
@@ -439,6 +556,10 @@ func (s *Store) ReviewHolds(ctx context.Context, now time.Time) (HoldReview, err
 		if r.Cancelled, err = s.cancelHeldDeliveries(ctx, tx, 0, now); err != nil {
 			return err
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE watches AS w SET held_since = ?
+			WHERE w.held_since = '' AND w.disconnected_at = '' AND `+heldWatchSQL, formatTime(now)); err != nil {
+			return fmt.Errorf("start the time without paging: %w", err)
+		}
 		r.Notice, err = s.queueHoldNotice(ctx, tx, now)
 		return err
 	})
@@ -448,36 +569,26 @@ func (s *Store) ReviewHolds(ctx context.Context, now time.Time) (HoldReview, err
 	return r, nil
 }
 
-// RefuseApproval records that the notifier's check refused the approval of
-// the watch with code, before any delivery tried it. It does nothing when the
-// watch has another approval by now, or a refusal already. It reports
-// whether it recorded the refusal. A recorded refusal holds the watch's
-// deliveries and queues a notice.
+// RefuseApproval records that the notifier's check refused version on route
+// with code, before any delivery tried it. The page approval and the
+// case-file approval of the watch that hold the version get the refusal;
+// an approval that differs by now, or has a refusal already, stays as it
+// is. It reports whether it recorded a refusal. A refused page approval
+// queues a notice.
 func (s *Store) RefuseApproval(ctx context.Context, id int64, route, version, code string, now time.Time) (bool, error) {
 	if code != WarningRecipientsChanged && code != WarningRouteNotConfigured {
 		return false, fmt.Errorf("refuse the approval of %s: unknown refusal %q", WatchID(id), code)
 	}
 	var recorded bool
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		r, err := tx.ExecContext(ctx, `UPDATE watches SET approval_refused = ?, updated_at = ?
-			WHERE id = ? AND approved_route = ? AND approved_version = ? AND approved_version <> ''
-				AND approval_refused = '' AND disconnected_at = ''`,
-			code, formatTime(now), id, route, version)
+		page, files, err := refuseVersion(ctx, tx, id, route, version, code, "the notifier's check", now)
 		if err != nil {
-			return fmt.Errorf("record the refusal on %s: %w", WatchID(id), err)
-		}
-		n, err := r.RowsAffected()
-		if err != nil {
-			return fmt.Errorf("record the refusal on %s: %w", WatchID(id), err)
-		}
-		if recorded = n == 1; !recorded {
-			return nil
-		}
-		if err := appendAudit(ctx, tx, now, AuditWatchApprovalRefused, WatchID(id),
-			fmt.Sprintf("the notifier's check refused the approval on route %s: %s", route, code)); err != nil {
 			return err
 		}
-		_, err = s.queueHoldNotice(ctx, tx, now)
+		recorded = page || files
+		if page {
+			_, err = s.queueHoldNotice(ctx, tx, now)
+		}
 		return err
 	})
 	if err != nil {
@@ -535,7 +646,9 @@ func callerText(r detect.Watch) string {
 
 // QueueWatchTestPage queues a test page through the outbox, as
 // QueueTestPage does, and records it as the watch's latest test page.
-func (s *Store) QueueWatchTestPage(ctx context.Context, id int64, actor string, now time.Time) (Watch, Delivery, error) {
+// route names the notifier route to test, or "" for the primary route. A
+// test page on ExportRoute can approve the watch's case files.
+func (s *Store) QueueWatchTestPage(ctx context.Context, id int64, route, actor string, now time.Time) (Watch, Delivery, error) {
 	var (
 		w Watch
 		d Delivery
@@ -548,7 +661,7 @@ func (s *Store) QueueWatchTestPage(ctx context.Context, id int64, actor string, 
 		if !w.Connected() {
 			return ErrWatchDisconnected
 		}
-		if d, err = s.queueTestPage(ctx, tx, now); err != nil {
+		if d, err = s.queueTestPage(ctx, tx, route, now); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE watches SET test_page_id = ?, updated_at = ? WHERE id = ?`,
@@ -556,8 +669,12 @@ func (s *Store) QueueWatchTestPage(ctx context.Context, id int64, actor string, 
 			return fmt.Errorf("record the test page of %s: %w", w.WatchID(), err)
 		}
 		w.TestPageID = d.ID
+		notifierRoute := route
+		if notifierRoute == "" {
+			notifierRoute = "the primary route"
+		}
 		return appendAuditAs(ctx, tx, now, actor, AuditWatchTestPage, w.WatchID(),
-			fmt.Sprintf("test page %d on route %s", d.ID, d.Destination))
+			fmt.Sprintf("test page %d on route %s, notifier route %s", d.ID, d.Destination, notifierRoute))
 	})
 	if err != nil {
 		return Watch{}, Delivery{}, err
@@ -578,7 +695,7 @@ func (s *Store) SetWatchMode(ctx context.Context, id int64, mode WatchMode, acto
 	default:
 		return WatchChange{}, fmt.Errorf("unknown watch mode %q", mode)
 	}
-	return s.changeWatchMode(ctx, id, mode, Approval{}, actor, now)
+	return s.changeWatchMode(ctx, id, mode, Approval{}, false, actor, now)
 }
 
 // WatchApproval returns what enabling the watch would approve: its latest
@@ -608,16 +725,162 @@ func (s *Store) WatchApproval(ctx context.Context, id int64) (Approval, error) {
 // EnableWatch enables a connected watch with a, the approval from
 // WatchApproval that the notifier confirmed. Only a match stored after the
 // change to enabled may page. Enabling an enabled watch again replaces its
-// approval and releases the pages that the outbox held, so they go out to
-// the newly approved recipients. EnableWatch refuses when the watch's
-// latest test page is no longer the one in a.
-func (s *Store) EnableWatch(ctx context.Context, id int64, a Approval, actor string, now time.Time) (WatchChange, error) {
-	return s.changeWatchMode(ctx, id, WatchEnabled, a, actor, now)
+// approval. An approval on ExportRoute also approves the watch's case
+// files. Pages and case files from before the approval stay private,
+// unless release is true: then they go out under it, as ReleaseHeld sends
+// them. EnableWatch refuses when the watch's latest test page is no longer
+// the one in a.
+func (s *Store) EnableWatch(ctx context.Context, id int64, a Approval, release bool, actor string, now time.Time) (WatchChange, error) {
+	return s.changeWatchMode(ctx, id, WatchEnabled, a, release, actor, now)
+}
+
+// CaseFilesApproval returns what approving the watch's case files would
+// approve: its latest test page, when it went to ExportRoute and the
+// provider accepted it with a recipient version. Watchman asks the notifier
+// whether that version is still current, and then calls ApproveCaseFiles.
+func (s *Store) CaseFilesApproval(ctx context.Context, id int64) (Approval, error) {
+	a, err := s.WatchApproval(ctx, id)
+	if err != nil {
+		return Approval{}, err
+	}
+	if a.Route != ExportRoute {
+		return Approval{}, fmt.Errorf("%w: test page %d went to route %s; case files need a test page on route %s",
+			ErrNoTestPage, a.TestPageID, a.Route, ExportRoute)
+	}
+	return a, nil
+}
+
+// ApproveCaseFiles records a, the approval from CaseFilesApproval that the
+// notifier confirmed, as the watch's case-file approval, in any mode. Case
+// files from before it stay private, unless release is true. The watch's
+// paging does not change.
+func (s *Store) ApproveCaseFiles(ctx context.Context, id int64, a Approval, release bool, actor string, now time.Time) (WatchChange, error) {
+	var c WatchChange
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		w, err := watchByID(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if !w.Connected() {
+			return ErrWatchDisconnected
+		}
+		c.Previous = w.Mode
+		tp, err := s.confirmedTestPage(ctx, tx, w, a)
+		if err != nil {
+			return err
+		}
+		if tp.Route != ExportRoute {
+			return fmt.Errorf("%w: test page %d went to route %s; case files need a test page on route %s",
+				ErrNoTestPage, tp.ID, tp.Route, ExportRoute)
+		}
+		c.TestPage = &tp
+		if w.FilesTestPageID != tp.ID || w.FilesVersion != tp.RecipientVersion || w.FilesRefused != "" {
+			c.Changed = true
+			if _, err := tx.ExecContext(ctx, `UPDATE watches SET files_test_page_id = ?, files_version = ?, files_refused = '',
+				updated_at = ? WHERE id = ?`, tp.ID, tp.RecipientVersion, formatTime(now), id); err != nil {
+				return fmt.Errorf("approve the case files of %s: %w", w.WatchID(), err)
+			}
+			if err := appendAuditAs(ctx, tx, now, actor, AuditWatchCaseFiles, w.WatchID(),
+				fmt.Sprintf("case files approved with test page %d accepted by %s on route %s", tp.ID, tp.Provider, tp.Route)); err != nil {
+				return err
+			}
+		}
+		if release {
+			if c.Released, err = s.releaseHeld(ctx, tx, id, actor, now); err != nil {
+				return err
+			}
+			c.Changed = c.Changed || c.Released > 0
+		}
+		return s.fillWatchChange(ctx, tx, id, &c)
+	})
+	if err != nil {
+		return WatchChange{}, err
+	}
+	return c, nil
+}
+
+// ReleaseHeld sends the watch's held pages and case files on under its
+// current approvals: a page under the page approval, a case file under the
+// case-file approval. A delivery whose approval is missing or refused stays
+// held. It does not check with the notifier, which refuses a stale
+// approval anyway.
+func (s *Store) ReleaseHeld(ctx context.Context, id int64, actor string, now time.Time) (WatchChange, error) {
+	var c WatchChange
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		w, err := watchByID(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if !w.Connected() {
+			return ErrWatchDisconnected
+		}
+		c.Previous = w.Mode
+		if c.Released, err = s.releaseHeld(ctx, tx, id, actor, now); err != nil {
+			return err
+		}
+		c.Changed = c.Released > 0
+		return s.fillWatchChange(ctx, tx, id, &c)
+	})
+	if err != nil {
+		return WatchChange{}, err
+	}
+	return c, nil
+}
+
+// releaseHeld gives the held deliveries of the watch's cases its current,
+// unrefused approval of their kind, and audits each. It returns how many it
+// released.
+func (s *Store) releaseHeld(ctx context.Context, tx *sql.Tx, id int64, actor string, now time.Time) (int, error) {
+	w, err := watchByID(ctx, tx, id)
+	if err != nil {
+		return 0, err
+	}
+	held, err := s.queryDeliveries(ctx, tx, `SELECT `+deliveryColumns+` FROM deliveries
+		WHERE status = 'pending' AND `+heldDeliverySQL+` AND incident_id IN (SELECT id FROM incidents WHERE watch_id = ?)
+		ORDER BY id`, id)
+	if err != nil {
+		return 0, err
+	}
+	released := 0
+	for _, d := range held {
+		route, version := w.ApprovedRoute, w.ApprovedVersion
+		ok := w.PageHold() == "" && version != ""
+		if d.Kind == KindExport {
+			route, version, ok = ExportRoute, w.FilesVersion, w.FilesHold() == ""
+		}
+		if !ok {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE deliveries SET approved_route = ?, approved_version = ?, next_try = ?,
+			updated_at = ? WHERE id = ? AND status = 'pending'`, route, version, formatTime(now), formatTime(now), d.ID); err != nil {
+			return 0, fmt.Errorf("release delivery %s: %w", d.Key(), err)
+		}
+		if err := appendAuditAs(ctx, tx, now, actor, AuditDeliveryReleased, d.Key(),
+			fmt.Sprintf("released under the current approval of %s on route %s", WatchID(id), route)); err != nil {
+			return 0, err
+		}
+		released++
+	}
+	return released, nil
+}
+
+// confirmedTestPage returns the watch's latest accepted test page when it
+// is still the one in a, which the notifier confirmed.
+func (s *Store) confirmedTestPage(ctx context.Context, tx *sql.Tx, w Watch, a Approval) (Delivery, error) {
+	tp, err := s.acceptedTestPage(ctx, tx, w)
+	if err != nil {
+		return Delivery{}, err
+	}
+	if tp.ID != a.TestPageID || tp.Route != a.Route || tp.RecipientVersion != a.RecipientVersion {
+		return Delivery{}, fmt.Errorf("%w: test page %d replaced test page %d while the notifier checked it; try again",
+			ErrNoTestPage, tp.ID, a.TestPageID)
+	}
+	return tp, nil
 }
 
 // changeWatchMode moves the watch to mode. For WatchEnabled, approved is
-// the approval to record.
-func (s *Store) changeWatchMode(ctx context.Context, id int64, mode WatchMode, approved Approval, actor string, now time.Time) (WatchChange, error) {
+// the approval to record, and release sends held deliveries on under it.
+func (s *Store) changeWatchMode(ctx context.Context, id int64, mode WatchMode, approved Approval, release bool, actor string, now time.Time) (WatchChange, error) {
 	var c WatchChange
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		w, err := watchByID(ctx, tx, id)
@@ -630,17 +893,19 @@ func (s *Store) changeWatchMode(ctx context.Context, id int64, mode WatchMode, a
 		c.Previous = w.Mode
 		var tp Delivery
 		if mode == WatchEnabled {
-			if tp, err = s.acceptedTestPage(ctx, tx, w); err != nil {
+			if tp, err = s.confirmedTestPage(ctx, tx, w, approved); err != nil {
 				return err
-			}
-			if tp.ID != approved.TestPageID || tp.Route != approved.Route || tp.RecipientVersion != approved.RecipientVersion {
-				return fmt.Errorf("%w: test page %d replaced test page %d while the notifier checked it; enable again",
-					ErrNoTestPage, tp.ID, approved.TestPageID)
 			}
 		}
 		renew := mode == WatchEnabled && w.Mode == WatchEnabled && (w.EnabledTestPageID != tp.ID ||
 			w.ApprovedRoute != tp.Route || w.ApprovedVersion != tp.RecipientVersion || w.ApprovalRefused != "")
 		if w.Mode == mode && !renew {
+			if release {
+				if c.Released, err = s.releaseHeld(ctx, tx, id, actor, now); err != nil {
+					return err
+				}
+				c.Changed = c.Released > 0
+			}
 			return s.fillWatchChange(ctx, tx, id, &c)
 		}
 		c.Changed = true
@@ -669,26 +934,38 @@ func (s *Store) changeWatchMode(ctx context.Context, id int64, mode WatchMode, a
 			}
 		}
 		if mode == WatchEnabled {
-			// Every pending delivery goes out under the new approval, also one
-			// that an attempt holds now and that the notifier refuses later.
-			pages, caseFiles, err := pendingWatchDeliveries(ctx, tx, id)
-			if err != nil {
-				return err
-			}
-			c.Released = pages + caseFiles
 			c.TestPage = &tp
 			result += fmt.Sprintf(", test page %d accepted by %s on route %s", tp.ID, tp.Provider, tp.Route)
-			if c.Released > 0 {
-				result += fmt.Sprintf(", %d pending pages and case files go out under it", c.Released)
+			if w.PageHold() != "" && !w.HeldSince.IsZero() {
+				c.Recovery = &Recovery{HeldSince: w.HeldSince}
+				if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit WHERE action = ? AND target = ? AND at > ?`,
+					AuditWatchTestPage, w.WatchID(), formatTime(w.HeldSince)).Scan(&c.Recovery.TestPages); err != nil {
+					return fmt.Errorf("count the test pages of %s: %w", w.WatchID(), err)
+				}
+				result += fmt.Sprintf(", paging was off since %s, %d test pages sent since then",
+					formatTime(w.HeldSince), c.Recovery.TestPages)
 			}
 			if _, err := tx.ExecContext(ctx, `UPDATE watches SET enabled_test_page_id = ?, enabled_by = ?, enabled_at = ?,
-				approved_route = ?, approved_version = ?, approval_refused = '', hold_noticed = '', updated_at = ? WHERE id = ?`,
+				approved_route = ?, approved_version = ?, approval_refused = '', hold_noticed = '', held_since = '',
+				updated_at = ? WHERE id = ?`,
 				tp.ID, actor, formatTime(now), tp.Route, tp.RecipientVersion, formatTime(now), id); err != nil {
 				return fmt.Errorf("enable %s: %w", w.WatchID(), err)
+			}
+			if tp.Route == ExportRoute {
+				if _, err := tx.ExecContext(ctx, `UPDATE watches SET files_test_page_id = ?, files_version = ?, files_refused = ''
+					WHERE id = ?`, tp.ID, tp.RecipientVersion, id); err != nil {
+					return fmt.Errorf("approve the case files of %s: %w", w.WatchID(), err)
+				}
+				result += ", which approves case files too"
 			}
 		}
 		if err := appendAuditAs(ctx, tx, now, actor, AuditWatchMode, w.WatchID(), result); err != nil {
 			return err
+		}
+		if mode == WatchEnabled && release {
+			if c.Released, err = s.releaseHeld(ctx, tx, id, actor, now); err != nil {
+				return err
+			}
 		}
 		return s.fillWatchChange(ctx, tx, id, &c)
 	})
@@ -784,7 +1061,7 @@ func (s *Store) fillWatchChange(ctx context.Context, tx *sql.Tx, id int64, c *Wa
 	if err := rows.Err(); err != nil {
 		return fmt.Errorf("query the cases of %s: %w", c.Watch.WatchID(), err)
 	}
-	if c.Watch.PendingPages, c.Watch.PendingCaseFiles, err = pendingWatchDeliveries(ctx, tx, id); err != nil {
+	if err := countWatchDeliveries(ctx, tx, &c.Watch); err != nil {
 		return err
 	}
 	c.PendingPages = c.Watch.PendingPages
@@ -1196,11 +1473,13 @@ func (s *Store) recordWatchMatches(ctx context.Context, tx *sql.Tx, w Watch, mat
 				inc.Severity = detect.Critical
 			}
 			if err := s.queueDelivery(ctx, tx, inc, queuedDelivery{
-				kind:        KindPage,
-				destination: s.opts.Destination,
-				severity:    detect.Critical,
-				symptom:     watchSymptom(w, inc),
-				observedAt:  inc.LastSeen,
+				kind:            KindPage,
+				destination:     s.opts.Destination,
+				severity:        detect.Critical,
+				symptom:         watchSymptom(w, inc),
+				observedAt:      inc.LastSeen,
+				approvedRoute:   w.ApprovedRoute,
+				approvedVersion: w.ApprovedVersion,
 			}, now); err != nil {
 				return WatchResult{}, err
 			}

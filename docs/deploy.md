@@ -215,22 +215,33 @@ Send a test page with `nightwatch watch test W-1`, and wait for the receipt. The
 
 Your consent covers only the recipients that the test page reached. If you change them in the notifier config, such as the Resend `to` list or the Slack channel, the notifier refuses the watch's pages and sends nothing. The page waits, and the watch shows a delivery warning until you send a new test page and enable the watch again.
 
+When you enable again and pages or case files wait, `nightwatch watch enable` shows them and asks whether they go to the new recipients too. Answer no, or pass `-keep-private`, to resume future pages only: what waits stays private, and the watch shows it. `nightwatch watch release W-1` sends it later. Pass `-release` to send it now. Without a backlog, enabling asks nothing.
+
 Watchman asks the notifier every 10 minutes whether the tested recipients are still the configured ones, so the warning shows in `nightwatch watch list` and `nightwatch coverage` before any match. When a watch needs a new test page, Watchman sends one notice through the primary route. The notice holds no case data: it names the watches and the two commands that recover them. Watchman sends it again only when another watch needs a new test page.
 
-The case file of a watch case follows the same consent when the test page went by email: it waits with the page and goes to the new recipients after the new test page. When the test page went to Slack, or the watch was never enabled, the case file still goes to the Resend recipients, as for every other case. The pages of the built-in alert rules need no test page, so they keep going to the primary route, as before.
+A case file holds more than a page, so the case file of a watch case goes by email only to recipients approved for it. A test page that went by email approves them when you enable the watch. When the watch pages through Slack, or only observes, approve the email recipients on their own:
 
-`nightwatch watch pause W-1` stops matching, and `nightwatch watch disconnect W-1` stops the watch for good. Matches stored before the change still count in the mode the watch had. Both commands print what stopped and what data stays. A disconnect cancels the pages that wait for a new test page, because a disconnected watch cannot get one. `nightwatch watch list` shows each watch, the other alert rules and the evaluation progress.
+```sh
+nightwatch watch test W-1 -route resend
+nightwatch watch case-files W-1
+```
+
+Until then, and after the Resend recipients change, the watch's case files stay private, and the watch shows them. The pages and case files of the built-in alert rules need no test page, so they keep going to the configured recipients, as before.
+
+`nightwatch watch pause W-1` stops matching, and `nightwatch watch disconnect W-1` stops the watch for good. Matches stored before the change still count in the mode the watch had. Both commands print what stopped and what data stays. A disconnect cancels the pages and case files that wait, because a disconnected watch cannot get a new approval. `nightwatch watch list` shows each watch, the other alert rules and the evaluation progress.
 
 ### Upgrade to recipient-checked watches
 
-Before you upgrade, run `nightwatch watch list` and note every enabled watch. A watch that you enabled before this version has no record of which recipients its test page reached, so after the upgrade it does not page. Its pages wait, the watch shows a delivery warning, and Watchman sends one notice. The notifier must update before Watchman, because a new Watchman cannot enable a watch through an older notifier. `nightwatch setup` installs both Sprites before it deploys the apps, so it keeps this order for you. Then send a new test page and enable each watch again:
+A watch that you enabled before this version has no record of which recipients its test page reached, so after the upgrade it does not page. Before the cutover, run `nightwatch watch list` with the new CLI against the running Watchman. It lists the enabled watches without recorded recipients, and it counts the commands that recover them: two per watch.
+
+The notifier must update before Watchman, because a new Watchman cannot enable a watch through an older notifier. `nightwatch setup` installs both Sprites before it deploys the apps, so it keeps this order for you. After the cutover, each listed watch shows a delivery warning, and Watchman sends one notice. Send a new test page and enable each watch again:
 
 ```sh
 nightwatch watch test W-1
 nightwatch watch enable W-1
 ```
 
-The built-in alert rules keep paging during the upgrade.
+Paging for a watch stays off from the start of the new Watchman until its enabling. The enable receipt shows how long that was and how many recovery actions it took. Do this right after the cutover to keep the gap short. The built-in alert rules keep paging during the upgrade. A watch that pages through Slack also needs the case-file approval above before its case files go by email.
 
 The notifier keeps the key of the recipient versions in `recipient-key` in its state directory. A key file with the wrong size stops the notifier at start. To recover, delete the file and start the notifier again: it writes a new key, every recipient version changes, and every enabled watch needs a new test page.
 

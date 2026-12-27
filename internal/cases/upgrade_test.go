@@ -113,8 +113,8 @@ func checkUpgraded(t *testing.T, path, before string, watches int) {
 			t.Fatalf("open %d: %v", open+1, err)
 		}
 		var version int
-		if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 8 {
-			t.Errorf("open %d: version %d, %v; want 8", open+1, version, err)
+		if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 9 {
+			t.Errorf("open %d: version %d, %v; want 9", open+1, version, err)
 		}
 		if after := legacyRows(t, s.db); after != before {
 			t.Errorf("open %d: the case or its receipt changed:\nbefore %s\nafter  %s", open+1, before, after)
@@ -232,8 +232,17 @@ func TestUpgradeHoldsWatchEnabledWithoutVersion(t *testing.T) {
 	if _, err := tryEnable(s, 1, "jon", minute); !errors.Is(err, ErrNoTestPage) || !strings.Contains(err.Error(), "test page 1") {
 		t.Errorf("enable with the old test page: %v", err)
 	}
+	// Watchman starts: the review starts the time without paging and queues
+	// the notice.
+	if r, err := s.ReviewHolds(ctx, minute); err != nil || r.Notice == nil {
+		t.Fatalf("ReviewHolds() = %+v, %v; want a notice", r, err)
+	}
+	sendNotices(t, s, minute)
+	if w := watchFromList(t, s, 1); !w.HeldSince.Equal(minute) {
+		t.Errorf("held since %v, want %v", w.HeldSince, minute)
+	}
 
-	_, tp, err := s.QueueWatchTestPage(ctx, 1, "jon", minute)
+	_, tp, err := s.QueueWatchTestPage(ctx, 1, "", "jon", minute.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,9 +254,10 @@ func TestUpgradeHoldsWatchEnabledWithoutVersion(t *testing.T) {
 		minute.Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	c, err := tryEnable(s, 1, "jon", minute.Add(time.Hour))
-	if err != nil || c.Released != 1 || c.Watch.ApprovedVersion != testedVersion {
-		t.Fatalf("enable with the new test page = %+v, %v", c, err)
+	c := enableReleasing(t, s, 1, "jon", minute.Add(time.Hour))
+	if c.Released != 1 || c.Watch.ApprovedVersion != testedVersion || c.Recovery == nil ||
+		!c.Recovery.HeldSince.Equal(minute) || c.Recovery.TestPages != 1 || !c.Watch.HeldSince.IsZero() {
+		t.Fatalf("enable with the new test page = %+v, recovery %+v", c, c.Recovery)
 	}
 	d, ok, err = s.ClaimDelivery(ctx, minute.Add(time.Hour), time.Minute)
 	if err != nil || !ok || d.ID != 2 || d.ApprovedRoute != "resend" || d.ApprovedVersion != testedVersion {
@@ -255,9 +265,78 @@ func TestUpgradeHoldsWatchEnabledWithoutVersion(t *testing.T) {
 	}
 }
 
+// Pending deliveries from version 8 take their watch's approval. A watch
+// approved on route resend covers its case files, and a watch approved on
+// route slack does not, so its case file stays private.
+func TestUpgradeFromVersion8StampsPendingDeliveries(t *testing.T) {
+	path, db := legacyDatabase(t, 8)
+	at := formatTime(minute)
+	for _, q := range []string{
+		`INSERT INTO deliveries (id, incident_id, update_no, destination, status, severity, symptom, observed_at, case_link,
+			attempts, next_try, provider, provider_ref, created_at, updated_at, kind, route, recipient_version)
+			VALUES (1, NULL, 1, 'primary', 'accepted', '', 'test', ?, '', 1, ?, 'resend', 're_1', ?, ?, 'test', 'resend',
+				'0123456789abcdef0123456789abcdef'),
+			(2, NULL, 1, 'primary', 'accepted', '', 'test', ?, '', 1, ?, 'slack', 'ts_1', ?, ?, 'test', 'slack',
+				'5ac05ac05ac05ac05ac05ac05ac05ac0')`,
+		`INSERT INTO watches (id, source, service, environment, operation, credential_ref, outcome, mapping_version, mode,
+			start_after, created_by, created_at, test_page_id, enabled_test_page_id, enabled_by, enabled_at, updated_at,
+			approved_route, approved_version)
+			VALUES (1, 'fictionalco-api', 'fictionalco-api', 'production', 'GET /v1/a', 'int_7f3a', 'success', 1, 'enabled', 0,
+				'jon', ?, 1, 1, 'jon', ?, ?, 'resend', '0123456789abcdef0123456789abcdef'),
+			(2, 'fictionalco-api', 'fictionalco-api', 'production', 'GET /v1/b', 'int_7f3a', 'success', 1, 'enabled', 0,
+				'jon', ?, 2, 2, 'jon', ?, ?, 'slack', '5ac05ac05ac05ac05ac05ac05ac05ac0')`,
+		`INSERT INTO incidents (id, service, environment, integration_ref, credential_ref, signal, severity, state, first_seen,
+			last_seen, opened_at, updated_at, watch_id, watch_matches)
+			VALUES (42, 'fictionalco-api', 'production', '', 'int_7f3a', 'watch_match', 'critical', 'resolved', ?, ?, ?, ?, 1, 1),
+			(43, 'fictionalco-api', 'production', '', 'int_7f3a', 'watch_match', 'critical', 'resolved', ?, ?, ?, ?, 2, 1)`,
+		`INSERT INTO deliveries (id, incident_id, update_no, destination, status, severity, symptom, observed_at, case_link,
+			attempts, next_try, created_at, updated_at, kind)
+			VALUES (3, 42, 1, 'primary', 'pending', 'critical', 'Watch W-1: 1 match.', ?, 'https://x/NW-42', 0, ?, ?, ?, 'page'),
+			(4, 42, 2, 'email', 'pending', 'critical', 'Case file of NW-42', ?, 'https://x/NW-42', 0, ?, ?, ?, 'export'),
+			(5, 43, 1, 'email', 'pending', 'critical', 'Case file of NW-43', ?, 'https://x/NW-43', 0, ?, ?, ?, 'export')`,
+	} {
+		args := make([]any, strings.Count(q, "?"))
+		for i := range args {
+			args[i] = at
+		}
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	s, err := Open(ctx, path, demo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if w := watchFromList(t, s, 1); w.FilesVersion != testedVersion || w.FilesTestPageID != 1 || w.DeliveryWarning() != "" {
+		t.Errorf("resend watch = %+v, want its case files approved", w)
+	}
+	if w := watchFromList(t, s, 2); w.FilesVersion != "" || w.HeldCaseFiles != 1 || w.DeliveryWarning() != WarningCaseFilesUnapproved {
+		t.Errorf("slack watch = %+v, warning %q", w, w.DeliveryWarning())
+	}
+	var claimed []int64
+	for {
+		d, ok, err := s.ClaimDelivery(ctx, minute.Add(time.Hour), time.Minute)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ok {
+			break
+		}
+		if d.ApprovedRoute != ExportRoute || d.ApprovedVersion != testedVersion {
+			t.Errorf("delivery %d carries %s %s, want the resend approval", d.ID, d.ApprovedRoute, d.ApprovedVersion)
+		}
+		claimed = append(claimed, d.ID)
+	}
+	if !slices.Equal(claimed, []int64{3, 4}) {
+		t.Errorf("claimed = %v, want the page and case file of W-1 and not the case file of W-2", claimed)
+	}
+}
+
 // TestVersionWithoutItsTables opens a database that an earlier draft
 // stamped with version 7 for its own tables. Migrations skip version 7 and
-// apply version 8 on top, so only the table check can refuse it.
+// apply the later ones on top, so only the table check can refuse it.
 func TestVersionWithoutItsTables(t *testing.T) {
 	path, db := legacyDatabase(t, 6)
 	if _, err := db.Exec("PRAGMA user_version = 7"); err != nil {
@@ -266,7 +345,7 @@ func TestVersionWithoutItsTables(t *testing.T) {
 	db.Close()
 	_, err := Open(ctx, path, demo)
 	if err == nil || !strings.Contains(err.Error(), "missing tables: feeds, feed_gaps") ||
-		!strings.Contains(err.Error(), "schema version 8") {
+		!strings.Contains(err.Error(), "schema version 9") {
 		t.Errorf("open a version 7 database without the feed tables: err = %v", err)
 	}
 }

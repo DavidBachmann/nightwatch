@@ -39,7 +39,7 @@ func watchFromList(t *testing.T, s *Store, id int64) Watch {
 func TestEnableNeedsRecipientVersion(t *testing.T) {
 	s := openStore(t, demo)
 	w := addWatch(t, s, exportRule)
-	_, tp, err := s.QueueWatchTestPage(ctx, w.ID, "jon", watchNow)
+	_, tp, err := s.QueueWatchTestPage(ctx, w.ID, "", "jon", watchNow)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,19 +150,28 @@ func TestRefusedPageWaitsForNewApproval(t *testing.T) {
 	check(s, "after a restart")
 
 	// A new test page reaches the new recipients, and enabling the enabled
-	// watch again approves them.
+	// watch again approves them for future pages. The held page stays
+	// private until an operator releases it.
 	acceptTestPage(t, s, w, changedVersion)
 	c, err := tryEnable(s, w.ID, "sara", at.Add(time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.Changed || c.Previous != WatchEnabled || c.Released != 1 || c.Watch.ApprovedVersion != changedVersion ||
-		c.Watch.ApprovalRefused != "" || c.Watch.EnabledBy != "sara" {
+	if !c.Changed || c.Previous != WatchEnabled || c.Released != 0 || c.Watch.ApprovedVersion != changedVersion ||
+		c.Watch.ApprovalRefused != "" || c.Watch.EnabledBy != "sara" || c.Watch.HeldPages != 1 ||
+		c.Watch.DeliveryWarning() != WarningHeldBacklog {
 		t.Errorf("enable again = %+v", c)
+	}
+	if d, ok, err := s.ClaimDelivery(ctx, at.Add(time.Hour), time.Minute); err != nil || ok {
+		t.Fatalf("claim after the new approval = %+v, %v, %v; want the page private", d, ok, err)
+	}
+	r, err := s.ReleaseHeld(ctx, w.ID, "sara", at.Add(time.Minute))
+	if err != nil || r.Released != 1 || r.Watch.HeldPages != 0 || r.Watch.DeliveryWarning() != "" {
+		t.Fatalf("release = %+v, %v", r, err)
 	}
 	d, ok, err = s.ClaimDelivery(ctx, at.Add(time.Minute), time.Minute)
 	if err != nil || !ok || d.ID != page.ID || d.ApprovedVersion != changedVersion || d.Attempts != 1 {
-		t.Fatalf("claim after the new approval = %+v, %v, %v", d, ok, err)
+		t.Fatalf("claim after the release = %+v, %v, %v", d, ok, err)
 	}
 	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "re_3", Route: "resend", RecipientVersion: changedVersion},
 		at.Add(time.Minute)); err != nil {
@@ -181,8 +190,9 @@ func TestRefusedPageWaitsForNewApproval(t *testing.T) {
 
 // A page claimed under an old approval comes back refused after the
 // operator approved new recipients. The refusal must not block the new
-// approval: the page goes out under it.
-func TestLateRefusalKeepsNewApproval(t *testing.T) {
+// approval, and the page joins the private backlog: it was queued under
+// the old one.
+func TestLateRefusalJoinsBacklog(t *testing.T) {
 	s := openStore(t, demo)
 	w := addWatch(t, s, exportRule)
 	enableWatch(t, s, w)
@@ -193,14 +203,22 @@ func TestLateRefusalKeepsNewApproval(t *testing.T) {
 		t.Fatal(err)
 	}
 	acceptTestPage(t, s, w, changedVersion)
-	if c, err := tryEnable(s, w.ID, "sara", at); err != nil || c.Released != 1 {
-		t.Fatalf("enable again = %+v, %v; want the page in flight counted as released", c, err)
+	if _, err := tryEnable(s, w.ID, "sara", at); err != nil {
+		t.Fatal(err)
 	}
 	if err := s.HoldDelivery(ctx, d, WarningRecipientsChanged, at); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := s.Watch(ctx, w.ID); got.ApprovalRefused != "" || got.ApprovedVersion != changedVersion {
-		t.Errorf("watch = %+v, want the new approval without a refusal", got)
+	got := watchFromList(t, s, w.ID)
+	if got.ApprovalRefused != "" || got.ApprovedVersion != changedVersion || got.HeldPages != 1 ||
+		got.DeliveryWarning() != WarningHeldBacklog {
+		t.Errorf("watch = %+v, want the new approval without a refusal and the page in the backlog", got)
+	}
+	if next, ok, err := s.ClaimDelivery(ctx, at.Add(time.Hour), time.Minute); err != nil || ok {
+		t.Errorf("claim = %+v, %v, %v; want the page private", next, ok, err)
+	}
+	if r, err := s.ReleaseHeld(ctx, w.ID, "sara", at); err != nil || r.Released != 1 {
+		t.Fatalf("release = %+v, %v", r, err)
 	}
 	next, ok, err := s.ClaimDelivery(ctx, at, time.Minute)
 	if err != nil || !ok || next.ID != d.ID || next.ApprovedVersion != changedVersion {

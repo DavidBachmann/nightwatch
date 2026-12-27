@@ -116,8 +116,10 @@ func (s *Store) Acknowledge(ctx context.Context, id int64, actor string, now tim
 
 // Resolve closes the incident. Its fingerprint is free again, so the next
 // firing opens a new incident. When exportDestination is not empty, the
-// same transaction queues the case file export. Resolving leaves jobs
-// alone: a running investigation still records its result.
+// same transaction queues the case file export. The case file of a watch
+// case carries the watch's case-file approval, and without one it stays
+// private. Resolving leaves jobs alone: a running investigation still
+// records its result.
 func (s *Store) Resolve(ctx context.Context, id int64, actor, reason, exportDestination string, now time.Time) (Incident, error) {
 	var inc Incident
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -140,13 +142,23 @@ func (s *Store) Resolve(ctx context.Context, id int64, actor, reason, exportDest
 		if exportDestination == "" {
 			return nil
 		}
-		return s.queueDelivery(ctx, tx, inc, queuedDelivery{
+		q := queuedDelivery{
 			kind:        KindExport,
 			destination: exportDestination,
 			severity:    inc.Severity,
 			symptom:     "Case file of " + inc.CaseID(),
 			observedAt:  now,
-		}, now)
+		}
+		if watchID := inc.Fingerprint.WatchID; watchID != 0 {
+			w, err := watchByID(ctx, tx, watchID)
+			if err != nil {
+				return err
+			}
+			if w.FilesVersion != "" {
+				q.approvedRoute, q.approvedVersion = ExportRoute, w.FilesVersion
+			}
+		}
+		return s.queueDelivery(ctx, tx, inc, q, now)
 	})
 	if err != nil {
 		return Incident{}, err

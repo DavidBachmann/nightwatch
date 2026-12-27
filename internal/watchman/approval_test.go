@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/notify"
@@ -76,8 +77,8 @@ func TestDisconnectClearsHeldPage(t *testing.T) {
 	}
 	h.recordObservations(runObservations("export", 1, exportOp, vendorKey, exportAt))
 	h.w.evaluateWatches(ctx)
-	if age := h.health()["oldest_pending_delivery_age_seconds"]; age == nil {
-		t.Fatal("health shows no pending page before the disconnect")
+	if body := h.health(); body["held_deliveries"] != float64(1) || body["oldest_pending_delivery_age_seconds"] != nil {
+		t.Fatalf("health = %v, want the page held and out of the pending age", body)
 	}
 
 	var r WatchReceipt
@@ -88,8 +89,9 @@ func TestDisconnectClearsHeldPage(t *testing.T) {
 	if r.Cancelled != 1 || r.PendingPages != 0 || r.Watch.DeliveryWarning != nil {
 		t.Errorf("disconnect = %+v, want the page cancelled", r)
 	}
-	if body := h.health(); body["oldest_pending_delivery_age_seconds"] != nil || body["failed_deliveries"] != float64(0) {
-		t.Errorf("health = %v, want no pending and no failed delivery", body)
+	if body := h.health(); body["oldest_pending_delivery_age_seconds"] != nil || body["failed_deliveries"] != float64(0) ||
+		body["held_deliveries"] != float64(0) {
+		t.Errorf("health = %v, want no pending, held or failed delivery", body)
 	}
 	var list WatchList
 	if err := json.Unmarshal([]byte(h.get("/v1/watches")), &list); err != nil {
@@ -165,15 +167,19 @@ func TestWatchEnabledBeforeVersionsDoesNotPage(t *testing.T) {
 		t.Errorf("enable with the old test page = %s", body)
 	}
 
+	h.clock.Advance(90 * time.Minute)
 	h.mustOperator(http.MethodPost, "/v1/watches/W-1/test-page", `{"actor": "jon"}`, http.StatusAccepted)
 	h.w.deliverDue(ctx)
 	var r WatchReceipt
-	if err := json.Unmarshal([]byte(h.mustOperator(http.MethodPost, "/v1/watches/W-1/mode", `{"actor": "jon", "mode": "enabled"}`,
-		http.StatusOK)), &r); err != nil {
+	if err := json.Unmarshal([]byte(h.mustOperator(http.MethodPost, "/v1/watches/W-1/mode",
+		`{"actor": "jon", "mode": "enabled", "release": true}`, http.StatusOK)), &r); err != nil {
 		t.Fatal(err)
 	}
 	if r.Released != 1 || r.Watch.DeliveryWarning != nil || r.Watch.RecipientVersion != stubVersion {
 		t.Errorf("enable with a new test page = %+v", r)
+	}
+	if rc := r.Recovery; rc == nil || rc.UnpagedSeconds != 90*60 || rc.TestPages != 1 || rc.RecoveryActions != 2 {
+		t.Errorf("recovery = %+v, want 90 minutes without paging and 2 actions", rc)
 	}
 	h.w.deliverDue(ctx)
 	_, msgs = h.notifier.calls()
