@@ -1,0 +1,158 @@
+package setup
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestFlyJSONParsing(t *testing.T) {
+	for _, tt := range []struct {
+		out  string
+		want []string
+	}{
+		{"null", nil},
+		{"", nil},
+		{"  null\n", nil},
+		{"[]", nil},
+		{`[{"Name": "b"}, {"Name": "a"}]`, []string{"a", "b"}},
+		{`[{"name": "watchman_data", "id": "vol_1"}, {"name": "watchman_data", "id": "vol_2"}]`, []string{"watchman_data"}},
+		{`[{"Name": "", "name": "x"}]`, []string{"x"}},
+	} {
+		got, err := listNames([]byte(tt.out), "fly list")
+		if err != nil || !slices.Equal(got, tt.want) {
+			t.Errorf("listNames(%q) = %q, %v; want %q", tt.out, got, err, tt.want)
+		}
+	}
+	if _, err := listNames([]byte("Error: not logged in"), "fly list"); err == nil {
+		t.Error("listNames accepted text")
+	}
+
+	orgs, err := parseOrgs([]byte(`{"personal": "David", "acme": "Acme Inc"}`))
+	if err != nil || !slices.Equal(orgs, []string{"acme", "personal"}) {
+		t.Errorf("parseOrgs = %q, %v", orgs, err)
+	}
+	if orgs, err := parseOrgs([]byte("null")); err != nil || orgs != nil {
+		t.Errorf("parseOrgs(null) = %q, %v", orgs, err)
+	}
+
+	machines := `[
+		{"id": "1", "state": "started", "config": {"metadata": {"fly_process_group": "app"}}},
+		{"id": "2", "state": "destroyed", "config": {"metadata": {"fly_process_group": "app"}}},
+		{"id": "3", "state": "started", "config": {"metadata": {"fly_process_group": "other"}}},
+		{"id": "4", "state": "stopped", "config": {}}
+	]`
+	if n, err := countAppMachines([]byte(machines)); err != nil || n != 1 {
+		t.Errorf("countAppMachines = %d, %v", n, err)
+	}
+	if n, err := countAppMachines([]byte("null")); err != nil || n != 0 {
+		t.Errorf("countAppMachines(null) = %d, %v", n, err)
+	}
+
+	tok, err := parseOrgToken([]byte("Your token:\nFlyV1 fm2_abc,def\n\nKeep it safe.\n"))
+	if err != nil || tok != "FlyV1 fm2_abc,def" {
+		t.Errorf("parseOrgToken = %q, %v", tok, err)
+	}
+	if _, err := parseOrgToken([]byte("no token here")); err == nil || strings.Contains(err.Error(), "no token here") {
+		t.Errorf("parseOrgToken error = %v; it must not quote the output", err)
+	}
+	if got := commandName([]string{"secrets", "import", "--stage", "--app", "x"}); got != "secrets import" {
+		t.Errorf("commandName = %q", got)
+	}
+	for v, want := range map[string]bool{"0.5.41": true, "0.5.42": false, "0.6.0": false, "1.0.0": false, "0.4.99": true} {
+		if got := older(v, minFlyVersion); got != want {
+			t.Errorf("older(%s) = %v", v, got)
+		}
+	}
+}
+
+// stubFly writes a stand-in for fly at an absolute path. The tests run it
+// by that path only, so the real fly can never run.
+func stubFly(t *testing.T, script string) *CLI {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "fly")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return &CLI{Path: path}
+}
+
+func TestCLIKeepsSecretsOutOfArgvAndErrors(t *testing.T) {
+	const secret = "NIGHTWATCH_GRANT_KEY=very-secret-value-for-tests"
+	dir := t.TempDir()
+	// The stub saves its argv and stdin, echoes stdin to stderr and fails,
+	// as a fly that quotes a bad line would.
+	cli := stubFly(t, `echo "$@" > "`+dir+`/argv"; cat > "`+dir+`/stdin"; cat "`+dir+`/stdin" >&2; exit 1`)
+	err := cli.ImportSecrets(context.Background(), "acme-watchman", []byte(secret+"\n"))
+	if err == nil {
+		t.Fatal("no error from a failing fly")
+	}
+	if strings.Contains(err.Error(), "very-secret") {
+		t.Errorf("the error quotes the secret: %v", err)
+	}
+	argv, _ := os.ReadFile(filepath.Join(dir, "argv"))
+	if strings.TrimSpace(string(argv)) != "secrets import --stage --app acme-watchman" {
+		t.Errorf("argv = %q", argv)
+	}
+	stdin, _ := os.ReadFile(filepath.Join(dir, "stdin"))
+	if string(stdin) != secret+"\n" {
+		t.Errorf("stdin = %q", stdin)
+	}
+
+	// A command without secrets shows the end of fly's standard error.
+	cli = stubFly(t, `echo "Error: Validation failed: Name has already been taken" >&2; exit 1`)
+	err = cli.CreateApp(context.Background(), "personal", "acme-watchman")
+	var taken *NameTakenError
+	if !errors.As(err, &taken) || !strings.Contains(err.Error(), "-prefix") {
+		t.Errorf("CreateApp error = %v, want a NameTakenError", err)
+	}
+
+	cli = stubFly(t, `echo "FlyV1 fm2_secret-org-token"; echo "warning: something" >&2; exit 1`)
+	if _, err := cli.CreateOrgToken(context.Background(), "personal", "acme-private-network"); err == nil || strings.Contains(err.Error(), "fm2_secret") || strings.Contains(err.Error(), "warning") {
+		t.Errorf("CreateOrgToken error = %v", err)
+	}
+
+	cli = stubFly(t, `echo "fly v0.5.42 darwin/arm64 Commit: abc BuildDate: 2026-12-24"`)
+	if v, err := cli.Version(context.Background()); err != nil || v != "0.5.42" {
+		t.Errorf("Version = %q, %v", v, err)
+	}
+	cli = stubFly(t, `echo null`)
+	if apps, err := cli.Apps(context.Background(), "personal"); err != nil || len(apps) != 0 {
+		t.Errorf("Apps(null) = %q, %v", apps, err)
+	}
+
+	missing := &CLI{Path: filepath.Join(t.TempDir(), "no-fly-here")}
+	if _, err := missing.Version(context.Background()); err == nil {
+		t.Error("a missing fly binary gave no error")
+	}
+}
+
+func TestCLIArgs(t *testing.T) {
+	dir := t.TempDir()
+	cli := stubFly(t, `echo "$@" >> "`+dir+`/argv"`)
+	ctx := context.Background()
+	cli.SpriteExec(ctx, "personal", "acme-notifier", "sprite-env", "connectors", "find", "resend")
+	cli.SpritePush(ctx, "personal", "acme-notifier", "/tmp/nightwatch", "/home/sprite/nightwatch/releases/r/nightwatch")
+	cli.SpriteService(ctx, ServiceRequest{Org: "personal", Sprite: "acme-notifier", Name: "http", Port: 8080, Description: "Nightwatch notifier",
+		Argv: []string{"/home/sprite/nightwatch/current/nightwatch", "notifier"}})
+	cli.BuildImage(ctx, BuildRequest{Repo: "/r", App: "acme-watchman", Config: "/r/deploy/fly/watchman.toml", Dockerfile: "/r/Dockerfile", Label: "nightwatch-1", Version: "v1"})
+	cli.Deploy(ctx, DeployRequest{Repo: "/r", App: "acme-evidence", Config: "/r/deploy/fly/evidence.toml", Image: "registry.fly.io/acme-watchman:nightwatch-1"})
+	cli.SSH(ctx, "acme-watchman", "/usr/local/bin/nightwatch doctor -role watchman")
+	got, _ := os.ReadFile(filepath.Join(dir, "argv"))
+	want := []string{
+		"sprites exec --sprite acme-notifier --org personal --no-stdin -- sprite-env connectors find resend",
+		"sprites file push --sprite acme-notifier --org personal --parents /tmp/nightwatch /home/sprite/nightwatch/releases/r/nightwatch",
+		"sprites services register --sprite acme-notifier --org personal http --port 8080 --restart always --description Nightwatch notifier -- /home/sprite/nightwatch/current/nightwatch notifier",
+		"sprites services restart --sprite acme-notifier --org personal --yes http",
+		"deploy /r --app acme-watchman --config /r/deploy/fly/watchman.toml --dockerfile /r/Dockerfile --remote-only --build-only --push --image-label nightwatch-1 --build-arg VERSION=v1 --yes",
+		"deploy /r --app acme-evidence --config /r/deploy/fly/evidence.toml --image registry.fly.io/acme-watchman:nightwatch-1 --ha=false --yes",
+		"ssh console --app acme-watchman --command /usr/local/bin/nightwatch doctor -role watchman",
+	}
+	if lines := strings.Split(strings.TrimSpace(string(got)), "\n"); !slices.Equal(lines, want) {
+		t.Errorf("argv:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}

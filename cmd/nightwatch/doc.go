@@ -1,6 +1,12 @@
 // Command nightwatch runs the Nightwatch components. Each component is a
 // subcommand of one binary.
 //
+// Setup takes a Fly organization to a working installation, from a checkout
+// of the repository. It shows a plan and asks once before it changes
+// anything, and a second run does only what is missing:
+//
+//	nightwatch setup [-org ORG] [-prefix PREFIX] [-email ADDRESS] [-yes]
+//
 // The services, each with a JSON config file that names the environment
 // variables holding its secrets:
 //
@@ -20,6 +26,10 @@
 //	nightwatch inspect NW-42 [-json|-markdown]
 //	nightwatch acknowledge NW-42 [-by NAME]
 //	nightwatch resolve NW-42 -reason TEXT
+//	nightwatch test-page [-wait DURATION] [-notifier-config FILE]
+//
+// The test page has a fixed text. It goes through the page outbox and the
+// notifier like a real page, but it opens no case and wakes no investigator.
 //
 // The tools:
 //

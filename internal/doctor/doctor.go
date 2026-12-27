@@ -64,10 +64,12 @@ const (
 	LabelNotifier     = "nightwatch-notifier"
 )
 
-// Defaults for Options.
+// Defaults for Options. They follow the default app prefix, nightwatch, as
+// nightwatch setup names the Sprites <prefix>-investigator and
+// <prefix>-notifier.
 const (
-	DefaultNotifierSprite     = "nw-notifier"
-	DefaultInvestigatorSprite = "nw-investigator"
+	DefaultNotifierSprite     = "nightwatch-notifier"
+	DefaultInvestigatorSprite = "nightwatch-investigator"
 	DefaultEvidenceAddr       = "nightwatch-evidence.internal:8080"
 )
 
@@ -81,7 +83,7 @@ const (
 var spriteNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // DefaultConfigPath returns where the role's config file lives on its host:
-// the release that scripts/sprite-install.sh installs on a Sprite, or the
+// the release that nightwatch setup installs on a Sprite, or the
 // image's config directory on Watchman. The org role reads the rendered
 // notifier config in the repo, to learn which delivery connectors it uses.
 func DefaultConfigPath(r Role) string {

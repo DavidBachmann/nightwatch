@@ -1,0 +1,225 @@
+# Deploying Nightwatch
+
+One command takes a Fly.io organization to a working Nightwatch: the Fly apps, the two Sprites, the connectors, a doctor report and a test email in your inbox. With the demo, you also get a public analytics API, an attack from three regions, and a case page that explains it.
+
+```sh
+go install ./cmd/nightwatch
+nightwatch setup
+```
+
+Run both commands in your checkout of this repository. `go install` puts the binary in `$(go env GOPATH)/bin`, which must be on your `PATH`. Every command below uses that installed `nightwatch`.
+
+Setup asks a few questions, shows a plan with the expected monthly cost, and asks once before it changes anything. Then it does the work and explains each step. Run it again at any time: it checks what exists and does only what is missing.
+
+One checkout holds one deployment. Setup refuses a prefix other than the one it set up before; use another checkout, or delete `deploy/generated` to start again.
+
+## What runs where
+
+| Part | Runs on | Reaches |
+| --- | --- | --- |
+| Watchman | Fly app `nightwatch-watchman`, one Machine in iad, volume at `/data` | The evidence service over the private network; both Sprites through their URLs |
+| Evidence service | Fly app `nightwatch-evidence`, one Machine in iad, volume at `/data` | Nothing |
+| Demo API | Fly app `nightwatch-demo`, public at `https://nightwatch-demo.fly.dev` | Watchman and the evidence service |
+| Approved sync job | Fly app `nightwatch-demo-sync`, one Machine | The demo API and the evidence service |
+| Crawl shards | Fly app `nightwatch-demo-crawl`, short-lived Machines only | The demo API |
+| Investigator | Sprite `nightwatch-investigator`, label `nightwatch-investigator` | The OpenRouter connector and the evidence service |
+| Notifier | Sprite `nightwatch-notifier`, label `nightwatch-notifier` | The Resend connector |
+
+Watchman and the evidence service have no public address. Every name starts with the app prefix, `nightwatch` by default. With the prefix `acme`, the apps are `acme-watchman` and so on, the evidence service is `acme-evidence.internal`, and the Sprites are `acme-investigator` and `acme-notifier`. The three demo apps exist only with the demo.
+
+## Before you start
+
+- A Fly.io account and organization.
+- `fly` 0.5.42 or later, logged in with `fly auth login`. Older versions have no `fly sprites` commands.
+- Go 1.26 and a checkout of this repository. Setup builds the Sprite binary and deploys the image from the checkout.
+- A Sprites organization token from the Sprites dashboard. Export it as `SPRITES_TOKEN`, or paste it when setup asks. Setup never stores or prints it.
+- A Resend account for the email pages, and an OpenRouter key or prepaid OpenRouter credits for the models. You add both in the Sprites dashboard while setup waits.
+
+## What setup asks
+
+| Question | Flag | Default |
+| --- | --- | --- |
+| Fly organization | `-org` | your only organization, or `personal` |
+| App prefix | `-prefix` | `$NIGHTWATCH_APP_PREFIX`, or `nightwatch` |
+| Deploy the demo app | `-demo` | yes |
+| Alert email address | `-email` | none |
+| Sender address | `-from` | `Nightwatch <onboarding@resend.dev>` |
+
+Without a verified domain in Resend, the sender is `onboarding@resend.dev`. It delivers only to the address of your own Resend account, so use that address as the alert address. If you choose another sender, it must be on a domain that you own and may send from. Your Resend key may be able to send from other domains, so setup never picks a sender for you.
+
+A second run offers the answers of the first run as defaults. With `-yes`, setup asks nothing: each answer comes from a flag, the last run or a default, and it applies the plan, including any label switch on a connector. If an answer is still missing, setup stops and lists the flags it needs.
+
+Setup keeps existing secrets, and the demo apps need secrets that match those of Watchman and the evidence service. So to add the demo to an installation without it, run `nightwatch setup -demo -rotate-keys`.
+
+These flags have no question:
+
+| Flag | Effect |
+| --- | --- |
+| `-investigator-sprite`, `-notifier-sprite` | Sprite names (default `<prefix>-investigator` and `<prefix>-notifier`). Pass existing Sprites if your plan allows no more. |
+| `-expert-model`, `-guard-model` | OpenRouter models (default Claude Opus 5.5 and Claude Haiku 5.5). Setup refuses a model that OpenRouter does not list, that cannot call tools, or that has no fixed price, and writes each model's price into the investigator config. |
+| `-rotate-keys` | Replace every generated secret, then deploy and install again. |
+| `-rotate-sprites-token` | Mint a new Sprites token for Watchman. Revoke the old one in the Sprites dashboard afterwards. |
+| `-sprites-token-actions` | Actions of a new Sprites token for Watchman: `proxy` (default), or `proxy,start`. An existing token keeps its actions unless you also pass `-rotate-sprites-token`. |
+| `-reinstall` | Install the current release on both Sprites again, also when nothing changed. |
+| `-test-email` | Send the test email at the end. With `-yes`, this is the only way to send it. |
+
+## What setup does
+
+1. **Preflight.** It checks that `fly` is installed, new enough and logged in, and that the Sprites API accepts your token. It reads OpenRouter's public model list for the model prices.
+2. **Plan.** It checks every step below and prints one line for each: `exists`, `create`, `change`, `manual` for a connector that you add, `check` for the doctor, or `stop`. It names secrets, never their values. It shows the expected monthly cost and asks once.
+3. **Fly apps and volumes.** It creates the apps and the volumes `watchman_data` and `evidence_data` (1 GB each in iad). If an app name is taken, setup says so; choose another prefix with `-prefix`.
+4. **Secrets.** It generates every secret in memory and stages each app's set with `fly secrets import --stage` on standard input. No private key or token goes to disk in the repository or into a command line. It keeps existing secrets unless you pass `-rotate-keys`. It keeps the operator token in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`, mode 0600 in a directory with mode 0700, and stages it only into the Watchman app. If only the operator token is missing, setup adds it and keeps every other secret.
+5. **Sprites.** It creates each Sprite with its label, or adds the label to an existing Sprite. It refuses a Sprite whose URL is public.
+6. **Watchman's Sprites token.** It mints a token with only the `proxy` action (and `start` if you pass it), only on the two Sprites, and only for service port 8080. It stores the token as the Watchman secret `NIGHTWATCH_SPRITES_TOKEN`.
+7. **Fly private network connection.** See the next section.
+8. **Configs.** It renders `deploy/generated/*.json` from the examples, with your values in place. They hold no secrets, and setup makes sure that everyone may read them.
+9. **Deploys.** It builds the image once and deploys it to each app with `fly deploy --app <prefix>-<role> --ha=false`. Each app must run exactly one Machine.
+10. **Sprite services.** It copies the Linux binary and the role's config into a new release directory on each Sprite, switches one symlink to it, and registers the Sprite's `http` service on port 8080. It keeps the three newest releases.
+11. **Connectors.** See below.
+12. **Doctor.** See below.
+13. **Test email.** It prints the exact sender and recipient and asks before it sends. Watchman queues one test page through its normal outbox, and setup waits for Resend's delivery receipt. The test page has a fixed text, opens no case and wakes no investigator.
+14. **Next steps.** It prints how to open the case page, how to use the CLI, and how to run the demo.
+
+Setup remembers what it did in `deploy/generated/`: the configs, the public wake key in `wake-key.env`, the private network connection in `fly-connection.id` (its ID on the first line, its destination host on the second), and the answers and fingerprints of the deploys in `setup-state.json`. None of these files holds a secret. Git ignores the directory.
+
+### The Fly private network connection
+
+Fly allows one such connection per organization, and its destination list applies to every Sprite it admits. A second create replaces the first connection, with its token, policy and destinations. So setup never changes or deletes an existing connection. It creates one only when it can see that none exists, with the label `nightwatch-investigator` as the only access policy and `<prefix>-evidence.internal` port 8080 as the only destination. It uses a Fly organization token that expires after 24 hours; the connection stays when the token expires. Setup mints that token first, then reads the connector list once more and creates the connection at once, so no slow step sits between the last check and the create.
+
+Setup stops before it changes anything when:
+
+- a connection whose provider contains "fly" exists that setup did not create;
+- a connection has no provider, or a provider that is not a string, so setup cannot tell what it is;
+- the connector list has a paging field, at the top level or in a nested object such as `meta` or `links`, so setup cannot be sure that it saw every connection;
+- the connection that setup created now has another access policy;
+- the connection that setup created leads to another host, for example that of another prefix.
+
+Each stop message says why and what to do. On a later run, setup accepts the connection only if its ID and destination host match `deploy/generated/fly-connection.id` and its access policy names only the label `nightwatch-investigator`.
+
+### Connectors
+
+A CLI cannot add your API keys, so you add two connectors in the Sprites dashboard while setup waits:
+
+| Connector | For the Sprite | Label |
+| --- | --- | --- |
+| Resend | `<prefix>-notifier` | `nightwatch-notifier` |
+| OpenRouter | `<prefix>-investigator` | `nightwatch-investigator` |
+
+For each missing connector, setup prints the dashboard link that already names the right Sprite. Then it checks the connector list every 5 seconds, with no time limit. Press Ctrl-C to stop waiting; the next run continues here.
+
+The dashboard sets access as a name prefix, so setup offers to switch that prefix to the role's label, which no later Sprite can match by its name. Without your yes, setup keeps the prefix and the doctor warns. Setup rejects a connector and explains why when it allows every Sprite, when its name prefix is not exactly the Sprite's name, or when its policy names other labels. It also offers no switch when more than one Sprite matches the prefix, because the switch would cut off the other Sprite without asking.
+
+### Doctor
+
+Setup runs the doctor in this order:
+
+1. On your computer: each connector that admits a Nightwatch Sprite names exactly that Sprite's label, and no connector allows every Sprite.
+2. A 45-second wait with no Sprite traffic, so both Sprites go to sleep.
+3. On Watchman: the Sprites token wakes each cold Sprite through its URL but cannot run commands, each Sprite refuses a request signed for the other one, and the evidence service accepts Watchman's token.
+4. In the investigator Sprite: the model connector is connected, the model list answers, and the evidence service answers over the private network.
+5. In the notifier Sprite: the Resend connector is connected, and the evidence service does not answer.
+
+`NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT=1` skips the wait; the wake checks then warn that they did not test a cold wake. To run the doctor again later, run `scripts/doctor.sh` with the same `NIGHTWATCH_APP_PREFIX`. If you chose other Sprite names, also set `NIGHTWATCH_INVESTIGATOR_SPRITE` and `NIGHTWATCH_NOTIFIER_SPRITE`.
+
+Two results need a follow-up:
+
+- `model path` WARN: the OpenRouter model list answers under another path prefix. Copy `deploy/investigator.example.json` to `deploy/investigator.json`, set `model.path_prefix` to the value the check names, and run setup again.
+- `notifier wakes` or `investigator wakes` FAIL with HTTP 502 or 503: the Sprite's service did not answer. Run `nightwatch setup -reinstall`.
+- `notifier wakes` or `investigator wakes` FAIL with another status: the token may not wake a cold Sprite with the `proxy` action alone. Run `nightwatch setup -rotate-sprites-token -sprites-token-actions proxy,start`, then revoke the old token in the Sprites dashboard.
+
+### Values that setup supplies
+
+Each config starts from your `deploy/<role>.json`, or else from the example. Git ignores these copies. Setup changes only the keys below, and only where the file has them. It stops if a rendered file still holds a placeholder host such as `nightwatch.example`.
+
+| Value | Config keys |
+| --- | --- |
+| The Sprite URLs, from the Sprites API | Watchman `notifier.url` and `investigator.url` |
+| The wake key ID and public key | `wake_signing` in Watchman, the investigator and the notifier |
+| `http://localhost:8081/cases` | Watchman `notifier.case_link_base`, notifier `case_link_base` |
+| `http://<prefix>-evidence.internal:8080` | Investigator `evidence_base_url`; `evidence.url` of Watchman, the demo API and the sync job |
+| `http://<prefix>-watchman.internal:8080` | Demo API `watchman.url` |
+| `https://<prefix>-demo.fly.dev` | Sync job `target_url` |
+| `["fly-iad"]` | Watchman `baselines[].expected_regions` |
+| `/data/nightwatch.db`, `/data/evidence.db` | `database_path` of Watchman and the evidence service |
+| `/etc/nightwatch/fixtures/evidence` | Evidence `fixtures_dir` |
+| Your sender and alert address | Notifier `resend.from` and `resend.to` |
+| Your models and their OpenRouter prices | Investigator `model.expert_model`, `model.guard_model` and `model.prices` |
+
+## Send a test page later
+
+`fly proxy` keeps running, so start it in its own terminal:
+
+```sh
+fly proxy 8081 -a nightwatch-watchman
+```
+
+Then, in a second terminal:
+
+```sh
+export NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/nightwatch.operator-token")"
+nightwatch test-page
+```
+
+`nightwatch test-page` prints the sender and recipients from `deploy/generated/notifier.json` (or the file in `-notifier-config`). Then it asks Watchman for one test page through the notifier's primary route and waits for the delivery receipt. It reads `NIGHTWATCH_URL` (default `http://localhost:8081`) and `NIGHTWATCH_TOKEN`. While one test page is pending, a second request returns that page instead of sending another.
+
+## Run the demo
+
+```sh
+scripts/demo-attack.sh
+```
+
+The script loads the fictional provider advisory from the Watchman Machine. Then it starts three crawl Machines in ams, sin and gru with the demo's integration credential. All three wait for the same minute, at least two minutes ahead, and read all 84,291 records within it. Watchman pages within about a minute. The investigator should report suspected misuse.
+
+`NIGHTWATCH_DEMO_LEAD_SECONDS` sets how far ahead the crawl minute starts: at least 60 seconds, by default 120 for the attack and 240 for the control run. `NIGHTWATCH_DEMO_RETRIES` sets how many pages the shards request a second time (default 4). After an error, Ctrl-C or SIGTERM, each script destroys the Machines it started. Set `NIGHTWATCH_APP_PREFIX` if you chose another prefix.
+
+```sh
+scripts/demo-control.sh
+```
+
+The control run sends the same crawl as an approved backfill. The script makes a fresh backfill plan and stages it as secrets of the sync and crawl apps. A short-lived Machine in the sync app signs and posts the backfill receipt before the crawl starts. The crawl shards then send request IDs that the receipt lists. The investigator should attribute the spike to the approved job. The advisory applies to both runs.
+
+## Open the case page
+
+Start the proxy in its own terminal, and leave it running:
+
+```sh
+fly proxy 8081 -a nightwatch-watchman
+```
+
+Open `http://localhost:8081/cases`. The browser asks for a login: type any user name, and the operator token as the password. The token is in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`. The links in the email pages point to the same address, so they work only while the proxy runs on your computer.
+
+The `nightwatch` CLI reads the same token. Set it without printing it:
+
+```sh
+export NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/nightwatch.operator-token")"
+```
+
+## Cost
+
+At December 2026 prices, a shared-cpu-1x Machine with 256 MB costs about $2.19 a month in iad. With the demo, the four always-on Machines cost about $8.76 a month; without it, the two cost $4.38. The two 1 GB volumes add about $0.30 a month. Each crawl Machine lives for about a minute. A Sprite costs about $0.06 for each hour it is awake, and both Sprites sleep between cases. One Expert investigation with Claude Opus 5.5 costs about $0.30 in OpenRouter credits. The plan screen shows these figures for the models you choose.
+
+## Teardown
+
+First note the ID of the private network connection that setup created, because the last command deletes the file:
+
+```sh
+head -n 1 deploy/generated/fly-connection.id
+```
+
+Then destroy the apps:
+
+```sh
+for app in nightwatch-demo-crawl nightwatch-demo-sync nightwatch-demo nightwatch-watchman nightwatch-evidence; do
+  fly apps destroy "$app" --yes
+done
+rm -r deploy/generated
+```
+
+Destroying an app also deletes its Machines, volumes and secrets. Then do these steps in the Sprites dashboard:
+
+1. Revoke the `nightwatch-watchman` token.
+2. Delete the Fly private network connection with the ID that you noted, but only if setup created it.
+3. Remove the Nightwatch labels from the connector access policies.
+4. Delete the two Sprites if you no longer need them.
+
+Delete the operator token file last: `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`.

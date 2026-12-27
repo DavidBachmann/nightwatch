@@ -1,0 +1,640 @@
+package setup
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/model"
+)
+
+// minFlyVersion is the first fly release with the fly sprites commands
+// that setup uses.
+var minFlyVersion = [3]int{0, 5, 42}
+
+// ErrDeclined means the operator said no to the plan.
+var ErrDeclined = errors.New("setup: you declined the plan, so nothing changed")
+
+// Deps holds everything setup uses to reach the outside world.
+type Deps struct {
+	Fly      Fly
+	Prompter Prompter
+	Builder  Builder
+	// HTTP calls the Sprites API, OpenRouter's model list, the doctor's org
+	// checks and the test page route. It must not follow redirects.
+	HTTP   *http.Client
+	Getenv func(string) string
+	// Sleep waits for d, or until ctx ends.
+	Sleep func(ctx context.Context, d time.Duration) error
+	Now   func() time.Time
+	// NewSprites returns the Sprites API client. Nil means SpritesClient.
+	NewSprites func(token string) Sprites
+}
+
+// Builder builds the nightwatch binary for the Sprites.
+type Builder interface {
+	BuildLinux(ctx context.Context, repo, out, version string) error
+}
+
+// GoBuilder builds with the local Go toolchain.
+type GoBuilder struct{}
+
+func (GoBuilder) BuildLinux(ctx context.Context, repo, out, version string) error {
+	cmd := exec.CommandContext(ctx, "go", "build", "-trimpath", "-ldflags", "-X main.version="+version, "-o", out, "./cmd/nightwatch")
+	cmd.Dir = repo
+	cmd.Env = append(os.Environ(), "GOOS=linux", "GOARCH=amd64", "CGO_ENABLED=0")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("go build for linux/amd64: %v: %s", err, lastLines(string(output), 5))
+	}
+	return nil
+}
+
+// SleepContext waits for d, or until ctx ends.
+func SleepContext(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// run is one setup run. The checks fill the facts, and the applies use
+// and update them.
+type run struct {
+	opts  Options
+	deps  Deps
+	out   io.Writer
+	p     Prompter
+	state *State
+
+	n           names
+	org         string
+	orgs        []string
+	demo        bool
+	email       string
+	from        string
+	expertModel string
+	guardModel  string
+	provider    string
+	actions     []string
+	tokenPath   string
+	sprites     Sprites
+	spritesKey  string
+	prices      model.PriceTable
+
+	apps        map[string]bool
+	secretNames map[string][]string
+	spriteInfo  map[string]Sprite
+	conns       ConnectionList
+	fresh       secretSet
+	secrets     secretsPlan
+	wake        wakeKey
+	rendered    map[string][]byte
+	source      string
+
+	image  string
+	binary string
+	tmp    string
+	steps  []*step
+}
+
+// Run runs setup from the preflight to the next steps.
+func Run(ctx context.Context, opts Options, deps Deps, out io.Writer) error {
+	if err := opts.validate(); err != nil {
+		return err
+	}
+	if err := checkRepo(opts.Repo); err != nil {
+		return err
+	}
+	state, err := loadState(opts.Repo)
+	if err != nil {
+		return err
+	}
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	if deps.Sleep == nil {
+		deps.Sleep = SleepContext
+	}
+	r := &run{opts: opts, deps: deps, out: out, p: deps.Prompter, state: state,
+		apps: map[string]bool{}, secretNames: map[string][]string{}, spriteInfo: map[string]Sprite{}}
+	defer r.cleanup()
+
+	if err := r.preflight(ctx); err != nil {
+		return err
+	}
+	if err := r.answer(ctx); err != nil {
+		return err
+	}
+	if err := r.connectSprites(ctx); err != nil {
+		return err
+	}
+	if err := r.loadModels(ctx); err != nil {
+		return err
+	}
+	if r.source, err = sourceDigest(opts.Repo); err != nil {
+		return err
+	}
+	r.steps = r.buildSteps()
+	todo, err := r.plan(ctx)
+	if err != nil {
+		return err
+	}
+	if todo {
+		ok, err := r.p.Confirm(ctx, "Apply this plan?", true)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return ErrDeclined
+		}
+		if err := r.apply(ctx); err != nil {
+			return err
+		}
+	} else {
+		fmt.Fprintln(r.out, "\nEverything exists. Nothing to change.")
+	}
+	if err := r.testEmail(ctx); err != nil {
+		return err
+	}
+	r.nextSteps()
+	return nil
+}
+
+func (r *run) cleanup() {
+	if r.fresh.blocks != nil {
+		r.fresh.wipe()
+	}
+	if r.tmp != "" {
+		os.RemoveAll(r.tmp)
+	}
+}
+
+// checkRepo makes sure setup runs from a Nightwatch checkout, because it
+// renders the configs there and deploys from there.
+func checkRepo(repo string) error {
+	for _, f := range []string{"go.mod", "Dockerfile", "deploy/watchman.example.json", "deploy/fly/watchman.toml"} {
+		if _, err := os.Stat(filepath.Join(repo, f)); err != nil {
+			return fmt.Errorf("setup: %s has no %s; run nightwatch setup from a Nightwatch checkout", repo, f)
+		}
+	}
+	return nil
+}
+
+func (r *run) say(format string, args ...any) { fmt.Fprintf(r.out, format+"\n", args...) }
+
+func (r *run) preflight(ctx context.Context) error {
+	r.say("Checking the fly CLI")
+	v, err := r.deps.Fly.Version(ctx)
+	if errors.Is(err, exec.ErrNotFound) {
+		return errors.New("setup: fly is not installed; install it from https://fly.io/docs/flyctl/install/")
+	}
+	if err != nil {
+		return fmt.Errorf("setup: %w", err)
+	}
+	if older(v, minFlyVersion) {
+		return fmt.Errorf("setup: fly %s has no fly sprites commands; run fly version upgrade to get %d.%d.%d or later",
+			v, minFlyVersion[0], minFlyVersion[1], minFlyVersion[2])
+	}
+	if err := r.deps.Fly.WhoAmI(ctx); err != nil {
+		return errors.New("setup: fly is not logged in; run fly auth login")
+	}
+	if r.orgs, err = r.deps.Fly.Orgs(ctx); err != nil {
+		return fmt.Errorf("setup: %w", err)
+	}
+	r.say("fly %s is installed and logged in", v)
+	return nil
+}
+
+func older(v string, want [3]int) bool {
+	var got [3]int
+	for i, part := range strings.SplitN(v, ".", 3) {
+		got[i], _ = strconv.Atoi(part)
+	}
+	return slices.Compare(got[:], want[:]) < 0
+}
+
+// answer fills every answer from a flag, a question, the last run or a
+// default, in that order. A run with -yes asks nothing, and fails with the
+// list of flags it still needs.
+func (r *run) answer(ctx context.Context) error {
+	o, s := r.opts, r.state
+	var missing []string
+
+	r.org = o.Org
+	if r.org != "" && len(r.orgs) > 0 && !slices.Contains(r.orgs, r.org) {
+		return fmt.Errorf("setup: you are not a member of the Fly organization %s; fly orgs list shows %s", r.org, strings.Join(r.orgs, ", "))
+	}
+	if r.org == "" {
+		def := ""
+		switch {
+		case slices.Contains(r.orgs, s.Org):
+			def = s.Org
+		case len(r.orgs) == 1:
+			def = r.orgs[0]
+		case slices.Contains(r.orgs, "personal"):
+			def = "personal"
+		}
+		r.org = def
+		if r.p.Interactive() && len(r.orgs) > 1 {
+			var err error
+			r.org, err = r.askValid(ctx, "Fly organization ("+strings.Join(r.orgs, ", ")+")", def, func(a string) error {
+				if !slices.Contains(r.orgs, a) {
+					return fmt.Errorf("%q is not one of your organizations", a)
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+		}
+		if r.org == "" {
+			missing = append(missing, "-org")
+		}
+	}
+
+	prefix, prefixSet := o.Prefix, o.Prefix != ""
+	if !prefixSet {
+		if env := r.deps.Getenv("NIGHTWATCH_APP_PREFIX"); env != "" {
+			prefix, prefixSet = env, true
+		}
+	}
+	if prefix == "" {
+		prefix = cmp.Or(s.Prefix, DefaultPrefix)
+	}
+	if !prefixSet && r.p.Interactive() {
+		r.say("\nEvery Fly app name starts with the app prefix, for example %s-watchman.", prefix)
+		var err error
+		if prefix, err = r.askValid(ctx, "App prefix", prefix, checkPrefix); err != nil {
+			return err
+		}
+	}
+	if err := checkPrefix(prefix); err != nil {
+		return fmt.Errorf("setup: app prefix: %w", err)
+	}
+	// deploy/generated holds one deployment: its Sprite names, wake key and
+	// connection. Another prefix would mix two deployments.
+	if s.Prefix != "" && prefix != s.Prefix {
+		return fmt.Errorf("setup: this checkout set up the prefix %q, not %q; use another checkout or delete deploy/generated", s.Prefix, prefix)
+	}
+
+	r.demo = true
+	switch {
+	case o.Demo != nil:
+		r.demo = *o.Demo
+	case s.Demo != nil:
+		r.demo = *s.Demo
+	}
+	if o.Demo == nil && r.p.Interactive() {
+		var err error
+		if r.demo, err = r.p.Confirm(ctx, "Deploy the demo app to try Nightwatch?", r.demo); err != nil {
+			return err
+		}
+	}
+
+	r.email = cmp.Or(o.Email, s.Email)
+	if o.Email == "" && r.p.Interactive() {
+		r.say("\nNightwatch sends each page by email through your Resend connector. Without a verified")
+		r.say("domain, the sender is onboarding@resend.dev, which delivers only to the address of")
+		r.say("your own Resend account.")
+		var err error
+		if r.email, err = r.askValid(ctx, "Alert email address", r.email, checkEmail); err != nil {
+			return err
+		}
+	}
+	if r.email == "" {
+		missing = append(missing, "-email")
+	}
+
+	r.from = cmp.Or(o.From, s.From, DefaultFrom)
+	if o.From == "" && r.p.Interactive() {
+		var err error
+		if r.from, err = r.askValid(ctx, "Sender address", r.from, checkFrom); err != nil {
+			return err
+		}
+	}
+	if r.from != DefaultFrom {
+		r.say("The sender %s must be on a domain that you own and may send from.", r.from)
+		r.say("Your Resend key may be able to send from other domains; setup never picks a sender for you.")
+	}
+
+	provider, expert, guard, err := investigatorProvider(r.opts.Repo)
+	if err != nil {
+		return fmt.Errorf("setup: %w", err)
+	}
+	r.provider = provider
+	r.expertModel = cmp.Or(o.ExpertModel, s.ExpertModel, expert)
+	r.guardModel = cmp.Or(o.GuardModel, s.GuardModel, guard)
+	r.actions = o.TokenActions
+	if len(r.actions) == 0 {
+		r.actions = []string{DefaultTokenActions}
+	}
+	r.n = names{
+		prefix:       prefix,
+		investigator: cmp.Or(o.InvestigatorSprite, s.InvestigatorSprite, prefix+"-investigator"),
+		notifier:     cmp.Or(o.NotifierSprite, s.NotifierSprite, prefix+"-notifier"),
+	}
+	for _, sp := range r.n.sprites() {
+		if err := checkSpriteName(sp.name); err != nil {
+			return fmt.Errorf("setup: Sprite name: %w", err)
+		}
+	}
+	if r.n.investigator == r.n.notifier {
+		return errors.New("setup: the investigator and the notifier need two different Sprites")
+	}
+	if r.tokenPath, err = OperatorTokenPath(r.deps.Getenv, prefix); err != nil {
+		return fmt.Errorf("setup: %w", err)
+	}
+
+	r.spritesKey = r.deps.Getenv("SPRITES_TOKEN")
+	if r.spritesKey == "" {
+		if r.p.Interactive() && len(missing) == 0 {
+			r.say("\nSetup needs a Sprites organization token from the Sprites dashboard. It never stores or prints it.")
+			if r.spritesKey, err = r.p.Secret(ctx, "Sprites token"); err != nil {
+				return err
+			}
+		}
+		if r.spritesKey == "" {
+			missing = append(missing, "SPRITES_TOKEN in the environment")
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("setup: a run without questions needs %s", strings.Join(missing, ", "))
+	}
+	return nil
+}
+
+// askValid asks until the answer passes check.
+func (r *run) askValid(ctx context.Context, question, def string, check func(string) error) (string, error) {
+	for {
+		a, err := r.p.Ask(ctx, question, def)
+		if err != nil {
+			return "", err
+		}
+		if err := check(a); err != nil {
+			if !r.p.Interactive() {
+				return "", fmt.Errorf("setup: %s: %w", question, err)
+			}
+			r.say("%v", err)
+			continue
+		}
+		return a, nil
+	}
+}
+
+func (r *run) connectSprites(ctx context.Context) error {
+	if r.deps.NewSprites != nil {
+		r.sprites = r.deps.NewSprites(r.spritesKey)
+	} else {
+		r.sprites = &SpritesClient{HTTP: r.deps.HTTP, Token: r.spritesKey}
+	}
+	conns, err := r.sprites.Connections(ctx)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) && (apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden) {
+		return fmt.Errorf("setup: the Sprites API refused the token (%v); use an organization token from the Sprites dashboard", err)
+	}
+	if err != nil {
+		return fmt.Errorf("setup: %w", err)
+	}
+	r.conns = conns
+	r.say("The Sprites API accepts the token")
+	return nil
+}
+
+func (r *run) loadModels(ctx context.Context) error {
+	if r.provider != "openrouter" {
+		r.say("Models: expert %s, guard %s, through the %s provider; their prices come from the investigator config", r.expertModel, r.guardModel, r.provider)
+		return nil
+	}
+	prices, err := fetchPrices(ctx, r.deps.HTTP, sortedUnique([]string{r.expertModel, r.guardModel}))
+	if err != nil {
+		return fmt.Errorf("setup: %w", err)
+	}
+	r.prices = prices
+	for _, m := range []struct{ role, id string }{{"Expert", r.expertModel}, {"Guard", r.guardModel}} {
+		p := prices[m.id]
+		r.say("%s model: %s, $%s and $%s per million input and output tokens", m.role, m.id, money(p.InputPerMTok), money(p.OutputPerMTok))
+	}
+	return nil
+}
+
+func money(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+
+// plan runs every check and prints the plan and the expected cost. It
+// returns whether anything is left to do, and an error when a check found
+// something that setup must not touch.
+func (r *run) plan(ctx context.Context) (bool, error) {
+	r.say("\nChecking what exists")
+	for _, s := range r.steps {
+		s.status, s.detail = s.Check(ctx)
+	}
+	r.say("\nPlan for the app prefix %s in the Fly organization %s:", r.n.prefix, r.org)
+	counts := map[Status]int{}
+	var stops []*step
+	for _, s := range r.steps {
+		counts[s.status]++
+		r.printStep(s.status, s)
+		if s.status == Stop {
+			stops = append(stops, s)
+		}
+	}
+	r.say("%s", summary(counts))
+	if len(stops) > 0 {
+		r.say("\nSetup stops before it changes anything:")
+		for _, s := range stops {
+			r.say("- %s: %s", s.name, indent(s.detail, "  "))
+		}
+		return false, fmt.Errorf("setup: %d checks found something that setup must not change; see above", len(stops))
+	}
+	todo := counts[Exists] != len(r.steps)
+	if todo {
+		r.printCost()
+	}
+	return todo, nil
+}
+
+func (r *run) printStep(st Status, s *step) {
+	line := fmt.Sprintf("%-6s  %s", st, s.name)
+	if s.detail != "" && st != Stop {
+		line += ": " + indent(s.detail, "          ")
+	} else if st == Stop {
+		line += ": see below"
+	}
+	r.say("%s", printable(line, true))
+}
+
+func indent(s, prefix string) string { return strings.ReplaceAll(s, "\n", "\n"+prefix) }
+
+func summary(c map[Status]int) string {
+	parts := []string{fmt.Sprintf("%d exist", c[Exists])}
+	for _, p := range []struct {
+		s    Status
+		text string
+	}{{Create, "to create"}, {Change, "to change"}, {Manual, "for you to add"}, {CheckStatus, "to check"}, {Stop, "stop setup"}} {
+		if c[p.s] > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s", c[p.s], p.text))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// printCost shows the expected monthly cost at the December 2026 prices of
+// design section 12.
+func (r *run) printCost() {
+	const (
+		machineMonth   = 2.19
+		volumeGBMonth  = 0.15
+		spriteHour     = 0.06
+		awakeMinutes   = 180
+		expertInTokens = 50_000
+		expertOutTok   = 5_000
+		guardInTokens  = 5_000
+		guardOutTokens = 1_000
+	)
+	machines := len(deployRoles(r.demo))
+	m := float64(machines) * machineMonth
+	v := 2 * volumeSizeGB * volumeGBMonth
+	sp := spriteHour * awakeMinutes / 60
+	r.say("\nExpected monthly cost at December 2026 prices:")
+	r.say("  %d always-on Fly Machines, shared-cpu-1x with 256 MB in %s   $%.2f", machines, region, m)
+	r.say("  2 volumes of %d GB                                          $%.2f", volumeSizeGB, v)
+	r.say("  2 Sprites, about %d awake minutes at $%.2f an hour          $%.2f", awakeMinutes, spriteHour, sp)
+	r.say("  Total before model calls                                   $%.2f", m+v+sp)
+	if e, ok := r.priceOf(r.expertModel); ok {
+		g, _ := r.priceOf(r.guardModel)
+		r.say("  Model calls: about %s for each Expert investigation (%s input and %s output tokens)",
+			dollars(e.Cost(expertInTokens, expertOutTok)), thousands(expertInTokens), thousands(expertOutTok))
+		r.say("  and %s for each Guard call (%s and %s tokens). The investigator config caps the spend of one case.",
+			dollars(g.Cost(guardInTokens, guardOutTokens)), thousands(guardInTokens), thousands(guardOutTokens))
+	}
+}
+
+// dollars shows cents, or four decimals for an amount below one cent.
+func dollars(v float64) string {
+	if v >= 0.01 || v == 0 {
+		return fmt.Sprintf("$%.2f", v)
+	}
+	return fmt.Sprintf("$%.4f", v)
+}
+
+func thousands(n int) string {
+	s := strconv.Itoa(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+func (r *run) priceOf(id string) (model.Price, bool) {
+	if p, ok := r.prices[id]; ok {
+		return p, true
+	}
+	return model.Price{}, false
+}
+
+// apply runs the apply of every step that is not done yet, in order.
+func (r *run) apply(ctx context.Context) error {
+	s := r.state
+	s.Org, s.Prefix, s.Email, s.From = r.org, r.n.prefix, r.email, r.from
+	demo := r.demo
+	s.Demo = &demo
+	s.InvestigatorSprite, s.NotifierSprite = r.n.investigator, r.n.notifier
+	s.ExpertModel, s.GuardModel = r.expertModel, r.guardModel
+	s.DoctorPassed, s.TestEmailReceipt = false, ""
+	if err := r.saveState(); err != nil {
+		return err
+	}
+	for _, st := range r.steps {
+		if st.status == Exists {
+			continue
+		}
+		r.say("\n== %s %s", verb(st.status), st.name)
+		if err := st.Apply(ctx); err != nil {
+			var stopped *stoppedError
+			switch {
+			case errors.As(err, &stopped):
+				return fmt.Errorf("setup: %w", err)
+			case ctx.Err() != nil:
+				return fmt.Errorf("setup: stopped during %s; run nightwatch setup again to continue", st.name)
+			}
+			return fmt.Errorf("setup: %s: %w", st.name, err)
+		}
+	}
+	return nil
+}
+
+func verb(s Status) string {
+	switch s {
+	case Create:
+		return "Creating"
+	case Change:
+		return "Changing"
+	case Manual:
+		return "Waiting for"
+	case CheckStatus:
+		return "Running"
+	}
+	return string(s)
+}
+
+func (r *run) saveState() error {
+	if err := r.state.save(r.opts.Repo); err != nil {
+		return fmt.Errorf("setup: save %s: %w", statePath(r.opts.Repo), err)
+	}
+	return nil
+}
+
+// tempDir returns a private temporary directory that cleanup removes.
+func (r *run) tempDir() (string, error) {
+	if r.tmp == "" {
+		dir, err := os.MkdirTemp("", "nightwatch-setup-")
+		if err != nil {
+			return "", err
+		}
+		if err := os.Chmod(dir, 0o700); err != nil {
+			os.RemoveAll(dir)
+			return "", err
+		}
+		r.tmp = dir
+	}
+	return r.tmp, nil
+}
+
+func (r *run) nextSteps() {
+	w := r.n.watchman()
+	r.say("\nNext steps")
+	r.say("  Open the case page:")
+	r.say("    fly proxy %d -a %s", operatorPort, w)
+	r.say("    Then open %s. Type any user name, and the operator token as the password.", caseLinkBase)
+	r.say("    The token is in %s.", r.tokenPath)
+	r.say("  Use the nightwatch CLI with the same token, without printing it:")
+	r.say("    export NIGHTWATCH_TOKEN=\"$(cat %s)\"", shellQuote(r.tokenPath))
+	if r.demo {
+		r.say("  Run the demo, an attack and then an approved backfill:")
+		r.say("    NIGHTWATCH_APP_PREFIX=%s scripts/demo-attack.sh", r.n.prefix)
+		r.say("    NIGHTWATCH_APP_PREFIX=%s scripts/demo-control.sh", r.n.prefix)
+	}
+}
+
+// shellQuote quotes a path for a POSIX shell when it needs quotes.
+func shellQuote(s string) string {
+	if strings.IndexFunc(s, func(r rune) bool {
+		return !(r == '/' || r == '.' || r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
+	}) < 0 {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}

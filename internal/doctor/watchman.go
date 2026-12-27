@@ -185,7 +185,7 @@ func (r *run) spriteWakes(t spriteTarget, token string) {
 		r.pass(name, fmt.Sprintf("GET %s with this token answered after a 45-second quiet period, in %s", u, elapsed))
 	case rep.status == http.StatusBadGateway || rep.status == http.StatusServiceUnavailable:
 		r.fail(name, fmt.Sprintf("GET %s answered HTTP %d: the service did not answer", u, rep.status),
-			fmt.Sprintf("run scripts/sprite-install.sh %s %s; if that does not help, %s", t.role, t.sprite, r.tokenChange()))
+			fmt.Sprintf("install the current release on %s again with nightwatch setup -reinstall; if that does not help, %s", t.sprite, r.tokenChange()))
 	default:
 		r.fail(name, fmt.Sprintf("GET %s answered HTTP %d with this token", u, rep.status), r.tokenChange())
 	}
@@ -222,7 +222,7 @@ func (r *run) refusesWrongAudience(t spriteTarget, token string, key *signingKey
 		r.fail(name, "the 401 came from the Sprites proxy, not from the service, so the signature check is unproven", r.tokenChange())
 	default:
 		r.fail(name, fmt.Sprintf("a request signed for the %s got HTTP %d instead of 401", t.wrong, rep.status),
-			fmt.Sprintf("install the current release with scripts/sprite-install.sh %s %s", t.role, t.sprite))
+			fmt.Sprintf("install the current release on %s with nightwatch setup -reinstall", t.sprite))
 	}
 }
 

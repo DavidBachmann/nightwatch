@@ -30,9 +30,14 @@ var severityLabels = map[string]string{
 	"moderate": "Moderate",
 }
 
+// kindTest marks a test page. Its message is fixed text, so the request
+// carries no text at all.
+const kindTest = "test"
+
 // deliverRequest is the body of POST /v1/deliver. Decoding drops every other
 // field, so nothing in a request can choose the destination.
 type deliverRequest struct {
+	Kind       string    `json:"kind"`
 	DeliveryID int64     `json:"delivery_id"`
 	CaseID     string    `json:"case_id"`
 	UpdateNo   int       `json:"update_no"`
@@ -73,6 +78,15 @@ Open the private case for evidence: {{.CaseLink}}
 
 Open the private case for evidence: {{.CaseLink}}
 The link needs operator sign-in. It carries no credential.
+{{- end -}}
+
+{{- define "test_subject" -}}
+Nightwatch test page
+{{- end -}}
+
+{{- define "test_text" -}}
+Nightwatch test page. No incident.
+Watchman, the notifier and the provider delivered this message. Nothing needs your attention.
 {{- end -}}
 
 {{- define "case_file_subject" -}}
@@ -121,6 +135,15 @@ func (s *service) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		s.reject(w, routeDeliver, http.StatusBadRequest, "invalid_json")
 		return
 	}
+	switch req.Kind {
+	case "":
+	case kindTest:
+		s.deliverTest(w, r, req, key)
+		return
+	default:
+		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, "invalid_kind")
+		return
+	}
 	p, code := s.validate(req)
 	if code != "" {
 		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, code)
@@ -135,6 +158,32 @@ func (s *service) handleDeliver(w http.ResponseWriter, r *http.Request) {
 				return s.postSlack(r.Context(), base, p)
 			}
 			return s.sendEmail(r.Context(), base, p, key)
+		})
+}
+
+// deliverTest sends the fixed test text through the primary provider. It
+// reads only the delivery ID from the request.
+func (s *service) deliverTest(w http.ResponseWriter, r *http.Request, req deliverRequest, key string) {
+	if req.DeliveryID < 1 {
+		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, "invalid_delivery_id")
+		return
+	}
+	provider := s.cfg.Primary
+	attrs := []any{"kind", kindTest, "delivery_id", req.DeliveryID, "provider", provider}
+	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "test page", key: key, provider: provider, attrs: attrs},
+		func(base string) (string, error) {
+			text, err := render("test_text", nil)
+			if err != nil {
+				return "", err
+			}
+			if provider == ProviderSlack {
+				return s.postSlackText(r.Context(), base, text)
+			}
+			subject, err := render("test_subject", nil)
+			if err != nil {
+				return "", err
+			}
+			return s.postResend(r.Context(), base, resendEmail{From: s.cfg.Resend.From, To: s.cfg.Resend.To, Subject: subject, Text: text}, key)
 		})
 }
 
@@ -246,6 +295,12 @@ func (s *service) postSlack(ctx context.Context, base string, p page) (string, e
 	if err != nil {
 		return "", err
 	}
+	return s.postSlackText(ctx, base, text)
+}
+
+// postSlackText posts rendered text to the configured channel and returns
+// the message ts.
+func (s *service) postSlackText(ctx context.Context, base, text string) (string, error) {
 	body, err := json.Marshal(slackMessage{
 		Channel: s.cfg.Slack.ChannelID,
 		Text:    slackEscaper.Replace(text),

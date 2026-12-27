@@ -20,6 +20,7 @@ import (
 const usage = `usage: nightwatch <command> [flags]
 
 commands:
+  setup         set up Nightwatch in a Fly organization, from this checkout
   watchman      run the always-on rule engine
   evidence      run the private evidence service
   notifier      run the notifier service on its Sprite
@@ -36,6 +37,7 @@ operator commands (NIGHTWATCH_URL, default http://localhost:8081, and NIGHTWATCH
   inspect       show one case: inspect NW-42 [-json|-markdown]
   acknowledge   record that you have seen a case: acknowledge NW-42
   resolve       close a case: resolve NW-42 -reason "..."
+  test-page     send one test page with a fixed text, and wait for the receipt
 `
 
 func main() {
@@ -57,6 +59,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	case "-h", "-help", "--help", "help":
 		fmt.Fprint(stdout, usage)
 		return nil
+	case "setup":
+		return runSetup(args[1:], stdout, stderr)
 	case "watchman":
 		return runWatchman(args[1:], stdout, stderr)
 	case "evidence":
@@ -85,6 +89,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runAcknowledge(args[1:], stdout, stderr)
 	case "resolve":
 		return runResolve(args[1:], stdout, stderr)
+	case "test-page":
+		return runTestPage(args[1:], stdout, stderr)
 	default:
 		fmt.Fprint(stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])

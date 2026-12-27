@@ -94,8 +94,8 @@ func (w *watchmanWorld) run(t *testing.T) Report {
 
 var allWatchmanChecks = []string{
 	"wake key",
-	"notifier wakes", "notifier checks signatures", "notifier knows Watchman's key", "token cannot exec on nw-notifier",
-	"investigator wakes", "investigator checks signatures", "investigator knows Watchman's key", "token cannot exec on nw-investigator",
+	"notifier wakes", "notifier checks signatures", "notifier knows Watchman's key", "token cannot exec on nightwatch-notifier",
+	"investigator wakes", "investigator checks signatures", "investigator knows Watchman's key", "token cannot exec on nightwatch-investigator",
 	"evidence answers",
 }
 
@@ -117,7 +117,7 @@ func TestWatchmanPass(t *testing.T) {
 			exec = req
 		}
 	}
-	if exec == nil || exec.Method != http.MethodPost || exec.URL.Path != "/v1/sprites/nw-investigator/exec" ||
+	if exec == nil || exec.Method != http.MethodPost || exec.URL.Path != "/v1/sprites/nightwatch-investigator/exec" ||
 		exec.Header.Get("Sprites-Api-Version") != "2026-12-01" || exec.Header.Get("Authorization") != "Bearer "+spritesToken {
 		t.Errorf("exec probe = %+v", exec)
 	}
@@ -207,11 +207,11 @@ func TestWatchmanWake(t *testing.T) {
 		handler  http.HandlerFunc
 		wantNext string
 	}{
-		"token refused": {apiStatus(http.StatusUnauthorized), `"nw-notifier":["proxy","start"]`},
+		"token refused": {apiStatus(http.StatusUnauthorized), `"nightwatch-notifier":["proxy","start"]`},
 		"sign-in redirect": {func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "https://sprites.dev/login", http.StatusFound)
 		}, "nightwatch setup -rotate-sprites-token -sprites-token-actions proxy,start"},
-		"service down": {apiStatus(http.StatusServiceUnavailable), "scripts/sprite-install.sh notifier nw-notifier"},
+		"service down": {apiStatus(http.StatusServiceUnavailable), "install the current release on nightwatch-notifier again with nightwatch setup -reinstall"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -284,10 +284,10 @@ func TestWatchmanSignatures(t *testing.T) {
 		delete(w.vars, "NIGHTWATCH_WAKE_SIGNING_KEY")
 		r := w.run(t)
 		wantStatus(t, r, map[string]Status{
-			"wake key":                         Fail,
-			"notifier wakes":                   Pass,
-			"notifier checks signatures":       "",
-			"token cannot exec on nw-notifier": Pass,
+			"wake key":                   Fail,
+			"notifier wakes":             Pass,
+			"notifier checks signatures": "",
+			"token cannot exec on nightwatch-notifier": Pass,
 		})
 	})
 }
@@ -305,8 +305,8 @@ func TestWatchmanExec(t *testing.T) {
 			w := newWatchmanWorld(t)
 			w.http.hosts[apiHost] = apiStatus(status)
 			r := w.run(t)
-			wantStatus(t, r, map[string]Status{"token cannot exec on nw-notifier": want, "token cannot exec on nw-investigator": want})
-			if c := byName(t, r)["token cannot exec on nw-notifier"]; status == http.StatusOK &&
+			wantStatus(t, r, map[string]Status{"token cannot exec on nightwatch-notifier": want, "token cannot exec on nightwatch-investigator": want})
+			if c := byName(t, r)["token cannot exec on nightwatch-notifier"]; status == http.StatusOK &&
 				(!strings.Contains(c.Detail, "accepted exec") || !strings.Contains(c.NextStep, "nightwatch setup -rotate-sprites-token")) {
 				t.Errorf("check = %+v, want the accepted exec and the token change", c)
 			}
@@ -320,10 +320,10 @@ func TestWatchmanTokens(t *testing.T) {
 		delete(w.vars, "NIGHTWATCH_SPRITES_TOKEN")
 		r := w.run(t)
 		wantStatus(t, r, map[string]Status{
-			"notifier token":                   Fail,
-			"investigator token":               Fail,
-			"notifier wakes":                   "",
-			"token cannot exec on nw-notifier": "",
+			"notifier token":                           Fail,
+			"investigator token":                       Fail,
+			"notifier wakes":                           "",
+			"token cannot exec on nightwatch-notifier": "",
 		})
 	})
 	t.Run("no notifier url", func(t *testing.T) {

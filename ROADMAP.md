@@ -13,12 +13,11 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
 - **Dispatcher and case page.** Watchman wakes the investigator with a signed request and a fresh case grant, and re-checks every report against evidence it fetches itself. An answer it cannot check never appears anywhere. It sends the update email, serves a private case page, and offers the `incidents`, `inspect`, `acknowledge` and `resolve` commands.
 - **`nightwatch doctor`.** Checks that each Sprite reaches only its own connectors, that Watchman's token can wake a sleeping Sprite but not run commands on it, and that no other connector in the organization admits a Nightwatch Sprite.
 - **`nightwatch simulate`.** The whole system on one laptop, with no Fly.io account: the attack, the approved backfill and a model outage, through the real services. A scorecard mode (`-repeat N`) reports correct answers, false alarms, missed attacks, cost and how often the rule-based report took over.
-
 - **Standard vocabulary.** Every rule carries MITRE ATT&CK technique IDs, and every checked report carries a confidence level. Code sets both from the evidence, never the model. A case file is built once, so a retried email sends the same bytes.
+- **`nightwatch setup`.** Guided onboarding, from a Fly.io account to a test email in your inbox. It shows a plan and asks once before it changes anything, and a second run does only what is missing. It never replaces a private network connection that it did not create. `nightwatch test-page` sends a page with a fixed text through the real outbox, without a case.
 
 ## In progress, until January 1, 2027
 
-- **`nightwatch setup`.** Guided onboarding, from a Fly.io account to a test email in your inbox, safe to run again.
 - **The live demo.** The attack run and the approved-backfill run against a real Fly.io app.
 
 ## Next

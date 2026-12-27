@@ -62,6 +62,8 @@ type Store interface {
 	CaseRecord(ctx context.Context, id int64) (cases.CaseRecord, error)
 	Acknowledge(ctx context.Context, id int64, actor string, now time.Time) (cases.Incident, bool, error)
 	Resolve(ctx context.Context, id int64, actor, reason, exportDestination string, now time.Time) (cases.Incident, error)
+	QueueTestPage(ctx context.Context, now time.Time) (cases.Delivery, error)
+	TestPage(ctx context.Context, id int64) (cases.Delivery, bool, error)
 
 	Health(ctx context.Context) (cases.Health, error)
 }

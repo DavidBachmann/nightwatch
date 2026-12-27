@@ -40,6 +40,8 @@ var (
 //	GET  /v1/incidents/{id}
 //	POST /v1/incidents/{id}/acknowledgements
 //	POST /v1/incidents/{id}/resolution
+//	POST /v1/test-page
+//	GET  /v1/test-page/{id}
 //	GET  /cases
 //	GET  /cases/{id}
 //
@@ -51,6 +53,8 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux.HandleFunc("/v1/incidents/{id}", w.requireBearer(http.MethodGet, w.handleGetIncident))
 	mux.HandleFunc("/v1/incidents/{id}/acknowledgements", w.requireBearer(http.MethodPost, w.handleAcknowledge))
 	mux.HandleFunc("/v1/incidents/{id}/resolution", w.requireBearer(http.MethodPost, w.handleResolve))
+	mux.HandleFunc("/v1/test-page", w.requireBearer(http.MethodPost, w.handleTestPage))
+	mux.HandleFunc("/v1/test-page/{id}", w.requireBearer(http.MethodGet, w.handleGetTestPage))
 	mux.HandleFunc("/cases", w.requireBasic(w.handleCasesPage))
 	mux.HandleFunc("/cases/{id}", w.requireBasic(w.handleCasePage))
 	return mux
@@ -274,6 +278,57 @@ func (w *Watchman) handleResolve(rw http.ResponseWriter, r *http.Request) {
 		CaseID: inc.CaseID(), State: string(inc.State), By: inc.ResolvedBy, At: inc.ResolvedAt, Reason: inc.Resolution,
 		ExportQueued: w.exportTo != "",
 	})
+}
+
+// TestPageResponse is the state of one test page. Status is pending,
+// accepted or failed, as in the page outbox.
+type TestPageResponse struct {
+	DeliveryID  int64  `json:"delivery_id"`
+	Status      string `json:"status"`
+	Provider    string `json:"provider,omitempty"`
+	ProviderRef string `json:"provider_ref,omitempty"`
+	Attempts    int    `json:"attempts"`
+}
+
+func testPageResponse(d cases.Delivery) TestPageResponse {
+	return TestPageResponse{DeliveryID: d.ID, Status: string(d.Status), Provider: d.Provider, ProviderRef: d.ProviderRef, Attempts: d.Attempts}
+}
+
+// handleTestPage queues a test page through the outbox. The page text is
+// fixed, so the request body carries nothing that Watchman reads. A test
+// page opens no incident and wakes no investigator.
+func (w *Watchman) handleTestPage(rw http.ResponseWriter, r *http.Request) {
+	if _, err := io.Copy(io.Discard, http.MaxBytesReader(rw, r.Body, maxOperatorBody)); err != nil {
+		writeError(rw, http.StatusRequestEntityTooLarge, "the body exceeds 4 KiB")
+		return
+	}
+	d, err := w.store.QueueTestPage(r.Context(), w.clock.Now())
+	if err != nil {
+		w.log.Error("queue test page", "err", err)
+		writeError(rw, http.StatusServiceUnavailable, "the test page could not be queued")
+		return
+	}
+	w.log.Info("test page queued", "delivery_id", d.ID, "status", d.Status)
+	writeJSON(rw, http.StatusAccepted, testPageResponse(d))
+}
+
+func (w *Watchman) handleGetTestPage(rw http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id < 1 {
+		writeError(rw, http.StatusNotFound, "no such test page")
+		return
+	}
+	d, ok, err := w.store.TestPage(r.Context(), id)
+	if err != nil {
+		w.log.Error("read test page", "delivery_id", id, "err", err)
+		writeError(rw, http.StatusServiceUnavailable, "the test page could not be read")
+		return
+	}
+	if !ok {
+		writeError(rw, http.StatusNotFound, "no such test page")
+		return
+	}
+	writeJSON(rw, http.StatusOK, testPageResponse(d))
 }
 
 // checkReason returns why a resolution reason is invalid, or "".

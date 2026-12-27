@@ -18,7 +18,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.version=${VERSION}"
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=build /out/nightwatch /usr/local/bin/nightwatch
 # Only the roles on Fly Machines read configs here. The Sprites get theirs
-# from scripts/sprite-install.sh. The configs hold no secrets, and the
+# from nightwatch setup. The configs hold no secrets, and the
 # non-root user must read them whatever mode the build host gave them.
 COPY --chmod=0444 deploy/generated/watchman.json deploy/generated/evidence.json \
 	deploy/generated/demo-app.json deploy/generated/demo-sync.json /etc/nightwatch/

@@ -1,0 +1,456 @@
+package setup
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os/exec"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Fly runs the fly CLI. Every method that lists something tolerates the
+// null that fly prints for an empty list.
+type Fly interface {
+	// Version returns the version that fly version prints, such as 0.5.42.
+	Version(ctx context.Context) (string, error)
+	// WhoAmI fails when fly is not logged in.
+	WhoAmI(ctx context.Context) error
+	// Orgs returns the slugs of the operator's Fly organizations.
+	Orgs(ctx context.Context) ([]string, error)
+	Apps(ctx context.Context, org string) ([]string, error)
+	// CreateApp returns a *NameTakenError when the name belongs to someone
+	// else.
+	CreateApp(ctx context.Context, org, app string) error
+	Volumes(ctx context.Context, app string) ([]string, error)
+	CreateVolume(ctx context.Context, app, name, region string, sizeGB int) error
+	SecretNames(ctx context.Context, app string) ([]string, error)
+	// ImportSecrets stages NAME=VALUE lines without a restart. The values
+	// go on standard input, never into argv.
+	ImportSecrets(ctx context.Context, app string, env []byte) error
+	// CreateOrgToken returns a short-lived Fly organization token.
+	CreateOrgToken(ctx context.Context, org, name string) (string, error)
+	// BuildImage builds the image once and pushes it to the registry of
+	// req.App. It returns the image reference.
+	BuildImage(ctx context.Context, req BuildRequest) (string, error)
+	Deploy(ctx context.Context, req DeployRequest) error
+	// AppMachines counts the app's Machines in the process group app.
+	AppMachines(ctx context.Context, app string) (int, error)
+	// SpriteExec runs argv inside a Sprite and returns its standard output,
+	// also when the command fails.
+	SpriteExec(ctx context.Context, org, sprite string, argv ...string) ([]byte, error)
+	SpritePush(ctx context.Context, org, sprite, local, remote string) error
+	// SpriteService registers the service, which replaces one of the same
+	// name, and restarts it.
+	SpriteService(ctx context.Context, req ServiceRequest) error
+	// SSH runs a command on the app's Machine and returns its standard
+	// output, also when the command fails.
+	SSH(ctx context.Context, app, command string) ([]byte, error)
+	// Proxy forwards a local port to remotePort on the app's Machine. It
+	// returns the local base URL and a function that stops the proxy.
+	Proxy(ctx context.Context, app string, remotePort int) (string, func(), error)
+}
+
+// BuildRequest builds the one image of the Fly apps.
+type BuildRequest struct {
+	Repo, App, Config, Dockerfile, Label, Version string
+}
+
+// DeployRequest deploys a built image to one app.
+type DeployRequest struct {
+	Repo, App, Config, Image string
+}
+
+// ServiceRequest registers a Sprite's http service.
+type ServiceRequest struct {
+	Org, Sprite, Name, Description string
+	Port                           int
+	Argv                           []string
+}
+
+// NameTakenError means a Fly app name belongs to someone else.
+type NameTakenError struct{ App string }
+
+func (e *NameTakenError) Error() string {
+	return fmt.Sprintf("the Fly app name %s is taken; choose another app prefix with -prefix", e.App)
+}
+
+const (
+	maxFlyOutput = 16 << 20
+	maxFlyStderr = 64 << 10
+)
+
+// CLI runs the real fly binary.
+type CLI struct {
+	// Path is the fly binary.
+	Path string
+	// Out receives the build and deploy output, so the operator sees
+	// progress.
+	Out io.Writer
+}
+
+type runOpts struct {
+	stdin []byte
+	// stream sends standard output and standard error to CLI.Out.
+	stream bool
+	// secret keeps fly's output out of errors, because the input holds
+	// secrets that fly might echo.
+	secret bool
+}
+
+// FlyError is a failed fly command.
+type FlyError struct {
+	Command string
+	Err     error
+	// Stderr is the end of fly's standard error, or empty.
+	Stderr string
+}
+
+func (e *FlyError) Error() string {
+	if e.Stderr == "" {
+		return fmt.Sprintf("fly %s: %v", e.Command, e.Err)
+	}
+	return fmt.Sprintf("fly %s: %v: %s", e.Command, e.Err, e.Stderr)
+}
+
+func (e *FlyError) Unwrap() error { return e.Err }
+
+func (c *CLI) run(ctx context.Context, o runOpts, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, c.Path, args...)
+	stdout := &capWriter{max: maxFlyOutput}
+	stderr := &capWriter{max: maxFlyStderr}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
+	if o.stream && c.Out != nil {
+		cmd.Stdout = io.MultiWriter(stdout, c.Out)
+		cmd.Stderr = io.MultiWriter(stderr, c.Out)
+	}
+	if o.stdin != nil {
+		cmd.Stdin = bytes.NewReader(o.stdin)
+	}
+	err := cmd.Run()
+	if err == nil {
+		return stdout.Bytes(), nil
+	}
+	fe := &FlyError{Command: commandName(args), Err: err}
+	if !o.secret {
+		fe.Stderr = lastLines(stderr.String(), 3)
+	}
+	return stdout.Bytes(), fe
+}
+
+// commandName is the subcommand without flags or values, such as
+// "apps create".
+func commandName(args []string) string {
+	var words []string
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") || len(words) == 3 {
+			break
+		}
+		words = append(words, a)
+	}
+	return strings.Join(words, " ")
+}
+
+func lastLines(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(printable(s, true)), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	out := strings.Join(lines, " / ")
+	if len(out) > 400 {
+		out = out[:400] + "..."
+	}
+	return out
+}
+
+var versionPattern = regexp.MustCompile(`v?(\d+)\.(\d+)\.(\d+)`)
+
+func (c *CLI) Version(ctx context.Context) (string, error) {
+	out, err := c.run(ctx, runOpts{}, "version")
+	if err != nil {
+		return "", err
+	}
+	m := versionPattern.FindStringSubmatch(string(out))
+	if m == nil {
+		return "", errors.New("fly version printed no version number")
+	}
+	return m[1] + "." + m[2] + "." + m[3], nil
+}
+
+func (c *CLI) WhoAmI(ctx context.Context) error {
+	_, err := c.run(ctx, runOpts{}, "auth", "whoami")
+	return err
+}
+
+// Orgs reads fly orgs list --json, which prints an object that maps each
+// slug to the organization's name.
+func (c *CLI) Orgs(ctx context.Context) ([]string, error) {
+	out, err := c.run(ctx, runOpts{}, "orgs", "list", "--json")
+	if err != nil {
+		return nil, err
+	}
+	return parseOrgs(out)
+}
+
+func (c *CLI) Apps(ctx context.Context, org string) ([]string, error) {
+	out, err := c.run(ctx, runOpts{}, "apps", "list", "--org", org, "--json")
+	if err != nil {
+		return nil, err
+	}
+	return listNames(out, "fly apps list")
+}
+
+func (c *CLI) CreateApp(ctx context.Context, org, app string) error {
+	_, err := c.run(ctx, runOpts{}, "apps", "create", app, "--org", org)
+	var fe *FlyError
+	if errors.As(err, &fe) && nameTaken.MatchString(fe.Stderr) {
+		return &NameTakenError{App: app}
+	}
+	return err
+}
+
+var nameTaken = regexp.MustCompile(`(?i)taken|already exists`)
+
+func (c *CLI) Volumes(ctx context.Context, app string) ([]string, error) {
+	out, err := c.run(ctx, runOpts{}, "volumes", "list", "--app", app, "--json")
+	if err != nil {
+		return nil, err
+	}
+	return listNames(out, "fly volumes list")
+}
+
+func (c *CLI) CreateVolume(ctx context.Context, app, name, region string, sizeGB int) error {
+	_, err := c.run(ctx, runOpts{}, "volumes", "create", name, "--app", app, "--region", region,
+		"--size", strconv.Itoa(sizeGB), "--yes")
+	return err
+}
+
+func (c *CLI) SecretNames(ctx context.Context, app string) ([]string, error) {
+	out, err := c.run(ctx, runOpts{}, "secrets", "list", "--app", app, "--json")
+	if err != nil {
+		return nil, err
+	}
+	return listNames(out, "fly secrets list")
+}
+
+func (c *CLI) ImportSecrets(ctx context.Context, app string, env []byte) error {
+	_, err := c.run(ctx, runOpts{stdin: env, secret: true}, "secrets", "import", "--stage", "--app", app)
+	return err
+}
+
+// CreateOrgToken keeps fly's output out of any error, because it holds the
+// token.
+func (c *CLI) CreateOrgToken(ctx context.Context, org, name string) (string, error) {
+	out, err := c.run(ctx, runOpts{secret: true}, "tokens", "create", "org", "--org", org, "--expiry", "24h", "--name", name)
+	if err != nil {
+		return "", err
+	}
+	return parseOrgToken(out)
+}
+
+func (c *CLI) BuildImage(ctx context.Context, r BuildRequest) (string, error) {
+	_, err := c.run(ctx, runOpts{stream: true}, "deploy", r.Repo, "--app", r.App, "--config", r.Config,
+		"--dockerfile", r.Dockerfile, "--remote-only", "--build-only", "--push", "--image-label", r.Label,
+		"--build-arg", "VERSION="+r.Version, "--yes")
+	if err != nil {
+		return "", err
+	}
+	return "registry.fly.io/" + r.App + ":" + r.Label, nil
+}
+
+func (c *CLI) Deploy(ctx context.Context, r DeployRequest) error {
+	_, err := c.run(ctx, runOpts{stream: true}, "deploy", r.Repo, "--app", r.App, "--config", r.Config,
+		"--image", r.Image, "--ha=false", "--yes")
+	return err
+}
+
+func (c *CLI) AppMachines(ctx context.Context, app string) (int, error) {
+	out, err := c.run(ctx, runOpts{}, "machine", "list", "--app", app, "--json")
+	if err != nil {
+		return 0, err
+	}
+	return countAppMachines(out)
+}
+
+func (c *CLI) SpriteExec(ctx context.Context, org, sprite string, argv ...string) ([]byte, error) {
+	args := append([]string{"sprites", "exec", "--sprite", sprite, "--org", org, "--no-stdin", "--"}, argv...)
+	return c.run(ctx, runOpts{}, args...)
+}
+
+func (c *CLI) SpritePush(ctx context.Context, org, sprite, local, remote string) error {
+	_, err := c.run(ctx, runOpts{}, "sprites", "file", "push", "--sprite", sprite, "--org", org, "--parents", local, remote)
+	return err
+}
+
+func (c *CLI) SpriteService(ctx context.Context, r ServiceRequest) error {
+	args := append([]string{"sprites", "services", "register", "--sprite", r.Sprite, "--org", r.Org, r.Name,
+		"--port", strconv.Itoa(r.Port), "--restart", "always", "--description", r.Description, "--"}, r.Argv...)
+	if _, err := c.run(ctx, runOpts{}, args...); err != nil {
+		return err
+	}
+	_, err := c.run(ctx, runOpts{}, "sprites", "services", "restart", "--sprite", r.Sprite, "--org", r.Org, "--yes", r.Name)
+	return err
+}
+
+func (c *CLI) SSH(ctx context.Context, app, command string) ([]byte, error) {
+	return c.run(ctx, runOpts{}, "ssh", "console", "--app", app, "--command", command)
+}
+
+// Proxy starts fly proxy on a free local port and waits until the port
+// accepts connections.
+func (c *CLI) Proxy(ctx context.Context, app string, remotePort int) (string, func(), error) {
+	port, err := freePort()
+	if err != nil {
+		return "", nil, err
+	}
+	pctx, cancel := context.WithCancel(ctx)
+	cmd := exec.CommandContext(pctx, c.Path, "proxy", fmt.Sprintf("%d:%d", port, remotePort), "--app", app)
+	stderr := &capWriter{max: maxFlyStderr}
+	cmd.Stdout, cmd.Stderr = io.Discard, stderr
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return "", nil, &FlyError{Command: "proxy", Err: err}
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	stop := func() {
+		cancel()
+		<-done
+	}
+	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		conn, err := net.DialTimeout("tcp", addr, time.Second)
+		if err == nil {
+			conn.Close()
+			return "http://" + addr, stop, nil
+		}
+		select {
+		case err := <-done:
+			cancel()
+			return "", nil, &FlyError{Command: "proxy", Err: fmt.Errorf("exited early: %v", err), Stderr: lastLines(stderr.String(), 3)}
+		case <-ctx.Done():
+			stop()
+			return "", nil, ctx.Err()
+		case <-time.After(250 * time.Millisecond):
+		}
+		if time.Now().After(deadline) {
+			stop()
+			return "", nil, fmt.Errorf("fly proxy to %s did not open %s within 60 seconds", app, addr)
+		}
+	}
+}
+
+func freePort() (int, error) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return 0, fmt.Errorf("find a free local port: %w", err)
+	}
+	defer l.Close()
+	return l.Addr().(*net.TCPAddr).Port, nil
+}
+
+func parseOrgs(out []byte) ([]string, error) {
+	out = bytes.TrimSpace(out)
+	if len(out) == 0 || string(out) == "null" {
+		return nil, nil
+	}
+	var bySlug map[string]any
+	if err := json.Unmarshal(out, &bySlug); err != nil {
+		return nil, fmt.Errorf("parse fly orgs list output: %w", err)
+	}
+	slugs := make([]string, 0, len(bySlug))
+	for slug := range bySlug {
+		slugs = append(slugs, slug)
+	}
+	return sortedUnique(slugs), nil
+}
+
+// jsonList decodes a fly JSON list. fly prints null, or nothing, for an
+// empty list.
+func jsonList(out []byte, what string) ([]map[string]any, error) {
+	out = bytes.TrimSpace(out)
+	if len(out) == 0 {
+		return nil, nil
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(out, &list); err != nil {
+		return nil, fmt.Errorf("parse %s output: %w", what, err)
+	}
+	return list, nil
+}
+
+// listNames returns the name of each entry. fly spells the key Name or
+// name, depending on the command.
+func listNames(out []byte, what string) ([]string, error) {
+	list, err := jsonList(out, what)
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, e := range list {
+		if n := field(e, "Name", "name"); n != "" {
+			names = append(names, n)
+		}
+	}
+	return sortedUnique(names), nil
+}
+
+func field(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if s, ok := m[k].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func countAppMachines(out []byte) (int, error) {
+	list, err := jsonList(out, "fly machine list")
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, m := range list {
+		if field(m, "state") == "destroyed" {
+			continue
+		}
+		cfg, _ := m["config"].(map[string]any)
+		meta, _ := cfg["metadata"].(map[string]any)
+		if field(meta, "fly_process_group") == "app" {
+			n++
+		}
+	}
+	return n, nil
+}
+
+func parseOrgToken(out []byte) (string, error) {
+	for line := range strings.Lines(string(out)) {
+		if t := strings.TrimSpace(line); strings.HasPrefix(t, "FlyV1 ") {
+			return t, nil
+		}
+	}
+	return "", errors.New("fly tokens create org printed no FlyV1 token")
+}
+
+// capWriter keeps at most max bytes and drops the rest.
+type capWriter struct {
+	buf bytes.Buffer
+	max int
+}
+
+func (w *capWriter) Write(p []byte) (int, error) {
+	if room := w.max - w.buf.Len(); room > 0 {
+		w.buf.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+func (w *capWriter) Bytes() []byte  { return w.buf.Bytes() }
+func (w *capWriter) String() string { return w.buf.String() }

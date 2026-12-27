@@ -260,7 +260,7 @@ func (r *run) ownPolicy(c orgConnection, role orgRole) {
 	case c.SpriteCount == nil:
 		r.fail(name, "the Sprites API did not say how many Sprites may use it", "run the doctor again; if this stays, check the connector in the Sprites dashboard")
 	case *c.SpriteCount == 0:
-		r.fail(name, "0 Sprites may use it, want 1", fmt.Sprintf("check that the Sprite %s exists; scripts/sprite-install.sh gives it the label %s", s.name, s.label))
+		r.fail(name, "0 Sprites may use it, want 1", fmt.Sprintf("check that the Sprite %s exists; nightwatch setup gives it the label %s", s.name, s.label))
 	case *c.SpriteCount != 1:
 		r.fail(name, fmt.Sprintf("%d Sprites may use it, want 1", *c.SpriteCount),
 			fmt.Sprintf("make sure that only %s has the label %s, and that no other Sprite name starts with the connector's name prefix", s.name, s.label))

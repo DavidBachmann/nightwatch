@@ -34,7 +34,13 @@ const (
 	// KindExport is the case file, sent to POST /v1/export. Watchman renders
 	// it at the first attempt and stores it as the payload.
 	KindExport DeliveryKind = "export"
+	// KindTest is a test page with a fixed text, sent to POST /v1/deliver.
+	// It belongs to no incident.
+	KindTest DeliveryKind = "test"
 )
+
+// TestPageSymptom is the fixed text of every test page.
+const TestPageSymptom = "Nightwatch test page. No incident."
 
 // Delivery is one logical page or export in the outbox. A page's message
 // fields were fixed when it was queued.
@@ -62,12 +68,22 @@ type Delivery struct {
 	Payload []byte
 }
 
-// CaseID returns the case ID of the delivery's incident.
-func (d Delivery) CaseID() string { return CaseID(d.IncidentID) }
+// CaseID returns the case ID of the delivery's incident, or "" for a test
+// page.
+func (d Delivery) CaseID() string {
+	if d.Kind == KindTest {
+		return ""
+	}
+	return CaseID(d.IncidentID)
+}
 
-// Key returns the logical delivery key, such as <installation>/NW-42/1/primary.
-// It stays the same across retries and differs between installations.
+// Key returns the logical delivery key, such as <installation>/NW-42/1/primary,
+// or <installation>/test/17/primary for a test page. It stays the same across
+// retries and differs between installations.
 func (d Delivery) Key() string {
+	if d.Kind == KindTest {
+		return fmt.Sprintf("%s/test/%d/%s", d.InstallationID, d.ID, d.Destination)
+	}
 	return fmt.Sprintf("%s/%s/%d/%s", d.InstallationID, d.CaseID(), d.UpdateNo, d.Destination)
 }
 
@@ -77,13 +93,15 @@ const deliveryColumns = `id, incident_id, update_no, kind, destination, status, 
 func (s *Store) scanDelivery(row scanner) (Delivery, error) {
 	var (
 		d                      Delivery
+		incident               sql.NullInt64
 		kind, status, severity string
 		observed, nextTry      string
 	)
-	if err := row.Scan(&d.ID, &d.IncidentID, &d.UpdateNo, &kind, &d.Destination, &status, &severity, &d.Symptom,
+	if err := row.Scan(&d.ID, &incident, &d.UpdateNo, &kind, &d.Destination, &status, &severity, &d.Symptom,
 		&observed, &d.CaseLink, &d.Attempts, &nextTry, &d.LastError, &d.Provider, &d.ProviderRef); err != nil {
 		return Delivery{}, err
 	}
+	d.IncidentID = incident.Int64
 	d.InstallationID = s.installationID
 	d.Kind = DeliveryKind(kind)
 	d.Status = DeliveryStatus(status)
@@ -246,6 +264,58 @@ func (s *Store) queryDeliveries(ctx context.Context, q querier, query string, ar
 		return nil, fmt.Errorf("query deliveries: %w", err)
 	}
 	return out, nil
+}
+
+// QueueTestPage adds a test page to the outbox and returns it. While a test
+// page is pending, it returns that one instead, so a repeated request sends
+// one email, not many.
+func (s *Store) QueueTestPage(ctx context.Context, now time.Time) (Delivery, error) {
+	var d Delivery
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		d, err = s.scanDelivery(tx.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries
+			WHERE kind = 'test' AND status = 'pending' ORDER BY id LIMIT 1`))
+		if err == nil {
+			return nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("find pending test page: %w", err)
+		}
+		r, err := tx.ExecContext(ctx, `
+			INSERT INTO deliveries (incident_id, update_no, kind, destination, severity, symptom, observed_at, case_link,
+				next_try, created_at, updated_at)
+			VALUES (NULL, 1, 'test', ?, '', ?, ?, '', ?, ?, ?)`,
+			s.opts.Destination, TestPageSymptom, formatTime(now), formatTime(now), formatTime(now), formatTime(now))
+		if err != nil {
+			return fmt.Errorf("insert test page: %w", err)
+		}
+		id, err := r.LastInsertId()
+		if err != nil {
+			return fmt.Errorf("insert test page: %w", err)
+		}
+		if d, err = s.scanDelivery(tx.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries WHERE id = ?`, id)); err != nil {
+			return fmt.Errorf("read test page: %w", err)
+		}
+		return appendAudit(ctx, tx, now, AuditTestPageQueued, d.Key(), "pending")
+	})
+	if err != nil {
+		return Delivery{}, err
+	}
+	return d, nil
+}
+
+// TestPage returns the test page with the given delivery ID. It reports
+// false for an unknown ID and for a delivery of any other kind.
+func (s *Store) TestPage(ctx context.Context, id int64) (Delivery, bool, error) {
+	d, err := s.scanDelivery(s.db.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries
+		WHERE id = ? AND kind = 'test'`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Delivery{}, false, nil
+	}
+	if err != nil {
+		return Delivery{}, false, fmt.Errorf("read test page %d: %w", id, err)
+	}
+	return d, true, nil
 }
 
 // queuedDelivery is a delivery to add to the outbox.

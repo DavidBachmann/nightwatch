@@ -108,13 +108,13 @@ func TestOrgPass(t *testing.T) {
 // TestOrgLivePrefixPolicies uses the policies that the Sprites dashboard
 // sets today: a name prefix equal to the Sprite name.
 func TestOrgLivePrefixPolicies(t *testing.T) {
-	conns := replace(healthyOrg(), conn("conn_resend", "resend", prefix("nw-notifier")))
-	conns = replace(conns, conn("conn_or", "openrouter", prefix("nw-investigator")))
+	conns := replace(healthyOrg(), conn("conn_resend", "resend", prefix("nightwatch-notifier")))
+	conns = replace(conns, conn("conn_or", "openrouter", prefix("nightwatch-investigator")))
 	r, _ := orgRun{conns: conns}.run(t)
 	if r.Failed() {
 		t.Errorf("an exact prefix failed the report: %+v", r.Checks)
 	}
-	for name, sprite := range map[string]string{"connector resend conn_resend": "nw-notifier", "connector openrouter conn_or": "nw-investigator"} {
+	for name, sprite := range map[string]string{"connector resend conn_resend": "nightwatch-notifier", "connector openrouter conn_or": "nightwatch-investigator"} {
 		c := byName(t, r)[name]
 		if c.Status != Warn || !strings.Contains(c.Detail, "any later Sprite whose name starts with \""+sprite+"\" also gets access") ||
 			!strings.Contains(c.Detail, "nightwatch setup can switch the policy to the label") {
@@ -147,30 +147,30 @@ func TestOrgOwnPolicies(t *testing.T) {
 	}{
 		"allow all": {
 			conn("conn_resend", "resend", map[string]any{"allow_all": true}),
-			"connector resend conn_resend", Fail, "every Sprite", "the name prefix nw-notifier in the Sprites dashboard",
+			"connector resend conn_resend", Fail, "every Sprite", "the name prefix nightwatch-notifier in the Sprites dashboard",
 		},
 		"a shorter prefix": {
-			conn("conn_resend", "resend", prefix("nw-")),
-			"connector resend conn_resend", Fail, `must be exactly "nw-notifier"`, "or run nightwatch setup to switch it to the label nightwatch-notifier",
+			conn("conn_resend", "resend", prefix("nightwatch-")),
+			"connector resend conn_resend", Fail, `must be exactly "nightwatch-notifier"`, "or run nightwatch setup to switch it to the label nightwatch-notifier",
 		},
 		"the other role's Sprite name": {
-			conn("conn_resend", "resend", prefix("nw-investigator")),
-			"connector resend conn_resend", Fail, `"nw-investigator", which must be exactly "nw-notifier"`, "",
+			conn("conn_resend", "resend", prefix("nightwatch-investigator")),
+			"connector resend conn_resend", Fail, `"nightwatch-investigator", which must be exactly "nightwatch-notifier"`, "",
 		},
 		"a label and an unrelated prefix": {
 			conn("conn_resend", "resend", map[string]any{"name_prefix": "zz-", "sprite_labels": []string{LabelNotifier}}),
 			"connector resend conn_resend", Fail, `"zz-"`, "",
 		},
 		"a label and the exact prefix": {
-			conn("conn_resend", "resend", map[string]any{"name_prefix": "nw-notifier", "sprite_labels": []string{LabelNotifier}}),
+			conn("conn_resend", "resend", map[string]any{"name_prefix": "nightwatch-notifier", "sprite_labels": []string{LabelNotifier}}),
 			"connector resend conn_resend", Fail, "must be exactly", "",
 		},
 		"a manage link": {
-			withManageURL(conn("conn_resend", "resend", prefix("nw-")), "https://sprites.dev/connectors/conn_resend"),
+			withManageURL(conn("conn_resend", "resend", prefix("nightwatch-")), "https://sprites.dev/connectors/conn_resend"),
 			"connector resend conn_resend", Fail, "", "; manage it at https://sprites.dev/connectors/conn_resend",
 		},
 		"fly with the exact prefix": {
-			conn("conn_fly", "fly", prefix("nw-investigator")),
+			conn("conn_fly", "fly", prefix("nightwatch-investigator")),
 			"connector fly conn_fly", Fail, "must use the label nightwatch-investigator only", "run nightwatch setup",
 		},
 		"fly with both labels": {
@@ -179,10 +179,10 @@ func TestOrgOwnPolicies(t *testing.T) {
 		},
 		"label not on the Sprite yet": {
 			withCount(conn("conn_or", "openrouter", labels(LabelInvestigator)), 0),
-			"connector openrouter conn_or", Fail, "0 Sprites may use it", "scripts/sprite-install.sh",
+			"connector openrouter conn_or", Fail, "0 Sprites may use it", "nightwatch setup gives it the label",
 		},
 		"two Sprites": {
-			withCount(conn("conn_or", "openrouter", prefix("nw-investigator")), 2),
+			withCount(conn("conn_or", "openrouter", prefix("nightwatch-investigator")), 2),
 			"connector openrouter conn_or", Fail, "2 Sprites may use it", "no other Sprite name starts with",
 		},
 		"no Sprite count": {
@@ -213,7 +213,7 @@ func TestOrgOwnPolicies(t *testing.T) {
 }
 
 func TestOrgLongerPrefixIsNotOurs(t *testing.T) {
-	r, _ := orgRun{conns: replace(healthyOrg(), conn("conn_resend", "resend", prefix("nw-notifier-2")))}.run(t)
+	r, _ := orgRun{conns: replace(healthyOrg(), conn("conn_resend", "resend", prefix("nightwatch-notifier-2")))}.run(t)
 	wantStatus(t, r, map[string]Status{"connector resend conn_resend": "", "resend connector": Fail})
 }
 
@@ -225,8 +225,8 @@ func TestOrgUnusedConnectorsThatAdmitUs(t *testing.T) {
 	}{
 		"allow all":                     {conn("conn_gh", "github", map[string]any{"allow_all": true}), nil, "connector github conn_gh"},
 		"a Nightwatch label":            {conn("conn_gh", "github", labels(LabelInvestigator)), nil, "connector github conn_gh"},
-		"a prefix of both Sprite names": {conn("conn_gh", "github", prefix("nw-")), nil, "connector github conn_gh"},
-		"slack without a slack section": {conn("conn_slack", "slack_bot", prefix("nw-notifier")), nil, "connector slack_bot conn_slack"},
+		"a prefix of both Sprite names": {conn("conn_gh", "github", prefix("nightwatch-")), nil, "connector github conn_gh"},
+		"slack without a slack section": {conn("conn_slack", "slack_bot", prefix("nightwatch-notifier")), nil, "connector slack_bot conn_slack"},
 		"resend without a resend section": {conn("conn_resend", "resend", labels(LabelNotifier)),
 			map[string]any{"resend": nil, "primary": "slack", "slack": slackSection}, "connector resend conn_resend"},
 	}
@@ -242,7 +242,7 @@ func TestOrgUnusedConnectorsThatAdmitUs(t *testing.T) {
 }
 
 func TestOrgAmbiguousConnectors(t *testing.T) {
-	conns := append(healthyOrg(), conn("conn_resend3", "resend", prefix("nw-notifier")))
+	conns := append(healthyOrg(), conn("conn_resend3", "resend", prefix("nightwatch-notifier")))
 	r, _ := orgRun{conns: conns}.run(t)
 	c := byName(t, r)["resend connectors"]
 	if c.Status != Fail || !strings.Contains(c.Detail, "conn_resend, conn_resend3") || strings.Contains(c.Detail, "conn_resend2") {
@@ -252,11 +252,11 @@ func TestOrgAmbiguousConnectors(t *testing.T) {
 
 func TestOrgPrefixNote(t *testing.T) {
 	conns := append(healthyOrg(),
-		conn("conn_hc", "honeycomb", map[string]any{"name_prefix": "nw-", "sprite_labels": []string{"other-team"}}),
+		conn("conn_hc", "honeycomb", map[string]any{"name_prefix": "nightwatch-", "sprite_labels": []string{"other-team"}}),
 		conn("conn_sn", "sentry", map[string]any{"name_prefix": "zz-", "sprite_labels": []string{"other-team"}}))
 	r, _ := orgRun{conns: conns}.run(t)
 	c := byName(t, r)["connector honeycomb conn_hc prefix"]
-	if c.Status != Warn || !strings.Contains(c.Detail, `"nw-" matches nw-investigator`) || !strings.Contains(c.NextStep, "never give nw-investigator") {
+	if c.Status != Warn || !strings.Contains(c.Detail, `"nightwatch-" matches nightwatch-investigator`) || !strings.Contains(c.NextStep, "never give nightwatch-investigator") {
 		t.Errorf("prefix note = %+v", c)
 	}
 	wantStatus(t, r, map[string]Status{"connector sentry conn_sn prefix": "", "connector honeycomb conn_hc": ""})
@@ -272,7 +272,7 @@ func TestOrgFollowsNotifierConfig(t *testing.T) {
 	t.Run("slack configured and missing", func(t *testing.T) {
 		r, _ := orgRun{conns: healthyOrg(), patch: map[string]any{"slack": slackSection}}.run(t)
 		c := byName(t, r)["slack connector"]
-		if c.Status != Fail || !strings.Contains(c.NextStep, "name prefix nw-notifier") {
+		if c.Status != Fail || !strings.Contains(c.NextStep, "name prefix nightwatch-notifier") {
 			t.Errorf("slack connector = %+v", c)
 		}
 	})

@@ -160,6 +160,7 @@ const (
 	AuditReportRejected       = "report.rejected"
 	AuditPageQueued           = "page.queued"
 	AuditExportQueued         = "export.queued"
+	AuditTestPageQueued       = "test_page.queued"
 	AuditDeliveryTry          = "delivery.attempt"
 	AuditDeliveryResult       = "delivery.result"
 )

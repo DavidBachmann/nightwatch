@@ -213,7 +213,7 @@ func TestInvestigatorModelConnector(t *testing.T) {
 		lookup   connector.Lookup
 		wantNext string
 	}{
-		"restricted": {lookup("openrouter", connector.MatchRestricted, ""), "the name prefix nw-investigator in the Sprites dashboard"},
+		"restricted": {lookup("openrouter", connector.MatchRestricted, ""), "the name prefix nightwatch-investigator in the Sprites dashboard"},
 		"available":  {lookup("openrouter", connector.MatchAvailable, ""), "connect openrouter"},
 		"none":       {lookup("openrouter", connector.MatchNone, ""), "set the connector name"},
 	}
@@ -236,7 +236,7 @@ func TestInvestigatorForbiddenConnectors(t *testing.T) {
 			w := investigatorWorld()
 			w.res.lookups[query] = lookup(query, connector.MatchConnected, "http://sprite.internal/v1/gateway/"+query+"/c")
 			c := byName(t, w.run(t, RoleInvestigator, nil))["no "+query+" access"]
-			if c.Status != Fail || !strings.Contains(c.NextStep, "no longer admits nw-investigator") {
+			if c.Status != Fail || !strings.Contains(c.NextStep, "no longer admits nightwatch-investigator") {
 				t.Errorf("check = %+v, want a failure that names the Sprite", c)
 			}
 		})

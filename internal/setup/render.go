@@ -1,0 +1,190 @@
+package setup
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+
+	"github.com/DavidBachmann/nightwatch/internal/model"
+)
+
+// configRoles are the rendered configs. The first four go into the image;
+// the Sprites get the last two.
+var configRoles = []struct {
+	role    string
+	example string
+}{
+	{"watchman", "deploy/watchman.example.json"},
+	{"evidence", "fixtures/evidence/evidence.example.json"},
+	{"demo-app", "deploy/demo-app.example.json"},
+	{"demo-sync", "deploy/demo-sync.example.json"},
+	{"investigator", "deploy/investigator.example.json"},
+	{"notifier", "deploy/notifier.example.json"},
+}
+
+// imageRoles are the configs that the Dockerfile copies into the image.
+var imageRoles = []string{"watchman", "evidence", "demo-app", "demo-sync"}
+
+func configPath(repo, role string) string {
+	return filepath.Join(generatedDir(repo), role+".json")
+}
+
+// renderValues are the values setup puts into the configs. An empty URL or
+// wake key means it is not known yet, because a later step creates it.
+type renderValues struct {
+	names           names
+	notifierURL     string
+	investigatorURL string
+	wake            wakeKey
+	email           string
+	from            string
+	expertModel     string
+	guardModel      string
+	// prices replaces model.prices when the provider is OpenRouter.
+	prices model.PriceTable
+}
+
+func (v renderValues) complete() bool {
+	return v.notifierURL != "" && v.investigatorURL != "" && v.wake.ID != "" && v.wake.PublicKey != ""
+}
+
+// baseConfig reads the operator's deploy/<role>.json, or else the example.
+func baseConfig(repo, role, example string) (map[string]any, string, error) {
+	path := filepath.Join(repo, "deploy", role+".json")
+	if _, err := os.Stat(path); err != nil {
+		path = filepath.Join(repo, example)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", fmt.Errorf("read config base: %w", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var doc map[string]any
+	if err := dec.Decode(&doc); err != nil {
+		return nil, "", fmt.Errorf("parse %s: %w", path, err)
+	}
+	return doc, path, nil
+}
+
+// examplePattern finds a placeholder host such as nightwatch.example that a
+// rendered config must not keep.
+var examplePattern = regexp.MustCompile(`\.example([^A-Za-z0-9]|$)`)
+
+// renderConfigs renders every config in memory. Each config starts from
+// its base and changes only the keys below, and only where the base has
+// them, so the configs can grow without changes here.
+func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
+	out := map[string][]byte{}
+	n := v.names
+	for _, c := range configRoles {
+		doc, path, err := baseConfig(repo, c.role, c.example)
+		if err != nil {
+			return nil, err
+		}
+		switch c.role {
+		case "watchman":
+			set(doc, "/data/nightwatch.db", "database_path")
+			set(doc, v.notifierURL, "notifier", "url")
+			set(doc, caseLinkBase, "notifier", "case_link_base")
+			set(doc, v.investigatorURL, "investigator", "url")
+			set(doc, n.evidenceURL(), "evidence", "url")
+			set(doc, v.wake.ID, "wake_signing", "key_id")
+			if baselines, ok := doc["baselines"].([]any); ok {
+				for _, b := range baselines {
+					if m, ok := b.(map[string]any); ok {
+						m["expected_regions"] = []any{"fly-" + region}
+					}
+				}
+			}
+		case "evidence":
+			set(doc, "/data/evidence.db", "database_path")
+			set(doc, "/etc/nightwatch/fixtures/evidence", "fixtures_dir")
+		case "demo-app":
+			set(doc, n.watchmanURL(), "watchman", "url")
+			set(doc, n.evidenceURL(), "evidence", "url")
+		case "demo-sync":
+			set(doc, n.demoURL(), "target_url")
+			set(doc, n.evidenceURL(), "evidence", "url")
+		case "investigator":
+			set(doc, n.evidenceURL(), "evidence_base_url")
+			set(doc, v.wake.ID, "wake_signing", "key_id")
+			set(doc, v.wake.PublicKey, "wake_signing", "public_key")
+			set(doc, v.expertModel, "model", "expert_model")
+			set(doc, v.guardModel, "model", "guard_model")
+			if v.prices != nil {
+				prices := map[string]any{}
+				for id, p := range v.prices {
+					prices[id] = map[string]any{"input_per_mtok": p.InputPerMTok, "output_per_mtok": p.OutputPerMTok}
+				}
+				set(doc, prices, "model", "prices")
+			}
+		case "notifier":
+			set(doc, caseLinkBase, "case_link_base")
+			set(doc, v.wake.ID, "wake_signing", "key_id")
+			set(doc, v.wake.PublicKey, "wake_signing", "public_key")
+			if _, ok := doc["resend"].(map[string]any); !ok {
+				return nil, fmt.Errorf("%s has no resend section, but Nightwatch pages by email through Resend", path)
+			}
+			set(doc, v.from, "resend", "from")
+			set(doc, []any{v.email}, "resend", "to")
+		}
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(doc); err != nil {
+			return nil, err
+		}
+		if v.complete() {
+			if loc := examplePattern.FindIndex(b.Bytes()); loc != nil {
+				line := bytes.Count(b.Bytes()[:loc[0]], []byte("\n")) + 1
+				return nil, fmt.Errorf("the rendered %s.json still holds an example value on line %d (from %s); put a real value in deploy/%s.json and run setup again",
+					c.role, line, path, c.role)
+			}
+		}
+		out[c.role] = b.Bytes()
+	}
+	return out, nil
+}
+
+// set replaces the value at path, but only where the document has that
+// key.
+func set(doc map[string]any, v any, path ...string) {
+	m := doc
+	for _, k := range path[:len(path)-1] {
+		next, ok := m[k].(map[string]any)
+		if !ok {
+			return
+		}
+		m = next
+	}
+	last := path[len(path)-1]
+	if _, ok := m[last]; ok {
+		m[last] = v
+	}
+}
+
+// investigatorProvider returns the model provider of the investigator
+// config base, so setup knows whether OpenRouter prices apply.
+func investigatorProvider(repo string) (provider, expert, guard string, err error) {
+	doc, _, err := baseConfig(repo, "investigator", "deploy/investigator.example.json")
+	if err != nil {
+		return "", "", "", err
+	}
+	m, _ := doc["model"].(map[string]any)
+	if m == nil {
+		return "", "", "", errors.New("the investigator config has no model section")
+	}
+	provider, _ = m["provider"].(string)
+	if provider == "" {
+		provider = "openrouter"
+	}
+	expert, _ = m["expert_model"].(string)
+	guard, _ = m["guard_model"].(string)
+	return provider, expert, guard, nil
+}

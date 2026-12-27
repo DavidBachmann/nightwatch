@@ -11,10 +11,13 @@
 #
 # Needs a logged-in fly CLI, go, and SPRITES_TOKEN for the org role. Settings:
 #   NIGHTWATCH_APP_PREFIX             prefix of every Fly app name (default nightwatch)
-#   NIGHTWATCH_INVESTIGATOR_SPRITE    investigator Sprite (default nw-investigator)
-#   NIGHTWATCH_NOTIFIER_SPRITE        notifier Sprite (default nw-notifier)
+#   NIGHTWATCH_INVESTIGATOR_SPRITE    investigator Sprite (default <prefix>-investigator)
+#   NIGHTWATCH_NOTIFIER_SPRITE        notifier Sprite (default <prefix>-notifier)
 #   NIGHTWATCH_NOTIFIER_CONFIG        notifier config for the org role
 #                                     (default deploy/generated/notifier.json)
+#   NIGHTWATCH_FLY_ORG                Fly organization of the Sprites (default:
+#                                     the org in deploy/generated/setup-state.json,
+#                                     else fly's own default)
 #   NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT=1  skip the wait; the wake checks then
 #                                     report that they did not test a cold wake
 # The doctor only reads and probes; it changes nothing.
@@ -22,16 +25,24 @@ set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 prefix=${NIGHTWATCH_APP_PREFIX:-nightwatch}
-investigator_sprite=${NIGHTWATCH_INVESTIGATOR_SPRITE:-nw-investigator}
-notifier_sprite=${NIGHTWATCH_NOTIFIER_SPRITE:-nw-notifier}
+investigator_sprite=${NIGHTWATCH_INVESTIGATOR_SPRITE:-$prefix-investigator}
+notifier_sprite=${NIGHTWATCH_NOTIFIER_SPRITE:-$prefix-notifier}
 notifier_config=${NIGHTWATCH_NOTIFIER_CONFIG:-$repo/deploy/generated/notifier.json}
 remote=/home/sprite/nightwatch/current/nightwatch
+state=$repo/deploy/generated/setup-state.json
+org=${NIGHTWATCH_FLY_ORG:-}
+if [[ -z $org && -f $state ]]; then
+	org=$(sed -n 's/^ *"org": *"\([^"]*\)".*/\1/p' "$state" | head -n 1)
+fi
 
 die() {
 	echo "doctor.sh: $*" >&2
 	exit 1
 }
 [[ $prefix =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "NIGHTWATCH_APP_PREFIX must hold only lower-case letters, digits and dashes"
+[[ -z $org || $org =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "the Fly organization $org must hold only lower-case letters, digits and dashes"
+org_args=()
+[[ -z $org ]] || org_args=(--org "$org")
 for tool in fly go; do
 	command -v "$tool" >/dev/null || die "$tool is not installed"
 done
@@ -73,9 +84,10 @@ fi
 
 check watchman fly ssh console --app "$prefix-watchman" --command \
 	"/usr/local/bin/nightwatch doctor -role watchman $sprites$after_sleep"
-check investigator fly sprites exec --sprite "$investigator_sprite" --no-stdin -- \
+# The ${a[@]+...} form keeps an empty array legal under set -u in bash 3.2.
+check investigator fly sprites exec --sprite "$investigator_sprite" ${org_args[@]+"${org_args[@]}"} --no-stdin -- \
 	"$remote" doctor -role investigator
-check notifier fly sprites exec --sprite "$notifier_sprite" --no-stdin -- \
+check notifier fly sprites exec --sprite "$notifier_sprite" ${org_args[@]+"${org_args[@]}"} --no-stdin -- \
 	"$remote" doctor -role notifier -evidence-addr "$prefix-evidence.internal:8080"
 
 printf '\n== summary\n'

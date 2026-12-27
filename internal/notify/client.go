@@ -18,6 +18,8 @@ const (
 	maxResponseBytes = 64 << 10
 	// MaxExportBytes is the largest case file the notifier emails.
 	MaxExportBytes = 1 << 20
+	// KindTest marks a test page in Message.
+	KindTest = "test"
 	// maxReceiptField bounds provider and provider_ref, which the outbox
 	// stores.
 	maxReceiptField = 128
@@ -25,8 +27,10 @@ const (
 )
 
 // Message is the request body of POST /v1/deliver. It carries only the
-// fields of the fixed message template.
+// fields of the fixed message template. A test page sets Kind to KindTest
+// and only DeliveryID; the notifier then sends its own fixed text.
 type Message struct {
+	Kind       string    `json:"kind,omitempty"`
 	DeliveryID int64     `json:"delivery_id"`
 	CaseID     string    `json:"case_id"`
 	UpdateNo   int       `json:"update_no"`
