@@ -50,7 +50,7 @@ const (
 	crawlSpan     = 40 * time.Second
 )
 
-var crawlRegions = []string{"fly-fra", "fly-sin", "fly-gru"}
+var crawlRegions = []string{"fly-fra", "fly-sin", "fly-sjc"}
 
 // request is one successful records request.
 type request struct {

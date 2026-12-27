@@ -171,7 +171,7 @@ nightwatch test-page
 scripts/demo-attack.sh
 ```
 
-The script loads the fictional provider advisory from the Watchman Machine. Then it starts three crawl Machines in fra, sin and gru with the demo's integration credential. All three wait for the same minute, at least two minutes ahead, and read all 84,291 records within it. Watchman pages within about a minute. The investigator should report suspected misuse.
+The script loads the fictional provider advisory from the Watchman Machine. Then it starts three crawl Machines in fra, sin and sjc with the demo's integration credential. All three wait for the same minute, at least two minutes ahead, and read all 84,291 records within it. Watchman pages within about a minute. The investigator should report suspected misuse.
 
 `NIGHTWATCH_DEMO_LEAD_SECONDS` sets how far ahead the crawl minute starts: at least 60 seconds, by default 120 for the attack and 240 for the control run. `NIGHTWATCH_DEMO_RETRIES` sets how many pages the shards request a second time (default 4). After an error, Ctrl-C or SIGTERM, each script destroys the Machines it started. Set `NIGHTWATCH_APP_PREFIX` if you chose another prefix.
 
