@@ -9,31 +9,37 @@
 #
 # usage: scripts/doctor.sh
 #
-# Needs a logged-in fly CLI, go, and SPRITES_TOKEN for the org role. Settings:
+# Needs a logged-in fly CLI, go, and SPRITES_TOKEN for the org role. Each
+# setting below comes from its variable, else from what nightwatch setup
+# saved in deploy/generated/setup-state.json, else from the default:
 #   NIGHTWATCH_APP_PREFIX             prefix of every Fly app name (default nightwatch)
 #   NIGHTWATCH_INVESTIGATOR_SPRITE    investigator Sprite (default <prefix>-investigator)
 #   NIGHTWATCH_NOTIFIER_SPRITE        notifier Sprite (default <prefix>-notifier)
+#   NIGHTWATCH_FLY_ORG                Fly organization of the Sprites (default:
+#                                     fly's own default)
 #   NIGHTWATCH_NOTIFIER_CONFIG        notifier config for the org role
 #                                     (default deploy/generated/notifier.json)
-#   NIGHTWATCH_FLY_ORG                Fly organization of the Sprites (default:
-#                                     the org in deploy/generated/setup-state.json,
-#                                     else fly's own default)
 #   NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT=1  skip the wait; the wake checks then
 #                                     report that they did not test a cold wake
 # The doctor only reads and probes; it changes nothing.
 set -euo pipefail
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-prefix=${NIGHTWATCH_APP_PREFIX:-nightwatch}
-investigator_sprite=${NIGHTWATCH_INVESTIGATOR_SPRITE:-$prefix-investigator}
-notifier_sprite=${NIGHTWATCH_NOTIFIER_SPRITE:-$prefix-notifier}
+state=$repo/deploy/generated/setup-state.json
+# saved KEY prints a string value from setup's state file, or nothing.
+saved() {
+	[[ -f $state ]] || return 0
+	sed -n 's/^ *"'"$1"'": *"\([^"]*\)".*/\1/p' "$state" | head -n 1
+}
+prefix=${NIGHTWATCH_APP_PREFIX:-$(saved prefix)}
+prefix=${prefix:-nightwatch}
+investigator_sprite=${NIGHTWATCH_INVESTIGATOR_SPRITE:-$(saved investigator_sprite)}
+investigator_sprite=${investigator_sprite:-$prefix-investigator}
+notifier_sprite=${NIGHTWATCH_NOTIFIER_SPRITE:-$(saved notifier_sprite)}
+notifier_sprite=${notifier_sprite:-$prefix-notifier}
+org=${NIGHTWATCH_FLY_ORG:-$(saved org)}
 notifier_config=${NIGHTWATCH_NOTIFIER_CONFIG:-$repo/deploy/generated/notifier.json}
 remote=/home/sprite/nightwatch/current/nightwatch
-state=$repo/deploy/generated/setup-state.json
-org=${NIGHTWATCH_FLY_ORG:-}
-if [[ -z $org && -f $state ]]; then
-	org=$(sed -n 's/^ *"org": *"\([^"]*\)".*/\1/p' "$state" | head -n 1)
-fi
 
 die() {
 	echo "doctor.sh: $*" >&2

@@ -69,7 +69,7 @@ func TestFlyConnectionFailsClosed(t *testing.T) {
 			saved string
 			want  Status
 			says  []string
-		}{"paging field " + field, `{"connections": [], "` + field + `": false}`, "", Stop,
+		}{"paging field " + field, `{"connections": [], "` + field + `": "page-2"}`, "", Stop,
 			[]string{"has the paging field \"" + field + "\"", "cannot be sure that it saw\nevery connection", "only when it can read the whole list"}})
 	}
 	for _, tt := range tests {
@@ -90,9 +90,10 @@ func TestFlyConnectionFailsClosed(t *testing.T) {
 func TestNestedPagingFieldStops(t *testing.T) {
 	for body, field := range map[string]string{
 		`{"connections": [], "meta": {"next": "abc"}}`:                    "meta.next",
-		`{"connections": [], "links": {"next": null, "self": "/x"}}`:      "links.next",
+		`{"connections": [], "links": {"next": "/x?p=2", "self": "/x"}}`:  "links.next",
 		`{"connections": [], "pagination": {"cursor": "c1", "total": 9}}`: "pagination.cursor",
 		`{"connections": [], "data": {"page": {"next_page_token": "t"}}}`: "data.page.next_page_token",
+		`{"connections": [], "has_more": true}`:                           "has_more",
 	} {
 		st, detail := checkFlyConnection(listFrom(t, body), savedConnection{}, "acme-evidence.internal")
 		if st != Stop || !strings.Contains(detail, `paging field "`+field+`"`) {
@@ -102,6 +103,21 @@ func TestNestedPagingFieldStops(t *testing.T) {
 	list := listFrom(t, `{"connections": [{"id": "c", "provider": "resend", "meta": {"next": "x"}}], "meta": {"total": 1}}`)
 	if list.PagingField != "" {
 		t.Errorf("paging field %q found inside a connection or in a plain meta object", list.PagingField)
+	}
+}
+
+// A paging field that says "no more pages" lets setup go on.
+func TestPagingFieldWithoutANextPage(t *testing.T) {
+	for _, body := range []string{
+		`{"connections": [], "has_more": false}`,
+		`{"connections": [], "next_cursor": null}`,
+		`{"connections": [], "next": ""}`,
+		`{"connections": [], "links": {"next": null, "self": "/x"}}`,
+		`{"connections": [], "meta": {"next_page": 0, "total": 0}}`,
+	} {
+		if list := listFrom(t, body); list.PagingField != "" {
+			t.Errorf("%s: paging field %q, want none", body, list.PagingField)
+		}
 	}
 }
 

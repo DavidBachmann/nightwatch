@@ -2,13 +2,15 @@ package setup
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
 
+var ntf = connectorRole{display: "Resend", query: "resend", providers: []string{"resend"},
+	sprite: spriteRole{"notifier", "nw-notifier", LabelNotifier}}
+
 func TestClassifyConnector(t *testing.T) {
-	ntf := connectorRole{display: "Resend", query: "resend", providers: []string{"resend"},
-		sprite: spriteRole{"notifier", "nw-notifier", LabelNotifier}}
 	tests := []struct {
 		name string
 		body string
@@ -21,9 +23,10 @@ func TestClassifyConnector(t *testing.T) {
 		{"no policy", `{"connections": [{"id": "c1", "provider": "resend"}]}`, connectorMissing, ""},
 		{"exact label", `{"connections": [{"id": "c1", "provider": "resend", "access_policy": {"sprite_labels": ["nightwatch-notifier"]}}]}`, connectorExact, ""},
 		{"dashboard prefix", `{"connections": [{"id": "c1", "provider": "resend", "sprite_count": 1, "access_policy": {"name_prefix": "nw-notifier"}}]}`, connectorPrefix, ""},
-		{"dashboard prefix before the Sprite exists", `{"connections": [{"id": "c1", "provider": "resend", "sprite_count": 0, "access_policy": {"name_prefix": "nw-notifier"}}]}`, connectorPrefix, ""},
 		{"dashboard prefix that two Sprites match", `{"connections": [{"id": "c1", "provider": "resend", "sprite_count": 2, "access_policy": {"name_prefix": "nw-notifier"}}]}`, connectorWrong,
-			"2 Sprites match it. Another Sprite can use the key"},
+			"2 Sprites match it, not 1. Another Sprite can use the key"},
+		{"dashboard prefix that no Sprite matches", `{"connections": [{"id": "c1", "provider": "resend", "sprite_count": 0, "access_policy": {"name_prefix": "nw-notifier"}}]}`, connectorWrong,
+			"0 Sprites match it, not 1"},
 		{"dashboard prefix without a count", `{"connections": [{"id": "c1", "provider": "resend", "access_policy": {"name_prefix": "nw-notifier"}}]}`, connectorWrong,
 			"did not say how many Sprites"},
 		{"allow all", `{"connections": [{"id": "c1", "provider": "resend", "access_policy": {"allow_all": true}}]}`, connectorWrong,
@@ -38,7 +41,7 @@ func TestClassifyConnector(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			v, _, why := classifyConnector(listFrom(t, tt.body), ntf, []string{LabelNotifier})
+			v, _, why := classifyConnector(listFrom(t, tt.body), ntf, []string{LabelNotifier}, 1)
 			if v != tt.want {
 				t.Fatalf("verdict = %d, want %d (%s)", v, tt.want, why)
 			}
@@ -47,6 +50,47 @@ func TestClassifyConnector(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Before setup creates its Sprite, a name prefix equal to the Sprite's name
+// may match no Sprite. One match is another Sprite's.
+func TestClassifyPrefixBeforeTheSpriteExists(t *testing.T) {
+	body := func(n int) string {
+		return fmt.Sprintf(`{"connections": [{"id": "c1", "provider": "resend", "sprite_count": %d, "access_policy": {"name_prefix": "nw-notifier"}}]}`, n)
+	}
+	if v, _, why := classifyConnector(listFrom(t, body(0)), ntf, []string{LabelNotifier}, 0); v != connectorPrefix {
+		t.Errorf("count 0: verdict %d (%s), want the switch", v, why)
+	}
+	if v, _, why := classifyConnector(listFrom(t, body(1)), ntf, []string{LabelNotifier}, 0); v != connectorWrong || !strings.Contains(why, "1 Sprites match it, not 0") {
+		t.Errorf("count 1: verdict %d (%s), want a refusal", v, why)
+	}
+}
+
+// The plan runs before setup creates its Sprite, so another Sprite whose
+// name starts with the prefix looks like the only match. The switch must
+// wait until that Sprite is gone, or it cuts the Sprite off.
+func TestLabelSwitchSparesAnotherSprite(t *testing.T) {
+	h := newHarness(t)
+	h.api.addConn("conn_openrouter", "openrouter", map[string]any{"name_prefix": "nightwatch-investigator"})
+	h.api.addConn("conn_resend", "resend", labels(LabelNotifier))
+	h.api.sprites["nightwatch-investigator-old"] = &Sprite{Name: "nightwatch-investigator-old"}
+	h.api.onList = func(n int, s *fakeSprites) {
+		if n == 4 {
+			delete(s.sprites, "nightwatch-investigator-old")
+			s.ev.add("operator deletes nightwatch-investigator-old")
+		}
+	}
+	out, err := h.run(context.Background(), Options{Yes: true, Email: "ops@nightwatch.test"}, Auto{})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !strings.Contains(out, "2 Sprites match it, not 1") {
+		t.Errorf("no refusal while two Sprites matched:\n%s", out)
+	}
+	assertOrder(t, h.ev.all(), []string{
+		"operator deletes nightwatch-investigator-old",
+		`api patch connection conn_openrouter {"access_policy":{"sprite_labels":["nightwatch-investigator"]}}`,
+	})
 }
 
 // A connector that appears with the wrong policy is rejected and

@@ -327,7 +327,7 @@ func findPagingField(obj map[string]json.RawMessage, prefix string, depth int) s
 	slices.Sort(keys)
 	for _, k := range keys {
 		norm := strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(k))
-		if slices.Contains(pagingFields, norm) {
+		if slices.Contains(pagingFields, norm) && !noMorePages(obj[k]) {
 			return prefix + k
 		}
 	}
@@ -344,6 +344,17 @@ func findPagingField(obj map[string]json.RawMessage, prefix string, depth int) s
 		}
 	}
 	return ""
+}
+
+// noMorePages reports whether a paging field's value says that no page
+// follows: null, false, 0, an empty string, an empty list or an empty
+// object. Any other value may point to a next page.
+func noMorePages(v json.RawMessage) bool {
+	switch strings.Join(strings.Fields(string(v)), "") {
+	case "null", "false", "0", `""`, "[]", "{}":
+		return true
+	}
+	return false
 }
 
 func parseConnections(top map[string]json.RawMessage) (ConnectionList, error) {

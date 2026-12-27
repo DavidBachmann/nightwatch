@@ -2,7 +2,6 @@ package setup
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -119,8 +118,12 @@ func (r *run) connectionStep() *step {
 			if err != nil {
 				return err
 			}
-			if st, detail := checkFlyConnection(list, saved, host); st != Create {
-				return errors.New(detail)
+			switch st, detail := checkFlyConnection(list, saved, host); st {
+			case Create:
+			case Exists:
+				return fmt.Errorf("another setup run created the connection while this one ran (%s); run setup again", detail)
+			default:
+				return fmt.Errorf("%s\nSetup minted a Fly organization token for the connection but never used or stored it; it expires in 24 hours", detail)
 			}
 			id, err := r.sprites.CreateFlyConnection(ctx, FlyConnectionRequest{
 				Token: token, Labels: []string{LabelInvestigator}, Host: host, Port: servicePort,

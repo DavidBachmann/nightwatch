@@ -199,12 +199,14 @@ func (s *Store) Health(ctx context.Context) (Health, error) {
 		h                                    Health
 		lastEvent, oldestPending, oldestFail sql.NullString
 	)
+	// A test page is no case, so a failed one must not mark Watchman
+	// unhealthy for good.
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 			(SELECT MAX(received_at) FROM events),
-			(SELECT MIN(created_at) FROM deliveries WHERE status = 'pending'),
-			(SELECT COUNT(*) FROM deliveries WHERE status = 'failed'),
-			(SELECT MIN(created_at) FROM deliveries WHERE status = 'failed'),
+			(SELECT MIN(created_at) FROM deliveries WHERE status = 'pending' AND kind != 'test'),
+			(SELECT COUNT(*) FROM deliveries WHERE status = 'failed' AND kind != 'test'),
+			(SELECT MIN(created_at) FROM deliveries WHERE status = 'failed' AND kind != 'test'),
 			(SELECT COUNT(*) FROM coverage_warnings)`,
 	).Scan(&lastEvent, &oldestPending, &h.FailedDeliveries, &oldestFail, &h.CoverageWarnings)
 	if err != nil {

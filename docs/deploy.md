@@ -119,9 +119,9 @@ Setup runs the doctor in this order:
 4. In the investigator Sprite: the model connector is connected, the model list answers, and the evidence service answers over the private network.
 5. In the notifier Sprite: the Resend connector is connected, and the evidence service does not answer.
 
-`NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT=1` skips the wait; the wake checks then warn that they did not test a cold wake. To run the doctor again later, run `scripts/doctor.sh` with the same `NIGHTWATCH_APP_PREFIX`. If you chose other Sprite names, also set `NIGHTWATCH_INVESTIGATOR_SPRITE` and `NIGHTWATCH_NOTIFIER_SPRITE`.
+`NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT=1` skips the wait; the wake checks then warn that they did not test a cold wake. To run the doctor again later, run `scripts/doctor.sh` in the same checkout. It reads the prefix, the Sprite names and the organization from `deploy/generated/setup-state.json`. `NIGHTWATCH_APP_PREFIX`, `NIGHTWATCH_INVESTIGATOR_SPRITE`, `NIGHTWATCH_NOTIFIER_SPRITE` and `NIGHTWATCH_FLY_ORG` override them.
 
-Two results need a follow-up:
+Three results need a follow-up:
 
 - `model path` WARN: the OpenRouter model list answers under another path prefix. Copy `deploy/investigator.example.json` to `deploy/investigator.json`, set `model.path_prefix` to the value the check names, and run setup again.
 - `notifier wakes` or `investigator wakes` FAIL with HTTP 502 or 503: the Sprite's service did not answer. Run `nightwatch setup -reinstall`.

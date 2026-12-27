@@ -59,6 +59,28 @@ func TestTestPageGoesThroughTheOutbox(t *testing.T) {
 	}
 }
 
+func TestFailedTestPageLeavesHealthAlone(t *testing.T) {
+	s := openStore(t, demo)
+	now := minute.Add(time.Hour)
+	if _, err := s.QueueTestPage(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	d, _, err := s.ClaimDelivery(ctx, now, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkFailed(ctx, d, "invalid sender", now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.QueueTestPage(ctx, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	h, err := s.Health(ctx)
+	if err != nil || h.FailedDeliveries != 0 || !h.OldestFailedDeliveryAt.IsZero() || !h.OldestPendingDeliveryAt.IsZero() {
+		t.Errorf("Health() = %+v, %v; want no test page in it", h, err)
+	}
+}
+
 func TestTestPageIgnoresOtherKinds(t *testing.T) {
 	s := openedCase(t, demo)
 	pages, err := s.Deliveries(ctx)

@@ -52,8 +52,11 @@ const (
 // classifyConnector finds the connection of c among the organization's
 // connectors: the one of c's providers whose policy admits c's Sprite,
 // which carries spriteLabels. Connections that do not admit the Sprite
-// belong to someone else and do not count.
-func classifyConnector(list ConnectionList, c connectorRole, spriteLabels []string) (connectorVerdict, Connection, string) {
+// belong to someone else and do not count. prefixWant is how many Sprites
+// a name prefix may match: 1 when c's Sprite existed as the list was read,
+// else 0. Any other count means another Sprite uses the key, and a switch
+// to the label would cut it off.
+func classifyConnector(list ConnectionList, c connectorRole, spriteLabels []string, prefixWant int) (connectorVerdict, Connection, string) {
 	sp := c.sprite
 	var mine []Connection
 	for _, conn := range list.Connections {
@@ -82,12 +85,10 @@ func classifyConnector(list ConnectionList, c connectorRole, spriteLabels []stri
 	case p.NamePrefix == sp.name && len(p.SpriteLabels) == 0 && conn.SpriteCount == nil:
 		return connectorWrong, conn, fmt.Sprintf("the Sprites API did not say how many Sprites the %s connection %s admits, so setup cannot tell whether a switch "+
 			"to the label %s would cut off another Sprite; check its access in the Sprites dashboard", c.display, printable(conn.ID, false), sp.label)
-	case p.NamePrefix == sp.name && len(p.SpriteLabels) == 0 && *conn.SpriteCount > 1:
-		// A count of 0 is fine: the Sprite does not exist yet, and no Sprite
-		// loses access.
-		return connectorWrong, conn, fmt.Sprintf("the %s connection %s uses the name prefix %s, and %d Sprites match it. Another Sprite can use the key, "+
+	case p.NamePrefix == sp.name && len(p.SpriteLabels) == 0 && *conn.SpriteCount != prefixWant:
+		return connectorWrong, conn, fmt.Sprintf("the %s connection %s uses the name prefix %s, and %d Sprites match it, not %d. Another Sprite can use the key, "+
 			"and a switch to the label %s would cut it off without asking, so setup does not offer one. Rename or delete the other Sprites, "+
-			"or set the access in the Sprites dashboard", c.display, printable(conn.ID, false), sp.name, *conn.SpriteCount, sp.label)
+			"or set the access in the Sprites dashboard", c.display, printable(conn.ID, false), sp.name, *conn.SpriteCount, prefixWant, sp.label)
 	case p.NamePrefix == sp.name && len(p.SpriteLabels) == 0:
 		return connectorPrefix, conn, ""
 	case p.NamePrefix != "":
@@ -100,10 +101,12 @@ func classifyConnector(list ConnectionList, c connectorRole, spriteLabels []stri
 
 func (r *run) connectorStep(c connectorRole) *step {
 	name := fmt.Sprintf("connector %s for %s", c.display, c.sprite.name)
+	planned := false
 	return &step{
 		name: name,
 		check: func(context.Context) (Status, string) {
-			v, conn, why := classifyConnector(r.conns, c, r.labelsOf(c.sprite))
+			v, conn, why := classifyConnector(r.conns, c, r.labelsOf(c.sprite), r.prefixWant(c.sprite))
+			planned = v == connectorPrefix
 			switch v {
 			case connectorExact:
 				return Exists, fmt.Sprintf("%s, label %s only", printable(conn.ID, false), c.sprite.label)
@@ -116,16 +119,35 @@ func (r *run) connectorStep(c connectorRole) *step {
 		},
 		apply: func(ctx context.Context) error {
 			switched := map[string]bool{}
-			if v, conn, _ := classifyConnector(r.conns, c, r.labelsOf(c.sprite)); v == connectorPrefix {
-				// The plan named this change, and the operator said yes.
-				if err := r.switchToLabel(ctx, conn, c); err != nil {
+			if planned {
+				// The plan's list is stale: setup may have created the
+				// Sprite since, and the count of matching Sprites now
+				// decides whether the switch spares every other Sprite.
+				list, err := r.sprites.Connections(ctx)
+				if err != nil {
 					return err
 				}
-				switched[conn.ID] = true
+				r.conns = list
+				if v, conn, _ := classifyConnector(list, c, r.labelsOf(c.sprite), r.prefixWant(c.sprite)); v == connectorPrefix {
+					// The plan named this change, and the operator said yes.
+					if err := r.switchToLabel(ctx, conn, c); err != nil {
+						return err
+					}
+					switched[conn.ID] = true
+				}
 			}
-			return r.waitConnector(ctx, c, switched)
+			return r.waitConnector(ctx, c, switched, planned)
 		},
 	}
+}
+
+// prefixWant is how many Sprites a name prefix equal to sp's name may
+// match: sp itself once it exists, and none before.
+func (r *run) prefixWant(sp spriteRole) int {
+	if _, ok := r.spriteInfo[sp.name]; ok {
+		return 1
+	}
+	return 0
 }
 
 // labelsOf returns the Sprite's labels, with the role's label that setup
@@ -149,14 +171,15 @@ func (r *run) switchToLabel(ctx context.Context, conn Connection, c connectorRol
 // waitConnector shows where to add the connector, then reads the connector
 // list every 5 seconds until the connector has exactly the right policy.
 // Ctrl-C ends the wait, and a new run picks up here.
-func (r *run) waitConnector(ctx context.Context, c connectorRole, switched map[string]bool) error {
+func (r *run) waitConnector(ctx context.Context, c connectorRole, switched map[string]bool, fresh bool) error {
 	shown, lastWhy := false, ""
 	for first := true; ; first = false {
-		// The first round reuses the plan's list, unless a switch made it
-		// stale.
+		// The first round reuses the last list, unless a switch made it
+		// stale. fresh says whether the caller read it after the plan.
 		list, err := r.conns, error(nil)
 		if !first || len(switched) > 0 {
 			list, err = r.sprites.Connections(ctx)
+			fresh = true
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -165,7 +188,7 @@ func (r *run) waitConnector(ctx context.Context, c connectorRole, switched map[s
 			r.say("cannot read the connector list (%v); trying again", err)
 		} else {
 			r.conns = list
-			v, conn, why := classifyConnector(list, c, r.labelsOf(c.sprite))
+			v, conn, why := classifyConnector(list, c, r.labelsOf(c.sprite), r.prefixWant(c.sprite))
 			switch v {
 			case connectorExact:
 				r.say("the %s connection %s admits only Sprites with the label %s", c.display, printable(conn.ID, false), c.sprite.label)
@@ -173,6 +196,11 @@ func (r *run) waitConnector(ctx context.Context, c connectorRole, switched map[s
 			case connectorPrefix:
 				if switched[conn.ID] {
 					return fmt.Errorf("the Sprites API accepted the switch, but %s still uses the name prefix %s; check its access in the Sprites dashboard", printable(conn.ID, false), c.sprite.name)
+				}
+				if !fresh {
+					// The plan's count of matching Sprites predates the
+					// Sprite that setup created, so read the list again.
+					continue
 				}
 				ok, err := r.p.Confirm(ctx, fmt.Sprintf("The %s connection %s uses the name prefix %s, so any later Sprite whose name starts with it gets access.\nSwitch it to the label %s?",
 					c.display, printable(conn.ID, false), c.sprite.name, c.sprite.label), true)
