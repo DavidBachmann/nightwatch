@@ -2,7 +2,9 @@
 
 **Your app returned 84,291 records in one minute. Was that your scheduled sync?**
 
-Nightwatch is an open-source security agent for developers who run their own services. It investigates suspicious activity inside your Fly.io organization and brings you the evidence behind each recommendation.
+Nightwatch is an open-source security agent for developers who run their own services on Fly.io. It watches how your services use their credentials. It never looks at your code. Your app sends it short audit events: which integration read what, how much, and from which region. When a credential behaves unlike its baseline, Nightwatch emails you about a minute later, before any AI runs. An investigator then wakes on a Fly Sprite and checks the activity against private evidence, such as the signed receipts of your scheduled jobs. A second email brings its verdict. The private case page holds the full report, and every claim in it cites the evidence behind it.
+
+Nightwatch only reads and reports. It needs no access to your repositories. It never changes your code or infrastructure, never opens pull requests, and never probes or attacks anything. It tells you what happened, what the evidence shows, where the evidence ends and what it recommends. You decide what to do. It runs in your own Fly.io organization with three Sprites connectors: a model provider, email, and a one-way route to its own evidence service. No Sprite holds a key.
 
 We're building Nightwatch for [Fly.io Hack-mas](https://fly.io/hackmas/), December 26, 2026 through January 1, 2027. The example below describes the demo. The [roadmap](ROADMAP.md) shows what is built and what comes next.
 
@@ -47,7 +49,7 @@ The design requires no central Nightwatch service. Existing monitoring and pagin
 2. **Guard** wakes on a Sprite to triage ambiguous signals using a small model. Critical cases go directly to the Expert.
 3. **Expert** selects evidence checks, considers legitimate explanations and identifies gaps. Each finding links to a record you can inspect.
 
-The investigator sleeps between cases. A private evidence service keeps source maps and infrastructure details under your control. Strict mode sends only approved structured fields to external models. The private case can show details that never enter a model prompt.
+The investigator sleeps between cases. A private evidence service keeps audit records, job receipts and infrastructure details under your control. Strict mode sends only approved structured fields to external models. The private case can show details that never enter a model prompt.
 
 ### The life of a case
 
