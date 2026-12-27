@@ -97,7 +97,7 @@ func TestUncheckedReportIsNeverShown(t *testing.T) {
 				t.Error("a view shows the unchecked answer while the evidence service is down")
 			}
 			if v.Report != nil || v.Triage != nil || v.Assessment != "" || v.Verification != "unverified" ||
-				v.Notice != answerUnchecked || v.Impact != "" || v.Rationale != "" ||
+				v.Notice != answerUnchecked || v.Impact != "" || v.Rationale != "" || v.Confidence != "" ||
 				v.Title != "Integration read surge" || !strings.HasPrefix(v.NextStep, "Reload this page") {
 				t.Errorf("view while down = report %v, assessment %q, verification %q, notice %q, next %q",
 					v.Report != nil, v.Assessment, v.Verification, v.Notice, v.NextStep)
@@ -114,7 +114,7 @@ func TestUncheckedReportIsNeverShown(t *testing.T) {
 				t.Error("a view shows the failed answer after the evidence service came back")
 			}
 			if v.Report == nil || v.Report.Source != report.SourceDeterministic || v.Verification != "rejected" ||
-				len(v.Problems) == 0 || v.Notice != "" || v.Assessment != "suspected_misuse" {
+				len(v.Problems) == 0 || v.Notice != "" || v.Assessment != "suspected_misuse" || v.Confidence != "high" {
 				t.Errorf("view after recovery = verification %q, problems %v, notice %q, assessment %q",
 					v.Verification, v.Problems, v.Notice, v.Assessment)
 			}
@@ -134,8 +134,9 @@ func TestUncheckedReportShowsOnceChecked(t *testing.T) {
 
 	h.evidence.setListDown(false)
 	v, _ := h.views()
-	if v.Report == nil || v.Report.Source != report.SourceModel || v.Verification != "verified" || v.Title != "Suspected integration credential misuse" {
-		t.Errorf("view = report %v, verification %q, title %q; want the checked model report", v.Report != nil, v.Verification, v.Title)
+	if v.Report == nil || v.Report.Source != report.SourceModel || v.Verification != "verified" || v.Title != "Suspected integration credential misuse" ||
+		v.Confidence != "high" {
+		t.Errorf("view = report %v, verification %q, title %q, confidence %q; want the checked model report", v.Report != nil, v.Verification, v.Title, v.Confidence)
 	}
 }
 
@@ -206,6 +207,9 @@ func TestGuardAnswerWithReportShowsNoReport(t *testing.T) {
 		if v.Triage == nil || v.Triage.Decision != report.DecisionEscalate {
 			t.Errorf("evidence down %v: triage = %+v, want the checked escalate decision", down, v.Triage)
 		}
+		if v.Confidence != "" || len(v.Techniques) != 1 || v.Techniques[0].ID != "T1550.001" {
+			t.Errorf("evidence down %v: confidence %q, techniques %+v; want no level and the new region mapping", down, v.Confidence, v.Techniques)
+		}
 	}
 }
 
@@ -249,7 +253,7 @@ func TestCaseFileStructureSurvivesReportText(t *testing.T) {
 	}
 	heads, fences := headings(string(file))
 	want := []string{"# NW-42 Suspected integration credential misuse", "## Report", "### Observations",
-		"### Hypotheses", "## Timeline", "## Evidence", "## Gaps and unknowns", "## Pages and exports"}
+		"### Hypotheses", "## Rule mapping (MITRE ATT&CK)", "## Timeline", "## Evidence", "## Gaps and unknowns", "## Pages and exports"}
 	if !slices.Equal(heads, want) {
 		t.Errorf("headings = %q\nwant %q", heads, want)
 	}
@@ -525,7 +529,7 @@ func TestRejectedAnswerStaysRejected(t *testing.T) {
 	if r := rec.Jobs[0].Result; r == nil || r.Verification != cases.Rejected {
 		t.Fatalf("result = %+v, want rejected: E5 did not exist", r)
 	}
-	want := "Investigation finished: the evidence cannot settle the case. Watchman did not accept the investigator's report. Human review needed."
+	want := "Investigation finished: the evidence cannot settle the case, confidence low. Watchman did not accept the investigator's report. Human review needed."
 	if rec.Incident.Assessment != "insufficient_evidence" || rec.Deliveries[1].Symptom != want {
 		t.Fatalf("incident %q, update 2 %q", rec.Incident.Assessment, rec.Deliveries[1].Symptom)
 	}

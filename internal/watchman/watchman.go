@@ -45,6 +45,7 @@ type Store interface {
 	ScheduleRetry(ctx context.Context, d cases.Delivery, reason string, nextTry, now time.Time) error
 	MarkFailed(ctx context.Context, d cases.Delivery, reason string, now time.Time) error
 	ReleaseDelivery(ctx context.Context, d cases.Delivery, reason string, now time.Time) error
+	FreezePayload(ctx context.Context, d cases.Delivery, payload []byte, now time.Time) error
 
 	// Dispatch.
 	ClaimJob(ctx context.Context, now time.Time, lease time.Duration) (cases.JobClaim, bool, error)

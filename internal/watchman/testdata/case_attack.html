@@ -56,7 +56,8 @@ ul { margin: 4px 0; padding-left: 22px; }
 
 <h2>Report</h2>
 <p>No approved job accounts for 847 of 859 requests through analytics-sync, and scheduler coverage is complete. The evidence cannot identify the caller.</p>
-<p class="muted">Assessment suspected_misuse. Attribution: 12 requests matched approved jobs, 847 did not, scheduler coverage complete. Written by: model.</p>
+<p class="muted">Assessment suspected_misuse, confidence <strong>high</strong>. Attribution: 12 requests matched approved jobs, 847 did not, scheduler coverage complete. Written by: model.</p>
+<p class="muted">Confidence: Watchman sets it from the evidence, not the model. Scheduler coverage is complete. The evidence counts match the signal. No approved job accounts for the requests above the baseline. Every supporting check answered.</p>
 <h3>Observations</h3>
 <ul>
 <li>The integration made 859 requests in the signal window against a baseline of 12, from 3 regions. <span class="cite">E1, E3</span></li>
@@ -69,6 +70,13 @@ ul { margin: 4px 0; padding-left: 22px; }
 <tr><th>Hypothesis</th><th>Status</th><th>Evidence</th><th>What would tell it apart</th></tr>
 <tr><td>Someone outside the approved jobs used the credential.</td><td>supported</td><td class="id">E5</td><td>Provider access logs that identify the client behind the unmatched requests.</td></tr>
 <tr><td>An approved job ran without a signed receipt.</td><td>contradicted</td><td class="id">E5</td><td>A signed receipt that lists the unmatched requests.</td></tr>
+</table>
+<h2>Rule mapping (MITRE ATT&amp;CK)</h2>
+<p class="muted">The rule that opened this case watches for these techniques. The mapping describes what the rule looks for. It is not a finding about this case.</p>
+<table>
+<tr><th>Technique</th><th>Name</th></tr>
+<tr><td class="id">T1550.001</td><td>Use Alternate Authentication Material: Application Access Token</td></tr>
+<tr><td class="id">T1119</td><td>Automated Collection</td></tr>
 </table>
 
 <h2>Timeline</h2>
@@ -233,7 +241,7 @@ ul { margin: 4px 0; padding-left: 22px; }
 <table>
 <tr><th>Update</th><th>Kind</th><th>Destination</th><th>Status</th><th>Message</th><th>Provider</th></tr>
 <tr><td>1</td><td>page</td><td>primary</td><td>accepted</td><td>An integration exceeded its normal read volume. Investigation is running.</td><td>slack</td></tr>
-<tr><td>2</td><td>page</td><td>primary</td><td>accepted</td><td>Investigation finished: suspected misuse of an integration credential. Human review needed.</td><td>slack</td></tr>
+<tr><td>2</td><td>page</td><td>primary</td><td>accepted</td><td>Investigation finished: suspected misuse of an integration credential, confidence high. Human review needed.</td><td>slack</td></tr>
 </table>
 </main>
 </body>

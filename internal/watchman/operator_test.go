@@ -1,19 +1,23 @@
 package watchman
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 )
 
@@ -154,6 +158,13 @@ func TestIncidentDetail(t *testing.T) {
 	if r := v.Jobs[0].Result; r == nil || len(r.Trace) != len(demoTrace()) || r.Usage == nil || r.Usage.ToolCalls != 6 {
 		t.Errorf("job result = %+v, want the trace and the usage", r)
 	}
+	wantTechniques := []detect.Technique{
+		{ID: "T1550.001", Name: "Use Alternate Authentication Material: Application Access Token"},
+		{ID: "T1119", Name: "Automated Collection"},
+	}
+	if v.Confidence != "high" || len(v.ConfidenceReasons) != 4 || !slices.Equal(v.Techniques, wantTechniques) {
+		t.Errorf("confidence %q %q, techniques %+v; want high and the read surge mapping", v.Confidence, v.ConfidenceReasons, v.Techniques)
+	}
 	_, _, body := h.operatorCall(http.MethodGet, "/v1/incidents/NW-42", "bearer "+operatorToken, "")
 	if hasMarker(body) || strings.Contains(body, `"detail"`) {
 		t.Errorf("the API shows the investigator's raw answer or trace details: %.300s", body)
@@ -173,7 +184,8 @@ func TestIncidentDetail(t *testing.T) {
 	if v.EvidenceError == "" || len(v.Evidence) != 0 {
 		t.Errorf("evidence error %q with %d rows, want the outage named", v.EvidenceError, len(v.Evidence))
 	}
-	if v.Report == nil || len(v.Deliveries) != 2 || len(v.Jobs) != 1 || v.Title != "Suspected integration credential misuse" {
+	if v.Report == nil || len(v.Deliveries) != 2 || len(v.Jobs) != 1 || v.Title != "Suspected integration credential misuse" ||
+		v.Confidence != "high" || len(v.Techniques) != 2 {
 		t.Errorf("case without evidence = %+v, want everything else", v)
 	}
 	traced := false
@@ -342,6 +354,60 @@ func TestExportQueuedOnResolveOnlyWithEmail(t *testing.T) {
 	}
 }
 
+// The first export reaches the notifier, which may have sent the email, but
+// the answer times out. The case changes before the retry. The retry must
+// send the same bytes with the same key, or Resend refuses the key.
+func TestExportRetrySendsTheStoredCaseFile(t *testing.T) {
+	h := reportedCase(t, false, func(c *config.Config) {
+		c.Notifier.Export = config.ExportEmail
+		c.Notifier.Timeout = config.Duration(200 * time.Millisecond)
+	})
+	h.notifier.setExportRespond(func(call int, w http.ResponseWriter, r *http.Request) {
+		if call == 1 {
+			<-r.Context().Done()
+			return
+		}
+		acceptExport(w)
+	})
+	if status, _, body := h.operatorCall("POST", "/v1/incidents/NW-42/resolution", "bearer "+operatorToken,
+		`{"reason": "Rotated the credential"}`); status != http.StatusOK {
+		t.Fatalf("resolve = %d %s", status, body)
+	}
+	h.w.deliverDue(ctx)
+	ds := h.deliveries()
+	if d := ds[len(ds)-1]; d.Kind != cases.KindExport || d.Status != cases.DeliveryPending || d.Attempts != 1 ||
+		!strings.Contains(d.LastError, "Client.Timeout") {
+		t.Fatalf("export after a timeout = %+v, want pending as uncertain", d)
+	}
+
+	// The live data changes: a new render would show other evidence.
+	h.evidence.setRows(demoRows(true))
+	rerendered, err := h.w.caseFile(ctx, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.clock.Advance(2 * time.Second)
+	h.w.deliverDue(ctx)
+
+	keys, exports := h.notifier.exported()
+	if len(exports) != 2 || len(keys) != 2 || keys[0] != keys[1] {
+		t.Fatalf("export keys = %q, want the same key twice", keys)
+	}
+	if !maps.Equal(exports[0], exports[1]) {
+		t.Errorf("the retry sent a different request:\n%v\n%v", exports[0], exports[1])
+	}
+	first, err := base64.StdEncoding.DecodeString(exports[0]["content_base64"])
+	if err != nil || !strings.Contains(string(first), "Rotated the credential") {
+		t.Fatalf("first case file = %.200s, %v", first, err)
+	}
+	if bytes.Equal(first, rerendered) {
+		t.Error("a new render equals the stored file, so this test cannot tell them apart")
+	}
+	if d := h.deliveries()[len(ds)-1]; d.Status != cases.DeliveryAccepted || d.Attempts != 2 {
+		t.Errorf("export = %+v, want accepted on attempt 2", d)
+	}
+}
+
 // golden compares got with testdata/name, or rewrites it with -update.
 func golden(t *testing.T, name, got string) {
 	t.Helper()
@@ -392,19 +458,25 @@ func TestCasePageGolden(t *testing.T) {
 			}
 			golden(t, "case_"+tt.name+".html", page)
 
-			if tt.control {
-				return
-			}
 			v, err := h.w.caseView(ctx, 42)
 			if err != nil {
 				t.Fatal(err)
 			}
-			var md strings.Builder
+			var md, term strings.Builder
 			RenderMarkdown(&md, v)
 			if hasMarker(md.String()) || strings.Contains(md.String(), "<script>") {
 				t.Error("the case file shows model reasoning or raw markup")
 			}
-			golden(t, "case_attack.md", md.String())
+			golden(t, "case_"+tt.name+".md", md.String())
+			RenderTerminal(&term, v)
+			golden(t, "case_"+tt.name+".txt", term.String())
+			for name, view := range map[string]string{"page": page, "case file": md.String(), "terminal": term.String()} {
+				for _, want := range []string{"confidence high", "T1550.001", "T1119", "It is not a finding"} {
+					if !strings.Contains(view, want) {
+						t.Errorf("the %s lacks %q", name, want)
+					}
+				}
+			}
 		})
 	}
 }

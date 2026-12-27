@@ -46,14 +46,16 @@ var (
 )
 
 // notifierStub is the notifier Sprite. respond answers the nth page,
-// counting from 1. Resend accepts every export.
+// counting from 1. exportRespond answers the nth export; without it, Resend
+// accepts every export.
 type notifierStub struct {
-	mu         sync.Mutex
-	keys       []string
-	messages   []notify.Message
-	exportKeys []string
-	exports    []map[string]string
-	respond    func(call int, w http.ResponseWriter, r *http.Request)
+	mu            sync.Mutex
+	keys          []string
+	messages      []notify.Message
+	exportKeys    []string
+	exports       []map[string]string
+	respond       func(call int, w http.ResponseWriter, r *http.Request)
+	exportRespond func(call int, w http.ResponseWriter, r *http.Request)
 }
 
 func (n *notifierStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -63,8 +65,13 @@ func (n *notifierStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		n.mu.Lock()
 		n.exportKeys = append(n.exportKeys, r.Header.Get("Idempotency-Key"))
 		n.exports = append(n.exports, e)
+		call, respond := len(n.exports), n.exportRespond
 		n.mu.Unlock()
-		w.Write([]byte(`{"status": "accepted", "provider": "resend", "provider_ref": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c"}`))
+		if respond != nil {
+			respond(call, w, r)
+			return
+		}
+		acceptExport(w)
 		return
 	}
 	var m notify.Message
@@ -89,8 +96,18 @@ func (n *notifierStub) exported() ([]string, []map[string]string) {
 	return slices.Clone(n.exportKeys), slices.Clone(n.exports)
 }
 
+func (n *notifierStub) setExportRespond(f func(int, http.ResponseWriter, *http.Request)) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	n.exportRespond = f
+}
+
 func accept(w http.ResponseWriter) {
 	w.Write([]byte(`{"status": "accepted", "provider": "slack", "provider_ref": "1766806920.000100"}`))
+}
+
+func acceptExport(w http.ResponseWriter) {
+	w.Write([]byte(`{"status": "accepted", "provider": "resend", "provider_ref": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c"}`))
 }
 
 func alwaysAccept(_ int, w http.ResponseWriter, _ *http.Request) { accept(w) }

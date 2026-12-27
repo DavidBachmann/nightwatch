@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -49,6 +50,35 @@ func TestSignalSeverity(t *testing.T) {
 	}
 	if got := UnusualActivity.Severity(); got != Moderate {
 		t.Errorf("UnusualActivity severity = %q, want moderate", got)
+	}
+}
+
+func TestSignalTechniques(t *testing.T) {
+	tests := []struct {
+		signal Signal
+		want   []string
+	}{
+		{ReadSurge, []string{"T1550.001", "T1119"}},
+		{UnusualActivity, []string{"T1550.001"}},
+		{"unknown_rule", nil},
+	}
+	for _, tt := range tests {
+		got := tt.signal.Techniques()
+		var ids []string
+		for _, tech := range got {
+			ids = append(ids, tech.ID)
+			if tech.Name == "" {
+				t.Errorf("%s: technique %s has no name", tt.signal, tech.ID)
+			}
+		}
+		if !slices.Equal(ids, tt.want) {
+			t.Errorf("%s techniques = %v, want %v", tt.signal, ids, tt.want)
+		}
+	}
+	// A caller that edits its list must not change the next caller's.
+	ReadSurge.Techniques()[0].ID = "edited"
+	if got := ReadSurge.Techniques()[0].ID; got != "T1550.001" {
+		t.Errorf("after an edit, the first technique is %q", got)
 	}
 }
 

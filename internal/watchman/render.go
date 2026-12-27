@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
 //go:embed templates/*.html
@@ -28,11 +30,13 @@ const (
 )
 
 var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
-	"stamp":  stamp,
-	"clock":  func(t time.Time) string { return t.UTC().Format("15:04:05") },
-	"join":   strings.Join,
-	"clip":   func(s string) string { return clip(s, maxShownRunes) },
-	"fields": fields,
+	"stamp":          stamp,
+	"clock":          func(t time.Time) string { return t.UTC().Format("15:04:05") },
+	"join":           strings.Join,
+	"clip":           func(s string) string { return clip(s, maxShownRunes) },
+	"fields":         fields,
+	"confidenceNote": func() string { return confidenceNote },
+	"mappingNote":    func() string { return mappingNote },
 }).ParseFS(templateFiles, "templates/*.html"))
 
 func stamp(t time.Time) string {
@@ -207,9 +211,12 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 
 	if r := v.Report; r != nil {
 		p("\n## Report\n\nSummary: %s\n\n", mdClip(r.Summary))
-		p("Assessment %s. Attribution: %d requests matched approved jobs, %d did not, scheduler coverage %s. Written by: %s.\n\n",
-			md(string(r.Assessment)), r.Attribution.MatchedRequests, r.Attribution.UnmatchedRequests,
+		p("Assessment %s%s. Attribution: %d requests matched approved jobs, %d did not, scheduler coverage %s. Written by: %s.\n\n",
+			md(string(r.Assessment)), confidenceClause(v.Confidence), r.Attribution.MatchedRequests, r.Attribution.UnmatchedRequests,
 			md(string(r.Attribution.Coverage)), md(string(r.Source)))
+		if v.Confidence != "" {
+			p("Confidence: %s %s\n\n", confidenceNote, md(strings.Join(v.ConfidenceReasons, " ")))
+		}
 		p("### Observations\n\n")
 		for _, o := range r.Observations {
 			p("- Observation (%s): %s\n", md(strings.Join(o.Evidence, ", ")), mdClip(o.Text))
@@ -223,6 +230,12 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 	if t := v.Triage; t != nil {
 		p("\n## Triage\n\nDecision: **%s** (%s). Hypothesis: %s\n", md(string(t.Decision)),
 			md(strings.Join(t.Evidence, ", ")), mdClip(t.Hypothesis))
+	}
+	if len(v.Techniques) > 0 {
+		p("\n## Rule mapping (MITRE ATT&CK)\n\n%s\n\n", mappingNote)
+		for _, tech := range v.Techniques {
+			p("- %s %s\n", md(tech.ID), md(tech.Name))
+		}
 	}
 
 	p("\n## Timeline\n\n| Time (UTC) | Source | What happened | Evidence |\n|---|---|---|---|\n")
@@ -271,6 +284,24 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 	for _, d := range v.Deliveries {
 		p("- Update %d, %s to %s: %s. %s\n", d.UpdateNo, md(d.Kind), md(d.Destination), md(d.Status), md(d.Symptom))
 	}
+}
+
+// Fixed texts that the case file and the terminal view share with the case
+// page template.
+const (
+	confidenceNote = "Watchman sets it from the evidence, not the model."
+	mappingNote    = "The rule that opened this case watches for these techniques. " +
+		"The mapping describes what the rule looks for. It is not a finding about this case."
+)
+
+// confidenceClause returns ", confidence high" for a known level and "" for
+// none.
+func confidenceClause(level string) string {
+	switch report.Level(level) {
+	case report.LevelHigh, report.LevelMedium, report.LevelLow:
+		return ", confidence " + level
+	}
+	return ""
 }
 
 func mdFields(fs []field) string {
@@ -339,6 +370,12 @@ func RenderTerminal(w io.Writer, v CaseView) {
 	if v.Notice != "" {
 		block("Check", v.Notice)
 	}
+	if v.Assessment != "" {
+		block("Assessment", v.Assessment+confidenceClause(v.Confidence))
+	}
+	if v.Confidence != "" {
+		block("Confidence", confidenceNote+" "+strings.Join(v.ConfidenceReasons, " "))
+	}
 	if len(v.Unknowns) > 0 {
 		block("Unknown", v.Unknowns...)
 	}
@@ -351,6 +388,13 @@ func RenderTerminal(w io.Writer, v CaseView) {
 	}
 	if r := v.Resolved; r != nil {
 		block("Resolved", fmt.Sprintf("%s by %s: %s", stamp(r.At), r.By, r.Reason))
+	}
+	if len(v.Techniques) > 0 {
+		mapping := []string{mappingNote}
+		for _, tech := range v.Techniques {
+			mapping = append(mapping, tech.ID+" "+tech.Name)
+		}
+		block("ATT&CK", mapping...)
 	}
 }
 

@@ -51,6 +51,12 @@
 // choice wherever the facts leave room, and it always passes Validate when
 // the facts include the signal.
 //
+// Confidence rates how far the facts carry a report's assessment: high,
+// medium or low, with fixed reasons. High needs complete coverage, counts
+// that match the signal exactly, a full result from every other tool, and
+// an assessment that follows from the scheduler table. Code sets the level.
+// The model never sets or sees it.
+//
 // The package performs no I/O and holds no state. It must never accept a
 // report that cites evidence the case does not hold, or a report whose
 // attribution differs from the match_jobs result for the signal window.

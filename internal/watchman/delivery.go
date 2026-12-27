@@ -55,13 +55,13 @@ func (w *Watchman) deliverDue(ctx context.Context) {
 	}
 }
 
-// send sends a page, or renders the case file of an export for the notifier
-// to email. An export's ObservedAt is the time the case was resolved.
+// send sends a page, or the case file of an export for the notifier to
+// email. An export's ObservedAt is the time the case was resolved.
 func (w *Watchman) send(ctx context.Context, d cases.Delivery) (notify.Receipt, error) {
 	if d.Kind == cases.KindExport {
-		file, err := w.caseFile(ctx, d.IncidentID)
+		file, err := w.exportPayload(ctx, d)
 		if err != nil {
-			return notify.Receipt{}, fmt.Errorf("render the case file: %w", err)
+			return notify.Receipt{}, err
 		}
 		return w.notifier.Export(ctx, d.Key(), notify.Export{
 			CaseID:     d.CaseID(),
@@ -79,6 +79,24 @@ func (w *Watchman) send(ctx context.Context, d cases.Delivery) (notify.Receipt, 
 		ObservedAt: d.ObservedAt,
 		CaseLink:   d.CaseLink,
 	})
+}
+
+// exportPayload returns the stored case file of an export. The first
+// attempt renders the file and stores it before the send. The case file
+// holds live data, and a provider that accepted a timed-out send refuses
+// the same idempotency key with a different payload.
+func (w *Watchman) exportPayload(ctx context.Context, d cases.Delivery) ([]byte, error) {
+	if len(d.Payload) > 0 {
+		return d.Payload, nil
+	}
+	file, err := w.caseFile(ctx, d.IncidentID)
+	if err != nil {
+		return nil, fmt.Errorf("render the case file: %w", err)
+	}
+	if err := w.store.FreezePayload(ctx, d, file, w.clock.Now()); err != nil {
+		return nil, err
+	}
+	return file, nil
 }
 
 func (w *Watchman) deliver(ctx context.Context, d cases.Delivery) {

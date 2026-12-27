@@ -308,11 +308,12 @@ func (w *Watchman) jobFailed(ctx context.Context, c cases.JobClaim, cause error)
 }
 
 // The update texts. They are fixed per outcome and never hold model text.
-func reportSymptom(a report.Assessment, state cases.State, v cases.Verification) string {
+// The confidence level comes from Watchman's check, never from the model.
+func reportSymptom(a report.Assessment, level report.Level, state cases.State, v cases.Verification) string {
 	if v == cases.Unverified {
 		return "Investigation finished, but Watchman could not check the report. Human review needed."
 	}
-	text := "Investigation finished: " + assessmentPhrase(a) + "."
+	text := "Investigation finished: " + assessmentPhrase(a) + confidenceClause(string(level)) + "."
 	if v == cases.Rejected {
 		text += " Watchman did not accept the investigator's report."
 	}

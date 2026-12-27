@@ -27,8 +27,9 @@
 
 {{with .Report}}<h2>Report</h2>
 <p>{{clip .Summary}}</p>
-<p class="muted">Assessment {{.Assessment}}. Attribution: {{.Attribution.MatchedRequests}} requests matched approved jobs, {{.Attribution.UnmatchedRequests}} did not, scheduler coverage {{.Attribution.Coverage}}. Written by: {{.Source}}.</p>
-<h3>Observations</h3>
+<p class="muted">Assessment {{.Assessment}}{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. Attribution: {{.Attribution.MatchedRequests}} requests matched approved jobs, {{.Attribution.UnmatchedRequests}} did not, scheduler coverage {{.Attribution.Coverage}}. Written by: {{.Source}}.</p>
+{{if $.Confidence}}<p class="muted">Confidence: {{confidenceNote}} {{join $.ConfidenceReasons " "}}</p>
+{{end}}<h3>Observations</h3>
 <ul>
 {{range .Observations}}<li>{{clip .Text}} <span class="cite">{{join .Evidence ", "}}</span></li>
 {{end}}</ul>
@@ -39,6 +40,12 @@
 {{end}}</table>
 {{end}}{{with .Triage}}<h2>Triage</h2>
 <p>Decision: <strong>{{.Decision}}</strong>. {{clip .Hypothesis}} <span class="cite">{{join .Evidence ", "}}</span></p>
+{{end}}{{with .Techniques}}<h2>Rule mapping (MITRE ATT&amp;CK)</h2>
+<p class="muted">{{mappingNote}}</p>
+<table>
+<tr><th>Technique</th><th>Name</th></tr>
+{{range .}}<tr><td class="id">{{.ID}}</td><td>{{.Name}}</td></tr>
+{{end}}</table>
 {{end}}
 <h2>Timeline</h2>
 <table>

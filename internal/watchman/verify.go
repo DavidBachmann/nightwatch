@@ -21,9 +21,10 @@ const evidenceKindTool = "tool"
 // uses. The investigator is less trusted than Watchman: if it were
 // compromised, it could return a fabricated report. A report that fails
 // the check stays on record, and operators see the deterministic report
-// instead. An answer that Watchman could not check gets no displayed
-// report, so none of its text reaches a view. An error means the check was
-// cut short by shutdown.
+// instead. Watchman computes the confidence of the displayed report from
+// the same facts. An answer that Watchman could not check gets no
+// displayed report and no confidence, so none of its text reaches a view.
+// An error means the check was cut short by shutdown.
 func (w *Watchman) checkResult(ctx context.Context, c cases.JobClaim, signal report.Signal, res investigator.Result) (cases.JobOutcome, error) {
 	o := cases.JobOutcome{
 		Status: res.Status,
@@ -43,7 +44,7 @@ func (w *Watchman) checkResult(ctx context.Context, c cases.JobClaim, signal rep
 		if c.Step == cases.StepTriage {
 			o.Symptom = triageSymptom("", o.State, o.Verification)
 		} else {
-			o.Symptom = reportSymptom("", o.State, o.Verification)
+			o.Symptom = reportSymptom("", "", o.State, o.Verification)
 		}
 		return o, nil
 	}
@@ -68,9 +69,11 @@ func (w *Watchman) checkResult(ctx context.Context, c cases.JobClaim, signal rep
 	} else if res.Status == investigator.StatusReported && !needsPerson(shown.Assessment) {
 		o.State = cases.StateReported
 	}
+	level, reasons := report.Confidence(facts, shown.Assessment)
 	o.DisplayedReport = marshalPresent(&shown)
 	o.Assessment = string(shown.Assessment)
-	o.Symptom = reportSymptom(shown.Assessment, o.State, o.Verification)
+	o.Confidence, o.ConfidenceReasons = string(level), reasons
+	o.Symptom = reportSymptom(shown.Assessment, level, o.State, o.Verification)
 	return o, nil
 }
 

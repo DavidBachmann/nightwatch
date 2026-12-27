@@ -12,7 +12,9 @@
 
 Summary: No approved job accounts for 847 of 859 requests through analytics-sync, and scheduler coverage is complete. The evidence cannot identify the caller.
 
-Assessment suspected\_misuse. Attribution: 12 requests matched approved jobs, 847 did not, scheduler coverage complete. Written by: model.
+Assessment suspected\_misuse, confidence high. Attribution: 12 requests matched approved jobs, 847 did not, scheduler coverage complete. Written by: model.
+
+Confidence: Watchman sets it from the evidence, not the model. Scheduler coverage is complete. The evidence counts match the signal. No approved job accounts for the requests above the baseline. Every supporting check answered.
 
 ### Observations
 
@@ -25,6 +27,13 @@ Assessment suspected\_misuse. Attribution: 12 requests matched approved jobs, 84
 
 - Hypothesis, supported (E5): Someone outside the approved jobs used the credential. What would tell it apart: Provider access logs that identify the client behind the unmatched requests.
 - Hypothesis, contradicted (E5): An approved job ran without a signed receipt. What would tell it apart: A signed receipt that lists the unmatched requests.
+
+## Rule mapping (MITRE ATT&CK)
+
+The rule that opened this case watches for these techniques. The mapping describes what the rule looks for. It is not a finding about this case.
+
+- T1550.001 Use Alternate Authentication Material: Application Access Token
+- T1119 Automated Collection
 
 ## Timeline
 
@@ -66,4 +75,4 @@ Assessment suspected\_misuse. Attribution: 12 requests matched approved jobs, 84
 ## Pages and exports
 
 - Update 1, page to primary: accepted. An integration exceeded its normal read volume. Investigation is running.
-- Update 2, page to primary: accepted. Investigation finished: suspected misuse of an integration credential. Human review needed.
+- Update 2, page to primary: accepted. Investigation finished: suspected misuse of an integration credential, confidence high. Human review needed.

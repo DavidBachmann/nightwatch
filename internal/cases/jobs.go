@@ -108,6 +108,10 @@ type JobOutcome struct {
 	// State is the incident's new state: reported or needs_human.
 	State      State
 	Assessment string
+	// Confidence is the level that Watchman computed for the displayed
+	// report, with its reasons. It is empty when there is no checked report.
+	Confidence        string
+	ConfidenceReasons []string
 	// Symptom is the text of the next page. Empty means no page.
 	Symptom string
 }
@@ -295,16 +299,21 @@ func (s *Store) RecordJobResult(ctx context.Context, c JobClaim, o JobOutcome, n
 	if err != nil {
 		return fmt.Errorf("encode problems: %w", err)
 	}
+	reasons, err := json.Marshal(append([]string{}, o.ConfidenceReasons...))
+	if err != nil {
+		return fmt.Errorf("encode confidence reasons: %w", err)
+	}
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		if err := finishJob(ctx, tx, c, JobDone, "", now); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO job_results (job_id, attempt, status, report, triage, trace, usage, verification, problems,
-				displayed_report, received_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				displayed_report, confidence, confidence_reasons, received_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			c.ID, c.Attempt, o.Status, string(o.Report), string(o.Triage), string(o.Trace), string(o.Usage),
-			o.Verification, string(problems), string(o.DisplayedReport), formatTime(now)); err != nil {
+			o.Verification, string(problems), string(o.DisplayedReport), o.Confidence, string(reasons),
+			formatTime(now)); err != nil {
 			return fmt.Errorf("insert job result: %w", err)
 		}
 		if err := appendAudit(ctx, tx, now, AuditJobResult, c.CaseID(),

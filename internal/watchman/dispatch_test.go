@@ -100,6 +100,9 @@ func TestDispatchStoresResultAndQueuesUpdate(t *testing.T) {
 	if r.Status != "reported" || r.Verification != cases.Verified || r.Attempt != 1 || len(r.Problems) != 0 {
 		t.Errorf("result = %+v, want a verified report from attempt 1", r)
 	}
+	if r.Confidence != "high" || len(r.ConfidenceReasons) != 4 {
+		t.Errorf("confidence = %s %q, want high with its reasons", r.Confidence, r.ConfidenceReasons)
+	}
 	if rep := displayed(t, r); rep.Source != report.SourceModel || rep.Assessment != report.AssessmentSuspectedMisuse {
 		t.Errorf("displayed report = %s %s, want the model's suspected_misuse", rep.Source, rep.Assessment)
 	}
@@ -111,7 +114,7 @@ func TestDispatchStoresResultAndQueuesUpdate(t *testing.T) {
 		t.Fatalf("deliveries = %+v, want the first page and update 2", rec.Deliveries)
 	}
 	d := rec.Deliveries[1]
-	want := "Investigation finished: suspected misuse of an integration credential. Human review needed."
+	want := "Investigation finished: suspected misuse of an integration credential, confidence high. Human review needed."
 	if d.UpdateNo != 2 || d.Kind != cases.KindPage || d.Symptom != want || !d.ObservedAt.Equal(signalEnd) {
 		t.Errorf("update 2 = %+v, want the fixed symptom %q", d, want)
 	}
@@ -301,7 +304,7 @@ func TestWatchmanRejectsReport(t *testing.T) {
 			if rejected == nil || !strings.Contains(rejected.Result, tt.field) {
 				t.Errorf("audit = %+v, want report.rejected naming %s", rec.Audit, tt.field)
 			}
-			want := "Investigation finished: suspected misuse of an integration credential. Watchman did not accept the investigator's report. Human review needed."
+			want := "Investigation finished: suspected misuse of an integration credential, confidence high. Watchman did not accept the investigator's report. Human review needed."
 			if d := rec.Deliveries[len(rec.Deliveries)-1]; d.UpdateNo != 2 || d.Symptom != want {
 				t.Errorf("update 2 = %+v, want %q", d, want)
 			}
@@ -323,6 +326,9 @@ func TestEvidenceDownLeavesReportUnverified(t *testing.T) {
 	}
 	if rec.Incident.State != cases.StateNeedsHuman || rec.Incident.Assessment != "" {
 		t.Errorf("incident = %s %q, want needs_human without an unchecked assessment", rec.Incident.State, rec.Incident.Assessment)
+	}
+	if r.Confidence != "" || len(r.ConfidenceReasons) != 0 {
+		t.Errorf("confidence = %s %q, want none for an unchecked answer", r.Confidence, r.ConfidenceReasons)
 	}
 	want := "Investigation finished, but Watchman could not check the report. Human review needed."
 	if d := rec.Deliveries[1]; d.Symptom != want {
@@ -650,12 +656,15 @@ func TestTriageObserveSendsNoPage(t *testing.T) {
 func TestSymptomsHoldNoModelText(t *testing.T) {
 	assessments := []report.Assessment{report.AssessmentSuspectedMisuse, report.AssessmentAttributed,
 		report.AssessmentInsufficientEvidence, report.AssessmentNoIssueObserved, report.Assessment(marker)}
+	levels := []report.Level{"", report.LevelHigh, report.LevelMedium, report.LevelLow, report.Level(marker)}
 	for _, a := range assessments {
 		for _, state := range []cases.State{cases.StateReported, cases.StateNeedsHuman} {
 			for _, v := range []cases.Verification{cases.Verified, cases.Rejected, cases.Unverified} {
-				s := reportSymptom(a, state, v)
-				if hasMarker(s) || s == "" || len(s) > 300 {
-					t.Errorf("reportSymptom(%s, %s, %s) = %q", a, state, v, s)
+				for _, level := range levels {
+					s := reportSymptom(a, level, state, v)
+					if hasMarker(s) || s == "" || len(s) > 300 {
+						t.Errorf("reportSymptom(%s, %s, %s, %s) = %q", a, level, state, v, s)
+					}
 				}
 				if ts := triageSymptom(report.Decision(a), state, v); hasMarker(ts) {
 					t.Errorf("triageSymptom = %q", ts)
@@ -663,8 +672,11 @@ func TestSymptomsHoldNoModelText(t *testing.T) {
 			}
 		}
 	}
-	if got := reportSymptom(report.AssessmentAttributed, cases.StateReported, cases.Verified); got !=
-		"Investigation finished: an approved job accounts for the activity. Review the case when you can." {
+	if got := reportSymptom(report.AssessmentAttributed, report.LevelHigh, cases.StateReported, cases.Verified); got !=
+		"Investigation finished: an approved job accounts for the activity, confidence high. Review the case when you can." {
 		t.Errorf("attributed symptom = %q", got)
+	}
+	if got := reportSymptom(report.AssessmentSuspectedMisuse, report.LevelHigh, cases.StateNeedsHuman, cases.Unverified); strings.Contains(got, "confidence") {
+		t.Errorf("unverified symptom = %q, want no confidence", got)
 	}
 }

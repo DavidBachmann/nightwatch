@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -41,7 +42,8 @@ func outcome() JobOutcome {
 		Status: "reported", Report: json.RawMessage(`{"assessment":"suspected_misuse"}`), Trace: json.RawMessage(`[]`),
 		Usage: json.RawMessage(`{}`), DisplayedReport: json.RawMessage(`{"assessment":"suspected_misuse"}`),
 		Verification: Verified, State: StateReported, Assessment: "suspected_misuse",
-		Symptom: "Investigation finished: suspected misuse of an integration credential. Human review needed.",
+		Confidence: "medium", ConfidenceReasons: []string{"The identity history is unknown."},
+		Symptom: "Investigation finished: suspected misuse of an integration credential, confidence medium. Human review needed.",
 	}
 }
 
@@ -197,8 +199,9 @@ func TestResultForResolvedIncidentKeepsState(t *testing.T) {
 		t.Errorf("incident %s %q with %d deliveries, want resolved, the assessment stored and no page",
 			rec.Incident.State, rec.Incident.Assessment, len(rec.Deliveries))
 	}
-	if r := rec.Jobs[0].Result; r == nil || r.Verification != Verified {
-		t.Errorf("result = %+v, want it stored", r)
+	if r := rec.Jobs[0].Result; r == nil || r.Verification != Verified || r.Confidence != "medium" ||
+		!slices.Equal(r.ConfidenceReasons, []string{"The identity history is unknown."}) {
+		t.Errorf("result = %+v, want it stored with its confidence", r)
 	}
 }
 
@@ -389,5 +392,49 @@ func TestPagesGoBeforeExports(t *testing.T) {
 	}
 	if d, _, _ := s.ClaimDelivery(ctx, at.Add(2*time.Second), time.Minute); d.Kind != KindExport {
 		t.Errorf("next claim = %+v, want the export", d)
+	}
+}
+
+func TestExportPayloadIsFrozenOnce(t *testing.T) {
+	s := openedCase(t, demo)
+	at := minute.Add(90 * time.Second)
+	page, _, err := s.ClaimDelivery(ctx, at, time.Minute)
+	if err != nil || page.Kind != KindPage || page.Payload != nil {
+		t.Fatalf("page = %+v, %v; want a page without a payload", page, err)
+	}
+	if err := s.FreezePayload(ctx, page, []byte("# NW-42"), at); !errors.Is(err, ErrNotPending) {
+		t.Errorf("freeze a page = %v, want ErrNotPending", err)
+	}
+	if _, err := s.Resolve(ctx, 42, "dana", "done", "email", at); err != nil {
+		t.Fatal(err)
+	}
+
+	first, _, err := s.ClaimDelivery(ctx, at, time.Minute)
+	if err != nil || first.Kind != KindExport || first.Payload != nil {
+		t.Fatalf("first export claim = %+v, %v; want no payload yet", first, err)
+	}
+	if err := s.FreezePayload(ctx, first, nil, at); err == nil {
+		t.Error("an empty payload was stored")
+	}
+	file := []byte("# NW-42 Suspected integration credential misuse\n")
+	if err := s.FreezePayload(ctx, first, file, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.FreezePayload(ctx, first, []byte("# NW-42 rendered again"), at); !errors.Is(err, ErrNotPending) {
+		t.Errorf("second freeze = %v, want ErrNotPending", err)
+	}
+	if err := s.ScheduleRetry(ctx, first, "timeout", at.Add(time.Second), at); err != nil {
+		t.Fatal(err)
+	}
+
+	second, _, err := s.ClaimDelivery(ctx, at.Add(time.Second), time.Minute)
+	if err != nil || second.Attempts != 2 || string(second.Payload) != string(file) {
+		t.Fatalf("retry claim = attempt %d payload %q, %v; want attempt 2 with the stored file", second.Attempts, second.Payload, err)
+	}
+	if err := s.FreezePayload(ctx, first, []byte("# NW-42 stale"), at); !errors.Is(err, ErrNotPending) {
+		t.Errorf("freeze from a stale attempt = %v, want ErrNotPending", err)
+	}
+	if ds, _ := s.Deliveries(ctx); ds[len(ds)-1].Payload != nil {
+		t.Error("Deliveries loads the payload; only a claim should")
 	}
 }

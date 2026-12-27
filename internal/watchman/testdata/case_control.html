@@ -56,7 +56,8 @@ ul { margin: 4px 0; padding-left: 22px; }
 
 <h2>Report</h2>
 <p>Signed job receipts account for all 859 requests through analytics-sync in the window. A provider advisory overlaps the window and needs a separate review.</p>
-<p class="muted">Assessment attributed_to_approved_job. Attribution: 859 requests matched approved jobs, 0 did not, scheduler coverage complete. Written by: model.</p>
+<p class="muted">Assessment attributed_to_approved_job, confidence <strong>high</strong>. Attribution: 859 requests matched approved jobs, 0 did not, scheduler coverage complete. Written by: model.</p>
+<p class="muted">Confidence: Watchman sets it from the evidence, not the model. Scheduler coverage is complete. The evidence counts match the signal. Approved jobs account for every request. Every supporting check answered.</p>
 <h3>Observations</h3>
 <ul>
 <li>Signed job receipts for the sync job and an approved backfill account for every request. <span class="cite">E5</span></li>
@@ -66,6 +67,13 @@ ul { margin: 4px 0; padding-left: 22px; }
 <table>
 <tr><th>Hypothesis</th><th>Status</th><th>Evidence</th><th>What would tell it apart</th></tr>
 <tr><td>The approved backfill explains the spike.</td><td>supported</td><td class="id">E5</td><td>Requests in the window that no signed receipt lists.</td></tr>
+</table>
+<h2>Rule mapping (MITRE ATT&amp;CK)</h2>
+<p class="muted">The rule that opened this case watches for these techniques. The mapping describes what the rule looks for. It is not a finding about this case.</p>
+<table>
+<tr><th>Technique</th><th>Name</th></tr>
+<tr><td class="id">T1550.001</td><td>Use Alternate Authentication Material: Application Access Token</td></tr>
+<tr><td class="id">T1119</td><td>Automated Collection</td></tr>
 </table>
 
 <h2>Timeline</h2>
@@ -232,7 +240,7 @@ ul { margin: 4px 0; padding-left: 22px; }
 <table>
 <tr><th>Update</th><th>Kind</th><th>Destination</th><th>Status</th><th>Message</th><th>Provider</th></tr>
 <tr><td>1</td><td>page</td><td>primary</td><td>accepted</td><td>An integration exceeded its normal read volume. Investigation is running.</td><td>slack</td></tr>
-<tr><td>2</td><td>page</td><td>primary</td><td>accepted</td><td>Investigation finished: an approved job accounts for the activity. Review the case when you can.</td><td>slack</td></tr>
+<tr><td>2</td><td>page</td><td>primary</td><td>accepted</td><td>Investigation finished: an approved job accounts for the activity, confidence high. Review the case when you can.</td><td>slack</td></tr>
 </table>
 </main>
 </body>

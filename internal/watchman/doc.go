@@ -12,13 +12,14 @@
 // sends a signed POST /v1/jobs/run and waits for the result. Watchman is the
 // trust root: it checks every report again with report.BuildFacts and
 // report.Validate, against evidence it fetches itself. A report that fails
-// stays on record, and operators see report.Deterministic instead. The
-// result, the incident's new state and the second page commit in one
-// transaction.
+// stays on record, and operators see report.Deterministic instead. Watchman
+// rates the report that operators see with report.Confidence. The result,
+// the incident's new state and the second page commit in one transaction.
 //
 // The operator view listens on its own address. It serves a JSON API, the
 // HTML case pages and, on resolution, queues the Markdown case file for
-// export. It never shows model reasoning.
+// export. It never shows model reasoning. The first export attempt renders
+// the case file and stores it, and every retry sends the stored bytes.
 //
 // The package must never call a model, and it must never log tokens, grants,
 // event payloads or report text.

@@ -182,6 +182,15 @@ The demo implements the first two rules. Remaining thresholds are pilot proposal
 
 The demo uses a fixed baseline of 12 reads per minute for analytics-sync. Region count provides context. A region alone cannot identify an attacker. The critical rule uses the absolute threshold alone during baseline warm-up.
 
+Each rule carries a fixed list of MITRE ATT&CK techniques (names as in ATT&CK v20.2). Each technique is the narrowest one that the rule's signal supports.
+
+| Rule | Techniques | Why |
+|---|---|---|
+| Integration read surge | T1550.001 Use Alternate Authentication Material: Application Access Token; T1119 Automated Collection | The monitored credential is an integration's API token. A read rate of ten times the baseline points to scripted reads. The signal does not tell which kind of repository holds the data. |
+| Unusual integration activity | T1550.001 Use Alternate Authentication Material: Application Access Token | A new region suggests that someone other than the integration holds the token. The credential is an API token, not an account. So Valid Accounts (T1078) fits less well. |
+
+The mapping describes what a rule watches for. It is not a finding about a case. The case page, the case file and the terminal view show it under "Rule mapping (MITRE ATT&CK)" with that note. The JSON API returns it as `techniques: [{id, name}]`.
+
 For the later adaptive pilot, Watchman stores 60 complete one-minute counts. It compares a new count with the prior median and median absolute deviation (MAD).
 
 ```text
@@ -228,6 +237,16 @@ The Expert can delegate bounded analyses to role-specific workers. The demo uses
 
 Workers return observations, evidence references, gaps and tool errors. A deterministic coordinator caps fan-out and records incomplete work. The Expert reconciles contradictory evidence explicitly. The report labels observations, hypotheses and recommended actions separately.
 
+Watchman gives the report that operators see a confidence level: high, medium or low, with short fixed reasons. Code computes it from the facts that Watchman builds from its own evidence fetch. The model never sets or sees it. Where the rules leave room, the level is the lower one.
+
+| Level | Rule |
+|---|---|
+| Low | One of these is true: the assessment is `insufficient_evidence`; the assessment does not fit the facts; scheduler coverage for the signal window is partial, none or unknown; the evidence holds fewer requests than the signal counted. |
+| Medium | Coverage is complete, and no low rule applies. But one of these is true: the evidence holds more requests than the signal counted; approved jobs account for some requests above the baseline (`suspected_misuse`); no request matched an approved job (`attributed_to_approved_job`); a supporting check is missing or partial. The supporting checks are the identity history, the activity count, the deployment history, the record count and the advisory check. |
+| High | Coverage is complete. The counts match the signal exactly. Every supporting check answered in full. The assessment follows from the scheduler table. |
+
+Watchman computes the level when it checks the answer. It stores the level with the result, so the case page and the update page agree. An answer that Watchman could not check gets no level. The level appears next to the assessment on the case page, in the terminal view and in the case file. The update page states it inside its fixed template: "Investigation finished: suspected misuse of an integration credential, confidence high. Human review needed."
+
 ## 5. Incident state and delivery
 
 ### State machine
@@ -260,7 +279,7 @@ A page has its own delivery state. Sending, acknowledgement and resolution are s
 
 The security fingerprint groups tenant, service, environment, integration, credential reference and signal family. Related events update the active case by verified correlation IDs. A failed join leaves a separate observation. The later reliability adapter groups release and route events separately. It excludes arbitrary message text. A service-level summary groups many related failures without hiding their underlying cases.
 
-Watchman writes the incident, first job and any required page in one transaction. Dispatch and delivery both use at-least-once semantics. Each retry carries the same logical key. Providers without idempotency support can produce duplicate messages. Each message includes its case ID and update number.
+Watchman writes the incident, first job and any required page in one transaction. Dispatch and delivery both use at-least-once semantics. Each retry carries the same logical key. Providers without idempotency support can produce duplicate messages. Each message includes its case ID and update number. A page's message is fixed when Watchman queues it. An export renders the case file once, at its first attempt, and stores the bytes with the delivery. Every retry sends exactly those bytes.
 
 A job claim holds a lease of twice the investigator call timeout, which is the job deadline plus 30 seconds. The lease outlasts a whole attempt, so it needs no renewal. Each claim increments the fencing token, and Watchman rejects results with older tokens. Watchman is the only writer. At startup it releases every lease without counting the attempt, so a crash recovers at once. A failed attempt waits 30 to 60 seconds before the second try and 60 to 120 seconds before the third. Three failed attempts move the case to human review. When the investigator answers that it still runs the job, the attempt does not count. Watchman records each wake request, and the next try waits until the run of the last one must have ended. Watchman cancels a due job of a resolved case, so it never runs.
 
@@ -492,7 +511,7 @@ Watchman commits a critical page before inference and wakes the notifier directl
 - Resend uses a sending-only key restricted to the verified sender domain. Nightwatch enforces the recipient list from its config, and the notifier ignores destinations supplied by events or models. Sending-only access cannot read delivery status [8]. To try Nightwatch with no domain, use Resend's shared test sender `onboarding@resend.dev`; it delivers only to the address of the operator's own Resend account.
 - Slack, when configured, uses a bot identity. The operator pins the workspace and channel ID and checks bot membership.
 - Both adapters include the case ID, severity, symptom, timestamp and a private link requiring operator authentication. The link carries no bearer credential.
-- When an operator resolves a case, Watchman queues the case-closed email in the same transaction. The notifier sends it through the Resend connector, from the same sender to the same recipients as pages. The subject and text are fixed templates with the case ID, the resolved time and the private case link. The Markdown case file is the one attachment, such as `NW-42.md`. It holds the report, the timeline, evidence, gaps and unknowns, and the operator's resolution. The notifier never copies text from the case file into the email text. The export needs the `resend` section of the notifier config, even when pages go to Slack. Without it, the notifier refuses the export with `resend_not_configured`.
+- When an operator resolves a case, Watchman queues the case-closed email in the same transaction. The notifier sends it through the Resend connector, from the same sender to the same recipients as pages. The subject and text are fixed templates with the case ID, the resolved time and the private case link. The Markdown case file is the one attachment, such as `NW-42.md`. It holds the report with its confidence level, the rule mapping, the timeline, evidence, gaps and unknowns, and the operator's resolution. Watchman renders the file at the first send attempt and stores it with the delivery. A send can time out after Resend accepted it, and Resend refuses the same idempotency key with a different payload. So every retry sends the stored bytes, not a fresh render of live data. The notifier never copies text from the case file into the email text. The export needs the `resend` section of the notifier config, even when pages go to Slack. Without it, the notifier refuses the export with `resend_not_configured`.
 
 **Example outbound message**
 
@@ -569,7 +588,7 @@ nightwatch cleanup --expired
 
 The installer asks for the service, trusted audit sources, evidence store, notification route and allowed data classes. It shows an estimated resource inventory before deployment. It tests alert delivery with a labeled test event. It never prompts for production credentials inside the investigator.
 
-The incident page leads with impact, first observation, current status and the recommended next step. It shows the credential history, read volume, job attribution and gaps in audit coverage. The timeline records tool calls, observed outcomes and operator decisions. It omits private model reasoning.
+The incident page leads with impact, first observation, current status and the recommended next step. It shows the assessment with its confidence level, the rule mapping (MITRE ATT&CK), the credential history, read volume, job attribution and gaps in audit coverage. The timeline records tool calls, observed outcomes and operator decisions. It omits private model reasoning.
 
 ### Evidence API
 

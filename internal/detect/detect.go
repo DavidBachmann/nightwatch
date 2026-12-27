@@ -73,6 +73,35 @@ func (s Signal) Severity() Severity {
 	return Moderate
 }
 
+// Technique is a MITRE ATT&CK technique, with the ID and name that ATT&CK
+// v20.2 gives it.
+type Technique struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Each rule maps to the narrowest techniques that its signal supports.
+var (
+	// The monitored credential is an integration's API token, so its use by
+	// anyone but the integration is this technique.
+	applicationAccessToken = Technique{ID: "T1550.001", Name: "Use Alternate Authentication Material: Application Access Token"}
+	// A read rate of ten times the baseline points to scripted reads. The
+	// signal does not tell which kind of repository holds the data.
+	automatedCollection = Technique{ID: "T1119", Name: "Automated Collection"}
+)
+
+// Techniques returns the ATT&CK techniques that the rule behind s watches
+// for. They describe the rule, not a finding about a case.
+func (s Signal) Techniques() []Technique {
+	switch s {
+	case ReadSurge:
+		return []Technique{applicationAccessToken, automatedCollection}
+	case UnusualActivity:
+		return []Technique{applicationAccessToken}
+	}
+	return nil
+}
+
 // Evaluate applies the fixed rules to a complete window. It returns at most one
 // signal, because a read surge takes precedence over unusual activity in the
 // same window. A nil baseline means the credential has none: only the

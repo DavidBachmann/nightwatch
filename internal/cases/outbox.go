@@ -32,7 +32,7 @@ const (
 	// KindPage is a message to a person, sent to POST /v1/deliver.
 	KindPage DeliveryKind = "page"
 	// KindExport is the case file, sent to POST /v1/export. Watchman renders
-	// it when it sends the delivery.
+	// it at the first attempt and stores it as the payload.
 	KindExport DeliveryKind = "export"
 )
 
@@ -57,6 +57,9 @@ type Delivery struct {
 	LastError   string
 	Provider    string
 	ProviderRef string
+	// Payload is the stored case file of an export. It is nil until the
+	// first attempt stores it, and for pages. Only ClaimDelivery loads it.
+	Payload []byte
 }
 
 // CaseID returns the case ID of the delivery's incident.
@@ -119,6 +122,11 @@ func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, lease time.Dur
 			return fmt.Errorf("find due delivery: %w", err)
 		}
 		found = true
+		if d.Kind == KindExport {
+			if err := tx.QueryRowContext(ctx, `SELECT payload FROM deliveries WHERE id = ?`, d.ID).Scan(&d.Payload); err != nil {
+				return fmt.Errorf("read export payload: %w", err)
+			}
+		}
 		d.Attempts++
 		d.NextTry = now.Add(lease)
 		if _, err := tx.ExecContext(ctx, `UPDATE deliveries SET attempts = ?, next_try = ?, updated_at = ? WHERE id = ?`,
@@ -158,6 +166,33 @@ func (s *Store) MarkFailed(ctx context.Context, d Delivery, reason string, now t
 		`UPDATE deliveries SET status = 'failed', last_error = ?, updated_at = ?
 		WHERE id = ? AND status = 'pending' AND attempts = ?`,
 		reason, formatTime(now), d.ID, d.Attempts)
+}
+
+// FreezePayload stores the case file of an export for the attempt that
+// holds the claim. Only the first payload counts: a delivery that already
+// has one, or that a later attempt owns, returns ErrNotPending.
+func (s *Store) FreezePayload(ctx context.Context, d Delivery, payload []byte, now time.Time) error {
+	if len(payload) == 0 {
+		return fmt.Errorf("freeze payload of delivery %s: the payload is empty", d.Key())
+	}
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		r, err := tx.ExecContext(ctx, `UPDATE deliveries SET payload = ?, updated_at = ?
+			WHERE id = ? AND kind = 'export' AND status = 'pending' AND attempts = ? AND payload IS NULL`,
+			payload, formatTime(now), d.ID, d.Attempts)
+		if err != nil {
+			return fmt.Errorf("store payload: %w", err)
+		}
+		if n, err := r.RowsAffected(); err != nil {
+			return fmt.Errorf("store payload: %w", err)
+		} else if n == 0 {
+			return ErrNotPending
+		}
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("freeze payload of delivery %s attempt %d: %w", d.Key(), d.Attempts, err)
+	}
+	return nil
 }
 
 // ReleaseDelivery returns an interrupted claim. The attempt does not count,

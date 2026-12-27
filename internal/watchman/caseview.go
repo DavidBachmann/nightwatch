@@ -85,6 +85,13 @@ type CaseView struct {
 	LastSeen       time.Time `json:"last_seen"`
 	OpenedAt       time.Time `json:"opened_at"`
 	Assessment     string    `json:"assessment"`
+	// Confidence is the level that Watchman computed for Report from the
+	// evidence, with fixed reasons. It is empty without a checked report.
+	Confidence        string   `json:"confidence"`
+	ConfidenceReasons []string `json:"confidence_reasons"`
+	// Techniques are the MITRE ATT&CK techniques that the rule which opened
+	// the case watches for. They describe the rule, not a finding.
+	Techniques []detect.Technique `json:"techniques"`
 	// Impact, NextStep and Rationale lead the case page.
 	Impact    string `json:"impact"`
 	NextStep  string `json:"next_step"`
@@ -270,6 +277,7 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		LastSeen:       inc.LastSeen,
 		OpenedAt:       inc.OpenedAt,
 		Assessment:     inc.Assessment,
+		Techniques:     inc.Fingerprint.Signal.Techniques(),
 		Problems:       []string{},
 		Timeline:       []TimelineEntry{},
 		Evidence:       []EvidenceView{},
@@ -277,6 +285,9 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		Unknowns:       []string{},
 		Deliveries:     []DeliveryView{},
 		Jobs:           []JobView{},
+	}
+	if v.Techniques == nil {
+		v.Techniques = []detect.Technique{}
 	}
 	if !inc.AcknowledgedAt.IsZero() {
 		v.Acknowledged = &OperatorAction{By: inc.AcknowledgedBy, At: inc.AcknowledgedAt}
@@ -325,8 +336,11 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 			v.Notice = answerUnchecked
 		}
 	}
+	v.ConfidenceReasons = []string{}
 	if v.Report != nil {
 		v.Assessment = string(v.Report.Assessment)
+		v.Confidence = string(shown.confidence)
+		v.ConfidenceReasons = append(v.ConfidenceReasons, shown.reasons...)
 	}
 	v.Title = title(v.Assessment, inc.Fingerprint.Signal)
 
@@ -346,20 +360,23 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 }
 
 // shownAnswer is the part of the investigator's answer that a view may show.
+// confidence and reasons belong to report.
 type shownAnswer struct {
 	report       *report.Report
 	triage       *report.Triage
 	verification cases.Verification
 	problems     []string
+	confidence   report.Level
+	reasons      []string
 }
 
 // answerToShow returns what a view may show of the stored answer. An answer
-// that Watchman checked when it arrived keeps that outcome, so the page, the
-// case list, the second page and the timeline agree. An answer that arrived
-// unchecked is checked now against fresh facts: a report that fails gives
-// way to the deterministic report, and a triage that fails shows nothing.
-// Without fresh facts it shows nothing. A Guard job never shows a report,
-// and an Expert job never shows a triage.
+// that Watchman checked when it arrived keeps that outcome and its
+// confidence, so the page, the case list, the second page and the timeline
+// agree. An answer that arrived unchecked is checked now against fresh
+// facts: a report that fails gives way to the deterministic report, and a
+// triage that fails shows nothing. Without fresh facts it shows nothing. A
+// Guard job never shows a report, and an Expert job never shows a triage.
 func answerToShow(j cases.JobRecord, facts *report.Facts) shownAnswer {
 	r := j.Result
 	switch {
@@ -367,7 +384,9 @@ func answerToShow(j cases.JobRecord, facts *report.Facts) shownAnswer {
 		a := shownAnswer{verification: r.Verification, problems: r.Problems}
 		switch {
 		case j.Step != cases.StepTriage:
-			a.report = decodeReport(r.DisplayedReport)
+			if a.report = decodeReport(r.DisplayedReport); a.report != nil {
+				a.confidence, a.reasons = report.Level(r.Confidence), r.ConfidenceReasons
+			}
 		case r.Verification == cases.Verified:
 			a.triage = decodeTriage(r.Triage)
 		}
@@ -386,16 +405,21 @@ func answerToShow(j cases.JobRecord, facts *report.Facts) shownAnswer {
 		}
 		return shownAnswer{triage: t, verification: cases.Verified}
 	}
+	a := shownAnswer{verification: cases.Rejected, problems: []string{"report"}}
 	if rep := decodeReport(r.Report); rep != nil {
 		problems := report.Validate(*rep, *facts)
 		if problems == nil {
-			return shownAnswer{report: rep, verification: cases.Verified}
+			a.report, a.verification, a.problems = rep, cases.Verified, nil
+		} else {
+			a.problems = problemFields(problems)
 		}
-		d := report.Deterministic(*facts)
-		return shownAnswer{report: &d, verification: cases.Rejected, problems: problemFields(problems)}
 	}
-	d := report.Deterministic(*facts)
-	return shownAnswer{report: &d, verification: cases.Rejected, problems: []string{"report"}}
+	if a.report == nil {
+		d := report.Deterministic(*facts)
+		a.report = &d
+	}
+	a.confidence, a.reasons = report.Confidence(*facts, a.report.Assessment)
+	return a
 }
 
 func jobView(j cases.JobRecord) JobView {

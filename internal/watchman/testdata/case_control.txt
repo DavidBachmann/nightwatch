@@ -1,0 +1,48 @@
+NW-42   Activity attributed to an approved job           RESOLVED
+        critical integration_read_surge on analytics-sync (cred-17), analytics/demo
+
+03:42   Watchman             Opened the case: critical integration_read_surge.
+        Watchman             Queued the investigate job.
+        Notifier             Page 1: accepted by slack.
+03:43   Watchman             Woke the investigator: attempt 1 of the investigate
+                             job.
+        analytics-sync       E1 analytics-sync made 859 requests in the signal
+                             window against a baseline of 12, from 3 regions
+                             against 1 expected.
+        Identity audit       E2 The credential is 183 days old, its status is
+                             active, and its scopes changed 0 times in the grant
+                             window.
+        Activity             E3 The evidence service counted 859 requests on the
+                             credential against 12 expected, from 3 regions
+                             against 1 expected.
+        Deployment history   E4 0 releases were deployed in the grant window.
+        Scheduler            E5 The scheduler has reported every approved job
+                             for the window. Signed job receipts account for 859
+                             requests, and 0 requests match no approved job.
+        Access ledger        E6 Successful responses returned 84291 distinct
+                             records in 84291 rows.
+        Provider notice      E7 A curated provider advisory for this integration
+                             overlaps the window.
+        Investigator         Job attempt 1 answered reported; Watchman's check:
+                             verified.
+        Watchman             Case state: reported, assessment
+                             attributed_to_approved_job.
+        Notifier             Page 2: accepted by slack.
+03:45   dana                 Resolved the case: The approved backfill explains
+                             the spike. Provider guidance reviewed.
+
+Assessment attributed_to_approved_job, confidence high
+Confidence Watchman sets it from the evidence, not the model. Scheduler coverage
+           is complete. The evidence counts match the signal. Approved jobs
+           account for every request. Every supporting check answered.
+Unknown    Whether the provider advisory affects this credential.
+Decision   None. The case is resolved.
+Impact     A guidance review does not change the integration.
+Resolved   2026-12-27 03:45:00 UTC by dana: The approved backfill explains the
+           spike. Provider guidance reviewed.
+ATT&CK     The rule that opened this case watches for these techniques. The
+           mapping describes what the rule looks for. It is not a finding about
+           this case.
+           T1550.001 Use Alternate Authentication Material: Application Access
+           Token
+           T1119 Automated Collection
