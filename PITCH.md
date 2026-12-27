@@ -1,13 +1,15 @@
 # Nightwatch
 ## Architecture and design for a self-hosted security agent
 
-**Design proposal 0.4 · 27 December 2026 · Implementation status: unbuilt**
+**Design 0.5 · 28 December 2026 · Implementation status: Hack-mas build in progress**
 
 Nightwatch helps a developer investigate suspicious use of existing credentials. It separates successful authentication, activity attribution, records returned and evidence of external retention. The operator receives a timeline, explicit gaps and a proposed containment decision.
 
-The design puts detection and incident records under the operator’s control. A sleeping investigator Sprite wakes for bounded analysis. A separate notifier handles urgent alerts. External providers can receive approved fields and charge for usage.
+The design puts detection and incident records under the operator's control. A sleeping investigator Sprite wakes for bounded analysis. A separate notifier handles urgent alerts. External providers can receive approved fields and charge for usage.
 
-**Hackathon decision.** Build one read-only investigation of suspected third-party credential misuse. Show how different evidence changes the recommendation. Use synthetic records, real connector calls and an operator-controlled private case view.
+**Hackathon decision.** Build one read-only investigation of suspected third-party credential misuse. Show how different evidence changes the recommendation. Run it live on Fly.io: a real demo app, a real crawl from three regions with a leaked credential, real connector calls and an operator-controlled private case view. The records, the advisory and the identity history are synthetic. A local simulation replays the same investigation without a Fly account.
+
+**What changed in 0.5.** Integration testing on Sprites 2 settled several open questions. Fly Machines cannot open connections to Sprites, so Watchman wakes Sprites through their service URLs with a proxy-only token, and each wake request carries its result back. The connector gateway closes requests after 120 seconds, which bounds every model call. Scheduler receipts now prove coverage. Section 14 lists the resolved decisions.
 
 **Beyond the demo.** Deployment comparisons, JavaScript source maps and isolated application replay support later investigations. Sections 6 and 8 describe these extensions. No production intervention depends on them.
 
@@ -86,18 +88,21 @@ All names, counts and times are fictional. The exercise models a provider incide
 ```text
 Application events ──> Watchman on a Fly Machine ──> SQLite cases and outbox
                            │
-                           ├── authenticated wake ──> Notifier Sprite
-                           │                          └── Slack (Bot) or Resend
-                           ├── authenticated wake ──> Investigator Sprite
-                           │                          ├── OpenRouter (approved fields)
-                           │                          └── Fly private network connector
-                           │                                │
-                           │                          Evidence service on 6PN
-                           │                                │
-                           │                          Audit and policy store
+                           ├── Sprite URL, proxy-only token ──> Notifier Sprite
+                           │   (request carries the message,    └── Slack (Bot), Box, Resend
+                           │    response carries the receipt)
+                           ├── Sprite URL, proxy-only token ──> Investigator Sprite
+                           │   (request carries the job,        ├── OpenRouter (approved fields)
+                           │    response carries the report)    └── Fly private network connector
+                           │                                          │ one host, one port
+                           ├── 6PN ──────────────────────────> Evidence service (Fly Machine)
+                           │   (signals, operator projection)        │
+                           │                                    Audit and policy store
                            └── later: broker ──> isolated replay A and B
                                                   (no connector grants)
 ```
+
+Traffic only flows in the directions shown. Fly Machines cannot open connections to a Sprite, and no Sprite calls Watchman.
 
 | Component | Placement and lifetime | Owns | Failure behavior |
 |---|---|---|---|
@@ -116,13 +121,15 @@ The model never receives the broker credential. A production deployment should s
 
 ### Wake, work and sleep
 
-Fly documents request-based wake, durable disks, forks and scheduled execution [1–3]. Watchman commits the job before sending a private wake request. The request contains an opaque job ID. The investigator authenticates, claims the job and keeps the request active during bounded work. It persists progress before allowing the request to end.
+Fly documents request-based wake, durable disks, forks and scheduled execution [1-3]. Each Sprite runs Nightwatch as a service on port 8080 behind its authenticated service URL. A request to that URL wakes a warm-stopped Sprite in about a second, and an open request keeps it awake [12].
 
-The deployment must verify the private caller's authorization and request timeout. A scoped command invocation can replace HTTP if the operator cannot restrict that route. The installer must refuse an unauthenticated public fallback.
+Watchman commits the job before it sends the wake request. The request carries the job: case ID, signal summary, recipe and a short-lived case grant. The investigator works while the request stays open and returns the report in the response. The notifier works the same way and returns the provider receipt. No Sprite needs a route back to Watchman.
 
-Watchman owns retries and lease expiry. A scheduled automation reconciles abandoned cases and checks connector access. It never acts as the only urgent trigger. Fly can skip overlapping automation runs [2]. The reconciliation task reads the durable backlog on every run.
+Watchman authenticates with a scoped Sprites token. The token has only the `proxy` action, only on the two Nightwatch Sprites, and only for service port 8080 [13]. It cannot run commands, read files or change configuration. The installer refuses to make either service URL public. A Sprites API exec call is the documented fallback if a deployment cannot use service URLs.
 
-A normal close releases the active request. Idle sleep follows Fly's lifecycle rules. A scheduled command uses `sleep_if_woken` so it respects an operator's existing session. No persistent model stream, dashboard polling or log subscription should keep the investigator awake.
+Watchman owns retries. A lost response leaves the job pending, and Watchman retries it with the same job ID. The investigator treats a repeated job ID as the same case and reuses its evidence IDs. A scheduled automation can reconcile abandoned cases and check connector access. It never acts as the only urgent trigger. Fly can skip overlapping automation runs [2].
+
+The Sprite sleeps 30 seconds after the last request closes. No persistent model stream, dashboard polling or log subscription keeps the investigator awake.
 
 ## 4. Detection and escalation
 
@@ -153,7 +160,9 @@ The owner approves a versioned policy listing each monitored service account, al
 
 The evidence service joins access events to trusted response receipts by request ID, tenant, environment and credential reference. The collector never stores credential values. The service counts distinct record references across successful responses locally. It excludes retries and repeated records. If only row totals exist, the report labels them as rows with possible duplicates.
 
-The scheduler must independently attest to the job approval, identity, credential, time, dataset scope and request IDs. Caller-supplied job labels cannot establish a match. The service validates receipt provenance before attributing any request. It returns counts and opaque evidence IDs.
+The scheduler must independently attest to the job approval, identity, credential, time, dataset scope and request IDs. Caller-supplied job labels cannot establish a match. The scheduler signs each receipt with Ed25519, and the evidence service holds only the public key. The service verifies the signature before attributing any request. It returns counts and opaque evidence IDs.
+
+Each receipt also carries `coverage_through`: the scheduler's signed statement that it has reported every approved job up to that time. Coverage for a window is complete when the latest verified value is at or after the window end. Without that statement, a missing receipt could mean "no approved job" or "the scheduler has not reported yet". Recurring jobs sign receipts too, so routine traffic on the same credential stays attributed during an incident.
 
 Each evidence adapter supplies the covered interval, latest complete timestamp and known gaps. The reporter distinguishes a denied action, an absent record and an unavailable source. Later traffic adapters must provide complete denominators for rate calculations.
 
@@ -429,25 +438,32 @@ A later action broker would require an authenticated operator, exact target, act
 
 ### First-class connector assignments
 
-Nightwatch uses four built-in Fly integrations [5, 8, 10]. The Fly private network connector supplies a network route. The HTTP connectors supply provider authentication through the Sprites gateway. Nightwatch needs no central account or relay.
+Nightwatch uses built-in Fly integrations [5, 8, 10]. The Fly private network connector supplies a network route. The HTTP connectors supply provider authentication through the Sprites gateway. Inside a Sprite, the gateway answers at `http://sprite.internal/v1/gateway/<provider>/<connection>/<path>` and adds the credential itself. Nightwatch needs no central account or relay.
 
 | Connector | Authorized caller | Purpose | Failure behavior |
 |---|---|---|---|
 | Fly private network | Investigator only | Reach the private evidence service on one host and port | Mark the evidence gap. Never try a public endpoint. |
 | OpenRouter | Investigator only | Select the Guard or Expert model from an operator-approved list | Preserve deterministic alerts and request human review. |
+| Anthropic (alternative) | Investigator only | Same role as OpenRouter, behind the same model interface | Same as OpenRouter. |
 | Slack (Bot) | Notifier only | Post a templated case update in one configured channel | Retry transient failures. Record provider acceptance separately from acknowledgement. |
+| Box | Notifier only | File the finished case record in one owner folder | Retry. A failed export never changes the case outcome. |
 | Resend | Notifier only | Send a templated email to approved recipients | Retry eligible failures. Report uncertain delivery explicitly. |
 
-The pilot uses OpenRouter, private evidence access and one delivery connector. The owner chooses Slack or Resend during installation. The second destination is optional. No replay worker receives any connector grant.
+Each connector's access policy names one Sprite label: `nightwatch-investigator` or `nightwatch-notifier`. A connector with no access policy denies every Sprite. The investigator finds its model connector by a configured lookup name, because an organization may connect OpenRouter as a first-class connector or as a Custom API connector. Outside an explicit development mode, inference only goes through the gateway.
+
+The pilot uses OpenRouter, private evidence access, Slack and Box. Resend is optional. No replay worker receives any connector grant.
+
+The gateway closes a request after 120 seconds. Every model call is therefore non-streaming, has a bounded output, and uses a 100-second client timeout.
 
 ### Fly private network setup
 
-The proposed evidence endpoint is `nightwatch-evidence.internal:8443`. The owner supplies a matching TLS identity. The following example shows the intended network scope on a dedicated organization. It omits credentials and cannot provision a connection by itself.
+The evidence endpoint is `nightwatch-evidence.internal:8080`. The Fly private network runs over WireGuard, and every evidence request carries a signed case grant, so the hackathon build uses plain HTTP on that route. TLS remains an option for operators who need it. The connection request looks like this. It is sent to `POST https://api.sprites.dev/v1/oauth/connections/fly` with a short-lived Fly organization token, and without the API version header [10].
 
 ```json
 {
+  "token": "<fly org token, 24h expiry>",
   "access_policy": {"sprite_labels": ["nightwatch-investigator"]},
-  "destinations": [{"host": "nightwatch-evidence.internal", "ports": [8443]}]
+  "destinations": [{"host": "nightwatch-evidence.internal", "ports": [8080]}]
 }
 ```
 
@@ -464,7 +480,9 @@ The route carries investigator requests to the evidence service. Machine-to-Spri
 
 ### OpenRouter and disclosure
 
-The operator chooses a managed connection where available or supplies an OpenRouter key through Fly. Guard and Expert model IDs, routing limits and budgets belong to local policy. The broker refuses unapproved models and fallback routes. If it cannot enforce a required provider restriction, it skips remote inference.
+The operator chooses a managed connection where available or supplies an OpenRouter key through Fly. Guard and Expert model IDs, routing limits and budgets belong to local policy. The broker refuses unapproved models and fallback routes. Every OpenRouter request sends `provider: {"allow_fallbacks": false, "data_collection": "deny", "require_parameters": true}`, so it reaches only providers that neither store nor train on prompts and that support tool calls. It never sends a `models` fallback list. If it cannot enforce a required provider restriction, it skips remote inference.
+
+The default Expert is `anthropic/claude-opus-5.5` and the default Guard is `anthropic/claude-haiku-5.5`. A security investigation can trip a model's safety classifier. A refusal counts as a model failure: the case ends with the deterministic report and a request for human review. The Anthropic adapter may name one approved fallback model for refusals.
 
 The gateway keeps the credential outside the Sprite. The configured providers still receive permitted request content. The broker constructs a fresh payload from approved fields for every call. It applies the same checks to tool output, prior summaries and worker results.
 
@@ -475,6 +493,7 @@ Watchman commits a critical page before inference and wakes the notifier directl
 - Slack uses a bot identity. The operator pins the workspace and channel ID and checks bot membership. The notifier ignores destinations supplied by events or models.
 - Resend uses a sending-only key restricted to the verified sender domain. Nightwatch enforces the recipient list. Sending-only access cannot read delivery status [8].
 - Both adapters include the case ID, severity, symptom, timestamp and a private link requiring operator authentication. The link carries no bearer credential.
+- Box receives the finished case record when the investigation ends: the timeline, evidence summaries, gaps, the recommendation and the operator's decision. The notifier uploads it to one configured folder. Box uploads are limited to 50 MiB, which a case record never approaches. The Box connector needs read-write scope, so its access policy admits only the notifier.
 
 **Example outbound message**
 
@@ -609,6 +628,8 @@ The 99% sleep target applies to the investigator. Over 30 days, it allows 432 aw
 
 This example implies 99.58% sleep under the stated assumptions. It does not predict the bill. Measure actual awake intervals, worker CPU, memory, storage, traffic and provider calls. Baseline comparisons should include the existing log pipeline.
 
+At December 2026 prices, an awake Sprite with one CPU and 1 GiB in use costs about $0.06 per hour, so 180 awake minutes cost about $0.18. A shared-cpu-1x Machine with 256 MB costs $2.19 per month in iad. One Expert investigation with Claude Opus 5.5 at $4 and $20 per million input and output tokens costs about $0.30. The Guard with Claude Haiku 5.5 costs about $0.001 per call.
+
 ### Budget policy
 
 The notifier and replay workers have separate usage records. The sample installation reserves at most $10 per month for model inference, $1 per case and two simultaneous replay workers. These figures illustrate controls. They exclude hosting, notifications and storage. The operator chooses actual limits.
@@ -709,16 +730,26 @@ deploy/                  Machine and Sprite configuration templates
 docs/                    Operator guide and threat model
 ```
 
+### Resolved decisions
+
+| Decision | Resolution | Reason |
+|---|---|---|
+| Private wake transport | Sprite service URL with a proxy-only scoped token | Fly Machines cannot open connections to Sprites. The URL path needs no command execution rights. |
+| Result return path | The wake response carries the result | No Sprite needs a route to Watchman, so a compromised Sprite cannot reach it. |
+| Evidence transport | Plain HTTP on 6PN port 8080 with signed case grants | 6PN runs over WireGuard. TLS can follow. |
+| Scheduler coverage | Signed `coverage_through` on every receipt | A missing receipt is ambiguous without it. |
+| Model routing | OpenRouter by default, Anthropic as an alternative adapter, one interface | The organization may lack one of the connectors. |
+| Storage engine | Pure-Go SQLite on one persistent volume | No cgo in the build. Migration stays possible. |
+| Distribution | Apache-2.0, no required Nightwatch account | Patent grant and familiar terms for companies. |
+| Packaging | One binary and one image with a subcommand per role | One build, one version across every component. |
+
 ### Decisions that remain open
 
 | Decision | Proposed default | What could change it |
 |---|---|---|
 | Worker lifecycle | Optional pair for selected release investigations | Provisioning latency or unsupported isolation requires a verified clean pool. |
-| Private wake transport | Authenticated service request | Integration testing may favor a scoped invocation. |
 | Evidence store | Private audit and policy service | The owner can keep existing artifacts behind the private evidence service. |
-| Storage engine | SQLite on one persistent volume | Multiple writers or stronger availability requirements justify migration. |
-| Model routing | One connector with two approved models | Disclosure rules or model availability may require separate providers. |
-| Distribution | Open source with no required Nightwatch account | The maintainer still needs to choose a license and contribution policy. |
+| Deployment evidence | Fixture history in the demo | A read-only Fly Machines API adapter can supply real release history. |
 
 ### When to stop or narrow the project
 
@@ -728,7 +759,7 @@ The pilot should stop if it cannot protect evidence, deliver critical alerts ind
 
 ## 15. Primary references
 
-These sources cover platform features and incident response guidance. This design uses the documentation available on 27 December 2026. They do not validate Nightwatch's implementation, cost or security.
+These sources cover platform features and incident response guidance. This design uses the documentation available on 28 December 2026. They do not validate Nightwatch's implementation, cost or security.
 
 1. [Fly.io — Sprites overview](https://docs.fly.io/sprites) covers sleep, persistent disks and ephemeral storage.
 2. [Fly.io — Sprites 2 Automations](https://docs.fly.io/sprites/sprites-2/automations) describes command scheduling, completion behavior and skipped runs.
@@ -741,3 +772,5 @@ These sources cover platform features and incident response guidance. This desig
 9. [Fly.io — Hack-mas 2026](https://fly.io/hackmas/) describes the personal agent, Sprite and connector requirements.
 10. [Fly.io — Connect your Fly private network](https://docs.fly.io/sprites/sprites-2/fly-private-network) explains organization scope, WireGuard provisioning, destination limits and revocation.
 11. [NIST SP 800-61 Rev. 3](https://csrc.nist.gov/pubs/sp/800/61/r3/final) covers incident response within cybersecurity risk management.
+12. [Fly.io - Service URLs](https://docs.fly.io/sprites/concepts/services) describes per-service URLs, authenticated access and startup waits. The agent guide inside each Sprites 2 Sprite (`/.fly/AGENTS.md`) states that an open request keeps a Sprite awake.
+13. [Fly.io - Scoped tokens](https://docs.fly.io/sprites/sprites-2/scoped-tokens) lists token actions, including `proxy`, and per-service port limits.
