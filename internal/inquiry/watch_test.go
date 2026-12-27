@@ -137,6 +137,60 @@ func TestSaveWatch(t *testing.T) {
 	}
 }
 
+// LoadWatch reads back what SaveWatch wrote, and refuses a file that would
+// page, widen the rule or come from a newer Nightwatch.
+func TestLoadWatch(t *testing.T) {
+	t.Parallel()
+	for _, variant := range []string{"app", "express"} {
+		_, c := exampleCase(t, variant, true)
+		path := filepath.Join(t.TempDir(), "watch.json")
+		if err := SaveWatch(path, *c.Watch, 3); err != nil {
+			t.Fatal(err)
+		}
+		w, version, err := LoadWatch(path)
+		if err != nil || version != 3 || w.Rule != c.Watch.Rule || w.Mode != WatchObserveOnly {
+			t.Errorf("%s: LoadWatch() = %+v, %d, %v; want %+v", variant, w, version, err, c.Watch.Rule)
+		}
+	}
+
+	_, c := exampleCase(t, "app", true)
+	path := filepath.Join(t.TempDir(), "watch.json")
+	if err := SaveWatch(path, *c.Watch, 3); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, edit := range map[string]func(map[string]any){
+		"route only with a credential": func(d map[string]any) { d["rule"].(map[string]any)["route_only"] = true },
+		"a lost credential":            func(d map[string]any) { delete(d["rule"].(map[string]any), "credential_ref") },
+		"a mode that pages":            func(d map[string]any) { d["rule"].(map[string]any)["mode"] = "enabled" },
+		"a newer version":              func(d map[string]any) { d["version"] = 2 },
+		"another match":                func(d map[string]any) { d["rule"].(map[string]any)["match"] = "volume" },
+		"a raw path":                   func(d map[string]any) { d["rule"].(map[string]any)["operation"] = "GET /api/v1/hotels/42/guests" },
+		"an unknown field":             func(d map[string]any) { d["history"] = 47 },
+		"no source":                    func(d map[string]any) { d["scope"].(map[string]any)["source"] = "" },
+	} {
+		var doc map[string]any
+		if err := json.Unmarshal(saved, &doc); err != nil {
+			t.Fatal(err)
+		}
+		edit(doc)
+		data, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		bad := filepath.Join(t.TempDir(), "watch.json")
+		if err := os.WriteFile(bad, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := LoadWatch(bad); err == nil {
+			t.Errorf("%s: LoadWatch accepted %s", name, data)
+		}
+	}
+}
+
 // An approved watch rule leads the headline when there is no focus, ahead
 // of a newly observed operation.
 func TestApprovedRuleLeadsHeadline(t *testing.T) {

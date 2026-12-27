@@ -132,7 +132,11 @@ func sameObservation(ctx context.Context, tx *sql.Tx, feed string, o observe.Obs
 // ObservationsSince returns up to limit observations with an ID above
 // afterID, in ID order. A reader keeps the last ID it handled as its cursor.
 func (s *Store) ObservationsSince(ctx context.Context, afterID int64, limit int) ([]StoredObservation, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id, feed, source, service, environment, completed_at,
+	return observationsSince(ctx, s.db, afterID, limit)
+}
+
+func observationsSince(ctx context.Context, q querier, afterID int64, limit int) ([]StoredObservation, error) {
+	rows, err := q.QueryContext(ctx, `SELECT id, feed, source, service, environment, completed_at,
 		arrived_at, received_at, request_id, id_scope, operation, status, outcome, region, instance,
 		credential_ref, integration_ref, tenant_ref, rows, record_refs, conflict
 		FROM observations WHERE id > ? ORDER BY id LIMIT ?`, afterID, limit)

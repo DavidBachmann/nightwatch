@@ -56,7 +56,7 @@ A case never says who operated a credential. Without approval records, approval 
 | --- | --- |
 | `-markdown FILE` | The case as Markdown. |
 | `-reconcile FILE` | A private list for the headline requests: request IDs and times when the IDs are unique, otherwise time ranges and counts. You decide whom to share it with. |
-| `-save-watch FILE` | The proposed watch rule, in observe-only mode. It pages nobody. Watchman cannot load and enable a saved watch yet; that path is in progress. |
+| `-save-watch FILE` | The proposed watch rule, in observe-only mode. It pages nobody. Add it to Watchman with `nightwatch watch add`, as the [deploy guide](deploy.md#watch-for-this-again) explains. Watchman sees requests only from a paired log feed. |
 | `-save-mapping FILE` | The approved mapping: field paths and rules, never values. |
 
 All files are written with mode 0600.

@@ -199,6 +199,22 @@ The `nightwatch` CLI reads the same token. Set it without printing it:
 export NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/nightwatch.operator-token")"
 ```
 
+## Watch for this again
+
+A watch pages you when one exact operation happens again: one app, one environment, one operation, a successful outcome and, when the logs name it, one credential. `nightwatch investigate` proposes the rule from a case. Save it with `-save-watch watch.json`, or with the watch action at the end of the case.
+
+Bind it to the live app and environment, and add it:
+
+```sh
+nightwatch watch add watch.json -app my-api -environment production
+```
+
+The preview shows the binding, the operation, the credential and the operations that the watch leaves out. Confirm it in the terminal, or pass `-yes`. A file that still names a local import label needs `-app`. The watch starts in observe-only mode: a match opens or updates a case, and nothing pages. Observations from before the watch never match it.
+
+Send a test page with `nightwatch watch test W-1`, and wait for the receipt. Then run `nightwatch watch enable W-1`. Watchman refuses to enable without an accepted test page on the current route. Only a match stored after enabling pages, once per case. A single match is enough, and the page needs no model.
+
+`nightwatch watch pause W-1` stops matching, and `nightwatch watch disconnect W-1` stops the watch for good. Matches stored before the change still count in the mode the watch had. Both commands print what stopped and what data stays. `nightwatch watch list` shows each watch, the other alert rules and the evaluation progress.
+
 ## Tracing
 
 Watchman can send a trace of every job attempt to an OpenTelemetry collector over OTLP/HTTP. Each trace has a root span for the attempt, a span for each model call and a span for each tool call, in the OpenTelemetry GenAI conventions v0.1.0. Tracing is off by default.

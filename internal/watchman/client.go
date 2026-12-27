@@ -146,3 +146,69 @@ func (c *OperatorClient) do(ctx context.Context, method, path string, body []byt
 	}
 	return raw, nil
 }
+
+// Watches returns the watches, the other alert rules that are on and how
+// far the watch evaluation has read.
+func (c *OperatorClient) Watches(ctx context.Context) (WatchList, error) {
+	var out WatchList
+	return out, c.doJSON(ctx, http.MethodGet, "/v1/watches", nil, &out)
+}
+
+// AddWatch stores a watch in observe-only mode.
+func (c *OperatorClient) AddWatch(ctx context.Context, req AddWatchRequest) (WatchView, error) {
+	var out WatchView
+	return out, c.doJSON(ctx, http.MethodPost, "/v1/watches", req, &out)
+}
+
+// PreviewWatch reports what the rule meets in the store, without adding
+// it.
+func (c *OperatorClient) PreviewWatch(ctx context.Context, req AddWatchRequest) (WatchPreviewResponse, error) {
+	var out WatchPreviewResponse
+	return out, c.doJSON(ctx, http.MethodPost, "/v1/watches/preview", req, &out)
+}
+
+// WatchTestPage asks Watchman to send one test page for the watch. GET
+// /v1/test-page/{delivery_id} then reads its receipt.
+func (c *OperatorClient) WatchTestPage(ctx context.Context, watchID, actor string) (WatchTestPageResponse, error) {
+	var out WatchTestPageResponse
+	return out, c.watchAction(ctx, watchID, "test-page", watchActionRequest{Actor: actor}, &out)
+}
+
+// SetWatchMode moves the watch to observe_only, enabled or paused.
+func (c *OperatorClient) SetWatchMode(ctx context.Context, watchID, mode, actor string) (WatchReceipt, error) {
+	var out WatchReceipt
+	return out, c.watchAction(ctx, watchID, "mode", watchActionRequest{Actor: actor, Mode: mode}, &out)
+}
+
+// DisconnectWatch stops the watch for good.
+func (c *OperatorClient) DisconnectWatch(ctx context.Context, watchID, actor string) (WatchReceipt, error) {
+	var out WatchReceipt
+	return out, c.watchAction(ctx, watchID, "disconnection", watchActionRequest{Actor: actor}, &out)
+}
+
+func (c *OperatorClient) watchAction(ctx context.Context, watchID, route string, req watchActionRequest, out any) error {
+	if !watchIDPath.MatchString(watchID) {
+		return fmt.Errorf("watch ID %q must look like W-3", watchID)
+	}
+	return c.doJSON(ctx, http.MethodPost, "/v1/watches/"+watchID+"/"+route, req, out)
+}
+
+// doJSON sends in as the JSON body, unless it is nil, and decodes a 2xx
+// answer into out.
+func (c *OperatorClient) doJSON(ctx context.Context, method, path string, in, out any) error {
+	var body []byte
+	if in != nil {
+		var err error
+		if body, err = json.Marshal(in); err != nil {
+			return err
+		}
+	}
+	raw, err := c.do(ctx, method, path, body)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("decode answer of %s %s: %w", method, path, err)
+	}
+	return nil
+}

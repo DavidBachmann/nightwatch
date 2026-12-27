@@ -199,6 +199,10 @@ var (
 	markerPattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9 ._:/-]{0,63}$`)
 )
 
+// ValidRef reports whether s is a ref that an observation may hold, such as
+// a source, an environment or a credential ref.
+func ValidRef(s string) bool { return refPattern.MatchString(s) }
+
 // Validate reports every problem with m at once.
 func (m Mapping) Validate() error {
 	var errs []error

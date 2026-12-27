@@ -37,6 +37,9 @@ var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"fields":         fields,
 	"confidenceNote": func() string { return confidenceNote },
 	"mappingNote":    func() string { return mappingNote },
+	"watchStatus":    WatchStatusText,
+	"watchRule":      watchRuleText,
+	"watchMatches":   watchMatchesText,
 }).ParseFS(templateFiles, "templates/*.html"))
 
 func stamp(t time.Time) string {
@@ -137,6 +140,54 @@ func scalar(v any) string {
 	return fmt.Sprint(v)
 }
 
+// WatchStatusText names a watch status for a person.
+func WatchStatusText(status string) string {
+	if status == WatchStatusObserveOnly {
+		return "observe only"
+	}
+	return status
+}
+
+// RuleText says what the watch matches.
+func (v WatchView) RuleText() string {
+	return ruleText(v.Source, v.Service, v.Environment, v.Operation, v.CredentialRef)
+}
+
+func watchRuleText(v WatchCaseView) string {
+	return ruleText(v.Source, v.Service, v.Environment, v.Operation, v.CredentialRef)
+}
+
+// ruleText says what a watch rule matches. An empty credential makes the
+// rule route-only, and the text says so.
+func ruleText(source, service, environment, operation, credential string) string {
+	caller := "credential " + credential
+	if credential == "" {
+		caller = "any caller (route only)"
+	}
+	app := service
+	if app == "" {
+		app = source
+	}
+	if environment != "" {
+		app += " · " + environment
+	}
+	return fmt.Sprintf("%s successfully calls %s on %s", caller, operation, app)
+}
+
+// watchMatchesText gives the stored match count with the completion times
+// of the first and last match, and the matches that later conflicted. The
+// times keep the conflicted matches, and the text says so.
+func watchMatchesText(v WatchCaseView) string {
+	text := fmt.Sprintf("%d, first %s, last %s, by completion time", v.Matches, stamp(v.FirstMatchAt), stamp(v.LastMatchAt))
+	switch v.LaterConflicted {
+	case 0:
+		return text
+	case 1:
+		return text + ". 1 match later conflicted: the count leaves it out, and the times include it"
+	}
+	return text + fmt.Sprintf(". %d matches later conflicted: the count leaves them out, and the times include them", v.LaterConflicted)
+}
+
 // RenderCasePage writes the HTML case page.
 func RenderCasePage(w io.Writer, v CaseView) error {
 	return pageTemplates.ExecuteTemplate(w, "case", v)
@@ -177,8 +228,13 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 	p := func(format string, args ...any) { fmt.Fprintf(w, format, args...) }
 
 	p("# %s %s\n\n", md(v.CaseID), md(v.Title))
-	p("**%s** · %s · %s on %s (%s), %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
-		md(v.IntegrationRef), md(v.CredentialRef), md(v.Service), md(v.Environment))
+	if wa := v.Watch; wa != nil {
+		p("**%s** · %s · %s of watch %s, %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
+			md(wa.WatchID), md(v.Service), md(v.Environment))
+	} else {
+		p("**%s** · %s · %s on %s (%s), %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
+			md(v.IntegrationRef), md(v.CredentialRef), md(v.Service), md(v.Environment))
+	}
 	impact := "Not known yet."
 	if v.Impact != "" {
 		impact = mdClip(v.Impact)
@@ -210,6 +266,12 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 	}
 	if v.EvidenceError != "" {
 		p("\nNote: %s\n", md(v.EvidenceError))
+	}
+	if wa := v.Watch; wa != nil {
+		p("\n## Watch\n\n")
+		p("- **Watch:** %s, %s\n", md(wa.WatchID), md(WatchStatusText(wa.Status)))
+		p("- **When:** %s\n", md(watchRuleText(*wa)))
+		p("- **Matches:** %s\n", md(watchMatchesText(*wa)))
 	}
 
 	if r := v.Report; r != nil {
@@ -329,8 +391,13 @@ const (
 func RenderTerminal(w io.Writer, v CaseView) {
 	t := func(s string) string { return printable(s) }
 	fmt.Fprintf(w, "%-8s%-49s%s\n", t(v.CaseID), t(v.Title), t(v.StatusLabel))
-	fmt.Fprintf(w, "%s%s %s on %s (%s), %s/%s\n\n", strings.Repeat(" ", termTimeWidth), t(v.Severity), t(v.Signal),
-		t(v.IntegrationRef), t(v.CredentialRef), t(v.Service), t(v.Environment))
+	if wa := v.Watch; wa != nil {
+		fmt.Fprintf(w, "%s%s %s of watch %s, %s/%s\n\n", strings.Repeat(" ", termTimeWidth), t(v.Severity), t(v.Signal),
+			t(wa.WatchID), t(v.Service), t(v.Environment))
+	} else {
+		fmt.Fprintf(w, "%s%s %s on %s (%s), %s/%s\n\n", strings.Repeat(" ", termTimeWidth), t(v.Severity), t(v.Signal),
+			t(v.IntegrationRef), t(v.CredentialRef), t(v.Service), t(v.Environment))
+	}
 
 	last := ""
 	for _, e := range v.Timeline {
@@ -381,6 +448,10 @@ func RenderTerminal(w io.Writer, v CaseView) {
 	}
 	if len(v.Unknowns) > 0 {
 		block("Unknown", v.Unknowns...)
+	}
+	if wa := v.Watch; wa != nil {
+		block("Watch", wa.WatchID+", "+WatchStatusText(wa.Status)+": "+watchRuleText(*wa))
+		block("Matches", watchMatchesText(*wa))
 	}
 	block("Decision", v.NextStep)
 	if v.Impact != "" {

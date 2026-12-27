@@ -21,15 +21,25 @@ import (
 // fly proxy 18081:8081 -a nightwatch-watchman.
 const defaultOperatorURL = "http://localhost:18081"
 
-// operatorClient reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN.
-func operatorClient() (*watchman.OperatorClient, error) {
-	base := os.Getenv("NIGHTWATCH_URL")
+// operatorEnv reads the operator API's URL from NIGHTWATCH_URL and its
+// token from NIGHTWATCH_TOKEN.
+func operatorEnv() (base, token string, err error) {
+	base = os.Getenv("NIGHTWATCH_URL")
 	if base == "" {
 		base = defaultOperatorURL
 	}
-	token := os.Getenv("NIGHTWATCH_TOKEN")
+	token = os.Getenv("NIGHTWATCH_TOKEN")
 	if token == "" {
-		return nil, errors.New("set NIGHTWATCH_TOKEN to the operator token")
+		return "", "", errors.New("set NIGHTWATCH_TOKEN to the operator token")
+	}
+	return base, token, nil
+}
+
+// operatorClient reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN.
+func operatorClient() (*watchman.OperatorClient, error) {
+	base, token, err := operatorEnv()
+	if err != nil {
+		return nil, err
 	}
 	return watchman.NewOperatorClient(base, token)
 }
@@ -37,14 +47,20 @@ func operatorClient() (*watchman.OperatorClient, error) {
 // parseCaseArgs parses flags that may come before or after the case ID, as
 // in inspect NW-42 -json.
 func parseCaseArgs(fs *flag.FlagSet, args []string) (string, error) {
+	return parseOneArg(fs, args, "a case ID such as NW-42")
+}
+
+// parseOneArg parses flags that may come before or after the one
+// argument, which what describes.
+func parseOneArg(fs *flag.FlagSet, args []string, what string) (string, error) {
 	if err := fs.Parse(args); err != nil {
 		return "", err
 	}
 	if fs.NArg() == 0 {
 		fs.Usage()
-		return "", fmt.Errorf("%s: a case ID such as NW-42 is required", fs.Name())
+		return "", fmt.Errorf("%s: %s is required", fs.Name(), what)
 	}
-	caseID := fs.Arg(0)
+	arg := fs.Arg(0)
 	if err := fs.Parse(fs.Args()[1:]); err != nil {
 		return "", err
 	}
@@ -52,7 +68,7 @@ func parseCaseArgs(fs *flag.FlagSet, args []string) (string, error) {
 		fs.Usage()
 		return "", fmt.Errorf("%s: unexpected argument %q", fs.Name(), fs.Arg(0))
 	}
-	return caseID, nil
+	return arg, nil
 }
 
 func runIncidents(args []string, stdout, stderr io.Writer) error {

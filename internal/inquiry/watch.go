@@ -1,9 +1,11 @@
 package inquiry
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -171,6 +173,75 @@ func SaveWatch(path string, w WatchPreview, mappingVersion int) error {
 		return fmt.Errorf("save watch: %w", err)
 	}
 	return nil
+}
+
+// maxWatchFile bounds the watch file that LoadWatch reads.
+const maxWatchFile = 64 << 10
+
+// LoadWatch reads a watch file that SaveWatch wrote and returns the rule
+// with its mapping version. It refuses a file of another version, a rule
+// that pages, and a rule whose route-only flag disagrees with its
+// credential, so a lost credential never widens a rule.
+func LoadWatch(path string) (WatchPreview, int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return WatchPreview{}, 0, fmt.Errorf("load watch: %w", err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxWatchFile+1))
+	if err != nil {
+		return WatchPreview{}, 0, fmt.Errorf("load watch: %w", err)
+	}
+	if len(data) > maxWatchFile {
+		return WatchPreview{}, 0, fmt.Errorf("load watch: %s is larger than %d bytes", path, maxWatchFile)
+	}
+	w, version, err := parseWatch(data)
+	if err != nil {
+		return WatchPreview{}, 0, fmt.Errorf("load watch %s: %w", path, err)
+	}
+	return w, version, nil
+}
+
+func parseWatch(data []byte) (WatchPreview, int, error) {
+	var s savedWatch
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&s); err != nil {
+		return WatchPreview{}, 0, fmt.Errorf("not a watch file: %w", err)
+	}
+	if dec.More() {
+		return WatchPreview{}, 0, errors.New("not a watch file: data after the JSON object")
+	}
+	r := s.Rule
+	switch {
+	case s.Version != 1:
+		return WatchPreview{}, 0, fmt.Errorf("version %d is not 1; a newer Nightwatch wrote this file", s.Version)
+	case s.MappingVersion < 1:
+		return WatchPreview{}, 0, errors.New("mapping_version must be 1 or more")
+	case r.Match != "exact_operation":
+		return WatchPreview{}, 0, fmt.Errorf("rule.match %q is not exact_operation", r.Match)
+	case r.Outcome != string(observe.OutcomeSuccess):
+		return WatchPreview{}, 0, errors.New("rule.outcome must be success")
+	case r.Mode != WatchObserveOnly:
+		return WatchPreview{}, 0, fmt.Errorf("rule.mode %q is not observe_only; a watch starts in observe-only mode", r.Mode)
+	case r.RouteOnly != (r.CredentialRef == ""):
+		return WatchPreview{}, 0, errors.New("rule.route_only must be true exactly when rule.credential_ref is empty")
+	case !observe.ValidRef(s.Scope.Source):
+		return WatchPreview{}, 0, errors.New("scope.source is not a valid source name")
+	case s.Scope.Service != "" && !observe.ValidRef(s.Scope.Service):
+		return WatchPreview{}, 0, errors.New("scope.service is not a valid service name")
+	case s.Scope.Environment != "" && !observe.ValidRef(s.Scope.Environment):
+		return WatchPreview{}, 0, errors.New("scope.environment is not a valid environment name")
+	case !observe.ValidOperation(r.Operation):
+		return WatchPreview{}, 0, errors.New("rule.operation is not a method and a route template")
+	case r.CredentialRef != "" && !observe.ValidRef(r.CredentialRef):
+		return WatchPreview{}, 0, errors.New("rule.credential_ref is not a valid credential ref")
+	}
+	return WatchPreview{
+		Rule: Rule{Source: s.Scope.Source, Service: s.Scope.Service, Environment: s.Scope.Environment,
+			Operation: r.Operation, Credential: r.CredentialRef, Outcome: observe.OutcomeSuccess},
+		Mode: r.Mode,
+	}, s.MappingVersion, nil
 }
 
 // writePrivateFile replaces path with data, readable only by its owner.

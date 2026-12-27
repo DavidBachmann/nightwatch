@@ -1,0 +1,474 @@
+package watchman
+
+import (
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strconv"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/observe"
+)
+
+var watchIDPath = regexp.MustCompile(`^W-([1-9][0-9]{0,17})$`)
+
+// watchID parses a watch ID such as W-3 from the path.
+func watchID(r *http.Request) (int64, bool) {
+	m := watchIDPath.FindStringSubmatch(r.PathValue("id"))
+	if m == nil {
+		return 0, false
+	}
+	id, err := strconv.ParseInt(m[1], 10, 64)
+	return id, err == nil
+}
+
+// Watch statuses. A disconnected watch keeps its last mode in the store,
+// but operators see it as disconnected.
+const (
+	WatchStatusObserveOnly  = string(cases.WatchObserveOnly)
+	WatchStatusEnabled      = string(cases.WatchEnabled)
+	WatchStatusPaused       = string(cases.WatchPaused)
+	WatchStatusDisconnected = "disconnected"
+)
+
+func watchStatus(w cases.Watch) string {
+	if !w.Connected() {
+		return WatchStatusDisconnected
+	}
+	return string(w.Mode)
+}
+
+// WatchView is one watch as operators see it.
+type WatchView struct {
+	WatchID string `json:"watch_id"`
+	// Status is observe_only, enabled, paused or disconnected.
+	Status         string     `json:"status"`
+	Source         string     `json:"source"`
+	Service        string     `json:"service"`
+	Environment    string     `json:"environment"`
+	Operation      string     `json:"operation"`
+	CredentialRef  string     `json:"credential_ref"`
+	RouteOnly      bool       `json:"route_only"`
+	Outcome        string     `json:"outcome"`
+	MappingVersion int        `json:"mapping_version"`
+	AddedBy        string     `json:"added_by"`
+	AddedAt        time.Time  `json:"added_at"`
+	TestPage       int64      `json:"test_page_id,omitempty"`
+	EnabledBy      string     `json:"enabled_by,omitempty"`
+	EnabledAt      *time.Time `json:"enabled_at,omitempty"`
+	// EnabledTestPage is the accepted test page that allowed enabling.
+	EnabledTestPage int64 `json:"enabled_test_page_id,omitempty"`
+	// LastInScopeAt is the completion time of the latest observation from
+	// the watch's app and environment, of any operation. It is null while
+	// none has arrived since the watch was added.
+	LastInScopeAt  *time.Time    `json:"last_in_scope_at"`
+	DisconnectedBy string        `json:"disconnected_by,omitempty"`
+	DisconnectedAt *time.Time    `json:"disconnected_at,omitempty"`
+	OpenCase       *WatchCaseRef `json:"open_case"`
+	// Conflicts counts the observations since the watch started, in its
+	// app and environment, whose key another delivery used with different
+	// values, when either copy has the watched operation. They never match.
+	Conflicts int `json:"conflicts"`
+}
+
+// WatchCaseRef is one case of a watch. Matches leaves out the matches that
+// later conflicted, which Conflicted counts.
+type WatchCaseRef struct {
+	CaseID     string `json:"case_id"`
+	State      string `json:"state"`
+	Matches    int    `json:"matches"`
+	Conflicted int    `json:"later_conflicted"`
+}
+
+func watchCaseRef(c cases.WatchCase) WatchCaseRef {
+	return WatchCaseRef{CaseID: c.CaseID(), State: string(c.State), Matches: c.Matches, Conflicted: c.Conflicted}
+}
+
+func optionalTime(t time.Time) *time.Time {
+	if t.IsZero() {
+		return nil
+	}
+	return &t
+}
+
+func watchView(w cases.Watch) WatchView {
+	v := WatchView{
+		WatchID:         w.WatchID(),
+		Status:          watchStatus(w),
+		Source:          w.Rule.Source,
+		Service:         w.Rule.Service,
+		Environment:     w.Rule.Environment,
+		Operation:       w.Rule.Operation,
+		CredentialRef:   w.Rule.CredentialRef,
+		RouteOnly:       w.Rule.RouteOnly(),
+		Outcome:         string(observe.OutcomeSuccess),
+		MappingVersion:  w.MappingVersion,
+		AddedBy:         w.CreatedBy,
+		AddedAt:         w.CreatedAt,
+		TestPage:        w.TestPageID,
+		EnabledBy:       w.EnabledBy,
+		EnabledAt:       optionalTime(w.EnabledAt),
+		EnabledTestPage: w.EnabledTestPageID,
+		LastInScopeAt:   optionalTime(w.LastInScopeAt),
+		DisconnectedBy:  w.DisconnectedBy,
+		DisconnectedAt:  optionalTime(w.DisconnectedAt),
+		Conflicts:       w.Conflicts,
+	}
+	if c := w.OpenCase; c != nil {
+		ref := watchCaseRef(*c)
+		v.OpenCase = &ref
+	}
+	return v
+}
+
+// RuleView is one of Watchman's fixed alert rules, which are always on.
+type RuleView struct {
+	Signal string `json:"signal"`
+	// Paging says when the rule pages.
+	Paging string `json:"paging"`
+	// When says what makes the rule fire.
+	When string `json:"when"`
+}
+
+// WatchList is the answer of GET /v1/watches.
+type WatchList struct {
+	Watches []WatchView `json:"watches"`
+	// Rules are the other alert rules that are on.
+	Rules []RuleView `json:"rules"`
+	// EvaluatedThrough is the ID of the last observation that the watch
+	// evaluation read, and LatestObservation the ID of the latest stored
+	// one. A gap between them is a backlog.
+	EvaluatedThrough  int64 `json:"evaluated_through"`
+	LatestObservation int64 `json:"latest_observation"`
+}
+
+// fixedRules describes the two fixed rules with this config's baselines.
+func (w *Watchman) fixedRules() []RuleView {
+	n := len(w.baselines)
+	credentials := fmt.Sprintf("%d credentials", n)
+	if n == 1 {
+		credentials = "1 credential"
+	}
+	return []RuleView{
+		{
+			Signal: string(detect.ReadSurge),
+			Paging: "pages at once",
+			When: fmt.Sprintf("%d or more successful reads by one credential in a minute; for the %s with a baseline, also %d times the baseline",
+				detect.SurgeMinReads, credentials, detect.SurgeMultiplier),
+		},
+		{
+			Signal: string(detect.UnusualActivity),
+			Paging: "pages when the triage needs a person",
+			When:   fmt.Sprintf("a read from a region outside the baseline, for the %s with a baseline", credentials),
+		},
+	}
+}
+
+func (w *Watchman) handleListWatches(rw http.ResponseWriter, r *http.Request) {
+	list, err := w.store.Watches(r.Context())
+	if err != nil {
+		w.log.Error("read watches", "err", err)
+		writeError(rw, http.StatusServiceUnavailable, "watches could not be read")
+		return
+	}
+	p, err := w.store.WatchProgress(r.Context())
+	if err != nil {
+		w.log.Error("read the watch cursor", "err", err)
+		writeError(rw, http.StatusServiceUnavailable, "watches could not be read")
+		return
+	}
+	out := WatchList{Watches: []WatchView{}, Rules: w.fixedRules(), EvaluatedThrough: p.Cursor, LatestObservation: p.Latest}
+	for _, wa := range list {
+		out.Watches = append(out.Watches, watchView(wa))
+	}
+	writeJSON(rw, http.StatusOK, out)
+}
+
+// AddWatchRequest is the body of POST /v1/watches and POST
+// /v1/watches/preview: the rule from a saved watch file and the operator
+// who adds it. Source, Service and Environment are the app and environment
+// as the live feed names them in the observations, not the import label of
+// an offline investigation.
+type AddWatchRequest struct {
+	Actor       string `json:"actor"`
+	Source      string `json:"source"`
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+	Operation   string `json:"operation"`
+	// CredentialRef is empty for a route-only rule. RouteOnly must say so,
+	// so a lost credential never widens a rule unnoticed.
+	CredentialRef  string `json:"credential_ref"`
+	RouteOnly      bool   `json:"route_only"`
+	Outcome        string `json:"outcome"`
+	MappingVersion int    `json:"mapping_version"`
+}
+
+// problem returns why the rule is invalid, or "". A live watch names its
+// environment, so a staging event never matches a production watch.
+func (req AddWatchRequest) problem() string {
+	switch {
+	case !observe.ValidRef(req.Source):
+		return "source must be 1 to 128 letters, digits, '.', ':', '/', '-' or '_'"
+	case !observe.ValidRef(req.Service):
+		return "service must be 1 to 128 letters, digits, '.', ':', '/', '-' or '_'"
+	case !observe.ValidRef(req.Environment):
+		return "environment must be 1 to 128 letters, digits, '.', ':', '/', '-' or '_', such as production"
+	case !observe.ValidOperation(req.Operation):
+		return "operation must be an upper-case method, one space and a route template, such as \"GET /items/:id\""
+	case req.CredentialRef != "" && !observe.ValidRef(req.CredentialRef):
+		return "credential_ref must be empty or 1 to 128 letters, digits, '.', ':', '/', '-' or '_'"
+	case req.RouteOnly != (req.CredentialRef == ""):
+		return "route_only must be true exactly when credential_ref is empty"
+	case req.Outcome != string(observe.OutcomeSuccess):
+		return "outcome must be \"success\""
+	case req.MappingVersion < 1:
+		return "mapping_version must be 1 or more"
+	}
+	return ""
+}
+
+// readAddWatch reads and checks the rule of an add or a preview. It
+// answers the request itself and returns false when the rule is invalid.
+func readAddWatch(rw http.ResponseWriter, r *http.Request) (detect.Watch, AddWatchRequest, bool) {
+	var req AddWatchRequest
+	if !readBody(rw, r, &req, "the body must be a JSON object with the fields of a watch rule") {
+		return detect.Watch{}, req, false
+	}
+	var ok bool
+	if req.Actor, ok = checkActor(rw, req.Actor); !ok {
+		return detect.Watch{}, req, false
+	}
+	if msg := req.problem(); msg != "" {
+		writeError(rw, http.StatusUnprocessableEntity, msg)
+		return detect.Watch{}, req, false
+	}
+	return detect.Watch{Source: req.Source, Service: req.Service, Environment: req.Environment,
+		Operation: req.Operation, CredentialRef: req.CredentialRef}, req, true
+}
+
+// WatchPreviewResponse answers POST /v1/watches/preview: what the rule
+// meets in the store. The preview stores nothing.
+type WatchPreviewResponse struct {
+	// Existing is the connected watch that holds the same rule.
+	Existing string `json:"existing,omitempty"`
+	// Scopes are the apps and environments that the feeds delivered, most
+	// observations first, at most 20.
+	Scopes []ScopeView `json:"scopes"`
+	// InScope counts the stored observations of the rule's app and
+	// environment. The watch starts after all of them.
+	InScope int `json:"in_scope"`
+	// WatchedSeen counts the stored observations of the watched operation
+	// in scope, from any caller and with any outcome. None of them match.
+	WatchedSeen int `json:"watched_seen"`
+	// Excluded are the other operations in scope, most observations first,
+	// at most 20. ExcludedTotal counts them all.
+	Excluded      []OperationView `json:"excluded_operations"`
+	ExcludedTotal int             `json:"excluded_total"`
+}
+
+// ScopeView is one app and environment with its stored observations.
+type ScopeView struct {
+	Source       string `json:"source"`
+	Service      string `json:"service"`
+	Environment  string `json:"environment"`
+	Observations int    `json:"observations"`
+}
+
+// OperationView is one operation with its stored observations.
+type OperationView struct {
+	Operation    string `json:"operation"`
+	Observations int    `json:"observations"`
+}
+
+func (w *Watchman) handlePreviewWatch(rw http.ResponseWriter, r *http.Request) {
+	rule, _, ok := readAddWatch(rw, r)
+	if !ok {
+		return
+	}
+	p, err := w.store.PreviewWatch(r.Context(), rule)
+	if err != nil {
+		w.log.Error("preview watch", "err", err)
+		writeError(rw, http.StatusServiceUnavailable, "the preview could not be read")
+		return
+	}
+	out := WatchPreviewResponse{Scopes: []ScopeView{}, InScope: p.InScope, WatchedSeen: p.WatchedSeen,
+		Excluded: []OperationView{}, ExcludedTotal: p.ExcludedTotal}
+	if p.Existing != 0 {
+		out.Existing = cases.WatchID(p.Existing)
+	}
+	for _, c := range p.Scopes {
+		out.Scopes = append(out.Scopes, ScopeView{Source: c.Source, Service: c.Service, Environment: c.Environment, Observations: c.Observations})
+	}
+	for _, c := range p.Excluded {
+		out.Excluded = append(out.Excluded, OperationView{Operation: c.Operation, Observations: c.Observations})
+	}
+	writeJSON(rw, http.StatusOK, out)
+}
+
+func (w *Watchman) handleAddWatch(rw http.ResponseWriter, r *http.Request) {
+	rule, req, ok := readAddWatch(rw, r)
+	if !ok {
+		return
+	}
+	actor := req.Actor
+	wa, err := w.store.AddWatch(r.Context(), rule, req.MappingVersion, actor, w.clock.Now())
+	if !w.watchError(rw, 0, err) {
+		return
+	}
+	w.log.Info("watch added", "watch_id", wa.WatchID(), "mode", wa.Mode, "route_only", rule.RouteOnly(), "actor", actor)
+	writeJSON(rw, http.StatusCreated, watchView(wa))
+}
+
+type watchActionRequest struct {
+	Actor string `json:"actor"`
+	Mode  string `json:"mode"`
+}
+
+// readWatchAction reads the watch ID from the path and the optional body.
+func readWatchAction(rw http.ResponseWriter, r *http.Request) (int64, watchActionRequest, bool) {
+	id, ok := watchID(r)
+	if !ok {
+		writeError(rw, http.StatusNotFound, "no such watch")
+		return 0, watchActionRequest{}, false
+	}
+	var req watchActionRequest
+	if !readBody(rw, r, &req, "the body must be a JSON object with actor and, for a mode change, mode") {
+		return 0, watchActionRequest{}, false
+	}
+	if req.Actor, ok = checkActor(rw, req.Actor); !ok {
+		return 0, watchActionRequest{}, false
+	}
+	return id, req, true
+}
+
+// WatchTestPageResponse answers POST /v1/watches/{id}/test-page. The test
+// page goes through the outbox like any test page, so GET
+// /v1/test-page/{delivery_id} reads its receipt.
+type WatchTestPageResponse struct {
+	WatchID string `json:"watch_id"`
+	TestPageResponse
+}
+
+func (w *Watchman) handleWatchTestPage(rw http.ResponseWriter, r *http.Request) {
+	id, req, ok := readWatchAction(rw, r)
+	if !ok {
+		return
+	}
+	wa, d, err := w.store.QueueWatchTestPage(r.Context(), id, req.Actor, w.clock.Now())
+	if !w.watchError(rw, id, err) {
+		return
+	}
+	w.log.Info("watch test page queued", "watch_id", wa.WatchID(), "delivery_id", d.ID, "status", d.Status)
+	writeJSON(rw, http.StatusAccepted, WatchTestPageResponse{WatchID: wa.WatchID(), TestPageResponse: testPageResponse(d)})
+}
+
+// WatchReceipt answers a mode change or a disconnect: the watch after the
+// action, what it had before and the data that stays.
+type WatchReceipt struct {
+	Watch        WatchView `json:"watch"`
+	PreviousMode string    `json:"previous_mode"`
+	// Changed is false when the watch was already in the asked state.
+	Changed bool      `json:"changed"`
+	By      string    `json:"by"`
+	At      time.Time `json:"at"`
+	// Cases are the watch's cases, oldest first. They stay.
+	Cases []WatchCaseRef `json:"cases"`
+	// PendingPages counts the watch's pages that wait in the outbox. They
+	// still go out.
+	PendingPages int `json:"pending_pages"`
+	// LateMatches counts the matches stored before the action that the
+	// evaluation had not read yet. The action recorded them first, in the
+	// mode the watch had.
+	LateMatches int `json:"late_matches"`
+	// TestPage is the accepted test page that allowed enabling.
+	TestPage *TestPageResponse `json:"test_page,omitempty"`
+}
+
+func watchReceipt(c cases.WatchChange, by string, at time.Time) WatchReceipt {
+	out := WatchReceipt{
+		Watch: watchView(c.Watch), PreviousMode: string(c.Previous), Changed: c.Changed, By: by, At: at,
+		Cases: []WatchCaseRef{}, PendingPages: c.PendingPages, LateMatches: c.LateMatches,
+	}
+	for _, wc := range c.Cases {
+		ref := watchCaseRef(wc)
+		out.Cases = append(out.Cases, ref)
+		if wc.State != cases.StateResolved {
+			out.Watch.OpenCase = &ref
+		}
+	}
+	if c.TestPage != nil {
+		tp := testPageResponse(*c.TestPage)
+		out.TestPage = &tp
+	}
+	return out
+}
+
+func (w *Watchman) handleWatchMode(rw http.ResponseWriter, r *http.Request) {
+	id, req, ok := readWatchAction(rw, r)
+	if !ok {
+		return
+	}
+	mode := cases.WatchMode(req.Mode)
+	switch mode {
+	case cases.WatchObserveOnly, cases.WatchEnabled, cases.WatchPaused:
+	default:
+		writeError(rw, http.StatusUnprocessableEntity, "mode must be observe_only, enabled or paused")
+		return
+	}
+	now := w.clock.Now()
+	c, err := w.store.SetWatchMode(r.Context(), id, mode, req.Actor, now)
+	if !w.watchError(rw, id, err) {
+		return
+	}
+	if c.Changed {
+		w.log.Info("watch mode changed", "watch_id", c.Watch.WatchID(), "from", c.Previous, "to", mode, "actor", req.Actor)
+	}
+	writeJSON(rw, http.StatusOK, watchReceipt(c, req.Actor, now))
+}
+
+func (w *Watchman) handleDisconnectWatch(rw http.ResponseWriter, r *http.Request) {
+	id, req, ok := readWatchAction(rw, r)
+	if !ok {
+		return
+	}
+	if req.Mode != "" {
+		writeError(rw, http.StatusUnprocessableEntity, "a disconnect takes no mode")
+		return
+	}
+	now := w.clock.Now()
+	c, err := w.store.DisconnectWatch(r.Context(), id, req.Actor, now)
+	if !w.watchError(rw, id, err) {
+		return
+	}
+	by, at := req.Actor, now
+	if !c.Changed {
+		by, at = c.Watch.DisconnectedBy, c.Watch.DisconnectedAt
+	} else {
+		w.log.Info("watch disconnected", "watch_id", c.Watch.WatchID(), "actor", req.Actor)
+	}
+	writeJSON(rw, http.StatusOK, watchReceipt(c, by, at))
+}
+
+// watchError answers a failed watch action and returns false. It returns
+// true when err is nil. The store's messages name no credential or other
+// data from the observations.
+func (w *Watchman) watchError(rw http.ResponseWriter, id int64, err error) bool {
+	var exists *cases.WatchExistsError
+	switch {
+	case err == nil:
+		return true
+	case errors.Is(err, cases.ErrWatchNotFound):
+		writeError(rw, http.StatusNotFound, "no such watch")
+	case errors.Is(err, cases.ErrWatchDisconnected):
+		writeError(rw, http.StatusConflict, "the watch is disconnected; add the watch file again to watch this rule")
+	case errors.Is(err, cases.ErrNoTestPage), errors.As(err, &exists):
+		writeError(rw, http.StatusConflict, err.Error())
+	default:
+		w.log.Error("watch action", "watch_id", cases.WatchID(id), "err", err)
+		writeError(rw, http.StatusServiceUnavailable, "the watch action was not stored")
+	}
+	return false
+}

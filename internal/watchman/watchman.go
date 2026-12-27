@@ -21,6 +21,10 @@ import (
 const (
 	maxWindowsPerTick    = 100
 	maxDeliveriesPerTick = 10
+	// A tick of the watch loop reads at most maxWatchBatches batches of
+	// watchBatchSize observations, each batch in one transaction.
+	watchBatchSize  = 500
+	maxWatchBatches = 20
 	// maxRunningJobs bounds the jobs that wait on the investigator at once,
 	// so one slow job never holds up the jobs of other cases.
 	maxRunningJobs = 4
@@ -39,6 +43,16 @@ type Store interface {
 	// Window evaluation.
 	PendingWindows(ctx context.Context, completeBefore time.Time, limit int) ([]int64, error)
 	EvaluateWindow(ctx context.Context, id int64, now time.Time, rule cases.Rule) (cases.Evaluation, error)
+
+	// Watches.
+	EvaluateWatches(ctx context.Context, now time.Time, limit int) (cases.WatchEvaluation, error)
+	AddWatch(ctx context.Context, rule detect.Watch, mappingVersion int, actor string, now time.Time) (cases.Watch, error)
+	Watches(ctx context.Context) ([]cases.Watch, error)
+	PreviewWatch(ctx context.Context, rule detect.Watch) (cases.WatchPreview, error)
+	WatchProgress(ctx context.Context) (cases.WatchProgress, error)
+	QueueWatchTestPage(ctx context.Context, id int64, actor string, now time.Time) (cases.Watch, cases.Delivery, error)
+	SetWatchMode(ctx context.Context, id int64, mode cases.WatchMode, actor string, now time.Time) (cases.WatchChange, error)
+	DisconnectWatch(ctx context.Context, id int64, actor string, now time.Time) (cases.WatchChange, error)
 
 	// Outbox.
 	ClaimDelivery(ctx context.Context, now time.Time, lease time.Duration) (cases.Delivery, bool, error)
@@ -192,13 +206,14 @@ func New(cfg config.Config, d Deps) *Watchman {
 	}
 }
 
-// Run runs the evaluation, delivery and dispatch loops until ctx is done.
-// It first releases the job claims of a previous process. It returns after
-// every running job has recorded its outcome.
+// Run runs the window evaluation, watch evaluation, delivery and dispatch
+// loops until ctx is done. It first releases the job claims of a previous
+// process. It returns after every running job has recorded its outcome.
 func (w *Watchman) Run(ctx context.Context) {
 	w.releaseLeases(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateWindows) })
+	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateWatches) })
 	wg.Go(func() { runEvery(ctx, w.deliverInterval, w.deliverDue) })
 	wg.Go(func() { runEvery(ctx, w.dispatchInterval, w.dispatchDue) })
 	wg.Wait()
@@ -259,6 +274,40 @@ func (w *Watchman) evaluateWindows(ctx context.Context) {
 			w.log.Warn("incident opened", attrs...)
 		} else {
 			w.log.Info("incident updated", attrs...)
+		}
+	}
+}
+
+// evaluateWatches applies the watches to new observations in ID order,
+// until it catches up or reaches the bound of one tick. A watch case needs
+// no model and no job: its page goes out from the outbox alone.
+func (w *Watchman) evaluateWatches(ctx context.Context) {
+	for range maxWatchBatches {
+		if ctx.Err() != nil {
+			return
+		}
+		ev, err := w.store.EvaluateWatches(ctx, w.clock.Now(), watchBatchSize)
+		if err != nil {
+			w.log.Error("evaluate watches", "err", err)
+			return
+		}
+		for _, r := range ev.Results {
+			attrs := []any{
+				"case_id", r.Incident.CaseID(),
+				"watch_id", r.Watch.WatchID(),
+				"mode", r.Watch.Mode,
+				"matched", r.Matched,
+				"matches", r.Incident.WatchMatches,
+				"page_queued", r.Paged,
+			}
+			if r.Opened {
+				w.log.Warn("watch case opened", attrs...)
+			} else {
+				w.log.Info("watch case updated", attrs...)
+			}
+		}
+		if ev.Read < watchBatchSize {
+			return
 		}
 	}
 }

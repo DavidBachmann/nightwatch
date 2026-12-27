@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"regexp"
 	"slices"
@@ -42,6 +43,12 @@ var (
 //	POST /v1/incidents/{id}/resolution
 //	POST /v1/test-page
 //	GET  /v1/test-page/{id}
+//	GET  /v1/watches
+//	POST /v1/watches
+//	POST /v1/watches/preview
+//	POST /v1/watches/{id}/test-page
+//	POST /v1/watches/{id}/mode
+//	POST /v1/watches/{id}/disconnection
 //	GET  /cases
 //	GET  /cases/{id}
 //
@@ -55,6 +62,14 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux.HandleFunc("/v1/incidents/{id}/resolution", w.requireBearer(http.MethodPost, w.handleResolve))
 	mux.HandleFunc("/v1/test-page", w.requireBearer(http.MethodPost, w.handleTestPage))
 	mux.HandleFunc("/v1/test-page/{id}", w.requireBearer(http.MethodGet, w.handleGetTestPage))
+	mux.HandleFunc("/v1/watches", w.requireBearerMethods(map[string]http.HandlerFunc{
+		http.MethodGet:  w.handleListWatches,
+		http.MethodPost: w.handleAddWatch,
+	}))
+	mux.HandleFunc("/v1/watches/preview", w.requireBearer(http.MethodPost, w.handlePreviewWatch))
+	mux.HandleFunc("/v1/watches/{id}/test-page", w.requireBearer(http.MethodPost, w.handleWatchTestPage))
+	mux.HandleFunc("/v1/watches/{id}/mode", w.requireBearer(http.MethodPost, w.handleWatchMode))
+	mux.HandleFunc("/v1/watches/{id}/disconnection", w.requireBearer(http.MethodPost, w.handleDisconnectWatch))
 	mux.HandleFunc("/cases", w.requireBasic(w.handleCasesPage))
 	mux.HandleFunc("/cases/{id}", w.requireBasic(w.handleCasePage))
 	return mux
@@ -70,6 +85,13 @@ func (w *Watchman) operatorToken(token string) bool {
 }
 
 func (w *Watchman) requireBearer(method string, next http.HandlerFunc) http.HandlerFunc {
+	return w.requireBearerMethods(map[string]http.HandlerFunc{method: next})
+}
+
+// requireBearerMethods is requireBearer for a route with one handler per
+// method.
+func (w *Watchman) requireBearerMethods(handlers map[string]http.HandlerFunc) http.HandlerFunc {
+	methods := slices.Sorted(maps.Keys(handlers))
 	return func(rw http.ResponseWriter, r *http.Request) {
 		scheme, token, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 		if !strings.EqualFold(scheme, "Bearer") || !w.operatorToken(strings.TrimSpace(token)) {
@@ -78,11 +100,11 @@ func (w *Watchman) requireBearer(method string, next http.HandlerFunc) http.Hand
 			writeError(rw, http.StatusUnauthorized, "missing or invalid operator token")
 			return
 		}
-		if !allowMethod(rw, r, method) {
+		if !allowMethod(rw, r, methods...) {
 			return
 		}
 		rw.Header().Set("Cache-Control", "no-store")
-		next(rw, r)
+		handlers[r.Method](rw, r)
 	}
 }
 
@@ -119,10 +141,10 @@ func (w *Watchman) requireBasic(next http.HandlerFunc) http.HandlerFunc {
 // allowMethod answers 405 for any method but the route's own. HEAD is
 // refused too: it would make the evidence service record an operator read
 // whose data never leaves.
-func allowMethod(rw http.ResponseWriter, r *http.Request, method string) bool {
-	if r.Method != method {
-		rw.Header().Set("Allow", method)
-		writeError(rw, http.StatusMethodNotAllowed, "use "+method)
+func allowMethod(rw http.ResponseWriter, r *http.Request, methods ...string) bool {
+	if !slices.Contains(methods, r.Method) {
+		rw.Header().Set("Allow", strings.Join(methods, ", "))
+		writeError(rw, http.StatusMethodNotAllowed, "use "+strings.Join(methods, " or "))
 		return false
 	}
 	return true
@@ -208,28 +230,50 @@ type actionRequest struct {
 // readAction reads an optional JSON body with an actor and a reason. It
 // answers the request itself and returns false when the body is invalid.
 func readAction(rw http.ResponseWriter, r *http.Request) (actionRequest, bool) {
-	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxOperatorBody))
-	if err != nil {
-		writeError(rw, http.StatusRequestEntityTooLarge, "the body exceeds 4 KiB")
+	var req actionRequest
+	if !readBody(rw, r, &req, "the body must be a JSON object with actor and reason") {
 		return actionRequest{}, false
 	}
-	var req actionRequest
-	if len(bytes.TrimSpace(body)) > 0 {
-		dec := json.NewDecoder(bytes.NewReader(body))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&req); err != nil {
-			writeError(rw, http.StatusBadRequest, "the body must be a JSON object with actor and reason")
-			return actionRequest{}, false
-		}
-	}
-	switch {
-	case req.Actor == "":
-		req.Actor = defaultActor
-	case !actorPattern.MatchString(req.Actor):
-		writeError(rw, http.StatusUnprocessableEntity, "actor must be 1 to 64 letters, digits, '.', '_', '@' or '-'")
+	var ok bool
+	if req.Actor, ok = checkActor(rw, req.Actor); !ok {
 		return actionRequest{}, false
 	}
 	return req, true
+}
+
+// readBody decodes an optional JSON body of at most 4 KiB into dst and
+// refuses unknown fields. It answers the request itself and returns false
+// when the body is invalid. shape says what the body must be.
+func readBody(rw http.ResponseWriter, r *http.Request, dst any, shape string) bool {
+	body, err := io.ReadAll(http.MaxBytesReader(rw, r.Body, maxOperatorBody))
+	if err != nil {
+		writeError(rw, http.StatusRequestEntityTooLarge, "the body exceeds 4 KiB")
+		return false
+	}
+	if len(bytes.TrimSpace(body)) == 0 {
+		return true
+	}
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		writeError(rw, http.StatusBadRequest, shape)
+		return false
+	}
+	return true
+}
+
+// checkActor returns the actor for the audit log, or the default for an
+// empty one. It answers the request itself and returns false when the
+// actor is invalid.
+func checkActor(rw http.ResponseWriter, actor string) (string, bool) {
+	switch {
+	case actor == "":
+		return defaultActor, true
+	case !actorPattern.MatchString(actor):
+		writeError(rw, http.StatusUnprocessableEntity, "actor must be 1 to 64 letters, digits, '.', '_', '@' or '-'")
+		return "", false
+	}
+	return actor, true
 }
 
 func (w *Watchman) handleAcknowledge(rw http.ResponseWriter, r *http.Request) {

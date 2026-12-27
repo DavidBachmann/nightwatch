@@ -1,11 +1,16 @@
 // Package watchman wires Watchman together: the HTTP intake server, the
-// window evaluation loop, the delivery loop, the dispatch loop and the
-// private operator view.
+// window evaluation loop, the watch evaluation loop, the delivery loop, the
+// dispatch loop and the private operator view.
 //
 // Intake, evaluation, delivery and dispatch run in separate goroutines and
 // do bounded work per tick, so a slow notifier or investigator never blocks
 // intake. The package defines the interfaces it depends on (Clock, Store,
 // Notifier, Investigator, Evidence, Tracer).
+//
+// The watch loop reads the observations that live feeds stored, in ID
+// order, and applies each exact-operation watch that an operator added.
+// One match opens or updates the watch's case. An enabled watch pages once
+// per case through the outbox, with no job and no model on the path.
 //
 // The dispatcher runs each job on the investigator Sprite. For each attempt
 // it registers the signal with the evidence service, mints a case grant,

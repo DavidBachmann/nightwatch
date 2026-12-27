@@ -27,12 +27,24 @@
 //	nightwatch acknowledge NW-42 [-by NAME]
 //	nightwatch resolve NW-42 -reason TEXT
 //	nightwatch test-page [-wait DURATION] [-notifier-config FILE]
+//	nightwatch watch add FILE [-app NAME] [-environment NAME] [-yes] [-by NAME]
+//	nightwatch watch list
+//	nightwatch watch test W-3 [-wait DURATION] [-notifier-config FILE]
+//	nightwatch watch enable|observe|pause|disconnect W-3 [-by NAME]
 //
 // With -ocsf, inspect prints the case as an OCSF Incident Finding (class
 // 2005) in JSON, for a SIEM or a data lake.
 //
 // The test page has a fixed text. It goes through the page outbox and the
 // notifier like a real page, but it opens no case and wakes no investigator.
+//
+// A watch is the exact-operation rule that investigate -save-watch writes.
+// watch add binds it to the app and environment that the live feed names,
+// previews the binding with the operation and the operations it leaves
+// out, and stores it in observe-only mode once you confirm: a match opens
+// or updates a case, and nothing pages. watch enable needs an accepted
+// test page from watch test, and then the first match of each case pages
+// once. pause and disconnect print what stopped and what data stays.
 //
 // The tools:
 //

@@ -14,6 +14,8 @@ import (
 type State string
 
 const (
+	// StateDetected is the state of a watch case. No job runs for it.
+	StateDetected      State = "detected"
 	StateTriaging      State = "triaging"
 	StateInvestigating State = "investigating"
 	StateReported      State = "reported"
@@ -30,10 +32,12 @@ const (
 )
 
 // Fingerprint groups the firings that belong to one incident: the credential
-// and the signal family.
+// and the signal family, or the watch for a watch case.
 type Fingerprint struct {
 	Key    detect.CredentialKey
 	Signal detect.Signal
+	// WatchID is the watch of a watch case, and 0 for any other case.
+	WatchID int64
 }
 
 // Incident is a case record. A zero time means the event has not happened.
@@ -54,6 +58,13 @@ type Incident struct {
 	ResolvedAt     time.Time
 	ResolvedBy     string
 	Resolution     string
+	// WatchMatches counts the observations that a watch case matched and
+	// that hold no conflict. WatchConflicted counts its matches whose
+	// observation later turned out to conflict: they left WatchMatches.
+	// FirstSeen and LastSeen of a watch case are the completion times of
+	// its first and last match as recorded.
+	WatchMatches    int
+	WatchConflicted int
 }
 
 // CaseID returns the incident's case ID, such as NW-42.
@@ -178,7 +189,15 @@ func linkWindow(ctx context.Context, tx *sql.Tx, incidentID, windowID int64) err
 
 const incidentColumns = `id, service, environment, integration_ref, credential_ref, signal, severity, state,
 	version, first_seen, last_seen, opened_at, assessment, acknowledged_at, acknowledged_by, resolved_at, resolved_by,
-	resolution`
+	resolution, watch_id, watch_matches, ` + laterConflictedSQL
+
+// laterConflictedSQL counts the matches of a watch case whose observation
+// now holds a conflict. It runs for watch cases only, and conflicts are
+// rare, so it walks the conflicted observations instead of the case's
+// matches. The query must select FROM incidents without an alias.
+const laterConflictedSQL = `(CASE WHEN incidents.watch_id IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM observations o
+	WHERE o.conflict = 1 AND EXISTS (SELECT 1 FROM incident_observations io
+		WHERE io.incident_id = incidents.id AND io.observation_id = o.id)) END)`
 
 type scanner interface {
 	Scan(dest ...any) error
@@ -190,13 +209,17 @@ func scanIncident(row scanner) (Incident, error) {
 		first, last, opened    string
 		acknowledged, resolved string
 		signal, sev, st        string
+		watch                  sql.NullInt64
+		recorded               int
 	)
 	if err := row.Scan(&inc.ID, &inc.Fingerprint.Key.Service, &inc.Fingerprint.Key.Environment,
 		&inc.Fingerprint.Key.IntegrationRef, &inc.Fingerprint.Key.CredentialRef, &signal, &sev, &st,
 		&inc.Version, &first, &last, &opened, &inc.Assessment, &acknowledged, &inc.AcknowledgedBy,
-		&resolved, &inc.ResolvedBy, &inc.Resolution); err != nil {
+		&resolved, &inc.ResolvedBy, &inc.Resolution, &watch, &recorded, &inc.WatchConflicted); err != nil {
 		return Incident{}, err
 	}
+	inc.WatchMatches = recorded - inc.WatchConflicted
+	inc.Fingerprint.WatchID = watch.Int64
 	inc.Fingerprint.Signal = detect.Signal(signal)
 	inc.Severity = detect.Severity(sev)
 	inc.State = State(st)
@@ -225,7 +248,7 @@ func scanIncident(row scanner) (Incident, error) {
 func activeIncident(ctx context.Context, q querier, fp Fingerprint) (Incident, bool, error) {
 	row := q.QueryRowContext(ctx, `SELECT `+incidentColumns+` FROM incidents
 		WHERE service = ? AND environment = ? AND integration_ref = ? AND credential_ref = ? AND signal = ?
-			AND state <> 'resolved'`,
+			AND state <> 'resolved' AND watch_id IS NULL`,
 		fp.Key.Service, fp.Key.Environment, fp.Key.IntegrationRef, fp.Key.CredentialRef, fp.Signal)
 	inc, err := scanIncident(row)
 	if errors.Is(err, sql.ErrNoRows) {

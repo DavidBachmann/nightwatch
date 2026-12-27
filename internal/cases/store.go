@@ -163,6 +163,10 @@ const (
 	AuditTestPageQueued       = "test_page.queued"
 	AuditDeliveryTry          = "delivery.attempt"
 	AuditDeliveryResult       = "delivery.result"
+	AuditWatchAdded           = "watch.added"
+	AuditWatchTestPage        = "watch.test_page"
+	AuditWatchMode            = "watch.mode"
+	AuditWatchDisconnected    = "watch.disconnected"
 )
 
 // actorWatchman is the audit actor for everything Watchman does on its own.

@@ -10,7 +10,7 @@
 <main>
 <p class="nav"><a href="/cases">All cases</a></p>
 <h1><span class="case">{{.CaseID}}</span> {{.Title}}</h1>
-<p><span class="badge state-{{.State}}">{{.StatusLabel}}</span> <span class="badge">{{.Severity}}</span> {{.Signal}} on {{.IntegrationRef}} ({{.CredentialRef}}), {{.Service}}/{{.Environment}}</p>
+<p><span class="badge state-{{.State}}">{{.StatusLabel}}</span> <span class="badge">{{.Severity}}</span> {{with .Watch}}{{$.Signal}} of watch {{.WatchID}}{{else}}{{.Signal}} on {{.IntegrationRef}} ({{.CredentialRef}}){{end}}, {{.Service}}/{{.Environment}}</p>
 
 <section class="lead">
 <dl>
@@ -24,7 +24,14 @@
 {{if eq .Verification "rejected"}}<p class="warn">Watchman rejected the investigator's answer, because it does not match the evidence. This page shows the deterministic report, built from the evidence alone. Fields that failed: {{join .Problems ", "}}.</p>
 {{end}}{{with .Notice}}<p class="warn">{{.}}</p>
 {{end}}</section>
-
+{{with .Watch}}
+<h2>Watch</h2>
+<dl>
+<dt>Watch</dt><dd>{{.WatchID}}, {{watchStatus .Status}}</dd>
+<dt>When</dt><dd>{{watchRule .}}</dd>
+<dt>Matches</dt><dd>{{watchMatches .}}</dd>
+</dl>
+{{end}}
 {{with .Report}}<h2>Report</h2>
 <p>{{clip .Summary}}</p>
 <p class="muted">Assessment {{.Assessment}}{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. Attribution: {{.Attribution.MatchedRequests}} requests matched approved jobs, {{.Attribution.UnmatchedRequests}} did not, scheduler coverage {{.Attribution.Coverage}}. Written by: {{.Source}}.</p>

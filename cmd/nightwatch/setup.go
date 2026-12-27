@@ -142,18 +142,10 @@ func runTestPage(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return fmt.Errorf("test-page: unexpected argument %q", fs.Arg(0))
 	}
-	if *configPath == "" {
-		if repo, err := findRepo(); err == nil {
-			*configPath = filepath.Join(repo, "deploy", "generated", "notifier.json")
-		}
-	}
-	base := os.Getenv("NIGHTWATCH_URL")
-	if base == "" {
-		base = defaultOperatorURL
-	}
-	token := os.Getenv("NIGHTWATCH_TOKEN")
-	if token == "" {
-		return errors.New("test-page: set NIGHTWATCH_TOKEN to the operator token")
+	defaultNotifierConfig(configPath)
+	base, token, err := operatorEnv()
+	if err != nil {
+		return fmt.Errorf("test-page: %w", err)
 	}
 	ctx, stop := signalContext()
 	defer stop()
@@ -162,6 +154,17 @@ func runTestPage(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stdout, line)
 	}
 	return sendTestPage(ctx, &setup.TestPageClient{HTTP: noRedirectClient(), Base: base, Token: token}, *wait, stdout)
+}
+
+// defaultNotifierConfig points an empty path at the notifier config that
+// setup renders in this checkout.
+func defaultNotifierConfig(path *string) {
+	if *path != "" {
+		return
+	}
+	if repo, err := findRepo(); err == nil {
+		*path = filepath.Join(repo, "deploy", "generated", "notifier.json")
+	}
 }
 
 // describeRoute says who receives the test page, from the notifier config

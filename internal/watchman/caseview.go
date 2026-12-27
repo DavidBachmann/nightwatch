@@ -120,7 +120,37 @@ type CaseView struct {
 	Unknowns      []string        `json:"unknowns"`
 	Deliveries    []DeliveryView  `json:"deliveries"`
 	Jobs          []JobView       `json:"jobs"`
+	// Watch is set for a case that a watch opened. It is null for any
+	// other case.
+	Watch *WatchCaseView `json:"watch"`
 }
+
+// WatchCaseView is the watch of a watch case and the matches that the
+// store counted. FirstMatchAt and LastMatchAt are completion times from
+// the app, not case times, and they include matches that later conflicted.
+type WatchCaseView struct {
+	WatchID string `json:"watch_id"`
+	// Status is the watch's status now: observe_only, enabled, paused or
+	// disconnected.
+	Status        string `json:"status"`
+	Source        string `json:"source"`
+	Service       string `json:"service"`
+	Environment   string `json:"environment"`
+	Operation     string `json:"operation"`
+	CredentialRef string `json:"credential_ref"`
+	// RouteOnly means the watch matches any caller.
+	RouteOnly bool `json:"route_only"`
+	// Matches leaves out the matches whose observation later turned out to
+	// conflict, which LaterConflicted counts.
+	Matches         int       `json:"matches"`
+	LaterConflicted int       `json:"later_conflicted"`
+	FirstMatchAt    time.Time `json:"first_match_at"`
+	LastMatchAt     time.Time `json:"last_match_at"`
+}
+
+// watchNextStep is the next step of an open watch case.
+const watchNextStep = "Check who made the matching requests and whether they were expected. " +
+	"Resolve the case when you know. The next match then opens a new case."
 
 // OperatorAction is an acknowledgement or a resolution.
 type OperatorAction struct {
@@ -215,6 +245,9 @@ type IncidentSummary struct {
 	OpenedAt       time.Time  `json:"opened_at"`
 	AcknowledgedAt *time.Time `json:"acknowledged_at"`
 	ResolvedAt     *time.Time `json:"resolved_at"`
+	// WatchID and WatchMatches are set for a watch case only.
+	WatchID      string `json:"watch_id,omitempty"`
+	WatchMatches int    `json:"watch_matches,omitempty"`
 }
 
 func summarize(inc cases.Incident) IncidentSummary {
@@ -237,15 +270,23 @@ func summarize(inc cases.Incident) IncidentSummary {
 	if !inc.ResolvedAt.IsZero() {
 		s.ResolvedAt = &inc.ResolvedAt
 	}
+	if id := inc.Fingerprint.WatchID; id != 0 {
+		s.WatchID, s.WatchMatches = cases.WatchID(id), inc.WatchMatches
+	}
 	return s
 }
 
 // caseView reads the case and fetches its evidence live. When the evidence
-// service does not answer, the view says so and holds everything else.
+// service does not answer, the view says so and holds everything else. A
+// watch case has no evidence in the evidence service: its facts are in the
+// store.
 func (w *Watchman) caseView(ctx context.Context, id int64) (CaseView, error) {
 	rec, err := w.store.CaseRecord(ctx, id)
 	if err != nil {
 		return CaseView{}, err
+	}
+	if rec.Watch != nil {
+		return buildCaseView(rec, nil, false), nil
 	}
 	rows, err := w.evidence.Evidence(ctx, rec.Incident.CaseID())
 	if err != nil {
@@ -365,6 +406,17 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		v.Unknowns = append(v.Unknowns, v.Report.Unknowns...)
 	} else if v.Triage != nil {
 		v.Unknowns = append(v.Unknowns, v.Triage.Missing...)
+	}
+	if wa := rec.Watch; wa != nil {
+		v.Watch = &WatchCaseView{
+			WatchID: wa.WatchID(), Status: watchStatus(*wa), Source: wa.Rule.Source, Service: wa.Rule.Service,
+			Environment: wa.Rule.Environment, Operation: wa.Rule.Operation, CredentialRef: wa.Rule.CredentialRef,
+			RouteOnly: wa.Rule.RouteOnly(), Matches: inc.WatchMatches, LaterConflicted: inc.WatchConflicted,
+			FirstMatchAt: inc.FirstSeen, LastMatchAt: inc.LastSeen,
+		}
+		if inc.State != cases.StateResolved {
+			v.NextStep = watchNextStep
+		}
 	}
 	return v
 }
@@ -558,8 +610,11 @@ func title(assessment string, signal detect.Signal) string {
 	case report.AssessmentNoIssueObserved:
 		return "No issue observed"
 	}
-	if signal == detect.ReadSurge {
+	switch signal {
+	case detect.ReadSurge:
 		return "Integration read surge"
+	case detect.WatchMatch:
+		return "Watch matched"
 	}
 	return "Unusual integration activity"
 }

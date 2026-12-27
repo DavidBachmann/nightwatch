@@ -276,35 +276,40 @@ func (s *Store) QueueTestPage(ctx context.Context, now time.Time) (Delivery, err
 	var d Delivery
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		d, err = s.scanDelivery(tx.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries
-			WHERE kind = 'test' AND status = 'pending' ORDER BY id LIMIT 1`))
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("find pending test page: %w", err)
-		}
-		r, err := tx.ExecContext(ctx, `
-			INSERT INTO deliveries (incident_id, update_no, kind, destination, severity, symptom, observed_at, case_link,
-				next_try, created_at, updated_at)
-			VALUES (NULL, 1, 'test', ?, '', ?, ?, '', ?, ?, ?)`,
-			s.opts.Destination, TestPageSymptom, formatTime(now), formatTime(now), formatTime(now), formatTime(now))
-		if err != nil {
-			return fmt.Errorf("insert test page: %w", err)
-		}
-		id, err := r.LastInsertId()
-		if err != nil {
-			return fmt.Errorf("insert test page: %w", err)
-		}
-		if d, err = s.scanDelivery(tx.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries WHERE id = ?`, id)); err != nil {
-			return fmt.Errorf("read test page: %w", err)
-		}
-		return appendAudit(ctx, tx, now, AuditTestPageQueued, d.Key(), "pending")
+		d, err = s.queueTestPage(ctx, tx, now)
+		return err
 	})
 	if err != nil {
 		return Delivery{}, err
 	}
 	return d, nil
+}
+
+func (s *Store) queueTestPage(ctx context.Context, tx *sql.Tx, now time.Time) (Delivery, error) {
+	d, err := s.scanDelivery(tx.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries
+		WHERE kind = 'test' AND status = 'pending' ORDER BY id LIMIT 1`))
+	if err == nil {
+		return d, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return Delivery{}, fmt.Errorf("find pending test page: %w", err)
+	}
+	r, err := tx.ExecContext(ctx, `
+		INSERT INTO deliveries (incident_id, update_no, kind, destination, severity, symptom, observed_at, case_link,
+			next_try, created_at, updated_at)
+		VALUES (NULL, 1, 'test', ?, '', ?, ?, '', ?, ?, ?)`,
+		s.opts.Destination, TestPageSymptom, formatTime(now), formatTime(now), formatTime(now), formatTime(now))
+	if err != nil {
+		return Delivery{}, fmt.Errorf("insert test page: %w", err)
+	}
+	id, err := r.LastInsertId()
+	if err != nil {
+		return Delivery{}, fmt.Errorf("insert test page: %w", err)
+	}
+	if d, err = s.scanDelivery(tx.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries WHERE id = ?`, id)); err != nil {
+		return Delivery{}, fmt.Errorf("read test page: %w", err)
+	}
+	return d, appendAudit(ctx, tx, now, AuditTestPageQueued, d.Key(), "pending")
 }
 
 // TestPage returns the test page with the given delivery ID. It reports

@@ -37,6 +37,13 @@ func isRouteTemplate(s string) bool {
 	return true
 }
 
+// ValidOperation reports whether s has the form of Observation.Operation:
+// an upper-case method, one space and a route template.
+func ValidOperation(s string) bool {
+	method, route, ok := strings.Cut(s, " ")
+	return ok && method == strings.ToUpper(method) && methodPattern.MatchString(method) && isRouteTemplate(route)
+}
+
 // looksLikeValue reports whether a path segment is a value rather than part
 // of a template: digits, a UUID, 16 or more hex characters, an IP address
 // or anything with an "@", such as an email address.

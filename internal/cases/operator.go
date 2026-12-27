@@ -60,7 +60,9 @@ type JobResult struct {
 
 // CaseRecord is everything Watchman holds about one incident.
 type CaseRecord struct {
-	Incident   Incident
+	Incident Incident
+	// Watch is the watch of a watch case, and nil for any other case.
+	Watch      *Watch
 	Jobs       []JobRecord
 	Deliveries []Delivery
 	// Audit holds the rows whose target is the case or one of its
@@ -164,6 +166,13 @@ func (s *Store) CaseRecord(ctx context.Context, id int64) (CaseRecord, error) {
 	var rec CaseRecord
 	if rec.Incident, err = incidentByID(ctx, tx, id); err != nil {
 		return CaseRecord{}, err
+	}
+	if watchID := rec.Incident.Fingerprint.WatchID; watchID != 0 {
+		w, err := watchByID(ctx, tx, watchID)
+		if err != nil {
+			return CaseRecord{}, err
+		}
+		rec.Watch = &w
 	}
 	if rec.Jobs, err = jobRecords(ctx, tx, id); err != nil {
 		return CaseRecord{}, err

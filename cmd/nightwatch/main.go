@@ -39,6 +39,7 @@ operator commands (NIGHTWATCH_URL, default http://localhost:18081, and NIGHTWATC
   acknowledge   record that you have seen a case: acknowledge NW-42
   resolve       close a case: resolve NW-42 -reason "..."
   test-page     send one test page with a fixed text, and wait for the receipt
+  watch         add, list, test, enable, observe, pause or disconnect a watch: watch add FILE
 `
 
 func main() {
@@ -94,6 +95,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runResolve(args[1:], stdout, stderr)
 	case "test-page":
 		return runTestPage(args[1:], stdout, stderr)
+	case "watch":
+		return runWatch(args[1:], stdout, stderr)
 	default:
 		fmt.Fprint(stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])
