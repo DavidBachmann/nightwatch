@@ -19,6 +19,9 @@ const usage = `usage: nightwatch <command> [flags]
 
 commands:
   watchman   run the always-on rule engine
+  demo-app   run the demo analytics API
+  demo       run a demo job: sync, crawl, backfill-plan, backfill-receipt or advisory
+  keys       print fresh secrets for every app: keys generate
 `
 
 func main() {
@@ -42,6 +45,12 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return nil
 	case "watchman":
 		return runWatchman(args[1:], stdout, stderr)
+	case "demo-app":
+		return runDemoApp(args[1:], stdout, stderr)
+	case "demo":
+		return runDemo(args[1:], stdout, stderr)
+	case "keys":
+		return runKeys(args[1:], stdout, stderr)
 	default:
 		fmt.Fprint(stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])

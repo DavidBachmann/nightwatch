@@ -1,0 +1,21 @@
+{
+  "listen_addr": "0.0.0.0:8080",
+  "service": "analytics",
+  "environment": "demo",
+  "source": "access-audit",
+  "credentials": [
+    {
+      "token_env": "NIGHTWATCH_DEMO_INTEGRATION_TOKEN",
+      "credential_ref": "cred-17",
+      "integration_ref": "analytics-sync"
+    }
+  ],
+  "watchman": {
+    "url": "http://nightwatch-watchman.internal:8080",
+    "token_env": "NIGHTWATCH_ACCESS_AUDIT_TOKEN"
+  },
+  "evidence": {
+    "url": "http://nightwatch-evidence.internal:8080",
+    "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"
+  }
+}

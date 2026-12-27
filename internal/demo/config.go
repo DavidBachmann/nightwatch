@@ -1,0 +1,253 @@
+package demo
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/url"
+	"os"
+
+	"github.com/DavidBachmann/nightwatch/internal/receipt"
+)
+
+// maxRefBytes matches the field limit of Watchman and the evidence service.
+const maxRefBytes = 256
+
+// AppConfig is the configuration of the analytics API. Fields tagged
+// `json:"-"` hold secrets that LoadAppConfig reads from the environment
+// variables the file names.
+type AppConfig struct {
+	ListenAddr  string `json:"listen_addr"`
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+	// Source is the collector name that Watchman knows this app by.
+	Source      string          `json:"source"`
+	Credentials []AppCredential `json:"credentials"`
+	// Watchman receives access events at POST /v1/events.
+	Watchman Endpoint `json:"watchman"`
+	// Evidence receives response receipts at POST /v1/receipts.
+	Evidence Endpoint `json:"evidence"`
+}
+
+// AppCredential is an integration credential that the API accepts, and the
+// refs that its events and receipts carry.
+type AppCredential struct {
+	TokenEnv       string `json:"token_env"`
+	CredentialRef  string `json:"credential_ref"`
+	IntegrationRef string `json:"integration_ref"`
+	Token          string `json:"-"`
+}
+
+// Endpoint is a service that the demo calls with a bearer token.
+type Endpoint struct {
+	// URL is the base URL, without the /v1 path.
+	URL      string `json:"url"`
+	TokenEnv string `json:"token_env"`
+	Token    string `json:"-"`
+}
+
+// SyncConfig is the configuration of the approved sync job. The
+// backfill-receipt command reads it too, because it signs with the same
+// scheduler key.
+type SyncConfig struct {
+	// TargetURL is the public base URL of the analytics API.
+	TargetURL     string `json:"target_url"`
+	TokenEnv      string `json:"token_env"`
+	CredentialRef string `json:"credential_ref"`
+	DatasetScope  string `json:"dataset_scope"`
+	// Evidence receives signed job receipts at POST /v1/scheduler/receipts.
+	Evidence Endpoint `json:"evidence"`
+	// SchedulerKeyEnv names the variable with the base64 Ed25519 key.
+	SchedulerKeyEnv string `json:"scheduler_key_env"`
+
+	Token        string             `json:"-"`
+	SchedulerKey ed25519.PrivateKey `json:"-"`
+}
+
+// LoadAppConfig reads the config file at path, reads secrets from the
+// environment and validates the result. The error lists every problem found.
+func LoadAppConfig(path string) (AppConfig, error) {
+	return loadAppConfig(path, os.Getenv)
+}
+
+func loadAppConfig(path string, getenv func(string) string) (AppConfig, error) {
+	cfg := AppConfig{ListenAddr: "0.0.0.0:8080"}
+	if err := decodeFile(path, &cfg); err != nil {
+		return AppConfig{}, err
+	}
+	for i := range cfg.Credentials {
+		cfg.Credentials[i].Token = readEnv(getenv, cfg.Credentials[i].TokenEnv)
+	}
+	cfg.Watchman.Token = readEnv(getenv, cfg.Watchman.TokenEnv)
+	cfg.Evidence.Token = readEnv(getenv, cfg.Evidence.TokenEnv)
+	if err := cfg.validate(); err != nil {
+		return AppConfig{}, fmt.Errorf("config %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+// LoadSyncConfig reads the config file at path, reads secrets from the
+// environment and validates the result. The error lists every problem found.
+func LoadSyncConfig(path string) (SyncConfig, error) {
+	return loadSyncConfig(path, os.Getenv, true)
+}
+
+// LoadSignerConfig reads the sync config file at path for a command that
+// only signs and posts job receipts. It skips target_url and the
+// integration credential, and leaves Token empty.
+func LoadSignerConfig(path string) (SyncConfig, error) {
+	return loadSyncConfig(path, os.Getenv, false)
+}
+
+func loadSyncConfig(path string, getenv func(string) string, calls bool) (SyncConfig, error) {
+	var cfg SyncConfig
+	if err := decodeFile(path, &cfg); err != nil {
+		return SyncConfig{}, err
+	}
+	if calls {
+		cfg.Token = readEnv(getenv, cfg.TokenEnv)
+	}
+	cfg.Evidence.Token = readEnv(getenv, cfg.Evidence.TokenEnv)
+	var keyErr error
+	if encoded := readEnv(getenv, cfg.SchedulerKeyEnv); encoded != "" {
+		cfg.SchedulerKey, keyErr = receipt.ParsePrivateKey(encoded)
+	}
+	if err := cfg.validate(calls, keyErr); err != nil {
+		return SyncConfig{}, fmt.Errorf("config %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+func decodeFile(path string, dst any) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("read config: %w", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("config %s: decode: %w", path, err)
+	}
+	return nil
+}
+
+func readEnv(getenv func(string) string, name string) string {
+	if name == "" {
+		return ""
+	}
+	return getenv(name)
+}
+
+// problems collects config errors. The messages name fields and
+// environment variables, never secret values.
+type problems []error
+
+func (p *problems) add(format string, args ...any) {
+	*p = append(*p, fmt.Errorf(format, args...))
+}
+
+// err joins the problems. what names the checked thing, such as "config".
+func (p problems) err(what string) error {
+	if len(p) == 0 {
+		return nil
+	}
+	return fmt.Errorf("invalid %s:\n%w", what, errors.Join(p...))
+}
+
+func (p *problems) ref(field, value string) {
+	switch {
+	case value == "":
+		p.add("%s is required", field)
+	case len(value) > maxRefBytes:
+		p.add("%s exceeds %d bytes", field, maxRefBytes)
+	}
+}
+
+func (p *problems) secret(field, env, value string) {
+	switch {
+	case env == "":
+		p.add("%s is required", field)
+	case value == "":
+		p.add("%s: environment variable %s is unset or empty", field, env)
+	}
+}
+
+func (p *problems) endpoint(field string, e Endpoint) {
+	if err := checkBaseURL(e.URL); err != nil {
+		p.add("%s.url: %v", field, err)
+	}
+	p.secret(field+".token_env", e.TokenEnv, e.Token)
+}
+
+func checkBaseURL(raw string) error {
+	if raw == "" {
+		return errors.New("is required")
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("is not a valid URL")
+	}
+	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("must be an absolute http or https URL")
+	}
+	if u.RawQuery != "" || u.Fragment != "" {
+		return errors.New("must not have a query or fragment")
+	}
+	return nil
+}
+
+func (c AppConfig) validate() error {
+	var p problems
+	if c.ListenAddr == "" {
+		p.add("listen_addr is required")
+	}
+	p.ref("service", c.Service)
+	p.ref("environment", c.Environment)
+	p.ref("source", c.Source)
+	if len(c.Credentials) == 0 {
+		p.add("credentials must list at least one credential")
+	}
+	owners := map[string]string{}
+	for i, cr := range c.Credentials {
+		field := fmt.Sprintf("credentials[%d]", i)
+		p.ref(field+".credential_ref", cr.CredentialRef)
+		p.ref(field+".integration_ref", cr.IntegrationRef)
+		p.secret(field+".token_env", cr.TokenEnv, cr.Token)
+		if cr.Token == "" {
+			continue
+		}
+		if other, ok := owners[cr.Token]; ok {
+			p.add("%s.token_env: the token in %s is also used by %s", field, cr.TokenEnv, other)
+		}
+		owners[cr.Token] = field
+	}
+	p.endpoint("watchman", c.Watchman)
+	p.endpoint("evidence", c.Evidence)
+	return p.err("config")
+}
+
+// validate checks the config. calls says whether the caller sends requests
+// to the analytics API, which needs target_url and the integration token.
+func (c SyncConfig) validate(calls bool, keyErr error) error {
+	var p problems
+	if calls {
+		if err := checkBaseURL(c.TargetURL); err != nil {
+			p.add("target_url: %v", err)
+		}
+		p.secret("token_env", c.TokenEnv, c.Token)
+	}
+	p.ref("credential_ref", c.CredentialRef)
+	p.ref("dataset_scope", c.DatasetScope)
+	p.endpoint("evidence", c.Evidence)
+	switch {
+	case c.SchedulerKeyEnv == "":
+		p.add("scheduler_key_env is required")
+	case keyErr != nil:
+		p.add("scheduler_key_env: environment variable %s: %w", c.SchedulerKeyEnv, keyErr)
+	case c.SchedulerKey == nil:
+		p.add("scheduler_key_env: environment variable %s is unset or empty", c.SchedulerKeyEnv)
+	}
+	return p.err("config")
+}

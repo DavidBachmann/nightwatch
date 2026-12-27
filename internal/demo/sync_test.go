@@ -1,0 +1,195 @@
+package demo
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/clock"
+	"github.com/DavidBachmann/nightwatch/internal/receipt"
+)
+
+// fakeWaiter moves its clock instead of sleeping. A sleep that reaches
+// stopAt cancels the run instead.
+type fakeWaiter struct {
+	*clock.Fake
+	stopAt time.Time
+	cancel context.CancelFunc
+}
+
+func (f *fakeWaiter) SleepUntil(ctx context.Context, t time.Time) error {
+	if !f.stopAt.IsZero() && !t.Before(f.stopAt) {
+		f.cancel()
+		return context.Canceled
+	}
+	if t.After(f.Now()) {
+		f.Set(t)
+	}
+	return ctx.Err()
+}
+
+func testSchedulerKey() ed25519.PrivateKey {
+	seed := make([]byte, ed25519.SeedSize)
+	seed[0] = 7
+	return ed25519.NewKeyFromSeed(seed)
+}
+
+// jobReceipts stands in for the evidence service's scheduler route.
+type jobReceipts struct {
+	mu       sync.Mutex
+	receipts []receipt.Receipt
+}
+
+func (j *jobReceipts) server(t *testing.T, token string) *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/scheduler/receipts" || r.Header.Get("Authorization") != "Bearer "+token {
+			t.Errorf("evidence stand-in: %s %s with the wrong token", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		var rc receipt.Receipt
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&rc); err != nil {
+			t.Errorf("evidence stand-in: %v", err)
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			return
+		}
+		j.mu.Lock()
+		j.receipts = append(j.receipts, rc)
+		j.mu.Unlock()
+		w.Write([]byte(`{"status":"accepted"}`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func (j *jobReceipts) byID() map[string]receipt.Receipt {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	out := map[string]receipt.Receipt{}
+	for _, r := range j.receipts {
+		out[r.JobID] = r
+	}
+	return out
+}
+
+func TestSyncSignsOneReceiptPerMinute(t *testing.T) {
+	// The API stand-in maps each page to the X-Request-Id that asked for it.
+	var mu sync.Mutex
+	idByPage := map[int]string{}
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page, _ := strconv.Atoi(r.URL.Query().Get("page"))
+		if r.Header.Get("Authorization") != "Bearer "+integrationToken || r.URL.Query().Get("limit") != "20" {
+			t.Errorf("sync request has the wrong token or limit: %s", r.URL)
+		}
+		mu.Lock()
+		idByPage[page] = r.Header.Get("X-Request-Id")
+		mu.Unlock()
+		w.Write([]byte(`{"records":[]}`))
+	}))
+	t.Cleanup(api.Close)
+	stored := &jobReceipts{}
+	ev := stored.server(t, "scheduler-token")
+
+	cfg := SyncConfig{
+		TargetURL:     api.URL,
+		Token:         integrationToken,
+		CredentialRef: "cred-17",
+		DatasetScope:  "analytics.records",
+		Evidence:      Endpoint{URL: ev.URL, Token: "scheduler-token"},
+		SchedulerKey:  testSchedulerKey(),
+	}
+	m0 := time.Date(2026, 12, 27, 3, 40, 0, 0, time.UTC)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Stop at the second request of the third minute, after the second
+	// receipt went out.
+	w := &fakeWaiter{Fake: clock.NewFake(m0.Add(-25 * time.Second)), stopAt: m0.Add(2*time.Minute + 7500*time.Millisecond), cancel: cancel}
+	j := newSyncJob(cfg, w, slog.New(slog.NewTextHandler(t.Output(), nil)))
+	var ids []string
+	var sentAt []time.Time
+	j.newID = func() string {
+		id := fmt.Sprintf("sync-test-%04d", len(ids)+1)
+		ids = append(ids, id)
+		sentAt = append(sentAt, w.Now())
+		return id
+	}
+
+	if err := j.run(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(ids) != 25 {
+		t.Fatalf("the job sent %d requests, want 25", len(ids))
+	}
+	// Requests go out at 2.5 s, 7.5 s, ... 57.5 s into each minute.
+	for i, at := range sentAt {
+		want := m0.Add(time.Duration(i/12)*time.Minute + 2500*time.Millisecond + time.Duration(i%12)*5*time.Second)
+		if !at.Equal(want) {
+			t.Errorf("request %d went out at %s, want %s", i, at.Format("15:04:05.000"), want.Format("15:04:05.000"))
+		}
+	}
+	for page := 1; page <= 25; page++ {
+		if idByPage[page] != ids[page-1] {
+			t.Errorf("page %d carried X-Request-Id %q, want %q", page, idByPage[page], ids[page-1])
+		}
+	}
+
+	pub := testSchedulerKey().Public().(ed25519.PublicKey)
+	got := stored.byID()
+	want := []struct {
+		jobID  string
+		minute time.Time
+		refs   []string
+		signed time.Time
+	}{
+		{"sync-20261227T0340Z", m0, ids[0:12], m0.Add(time.Minute + syncReceiptDelay)},
+		{"sync-20261227T0341Z", m0.Add(time.Minute), ids[12:24], m0.Add(2*time.Minute + syncReceiptDelay)},
+		// The job signs the open minute when it stops.
+		{"sync-20261227T0342Z", m0.Add(2 * time.Minute), ids[24:25], m0.Add(2*time.Minute + 2500*time.Millisecond)},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("evidence got %d receipts, want %d", len(got), len(want))
+	}
+	for _, wr := range want {
+		r, ok := got[wr.jobID]
+		if !ok {
+			t.Errorf("no receipt %s", wr.jobID)
+			continue
+		}
+		if err := r.Validate(); err != nil {
+			t.Errorf("%s: Validate: %v", wr.jobID, err)
+		}
+		if err := receipt.Verify(pub, r); err != nil {
+			t.Errorf("%s: Verify: %v", wr.jobID, err)
+		}
+		if r.JobKind != receipt.KindScheduledSync || r.ApprovedBy != "scheduler" || r.CredentialRef != "cred-17" ||
+			r.DatasetScope != "analytics.records" || !r.WindowStart.Equal(wr.minute) || !r.WindowEnd.Equal(wr.minute.Add(time.Minute)) {
+			t.Errorf("%s: receipt = %+v", wr.jobID, r)
+		}
+		if !slices.Equal(r.RequestRefs, wr.refs) {
+			t.Errorf("%s: request_refs = %v, want %v", wr.jobID, r.RequestRefs, wr.refs)
+		}
+		if !r.SignedAt.Equal(wr.signed) || !r.CoverageThrough.Equal(wr.signed) {
+			t.Errorf("%s: signed_at %v, coverage_through %v, want both %v", wr.jobID, r.SignedAt, r.CoverageThrough, wr.signed)
+		}
+	}
+}
+
+func TestSyncPagesWrapAround(t *testing.T) {
+	j := newSyncJob(SyncConfig{}, nil, nil)
+	j.page = PageCount(syncPageLimit)
+	if a, b := j.nextPage(), j.nextPage(); a != 4215 || b != 1 {
+		t.Errorf("pages after the last = %d, %d; want 4215, 1", a, b)
+	}
+}

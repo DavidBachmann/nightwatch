@@ -1,0 +1,186 @@
+package demo
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/receipt"
+)
+
+// The sync schedule. A minute's requests go out at 2.5 s, 7.5 s and so on
+// to 57.5 s, clear of both minute boundaries. Its receipt goes out 2 s after
+// the minute ends, before the first request of the next minute.
+const (
+	syncRequestsPerMinute = 12
+	syncFirstRequest      = 2500 * time.Millisecond
+	syncInterval          = 5 * time.Second
+	syncPageLimit         = 20
+	syncReceiptDelay      = 2 * time.Second
+	syncRequestTimeout    = 4 * time.Second
+	syncApprover          = "scheduler"
+	receiptPostTimeout    = 45 * time.Second
+	// stopPostTimeout bounds the receipt posts when the job stops.
+	stopPostTimeout = 10 * time.Second
+)
+
+// RunSync runs the approved sync job until ctx ends. Every minute it sends
+// 12 requests to the analytics API, one every 5 seconds. Two seconds after
+// the minute ends, it signs a scheduler receipt for them and posts it to the
+// evidence service. When it stops, it signs the minute it was in.
+func RunSync(ctx context.Context, cfg SyncConfig, logger *slog.Logger) error {
+	return newSyncJob(cfg, systemWaiter{}, logger).run(ctx)
+}
+
+type syncJob struct {
+	cfg     SyncConfig
+	client  *http.Client
+	wait    waiter
+	log     *slog.Logger
+	newID   func() string
+	backoff backoff
+	// page is the next page to request, counted from 1.
+	page int
+	wg   sync.WaitGroup
+}
+
+func newSyncJob(cfg SyncConfig, w waiter, log *slog.Logger) *syncJob {
+	return &syncJob{
+		cfg:     cfg,
+		client:  &http.Client{Timeout: 30 * time.Second},
+		wait:    w,
+		log:     log,
+		newID:   newRequestID,
+		backoff: backoff{Base: time.Second, Cap: 10 * time.Second},
+		page:    1,
+	}
+}
+
+// syncMinute holds the request IDs that the job sent in one minute.
+type syncMinute struct {
+	start time.Time
+	ids   []string
+}
+
+func (j *syncJob) run(ctx context.Context) error {
+	defer j.wg.Wait()
+	minute := j.wait.Now().UTC().Truncate(time.Minute).Add(time.Minute)
+	j.log.Info("sync job started", "first_minute", minute, "target", j.cfg.TargetURL)
+	var prev *syncMinute
+	for {
+		if prev != nil {
+			if err := j.wait.SleepUntil(ctx, minute.Add(syncReceiptDelay)); err != nil {
+				return j.stop(ctx, prev)
+			}
+			if err := j.sendReceipt(ctx, prev, receiptPostTimeout); err != nil {
+				return err
+			}
+		}
+		cur := &syncMinute{start: minute}
+		for i := range syncRequestsPerMinute {
+			if err := j.wait.SleepUntil(ctx, minute.Add(syncFirstRequest+time.Duration(i)*syncInterval)); err != nil {
+				return j.stop(ctx, cur)
+			}
+			id, page := j.newID(), j.nextPage()
+			cur.ids = append(cur.ids, id)
+			j.wg.Go(func() { j.fetch(ctx, page, id) })
+		}
+		prev = cur
+		minute = minute.Add(time.Minute)
+	}
+}
+
+// stop signs the receipts that are still open, so the requests the job has
+// already sent stay attributed.
+func (j *syncJob) stop(ctx context.Context, open ...*syncMinute) error {
+	for _, m := range open {
+		if m == nil || len(m.ids) == 0 {
+			continue
+		}
+		if err := j.sendReceipt(ctx, m, stopPostTimeout); err != nil {
+			return err
+		}
+	}
+	j.log.Info("sync job stopping")
+	return nil
+}
+
+func (j *syncJob) nextPage() int {
+	page := j.page
+	j.page = page%PageCount(syncPageLimit) + 1
+	return page
+}
+
+// fetch sends one sync request. It outlives ctx for up to the request
+// timeout, so a request in flight at shutdown still completes.
+func (j *syncJob) fetch(ctx context.Context, page int, id string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), syncRequestTimeout)
+	defer cancel()
+	status, err := getRecords(ctx, j.client, strings.TrimSuffix(j.cfg.TargetURL, "/"), j.cfg.Token, page, syncPageLimit, id)
+	if err != nil {
+		j.log.Warn("sync request failed", "page", page, "request_id", id, "err", err)
+		return
+	}
+	j.log.Info("sync request", "page", page, "request_id", id, "status", status)
+}
+
+// sendReceipt signs the receipt for m now and posts it in the background.
+func (j *syncJob) sendReceipt(ctx context.Context, m *syncMinute, timeout time.Duration) error {
+	now := j.wait.Now().UTC()
+	r := receipt.Receipt{
+		JobID:           "sync-" + m.start.Format("20060102T1504Z"),
+		JobKind:         receipt.KindScheduledSync,
+		ApprovedBy:      syncApprover,
+		CredentialRef:   j.cfg.CredentialRef,
+		DatasetScope:    j.cfg.DatasetScope,
+		WindowStart:     m.start,
+		WindowEnd:       m.start.Add(time.Minute),
+		RequestRefs:     m.ids,
+		CoverageThrough: now,
+		SignedAt:        now,
+	}
+	sig, err := receipt.Sign(j.cfg.SchedulerKey, r)
+	if err != nil {
+		return fmt.Errorf("sign receipt %s: %w", r.JobID, err)
+	}
+	r.Signature = sig
+	j.wg.Go(func() { j.post(ctx, r, timeout) })
+	return nil
+}
+
+func (j *syncJob) post(ctx context.Context, r receipt.Receipt, timeout time.Duration) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	defer cancel()
+	var status string
+	err := retry(ctx, j.backoff,
+		func(ctx context.Context) error {
+			var err error
+			status, err = postJobReceipt(ctx, j.client, j.cfg.Evidence, r)
+			return err
+		},
+		func(attempt int, err error) {
+			j.log.Warn("scheduler receipt post failed, will retry", "job_id", r.JobID, "attempt", attempt, "err", err)
+		})
+	if err != nil {
+		j.log.Error("scheduler receipt not stored", "job_id", r.JobID, "err", err)
+		return
+	}
+	j.log.Info("scheduler receipt stored", "job_id", r.JobID, "requests", len(r.RequestRefs), "status", status)
+}
+
+// postJobReceipt posts a signed job receipt and returns the evidence
+// service's status: "accepted" or "duplicate".
+func postJobReceipt(ctx context.Context, client *http.Client, evidence Endpoint, r receipt.Receipt) (string, error) {
+	var out struct {
+		Status string `json:"status"`
+	}
+	url := strings.TrimSuffix(evidence.URL, "/") + "/v1/scheduler/receipts"
+	if err := postJSON(ctx, client, url, evidence.Token, r, &out); err != nil {
+		return "", err
+	}
+	return out.Status, nil
+}
