@@ -513,6 +513,17 @@ func TestReinstallInstallsBothSpritesAgain(t *testing.T) {
 			t.Errorf("the release switch on %s did not run with sudo: %q", sprite, evs)
 		}
 	}
+	// The service runs as sprite and must write its state directory, while
+	// the release tree stays owned by root.
+	h.fly.mu.Lock()
+	args := strings.Join(h.fly.args, "\n")
+	h.fly.mu.Unlock()
+	if !strings.Contains(args, "install -d -o sprite -g sprite -m 0700 /home/sprite/nightwatch/state") {
+		t.Error("the install does not give the state directory to the user sprite")
+	}
+	if strings.Contains(args, "chown -R root:root /home/sprite/nightwatch\n") {
+		t.Error("the install takes the whole tree, state included, back to root")
+	}
 }
 
 func TestTokenActionsWithoutRotateWarns(t *testing.T) {
