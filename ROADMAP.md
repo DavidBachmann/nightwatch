@@ -2,7 +2,9 @@
 
 This file lists what Nightwatch does today, what we are building during Fly.io Hack-mas, and what comes after. We update it as work lands.
 
-Nightwatch is a service. It watches what the API keys you issue do, and wakes you when the baseline no longer holds and the on-call agent cannot explain the change. The `investigate` command runs the same engine on a log file, which is how we develop and test it, and how a developer makes a first run on their own logs.
+Nightwatch is [open source](LICENSE) and self-hosted. You run it in your own Fly.io organization and connect your own providers. We operate no hosted Nightwatch service. You can also run `nightwatch investigate` offline against a log file before deploying anything.
+
+Our goal is to investigate unusual activity in your application and wake you when the evidence cannot explain it. We started with the API keys you issue to vendors.
 
 ## Built
 
@@ -34,9 +36,10 @@ Nightwatch is a service. It watches what the API keys you issue do, and wakes yo
 
 ## Next
 
-- **APIs you consume.** Nightwatch sees the keys you issue, because every call to your API is in your logs. Keys you hold for other APIs are invisible to it today. Two steps would close that:
-  - Your app logs each outbound call as one line, and the same mapping and baseline cover it.
-  - Nightwatch compares the vendor's usage or audit data with your outbound log. A call that the vendor saw and your app never made means the key works somewhere else.
+- **Account takeover and scraping.** Look for a familiar account exporting data or reading an unusual number of distinct records. Check for approved bulk work before drawing conclusions.
+- **Abuse of paid features.** Connect requests to SMS verification, email delivery and AI usage. A spike in code requests means more when we know how many messages arrived and how many people signed in.
+- **Runaway automation.** Group outbound calls by job and attempt to find retries that multiply paid work.
+- **Stolen provider keys.** Let your installation compare your outbound logs with usage or audit records it reads directly from your provider. Check for missing logs, reporting delays and shared keys before treating unmatched activity as suspected misuse.
 - **Response modes.** Today Nightwatch notifies and reports, and that stays the default. An opt-in mode would add proposed fixes:
   - A separate fixer Sprite drafts a fix and opens a pull request for a person to review.
   - Only that Sprite's connector can write, and only to the repositories you choose, so the investigator never gets write access.
