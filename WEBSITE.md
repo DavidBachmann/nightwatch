@@ -40,6 +40,8 @@ The direction is minimal and friendly to hackers. It points at the terminal with
   - one calm neutral for normal activity;
   - one warm signal color for activity that nothing explains;
   - one cool color for activity that evidence explains.
+
+  The colors come from Fly.io's own palette (see "Color" below), so a Fly.io user sees at once that the site is for them.
 - **Structure.** Thin rules, a visible grid, and aligned columns like a well-formatted log. Evidence IDs appear as small chips that link to their evidence.
 - **Commands are real.** Every command on the page can be copied and runs as written.
 - **Motion is slow and has a purpose.** It respects the reduced-motion setting.
@@ -49,6 +51,32 @@ The direction is minimal and friendly to hackers. It points at the terminal with
   - stock dashboards with random charts.
 
 The name suggests a night theme. A dark background fits, as long as it reads as calm, not as a costume.
+
+### Color
+
+The site samples Fly.io's colors so that Fly.io users recognize it as theirs. Two sources:
+- Exact values from Fly.io's stylesheet (read on 2026-12-27).
+- Tones sampled by eye from Fly.io's illustrations: a lavender sky, pink and sky-blue clouds, a mint horizon, violet characters and dark ink outlines over a grainy texture. Confirm these with a color picker before use.
+
+| Role | Color | Source |
+| --- | --- | --- |
+| Night background | `#191034`, deeper `#0f0a20` | Fly.io's dark indigo, from the stylesheet |
+| Light background | `#f5f3ff` to `#eef2ff` | Fly.io's pale lavender gradient, from the stylesheet |
+| Calm activity (bubbles, pulses) | `#a78bfa`, lighter `#c4b5fd` | Fly.io's violet scale, from the stylesheet |
+| Unexplained activity (the signal) | `#f86d60`, pressed `#ec5a4c` | Fly.io's coral button color, from the stylesheet |
+| Explained by evidence | about `#9cc3ea` | the sky-blue clouds, sampled by eye |
+| Accent, used rarely | `#7c3aed` | Fly.io's brand violet, from the stylesheet |
+| Text on dark | `#ede9fe` | Fly.io's violet-100, from the stylesheet |
+| Ink and lines on light | about `#1c1830` | the illustration outlines, sampled by eye |
+
+Coral works well as the signal: it is warm and urgent, but not a harsh alarm red. It is also Fly.io's own button color. A faint grain over the backgrounds nods to the illustrations without copying them.
+
+### Affiliation
+
+Nightwatch is for Fly.io users, but it is not a Fly.io product.
+- Use Fly.io's colors and a grain texture only. Never use its logo, its balloon, its characters or its illustrations, because they are Fly.io's work.
+- The footer says: "Nightwatch is an independent open-source project. It is not affiliated with or endorsed by Fly.io."
+- Before launch, read Fly.io's brand or trademark guidance, if it publishes one, and follow it.
 
 ## The hero: a living service map
 
