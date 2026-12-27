@@ -1,0 +1,12 @@
+{
+  "credentials": [
+    {
+      "credential_ref": "cred-17",
+      "status": "active",
+      "created_days_ago": 183,
+      "scopes": ["analytics.records:read"],
+      "scope_changes": [],
+      "last_rotated_days_ago": null
+    }
+  ]
+}

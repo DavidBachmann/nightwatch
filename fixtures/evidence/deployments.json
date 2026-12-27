@@ -1,0 +1,19 @@
+{
+  "services": [
+    {
+      "service": "analytics",
+      "releases": [
+        {
+          "release_ref": "analytics-r41",
+          "deployed_at": "-240h",
+          "image_digest": "sha256:5d1f3c0e9a7b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f2a4b6c8d0e2f4a6b8c0d"
+        },
+        {
+          "release_ref": "analytics-r42",
+          "deployed_at": "-72h",
+          "image_digest": "sha256:9b2e4f6a8c0d1e3f5a7b9c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a1b2c4d6e8f"
+        }
+      ]
+    }
+  ]
+}

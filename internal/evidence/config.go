@@ -1,0 +1,257 @@
+package evidence
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/grant"
+	"github.com/DavidBachmann/nightwatch/internal/receipt"
+)
+
+// Config is the evidence service configuration. Fields tagged `json:"-"` hold
+// secrets that LoadConfig reads from the environment variables the file
+// names.
+type Config struct {
+	ListenAddr   string `json:"listen_addr"`
+	DatabasePath string `json:"database_path"`
+	// FixturesDir holds identities.json and deployments.json.
+	FixturesDir    string          `json:"fixtures_dir"`
+	Credentials    []Credential    `json:"credentials"`
+	ReceiptSources []ReceiptSource `json:"receipt_sources"`
+	Scheduler      Scheduler       `json:"scheduler"`
+
+	// GrantCallBudget is how many tool calls one grant may make.
+	GrantCallBudget int `json:"grant_call_budget"`
+	// MaxGrantLifetime is the longest time a grant may have left before it
+	// expires.
+	MaxGrantLifetime Duration `json:"max_grant_lifetime"`
+
+	WatchmanTokenEnv string `json:"watchman_token_env"`
+	GrantKeyEnv      string `json:"grant_key_env"`
+	WatchmanToken    string `json:"-"`
+	// GrantKey is the HMAC key for case grants, used as raw bytes.
+	GrantKey string `json:"-"`
+}
+
+// Duration is a time.Duration written in JSON as a string such as "1h".
+type Duration time.Duration
+
+// UnmarshalJSON parses a Go duration string.
+func (d *Duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("duration must be a string such as \"1h\": %w", err)
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return err
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// Credential is the fixed baseline and the approved dataset scope of one
+// monitored credential.
+type Credential struct {
+	CredentialRef     string   `json:"credential_ref"`
+	ExpectedPerMinute int      `json:"expected_per_minute"`
+	ExpectedRegions   []string `json:"expected_regions"`
+	// DatasetScope is the scope a job receipt must name to account for this
+	// credential's requests.
+	DatasetScope string `json:"dataset_scope"`
+}
+
+// ReceiptSource is a collector that may post response receipts.
+type ReceiptSource struct {
+	Name     string `json:"name"`
+	TokenEnv string `json:"token_env"`
+	Token    string `json:"-"`
+}
+
+// Scheduler is the trusted scheduler that posts signed job receipts.
+type Scheduler struct {
+	TokenEnv     string `json:"token_env"`
+	PublicKeyEnv string `json:"public_key_env"`
+	Token        string `json:"-"`
+	// PublicKey is the base64 Ed25519 public key.
+	PublicKey string `json:"-"`
+}
+
+func defaultConfig() Config {
+	return Config{
+		ListenAddr:       ":8080",
+		GrantCallBudget:  20,
+		MaxGrantLifetime: Duration(time.Hour),
+	}
+}
+
+// LoadConfig reads the config file at path, reads secrets from the
+// environment and validates the result. The error lists every problem found.
+func LoadConfig(path string) (Config, error) {
+	return loadConfig(path, os.Getenv)
+}
+
+func loadConfig(path string, getenv func(string) string) (Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Config{}, fmt.Errorf("read config: %w", err)
+	}
+	cfg, err := parseConfig(data, getenv)
+	if err != nil {
+		return Config{}, fmt.Errorf("config %s: %w", path, err)
+	}
+	return cfg, nil
+}
+
+func parseConfig(data []byte, getenv func(string) string) (Config, error) {
+	cfg := defaultConfig()
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&cfg); err != nil {
+		return Config{}, fmt.Errorf("decode: %w", err)
+	}
+
+	read := func(name string) string {
+		if name == "" {
+			return ""
+		}
+		return getenv(name)
+	}
+	for i := range cfg.ReceiptSources {
+		cfg.ReceiptSources[i].Token = read(cfg.ReceiptSources[i].TokenEnv)
+	}
+	cfg.Scheduler.Token = read(cfg.Scheduler.TokenEnv)
+	cfg.Scheduler.PublicKey = read(cfg.Scheduler.PublicKeyEnv)
+	cfg.WatchmanToken = read(cfg.WatchmanTokenEnv)
+	cfg.GrantKey = read(cfg.GrantKeyEnv)
+
+	if err := cfg.validate(); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
+// validate checks the settings and the secrets. The messages name
+// environment variables and never include a secret value.
+func (c Config) validate() error {
+	var problems []error
+	add := func(format string, args ...any) {
+		problems = append(problems, fmt.Errorf(format, args...))
+	}
+
+	if c.ListenAddr == "" {
+		add("listen_addr is required")
+	}
+	switch {
+	case c.DatabasePath == "":
+		add("database_path is required")
+	case strings.Contains(c.DatabasePath, "?"):
+		add("database_path must not contain '?'")
+	}
+	if c.FixturesDir == "" {
+		add("fixtures_dir is required")
+	}
+	if c.GrantCallBudget < 1 {
+		add("grant_call_budget must be at least 1")
+	}
+	if c.MaxGrantLifetime <= 0 {
+		add("max_grant_lifetime must be positive")
+	}
+
+	if len(c.Credentials) == 0 {
+		add("credentials must list at least one credential")
+	}
+	seenCreds := map[string]bool{}
+	for i, cr := range c.Credentials {
+		if cr.CredentialRef == "" {
+			add("credentials[%d].credential_ref is required", i)
+		} else if seenCreds[cr.CredentialRef] {
+			add("credentials[%d].credential_ref %q is a duplicate", i, cr.CredentialRef)
+		}
+		seenCreds[cr.CredentialRef] = true
+		if cr.ExpectedPerMinute < 0 {
+			add("credentials[%d].expected_per_minute must not be negative", i)
+		}
+		if cr.DatasetScope == "" {
+			add("credentials[%d].dataset_scope is required", i)
+		}
+		for j, r := range cr.ExpectedRegions {
+			if r == "" {
+				add("credentials[%d].expected_regions[%d] is empty", i, j)
+			}
+		}
+	}
+
+	// Each token must map to exactly one caller.
+	tokenOwners := map[string]string{}
+	checkToken := func(field, env, token, owner string) {
+		switch {
+		case env == "":
+			add("%s is required", field)
+		case token == "":
+			add("%s: environment variable %s is unset or empty", field, env)
+		case tokenOwners[token] != "":
+			add("%s: the token in %s is also used by %s", field, env, tokenOwners[token])
+		default:
+			tokenOwners[token] = owner
+		}
+	}
+
+	if len(c.ReceiptSources) == 0 {
+		add("receipt_sources must list at least one source")
+	}
+	sourceNames := map[string]bool{}
+	for i, s := range c.ReceiptSources {
+		if s.Name == "" {
+			add("receipt_sources[%d].name is required", i)
+		} else if sourceNames[s.Name] {
+			add("receipt_sources[%d].name %q is a duplicate", i, s.Name)
+		}
+		sourceNames[s.Name] = true
+		checkToken(fmt.Sprintf("receipt_sources[%d].token_env", i), s.TokenEnv, s.Token, fmt.Sprintf("receipt source %q", s.Name))
+	}
+	checkToken("scheduler.token_env", c.Scheduler.TokenEnv, c.Scheduler.Token, "the scheduler")
+	checkToken("watchman_token_env", c.WatchmanTokenEnv, c.WatchmanToken, "Watchman")
+
+	switch {
+	case c.Scheduler.PublicKeyEnv == "":
+		add("scheduler.public_key_env is required")
+	case c.Scheduler.PublicKey == "":
+		add("scheduler.public_key_env: environment variable %s is unset or empty", c.Scheduler.PublicKeyEnv)
+	default:
+		if _, err := receipt.ParsePublicKey(c.Scheduler.PublicKey); err != nil {
+			add("scheduler.public_key_env: environment variable %s: %w", c.Scheduler.PublicKeyEnv, err)
+		}
+	}
+
+	switch {
+	case c.GrantKeyEnv == "":
+		add("grant_key_env is required")
+	case c.GrantKey == "":
+		add("grant_key_env: environment variable %s is unset or empty", c.GrantKeyEnv)
+	case len(c.GrantKey) < grant.MinKeyBytes:
+		add("grant_key_env: environment variable %s holds %d bytes, at least %d are required", c.GrantKeyEnv, len(c.GrantKey), grant.MinKeyBytes)
+	case tokenOwners[c.GrantKey] != "":
+		// A caller that knows the key can mint grants for any case.
+		add("grant_key_env: the key in %s is also the bearer token of %s", c.GrantKeyEnv, tokenOwners[c.GrantKey])
+	}
+
+	if len(problems) > 0 {
+		return fmt.Errorf("invalid config:\n%w", errors.Join(problems...))
+	}
+	return nil
+}
+
+func (c Config) credential(ref string) (Credential, bool) {
+	for _, cr := range c.Credentials {
+		if cr.CredentialRef == ref {
+			return cr, true
+		}
+	}
+	return Credential{}, false
+}

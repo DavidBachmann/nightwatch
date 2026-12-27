@@ -1,0 +1,99 @@
+package evidence
+
+// Gap and error codes for tool calls. Each code has one fixed detail, and a
+// gap is built from its code alone, so no gap can carry a value from the
+// data or from the caller.
+const (
+	codeGrantInvalid         = "grant_invalid"
+	codeGrantExpired         = "grant_expired"
+	codeGrantLifetimeTooLong = "grant_lifetime_too_long"
+	codeUnknownTool          = "unknown_tool"
+	codeInvalidBody          = "invalid_body"
+	codeInvalidArgs          = "invalid_args"
+	codeCaseMismatch         = "case_mismatch"
+	codeCaseNotFound         = "case_not_found"
+	codeRoleNotAllowed       = "role_not_allowed"
+	codeToolNotGranted       = "tool_not_granted"
+	codeBudgetExhausted      = "budget_exhausted"
+	codeWindowOutsideGrant   = "window_outside_grant"
+	codeCredentialNotInCase  = "credential_not_in_case"
+	codeIntegrationNotInCase = "integration_not_in_case"
+	codeIdentityNotFound     = "identity_not_found"
+	codeCredentialNotConfig  = "credential_not_configured"
+	codeDeploymentNotFound   = "deployment_history_not_found"
+	codeToolTimeout          = "tool_timeout"
+	codeEvidenceUnavailable  = "evidence_unavailable"
+	codeWindowClamped        = "window_clamped"
+	codeTimeClamped          = "time_clamped"
+	codeCoveragePartial      = "scheduler_coverage_partial"
+	codeCoverageNone         = "scheduler_coverage_none"
+	codeRecordRefsMissing    = "record_refs_missing"
+	codeRowCountMissing      = "row_count_missing"
+	codeNoPriorRelease       = "no_prior_release"
+	codeNoAdvisory           = "no_advisory"
+	codeSeveralAdvisories    = "several_advisories_apply"
+)
+
+func gapFor(code string) gap { return gap{Code: code, Detail: gapDetail(code)} }
+
+func gapDetail(code string) string {
+	switch code {
+	case codeGrantInvalid:
+		return "The case grant is missing or invalid."
+	case codeGrantExpired:
+		return "The case grant has expired."
+	case codeGrantLifetimeTooLong:
+		return "The case grant expires later than this service allows."
+	case codeUnknownTool:
+		return "No tool has this name."
+	case codeInvalidBody:
+		return "The request body is not a JSON object with case_id and args, or it is too large."
+	case codeInvalidArgs:
+		return "The args are missing a required field, have an unknown field, or hold a value of the wrong form. Times are RFC 3339, and window_end must be after window_start."
+	case codeCaseMismatch:
+		return "The grant is for a different case."
+	case codeCaseNotFound:
+		return "No signal is registered for this case."
+	case codeRoleNotAllowed:
+		return "The grant role may not call tools."
+	case codeToolNotGranted:
+		return "The grant does not allow this tool."
+	case codeBudgetExhausted:
+		return "The grant has used all of its tool calls."
+	case codeWindowOutsideGrant:
+		return "The requested window does not overlap the grant window."
+	case codeCredentialNotInCase:
+		return "credential_ref must name the case credential."
+	case codeIntegrationNotInCase:
+		return "integration_ref must name the case integration."
+	case codeIdentityNotFound:
+		return "No identity history exists for the case credential."
+	case codeCredentialNotConfig:
+		return "The case credential has no baseline or approved dataset scope on the evidence service."
+	case codeDeploymentNotFound:
+		return "No deployment history exists for the case service."
+	case codeToolTimeout:
+		return "The evidence query did not finish in time."
+	case codeEvidenceUnavailable:
+		return "The evidence store did not answer or did not record the call."
+	case codeWindowClamped:
+		return "The requested window extends past the grant window. The tool used only the part inside it."
+	case codeTimeClamped:
+		return "The requested time is outside the grant window. The tool used the nearest time inside it."
+	case codeCoveragePartial:
+		return "The scheduler has reported approved jobs for only part of the window. Unmatched requests after that point may belong to jobs it has not reported yet."
+	case codeCoverageNone:
+		return "The scheduler has not reported approved jobs for any part of the window. Unmatched requests are unattributed, not unapproved."
+	case codeRecordRefsMissing:
+		return "Some successful responses did not list record refs. distinct_records is unknown, and rows_returned may count a record more than once."
+	case codeRowCountMissing:
+		return "Some successful responses reported neither record refs nor a row count. rows_returned leaves them out."
+	case codeNoPriorRelease:
+		return "No recorded release precedes the requested time."
+	case codeNoAdvisory:
+		return "No curated advisory names the case integration."
+	case codeSeveralAdvisories:
+		return "More than one advisory applies to the window. This result describes the one with the largest overlap."
+	}
+	return "No detail is defined for this code."
+}
