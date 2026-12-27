@@ -730,7 +730,7 @@ func noNoveltyText(r *reader) string {
 	full := r.fullyObserved()
 	switch {
 	case observed == 0:
-		return "No prior window has observations, so this case makes no novelty claim."
+		return "No prior window has observations, so this case makes no novelty claim and reports only what the window shows."
 	case full < observed:
 		return fullyObservedText(full, r) + ", so this case makes no novelty claim."
 	}

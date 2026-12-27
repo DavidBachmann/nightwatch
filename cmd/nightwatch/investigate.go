@@ -345,7 +345,10 @@ const maxChoices = 10
 // again, and the case still makes no claim the evidence does not support.
 func chooseFocus(ctx context.Context, run investigation, window inquiry.Interval, s session, stdout io.Writer) (investigation, error) {
 	ops, err := run.store.Operations(ctx, run.c.Snapshot, run.c.Scope, window)
-	if err != nil || len(ops) < 2 {
+	// A case led by the whole window proposes no watch and lists no
+	// requests, so even one operation is worth offering.
+	ledByOperation := run.c.Headline.Kind != inquiry.HeadlineObservedCounts
+	if err != nil || len(ops) == 0 || (len(ops) == 1 && ledByOperation) {
 		return run, err
 	}
 	ops = ops[:min(len(ops), maxChoices)]

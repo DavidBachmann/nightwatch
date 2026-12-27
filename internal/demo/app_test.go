@@ -327,6 +327,7 @@ func TestAppRecordsEveryRequest(t *testing.T) {
 		}
 	}
 	checkFirstRun(t, logs.Bytes())
+	checkFirstRunCapture(t, logs.Bytes())
 }
 
 // checkFirstRun runs the demo's untouched log output through automatic
