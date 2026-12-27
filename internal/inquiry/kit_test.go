@@ -34,7 +34,7 @@ type kit struct {
 
 func example() kit {
 	return kit{
-		source: "stayledger-api", environment: "production",
+		source: "fictionalco-api", environment: "production",
 		usual:          "GET /api/v1/hotels/:hotelId/guests",
 		changed:        "GET /api/v1/hotels/:hotelId/guests/export.csv",
 		credential:     "int_7f3a",

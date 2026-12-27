@@ -254,7 +254,7 @@ func TestOneCompletionWithoutAnID(t *testing.T) {
 		lines = append(lines, string(b))
 	}
 	lines = append(lines, lines[len(lines)-3]) // the export repeats one line
-	m, err := observe.ParseMapping([]byte(`{"version": 1, "source": "stayledger-api", "environment": "production",
+	m, err := observe.ParseMapping([]byte(`{"version": 1, "source": "fictionalco-api", "environment": "production",
 		"completed": {"field": "event", "equals": "http.completed"},
 		"fields": {"time": "time", "request_id": "reqId", "method": "method", "route_template": "route",
 			"status": "res.statusCode", "credential_ref": "accountKeyId", "integration_ref": "integration", "tenant_ref": "hotelId"},

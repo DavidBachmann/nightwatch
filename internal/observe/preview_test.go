@@ -10,7 +10,7 @@ import (
 func TestPreviewKitApp(t *testing.T) {
 	m := kitMapping(t, "app")
 	p := NewPreview(readKit(t, "app", m), m)
-	want := `stayledger-api · production                      Import preview
+	want := `fictionalco-api · production                     Import preview
 
 Available       6,875 observations on 8 UTC dates, 2026-12-21 03:41 to 2026-12-28 04:00 UTC
 Dates           2026-12-21, 2026-12-22, 2026-12-23, 2026-12-24, 2026-12-25, 2026-12-26, 2026-12-27, 2026-12-28

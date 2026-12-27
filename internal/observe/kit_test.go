@@ -18,7 +18,7 @@ import (
 // them switch to the contact export. Private markers sit in fields that no
 // mapping names, so no output may ever contain them.
 const (
-	kitApp         = "stayledger-api"
+	kitApp         = "fictionalco-api"
 	kitMarker      = "NW_PRIVATE_SENTINEL"
 	kitPrivateIP   = "192.0.2.71"
 	kitPrivatePath = "private-hotel-"
@@ -31,7 +31,7 @@ const (
 // kitMappingJSON is the mapping for the kit's custom completion event.
 const kitMappingJSON = `{
   "version": 1,
-  "source": "stayledger-api",
+  "source": "fictionalco-api",
   "environment": "production",
   "completed": {
     "field": "event",
@@ -64,7 +64,7 @@ const kitMappingJSON = `{
 // kitExpressMappingJSON is the mapping for stock Express with pino-http.
 const kitExpressMappingJSON = `{
   "version": 1,
-  "source": "stayledger-api",
+  "source": "fictionalco-api",
   "environment": "production",
   "completed": {
     "field": "msg",
