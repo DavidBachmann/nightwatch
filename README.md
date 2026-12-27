@@ -70,4 +70,4 @@ The first case calls for urgent containment review. The second calls for checkin
 
 A later release could test whether a deployment explains suspicious behavior. A passing test alone cannot settle a security incident.
 
-The [design document](Nightwatch.md) describes the evidence contract, disclosure rules, failure modes and release tests.
+The [design document](docs/design.md) describes the evidence contract, disclosure rules, failure modes and release tests.
