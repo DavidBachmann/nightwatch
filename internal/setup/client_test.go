@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/doctor"
 )
 
 func TestSpritesClientHeadersAndErrors(t *testing.T) {
@@ -81,6 +83,58 @@ func TestSpritesClientHeadersAndErrors(t *testing.T) {
 			if s := fmt.Sprintf(format, v); strings.Contains(s, "secret") {
 				t.Errorf("%s of %T shows the secret: %s", format, v, s)
 			}
+		}
+	}
+}
+
+func TestSpritesClientEgressPolicy(t *testing.T) {
+	var seen []*http.Request
+	var bodies []string
+	answers := map[string]string{
+		"/v1/sprites/set/policy/network":     `{"rules":[{"domain":"*","action":"deny"}]}`,
+		"/v1/sprites/none/policy/network":    `{"rules":null}`,
+		"/v1/sprites/unknown/policy/network": `{"policy":{"rules":[]}}`,
+	}
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen = append(seen, r)
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		a, ok := answers[r.URL.Path]
+		if !ok {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		io.WriteString(w, a)
+	})
+	c := &SpritesClient{HTTP: clientFor(hostTransport{"api.sprites.dev": h}), Token: testSpritesToken}
+	ctx := context.Background()
+
+	rules, err := c.EgressPolicy(ctx, "set")
+	if err != nil || len(rules) != 1 || rules[0]["domain"] != "*" {
+		t.Errorf("EgressPolicy(set) = %v, %v", rules, err)
+	}
+	if rules, err := c.EgressPolicy(ctx, "none"); err != nil || len(rules) != 0 {
+		t.Errorf("EgressPolicy(none) = %v, %v", rules, err)
+	}
+	if _, err := c.EgressPolicy(ctx, "unknown"); err == nil || !strings.Contains(err.Error(), "no rules field") {
+		t.Errorf("EgressPolicy(unknown) error = %v", err)
+	}
+	var apiErr *APIError
+	if _, err := c.EgressPolicy(ctx, "gone"); !errors.As(err, &apiErr) || apiErr.Status != http.StatusNotFound {
+		t.Errorf("EgressPolicy(gone) error = %v", err)
+	}
+
+	if err := c.SetEgressPolicy(ctx, "set", []doctor.EgressRule{{"domain": "sprite.internal", "action": "allow"}}); err != nil {
+		t.Fatal(err)
+	}
+	last := seen[len(seen)-1]
+	if last.Method != http.MethodPost || last.URL.Path != "/v1/sprites/set/policy/network" ||
+		bodies[len(bodies)-1] != `{"rules":[{"action":"allow","domain":"sprite.internal"}]}` {
+		t.Errorf("write = %s %s %s", last.Method, last.URL.Path, bodies[len(bodies)-1])
+	}
+	for _, r := range seen {
+		if r.Header.Get("Sprites-Api-Version") != SpritesAPIVersion || r.Header.Get("Authorization") != "Bearer "+testSpritesToken {
+			t.Errorf("%s %s headers = %v", r.Method, r.URL.Path, r.Header)
 		}
 	}
 }

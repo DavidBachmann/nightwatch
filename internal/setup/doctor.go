@@ -30,6 +30,7 @@ func (r *run) runDoctor(ctx context.Context) error {
 		ConfigPath:         configPath(r.opts.Repo, "notifier"),
 		NotifierSprite:     r.n.notifier,
 		InvestigatorSprite: r.n.investigator,
+		EvidenceAddr:       fmt.Sprintf("%s:%d", r.n.evidenceHost(), servicePort),
 	}, doctor.Deps{
 		HTTP: r.deps.HTTP,
 		// The org checks read the Sprites token from here, and setup may

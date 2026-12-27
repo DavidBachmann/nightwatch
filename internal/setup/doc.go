@@ -1,8 +1,8 @@
 // Package setup takes an operator from a Fly.io account to a working
 // Nightwatch deployment in one guided run: Fly apps and volumes, secrets,
-// Sprites and their labels, the Watchman Sprites token, the Fly private
-// network connection, rendered configs, deploys, the Sprite services, the
-// connectors, the doctor and an opt-in test email.
+// Sprites with their labels and egress policies, the Watchman Sprites
+// token, the Fly private network connection, rendered configs, deploys, the
+// Sprite services, the connectors, the doctor and an opt-in test email.
 //
 // Setup is a list of steps. Each step checks what exists and, after one
 // confirmation, applies what is missing. The plan screen is the result of

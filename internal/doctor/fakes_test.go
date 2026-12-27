@@ -48,14 +48,20 @@ func lookup(query string, m connector.Match, gateway string) connector.Lookup {
 type fakeHTTP struct {
 	mu    sync.Mutex
 	hosts map[string]http.HandlerFunc
-	seen  []*http.Request
+	// errs maps a host to the error that a request to it gets.
+	errs map[string]error
+	seen []*http.Request
 }
 
 func (f *fakeHTTP) Do(req *http.Request) (*http.Response, error) {
 	f.mu.Lock()
 	f.seen = append(f.seen, req)
 	h, ok := f.hosts[req.URL.Host]
+	err := f.errs[req.URL.Host]
 	f.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	if !ok {
 		return nil, &net.OpError{Op: "dial", Net: "tcp", Err: errors.New("no such host")}
 	}
@@ -84,6 +90,23 @@ func (d fakeDialer) DialContext(_ context.Context, network, addr string) (net.Co
 	return client, nil
 }
 
+// fakeDNS answers every lookup with addrs, or with err. The zero value
+// answers that the name has no address, as under an egress policy.
+type fakeDNS struct {
+	addrs []string
+	err   error
+}
+
+func (f fakeDNS) LookupHost(_ context.Context, host string) ([]string, error) {
+	switch {
+	case f.err != nil:
+		return nil, f.err
+	case f.addrs != nil:
+		return f.addrs, nil
+	}
+	return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+}
+
 func env(m map[string]string) func(string) string {
 	return func(k string) string { return m[k] }
 }
@@ -95,6 +118,7 @@ func testDeps(res connector.Resolver, h *fakeHTTP, d fakeDialer, vars map[string
 		Connectors: res,
 		HTTP:       h,
 		Dialer:     d,
+		DNS:        fakeDNS{},
 		Getenv:     env(vars),
 		Clock:      clock.NewFake(testNow),
 	}

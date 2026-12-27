@@ -15,6 +15,7 @@ const maxBody = 1 << 20
 
 type reply struct {
 	status int
+	header http.Header
 	body   []byte
 }
 
@@ -43,9 +44,9 @@ func (r *run) send(timeout time.Duration, method, url string, body []byte, limit
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
-		return reply{status: resp.StatusCode}, fmt.Errorf("read response: %w", err)
+		return reply{status: resp.StatusCode, header: resp.Header}, fmt.Errorf("read response: %w", err)
 	}
-	return reply{status: resp.StatusCode, body: b}, nil
+	return reply{status: resp.StatusCode, header: resp.Header, body: b}, nil
 }
 
 func withHeaders(h map[string]string) func(*http.Request) error {

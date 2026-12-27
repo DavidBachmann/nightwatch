@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run nightwatch doctor for every role. The order matters:
-#   1. org, on this computer: the connector access policies.
+#   1. org, on this computer: the connector access policies and the
+#      Sprites' egress policies.
 #   2. A 45-second wait with no Sprite traffic, so both Sprites sleep.
 #   3. watchman, on the Watchman Machine: its first request to each Sprite
 #      must wake a cold Sprite, or the wake check proves nothing.
@@ -77,7 +78,7 @@ check() {
 sprites="-investigator-sprite $investigator_sprite -notifier-sprite $notifier_sprite"
 # Word splitting of $sprites is wanted: it holds two flags and their values.
 # shellcheck disable=SC2086
-check org "$tmp/nightwatch" doctor -role org -config "$notifier_config" $sprites
+check org "$tmp/nightwatch" doctor -role org -config "$notifier_config" $sprites -evidence-addr "$prefix-evidence.internal:8080"
 
 after_sleep=""
 if [[ ${NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT:-} == 1 ]]; then

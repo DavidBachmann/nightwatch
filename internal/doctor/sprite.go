@@ -41,6 +41,12 @@ func (r *run) investigator(cfg investigator.Config) {
 	for _, query := range []string{"slack_bot", "resend"} {
 		r.notConnected(query, self, proved)
 	}
+	r.noPublicEgress()
+	var bases []string
+	if ok {
+		bases = append(bases, base)
+	}
+	r.gatewayEgress(bases)
 }
 
 // notifierSection is one provider section of the notifier config.
@@ -73,9 +79,13 @@ func (r *run) notifier(cfg notifier.Config) {
 	self := r.nightwatchSprites()[1]
 	r.publicWakeKey(cfg.WakeSigning.KeyID, cfg.WakeSigning.PublicKey)
 	sections := notifierSections(cfg)
+	var bases []string
 	for _, s := range sections {
-		if s.query != "" {
-			r.connected(s.name+" connector", s.query, self)
+		if s.query == "" {
+			continue
+		}
+		if base, ok := r.connected(s.name+" connector", s.query, self); ok {
+			bases = append(bases, base)
 		}
 	}
 	proved := r.allowList(self, func(c gatewayConnection) bool {
@@ -96,6 +106,8 @@ func (r *run) notifier(cfg notifier.Config) {
 		r.notConnected(query, self, proved)
 	}
 	r.noEvidenceRoute(r.opts.EvidenceAddr, self)
+	r.noPublicEgress()
+	r.gatewayEgress(bases)
 }
 
 // gatewayConnection is one entry of the gateway's connections list. The

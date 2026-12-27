@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/doctor"
 )
 
 // The Sprites API and the version header that its routes need, except the
@@ -37,6 +39,11 @@ type Sprites interface {
 	// SetConnectionLabels replaces a connection's access policy with one
 	// that names only labels.
 	SetConnectionLabels(ctx context.Context, id string, labels []string) error
+	// EgressPolicy returns the rules of a Sprite's egress policy. No rules
+	// means that the Sprite may reach any public host.
+	EgressPolicy(ctx context.Context, sprite string) ([]doctor.EgressRule, error)
+	// SetEgressPolicy replaces the rules of a Sprite's egress policy.
+	SetEgressPolicy(ctx context.Context, sprite string, rules []doctor.EgressRule) error
 }
 
 // Sprite is the part of a Sprite that setup reads.
@@ -45,6 +52,8 @@ type Sprite struct {
 	URL         string      `json:"url"`
 	Labels      []string    `json:"labels"`
 	URLSettings urlSettings `json:"url_settings"`
+	// Status is cold, warm, running, suspended, deleting or error.
+	Status string `json:"status"`
 }
 
 type urlSettings struct {
@@ -417,4 +426,24 @@ func (c *SpritesClient) CreateFlyConnection(ctx context.Context, r FlyConnection
 func (c *SpritesClient) SetConnectionLabels(ctx context.Context, id string, labels []string) error {
 	body := map[string]any{"access_policy": map[string]any{"sprite_labels": labels}}
 	return c.do(ctx, http.MethodPatch, "/oauth/connections/"+url.PathEscape(id), body, true, nil)
+}
+
+func egressPath(sprite string) string {
+	return "/sprites/" + url.PathEscape(sprite) + "/policy/network"
+}
+
+func (c *SpritesClient) EgressPolicy(ctx context.Context, sprite string) ([]doctor.EgressRule, error) {
+	var raw json.RawMessage
+	if err := c.do(ctx, http.MethodGet, egressPath(sprite), nil, true, &raw); err != nil {
+		return nil, err
+	}
+	rules, err := doctor.ParseEgressPolicy(raw)
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: %w", egressPath(sprite), err)
+	}
+	return rules, nil
+}
+
+func (c *SpritesClient) SetEgressPolicy(ctx context.Context, sprite string, rules []doctor.EgressRule) error {
+	return c.do(ctx, http.MethodPost, egressPath(sprite), map[string]any{"rules": rules}, true, nil)
 }

@@ -27,7 +27,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) error {
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	notifierSprite := fs.String("notifier-sprite", doctor.DefaultNotifierSprite, "watchman and org roles: the notifier Sprite's name")
 	investigatorSprite := fs.String("investigator-sprite", doctor.DefaultInvestigatorSprite, "watchman and org roles: the investigator Sprite's name")
-	evidenceAddr := fs.String("evidence-addr", doctor.DefaultEvidenceAddr, "notifier role: the evidence host:port that must not answer")
+	evidenceAddr := fs.String("evidence-addr", doctor.DefaultEvidenceAddr, "notifier role: the evidence host:port that must not answer; org role: the host that the investigator's egress policy allows")
 	afterSleep := fs.Bool("after-sleep", false, "watchman role: the Sprites had no traffic for 45 seconds, so the wake checks meet cold Sprites")
 	if err := fs.Parse(args); err != nil {
 		return err

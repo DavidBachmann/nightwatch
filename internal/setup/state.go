@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+
+	"github.com/DavidBachmann/nightwatch/internal/doctor"
 )
 
 // State is what setup remembers between runs, in
@@ -27,6 +29,10 @@ type State struct {
 	// what runs there.
 	Deployed  map[string]string `json:"deployed,omitempty"`
 	Installed map[string]string `json:"installed,omitempty"`
+	// Egress maps each Sprite to the egress rule sets that setup sent there
+	// or that the API showed after such a write, newest last, so that a
+	// later run can tell its own policy from someone else's.
+	Egress map[string][][]doctor.EgressRule `json:"egress,omitempty"`
 	// DoctorPassed and TestEmailReceipt are cleared whenever setup changes
 	// something.
 	DoctorPassed     bool   `json:"doctor_passed,omitempty"`

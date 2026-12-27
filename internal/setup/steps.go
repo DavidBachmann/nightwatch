@@ -55,6 +55,12 @@ func (r *run) buildSteps() []*step {
 	for _, sp := range r.n.sprites() {
 		steps = append(steps, r.spriteStep(sp))
 	}
+	// The first rules restart a Sprite. On a first run, nothing runs on it
+	// yet; on a later run, the restart interrupts the running service, and
+	// the step waits until the Sprite runs again.
+	for _, sp := range r.n.sprites() {
+		steps = append(steps, r.egressStep(sp))
+	}
 	steps = append(steps, r.spritesTokenStep(), r.connectionStep(), r.configsStep())
 	for _, role := range deployRoles(r.demo) {
 		steps = append(steps, r.deployStep(role))

@@ -119,7 +119,8 @@ func roleFor(roles []orgRole, provider string) (orgRole, bool) {
 // org checks every connector whose policy admits a Nightwatch Sprite. Such
 // a connector belongs to the role whose config uses its provider. One that
 // no role uses widens access. Connectors that admit no Nightwatch Sprite
-// belong to someone else and stay out of the report.
+// belong to someone else and stay out of the report. Then it checks the
+// egress policy of each Nightwatch Sprite.
 func (r *run) org(cfg notifier.Config) {
 	token := r.deps.Getenv("SPRITES_TOKEN")
 	if token == "" {
@@ -129,6 +130,7 @@ func (r *run) org(cfg notifier.Config) {
 	conns, err := r.listConnections(token)
 	if err != nil {
 		r.fail("list connectors", err.Error(), "check SPRITES_TOKEN and run the doctor again")
+		r.egressPolicies(token)
 		return
 	}
 	r.pass("list connectors", fmt.Sprintf("the organization has %d connectors", len(conns)))
@@ -169,6 +171,7 @@ func (r *run) org(cfg notifier.Config) {
 			r.fail(role.check, role.missing, role.setUp)
 		}
 	}
+	r.egressPolicies(token)
 }
 
 func (r *run) listConnections(token string) ([]orgConnection, error) {

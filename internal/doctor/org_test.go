@@ -36,10 +36,13 @@ func healthyOrg() []map[string]any {
 }
 
 type orgRun struct {
-	conns   []map[string]any
-	vars    map[string]string
-	patch   map[string]any
-	options Options
+	conns []map[string]any
+	// policies maps a Sprite to the body of its network policy route. A
+	// Sprite that it does not name has the policy that setup writes.
+	policies map[string]string
+	vars     map[string]string
+	patch    map[string]any
+	options  Options
 }
 
 func (o orgRun) run(t *testing.T) (Report, *fakeHTTP) {
@@ -48,9 +51,27 @@ func (o orgRun) run(t *testing.T) (Report, *fakeHTTP) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	opts := o.options.withDefaults()
+	evidenceHost, _, _ := strings.Cut(opts.EvidenceAddr, ":")
+	setupPolicies := map[string]string{}
+	for sprite, rules := range map[string][]EgressRule{opts.InvestigatorSprite: EgressRules(evidenceHost), opts.NotifierSprite: EgressRules("")} {
+		b, err := json.Marshal(map[string]any{"rules": rules})
+		if err != nil {
+			t.Fatal(err)
+		}
+		setupPolicies[sprite] = string(b)
+	}
 	h := &fakeHTTP{hosts: map[string]http.HandlerFunc{apiHost: func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer org-token" {
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if sprite, ok := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/v1/sprites/"), "/policy/network"); ok && r.Method == http.MethodGet {
+			if p, ok := o.policies[sprite]; ok {
+				writeJSON(w, http.StatusOK, p)
+				return
+			}
+			writeJSON(w, http.StatusOK, setupPolicies[sprite])
 			return
 		}
 		if r.Method != http.MethodGet || r.URL.Path != "/v1/oauth/connections" {
@@ -63,7 +84,6 @@ func (o orgRun) run(t *testing.T) (Report, *fakeHTTP) {
 	if vars == nil {
 		vars = map[string]string{"SPRITES_TOKEN": "org-token"}
 	}
-	opts := o.options.withDefaults()
 	opts.Role = RoleOrg
 	opts.ConfigPath = exampleConfig(t, "notifier", o.patch)
 	return Run(context.Background(), opts, testDeps(nil, h, fakeDialer{}, vars)), h
@@ -96,8 +116,10 @@ func TestOrgPass(t *testing.T) {
 		"model connector":                           "",
 		"resend connector":                          "",
 		"connector anthropic conn_anthropic prefix": "",
+		"egress policy of nightwatch-investigator":  Pass,
+		"egress policy of nightwatch-notifier":      Pass,
 	})
-	if r.Failed() || len(r.Checks) != 4 {
+	if r.Failed() || len(r.Checks) != 6 {
 		t.Errorf("report = %+v", r.Checks)
 	}
 	if req := h.requests()[0]; req.Header.Get("Sprites-Api-Version") != "2026-12-01" {
@@ -309,9 +331,10 @@ func TestOrgAPIErrors(t *testing.T) {
 	t.Run("refused token", func(t *testing.T) {
 		r, _ := orgRun{conns: healthyOrg(), vars: map[string]string{"SPRITES_TOKEN": "wrong"}}.run(t)
 		c := byName(t, r)["list connectors"]
-		if c.Status != Fail || !strings.Contains(c.Detail, "HTTP 401") || len(r.Checks) != 1 {
+		if c.Status != Fail || !strings.Contains(c.Detail, "HTTP 401") || len(r.Checks) != 3 {
 			t.Errorf("checks = %+v", r.Checks)
 		}
+		wantStatus(t, r, map[string]Status{"egress policy of nightwatch-investigator": Fail, "egress policy of nightwatch-notifier": Fail})
 	})
 	t.Run("not a list", func(t *testing.T) {
 		h := &fakeHTTP{hosts: map[string]http.HandlerFunc{apiHost: func(w http.ResponseWriter, r *http.Request) {

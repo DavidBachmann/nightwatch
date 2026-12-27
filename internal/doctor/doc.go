@@ -5,10 +5,12 @@
 //
 //   - investigator, inside the investigator Sprite: its model connector is
 //     connected, the gateway lists no connector beyond the model and the Fly
-//     private network, and the evidence service answers.
+//     private network, the evidence service answers, a public host does not
+//     resolve, and the model connector still answers through the gateway.
 //   - notifier, inside the notifier Sprite: the connectors that its config
-//     names are connected, the gateway lists no other connector, and the
-//     evidence service does not answer.
+//     names are connected, the gateway lists no other connector, the
+//     evidence service does not answer, a public host does not resolve, and
+//     its connectors still answer through the gateway.
 //   - watchman, on the Watchman Machine: the Sprites token wakes each Sprite
 //     through its URL but cannot run commands, each Sprite refuses a request
 //     signed for the other one, and the evidence service accepts Watchman's
@@ -16,7 +18,8 @@
 //   - org, on the operator's computer: every connector whose access admits a
 //     Nightwatch Sprite is one that Sprite's role uses, and it admits that
 //     Sprite alone. Connectors that admit no Nightwatch Sprite stay out of
-//     the report.
+//     the report. Each Nightwatch Sprite has the egress policy that
+//     nightwatch setup writes.
 //
 // Every check ends as PASS, WARN or FAIL, and WARN and FAIL carry a one-line
 // next step. A report with any FAIL has failed.

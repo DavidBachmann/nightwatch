@@ -23,6 +23,7 @@ These are in scope, and we want to hear about them:
 - A way for a report that fails validation to reach an operator, a page or a case file.
 - A credential or token that reaches a log, a prompt, a page, a case file or a Sprite's disk.
 - A way for a Sprite to use a connector that belongs to the other Sprite's role.
+- A way for a Sprite to reach a public host other than the connector gateway while its egress policy is set.
 - A way for the investigator to act on production systems. It must only read and recommend.
 
 The trust roots are the Watchman Machine, the scheduler signing key and the Fly.io organization. A finding that needs control of one is out of scope, and so is the synthetic demo data. The [threat model](docs/threat-model.md) explains these limits.
@@ -42,7 +43,7 @@ This table covers the OWASP Top 10 for Agentic Applications (2026) and the OWASP
 | --- | --- | --- |
 | ASI01 | Agent Goal Hijack | Watchman sets the goal and recipe. No free text from logs or advisories reaches the model. |
 | ASI02 | Tool Misuse and Exploitation | Six read-only tools, limited by a case grant and 12 tool calls per job. |
-| ASI03 | Identity and Privilege Abuse | No keys in Sprites, one label per connector, a proxy-only Watchman token, checked by `nightwatch doctor`. |
+| ASI03 | Identity and Privilege Abuse | No keys in Sprites, one label per connector, a proxy-only Watchman token, and an egress policy that denies every public domain, checked by `nightwatch doctor`. |
 | ASI04 | Agentic Supply Chain Vulnerabilities | All tools are Go code in this repository, and models come from an approved list. Release binaries carry a build provenance attestation. Gap: no release exists yet. |
 | ASI05 | Unexpected Code Execution (RCE) | Not applicable. The model has no shell, code or file tool. |
 | ASI06 | Memory & Context Poisoning | No memory between cases. No feedback learning. |

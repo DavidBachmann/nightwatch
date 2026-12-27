@@ -14,10 +14,11 @@ Nightwatch keeps every third-party credential out of its Sprites. Each key lives
 | Resend | notifier | Pages, updates and the case-closed email | Yes, unless Slack takes pages |
 | Slack (Bot) | notifier | Pages and updates in one channel | No |
 
-Two rules hold for every connector:
+Three rules hold for every connector:
 
 1. Each connector admits exactly one Nightwatch Sprite. Turn off "Allow all sprites".
 2. The investigator never gets a delivery connector, and the notifier never gets a model or network connector. `nightwatch doctor` fails if either happens.
+3. A Sprite reaches its connectors only through the gateway at `sprite.internal`. Its [egress policy](#egress-policy) denies every public domain, so the Sprite cannot call a provider or any other public host directly.
 
 ## Access policies
 
@@ -39,6 +40,39 @@ At startup, each Sprite runs `sprite-env connectors find <lookup name>` and read
 | `none` | The catalog has no match | Refuses that feature |
 
 The lookup names are settings, because an organization can connect a service in more than one way: `model.connector` in the investigator config, and `resend.connector` and `slack.connector` in the notifier config.
+
+## Egress policy
+
+`nightwatch setup` gives each Sprite an egress policy through the Sprites API. The notifier gets this one:
+
+```json
+{"rules": [
+  {"domain": "sprite.internal", "action": "allow"},
+  {"domain": "*", "action": "deny"}
+]}
+```
+
+The investigator gets the same rules plus `{"domain": "<prefix>-evidence.internal", "action": "allow"}` before the deny.
+
+Fly enforces the policy on the host, outside the Sprite. With any rule in place, a Sprite reaches only the domains that a rule allows. Nightwatch allows the connector gateway, and every connector in the table above sits behind it. No rule names a provider such as `openrouter.ai` or `api.resend.com`. Such a rule would let a taken-over Sprite call that provider with a key of its own.
+
+The Fly private network connection is outside the egress policy: Fly governs it only by the connection's access policy and destinations. The evidence rule is a precaution in case the policy's DNS proxy answers for `.internal` names after all. A domain rule covers only DNS, HTTP and HTTPS, so it cannot open port 8080 by itself.
+
+The first rules restart the Sprite. After each write, setup wakes the Sprite with a command and waits up to 90 seconds until the Sprites API shows it running. On hosts that cannot suspend a Sprite with a policy, the Sprite stops instead when it sleeps, and its services start again at the next wake.
+
+Setup writes the policy only where a Sprite has no rules, or where it holds rules that setup sent before or that the API showed after such a write. `deploy/generated/setup-state.json` records those rule sets, and an `exists` plan records the current rules too. A new policy replaces the old one whole, so any other policy stops setup. The stop message shows the rules and the command that removes them, `fly sprites network-policy reset -o <org> <sprite>`. That command restarts the Sprite from its files, ends its sessions, and asks before it acts. After each write, setup reads the policy back and stops if the API holds other rules. The next run then plans a change and reports the same difference again.
+
+Inside a Sprite, a domain that the policy does not allow does not resolve. An allowed domain that a method or path rule denies gets HTTP 403 with the header `x-sprite-egress-error: policy_denied`.
+
+The doctor checks the policy in three ways:
+
+| Check | Role | Passes when | Fails when |
+| --- | --- | --- | --- |
+| `egress policy of <sprite>` | org | The Sprites API shows exactly the role's rules above | The Sprite has no rules, other rules, or the API gives no policy |
+| `no public egress` | investigator, notifier | A DNS answer says that `example.com` has no address, and `GET https://1.1.1.1/` fails or gets the egress proxy's refusal | `example.com` resolves, or `https://1.1.1.1/` answers without the proxy's header |
+| `gateway through egress policy` | investigator, notifier | Each of the role's own connectors answers through the gateway | The request does not get out, or the egress proxy refuses it |
+
+The name alone proves little, because a resolver that refuses every query would pass on a Sprite with no policy. So the check also sends one HTTPS request to a public address. Fly sends only DNS, HTTP and HTTPS through the policy proxy, and the proxy matches domains, so a request to an address ends in an error or in the proxy's refusal. A lookup or request that times out, or a temporary DNS error, proves neither a refusal nor a route, so `no public egress` warns. The org check, which reads the stored policy, settles it. A gateway answer of HTTP 500 or more also warns, because the gateway or the provider failed after the request got out.
 
 ## OpenRouter
 
@@ -96,9 +130,9 @@ scripts/doctor.sh
 
 The script runs `nightwatch doctor` for each role:
 
-1. The organization check reads every connector's access policy.
+1. The organization check reads every connector's access policy and each Sprite's egress policy.
 2. The script waits 45 seconds, so both Sprites fall asleep.
 3. The Watchman check confirms that its token can wake a sleeping Sprite but cannot run a command on one.
-4. Inside each Sprite, the doctor checks that the Sprite reaches only its own connectors.
+4. Inside each Sprite, the doctor checks that the Sprite reaches only its own connectors, that a public name and a public address are out of reach, and that its connectors still answer through the gateway.
 
 `nightwatch setup` runs the same checks at the end.

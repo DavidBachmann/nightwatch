@@ -285,10 +285,21 @@ type fakeSprites struct {
 	tokens   []string
 	versions map[string]string
 	nextID   int
+	// policies maps a Sprite to the rules of its egress policy.
+	policies map[string][]any
+	// storePolicy, when set, turns the rules of a policy write into the
+	// rules that the fake stores, as an API that changes them would.
+	storePolicy func(rules []any) []any
+	// onPolicyRead runs before each read of a policy, with the count of
+	// reads so far.
+	onPolicyRead func(n int, s *fakeSprites)
+	policyReads  int
+	// policyStatus, when set, is the status of every policy read.
+	policyStatus int
 }
 
 func newFakeSprites(t *testing.T, ev *events, token string) *fakeSprites {
-	return &fakeSprites{t: t, ev: ev, token: token, sprites: map[string]*Sprite{}, versions: map[string]string{}}
+	return &fakeSprites{t: t, ev: ev, token: token, sprites: map[string]*Sprite{}, versions: map[string]string{}, policies: map[string][]any{}}
 }
 
 func (s *fakeSprites) addConn(id, provider string, policy map[string]any) {
@@ -335,7 +346,36 @@ func (s *fakeSprites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(status)
 		json.NewEncoder(w).Encode(v)
 	}
+	policySprite, isPolicy := strings.CutSuffix(strings.TrimPrefix(path, "/sprites/"), "/policy/network")
+	isPolicy = isPolicy && strings.HasPrefix(path, "/sprites/")
+	if isPolicy && s.sprites[policySprite] == nil {
+		reply(http.StatusNotFound, map[string]any{"error": "not_found"})
+		return
+	}
 	switch {
+	case r.Method == http.MethodGet && isPolicy:
+		s.policyReads++
+		if s.onPolicyRead != nil {
+			s.onPolicyRead(s.policyReads, s)
+		}
+		if s.policyStatus != 0 {
+			reply(s.policyStatus, map[string]any{"error": "unavailable"})
+			return
+		}
+		rules := s.policies[policySprite]
+		if rules == nil {
+			rules = []any{}
+		}
+		reply(http.StatusOK, map[string]any{"rules": rules})
+	case r.Method == http.MethodPost && isPolicy:
+		rules, _ := body["rules"].([]any)
+		b, _ := json.Marshal(rules)
+		s.ev.add("api set egress policy %s %s", policySprite, b)
+		if s.storePolicy != nil {
+			rules = s.storePolicy(rules)
+		}
+		s.policies[policySprite] = rules
+		reply(http.StatusOK, map[string]any{"rules": rules})
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/sprites/"):
 		sp, ok := s.sprites[strings.TrimPrefix(path, "/sprites/")]
 		if !ok {
@@ -349,7 +389,7 @@ func (s *fakeSprites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for _, l := range body["labels"].([]any) {
 			ls = append(ls, l.(string))
 		}
-		sp := &Sprite{Name: name, URL: "https://" + name + "-abcd.sprites.app", Labels: ls, URLSettings: urlSettings{Auth: "sprite"}}
+		sp := &Sprite{Name: name, URL: "https://" + name + "-abcd.sprites.app", Labels: ls, URLSettings: urlSettings{Auth: "sprite"}, Status: "running"}
 		s.sprites[name] = sp
 		s.ev.add("api create sprite %s %v", name, ls)
 		reply(http.StatusCreated, sp)

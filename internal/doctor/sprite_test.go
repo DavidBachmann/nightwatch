@@ -61,6 +61,7 @@ type spriteWorld struct {
 	gw  *fakeGateway
 	h   *fakeHTTP
 	d   fakeDialer
+	dns fakeDNS
 }
 
 // investigatorWorld is a healthy investigator Sprite.
@@ -85,24 +86,28 @@ func investigatorWorld() *spriteWorld {
 func (w *spriteWorld) run(t *testing.T, role Role, patch map[string]any) Report {
 	t.Helper()
 	path := exampleConfig(t, string(role), patch)
-	return Run(context.Background(), Options{Role: role, ConfigPath: path}, testDeps(w.res, w.h, w.d, nil))
+	deps := testDeps(w.res, w.h, w.d, nil)
+	deps.DNS = w.dns
+	return Run(context.Background(), Options{Role: role, ConfigPath: path}, deps)
 }
 
 func TestInvestigatorPass(t *testing.T) {
 	w := investigatorWorld()
 	r := w.run(t, RoleInvestigator, map[string]any{"model.path_prefix": "/api/v1"})
 	wantStatus(t, r, map[string]Status{
-		"wake key":             Pass,
-		"model connector":      Pass,
-		"model path":           Pass,
-		"connector allow list": Pass,
-		"evidence route":       Pass,
-		"evidence health":      Pass,
-		"no slack_bot access":  Pass,
-		"no resend access":     Pass,
+		"wake key":                      Pass,
+		"model connector":               Pass,
+		"model path":                    Pass,
+		"connector allow list":          Pass,
+		"evidence route":                Pass,
+		"evidence health":               Pass,
+		"no slack_bot access":           Pass,
+		"no resend access":              Pass,
+		"no public egress":              Pass,
+		"gateway through egress policy": Pass,
 	})
-	if r.Failed() || len(r.Checks) != 8 {
-		t.Errorf("report = %+v, want 8 passing checks", r.Checks)
+	if r.Failed() || len(r.Checks) != 10 {
+		t.Errorf("report = %+v, want 10 passing checks", r.Checks)
 	}
 	if c := byName(t, r)["no resend access"]; !strings.Contains(c.Detail, "matches no connector") {
 		t.Errorf("no resend access detail = %q", c.Detail)
@@ -322,18 +327,20 @@ func TestNotifierPass(t *testing.T) {
 	w := notifierWorld()
 	r := w.run(t, RoleNotifier, nil)
 	wantStatus(t, r, map[string]Status{
-		"wake key":             Pass,
-		"resend connector":     Pass,
-		"slack connector":      "",
-		"connector allow list": Pass,
-		"no openrouter access": Pass,
-		"no anthropic access":  Pass,
-		"no fly access":        Pass,
-		"no slack_bot access":  Pass,
-		"no evidence route":    Pass,
+		"wake key":                      Pass,
+		"resend connector":              Pass,
+		"slack connector":               "",
+		"connector allow list":          Pass,
+		"no openrouter access":          Pass,
+		"no anthropic access":           Pass,
+		"no fly access":                 Pass,
+		"no slack_bot access":           Pass,
+		"no evidence route":             Pass,
+		"no public egress":              Pass,
+		"gateway through egress policy": Pass,
 	})
-	if r.Failed() || len(r.Checks) != 8 {
-		t.Errorf("report = %+v, want 8 passing checks", r.Checks)
+	if r.Failed() || len(r.Checks) != 10 {
+		t.Errorf("report = %+v, want 10 passing checks", r.Checks)
 	}
 }
 

@@ -109,7 +109,8 @@ type Options struct {
 	NotifierSprite     string
 	InvestigatorSprite string
 	// EvidenceAddr is the host:port that must not answer inside the
-	// notifier Sprite.
+	// notifier Sprite. The org role expects its host in the investigator's
+	// egress policy.
 	EvidenceAddr string
 	// AfterSleep says that the Sprites had no traffic long enough to sleep
 	// before this run, so the watchman role's wake checks meet cold Sprites.
@@ -143,11 +144,17 @@ type Dialer interface {
 	DialContext(ctx context.Context, network, address string) (net.Conn, error)
 }
 
+// HostResolver looks up the addresses of a host name.
+type HostResolver interface {
+	LookupHost(ctx context.Context, host string) ([]string, error)
+}
+
 // Deps holds everything the checks use to reach the outside world.
 type Deps struct {
 	Connectors connector.Resolver
 	HTTP       HTTPClient
 	Dialer     Dialer
+	DNS        HostResolver
 	Getenv     func(string) string
 	Clock      wakesig.Clock
 }
@@ -165,6 +172,7 @@ func SystemDeps() Deps {
 			},
 		},
 		Dialer: &net.Dialer{},
+		DNS:    net.DefaultResolver,
 		Getenv: os.Getenv,
 		Clock:  clock.System{},
 	}
