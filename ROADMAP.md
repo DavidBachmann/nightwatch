@@ -22,6 +22,11 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
 
 ## Next
 
+- **Response modes.** Today Nightwatch notifies and reports, and that stays the default. An opt-in mode would add proposed fixes:
+  - A separate fixer Sprite drafts a fix and opens a pull request for a person to review.
+  - Only that Sprite's connector can write, and only to the repositories you choose, so the investigator never gets write access.
+  - Nothing merges or deploys without your approval.
+- **Source-aware investigation.** An opt-in, read-only view of your repositories and releases, so the investigator can check whether a deployment explains a signal.
 - Tracing of every model and tool call with the OpenTelemetry conventions for generative AI.
 - Case export as OCSF incident findings.
 - An operator feedback loop. Nightwatch learns nothing from feedback until a person approves it.
@@ -33,4 +38,4 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
 
 ## Not planned
 
-- **Automatic containment.** Nightwatch recommends actions such as suspending or rotating a credential. A person always decides and acts.
+- **Changes without a person.** Nightwatch recommends actions such as suspending or rotating a credential, and a future mode may propose fixes. A person always approves before anything changes.
