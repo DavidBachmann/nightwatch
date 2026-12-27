@@ -1,0 +1,862 @@
+package inquiry
+
+import (
+	"fmt"
+	"strings"
+	"time"
+)
+
+// HeadlineKind says why the headline leads with its subset.
+type HeadlineKind string
+
+// Headline kinds, in priority order.
+const (
+	// HeadlineFocus: the operator named an operation.
+	HeadlineFocus HeadlineKind = "focus"
+	// HeadlineWatch: an approved watch rule matched in the window.
+	HeadlineWatch HeadlineKind = "watch"
+	// HeadlineNewOperation: an operation has successful completions now and
+	// none, from any credential, in every observed prior window.
+	HeadlineNewOperation HeadlineKind = "new_operation"
+	// HeadlineObservedCounts: nothing above applies, so the case leads with
+	// the window's counts and makes no novelty claim.
+	HeadlineObservedCounts HeadlineKind = "observed_counts"
+)
+
+// Headline is the strongest observed fact. Subset is what the case leads
+// with; Operation is the subset of its operation from any credential, which
+// the novelty claim compares. They are the same subset when the headline
+// names no credential. Novel is true only when the case claims that the
+// operation is new.
+type Headline struct {
+	Kind      HeadlineKind
+	Subset    string
+	Operation string
+	Novel     bool
+}
+
+// Subset is a recorded, immutable selection of a case's observations.
+// Members counts every outcome; facts count the successful members.
+type Subset struct {
+	Ref      string
+	Selector Selector
+	Members  int64
+}
+
+// Finding is one fixed template applied to a subset. Evidence lists the
+// facts that the template's text reads, in order.
+type Finding struct {
+	Template string
+	Subset   string
+	Evidence []string
+}
+
+// Finding templates.
+const (
+	TemplateActivity       = "activity"
+	TemplateChange         = "change"
+	TemplateNewCredential  = "new_credential"
+	TemplateTenants        = "tenants"
+	TemplateCredential     = "credential"
+	TemplateNoNewOperation = "no_new_operation"
+	TemplateIdentity       = "identity"
+	TemplatePartialCase    = "partial_case_window"
+	TemplatePartialPrior   = "partial_prior_windows"
+	TemplateSkippedWindows = "skipped_windows"
+	TemplateExcluded       = "excluded"
+)
+
+// Authorization keeps matched, unmatched and unknown completions apart. The
+// fields name facts. Without approval evidence every completion is unknown,
+// and the remainder never counts as unapproved.
+type Authorization struct {
+	Conclusion string
+	Assessment string
+	Subset     string
+	Matched    string
+	Unmatched  string
+	Unknown    string
+}
+
+// ExposureStatus says what the case knows about returned data.
+type ExposureStatus string
+
+// Exposure statuses.
+const (
+	ExposureDistinctRecords ExposureStatus = "distinct_records"
+	ExposureRows            ExposureStatus = "rows"
+	ExposureIncomplete      ExposureStatus = "incomplete"
+	ExposureNotRecorded     ExposureStatus = "not_recorded"
+	ExposureNoMembers       ExposureStatus = "no_members"
+)
+
+// Exposure is what the app returned, for a stated subset. Rows and Records
+// name facts.
+type Exposure struct {
+	Status  ExposureStatus
+	Subset  string
+	Rows    string
+	Records string
+}
+
+// Unknown is one question the evidence cannot answer.
+type Unknown struct {
+	Code     string
+	Evidence []string
+}
+
+// Unknown codes.
+const (
+	UnknownOperator   = "operator"
+	UnknownCredential = "credential"
+	UnknownTenants    = "tenants"
+	UnknownApproval   = "approval"
+	UnknownExposure   = "exposure"
+	UnknownRetention  = "retention"
+	UnknownDuplicates = "duplicates"
+	UnknownHistory    = "history"
+	UnknownPartial    = "partly_observed"
+	UnknownSkipped    = "skipped_windows"
+	UnknownCoverage   = "coverage"
+)
+
+// NextAction is the one next step and who should take it.
+type NextAction struct {
+	Who      string
+	Code     string
+	Evidence []string
+}
+
+// Next action codes.
+const (
+	ActionReconcile     = "reconcile_with_owner"
+	ActionAskOwner      = "ask_owner_by_time"
+	ActionCheckSchedule = "check_scheduled_jobs"
+	ActionCheckFocus    = "check_operation_name"
+	ActionKeepExport    = "keep_export"
+	ActionMoreHistory   = "export_more_history"
+	ActionCheckExport   = "check_export"
+)
+
+// Case is one checked investigation of a window. Every number in its text
+// comes from Facts, and Verify recomputes each fact from the store.
+type Case struct {
+	ID       string
+	Snapshot int64
+	Scope    Scope
+	Window   Interval
+	Focus    string
+	Operator string
+	// Rules are the approved watch rules the headline considered.
+	Rules []Rule
+
+	Headline      Headline
+	Findings      []Finding
+	Authorization Authorization
+	Exposure      Exposure
+	Unknowns      []Unknown
+	NextAction    NextAction
+
+	Subsets []Subset
+	// Breakdown lists the subsets of the other operations in the window,
+	// most successful completions first.
+	Breakdown []string
+	// Tenants lists the first MaxTenants tenant refs of the headline
+	// subset, in order, when every successful member names one.
+	Tenants []string
+	Facts   []Fact
+	// Watch is the proposed rule, or nil when the case proposes none.
+	Watch *WatchPreview
+}
+
+func (c *Case) subset(ref string) (Subset, bool) {
+	for _, s := range c.Subsets {
+		if s.Ref == ref {
+			return s, true
+		}
+	}
+	return Subset{}, false
+}
+
+const windowSubset = "S1"
+
+// reader looks facts up for templates and records which facts it read.
+type reader struct {
+	c    *Case
+	idx  map[factKey]int
+	used []string
+	err  error
+}
+
+type factKey struct {
+	subset string
+	metric Metric
+	from   int64
+}
+
+func newReader(c *Case) *reader {
+	r := &reader{c: c, idx: make(map[factKey]int, len(c.Facts))}
+	for i, f := range c.Facts {
+		r.idx[keyOf(f.Subset, f.Metric, f.Window.From)] = i
+	}
+	return r
+}
+
+func keyOf(subset string, m Metric, from time.Time) factKey {
+	k := factKey{subset: subset, metric: m}
+	if !from.IsZero() {
+		k.from = from.UnixNano()
+	}
+	return k
+}
+
+func (r *reader) lookup(subset string, m Metric, from time.Time) Fact {
+	i, ok := r.idx[keyOf(subset, m, from)]
+	if !ok {
+		if r.err == nil {
+			r.err = fmt.Errorf("case has no %s fact for %q at %s", m, subset, from.UTC().Format(time.RFC3339))
+		}
+		return Fact{}
+	}
+	f := r.c.Facts[i]
+	for _, id := range r.used {
+		if id == f.ID {
+			return f
+		}
+	}
+	r.used = append(r.used, f.ID)
+	return f
+}
+
+// fact returns a subset's fact for the case window, or for the comparison
+// span when m is a span metric.
+func (r *reader) fact(subset string, m Metric) Fact {
+	from := r.c.Window.From
+	if isSpanMetric(m) {
+		from = spanWindow(m, r.c.Window).From
+	}
+	return r.lookup(subset, m, from)
+}
+
+// prior returns a subset's fact for the window k dates back.
+func (r *reader) prior(subset string, m Metric, k int) Fact {
+	return r.lookup(subset, m, r.c.Window.Prior(k).From)
+}
+
+// snapshotFact returns a fact about the whole snapshot.
+func (r *reader) snapshotFact(m Metric) Fact { return r.lookup("", m, time.Time{}) }
+
+// wholeSnapshot returns a subset's fact over the whole snapshot.
+func (r *reader) wholeSnapshot(subset string, m Metric) Fact { return r.lookup(subset, m, time.Time{}) }
+
+// lookupID returns the fact with the given ID and records it.
+func (r *reader) lookupID(id string) Fact {
+	for _, f := range r.c.Facts {
+		if f.ID == id {
+			return r.lookup(f.Subset, f.Metric, f.Window.From)
+		}
+	}
+	if r.err == nil {
+		r.err = fmt.Errorf("case has no fact %s", id)
+	}
+	return Fact{}
+}
+
+func (r *reader) selector(ref string) Selector {
+	s, ok := r.c.subset(ref)
+	if !ok && r.err == nil {
+		r.err = fmt.Errorf("case has no subset %s", ref)
+	}
+	return s.Selector
+}
+
+// uniqueIDs reports the snapshot's identity rule, as a fact.
+func (r *reader) uniqueIDs() bool { return r.snapshotFact(MetricRequestIDsUnique).int() == 1 }
+
+// fullyObserved is the number of prior windows the source observed with no
+// export edge inside them.
+func (r *reader) fullyObserved() int64 {
+	return r.fact(windowSubset, MetricPriorWindowsObserved).int() - r.fact(windowSubset, MetricPriorWindowsPartial).int()
+}
+
+// focusAbsent reports whether the focus operation appears nowhere in the
+// snapshot.
+func (r *reader) focusAbsent() bool {
+	return r.c.Headline.Kind == HeadlineFocus && r.wholeSnapshot(r.c.Headline.Subset, MetricOperationInSnapshot).int() == 0
+}
+
+// narrative is the part of a case that follows from its facts alone.
+type narrative struct {
+	Novel         bool
+	Findings      []Finding
+	Authorization Authorization
+	Exposure      Exposure
+	Unknowns      []Unknown
+	NextAction    NextAction
+}
+
+// narrate derives the findings, authorization, exposure, unknowns and next
+// action from the case's facts. Verify runs it again and compares.
+func narrate(c *Case) (narrative, error) {
+	r := newReader(c)
+	head, opRef := c.Headline.Subset, c.Headline.Operation
+	n := r.fact(head, MetricSuccessful)
+	observedPriors := r.fact(windowSubset, MetricPriorWindowsObserved).int()
+	full := r.fullyObserved()
+	var nv narrative
+	if c.Headline.Kind != HeadlineObservedCounts {
+		opPrior := r.fact(opRef, MetricPriorSuccessful)
+		nv.Novel = n.int() > 0 && full >= MinPriorWindows && opPrior.known() && opPrior.int() == 0
+	}
+
+	add := func(template, subset string) {
+		nv.Findings = append(nv.Findings, Finding{Template: template, Subset: subset})
+	}
+	windowObserved := r.fact(windowSubset, MetricObservations).known()
+	focusAbsent := r.focusAbsent()
+	if windowObserved {
+		add(TemplateActivity, windowSubset)
+		switch {
+		case head == windowSubset:
+			add(TemplateNoNewOperation, windowSubset)
+		case !focusAbsent:
+			add(TemplateChange, head)
+			cred, opPrior := r.fact(head, MetricPriorSuccessful), r.fact(opRef, MetricPriorSuccessful)
+			if head != opRef && n.int() > 0 && cred.known() && cred.int() == 0 && opPrior.int() > 0 {
+				add(TemplateNewCredential, head)
+			}
+			if n.int() > 0 {
+				add(TemplateTenants, head)
+				if r.selector(head).Credential == "" {
+					add(TemplateCredential, head)
+				}
+			}
+		}
+	}
+	if !r.uniqueIDs() {
+		add(TemplateIdentity, "")
+	}
+	if r.fact(windowSubset, MetricObservations).Coverage == CoveragePartial {
+		add(TemplatePartialCase, windowSubset)
+	}
+	var skipped bool
+	for k := 1; k <= PriorDays; k++ {
+		if !r.prior(windowSubset, MetricObservations, k).known() {
+			skipped = true
+		}
+	}
+	if r.fact(windowSubset, MetricPriorWindowsPartial).int() > 0 {
+		add(TemplatePartialPrior, windowSubset)
+	}
+	if skipped && observedPriors > 0 {
+		add(TemplateSkippedWindows, windowSubset)
+	}
+	excluded := r.fact(windowSubset, MetricDenied).int() + r.fact(windowSubset, MetricClientErrors).int() +
+		r.fact(windowSubset, MetricServerErrors).int()
+	if excluded > 0 {
+		add(TemplateExcluded, windowSubset)
+	}
+	if r.err != nil {
+		return narrative{}, r.err
+	}
+	for i := range nv.Findings {
+		fr := newReader(c)
+		findingText(fr, c, nv.Findings[i])
+		if fr.err != nil {
+			return narrative{}, fr.err
+		}
+		nv.Findings[i].Evidence = fr.used
+	}
+
+	nv.Authorization = Authorization{
+		Conclusion: "unknown",
+		Assessment: "insufficient_evidence",
+		Subset:     head,
+		Matched:    r.fact(head, MetricApprovalMatched).ID,
+		Unmatched:  r.fact(head, MetricApprovalUnmatched).ID,
+		Unknown:    r.fact(head, MetricApprovalUnknown).ID,
+	}
+
+	rows, records := r.fact(head, MetricRows), r.fact(head, MetricDistinctRecords)
+	nv.Exposure = Exposure{Subset: head, Rows: rows.ID, Records: records.ID}
+	switch {
+	case records.known():
+		nv.Exposure.Status = ExposureDistinctRecords
+	case rows.known():
+		nv.Exposure.Status = ExposureRows
+	case n.int() == 0:
+		nv.Exposure.Status = ExposureNoMembers
+	case rows.Coverage == CoverageNotRecorded && records.Coverage == CoverageNotRecorded:
+		nv.Exposure.Status = ExposureNotRecorded
+	default:
+		nv.Exposure.Status = ExposureIncomplete
+	}
+
+	unknown := func(code string) { nv.Unknowns = append(nv.Unknowns, Unknown{Code: code}) }
+	if n.int() > 0 {
+		if r.fact(head, MetricDistinctCredentials).known() {
+			unknown(UnknownOperator)
+		} else {
+			unknown(UnknownCredential)
+		}
+		if !r.fact(head, MetricDistinctTenants).known() {
+			unknown(UnknownTenants)
+		}
+		unknown(UnknownApproval)
+		if nv.Exposure.Status != ExposureDistinctRecords {
+			unknown(UnknownExposure)
+		}
+		unknown(UnknownRetention)
+	}
+	if !r.uniqueIDs() {
+		unknown(UnknownDuplicates)
+	}
+	if full < MinPriorWindows {
+		unknown(UnknownHistory)
+	}
+	if r.fact(windowSubset, MetricObservations).Coverage == CoveragePartial ||
+		r.fact(windowSubset, MetricPriorWindowsPartial).int() > 0 {
+		unknown(UnknownPartial)
+	}
+	if skipped && observedPriors > 0 {
+		unknown(UnknownSkipped)
+	}
+	unknown(UnknownCoverage)
+	for i := range nv.Unknowns {
+		ur := newReader(c)
+		unknownText(ur, c, nv.Unknowns[i])
+		if ur.err != nil {
+			return narrative{}, ur.err
+		}
+		nv.Unknowns[i].Evidence = ur.used
+	}
+
+	nv.NextAction = NextAction{Who: c.Operator}
+	credential := head != windowSubset && r.selector(head).Credential != ""
+	switch {
+	case !windowObserved:
+		nv.NextAction.Code = ActionCheckExport
+	case focusAbsent:
+		nv.NextAction.Code = ActionCheckFocus
+	case n.int() > 0 && credential && r.uniqueIDs():
+		nv.NextAction.Code = ActionReconcile
+	case n.int() > 0 && credential:
+		nv.NextAction.Code = ActionAskOwner
+	case n.int() > 0 && head != windowSubset:
+		nv.NextAction.Code = ActionCheckSchedule
+	case full < MinPriorWindows:
+		nv.NextAction.Code = ActionMoreHistory
+	default:
+		nv.NextAction.Code = ActionKeepExport
+	}
+	ar := newReader(c)
+	actionText(ar, c, nv.NextAction)
+	if ar.err != nil {
+		return narrative{}, ar.err
+	}
+	nv.NextAction.Evidence = ar.used
+	if r.err != nil {
+		return narrative{}, r.err
+	}
+	return nv, nil
+}
+
+func (c *Case) apply(nv narrative) {
+	c.Headline.Novel = nv.Novel
+	c.Findings = nv.Findings
+	c.Authorization = nv.Authorization
+	c.Exposure = nv.Exposure
+	c.Unknowns = nv.Unknowns
+	c.NextAction = nv.NextAction
+}
+
+// Text helpers. Templates read every number from a fact, and the noun for a
+// count from the fact's unit.
+
+func clockText(ms int64) string { return time.UnixMilli(ms).UTC().Format("15:04:05") }
+
+func dateOf(t time.Time) string { return t.UTC().Format("2006-01-02") }
+
+func windowText(w Interval) string {
+	from, to := w.From.UTC(), w.To.UTC()
+	end := to.Format("15:04")
+	if to.Equal(from.Truncate(24 * time.Hour).Add(24 * time.Hour)) {
+		end = "24:00"
+	}
+	if dateOf(from) == dateOf(to) || end == "24:00" {
+		return dateOf(from) + " " + from.Format("15:04") + " to " + end + " UTC"
+	}
+	return dateOf(from) + " " + from.Format("15:04") + " to " + dateOf(to) + " " + end + " UTC"
+}
+
+func plural(n int64, one, many string) string {
+	if n == 1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+// nouns are the words for a count in unit u.
+func nouns(u Unit) (one, many string) {
+	if u == UnitRequests {
+		return "request", "requests"
+	}
+	return "completion line", "completion lines"
+}
+
+// count renders n with the words of unit u, such as "47 successful
+// requests" or "48 successful completion lines".
+func count(n int64, u Unit, adjective string) string {
+	one, many := nouns(u)
+	if adjective != "" {
+		one, many = adjective+" "+one, adjective+" "+many
+	}
+	return plural(n, one, many)
+}
+
+// manyOf is the plural noun of unit u.
+func manyOf(u Unit) string {
+	_, many := nouns(u)
+	return many
+}
+
+// headlineText is the case's first sentence.
+func headlineText(r *reader, c *Case) string {
+	head := c.Headline.Subset
+	n := r.fact(head, MetricSuccessful)
+	if !n.known() {
+		return "The source has no observations from " + windowText(c.Window) + "."
+	}
+	successful := count(n.int(), n.Unit, "successful")
+	if c.Headline.Kind == HeadlineObservedCounts {
+		return "The window holds " + successful + "."
+	}
+	op := r.selector(head).Operation
+	switch {
+	case r.focusAbsent():
+		return "No date in this export has " + manyOf(n.Unit) + " for " + op + ". Check the operation name."
+	case n.int() == 0:
+		return "The window holds no successful " + manyOf(n.Unit) + " for " + op + "."
+	case c.Headline.Kind == HeadlineWatch && n.int() == 1:
+		return successful + " for " + op + " matches an approved watch rule."
+	case c.Headline.Kind == HeadlineWatch:
+		return successful + " for " + op + " match an approved watch rule."
+	case c.Headline.Novel && n.int() == 1:
+		return successful + " for " + op + " needs review."
+	case c.Headline.Novel:
+		return successful + " for " + op + " need review."
+	}
+	return "The window holds " + successful + " for " + op + "."
+}
+
+func findingText(r *reader, c *Case, f Finding) string {
+	switch f.Template {
+	case TemplateActivity:
+		return activityText(r, f.Subset)
+	case TemplateChange:
+		return changeText(r, c, f.Subset)
+	case TemplateNewCredential:
+		r.fact(f.Subset, MetricPriorSuccessful)
+		op := r.fact(c.Headline.Operation, MetricPriorSuccessful)
+		return fmt.Sprintf("Credential %s is new to this operation. The %s show none from it and %d from other credentials.",
+			r.selector(f.Subset).Credential, observedPriorsText(r), op.int())
+	case TemplateTenants:
+		n := r.fact(f.Subset, MetricSuccessful)
+		t := r.fact(f.Subset, MetricDistinctTenants)
+		in := count(n.int(), n.Unit, "")
+		switch {
+		case t.known():
+			ids := plural(t.int(), "tenant ID appears", "tenant IDs appear")
+			return ids + " in the " + in + ": " + tenantList(c.Tenants, t.int()) + "."
+		case t.Coverage == CoverageIncomplete:
+			return "Some of the " + in + " have no tenant ID, so the tenant count is unknown."
+		}
+		return "These logs cannot identify the tenants."
+	case TemplateCredential:
+		n := r.fact(f.Subset, MetricSuccessful)
+		k := r.fact(f.Subset, MetricDistinctCredentials)
+		switch {
+		case k.known():
+			return plural(k.int(), "credential appears", "credentials appear") + " in the " + count(n.int(), n.Unit, "") + "."
+		case k.Coverage == CoverageIncomplete:
+			return "Some of the " + count(n.int(), n.Unit, "") + " have no credential ID."
+		}
+		return "These logs cannot identify the credential."
+	case TemplateNoNewOperation:
+		if r.fullyObserved() >= MinPriorWindows {
+			return "No operation in the window is new compared with the " + observedPriorsText(r) + "."
+		}
+		return noNoveltyText(r)
+	case TemplateIdentity:
+		out := "Each completion line counts once, because request IDs are not confirmed unique."
+		if o := r.snapshotFact(MetricPossibleOverlaps); o.int() > 0 {
+			out += fmt.Sprintf(" In the whole export, %s on more than one line, so some lines may repeat a request.",
+				plural(o.int(), "request ID appears", "request IDs appear"))
+		}
+		return out + " Nightwatch withholds the request ID list."
+	case TemplatePartialCase:
+		var parts []string
+		if first := r.snapshotFact(MetricSnapshotFirst); c.Window.contains(time.UnixMilli(first.int())) {
+			parts = append(parts, "The export starts inside the case window, at "+clockText(first.int())+
+				" UTC, so earlier activity in the window is not covered.")
+		}
+		if last := r.snapshotFact(MetricSnapshotLast); c.Window.contains(time.UnixMilli(last.int())) {
+			parts = append(parts, "The export ends inside the case window, at "+clockText(last.int())+
+				" UTC, so later activity in the window is not covered.")
+		}
+		return strings.Join(parts, " ")
+	case TemplatePartialPrior:
+		var dates []string
+		for k := PriorDays; k >= 1; k-- {
+			if r.prior(windowSubset, MetricObservations, k).Coverage == CoveragePartial {
+				dates = append(dates, dateOf(c.Window.Prior(k).From))
+			}
+		}
+		return "The export starts or ends inside these prior windows, so they are only partly observed: " +
+			strings.Join(dates, ", ") + "."
+	case TemplateSkippedWindows:
+		var dates []string
+		for k := PriorDays; k >= 1; k-- {
+			if !r.prior(windowSubset, MetricObservations, k).known() {
+				dates = append(dates, dateOf(c.Window.Prior(k).From))
+			}
+		}
+		return "These prior windows have no observations: " + strings.Join(dates, ", ") +
+			". The case counts them as unknown, not as zero."
+	case TemplateExcluded:
+		d := r.fact(windowSubset, MetricDenied)
+		ce := r.fact(windowSubset, MetricClientErrors).int()
+		se := r.fact(windowSubset, MetricServerErrors).int()
+		return fmt.Sprintf("The window also holds %d denied, %d client error and %d server error %s. Success counts exclude them.",
+			d.int(), ce, se, manyOf(d.Unit))
+	}
+	if r.err == nil {
+		r.err = fmt.Errorf("unknown finding template %q", f.Template)
+	}
+	return ""
+}
+
+// tenantList names the first tenants and how many more there are.
+func tenantList(listed []string, total int64) string {
+	out := strings.Join(listed, ", ")
+	if more := total - int64(len(listed)); more > 0 {
+		out += fmt.Sprintf(", and %d more", more)
+	}
+	return out
+}
+
+func observedPriorsText(r *reader) string {
+	return plural(r.fact(windowSubset, MetricPriorWindowsObserved).int(), "observed prior window", "observed prior windows")
+}
+
+// noNoveltyText says why the case makes no novelty claim.
+func noNoveltyText(r *reader) string {
+	observed := r.fact(windowSubset, MetricPriorWindowsObserved).int()
+	full := r.fullyObserved()
+	switch {
+	case observed == 0:
+		return "No prior window has observations, so this case makes no novelty claim."
+	case full < observed:
+		return fullyObservedText(full, r) + ", so this case makes no novelty claim."
+	}
+	return fmt.Sprintf("Only %s, so this case makes no novelty claim.",
+		plural(observed, "prior window has observations", "prior windows have observations"))
+}
+
+// fullyObservedText says how many of the observed prior windows are fully
+// observed, such as "Only 1 of the 2 observed prior windows is fully
+// observed".
+func fullyObservedText(full int64, r *reader) string {
+	verb := "are"
+	if full == 1 {
+		verb = "is"
+	}
+	return fmt.Sprintf("Only %d of the %s %s fully observed", full, observedPriorsText(r), verb)
+}
+
+func activityText(r *reader, s string) string {
+	n := r.fact(s, MetricSuccessful)
+	if n.int() == 0 {
+		return "The window has observations but no successful " + manyOf(n.Unit) + "."
+	}
+	first, last := r.fact(s, MetricFirstSuccess), r.fact(s, MetricLastSuccess)
+	from := ""
+	if k := r.fact(s, MetricDistinctCredentials); k.known() {
+		from = " from " + plural(k.int(), "credential", "credentials")
+	}
+	out := fmt.Sprintf("Between %s and %s UTC, the logs show %s%s.", clockText(first.int()), clockText(last.int()),
+		count(n.int(), n.Unit, "successful"), from)
+
+	var values []int64
+	for k := 1; k <= PriorDays; k++ {
+		if p := r.prior(s, MetricSuccessful, k); p.known() {
+			values = append(values, p.int())
+		}
+	}
+	// Without observed prior windows, the change or no-new-operation
+	// finding says so.
+	if len(values) == 0 {
+		return out
+	}
+	lo, hi := values[0], values[0]
+	for _, v := range values {
+		lo, hi = min(lo, v), max(hi, v)
+	}
+	switch {
+	case lo == n.int() && hi == n.int():
+		return out + " Each of the " + observedPriorsText(r) + " had the same total."
+	case lo == hi:
+		return out + fmt.Sprintf(" Each of the %s had %d.", observedPriorsText(r), lo)
+	}
+	return out + fmt.Sprintf(" The %s had between %d and %d.", observedPriorsText(r), lo, hi)
+}
+
+// changeText describes the headline subset and compares its operation, from
+// any credential, with the prior windows.
+func changeText(r *reader, c *Case, s string) string {
+	sel := r.selector(s)
+	n := r.fact(s, MetricSuccessful)
+	var out string
+	if n.int() == 0 {
+		out = "The logs show no successful " + manyOf(n.Unit) + " for " + sel.Operation + " in the window."
+	} else {
+		from := ""
+		if sel.Credential != "" {
+			from = " from credential " + sel.Credential
+		}
+		first, last := r.fact(s, MetricFirstSuccess), r.fact(s, MetricLastSuccess)
+		out = fmt.Sprintf("The logs show %s for %s%s between %s and %s UTC.", count(n.int(), n.Unit, "successful"),
+			sel.Operation, from, clockText(first.int()), clockText(last.int()))
+	}
+	scope := " for this operation"
+	if sel.Credential != "" {
+		scope = " for this operation from any credential"
+	}
+	prior := r.fact(c.Headline.Operation, MetricPriorSuccessful)
+	switch {
+	case !prior.known():
+		return out + " " + noNoveltyText(r)
+	case prior.int() == 0 && n.int() > 0 && r.fullyObserved() < MinPriorWindows:
+		return out + " The " + observedPriorsText(r) + " show none" + scope + ". " + noNoveltyText(r)
+	case prior.int() == 0:
+		return out + " The " + observedPriorsText(r) + " show none" + scope + "."
+	}
+	return out + fmt.Sprintf(" The %s show %d%s.", observedPriorsText(r), prior.int(), scope)
+}
+
+func authorizationText(r *reader, c *Case) string {
+	a := c.Authorization
+	m := r.lookupID(a.Matched)
+	u := r.lookupID(a.Unmatched)
+	k := r.lookupID(a.Unknown)
+	return fmt.Sprintf("Unknown. No approval records were supplied. %d matched, %d unmatched, %d unknown.", m.int(), u.int(), k.int())
+}
+
+func exposureText(r *reader, c *Case) string {
+	e := c.Exposure
+	n := r.fact(e.Subset, MetricSuccessful)
+	switch e.Status {
+	case ExposureDistinctRecords:
+		return fmt.Sprintf("The responses in the %s returned %s.", count(n.int(), n.Unit, "successful"),
+			plural(r.lookupID(e.Records).int(), "distinct record", "distinct records"))
+	case ExposureRows:
+		return fmt.Sprintf("The responses in the %s returned %s. The logs do not list which records.",
+			count(n.int(), n.Unit, "successful"), plural(r.lookupID(e.Rows).int(), "row", "rows"))
+	case ExposureNoMembers:
+		return "No successful " + manyOf(n.Unit) + " are in scope."
+	case ExposureNotRecorded:
+		return "Not recorded. The logs hold no row counts or record refs for the " + count(n.int(), n.Unit, "successful") + "."
+	}
+	return "Incomplete. Some of the " + count(n.int(), n.Unit, "successful") + " lack row counts or record refs."
+}
+
+func unknownText(r *reader, c *Case, u Unknown) string {
+	head := c.Headline.Subset
+	switch u.Code {
+	case UnknownOperator:
+		return "Who operated the credential."
+	case UnknownCredential:
+		if r.fact(head, MetricDistinctCredentials).Coverage == CoverageIncomplete {
+			return "Which credential made some of the completions. They have no credential ID."
+		}
+		return "Which credential made the completions. These logs cannot identify it."
+	case UnknownTenants:
+		if r.fact(head, MetricDistinctTenants).Coverage == CoverageIncomplete {
+			return "Which tenants some of the completions concern. They have no tenant ID."
+		}
+		return "Which tenants the completions concern. These logs cannot identify them."
+	case UnknownApproval:
+		return "Whether anyone approved the requests. No approval records were supplied."
+	case UnknownExposure:
+		return "Which records the responses held."
+	case UnknownRetention:
+		return "What the recipient kept. Server logs cannot show retention."
+	case UnknownDuplicates:
+		if o := r.snapshotFact(MetricPossibleOverlaps); o.int() > 0 {
+			return fmt.Sprintf("Whether some completion lines repeat a request. %s on more than one line.",
+				plural(o.int(), "request ID appears", "request IDs appear"))
+		}
+		return "Whether some completion lines repeat a request. Request IDs are not confirmed unique."
+	case UnknownHistory:
+		observed := r.fact(windowSubset, MetricPriorWindowsObserved).int()
+		if observed == 0 {
+			return "Whether this activity is new. No prior window has observations."
+		}
+		if full := r.fullyObserved(); full < observed {
+			return "Whether this activity is new. " + fullyObservedText(full, r) + "."
+		}
+		return "Whether this activity is new. Only " +
+			plural(observed, "prior window has observations.", "prior windows have observations.")
+	case UnknownPartial:
+		return "What happened in the parts of windows that the export does not cover."
+	case UnknownSkipped:
+		return "What happened in the prior windows without observations."
+	case UnknownCoverage:
+		return "Whether the export holds every request. Nightwatch cannot verify full coverage."
+	}
+	if r.err == nil {
+		r.err = fmt.Errorf("unknown code %q", u.Code)
+	}
+	return ""
+}
+
+func actionText(r *reader, c *Case, a NextAction) string {
+	head := c.Headline.Subset
+	switch a.Code {
+	case ActionReconcile:
+		n := r.fact(head, MetricSuccessful)
+		return fmt.Sprintf("Preserve the logs. Ask the credential's owner to reconcile the %s against its job history.",
+			plural(n.int(), "request ID", "request IDs"))
+	case ActionAskOwner:
+		first, last := r.fact(head, MetricFirstSuccess), r.fact(head, MetricLastSuccess)
+		return fmt.Sprintf("Preserve the logs. Ask the credential's owner to check its job history from %s to %s UTC.",
+			clockText(first.int()), clockText(last.int()))
+	case ActionCheckSchedule:
+		first, last := r.fact(head, MetricFirstSuccess), r.fact(head, MetricLastSuccess)
+		return fmt.Sprintf("Preserve the logs. Ask the team that runs scheduled jobs on this app to check the completions from %s to %s UTC.",
+			clockText(first.int()), clockText(last.int()))
+	case ActionCheckFocus:
+		return "Check the operation name against the export. Then run the investigation again."
+	case ActionMoreHistory:
+		return fmt.Sprintf("Export logs for the %d dates before the window. Then run the investigation again.", PriorDays)
+	case ActionCheckExport:
+		return "Check that the export covers the window. Then run the investigation again."
+	case ActionKeepExport:
+		if c.Focus == "" {
+			return "Keep the log export with this case. If the notice names an operation, run the investigation again with that focus."
+		}
+		return "Keep the log export with this case."
+	}
+	if r.err == nil {
+		r.err = fmt.Errorf("unknown action %q", a.Code)
+	}
+	return ""
+}
+
+// who names the person for use inside a sentence.
+func (a NextAction) who() string {
+	if a.Who == "" {
+		return "the operator"
+	}
+	return a.Who
+}

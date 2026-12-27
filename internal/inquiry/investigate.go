@@ -1,0 +1,625 @@
+package inquiry
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/observe"
+)
+
+// MaxBreakdown caps the other operations a case records as subsets.
+const MaxBreakdown = 10
+
+// MaxTenants caps the tenant refs a case lists.
+const MaxTenants = 10
+
+// Question is what the operator asks about one snapshot.
+type Question struct {
+	// Window is the half-open UTC interval to investigate. It may span at
+	// most one day, so it never overlaps its comparison windows.
+	Window Interval
+	// Focus is an operation the operator names. It leads the headline.
+	Focus string
+	// Service and Environment pick the app when the snapshot holds more
+	// than one. Leave them empty when it holds one.
+	Service     string
+	Environment string
+	// Rules are approved watch rules. A rule that matches in the window
+	// leads the headline when there is no focus.
+	Rules []Rule
+	// Operator names who takes the next action. Empty means the operator.
+	Operator string
+}
+
+func (q Question) validate() error {
+	w := q.Window
+	switch {
+	case w.From.IsZero() || w.To.IsZero():
+		return errors.New("the window needs a start and an end")
+	case !w.From.Before(w.To):
+		return errors.New("the window must end after it starts")
+	case w.To.Sub(w.From) > 24*time.Hour:
+		return errors.New("the window must not be longer than one day")
+	}
+	return nil
+}
+
+// Investigate builds a case for the question from a sealed snapshot. It
+// records the case's subsets and facts in the store. A historical case never
+// pages, queues a delivery or starts a job.
+func (s *Store) Investigate(ctx context.Context, snapshot int64, q Question) (*Case, error) {
+	if err := q.validate(); err != nil {
+		return nil, fmt.Errorf("investigate: %w", err)
+	}
+	q.Window = q.Window.utc()
+	q.Focus = strings.TrimSpace(q.Focus)
+
+	c := &Case{Snapshot: snapshot, Window: q.Window, Focus: q.Focus, Operator: q.Operator}
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		sn, err := loadSnapshot(ctx, tx, snapshot)
+		if err != nil {
+			return err
+		}
+		if c.Scope, err = resolveScope(ctx, tx, snapshot, sn.source, q); err != nil {
+			return err
+		}
+		for _, r := range q.Rules {
+			if r.scope() == c.Scope {
+				c.Rules = append(c.Rules, r)
+			}
+		}
+		b := &builder{ctx: ctx, tx: tx, c: c, sn: sn}
+		return b.build(s.clock.Now())
+	})
+	if err != nil {
+		return nil, fmt.Errorf("investigate: %w", err)
+	}
+	nv, err := narrate(c)
+	if err != nil {
+		return nil, fmt.Errorf("investigate: %w", err)
+	}
+	c.apply(nv)
+	return c, nil
+}
+
+// AddSubset records a further subset of a case from a selector: the case
+// window and any filters on operation, credential, tenant or region. It
+// records the subset's facts and appends the subset and the facts to c. It
+// refuses a selector with another window and a case that differs from the
+// store.
+func (s *Store) AddSubset(ctx context.Context, c *Case, sel Selector) (Subset, error) {
+	if !sel.Window.equal(c.Window) {
+		return Subset{}, errors.New("add subset: a subset must use the case window")
+	}
+	subsets, facts := len(c.Subsets), len(c.Facts)
+	var sub Subset
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		stored, err := loadCase(ctx, tx, c.ID)
+		if err != nil {
+			return err
+		}
+		if !stored.matches(c) {
+			return fmt.Errorf("case %s differs from the store", c.ID)
+		}
+		sn, err := loadSnapshot(ctx, tx, c.Snapshot)
+		if err != nil {
+			return err
+		}
+		b := &builder{ctx: ctx, tx: tx, c: c, sn: sn, nextFact: len(c.Facts)}
+		if err := b.observe(); err != nil {
+			return err
+		}
+		if sub, err = b.subset(sel.in(c.Window)); err != nil {
+			return err
+		}
+		return b.facts(sub.Ref, headlineMetrics, false)
+	})
+	if err != nil {
+		c.Subsets, c.Facts = c.Subsets[:subsets], c.Facts[:facts]
+		return Subset{}, fmt.Errorf("add subset: %w", err)
+	}
+	return sub, nil
+}
+
+// storedCase is a case row: what the case was asked.
+type storedCase struct {
+	snapshot        int64
+	scope           Scope
+	start, end      string
+	focus, operator string
+	rules           string
+}
+
+func loadCase(ctx context.Context, q querier, id string) (storedCase, error) {
+	var sc storedCase
+	err := q.QueryRowContext(ctx, `SELECT snapshot_id, source, service, environment, window_start, window_end,
+		focus, operator, rules FROM cases WHERE case_id = ?`, id).Scan(&sc.snapshot, &sc.scope.Source,
+		&sc.scope.Service, &sc.scope.Environment, &sc.start, &sc.end, &sc.focus, &sc.operator, &sc.rules)
+	if errors.Is(err, sql.ErrNoRows) {
+		return storedCase{}, fmt.Errorf("the store has no case %s", id)
+	}
+	if err != nil {
+		return storedCase{}, fmt.Errorf("read case %s: %w", id, err)
+	}
+	return sc, nil
+}
+
+func (sc storedCase) matches(c *Case) bool {
+	return sc.snapshot == c.Snapshot && sc.scope == c.Scope && sc.start == dbTime(c.Window.From) &&
+		sc.end == dbTime(c.Window.To) && sc.focus == c.Focus && sc.operator == c.Operator && sc.rules == rulesJSON(c.Rules)
+}
+
+func rulesJSON(rules []Rule) string {
+	if len(rules) == 0 {
+		return "[]"
+	}
+	b, err := json.Marshal(rules)
+	if err != nil {
+		panic(err) // Rule holds only strings.
+	}
+	return string(b)
+}
+
+// resolveScope picks the one service and environment that the question
+// and the snapshot agree on.
+func resolveScope(ctx context.Context, q querier, snapshot int64, source string, question Question) (Scope, error) {
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT service, environment FROM observations
+		WHERE snapshot_id = ? ORDER BY service, environment`, snapshot)
+	if err != nil {
+		return Scope{}, fmt.Errorf("read scopes: %w", err)
+	}
+	defer rows.Close()
+	var all, found []Scope
+	for rows.Next() {
+		sc := Scope{Source: source}
+		if err := rows.Scan(&sc.Service, &sc.Environment); err != nil {
+			return Scope{}, fmt.Errorf("read scopes: %w", err)
+		}
+		all = append(all, sc)
+		if (question.Service == "" || question.Service == sc.Service) &&
+			(question.Environment == "" || question.Environment == sc.Environment) {
+			found = append(found, sc)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return Scope{}, fmt.Errorf("read scopes: %w", err)
+	}
+	names := func(scopes []Scope) string {
+		out := make([]string, len(scopes))
+		for i, sc := range scopes {
+			out[i] = "service " + strconv.Quote(sc.Service) + " and environment " + strconv.Quote(sc.Environment)
+		}
+		return strings.Join(out, "; ")
+	}
+	switch len(found) {
+	case 0:
+		return Scope{}, fmt.Errorf("no observation matches the service and environment; the snapshot holds %s", names(all))
+	case 1:
+		return found[0], nil
+	}
+	return Scope{}, fmt.Errorf("the snapshot holds more than one service and environment; choose one of %s", names(found))
+}
+
+type builder struct {
+	ctx context.Context
+	tx  *sql.Tx
+	c   *Case
+	sn  snapshot
+	// cov[0] is the case window and cov[k] the window k dates back.
+	cov      [PriorDays + 1]coverage
+	nextFact int
+	cache    map[statsKey]stats
+}
+
+type statsKey struct {
+	ref string
+	k   int
+}
+
+func (b *builder) observe() error {
+	for k := range b.cov {
+		w := b.c.Window.Prior(k)
+		observed, err := windowObserved(b.ctx, b.tx, b.c.Snapshot, b.c.Scope, w)
+		if err != nil {
+			return err
+		}
+		b.cov[k] = coverage{observed: observed, partial: observed && b.sn.partial(w)}
+	}
+	return nil
+}
+
+// stats returns a subset's stats for the window k dates back: from its
+// recorded membership for k = 0, and from its selector otherwise. A window
+// the source did not observe gives zero stats.
+func (b *builder) stats(sub Subset, k int) (stats, error) {
+	key := statsKey{sub.Ref, k}
+	if st, ok := b.cache[key]; ok {
+		return st, nil
+	}
+	c := b.c
+	var (
+		st  stats
+		err error
+	)
+	switch {
+	case k == 0:
+		st, err = memberStats(b.ctx, b.tx, c.Snapshot, c.ID, sub.Ref)
+	case b.cov[k].observed:
+		st, err = selectorStats(b.ctx, b.tx, c.Snapshot, c.Scope, sub.Selector.in(c.Window.Prior(k)))
+	}
+	if err != nil {
+		return stats{}, err
+	}
+	if b.cache == nil {
+		b.cache = map[statsKey]stats{}
+	}
+	b.cache[key] = st
+	return st, nil
+}
+
+var (
+	windowMetrics = []Metric{MetricObservations, MetricSuccessful, MetricDenied, MetricClientErrors, MetricServerErrors,
+		MetricDistinctOperations, MetricCredentialKnown, MetricDistinctCredentials, MetricDistinctTenants,
+		MetricFirstSuccess, MetricLastSuccess}
+	headlineMetrics = []Metric{MetricSuccessful, MetricCredentialKnown, MetricDistinctCredentials, MetricDistinctTenants,
+		MetricDistinctRecords, MetricRows, MetricFirstSuccess, MetricLastSuccess,
+		MetricApprovalMatched, MetricApprovalUnmatched, MetricApprovalUnknown}
+	breakdownMetrics = []Metric{MetricSuccessful}
+	watchMetrics     = []Metric{MetricPeriodsObserved, MetricPeriodsWithMatch, MetricMatching}
+)
+
+func (b *builder) build(now time.Time) error {
+	c := b.c
+	var n int
+	if err := b.tx.QueryRowContext(b.ctx, `SELECT COUNT(*) FROM cases`).Scan(&n); err != nil {
+		return fmt.Errorf("next case: %w", err)
+	}
+	c.ID = "C" + strconv.Itoa(n+1)
+	if _, err := b.tx.ExecContext(b.ctx, `INSERT INTO cases (case_id, snapshot_id, source, service, environment,
+		window_start, window_end, focus, operator, rules, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.Snapshot, c.Scope.Source, c.Scope.Service, c.Scope.Environment,
+		dbTime(c.Window.From), dbTime(c.Window.To), c.Focus, c.Operator, rulesJSON(c.Rules), dbTime(now)); err != nil {
+		return fmt.Errorf("record case: %w", err)
+	}
+	if err := b.observe(); err != nil {
+		return err
+	}
+	for _, m := range snapshotMetrics {
+		v, err := b.sn.value(m)
+		if err != nil {
+			return err
+		}
+		if err := b.add("", m, Interval{}, &v, CoverageComplete); err != nil {
+			return err
+		}
+	}
+
+	if _, err := b.subset(Selector{Window: c.Window}); err != nil {
+		return err
+	}
+	ops, err := operations(b.ctx, b.tx, c.Snapshot, c.Scope, c.Window)
+	if err != nil {
+		return err
+	}
+	kind, sel, err := b.headline(ops)
+	if err != nil {
+		return err
+	}
+	c.Headline = Headline{Kind: kind, Subset: windowSubset}
+	metrics := windowMetrics
+	if kind == HeadlineObservedCounts {
+		metrics = union(windowMetrics, headlineMetrics)
+	}
+	if err := b.facts(windowSubset, metrics, true); err != nil {
+		return err
+	}
+	if kind != HeadlineObservedCounts {
+		head, err := b.subset(sel)
+		if err != nil {
+			return err
+		}
+		c.Headline.Subset, c.Headline.Operation = head.Ref, head.Ref
+		if err := b.facts(head.Ref, headlineMetrics, false); err != nil {
+			return err
+		}
+		if kind == HeadlineFocus {
+			if err := b.operationInSnapshot(head); err != nil {
+				return err
+			}
+		}
+		// A comparison by credential alone would call an operation new when
+		// only its caller is new, so the operation also gets its own subset.
+		if sel.Credential != "" {
+			op, err := b.subset(Selector{Window: c.Window, Operation: sel.Operation})
+			if err != nil {
+				return err
+			}
+			c.Headline.Operation = op.Ref
+			if err := b.facts(op.Ref, breakdownMetrics, false); err != nil {
+				return err
+			}
+		}
+		if err := b.tenants(head); err != nil {
+			return err
+		}
+	}
+
+	for _, op := range ops {
+		if len(c.Breakdown) == MaxBreakdown {
+			break
+		}
+		if kind != HeadlineObservedCounts && op.Operation == sel.Operation {
+			continue
+		}
+		s, err := b.subset(op.Selector(c.Window))
+		if err != nil {
+			return err
+		}
+		if err := b.facts(s.Ref, breakdownMetrics, false); err != nil {
+			return err
+		}
+		c.Breakdown = append(c.Breakdown, s.Ref)
+	}
+
+	if kind != HeadlineObservedCounts && sel.Operation != "" {
+		head, _ := c.subset(c.Headline.Subset)
+		st, err := b.stats(head, 0)
+		if err != nil {
+			return err
+		}
+		if st.successes > 0 {
+			if err := b.spanFacts(head, watchMetrics); err != nil {
+				return err
+			}
+			c.Watch = &WatchPreview{
+				Rule: Rule{Source: c.Scope.Source, Service: c.Scope.Service, Environment: c.Scope.Environment,
+					Operation: sel.Operation, Credential: sel.Credential, Outcome: observe.OutcomeSuccess},
+				Subset: head.Ref,
+				Mode:   WatchObserveOnly,
+			}
+		}
+	}
+	return nil
+}
+
+// headline picks what the case leads with: the focus, then an approved
+// watch rule that matched, then the newly observed operation with the most
+// successful completions. An operation is new only when no credential used
+// it in the observed prior windows.
+func (b *builder) headline(ops []OperationCount) (HeadlineKind, Selector, error) {
+	c := b.c
+	if c.Focus != "" {
+		sel := Selector{Window: c.Window, Operation: c.Focus}
+		for _, op := range ops {
+			if op.Operation == c.Focus {
+				sel = op.Selector(c.Window)
+			}
+		}
+		return HeadlineFocus, sel, nil
+	}
+	for _, r := range c.Rules {
+		sel := r.selector(c.Window)
+		st, err := selectorStats(b.ctx, b.tx, c.Snapshot, c.Scope, sel)
+		if err != nil {
+			return "", Selector{}, err
+		}
+		if st.successes > 0 {
+			return HeadlineWatch, sel, nil
+		}
+	}
+	for _, op := range ops {
+		cmp, err := compare(b.ctx, b.tx, c.Snapshot, b.sn, c.Scope, Selector{Window: c.Window, Operation: op.Operation})
+		if err != nil {
+			return "", Selector{}, err
+		}
+		if !cmp.Usable() {
+			break
+		}
+		if cmp.New() {
+			return HeadlineNewOperation, op.Selector(c.Window), nil
+		}
+	}
+	return HeadlineObservedCounts, Selector{Window: c.Window}, nil
+}
+
+// operationInSnapshot records how often the focus operation appears in the
+// whole snapshot, so a misspelled focus is not read as an absence.
+func (b *builder) operationInSnapshot(head Subset) error {
+	c := b.c
+	var n int64
+	if err := b.tx.QueryRowContext(b.ctx, `SELECT COUNT(*) FROM observations
+		WHERE snapshot_id = ? AND service = ? AND environment = ? AND operation = ?`,
+		c.Snapshot, c.Scope.Service, c.Scope.Environment, head.Selector.Operation).Scan(&n); err != nil {
+		return fmt.Errorf("count the focus operation: %w", err)
+	}
+	return b.add(head.Ref, MetricOperationInSnapshot, Interval{}, &n, CoverageComplete)
+}
+
+// tenants lists the first tenant refs of the headline subset, when every
+// successful member names one.
+func (b *builder) tenants(head Subset) error {
+	c := b.c
+	st, err := b.stats(head, 0)
+	if err != nil {
+		return err
+	}
+	if st.successes == 0 || st.noTenant > 0 {
+		return nil
+	}
+	c.Tenants, err = listTenants(b.ctx, b.tx, c, head.Ref)
+	return err
+}
+
+func listTenants(ctx context.Context, q querier, c *Case, ref string) ([]string, error) {
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT o.tenant_ref FROM observations o
+		JOIN subset_members m ON m.seq = o.seq
+		WHERE m.case_id = ? AND m.ref = ? AND o.snapshot_id = ? AND o.outcome = 'success' AND o.tenant_ref <> ''
+		ORDER BY o.tenant_ref LIMIT ?`, c.ID, ref, c.Snapshot, MaxTenants)
+	if err != nil {
+		return nil, fmt.Errorf("list tenants: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, fmt.Errorf("list tenants: %w", err)
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// subset records the members of a selector as the case's next subset.
+func (b *builder) subset(sel Selector) (Subset, error) {
+	c := b.c
+	ref := "S" + strconv.Itoa(len(c.Subsets)+1)
+	cond, args := sel.where(c.Snapshot, c.Scope)
+	if _, err := b.tx.ExecContext(b.ctx, `INSERT INTO subset_members (case_id, ref, seq)
+		SELECT ?, ?, seq FROM observations WHERE `+cond, append([]any{c.ID, ref}, args...)...); err != nil {
+		return Subset{}, fmt.Errorf("record subset %s: %w", ref, err)
+	}
+	s := Subset{Ref: ref, Selector: sel}
+	if err := b.tx.QueryRowContext(b.ctx, `SELECT COUNT(*) FROM subset_members WHERE case_id = ? AND ref = ?`,
+		c.ID, ref).Scan(&s.Members); err != nil {
+		return Subset{}, fmt.Errorf("record subset %s: %w", ref, err)
+	}
+	if _, err := b.tx.ExecContext(b.ctx, `INSERT INTO subsets (case_id, ref, snapshot_id, window_start, window_end,
+		operation, credential_ref, tenant_ref, region, members) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, ref, c.Snapshot, dbTime(sel.Window.From), dbTime(sel.Window.To),
+		nullable(sel.Operation), nullable(sel.Credential), nullable(sel.Tenant), nullable(sel.Region), s.Members); err != nil {
+		return Subset{}, fmt.Errorf("record subset %s: %w", ref, err)
+	}
+	c.Subsets = append(c.Subsets, s)
+	return s, nil
+}
+
+func nullable(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// facts records a subset's facts for the case window, its successful count
+// in each prior window and their sum. The window subset also records
+// observations per prior window and how many prior windows the source
+// observed, fully or in part.
+func (b *builder) facts(ref string, metrics []Metric, window bool) error {
+	c := b.c
+	sub, _ := c.subset(ref)
+	st, err := b.stats(sub, 0)
+	if err != nil {
+		return err
+	}
+	for _, m := range metrics {
+		v, cov, err := windowMetric(m, st, b.cov[0])
+		if err != nil {
+			return err
+		}
+		if err := b.add(ref, m, c.Window, v, cov); err != nil {
+			return err
+		}
+	}
+	priorMetrics := []Metric{MetricSuccessful}
+	if window {
+		priorMetrics = []Metric{MetricObservations, MetricSuccessful}
+	}
+	for k := 1; k <= PriorDays; k++ {
+		w := c.Window.Prior(k)
+		pst, err := b.stats(sub, k)
+		if err != nil {
+			return err
+		}
+		for _, m := range priorMetrics {
+			v, cov, err := windowMetric(m, pst, b.cov[k])
+			if err != nil {
+				return err
+			}
+			if err := b.add(ref, m, w, v, cov); err != nil {
+				return err
+			}
+		}
+	}
+	span := []Metric{MetricPriorSuccessful}
+	if window {
+		span = []Metric{MetricPriorWindowsObserved, MetricPriorWindowsPartial, MetricPriorSuccessful}
+	}
+	return b.spanFacts(sub, span)
+}
+
+func (b *builder) spanFacts(sub Subset, metrics []Metric) error {
+	c := b.c
+	cur, err := b.stats(sub, 0)
+	if err != nil {
+		return err
+	}
+	current := window{coverage: b.cov[0], successful: cur.successes}
+	priors := make([]window, PriorDays)
+	for k := 1; k <= PriorDays; k++ {
+		st, err := b.stats(sub, k)
+		if err != nil {
+			return err
+		}
+		priors[k-1] = window{coverage: b.cov[k], successful: st.successes}
+	}
+	for _, m := range metrics {
+		v, cov, err := spanMetric(m, current, priors)
+		if err != nil {
+			return err
+		}
+		if err := b.add(sub.Ref, m, spanWindow(m, c.Window), v, cov); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// add records one fact as an evidence item and appends it to the case.
+func (b *builder) add(ref string, m Metric, w Interval, v *int64, cov Coverage) error {
+	c := b.c
+	unit, ok := unitOf(m, b.sn.info.RequestIDsUnique)
+	if !ok {
+		return fmt.Errorf("metric %s has no unit", m)
+	}
+	b.nextFact++
+	f := Fact{ID: "E" + strconv.Itoa(b.nextFact), Snapshot: c.Snapshot, Subset: ref, Metric: m, Unit: unit,
+		Window: w, Coverage: cov, Value: v}
+	var value, start, end any
+	if v != nil {
+		value = *v
+	}
+	if !w.From.IsZero() {
+		start, end = dbTime(w.From), dbTime(w.To)
+	}
+	if _, err := b.tx.ExecContext(b.ctx, `INSERT INTO evidence (case_id, evidence_id, snapshot_id, subset_ref, metric,
+		unit, window_start, window_end, coverage, value) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, f.ID, f.Snapshot, nullable(f.Subset), string(f.Metric), string(f.Unit), start, end,
+		string(f.Coverage), value); err != nil {
+		return fmt.Errorf("record fact %s: %w", f.ID, err)
+	}
+	c.Facts = append(c.Facts, f)
+	return nil
+}
+
+func union(a, b []Metric) []Metric {
+	out := append([]Metric{}, a...)
+	for _, m := range b {
+		found := false
+		for _, x := range out {
+			if x == m {
+				found = true
+			}
+		}
+		if !found {
+			out = append(out, m)
+		}
+	}
+	return out
+}

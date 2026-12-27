@@ -1,0 +1,557 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/clock"
+	"github.com/DavidBachmann/nightwatch/internal/inquiry"
+	"github.com/DavidBachmann/nightwatch/internal/observe"
+)
+
+const investigateUsage = `usage: nightwatch investigate FILE [flags]
+
+Investigates a JSON-lines log export on this computer. Nothing leaves the
+computer, and nothing pages. Without -date, -from and -to, it offers the
+dates that the file holds.
+
+flags:
+`
+
+// proposalLines is how many lines the mapping proposal reads from the start
+// of the file.
+const proposalLines = 200
+
+type investigateFlags struct {
+	mappingPath, date, from, to, focus     string
+	local, asJSON, yes                     bool
+	markdownPath, reconcilePath, watchPath string
+	saveMapping, source, ids, trust        string
+}
+
+// session talks to the operator. It asks nothing when stdin is not a
+// terminal or the output is JSON; then every question takes its default.
+type session struct {
+	interactive bool
+	in          *bufio.Reader
+	out         io.Writer
+}
+
+// errInputClosed stops the run when input ends before an answer. A closed
+// input is never consent: no default stands in for it, and nothing more is
+// trusted or written.
+var errInputClosed = errors.New("input closed before an answer, so Nightwatch stopped and wrote nothing more")
+
+// line asks one question. Enter takes the fallback. A partial answer
+// without a newline counts as closed input.
+func (s session) line(question, fallback string) (string, error) {
+	if !s.interactive {
+		return fallback, nil
+	}
+	fmt.Fprintf(s.out, "%s ", question)
+	text, err := s.in.ReadString('\n')
+	if err != nil {
+		fmt.Fprintln(s.out)
+		return "", errInputClosed
+	}
+	if text = strings.TrimSpace(text); text != "" {
+		return text, nil
+	}
+	return fallback, nil
+}
+
+func (s session) confirm(question string, fallback bool) (bool, error) {
+	hint := "[y/N]"
+	if fallback {
+		hint = "[Y/n]"
+	}
+	answer, err := s.line(question+" "+hint, "")
+	if err != nil {
+		return false, err
+	}
+	switch strings.ToLower(answer) {
+	case "y", "yes":
+		return true, nil
+	case "n", "no":
+		return false, nil
+	}
+	return fallback, nil
+}
+
+func runInvestigate(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("investigate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.Usage = func() {
+		fmt.Fprint(stderr, investigateUsage)
+		fs.PrintDefaults()
+	}
+	var f investigateFlags
+	fs.StringVar(&f.mappingPath, "mapping", "", "an approved mapping for this source; without it, Nightwatch proposes one")
+	fs.StringVar(&f.date, "date", "", "the date of the window, YYYY-MM-DD")
+	fs.StringVar(&f.from, "from", "", "the start of the window, HH:MM")
+	fs.StringVar(&f.to, "to", "", "the end of the window, HH:MM; 24:00 or an end before the start means the next day")
+	fs.Bool("utc", true, "read -date, -from and -to as UTC (the default)")
+	fs.BoolVar(&f.local, "local", false, "read -date, -from and -to in this computer's time zone")
+	fs.StringVar(&f.focus, "focus", "", `an operation to lead the case, such as "GET /api/v1/items"`)
+	fs.BoolVar(&f.asJSON, "json", false, "print the case as JSON and ask nothing")
+	fs.StringVar(&f.markdownPath, "markdown", "", "also write the case as Markdown to this file")
+	fs.StringVar(&f.reconcilePath, "reconcile", "", "write the private reconciliation list for the headline requests to this file")
+	fs.StringVar(&f.watchPath, "save-watch", "", "save the proposed watch rule, in observe-only mode, to this file")
+	fs.StringVar(&f.saveMapping, "save-mapping", "", "save the approved mapping to this file")
+	fs.StringVar(&f.source, "source", "", "the app that wrote the logs, when the lines do not name it; without it, a temporary label")
+	fs.StringVar(&f.ids, "ids", "", "are the request IDs unique across restarts and workers: yes, no or unsure (the default)")
+	fs.StringVar(&f.trust, "trust", "", "comma-separated input paths that the application sets after authentication")
+	fs.BoolVar(&f.yes, "yes", false, "do not ask before comparing")
+
+	files, err := parseInterleaved(fs, args)
+	if errors.Is(err, flag.ErrHelp) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if len(files) != 1 {
+		fs.Usage()
+		return errors.New("investigate: name exactly one log file")
+	}
+	s := session{interactive: isTerminal(os.Stdin) && !f.asJSON, in: bufio.NewReader(os.Stdin), out: stderr}
+	return investigate(context.Background(), files[0], f, s, stdout, stderr)
+}
+
+func investigate(ctx context.Context, path string, f investigateFlags, s session, stdout, stderr io.Writer) error {
+	m, pending, err := investigationMapping(path, f, s)
+	if err != nil {
+		return fmt.Errorf("investigate: %w", err)
+	}
+
+	imp, err := observe.ReadFile(ctx, path, m, observe.ReadOptions{})
+	if err != nil {
+		return fmt.Errorf("investigate: %w", err)
+	}
+	preview := observe.NewPreview(imp, m)
+	if !f.asJSON {
+		fmt.Fprintln(stdout, preview.Text())
+	}
+	if len(imp.Observations) == 0 {
+		return errors.New("investigate: the file holds no completed requests that the mapping accepts; the preview names what is missing")
+	}
+
+	window, err := chooseWindow(f, imp.Dates, s)
+	if err != nil {
+		return fmt.Errorf("investigate: %w", err)
+	}
+	if !f.yes {
+		ok, err := s.confirm(fmt.Sprintf("Compare routes locally for %s?", windowLabel(window)), true)
+		if err != nil {
+			return fmt.Errorf("investigate: %w", err)
+		}
+		if !ok {
+			return errors.New("investigate: stopped before the comparison")
+		}
+	}
+
+	run, err := investigateOnce(ctx, imp, window, f.focus)
+	if err != nil {
+		return err
+	}
+	defer func() { run.store.Close() }()
+	if err := writeCase(stdout, run.c, preview, f.asJSON); err != nil {
+		return fmt.Errorf("investigate: %w", err)
+	}
+
+	// Identity fields answer later questions. Each needs its own yes, and
+	// the file is read again with the approved field. Closed input here
+	// keeps the case on screen and writes nothing.
+	if s.interactive && len(pending) > 0 {
+		changed := false
+		for _, q := range pending {
+			yes, err := s.confirm(followUp(q), false)
+			if err != nil {
+				return fmt.Errorf("investigate: %w", err)
+			}
+			if !yes {
+				continue
+			}
+			if m, err = q.Accept(m); err != nil {
+				return fmt.Errorf("investigate: %w", err)
+			}
+			changed = true
+		}
+		if changed {
+			if imp, err = observe.ReadFile(ctx, path, m, observe.ReadOptions{}); err != nil {
+				return fmt.Errorf("investigate: %w", err)
+			}
+			next, err := investigateOnce(ctx, imp, window, f.focus)
+			if err != nil {
+				return err
+			}
+			run.store.Close()
+			run = next
+			fmt.Fprintln(stdout, "\nThe case again, with the fields you approved:")
+			if err := writeCase(stdout, run.c, observe.NewPreview(imp, m), false); err != nil {
+				return fmt.Errorf("investigate: %w", err)
+			}
+		}
+	}
+
+	return saveArtifacts(ctx, f, m, imp, run, stderr)
+}
+
+type investigation struct {
+	store *inquiry.Store
+	c     *inquiry.Case
+}
+
+// investigateOnce loads the observations into a fresh temporary store and
+// builds a case. Nothing renders until every number matches the store.
+func investigateOnce(ctx context.Context, imp observe.Import, window inquiry.Interval, focus string) (investigation, error) {
+	st, err := inquiry.OpenTemp(ctx, "", clock.System{})
+	if err != nil {
+		return investigation{}, fmt.Errorf("investigate: %w", err)
+	}
+	fail := func(err error) (investigation, error) {
+		st.Close()
+		return investigation{}, fmt.Errorf("investigate: %w", err)
+	}
+	snapshot, err := st.Import(ctx, imp.Observations, inquiry.ImportInfo{
+		RequestIDsUnique: imp.RequestIDsUnique,
+		Lines:            imp.Stats.Lines,
+		Completions:      imp.Stats.Completions,
+		Accepted:         imp.Stats.Accepted,
+		Ignored:          imp.Stats.Ignored,
+		Rejected:         imp.Stats.Rejected,
+		Duplicates:       imp.Stats.Duplicates,
+		Conflicts:        imp.Stats.Conflicts,
+		PossibleOverlaps: imp.Stats.PossibleOverlaps,
+	})
+	if err != nil {
+		return fail(err)
+	}
+	c, err := st.Investigate(ctx, snapshot, inquiry.Question{Window: window, Focus: focus})
+	if err != nil {
+		return fail(err)
+	}
+	if err := st.Verify(ctx, c); err != nil {
+		return fail(fmt.Errorf("the case failed its own check: %w", err))
+	}
+	return investigation{store: st, c: c}, nil
+}
+
+func saveArtifacts(ctx context.Context, f investigateFlags, m observe.Mapping, imp observe.Import, run investigation, stderr io.Writer) error {
+	if f.saveMapping != "" {
+		if err := m.Save(f.saveMapping); err != nil {
+			return fmt.Errorf("investigate: save the mapping: %w", err)
+		}
+		fmt.Fprintf(stderr, "Saved the mapping to %s. It holds field paths and rules, not values.\n", f.saveMapping)
+	}
+	if f.markdownPath != "" {
+		md, err := run.c.Markdown()
+		if err != nil {
+			return fmt.Errorf("investigate: %w", err)
+		}
+		if err := os.WriteFile(f.markdownPath, []byte(md), 0o600); err != nil {
+			return fmt.Errorf("investigate: write the Markdown case: %w", err)
+		}
+		fmt.Fprintf(stderr, "Wrote the case to %s.\n", f.markdownPath)
+	}
+	if f.reconcilePath != "" {
+		rec, err := run.store.Reconcile(ctx, run.c)
+		switch {
+		case errors.Is(err, inquiry.ErrNoHeadlineSubset):
+			fmt.Fprintf(stderr, "No reconciliation list was written: %v.\n", err)
+		case err != nil:
+			return fmt.Errorf("investigate: %w", err)
+		default:
+			if err := rec.WriteFile(f.reconcilePath); err != nil {
+				return fmt.Errorf("investigate: %w", err)
+			}
+			fmt.Fprintf(stderr, "Wrote the private reconciliation list to %s. You decide whom to share it with. First rows:\n%s\n",
+				f.reconcilePath, rec.Preview(5))
+		}
+	}
+	if f.watchPath != "" {
+		switch {
+		case run.c.Watch == nil:
+			fmt.Fprintln(stderr, "This case proposes no watch, so nothing was saved.")
+		default:
+			if err := inquiry.SaveWatch(f.watchPath, *run.c.Watch, m.Version); err != nil {
+				return fmt.Errorf("investigate: %w", err)
+			}
+			fmt.Fprintf(stderr, "Saved the proposed watch, in observe-only mode, to %s. It pages nobody until you enable it.\n", f.watchPath)
+		}
+	}
+	return nil
+}
+
+// writeCase prints the case as JSON, with the import preview under
+// "import", or as text with the briefing at the end.
+func writeCase(w io.Writer, c *inquiry.Case, preview observe.Preview, asJSON bool) error {
+	if asJSON {
+		raw, err := c.JSON()
+		if err != nil {
+			return err
+		}
+		var out map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return err
+		}
+		if out["import"], err = json.Marshal(preview); err != nil {
+			return err
+		}
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	}
+	text, err := c.Text()
+	if err != nil {
+		return err
+	}
+	brief, err := c.Briefing()
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(w, "%s\nFor the rest of the team, in three sentences:\n%s\n", text, brief)
+	return err
+}
+
+// investigationMapping loads the approved mapping, or proposes one. It
+// returns the identity questions to ask after the first answer: no field is
+// trusted without its own yes.
+func investigationMapping(path string, f investigateFlags, s session) (observe.Mapping, []observe.Question, error) {
+	if f.mappingPath != "" {
+		m, err := observe.LoadMapping(f.mappingPath)
+		return m, nil, err
+	}
+	sample, err := readSample(path, proposalLines)
+	if err != nil {
+		return observe.Mapping{}, nil, err
+	}
+	m, questions := observe.Propose(sample)
+	switch {
+	case f.source != "":
+		m.Source = f.source
+	case m.Source == "":
+		m.Source = importLabel(path)
+	}
+	trusted := map[string]bool{}
+	for p := range strings.SplitSeq(f.trust, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			trusted[p] = true
+		}
+	}
+	var pending []observe.Question
+	for _, q := range questions {
+		switch q.Kind {
+		case observe.QuestionUnsupported:
+			return observe.Mapping{}, nil, fmt.Errorf("cannot map these logs: %s", q.Text)
+		case observe.QuestionRoutes:
+			return observe.Mapping{}, nil, fmt.Errorf("%s Write the allowed routes into a mapping file and pass it with -mapping", q.Text)
+		case observe.QuestionUniqueIDs:
+			answer := f.ids
+			if answer == "" {
+				if answer, err = s.line(q.Text+" [yes/no/unsure, default unsure]", observe.AnswerUnsure); err != nil {
+					return observe.Mapping{}, nil, err
+				}
+			}
+			answer = strings.ToLower(answer)
+			switch answer {
+			case observe.AnswerYes, "y":
+				if m, err = q.Accept(m); err != nil {
+					return observe.Mapping{}, nil, err
+				}
+			case observe.AnswerNo, "n", observe.AnswerUnsure:
+			default:
+				return observe.Mapping{}, nil, fmt.Errorf("answer yes, no or unsure about request IDs, not %q", answer)
+			}
+		case observe.QuestionTrust:
+			if trusted[q.Path] {
+				if m, err = q.Accept(m); err != nil {
+					return observe.Mapping{}, nil, err
+				}
+				continue
+			}
+			pending = append(pending, q)
+		}
+	}
+	if err := m.Validate(); err != nil {
+		return observe.Mapping{}, nil, fmt.Errorf("the proposed mapping is incomplete: %w", err)
+	}
+	return m, pending, nil
+}
+
+// followUp phrases an identity question as the answer it unlocks.
+func followUp(q observe.Question) string {
+	lead := map[string]string{
+		"tenant_ref":      "Which customers appear?",
+		"credential_ref":  "Which credential made the requests?",
+		"integration_ref": "Which integration made the requests?",
+	}[q.Field]
+	if lead == "" {
+		return q.Text
+	}
+	return lead + " " + q.Text
+}
+
+var labelUnsafe = regexp.MustCompile(`[^A-Za-z0-9.:_-]+`)
+
+// importLabel names an unknown app after its file, for this computer only.
+// Pairing with Fly later binds the real app.
+func importLabel(path string) string {
+	base := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+	base = strings.Trim(labelUnsafe.ReplaceAllString(base, "-"), "-")
+	if base == "" {
+		base = "file"
+	}
+	return "local-" + base[:min(len(base), 100)]
+}
+
+// chooseWindow takes the window from the flags, or offers the dates that
+// the file holds. It never falls back to this computer's date.
+func chooseWindow(f investigateFlags, dates []time.Time, s session) (inquiry.Interval, error) {
+	loc := time.UTC
+	if f.local {
+		loc = time.Local
+	}
+	if f.date != "" || f.from != "" || f.to != "" {
+		return investigationWindow(f.date, f.from, f.to, loc)
+	}
+	if len(dates) == 0 {
+		return inquiry.Interval{}, errors.New("the file holds no dates")
+	}
+	latest := dates[len(dates)-1].UTC().Format("2006-01-02")
+	var listed []string
+	for _, d := range dates {
+		listed = append(listed, d.UTC().Format("2006-01-02"))
+	}
+	if !s.interactive {
+		return inquiry.Interval{}, fmt.Errorf("choose a window with -date, -from and -to (UTC); the file holds %s", strings.Join(listed, ", "))
+	}
+	fmt.Fprintf(s.out, "The file holds these UTC dates: %s.\n", strings.Join(listed, ", "))
+	entry, err := s.line(fmt.Sprintf("Window in UTC: Enter for %s 00:00 to 24:00, the latest observed day, or type DATE HH:MM-HH:MM:", latest), latest)
+	if err != nil {
+		return inquiry.Interval{}, err
+	}
+	date, from, to, err := parseWindowEntry(entry, latest)
+	if err != nil {
+		return inquiry.Interval{}, err
+	}
+	if !slices.Contains(listed, date) {
+		fmt.Fprintf(s.out, "The file holds no lines on %s. The case will say so.\n", date)
+	}
+	return investigationWindow(date, from, to, time.UTC)
+}
+
+// parseWindowEntry reads one typed window: "DATE", "DATE HH:MM-HH:MM",
+// "DATE HH:MM HH:MM" or "HH:MM-HH:MM" on the latest observed date.
+func parseWindowEntry(entry, latest string) (date, from, to string, err error) {
+	parts := strings.Fields(entry)
+	if len(parts) > 0 && strings.Contains(parts[0], ":") {
+		parts = append([]string{latest}, parts...)
+	}
+	switch len(parts) {
+	case 1:
+		date, from, to = parts[0], "00:00", "24:00"
+	case 2:
+		var ok bool
+		if from, to, ok = strings.Cut(parts[1], "-"); ok {
+			date = parts[0]
+		}
+	case 3:
+		date, from, to = parts[0], parts[1], parts[2]
+	}
+	_, dateErr := time.Parse("2006-01-02", date)
+	if dateErr != nil || !clockTime.MatchString(from) || !clockTime.MatchString(to) {
+		return "", "", "", fmt.Errorf("read the window %q: type DATE HH:MM-HH:MM, such as %s 03:30-04:00", entry, latest)
+	}
+	return date, from, to, nil
+}
+
+var clockTime = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$|^24:00$`)
+
+// investigationWindow turns a date and two clock times into a half-open UTC
+// interval. 24:00, or an end at or before the start, falls on the next day.
+func investigationWindow(date, from, to string, loc *time.Location) (inquiry.Interval, error) {
+	if date == "" || from == "" || to == "" {
+		return inquiry.Interval{}, errors.New("-date, -from and -to go together")
+	}
+	start, err := time.ParseInLocation("2006-01-02 15:04", date+" "+from, loc)
+	if err != nil {
+		return inquiry.Interval{}, fmt.Errorf("read -date and -from: %w", err)
+	}
+	var end time.Time
+	if to == "24:00" {
+		day, err := time.ParseInLocation("2006-01-02", date, loc)
+		if err != nil {
+			return inquiry.Interval{}, fmt.Errorf("read -date: %w", err)
+		}
+		end = day.AddDate(0, 0, 1)
+	} else if end, err = time.ParseInLocation("2006-01-02 15:04", date+" "+to, loc); err != nil {
+		return inquiry.Interval{}, fmt.Errorf("read -to: %w", err)
+	}
+	if !end.After(start) {
+		end = end.AddDate(0, 0, 1)
+	}
+	return inquiry.Interval{From: start.UTC(), To: end.UTC()}, nil
+}
+
+func windowLabel(w inquiry.Interval) string {
+	end := w.To.Format("15:04")
+	if w.To.Sub(w.From) == 24*time.Hour && w.From.Hour() == 0 && w.From.Minute() == 0 {
+		end = "24:00"
+	}
+	return fmt.Sprintf("%s %s to %s UTC", w.From.Format("2006-01-02"), w.From.Format("15:04"), end)
+}
+
+func readSample(path string, lines int) ([][]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	var out [][]byte
+	for len(out) < lines && sc.Scan() {
+		out = append(out, append([]byte(nil), sc.Bytes()...))
+	}
+	return out, sc.Err()
+}
+
+// parseInterleaved parses flags that may come before or after the
+// positional arguments, and returns the positional arguments.
+func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
+	var positional []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		if fs.NArg() == 0 {
+			return positional, nil
+		}
+		positional = append(positional, fs.Arg(0))
+		args = fs.Args()[1:]
+	}
+}
+
+// isTerminal reports whether f looks like a terminal. /dev/null is also a
+// character device, and a script that redirects stdin from it must never
+// get questions.
+func isTerminal(f *os.File) bool {
+	info, err := f.Stat()
+	if err != nil || info.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	null, err := os.Stat(os.DevNull)
+	return err != nil || !os.SameFile(info, null)
+}

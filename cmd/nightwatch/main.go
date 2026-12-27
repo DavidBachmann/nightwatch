@@ -20,6 +20,7 @@ import (
 const usage = `usage: nightwatch <command> [flags]
 
 commands:
+  investigate   investigate a window of a log export on this computer, offline
   setup         set up Nightwatch in a Fly organization, from this checkout
   watchman      run the always-on rule engine
   evidence      run the private evidence service
@@ -59,6 +60,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	case "-h", "-help", "--help", "help":
 		fmt.Fprint(stdout, usage)
 		return nil
+	case "investigate":
+		return runInvestigate(args[1:], stdout, stderr)
 	case "setup":
 		return runSetup(args[1:], stdout, stderr)
 	case "watchman":

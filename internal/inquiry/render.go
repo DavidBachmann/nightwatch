@@ -1,0 +1,675 @@
+package inquiry
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Summary holds the case's key numbers for machines. The focus keys
+// describe the headline subset; they are nil when the case leads with the
+// whole window. A nil value means the evidence cannot give it. Counts are in
+// the unit of the case's identity rule.
+type Summary struct {
+	SuccessfulReads        *int64 `json:"successful_reads"`
+	FocusReads             *int64 `json:"focus_reads"`
+	DistinctTenantsInFocus *int64 `json:"distinct_tenants_in_focus"`
+	CredentialKnown        bool   `json:"credential_known"`
+	PriorWindowsObserved   int64  `json:"prior_windows_observed"`
+	PriorFocusReads        *int64 `json:"prior_focus_reads"`
+	Authorization          string `json:"authorization"`
+	DistinctRecordsInFocus *int64 `json:"distinct_records_in_focus"`
+}
+
+func (c *Case) summary(r *reader) Summary {
+	s := Summary{
+		SuccessfulReads:      r.fact(windowSubset, MetricSuccessful).Value,
+		CredentialKnown:      r.fact(windowSubset, MetricCredentialKnown).int() == 1,
+		PriorWindowsObserved: r.fact(windowSubset, MetricPriorWindowsObserved).int(),
+		Authorization:        c.Authorization.Conclusion,
+	}
+	if head := c.Headline.Subset; head != windowSubset {
+		s.FocusReads = r.fact(head, MetricSuccessful).Value
+		s.DistinctTenantsInFocus = r.fact(head, MetricDistinctTenants).Value
+		s.PriorFocusReads = r.fact(head, MetricPriorSuccessful).Value
+		s.DistinctRecordsInFocus = r.fact(head, MetricDistinctRecords).Value
+	}
+	return s
+}
+
+// Summary returns the case's key numbers.
+func (c *Case) Summary() (Summary, error) {
+	r := newReader(c)
+	s := c.summary(r)
+	return s, r.err
+}
+
+// answer is the text a reader sees first: the headline, what changed, the
+// limits and the next step.
+type answer struct {
+	headline string
+	change   []string
+	limits   []string
+	next     string
+}
+
+func (c *Case) answer(r *reader) answer {
+	a := answer{headline: headlineText(r, c)}
+	for _, f := range c.Findings {
+		switch f.Template {
+		case TemplateActivity, TemplateChange, TemplateNewCredential, TemplateTenants, TemplateCredential,
+			TemplateNoNewOperation, TemplatePartialPrior, TemplateSkippedWindows:
+			a.change = append(a.change, findingText(r, c, f))
+		case TemplateIdentity, TemplatePartialCase:
+			a.limits = append(a.limits, findingText(r, c, f))
+		}
+	}
+	head := c.Headline.Subset
+	if r.fact(head, MetricSuccessful).int() > 0 {
+		switch c.Exposure.Status {
+		case ExposureDistinctRecords, ExposureRows:
+			a.limits = append(a.limits, exposureText(r, c))
+		default:
+			a.limits = append(a.limits, "The logs do not show which records the responses held.")
+		}
+		if r.fact(head, MetricDistinctCredentials).known() {
+			a.limits = append(a.limits, "Nightwatch cannot tell who operated the credential or whether anyone approved the requests.")
+		} else {
+			a.limits = append(a.limits, "Nightwatch cannot tell whether anyone approved the requests.")
+		}
+	}
+	a.next = actionText(r, c, c.NextAction)
+	return a
+}
+
+// Text renders the case for a terminal, answer first.
+func (c *Case) Text() (string, error) {
+	r := newReader(c)
+	var b strings.Builder
+	a := c.answer(r)
+	b.WriteString(a.headline + "\n\n")
+	if len(a.change) > 0 {
+		b.WriteString(strings.Join(a.change, " ") + "\n\n")
+	}
+	if len(a.limits) > 0 {
+		b.WriteString(strings.Join(a.limits, " ") + "\n\n")
+	}
+	fmt.Fprintf(&b, "Next step for %s: %s\n\n", c.NextAction.who(), a.next)
+
+	b.WriteString(strings.Repeat("-", 72) + "\n")
+	fmt.Fprintf(&b, "%-14s %s\n", "Case", c.ID+" · snapshot "+fmt.Sprint(c.Snapshot))
+	fmt.Fprintf(&b, "%-14s %s\n", "App", scopeText(c.Scope))
+	fmt.Fprintf(&b, "%-14s %s\n", "Window", windowText(c.Window))
+	if c.Focus != "" {
+		fmt.Fprintf(&b, "%-14s %s\n", "Focus", c.Focus)
+	}
+	fmt.Fprintf(&b, "%-14s %s\n", "Headline", c.Headline.Subset+", "+subsetText(c, c.Headline.Subset))
+	fmt.Fprintf(&b, "%-14s %s\n", "Counts", identityText(r))
+	fmt.Fprintf(&b, "%-14s %s\n", "Lines", linesText(r))
+
+	b.WriteString("\nFindings\n")
+	for _, f := range c.Findings {
+		fmt.Fprintf(&b, "  %s  [%s]\n", findingText(r, c, f), strings.Join(f.Evidence, " "))
+	}
+
+	b.WriteString("\nComparison, the same clock interval on each date\n")
+	rows := c.comparisonRows(r)
+	for _, row := range rows {
+		line := fmt.Sprintf("  %-18s %-14s %-14s", row[0], row[1], row[2])
+		for _, cell := range row[3:] {
+			line += fmt.Sprintf(" %-14s", cell)
+		}
+		b.WriteString(strings.TrimRight(line, " ") + "\n")
+	}
+	for _, l := range c.columnLabels() {
+		b.WriteString("  " + l + "\n")
+	}
+
+	if len(c.Breakdown) > 0 || c.unlisted(r) > 0 {
+		b.WriteString("\nOther operations in the window\n")
+		for _, row := range c.breakdownRows(r) {
+			fmt.Fprintf(&b, "  %-4s %s\n", row[0], row[1])
+		}
+		if n := c.unlisted(r); n > 0 {
+			fmt.Fprintf(&b, "  %s\n", unlistedText(n))
+		}
+	}
+
+	fmt.Fprintf(&b, "\n%-14s %s\n", "Authorization", authorizationText(r, c))
+	fmt.Fprintf(&b, "%-14s %s\n", "Exposure", exposureText(r, c))
+
+	b.WriteString("\nUnknowns\n")
+	for _, u := range c.Unknowns {
+		fmt.Fprintf(&b, "  - %s\n", unknownText(r, c, u))
+	}
+
+	b.WriteString("\nWatch for this again\n")
+	var w strings.Builder
+	c.writeWatch(&w, r)
+	for _, l := range strings.Split(strings.TrimRight(w.String(), "\n"), "\n") {
+		b.WriteString("  " + l + "\n")
+	}
+	if r.err != nil {
+		return "", r.err
+	}
+	return b.String(), nil
+}
+
+// Markdown renders the case as a Markdown document, answer first.
+func (c *Case) Markdown() (string, error) {
+	r := newReader(c)
+	var b strings.Builder
+	a := c.answer(r)
+	b.WriteString("# " + md(a.headline) + "\n\n")
+	if len(a.change) > 0 {
+		b.WriteString(md(strings.Join(a.change, " ")) + "\n\n")
+	}
+	if len(a.limits) > 0 {
+		b.WriteString(md(strings.Join(a.limits, " ")) + "\n\n")
+	}
+	b.WriteString("**Next step for " + md(c.NextAction.who()) + ":** " + md(a.next) + "\n\n")
+
+	b.WriteString("## Case\n\n| | |\n|---|---|\n")
+	fmt.Fprintf(&b, "| Case | %s · snapshot %d |\n", md(c.ID), c.Snapshot)
+	fmt.Fprintf(&b, "| App | %s |\n", md(scopeText(c.Scope)))
+	fmt.Fprintf(&b, "| Window | %s |\n", md(windowText(c.Window)))
+	if c.Focus != "" {
+		fmt.Fprintf(&b, "| Focus | `%s` |\n", strings.ReplaceAll(c.Focus, "`", "'"))
+	}
+	fmt.Fprintf(&b, "| Headline | %s |\n", md(c.Headline.Subset+", "+subsetText(c, c.Headline.Subset)))
+	fmt.Fprintf(&b, "| Counts | %s |\n", md(identityText(r)))
+	fmt.Fprintf(&b, "| Lines | %s |\n", md(linesText(r)))
+
+	b.WriteString("\n## Findings\n\n")
+	for _, f := range c.Findings {
+		fmt.Fprintf(&b, "- %s (%s)\n", md(findingText(r, c, f)), strings.Join(f.Evidence, ", "))
+	}
+
+	b.WriteString("\n## Comparison\n\nThe same clock interval on each date.\n\n")
+	for i, row := range c.comparisonRows(r) {
+		cells := make([]string, len(row))
+		for j, cell := range row {
+			cells[j] = md(cell)
+		}
+		b.WriteString("| " + strings.Join(cells, " | ") + " |\n")
+		if i == 0 {
+			b.WriteString(strings.Repeat("|---", len(row)) + "|\n")
+		}
+	}
+	if labels := c.columnLabels(); len(labels) > 0 {
+		b.WriteString("\n")
+		for _, l := range labels {
+			b.WriteString("- " + md(l) + "\n")
+		}
+	}
+
+	if len(c.Breakdown) > 0 || c.unlisted(r) > 0 {
+		b.WriteString("\n## Other operations in the window\n\n")
+		for _, row := range c.breakdownRows(r) {
+			fmt.Fprintf(&b, "- %s: %s\n", md(row[0]), md(row[1]))
+		}
+		if n := c.unlisted(r); n > 0 {
+			b.WriteString("- " + md(unlistedText(n)) + "\n")
+		}
+	}
+
+	b.WriteString("\n## Authorization\n\n" + md(authorizationText(r, c)) + "\n")
+	b.WriteString("\n## Exposure\n\n" + md(exposureText(r, c)) + "\n")
+	b.WriteString("\n## Unknowns\n\n")
+	for _, u := range c.Unknowns {
+		b.WriteString("- " + md(unknownText(r, c, u)) + "\n")
+	}
+	b.WriteString("\n## Watch for this again\n\n```text\n")
+	c.writeWatch(&b, r)
+	b.WriteString("```\n")
+	if r.err != nil {
+		return "", r.err
+	}
+	return b.String(), nil
+}
+
+// Briefing is three sentences for someone outside engineering: the observed
+// change, its limits and the next step. It holds no internal IDs and lists
+// no tenants.
+func (c *Case) Briefing() (string, error) {
+	r := newReader(c)
+	head := c.Headline.Subset
+	n := r.fact(head, MetricSuccessful)
+	observed := r.fact(windowSubset, MetricPriorWindowsObserved).int()
+	compared := c.Headline.Operation
+	if head == windowSubset {
+		compared = head
+	}
+	prior := r.fact(compared, MetricPriorSuccessful)
+	successful := count(n.int(), n.Unit, "successful")
+	op := ""
+	if s, ok := c.subset(head); ok && s.Selector.Operation != "" {
+		op = " for " + s.Selector.Operation
+	}
+	unique := r.uniqueIDs()
+	days := plural(observed, "earlier day", "earlier days")
+
+	var change string
+	switch {
+	case !n.known():
+		change = "Our logs hold nothing from " + windowText(c.Window) + "."
+	case r.focusAbsent():
+		change = "Our logs hold no " + manyOf(n.Unit) + op + " on any date in the export."
+	case n.int() == 0:
+		change = "Our logs show no successful " + manyOf(n.Unit) + op + " from " + windowText(c.Window) + "."
+	default:
+		first := time.UnixMilli(r.fact(head, MetricFirstSuccess).int()).UTC().Truncate(time.Minute)
+		last := time.UnixMilli(r.fact(head, MetricLastSuccess).int()).UTC()
+		if !last.Equal(last.Truncate(time.Minute)) {
+			last = last.Truncate(time.Minute).Add(time.Minute)
+		}
+		if !last.After(first) {
+			last = first.Add(time.Minute)
+		}
+		span := "From " + first.Format("15:04") + " to " + last.Format("15:04") + " UTC"
+		switch {
+		case !prior.known():
+			change = span + ", our logs show " + successful + op + ", and we have no earlier days to compare."
+		case c.Headline.Kind == HeadlineObservedCounts && r.fullyObserved() >= MinPriorWindows:
+			change = "Our logs show " + successful + " " + strings.ToLower(span[:1]) + span[1:] + ", all for operations seen at this time before."
+		case r.fullyObserved() < MinPriorWindows:
+			change = span + ", our logs show " + successful + op + ", with only " + days + " to compare."
+		case prior.int() == 0:
+			change = span + ", our logs show " + successful + op + ", and none at this time on " + days + "."
+		default:
+			change = span + ", our logs show " + successful + op + fmt.Sprintf(", and %d at this time on %s.", prior.int(), days)
+		}
+	}
+
+	var limits string
+	tenants := r.fact(head, MetricDistinctTenants)
+	switch {
+	case n.int() == 0:
+		limits = "This covers only the logs we have, and they may not hold every request."
+	case tenants.known() && !unique:
+		limits = fmt.Sprintf("They involve %s, but some lines may repeat a request, and returned records and approval are unknown.",
+			plural(tenants.int(), "customer account", "customer accounts"))
+	case tenants.known():
+		limits = fmt.Sprintf("They involve %s, but the logs cannot show which records left or whether anyone approved them.",
+			plural(tenants.int(), "customer account", "customer accounts"))
+	case !unique:
+		limits = "The logs cannot show which customers or records, some lines may repeat a request, and approval is unknown."
+	default:
+		limits = "The logs cannot show which customers, which records or whether anyone approved the requests."
+	}
+
+	who := c.NextAction.Who
+	if who == "" {
+		who = "We"
+	}
+	var next string
+	switch c.NextAction.Code {
+	case ActionReconcile:
+		next = who + " will preserve the logs and ask the credential's owner to check these requests against its job history."
+	case ActionAskOwner:
+		next = who + " will preserve the logs and ask the credential's owner to check its job history for that time."
+	case ActionCheckSchedule:
+		next = who + " will preserve the logs and ask the team that runs scheduled jobs to check that time."
+	case ActionCheckFocus:
+		next = who + " will check the name of the operation and run the check again."
+	case ActionMoreHistory:
+		next = who + " will export logs from earlier days and run the comparison again."
+	case ActionCheckExport:
+		next = who + " will check that the log export covers this time and run the check again."
+	default:
+		next = who + " will keep the logs with this review."
+	}
+	if r.err != nil {
+		return "", r.err
+	}
+	return change + " " + limits + " " + next, nil
+}
+
+// identityText says what one count means under the identity rule.
+func identityText(r *reader) string {
+	if r.uniqueIDs() {
+		return "requests: the request IDs are confirmed unique"
+	}
+	text := "completion lines: request IDs are not confirmed unique, so each line counts once"
+	if o := r.snapshotFact(MetricPossibleOverlaps); o.int() > 0 {
+		text += fmt.Sprintf("; %s on more than one line", plural(o.int(), "request ID appears", "request IDs appear"))
+	}
+	return text
+}
+
+// linesText is the reader's account of the export's lines.
+func linesText(r *reader) string {
+	v := func(m Metric) int64 { return r.snapshotFact(m).int() }
+	return fmt.Sprintf("%d in the export: %d completion lines, %d accepted, %d ignored, %d rejected, %d duplicate, %d conflicting",
+		v(MetricLines), v(MetricCompletions), v(MetricAccepted), v(MetricIgnored), v(MetricRejected),
+		v(MetricDuplicates), v(MetricConflicts))
+}
+
+// comparisonRows are the header and one row per date, oldest first. The
+// headline subset has a column, and so does its operation from any
+// credential when the headline names a credential.
+func (c *Case) comparisonRows(r *reader) [][]string {
+	refs := c.comparedSubsets()
+	header := append([]string{"Date", "Observations", "Successful"}, refs...)
+	rows := [][]string{header}
+	cell := func(f Fact) string {
+		switch {
+		case !f.known():
+			return "not observed"
+		case f.Coverage == CoveragePartial:
+			return fmt.Sprintf("%d partly", f.int())
+		}
+		return fmt.Sprint(f.int())
+	}
+	for k := PriorDays; k >= 0; k-- {
+		date := dateOf(c.Window.Prior(k).From)
+		get := func(ref string, m Metric) Fact { return r.prior(ref, m, k) }
+		if k == 0 {
+			date += " (case)"
+			get = func(ref string, m Metric) Fact { return r.fact(ref, m) }
+		}
+		row := []string{date, cell(get(windowSubset, MetricObservations)), cell(get(windowSubset, MetricSuccessful))}
+		for _, ref := range refs {
+			row = append(row, cell(get(ref, MetricSuccessful)))
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+// comparedSubsets are the subsets with a column in the comparison.
+func (c *Case) comparedSubsets() []string {
+	if c.Headline.Subset == windowSubset {
+		return nil
+	}
+	refs := []string{c.Headline.Subset}
+	if c.Headline.Operation != c.Headline.Subset {
+		refs = append(refs, c.Headline.Operation)
+	}
+	return refs
+}
+
+// columnLabels name what each subset column counts.
+func (c *Case) columnLabels() []string {
+	var out []string
+	for _, ref := range c.comparedSubsets() {
+		label := ref + ": " + subsetText(c, ref)
+		if s, _ := c.subset(ref); s.Selector.Credential == "" && ref == c.Headline.Operation && ref != c.Headline.Subset {
+			label += ", any credential"
+		}
+		out = append(out, label)
+	}
+	return out
+}
+
+func (c *Case) breakdownRows(r *reader) [][2]string {
+	var rows [][2]string
+	for _, ref := range c.Breakdown {
+		n := r.fact(ref, MetricSuccessful)
+		prior := r.fact(ref, MetricPriorSuccessful)
+		text := subsetText(c, ref) + ": " + count(n.int(), n.Unit, "successful")
+		if prior.known() {
+			text += fmt.Sprintf(", %d in the observed prior windows", prior.int())
+		}
+		rows = append(rows, [2]string{ref, text})
+	}
+	return rows
+}
+
+// unlisted is how many operations with successful completions the case
+// lists neither in the headline nor in the breakdown.
+func (c *Case) unlisted(r *reader) int64 {
+	listed := int64(len(c.Breakdown))
+	if c.Headline.Subset != windowSubset && r.fact(c.Headline.Subset, MetricSuccessful).int() > 0 {
+		listed++
+	}
+	return max(r.fact(windowSubset, MetricDistinctOperations).int()-listed, 0)
+}
+
+func unlistedText(n int64) string {
+	return plural(n, "more operation is", "more operations are") + " not listed."
+}
+
+func scopeText(s Scope) string {
+	parts := []string{s.Source}
+	if s.Service != "" && s.Service != s.Source {
+		parts = append(parts, s.Service)
+	}
+	if s.Environment != "" {
+		parts = append(parts, s.Environment)
+	}
+	return strings.Join(parts, " · ")
+}
+
+func subsetText(c *Case, ref string) string {
+	s, ok := c.subset(ref)
+	if !ok {
+		return ref
+	}
+	var parts []string
+	if s.Selector.Operation != "" {
+		parts = append(parts, s.Selector.Operation)
+	}
+	if s.Selector.Credential != "" {
+		parts = append(parts, "credential "+s.Selector.Credential)
+	}
+	if s.Selector.Tenant != "" {
+		parts = append(parts, "tenant "+s.Selector.Tenant)
+	}
+	if s.Selector.Region != "" {
+		parts = append(parts, "region "+s.Selector.Region)
+	}
+	if len(parts) == 0 {
+		return "every completion in the window"
+	}
+	return strings.Join(parts, ", ")
+}
+
+var mdEscaper = strings.NewReplacer(`\`, `\\`, "`", "\\`", `*`, `\*`, `_`, `\_`, `[`, `\[`, `]`, `\]`,
+	`<`, `&lt;`, `>`, `&gt;`, `|`, `\|`, `#`, `\#`)
+
+func md(s string) string { return mdEscaper.Replace(s) }
+
+type jsonInterval struct {
+	From time.Time `json:"from"`
+	To   time.Time `json:"to"`
+}
+
+func jsonWindow(w Interval) *jsonInterval {
+	if w.From.IsZero() {
+		return nil
+	}
+	return &jsonInterval{From: w.From.UTC(), To: w.To.UTC()}
+}
+
+type jsonSelector struct {
+	Window     *jsonInterval `json:"window"`
+	Operation  string        `json:"operation,omitempty"`
+	Credential string        `json:"credential_ref,omitempty"`
+	Tenant     string        `json:"tenant_ref,omitempty"`
+	Region     string        `json:"region,omitempty"`
+}
+
+type jsonText struct {
+	Code     string   `json:"code"`
+	Subset   string   `json:"subset,omitempty"`
+	Text     string   `json:"text"`
+	Evidence []string `json:"evidence"`
+}
+
+type jsonCase struct {
+	Case     string `json:"case"`
+	Snapshot int64  `json:"snapshot"`
+	Scope    struct {
+		Source      string `json:"source"`
+		Service     string `json:"service"`
+		Environment string `json:"environment"`
+	} `json:"scope"`
+	Window   *jsonInterval `json:"window"`
+	Focus    *string       `json:"focus"`
+	Identity struct {
+		RequestIDsUnique bool   `json:"request_ids_unique"`
+		Unit             Unit   `json:"unit"`
+		Text             string `json:"text"`
+	} `json:"identity"`
+	Headline struct {
+		Kind      HeadlineKind `json:"kind"`
+		Subset    string       `json:"subset"`
+		Operation string       `json:"operation_subset,omitempty"`
+		Novel     bool         `json:"novel"`
+		Text      string       `json:"text"`
+	} `json:"headline"`
+	Summary       Summary    `json:"summary"`
+	Findings      []jsonText `json:"findings"`
+	Authorization struct {
+		Conclusion string `json:"conclusion"`
+		Assessment string `json:"assessment"`
+		Subset     string `json:"subset"`
+		Matched    *int64 `json:"matched"`
+		Unmatched  *int64 `json:"unmatched"`
+		Unknown    *int64 `json:"unknown"`
+		Receipts   string `json:"receipts"`
+		Text       string `json:"text"`
+	} `json:"authorization"`
+	Exposure struct {
+		Status          ExposureStatus `json:"status"`
+		Subset          string         `json:"subset"`
+		Rows            *int64         `json:"rows"`
+		DistinctRecords *int64         `json:"distinct_records"`
+		Text            string         `json:"text"`
+	} `json:"exposure"`
+	Tenants *struct {
+		Subset string   `json:"subset"`
+		Listed []string `json:"listed"`
+		More   int64    `json:"more"`
+	} `json:"tenants"`
+	Unknowns   []jsonText `json:"unknowns"`
+	NextAction struct {
+		Who      string   `json:"who"`
+		Code     string   `json:"code"`
+		Text     string   `json:"text"`
+		Evidence []string `json:"evidence"`
+	} `json:"next_action"`
+	Briefing  string       `json:"briefing"`
+	Subsets   []jsonSubset `json:"subsets"`
+	Breakdown []string     `json:"breakdown"`
+	Unlisted  int64        `json:"unlisted_operations"`
+	Watch     *jsonWatch   `json:"watch"`
+	Facts     []jsonFact   `json:"facts"`
+}
+
+type jsonSubset struct {
+	Ref      string       `json:"ref"`
+	Selector jsonSelector `json:"selector"`
+}
+
+type jsonWatch struct {
+	Rule struct {
+		Operation  string `json:"operation"`
+		Credential string `json:"credential_ref,omitempty"`
+		RouteOnly  bool   `json:"route_only"`
+		Outcome    string `json:"outcome"`
+	} `json:"rule"`
+	Subset string    `json:"subset"`
+	Mode   WatchMode `json:"mode"`
+	Text   string    `json:"text"`
+}
+
+type jsonFact struct {
+	ID       string        `json:"id"`
+	Snapshot int64         `json:"snapshot"`
+	Subset   string        `json:"subset,omitempty"`
+	Metric   Metric        `json:"metric"`
+	Unit     Unit          `json:"unit"`
+	Window   *jsonInterval `json:"window"`
+	Coverage Coverage      `json:"coverage"`
+	Value    *int64        `json:"value"`
+}
+
+// JSON renders the case for machines. Its summary object holds the key
+// numbers; facts hold every number with its binding.
+func (c *Case) JSON() ([]byte, error) {
+	r := newReader(c)
+	var j jsonCase
+	j.Case, j.Snapshot = c.ID, c.Snapshot
+	j.Scope.Source, j.Scope.Service, j.Scope.Environment = c.Scope.Source, c.Scope.Service, c.Scope.Environment
+	j.Window = jsonWindow(c.Window)
+	if c.Focus != "" {
+		focus := c.Focus
+		j.Focus = &focus
+	}
+	j.Identity.RequestIDsUnique = r.uniqueIDs()
+	j.Identity.Unit = r.fact(windowSubset, MetricSuccessful).Unit
+	j.Identity.Text = identityText(r)
+	j.Headline.Kind, j.Headline.Subset, j.Headline.Novel = c.Headline.Kind, c.Headline.Subset, c.Headline.Novel
+	j.Headline.Operation = c.Headline.Operation
+	j.Headline.Text = headlineText(r, c)
+	j.Summary = c.summary(r)
+	j.Findings = []jsonText{}
+	for _, f := range c.Findings {
+		j.Findings = append(j.Findings, jsonText{Code: f.Template, Subset: f.Subset, Text: findingText(r, c, f), Evidence: f.Evidence})
+	}
+	a := c.Authorization
+	j.Authorization.Conclusion, j.Authorization.Assessment, j.Authorization.Subset = a.Conclusion, a.Assessment, a.Subset
+	j.Authorization.Matched = r.lookupID(a.Matched).Value
+	j.Authorization.Unmatched = r.lookupID(a.Unmatched).Value
+	j.Authorization.Unknown = r.lookupID(a.Unknown).Value
+	j.Authorization.Receipts = "none"
+	j.Authorization.Text = authorizationText(r, c)
+	e := c.Exposure
+	j.Exposure.Status, j.Exposure.Subset = e.Status, e.Subset
+	j.Exposure.Rows, j.Exposure.DistinctRecords = r.lookupID(e.Rows).Value, r.lookupID(e.Records).Value
+	j.Exposure.Text = exposureText(r, c)
+	if len(c.Tenants) > 0 {
+		total := r.fact(c.Headline.Subset, MetricDistinctTenants).int()
+		j.Tenants = &struct {
+			Subset string   `json:"subset"`
+			Listed []string `json:"listed"`
+			More   int64    `json:"more"`
+		}{Subset: c.Headline.Subset, Listed: c.Tenants, More: max(total-int64(len(c.Tenants)), 0)}
+	}
+	j.Unknowns = []jsonText{}
+	for _, u := range c.Unknowns {
+		j.Unknowns = append(j.Unknowns, jsonText{Code: u.Code, Text: unknownText(r, c, u), Evidence: nonNil(u.Evidence)})
+	}
+	j.NextAction.Who, j.NextAction.Code = c.NextAction.who(), c.NextAction.Code
+	j.NextAction.Text, j.NextAction.Evidence = actionText(r, c, c.NextAction), nonNil(c.NextAction.Evidence)
+	briefing, err := c.Briefing()
+	if err != nil {
+		return nil, err
+	}
+	j.Briefing = briefing
+	for _, s := range c.Subsets {
+		j.Subsets = append(j.Subsets, jsonSubset{Ref: s.Ref, Selector: jsonSelector{
+			Window: jsonWindow(s.Selector.Window), Operation: s.Selector.Operation, Credential: s.Selector.Credential,
+			Tenant: s.Selector.Tenant, Region: s.Selector.Region}})
+	}
+	j.Breakdown = nonNil(c.Breakdown)
+	j.Unlisted = c.unlisted(r)
+	if w := c.Watch; w != nil {
+		j.Watch = &jsonWatch{Subset: w.Subset, Mode: w.Mode}
+		j.Watch.Rule.Operation, j.Watch.Rule.Credential = w.Rule.Operation, w.Rule.Credential
+		j.Watch.Rule.RouteOnly, j.Watch.Rule.Outcome = w.Rule.RouteOnly(), string(w.Rule.Outcome)
+	}
+	var wb strings.Builder
+	c.writeWatch(&wb, r)
+	if j.Watch != nil {
+		j.Watch.Text = wb.String()
+	}
+	for _, f := range c.Facts {
+		j.Facts = append(j.Facts, jsonFact{ID: f.ID, Snapshot: f.Snapshot, Subset: f.Subset, Metric: f.Metric, Unit: f.Unit,
+			Window: jsonWindow(f.Window), Coverage: f.Coverage, Value: f.Value})
+	}
+	if r.err != nil {
+		return nil, r.err
+	}
+	return json.MarshalIndent(j, "", "  ")
+}
+
+func nonNil(s []string) []string {
+	if s == nil {
+		return []string{}
+	}
+	return s
+}

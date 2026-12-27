@@ -42,9 +42,11 @@ type Observation struct {
 	// RequestID is the producer's ID for the request. It is empty when the
 	// source has none.
 	RequestID string
-	// IDScope is the boundary inside which RequestID is unique, such as a
-	// Machine instance. Without a RequestID it identifies the import and
-	// the line position instead, so an exact file repeats exactly.
+	// IDScope is the boundary inside which RequestID is unique. It is empty
+	// when the mapping confirms that IDs are unique across the source.
+	// Without a RequestID, or when the mapping does not confirm that IDs
+	// are unique, it identifies the import and the line position instead,
+	// so an exact file repeats exactly and every line counts.
 	IDScope string
 
 	// Operation is the method and the route template, such as
