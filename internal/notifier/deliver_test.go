@@ -432,7 +432,7 @@ func TestDeliverWithoutConnectedConnector(t *testing.T) {
 // gatewayURL returns the stand-in's base URL from the resolver.
 func (h *harness) gatewayURL(t *testing.T) string {
 	t.Helper()
-	l, _ := h.resolver.Find(context.Background(), "box")
+	l, _ := h.resolver.Find(context.Background(), "resend")
 	base, _, _ := strings.Cut(l.Connector.GatewayBaseURL, "/v1/gateway/")
 	return base
 }

@@ -46,13 +46,14 @@ var (
 )
 
 // notifierStub is the notifier Sprite. respond answers the nth page,
-// counting from 1. Every export is accepted by Box.
+// counting from 1. Resend accepts every export.
 type notifierStub struct {
-	mu       sync.Mutex
-	keys     []string
-	messages []notify.Message
-	exports  []map[string]string
-	respond  func(call int, w http.ResponseWriter, r *http.Request)
+	mu         sync.Mutex
+	keys       []string
+	messages   []notify.Message
+	exportKeys []string
+	exports    []map[string]string
+	respond    func(call int, w http.ResponseWriter, r *http.Request)
 }
 
 func (n *notifierStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -60,9 +61,10 @@ func (n *notifierStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		var e map[string]string
 		json.NewDecoder(r.Body).Decode(&e)
 		n.mu.Lock()
+		n.exportKeys = append(n.exportKeys, r.Header.Get("Idempotency-Key"))
 		n.exports = append(n.exports, e)
 		n.mu.Unlock()
-		w.Write([]byte(`{"status": "accepted", "provider": "box", "provider_ref": "1234567"}`))
+		w.Write([]byte(`{"status": "accepted", "provider": "resend", "provider_ref": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c"}`))
 		return
 	}
 	var m notify.Message
@@ -81,10 +83,10 @@ func (n *notifierStub) calls() ([]string, []notify.Message) {
 	return slices.Clone(n.keys), slices.Clone(n.messages)
 }
 
-func (n *notifierStub) exported() []map[string]string {
+func (n *notifierStub) exported() ([]string, []map[string]string) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	return slices.Clone(n.exports)
+	return slices.Clone(n.exportKeys), slices.Clone(n.exports)
 }
 
 func accept(w http.ResponseWriter) {

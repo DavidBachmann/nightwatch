@@ -73,8 +73,8 @@ func TestLoadExample(t *testing.T) {
 	if string(cfg.Grant.Key) != grantSecret || cfg.Operator.Token != operatorSecret || cfg.Operator.ListenAddr != ":8081" {
 		t.Errorf("grant and operator = %s %s, want the keys from the environment", cfg.Grant, cfg.Operator)
 	}
-	if cfg.Notifier.Export != ExportBox {
-		t.Errorf("notifier.export = %q, want box", cfg.Notifier.Export)
+	if cfg.Notifier.Export != ExportEmail {
+		t.Errorf("notifier.export = %q, want email", cfg.Notifier.Export)
 	}
 }
 
@@ -178,7 +178,7 @@ func TestParseRejects(t *testing.T) {
 			}),
 			want: []string{
 				"dispatch_interval must be positive",
-				`notifier.export must be empty or "box"`,
+				`notifier.export must be empty or "email"`,
 				"investigator.url must not contain a query or a fragment",
 				"investigator.token_env is required",
 				"investigator.deadline must be between 1s and 5m0s",

@@ -291,8 +291,8 @@ func TestResolveReasonValidation(t *testing.T) {
 	}
 }
 
-func TestExportQueuedOnResolveOnlyWithBox(t *testing.T) {
-	for _, export := range []string{"", config.ExportBox} {
+func TestExportQueuedOnResolveOnlyWithEmail(t *testing.T) {
+	for _, export := range []string{"", config.ExportEmail} {
 		t.Run("export="+export, func(t *testing.T) {
 			h := reportedCase(t, false, func(c *config.Config) { c.Notifier.Export = export })
 			h.clock.Advance(time.Minute)
@@ -306,22 +306,28 @@ func TestExportQueuedOnResolveOnlyWithBox(t *testing.T) {
 			if status != http.StatusOK {
 				t.Fatalf("resolve = %d %s", status, body)
 			}
+			resolvedAt := h.clock.Now()
 			h.w.deliverDue(ctx)
 
 			ds := h.deliveries()
-			exports := h.notifier.exported()
+			keys, exports := h.notifier.exported()
 			if export == "" {
 				if len(ds) != 2 || len(exports) != 0 {
-					t.Errorf("deliveries %d, exports %d; want no export without box", len(ds), len(exports))
+					t.Errorf("deliveries %d, exports %d; want no export without email", len(ds), len(exports))
 				}
 				return
 			}
-			if len(ds) != 3 || ds[2].Kind != cases.KindExport || ds[2].Destination != "box" || ds[2].UpdateNo != 3 ||
-				ds[2].Status != cases.DeliveryAccepted || ds[2].ProviderRef != "1234567" {
-				t.Fatalf("export delivery = %+v", ds[len(ds)-1])
+			d := ds[len(ds)-1]
+			if len(ds) != 3 || d.Kind != cases.KindExport || d.Destination != "email" || d.UpdateNo != 3 ||
+				d.Status != cases.DeliveryAccepted || d.Provider != "resend" || d.ProviderRef != "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" {
+				t.Fatalf("export delivery = %+v", d)
 			}
-			if len(exports) != 1 || exports[0]["case_id"] != "NW-42" || exports[0]["file_name"] != "NW-42.md" ||
-				exports[0]["content_type"] != "text/markdown; charset=utf-8" {
+			if len(keys) != 1 || keys[0] != d.Key() || !strings.HasSuffix(keys[0], "/NW-42/3/email") {
+				t.Errorf("export keys = %q, want the delivery key %q", keys, d.Key())
+			}
+			if len(exports) != 1 || len(exports[0]) != 4 || exports[0]["case_id"] != "NW-42" ||
+				exports[0]["resolved_at"] != resolvedAt.UTC().Format(time.RFC3339Nano) ||
+				exports[0]["case_link"] != h.cfg.Notifier.CaseLinkBase+"/NW-42" {
 				t.Fatalf("exports = %v", exports)
 			}
 			md, err := base64.StdEncoding.DecodeString(exports[0]["content_base64"])

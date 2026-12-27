@@ -66,7 +66,7 @@ flowchart TD
     V -- "fails, or the model is down" --> D["Rule-based report"]
     D --> U
     U --> H["A human acknowledges<br/>and decides what to do"]
-    H --> X["Resolved: the case file<br/>goes to Box"]
+    H --> X["Resolved: the case file<br/>goes to the owner by email"]
     X --> A
 ```
 

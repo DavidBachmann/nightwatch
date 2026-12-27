@@ -69,7 +69,6 @@ func investigatorWorld() *spriteWorld {
 		res: fakeResolver{lookups: map[string]connector.Lookup{
 			"openrouter": lookup("openrouter", connector.MatchConnected, gateway),
 			"slack_bot":  lookup("slack_bot", connector.MatchRestricted, ""),
-			"box":        lookup("box", connector.MatchAvailable, ""),
 		}},
 		gw: &fakeGateway{prefix: "/api/v1", connections: []map[string]string{
 			gatewayEntry("openrouter", "conn_1"), gatewayEntry("fly", "conn_fly"),
@@ -100,11 +99,10 @@ func TestInvestigatorPass(t *testing.T) {
 		"evidence route":       Pass,
 		"evidence health":      Pass,
 		"no slack_bot access":  Pass,
-		"no box access":        Pass,
 		"no resend access":     Pass,
 	})
-	if r.Failed() || len(r.Checks) != 9 {
-		t.Errorf("report = %+v, want 9 passing checks", r.Checks)
+	if r.Failed() || len(r.Checks) != 8 {
+		t.Errorf("report = %+v, want 8 passing checks", r.Checks)
 	}
 	if c := byName(t, r)["no resend access"]; !strings.Contains(c.Detail, "matches no connector") {
 		t.Errorf("no resend access detail = %q", c.Detail)
@@ -135,7 +133,7 @@ func TestInvestigatorAllowList(t *testing.T) {
 		w := investigatorWorld()
 		w.gw.listStatus = http.StatusNotFound
 		r := w.run(t, RoleInvestigator, nil)
-		wantStatus(t, r, map[string]Status{"connector allow list": Fail, "no resend access": Warn, "no box access": Pass})
+		wantStatus(t, r, map[string]Status{"connector allow list": Fail, "no resend access": Warn, "no slack_bot access": Pass})
 		if c := byName(t, r)["connector allow list"]; !strings.Contains(c.Detail, "isolation is unproven") {
 			t.Errorf("detail = %q", c.Detail)
 		}
@@ -233,7 +231,7 @@ func TestInvestigatorModelConnector(t *testing.T) {
 }
 
 func TestInvestigatorForbiddenConnectors(t *testing.T) {
-	for _, query := range []string{"slack_bot", "box", "resend"} {
+	for _, query := range []string{"slack_bot", "resend"} {
 		t.Run(query, func(t *testing.T) {
 			w := investigatorWorld()
 			w.res.lookups[query] = lookup(query, connector.MatchConnected, "http://sprite.internal/v1/gateway/"+query+"/c")
@@ -252,10 +250,9 @@ func TestInvestigatorLookupError(t *testing.T) {
 	wantStatus(t, r, map[string]Status{
 		"model connector":     Fail,
 		"no slack_bot access": Fail,
-		"no box access":       Fail,
 		"no resend access":    Fail,
 	})
-	if c := byName(t, r)["no box access"]; !strings.Contains(c.NextStep, "inside the Sprite") {
+	if c := byName(t, r)["no slack_bot access"]; !strings.Contains(c.NextStep, "inside the Sprite") {
 		t.Errorf("next step = %q", c.NextStep)
 	}
 }
@@ -304,17 +301,16 @@ func TestPublicWakeKey(t *testing.T) {
 }
 
 // notifierWorld is a healthy notifier Sprite for the example config, which
-// pages by email through Resend and files case records in Box.
+// sends pages and case files by email through Resend.
 func notifierWorld() *spriteWorld {
 	w := &spriteWorld{
 		res: fakeResolver{lookups: map[string]connector.Lookup{
 			"resend":     lookup("resend", connector.MatchConnected, "http://sprite.internal/v1/gateway/resend/c2"),
-			"box":        lookup("box", connector.MatchConnected, "http://sprite.internal/v1/gateway/box/c3"),
 			"openrouter": lookup("openrouter", connector.MatchRestricted, ""),
 			"fly":        lookup("fly", connector.MatchRestricted, ""),
 			"slack_bot":  lookup("slack_bot", connector.MatchAvailable, ""),
 		}},
-		gw: &fakeGateway{connections: []map[string]string{gatewayEntry("resend", "c2"), gatewayEntry("box", "c3")}},
+		gw: &fakeGateway{connections: []map[string]string{gatewayEntry("resend", "c2")}},
 	}
 	w.h = &fakeHTTP{hosts: map[string]http.HandlerFunc{"sprite.internal": w.gw.handler}}
 	return w
@@ -328,7 +324,6 @@ func TestNotifierPass(t *testing.T) {
 	wantStatus(t, r, map[string]Status{
 		"wake key":             Pass,
 		"resend connector":     Pass,
-		"box connector":        Pass,
 		"slack connector":      "",
 		"connector allow list": Pass,
 		"no openrouter access": Pass,
@@ -337,8 +332,8 @@ func TestNotifierPass(t *testing.T) {
 		"no slack_bot access":  Pass,
 		"no evidence route":    Pass,
 	})
-	if r.Failed() || len(r.Checks) != 9 {
-		t.Errorf("report = %+v, want 9 passing checks", r.Checks)
+	if r.Failed() || len(r.Checks) != 8 {
+		t.Errorf("report = %+v, want 8 passing checks", r.Checks)
 	}
 }
 
@@ -357,10 +352,12 @@ func TestNotifierAllowListFollowsConfig(t *testing.T) {
 		r := w.run(t, RoleNotifier, nil)
 		wantStatus(t, r, map[string]Status{"connector allow list": Fail, "no slack_bot access": Fail})
 	})
-	t.Run("box without a box section", func(t *testing.T) {
+	t.Run("resend without a resend section", func(t *testing.T) {
 		w := notifierWorld()
-		r := w.run(t, RoleNotifier, map[string]any{"box": nil})
-		wantStatus(t, r, map[string]Status{"box connector": "", "connector allow list": Fail, "no box access": Fail})
+		w.res.lookups["slack_bot"] = lookup("slack_bot", connector.MatchConnected, "http://sprite.internal/v1/gateway/slack_bot/c1")
+		w.gw.connections = append(w.gw.connections, gatewayEntry("slack_bot", "c1"))
+		r := w.run(t, RoleNotifier, map[string]any{"resend": nil, "primary": "slack", "slack": slackSection})
+		wantStatus(t, r, map[string]Status{"resend connector": "", "slack connector": Pass, "connector allow list": Fail, "no resend access": Fail})
 	})
 	t.Run("a model connector", func(t *testing.T) {
 		w := notifierWorld()

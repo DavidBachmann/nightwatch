@@ -32,7 +32,7 @@
     "retry_base": "2s",
     "retry_cap": "60s",
     "max_attempts": 10,
-    "export": "box"
+    "export": "email"
   },
   "investigator": {
     "url": "https://nightwatch-investigator.example",

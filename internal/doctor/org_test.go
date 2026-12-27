@@ -21,14 +21,13 @@ func labels(l ...string) map[string]any { return map[string]any{"sprite_labels":
 func prefix(p string) map[string]any { return map[string]any{"name_prefix": p} }
 
 // healthyOrg matches the design and the example notifier config, which
-// uses Resend and Box. Four more connectors belong to another team, one of
-// them a second Resend connector.
+// uses Resend. Four more connectors belong to another team, one of them a
+// second Resend connector.
 func healthyOrg() []map[string]any {
 	return []map[string]any{
 		conn("conn_fly", "fly", labels(LabelInvestigator)),
 		conn("conn_or", "openrouter", labels(LabelInvestigator)),
 		conn("conn_resend", "resend", labels(LabelNotifier)),
-		conn("conn_box", "box", labels(LabelNotifier)),
 		conn("conn_anthropic", "anthropic", labels("other-team")),
 		conn("conn_resend2", "resend", labels("other-team")),
 		conn("conn_custom", "custom_api", labels("other-team")),
@@ -88,7 +87,6 @@ func TestOrgPass(t *testing.T) {
 		"connector fly conn_fly":                    Pass,
 		"connector openrouter conn_or":              Pass,
 		"connector resend conn_resend":              Pass,
-		"connector box conn_box":                    Pass,
 		"connector anthropic conn_anthropic":        "",
 		"connector resend conn_resend2":             "",
 		"connector custom_api conn_custom":          "",
@@ -97,10 +95,9 @@ func TestOrgPass(t *testing.T) {
 		"fly private network":                       "",
 		"model connector":                           "",
 		"resend connector":                          "",
-		"box connector":                             "",
 		"connector anthropic conn_anthropic prefix": "",
 	})
-	if r.Failed() || len(r.Checks) != 5 {
+	if r.Failed() || len(r.Checks) != 4 {
 		t.Errorf("report = %+v", r.Checks)
 	}
 	if req := h.requests()[0]; req.Header.Get("Sprites-Api-Version") != "2026-12-01" {
@@ -161,12 +158,12 @@ func TestOrgOwnPolicies(t *testing.T) {
 			"connector resend conn_resend", Fail, `"nw-investigator", which must be exactly "nw-notifier"`, "",
 		},
 		"a label and an unrelated prefix": {
-			conn("conn_box", "box", map[string]any{"name_prefix": "zz-", "sprite_labels": []string{LabelNotifier}}),
-			"connector box conn_box", Fail, `"zz-"`, "",
+			conn("conn_resend", "resend", map[string]any{"name_prefix": "zz-", "sprite_labels": []string{LabelNotifier}}),
+			"connector resend conn_resend", Fail, `"zz-"`, "",
 		},
 		"a label and the exact prefix": {
-			conn("conn_box", "box", map[string]any{"name_prefix": "nw-notifier", "sprite_labels": []string{LabelNotifier}}),
-			"connector box conn_box", Fail, "must be exactly", "",
+			conn("conn_resend", "resend", map[string]any{"name_prefix": "nw-notifier", "sprite_labels": []string{LabelNotifier}}),
+			"connector resend conn_resend", Fail, "must be exactly", "",
 		},
 		"a manage link": {
 			withManageURL(conn("conn_resend", "resend", prefix("nw-")), "https://sprites.dev/connectors/conn_resend"),
@@ -189,8 +186,8 @@ func TestOrgOwnPolicies(t *testing.T) {
 			"connector openrouter conn_or", Fail, "2 Sprites may use it", "no other Sprite name starts with",
 		},
 		"no Sprite count": {
-			withCount(conn("conn_box", "box", labels(LabelNotifier)), nil),
-			"connector box conn_box", Fail, "did not say how many", "",
+			withCount(conn("conn_resend", "resend", labels(LabelNotifier)), nil),
+			"connector resend conn_resend", Fail, "did not say how many", "",
 		},
 		"custom api model": {
 			conn("conn_custom", "custom_api", labels(LabelInvestigator)),
@@ -230,7 +227,8 @@ func TestOrgUnusedConnectorsThatAdmitUs(t *testing.T) {
 		"a Nightwatch label":            {conn("conn_gh", "github", labels(LabelInvestigator)), nil, "connector github conn_gh"},
 		"a prefix of both Sprite names": {conn("conn_gh", "github", prefix("nw-")), nil, "connector github conn_gh"},
 		"slack without a slack section": {conn("conn_slack", "slack_bot", prefix("nw-notifier")), nil, "connector slack_bot conn_slack"},
-		"box without a box section":     {conn("conn_box", "box", labels(LabelNotifier)), map[string]any{"box": nil}, "connector box conn_box"},
+		"resend without a resend section": {conn("conn_resend", "resend", labels(LabelNotifier)),
+			map[string]any{"resend": nil, "primary": "slack", "slack": slackSection}, "connector resend conn_resend"},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -291,12 +289,12 @@ func TestOrgFollowsNotifierConfig(t *testing.T) {
 }
 
 func TestOrgMissingConnectors(t *testing.T) {
-	r, _ := orgRun{conns: []map[string]any{conn("conn_box", "box", labels(LabelNotifier))}}.run(t)
+	r, _ := orgRun{conns: []map[string]any{conn("conn_gh", "github", labels("other-team"))}}.run(t)
 	wantStatus(t, r, map[string]Status{
 		"fly private network": Fail,
 		"model connector":     Fail,
 		"resend connector":    Fail,
-		"box connector":       "",
+		"slack connector":     "",
 	})
 }
 

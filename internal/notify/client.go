@@ -16,7 +16,7 @@ import (
 // Limits on what the client reads from the notifier.
 const (
 	maxResponseBytes = 64 << 10
-	// MaxExportBytes is the largest file the notifier exports.
+	// MaxExportBytes is the largest case file the notifier emails.
 	MaxExportBytes = 1 << 20
 	// maxReceiptField bounds provider and provider_ref, which the outbox
 	// stores.
@@ -36,20 +36,22 @@ type Message struct {
 	CaseLink   string    `json:"case_link"`
 }
 
-// Export is one file for POST /v1/export. The notifier uploads it to its
-// configured Box folder.
+// Export is the case file of a resolved case for POST /v1/export. The
+// notifier emails it as an attachment to its configured recipients. The
+// email shows only the case ID, the resolved time and the case link.
 type Export struct {
-	CaseID      string
-	FileName    string
-	ContentType string
-	Content     []byte
+	CaseID     string
+	ResolvedAt time.Time
+	CaseLink   string
+	// Content is the Markdown case file.
+	Content []byte
 }
 
 type exportBody struct {
-	CaseID        string `json:"case_id"`
-	FileName      string `json:"file_name"`
-	ContentType   string `json:"content_type"`
-	ContentBase64 string `json:"content_base64"`
+	CaseID        string    `json:"case_id"`
+	ResolvedAt    time.Time `json:"resolved_at"`
+	CaseLink      string    `json:"case_link"`
+	ContentBase64 string    `json:"content_base64"`
 }
 
 // Receipt is the provider's acceptance of a message. Acceptance is not
@@ -121,23 +123,22 @@ func (c *Client) Deliver(ctx context.Context, key string, m Message) (Receipt, e
 	return c.post(ctx, c.url, body, http.Header{"Idempotency-Key": {key}})
 }
 
-// Export uploads one file. A nil error means the provider stored it. The
-// notifier keeps no idempotency record for exports: a retry after an
-// uncertain outcome uploads a new version of the same file.
-func (c *Client) Export(ctx context.Context, e Export) (Receipt, error) {
+// Export sends the case file e with key as its Idempotency-Key, as Deliver
+// does. A nil error means the provider accepted the email.
+func (c *Client) Export(ctx context.Context, key string, e Export) (Receipt, error) {
 	if len(e.Content) == 0 || len(e.Content) > MaxExportBytes {
 		return Receipt{}, fmt.Errorf("export must hold 1 to %d bytes, not %d", MaxExportBytes, len(e.Content))
 	}
 	body, err := json.Marshal(exportBody{
 		CaseID:        e.CaseID,
-		FileName:      e.FileName,
-		ContentType:   e.ContentType,
+		ResolvedAt:    e.ResolvedAt,
+		CaseLink:      e.CaseLink,
 		ContentBase64: base64.StdEncoding.EncodeToString(e.Content),
 	})
 	if err != nil {
 		return Receipt{}, fmt.Errorf("encode export: %w", err)
 	}
-	return c.post(ctx, c.exportURL, body, nil)
+	return c.post(ctx, c.exportURL, body, http.Header{"Idempotency-Key": {key}})
 }
 
 // post sends one signed request and reads the notifier's answer.

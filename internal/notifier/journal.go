@@ -21,7 +21,7 @@ const (
 	minCompactLines = 1024
 )
 
-// receiptLine is one accepted page in the receipt file.
+// receiptLine is one accepted message in the receipt file.
 type receiptLine struct {
 	Key      string           `json:"key"`
 	StoredAt time.Time        `json:"stored_at"`
@@ -29,7 +29,7 @@ type receiptLine struct {
 }
 
 // receiptJournal is the receipt file on the Sprite's disk: one JSON line per
-// accepted page, synced on every append. The disk keeps it while the Sprite
+// accepted message, synced on every append. The disk keeps it while the Sprite
 // sleeps.
 type receiptJournal struct {
 	path  string

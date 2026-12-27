@@ -271,7 +271,7 @@ func TestExport(t *testing.T) {
 		raw, _ := io.ReadAll(r.Body)
 		verifyErr = verifier.Verify(r, raw)
 		json.Unmarshal(raw, &body)
-		w.Write([]byte(`{"status": "accepted", "provider": "box", "provider_ref": "1234567"}`))
+		w.Write([]byte(`{"status": "accepted", "provider": "resend", "provider_ref": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c"}`))
 	}))
 	defer srv.Close()
 
@@ -279,21 +279,30 @@ func TestExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := c.Export(context.Background(), Export{
-		CaseID: "NW-42", FileName: "NW-42.md", ContentType: "text/markdown; charset=utf-8", Content: []byte("# NW-42\n"),
-	})
+	export := Export{
+		CaseID:     "NW-42",
+		ResolvedAt: time.Date(2026, 12, 27, 4, 10, 0, 0, time.UTC),
+		CaseLink:   "https://nightwatch.example/cases/NW-42",
+		Content:    []byte("# NW-42\n"),
+	}
+	receipt, err := c.Export(context.Background(), "inst/NW-42/3/email", export)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if receipt != (Receipt{Provider: "box", ProviderRef: "1234567"}) {
+	if receipt != (Receipt{Provider: "resend", ProviderRef: "4ef9a417-02e9-4d39-ad75-9611e0fcc33c"}) {
 		t.Errorf("receipt = %+v", receipt)
 	}
-	if path != "/v1/export" || auth != "Bearer sprites-token" || key != "" || verifyErr != nil {
+	if path != "/v1/export" || auth != "Bearer sprites-token" || key != "inst/NW-42/3/email" || verifyErr != nil {
 		t.Errorf("path %s, auth %q, idempotency key %q, signature %v", path, auth, key, verifyErr)
 	}
 	want := map[string]string{
-		"case_id": "NW-42", "file_name": "NW-42.md", "content_type": "text/markdown; charset=utf-8",
+		"case_id":        "NW-42",
+		"resolved_at":    "2026-12-27T04:10:00Z",
+		"case_link":      "https://nightwatch.example/cases/NW-42",
 		"content_base64": "IyBOVy00Mgo=",
+	}
+	if len(body) != len(want) {
+		t.Errorf("body = %v, want only %v", body, want)
 	}
 	for k, v := range want {
 		if body[k] != v {
@@ -302,7 +311,9 @@ func TestExport(t *testing.T) {
 	}
 
 	for _, content := range [][]byte{nil, make([]byte, MaxExportBytes+1)} {
-		if _, err := c.Export(context.Background(), Export{CaseID: "NW-42", FileName: "a.md", ContentType: "text/markdown", Content: content}); err == nil {
+		e := export
+		e.Content = content
+		if _, err := c.Export(context.Background(), "k", e); err == nil {
 			t.Errorf("Export of %d bytes succeeded, want an error before any request", len(content))
 		}
 	}

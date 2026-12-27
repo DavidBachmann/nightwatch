@@ -55,18 +55,19 @@ func (w *Watchman) deliverDue(ctx context.Context) {
 	}
 }
 
-// send sends a page, or renders and uploads the case file of an export.
+// send sends a page, or renders the case file of an export for the notifier
+// to email. An export's ObservedAt is the time the case was resolved.
 func (w *Watchman) send(ctx context.Context, d cases.Delivery) (notify.Receipt, error) {
 	if d.Kind == cases.KindExport {
 		file, err := w.caseFile(ctx, d.IncidentID)
 		if err != nil {
 			return notify.Receipt{}, fmt.Errorf("render the case file: %w", err)
 		}
-		return w.notifier.Export(ctx, notify.Export{
-			CaseID:      d.CaseID(),
-			FileName:    d.CaseID() + ".md",
-			ContentType: "text/markdown; charset=utf-8",
-			Content:     file,
+		return w.notifier.Export(ctx, d.Key(), notify.Export{
+			CaseID:     d.CaseID(),
+			ResolvedAt: d.ObservedAt,
+			CaseLink:   d.CaseLink,
+			Content:    file,
 		})
 	}
 	return w.notifier.Deliver(ctx, d.Key(), notify.Message{

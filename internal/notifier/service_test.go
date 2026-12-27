@@ -17,7 +17,7 @@ import (
 
 func TestHealthReportsConnectors(t *testing.T) {
 	h := newHarness(t, slackOK, func(_ *Config, d *deps) {
-		d.resolver.(*fakeResolver).set("box", connector.Lookup{Match: connector.MatchAvailable, NextStep: "Connect Box."})
+		d.resolver.(*fakeResolver).set("resend", connector.Lookup{Match: connector.MatchAvailable, NextStep: "Connect Resend."})
 	})
 	get := func() map[string]any {
 		resp, err := testClient.Get(h.api.URL + "/healthz")
@@ -34,12 +34,12 @@ func TestHealthReportsConnectors(t *testing.T) {
 	}
 
 	before := get()
-	if c := before["connectors"].(map[string]any); c["slack"] != "pending" || len(c) != 3 {
+	if c := before["connectors"].(map[string]any); c["slack"] != "pending" || len(c) != 2 {
 		t.Errorf("before lookups: %v", before)
 	}
 	h.svc.resolveAll(context.Background())
 	after := get()
-	want := map[string]any{"slack": "connected", "resend": "connected", "box": "not_connected"}
+	want := map[string]any{"slack": "connected", "resend": "not_connected"}
 	got := after["connectors"].(map[string]any)
 	for k, v := range want {
 		if got[k] != v {
@@ -49,11 +49,11 @@ func TestHealthReportsConnectors(t *testing.T) {
 	if after["status"] != "ok" || after["primary"] != "slack" {
 		t.Errorf("health = %v", after)
 	}
-	if b, _ := json.Marshal(after); strings.Contains(string(b), "conn_") || strings.Contains(string(b), "Connect Box") {
+	if b, _ := json.Marshal(after); strings.Contains(string(b), "conn_") || strings.Contains(string(b), "Connect Resend") {
 		t.Errorf("health shows connector details: %s", b)
 	}
-	if h.resolver.count() != 3 {
-		t.Errorf("resolver calls = %d, want 3 (health must not look up)", h.resolver.count())
+	if h.resolver.count() != 2 {
+		t.Errorf("resolver calls = %d, want 2 (health must not look up)", h.resolver.count())
 	}
 }
 
@@ -62,7 +62,7 @@ func TestRunListensFirstAndShutsDown(t *testing.T) {
 	cfg := testConfig()
 	cfg.ListenAddr = "127.0.0.1:0"
 	cfg.StateDir = t.TempDir()
-	lookupStarted := make(chan struct{}, 3)
+	lookupStarted := make(chan struct{}, 2)
 	release := make(chan struct{})
 	resolver := blockingResolver{started: lookupStarted, release: release}
 
@@ -144,7 +144,7 @@ func (b blockingResolver) Find(ctx context.Context, query string) (connector.Loo
 	case <-ctx.Done():
 		return connector.Lookup{}, ctx.Err()
 	}
-	provider := map[string]string{"slack_bot": "slack", "resend": "resend", "box": "box"}[query]
+	provider := map[string]string{"slack_bot": "slack", "resend": "resend"}[query]
 	return connected(fmt.Sprintf("http://sprite.internal/v1/gateway/%s/conn_%c", provider, provider[0])), nil
 }
 

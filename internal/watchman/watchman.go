@@ -69,7 +69,7 @@ type Store interface {
 // accepted it. Any error means the outcome is uncertain.
 type Notifier interface {
 	Deliver(ctx context.Context, key string, m notify.Message) (notify.Receipt, error)
-	Export(ctx context.Context, e notify.Export) (notify.Receipt, error)
+	Export(ctx context.Context, key string, e notify.Export) (notify.Receipt, error)
 }
 
 // Investigator runs one job on the investigator Sprite and returns its

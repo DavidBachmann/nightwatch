@@ -16,15 +16,11 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
-// The delivery destinations and the export destination.
+// The delivery destinations. Resend also sends the case file email.
 const (
 	ProviderSlack  = "slack"
 	ProviderResend = "resend"
-	ProviderBox    = "box"
 )
-
-// fileIDPlaceholder marks where Box.VersionPath takes the file ID.
-const fileIDPlaceholder = "{file_id}"
 
 // Config is the notifier configuration. It holds no secrets: the connector
 // gateway adds every provider credential, and checking a request signature
@@ -42,10 +38,10 @@ type Config struct {
 	// Sprite's disk, which keeps it while the Sprite sleeps.
 	StateDir    string      `json:"state_dir"`
 	WakeSigning WakeSigning `json:"wake_signing"`
-	// A nil provider section means the provider is not used.
+	// A nil provider section means the provider is not used. POST
+	// /v1/export needs the resend section, even when pages go to Slack.
 	Slack  *Slack  `json:"slack,omitempty"`
 	Resend *Resend `json:"resend,omitempty"`
-	Box    *Box    `json:"box,omitempty"`
 }
 
 // WakeSigning holds Watchman's public key, which checks request signatures.
@@ -63,23 +59,13 @@ type Slack struct {
 	PostMessagePath string `json:"post_message_path"`
 }
 
-// Resend emails pages to a fixed recipient list through the Resend connector.
+// Resend emails pages and case files to a fixed recipient list through the
+// Resend connector.
 type Resend struct {
 	Connector  string   `json:"connector"`
 	From       string   `json:"from"`
 	To         []string `json:"to"`
 	EmailsPath string   `json:"emails_path"`
-}
-
-// Box files exported case records in one folder through the Box connector.
-// The upload paths through the gateway are not documented yet, so both are
-// settings.
-type Box struct {
-	Connector  string `json:"connector"`
-	FolderID   string `json:"folder_id"`
-	UploadPath string `json:"upload_path"`
-	// VersionPath must contain {file_id} once.
-	VersionPath string `json:"version_path"`
 }
 
 // Duration is a time.Duration written in JSON as a string such as "20s".
@@ -116,7 +102,6 @@ var (
 	// sprite-env would read as a flag, and only plain characters.
 	connectorName  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	slackChannelID = regexp.MustCompile(`^[CG][A-Z0-9]{8,20}$`)
-	boxID          = regexp.MustCompile(`^[0-9]{1,32}$`)
 	upstreamPath   = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+$`)
 )
 
@@ -155,13 +140,6 @@ func (c Config) withSectionDefaults() Config {
 		r.Connector = orDefault(r.Connector, "resend")
 		r.EmailsPath = orDefault(r.EmailsPath, "/emails")
 		c.Resend = &r
-	}
-	if c.Box != nil {
-		b := *c.Box
-		b.Connector = orDefault(b.Connector, "box")
-		b.UploadPath = orDefault(b.UploadPath, "/api/2.0/files/content")
-		b.VersionPath = orDefault(b.VersionPath, "/api/2.0/files/"+fileIDPlaceholder+"/content")
-		c.Box = &b
 	}
 	return c
 }
@@ -275,19 +253,6 @@ func (c Config) validate() error {
 		checkPath(add, "resend.emails_path", r.EmailsPath)
 	}
 
-	if b := c.Box; b != nil {
-		if !boxID.MatchString(b.FolderID) {
-			add("box.folder_id must be a numeric Box folder ID")
-		}
-		checkConnector(add, "box", b.Connector)
-		checkPath(add, "box.upload_path", b.UploadPath)
-		if strings.Count(b.VersionPath, fileIDPlaceholder) != 1 {
-			add("box.version_path must contain %s once", fileIDPlaceholder)
-		} else {
-			checkPath(add, "box.version_path", strings.Replace(b.VersionPath, fileIDPlaceholder, "0", 1))
-		}
-	}
-
 	if len(problems) > 0 {
 		return fmt.Errorf("invalid config:\n%w", errors.Join(problems...))
 	}
@@ -359,12 +324,6 @@ func (r Resend) String() string { return asJSON(r) }
 
 // GoString makes %#v print the same JSON as String.
 func (r Resend) GoString() string { return r.String() }
-
-// String returns the settings as JSON.
-func (b Box) String() string { return asJSON(b) }
-
-// GoString makes %#v print the same JSON as String.
-func (b Box) GoString() string { return b.String() }
 
 func asJSON(v any) string {
 	b, err := json.Marshal(v)

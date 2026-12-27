@@ -11,7 +11,7 @@ func TestLoadExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Primary != ProviderResend || cfg.Slack != nil || cfg.Box.FolderID != "123456789" {
+	if cfg.Primary != ProviderResend || cfg.Slack != nil {
 		t.Errorf("config = %+v", cfg)
 	}
 	// Resend's shared test sender works with no domain setup, but only
@@ -30,8 +30,7 @@ func TestParseConfigDefaults(t *testing.T) {
 		"primary": "slack",
 		"wake_signing": {"key_id": "watchman-1", "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="},
 		"slack": {"channel_id": "C0123456789"},
-		"resend": {"from": "alerts@nightwatch.example", "to": ["oncall@nightwatch.example"]},
-		"box": {"folder_id": "1"}
+		"resend": {"from": "alerts@nightwatch.example", "to": ["oncall@nightwatch.example"]}
 	}`))
 	if err != nil {
 		t.Fatal(err)
@@ -44,9 +43,6 @@ func TestParseConfigDefaults(t *testing.T) {
 	}
 	if cfg.Resend.Connector != "resend" || cfg.Resend.EmailsPath != "/emails" {
 		t.Errorf("resend = %+v", *cfg.Resend)
-	}
-	if cfg.Box.Connector != "box" || cfg.Box.UploadPath != "/api/2.0/files/content" || cfg.Box.VersionPath != "/api/2.0/files/{file_id}/content" {
-		t.Errorf("box = %+v", *cfg.Box)
 	}
 }
 
@@ -76,8 +72,7 @@ func TestParseConfigRejects(t *testing.T) {
 				"primary": "resend",
 				"wake_signing": {"key_id": "k"},
 				"slack": {"channel_id": "#alerts", "post_message_path": "/api/../admin"},
-				"resend": {"from": "not an address", "to": ["a@x.example", "A@x.example", "bad"], "emails_path": "https://evil.example/emails"},
-				"box": {"folder_id": "root", "version_path": "/api/2.0/files/content", "upload_path": "/a?b"}
+				"resend": {"from": "not an address", "to": ["a@x.example", "A@x.example", "bad"], "emails_path": "https://evil.example/emails"}
 			}`,
 			want: []string{
 				"case_link_base must not contain a query or a fragment",
@@ -88,9 +83,6 @@ func TestParseConfigRejects(t *testing.T) {
 				"resend.to[1] is a duplicate",
 				"resend.to[2] must be an email address",
 				"resend.emails_path must be an absolute path",
-				"box.folder_id must be a numeric Box folder ID",
-				"box.upload_path must be an absolute path",
-				"box.version_path must contain {file_id} once",
 			},
 		},
 		{"unknown primary", `{"primary": "pagerduty"}`, []string{`primary "pagerduty" is unknown`}},
@@ -100,7 +92,7 @@ func TestParseConfigRejects(t *testing.T) {
 			"listen_addr is required",
 		}},
 		{"relative state dir", `{"state_dir": "state"}`, []string{"state_dir must be an absolute path"}},
-		{"connector names", `{"slack": {"connector": "-x", "channel_id": "C0123456789"}, "resend": {"connector": "re send"}, "box": {"connector": ""}}`, []string{
+		{"connector names", `{"slack": {"connector": "-x", "channel_id": "C0123456789"}, "resend": {"connector": "re send"}}`, []string{
 			"slack.connector must be 1 to 64 letters",
 			"resend.connector must be 1 to 64 letters",
 		}},

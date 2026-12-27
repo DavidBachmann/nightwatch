@@ -79,13 +79,15 @@ type Notifier struct {
 	RetryBase    Duration `json:"retry_base"`
 	RetryCap     Duration `json:"retry_cap"`
 	MaxAttempts  int      `json:"max_attempts"`
-	// Export names the notifier's export destination for the case file of
-	// a resolved incident. Empty means no export.
+	// Export is "email" to email the case file of a resolved incident, or
+	// empty for no export. The email needs the resend section of the
+	// notifier config, even when pages go to Slack.
 	Export string `json:"export"`
 }
 
-// ExportBox is the only export destination the notifier offers.
-const ExportBox = "box"
+// ExportEmail is the only export destination the notifier offers: an email
+// through Resend with the case file attached.
+const ExportEmail = "email"
 
 // Investigator is the investigator Sprite that runs each job.
 type Investigator struct {
@@ -436,8 +438,8 @@ func (c Config) validate() []error {
 	if n.MaxAttempts < 1 || n.MaxAttempts > maxAttempts {
 		add("notifier.max_attempts must be between 1 and %d", maxAttempts)
 	}
-	if n.Export != "" && n.Export != ExportBox {
-		add("notifier.export must be empty or %q", ExportBox)
+	if n.Export != "" && n.Export != ExportEmail {
+		add("notifier.export must be empty or %q", ExportEmail)
 	}
 
 	inv := c.Investigator

@@ -217,18 +217,18 @@ func TestAcknowledgeAndResolve(t *testing.T) {
 		t.Errorf("unknown incident = %v, want ErrNotFound", err)
 	}
 
-	inc, err = s.Resolve(ctx, 42, "dana", "Rotated the credential", "box", at.Add(2*time.Minute))
+	inc, err = s.Resolve(ctx, 42, "dana", "Rotated the credential", "email", at.Add(2*time.Minute))
 	if err != nil || inc.State != StateResolved || inc.Resolution != "Rotated the credential" {
 		t.Fatalf("Resolve() = %+v, %v", inc, err)
 	}
-	if _, err := s.Resolve(ctx, 42, "dana", "again", "box", at.Add(3*time.Minute)); !errors.Is(err, ErrResolved) {
+	if _, err := s.Resolve(ctx, 42, "dana", "again", "email", at.Add(3*time.Minute)); !errors.Is(err, ErrResolved) {
 		t.Errorf("second resolve = %v, want ErrResolved", err)
 	}
 	ds, err := s.Deliveries(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ds) != 2 || ds[1].Kind != KindExport || ds[1].Destination != "box" || ds[1].UpdateNo != 2 {
+	if len(ds) != 2 || ds[1].Kind != KindExport || ds[1].Destination != "email" || ds[1].UpdateNo != 2 {
 		t.Errorf("deliveries = %+v, want the export as update 2", ds)
 	}
 
@@ -370,7 +370,7 @@ func TestPagesGoBeforeExports(t *testing.T) {
 		t.Fatalf("first page = %+v, %v, %v", d, ok, err)
 	}
 	// The export is queued first, but a later page is sent before it.
-	if _, err := s.Resolve(ctx, 42, "dana", "done", "box", at); err != nil {
+	if _, err := s.Resolve(ctx, 42, "dana", "done", "email", at); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.inTx(ctx, func(tx *sql.Tx) error {

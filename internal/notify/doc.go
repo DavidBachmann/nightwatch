@@ -1,7 +1,7 @@
 // Package notify is the HTTP client for the notifier Sprite's routes: POST
-// /v1/deliver for pages and POST /v1/export for case files.
+// /v1/deliver for pages and POST /v1/export for the case file email.
 //
-// It sends one templated message or one file per call and reports the
+// It sends one templated message or one case file per call and reports the
 // provider receipt.
 // Each request carries the Sprite proxy's bearer token and a request
 // signature for the notifier audience, so the notifier can check that

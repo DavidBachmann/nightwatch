@@ -89,7 +89,7 @@ All names, counts and times are fictional. The exercise models a provider incide
 Application events ──> Watchman on a Fly Machine ──> SQLite cases and outbox
                            │
                            ├── Sprite URL, proxy-only token ──> Notifier Sprite
-                           │   (request carries the message,    └── Resend, Box, Slack (Bot)
+                           │   (request carries the message,    └── Resend, Slack (Bot)
                            │    response carries the receipt)
                            ├── Sprite URL, proxy-only token ──> Investigator Sprite
                            │   (request carries the job,        ├── OpenRouter (approved fields)
@@ -445,13 +445,12 @@ Nightwatch uses built-in Fly integrations [5, 8, 10]. The Fly private network co
 | Fly private network | Investigator only | Reach the private evidence service on one host and port | Mark the evidence gap. Never try a public endpoint. |
 | OpenRouter | Investigator only | Select the Guard or Expert model from an operator-approved list | Preserve deterministic alerts and request human review. |
 | Anthropic (alternative) | Investigator only | Same role as OpenRouter, behind the same model interface | Same as OpenRouter. |
-| Resend | Notifier only | Send a templated email to approved recipients | Retry eligible failures. Report uncertain delivery explicitly. Record provider acceptance separately from acknowledgement. |
-| Box | Notifier only | File the finished case record in one owner folder | Retry. A failed export never changes the case outcome. |
+| Resend | Notifier only | Send templated pages and the case-closed email, with the case file attached, to approved recipients | Retry eligible failures. Report uncertain delivery explicitly. Record provider acceptance separately from acknowledgement. A failed case file email never changes the case outcome. |
 | Slack (Bot), optional | Notifier only | Post a templated case update in one configured channel | Same as Resend. |
 
 Each connector's access policy names one Sprite label: `nightwatch-investigator` or `nightwatch-notifier`. A connector with no access policy denies every Sprite. The investigator finds its model connector by a configured lookup name, because an organization may connect OpenRouter as a first-class connector or as a Custom API connector. Outside an explicit development mode, inference only goes through the gateway.
 
-The pilot uses OpenRouter, private evidence access, Resend email and Box. Email is the default page channel because every operator has an inbox; a Slack workspace with a bot is optional. No replay worker receives any connector grant.
+The pilot uses OpenRouter, private evidence access and Resend email. Email is the default page channel because every operator has an inbox; a Slack workspace with a bot is optional. No replay worker receives any connector grant.
 
 The gateway closes a request after 120 seconds. Every model call is therefore non-streaming, has a bounded output, and uses a 100-second client timeout.
 
@@ -493,7 +492,7 @@ Watchman commits a critical page before inference and wakes the notifier directl
 - Resend uses a sending-only key restricted to the verified sender domain. Nightwatch enforces the recipient list from its config, and the notifier ignores destinations supplied by events or models. Sending-only access cannot read delivery status [8]. To try Nightwatch with no domain, use Resend's shared test sender `onboarding@resend.dev`; it delivers only to the address of the operator's own Resend account.
 - Slack, when configured, uses a bot identity. The operator pins the workspace and channel ID and checks bot membership.
 - Both adapters include the case ID, severity, symptom, timestamp and a private link requiring operator authentication. The link carries no bearer credential.
-- Box receives the finished case record when the investigation ends: the timeline, evidence summaries, gaps, the recommendation and the operator's decision. The notifier uploads it to one configured folder. Box uploads are limited to 50 MiB, which a case record never approaches. The Box connector needs read-write scope, so its access policy admits only the notifier.
+- When an operator resolves a case, Watchman queues the case-closed email in the same transaction. The notifier sends it through the Resend connector, from the same sender to the same recipients as pages. The subject and text are fixed templates with the case ID, the resolved time and the private case link. The Markdown case file is the one attachment, such as `NW-42.md`. It holds the report, the timeline, evidence, gaps and unknowns, and the operator's resolution. The notifier never copies text from the case file into the email text. The export needs the `resend` section of the notifier config, even when pages go to Slack. Without it, the notifier refuses the export with `resend_not_configured`.
 
 **Example outbound message**
 
@@ -507,7 +506,7 @@ An accepted request proves provider acceptance only. A delivery timeout leaves t
 
 Each Sprite runs `sprite-env connectors list` under its own identity. The installer checks the intended connection ID and account. It rejects ambiguous matches or unexpected privileges. Saving a connector does not prove end-to-end delivery. The operator approves one labeled test message during setup.
 
-Optional adapters can read GitHub release metadata, approved Box artifacts or incident.io case context. Private source and inventory queries always pass through the evidence service. Additional integrations must preserve the same disclosure limits.
+Optional adapters can read GitHub release metadata or incident.io case context. Private source and inventory queries always pass through the evidence service. Additional integrations must preserve the same disclosure limits.
 
 ## 10. Data protection and threat model
 
@@ -746,6 +745,7 @@ docs/                    Operator guide and threat model
 | Storage engine | Pure-Go SQLite on one persistent volume | No cgo in the build. Migration stays possible. |
 | Distribution | Apache-2.0, no required Nightwatch account | Patent grant and familiar terms for companies. |
 | Packaging | One binary and one image with a subcommand per role | One build, one version across every component. |
+| Case file delivery | Email through Resend with the Markdown case file attached | The notifier already sends pages through Resend, so the case file needs no new connector and no new key. |
 
 ### Decisions that remain open
 

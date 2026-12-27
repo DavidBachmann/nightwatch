@@ -15,8 +15,8 @@ const (
 )
 
 // idempotencyStore remembers the accepted response for each Idempotency-Key
-// for 24 hours, so a retried page returns the first receipt instead of a
-// second message.
+// for 24 hours, so a retried page or export returns the first receipt
+// instead of a second message.
 //
 // The Sprite service restarts on every wake, so the store keeps a copy in the
 // receipt file on the Sprite's disk and reads it at start. The map in memory

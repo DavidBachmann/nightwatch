@@ -172,7 +172,7 @@ func runResolve(args []string, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "%s resolved by %s at %s. The next spike opens a new case.\n", res.CaseID, res.By, clockText(res.At))
 	if res.ExportQueued {
-		fmt.Fprintln(stdout, "The case file is queued for export.")
+		fmt.Fprintln(stdout, "The case file goes to the owner by email.")
 	}
 	return nil
 }

@@ -28,7 +28,6 @@ var (
 
 const (
 	channelID = "C0123456789"
-	folderID  = "987654321"
 	slackTS   = "1766806920.000100"
 )
 
@@ -137,7 +136,6 @@ func testConfig() Config {
 		},
 		Slack:  &Slack{ChannelID: channelID},
 		Resend: &Resend{From: "Nightwatch <alerts@nightwatch.example>", To: []string{"oncall@nightwatch.example", "lead@nightwatch.example"}},
-		Box:    &Box{FolderID: folderID},
 	}
 }
 
@@ -170,7 +168,6 @@ func newHarness(t *testing.T, respond func(int, gatewayCall, http.ResponseWriter
 	resolver := &fakeResolver{lookups: map[string]connector.Lookup{
 		"slack_bot": connected(gwSrv.URL + "/v1/gateway/slack/conn_s"),
 		"resend":    connected(gwSrv.URL + "/v1/gateway/resend/conn_r/"),
-		"box":       connected(gwSrv.URL + "/v1/gateway/box/conn_b"),
 	}}
 	logs := &syncBuffer{}
 	cfg := testConfig()

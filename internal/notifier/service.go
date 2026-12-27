@@ -41,6 +41,8 @@ type deps struct {
 	// checkGateway checks a resolved gateway base URL.
 	checkGateway func(string) error
 	log          *slog.Logger
+	// listener, when set, replaces the listener on cfg.ListenAddr.
+	listener net.Listener
 }
 
 type service struct {
@@ -90,18 +92,19 @@ func run(ctx context.Context, cfg Config, d deps) error {
 	defer s.close()
 	logger := d.log
 
-	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
-	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+	ln := d.listener
+	if ln == nil {
+		if ln, err = net.Listen("tcp", s.cfg.ListenAddr); err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
 	}
 	srv := &http.Server{
 		Handler:           s.handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       readTimeout,
 		// The write deadline runs from the end of the header, so it covers
-		// the body read, one connector lookup and the two provider calls of
-		// an export.
-		WriteTimeout:   readTimeout + connector.DefaultLookupTimeout + 2*s.providerTimeout + 10*time.Second,
+		// the body read, one connector lookup and one provider call.
+		WriteTimeout:   readTimeout + connector.DefaultLookupTimeout + s.providerTimeout + 10*time.Second,
 		IdleTimeout:    60 * time.Second,
 		MaxHeaderBytes: 64 << 10,
 	}
@@ -168,9 +171,6 @@ func newService(cfg Config, d deps) (_ *service, err error) {
 	}
 	if c := cfg.Resend; c != nil {
 		gateways[ProviderResend] = &gateway{provider: ProviderResend, query: c.Connector, paths: []string{c.EmailsPath}}
-	}
-	if c := cfg.Box; c != nil {
-		gateways[ProviderBox] = &gateway{provider: ProviderBox, query: c.Connector, paths: []string{c.UploadPath, c.VersionPath}}
 	}
 
 	return &service{
@@ -243,7 +243,7 @@ type (
 
 // valid reports whether r is an acceptance that the receipt file may hold.
 func (r acceptedResponse) valid() bool {
-	known := r.Provider == ProviderSlack || r.Provider == ProviderResend || r.Provider == ProviderBox
+	known := r.Provider == ProviderSlack || r.Provider == ProviderResend
 	return r.Status == "accepted" && known && validReceipt(r.ProviderRef)
 }
 
@@ -263,6 +263,63 @@ func (s *service) unavailable(w http.ResponseWriter, route, provider string, err
 	}
 	s.log.Error("provider unavailable", "route", route, "provider", provider, "error_code", code, "err", err)
 	writeJSON(w, http.StatusServiceUnavailable, rejectedResponse{Status: "unavailable", Provider: provider, ErrorCode: code})
+}
+
+// sendRequest describes one provider call for sendOnce.
+type sendRequest struct {
+	route string
+	// noun names the message in the log, such as "page".
+	noun     string
+	key      string
+	provider string
+	// attrs go into every log line about the call.
+	attrs []any
+}
+
+// sendOnce makes one provider call per Idempotency-Key and answers with the
+// provider's receipt. A repeated key gets the stored receipt, and a key that
+// a running request holds gets 409. call sends the message through the
+// gateway base URL and returns the provider reference.
+func (s *service) sendOnce(w http.ResponseWriter, r *http.Request, req sendRequest, call func(base string) (string, error)) {
+	attrs := req.attrs
+	if stored, found, busy := s.idempotency.begin(req.key); found {
+		s.log.Info(req.noun+" repeated; returning the stored receipt", attrs...)
+		writeJSON(w, http.StatusOK, stored)
+		return
+	} else if busy {
+		s.log.Info(req.noun+" is already being delivered", attrs...)
+		writeJSON(w, http.StatusConflict, rejectedResponse{Status: "rejected", Provider: req.provider, ErrorCode: "in_progress"})
+		return
+	}
+	var accepted *acceptedResponse
+	defer func() {
+		if err := s.idempotency.finish(req.key, accepted); err != nil {
+			// The message went out. Only a retry after a restart can repeat it.
+			s.log.Error("receipt file did not take the receipt", append(attrs, "err", err)...)
+		}
+	}()
+
+	base, err := s.gatewayBase(r.Context(), req.provider)
+	if err != nil {
+		s.unavailable(w, req.route, req.provider, err)
+		return
+	}
+	ref, err := call(base)
+	if err != nil {
+		var pe *providerError
+		if !errors.As(err, &pe) {
+			pe = &providerError{code: "internal_error", retryable: true}
+		}
+		s.log.Warn(req.noun+" failed", append(attrs, "error_code", pe.code, "retryable", pe.retryable)...)
+		if refusedByGateway(pe.status) {
+			s.markStale(req.provider, pe.status)
+		}
+		writeJSON(w, http.StatusBadGateway, failedResponse{Status: "failed", Provider: req.provider, ErrorCode: pe.code, Retryable: pe.retryable})
+		return
+	}
+	accepted = &acceptedResponse{Status: "accepted", Provider: req.provider, ProviderRef: ref}
+	s.log.Info(req.noun+" accepted by provider", attrs...)
+	writeJSON(w, http.StatusOK, accepted)
 }
 
 // readBody reads a request body of at most limit bytes. It answers the

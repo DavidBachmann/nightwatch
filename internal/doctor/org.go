@@ -104,9 +104,6 @@ func (r *run) orgRoles(cfg notifier.Config) []orgRole {
 	if cfg.Slack != nil {
 		roles = append(roles, notifierRole("slack connector", "Slack (Bot)", "slack_bot", "slack"))
 	}
-	if cfg.Box != nil {
-		roles = append(roles, notifierRole("box connector", "Box", "box"))
-	}
 	return roles
 }
 

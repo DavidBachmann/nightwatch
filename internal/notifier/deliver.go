@@ -3,7 +3,6 @@ package notifier
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"regexp"
 	"strings"
@@ -19,6 +18,8 @@ const (
 	maxSymptomRunes = 300
 	maxUpdateNo     = 1_000_000
 	maxCaseLink     = 2048
+	// shownTime is the layout of every time that a message shows.
+	shownTime = "2006-01-02 15:04 UTC"
 )
 
 var caseIDPattern = regexp.MustCompile(`^NW-[1-9][0-9]{0,17}$`)
@@ -53,7 +54,8 @@ type page struct {
 
 // templates has one fixed template per message kind. Their text holds no
 // '&', '<' or '>', so escaping the rendered Slack text escapes only the
-// fields.
+// fields. The case file templates show only the validated fields of a
+// caseFile, never its content.
 var templates = template.Must(template.New("").Option("missingkey=error").Parse(`
 {{- define "slack" -}}
 *{{.CaseID}} · {{.Severity}} · update {{.UpdateNo}}* · {{.Observed}}
@@ -72,11 +74,23 @@ Open the private case for evidence: {{.CaseLink}}
 Open the private case for evidence: {{.CaseLink}}
 The link needs operator sign-in. It carries no credential.
 {{- end -}}
+
+{{- define "case_file_subject" -}}
+{{.CaseID}} · resolved · case file
+{{- end -}}
+
+{{- define "case_file_text" -}}
+{{.CaseID}} · resolved · {{.Resolved}}
+The case is closed. The case file is attached as {{.FileName}}.
+
+Open the private case: {{.CaseLink}}
+The link needs operator sign-in. It carries no credential.
+{{- end -}}
 `))
 
-func render(kind string, p page) (string, error) {
+func render(kind string, data any) (string, error) {
 	var b strings.Builder
-	if err := templates.ExecuteTemplate(&b, kind, p); err != nil {
+	if err := templates.ExecuteTemplate(&b, kind, data); err != nil {
 		return "", err
 	}
 	return b.String(), nil
@@ -115,50 +129,13 @@ func (s *service) handleDeliver(w http.ResponseWriter, r *http.Request) {
 
 	provider := s.cfg.Primary
 	attrs := []any{"case_id", p.CaseID, "update_no", p.UpdateNo, "delivery_id", req.DeliveryID, "provider", provider}
-	if stored, found, busy := s.idempotency.begin(key); found {
-		s.log.Info("page repeated; returning the stored receipt", attrs...)
-		writeJSON(w, http.StatusOK, stored)
-		return
-	} else if busy {
-		s.log.Info("page is already being delivered", attrs...)
-		writeJSON(w, http.StatusConflict, rejectedResponse{Status: "rejected", Provider: provider, ErrorCode: "in_progress"})
-		return
-	}
-	var accepted *acceptedResponse
-	defer func() {
-		if err := s.idempotency.finish(key, accepted); err != nil {
-			// The page went out. Only a retry after a restart can repeat it.
-			s.log.Error("receipt file did not take the receipt", append(attrs, "err", err)...)
-		}
-	}()
-
-	base, err := s.gatewayBase(r.Context(), provider)
-	if err != nil {
-		s.unavailable(w, routeDeliver, provider, err)
-		return
-	}
-	var ref string
-	switch provider {
-	case ProviderSlack:
-		ref, err = s.postSlack(r.Context(), base, p)
-	case ProviderResend:
-		ref, err = s.sendEmail(r.Context(), base, p, key)
-	}
-	if err != nil {
-		var pe *providerError
-		if !errors.As(err, &pe) {
-			pe = &providerError{code: "internal_error", retryable: true}
-		}
-		s.log.Warn("page failed", append(attrs, "error_code", pe.code, "retryable", pe.retryable)...)
-		if refusedByGateway(pe.status) {
-			s.markStale(provider, pe.status)
-		}
-		writeJSON(w, http.StatusBadGateway, failedResponse{Status: "failed", Provider: provider, ErrorCode: pe.code, Retryable: pe.retryable})
-		return
-	}
-	accepted = &acceptedResponse{Status: "accepted", Provider: provider, ProviderRef: ref}
-	s.log.Info("page accepted by provider", attrs...)
-	writeJSON(w, http.StatusOK, accepted)
+	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "page", key: key, provider: provider, attrs: attrs},
+		func(base string) (string, error) {
+			if provider == ProviderSlack {
+				return s.postSlack(r.Context(), base, p)
+			}
+			return s.sendEmail(r.Context(), base, p, key)
+		})
 }
 
 // validate checks every field and returns the page, or a fixed error code
@@ -186,7 +163,7 @@ func (s *service) validate(req deliverRequest) (page, string) {
 		UpdateNo: req.UpdateNo,
 		Severity: label,
 		Symptom:  req.Symptom,
-		Observed: req.ObservedAt.UTC().Format("2006-01-02 15:04 UTC"),
+		Observed: req.ObservedAt.UTC().Format(shownTime),
 		CaseLink: req.CaseLink,
 	}, ""
 }
@@ -310,10 +287,19 @@ func (s *service) postSlack(ctx context.Context, base string, p page) (string, e
 }
 
 type resendEmail struct {
-	From    string   `json:"from"`
-	To      []string `json:"to"`
-	Subject string   `json:"subject"`
-	Text    string   `json:"text"`
+	From        string             `json:"from"`
+	To          []string           `json:"to"`
+	Subject     string             `json:"subject"`
+	Text        string             `json:"text"`
+	Attachments []resendAttachment `json:"attachments,omitempty"`
+}
+
+// resendAttachment is one file of an email. Resend derives the content type
+// from the file name.
+type resendAttachment struct {
+	Filename string `json:"filename"`
+	// Content is the file in standard base64.
+	Content string `json:"content"`
 }
 
 type resendResult struct {
@@ -322,8 +308,7 @@ type resendResult struct {
 }
 
 // sendEmail emails p to the configured recipients and returns the Resend
-// email ID. Resend keeps its own Idempotency-Key record, which also covers a
-// retry after a Sprite restart.
+// email ID.
 func (s *service) sendEmail(ctx context.Context, base string, p page, key string) (string, error) {
 	subject, err := render("email_subject", p)
 	if err != nil {
@@ -333,7 +318,14 @@ func (s *service) sendEmail(ctx context.Context, base string, p page, key string
 	if err != nil {
 		return "", err
 	}
-	body, err := json.Marshal(resendEmail{From: s.cfg.Resend.From, To: s.cfg.Resend.To, Subject: subject, Text: text})
+	return s.postResend(ctx, base, resendEmail{From: s.cfg.Resend.From, To: s.cfg.Resend.To, Subject: subject, Text: text}, key)
+}
+
+// postResend posts one email and returns the Resend email ID. Resend keeps
+// its own Idempotency-Key record, which also covers a retry after a Sprite
+// restart.
+func (s *service) postResend(ctx context.Context, base string, email resendEmail, key string) (string, error) {
+	body, err := json.Marshal(email)
 	if err != nil {
 		return "", err
 	}

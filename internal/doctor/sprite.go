@@ -38,7 +38,7 @@ func (r *run) investigator(cfg investigator.Config) {
 		return c.is("fly") || c.is(cfg.Model.Provider) || c.named(cfg.Model.Connector)
 	})
 	r.evidenceRoute(cfg.EvidenceBaseURL)
-	for _, query := range []string{"slack_bot", "box", "resend"} {
+	for _, query := range []string{"slack_bot", "resend"} {
 		r.notConnected(query, self, proved)
 	}
 }
@@ -56,16 +56,12 @@ func notifierSections(cfg notifier.Config) []notifierSection {
 	sections := []notifierSection{
 		{name: "resend", providers: []string{"resend"}},
 		{name: "slack", providers: []string{"slack_bot", "slack"}},
-		{name: "box", providers: []string{"box"}},
 	}
 	if cfg.Resend != nil {
 		sections[0].query = cfg.Resend.Connector
 	}
 	if cfg.Slack != nil {
 		sections[1].query = cfg.Slack.Connector
-	}
-	if cfg.Box != nil {
-		sections[2].query = cfg.Box.Connector
 	}
 	return sections
 }
