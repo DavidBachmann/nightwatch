@@ -17,58 +17,116 @@ type StoredObservation struct {
 	ID         int64
 	Feed       string
 	ReceivedAt time.Time
+	// Conflict is true when another delivery used the same key with
+	// different values. Definitive counts exclude it.
+	Conflict bool
+}
+
+// RecordResult counts what one delivery did.
+type RecordResult struct {
+	Stored int
+	// Duplicates repeat a stored observation exactly.
+	Duplicates int
+	// Conflicts used a stored key with different values. The stored
+	// observation is marked as a conflict, whichever copy came first.
+	Conflicts int
 }
 
 // RecordObservations stores live observations from one feed in a single
-// transaction. An observation whose key the feed already holds is a
-// duplicate: it is counted, not stored again, so a retried delivery never
-// counts twice.
-func (s *Store) RecordObservations(ctx context.Context, feed string, obs []observe.Observation, receivedAt time.Time) (stored, duplicates int, err error) {
-	err = s.inTx(ctx, func(tx *sql.Tx) error {
-		stmt, err := tx.PrepareContext(ctx, `INSERT INTO observations
-			(feed, key, source, service, environment, completed_at, arrived_at, received_at,
-			 request_id, id_scope, operation, status, outcome, region, instance,
-			 credential_ref, integration_ref, tenant_ref, rows, record_refs)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (feed, key) DO NOTHING`)
-		if err != nil {
-			return err
-		}
-		defer stmt.Close()
+// transaction. A key that the feed already holds with the same values is a
+// duplicate, so a retried delivery never counts twice. The same key with
+// different values is a conflict: Nightwatch cannot tell which copy is true,
+// so the stored observation is marked and the delivery is logged. Arrival
+// times may differ between transports and do not count as values.
+func (s *Store) RecordObservations(ctx context.Context, feed string, obs []observe.Observation, receivedAt time.Time) (RecordResult, error) {
+	var r RecordResult
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		for _, o := range obs {
-			var arrived, rows, refs any
-			if !o.Arrived.IsZero() {
-				arrived = formatTime(o.Arrived)
+			row, err := observationRow(o)
+			if err != nil {
+				return err
 			}
-			if o.Rows != nil {
-				rows = *o.Rows
-			}
-			if o.RecordRefs != nil {
-				b, err := json.Marshal(o.RecordRefs)
-				if err != nil {
-					return err
-				}
-				refs = string(b)
-			}
-			res, err := stmt.ExecContext(ctx, feed, o.Key(), o.Source, o.Service, o.Environment,
-				formatTime(o.Time), arrived, formatTime(receivedAt),
+			res, err := tx.ExecContext(ctx, `INSERT INTO observations
+				(feed, key, source, service, environment, completed_at, arrived_at, received_at,
+				 request_id, id_scope, operation, status, outcome, region, instance,
+				 credential_ref, integration_ref, tenant_ref, rows, record_refs)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (feed, key) DO NOTHING`,
+				feed, o.Key(), o.Source, o.Service, o.Environment, row.completed, row.arrived, formatTime(receivedAt),
 				o.RequestID, o.IDScope, o.Operation, o.Status, string(o.Outcome), o.Region, o.Instance,
-				o.CredentialRef, o.IntegrationRef, o.TenantRef, rows, refs)
+				o.CredentialRef, o.IntegrationRef, o.TenantRef, row.rows, row.refs)
 			if err != nil {
 				return fmt.Errorf("store observation: %w", err)
 			}
 			if n, _ := res.RowsAffected(); n == 1 {
-				stored++
-			} else {
-				duplicates++
+				r.Stored++
+				continue
+			}
+			same, err := sameObservation(ctx, tx, feed, o, row)
+			if err != nil {
+				return err
+			}
+			if same {
+				r.Duplicates++
+				continue
+			}
+			r.Conflicts++
+			if _, err := tx.ExecContext(ctx, `UPDATE observations SET conflict = 1 WHERE feed = ? AND key = ?`, feed, o.Key()); err != nil {
+				return fmt.Errorf("mark conflict: %w", err)
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO observation_conflicts (feed, key, completed_at, operation, received_at)
+				VALUES (?, ?, ?, ?, ?)`, feed, o.Key(), row.completed, o.Operation, formatTime(receivedAt)); err != nil {
+				return fmt.Errorf("log conflict: %w", err)
 			}
 		}
 		return nil
 	})
 	if err != nil {
-		return 0, 0, err
+		return RecordResult{}, err
 	}
-	return stored, duplicates, nil
+	return r, nil
+}
+
+// storedValues are the columns of one observation in their stored form.
+type storedValues struct {
+	completed           string
+	arrived, rows, refs any
+}
+
+func observationRow(o observe.Observation) (storedValues, error) {
+	v := storedValues{completed: formatTime(o.Time)}
+	if !o.Arrived.IsZero() {
+		v.arrived = formatTime(o.Arrived)
+	}
+	if o.Rows != nil {
+		v.rows = *o.Rows
+	}
+	if o.RecordRefs != nil {
+		b, err := json.Marshal(o.RecordRefs)
+		if err != nil {
+			return storedValues{}, err
+		}
+		v.refs = string(b)
+	}
+	return v, nil
+}
+
+// sameObservation reports whether the stored observation with o's key holds
+// the same values as o, apart from arrival and receipt times.
+func sameObservation(ctx context.Context, tx *sql.Tx, feed string, o observe.Observation, v storedValues) (bool, error) {
+	var n int
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM observations
+		WHERE feed = ? AND key = ? AND source = ? AND service = ? AND environment = ? AND completed_at = ?
+		  AND request_id = ? AND id_scope = ? AND operation = ? AND status = ? AND outcome = ?
+		  AND region = ? AND instance = ? AND credential_ref = ? AND integration_ref = ? AND tenant_ref = ?
+		  AND rows IS ? AND record_refs IS ?`,
+		feed, o.Key(), o.Source, o.Service, o.Environment, v.completed,
+		o.RequestID, o.IDScope, o.Operation, o.Status, string(o.Outcome),
+		o.Region, o.Instance, o.CredentialRef, o.IntegrationRef, o.TenantRef, v.rows, v.refs).Scan(&n)
+	if err != nil {
+		return false, fmt.Errorf("compare observation: %w", err)
+	}
+	return n == 1, nil
 }
 
 // ObservationsSince returns up to limit observations with an ID above
@@ -76,7 +134,7 @@ func (s *Store) RecordObservations(ctx context.Context, feed string, obs []obser
 func (s *Store) ObservationsSince(ctx context.Context, afterID int64, limit int) ([]StoredObservation, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, feed, source, service, environment, completed_at,
 		arrived_at, received_at, request_id, id_scope, operation, status, outcome, region, instance,
-		credential_ref, integration_ref, tenant_ref, rows, record_refs
+		credential_ref, integration_ref, tenant_ref, rows, record_refs, conflict
 		FROM observations WHERE id > ? ORDER BY id LIMIT ?`, afterID, limit)
 	if err != nil {
 		return nil, err
@@ -92,7 +150,7 @@ func (s *Store) ObservationsSince(ctx context.Context, afterID int64, limit int)
 		)
 		if err := rows.Scan(&o.ID, &o.Feed, &o.Source, &o.Service, &o.Environment, &completed,
 			&arrived, &received, &o.RequestID, &o.IDScope, &o.Operation, &o.Status, &outcome,
-			&o.Region, &o.Instance, &o.CredentialRef, &o.IntegrationRef, &o.TenantRef, &count, &refs); err != nil {
+			&o.Region, &o.Instance, &o.CredentialRef, &o.IntegrationRef, &o.TenantRef, &count, &refs, &o.Conflict); err != nil {
 			return nil, err
 		}
 		o.Outcome = observe.Outcome(outcome)
