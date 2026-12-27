@@ -11,6 +11,7 @@ Our goal is to investigate unusual activity in your application and wake you whe
 - **`nightwatch investigate`.** It reads a log export on your computer, with no account, network or model. It accepts the app's own JSON lines, Fly's log stream envelope, a Loki export and `fly logs --json` output, and it proposes a mapping from the file. It compares a time window with the same time on seven earlier days. It leads with a new operation, a new caller on a familiar route or a caller change. Every number is a fact that Nightwatch checks against the logs. The request list, the watch rule and the mapping save together. For raw-URL logs it suggests route templates from the whole file, and it asks you to review any part that may be a customer value.
 - **Live log feed.** Watchman pairs one Fly app's log stream, stores each completed request, and verifies the first one by reading it back. Coverage shows each feed's state, its gaps and the last page. The demo app has been paired live since December 27, 2026.
 - **Watches.** An exact-operation rule that you save from a case. It starts in observe-only mode and pages only after an accepted test page and an explicit enable. Each watch opens one case, and pause and disconnect give a receipt of what stopped.
+- **Consent tied to the tested recipients.** A watch pages only the recipients that its test page reached. The notifier keeps a private version of each route's recipients, and Watchman checks it at start and every 10 minutes. A recipient change holds the watch's pages and case files, and one notice through the normal paging route names the watches to test again.
 
 - **Watchman.** Authenticated event intake, one-minute windows, the read-surge and new-region rules, and cases stored in SQLite with a page outbox. It pages before any model runs: no investigation starts until the case's first page has an outcome.
 - **Evidence service.** A private service on the Fly network with six investigation tools. The model sees only counts, coverage flags and opaque references. Signed case grants limit each investigation to one case, a set of tools and a time window. Approved jobs prove themselves with Ed25519-signed scheduler receipts in DSSE envelopes.
@@ -30,16 +31,28 @@ Our goal is to investigate unusual activity in your application and wake you whe
 ## In progress, until January 1, 2027
 
 - **Live baseline.** After each closed window, Watchman runs the `investigate` engine on the paired feed's stored requests, against the same window on seven earlier periods. A break opens a case with checked facts. History imported at pairing counts for the baseline and never pages.
-- **The on-call agent.** A break wakes the investigator, which checks releases, the credential's identity and signed job receipts. Watchman pages unless the agent explains the break with evidence that Watchman checks itself. It also pages when the agent is undecided, fails or times out, so a model outage fails toward waking you.
-- **Consent tied to the tested recipients.** A watch pages only the recipients that its test page reached. A recipient change holds the page until a new test page.
+- **Page only when the evidence cannot explain it.** Watchman holds a critical page while the investigator works, for at most two minutes. It drops the page only when its own check confirms that signed, approved work accounts for every request. Everything else pages: suspected misuse, uncertainty, a model failure, a failed wake and the deadline. Each case also shows what a fixed rule would have done, so you can see whether the agent was worth the wait.
+- **The on-call agent.** A break wakes the investigator, which checks releases, the credential's identity and signed job receipts. Watches that you set yourself page without it.
 - **Releases.** A tagged release builds the binaries with checksums and a signed build provenance attestation. A published container image is still needed, so that setup works without a source checkout.
+
+## Additional Hack-mas targets
+
+These are experiments we want to demonstrate before January 1.
+
+- **Unexpected access after an upload.** Investigate a thumbnail worker’s first successful read of guest data. Link the read to an upload only when independent request and job records agree. An unfamiliar access pattern can surface the effects of an unknown vulnerability. Its cause may remain unknown.
+- **Possible scraping.** Detect a jump in distinct records read even when request volume stays flat. Show when the logs lack enough information to compare.
+- **Log health.** Show which investigations the logs support and warn when important fields disappear. Offer a local check for likely personal data and exposed credentials. Report categories and counts without copying the values into alerts.
 
 ## Next
 
-- **Account takeover and scraping.** Look for a familiar account exporting data or reading an unusual number of distinct records. Check for approved bulk work before drawing conclusions.
+- **Account takeover.** Connect unusual exports to authenticated sessions and check for approved bulk work before drawing conclusions.
 - **Abuse of paid features.** Connect requests to SMS verification, email delivery and AI usage. A spike in code requests means more when we know how many messages arrived and how many people signed in.
 - **Runaway automation.** Group outbound calls by job and attempt to find retries that multiply paid work.
 - **Stolen provider keys.** Let your installation compare your outbound logs with usage or audit records it reads directly from your provider. Check for missing logs, reporting delays and shared keys before treating unmatched activity as suspected misuse.
+- **Follow one request through your app.** A server-generated job reference connects a request to the worker jobs and outbound calls that it caused. The investigator can then ask what else that job touched, and Watchman checks each link.
+- **A morning digest.** Nightwatch lists what it explained overnight and what each explanation rests on, so a quiet night is still reviewable without a page.
+- **Watch Nightwatch itself.** Pair Watchman's own job log, so that a hundred times as many investigations, each under its cost cap, still reach you.
+- **Extensions.** A mapping per log format and a recipe per investigation, so that you can add your own and share them. The core stays small and checks every extension's facts the same way.
 - **Response modes.** Today Nightwatch notifies and reports, and that stays the default. An opt-in mode would add proposed fixes:
   - A separate fixer Sprite drafts a fix and opens a pull request for a person to review.
   - Only that Sprite's connector can write, and only to the repositories you choose, so the investigator never gets write access.
@@ -54,3 +67,4 @@ Our goal is to investigate unusual activity in your application and wake you whe
 ## Not planned
 
 - **Changes without a person.** Nightwatch recommends actions such as suspending or rotating a credential, and a future mode may propose fixes. A person always approves before anything changes.
+- **A hosted service.** You run every part in your own organization. We operate no infrastructure for it, hold none of your data and require no Nightwatch account.
