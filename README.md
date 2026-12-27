@@ -1,8 +1,10 @@
 # Nightwatch
 
-**Two crawls read the same 84,291 records. Only one has a signed receipt from the scheduler.**
+**Your application just returned 84,291 records to a caller with a perfectly valid credential. Was that supposed to happen?**
 
-Nightwatch is an open-source security agent that you host on Fly.io. It monitors how your services use their integration credentials, and it pages you when a credential reads far more than its baseline.
+A record is one item that your application's API returns, such as a customer, an order or an analytics event. Nightwatch is an open-source security agent that you host on Fly.io. It watches the credentials that your application gives to integrations, such as the API token of an analytics sync. It pages you when one of them reads far more than its baseline.
+
+In our demo, two crawls read the same 84,291 records with the same credential. Only one has a signed receipt from the scheduler, and Nightwatch flags only the other.
 
 Watchman, a rule engine with no model, queues an email page when it closes the one-minute window. An investigation starts only after that page has an outcome. The investigator then checks whether signed scheduler receipts account for the requests, and reports suspected misuse only when the evidence supports it. Watchman checks the report against evidence that it fetches itself, and code sets the confidence level.
 
