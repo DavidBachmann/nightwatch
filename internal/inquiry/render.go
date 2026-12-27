@@ -58,7 +58,7 @@ func (c *Case) answer(r *reader) answer {
 	a := answer{headline: headlineText(r, c)}
 	for _, f := range c.Findings {
 		switch f.Template {
-		case TemplateActivity, TemplateChange, TemplateNewCredential, TemplateTenants, TemplateCredential,
+		case TemplateActivity, TemplateChange, TemplateNewCredential, TemplateEarlierCallers, TemplateTenants, TemplateCredential,
 			TemplateNoNewOperation, TemplatePartialPrior, TemplateSkippedWindows:
 			a.change = append(a.change, findingText(r, c, f))
 		case TemplateIdentity, TemplatePartialCase:
@@ -247,7 +247,8 @@ func (c *Case) Briefing() (string, error) {
 	if s, ok := c.subset(head); ok && s.Selector.Operation != "" {
 		op = " for " + s.Selector.Operation
 	}
-	unique := r.uniqueIDs()
+	unique := n.Unit == UnitRequests
+	_, newCaller := r.callerChange()
 	days := plural(observed, "earlier day", "earlier days")
 
 	var change string
@@ -269,6 +270,8 @@ func (c *Case) Briefing() (string, error) {
 		}
 		span := "From " + first.Format("15:04") + " to " + last.Format("15:04") + " UTC"
 		switch {
+		case newCaller:
+			change = span + ", our logs show " + successful + op + " from a newly seen credential."
 		case !prior.known():
 			change = span + ", our logs show " + successful + op + ", and we have no earlier days to compare."
 		case c.Headline.Kind == HeadlineObservedCounts && r.fullyObserved() >= MinPriorWindows:
@@ -328,7 +331,11 @@ func (c *Case) Briefing() (string, error) {
 
 // identityText says what one count means under the identity rule.
 func identityText(r *reader) string {
-	if r.uniqueIDs() {
+	if missing := r.snapshotFact(MetricNotUniqueRequests); r.ownerConfirmed() && missing.int() > 0 {
+		return "requests where every completion has a unique request ID; " +
+			plural(missing.int(), "completion line has", "completion lines have") + " none and counts as a line"
+	}
+	if r.ownerConfirmed() {
 		return "requests: the request IDs are confirmed unique"
 	}
 	text := "completion lines: request IDs are not confirmed unique, so each line counts once"
@@ -509,9 +516,9 @@ type jsonCase struct {
 	Window   *jsonInterval `json:"window"`
 	Focus    *string       `json:"focus"`
 	Identity struct {
-		RequestIDsUnique bool   `json:"request_ids_unique"`
-		Unit             Unit   `json:"unit"`
-		Text             string `json:"text"`
+		OwnerConfirmed bool   `json:"owner_confirmed_unique"`
+		Unit           Unit   `json:"unit"`
+		Text           string `json:"text"`
 	} `json:"identity"`
 	Headline struct {
 		Kind      HeadlineKind `json:"kind"`
@@ -599,7 +606,7 @@ func (c *Case) JSON() ([]byte, error) {
 		focus := c.Focus
 		j.Focus = &focus
 	}
-	j.Identity.RequestIDsUnique = r.uniqueIDs()
+	j.Identity.OwnerConfirmed = r.ownerConfirmed()
 	j.Identity.Unit = r.fact(windowSubset, MetricSuccessful).Unit
 	j.Identity.Text = identityText(r)
 	j.Headline.Kind, j.Headline.Subset, j.Headline.Novel = c.Headline.Kind, c.Headline.Subset, c.Headline.Novel

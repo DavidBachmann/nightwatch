@@ -98,10 +98,20 @@ func (s Selector) where(snapshot int64, scope Scope) (string, []any) {
 	return strings.Join(cond, " AND "), args
 }
 
+// notUniqueSQL is true for an observation that does not name one unique
+// request: it has no request ID, or its ID holds only inside an ID scope.
+const notUniqueSQL = `(request_id = '' OR id_scope <> '')`
+
+// namesUniqueRequest is notUniqueSQL's opposite, in Go.
+func (o storedObservation) namesUniqueRequest() bool { return o.requestID != "" && o.idScope == "" }
+
 // stats summarizes a set of observations. Every count except observations
 // and the outcome counts is over the successful members only.
 type stats struct {
 	observations, successes, denied, clientErrors, serverErrors int64
+	// notUnique counts members of any outcome that do not name a unique
+	// request.
+	notUnique int64
 
 	noCredential, credentials int64
 	noTenant, tenants         int64
@@ -124,6 +134,7 @@ func queryStats(ctx context.Context, q querier, snapshot int64, cond string, arg
 		COALESCE(SUM(outcome = 'denied'), 0),
 		COALESCE(SUM(outcome = 'client_error'), 0),
 		COALESCE(SUM(outcome = 'server_error'), 0),
+		COALESCE(SUM(`+notUniqueSQL+`), 0),
 		COALESCE(SUM(outcome = 'success' AND credential_ref = ''), 0),
 		COUNT(DISTINCT CASE WHEN outcome = 'success' AND credential_ref <> '' THEN credential_ref END),
 		COALESCE(SUM(outcome = 'success' AND tenant_ref = ''), 0),
@@ -135,7 +146,7 @@ func queryStats(ctx context.Context, q querier, snapshot int64, cond string, arg
 		MIN(CASE WHEN outcome = 'success' THEN time END),
 		MAX(CASE WHEN outcome = 'success' THEN time END)
 		FROM observations WHERE `+cond, args...).Scan(
-		&st.observations, &st.successes, &st.denied, &st.clientErrors, &st.serverErrors,
+		&st.observations, &st.successes, &st.denied, &st.clientErrors, &st.serverErrors, &st.notUnique,
 		&st.noCredential, &st.credentials, &st.noTenant, &st.tenants,
 		&st.noRows, &st.rows, &st.notListed, &st.operations, &first, &last)
 	if err != nil {
@@ -368,4 +379,5 @@ type storedObservation struct {
 	rows       *int64
 	records    []string // nil when the source did not record them
 	requestID  string
+	idScope    string
 }

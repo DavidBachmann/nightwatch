@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -214,4 +215,166 @@ func TestImportLabel(t *testing.T) {
 	if got := importLabel("/tmp/My Export (1).jsonl"); got != "local-My-Export-1" {
 		t.Errorf("importLabel = %q", got)
 	}
+}
+
+// writeExpressExport writes a stock pino-http export: raw URLs with a
+// private path segment and a query, reused integer request IDs, an aborted
+// response with status 200, and a client IP header.
+func writeExpressExport(t *testing.T) string {
+	t.Helper()
+	var b bytes.Buffer
+	line := func(day, i int, path, msg string) {
+		at := time.Date(2026, 12, day, 2, 10, 0, 0, time.UTC).Add(time.Duration(i) * 100 * time.Millisecond)
+		fmt.Fprintf(&b, `{"level":30,"time":%d,"pid":1,"hostname":"worker-%d","req":{"id":%d,"method":"GET","url":"%s?email=secret%%40example.invalid","headers":{"x-forwarded-for":"192.0.2.71"}},"res":{"statusCode":200},"responseTime":8,"msg":%q}`+"\n",
+			at.UnixMilli(), i%2, 1+i%50, path, msg)
+	}
+	for day := 3; day <= 10; day++ {
+		for i := range 300 {
+			path := fmt.Sprintf("/api/v1/items/private-item-%03d", i%40)
+			if day == 10 && i >= 280 {
+				path += "/export.csv"
+			}
+			line(day, i, path, "request completed")
+		}
+	}
+	line(10, 299, "/api/v1/items/private-item-001/export.csv", "request aborted")
+	path := filepath.Join(t.TempDir(), "express.jsonl")
+	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func noRawValues(t *testing.T, where string, text string) {
+	t.Helper()
+	for _, raw := range []string{"private-item-", "secret", "example.invalid", "192.0.2.71", "?email"} {
+		if strings.Contains(text, raw) {
+			t.Errorf("%s holds the raw value %q", where, raw)
+		}
+	}
+}
+
+// Logs with raw URLs need approved route templates. The suggestions come
+// from the whole file, so a route that first appears on the last night is
+// offered too, and they hold placeholders, never values.
+func TestInvestigateExpressApprovesSuggestedTemplates(t *testing.T) {
+	path := writeExpressExport(t)
+	s, prompts := scripted("", "2026-12-10 02:00-02:30", "y")
+	var stdout, stderr bytes.Buffer
+	if err := investigate(context.Background(), path, investigateFlags{}, s, &stdout, &stderr); err != nil {
+		t.Fatalf("investigate: %v\n%s\n%s", err, prompts.String(), stderr.String())
+	}
+	if !strings.Contains(prompts.String(), "/api/v1/items/:param1/export.csv") {
+		t.Errorf("the late export route was not suggested:\n%s", prompts.String())
+	}
+	if !strings.Contains(stdout.String(), "20 successful completion lines") {
+		t.Errorf("the case does not count the 20 export lines; the aborted response must not count:\n%s", stdout.String())
+	}
+	noRawValues(t, "prompts", prompts.String())
+	noRawValues(t, "stdout", stdout.String())
+	noRawValues(t, "stderr", stderr.String())
+}
+
+func TestInvestigateExpressNeedsApprovedRoutesInScripts(t *testing.T) {
+	path := writeExpressExport(t)
+	f := investigateFlags{date: "2026-12-10", from: "02:00", to: "02:30", asJSON: true}
+	err := investigate(context.Background(), path, f, session{}, &bytes.Buffer{}, &bytes.Buffer{})
+	if err == nil || !strings.Contains(err.Error(), "-routes") {
+		t.Fatalf("err = %v, want a request for -routes", err)
+	}
+	noRawValues(t, "error", err.Error())
+
+	f.routes = "/api/v1/items/:item,/api/v1/items/:item/export.csv"
+	dir := t.TempDir()
+	f.saveMapping = filepath.Join(dir, "mapping.json")
+	var stdout, stderr bytes.Buffer
+	if err := investigate(context.Background(), path, f, session{}, &stdout, &stderr); err != nil {
+		t.Fatalf("investigate: %v\n%s", err, stderr.String())
+	}
+	sum := summary(t, stdout.Bytes())
+	if sum["successful_reads"] != float64(300) || sum["focus_reads"] != float64(20) || sum["credential_known"] != false {
+		t.Errorf("summary = %v", sum)
+	}
+	saved, err := os.ReadFile(f.saveMapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	noRawValues(t, "stdout", stdout.String())
+	noRawValues(t, "saved mapping", string(saved))
+}
+
+// answerReader serves one answer per Read call and runs a hook before a
+// chosen answer, so a test can change the world between two prompts.
+type answerReader struct {
+	answers []string
+	before  map[int]func()
+	next    int
+}
+
+func (r *answerReader) Read(p []byte) (int, error) {
+	if r.next >= len(r.answers) {
+		return 0, io.EOF
+	}
+	if hook := r.before[r.next]; hook != nil {
+		hook()
+	}
+	n := copy(p, r.answers[r.next]+"\n")
+	r.next++
+	return n, nil
+}
+
+// An identity approval covers the file behind the first answer. A file
+// replaced in between keeps the first case on screen, saves nothing and
+// shows the new file's preview.
+func TestInvestigateStopsWhenTheFileChangesBeforeApproval(t *testing.T) {
+	path := writeExport(t)
+	dir := t.TempDir()
+	f := investigateFlags{
+		markdownPath:  filepath.Join(dir, "case.md"),
+		reconcilePath: filepath.Join(dir, "ids.txt"),
+		watchPath:     filepath.Join(dir, "watch.json"),
+		saveMapping:   filepath.Join(dir, "mapping.json"),
+	}
+	swap := func() {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, append(data, data[:200]...), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	in := &answerReader{answers: []string{"unsure", "2026-12-10 02:00-02:30", "y", "y", "n"}, before: map[int]func(){3: swap}}
+	var prompts, stdout, stderr bytes.Buffer
+	s := session{interactive: true, in: bufio.NewReader(in), out: &prompts}
+	err := investigate(context.Background(), path, f, s, &stdout, &stderr)
+	if !errors.Is(err, errFileChanged) {
+		t.Fatalf("err = %v, want errFileChanged", err)
+	}
+	out := stdout.String()
+	if !strings.Contains(out, "need review") || !strings.Contains(out, "The file changed after the first answer") || !strings.Contains(out, "Import preview") {
+		t.Errorf("want the first case, the notice and a fresh preview:\n%s", out)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+		t.Errorf("files written after the file changed: %v", entries)
+	}
+}
+
+// When the approved templates miss a route, the owner sees how many lines
+// match none and can add a template inline, without a mapping file.
+func TestInvestigateExpressRecoversUnmatchedLinesInline(t *testing.T) {
+	path := writeExpressExport(t)
+	s, prompts := scripted("/api/v1/items/:item", "/api/v1/items/:item/export.csv", "2026-12-10 02:00-02:30", "y")
+	var stdout, stderr bytes.Buffer
+	if err := investigate(context.Background(), path, investigateFlags{}, s, &stdout, &stderr); err != nil {
+		t.Fatalf("investigate: %v\n%s", err, prompts.String())
+	}
+	if !strings.Contains(prompts.String(), "20 completion lines match no approved template") || !strings.Contains(prompts.String(), "Entry 1 added") {
+		t.Errorf("the unmatched count or the counted entry is missing:\n%s", prompts.String())
+	}
+	if !strings.Contains(stdout.String(), "20 successful completion lines") {
+		t.Errorf("the recovered export lines are not in the case:\n%s", stdout.String())
+	}
+	noRawValues(t, "prompts", prompts.String())
+	noRawValues(t, "stdout", stdout.String())
 }

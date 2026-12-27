@@ -215,7 +215,7 @@ func TestJSON(t *testing.T) {
 			Value                              *int64
 		} `json:"facts"`
 		Identity struct {
-			Unique bool   `json:"request_ids_unique"`
+			Unique bool   `json:"owner_confirmed_unique"`
 			Unit   string `json:"unit"`
 		} `json:"identity"`
 		Tenants struct {

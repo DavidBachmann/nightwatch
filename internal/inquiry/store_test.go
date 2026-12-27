@@ -59,25 +59,19 @@ func TestImportRefusesBadInput(t *testing.T) {
 		{name: "control character in operation", change: func(o []observe.Observation) []observe.Observation { o[0].Operation = "GET /a\n"; return o }, want: "invalid operation"},
 		{name: "no time", change: func(o []observe.Observation) []observe.Observation { o[0].Time = time.Time{}; return o }, want: "no time"},
 		{name: "no identity", change: func(o []observe.Observation) []observe.Observation { o[0].RequestID = ""; return o },
-			info: func(in ImportInfo) ImportInfo { in.RequestIDsUnique = false; return in }, want: "no request ID and no ID scope"},
+			info: func(in ImportInfo) ImportInfo { in.OwnerConfirmedUnique = false; return in }, want: "no request ID and no ID scope"},
 		{name: "unknown outcome", change: func(o []observe.Observation) []observe.Observation { o[0].Outcome = "redirect"; return o }, want: "unknown outcome"},
 		{name: "tenant ref", change: func(o []observe.Observation) []observe.Observation { o[0].TenantRef = "hotel 42"; return o }, want: "invalid tenant ref"},
 		{name: "credential ref", change: func(o []observe.Observation) []observe.Observation { o[0].CredentialRef = "-k"; return o }, want: "invalid credential ref"},
 		{name: "record ref", change: func(o []observe.Observation) []observe.Observation { o[0].RecordRefs = []string{"a b"}; return o }, want: "invalid record ref"},
-		{name: "unique without an ID", change: func(o []observe.Observation) []observe.Observation {
-			o[0].RequestID, o[0].IDScope = "", "import-1:0"
-			return o
-		}, want: "marked unique, but observation 0 has none"},
 		{name: "accepted count", info: func(in ImportInfo) ImportInfo { in.Accepted++; in.Completions++; in.Lines++; return in },
 			want: "accepted 3 lines, but 2 observations"},
-		{name: "unique and overlapping", info: func(in ImportInfo) ImportInfo { in.PossibleOverlaps = 1; return in },
-			want: "cannot be unique and overlap"},
 	} {
 		obs := good()
 		if tc.change != nil {
 			obs = tc.change(obs)
 		}
-		in := ImportInfo{RequestIDsUnique: true, Accepted: len(obs), Completions: len(obs), Lines: len(obs)}
+		in := ImportInfo{OwnerConfirmedUnique: true, Accepted: len(obs), Completions: len(obs), Lines: len(obs)}
 		if tc.info != nil {
 			in = tc.info(in)
 		}

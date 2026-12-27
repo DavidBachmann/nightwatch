@@ -95,8 +95,8 @@ func TestReconcileFallsBackToRanges(t *testing.T) {
 		}
 	}
 
-	// Request IDs that repeat across ID scopes do not identify requests,
-	// even when the caller says they are unique.
+	// A request ID inside an ID scope does not name a unique request, even
+	// when the owner confirmed uniqueness.
 	obs := smallObservations([]night{{20, map[string]int{"GET /a": 2}}}, "k1")
 	obs[2].RequestID, obs[2].IDScope = obs[1].RequestID, "machine-2"
 	s2 := newStore(t)
@@ -105,7 +105,7 @@ func TestReconcileFallsBackToRanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec2.ByID || !strings.HasPrefix(rec2.Reason, "Two requests share a request ID") {
+	if rec2.ByID || !strings.HasPrefix(rec2.Reason, "Some completions in this list have no unique request ID") {
 		t.Errorf("reconciliation = by ID %t, reason %q", rec2.ByID, rec2.Reason)
 	}
 	if p := rec2.Preview(5); !strings.Contains(p, "GET /a,2") {

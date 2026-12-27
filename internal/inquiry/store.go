@@ -193,10 +193,13 @@ func parseDBTime(s string) (time.Time, error) {
 // ImportInfo describes how the reader built the observations: the identity
 // rule and its line counts.
 type ImportInfo struct {
-	// RequestIDsUnique says that the mapping confirms request IDs are unique,
-	// so each observation is one request. Otherwise each observation is one
-	// completion line, and two lines may be one request.
-	RequestIDsUnique bool
+	// OwnerConfirmedUnique says that the owner confirmed request IDs are
+	// unique, in the mapping. An observation names one unique request when
+	// it has a request ID and no ID scope. A count is in requests only when
+	// the owner confirmed uniqueness and every observation in its scope
+	// names a unique request; otherwise it is in completion lines, because
+	// two lines may be one request.
+	OwnerConfirmedUnique bool
 
 	Lines       int
 	Completions int
@@ -222,16 +225,14 @@ func (info ImportInfo) validate(observations int) error {
 		return fmt.Errorf("the reader accepted %d lines, but %d observations arrived", info.Accepted, observations)
 	case info.Completions > info.Lines || info.Accepted > info.Completions:
 		return errors.New("the line counts do not add up")
-	case info.RequestIDsUnique && info.PossibleOverlaps > 0:
-		return errors.New("request IDs cannot be unique and overlap")
 	}
 	return nil
 }
 
 // Import stores observations as a new, sealed snapshot with the reader's
 // identity rule and line counts, and returns its ID. Every observation must
-// come from one source and carry a unique Key; with unique request IDs every
-// observation must have one. The snapshot never changes after Import returns.
+// come from one source and carry a unique Key. The snapshot never changes
+// after Import returns.
 func (s *Store) Import(ctx context.Context, obs []observe.Observation, info ImportInfo) (int64, error) {
 	if len(obs) == 0 {
 		return 0, errors.New("import: no observations")
@@ -248,9 +249,6 @@ func (s *Store) Import(ctx context.Context, obs []observe.Observation, info Impo
 		if o.Source != source {
 			return 0, fmt.Errorf("import: observation %d comes from a second source", i)
 		}
-		if info.RequestIDsUnique && o.RequestID == "" {
-			return 0, fmt.Errorf("import: request IDs are marked unique, but observation %d has none", i)
-		}
 		if prev, dup := seen[o.Key()]; dup {
 			return 0, fmt.Errorf("import: observations %d and %d have the same key", prev, i)
 		}
@@ -259,9 +257,9 @@ func (s *Store) Import(ctx context.Context, obs []observe.Observation, info Impo
 
 	var id int64
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `INSERT INTO snapshots (source, imported_at, request_ids_unique, lines,
+		res, err := tx.ExecContext(ctx, `INSERT INTO snapshots (source, imported_at, owner_confirmed_unique, lines,
 			completions, accepted, ignored, rejected, duplicates, conflicts, possible_overlaps)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, source, dbTime(s.clock.Now()), info.RequestIDsUnique,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, source, dbTime(s.clock.Now()), info.OwnerConfirmedUnique,
 			info.Lines, info.Completions, info.Accepted, info.Ignored, info.Rejected, info.Duplicates,
 			info.Conflicts, info.PossibleOverlaps)
 		if err != nil {
@@ -363,6 +361,8 @@ type snapshot struct {
 	source      string
 	info        ImportInfo
 	first, last time.Time
+	// notUnique counts observations that do not name a unique request.
+	notUnique int64
 }
 
 func loadSnapshot(ctx context.Context, q querier, id int64) (snapshot, error) {
@@ -370,14 +370,15 @@ func loadSnapshot(ctx context.Context, q querier, id int64) (snapshot, error) {
 		sn          snapshot
 		first, last string
 	)
-	err := q.QueryRowContext(ctx, `SELECT s.source, s.request_ids_unique, s.lines, s.completions, s.accepted,
+	err := q.QueryRowContext(ctx, `SELECT s.source, s.owner_confirmed_unique, s.lines, s.completions, s.accepted,
 		s.ignored, s.rejected, s.duplicates, s.conflicts, s.possible_overlaps,
 		(SELECT MIN(time) FROM observations o WHERE o.snapshot_id = s.snapshot_id),
-		(SELECT MAX(time) FROM observations o WHERE o.snapshot_id = s.snapshot_id)
+		(SELECT MAX(time) FROM observations o WHERE o.snapshot_id = s.snapshot_id),
+		(SELECT COUNT(*) FROM observations o WHERE o.snapshot_id = s.snapshot_id AND `+notUniqueSQL+`)
 		FROM snapshots s JOIN snapshot_seals x USING (snapshot_id) WHERE s.snapshot_id = ?`, id).Scan(
-		&sn.source, &sn.info.RequestIDsUnique, &sn.info.Lines, &sn.info.Completions, &sn.info.Accepted,
+		&sn.source, &sn.info.OwnerConfirmedUnique, &sn.info.Lines, &sn.info.Completions, &sn.info.Accepted,
 		&sn.info.Ignored, &sn.info.Rejected, &sn.info.Duplicates, &sn.info.Conflicts, &sn.info.PossibleOverlaps,
-		&first, &last)
+		&first, &last, &sn.notUnique)
 	if errors.Is(err, sql.ErrNoRows) {
 		return snapshot{}, fmt.Errorf("snapshot %d does not exist", id)
 	}
@@ -401,8 +402,8 @@ func (sn snapshot) partial(w Interval) bool { return w.contains(sn.first) || w.c
 func (sn snapshot) value(m Metric) (int64, error) {
 	i := sn.info
 	switch m {
-	case MetricRequestIDsUnique:
-		if i.RequestIDsUnique {
+	case MetricOwnerConfirmedUnique:
+		if i.OwnerConfirmedUnique {
 			return 1, nil
 		}
 		return 0, nil
@@ -426,6 +427,8 @@ func (sn snapshot) value(m Metric) (int64, error) {
 		return sn.first.UnixMilli(), nil
 	case MetricSnapshotLast:
 		return sn.last.UnixMilli(), nil
+	case MetricNotUniqueRequests:
+		return sn.notUnique, nil
 	}
 	return 0, fmt.Errorf("metric %s is not a snapshot metric", m)
 }

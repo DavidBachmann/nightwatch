@@ -47,7 +47,9 @@ type ReconciledRange struct {
 }
 
 // Reconcile builds the reconciliation list for the case's headline subset.
-// The snapshot's identity rule decides between request IDs and time ranges.
+// It lists request IDs only when the owner confirmed they are unique and
+// every member of the subset names a unique request, as the unit of the
+// subset's successful count says.
 func (s *Store) Reconcile(ctx context.Context, c *Case) (Reconciliation, error) {
 	if c.Headline.Subset == windowSubset {
 		return Reconciliation{}, fmt.Errorf("reconcile: %w", ErrNoHeadlineSubset)
@@ -104,18 +106,11 @@ func (s *Store) Reconcile(ctx context.Context, c *Case) (Reconciliation, error) 
 	}
 
 	rec := Reconciliation{CaseID: c.ID, Subset: sub.Ref, Selector: sub.Selector, Unit: want.Unit}
-	seen := make(map[string]bool, len(reqs))
 	switch {
-	case !sn.info.RequestIDsUnique:
+	case !sn.info.OwnerConfirmedUnique:
 		rec.Reason = "Request IDs in this export are not confirmed unique, so the list gives time ranges and counts instead."
-	default:
-		for _, x := range reqs {
-			if seen[x.RequestID] {
-				rec.Reason = "Two requests share a request ID, so the list gives time ranges and counts instead."
-				break
-			}
-			seen[x.RequestID] = true
-		}
+	case want.Unit != UnitRequests:
+		rec.Reason = "Some completions in this list have no unique request ID, so the list gives time ranges and counts instead."
 	}
 	if rec.Reason == "" {
 		rec.ByID = true

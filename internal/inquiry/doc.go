@@ -12,9 +12,11 @@
 // again and recomputes every fact and its unit in Go. It does not reuse the
 // SQL aggregates that built the facts.
 //
-// A count is in requests only when the snapshot's request IDs are confirmed
-// unique. Otherwise each observation is one completion line, two lines may
-// be one request, and the case withholds a request ID list.
+// A count is in requests only when the owner confirmed that request IDs are
+// unique and every observation in the count's scope names a unique request:
+// it has a request ID and no ID scope. Otherwise the count is in
+// completion lines, two lines may be one request, and the case lists no
+// request IDs for that scope.
 //
 // A comparison applies a subset's selector to the same clock interval on
 // each of the seven preceding dates. A prior window counts only when the
@@ -22,7 +24,8 @@
 // zero. A window that holds the export's first or last observation is only
 // partly observed. A novelty claim needs at least three fully observed
 // prior windows, and an operation is new only when no credential used it in
-// them.
+// them. A caller is new to a known operation only when every earlier
+// success on it names a credential and none names this one.
 //
 // The package must never claim more than the facts show. Without approval
 // evidence, authorization is unknown and no request counts as unapproved.

@@ -181,20 +181,29 @@ func newRouteMatcher(templates []string) routeMatcher {
 	return m
 }
 
-// match strips the query and fragment from rawURL and returns the one
-// template that matches the whole path. The path itself is never kept.
-func (m routeMatcher) match(rawURL string) (string, matchResult) {
+// rawSegments strips the query and fragment from a raw URL and splits its
+// path. It refuses anything that is not a plain path.
+func rawSegments(rawURL string) ([]string, bool) {
 	if rawURL == "" || len(rawURL) > maxRawURLBytes || rawURL[0] != '/' {
-		return "", matchUnsupported
+		return nil, false
 	}
 	path, _, _ := strings.Cut(rawURL, "?")
 	path, _, _ = strings.Cut(path, "#")
 	for i := 0; i < len(path); i++ {
 		if path[i] <= ' ' || path[i] == 0x7f {
-			return "", matchUnsupported
+			return nil, false
 		}
 	}
-	segments := strings.Split(path[1:], "/")
+	return strings.Split(path[1:], "/"), true
+}
+
+// match returns the one template that matches the whole path of rawURL.
+// The path itself is never kept.
+func (m routeMatcher) match(rawURL string) (string, matchResult) {
+	segments, ok := rawSegments(rawURL)
+	if !ok {
+		return "", matchUnsupported
+	}
 	template, found := "", 0
 	for _, p := range m {
 		if p.matches(segments) {

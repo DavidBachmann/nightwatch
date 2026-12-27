@@ -176,6 +176,75 @@ func TestReadDuplicatesAndConflicts(t *testing.T) {
 
 func quote(s string) string { return string(mustJSON(s)) }
 
+// Regression: a stock counter restarts on the same instance and reuses
+// req-1 and req-2. Without a unique confirmation all four lines count, and
+// two of them are flagged as possible overlaps.
+func TestReadRestartReusesRequestIDs(t *testing.T) {
+	line := func(id, at, route string) string {
+		return `{"fly":{"app":{"name":"api","instance":"m1"},"region":"fra"},"timestamp":"2026-12-28T05:00:00Z","message":` +
+			quote(done("id", quote(id), "time", quote(at), "route", quote(route))) + `}`
+	}
+	input := lines(
+		line("req-1", "2026-12-28T03:41:00Z", "/v1/items/:id"),
+		line("req-2", "2026-12-28T03:41:01Z", "/v1/items/:id"),
+		line("req-1", "2026-12-28T04:10:00Z", "/v1/items/:id/export"),
+		line("req-2", "2026-12-28T04:10:01Z", "/v1/items/:id"),
+	)
+	imp := readString(t, input, testMapping())
+	want := Stats{Lines: 4, Completions: 4, Accepted: 4, PossibleOverlaps: 2, Success: 4, RejectedBy: map[string]int{}}
+	if !reflect.DeepEqual(imp.Stats, want) {
+		t.Fatalf("stats\n got %+v\nwant %+v", imp.Stats, want)
+	}
+	keys := map[string]bool{}
+	for _, o := range imp.Observations {
+		if o.Instance != "m1" || !strings.HasPrefix(o.IDScope, imp.ImportID+":") {
+			t.Errorf("observation %+v", o)
+		}
+		keys[o.Key()] = true
+	}
+	if len(keys) != 4 || imp.RequestIDsUnique || len(imp.Conflicts) != 0 {
+		t.Errorf("%d keys, unique %v, conflicts %v", len(keys), imp.RequestIDsUnique, imp.Conflicts)
+	}
+
+	// A mapping that wrongly confirms the counter as unique turns the
+	// restart into conflicts, which stay visible instead of being counted.
+	imp = readString(t, input, uniqueIDs(testMapping()))
+	if imp.Stats.Accepted != 0 || imp.Stats.Conflicts != 4 || len(imp.Conflicts) != 4 {
+		t.Errorf("unique mapping: stats %+v", imp.Stats)
+	}
+}
+
+// With unique IDs confirmed, a completion without an ID is not rejected. It
+// takes the import-position identity and counts once, even when the same
+// line repeats. Import.RequestIDsUnique turns false, because one
+// observation cannot name a request.
+func TestReadUniqueMappingWithMissingID(t *testing.T) {
+	noID := done("id", "", "status", "201")
+	imp := readString(t, lines(done(), done("id", `"r2"`), noID, noID, done()), uniqueIDs(testMapping()))
+	want := Stats{Lines: 5, Completions: 5, Accepted: 4, Duplicates: 1, Success: 4, RejectedBy: map[string]int{}}
+	if !reflect.DeepEqual(imp.Stats, want) {
+		t.Fatalf("stats\n got %+v\nwant %+v", imp.Stats, want)
+	}
+	var scopes []string
+	for _, o := range imp.Observations {
+		switch {
+		case o.RequestID == "":
+			scopes = append(scopes, o.IDScope)
+		case o.IDScope != "":
+			t.Errorf("unique ID %s scoped as %q", o.RequestID, o.IDScope)
+		}
+	}
+	if !reflect.DeepEqual(scopes, []string{imp.ImportID + ":3", imp.ImportID + ":4"}) {
+		t.Errorf("scopes %q", scopes)
+	}
+	if imp.RequestIDsUnique || imp.Presence("request_id") != PresentSome {
+		t.Errorf("unique %v, presence %s", imp.RequestIDsUnique, imp.Presence("request_id"))
+	}
+	if note := NewPreview(imp, uniqueIDs(testMapping())).RequestIDs; note != "not unique: some observations have no request ID" {
+		t.Errorf("preview note %q", note)
+	}
+}
+
 func TestReadStatuses(t *testing.T) {
 	var ls []string
 	for _, s := range []string{"200", "204", `"201"`, "401", "403", "404", "429", "500", "503", "301", "304", "101", "600", "0", "200.5", `"ok"`, "-1"} {

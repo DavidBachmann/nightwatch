@@ -42,8 +42,6 @@ type verifier struct {
 	windows [PriorDays + 1]Interval
 	obs     [PriorDays + 1][]storedObservation
 	cov     [PriorDays + 1]coverage
-	// ids[k] is true when every observation in window k has a request ID.
-	ids [PriorDays + 1]bool
 }
 
 func (v *verifier) fail(format string, args ...any) {
@@ -63,7 +61,6 @@ func (v *verifier) run() error {
 		}
 		v.obs[k] = obs
 		v.cov[k] = coverage{observed: len(obs) > 0, partial: len(obs) > 0 && v.sn.partial(v.windows[k])}
-		v.ids[k] = !slices.ContainsFunc(obs, func(o storedObservation) bool { return o.requestID == "" })
 	}
 	if err := v.checkSubsets(); err != nil {
 		return err
@@ -139,7 +136,7 @@ func (v *verifier) load(w Interval) ([]storedObservation, error) {
 	c := v.c
 	cond, args := Selector{Window: w}.where(c.Snapshot, c.Scope)
 	rows, err := v.db.QueryContext(v.ctx, `SELECT seq, time, operation, outcome, credential_ref, tenant_ref, region,
-		row_count, records_listed, request_id FROM observations WHERE `+cond+` ORDER BY seq`, args...)
+		row_count, records_listed, request_id, id_scope FROM observations WHERE `+cond+` ORDER BY seq`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("load observations: %w", err)
 	}
@@ -156,7 +153,7 @@ func (v *verifier) load(w Interval) ([]storedObservation, error) {
 			listed  int
 		)
 		if err := rows.Scan(&o.seq, &t, &o.operation, &outcome, &o.credential, &o.tenant, &o.region,
-			&count, &listed, &o.requestID); err != nil {
+			&count, &listed, &o.requestID, &o.idScope); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("load observations: %w", err)
 		}
@@ -313,7 +310,7 @@ func (v *verifier) checkFacts() error {
 			continue
 		}
 		// The unit follows the stored identity rule, not the case.
-		unit, ok := unitOf(f.Metric, v.sn.info.RequestIDsUnique && ids)
+		unit, ok := unitOf(f.Metric, v.sn.info.OwnerConfirmedUnique && ids)
 		if !ok || unit != f.Unit {
 			v.fail("fact %s is in %s, but the identity rule gives %s", f.ID, f.Unit, unit)
 		}
@@ -406,7 +403,6 @@ func valueText(v *int64) string {
 // stored snapshot. ids reports whether every observation in the fact's
 // scope has a request ID.
 func (v *verifier) recompute(sel Selector, f Fact) (*int64, Coverage, bool, error) {
-	allIDs := !slices.Contains(v.ids[:], false)
 	switch {
 	case f.Subset == "":
 		if !f.Window.From.IsZero() {
@@ -420,32 +416,71 @@ func (v *verifier) recompute(sel Selector, f Fact) (*int64, Coverage, bool, erro
 		}
 		n, ids, err := v.operationInSnapshot(sel.Operation)
 		return &n, CoverageComplete, ids, err
+	case f.Metric == MetricPriorOtherCredentials || f.Metric == MetricPriorWithoutCredential:
+		if !f.Window.equal(spanWindow(f.Metric, v.c.Window)) {
+			return nil, "", false, errors.New("window is not the comparison span")
+		}
+		if sel.Credential == "" || f.Subset != v.c.Headline.Subset {
+			return nil, "", false, errors.New("only a headline subset with a credential splits earlier callers")
+		}
+		return v.callers(sel, f.Metric)
 	case isSpanMetric(f.Metric):
 		if !f.Window.equal(spanWindow(f.Metric, v.c.Window)) {
 			return nil, "", false, errors.New("window is not the comparison span")
 		}
-		current := window{coverage: v.cov[0], successful: goStats(v.obs[0], sel).successes}
+		cur := goStats(v.obs[0], sel)
+		current := window{coverage: v.cov[0], successful: cur.successes}
 		priors := make([]window, PriorDays)
+		ids := priorOnly(f.Metric) || cur.notUnique == 0
 		for k := 1; k <= PriorDays; k++ {
-			priors[k-1] = window{coverage: v.cov[k], successful: goStats(v.obs[k], sel.in(v.windows[k])).successes}
+			st := goStats(v.obs[k], sel.in(v.windows[k]))
+			priors[k-1] = window{coverage: v.cov[k], successful: st.successes}
+			ids = ids && st.notUnique == 0
 		}
 		val, cov, err := spanMetric(f.Metric, current, priors)
-		return val, cov, allIDs, err
+		return val, cov, ids, err
 	}
 	for k, w := range v.windows {
 		if f.Window.equal(w) {
-			val, cov, err := windowMetric(f.Metric, goStats(v.obs[k], sel.in(w)), v.cov[k])
-			return val, cov, v.ids[k], err
+			st := goStats(v.obs[k], sel.in(w))
+			val, cov, err := windowMetric(f.Metric, st, v.cov[k])
+			return val, cov, st.notUnique == 0, err
 		}
 	}
 	return nil, "", false, errors.New("window is neither the case window nor a comparison window")
+}
+
+// callers splits the earlier successes on the selector's operation, from
+// any credential, by counting the rows directly: those from a named
+// credential other than the selector's, and those with no credential.
+func (v *verifier) callers(sel Selector, m Metric) (*int64, Coverage, bool, error) {
+	priors := make([]callerWindow, PriorDays)
+	ids := true
+	for k := 1; k <= PriorDays; k++ {
+		priors[k-1].observed = v.cov[k].observed
+		for _, o := range v.obs[k] {
+			if o.operation != sel.Operation || !v.windows[k].contains(o.time) {
+				continue
+			}
+			ids = ids && o.namesUniqueRequest()
+			switch {
+			case o.outcome != observe.OutcomeSuccess:
+			case o.credential == "":
+				priors[k-1].unidentified++
+			case o.credential != sel.Credential:
+				priors[k-1].other++
+			}
+		}
+	}
+	val, cov, err := callerMetric(m, priors)
+	return val, cov, ids, err
 }
 
 // operationInSnapshot counts an operation's observations in the scope over
 // the whole snapshot, from the rows themselves.
 func (v *verifier) operationInSnapshot(op string) (int64, bool, error) {
 	c := v.c
-	rows, err := v.db.QueryContext(v.ctx, `SELECT request_id FROM observations
+	rows, err := v.db.QueryContext(v.ctx, `SELECT request_id, id_scope FROM observations
 		WHERE snapshot_id = ? AND service = ? AND environment = ? AND operation = ?`,
 		c.Snapshot, c.Scope.Service, c.Scope.Environment, op)
 	if err != nil {
@@ -457,12 +492,12 @@ func (v *verifier) operationInSnapshot(op string) (int64, bool, error) {
 		ids = true
 	)
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var o storedObservation
+		if err := rows.Scan(&o.requestID, &o.idScope); err != nil {
 			return 0, false, fmt.Errorf("count the focus operation: %w", err)
 		}
 		n++
-		ids = ids && id != ""
+		ids = ids && o.namesUniqueRequest()
 	}
 	return n, ids, rows.Err()
 }
@@ -478,6 +513,9 @@ func goStats(obs []storedObservation, sel Selector) stats {
 			continue
 		}
 		st.observations++
+		if !o.namesUniqueRequest() {
+			st.notUnique++
+		}
 		switch o.outcome {
 		case observe.OutcomeDenied:
 			st.denied++
@@ -601,6 +639,33 @@ func (v *verifier) checkHeadline() {
 			}
 			if prior == 0 {
 				kind, sel = HeadlineNewOperation, op.Selector(c.Window)
+				break
+			}
+		}
+		if kind == HeadlineNewOperation {
+			break
+		}
+		for _, op := range ops {
+			if op.Credential == "" {
+				continue
+			}
+			var opPrior, credPrior, unidentified int64
+			for k := 1; k <= PriorDays; k++ {
+				for _, o := range v.obs[k] {
+					if o.operation != op.Operation || o.outcome != observe.OutcomeSuccess {
+						continue
+					}
+					opPrior++
+					switch o.credential {
+					case "":
+						unidentified++
+					case op.Credential:
+						credPrior++
+					}
+				}
+			}
+			if opPrior > 0 && credPrior == 0 && unidentified == 0 {
+				kind, sel = HeadlineNewCaller, op.Selector(c.Window)
 				break
 			}
 		}

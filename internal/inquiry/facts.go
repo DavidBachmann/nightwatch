@@ -41,21 +41,30 @@ const (
 	MetricPeriodsObserved  Metric = "periods_observed"
 	MetricPeriodsWithMatch Metric = "periods_with_match"
 	MetricMatching         Metric = "matching"
+	// MetricPriorOtherCredentials and MetricPriorWithoutCredential split the
+	// earlier successful completions of a subset's operation, from any
+	// credential, into those from another named credential and those with
+	// no credential. Their facts name a subset that filters on a credential.
+	MetricPriorOtherCredentials  Metric = "prior_other_credentials"
+	MetricPriorWithoutCredential Metric = "prior_without_credential"
 )
 
 // Metrics of the whole snapshot. Their facts name no subset.
 const (
-	MetricRequestIDsUnique Metric = "request_ids_unique"
-	MetricLines            Metric = "lines"
-	MetricCompletions      Metric = "completion_lines"
-	MetricAccepted         Metric = "accepted_lines"
-	MetricIgnored          Metric = "ignored_lines"
-	MetricRejected         Metric = "rejected_lines"
-	MetricDuplicates       Metric = "duplicate_lines"
-	MetricConflicts        Metric = "conflicting_lines"
-	MetricPossibleOverlaps Metric = "possible_overlaps"
-	MetricSnapshotFirst    Metric = "first_observation"
-	MetricSnapshotLast     Metric = "last_observation"
+	MetricOwnerConfirmedUnique Metric = "owner_confirmed_unique"
+	MetricLines                Metric = "lines"
+	MetricCompletions          Metric = "completion_lines"
+	MetricAccepted             Metric = "accepted_lines"
+	MetricIgnored              Metric = "ignored_lines"
+	MetricRejected             Metric = "rejected_lines"
+	MetricDuplicates           Metric = "duplicate_lines"
+	MetricConflicts            Metric = "conflicting_lines"
+	MetricPossibleOverlaps     Metric = "possible_overlaps"
+	MetricSnapshotFirst        Metric = "first_observation"
+	MetricSnapshotLast         Metric = "last_observation"
+	// MetricNotUniqueRequests counts observations that do not name a unique
+	// request.
+	MetricNotUniqueRequests Metric = "observations_without_unique_request_id"
 )
 
 // MetricOperationInSnapshot counts a focus operation's observations, of any
@@ -65,8 +74,9 @@ const MetricOperationInSnapshot Metric = "operation_in_snapshot"
 // Unit is the unit of a fact's value.
 type Unit string
 
-// Units. A count of completions is in UnitRequests only when the snapshot's
-// request IDs are confirmed unique; otherwise one line may repeat a request,
+// Units. A count of completions is in UnitRequests only when the owner
+// confirmed request IDs are unique and every observation in the count's
+// scope names a unique request; otherwise one line may repeat a request,
 // and the count is in UnitCompletionLines.
 const (
 	UnitRequests        Unit = "requests"
@@ -97,7 +107,7 @@ var metricUnits = map[Metric]Unit{
 	MetricPriorWindowsPartial:  UnitWindows,
 	MetricPeriodsObserved:      UnitPeriods,
 	MetricPeriodsWithMatch:     UnitPeriods,
-	MetricRequestIDsUnique:     UnitFlag,
+	MetricOwnerConfirmedUnique: UnitFlag,
 	MetricLines:                UnitLines,
 	MetricCompletions:          UnitLines,
 	MetricAccepted:             UnitLines,
@@ -108,6 +118,7 @@ var metricUnits = map[Metric]Unit{
 	MetricPossibleOverlaps:     UnitRequestIDs,
 	MetricSnapshotFirst:        UnitUnixMillis,
 	MetricSnapshotLast:         UnitUnixMillis,
+	MetricNotUniqueRequests:    UnitCompletionLines,
 }
 
 // countMetrics count completions, so their unit follows the identity rule.
@@ -115,11 +126,12 @@ var countMetrics = map[Metric]bool{
 	MetricObservations: true, MetricSuccessful: true, MetricDenied: true, MetricClientErrors: true,
 	MetricServerErrors: true, MetricApprovalMatched: true, MetricApprovalUnmatched: true,
 	MetricApprovalUnknown: true, MetricPriorSuccessful: true, MetricMatching: true,
-	MetricOperationInSnapshot: true,
+	MetricOperationInSnapshot: true, MetricPriorOtherCredentials: true, MetricPriorWithoutCredential: true,
 }
 
-// unitOf is the unit of a metric under an identity rule: whether every
-// observation in scope carries a request ID that is confirmed unique.
+// unitOf is the unit of a metric. uniqueIDs says whether the owner
+// confirmed request IDs are unique and every observation in the fact's
+// scope names a unique request.
 func unitOf(m Metric, uniqueIDs bool) (Unit, bool) {
 	if countMetrics[m] {
 		if uniqueIDs {
@@ -319,23 +331,63 @@ func spanMetric(m Metric, current window, priors []window) (*int64, Coverage, er
 // spanWindow is the interval a span metric covers.
 func spanWindow(m Metric, w Interval) Interval {
 	oldest := w.Prior(PriorDays)
-	switch m {
-	case MetricPriorWindowsObserved, MetricPriorWindowsPartial, MetricPriorSuccessful:
+	if priorOnly(m) {
 		return Interval{From: oldest.From, To: w.Prior(1).To}
 	}
 	return Interval{From: oldest.From, To: w.To}
 }
 
-func isSpanMetric(m Metric) bool {
+// priorOnly reports whether a span metric covers the prior windows alone,
+// without the case window.
+func priorOnly(m Metric) bool {
 	switch m {
-	case MetricPriorWindowsObserved, MetricPriorWindowsPartial, MetricPriorSuccessful, MetricPeriodsObserved,
-		MetricPeriodsWithMatch, MetricMatching:
+	case MetricPriorWindowsObserved, MetricPriorWindowsPartial, MetricPriorSuccessful,
+		MetricPriorOtherCredentials, MetricPriorWithoutCredential:
 		return true
 	}
 	return false
 }
 
+func isSpanMetric(m Metric) bool {
+	switch m {
+	case MetricPriorWindowsObserved, MetricPriorWindowsPartial, MetricPriorSuccessful, MetricPeriodsObserved,
+		MetricPeriodsWithMatch, MetricMatching, MetricPriorOtherCredentials, MetricPriorWithoutCredential:
+		return true
+	}
+	return false
+}
+
+// callerWindow is one prior window's split of an operation's successful
+// completions by caller, relative to one credential.
+type callerWindow struct {
+	observed     bool
+	other        int64
+	unidentified int64
+}
+
+// callerMetric sums a caller split over the observed prior windows.
+func callerMetric(m Metric, priors []callerWindow) (*int64, Coverage, error) {
+	var observed, other, unidentified int64
+	for _, w := range priors {
+		if w.observed {
+			observed++
+			other += w.other
+			unidentified += w.unidentified
+		}
+	}
+	if observed == 0 {
+		return nil, CoverageNotObserved, nil
+	}
+	switch m {
+	case MetricPriorOtherCredentials:
+		return &other, CoverageComplete, nil
+	case MetricPriorWithoutCredential:
+		return &unidentified, CoverageComplete, nil
+	}
+	return nil, "", fmt.Errorf("metric %s is not a caller metric", m)
+}
+
 // snapshotMetrics are the facts every case records about its snapshot.
-var snapshotMetrics = []Metric{MetricRequestIDsUnique, MetricLines, MetricCompletions, MetricAccepted,
+var snapshotMetrics = []Metric{MetricOwnerConfirmedUnique, MetricLines, MetricCompletions, MetricAccepted,
 	MetricIgnored, MetricRejected, MetricDuplicates, MetricConflicts, MetricPossibleOverlaps,
-	MetricSnapshotFirst, MetricSnapshotLast}
+	MetricSnapshotFirst, MetricSnapshotLast, MetricNotUniqueRequests}

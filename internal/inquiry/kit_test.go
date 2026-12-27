@@ -254,13 +254,12 @@ func (k kit) variant(name string) []observe.Observation {
 	panic("unknown variant " + name)
 }
 
-// info is what the reader reports for obs: request IDs count as unique
-// when every observation has one and the owner confirmed it. The line
-// counts add one ignored start line and, with unique IDs, one duplicate.
+// info is what the reader reports for obs, with or without the owner's
+// confirmation that request IDs are unique. The line counts add one
+// ignored start line and, with the confirmation, one duplicate.
 func info(obs []observe.Observation, confirmed bool) ImportInfo {
-	unique := confirmed && !slices.ContainsFunc(obs, func(o observe.Observation) bool { return o.RequestID == "" })
-	in := ImportInfo{RequestIDsUnique: unique, Accepted: len(obs), Ignored: 1}
-	if unique {
+	in := ImportInfo{OwnerConfirmedUnique: confirmed, Accepted: len(obs), Ignored: 1}
+	if confirmed {
 		in.Duplicates = 1
 	}
 	in.Completions = in.Accepted + in.Duplicates
@@ -269,14 +268,18 @@ func info(obs []observe.Observation, confirmed bool) ImportInfo {
 }
 
 // variantInfo is the reader's report for a variant. The owner confirms
-// unique request IDs for every variant except the unsure one.
+// unique request IDs for every variant except the unsure one and Express,
+// whose logs carry no usable request ID.
 func variantInfo(name string, obs []observe.Observation) ImportInfo {
-	if name != "unsure" {
-		return info(obs, true)
+	switch name {
+	case "unsure":
+		in := info(obs, false)
+		in.PossibleOverlaps = 1
+		return in
+	case "express":
+		return info(obs, false)
 	}
-	in := info(obs, false)
-	in.PossibleOverlaps = 1
-	return in
+	return info(obs, true)
 }
 
 func i64(n int64) *int64 { return &n }

@@ -18,6 +18,10 @@ const (
 	// HeadlineNewOperation: an operation has successful completions now and
 	// none, from any credential, in every observed prior window.
 	HeadlineNewOperation HeadlineKind = "new_operation"
+	// HeadlineNewCaller: one named credential made every successful
+	// completion of a known operation, and every earlier success on it names
+	// another credential.
+	HeadlineNewCaller HeadlineKind = "new_caller"
 	// HeadlineObservedCounts: nothing above applies, so the case leads with
 	// the window's counts and makes no novelty claim.
 	HeadlineObservedCounts HeadlineKind = "observed_counts"
@@ -56,6 +60,7 @@ const (
 	TemplateActivity       = "activity"
 	TemplateChange         = "change"
 	TemplateNewCredential  = "new_credential"
+	TemplateEarlierCallers = "earlier_callers"
 	TemplateTenants        = "tenants"
 	TemplateCredential     = "credential"
 	TemplateNoNewOperation = "no_new_operation"
@@ -270,8 +275,33 @@ func (r *reader) selector(ref string) Selector {
 	return s.Selector
 }
 
-// uniqueIDs reports the snapshot's identity rule, as a fact.
-func (r *reader) uniqueIDs() bool { return r.snapshotFact(MetricRequestIDsUnique).int() == 1 }
+// ownerConfirmed reports whether the owner confirmed that request IDs are
+// unique, as a fact.
+func (r *reader) ownerConfirmed() bool { return r.snapshotFact(MetricOwnerConfirmedUnique).int() == 1 }
+
+// countsAreLines reports whether some counts are in completion lines: the
+// owner did not confirm unique IDs, or some observations do not name a
+// unique request.
+func (r *reader) countsAreLines() bool {
+	return !r.ownerConfirmed() || r.snapshotFact(MetricNotUniqueRequests).int() > 0
+}
+
+// callerChange reports whether the headline names a credential that made
+// none of the earlier successes on a known operation. newCaller says
+// whether the facts support calling that credential new: every earlier
+// success names a credential, and enough prior windows are fully observed.
+func (r *reader) callerChange() (change, newCaller bool) {
+	head, opRef := r.c.Headline.Subset, r.c.Headline.Operation
+	if head == windowSubset || head == opRef || r.fact(head, MetricSuccessful).int() == 0 {
+		return false, false
+	}
+	cred, op := r.fact(head, MetricPriorSuccessful), r.fact(opRef, MetricPriorSuccessful)
+	if !cred.known() || cred.int() != 0 || op.int() == 0 {
+		return false, false
+	}
+	unidentified := r.fact(head, MetricPriorWithoutCredential)
+	return true, unidentified.known() && unidentified.int() == 0 && r.fullyObserved() >= MinPriorWindows
+}
 
 // fullyObserved is the number of prior windows the source observed with no
 // export edge inside them.
@@ -321,9 +351,10 @@ func narrate(c *Case) (narrative, error) {
 			add(TemplateNoNewOperation, windowSubset)
 		case !focusAbsent:
 			add(TemplateChange, head)
-			cred, opPrior := r.fact(head, MetricPriorSuccessful), r.fact(opRef, MetricPriorSuccessful)
-			if head != opRef && n.int() > 0 && cred.known() && cred.int() == 0 && opPrior.int() > 0 {
+			if change, newCaller := r.callerChange(); newCaller {
 				add(TemplateNewCredential, head)
+			} else if change {
+				add(TemplateEarlierCallers, head)
 			}
 			if n.int() > 0 {
 				add(TemplateTenants, head)
@@ -333,7 +364,7 @@ func narrate(c *Case) (narrative, error) {
 			}
 		}
 	}
-	if !r.uniqueIDs() {
+	if r.countsAreLines() {
 		add(TemplateIdentity, "")
 	}
 	if r.fact(windowSubset, MetricObservations).Coverage == CoveragePartial {
@@ -408,7 +439,7 @@ func narrate(c *Case) (narrative, error) {
 		}
 		unknown(UnknownRetention)
 	}
-	if !r.uniqueIDs() {
+	if r.countsAreLines() {
 		unknown(UnknownDuplicates)
 	}
 	if full < MinPriorWindows {
@@ -438,7 +469,7 @@ func narrate(c *Case) (narrative, error) {
 		nv.NextAction.Code = ActionCheckExport
 	case focusAbsent:
 		nv.NextAction.Code = ActionCheckFocus
-	case n.int() > 0 && credential && r.uniqueIDs():
+	case n.int() > 0 && credential && n.Unit == UnitRequests:
 		nv.NextAction.Code = ActionReconcile
 	case n.int() > 0 && credential:
 		nv.NextAction.Code = ActionAskOwner
@@ -537,6 +568,13 @@ func headlineText(r *reader, c *Case) string {
 		return "No date in this export has " + manyOf(n.Unit) + " for " + op + ". Check the operation name."
 	case n.int() == 0:
 		return "The window holds no successful " + manyOf(n.Unit) + " for " + op + "."
+	case c.Headline.Kind == HeadlineNewCaller && newCallerHeadline(r):
+		verb := "come"
+		if n.int() == 1 {
+			verb = "comes"
+		}
+		return fmt.Sprintf("%s for %s %s from credential %s, which is new to this operation.",
+			successful, op, verb, r.selector(head).Credential)
 	case c.Headline.Kind == HeadlineWatch && n.int() == 1:
 		return successful + " for " + op + " matches an approved watch rule."
 	case c.Headline.Kind == HeadlineWatch:
@@ -549,6 +587,11 @@ func headlineText(r *reader, c *Case) string {
 	return "The window holds " + successful + " for " + op + "."
 }
 
+func newCallerHeadline(r *reader) bool {
+	_, newCaller := r.callerChange()
+	return newCaller
+}
+
 func findingText(r *reader, c *Case, f Finding) string {
 	switch f.Template {
 	case TemplateActivity:
@@ -557,9 +600,21 @@ func findingText(r *reader, c *Case, f Finding) string {
 		return changeText(r, c, f.Subset)
 	case TemplateNewCredential:
 		r.fact(f.Subset, MetricPriorSuccessful)
-		op := r.fact(c.Headline.Operation, MetricPriorSuccessful)
-		return fmt.Sprintf("Credential %s is new to this operation. The %s show none from it and %d from other credentials.",
-			r.selector(f.Subset).Credential, observedPriorsText(r), op.int())
+		other := r.fact(f.Subset, MetricPriorOtherCredentials)
+		r.fact(f.Subset, MetricPriorWithoutCredential)
+		return fmt.Sprintf("Credential %s is new to this operation. The %s show none from it and %d from other credentials. "+
+			"Every earlier success names a credential.", r.selector(f.Subset).Credential, observedPriorsText(r), other.int())
+	case TemplateEarlierCallers:
+		cred := r.selector(f.Subset).Credential
+		mine := r.fact(f.Subset, MetricPriorSuccessful)
+		other := r.fact(f.Subset, MetricPriorOtherCredentials)
+		unidentified := r.fact(f.Subset, MetricPriorWithoutCredential)
+		out := fmt.Sprintf("The %s show %d from credential %s, %d from other credentials and %d with no credential.",
+			observedPriorsText(r), mine.int(), cred, other.int(), unidentified.int())
+		if unidentified.int() > 0 {
+			return out + " So this case does not claim that credential " + cred + " is new to this operation."
+		}
+		return out + " " + noNoveltyText(r)
 	case TemplateTenants:
 		n := r.fact(f.Subset, MetricSuccessful)
 		t := r.fact(f.Subset, MetricDistinctTenants)
@@ -588,6 +643,12 @@ func findingText(r *reader, c *Case, f Finding) string {
 		}
 		return noNoveltyText(r)
 	case TemplateIdentity:
+		if r.ownerConfirmed() {
+			missing := r.snapshotFact(MetricNotUniqueRequests)
+			return fmt.Sprintf("Request IDs are confirmed unique, but %s no unique request ID. "+
+				"Counts that include such a line are in completion lines, and no request ID list includes them.",
+				plural(missing.int(), "completion line has", "completion lines have"))
+		}
 		out := "Each completion line counts once, because request IDs are not confirmed unique."
 		if o := r.snapshotFact(MetricPossibleOverlaps); o.int() > 0 {
 			out += fmt.Sprintf(" In the whole export, %s on more than one line, so some lines may repeat a request.",
@@ -792,6 +853,9 @@ func unknownText(r *reader, c *Case, u Unknown) string {
 	case UnknownRetention:
 		return "What the recipient kept. Server logs cannot show retention."
 	case UnknownDuplicates:
+		if r.ownerConfirmed() {
+			return "Whether a completion line without a unique request ID repeats another request."
+		}
 		if o := r.snapshotFact(MetricPossibleOverlaps); o.int() > 0 {
 			return fmt.Sprintf("Whether some completion lines repeat a request. %s on more than one line.",
 				plural(o.int(), "request ID appears", "request IDs appear"))

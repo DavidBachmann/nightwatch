@@ -295,7 +295,7 @@ func (b *builder) build(now time.Time) error {
 		if err != nil {
 			return err
 		}
-		if err := b.add("", m, Interval{}, &v, CoverageComplete); err != nil {
+		if err := b.add("", m, Interval{}, &v, CoverageComplete, true); err != nil {
 			return err
 		}
 	}
@@ -344,6 +344,9 @@ func (b *builder) build(now time.Time) error {
 			if err := b.facts(op.Ref, breakdownMetrics, false); err != nil {
 				return err
 			}
+			if err := b.callerFacts(head, op); err != nil {
+				return err
+			}
 		}
 		if err := b.tenants(head); err != nil {
 			return err
@@ -390,8 +393,11 @@ func (b *builder) build(now time.Time) error {
 
 // headline picks what the case leads with: the focus, then an approved
 // watch rule that matched, then the newly observed operation with the most
-// successful completions. An operation is new only when no credential used
-// it in the observed prior windows.
+// successful completions, then the operation with the most successful
+// completions from a new caller. An operation is new only when no
+// credential used it in the observed prior windows. A caller is new only
+// when every earlier success on the operation names a credential and none
+// names this one.
 func (b *builder) headline(ops []OperationCount) (HeadlineKind, Selector, error) {
 	c := b.c
 	if c.Focus != "" {
@@ -425,20 +431,101 @@ func (b *builder) headline(ops []OperationCount) (HeadlineKind, Selector, error)
 			return HeadlineNewOperation, op.Selector(c.Window), nil
 		}
 	}
+	for _, op := range ops {
+		if op.Credential == "" {
+			continue
+		}
+		h, err := b.callers(op)
+		if err != nil {
+			return "", Selector{}, err
+		}
+		if h.newCaller() {
+			return HeadlineNewCaller, op.Selector(c.Window), nil
+		}
+	}
 	return HeadlineObservedCounts, Selector{Window: c.Window}, nil
+}
+
+// callerHistory is what the prior windows show about an operation's
+// callers, relative to one credential.
+type callerHistory struct {
+	full                             int
+	opPrior, credPrior, unidentified int64
+}
+
+// newCaller reports whether the history supports a new-caller claim.
+func (h callerHistory) newCaller() bool {
+	return h.full >= MinPriorWindows && h.opPrior > 0 && h.credPrior == 0 && h.unidentified == 0
+}
+
+func (b *builder) callers(op OperationCount) (callerHistory, error) {
+	c := b.c
+	var h callerHistory
+	for k := 1; k <= PriorDays; k++ {
+		if !b.cov[k].observed {
+			continue
+		}
+		if !b.cov[k].partial {
+			h.full++
+		}
+		w := c.Window.Prior(k)
+		opSt, err := selectorStats(b.ctx, b.tx, c.Snapshot, c.Scope, Selector{Window: w, Operation: op.Operation})
+		if err != nil {
+			return h, err
+		}
+		credSt, err := selectorStats(b.ctx, b.tx, c.Snapshot, c.Scope, op.Selector(w))
+		if err != nil {
+			return h, err
+		}
+		h.opPrior += opSt.successes
+		h.credPrior += credSt.successes
+		h.unidentified += opSt.noCredential
+	}
+	return h, nil
+}
+
+// callerFacts splits the earlier successes on the headline's operation into
+// those from other named credentials and those with no credential.
+func (b *builder) callerFacts(head, op Subset) error {
+	c := b.c
+	priors := make([]callerWindow, PriorDays)
+	ids := true
+	for k := 1; k <= PriorDays; k++ {
+		opSt, err := b.stats(op, k)
+		if err != nil {
+			return err
+		}
+		headSt, err := b.stats(head, k)
+		if err != nil {
+			return err
+		}
+		priors[k-1] = callerWindow{observed: b.cov[k].observed,
+			other: opSt.successes - opSt.noCredential - headSt.successes, unidentified: opSt.noCredential}
+		ids = ids && opSt.notUnique == 0
+	}
+	for _, m := range []Metric{MetricPriorOtherCredentials, MetricPriorWithoutCredential} {
+		v, cov, err := callerMetric(m, priors)
+		if err != nil {
+			return err
+		}
+		if err := b.add(head.Ref, m, spanWindow(m, c.Window), v, cov, ids); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // operationInSnapshot records how often the focus operation appears in the
 // whole snapshot, so a misspelled focus is not read as an absence.
 func (b *builder) operationInSnapshot(head Subset) error {
 	c := b.c
-	var n int64
-	if err := b.tx.QueryRowContext(b.ctx, `SELECT COUNT(*) FROM observations
+	var n, missing int64
+	if err := b.tx.QueryRowContext(b.ctx, `SELECT COUNT(*), COALESCE(SUM(`+notUniqueSQL+`), 0) FROM observations
 		WHERE snapshot_id = ? AND service = ? AND environment = ? AND operation = ?`,
-		c.Snapshot, c.Scope.Service, c.Scope.Environment, head.Selector.Operation).Scan(&n); err != nil {
+		c.Snapshot, c.Scope.Service, c.Scope.Environment, head.Selector.Operation).Scan(&n, &missing); err != nil {
 		return fmt.Errorf("count the focus operation: %w", err)
 	}
-	return b.add(head.Ref, MetricOperationInSnapshot, Interval{}, &n, CoverageComplete)
+	return b.add(head.Ref, MetricOperationInSnapshot, Interval{}, &n, CoverageComplete, missing == 0)
 }
 
 // tenants lists the first tenant refs of the headline subset, when every
@@ -523,7 +610,7 @@ func (b *builder) facts(ref string, metrics []Metric, window bool) error {
 		if err != nil {
 			return err
 		}
-		if err := b.add(ref, m, c.Window, v, cov); err != nil {
+		if err := b.add(ref, m, c.Window, v, cov, st.notUnique == 0); err != nil {
 			return err
 		}
 	}
@@ -542,7 +629,7 @@ func (b *builder) facts(ref string, metrics []Metric, window bool) error {
 			if err != nil {
 				return err
 			}
-			if err := b.add(ref, m, w, v, cov); err != nil {
+			if err := b.add(ref, m, w, v, cov, pst.notUnique == 0); err != nil {
 				return err
 			}
 		}
@@ -562,29 +649,36 @@ func (b *builder) spanFacts(sub Subset, metrics []Metric) error {
 	}
 	current := window{coverage: b.cov[0], successful: cur.successes}
 	priors := make([]window, PriorDays)
+	priorIDs := true
 	for k := 1; k <= PriorDays; k++ {
 		st, err := b.stats(sub, k)
 		if err != nil {
 			return err
 		}
 		priors[k-1] = window{coverage: b.cov[k], successful: st.successes}
+		priorIDs = priorIDs && st.notUnique == 0
 	}
 	for _, m := range metrics {
 		v, cov, err := spanMetric(m, current, priors)
 		if err != nil {
 			return err
 		}
-		if err := b.add(sub.Ref, m, spanWindow(m, c.Window), v, cov); err != nil {
+		ids := priorIDs
+		if !priorOnly(m) {
+			ids = ids && cur.notUnique == 0
+		}
+		if err := b.add(sub.Ref, m, spanWindow(m, c.Window), v, cov, ids); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// add records one fact as an evidence item and appends it to the case.
-func (b *builder) add(ref string, m Metric, w Interval, v *int64, cov Coverage) error {
+// add records one fact as an evidence item and appends it to the case. ids
+// says whether every observation in the fact's scope names a unique request.
+func (b *builder) add(ref string, m Metric, w Interval, v *int64, cov Coverage, ids bool) error {
 	c := b.c
-	unit, ok := unitOf(m, b.sn.info.RequestIDsUnique)
+	unit, ok := unitOf(m, b.sn.info.OwnerConfirmedUnique && ids)
 	if !ok {
 		return fmt.Errorf("metric %s has no unit", m)
 	}

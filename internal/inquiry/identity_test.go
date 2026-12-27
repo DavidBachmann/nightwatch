@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/observe"
 )
 
 // Without confirmed unique request IDs, every count is in completion lines,
@@ -59,7 +61,7 @@ func TestCountsFollowTheIdentityRule(t *testing.T) {
 			}
 			var doc struct {
 				Identity struct {
-					Unique bool   `json:"request_ids_unique"`
+					Unique bool   `json:"owner_confirmed_unique"`
 					Unit   string `json:"unit"`
 				} `json:"identity"`
 			}
@@ -81,62 +83,264 @@ func TestCountsFollowTheIdentityRule(t *testing.T) {
 }
 
 // An operation that other credentials used before is not new, however new
-// its caller is. The new caller is a finding of its own.
-func TestNewCredentialOnKnownOperation(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
+// its caller is. A new caller is claimed only when every earlier success on
+// the operation names a credential, and then the case finds it without a
+// focus.
+func TestNewCallerNeedsCompleteIdentity(t *testing.T) {
 	var history []night
 	for day := 13; day <= 19; day++ {
 		history = append(history, night{day, map[string]int{"GET /x": 20}})
 	}
+	for _, tc := range []struct {
+		name     string
+		missing  bool
+		auto     HeadlineKind
+		findings []string
+		absent   []string
+	}{
+		{"complete identity", false, HeadlineNewCaller, []string{
+			"The logs show 5 successful requests for GET /x from credential b between",
+			"The 7 observed prior windows show 140 for this operation from any credential.",
+			"Credential b is new to this operation. The 7 observed prior windows show none from it and 140 from other credentials. " +
+				"Every earlier success names a credential.",
+			"S2: GET /x, credential b",
+			"S3: GET /x, any credential",
+		}, []string{"with no credential"}},
+		{"one earlier credential missing", true, HeadlineObservedCounts, []string{
+			"The logs show 5 successful requests for GET /x from credential b between",
+			"The 7 observed prior windows show 140 for this operation from any credential.",
+			"The 7 observed prior windows show 0 from credential b, 139 from other credentials and 1 with no credential. " +
+				"So this case does not claim that credential b is new to this operation.",
+		}, []string{"Credential b is new to this operation.", "come from credential b"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := context.Background()
+			obs := append(smallObservations(history, "a"), smallObservations([]night{{20, map[string]int{"GET /x": 5}}}, "b")...)
+			if tc.missing {
+				for i := range obs {
+					if obs[i].Operation == "GET /x" && obs[i].Time.Day() == 16 {
+						obs[i].CredentialRef = ""
+						break
+					}
+				}
+			}
+			s := newStore(t)
+			snap, err := s.Import(ctx, obs, info(obs, true))
+			if err != nil {
+				t.Fatal(err)
+			}
+			auto, err := s.Investigate(ctx, snap, Question{Window: smallWindow})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := s.Investigate(ctx, snap, Question{Window: smallWindow, Focus: "GET /x"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, cs := range []*Case{auto, c} {
+				if err := s.Verify(ctx, cs); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if auto.Headline.Kind != tc.auto {
+				t.Errorf("automatic headline = %+v, want %s", auto.Headline, tc.auto)
+			}
+			head, _ := c.subset(c.Headline.Subset)
+			op, _ := c.subset(c.Headline.Operation)
+			if c.Headline.Novel || head.Selector.Credential != "b" || op.Selector.Credential != "" || op.Ref == head.Ref {
+				t.Errorf("headline = %+v, subsets %+v and %+v", c.Headline, head.Selector, op.Selector)
+			}
+			text, err := c.Text()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range tc.findings {
+				if !strings.Contains(text, want) {
+					t.Errorf("text lacks %q:\n%s", want, text)
+				}
+			}
+			for _, word := range tc.absent {
+				if strings.Contains(text, word) {
+					t.Errorf("text says %q:\n%s", word, text)
+				}
+			}
+
+			// A case that claims a new caller against the facts fails.
+			claim := clone(c)
+			for i, f := range claim.Findings {
+				if f.Template == TemplateEarlierCallers {
+					claim.Findings[i].Template = TemplateNewCredential
+				}
+				if f.Template == TemplateNewCredential {
+					claim.Findings[i].Template = TemplateEarlierCallers
+				}
+			}
+			if err := s.Verify(ctx, claim); err == nil || !strings.Contains(err.Error(), "do not follow from the facts") {
+				t.Errorf("err = %v, want the swapped caller finding rejected", err)
+			}
+		})
+	}
+
+	// Without a focus, the complete run leads with the new caller.
 	obs := append(smallObservations(history, "a"), smallObservations([]night{{20, map[string]int{"GET /x": 5}}}, "b")...)
-	s := newStore(t)
-	snap, err := s.Import(ctx, obs, info(obs, true))
+	c := investigate(t, newStore(t), obs, Question{Window: smallWindow})
+	text, err := c.Text()
 	if err != nil {
 		t.Fatal(err)
 	}
-	auto, err := s.Investigate(ctx, snap, Question{Window: smallWindow})
+	if want := "5 successful requests for GET /x come from credential b, which is new to this operation.\n"; !strings.HasPrefix(text, want) {
+		t.Errorf("text does not start with %q:\n%s", want, text)
+	}
+	brief, err := c.Briefing()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if auto.Headline.Kind != HeadlineObservedCounts {
-		t.Errorf("automatic headline = %+v, want no new operation", auto.Headline)
+	if !strings.HasPrefix(brief, "From 12:00 to 12:01 UTC, our logs show 5 successful requests for GET /x from a newly seen credential.") {
+		t.Errorf("briefing = %s", brief)
 	}
-	c, err := s.Investigate(ctx, snap, Question{Window: smallWindow, Focus: "GET /x"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, cs := range []*Case{auto, c} {
-		if err := s.Verify(ctx, cs); err != nil {
-			t.Fatal(err)
+}
+
+// An observation names a unique request only with a request ID and no ID
+// scope, whatever the owner confirmed: scoped IDs count as completion lines.
+func TestScopedIDsAreCompletionLines(t *testing.T) {
+	t.Parallel()
+	k := example().scaled(60, 7)
+	obs := k.unsure()
+	in := info(obs, true)
+	in.Duplicates = 0
+	in.Completions, in.Lines = in.Accepted, in.Accepted+in.Ignored
+	c := investigateWith(t, newStore(t), obs, in, Question{Window: k.window(), Focus: k.changed})
+	// An empty scope has no member that fails the rule, so only counts
+	// above zero must be in completion lines.
+	for _, f := range c.Facts {
+		if countMetrics[f.Metric] && f.int() > 0 && f.Unit != UnitCompletionLines {
+			t.Errorf("fact %s (%s) is in %s", f.ID, f.Metric, f.Unit)
 		}
 	}
-	head, _ := c.subset(c.Headline.Subset)
-	op, _ := c.subset(c.Headline.Operation)
-	if c.Headline.Novel || head.Selector.Credential != "b" || op.Selector.Credential != "" || op.Ref == head.Ref {
-		t.Errorf("headline = %+v, subsets %+v and %+v", c.Headline, head.Selector, op.Selector)
+	if f := factOf(t, c, "", MetricNotUniqueRequests, Interval{}); f.int() != int64(len(obs)) {
+		t.Errorf("observations without a unique request ID = %d, want %d", f.int(), len(obs))
+	}
+}
+
+// With confirmed unique IDs, one completion line without an ID turns only
+// the counts that include it into completion lines, through the reader as
+// it runs in the product.
+func TestOneCompletionWithoutAnID(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	k := example().scaled(60, 7)
+	var lines []string
+	obs := k.observations()
+	missing := ""
+	for _, o := range obs {
+		method, route, _ := strings.Cut(o.Operation, " ")
+		line := map[string]any{"event": "http.completed", "time": o.Time.UnixMilli(), "method": method, "route": route,
+			"res": map[string]any{"statusCode": o.Status}}
+		if o.RequestID != "" && (missing != "" || o.Operation != k.changed || o.Time.Day() != k.lastDay || o.Outcome != observe.OutcomeSuccess) {
+			line["reqId"] = o.RequestID
+		} else if missing == "" {
+			missing = o.RequestID
+		}
+		for key, v := range map[string]string{"accountKeyId": o.CredentialRef, "integration": o.IntegrationRef, "hotelId": o.TenantRef} {
+			if v != "" {
+				line[key] = v
+			}
+		}
+		b, err := json.Marshal(line)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(b))
+	}
+	lines = append(lines, lines[len(lines)-3]) // the export repeats one line
+	m, err := observe.ParseMapping([]byte(`{"version": 1, "source": "stayledger-api", "environment": "production",
+		"completed": {"field": "event", "equals": "http.completed"},
+		"fields": {"time": "time", "request_id": "reqId", "method": "method", "route_template": "route",
+			"status": "res.statusCode", "credential_ref": "accountKeyId", "integration_ref": "integration", "tenant_ref": "hotelId"},
+		"time_unit": "unix_ms", "trusted_fields": ["accountKeyId", "integration", "hotelId"],
+		"allowed_routes": ["/api/v1/hotels/:hotelId/guests", "/api/v1/hotels/:hotelId/guests/export.csv"],
+		"request_ids_unique": true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	imp, err := observe.Read(ctx, strings.NewReader(strings.Join(lines, "\n")+"\n"), m, observe.ReadOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if missing == "" || imp.Stats.Duplicates != 1 || imp.Stats.Accepted != len(obs) {
+		t.Fatalf("reader stats = %+v, missing %q", imp.Stats, missing)
+	}
+	s := newStore(t)
+	snap, err := s.Import(ctx, imp.Observations, ImportInfo{OwnerConfirmedUnique: m.RequestIDsUnique,
+		Lines: imp.Stats.Lines, Completions: imp.Stats.Completions, Accepted: imp.Stats.Accepted,
+		Ignored: imp.Stats.Ignored, Rejected: imp.Stats.Rejected, Duplicates: imp.Stats.Duplicates,
+		Conflicts: imp.Stats.Conflicts, PossibleOverlaps: imp.Stats.PossibleOverlaps})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.Investigate(ctx, snap, Question{Window: k.window(), Focus: k.changed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Verify(ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	usual := c.Breakdown[0]
+	for _, tc := range []struct {
+		subset string
+		w      Interval
+		unit   Unit
+		value  int64
+	}{
+		{windowSubset, c.Window, UnitCompletionLines, 60},
+		{c.Headline.Subset, c.Window, UnitCompletionLines, 7},
+		{usual, c.Window, UnitRequests, 53},
+		{c.Headline.Subset, c.Window.Prior(1), UnitRequests, 0},
+		{windowSubset, c.Window.Prior(1), UnitRequests, 60},
+	} {
+		f := factOf(t, c, tc.subset, MetricSuccessful, tc.w)
+		if f.Unit != tc.unit || f.int() != tc.value {
+			t.Errorf("%s on %s = %d %s, want %d %s", tc.subset, dateOf(tc.w.From), f.int(), f.Unit, tc.value, tc.unit)
+		}
 	}
 	text, err := c.Text()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"The window holds 5 successful requests for GET /x.",
-		"The 7 observed prior windows show 140 for this operation from any credential.",
-		"Credential b is new to this operation. The 7 observed prior windows show none from it and 140 from other credentials.",
-		"S2: GET /x, credential b",
-		"S3: GET /x, any credential",
+		"7 successful completion lines for GET /api/v1/hotels/:hotelId/guests/export.csv need review.",
+		"Request IDs are confirmed unique, but 1 completion line has no unique request ID. " +
+			"Counts that include such a line are in completion lines, and no request ID list includes them.",
+		"53 successful requests, ",
+		"Ask the credential's owner to check its job history from",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("text lacks %q:\n%s", want, text)
 		}
 	}
-	brief, err := c.Briefing()
+	rec, err := s.Reconcile(ctx, c)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(brief, "and 140 at this time on 7 earlier days.") {
-		t.Errorf("briefing = %s", brief)
+	if rec.ByID || !strings.HasPrefix(rec.Reason, "Some completions in this list have no unique request ID") {
+		t.Errorf("reconciliation = by ID %t, reason %q", rec.ByID, rec.Reason)
+	}
+
+	// The unit is checked per scope: neither side may claim the other's.
+	for _, tc := range []struct {
+		subset string
+		unit   Unit
+	}{{c.Headline.Subset, UnitRequests}, {usual, UnitCompletionLines}} {
+		changed := clone(c)
+		for i, f := range changed.Facts {
+			if f.Subset == tc.subset && f.Metric == MetricSuccessful && f.Window.equal(c.Window) {
+				changed.Facts[i].Unit = tc.unit
+			}
+		}
+		if err := s.Verify(ctx, changed); err == nil || !strings.Contains(err.Error(), "but the identity rule gives") {
+			t.Errorf("%s in %s: err = %v, want a unit mismatch", tc.subset, tc.unit, err)
+		}
 	}
 }
 

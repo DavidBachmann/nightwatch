@@ -38,6 +38,7 @@ type investigateFlags struct {
 	local, asJSON, yes                     bool
 	markdownPath, reconcilePath, watchPath string
 	saveMapping, source, ids, trust        string
+	routes                                 string
 }
 
 // session talks to the operator. It asks nothing when stdin is not a
@@ -52,6 +53,10 @@ type session struct {
 // input is never consent: no default stands in for it, and nothing more is
 // trusted or written.
 var errInputClosed = errors.New("input closed before an answer, so Nightwatch stopped and wrote nothing more")
+
+// errFileChanged stops the run when the export changes between the first
+// answer and an identity approval.
+var errFileChanged = errors.New("investigate: the file changed during the session; run the command again to investigate the new file")
 
 // line asks one question. Enter takes the fallback. A partial answer
 // without a newline counts as closed input.
@@ -112,6 +117,7 @@ func runInvestigate(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&f.source, "source", "", "the app that wrote the logs, when the lines do not name it; without it, a temporary label")
 	fs.StringVar(&f.ids, "ids", "", "are the request IDs unique across restarts and workers: yes, no or unsure (the default)")
 	fs.StringVar(&f.trust, "trust", "", "comma-separated input paths that the application sets after authentication")
+	fs.StringVar(&f.routes, "routes", "", "comma-separated route templates that the app serves, for logs with raw URLs, such as /v1/items/:id")
 	fs.BoolVar(&f.yes, "yes", false, "do not ask before comparing")
 
 	files, err := parseInterleaved(fs, args)
@@ -139,6 +145,11 @@ func investigate(ctx context.Context, path string, f investigateFlags, s session
 	if err != nil {
 		return fmt.Errorf("investigate: %w", err)
 	}
+	if m.Fields.RawURL != "" && s.interactive {
+		if m, imp, err = recoverRoutes(ctx, path, m, imp, s); err != nil {
+			return fmt.Errorf("investigate: %w", err)
+		}
+	}
 	preview := observe.NewPreview(imp, m)
 	if !f.asJSON {
 		fmt.Fprintln(stdout, preview.Text())
@@ -161,7 +172,7 @@ func investigate(ctx context.Context, path string, f investigateFlags, s session
 		}
 	}
 
-	run, err := investigateOnce(ctx, imp, window, f.focus)
+	run, err := investigateOnce(ctx, imp, m.RequestIDsUnique, window, f.focus)
 	if err != nil {
 		return err
 	}
@@ -189,10 +200,18 @@ func investigate(ctx context.Context, path string, f investigateFlags, s session
 			changed = true
 		}
 		if changed {
-			if imp, err = observe.ReadFile(ctx, path, m, observe.ReadOptions{}); err != nil {
+			again, err := observe.ReadFile(ctx, path, m, observe.ReadOptions{})
+			if err != nil {
 				return fmt.Errorf("investigate: %w", err)
 			}
-			next, err := investigateOnce(ctx, imp, window, f.focus)
+			// The approval covers the file behind the first answer. A
+			// different file needs its own preview and its own answers.
+			if again.ImportID != imp.ImportID {
+				fmt.Fprintf(stdout, "\nThe file changed after the first answer. The case above describes the earlier file. Nothing was saved.\nThis is the new file:\n%s\n", observe.NewPreview(again, m).Text())
+				return errFileChanged
+			}
+			imp = again
+			next, err := investigateOnce(ctx, imp, m.RequestIDsUnique, window, f.focus)
 			if err != nil {
 				return err
 			}
@@ -214,8 +233,10 @@ type investigation struct {
 }
 
 // investigateOnce loads the observations into a fresh temporary store and
-// builds a case. Nothing renders until every number matches the store.
-func investigateOnce(ctx context.Context, imp observe.Import, window inquiry.Interval, focus string) (investigation, error) {
+// builds a case. ownerConfirmedUnique is the owner's answer about request
+// IDs; the store decides per scope whether every member names a request.
+// Nothing renders until every number matches the store.
+func investigateOnce(ctx context.Context, imp observe.Import, ownerConfirmedUnique bool, window inquiry.Interval, focus string) (investigation, error) {
 	st, err := inquiry.OpenTemp(ctx, "", clock.System{})
 	if err != nil {
 		return investigation{}, fmt.Errorf("investigate: %w", err)
@@ -225,15 +246,15 @@ func investigateOnce(ctx context.Context, imp observe.Import, window inquiry.Int
 		return investigation{}, fmt.Errorf("investigate: %w", err)
 	}
 	snapshot, err := st.Import(ctx, imp.Observations, inquiry.ImportInfo{
-		RequestIDsUnique: imp.RequestIDsUnique,
-		Lines:            imp.Stats.Lines,
-		Completions:      imp.Stats.Completions,
-		Accepted:         imp.Stats.Accepted,
-		Ignored:          imp.Stats.Ignored,
-		Rejected:         imp.Stats.Rejected,
-		Duplicates:       imp.Stats.Duplicates,
-		Conflicts:        imp.Stats.Conflicts,
-		PossibleOverlaps: imp.Stats.PossibleOverlaps,
+		OwnerConfirmedUnique: ownerConfirmedUnique,
+		Lines:                imp.Stats.Lines,
+		Completions:          imp.Stats.Completions,
+		Accepted:             imp.Stats.Accepted,
+		Ignored:              imp.Stats.Ignored,
+		Rejected:             imp.Stats.Rejected,
+		Duplicates:           imp.Stats.Duplicates,
+		Conflicts:            imp.Stats.Conflicts,
+		PossibleOverlaps:     imp.Stats.PossibleOverlaps,
 	})
 	if err != nil {
 		return fail(err)
@@ -356,7 +377,13 @@ func investigationMapping(path string, f investigateFlags, s session) (observe.M
 		case observe.QuestionUnsupported:
 			return observe.Mapping{}, nil, fmt.Errorf("cannot map these logs: %s", q.Text)
 		case observe.QuestionRoutes:
-			return observe.Mapping{}, nil, fmt.Errorf("%s Write the allowed routes into a mapping file and pass it with -mapping", q.Text)
+			suggestions, err := suggestFromFile(path, m)
+			if err != nil {
+				return observe.Mapping{}, nil, err
+			}
+			if m, err = approveRoutes(m, suggestions, f.routes, s); err != nil {
+				return observe.Mapping{}, nil, err
+			}
 		case observe.QuestionUniqueIDs:
 			answer := f.ids
 			if answer == "" {
@@ -388,6 +415,106 @@ func investigationMapping(path string, f investigateFlags, s session) (observe.M
 		return observe.Mapping{}, nil, fmt.Errorf("the proposed mapping is incomplete: %w", err)
 	}
 	return m, pending, nil
+}
+
+// maxRouteEntries bounds how often the operator may retype the templates.
+const maxRouteEntries = 3
+
+// approveRoutes asks the owner to approve the route templates for logs with
+// raw URLs. The suggestions hold placeholders, never values. Enter approves
+// them; typed templates replace them. -routes approves a list in scripts.
+func approveRoutes(m observe.Mapping, suggestions []string, routes string, s session) (observe.Mapping, error) {
+	try := func(list []string) error {
+		m.AllowedRoutes = list
+		return m.Validate()
+	}
+	if routes != "" {
+		if err := try(splitList(routes)); err != nil {
+			return observe.Mapping{}, fmt.Errorf("the -routes templates: %w", err)
+		}
+		return m, nil
+	}
+	if !s.interactive {
+		return observe.Mapping{}, fmt.Errorf("these logs hold raw URLs; approve route templates with -routes, such as -routes %q", strings.Join(suggestions, ","))
+	}
+	fmt.Fprintln(s.out, "These logs hold raw URLs. Nightwatch keeps only an approved route template for each path, never the path itself.")
+	if len(suggestions) > 0 {
+		fmt.Fprintln(s.out, "These templates fit the first lines. Placeholders replace every part that looks like a value:")
+		for i, t := range suggestions {
+			fmt.Fprintf(s.out, "  %d. %s\n", i+1, t)
+		}
+		fmt.Fprintln(s.out, "Check them: a value made only of letters, such as a user name, can stay in a template.")
+	}
+	for entry := 1; entry <= maxRouteEntries; entry++ {
+		question := "Type the route templates, separated by commas:"
+		if len(suggestions) > 0 {
+			question = "Press Enter to approve these templates, or type your own, separated by commas:"
+		}
+		answer, err := s.line(question, strings.Join(suggestions, ","))
+		if err != nil {
+			return observe.Mapping{}, err
+		}
+		list := splitList(answer)
+		if err := try(list); err != nil {
+			fmt.Fprintf(s.out, "Entry %d of %d was not accepted: %v\n", entry, maxRouteEntries, err)
+			continue
+		}
+		fmt.Fprintf(s.out, "Approved %d route templates after %d entries. Paths that match none are counted, not kept.\n", len(list), entry)
+		return m, nil
+	}
+	return observe.Mapping{}, fmt.Errorf("no route templates were approved after %d entries", maxRouteEntries)
+}
+
+// suggestLines bounds how many lines the template suggestions read. The
+// lines stay in memory only for the suggestion.
+const suggestLines = 200_000
+
+// suggestFromFile suggests route templates from the whole file in one pass,
+// because an incident route often first appears near the end, and a slug
+// becomes a placeholder only when its values are seen together.
+func suggestFromFile(path string, m observe.Mapping) ([]string, error) {
+	lines, err := readSample(path, suggestLines)
+	if err != nil {
+		return nil, err
+	}
+	return observe.SuggestTemplates(lines, m), nil
+}
+
+// recoverRoutes lets the owner add templates for completion lines that
+// match none, and reads the file again after each addition.
+func recoverRoutes(ctx context.Context, path string, m observe.Mapping, imp observe.Import, s session) (observe.Mapping, observe.Import, error) {
+	for entry := 1; entry <= maxRouteEntries && imp.Stats.OutsideRoutes > 0; entry++ {
+		answer, err := s.line(fmt.Sprintf("%d completion lines match no approved template. Type a template to add, or press Enter to go on:", imp.Stats.OutsideRoutes), "")
+		if err != nil {
+			return m, imp, err
+		}
+		if answer == "" {
+			break
+		}
+		next := m
+		next.AllowedRoutes = append(slices.Clone(m.AllowedRoutes), splitList(answer)...)
+		if err := next.Validate(); err != nil {
+			fmt.Fprintf(s.out, "Entry %d of %d was not accepted: %v\n", entry, maxRouteEntries, err)
+			continue
+		}
+		again, err := observe.ReadFile(ctx, path, next, observe.ReadOptions{})
+		if err != nil {
+			return m, imp, err
+		}
+		m, imp = next, again
+		fmt.Fprintf(s.out, "Entry %d added. %d completion lines are accepted now.\n", entry, imp.Stats.Accepted)
+	}
+	return m, imp, nil
+}
+
+func splitList(s string) []string {
+	var out []string
+	for p := range strings.SplitSeq(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // followUp phrases an identity question as the answer it unlocks.
