@@ -28,7 +28,9 @@ The first answer takes three questions:
 
 A case leads with the strongest observed fact: your `-focus`, or an operation that is new in the window. It compares the window with the same clock interval on the seven earlier dates in the file. A date without observations is unknown, not zero. A window that the file covers only in part is marked so. With fewer than three fully observed earlier dates, the case makes no novelty claim.
 
-After the case, Nightwatch asks about identity fields, one at a time. "Which customers appear?" counts tenants only if you confirm that the app sets that field after it authenticates the request. A yes reads the file again and shows the case again. No field is trusted without its own yes.
+After the case, Nightwatch lists the operations in the window with their counts. Type a number to lead the case with one of them, for example the export that you want to check, even when the file holds no earlier days. Nightwatch investigates the same checked data again, so you retype nothing and approve nothing twice. Then it offers two actions: save the private request list, or preview the watch for this operation. The watch preview can save the rule and its mapping together.
+
+Nightwatch also asks about identity fields, one at a time. "Which customers appear?" counts tenants only if you confirm that the app sets that field after it authenticates the request. A yes reads the file again and shows the case again. No field is trusted without its own yes.
 
 If the input closes before an answer, Nightwatch stops. It never takes a default for a closed input, and it writes no file after that point. If the file changes before an identity approval, Nightwatch keeps the first case on screen, writes nothing, and shows a preview of the new file.
 
@@ -54,7 +56,7 @@ A case never says who operated a credential. Without approval records, approval 
 | --- | --- |
 | `-markdown FILE` | The case as Markdown. |
 | `-reconcile FILE` | A private list for the headline requests: request IDs and times when the IDs are unique, otherwise time ranges and counts. You decide whom to share it with. |
-| `-save-watch FILE` | The proposed watch rule, in observe-only mode. It pages nobody until you enable it in Watchman. |
+| `-save-watch FILE` | The proposed watch rule, in observe-only mode. It pages nobody. Watchman cannot load and enable a saved watch yet; that path is in progress. |
 | `-save-mapping FILE` | The approved mapping: field paths and rules, never values. |
 
 All files are written with mode 0600.

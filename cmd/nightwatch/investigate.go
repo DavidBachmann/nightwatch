@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -224,6 +225,14 @@ func investigate(ctx context.Context, path string, f investigateFlags, s session
 		}
 	}
 
+	if s.interactive {
+		if run, err = chooseFocus(ctx, run, window, s, stdout); err != nil {
+			return fmt.Errorf("investigate: %w", err)
+		}
+		if err := offerActions(ctx, run, m, s); err != nil {
+			return fmt.Errorf("investigate: %w", err)
+		}
+	}
 	return saveArtifacts(ctx, f, m, imp, run, stderr)
 }
 
@@ -287,32 +296,127 @@ func saveArtifacts(ctx context.Context, f investigateFlags, m observe.Mapping, i
 		fmt.Fprintf(stderr, "Wrote the case to %s.\n", f.markdownPath)
 	}
 	if f.reconcilePath != "" {
-		rec, err := run.store.Reconcile(ctx, run.c)
-		switch {
-		case errors.Is(err, inquiry.ErrNoHeadlineSubset):
-			fmt.Fprintf(stderr, "No reconciliation list was written: %v.\n", err)
-		case err != nil:
-			return fmt.Errorf("investigate: %w", err)
-		default:
-			if err := rec.WriteFile(f.reconcilePath); err != nil {
-				return fmt.Errorf("investigate: %w", err)
-			}
-			fmt.Fprintf(stderr, "Wrote the private reconciliation list to %s. You decide whom to share it with. First rows:\n%s\n",
-				f.reconcilePath, rec.Preview(5))
+		if err := writeRequestList(ctx, run, f.reconcilePath, stderr); err != nil {
+			return err
 		}
 	}
 	if f.watchPath != "" {
-		switch {
-		case run.c.Watch == nil:
-			fmt.Fprintln(stderr, "This case proposes no watch, so nothing was saved.")
-		default:
-			if err := inquiry.SaveWatch(f.watchPath, *run.c.Watch, m.Version); err != nil {
-				return fmt.Errorf("investigate: %w", err)
-			}
-			fmt.Fprintf(stderr, "Saved the proposed watch, in observe-only mode, to %s. It pages nobody until you enable it.\n", f.watchPath)
+		if err := saveWatch(run, m, f.watchPath, stderr); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+func writeRequestList(ctx context.Context, run investigation, path string, w io.Writer) error {
+	rec, err := run.store.Reconcile(ctx, run.c)
+	switch {
+	case errors.Is(err, inquiry.ErrNoHeadlineSubset):
+		fmt.Fprintf(w, "No request list was written: %v.\n", err)
+		return nil
+	case err != nil:
+		return fmt.Errorf("investigate: %w", err)
+	}
+	if err := rec.WriteFile(path); err != nil {
+		return fmt.Errorf("investigate: %w", err)
+	}
+	fmt.Fprintf(w, "Wrote the private request list to %s. You decide whom to share it with. First rows:\n%s\n", path, rec.Preview(5))
+	return nil
+}
+
+func saveWatch(run investigation, m observe.Mapping, path string, w io.Writer) error {
+	if run.c.Watch == nil {
+		fmt.Fprintln(w, "This case proposes no watch, so nothing was saved.")
+		return nil
+	}
+	if err := inquiry.SaveWatch(path, *run.c.Watch, m.Version); err != nil {
+		return fmt.Errorf("investigate: %w", err)
+	}
+	fmt.Fprintf(w, "Saved the proposed watch, in observe-only mode, to %s. It pages nobody until you enable it.\n", path)
+	return nil
+}
+
+// maxChoices bounds the operations offered for a focus.
+const maxChoices = 10
+
+// chooseFocus offers the window's operations with their counts, so the
+// operator can lead the case with one without retyping it. The same checked
+// snapshot is investigated again: nothing is read, imported or approved
+// again, and the case still makes no claim the evidence does not support.
+func chooseFocus(ctx context.Context, run investigation, window inquiry.Interval, s session, stdout io.Writer) (investigation, error) {
+	ops, err := run.store.Operations(ctx, run.c.Snapshot, run.c.Scope, window)
+	if err != nil || len(ops) < 2 {
+		return run, err
+	}
+	ops = ops[:min(len(ops), maxChoices)]
+	fmt.Fprintln(s.out, "\nOperations in the window, with successful counts:")
+	for i, op := range ops {
+		fmt.Fprintf(s.out, "  %d. %s  %d\n", i+1, op.Operation, op.Successful)
+	}
+	answer, err := s.line("Type a number to lead the case with that operation, or press Enter to keep this case:", "")
+	if err != nil || answer == "" {
+		return run, err
+	}
+	n, convErr := strconv.Atoi(answer)
+	if convErr != nil || n < 1 || n > len(ops) {
+		fmt.Fprintf(s.out, "There is no operation %q in the list, so the case stays as it is.\n", answer)
+		return run, nil
+	}
+	c, err := run.store.Investigate(ctx, run.c.Snapshot, inquiry.Question{Window: window, Focus: ops[n-1].Operation, Service: run.c.Scope.Service, Environment: run.c.Scope.Environment})
+	if err != nil {
+		return run, fmt.Errorf("investigate: %w", err)
+	}
+	if err := run.store.Verify(ctx, c); err != nil {
+		return run, fmt.Errorf("investigate: the case failed its own check: %w", err)
+	}
+	next := investigation{store: run.store, c: c}
+	fmt.Fprintln(stdout, "\nThe case, led by the operation you chose:")
+	return next, writeCase(stdout, c, observe.Preview{}, false)
+}
+
+// offerActions offers the request list and the watch at the end of the
+// case, so the operator needs no flags he did not know about in advance.
+// The watch and its mapping save together, so pairing needs no second run.
+func offerActions(ctx context.Context, run investigation, m observe.Mapping, s session) error {
+	for {
+		answer, err := s.line("Next: [s] save the request list, [w] preview the watch, or press Enter to finish:", "")
+		if err != nil {
+			return err
+		}
+		switch strings.ToLower(answer) {
+		case "":
+			return nil
+		case "s":
+			path, err := s.line("Save the private request list to [nightwatch-requests.csv]:", "nightwatch-requests.csv")
+			if err != nil {
+				return err
+			}
+			if err := writeRequestList(ctx, run, path, s.out); err != nil {
+				return err
+			}
+		case "w":
+			fmt.Fprintln(s.out, run.c.WatchText())
+			if run.c.Watch == nil {
+				continue
+			}
+			save, err := s.confirm("Save this watch and its mapping together, in observe-only mode?", false)
+			if err != nil {
+				return err
+			}
+			if !save {
+				continue
+			}
+			if err := saveWatch(run, m, "nightwatch-watch.json", s.out); err != nil {
+				return err
+			}
+			if err := m.Save("nightwatch-mapping.json"); err != nil {
+				return fmt.Errorf("investigate: save the mapping: %w", err)
+			}
+			fmt.Fprintln(s.out, "Saved the mapping to nightwatch-mapping.json. Keep both files together for pairing with Watchman.")
+		default:
+			fmt.Fprintf(s.out, "Type s, w or press Enter, not %q.\n", answer)
+		}
+	}
 }
 
 // writeCase prints the case as JSON, with the import preview under
@@ -435,7 +539,9 @@ func approveRoutes(m observe.Mapping, suggestions []string, routes string, s ses
 		return m, nil
 	}
 	if !s.interactive {
-		return observe.Mapping{}, fmt.Errorf("these logs hold raw URLs; approve route templates with -routes, such as -routes %q", strings.Join(suggestions, ","))
+		// Unreviewed suggestions can still hold a customer value, so a
+		// diagnostic never prints them.
+		return observe.Mapping{}, fmt.Errorf("these logs hold raw URLs; run the command in a terminal to review %d suggested route templates, or pass the templates that the app serves with -routes, such as -routes /v1/items/:id", len(suggestions))
 	}
 	fmt.Fprintln(s.out, "These logs hold raw URLs. Nightwatch keeps only an approved route template for each path, never the path itself.")
 	if len(suggestions) > 0 {

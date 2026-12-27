@@ -97,7 +97,7 @@ func TestInvestigateFileAloneCountsLinesWhenIDsAreUnsure(t *testing.T) {
 // the comparison. Identity fields come after it, one at a time.
 func TestInvestigateAsksInOrderAndRereadsWithApprovedField(t *testing.T) {
 	path := writeExport(t)
-	s, prompts := scripted("unsure", "2026-12-10 02:00-02:30", "y", "n", "y")
+	s, prompts := scripted("unsure", "2026-12-10 02:00-02:30", "y", "n", "y", "", "")
 	var stdout, stderr bytes.Buffer
 	if err := investigate(context.Background(), path, investigateFlags{}, s, &stdout, &stderr); err != nil {
 		t.Fatalf("investigate: %v\n%s", err, stderr.String())
@@ -259,7 +259,7 @@ func noRawValues(t *testing.T, where string, text string) {
 // offered too, and they hold placeholders, never values.
 func TestInvestigateExpressApprovesSuggestedTemplates(t *testing.T) {
 	path := writeExpressExport(t)
-	s, prompts := scripted("", "2026-12-10 02:00-02:30", "y")
+	s, prompts := scripted("", "2026-12-10 02:00-02:30", "y", "", "")
 	var stdout, stderr bytes.Buffer
 	if err := investigate(context.Background(), path, investigateFlags{}, s, &stdout, &stderr); err != nil {
 		t.Fatalf("investigate: %v\n%s\n%s", err, prompts.String(), stderr.String())
@@ -364,7 +364,7 @@ func TestInvestigateStopsWhenTheFileChangesBeforeApproval(t *testing.T) {
 // match none and can add a template inline, without a mapping file.
 func TestInvestigateExpressRecoversUnmatchedLinesInline(t *testing.T) {
 	path := writeExpressExport(t)
-	s, prompts := scripted("/api/v1/items/:item", "/api/v1/items/:item/export.csv", "2026-12-10 02:00-02:30", "y")
+	s, prompts := scripted("/api/v1/items/:item", "/api/v1/items/:item/export.csv", "2026-12-10 02:00-02:30", "y", "", "")
 	var stdout, stderr bytes.Buffer
 	if err := investigate(context.Background(), path, investigateFlags{}, s, &stdout, &stderr); err != nil {
 		t.Fatalf("investigate: %v\n%s", err, prompts.String())
@@ -377,4 +377,95 @@ func TestInvestigateExpressRecoversUnmatchedLinesInline(t *testing.T) {
 	}
 	noRawValues(t, "prompts", prompts.String())
 	noRawValues(t, "stdout", stdout.String())
+}
+
+// writeOneNight writes only the last night of writeExport: no history.
+func writeOneNight(t *testing.T) string {
+	t.Helper()
+	data, err := os.ReadFile(writeExport(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+		if strings.Contains(line, `"reqId":"r-10-`) {
+			b.WriteString(line + "\n")
+		}
+	}
+	path := filepath.Join(t.TempDir(), "one-night.jsonl")
+	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// With one night and no history, the operator picks the export from the
+// operations in the window, saves its exact request list and previews the
+// watch, in one session: no route typed, no approval repeated, and no claim
+// that the operation is new.
+func TestInvestigateOneNightChoosesOperationInPlace(t *testing.T) {
+	path := writeOneNight(t)
+	t.Chdir(t.TempDir())
+	list := filepath.Join(t.TempDir(), "requests.csv")
+	s, prompts := scripted("yes", "2026-12-10 02:00-02:30", "y", "n", "n", "2", "s", list, "w", "y", "")
+	var stdout, stderr bytes.Buffer
+	if err := investigate(context.Background(), path, investigateFlags{}, s, &stdout, &stderr); err != nil {
+		t.Fatalf("investigate: %v\n%s", err, prompts.String())
+	}
+	if !strings.Contains(prompts.String(), "2. GET "+exportRoute+"  20") {
+		t.Errorf("the export is not offered with its count:\n%s", prompts.String())
+	}
+	_, led, ok := strings.Cut(stdout.String(), "The case, led by the operation you chose:")
+	if !ok || !strings.Contains(led, "20 successful requests") {
+		t.Fatalf("no case led by the export:\n%s", stdout.String())
+	}
+	if strings.Contains(led, " new ") || strings.Contains(strings.ToLower(led), "newly") {
+		t.Errorf("a one-night case claims novelty:\n%s", led)
+	}
+	data, err := os.ReadFile(list)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := 0
+	for line := range strings.SplitSeq(string(data), "\n") {
+		if strings.HasPrefix(line, "r-10-") {
+			ids++
+		}
+	}
+	if ids != 20 {
+		t.Errorf("the request list holds %d IDs, want 20:\n%s", ids, data)
+	}
+	for _, f := range []string{"nightwatch-watch.json", "nightwatch-mapping.json"} {
+		if _, err := os.Stat(f); err != nil {
+			t.Errorf("%s was not saved: %v", f, err)
+		}
+	}
+	if n := strings.Count(prompts.String(), "[yes/no/unsure"); n != 1 {
+		t.Errorf("the ID question came %d times", n)
+	}
+}
+
+func TestInvestigateStopsCleanlyAtTheNewPrompts(t *testing.T) {
+	path := writeOneNight(t)
+	for _, tc := range []struct{ name, input string }{
+		{"at the operation choice", "yes\n2026-12-10 02:00-02:30\ny\nn\nn\n"},
+		{"at the actions", "yes\n2026-12-10 02:00-02:30\ny\nn\nn\n2\n"},
+		{"at the list path", "yes\n2026-12-10 02:00-02:30\ny\nn\nn\n2\ns\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			var prompts, stdout, stderr bytes.Buffer
+			s := session{interactive: true, in: bufio.NewReader(strings.NewReader(tc.input)), out: &prompts}
+			err := investigate(context.Background(), path, investigateFlags{}, s, &stdout, &stderr)
+			if !errors.Is(err, errInputClosed) {
+				t.Fatalf("err = %v, want errInputClosed", err)
+			}
+			if !strings.Contains(stdout.String(), "need review") && !strings.Contains(stdout.String(), "successful") {
+				t.Error("the case on screen is gone")
+			}
+			if entries, _ := os.ReadDir("."); len(entries) != 0 {
+				t.Errorf("files written after closed input: %v", entries)
+			}
+		})
+	}
 }
