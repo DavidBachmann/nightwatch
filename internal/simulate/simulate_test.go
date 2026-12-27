@@ -1,0 +1,448 @@
+package simulate
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/model"
+	"github.com/DavidBachmann/nightwatch/internal/report"
+)
+
+// TestRun runs every scenario twice with the scripted model, end to end on
+// loopback, and checks each case, the scorecard and the outputs.
+func TestRun(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts the whole system six times")
+	}
+	var out bytes.Buffer
+	dir := t.TempDir()
+	start := time.Now()
+	sc, err := Run(context.Background(), Config{Repeat: 2, Out: &out, OutDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("six runs took %s", time.Since(start).Round(time.Millisecond))
+	if len(sc.Runs) != 6 {
+		t.Fatalf("runs = %d, want 6", len(sc.Runs))
+	}
+
+	for _, r := range sc.Runs {
+		t.Run(string(r.Scenario), func(t *testing.T) {
+			if r.Error != "" {
+				t.Fatalf("run failed: %s", r.Error)
+			}
+			if r.PageSeconds <= 0 || r.UpdateSeconds <= 0 {
+				t.Errorf("page at %.3fs, update 2 at %.3fs; both must arrive", r.PageSeconds, r.UpdateSeconds)
+			}
+			if r.CostUSD != 0 {
+				t.Errorf("cost = %f, want 0 without a real model", r.CostUSD)
+			}
+			switch r.Scenario {
+			case Attack:
+				want := RunResult{Assessment: "suspected_misuse", State: "needs_human", Source: "model",
+					Recommendation: "review_suspension_and_rotation", Matched: 12, Unmatched: 847, Coverage: "complete"}
+				checkOutcome(t, r, want)
+				if r.DistinctRecords == nil || *r.DistinctRecords != 84_291 {
+					t.Errorf("distinct records = %v, want 84,291", r.DistinctRecords)
+				}
+			case Control:
+				checkOutcome(t, r, RunResult{Assessment: "attributed_to_approved_job", State: "reported", Source: "model",
+					Recommendation: "review_provider_guidance", Matched: 859, Unmatched: 0, Coverage: "complete"})
+			case ModelOff:
+				checkOutcome(t, r, RunResult{Assessment: "suspected_misuse", State: "needs_human", Source: "deterministic",
+					Recommendation: "review_suspension_and_rotation", Matched: 12, Unmatched: 847, Coverage: "complete"})
+				// The page and the job leave from separate Watchman loops, so
+				// their order is timing, not a rule. The test checks that the
+				// page needs no model: it arrives while every model call fails.
+				if r.firstModelCall.IsZero() {
+					t.Fatal("the offline model was never called")
+				}
+				t.Logf("first page %s before the first model call", r.firstModelCall.Sub(r.pageAt))
+			}
+			if !r.Correct {
+				t.Error("run is not counted as correct")
+			}
+		})
+	}
+
+	rows := map[Scenario]ScenarioScore{}
+	for _, row := range sc.Scenarios {
+		rows[row.Scenario] = row
+	}
+	for s, want := range map[Scenario]float64{Attack: 0, Control: 0, ModelOff: 1} {
+		row := rows[s]
+		if row.Runs != 2 || row.CorrectRate != 1 || row.RuleBasedRate != want {
+			t.Errorf("%s: runs %d, correct %.2f, rule-based %.2f; want 2 runs, 1.00 correct, %.2f rule-based",
+				s, row.Runs, row.CorrectRate, row.RuleBasedRate, want)
+		}
+	}
+	if sc.FalseAlarms != 0 || sc.MissedAttacks != 0 || sc.Wrong() != 0 {
+		t.Errorf("false alarms %d, missed attacks %d, wrong %d; want none", sc.FalseAlarms, sc.MissedAttacks, sc.Wrong())
+	}
+
+	raw, err := json.Marshal(sc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parsed struct {
+		Model     string `json:"model"`
+		Scenarios []struct {
+			Scenario      string  `json:"scenario"`
+			CorrectRate   float64 `json:"correct_rate"`
+			RuleBasedRate float64 `json:"rule_based_rate"`
+			FalseAlarms   *int    `json:"false_alarms"`
+		} `json:"scenarios"`
+		Runs []map[string]any `json:"runs"`
+	}
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("scorecard JSON does not parse: %v", err)
+	}
+	if parsed.Model != "scripted" || len(parsed.Scenarios) != 3 || len(parsed.Runs) != 6 {
+		t.Errorf("scorecard JSON = model %q, %d scenarios, %d runs", parsed.Model, len(parsed.Scenarios), len(parsed.Runs))
+	}
+	if s := parsed.Scenarios[1]; s.Scenario != "control" || s.FalseAlarms == nil || *s.FalseAlarms != 0 {
+		t.Errorf("control row in JSON = %+v, want a false_alarms count of 0", s)
+	}
+
+	var table bytes.Buffer
+	if err := sc.WriteTable(&table); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(table.String(), "no language model ran") || strings.Count(table.String(), "2 (100%)") != 3 {
+		t.Errorf("table:\n%s", table.String())
+	}
+	if got := strings.Count(out.String(), " correct\n"); got != 6 {
+		t.Errorf("run lines say correct %d times, want 6:\n%s", got, out.String())
+	}
+
+	files, err := filepath.Glob(filepath.Join(dir, "NW-42-*-run*.md"))
+	if err != nil || len(files) != 6 {
+		t.Fatalf("case files = %v, %v; want 6", files, err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "NW-42-control-run1.md"))
+	if err != nil || !bytes.HasPrefix(b, []byte("# NW-42 Activity attributed to an approved job")) {
+		t.Errorf("control case file starts %.60q, %v", b, err)
+	}
+
+	var story bytes.Buffer
+	writeStory(&story, Config{Model: Scripted}, sc.Runs[0])
+	checkOrder(t, story.String(),
+		"No language model runs.",
+		"page sent by email (update 1)",
+		"Subject: NW-42",
+		"investigator woke",
+		"match_jobs",
+		"report by the scripted model",
+		"update 2 sent by email",
+		"Case view, as nightwatch inspect NW-42 shows it:",
+		"Suspected integration credential misuse",
+	)
+}
+
+func checkOutcome(t *testing.T, got, want RunResult) {
+	t.Helper()
+	if got.Assessment != want.Assessment || got.State != want.State || got.Source != want.Source ||
+		got.Recommendation != want.Recommendation || got.Matched != want.Matched ||
+		got.Unmatched != want.Unmatched || got.Coverage != want.Coverage {
+		t.Errorf("outcome = %s, %s, %s, %s, %d matched, %d unmatched, coverage %s\nwant      %s, %s, %s, %s, %d matched, %d unmatched, coverage %s",
+			got.Assessment, got.State, got.Source, got.Recommendation, got.Matched, got.Unmatched, got.Coverage,
+			want.Assessment, want.State, want.Source, want.Recommendation, want.Matched, want.Unmatched, want.Coverage)
+	}
+	if got.Verification != "verified" {
+		t.Errorf("verification = %q, want verified", got.Verification)
+	}
+}
+
+// checkOrder fails unless every marker appears in text, in the given order.
+func checkOrder(t *testing.T, text string, markers ...string) {
+	t.Helper()
+	at := 0
+	for _, m := range markers {
+		i := strings.Index(text[at:], m)
+		if i < 0 {
+			t.Fatalf("%q is missing or out of order in:\n%s", m, text)
+		}
+		at += i + len(m)
+	}
+}
+
+// TestRealModelUsesTheStub runs the attack with each real provider mode
+// against a local stub. The stub never calls a tool, so the investigator
+// uses up its model calls and the rule-based report takes over.
+func TestRealModelUsesTheStub(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts the whole system twice")
+	}
+	for _, tt := range []struct {
+		mode     ModelMode
+		path     string
+		reply    string
+		key      func(http.Header) string
+		wantCost float64
+	}{
+		{
+			mode: OpenRouter, path: "/api/v1/chat/completions",
+			reply: `{"id":"gen-1","model":"stub/expert","choices":[{"finish_reason":"stop",
+"message":{"role":"assistant","content":"I will look at the evidence."}}],"usage":{"prompt_tokens":100,"completion_tokens":10,"cost":0.001}}`,
+			key: func(h http.Header) string { return strings.TrimPrefix(h.Get("Authorization"), "Bearer ") },
+			// The stub reports the cost of each call.
+			wantCost: 5 * 0.001,
+		},
+		{
+			mode: Anthropic, path: "/v1/messages",
+			reply: `{"id":"msg_1","type":"message","role":"assistant","model":"stub/expert",
+"content":[{"type":"text","text":"I will look at the evidence."}],
+"stop_reason":"end_turn","stop_sequence":null,"usage":{"input_tokens":100,"output_tokens":10}}`,
+			key: func(h http.Header) string {
+				if k := h.Get("X-Api-Key"); k != "" {
+					return k
+				}
+				return strings.TrimPrefix(h.Get("Authorization"), "Bearer ")
+			},
+			// The cost comes from the tokens and the price table.
+			wantCost: 5 * (100*1 + 10*2) / 1e6,
+		},
+	} {
+		t.Run(string(tt.mode), func(t *testing.T) {
+			var (
+				mu     sync.Mutex
+				models []string
+				keys   []string
+			)
+			stub := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body struct {
+					Model string `json:"model"`
+				}
+				json.NewDecoder(r.Body).Decode(&body)
+				mu.Lock()
+				models = append(models, body.Model)
+				keys = append(keys, tt.key(r.Header))
+				mu.Unlock()
+				if r.URL.Path != tt.path {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				io.WriteString(w, tt.reply)
+			}))
+			defer stub.Close()
+
+			base := stub.URL
+			if tt.mode == OpenRouter {
+				base += "/api/v1"
+			}
+			sc, err := Run(context.Background(), Config{
+				Scenarios:       []Scenario{Attack},
+				Model:           tt.mode,
+				APIKey:          "test-key",
+				ExpertModel:     "stub/expert",
+				GuardModel:      "stub/guard",
+				Prices:          model.PriceTable{"stub/expert": {InputPerMTok: 1, OutputPerMTok: 2}, "stub/guard": {}},
+				ModelBaseURL:    base,
+				ModelHTTPClient: stub.Client(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := sc.Runs[0]
+			if r.Error != "" {
+				t.Fatalf("run failed: %s", r.Error)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if len(models) != 5 {
+				t.Fatalf("stub got %d calls, want 5, the expert recipe's limit", len(models))
+			}
+			for i := range models {
+				if models[i] != "stub/expert" || keys[i] != "test-key" {
+					t.Errorf("call %d: model %q, key %q", i, models[i], keys[i])
+				}
+			}
+			if r.Source != "deterministic" || r.State != "needs_human" || r.Assessment != "suspected_misuse" {
+				t.Errorf("outcome = %s, %s, %s", r.Source, r.State, r.Assessment)
+			}
+			if r.ModelCalls != 5 || r.CostUSD < tt.wantCost*0.999 || r.CostUSD > tt.wantCost*1.001 {
+				t.Errorf("usage = %d calls, $%f; want 5 calls, $%f", r.ModelCalls, r.CostUSD, tt.wantCost)
+			}
+			if r.Correct {
+				t.Error("a run where the rule-based report took over counts as correct for the attack")
+			}
+			if sc.Model != tt.mode || sc.ExpertModel != "stub/expert" {
+				t.Errorf("scorecard model = %s %s", sc.Model, sc.ExpertModel)
+			}
+		})
+	}
+}
+
+func TestConfigChecks(t *testing.T) {
+	priced := model.PriceTable{"a": {}, "b": {}}
+	for _, tt := range []struct {
+		name string
+		cfg  Config
+		want string
+	}{
+		{"unknown scenario", Config{Scenarios: []Scenario{"drill"}}, `unknown scenario "drill"`},
+		{"negative repeat", Config{Repeat: -1}, "repeat must be at least 1"},
+		{"unknown model", Config{Model: "local"}, `unknown model "local"`},
+		{"real model without a key", Config{Model: OpenRouter, ExpertModel: "a", GuardModel: "b", Prices: priced}, "needs an API key"},
+		{"real model without a guard", Config{Model: Anthropic, APIKey: "k", ExpertModel: "a", Prices: priced}, "needs an expert and a guard model"},
+		{"unpriced model", Config{Model: OpenRouter, APIKey: "k", ExpertModel: "a", GuardModel: "c", Prices: priced}, `no pinned price for model "c"`},
+	} {
+		_, err := Run(context.Background(), tt.cfg)
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: err = %v, want %q", tt.name, err, tt.want)
+		}
+	}
+}
+
+func TestScriptedRefusesTheGuard(t *testing.T) {
+	_, err := scripted{}.Complete(context.Background(), model.Request{
+		Model:           scriptedModelID,
+		MaxOutputTokens: 1024,
+		Messages:        []model.Message{{Role: model.RoleUser, Parts: []model.Part{model.Text{Text: "{}"}}}},
+		Tools:           []model.Tool{{Name: "submit_triage", Schema: json.RawMessage(`{"type":"object"}`)}},
+	})
+	if !errors.Is(err, model.ErrRejected) {
+		t.Errorf("err = %v, want a rejection", err)
+	}
+}
+
+// TestDraftReport checks that every draft passes report.Validate, and that
+// a case without its own wording gets the rule-based text.
+func TestDraftReport(t *testing.T) {
+	start := time.Date(2026, 12, 27, 3, 41, 0, 0, time.UTC)
+	signal := report.Signal{EvidenceID: "E1", IntegrationRef: integrationRef, WindowStart: start, WindowEnd: start.Add(time.Minute),
+		ObservedRequests: 859, ExpectedRequests: 12, RegionsObserved: 4, RegionsExpected: 1}
+	item := func(id, tool, data string) report.EvidenceItem {
+		it := report.EvidenceItem{EvidenceID: id, Tool: tool, Status: "ok", Data: json.RawMessage(data),
+			WindowStart: signal.WindowStart, WindowEnd: signal.WindowEnd}
+		if tool == report.ToolMatchJobs {
+			var d struct {
+				Coverage string `json:"coverage"`
+			}
+			json.Unmarshal(it.Data, &d)
+			it.Coverage = d.Coverage
+		}
+		return it
+	}
+	common := []report.EvidenceItem{
+		item("E2", report.ToolIdentityHistory, `{"age_days":183,"status":"active","scope_changes_in_window":0}`),
+		item("E3", report.ToolGetDeployment, `{"releases_in_window":0}`),
+		item("E4", report.ToolCompareActivity, `{"observed_requests":859,"expected_requests":12,"regions_observed":4,"regions_expected":1}`),
+		item("E5", report.ToolSummarizeExposure, `{"distinct_records":84291,"rows_returned":84931}`),
+		item("E6", report.ToolCheckAdvisory, `{"applies":true}`),
+	}
+	for _, tt := range []struct {
+		name, jobs string
+		want       report.Assessment
+		ownWords   bool
+	}{
+		{"misuse", `{"matched_requests":12,"unmatched_requests":847,"coverage":"complete"}`, report.AssessmentSuspectedMisuse, true},
+		{"attributed", `{"matched_requests":859,"unmatched_requests":0,"coverage":"complete"}`, report.AssessmentAttributed, true},
+		{"partial coverage", `{"matched_requests":12,"unmatched_requests":847,"coverage":"partial"}`, report.AssessmentInsufficientEvidence, false},
+		{"fewer requests than the signal", `{"matched_requests":12,"unmatched_requests":800,"coverage":"complete"}`, report.AssessmentInsufficientEvidence, false},
+	} {
+		f := report.BuildFacts(signal, append(common, item("E7", report.ToolMatchJobs, tt.jobs)))
+		s := draftReport(f, integrationRef)
+		r := report.Report{Assessment: s.Assessment, Summary: s.Summary, Observations: s.Observations, Hypotheses: s.Hypotheses,
+			Unknowns: s.Unknowns, RecommendedAction: s.RecommendedAction, Attribution: s.Attribution, Source: report.SourceModel}
+		if problems := report.Validate(r, f); problems != nil {
+			t.Errorf("%s: draft breaks rules: %v", tt.name, problems)
+		}
+		if r.Assessment != tt.want {
+			t.Errorf("%s: assessment = %s, want %s", tt.name, r.Assessment, tt.want)
+		}
+		if own := r.Summary != report.Deterministic(f).Summary; own != tt.ownWords {
+			t.Errorf("%s: own wording = %t, want %t: %q", tt.name, own, tt.ownWords, r.Summary)
+		}
+	}
+}
+
+func TestGatewayAnswersLikeResend(t *testing.T) {
+	g := newGateway()
+	srv := httptest.NewServer(g)
+	defer srv.Close()
+	send := func(path, key, body string) (int, string) {
+		req, _ := http.NewRequest(http.MethodPost, srv.URL+path, strings.NewReader(body))
+		if key != "" {
+			req.Header.Set("Idempotency-Key", key)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		var out struct {
+			ID   string `json:"id"`
+			Name string `json:"name"`
+		}
+		json.NewDecoder(resp.Body).Decode(&out)
+		return resp.StatusCode, out.ID + out.Name
+	}
+	page := `{"from":"a@example.com","to":["b@example.com"],"subject":"NW-42","text":"hello"}`
+	status, id := send("/emails", "k1", page)
+	if status != http.StatusOK || id == "" {
+		t.Fatalf("send = %d %q", status, id)
+	}
+	if status, again := send("/emails", "k1", page); status != http.StatusOK || again != id {
+		t.Errorf("repeat = %d %q, want 200 %q", status, again, id)
+	}
+	if status, name := send("/emails", "k1", strings.Replace(page, "hello", "other", 1)); status != http.StatusConflict || name != "invalid_idempotent_request" {
+		t.Errorf("other body, same key = %d %q", status, name)
+	}
+	if status, _ := send("/emails", "", `{"from":"a@example.com","to":["b@example.com"],"text":"x"}`); status != http.StatusUnprocessableEntity {
+		t.Errorf("no subject = %d, want 422", status)
+	}
+	if status, _ := send("/batch", "", page); status != http.StatusNotFound {
+		t.Errorf("unknown path = %d, want 404", status)
+	}
+	closed := `{"from":"a@example.com","to":["b@example.com"],"subject":"NW-42 closed","text":"x",
+		"attachments":[{"filename":"NW-42.md","content":"IyBOVy00Mgo="}]}`
+	if status, _ := send("/emails", "k2", closed); status != http.StatusOK {
+		t.Errorf("email with attachment = %d", status)
+	}
+	sent := g.emails()
+	if len(sent) != 2 || len(sent[1].Attachments) != 1 || sent[1].Attachments[0] != (attachment{Filename: "NW-42.md", Bytes: 8}) {
+		t.Errorf("emails = %+v", sent)
+	}
+}
+
+func TestFixturesMatchTheRepository(t *testing.T) {
+	for name, content := range map[string]string{"identities.json": identitiesFixture, "deployments.json": deploymentsFixture} {
+		repo, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "evidence", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var a, b any
+		if err := json.Unmarshal(repo, &a); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal([]byte(content), &b); err != nil {
+			t.Fatal(err)
+		}
+		ja, _ := json.Marshal(a)
+		jb, _ := json.Marshal(b)
+		if !bytes.Equal(ja, jb) {
+			t.Errorf("%s differs from fixtures/evidence/%s", name, name)
+		}
+	}
+}
+
+func TestCount(t *testing.T) {
+	for n, want := range map[int]string{0: "0", 12: "12", 847: "847", 1000: "1,000", 84291: "84,291", 1234567: "1,234,567", -4321: "-4,321"} {
+		if got := count(n); got != want {
+			t.Errorf("count(%d) = %q, want %q", n, got, want)
+		}
+	}
+}

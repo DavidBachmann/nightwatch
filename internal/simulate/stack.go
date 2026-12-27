@@ -1,0 +1,491 @@
+package simulate
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/evidence"
+	"github.com/DavidBachmann/nightwatch/internal/ingest"
+	"github.com/DavidBachmann/nightwatch/internal/investigator"
+	"github.com/DavidBachmann/nightwatch/internal/model"
+	"github.com/DavidBachmann/nightwatch/internal/notifier"
+	"github.com/DavidBachmann/nightwatch/internal/watchman"
+)
+
+// The variable names that the configs name for their secrets. They match
+// the example configs. The secrets never reach the process environment:
+// Watchman reads them through its getenv function, and the evidence service
+// gets its config in memory, because its loader reads only the environment.
+const (
+	envAccessAudit      = "NIGHTWATCH_ACCESS_AUDIT_TOKEN"
+	envSprites          = "NIGHTWATCH_SPRITES_TOKEN"
+	envEvidenceWatchman = "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN"
+	envGrantKey         = "NIGHTWATCH_GRANT_KEY"
+	envOperator         = "NIGHTWATCH_OPERATOR_TOKEN"
+	envWakeKey          = "NIGHTWATCH_WAKE_SIGNING_KEY"
+	envReceipts         = "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"
+	envScheduler        = "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN"
+	envSchedulerPublic  = "NIGHTWATCH_SCHEDULER_PUBLIC_KEY"
+)
+
+const (
+	wakeKeyID = "watchman-simulate"
+	// caseIDStart makes the first case NW-42, as in the README.
+	caseIDStart  = 42
+	startTimeout = 30 * time.Second
+	stopTimeout  = 30 * time.Second
+)
+
+// secrets are the fresh keys and tokens of one run. They live only in
+// memory.
+type secrets struct {
+	accessAudit      string
+	evidenceWatchman string
+	receipts         string
+	scheduler        string
+	operator         string
+	sprites          string
+	grantKey         string
+	schedulerKey     ed25519.PrivateKey
+	wakeKey          ed25519.PrivateKey
+}
+
+func newSecrets() (secrets, error) {
+	token := func() string { return base64.RawURLEncoding.EncodeToString(randomBytes(32)) }
+	s := secrets{
+		accessAudit:      token(),
+		evidenceWatchman: token(),
+		receipts:         token(),
+		scheduler:        token(),
+		operator:         token(),
+		sprites:          token(),
+		grantKey:         base64.StdEncoding.EncodeToString(randomBytes(32)),
+	}
+	var err error
+	if _, s.schedulerKey, err = ed25519.GenerateKey(rand.Reader); err != nil {
+		return secrets{}, fmt.Errorf("generate the scheduler key: %w", err)
+	}
+	if _, s.wakeKey, err = ed25519.GenerateKey(rand.Reader); err != nil {
+		return secrets{}, fmt.Errorf("generate the wake signing key: %w", err)
+	}
+	return s, nil
+}
+
+func randomBytes(n int) []byte {
+	b := make([]byte, n)
+	rand.Read(b)
+	return b
+}
+
+// stackOptions are the parts of a stack that differ between runs.
+type stackOptions struct {
+	// provider plays the investigator's model.
+	provider model.Provider
+	models   investigator.ModelConfig
+	costCap  float64
+	deadline time.Duration
+	log      *slog.Logger
+}
+
+// stack is one installation on loopback: the evidence service, Watchman,
+// the investigator, the notifier and the stand-in Resend gateway, each in
+// its own goroutine with its own listener, in a fresh directory.
+type stack struct {
+	dir      string
+	secrets  secrets
+	gateway  *gateway
+	operator *watchman.OperatorClient
+	client   *http.Client
+
+	evidenceURL string
+	intakeURL   string
+	operatorURL string
+
+	cancel     context.CancelFunc
+	exits      chan roleExit
+	running    int
+	gatewaySrv *http.Server
+}
+
+type roleExit struct {
+	name string
+	err  error
+}
+
+// startStack starts every role and waits until each one answers.
+func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
+	sec, err := newSecrets()
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.MkdirTemp("", "nightwatch-simulate-")
+	if err != nil {
+		return nil, fmt.Errorf("create the run directory: %w", err)
+	}
+	o.log.Info("run directory", "dir", dir)
+	st := &stack{
+		dir:     dir,
+		secrets: sec,
+		gateway: newGateway(),
+		client:  &http.Client{Timeout: 30 * time.Second},
+		exits:   make(chan roleExit, 5),
+	}
+	listeners, err := listenLoopback(6)
+	if err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	defer func() {
+		if err != nil {
+			for _, ln := range listeners {
+				ln.Close()
+			}
+			st.stop()
+		}
+	}()
+	evidenceLn, intakeLn, operatorLn, investigatorLn, notifierLn, gatewayLn :=
+		listeners[0], listeners[1], listeners[2], listeners[3], listeners[4], listeners[5]
+	url := func(ln net.Listener) string { return "http://" + ln.Addr().String() }
+	st.evidenceURL, st.intakeURL, st.operatorURL = url(evidenceLn), url(intakeLn), url(operatorLn)
+	caseLinkBase := st.operatorURL + "/cases"
+	wakePublic := base64.StdEncoding.EncodeToString(sec.wakeKey.Public().(ed25519.PublicKey))
+
+	fixtures := filepath.Join(dir, "fixtures")
+	if err := writeFixtures(fixtures); err != nil {
+		return nil, err
+	}
+	evidenceCfg := evidence.Config{
+		ListenAddr:   evidenceLn.Addr().String(),
+		DatabasePath: filepath.Join(dir, "evidence.db"),
+		FixturesDir:  fixtures,
+		Credentials: []evidence.Credential{{
+			CredentialRef: credentialRef, ExpectedPerMinute: baselinePerMin,
+			ExpectedRegions: []string{homeRegion}, DatasetScope: datasetScope,
+		}},
+		ReceiptSources: []evidence.ReceiptSource{{Name: receiptSource, TokenEnv: envReceipts, Token: sec.receipts}},
+		Scheduler: evidence.Scheduler{
+			TokenEnv: envScheduler, PublicKeyEnv: envSchedulerPublic, Token: sec.scheduler,
+			PublicKey: base64.StdEncoding.EncodeToString(sec.schedulerKey.Public().(ed25519.PublicKey)),
+		},
+		GrantCallBudget:  20,
+		MaxGrantLifetime: evidence.Duration(time.Hour),
+		WatchmanTokenEnv: envEvidenceWatchman,
+		GrantKeyEnv:      envGrantKey,
+		WatchmanToken:    sec.evidenceWatchman,
+		GrantKey:         sec.grantKey,
+	}
+	watchmanCfg, err := loadWatchmanConfig(dir, config.Config{
+		ListenAddr:       intakeLn.Addr().String(),
+		DatabasePath:     filepath.Join(dir, "watchman.db"),
+		CaseIDStart:      caseIDStart,
+		Lateness:         config.Duration(10 * time.Second),
+		EvaluateInterval: config.Duration(100 * time.Millisecond),
+		DeliverInterval:  config.Duration(100 * time.Millisecond),
+		// Dispatch runs less often than delivery, so the page usually leaves
+		// in the tick before the job does. Watchman itself does not order
+		// the two.
+		DispatchInterval: config.Duration(400 * time.Millisecond),
+		Sources:          []config.Source{{Name: eventSource, TokenEnv: envAccessAudit, Kinds: []string{ingest.KindReadCompleted, ingest.KindHeartbeat}}},
+		Baselines: []config.Baseline{{
+			Service: service, Environment: environment, IntegrationRef: integrationRef, CredentialRef: credentialRef,
+			ExpectedPerMinute: baselinePerMin, ExpectedRegions: []string{homeRegion},
+		}},
+		Notifier: config.Notifier{
+			URL: url(notifierLn), TokenEnv: envSprites, Destination: "primary", CaseLinkBase: caseLinkBase,
+			Timeout: config.Duration(10 * time.Second), RetryBase: config.Duration(time.Second),
+			RetryCap: config.Duration(5 * time.Second), MaxAttempts: 5,
+		},
+		Investigator: config.Investigator{URL: url(investigatorLn), TokenEnv: envSprites, Deadline: config.Duration(o.deadline)},
+		Evidence:     config.Evidence{URL: st.evidenceURL, TokenEnv: envEvidenceWatchman},
+		Grant:        config.Grant{KeyEnv: envGrantKey},
+		Operator:     config.Operator{ListenAddr: operatorLn.Addr().String(), TokenEnv: envOperator},
+		WakeSigning:  config.WakeSigning{KeyID: wakeKeyID, PrivateKeyEnv: envWakeKey},
+	}, map[string]string{
+		envAccessAudit:      sec.accessAudit,
+		envSprites:          sec.sprites,
+		envEvidenceWatchman: sec.evidenceWatchman,
+		envGrantKey:         sec.grantKey,
+		envOperator:         sec.operator,
+		envWakeKey:          base64.StdEncoding.EncodeToString(sec.wakeKey.Seed()),
+	})
+	if err != nil {
+		return nil, err
+	}
+	investigatorCfg := investigator.Config{
+		ListenAddr:      investigatorLn.Addr().String(),
+		EvidenceBaseURL: st.evidenceURL,
+		WakeSigning:     investigator.WakeSigning{KeyID: wakeKeyID, PublicKey: wakePublic},
+		Model:           o.models,
+		CostCapUSD:      o.costCap,
+		StateDir:        filepath.Join(dir, "investigator"),
+	}
+	notifierCfg := notifier.Config{
+		ListenAddr:      notifierLn.Addr().String(),
+		CaseLinkBase:    caseLinkBase,
+		Primary:         notifier.ProviderResend,
+		ProviderTimeout: notifier.Duration(10 * time.Second),
+		StateDir:        filepath.Join(dir, "notifier"),
+		WakeSigning:     notifier.WakeSigning{KeyID: wakeKeyID, PublicKey: wakePublic},
+		Resend: &notifier.Resend{
+			Connector: notifier.ProviderResend, EmailsPath: "/emails",
+			From: "Nightwatch <nightwatch@example.com>", To: []string{"on-call@example.com"},
+		},
+	}
+	if st.operator, err = watchman.NewOperatorClient(st.operatorURL, sec.operator); err != nil {
+		return nil, err
+	}
+
+	roleCtx, cancel := context.WithCancel(ctx)
+	st.cancel = cancel
+	logFor := func(role string) *slog.Logger { return o.log.With("role", role) }
+	st.start("evidence", func() error { return evidence.RunListener(roleCtx, evidenceCfg, logFor("evidence"), evidenceLn) })
+	st.start("watchman", func() error {
+		return watchman.ServeListeners(roleCtx, watchmanCfg, logFor("watchman"), intakeLn, operatorLn)
+	})
+	st.start("investigator", func() error {
+		return investigator.RunLocal(roleCtx, investigatorCfg, logFor("investigator"),
+			investigator.Local{Listener: investigatorLn, Provider: o.provider})
+	})
+	st.start("notifier", func() error {
+		return notifier.RunLocal(roleCtx, notifierCfg, logFor("notifier"),
+			notifier.Local{Listener: notifierLn, GatewayBaseURL: url(gatewayLn)})
+	})
+	st.gatewaySrv = &http.Server{Handler: st.gateway, ReadHeaderTimeout: 5 * time.Second}
+	go st.gatewaySrv.Serve(gatewayLn)
+	listeners = nil
+
+	for _, health := range []string{
+		st.evidenceURL + "/healthz", st.intakeURL + "/healthz", url(investigatorLn) + "/healthz", url(notifierLn) + "/healthz",
+	} {
+		if err := st.waitHealthy(ctx, health); err != nil {
+			return nil, err
+		}
+	}
+	return st, nil
+}
+
+// listenLoopback opens n listeners on free loopback ports.
+func listenLoopback(n int) ([]net.Listener, error) {
+	var out []net.Listener
+	for range n {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			for _, l := range out {
+				l.Close()
+			}
+			return nil, fmt.Errorf("listen on loopback: %w", err)
+		}
+		out = append(out, ln)
+	}
+	return out, nil
+}
+
+// loadWatchmanConfig writes cfg to the run directory and loads it with
+// config.Load, which validates it. Serve does not validate a config.
+func loadWatchmanConfig(dir string, cfg config.Config, env map[string]string) (config.Config, error) {
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		return config.Config{}, err
+	}
+	path := filepath.Join(dir, "watchman.json")
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		return config.Config{}, err
+	}
+	return config.Load(path, func(name string) string { return env[name] })
+}
+
+func (st *stack) start(name string, run func() error) {
+	st.running++
+	go func() { st.exits <- roleExit{name: name, err: run()} }()
+}
+
+// waitHealthy polls a health URL until it answers 200.
+func (st *stack) waitHealthy(ctx context.Context, url string) error {
+	ctx, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
+	tick := time.NewTicker(20 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return err
+		}
+		if resp, err := st.client.Do(req); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("%s did not answer within %s", url, startTimeout)
+		case e := <-st.exits:
+			st.running--
+			return fmt.Errorf("the %s stopped while it started: %w", e.name, errOrUnexpected(e.err))
+		case <-tick.C:
+		}
+	}
+}
+
+func errOrUnexpected(err error) error {
+	if err == nil {
+		return errors.New("it returned without an error")
+	}
+	return err
+}
+
+// waitForCase polls the operator API until the case has reached reported or
+// needs_human and both its first page and update 2 are accepted.
+func (st *stack) waitForCase(ctx context.Context, timeout time.Duration) (watchman.CaseView, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
+	var (
+		caseID  string
+		last    watchman.CaseView
+		lastErr error
+	)
+	for {
+		select {
+		case <-ctx.Done():
+			if lastErr != nil {
+				return last, fmt.Errorf("the case did not finish within %s: %w", timeout, lastErr)
+			}
+			return last, fmt.Errorf("the case did not finish within %s (state %q, %d pages)", timeout, last.State, len(last.Deliveries))
+		case e := <-st.exits:
+			st.running--
+			return last, fmt.Errorf("the %s stopped during the run: %w", e.name, errOrUnexpected(e.err))
+		case <-tick.C:
+		}
+		if caseID == "" {
+			list, err := st.operator.Incidents(ctx)
+			if err != nil || len(list) == 0 {
+				lastErr = err
+				continue
+			}
+			// The list is newest first, and the run opens one case.
+			caseID = list[len(list)-1].CaseID
+		}
+		v, _, err := st.operator.Incident(ctx, caseID)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		last, lastErr = v, nil
+		if finished(v) {
+			return v, nil
+		}
+	}
+}
+
+func finished(v watchman.CaseView) bool {
+	if v.State != "reported" && v.State != "needs_human" {
+		return false
+	}
+	accepted := func(update int) bool {
+		return slices.ContainsFunc(v.Deliveries, func(d watchman.DeliveryView) bool {
+			return d.Kind == "page" && d.UpdateNo == update && d.Status == "accepted"
+		})
+	}
+	return accepted(1) && accepted(2)
+}
+
+// stop ends every role, waits for them, stops the gateway and removes the
+// run directory.
+func (st *stack) stop() error {
+	if st.cancel != nil {
+		st.cancel()
+	}
+	var errs []error
+	timer := time.NewTimer(stopTimeout)
+	defer timer.Stop()
+	for st.running > 0 {
+		select {
+		case e := <-st.exits:
+			st.running--
+			if e.err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", e.name, e.err))
+			}
+		case <-timer.C:
+			errs = append(errs, fmt.Errorf("%d roles did not stop within %s", st.running, stopTimeout))
+			st.running = 0
+		}
+	}
+	if st.gatewaySrv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		st.gatewaySrv.Shutdown(ctx)
+	}
+	if err := os.RemoveAll(st.dir); err != nil {
+		errs = append(errs, fmt.Errorf("remove the run directory: %w", err))
+	}
+	return errors.Join(errs...)
+}
+
+// writeFixtures writes the identity and deployment history that the
+// evidence service loads. They match fixtures/evidence in the repository:
+// a 183-day-old credential with unchanged scopes, and no release in the
+// last three days.
+func writeFixtures(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("create the fixtures directory: %w", err)
+	}
+	for name, content := range map[string]string{
+		"identities.json":  identitiesFixture,
+		"deployments.json": deploymentsFixture,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
+			return fmt.Errorf("write %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+const identitiesFixture = `{
+  "credentials": [
+    {
+      "credential_ref": "cred-17",
+      "status": "active",
+      "created_days_ago": 183,
+      "scopes": ["analytics.records:read"],
+      "scope_changes": [],
+      "last_rotated_days_ago": null
+    }
+  ]
+}
+`
+
+const deploymentsFixture = `{
+  "services": [
+    {
+      "service": "analytics",
+      "releases": [
+        {
+          "release_ref": "analytics-r41",
+          "deployed_at": "-240h",
+          "image_digest": "sha256:5d1f3c0e9a7b2c4d6e8f0a1b3c5d7e9f1a2b4c6d8e0f2a4b6c8d0e2f4a6b8c0d"
+        },
+        {
+          "release_ref": "analytics-r42",
+          "deployed_at": "-72h",
+          "image_digest": "sha256:9b2e4f6a8c0d1e3f5a7b9c1d3e5f7a9b0c2d4e6f8a0b1c3d5e7f9a1b2c4d6e8f"
+        }
+      ]
+    }
+  ]
+}
+`

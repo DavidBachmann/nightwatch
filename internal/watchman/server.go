@@ -160,6 +160,21 @@ func newServer(h http.Handler) *http.Server {
 // both listeners, waits for the loops and running jobs and closes the
 // database.
 func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	return serve(ctx, cfg, log, nil, nil)
+}
+
+// ServeListeners is Serve on listeners that the caller opened, such as the
+// loopback listeners of nightwatch simulate. ln takes the intake routes and
+// opLn the operator routes. It ignores both listen addresses in cfg and
+// closes both listeners.
+func ServeListeners(ctx context.Context, cfg config.Config, log *slog.Logger, ln, opLn net.Listener) error {
+	defer ln.Close()
+	defer opLn.Close()
+	return serve(ctx, cfg, log, ln, opLn)
+}
+
+// serve listens on the addresses in cfg when ln and opLn are nil.
+func serve(ctx context.Context, cfg config.Config, log *slog.Logger, ln, opLn net.Listener) error {
 	store, err := cases.Open(ctx, cfg.DatabasePath, cases.Options{
 		CaseIDStart:  int64(cfg.CaseIDStart),
 		Destination:  cfg.Notifier.Destination,
@@ -184,14 +199,14 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 	w := New(cfg, Deps{Store: store, Notifier: notifier, Investigator: inv, Evidence: ev, Clock: clock.System{}, Log: log})
 
-	ln, err := net.Listen("tcp", cfg.ListenAddr)
-	if err != nil {
-		return fmt.Errorf("listen: %w", err)
-	}
-	opLn, err := net.Listen("tcp", cfg.Operator.ListenAddr)
-	if err != nil {
-		ln.Close()
-		return fmt.Errorf("listen for operators: %w", err)
+	if ln == nil {
+		if ln, err = net.Listen("tcp", cfg.ListenAddr); err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
+		if opLn, err = net.Listen("tcp", cfg.Operator.ListenAddr); err != nil {
+			ln.Close()
+			return fmt.Errorf("listen for operators: %w", err)
+		}
 	}
 	srv, opSrv := newServer(w.Handler()), newServer(w.OperatorHandler())
 

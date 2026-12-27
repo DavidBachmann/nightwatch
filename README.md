@@ -80,6 +80,16 @@ Watchman pages before any model runs, so an AI outage can never hide an incident
 | OpenRouter | Run triage and investigation with separate model budgets. |
 | Resend (email) or Slack (Bot) | Send a short alert through a separate notifier, even during a model outage. |
 
+## Try it on your laptop
+
+You need Go and a clone of this repository. You do not need a Fly.io account, Sprites or an internet connection.
+
+```sh
+go run ./cmd/nightwatch simulate
+```
+
+The command plays the attack, the approved backfill and a model outage through the real services on loopback addresses. It prints each case as the on-call person sees it and ends with a scorecard. Fixed rules play the investigator's model, so nothing leaves your machine. The [simulate guide](docs/simulate.md) explains the options, including runs against a real model.
+
 ## What we'll prove during Hack-mas
 
 We replay the same synthetic spike twice. In the first run, no approved job explains the activity. In the second, a signed backfill receipt accounts for every request. The provider notice applies to both runs.

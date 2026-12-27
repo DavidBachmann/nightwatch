@@ -52,6 +52,8 @@ type deps struct {
 	provider model.Provider
 	// evidenceHTTP, when set, sends the evidence calls.
 	evidenceHTTP *http.Client
+	// listener, when set, replaces the listener on cfg.ListenAddr.
+	listener net.Listener
 }
 
 type service struct {
@@ -78,9 +80,11 @@ func run(ctx context.Context, cfg Config, d deps) error {
 	if err != nil {
 		return err
 	}
-	ln, err := net.Listen("tcp", s.cfg.ListenAddr)
-	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+	ln := d.listener
+	if ln == nil {
+		if ln, err = net.Listen("tcp", s.cfg.ListenAddr); err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
 	}
 	srv := &http.Server{
 		Handler:           s.handler(),

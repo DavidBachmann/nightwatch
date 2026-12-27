@@ -19,6 +19,19 @@ const shutdownTimeout = 10 * time.Second
 // stops taking requests, waits for open ones, writes the last refusal
 // summaries and closes the database.
 func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
+	return run(ctx, cfg, logger, nil)
+}
+
+// RunListener is Run on a listener that the caller opened, such as the
+// loopback listener of nightwatch simulate. It ignores cfg.ListenAddr and
+// closes ln.
+func RunListener(ctx context.Context, cfg Config, logger *slog.Logger, ln net.Listener) error {
+	defer ln.Close()
+	return run(ctx, cfg, logger, ln)
+}
+
+// run listens on cfg.ListenAddr when ln is nil.
+func run(ctx context.Context, cfg Config, logger *slog.Logger, ln net.Listener) error {
 	s, err := newService(ctx, cfg, logger, clock.System{})
 	if err != nil {
 		return err
@@ -43,9 +56,10 @@ func Run(ctx context.Context, cfg Config, logger *slog.Logger) error {
 		}
 	}()
 
-	ln, err := net.Listen("tcp", cfg.ListenAddr)
-	if err != nil {
-		return fmt.Errorf("listen: %w", err)
+	if ln == nil {
+		if ln, err = net.Listen("tcp", cfg.ListenAddr); err != nil {
+			return fmt.Errorf("listen: %w", err)
+		}
 	}
 	srv := &http.Server{
 		Handler:           s.handler(),
