@@ -62,11 +62,13 @@ func (r *run) buildSteps() []*step {
 		steps = append(steps, r.egressStep(sp))
 	}
 	steps = append(steps, r.spritesTokenStep(), r.connectionStep(), r.configsStep())
-	for _, role := range deployRoles(r.demo) {
-		steps = append(steps, r.deployStep(role))
-	}
+	// The Sprites update first: a new Watchman can expect fields from the
+	// notifier, and an old Watchman ignores what a new notifier adds.
 	for _, sp := range r.n.sprites() {
 		steps = append(steps, r.installStep(sp))
+	}
+	for _, role := range deployRoles(r.demo) {
+		steps = append(steps, r.deployStep(role))
 	}
 	for _, c := range r.connectorRoles() {
 		steps = append(steps, r.connectorStep(c))

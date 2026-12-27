@@ -223,7 +223,7 @@ The case file of a watch case follows the same consent when the test page went b
 
 ### Upgrade to recipient-checked watches
 
-Before you upgrade, run `nightwatch watch list` and note every enabled watch. A watch that you enabled before this version has no record of which recipients its test page reached, so after the upgrade it does not page. Its pages wait, the watch shows a delivery warning, and Watchman sends one notice. Deploy the notifier first and Watchman second: a new Watchman cannot enable a watch through an older notifier. Then send a new test page and enable each watch again:
+Before you upgrade, run `nightwatch watch list` and note every enabled watch. A watch that you enabled before this version has no record of which recipients its test page reached, so after the upgrade it does not page. Its pages wait, the watch shows a delivery warning, and Watchman sends one notice. The notifier must update before Watchman, because a new Watchman cannot enable a watch through an older notifier. `nightwatch setup` installs both Sprites before it deploys the apps, so it keeps this order for you. Then send a new test page and enable each watch again:
 
 ```sh
 nightwatch watch test W-1
