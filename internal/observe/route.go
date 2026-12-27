@@ -154,6 +154,14 @@ func samePaths(templates []string) (int, int, bool) {
 	return 0, 0, false
 }
 
+// SameRoute reports whether two route templates match exactly the same
+// paths, such as /a/:x and /a/:y.
+func SameRoute(a, b string) bool {
+	pa, okA := parsePattern(a)
+	pb, okB := parsePattern(b)
+	return okA && okB && equalShape(pa, pb)
+}
+
 func equalShape(a, b routePattern) bool {
 	if len(a.segments) != len(b.segments) {
 		return false

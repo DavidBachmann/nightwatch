@@ -192,11 +192,12 @@ func TestCallerChangeWithoutAFocus(t *testing.T) {
 		})
 	}
 
-	// With the claim, the briefing says the credential is newly seen; without
-	// it, the briefing compares the operation only.
+	// With the claim, the briefing says the credential is newly seen. Without
+	// it, the briefing says that the logs cannot rule out earlier use. It
+	// never compares the credential's count with the operation's.
 	for missing, want := range map[bool]string{
 		false: "From 12:00 to 12:01 UTC, our logs show 5 successful requests for " + op + " from a newly seen credential.",
-		true:  "From 12:00 to 12:01 UTC, our logs show 5 successful requests for " + op + ", and 140 at this time on 7 earlier days.",
+		true:  "From 12:00 to 12:01 UTC, our logs show 5 successful requests for " + op + " from a credential that does not appear on this operation on 7 earlier days, but the logs cannot rule out earlier use.",
 	} {
 		obs := append(smallObservations(history, usual), smallObservations([]night{{20, map[string]int{op: 5}}}, newcomer)...)
 		if missing {

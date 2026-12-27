@@ -109,7 +109,8 @@ func (v *verifier) checkCase() error {
 	if stored.start != dbTime(c.Window.From) || stored.end != dbTime(c.Window.To) {
 		v.fail("case window differs from the store")
 	}
-	if stored.focus != c.Focus || stored.operator != c.Operator || stored.rules != rulesJSON(c.Rules) {
+	if stored.focus != c.Focus || stored.focusCredential != c.FocusCredential || stored.operator != c.Operator ||
+		stored.rules != rulesJSON(c.Rules) {
 		v.fail("the focus, operator or rules differ from the store")
 	}
 	if v.sn, err = loadSnapshot(v.ctx, v.db, stored.snapshot); err != nil || v.sn.source != c.Scope.Source {
@@ -420,10 +421,19 @@ func (v *verifier) recompute(sel Selector, f Fact) (*int64, Coverage, bool, erro
 		if !f.Window.equal(spanWindow(f.Metric, v.c.Window)) {
 			return nil, "", false, errors.New("window is not the comparison span")
 		}
-		if sel.Credential == "" || f.Subset != v.c.Headline.Subset {
-			return nil, "", false, errors.New("only a headline subset with a credential splits earlier callers")
+		if sel.Credential == "" || f.Subset != v.c.Headline.Caller {
+			return nil, "", false, errors.New("only the caller subset splits earlier callers")
 		}
 		return v.callers(sel, f.Metric)
+	case f.Metric == MetricFromEarlierCredentials:
+		if !f.Window.equal(spanWindow(f.Metric, v.c.Window)) {
+			return nil, "", false, errors.New("window is not the comparison span")
+		}
+		if sel.Credential == "" || f.Subset != v.c.Headline.Caller {
+			return nil, "", false, errors.New("only the caller subset splits the current callers")
+		}
+		val, cov, ids := v.earlierCredentials(sel)
+		return val, cov, ids, nil
 	case isSpanMetric(f.Metric):
 		if !f.Window.equal(spanWindow(f.Metric, v.c.Window)) {
 			return nil, "", false, errors.New("window is not the comparison span")
@@ -474,6 +484,34 @@ func (v *verifier) callers(sel Selector, m Metric) (*int64, Coverage, bool, erro
 	}
 	val, cov, err := callerMetric(m, priors)
 	return val, cov, ids, err
+}
+
+// earlierCredentials counts, from the rows themselves, the case window's
+// successful completions of the selector's operation by named credentials
+// other than the selector's that an observed prior window shows on it. ids
+// covers every observation of the operation in the case window.
+func (v *verifier) earlierCredentials(sel Selector) (*int64, Coverage, bool) {
+	earlier := map[string]bool{}
+	for k := 1; k <= PriorDays; k++ {
+		for _, o := range v.obs[k] {
+			if o.operation == sel.Operation && o.outcome == observe.OutcomeSuccess && o.credential != "" {
+				earlier[o.credential] = true
+			}
+		}
+	}
+	var n int64
+	ids := true
+	for _, o := range v.obs[0] {
+		if o.operation != sel.Operation {
+			continue
+		}
+		ids = ids && o.namesUniqueRequest()
+		if o.outcome == observe.OutcomeSuccess && o.credential != sel.Credential && earlier[o.credential] {
+			n++
+		}
+	}
+	val, cov := earlierMetric(v.cov, n)
+	return val, cov, ids
 }
 
 // operationInSnapshot counts an operation's observations in the scope over
@@ -601,15 +639,37 @@ func goOperations(obs []storedObservation, w Interval) []OperationCount {
 	return out
 }
 
+// goCallers ranks the window's named credentials on each operation by
+// successful completions, with the operation and then the credential
+// breaking ties, as callerCounts does in SQL.
+func goCallers(obs []storedObservation, w Interval) []callerCount {
+	type key struct{ operation, credential string }
+	by := map[key]int64{}
+	for _, o := range obs {
+		if o.outcome == observe.OutcomeSuccess && o.credential != "" && w.contains(o.time) {
+			by[key{o.operation, o.credential}]++
+		}
+	}
+	var out []callerCount
+	for k, n := range by {
+		out = append(out, callerCount{operation: k.operation, credential: k.credential, successful: n})
+	}
+	slices.SortFunc(out, func(a, b callerCount) int {
+		return cmp.Or(cmp.Compare(b.successful, a.successful), strings.Compare(a.operation, b.operation),
+			strings.Compare(a.credential, b.credential))
+	})
+	return out
+}
+
 func (v *verifier) checkHeadline() {
 	c := v.c
 	ops := goOperations(v.obs[0], c.Window)
 	kind, sel := HeadlineObservedCounts, Selector{Window: c.Window}
 	switch {
 	case c.Focus != "":
-		kind, sel = HeadlineFocus, Selector{Window: c.Window, Operation: c.Focus}
+		kind, sel = HeadlineFocus, Selector{Window: c.Window, Operation: c.Focus, Credential: c.FocusCredential}
 		for _, op := range ops {
-			if op.Operation == c.Focus {
+			if op.Operation == c.Focus && c.FocusCredential == "" {
 				sel = op.Selector(c.Window)
 			}
 		}
@@ -645,31 +705,10 @@ func (v *verifier) checkHeadline() {
 		if kind == HeadlineNewOperation {
 			break
 		}
-		for _, op := range ops {
-			if op.Credential == "" {
-				continue
-			}
-			var opPrior, credPrior, unidentified int64
-			for k := 1; k <= PriorDays; k++ {
-				for _, o := range v.obs[k] {
-					if o.operation != op.Operation || o.outcome != observe.OutcomeSuccess {
-						continue
-					}
-					opPrior++
-					switch o.credential {
-					case "":
-						unidentified++
-					case op.Credential:
-						credPrior++
-					}
-				}
-			}
-			if opPrior > 0 && credPrior == 0 {
-				kind, sel = HeadlineCallerChange, op.Selector(c.Window)
-				if unidentified == 0 && full >= MinPriorWindows {
-					kind = HeadlineNewCaller
-				}
-				break
+		if p, newCaller, ok := v.firstCallerChange(""); ok {
+			kind, sel = HeadlineCallerChange, p.selector(c.Window)
+			if newCaller {
+				kind = HeadlineNewCaller
 			}
 		}
 	}
@@ -682,7 +721,7 @@ func (v *verifier) checkHeadline() {
 	case !ok:
 		v.fail("headline subset %s is not in the case", c.Headline.Subset)
 		return
-	case kind == HeadlineObservedCounts && (head.Ref != windowSubset || c.Headline.Operation != ""):
+	case kind == HeadlineObservedCounts && (head.Ref != windowSubset || c.Headline.Operation != "" || c.Headline.Caller != ""):
 		v.fail("a headline without a novelty claim must lead with the window")
 		return
 	case !head.Selector.equal(sel):
@@ -699,6 +738,65 @@ func (v *verifier) checkHeadline() {
 	if !ok || !op.Selector.equal(want) || (sel.Credential == "") != (op.Ref == head.Ref) {
 		v.fail("the operation subset of the headline is wrong")
 	}
+
+	// The caller subset is the headline subset when it names a credential.
+	// A headline of a whole operation has one only for the first credential
+	// on it that the prior windows do not show.
+	var wantCaller Selector
+	switch {
+	case sel.Credential != "":
+		wantCaller = sel
+	case sel.Operation != "":
+		if p, _, ok := v.firstCallerChange(sel.Operation); ok {
+			wantCaller = p.selector(c.Window)
+		}
+	}
+	caller, ok := c.subset(c.Headline.Caller)
+	switch {
+	case wantCaller.Operation == "" && c.Headline.Caller != "":
+		v.fail("the case names a caller subset that the evidence does not give")
+	case wantCaller.Operation != "" && (!ok || !caller.Selector.equal(wantCaller)):
+		v.fail("the caller subset of the headline is wrong")
+	case sel.Credential != "" && caller.Ref != head.Ref:
+		v.fail("a headline subset with a credential must be its own caller subset")
+	}
+}
+
+// firstCallerChange finds, from the rows themselves, the first operation
+// and named credential in rank order that the prior windows do not show
+// together. A non-empty op limits the search to that operation. newCaller
+// says whether the rows support the new-caller claim.
+func (v *verifier) firstCallerChange(op string) (p callerCount, newCaller, ok bool) {
+	full := 0
+	for k := 1; k <= PriorDays; k++ {
+		if v.cov[k].observed && !v.cov[k].partial {
+			full++
+		}
+	}
+	type pair struct{ operation, credential string }
+	opPriors, withoutCredential, credPriors := map[string]int64{}, map[string]int64{}, map[pair]int64{}
+	for k := 1; k <= PriorDays; k++ {
+		for _, o := range v.obs[k] {
+			if o.outcome != observe.OutcomeSuccess {
+				continue
+			}
+			opPriors[o.operation]++
+			if o.credential == "" {
+				withoutCredential[o.operation]++
+			} else {
+				credPriors[pair{o.operation, o.credential}]++
+			}
+		}
+	}
+	for _, p := range goCallers(v.obs[0], v.c.Window) {
+		if op != "" && p.operation != op {
+			continue
+		}
+		if opPriors[p.operation] > 0 && credPriors[pair{p.operation, p.credential}] == 0 {
+			return p, withoutCredential[p.operation] == 0 && full >= MinPriorWindows, true
+		}
+	}
+	return callerCount{}, false, false
 }
 
 func (v *verifier) checkBreakdown() {

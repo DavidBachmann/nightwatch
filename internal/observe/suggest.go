@@ -140,6 +140,23 @@ type Suggestion struct {
 	Positions []int  `json:"positions,omitempty"`
 }
 
+// WithPlaceholders returns the template with a placeholder at each review
+// position, such as /api/v1/customers/:param1/guests for
+// /api/v1/customers/acme/guests. It numbers every placeholder again from
+// the left.
+func (s Suggestion) WithPlaceholders() string {
+	if !strings.HasPrefix(s.Template, "/") {
+		return s.Template
+	}
+	segs := strings.Split(s.Template[1:], "/")
+	for i, seg := range segs {
+		if strings.HasPrefix(seg, ":") || slices.Contains(s.Positions, i) {
+			segs[i] = placeholder
+		}
+	}
+	return render(segs)
+}
+
 // Suggestions returns the templates of Templates, in the same order, with
 // review marks.
 func (s *Suggester) Suggestions() []Suggestion {

@@ -378,3 +378,43 @@ func TestMappingErrorsNameNoRoute(t *testing.T) {
 		}
 	}
 }
+
+// A declined slug becomes a placeholder, and every placeholder is numbered
+// again from the left, so the template matches the same shape of paths.
+func TestSuggestionWithPlaceholders(t *testing.T) {
+	for _, tc := range []struct {
+		sg   Suggestion
+		want string
+	}{
+		{Suggestion{Template: "/api/v1/customers/acme/guests", Review: true, Positions: []int{3}}, "/api/v1/customers/:param1/guests"},
+		{Suggestion{Template: "/api/v1/accounts/acme/users/bob/keys", Review: true, Positions: []int{3, 5}},
+			"/api/v1/accounts/:param1/users/:param2/keys"},
+		{Suggestion{Template: "/api/v1/hotels/:param1/customers/acme", Review: true, Positions: []int{5}},
+			"/api/v1/hotels/:param1/customers/:param2"},
+		{Suggestion{Template: "/api/v1/items/:param1/export.csv"}, "/api/v1/items/:param1/export.csv"},
+	} {
+		got := tc.sg.WithPlaceholders()
+		if got != tc.want {
+			t.Errorf("%s = %s, want %s", tc.sg.Template, got, tc.want)
+		}
+		if _, ok := parsePattern(got); !ok {
+			t.Errorf("%s is not a route template", got)
+		}
+	}
+}
+
+func TestSameRoute(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"/a/:x/b", "/a/:y/b", true},
+		{"/a/:x/b", "/a/c/b", false},
+		{"/a/:x", "/a/:x/b", false},
+		{"/a/:x", "/a/:x?q=1", false},
+	} {
+		if got := SameRoute(tc.a, tc.b); got != tc.want {
+			t.Errorf("SameRoute(%s, %s) = %t, want %t", tc.a, tc.b, got, tc.want)
+		}
+	}
+}

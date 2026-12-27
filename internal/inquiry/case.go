@@ -18,15 +18,15 @@ const (
 	// HeadlineNewOperation: an operation has successful completions now and
 	// none, from any credential, in every observed prior window.
 	HeadlineNewOperation HeadlineKind = "new_operation"
-	// HeadlineNewCaller: one named credential made every successful
-	// completion of a known operation, and every earlier success on it names
-	// another credential.
+	// HeadlineNewCaller: a named credential made successful completions of
+	// a known operation, and every earlier success on it names another
+	// credential. Other credentials may share the operation in the window.
 	HeadlineNewCaller HeadlineKind = "new_caller"
-	// HeadlineCallerChange: one named credential made every successful
-	// completion of a known operation and none of the earlier successes
-	// that name a credential, but the evidence cannot support a new-caller
-	// claim: some earlier success names no credential, or too few prior
-	// windows are fully observed.
+	// HeadlineCallerChange: a named credential made successful completions
+	// of a known operation and none of the earlier successes that name a
+	// credential, but the evidence cannot support a new-caller claim: some
+	// earlier success names no credential, or too few prior windows are
+	// fully observed.
 	HeadlineCallerChange HeadlineKind = "caller_change"
 	// HeadlineObservedCounts: nothing above applies, so the case leads with
 	// the window's counts and makes no novelty claim.
@@ -36,12 +36,16 @@ const (
 // Headline is the strongest observed fact. Subset is what the case leads
 // with; Operation is the subset of its operation from any credential, which
 // the novelty claim compares. They are the same subset when the headline
-// names no credential. Novel is true only when the case claims that the
-// operation is new.
+// names no credential. Caller is the subset whose credential the caller
+// comparison checks: the headline subset when it names a credential, or a
+// credential on the headline's operation that the prior windows do not
+// show on it. It is empty when there is none. Novel is true only when the
+// case claims that the operation is new.
 type Headline struct {
 	Kind      HeadlineKind
 	Subset    string
 	Operation string
+	Caller    string
 	Novel     bool
 }
 
@@ -67,6 +71,7 @@ const (
 	TemplateChange         = "change"
 	TemplateNewCredential  = "new_credential"
 	TemplateEarlierCallers = "earlier_callers"
+	TemplateCallerSplit    = "caller_split"
 	TemplateTenants        = "tenants"
 	TemplateCredential     = "credential"
 	TemplateNoNewOperation = "no_new_operation"
@@ -157,7 +162,9 @@ type Case struct {
 	Scope    Scope
 	Window   Interval
 	Focus    string
-	Operator string
+	// FocusCredential narrows the focus to one credential on its operation.
+	FocusCredential string
+	Operator        string
 	// Rules are the approved watch rules the headline considered.
 	Rules []Rule
 
@@ -292,21 +299,43 @@ func (r *reader) countsAreLines() bool {
 	return !r.ownerConfirmed() || r.snapshotFact(MetricNotUniqueRequests).int() > 0
 }
 
-// callerChange reports whether the headline names a credential that made
-// none of the earlier successes on a known operation. newCaller says
+// callerChange reports whether the caller subset names a credential that
+// made none of the earlier successes on a known operation. newCaller says
 // whether the facts support calling that credential new: every earlier
 // success names a credential, and enough prior windows are fully observed.
 func (r *reader) callerChange() (change, newCaller bool) {
-	head, opRef := r.c.Headline.Subset, r.c.Headline.Operation
-	if head == windowSubset || head == opRef || r.fact(head, MetricSuccessful).int() == 0 {
+	ref, opRef := r.c.Headline.Caller, r.c.Headline.Operation
+	if ref == "" || ref == opRef || r.fact(ref, MetricSuccessful).int() == 0 {
 		return false, false
 	}
-	cred, op := r.fact(head, MetricPriorSuccessful), r.fact(opRef, MetricPriorSuccessful)
+	cred, op := r.fact(ref, MetricPriorSuccessful), r.fact(opRef, MetricPriorSuccessful)
 	if !cred.known() || cred.int() != 0 || op.int() == 0 {
 		return false, false
 	}
-	unidentified := r.fact(head, MetricPriorWithoutCredential)
+	unidentified := r.fact(ref, MetricPriorWithoutCredential)
 	return true, unidentified.known() && unidentified.int() == 0 && r.fullyObserved() >= MinPriorWindows
+}
+
+// callerSplit reports whether the caller subset names a credential, other
+// callers also used its operation in the window, and prior windows tell
+// which of those callers are earlier ones.
+func (r *reader) callerSplit() bool {
+	ref, opRef := r.c.Headline.Caller, r.c.Headline.Operation
+	if ref == "" || ref == opRef {
+		return false
+	}
+	n := r.fact(ref, MetricSuccessful)
+	return n.int() > 0 && r.fact(opRef, MetricSuccessful).int() > n.int() &&
+		r.fact(ref, MetricFromEarlierCredentials).known()
+}
+
+// ownCaller reports whether the headline subset is the caller subset and
+// the caller comparison finds a change on it. A watch keeps its own words.
+func (r *reader) ownCaller() (change, newCaller bool) {
+	if r.c.Headline.Caller != r.c.Headline.Subset || r.c.Headline.Kind == HeadlineWatch {
+		return false, false
+	}
+	return r.callerChange()
 }
 
 // fullyObserved is the number of prior windows the source observed with no
@@ -357,10 +386,13 @@ func narrate(c *Case) (narrative, error) {
 			add(TemplateNoNewOperation, windowSubset)
 		case !focusAbsent:
 			add(TemplateChange, head)
+			if r.callerSplit() {
+				add(TemplateCallerSplit, c.Headline.Caller)
+			}
 			if change, newCaller := r.callerChange(); newCaller {
-				add(TemplateNewCredential, head)
+				add(TemplateNewCredential, c.Headline.Caller)
 			} else if change {
-				add(TemplateEarlierCallers, head)
+				add(TemplateEarlierCallers, c.Headline.Caller)
 			}
 			if n.int() > 0 {
 				add(TemplateTenants, head)
@@ -569,24 +601,21 @@ func headlineText(r *reader, c *Case) string {
 		return "The window holds " + successful + "."
 	}
 	op := r.selector(head).Operation
+	change, newCaller := r.ownCaller()
+	verb := "come"
+	if n.int() == 1 {
+		verb = "comes"
+	}
 	switch {
 	case r.focusAbsent():
 		return "No date in this export has " + manyOf(n.Unit) + " for " + op + ". Check the operation name."
 	case n.int() == 0:
 		return "The window holds no successful " + manyOf(n.Unit) + " for " + op + "."
-	case c.Headline.Kind == HeadlineCallerChange:
-		verb := "come"
-		if n.int() == 1 {
-			verb = "comes"
-		}
-		return fmt.Sprintf("%s for %s %s from credential %s, which the observed prior windows do not show for this operation.",
-			successful, op, verb, r.selector(head).Credential)
-	case c.Headline.Kind == HeadlineNewCaller && newCallerHeadline(r):
-		verb := "come"
-		if n.int() == 1 {
-			verb = "comes"
-		}
+	case newCaller:
 		return fmt.Sprintf("%s for %s %s from credential %s, which is new to this operation.",
+			successful, op, verb, r.selector(head).Credential)
+	case change:
+		return fmt.Sprintf("%s for %s %s from credential %s, which the observed prior windows do not show for this operation.",
 			successful, op, verb, r.selector(head).Credential)
 	case c.Headline.Kind == HeadlineWatch && n.int() == 1:
 		return successful + " for " + op + " matches an approved watch rule."
@@ -598,11 +627,6 @@ func headlineText(r *reader, c *Case) string {
 		return successful + " for " + op + " need review."
 	}
 	return "The window holds " + successful + " for " + op + "."
-}
-
-func newCallerHeadline(r *reader) bool {
-	_, newCaller := r.callerChange()
-	return newCaller
 }
 
 func findingText(r *reader, c *Case, f Finding) string {
@@ -629,6 +653,21 @@ func findingText(r *reader, c *Case, f Finding) string {
 		}
 		return out + " Too few prior windows are fully observed, so this case does not claim that credential " +
 			cred + " is new to this operation."
+	case TemplateCallerSplit:
+		sel := r.selector(f.Subset)
+		all := r.fact(c.Headline.Operation, MetricSuccessful)
+		n := r.fact(f.Subset, MetricSuccessful)
+		earlier := r.fact(f.Subset, MetricFromEarlierCredentials)
+		verb := "come"
+		if n.int() == 1 {
+			verb = "comes"
+		}
+		out := fmt.Sprintf("Of the %s for %s in the window, %d %s from credential %s and %d from credentials that the %s show on this operation.",
+			count(all.int(), all.Unit, "successful"), sel.Operation, n.int(), verb, sel.Credential, earlier.int(), observedPriorsText(r))
+		if all.int() > n.int()+earlier.int() {
+			out += " The others come from credentials that the observed prior windows do not show, or name no credential."
+		}
+		return out
 	case TemplateTenants:
 		n := r.fact(f.Subset, MetricSuccessful)
 		t := r.fact(f.Subset, MetricDistinctTenants)

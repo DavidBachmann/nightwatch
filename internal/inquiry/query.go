@@ -222,7 +222,8 @@ func (s *Store) Outcomes(ctx context.Context, snapshot int64, scope Scope, w Int
 
 // OperationCount is one operation's successful count in a window.
 // Credential is set when every successful completion carried that one
-// credential.
+// credential. The caller headline does not use it: it compares each
+// credential on the operation.
 type OperationCount struct {
 	Operation  string
 	Successful int64
@@ -273,6 +274,44 @@ func operations(ctx context.Context, q querier, snapshot int64, scope Scope, w I
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("query operations: %w", err)
+	}
+	return out, nil
+}
+
+// callerCount is one credential's successful count on one operation in a
+// window. An empty credential counts the completions that name none.
+type callerCount struct {
+	operation  string
+	credential string
+	successful int64
+}
+
+func (c callerCount) selector(w Interval) Selector {
+	return Selector{Window: w, Operation: c.operation, Credential: c.credential}
+}
+
+// callerCounts breaks the scope's successful completions in w down by
+// operation and credential, most first. The operation, then the credential,
+// breaks ties. One grouped query serves any number of credentials.
+func callerCounts(ctx context.Context, q querier, snapshot int64, scope Scope, w Interval) ([]callerCount, error) {
+	cond, args := Selector{Window: w}.where(snapshot, scope)
+	rows, err := q.QueryContext(ctx, `SELECT operation, credential_ref, COUNT(*)
+		FROM observations WHERE outcome = 'success' AND `+cond+`
+		GROUP BY operation, credential_ref ORDER BY COUNT(*) DESC, operation, credential_ref`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query callers: %w", err)
+	}
+	defer rows.Close()
+	var out []callerCount
+	for rows.Next() {
+		var c callerCount
+		if err := rows.Scan(&c.operation, &c.credential, &c.successful); err != nil {
+			return nil, fmt.Errorf("query callers: %w", err)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("query callers: %w", err)
 	}
 	return out, nil
 }

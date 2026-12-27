@@ -182,6 +182,17 @@ func investigate(ctx context.Context, path string, f investigateFlags, s session
 		return fmt.Errorf("investigate: %w", err)
 	}
 
+	// The operation choice comes first, because a rare operation is often
+	// why the operator runs the command. A reread for an identity field
+	// keeps the chosen focus.
+	focus := f.focus
+	if s.interactive {
+		if run, err = chooseFocus(ctx, run, window, s, stdout); err != nil {
+			return fmt.Errorf("investigate: %w", err)
+		}
+		focus = run.c.Focus
+	}
+
 	// Identity fields answer later questions. Each needs its own yes, and
 	// the file is read again with the approved field. Closed input here
 	// keeps the case on screen and writes nothing.
@@ -212,7 +223,7 @@ func investigate(ctx context.Context, path string, f investigateFlags, s session
 				return errFileChanged
 			}
 			imp = again
-			next, err := investigateOnce(ctx, imp, m.RequestIDsUnique, window, f.focus)
+			next, err := investigateOnce(ctx, imp, m.RequestIDsUnique, window, focus)
 			if err != nil {
 				return err
 			}
@@ -226,10 +237,7 @@ func investigate(ctx context.Context, path string, f investigateFlags, s session
 	}
 
 	if s.interactive {
-		if run, err = chooseFocus(ctx, run, window, s, stdout); err != nil {
-			return fmt.Errorf("investigate: %w", err)
-		}
-		if err := offerActions(ctx, run, m, s); err != nil {
+		if run, err = offerActions(ctx, run, m, s, stdout); err != nil {
 			return fmt.Errorf("investigate: %w", err)
 		}
 	}
@@ -336,34 +344,72 @@ func saveWatch(run investigation, m observe.Mapping, path string, w io.Writer) e
 	return nil
 }
 
-// maxChoices bounds the operations offered for a focus.
-const maxChoices = 10
+// choicePage is how many operations the choice lists at a time.
+const choicePage = 10
 
-// chooseFocus offers the window's operations with their counts, so the
-// operator can lead the case with one without retyping it. The same checked
-// snapshot is investigated again: nothing is read, imported or approved
-// again, and the case still makes no claim the evidence does not support.
+// chooseFocus lists the window's operations with their counts, most first
+// and a page at a time, so the operator can lead the case with any of them
+// without typing it. A number keeps its operation on every page, and m
+// lists the next page. A single operation is offered too when no successful
+// completion leads the case, such as a case led by the whole window or by a
+// misspelled focus, because only a case led by an operation has a request
+// list and a watch. The same checked snapshot is investigated again:
+// nothing is read, imported or approved again, and the case still makes no
+// claim the evidence does not support.
 func chooseFocus(ctx context.Context, run investigation, window inquiry.Interval, s session, stdout io.Writer) (investigation, error) {
 	ops, err := run.store.Operations(ctx, run.c.Snapshot, run.c.Scope, window)
-	// A case led by the whole window proposes no watch and lists no
-	// requests, so even one operation is worth offering.
-	ledByOperation := run.c.Headline.Kind != inquiry.HeadlineObservedCounts
-	if err != nil || len(ops) == 0 || (len(ops) == 1 && ledByOperation) {
+	if err != nil {
 		return run, err
 	}
-	ops = ops[:min(len(ops), maxChoices)]
-	fmt.Fprintln(s.out, "\nOperations in the window, with successful counts:")
-	for i, op := range ops {
-		fmt.Fprintf(s.out, "  %d. %s  %d\n", i+1, op.Operation, op.Successful)
-	}
-	answer, err := s.line("Type a number to lead the case with that operation, or press Enter to keep this case:", "")
-	if err != nil || answer == "" {
+	sum, err := run.c.Summary()
+	if err != nil {
 		return run, err
 	}
-	n, convErr := strconv.Atoi(answer)
-	if convErr != nil || n < 1 || n > len(ops) {
-		fmt.Fprintf(s.out, "There is no operation %q in the list, so the case stays as it is.\n", answer)
+	led := sum.FocusReads != nil && *sum.FocusReads > 0
+	if len(ops) == 0 || (len(ops) == 1 && led) {
 		return run, nil
+	}
+	shown := 0
+	page := func() {
+		end := min(shown+choicePage, len(ops))
+		switch {
+		case shown > 0:
+			fmt.Fprintf(s.out, "Operations %d to %d of %d:\n", shown+1, end, len(ops))
+		case end < len(ops):
+			fmt.Fprintf(s.out, "\nOperations in the window, with successful counts, 1 to %d of %d:\n", end, len(ops))
+		default:
+			fmt.Fprintln(s.out, "\nOperations in the window, with successful counts:")
+		}
+		for i := shown; i < end; i++ {
+			fmt.Fprintf(s.out, "  %d. %s  %d\n", i+1, ops[i].Operation, ops[i].Successful)
+		}
+		shown = end
+	}
+	page()
+	var n int
+	for {
+		question := "Type a number to lead the case with that operation, or press Enter to keep this case:"
+		if shown < len(ops) {
+			question = fmt.Sprintf("Type a number to lead the case with that operation, m for %d more, or press Enter to keep this case:",
+				min(choicePage, len(ops)-shown))
+		}
+		answer, err := s.line(question, "")
+		if err != nil || answer == "" {
+			return run, err
+		}
+		if strings.EqualFold(answer, "m") {
+			if shown == len(ops) {
+				fmt.Fprintln(s.out, "The list above holds every operation in the window.")
+			} else {
+				page()
+			}
+			continue
+		}
+		var convErr error
+		if n, convErr = strconv.Atoi(answer); convErr == nil && n >= 1 && n <= shown {
+			break
+		}
+		fmt.Fprintf(s.out, "Type a number from 1 to %d, not %q.\n", shown, answer)
 	}
 	c, err := run.store.Investigate(ctx, run.c.Snapshot, inquiry.Question{Window: window, Focus: ops[n-1].Operation, Service: run.c.Scope.Service, Environment: run.c.Scope.Environment})
 	if err != nil {
@@ -380,22 +426,53 @@ func chooseFocus(ctx context.Context, run investigation, window inquiry.Interval
 // offerActions offers the request list and the watch at the end of the
 // case, so the operator needs no flags he did not know about in advance.
 // The watch and its mapping save together, so pairing needs no second run.
-func offerActions(ctx context.Context, run investigation, m observe.Mapping, s session) error {
+// When a case led by a whole operation found a credential on it that the
+// earlier days do not show, b leads the case with that credential in place.
+// It returns the case that the actions ended with.
+func offerActions(ctx context.Context, run investigation, m observe.Mapping, s session, stdout io.Writer) (investigation, error) {
+	announced := false
 	for {
-		answer, err := s.line("Next: [s] save the request list, [w] preview the watch, or press Enter to finish:", "")
+		lead, text, narrower := run.c.CallerLead()
+		question := "Next: [s] save the request list, [w] preview the watch, or press Enter to finish:"
+		if narrower {
+			if !announced {
+				fmt.Fprintln(s.out, text+" Type b to lead the case with them.")
+				announced = true
+			}
+			question = "Next: [s] save the request list, [w] preview the watch, [b] lead with that credential, or press Enter to finish:"
+		}
+		answer, err := s.line(question, "")
 		if err != nil {
-			return err
+			return run, err
 		}
 		switch strings.ToLower(answer) {
 		case "":
-			return nil
+			return run, nil
+		case "b":
+			if !narrower {
+				fmt.Fprintf(s.out, "Type s, w or press Enter, not %q.\n", answer)
+				continue
+			}
+			c, err := run.store.Investigate(ctx, run.c.Snapshot, inquiry.Question{Window: run.c.Window, Focus: lead.Operation,
+				FocusCredential: lead.Credential, Service: run.c.Scope.Service, Environment: run.c.Scope.Environment})
+			if err != nil {
+				return run, fmt.Errorf("investigate: %w", err)
+			}
+			if err := run.store.Verify(ctx, c); err != nil {
+				return run, fmt.Errorf("investigate: the case failed its own check: %w", err)
+			}
+			run = investigation{store: run.store, c: c}
+			fmt.Fprintln(stdout, "\nThe case, led by that credential on the operation:")
+			if err := writeCase(stdout, c, observe.Preview{}, false); err != nil {
+				return run, err
+			}
 		case "s":
 			path, err := s.line("Save the private request list to [nightwatch-requests.csv]:", "nightwatch-requests.csv")
 			if err != nil {
-				return err
+				return run, err
 			}
 			if err := writeRequestList(ctx, run, path, s.out); err != nil {
-				return err
+				return run, err
 			}
 		case "w":
 			fmt.Fprintln(s.out, run.c.WatchText())
@@ -404,16 +481,16 @@ func offerActions(ctx context.Context, run investigation, m observe.Mapping, s s
 			}
 			save, err := s.confirm("Save this watch and its mapping together, in observe-only mode?", false)
 			if err != nil {
-				return err
+				return run, err
 			}
 			if !save {
 				continue
 			}
 			if err := saveWatch(run, m, "nightwatch-watch.json", s.out); err != nil {
-				return err
+				return run, err
 			}
 			if err := m.Save("nightwatch-mapping.json"); err != nil {
-				return fmt.Errorf("investigate: save the mapping: %w", err)
+				return run, fmt.Errorf("investigate: save the mapping: %w", err)
 			}
 			fmt.Fprintln(s.out, "Saved the mapping to nightwatch-mapping.json. Keep both files together for pairing with Watchman.")
 		default:
@@ -546,10 +623,13 @@ func approveRoutes(m observe.Mapping, suggestions []observe.Suggestion, routes s
 		// diagnostic never prints them.
 		return observe.Mapping{}, fmt.Errorf("these logs hold raw URLs; run the command in a terminal to review %d suggested route templates, or pass the templates that the app serves with -routes, such as -routes /v1/items/:id", len(suggestions))
 	}
-	var plain, marked []string
+	var (
+		plain  []string
+		marked []observe.Suggestion
+	)
 	for _, sg := range suggestions {
 		if sg.Review {
-			marked = append(marked, sg.Template)
+			marked = append(marked, sg)
 		} else {
 			plain = append(plain, sg.Template)
 		}
@@ -561,7 +641,8 @@ func approveRoutes(m observe.Mapping, suggestions []observe.Suggestion, routes s
 			fmt.Fprintf(s.out, "  %d. %s\n", i+1, t)
 		}
 		if len(marked) > 0 {
-			fmt.Fprintf(s.out, "%d more keep a part that may be a customer value. Each needs its own yes.\n", len(marked))
+			fmt.Fprintf(s.out, "%d more keep a part that may be a customer value. Each needs its own yes. "+
+				"After a no, Nightwatch offers the template with a placeholder instead.\n", len(marked))
 		}
 	}
 	for entry := 1; entry <= maxRouteEntries; entry++ {
@@ -576,16 +657,8 @@ func approveRoutes(m observe.Mapping, suggestions []observe.Suggestion, routes s
 		list := splitList(answer)
 		if answer == "" {
 			list = slices.Clone(plain)
-			// A possible customer value is saved only after its own review,
-			// and no is the default.
-			for _, t := range marked {
-				keep, err := s.confirm(fmt.Sprintf("Approve %s? A part of it may be a customer value, which would be saved.", t), false)
-				if err != nil {
-					return observe.Mapping{}, err
-				}
-				if keep {
-					list = append(list, t)
-				}
+			if list, err = reviewMarked(list, marked, s); err != nil {
+				return observe.Mapping{}, err
 			}
 		}
 		if err := try(list); err != nil {
@@ -596,6 +669,37 @@ func approveRoutes(m observe.Mapping, suggestions []observe.Suggestion, routes s
 		return m, nil
 	}
 	return observe.Mapping{}, fmt.Errorf("no route templates were approved after %d entries", maxRouteEntries)
+}
+
+// reviewMarked asks about each template that may keep a customer value. A
+// possible customer value is saved only after its own yes, and no is the
+// default. A declined template comes back with a placeholder at each marked
+// part, so its lines still match, unless an approved template already
+// matches the same paths.
+func reviewMarked(list []string, marked []observe.Suggestion, s session) ([]string, error) {
+	for _, sg := range marked {
+		keep, err := s.confirm(fmt.Sprintf("Approve %s? A part of it may be a customer value, which would be saved.", sg.Template), false)
+		if err != nil {
+			return nil, err
+		}
+		if keep {
+			list = append(list, sg.Template)
+			continue
+		}
+		general := sg.WithPlaceholders()
+		if slices.ContainsFunc(list, func(t string) bool { return observe.SameRoute(t, general) }) {
+			fmt.Fprintf(s.out, "The approved template %s already matches these paths.\n", general)
+			continue
+		}
+		keep, err = s.confirm(fmt.Sprintf("Approve %s instead? A placeholder replaces each part that may be a customer value.", general), true)
+		if err != nil {
+			return nil, err
+		}
+		if keep {
+			list = append(list, general)
+		}
+	}
+	return list, nil
 }
 
 // suggestFromFile suggests route templates from the whole file in one

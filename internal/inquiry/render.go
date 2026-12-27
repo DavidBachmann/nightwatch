@@ -3,6 +3,7 @@ package inquiry
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -58,7 +59,7 @@ func (c *Case) answer(r *reader) answer {
 	a := answer{headline: headlineText(r, c)}
 	for _, f := range c.Findings {
 		switch f.Template {
-		case TemplateActivity, TemplateChange, TemplateNewCredential, TemplateEarlierCallers, TemplateTenants, TemplateCredential,
+		case TemplateActivity, TemplateChange, TemplateCallerSplit, TemplateNewCredential, TemplateEarlierCallers, TemplateTenants, TemplateCredential,
 			TemplateNoNewOperation, TemplatePartialPrior, TemplateSkippedWindows:
 			a.change = append(a.change, findingText(r, c, f))
 		case TemplateIdentity, TemplatePartialCase:
@@ -102,7 +103,7 @@ func (c *Case) Text() (string, error) {
 	fmt.Fprintf(&b, "%-14s %s\n", "App", scopeText(c.Scope))
 	fmt.Fprintf(&b, "%-14s %s\n", "Window", windowText(c.Window))
 	if c.Focus != "" {
-		fmt.Fprintf(&b, "%-14s %s\n", "Focus", c.Focus)
+		fmt.Fprintf(&b, "%-14s %s\n", "Focus", c.focusText())
 	}
 	fmt.Fprintf(&b, "%-14s %s\n", "Headline", c.Headline.Subset+", "+subsetText(c, c.Headline.Subset))
 	fmt.Fprintf(&b, "%-14s %s\n", "Counts", identityText(r))
@@ -175,7 +176,7 @@ func (c *Case) Markdown() (string, error) {
 	fmt.Fprintf(&b, "| App | %s |\n", md(scopeText(c.Scope)))
 	fmt.Fprintf(&b, "| Window | %s |\n", md(windowText(c.Window)))
 	if c.Focus != "" {
-		fmt.Fprintf(&b, "| Focus | `%s` |\n", strings.ReplaceAll(c.Focus, "`", "'"))
+		fmt.Fprintf(&b, "| Focus | `%s` |\n", strings.ReplaceAll(c.focusText(), "`", "'"))
 	}
 	fmt.Fprintf(&b, "| Headline | %s |\n", md(c.Headline.Subset+", "+subsetText(c, c.Headline.Subset)))
 	fmt.Fprintf(&b, "| Counts | %s |\n", md(identityText(r)))
@@ -241,15 +242,31 @@ func (c *Case) Briefing() (string, error) {
 	if head == windowSubset {
 		compared = head
 	}
-	prior := r.fact(compared, MetricPriorSuccessful)
 	successful := count(n.int(), n.Unit, "successful")
 	op := ""
 	if s, ok := c.subset(head); ok && s.Selector.Operation != "" {
 		op = " for " + s.Selector.Operation
 	}
+	what, fromIt := successful+op, ""
+	// One credential's count compares only with its own earlier count,
+	// unless it is every successful completion of the operation.
+	if all := r.fact(compared, MetricSuccessful); compared != head && all.int() != n.int() {
+		what = fmt.Sprintf("%d of the %s%s from one credential", n.int(), count(all.int(), all.Unit, "successful"), op)
+		compared, fromIt = head, " from it"
+	}
+	prior := r.fact(compared, MetricPriorSuccessful)
 	unique := n.Unit == UnitRequests
-	_, newCaller := r.callerChange()
+	callerChange, newCaller := r.callerChange()
+	own := callerChange && c.Headline.Caller == head
 	days := plural(observed, "earlier day", "earlier days")
+	if callerChange && !own {
+		k := r.fact(c.Headline.Caller, MetricSuccessful)
+		from := "a credential that the earlier days do not show on this operation"
+		if newCaller {
+			from = "a newly seen credential"
+		}
+		what += fmt.Sprintf(", %d of them from %s", k.int(), from)
+	}
 
 	var change string
 	switch {
@@ -270,18 +287,21 @@ func (c *Case) Briefing() (string, error) {
 		}
 		span := "From " + first.Format("15:04") + " to " + last.Format("15:04") + " UTC"
 		switch {
-		case newCaller:
+		case own && newCaller:
 			change = span + ", our logs show " + successful + op + " from a newly seen credential."
+		case own:
+			change = span + ", our logs show " + successful + op + " from a credential that does not appear on this operation on " +
+				days + ", but the logs cannot rule out earlier use."
 		case !prior.known():
-			change = span + ", our logs show " + successful + op + ", and we have no earlier days to compare."
+			change = span + ", our logs show " + what + ", and we have no earlier days to compare."
 		case c.Headline.Kind == HeadlineObservedCounts && r.fullyObserved() >= MinPriorWindows:
 			change = "Our logs show " + successful + " " + strings.ToLower(span[:1]) + span[1:] + ", all for operations seen at this time before."
 		case r.fullyObserved() < MinPriorWindows:
-			change = span + ", our logs show " + successful + op + ", with only " + days + " to compare."
+			change = span + ", our logs show " + what + ", with only " + days + " to compare."
 		case prior.int() == 0:
-			change = span + ", our logs show " + successful + op + ", and none at this time on " + days + "."
+			change = span + ", our logs show " + what + ", and none" + fromIt + " at this time on " + days + "."
 		default:
-			change = span + ", our logs show " + successful + op + fmt.Sprintf(", and %d at this time on %s.", prior.int(), days)
+			change = span + ", our logs show " + what + fmt.Sprintf(", and %d%s at this time on %s.", prior.int(), fromIt, days)
 		}
 	}
 
@@ -385,24 +405,63 @@ func (c *Case) comparisonRows(r *reader) [][]string {
 	return rows
 }
 
-// comparedSubsets are the subsets with a column in the comparison.
+// comparedSubsets are the subsets with a column in the comparison: the
+// headline subset, its operation and the caller subset, each once.
 func (c *Case) comparedSubsets() []string {
 	if c.Headline.Subset == windowSubset {
 		return nil
 	}
 	refs := []string{c.Headline.Subset}
-	if c.Headline.Operation != c.Headline.Subset {
-		refs = append(refs, c.Headline.Operation)
+	for _, ref := range []string{c.Headline.Operation, c.Headline.Caller} {
+		if ref != "" && !slices.Contains(refs, ref) {
+			refs = append(refs, ref)
+		}
 	}
 	return refs
+}
+
+// focusText names the focus operation and, when set, its credential.
+func (c *Case) focusText() string {
+	if c.FocusCredential == "" {
+		return c.Focus
+	}
+	return c.Focus + ", credential " + c.FocusCredential
+}
+
+// CallerLead returns the narrower lead that a case led by a whole operation
+// offers: the selector of a credential on that operation that the prior
+// windows do not show on it, and a sentence about its completions. ok is
+// false when the case has no such credential.
+func (c *Case) CallerLead() (sel Selector, text string, ok bool) {
+	ref := c.Headline.Caller
+	if ref == "" || ref == c.Headline.Subset {
+		return Selector{}, "", false
+	}
+	r := newReader(c)
+	if change, _ := r.callerChange(); !change {
+		return Selector{}, "", false
+	}
+	sel = r.selector(ref)
+	n := r.fact(ref, MetricSuccessful)
+	verb := "come"
+	if n.int() == 1 {
+		verb = "comes"
+	}
+	text = fmt.Sprintf("%s for %s %s from credential %s, which the %s do not show on this operation.",
+		count(n.int(), n.Unit, "successful"), sel.Operation, verb, sel.Credential, observedPriorsText(r))
+	if r.err != nil {
+		return Selector{}, "", false
+	}
+	return sel, text, true
 }
 
 // columnLabels name what each subset column counts.
 func (c *Case) columnLabels() []string {
 	var out []string
-	for _, ref := range c.comparedSubsets() {
+	refs := c.comparedSubsets()
+	for _, ref := range refs {
 		label := ref + ": " + subsetText(c, ref)
-		if s, _ := c.subset(ref); s.Selector.Credential == "" && ref == c.Headline.Operation && ref != c.Headline.Subset {
+		if s, _ := c.subset(ref); s.Selector.Credential == "" && ref == c.Headline.Operation && len(refs) > 1 {
 			label += ", any credential"
 		}
 		out = append(out, label)
@@ -513,9 +572,10 @@ type jsonCase struct {
 		Service     string `json:"service"`
 		Environment string `json:"environment"`
 	} `json:"scope"`
-	Window   *jsonInterval `json:"window"`
-	Focus    *string       `json:"focus"`
-	Identity struct {
+	Window          *jsonInterval `json:"window"`
+	Focus           *string       `json:"focus"`
+	FocusCredential string        `json:"focus_credential,omitempty"`
+	Identity        struct {
 		OwnerConfirmed bool   `json:"owner_confirmed_unique"`
 		Unit           Unit   `json:"unit"`
 		Text           string `json:"text"`
@@ -524,6 +584,7 @@ type jsonCase struct {
 		Kind      HeadlineKind `json:"kind"`
 		Subset    string       `json:"subset"`
 		Operation string       `json:"operation_subset,omitempty"`
+		Caller    string       `json:"caller_subset,omitempty"`
 		Novel     bool         `json:"novel"`
 		Text      string       `json:"text"`
 	} `json:"headline"`
@@ -606,11 +667,12 @@ func (c *Case) JSON() ([]byte, error) {
 		focus := c.Focus
 		j.Focus = &focus
 	}
+	j.FocusCredential = c.FocusCredential
 	j.Identity.OwnerConfirmed = r.ownerConfirmed()
 	j.Identity.Unit = r.fact(windowSubset, MetricSuccessful).Unit
 	j.Identity.Text = identityText(r)
 	j.Headline.Kind, j.Headline.Subset, j.Headline.Novel = c.Headline.Kind, c.Headline.Subset, c.Headline.Novel
-	j.Headline.Operation = c.Headline.Operation
+	j.Headline.Operation, j.Headline.Caller = c.Headline.Operation, c.Headline.Caller
 	j.Headline.Text = headlineText(r, c)
 	j.Summary = c.summary(r)
 	j.Findings = []jsonText{}

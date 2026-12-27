@@ -47,6 +47,12 @@ const (
 	// no credential. Their facts name a subset that filters on a credential.
 	MetricPriorOtherCredentials  Metric = "prior_other_credentials"
 	MetricPriorWithoutCredential Metric = "prior_without_credential"
+	// MetricFromEarlierCredentials counts the successful completions of a
+	// subset's operation in the case window by named credentials, other
+	// than the subset's, that an observed prior window shows on the
+	// operation. Its fact names a subset that filters on a credential, and
+	// it covers the case window and the prior windows.
+	MetricFromEarlierCredentials Metric = "from_earlier_credentials"
 )
 
 // Metrics of the whole snapshot. Their facts name no subset.
@@ -127,6 +133,7 @@ var countMetrics = map[Metric]bool{
 	MetricServerErrors: true, MetricApprovalMatched: true, MetricApprovalUnmatched: true,
 	MetricApprovalUnknown: true, MetricPriorSuccessful: true, MetricMatching: true,
 	MetricOperationInSnapshot: true, MetricPriorOtherCredentials: true, MetricPriorWithoutCredential: true,
+	MetricFromEarlierCredentials: true,
 }
 
 // unitOf is the unit of a metric. uniqueIDs says whether the owner
@@ -351,7 +358,8 @@ func priorOnly(m Metric) bool {
 func isSpanMetric(m Metric) bool {
 	switch m {
 	case MetricPriorWindowsObserved, MetricPriorWindowsPartial, MetricPriorSuccessful, MetricPeriodsObserved,
-		MetricPeriodsWithMatch, MetricMatching, MetricPriorOtherCredentials, MetricPriorWithoutCredential:
+		MetricPeriodsWithMatch, MetricMatching, MetricPriorOtherCredentials, MetricPriorWithoutCredential,
+		MetricFromEarlierCredentials:
 		return true
 	}
 	return false
@@ -385,6 +393,26 @@ func callerMetric(m Metric, priors []callerWindow) (*int64, Coverage, error) {
 		return &unidentified, CoverageComplete, nil
 	}
 	return nil, "", fmt.Errorf("metric %s is not a caller metric", m)
+}
+
+// earlierMetric gives MetricFromEarlierCredentials from the coverage of the
+// case window, cov[0], and of each prior window. Without observations in the
+// case window or in any prior window, no credential counts as earlier, so
+// the fact has no value. A partly observed window can miss a request or an
+// earlier credential, so the value is then partly observed too.
+func earlierMetric(cov [PriorDays + 1]coverage, n int64) (*int64, Coverage) {
+	observed, partial := false, cov[0].partial
+	for _, w := range cov[1:] {
+		observed = observed || w.observed
+		partial = partial || w.partial
+	}
+	switch {
+	case !cov[0].observed || !observed:
+		return nil, CoverageNotObserved
+	case partial:
+		return &n, CoveragePartial
+	}
+	return &n, CoverageComplete
 }
 
 // snapshotMetrics are the facts every case records about its snapshot.

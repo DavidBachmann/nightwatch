@@ -25,8 +25,13 @@
 // partly observed. A novelty claim needs at least three fully observed
 // prior windows, and an operation is new only when no credential used it in
 // them. When no operation is new, the case leads with a credential that
-// the prior windows do not show on a known operation. It calls that caller
-// new only when every earlier success on the operation names a credential.
+// the prior windows do not show on a known operation. It compares each
+// named credential on each operation, most successful completions first,
+// so a second credential leads even when the usual one makes most requests
+// on the route. It calls that caller new only when every earlier success on
+// the operation names a credential. A case led by a whole operation runs
+// the same comparison on that operation and records the credential it finds
+// as a further subset, so a chosen route never hides a new credential.
 //
 // The package must never claim more than the facts show. Without approval
 // evidence, authorization is unknown and no request counts as unapproved.

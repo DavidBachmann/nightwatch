@@ -94,10 +94,11 @@ func TestInvestigateFileAloneCountsLinesWhenIDsAreUnsure(t *testing.T) {
 }
 
 // The first answer takes three questions: request IDs, one window entry and
-// the comparison. Identity fields come after it, one at a time.
+// the comparison. The operation choice follows it, and then the identity
+// fields, one at a time.
 func TestInvestigateAsksInOrderAndRereadsWithApprovedField(t *testing.T) {
 	path := writeExport(t)
-	s, prompts := scripted("unsure", "2026-12-10 02:00-02:30", "y", "n", "y", "", "")
+	s, prompts := scripted("unsure", "2026-12-10 02:00-02:30", "y", "", "n", "y", "")
 	var stdout, stderr bytes.Buffer
 	if err := investigate(context.Background(), path, investigateFlags{}, s, &stdout, &stderr); err != nil {
 		t.Fatalf("investigate: %v\n%s", err, stderr.String())
@@ -106,7 +107,8 @@ func TestInvestigateAsksInOrderAndRereadsWithApprovedField(t *testing.T) {
 	if n := strings.Count(before, "[yes/no/unsure") + strings.Count(before, "Window in UTC") + strings.Count(before, "[Y/n]"); n != 3 {
 		t.Errorf("%d questions before the first answer, want 3:\n%s", n, before)
 	}
-	order := []string{"unique", "Window in UTC: Enter for 2026-12-10", "Compare routes locally for 2026-12-10 02:00 to 02:30 UTC", "Which credential", "Which customers"}
+	order := []string{"unique", "Window in UTC: Enter for 2026-12-10", "Compare routes locally for 2026-12-10 02:00 to 02:30 UTC",
+		"Type a number to lead the case", "Which credential", "Which customers"}
 	text := prompts.String()
 	last := -1
 	for _, want := range order {
@@ -141,8 +143,9 @@ func TestInvestigateStopsCleanlyWhenInputCloses(t *testing.T) {
 		{"at the ID question", "", false},
 		{"inside the window entry", "unsure\n2026-12-10 02:00-02:3", false},
 		{"at the comparison", "unsure\n2026-12-10 02:00-02:30\n", false},
-		{"at the first identity question", "unsure\n\n\n", true},
-		{"at the second identity question", "unsure\n\n\nn\n", true},
+		{"at the operation choice", "unsure\n\n\n", true},
+		{"at the first identity question", "unsure\n\n\n\n", true},
+		{"at the second identity question", "unsure\n\n\n\nn\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -344,7 +347,7 @@ func TestInvestigateStopsWhenTheFileChangesBeforeApproval(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	in := &answerReader{answers: []string{"unsure", "2026-12-10 02:00-02:30", "y", "y", "n"}, before: map[int]func(){3: swap}}
+	in := &answerReader{answers: []string{"unsure", "2026-12-10 02:00-02:30", "y", "", "y", "n"}, before: map[int]func(){4: swap}}
 	var prompts, stdout, stderr bytes.Buffer
 	s := session{interactive: true, in: bufio.NewReader(in), out: &prompts}
 	err := investigate(context.Background(), path, f, s, &stdout, &stderr)
@@ -407,7 +410,7 @@ func TestInvestigateOneNightChoosesOperationInPlace(t *testing.T) {
 	path := writeOneNight(t)
 	t.Chdir(t.TempDir())
 	list := filepath.Join(t.TempDir(), "requests.csv")
-	s, prompts := scripted("yes", "2026-12-10 02:00-02:30", "y", "n", "n", "2", "s", list, "w", "y", "")
+	s, prompts := scripted("yes", "2026-12-10 02:00-02:30", "y", "2", "n", "n", "s", list, "w", "y", "")
 	var stdout, stderr bytes.Buffer
 	if err := investigate(context.Background(), path, investigateFlags{}, s, &stdout, &stderr); err != nil {
 		t.Fatalf("investigate: %v\n%s", err, prompts.String())
@@ -448,9 +451,10 @@ func TestInvestigateOneNightChoosesOperationInPlace(t *testing.T) {
 func TestInvestigateStopsCleanlyAtTheNewPrompts(t *testing.T) {
 	path := writeOneNight(t)
 	for _, tc := range []struct{ name, input string }{
-		{"at the operation choice", "yes\n2026-12-10 02:00-02:30\ny\nn\nn\n"},
-		{"at the actions", "yes\n2026-12-10 02:00-02:30\ny\nn\nn\n2\n"},
-		{"at the list path", "yes\n2026-12-10 02:00-02:30\ny\nn\nn\n2\ns\n"},
+		{"at the operation choice", "yes\n2026-12-10 02:00-02:30\ny\n"},
+		{"at the identity questions", "yes\n2026-12-10 02:00-02:30\ny\n2\n"},
+		{"at the actions", "yes\n2026-12-10 02:00-02:30\ny\n2\nn\nn\n"},
+		{"at the list path", "yes\n2026-12-10 02:00-02:30\ny\n2\nn\nn\ns\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -471,8 +475,9 @@ func TestInvestigateStopsCleanlyAtTheNewPrompts(t *testing.T) {
 }
 
 // A template that may keep a customer value needs its own yes, and no is
-// the default. Declined, it saves nothing: its lines count as unmatched,
-// and the value never reaches the case, an error or the saved mapping.
+// the default. Declined with its placeholder form too, it saves nothing:
+// its lines count as unmatched, and the value never reaches the case, an
+// error or the saved mapping.
 func TestInvestigateExpressReviewsPossibleCustomerValues(t *testing.T) {
 	var b bytes.Buffer
 	for day := 3; day <= 10; day++ {
@@ -491,7 +496,7 @@ func TestInvestigateExpressReviewsPossibleCustomerValues(t *testing.T) {
 	}
 	dir := t.TempDir()
 	f := investigateFlags{saveMapping: filepath.Join(dir, "mapping.json")}
-	s, prompts := scripted("", "n", "", "2026-12-10 02:00-02:30", "y", "", "")
+	s, prompts := scripted("", "n", "n", "", "2026-12-10 02:00-02:30", "y", "", "")
 	var stdout, stderr bytes.Buffer
 	if err := investigate(context.Background(), path, f, s, &stdout, &stderr); err != nil {
 		t.Fatalf("investigate: %v\n%s", err, prompts.String())

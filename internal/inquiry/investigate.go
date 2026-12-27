@@ -26,6 +26,9 @@ type Question struct {
 	Window Interval
 	// Focus is an operation the operator names. It leads the headline.
 	Focus string
+	// FocusCredential narrows the focus to one credential on its
+	// operation. It needs a Focus.
+	FocusCredential string
 	// Service and Environment pick the app when the snapshot holds more
 	// than one. Leave them empty when it holds one.
 	Service     string
@@ -46,6 +49,8 @@ func (q Question) validate() error {
 		return errors.New("the window must end after it starts")
 	case w.To.Sub(w.From) > 24*time.Hour:
 		return errors.New("the window must not be longer than one day")
+	case strings.TrimSpace(q.FocusCredential) != "" && strings.TrimSpace(q.Focus) == "":
+		return errors.New("a focus credential needs a focus operation")
 	}
 	return nil
 }
@@ -59,8 +64,9 @@ func (s *Store) Investigate(ctx context.Context, snapshot int64, q Question) (*C
 	}
 	q.Window = q.Window.utc()
 	q.Focus = strings.TrimSpace(q.Focus)
+	q.FocusCredential = strings.TrimSpace(q.FocusCredential)
 
-	c := &Case{Snapshot: snapshot, Window: q.Window, Focus: q.Focus, Operator: q.Operator}
+	c := &Case{Snapshot: snapshot, Window: q.Window, Focus: q.Focus, FocusCredential: q.FocusCredential, Operator: q.Operator}
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
 		sn, err := loadSnapshot(ctx, tx, snapshot)
 		if err != nil {
@@ -133,14 +139,15 @@ type storedCase struct {
 	scope           Scope
 	start, end      string
 	focus, operator string
+	focusCredential string
 	rules           string
 }
 
 func loadCase(ctx context.Context, q querier, id string) (storedCase, error) {
 	var sc storedCase
 	err := q.QueryRowContext(ctx, `SELECT snapshot_id, source, service, environment, window_start, window_end,
-		focus, operator, rules FROM cases WHERE case_id = ?`, id).Scan(&sc.snapshot, &sc.scope.Source,
-		&sc.scope.Service, &sc.scope.Environment, &sc.start, &sc.end, &sc.focus, &sc.operator, &sc.rules)
+		focus, focus_credential, operator, rules FROM cases WHERE case_id = ?`, id).Scan(&sc.snapshot, &sc.scope.Source,
+		&sc.scope.Service, &sc.scope.Environment, &sc.start, &sc.end, &sc.focus, &sc.focusCredential, &sc.operator, &sc.rules)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedCase{}, fmt.Errorf("the store has no case %s", id)
 	}
@@ -152,7 +159,8 @@ func loadCase(ctx context.Context, q querier, id string) (storedCase, error) {
 
 func (sc storedCase) matches(c *Case) bool {
 	return sc.snapshot == c.Snapshot && sc.scope == c.Scope && sc.start == dbTime(c.Window.From) &&
-		sc.end == dbTime(c.Window.To) && sc.focus == c.Focus && sc.operator == c.Operator && sc.rules == rulesJSON(c.Rules)
+		sc.end == dbTime(c.Window.To) && sc.focus == c.Focus && sc.focusCredential == c.FocusCredential &&
+		sc.operator == c.Operator && sc.rules == rulesJSON(c.Rules)
 }
 
 func rulesJSON(rules []Rule) string {
@@ -215,6 +223,7 @@ type builder struct {
 	cov      [PriorDays + 1]coverage
 	nextFact int
 	cache    map[statsKey]stats
+	callers  *callerIndex
 }
 
 type statsKey struct {
@@ -282,9 +291,9 @@ func (b *builder) build(now time.Time) error {
 	}
 	c.ID = "C" + strconv.Itoa(n+1)
 	if _, err := b.tx.ExecContext(b.ctx, `INSERT INTO cases (case_id, snapshot_id, source, service, environment,
-		window_start, window_end, focus, operator, rules, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		window_start, window_end, focus, focus_credential, operator, rules, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.Snapshot, c.Scope.Source, c.Scope.Service, c.Scope.Environment,
-		dbTime(c.Window.From), dbTime(c.Window.To), c.Focus, c.Operator, rulesJSON(c.Rules), dbTime(now)); err != nil {
+		dbTime(c.Window.From), dbTime(c.Window.To), c.Focus, c.FocusCredential, c.Operator, rulesJSON(c.Rules), dbTime(now)); err != nil {
 		return fmt.Errorf("record case: %w", err)
 	}
 	if err := b.observe(); err != nil {
@@ -335,17 +344,38 @@ func (b *builder) build(now time.Time) error {
 		}
 		// A comparison by credential alone would call an operation new when
 		// only its caller is new, so the operation also gets its own subset.
-		if sel.Credential != "" {
+		// A headline of a whole operation compares its callers too, so a
+		// chosen route never hides a credential that is new on it.
+		switch {
+		case sel.Credential != "":
 			op, err := b.subset(Selector{Window: c.Window, Operation: sel.Operation})
 			if err != nil {
 				return err
 			}
-			c.Headline.Operation = op.Ref
+			c.Headline.Operation, c.Headline.Caller = op.Ref, head.Ref
 			if err := b.facts(op.Ref, breakdownMetrics, false); err != nil {
 				return err
 			}
 			if err := b.callerFacts(head, op); err != nil {
 				return err
+			}
+		case sel.Operation != "":
+			x, err := b.loadCallers()
+			if err != nil {
+				return err
+			}
+			if p, _, ok := x.firstChange(sel.Operation); ok {
+				caller, err := b.subset(p.selector(c.Window))
+				if err != nil {
+					return err
+				}
+				c.Headline.Caller = caller.Ref
+				if err := b.facts(caller.Ref, breakdownMetrics, false); err != nil {
+					return err
+				}
+				if err := b.callerFacts(caller, head); err != nil {
+					return err
+				}
 			}
 		}
 		if err := b.tenants(head); err != nil {
@@ -393,22 +423,16 @@ func (b *builder) build(now time.Time) error {
 
 // headline picks what the case leads with: the focus, then an approved
 // watch rule that matched, then the newly observed operation with the most
-// successful completions, then the operation with the most successful
-// completions from a caller that the prior windows do not show on it. An
-// operation is new only when no
-// credential used it in the observed prior windows. The case claims a new
-// caller only when every earlier success on the operation names a
-// credential and none names this one; otherwise it reports the split.
+// successful completions, then the first operation and named credential,
+// most successful completions first, that the prior windows do not show
+// together. An operation is new only when no credential used it in the
+// observed prior windows. The case claims a new caller only when every
+// earlier success on the operation names a credential and none names this
+// one; otherwise it reports the split.
 func (b *builder) headline(ops []OperationCount) (HeadlineKind, Selector, error) {
 	c := b.c
 	if c.Focus != "" {
-		sel := Selector{Window: c.Window, Operation: c.Focus}
-		for _, op := range ops {
-			if op.Operation == c.Focus {
-				sel = op.Selector(c.Window)
-			}
-		}
-		return HeadlineFocus, sel, nil
+		return HeadlineFocus, focusSelector(c, ops), nil
 	}
 	for _, r := range c.Rules {
 		sel := r.selector(c.Window)
@@ -432,22 +456,138 @@ func (b *builder) headline(ops []OperationCount) (HeadlineKind, Selector, error)
 			return HeadlineNewOperation, op.Selector(c.Window), nil
 		}
 	}
-	for _, op := range ops {
-		if op.Credential == "" {
-			continue
+	x, err := b.loadCallers()
+	if err != nil {
+		return "", Selector{}, err
+	}
+	if p, h, ok := x.firstChange(""); ok {
+		if h.newCaller() {
+			return HeadlineNewCaller, p.selector(c.Window), nil
 		}
-		h, err := b.callers(op)
-		if err != nil {
-			return "", Selector{}, err
-		}
-		switch {
-		case h.newCaller():
-			return HeadlineNewCaller, op.Selector(c.Window), nil
-		case h.change():
-			return HeadlineCallerChange, op.Selector(c.Window), nil
-		}
+		return HeadlineCallerChange, p.selector(c.Window), nil
 	}
 	return HeadlineObservedCounts, Selector{Window: c.Window}, nil
+}
+
+// focusSelector is what a focus leads with: the operation and the focus
+// credential, or the operation's one credential when every successful
+// completion in the window names it.
+func focusSelector(c *Case, ops []OperationCount) Selector {
+	sel := Selector{Window: c.Window, Operation: c.Focus, Credential: c.FocusCredential}
+	if c.FocusCredential != "" {
+		return sel
+	}
+	for _, op := range ops {
+		if op.Operation == c.Focus {
+			sel = op.Selector(c.Window)
+		}
+	}
+	return sel
+}
+
+// callerIndex holds the grouped caller counts that the caller headline and
+// the caller split read: the case window's named credentials, ranked as
+// callerCounts ranks them, and each operation's successful completions over
+// the observed prior windows.
+type callerIndex struct {
+	now   []callerCount
+	prior map[string]*priorCallers
+	full  int
+}
+
+// priorCallers sums one operation's successful completions over the
+// observed prior windows: all of them, those that name no credential, and
+// those of each named credential.
+type priorCallers struct {
+	successes, unidentified int64
+	byCredential            map[string]int64
+}
+
+// loadCallers builds the caller index once per case, with one grouped query
+// per window.
+func (b *builder) loadCallers() (*callerIndex, error) {
+	if b.callers != nil {
+		return b.callers, nil
+	}
+	c := b.c
+	now, err := callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.Window)
+	if err != nil {
+		return nil, err
+	}
+	x := &callerIndex{prior: map[string]*priorCallers{}}
+	for _, p := range now {
+		if p.credential != "" {
+			x.now = append(x.now, p)
+		}
+	}
+	for k := 1; k <= PriorDays; k++ {
+		if !b.cov[k].observed {
+			continue
+		}
+		if !b.cov[k].partial {
+			x.full++
+		}
+		counts, err := callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.Window.Prior(k))
+		if err != nil {
+			return nil, err
+		}
+		for _, p := range counts {
+			pc := x.prior[p.operation]
+			if pc == nil {
+				pc = &priorCallers{byCredential: map[string]int64{}}
+				x.prior[p.operation] = pc
+			}
+			pc.successes += p.successful
+			if p.credential == "" {
+				pc.unidentified += p.successful
+			} else {
+				pc.byCredential[p.credential] += p.successful
+			}
+		}
+	}
+	b.callers = x
+	return x, nil
+}
+
+// firstChange returns the first named credential, in rank order, that the
+// prior windows do not show with its operation. A non-empty op limits the
+// search to that operation.
+func (x *callerIndex) firstChange(op string) (callerCount, callerHistory, bool) {
+	for _, p := range x.now {
+		if op != "" && p.operation != op {
+			continue
+		}
+		if h := x.history(p.operation, p.credential); h.change() {
+			return p, h, true
+		}
+	}
+	return callerCount{}, callerHistory{}, false
+}
+
+// history is what the prior windows show about op's callers, relative to
+// cred.
+func (x *callerIndex) history(op, cred string) callerHistory {
+	h := callerHistory{full: x.full}
+	if pc := x.prior[op]; pc != nil {
+		h.opPrior, h.credPrior, h.unidentified = pc.successes, pc.byCredential[cred], pc.unidentified
+	}
+	return h
+}
+
+// earlier counts the case window's successful completions of op by named
+// credentials other than cred that the prior windows show on op.
+func (x *callerIndex) earlier(op, cred string) int64 {
+	pc := x.prior[op]
+	if pc == nil {
+		return 0
+	}
+	var n int64
+	for _, p := range x.now {
+		if p.operation == op && p.credential != cred && pc.byCredential[p.credential] > 0 {
+			n += p.successful
+		}
+	}
+	return n
 }
 
 // callerHistory is what the prior windows show about an operation's
@@ -468,34 +608,11 @@ func (h callerHistory) newCaller() bool {
 	return h.change() && h.unidentified == 0 && h.full >= MinPriorWindows
 }
 
-func (b *builder) callers(op OperationCount) (callerHistory, error) {
-	c := b.c
-	var h callerHistory
-	for k := 1; k <= PriorDays; k++ {
-		if !b.cov[k].observed {
-			continue
-		}
-		if !b.cov[k].partial {
-			h.full++
-		}
-		w := c.Window.Prior(k)
-		opSt, err := selectorStats(b.ctx, b.tx, c.Snapshot, c.Scope, Selector{Window: w, Operation: op.Operation})
-		if err != nil {
-			return h, err
-		}
-		credSt, err := selectorStats(b.ctx, b.tx, c.Snapshot, c.Scope, op.Selector(w))
-		if err != nil {
-			return h, err
-		}
-		h.opPrior += opSt.successes
-		h.credPrior += credSt.successes
-		h.unidentified += opSt.noCredential
-	}
-	return h, nil
-}
-
-// callerFacts splits the earlier successes on the headline's operation into
-// those from other named credentials and those with no credential.
+// callerFacts splits the earlier successes on the operation of a caller
+// subset into those from other named credentials and those with no
+// credential. It also counts the operation's completions in the case window
+// by credentials that the prior windows show on it, so the case shows the
+// current split.
 func (b *builder) callerFacts(head, op Subset) error {
 	c := b.c
 	priors := make([]callerWindow, PriorDays)
@@ -522,7 +639,18 @@ func (b *builder) callerFacts(head, op Subset) error {
 			return err
 		}
 	}
-	return nil
+
+	x, err := b.loadCallers()
+	if err != nil {
+		return err
+	}
+	now, err := b.stats(op, 0)
+	if err != nil {
+		return err
+	}
+	m := MetricFromEarlierCredentials
+	v, cov := earlierMetric(b.cov, x.earlier(op.Selector.Operation, head.Selector.Credential))
+	return b.add(head.Ref, m, spanWindow(m, c.Window), v, cov, now.notUnique == 0)
 }
 
 // operationInSnapshot records how often the focus operation appears in the
