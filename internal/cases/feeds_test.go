@@ -2,6 +2,7 @@ package cases
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -123,6 +124,36 @@ func TestCheckObservation(t *testing.T) {
 	}
 	if ok, _ := s.CheckObservation(ctx, "api", paired, o); ok {
 		t.Error("an observation marked as a conflict passed the check")
+	}
+}
+
+func TestRecordDeliveryReportsFreshRows(t *testing.T) {
+	s := openStore(t, Options{})
+	ctx := context.Background()
+	at := time.Date(2026, 12, 28, 3, 41, 0, 0, time.UTC)
+	obs := func(id, op string) observe.Observation {
+		return observe.Observation{Source: "fictionalco-api", Service: "fictionalco-api", Environment: "production", Time: at,
+			RequestID: id, Operation: op, Status: 200, Outcome: observe.OutcomeSuccess}
+	}
+	old := obs("old", "GET /v1/items/:id")
+	if _, fresh, err := s.RecordDelivery(ctx, "api", []observe.Observation{old}, at); err != nil || len(fresh) != 1 {
+		t.Fatalf("first delivery: fresh %v, err %v", fresh, err)
+	}
+
+	batch := []observe.Observation{old, obs("new", "GET /v1/items/:id"), obs("old", "GET /v1/items/:id/export.csv")}
+	later := at.Add(time.Minute)
+	res, fresh, err := s.RecordDelivery(ctx, "api", batch, later)
+	if err != nil || res != (RecordResult{Stored: 1, Duplicates: 1, Conflicts: 1}) || fmt.Sprint(fresh) != "[1]" {
+		t.Errorf("mixed delivery = %+v, fresh %v, err %v; only the new row is fresh", res, fresh, err)
+	}
+	// A retry with the same receipt time finds its own rows as fresh
+	// duplicates; the replay of the older delivery stays not fresh.
+	res, fresh, err = s.RecordDelivery(ctx, "api", batch[:2], later)
+	if err != nil || res != (RecordResult{Duplicates: 2}) || fmt.Sprint(fresh) != "[1]" {
+		t.Errorf("retried delivery = %+v, fresh %v, err %v", res, fresh, err)
+	}
+	if r, err := s.RecordObservations(ctx, "api", batch[:2], later); err != nil || r != (RecordResult{Duplicates: 2}) {
+		t.Errorf("RecordObservations = %+v, %v", r, err)
 	}
 }
 

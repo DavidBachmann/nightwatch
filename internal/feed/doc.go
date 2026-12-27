@@ -3,7 +3,7 @@
 // A collector subscribes to Fly's log stream for exactly one app over core
 // NATS. It decodes each line with the app's saved mapping, bound to the app,
 // its environment and the confirmed routes through observe.LineDecoder, and
-// stores the observations in batches with cases.Store.RecordObservations.
+// stores the observations in batches with cases.Store.RecordDelivery.
 // The first request counts as verified only after the collector reads the
 // stored observation back for the paired app and environment.
 //

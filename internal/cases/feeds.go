@@ -235,18 +235,10 @@ func (s *Store) CheckObservation(ctx context.Context, feed string, since time.Ti
 	var ok bool
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		same, err := sameObservation(ctx, tx, feed, o, row)
-		if err != nil || !same {
+		if err != nil {
 			return err
 		}
-		var (
-			conflict bool
-			received string
-		)
-		if err := tx.QueryRowContext(ctx, `SELECT conflict, received_at FROM observations WHERE feed = ? AND key = ?`,
-			feed, o.Key()).Scan(&conflict, &received); err != nil {
-			return err
-		}
-		ok = !conflict && received >= formatTime(since)
+		ok = same.found && !same.conflict && same.received >= formatTime(since)
 		return nil
 	})
 	if err != nil {

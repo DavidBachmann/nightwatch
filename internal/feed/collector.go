@@ -47,7 +47,7 @@ type Store interface {
 	SaveFeedStatus(ctx context.Context, st cases.FeedStatus) error
 	SaveFeedGap(ctx context.Context, g cases.FeedGap) (int64, error)
 	FeedGaps(ctx context.Context, feed string, limit int) ([]cases.FeedGap, error)
-	RecordObservations(ctx context.Context, feed string, obs []observe.Observation, receivedAt time.Time) (cases.RecordResult, error)
+	RecordDelivery(ctx context.Context, feed string, obs []observe.Observation, receivedAt time.Time) (cases.RecordResult, []int, error)
 	CheckObservation(ctx context.Context, feed string, since time.Time, o observe.Observation) (bool, error)
 }
 
@@ -460,13 +460,14 @@ func (c *Collector) write(db context.Context, batch []item) {
 		obs[i] = it.o
 	}
 	var (
-		res cases.RecordResult
-		err error
+		res   cases.RecordResult
+		fresh []int
+		err   error
 	)
 	received := c.clock.Now()
 	for attempt := 1; attempt <= c.cfg.WriteAttempts; attempt++ {
 		ctx, cancel := context.WithTimeout(db, storeTimeout)
-		res, err = c.store.RecordObservations(ctx, c.cfg.Name, obs, received)
+		res, fresh, err = c.store.RecordDelivery(ctx, c.cfg.Name, obs, received)
 		cancel()
 		if err == nil || attempt == c.cfg.WriteAttempts {
 			break
@@ -476,10 +477,7 @@ func (c *Collector) write(db context.Context, batch []item) {
 	c.mu.Lock()
 	unverified, paired := c.st.FirstVerifiedAt.IsZero(), c.st.PairedAt
 	c.mu.Unlock()
-	// A duplicate counts too: when an attempt commits but its acknowledgement
-	// is lost, the retry finds the row as a duplicate. verify still refuses a
-	// row from an earlier pairing.
-	verified := err == nil && res.Stored+res.Duplicates > 0 && unverified && c.verify(db, paired, obs)
+	verified := err == nil && unverified && c.verify(db, paired, obs, fresh)
 
 	now := c.clock.Now()
 	c.mu.Lock()
@@ -514,13 +512,22 @@ const maxVerifyReads = 8
 // environment and the values that the decoder produced, and the store
 // received it at or after paired. Only that check, not the write alone,
 // ends "Waiting for first verified request".
-func (c *Collector) verify(db context.Context, paired time.Time, obs []observe.Observation) bool {
+//
+// It reads back only the fresh rows of the write: rows that this batch
+// stored, in this attempt or in an earlier one whose acknowledgement was
+// lost. A replay of an older delivery is a duplicate that is not fresh, so
+// verify skips it without a query, and replays never use up the bound.
+func (c *Collector) verify(db context.Context, paired time.Time, obs []observe.Observation, fresh []int) bool {
+	if len(fresh) == 0 {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(db, storeTimeout)
 	defer cancel()
-	for i, o := range obs {
-		if i == maxVerifyReads {
+	for n, i := range fresh {
+		if n == maxVerifyReads {
 			break
 		}
+		o := obs[i]
 		if o.Source != c.cfg.FlyApp || o.Service != c.cfg.FlyApp || o.Environment != c.cfg.Environment {
 			continue
 		}

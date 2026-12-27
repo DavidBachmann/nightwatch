@@ -500,12 +500,12 @@ func (s *commitThenFail) CheckObservation(ctx context.Context, feed string, sinc
 	return ok, err
 }
 
-func (s *commitThenFail) RecordObservations(ctx context.Context, feed string, obs []observe.Observation, at time.Time) (cases.RecordResult, error) {
-	res, err := s.Store.RecordObservations(ctx, feed, obs, at)
+func (s *commitThenFail) RecordDelivery(ctx context.Context, feed string, obs []observe.Observation, at time.Time) (cases.RecordResult, []int, error) {
+	res, fresh, err := s.Store.RecordDelivery(ctx, feed, obs, at)
 	if err == nil && s.failed.CompareAndSwap(false, true) {
-		return cases.RecordResult{}, errors.New("commit acknowledgement lost")
+		return cases.RecordResult{}, nil, errors.New("commit acknowledgement lost")
 	}
-	return res, err
+	return res, fresh, err
 }
 
 // TestCollectorRetriedWriteCountsOnce loses the acknowledgement of the
@@ -552,6 +552,91 @@ func TestCollectorRetriedWriteCountsOnce(t *testing.T) {
 // the feed again with other routes and delivers the same line. The store
 // holds it as a duplicate from the earlier pairing, so it must not verify
 // the new one.
+// replayAfterPairingAgain stores eight lines in a first pairing, pairs the
+// feed again with other routes, and starts a collector whose writer waits
+// for batch lines. It returns the eight old lines and the new collector.
+func replayAfterPairingAgain(t *testing.T, srv *natstest.Server, store *cases.Store, batch int) ([][]byte, *collectorRun) {
+	t.Helper()
+	var old [][]byte
+	for i := range 8 {
+		old = append(old, envelope(testApp, completion(i, exportRoute, 200)))
+	}
+	first := startCollector(t, srv, store, runOptions{unique: true, batchSize: 1})
+	waitSubscribed(t, store)
+	for _, l := range old {
+		srv.Publish("logs."+testApp+".fra.demo01", l)
+	}
+	eventually(t, "the first pairing stores eight lines", func() bool { return status(t, store).Stored == 8 })
+	first.stop(t)
+
+	second := startCollector(t, srv, store, runOptions{unique: true, batchSize: batch, flush: time.Hour, routes: []string{exportRoute}})
+	waitServerSubscribed(t, srv)
+	return old, second
+}
+
+// TestCollectorVerifiesAFreshLineAfterReplays delivers, after a new pairing,
+// eight replays from the earlier pairing and then one fresh completion, all
+// in one batch. The replays can never verify, and they must not use up the
+// read-backs: the feed verifies from the ninth row without another request.
+func TestCollectorVerifiesAFreshLineAfterReplays(t *testing.T) {
+	srv := natstest.NewServer(t, testUser, testPassword)
+	store := openTestStore(t, "")
+	old, run := replayAfterPairingAgain(t, srv, store, 9)
+	for _, l := range old {
+		srv.Publish("logs."+testApp+".fra.demo01", l)
+	}
+	srv.Publish("logs."+testApp+".fra.demo01", envelope(testApp, completion(99, exportRoute, 200)))
+	eventually(t, "the fresh line verifies the feed", func() bool { return !status(t, store).FirstVerifiedAt.IsZero() })
+	st := status(t, store)
+	if st.Duplicates != 8 || st.Stored != 1 {
+		t.Errorf("record = %+v, want 8 duplicates and 1 stored line", st)
+	}
+	before := Assess(st, openCount(gaps(t, store)), time.Now())
+	if before.State != StateReceiving {
+		t.Errorf("coverage = %+v, want receiving", before)
+	}
+
+	run.stop(t)
+	restartSamePairing(t, srv, store)
+	after := status(t, store)
+	if !after.FirstVerifiedAt.Equal(st.FirstVerifiedAt) {
+		t.Errorf("first verified after a restart = %v, want %v", after.FirstVerifiedAt, st.FirstVerifiedAt)
+	}
+	if c := Assess(after, openCount(gaps(t, store)), time.Now()); c != before {
+		t.Errorf("coverage after a restart = %+v, want %+v", c, before)
+	}
+}
+
+// TestCollectorReplaysAloneKeepWaiting delivers only the eight replays.
+// They hold no fresh row, so the feed must keep waiting, also after a
+// restart.
+func TestCollectorReplaysAloneKeepWaiting(t *testing.T) {
+	srv := natstest.NewServer(t, testUser, testPassword)
+	store := openTestStore(t, "")
+	old, run := replayAfterPairingAgain(t, srv, store, 8)
+	for _, l := range old {
+		srv.Publish("logs."+testApp+".fra.demo01", l)
+	}
+	eventually(t, "the replays are counted", func() bool { return status(t, store).Duplicates == 8 })
+	if st := status(t, store); !st.FirstVerifiedAt.IsZero() || Assess(st, openCount(gaps(t, store)), time.Now()).State != StateWaiting {
+		t.Errorf("record after replays alone = %+v; they must not verify the feed", st)
+	}
+
+	run.stop(t)
+	restartSamePairing(t, srv, store)
+	if st := status(t, store); !st.FirstVerifiedAt.IsZero() || Assess(st, openCount(gaps(t, store)), time.Now()).State != StateWaiting {
+		t.Errorf("record after a restart = %+v; the feed must keep waiting", st)
+	}
+}
+
+// restartSamePairing starts a collector with the second pairing again and
+// waits until it subscribes. The caller stops the earlier one first.
+func restartSamePairing(t *testing.T, srv *natstest.Server, store *cases.Store) {
+	t.Helper()
+	startCollector(t, srv, store, runOptions{unique: true, batchSize: 1, routes: []string{exportRoute}})
+	waitSubscribed(t, store)
+}
+
 func TestCollectorReplayFromAnEarlierPairingDoesNotVerify(t *testing.T) {
 	srv := natstest.NewServer(t, testUser, testPassword)
 	store := openTestStore(t, "")
@@ -586,12 +671,12 @@ type slowStore struct {
 	fail  atomic.Bool
 }
 
-func (s *slowStore) RecordObservations(ctx context.Context, feed string, obs []observe.Observation, at time.Time) (cases.RecordResult, error) {
+func (s *slowStore) RecordDelivery(ctx context.Context, feed string, obs []observe.Observation, at time.Time) (cases.RecordResult, []int, error) {
 	if s.fail.Load() {
-		return cases.RecordResult{}, errors.New("disk full")
+		return cases.RecordResult{}, nil, errors.New("disk full")
 	}
 	time.Sleep(s.delay)
-	return s.Store.RecordObservations(ctx, feed, obs, at)
+	return s.Store.RecordDelivery(ctx, feed, obs, at)
 }
 
 // lostTotal adds up the lost counts of every queue_full and write_failed

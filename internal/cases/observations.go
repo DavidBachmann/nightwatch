@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 
@@ -39,9 +40,26 @@ type RecordResult struct {
 // so the stored observation is marked and the delivery is logged. Arrival
 // times may differ between transports and do not count as values.
 func (s *Store) RecordObservations(ctx context.Context, feed string, obs []observe.Observation, receivedAt time.Time) (RecordResult, error) {
-	var r RecordResult
+	r, _, err := s.RecordDelivery(ctx, feed, obs, receivedAt)
+	return r, err
+}
+
+// RecordDelivery is RecordObservations that also returns the fresh
+// observations, by index into obs. A fresh observation is one whose stored
+// row carries this delivery's receivedAt: a row stored now, or a duplicate
+// of a row that an earlier attempt of the same delivery stored. A retry
+// passes the same receivedAt, so a lost acknowledgement does not hide the
+// rows it stored. A duplicate of an older delivery is not fresh. The
+// duplicate check reads the stored receipt time, so this costs no extra
+// query.
+func (s *Store) RecordDelivery(ctx context.Context, feed string, obs []observe.Observation, receivedAt time.Time) (RecordResult, []int, error) {
+	var (
+		r     RecordResult
+		fresh []int
+	)
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		for _, o := range obs {
+		received := formatTime(receivedAt)
+		for i, o := range obs {
 			row, err := observationRow(o)
 			if err != nil {
 				return err
@@ -60,14 +78,18 @@ func (s *Store) RecordObservations(ctx context.Context, feed string, obs []obser
 			}
 			if n, _ := res.RowsAffected(); n == 1 {
 				r.Stored++
+				fresh = append(fresh, i)
 				continue
 			}
 			same, err := sameObservation(ctx, tx, feed, o, row)
 			if err != nil {
 				return err
 			}
-			if same {
+			if same.found {
 				r.Duplicates++
+				if same.received == received {
+					fresh = append(fresh, i)
+				}
 				continue
 			}
 			r.Conflicts++
@@ -87,9 +109,9 @@ func (s *Store) RecordObservations(ctx context.Context, feed string, obs []obser
 		return nil
 	})
 	if err != nil {
-		return RecordResult{}, err
+		return RecordResult{}, nil, err
 	}
-	return r, nil
+	return r, fresh, nil
 }
 
 // storedValues are the columns of one observation in their stored form.
@@ -116,22 +138,33 @@ func observationRow(o observe.Observation) (storedValues, error) {
 	return v, nil
 }
 
-// sameObservation reports whether the stored observation with o's key holds
-// the same values as o, apart from arrival and receipt times.
-func sameObservation(ctx context.Context, tx *sql.Tx, feed string, o observe.Observation, v storedValues) (bool, error) {
-	var n int
-	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM observations
+// sameRow is the stored observation that holds o's values, if any.
+type sameRow struct {
+	found    bool
+	received string
+	conflict bool
+}
+
+// sameObservation finds the stored observation with o's key that holds the
+// same values as o, apart from arrival and receipt times.
+func sameObservation(ctx context.Context, tx *sql.Tx, feed string, o observe.Observation, v storedValues) (sameRow, error) {
+	var r sameRow
+	err := tx.QueryRowContext(ctx, `SELECT received_at, conflict FROM observations
 		WHERE feed = ? AND key = ? AND source = ? AND service = ? AND environment = ? AND completed_at = ?
 		  AND request_id = ? AND id_scope = ? AND operation = ? AND status = ? AND outcome = ?
 		  AND region = ? AND instance = ? AND credential_ref = ? AND integration_ref = ? AND tenant_ref = ?
 		  AND rows IS ? AND record_refs IS ?`,
 		feed, o.Key(), o.Source, o.Service, o.Environment, v.completed,
 		o.RequestID, o.IDScope, o.Operation, o.Status, string(o.Outcome),
-		o.Region, o.Instance, o.CredentialRef, o.IntegrationRef, o.TenantRef, v.rows, v.refs).Scan(&n)
-	if err != nil {
-		return false, fmt.Errorf("compare observation: %w", err)
+		o.Region, o.Instance, o.CredentialRef, o.IntegrationRef, o.TenantRef, v.rows, v.refs).Scan(&r.received, &r.conflict)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return sameRow{}, nil
+	case err != nil:
+		return sameRow{}, fmt.Errorf("compare observation: %w", err)
 	}
-	return n == 1, nil
+	r.found = true
+	return r, nil
 }
 
 // ObservationsSince returns up to limit observations with an ID above
