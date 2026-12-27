@@ -62,8 +62,10 @@ type ModelConfig struct {
 	// Connector is the lookup name for `sprite-env connectors find`. Empty
 	// means the provider name.
 	Connector string `json:"connector"`
-	// PathPrefix is appended to the connector's gateway base URL, for a
-	// gateway that maps to the provider's host root. Empty means none.
+	// PathPrefix is appended to the connector's gateway base URL. The
+	// first-class OpenRouter connector maps to https://openrouter.ai/api, so
+	// it needs "/v1". A Custom API connector whose base URL already ends in
+	// /api/v1 needs none.
 	PathPrefix  string `json:"path_prefix"`
 	ExpertModel string `json:"expert_model"`
 	GuardModel  string `json:"guard_model"`

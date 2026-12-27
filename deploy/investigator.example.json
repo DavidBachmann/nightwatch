@@ -8,7 +8,7 @@
   "model": {
     "provider": "openrouter",
     "connector": "openrouter",
-    "path_prefix": "",
+    "path_prefix": "/v1",
     "expert_model": "anthropic/claude-opus-5.5",
     "guard_model": "anthropic/claude-haiku-5.5",
     "prices": {

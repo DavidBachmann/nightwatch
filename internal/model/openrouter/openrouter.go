@@ -27,7 +27,8 @@ const DefaultMaxResponseBytes = 4 << 20
 type Config struct {
 	// BaseURL is the API base that "/chat/completions" is appended to. In
 	// gateway mode it is the connector's gateway_base_url followed by the
-	// upstream API path, for example ".../conn_abc/api/v1".
+	// upstream API path, for example ".../conn_abc/v1" for the first-class
+	// OpenRouter connector.
 	BaseURL string
 	// Mode is connector.ModeGateway in production.
 	Mode connector.Mode
