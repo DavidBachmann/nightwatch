@@ -106,7 +106,7 @@ func runInvestigate(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&f.date, "date", "", "the date of the window, YYYY-MM-DD")
 	fs.StringVar(&f.from, "from", "", "the start of the window, HH:MM")
 	fs.StringVar(&f.to, "to", "", "the end of the window, HH:MM; 24:00 or an end before the start means the next day")
-	fs.Bool("utc", true, "read -date, -from and -to as UTC (the default)")
+	fs.Bool("utc", true, "read -date, -from and -to as UTC")
 	fs.BoolVar(&f.local, "local", false, "read -date, -from and -to in this computer's time zone")
 	fs.StringVar(&f.focus, "focus", "", `an operation to lead the case, such as "GET /api/v1/items"`)
 	fs.BoolVar(&f.asJSON, "json", false, "print the case as JSON and ask nothing")

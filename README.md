@@ -164,6 +164,7 @@ Nightwatch has one complete investigation recipe: suspected misuse of an integra
 
 - [docs/deploy.md](docs/deploy.md): set up Nightwatch in your Fly.io organization.
 - [docs/connectors.md](docs/connectors.md): each Sprites connector, its access policy and its check.
+- [docs/investigate.md](docs/investigate.md): investigate a log export on your computer, offline.
 - [docs/simulate.md](docs/simulate.md): run the whole system on one machine.
 - [docs/design.md](docs/design.md): architecture, evidence contract, routes and risk table.
 - [docs/threat-model.md](docs/threat-model.md): what each part can and cannot do when an attacker controls it.
