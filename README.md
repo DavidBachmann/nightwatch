@@ -53,7 +53,7 @@ The investigator sleeps between cases. A private evidence service keeps source m
 | --- | --- |
 | Fly private network | Reach the owner's authenticated evidence service. |
 | OpenRouter | Run triage and investigation with separate model budgets. |
-| Slack (Bot) or Resend | Send a short alert through a separate notifier, even during a model outage. |
+| Resend (email) or Slack (Bot) | Send a short alert through a separate notifier, even during a model outage. |
 
 ## What we'll prove during Hack-mas
 

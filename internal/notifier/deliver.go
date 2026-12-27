@@ -62,7 +62,7 @@ Open the private case for evidence: {{.CaseLink}}
 {{- end -}}
 
 {{- define "email_subject" -}}
-{{.CaseID}} · {{.Severity}} · update {{.UpdateNo}}
+{{.CaseID}} · {{.Severity}} · {{.Symptom}}
 {{- end -}}
 
 {{- define "email_text" -}}

@@ -1,22 +1,17 @@
 {
   "listen_addr": "0.0.0.0:8080",
   "case_link_base": "https://nightwatch.example/cases",
-  "primary": "slack",
+  "primary": "resend",
   "provider_timeout": "20s",
   "state_dir": "/home/sprite/nightwatch/state",
   "wake_signing": {
     "key_id": "watchman-1",
     "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="
   },
-  "slack": {
-    "connector": "slack_bot",
-    "channel_id": "C0123456789",
-    "post_message_path": "/api/chat.postMessage"
-  },
   "resend": {
     "connector": "resend",
-    "from": "Nightwatch <alerts@nightwatch.example>",
-    "to": ["oncall@nightwatch.example"],
+    "from": "Nightwatch <onboarding@resend.dev>",
+    "to": ["you@example.com"],
     "emails_path": "/emails"
   },
   "box": {

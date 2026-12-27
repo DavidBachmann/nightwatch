@@ -11,8 +11,13 @@ func TestLoadExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Primary != ProviderSlack || cfg.Slack.ChannelID != "C0123456789" || cfg.Box.FolderID != "123456789" {
+	if cfg.Primary != ProviderResend || cfg.Slack != nil || cfg.Box.FolderID != "123456789" {
 		t.Errorf("config = %+v", cfg)
+	}
+	// Resend's shared test sender works with no domain setup, but only
+	// delivers to the address of the operator's own Resend account.
+	if cfg.Resend.From != "Nightwatch <onboarding@resend.dev>" || len(cfg.Resend.To) != 1 {
+		t.Errorf("resend = %+v", *cfg.Resend)
 	}
 	if time.Duration(cfg.ProviderTimeout) != 20*time.Second {
 		t.Errorf("provider_timeout = %v", time.Duration(cfg.ProviderTimeout))

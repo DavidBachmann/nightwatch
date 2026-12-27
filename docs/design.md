@@ -89,7 +89,7 @@ All names, counts and times are fictional. The exercise models a provider incide
 Application events ──> Watchman on a Fly Machine ──> SQLite cases and outbox
                            │
                            ├── Sprite URL, proxy-only token ──> Notifier Sprite
-                           │   (request carries the message,    └── Slack (Bot), Box, Resend
+                           │   (request carries the message,    └── Resend, Box, Slack (Bot)
                            │    response carries the receipt)
                            ├── Sprite URL, proxy-only token ──> Investigator Sprite
                            │   (request carries the job,        ├── OpenRouter (approved fields)
@@ -445,13 +445,13 @@ Nightwatch uses built-in Fly integrations [5, 8, 10]. The Fly private network co
 | Fly private network | Investigator only | Reach the private evidence service on one host and port | Mark the evidence gap. Never try a public endpoint. |
 | OpenRouter | Investigator only | Select the Guard or Expert model from an operator-approved list | Preserve deterministic alerts and request human review. |
 | Anthropic (alternative) | Investigator only | Same role as OpenRouter, behind the same model interface | Same as OpenRouter. |
-| Slack (Bot) | Notifier only | Post a templated case update in one configured channel | Retry transient failures. Record provider acceptance separately from acknowledgement. |
+| Resend | Notifier only | Send a templated email to approved recipients | Retry eligible failures. Report uncertain delivery explicitly. Record provider acceptance separately from acknowledgement. |
 | Box | Notifier only | File the finished case record in one owner folder | Retry. A failed export never changes the case outcome. |
-| Resend | Notifier only | Send a templated email to approved recipients | Retry eligible failures. Report uncertain delivery explicitly. |
+| Slack (Bot), optional | Notifier only | Post a templated case update in one configured channel | Same as Resend. |
 
 Each connector's access policy names one Sprite label: `nightwatch-investigator` or `nightwatch-notifier`. A connector with no access policy denies every Sprite. The investigator finds its model connector by a configured lookup name, because an organization may connect OpenRouter as a first-class connector or as a Custom API connector. Outside an explicit development mode, inference only goes through the gateway.
 
-The pilot uses OpenRouter, private evidence access, Slack and Box. Resend is optional. No replay worker receives any connector grant.
+The pilot uses OpenRouter, private evidence access, Resend email and Box. Email is the default page channel because every operator has an inbox; a Slack workspace with a bot is optional. No replay worker receives any connector grant.
 
 The gateway closes a request after 120 seconds. Every model call is therefore non-streaming, has a bounded output, and uses a 100-second client timeout.
 
@@ -486,12 +486,12 @@ The default Expert is `anthropic/claude-opus-5.5` and the default Guard is `anth
 
 The gateway keeps the credential outside the Sprite. The configured providers still receive permitted request content. The broker constructs a fresh payload from approved fields for every call. It applies the same checks to tool output, prior summaries and worker results.
 
-### Slack and Resend delivery
+### Email and Slack delivery
 
 Watchman commits a critical page before inference and wakes the notifier directly. The notifier claims one delivery and renders a fixed template. It receives no source, map handles, raw logs or model tools. Watchman checks the authenticated receipt before updating the outbox.
 
-- Slack uses a bot identity. The operator pins the workspace and channel ID and checks bot membership. The notifier ignores destinations supplied by events or models.
-- Resend uses a sending-only key restricted to the verified sender domain. Nightwatch enforces the recipient list. Sending-only access cannot read delivery status [8].
+- Resend uses a sending-only key restricted to the verified sender domain. Nightwatch enforces the recipient list from its config, and the notifier ignores destinations supplied by events or models. Sending-only access cannot read delivery status [8]. To try Nightwatch with no domain, use Resend's shared test sender `onboarding@resend.dev`; it delivers only to the address of the operator's own Resend account.
+- Slack, when configured, uses a bot identity. The operator pins the workspace and channel ID and checks bot membership.
 - Both adapters include the case ID, severity, symptom, timestamp and a private link requiring operator authentication. The link carries no bearer credential.
 - Box receives the finished case record when the investigation ends: the timeline, evidence summaries, gaps, the recommendation and the operator's decision. The notifier uploads it to one configured folder. Box uploads are limited to 50 MiB, which a case record never approaches. The Box connector needs read-write scope, so its access policy admits only the notifier.
 
@@ -687,7 +687,7 @@ The demo uses synthetic audit records, versioned permission policies and expecte
 | Wrong role, expired grant or unrelated case | The evidence service denies access and records the decision. |
 | Strict-mode disclosure test | Marker strings in paths, maps, excerpts and raw logs never appear in captured model requests or notifications. |
 | OpenRouter unavailable | Watchman still triggers the notifier and records a delivery receipt. |
-| Slack or Resend denied | The outbox retains the page. No model can select a replacement destination. |
+| Resend or Slack denied | The outbox retains the page. No model can select a replacement destination. |
 | Private inference unavailable | No content leaves through an external inference fallback. |
 | Missing worker isolation policy | No application bundle reaches that worker. |
 | Failed deletion and restart | The reaper rediscovers the orphan and reports cleanup status. |

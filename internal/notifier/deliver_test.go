@@ -476,7 +476,7 @@ func TestDeliverByEmail(t *testing.T) {
 	if email.From != "Nightwatch <alerts@nightwatch.example>" || len(email.To) != 2 || email.To[0] != "oncall@nightwatch.example" {
 		t.Errorf("email addresses = %s -> %v", email.From, email.To)
 	}
-	if email.Subject != "NW-42 · Critical · update 1" {
+	if email.Subject != "NW-42 · Critical · An integration exceeded its normal read volume. Investigation is running." {
 		t.Errorf("subject = %q", email.Subject)
 	}
 	if !contains(email.Text, "NW-42 · Critical · update 1 · 2026-12-27 03:42 UTC\n",
