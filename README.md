@@ -2,9 +2,9 @@
 
 **Your app returned 84,291 records in one minute. Was that your scheduled sync?**
 
-Nightwatch is a proposed open-source security agent for developers who run their own services. It investigates suspicious activity inside your Fly.io organization and brings you the evidence behind each recommendation.
+Nightwatch is an open-source security agent for developers who run their own services. It investigates suspicious activity inside your Fly.io organization and brings you the evidence behind each recommendation.
 
-We're designing Nightwatch for [Fly.io Hack-mas](https://fly.io/hackmas/), December 26, 2026 through January 1, 2027. The example below describes the planned demo. The software is still in design.
+We're building Nightwatch for [Fly.io Hack-mas](https://fly.io/hackmas/), December 26, 2026 through January 1, 2027. The example below describes the demo. The [roadmap](ROADMAP.md) shows what is built and what comes next.
 
 ## The page you want at 3 AM
 
@@ -48,6 +48,29 @@ The design requires no central Nightwatch service. Existing monitoring and pagin
 3. **Expert** selects evidence checks, considers legitimate explanations and identifies gaps. Each finding links to a record you can inspect.
 
 The investigator sleeps between cases. A private evidence service keeps source maps and infrastructure details under your control. Strict mode sends only approved structured fields to external models. The private case can show details that never enter a model prompt.
+
+### The life of a case
+
+```mermaid
+flowchart TD
+    A["Your app on Fly.io<br/>sends audit events"] --> W{"Watchman<br/>fixed rules, no model"}
+    W -- "normal activity" --> A
+    W -- "read surge or new region" --> C["Watchman opens case NW-42"]
+    C -- "page first" --> P["Notifier Sprite<br/>emails the owner"]
+    C -- "then investigate" --> I["Investigator Sprite wakes<br/>Guard triage or Expert investigation"]
+    I -- "bounded tool calls" --> E[("Private evidence service<br/>counts, coverage, signed receipts")]
+    E --> I
+    I --> R["Report: every claim<br/>cites an evidence ID"]
+    R --> V{"Watchman re-checks the report<br/>against evidence it fetches itself"}
+    V -- "passes" --> U["Update email and<br/>private case page"]
+    V -- "fails, or the model is down" --> D["Rule-based report"]
+    D --> U
+    U --> H["A human acknowledges<br/>and decides what to do"]
+    H --> X["Resolved: the case file<br/>goes to Box"]
+    X --> A
+```
+
+Watchman pages before any model runs, so an AI outage can never hide an incident. Both Sprites sleep between cases and wake in about a second when Watchman calls them. No Sprite holds a key: Sprites connectors add each credential on the way out. The model never closes a case. It recommends, and a person decides.
 
 | Sprites connector | Job |
 | --- | --- |
