@@ -325,6 +325,17 @@ func TestAppRecordsEveryRequest(t *testing.T) {
 			t.Errorf("logs contain the secret %q", secret)
 		}
 	}
+	// A log mapping reads the method and the route template as separate
+	// fields, so the live feed can pair with this app.
+	for line := range strings.SplitSeq(strings.TrimSpace(logs.String()), "\n") {
+		var entry struct{ Msg, Method, Route string }
+		if err := json.Unmarshal([]byte(line), &entry); err != nil || entry.Msg != "request" {
+			continue
+		}
+		if entry.Method != "GET" || !strings.HasPrefix(entry.Route, "/") || strings.Contains(entry.Route, " ") {
+			t.Errorf("request log has method %q and route %q, want GET and a route template", entry.Method, entry.Route)
+		}
+	}
 }
 
 func TestAppFlushesOnShutdown(t *testing.T) {

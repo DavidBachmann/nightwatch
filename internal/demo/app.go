@@ -294,8 +294,13 @@ func (a *app) handleRecords(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.record(rc)
+	// The method and the route template are separate fields, as in common
+	// request logs, so a log mapping can read them. r.Pattern holds both,
+	// such as "GET /v1/records".
+	_, route, _ := strings.Cut(r.Pattern, " ")
 	a.log.Info("request",
-		"route", r.Pattern,
+		"method", r.Method,
+		"route", route,
 		"status", status,
 		"outcome", rc.Outcome,
 		"credential_ref", rc.CredentialRef,
