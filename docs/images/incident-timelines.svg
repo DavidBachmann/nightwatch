@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="410" viewBox="0 0 880 410" role="img" aria-labelledby="title desc">
+  <title id="title">Two live Nightwatch cases with the same traffic and different outcomes</title>
+  <desc id="desc">On December 27, 2026, the analytics key made 859 requests in each demo minute. Both cases paged before investigation. In NW-42, signed receipts covered 12 requests and 847 were unexplained. In NW-43, signed receipts covered all 859 requests.</desc>
+  <style>
+    text { font: 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Arial, sans-serif; fill: #f1f5fb }
+    .meta, .time { font: 15px ui-monospace, "SFMono-Regular", Consolas, "Liberation Mono", monospace; fill: #b3c5db }
+    .meta { font-size: 13px; letter-spacing: 1.3px }
+    .case { font-size: 20px; font-weight: 650 }
+    .alert { fill: #ffab90 }
+    .ok { fill: #64e3c2 }
+    .strong { font-size: 18px; font-weight: 650 }
+    .line { stroke: #31445d; stroke-width: 1 }
+  </style>
+  <defs>
+    <g id="events">
+      <path d="M5 0V220" stroke="#4a617f" stroke-width="2"/>
+      <g fill="#acc9eb" stroke="#111e30" stroke-width="4">
+        <circle cx="5" r="6"/><circle cx="5" cy="38" r="6"/><circle cx="5" cy="76" r="6"/>
+      </g>
+      <text x="110" y="5">Crawl starts</text>
+      <text x="110" y="43">Case opens after 859 requests</text>
+      <text x="110" y="81">Resend accepts the first page</text>
+      <text class="meta" x="22" y="128">REQUESTS WITH SIGNED RECEIPTS</text>
+    </g>
+  </defs>
+  <rect width="880" height="410" rx="14" fill="#111e30"/>
+  <text x="28" y="31" class="meta">ANALYTICS SYNC  /  FLY.IO DEMO</text>
+  <text x="852" y="31" class="meta" text-anchor="end">27 DEC 2026  ·  UTC</text>
+  <path class="line" d="M0 50H880M440 50V410"/>
+  <g transform="translate(28 115)">
+    <text class="case" y="-31">NW-42</text>
+    <use href="#events"/>
+    <text class="time" x="22" y="5">15:07:02</text>
+    <text class="time" x="22" y="43">15:08:10</text>
+    <text class="time" x="22" y="81">15:08:13</text>
+    <rect x="22" y="144" width="360" height="10" rx="2" fill="#ff9677"/>
+    <rect x="22" y="144" width="5" height="10" rx="1" fill="#64e3c2"/>
+    <text x="22" y="181">12 of 859</text>
+    <text x="382" y="181" text-anchor="end" class="alert">847 unexplained</text>
+    <circle cx="5" cy="221" r="6" fill="#ff9677"/>
+    <text x="22" y="227" class="time">15:08:35</text>
+    <text x="110" y="227" class="strong alert">Suspected misuse</text>
+    <text x="22" y="265">Preserve the evidence and escalate.</text>
+  </g>
+  <g transform="translate(468 115)">
+    <text class="case" y="-31">NW-43</text>
+    <use href="#events"/>
+    <text class="time" x="22" y="5">15:40:02</text>
+    <text class="time" x="22" y="43">15:41:10</text>
+    <text class="time" x="22" y="81">15:41:13</text>
+    <rect x="22" y="144" width="360" height="10" rx="2" fill="#64e3c2"/>
+    <text x="22" y="181">859 of 859</text>
+    <text x="382" y="181" text-anchor="end" class="ok">All accounted for</text>
+    <circle cx="5" cy="221" r="6" fill="#64e3c2"/>
+    <text x="22" y="227" class="time">15:41:37</text>
+    <text x="110" y="227" class="strong ok">Approved backfill</text>
+    <text x="22" y="265">Review the provider advisory.</text>
+  </g>
+</svg>
