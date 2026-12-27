@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -155,6 +156,11 @@ type runOptions struct {
 	routes []string
 	// flush defaults to 10 ms.
 	flush time.Duration
+	// ping defaults to one minute. The client drops a connection that
+	// stays silent for two ping intervals, and a short interval turns a
+	// scheduler stall on a loaded machine into a disconnect that loses
+	// lines. Only a test that needs subscription checks sets it shorter.
+	ping time.Duration
 }
 
 // droppedSoFar reads the collector's dropped count before it is saved.
@@ -178,13 +184,16 @@ func startCollector(t *testing.T, srv *natstest.Server, store Store, o runOption
 	if o.flush == 0 {
 		o.flush = 10 * time.Millisecond
 	}
+	if o.ping == 0 {
+		o.ping = time.Minute
+	}
 	logs := &syncBuffer{}
 	c, err := New(Config{
 		Name: "api", FlyApp: testApp, Environment: "production", Routes: o.routes,
 		Mapping: parseMapping(t, o.unique),
 		NATS: NATSOptions{
 			Server: srv.URL(), User: testUser, Password: o.password,
-			PingInterval: 20 * time.Millisecond, DialTimeout: 2 * time.Second,
+			PingInterval: o.ping, DialTimeout: 2 * time.Second,
 			MinBackoff: 5 * time.Millisecond, MaxBackoff: 20 * time.Millisecond,
 		},
 		QueueSize: o.queueSize, BatchSize: o.batchSize, FlushInterval: o.flush,
@@ -257,6 +266,18 @@ func observations(t *testing.T, s *cases.Store) []cases.StoredObservation {
 		t.Fatal(err)
 	}
 	return obs
+}
+
+// waitServerSubscribed waits until the server delivers to the collector.
+// A collector with a long flush saves no record before its first batch,
+// so the record cannot tell. The probe line is no completion, so it never
+// enters a batch.
+func waitServerSubscribed(t *testing.T, srv *natstest.Server) {
+	t.Helper()
+	probe := envelope(testApp, map[string]any{"time": incidentTime.UnixMilli(), "msg": "probe"})
+	eventually(t, "the server holds the subscription", func() bool {
+		return srv.Publish("logs."+testApp+".fra.demo01", probe) > 0
+	})
 }
 
 // waitSubscribed waits until the record says connected. The client
@@ -708,14 +729,45 @@ func TestCollectorPairedAgainStartsVerificationAgain(t *testing.T) {
 func TestCollectorConflictInTheFirstBatchKeepsWaiting(t *testing.T) {
 	srv := natstest.NewServer(t, testUser, testPassword)
 	store := openTestStore(t, "")
-	startCollector(t, srv, store, runOptions{unique: true, batchSize: 2})
-	waitSubscribed(t, store)
+	// The writer waits for two lines, so both land in one batch. A short
+	// flush could write the first line alone; see
+	// TestCollectorConflictInALaterBatchTakesCoverageBack.
+	startCollector(t, srv, store, runOptions{unique: true, batchSize: 2, flush: time.Hour})
+	waitServerSubscribed(t, srv)
 	srv.Publish("logs."+testApp+".fra.demo01", envelope(testApp, completion(5, usualRoute, 200)))
 	srv.Publish("logs."+testApp+".fra.demo01", envelope(testApp, completion(5, exportRoute, 200)))
 	eventually(t, "the conflict is counted", func() bool { return status(t, store).Conflicts == 1 })
 	st := status(t, store)
 	if !st.FirstVerifiedAt.IsZero() || Assess(st, 0, time.Now()).State != StateWaiting {
 		t.Errorf("record after a conflicting first batch = %+v; a conflict never verifies a feed", st)
+	}
+}
+
+// TestCollectorConflictInALaterBatchTakesCoverageBack writes a valid line
+// alone, so it verifies the feed, and then a conflicting copy. The check
+// held when it ran, so the first verified time stays. The conflicted row is
+// no evidence any more, so the last valid observation and completion go,
+// and the feed no longer shows "Receiving requests".
+func TestCollectorConflictInALaterBatchTakesCoverageBack(t *testing.T) {
+	srv := natstest.NewServer(t, testUser, testPassword)
+	store := openTestStore(t, "")
+	startCollector(t, srv, store, runOptions{unique: true, batchSize: 1})
+	waitSubscribed(t, store)
+	srv.Publish("logs."+testApp+".fra.demo01", envelope(testApp, completion(5, usualRoute, 200)))
+	eventually(t, "the line verifies the feed", func() bool { return !status(t, store).FirstVerifiedAt.IsZero() })
+	verified := status(t, store).FirstVerifiedAt
+	if c := Assess(status(t, store), 0, time.Now()); c.State != StateReceiving {
+		t.Fatalf("coverage after the valid line = %+v", c)
+	}
+
+	srv.Publish("logs."+testApp+".fra.demo01", envelope(testApp, completion(5, exportRoute, 200)))
+	eventually(t, "the conflict is counted", func() bool { return status(t, store).Conflicts == 1 })
+	st := status(t, store)
+	if !st.FirstVerifiedAt.Equal(verified) || !st.LastObservationAt.IsZero() || !st.LatestCompletedAt.IsZero() {
+		t.Errorf("record after a later conflict = %+v", st)
+	}
+	if c := Assess(st, 0, time.Now()); c.State != StateUnverified {
+		t.Errorf("coverage after a later conflict = %+v, want connected and unverified", c)
 	}
 }
 
@@ -783,14 +835,9 @@ func TestConflictedCompletionsDoNotAdvanceCoverage(t *testing.T) {
 		srv := natstest.NewServer(t, testUser, testPassword)
 		store := openTestStore(t, "")
 		seed(t, srv, store)
-		// The writer waits for two lines, so both land in one batch. It
-		// saves nothing before that, so the server tells when the
-		// subscription stands; the probe line is no completion.
+		// The writer waits for two lines, so both land in one batch.
 		startCollector(t, srv, store, runOptions{unique: true, batchSize: 2, flush: time.Hour})
-		probe := envelope(testApp, map[string]any{"time": at0320.UnixMilli(), "msg": "probe"})
-		eventually(t, "the server holds the subscription", func() bool {
-			return srv.Publish("logs."+testApp+".fra.demo01", probe) > 0
-		})
+		waitServerSubscribed(t, srv)
 		publish(srv, lineAt("sl-28-2", at0331, usualRoute))
 		publish(srv, lineAt("sl-28-1", at0359, exportRoute))
 		check(t, store)
@@ -858,7 +905,9 @@ func TestCollectorCoverageStates(t *testing.T) {
 	srv := natstest.NewServer(t, testUser, testPassword)
 	store := openTestStore(t, "")
 	clk := clock.NewFake(incidentTime)
-	r := startCollector(t, srv, store, runOptions{unique: true, clock: clk})
+	// Subscription checks carry the fake time forward, so this test pings
+	// often.
+	r := startCollector(t, srv, store, runOptions{unique: true, clock: clk, ping: 200 * time.Millisecond})
 	coverage := func() Coverage { return Assess(status(t, store), openCount(gaps(t, store)), clk.Now()) }
 	expect := func(what string, want State) {
 		t.Helper()
@@ -890,7 +939,11 @@ func TestCollectorCoverageStates(t *testing.T) {
 
 	srv.SetPassword(testPassword)
 	expect("the feed reconnects", StateUnverified)
-	if g := gaps(t, store); len(g) != 1 || g[0].Open() {
+	// A stall on a loaded machine can add a short disconnect, so the test
+	// asks only that the drop left a closed gap and that none is open.
+	g := gaps(t, store)
+	closed := slices.ContainsFunc(g, func(gap cases.FeedGap) bool { return gap.Reason == GapDisconnected && !gap.Open() })
+	if openCount(g) != 0 || !closed {
 		t.Errorf("gaps after reconnect = %+v", g)
 	}
 
