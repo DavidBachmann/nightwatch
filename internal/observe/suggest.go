@@ -129,6 +129,48 @@ func (s *Suggester) Templates() []string {
 	return templates[:min(len(templates), maxSuggestions)]
 }
 
+// Suggestion is one proposed route template. Review says that the template
+// keeps a literal segment where a value may sit, such as the only customer
+// slug in /api/v1/customers/acme/guests. Positions lists those segments,
+// counted from 0 after the leading slash. The owner must confirm such a
+// template on its own, never as part of a group.
+type Suggestion struct {
+	Template  string `json:"template"`
+	Review    bool   `json:"review"`
+	Positions []int  `json:"positions,omitempty"`
+}
+
+// Suggestions returns the templates of Templates, in the same order, with
+// review marks.
+func (s *Suggester) Suggestions() []Suggestion {
+	templates := s.Templates()
+	out := make([]Suggestion, len(templates))
+	for i, t := range templates {
+		positions := reviewPositions(t)
+		out[i] = Suggestion{Template: t, Review: len(positions) > 0, Positions: positions}
+	}
+	return out
+}
+
+// collectionSegment matches a plural word, such as customers or orgs. The
+// segment after a collection usually holds a value.
+var collectionSegment = regexp.MustCompile(`^[A-Za-z][A-Za-z_-]*[a-z]s$`)
+
+// reviewPositions lists the literal segments of a template that follow a
+// collection and are not fixed words, such as acme after customers.
+func reviewPositions(template string) []int {
+	segs := strings.Split(template[1:], "/")
+	var positions []int
+	for i := 1; i < len(segs); i++ {
+		before, seg := segs[i-1], segs[i]
+		if collectionSegment.MatchString(before) && !fixedWord(before) &&
+			seg != "" && !strings.HasPrefix(seg, ":") && !fixedWord(seg) {
+			positions = append(positions, i)
+		}
+	}
+	return positions
+}
+
 // SuggestTemplates runs a Suggester over sample. See Suggester.Templates.
 func SuggestTemplates(sample [][]byte, m Mapping) []string {
 	s := NewSuggester(m)

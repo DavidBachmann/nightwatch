@@ -252,3 +252,129 @@ func TestSuggestTemplatesApproved(t *testing.T) {
 		}
 	}
 }
+
+func TestSuggestionsMarkSlugsForReview(t *testing.T) {
+	m := Mapping{Completed: Completion{Field: "msg", Equals: "request completed"}, Fields: Fields{RawURL: "req.url"}}
+	suggest := func(urls map[string]int) []Suggestion {
+		s := NewSuggester(m)
+		for _, line := range slugSample(urls) {
+			s.Add(line)
+		}
+		return s.Suggestions()
+	}
+
+	t.Run("one customer is marked", func(t *testing.T) {
+		got := suggest(map[string]int{"/api/v1/customers/acme/guests": 3})
+		want := []Suggestion{{Template: "/api/v1/customers/acme/guests", Review: true, Positions: []int{3}}}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("suggestions %+v, want %+v", got, want)
+		}
+	})
+	t.Run("two customers merge with no mark", func(t *testing.T) {
+		got := suggest(map[string]int{"/api/v1/customers/acme/guests": 3, "/api/v1/customers/globex/guests": 1})
+		want := []Suggestion{{Template: "/api/v1/customers/:param1/guests"}}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("suggestions %+v, want %+v", got, want)
+		}
+		if out := string(mustJSON(got)); strings.Contains(out, "acme") || strings.Contains(out, "globex") {
+			t.Errorf("suggestions hold a slug: %s", out)
+		}
+	})
+	t.Run("route words, file names and placeholders are not marked", func(t *testing.T) {
+		got := suggest(map[string]int{
+			"/api/v1/users/search":                 2,
+			"/api/v1/customers/me/guests":          2,
+			"/api/v1/hotels/7/guests/export.csv":   2,
+			"/api/v1/orders/41/cancel":             2,
+			"/settings/billing":                    2,
+			"/api/v1/accounts/acme/users/bob/keys": 1,
+		})
+		if len(got) != 6 {
+			t.Fatalf("%d suggestions: %+v", len(got), got)
+		}
+		for _, s := range got {
+			wantReview := s.Template == "/api/v1/accounts/acme/users/bob/keys"
+			if s.Review != wantReview {
+				t.Errorf("%s: review %v, want %v", s.Template, s.Review, wantReview)
+			}
+			if wantReview && !reflect.DeepEqual(s.Positions, []int{3, 5}) {
+				t.Errorf("%s: positions %v", s.Template, s.Positions)
+			}
+		}
+	})
+	t.Run("the kit's express templates need no review", func(t *testing.T) {
+		s := NewSuggester(expressProposal(t))
+		for _, line := range strings.Split(strings.TrimSpace(string(kitOnce()["express"])), "\n") {
+			s.Add([]byte(line))
+		}
+		for _, sug := range s.Suggestions() {
+			if sug.Review {
+				t.Errorf("%s is marked for review", sug.Template)
+			}
+		}
+	})
+}
+
+// Twenty routes, each more frequent than the export, fill the suggestions.
+// The 47 late export lines then match no approved template, and the reader
+// counts them as outside the allowed routes instead of dropping them.
+func TestSuggestionsLeaveOutLateExport(t *testing.T) {
+	words := []string{"guests", "rooms", "rates", "bookings", "invoices", "reviews", "photos", "amenities",
+		"staff", "events", "offers", "policies", "taxes", "fees", "payments", "refunds", "messages",
+		"notes", "tags", "groups"}
+	line := func(i int, rest string) string {
+		url := "/api/v1/hotels/" + kitPrivatePath + pad3(1+i%83) + "/" + rest + "?email=" + kitMarker
+		return `{"msg":"request completed","res":{"statusCode":200},"time":1798429267412,` +
+			`"req":{"method":"GET","url":` + quote(url) + `}}`
+	}
+	var sample []string
+	for i := range 50 * len(words) {
+		sample = append(sample, line(i, words[i%len(words)]))
+	}
+	for i := range kitExports {
+		sample = append(sample, line(i, "guests/export.csv"))
+	}
+	m := Mapping{
+		Version: 1, Source: "api", Completed: Completion{Field: "msg", Equals: "request completed"},
+		Fields:        Fields{Time: "time", Method: "req.method", RawURL: "req.url", Status: "res.statusCode"},
+		TimeUnit:      TimeUnixMillis,
+		TrustedFields: []string{},
+	}
+	s := NewSuggester(m)
+	for _, l := range sample {
+		s.Add([]byte(l))
+	}
+	m.AllowedRoutes = s.Templates()
+	if len(m.AllowedRoutes) != maxSuggestions || slices.Contains(m.AllowedRoutes, "/api/v1/hotels/:param1/guests/export.csv") {
+		t.Fatalf("suggestions %q", m.AllowedRoutes)
+	}
+	checkPrivate(t, "suggestions", strings.Join(m.AllowedRoutes, "\n"))
+	imp := readString(t, strings.Join(sample, "\n")+"\n", m)
+	if imp.Stats.OutsideRoutes != kitExports || imp.Stats.Accepted != 50*len(words) || imp.Stats.AmbiguousRoutes != 0 {
+		t.Fatalf("stats %+v", imp.Stats)
+	}
+	if !strings.Contains(NewPreview(imp, m).Text(), "47 outside the allowed routes") {
+		t.Errorf("the preview does not show the 47:\n%s", NewPreview(imp, m).Text())
+	}
+}
+
+// A mapping error names the list index of a route, never the route, so an
+// unapproved literal from the logs cannot reach an error message.
+func TestMappingErrorsNameNoRoute(t *testing.T) {
+	m := Mapping{
+		Version: 1, Source: "api", Completed: Completion{Field: "msg", Equals: "request completed"},
+		Fields:   Fields{Time: "time", Method: "req.method", RawURL: "req.url", Status: "res.statusCode"},
+		TimeUnit: TimeUnixMillis,
+		AllowedRoutes: []string{"/customers/acme?email=" + kitMarker, "/customers/acme/:a.:b",
+			"/customers/:id", "/customers/:slug", "/customers/:id"},
+	}
+	err := m.Validate()
+	if err == nil {
+		t.Fatal("valid")
+	}
+	for _, value := range []string{"acme", kitMarker, ":slug", ":id", "customers"} {
+		if strings.Contains(err.Error(), value) {
+			t.Errorf("error holds %q: %v", value, err)
+		}
+	}
+}

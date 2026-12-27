@@ -527,7 +527,7 @@ const maxRouteEntries = 3
 // approveRoutes asks the owner to approve the route templates for logs with
 // raw URLs. The suggestions hold placeholders, never values. Enter approves
 // them; typed templates replace them. -routes approves a list in scripts.
-func approveRoutes(m observe.Mapping, suggestions []string, routes string, s session) (observe.Mapping, error) {
+func approveRoutes(m observe.Mapping, suggestions []observe.Suggestion, routes string, s session) (observe.Mapping, error) {
 	try := func(list []string) error {
 		m.AllowedRoutes = list
 		return m.Validate()
@@ -543,24 +543,48 @@ func approveRoutes(m observe.Mapping, suggestions []string, routes string, s ses
 		// diagnostic never prints them.
 		return observe.Mapping{}, fmt.Errorf("these logs hold raw URLs; run the command in a terminal to review %d suggested route templates, or pass the templates that the app serves with -routes, such as -routes /v1/items/:id", len(suggestions))
 	}
+	var plain, marked []string
+	for _, sg := range suggestions {
+		if sg.Review {
+			marked = append(marked, sg.Template)
+		} else {
+			plain = append(plain, sg.Template)
+		}
+	}
 	fmt.Fprintln(s.out, "These logs hold raw URLs. Nightwatch keeps only an approved route template for each path, never the path itself.")
 	if len(suggestions) > 0 {
-		fmt.Fprintln(s.out, "These templates fit the first lines. Placeholders replace every part that looks like a value:")
-		for i, t := range suggestions {
+		fmt.Fprintln(s.out, "These templates fit the file. Placeholders replace every part that looks like a value:")
+		for i, t := range plain {
 			fmt.Fprintf(s.out, "  %d. %s\n", i+1, t)
 		}
-		fmt.Fprintln(s.out, "Check them: a value made only of letters, such as a user name, can stay in a template.")
+		if len(marked) > 0 {
+			fmt.Fprintf(s.out, "%d more keep a part that may be a customer value. Each needs its own yes.\n", len(marked))
+		}
 	}
 	for entry := 1; entry <= maxRouteEntries; entry++ {
 		question := "Type the route templates, separated by commas:"
-		if len(suggestions) > 0 {
-			question = "Press Enter to approve these templates, or type your own, separated by commas:"
+		if len(plain) > 0 {
+			question = "Press Enter to approve the templates above, or type your own, separated by commas:"
 		}
-		answer, err := s.line(question, strings.Join(suggestions, ","))
+		answer, err := s.line(question, "")
 		if err != nil {
 			return observe.Mapping{}, err
 		}
 		list := splitList(answer)
+		if answer == "" {
+			list = slices.Clone(plain)
+			// A possible customer value is saved only after its own review,
+			// and no is the default.
+			for _, t := range marked {
+				keep, err := s.confirm(fmt.Sprintf("Approve %s? A part of it may be a customer value, which would be saved.", t), false)
+				if err != nil {
+					return observe.Mapping{}, err
+				}
+				if keep {
+					list = append(list, t)
+				}
+			}
+		}
 		if err := try(list); err != nil {
 			fmt.Fprintf(s.out, "Entry %d of %d was not accepted: %v\n", entry, maxRouteEntries, err)
 			continue
@@ -575,7 +599,7 @@ func approveRoutes(m observe.Mapping, suggestions []string, routes string, s ses
 // streaming pass, because an incident route often first appears near the
 // end, and a slug becomes a placeholder only when its values are seen
 // together.
-func suggestFromFile(path string, m observe.Mapping) ([]string, error) {
+func suggestFromFile(path string, m observe.Mapping) ([]observe.Suggestion, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -587,7 +611,7 @@ func suggestFromFile(path string, m observe.Mapping) ([]string, error) {
 	for sc.Scan() {
 		sug.Add(sc.Bytes())
 	}
-	return sug.Templates(), sc.Err()
+	return sug.Suggestions(), sc.Err()
 }
 
 // recoverRoutes lets the owner add templates for completion lines that

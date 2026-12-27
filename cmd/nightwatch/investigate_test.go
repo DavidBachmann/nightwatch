@@ -469,3 +469,43 @@ func TestInvestigateStopsCleanlyAtTheNewPrompts(t *testing.T) {
 		})
 	}
 }
+
+// A template that may keep a customer value needs its own yes, and no is
+// the default. Declined, it saves nothing: its lines count as unmatched,
+// and the value never reaches the case, an error or the saved mapping.
+func TestInvestigateExpressReviewsPossibleCustomerValues(t *testing.T) {
+	var b bytes.Buffer
+	for day := 3; day <= 10; day++ {
+		for i := range 100 {
+			at := time.Date(2026, 12, day, 2, 10, 0, 0, time.UTC).Add(time.Duration(i) * time.Second)
+			path := "/api/v1/customers/acme/guests"
+			if day == 10 && i >= 90 {
+				path = fmt.Sprintf("/api/v1/items/private-item-%03d/export.csv", i)
+			}
+			fmt.Fprintf(&b, `{"time":%d,"req":{"id":%d,"method":"GET","url":"%s"},"res":{"statusCode":200},"msg":"request completed"}`+"\n", at.UnixMilli(), i, path)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "slug.jsonl")
+	if err := os.WriteFile(path, b.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	f := investigateFlags{saveMapping: filepath.Join(dir, "mapping.json")}
+	s, prompts := scripted("", "n", "", "2026-12-10 02:00-02:30", "y", "", "")
+	var stdout, stderr bytes.Buffer
+	if err := investigate(context.Background(), path, f, s, &stdout, &stderr); err != nil {
+		t.Fatalf("investigate: %v\n%s", err, prompts.String())
+	}
+	if !strings.Contains(prompts.String(), "1 more keep a part that may be a customer value") || !strings.Contains(prompts.String(), "completion lines match no approved template") {
+		t.Errorf("the review or the unmatched count is missing:\n%s", prompts.String())
+	}
+	saved, err := os.ReadFile(f.saveMapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for where, text := range map[string]string{"case": stdout.String(), "stderr": stderr.String(), "saved mapping": string(saved)} {
+		if strings.Contains(text, "acme") || strings.Contains(text, "private-item-") {
+			t.Errorf("%s holds a customer value or a raw path", where)
+		}
+	}
+}
