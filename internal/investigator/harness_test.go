@@ -293,6 +293,18 @@ type responseReceipt struct {
 // the minute, and the signal is E1.
 func (e *env) seedAttack() {
 	e.t.Helper()
+	e.seed(crawlRequests)
+}
+
+// seedSyncOnly loads the attack minute without the crawl, while the signal
+// still counts the crawl's requests.
+func (e *env) seedSyncOnly() {
+	e.t.Helper()
+	e.seed(0)
+}
+
+func (e *env) seed(crawl int) {
+	e.t.Helper()
 	var receipts []responseReceipt
 	for i := range syncRequests {
 		ref := fmt.Sprintf("%sreq-sync-%02d", e.tag, i)
@@ -304,7 +316,7 @@ func (e *env) seedAttack() {
 		})
 	}
 	regions := []string{"fly-" + e.tag + "ams", "fly-" + e.tag + "sin", "fly-" + e.tag + "gru"}
-	for i := range crawlRequests {
+	for i := range crawl {
 		ref := fmt.Sprintf("%sreq-crawl-%02d", e.tag, i)
 		e.crawlRefs = append(e.crawlRefs, ref)
 		page := i % (crawlRequests - 2) // the last two pages repeat earlier ones

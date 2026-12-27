@@ -91,7 +91,7 @@ func TestAttackScenarioReportsSuspectedMisuse(t *testing.T) {
 	}
 
 	rec := entries(res, TraceRecipe)
-	if len(rec) != 1 || rec[0].Name != RecipeActivity || !strings.Contains(rec[0].Detail, "prompt_version=expert.v2") {
+	if len(rec) != 1 || rec[0].Name != RecipeActivity || !strings.Contains(rec[0].Detail, "prompt_version=expert.v3") {
 		t.Errorf("recipe trace = %+v", rec)
 	}
 	tools := entries(res, TraceTool)

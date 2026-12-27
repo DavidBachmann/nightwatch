@@ -287,7 +287,7 @@ func TestValidateTriage(t *testing.T) {
 }
 
 func TestValidateRejectsLineAndParagraphSeparators(t *testing.T) {
-	for _, sep := range []string{" ", " "} {
+	for _, sep := range []string{"\u2028", "\u2029"} {
 		r := validReport()
 		r.Unknowns[0] = "Who" + sep + "sent the requests."
 		if got := fields(Validate(r, attackFacts())); !slices.Contains(got, "unknowns[0]") {
@@ -311,6 +311,11 @@ func TestProofWordsInEveryTextField(t *testing.T) {
 		{"The attack is proven.", false},
 		{"Not yet confirmed by the provider.", false},
 		{"The crawl is CONFIRMED.", false},
+		{"No. Confirmed theft.", false},
+		{"Not. Proven misuse.", false},
+		{"No; proof of theft.", false},
+		{"not-confirmed theft", false},
+		{"It is not  confirmed.", true},
 	}
 	setters := map[string]func(r *Report, s string){
 		"summary":                         func(r *Report, s string) { r.Summary = s },
@@ -389,6 +394,12 @@ func TestAssessmentRules(t *testing.T) {
 			[]Assessment{AssessmentAttributed, AssessmentNoIssueObserved, AssessmentInsufficientEvidence}},
 		{"complete, no requests, loud signal", &Jobs{EvidenceID: "E2", Coverage: CoverageComplete}, 859,
 			[]Assessment{AssessmentInsufficientEvidence}},
+		{"complete, all matched, fewer than the signal", &Jobs{EvidenceID: "E2", Matched: 12, Coverage: CoverageComplete}, 859,
+			[]Assessment{AssessmentInsufficientEvidence}},
+		{"complete, unmatched, fewer than the signal", &Jobs{EvidenceID: "E2", Matched: 12, Unmatched: 100, Coverage: CoverageComplete}, 859,
+			[]Assessment{AssessmentInsufficientEvidence}},
+		{"complete, all matched, more than the signal", &Jobs{EvidenceID: "E2", Matched: 900, Coverage: CoverageComplete}, 859,
+			[]Assessment{AssessmentAttributed, AssessmentNoIssueObserved, AssessmentInsufficientEvidence}},
 		{"partial", &Jobs{EvidenceID: "E2", Matched: 12, Unmatched: 847, Coverage: CoveragePartial}, 859,
 			[]Assessment{AssessmentInsufficientEvidence, AssessmentSuspectedMisuse}},
 		{"none", &Jobs{EvidenceID: "E2", Unmatched: 859, Coverage: CoverageNone}, 859,
@@ -464,9 +475,12 @@ func TestTriageObserveNeedsCompleteAttribution(t *testing.T) {
 		jobs *Jobs
 		ok   bool
 	}{
-		"all matched, complete": {&Jobs{EvidenceID: "E2", Matched: 12, Coverage: CoverageComplete}, true},
-		"unmatched requests":    {&Jobs{EvidenceID: "E2", Matched: 12, Unmatched: 3, Coverage: CoverageComplete}, false},
-		"partial coverage":      {&Jobs{EvidenceID: "E2", Matched: 12, Coverage: CoveragePartial}, false},
+		"all matched, complete": {&Jobs{EvidenceID: "E2", Matched: 859, Coverage: CoverageComplete}, true},
+		"more than the signal":  {&Jobs{EvidenceID: "E2", Matched: 900, Coverage: CoverageComplete}, true},
+		"unmatched requests":    {&Jobs{EvidenceID: "E2", Matched: 856, Unmatched: 3, Coverage: CoverageComplete}, false},
+		"partial coverage":      {&Jobs{EvidenceID: "E2", Matched: 859, Coverage: CoveragePartial}, false},
+		"fewer than the signal": {&Jobs{EvidenceID: "E2", Matched: 12, Coverage: CoverageComplete}, false},
+		"no requests":           {&Jobs{EvidenceID: "E2", Coverage: CoverageComplete}, false},
 		"no match_jobs fact":    {nil, false},
 	} {
 		f := attackFacts()
@@ -474,6 +488,43 @@ func TestTriageObserveNeedsCompleteAttribution(t *testing.T) {
 		flagged := slices.Contains(fields(ValidateTriage(observe, f)), "decision")
 		if flagged == tc.ok {
 			t.Errorf("%s: flagged %t, want %t", name, flagged, !tc.ok)
+		}
+	}
+}
+
+func TestActivityShortfallAllowsOnlyInsufficientEvidence(t *testing.T) {
+	f := attackFacts()
+	f.Jobs = &Jobs{EvidenceID: "E2", Matched: 859, Coverage: CoverageComplete}
+	f.Activity = &Activity{EvidenceID: "E4", Observed: 400, Expected: 12}
+	r := validReport()
+	r.Assessment = AssessmentAttributed
+	r.RecommendedAction.Type = ActionReviewProviderGuidance
+	r.Attribution = f.attribution()
+	if got := fields(Validate(r, f)); !slices.Contains(got, "assessment") {
+		t.Errorf("attribution passed while compare_activity counted fewer requests: %v", got)
+	}
+}
+
+func TestHiddenCharactersAreRejected(t *testing.T) {
+	for _, hiddenChar := range []string{"\u034f", "\ufe0f", "\u3164", "\u115f", "\u200b", "\u2028"} {
+		r := validReport()
+		r.Unknowns[0] = "Who sent" + hiddenChar + " the requests."
+		r.Unknowns[1] = hiddenChar + " " + hiddenChar
+		ps := Validate(r, attackFacts())
+		var first, second string
+		for _, p := range ps {
+			switch p.Field {
+			case "unknowns[0]":
+				first = p.Message
+			case "unknowns[1]":
+				second = p.Message
+			}
+		}
+		if !strings.Contains(first, "control, format or line separator") {
+			t.Errorf("%U inside text: %q", []rune(hiddenChar)[0], first)
+		}
+		if second != "is empty" {
+			t.Errorf("%U alone: %q, want is empty", []rune(hiddenChar)[0], second)
 		}
 	}
 }

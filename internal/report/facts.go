@@ -2,6 +2,7 @@ package report
 
 import (
 	"encoding/json"
+	"strconv"
 	"time"
 )
 
@@ -125,8 +126,10 @@ type EvidenceItem struct {
 // status is ok (or ambiguous, for check_advisory), its data parses, and, for
 // a tool with a window, its window equals the signal window. A result for
 // another window stays citable evidence but never a fact, so a narrow or
-// empty window cannot stand in for the window the signal is about. The
-// latest fact of each tool wins.
+// empty window cannot stand in for the window the signal is about. When
+// several items qualify for one tool, the one with the highest evidence
+// number wins, whatever the order of items, so every caller picks the same
+// fact.
 func BuildFacts(signal Signal, items []EvidenceItem) Facts {
 	f := Facts{Signal: signal}
 	seen := map[string]bool{}
@@ -138,6 +141,7 @@ func BuildFacts(signal Signal, items []EvidenceItem) Facts {
 	}
 	cite(signal.EvidenceID)
 
+	best := map[string]int{}
 	for _, it := range items {
 		cite(it.EvidenceID)
 		if !evidenceIDPattern.MatchString(it.EvidenceID) {
@@ -149,7 +153,13 @@ func BuildFacts(signal Signal, items []EvidenceItem) Facts {
 		if hasWindow(it.Tool) && !(it.WindowStart.Equal(signal.WindowStart) && it.WindowEnd.Equal(signal.WindowEnd)) {
 			continue
 		}
-		f.add(it)
+		n := evidenceNumber(it.EvidenceID)
+		if n <= best[it.Tool] {
+			continue
+		}
+		if f.add(it) {
+			best[it.Tool] = n
+		}
 	}
 	for _, tool := range RequiredTools() {
 		if !f.has(tool) {
@@ -167,9 +177,16 @@ func hasWindow(tool string) bool {
 	return false
 }
 
-// add turns one qualified item into a fact. Data that does not parse, or
-// that contradicts itself, adds nothing.
-func (f *Facts) add(it EvidenceItem) {
+// evidenceNumber returns n of an ID of the form En. The caller has checked
+// the form.
+func evidenceNumber(id string) int {
+	n, _ := strconv.Atoi(id[1:])
+	return n
+}
+
+// add turns one qualified item into a fact and reports whether it did. Data
+// that does not parse, or that contradicts itself, adds nothing.
+func (f *Facts) add(it EvidenceItem) bool {
 	id := it.EvidenceID
 	switch it.Tool {
 	case ToolMatchJobs:
@@ -180,26 +197,29 @@ func (f *Facts) add(it EvidenceItem) {
 		}
 		if json.Unmarshal(it.Data, &d) != nil || !validCoverage(d.Coverage) || string(d.Coverage) != it.Coverage ||
 			d.Matched < 0 || d.Unmatched < 0 {
-			return
+			return false
 		}
 		f.Jobs = &Jobs{EvidenceID: id, Matched: d.Matched, Unmatched: d.Unmatched, Coverage: d.Coverage}
+		return true
 	case ToolSummarizeExposure:
 		var d struct {
 			DistinctRecords *int `json:"distinct_records"`
 			RowsReturned    int  `json:"rows_returned"`
 		}
 		if json.Unmarshal(it.Data, &d) != nil {
-			return
+			return false
 		}
 		f.Exposure = &Exposure{EvidenceID: id, DistinctRecords: d.DistinctRecords, RowsReturned: d.RowsReturned}
+		return true
 	case ToolCheckAdvisory:
 		var d struct {
 			Applies bool `json:"applies"`
 		}
 		if json.Unmarshal(it.Data, &d) != nil {
-			return
+			return false
 		}
 		f.Advisory = &Advisory{EvidenceID: id, Applies: d.Applies, Several: it.Status == "ambiguous"}
+		return true
 	case ToolIdentityHistory:
 		var d struct {
 			AgeDays      int    `json:"age_days"`
@@ -207,17 +227,19 @@ func (f *Facts) add(it EvidenceItem) {
 			ScopeChanges int    `json:"scope_changes_in_window"`
 		}
 		if json.Unmarshal(it.Data, &d) != nil {
-			return
+			return false
 		}
 		f.Identity = &Identity{EvidenceID: id, AgeDays: d.AgeDays, Status: d.Status, ScopeChanges: d.ScopeChanges}
+		return true
 	case ToolGetDeployment:
 		var d struct {
 			ReleasesInWindow int `json:"releases_in_window"`
 		}
 		if json.Unmarshal(it.Data, &d) != nil {
-			return
+			return false
 		}
 		f.Deployment = &Deployment{EvidenceID: id, ReleasesInWindow: d.ReleasesInWindow}
+		return true
 	case ToolCompareActivity:
 		var d struct {
 			Observed        int `json:"observed_requests"`
@@ -226,11 +248,13 @@ func (f *Facts) add(it EvidenceItem) {
 			RegionsExpected int `json:"regions_expected"`
 		}
 		if json.Unmarshal(it.Data, &d) != nil {
-			return
+			return false
 		}
 		f.Activity = &Activity{EvidenceID: id, Observed: d.Observed, Expected: d.Expected,
 			RegionsObserved: d.RegionsObserved, RegionsExpected: d.RegionsExpected}
+		return true
 	}
+	return false
 }
 
 // has reports whether a required tool has a fact.
@@ -262,13 +286,25 @@ func (f Facts) attribution() Attribution {
 	}
 }
 
-// noRequestsSeen reports a signal that counted requests while the evidence
-// for its window shows none.
-func (f Facts) noRequestsSeen() bool {
-	if f.Signal.ObservedRequests <= 0 {
-		return false
+// shortfall reports that the evidence for the signal window holds fewer
+// requests than the signal counted, by match_jobs or compare_activity,
+// whichever exists. Then the evidence cannot account for every request.
+func (f Facts) shortfall() bool {
+	want := f.Signal.ObservedRequests
+	return (f.Jobs != nil && f.Jobs.Matched+f.Jobs.Unmatched < want) || (f.Activity != nil && f.Activity.Observed < want)
+}
+
+// heldRequests returns the smallest request count that the evidence for
+// the signal window reports, and false when no fact counts requests.
+func (f Facts) heldRequests() (int, bool) {
+	n, ok := 0, false
+	if f.Jobs != nil {
+		n, ok = f.Jobs.Matched+f.Jobs.Unmatched, true
 	}
-	return (f.Jobs != nil && f.Jobs.Matched+f.Jobs.Unmatched == 0) || (f.Activity != nil && f.Activity.Observed == 0)
+	if f.Activity != nil && (!ok || f.Activity.Observed < n) {
+		n, ok = f.Activity.Observed, true
+	}
+	return n, ok
 }
 
 // advisoryRuledOut reports an advisory check that answered, found one

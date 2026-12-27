@@ -63,13 +63,14 @@ func Deterministic(f Facts) Report {
 			Evidence:  cites(signalID),
 		}
 
-	case f.noRequestsSeen():
+	case f.shortfall():
+		held, _ := f.heldRequests()
 		r.Assessment = AssessmentInsufficientEvidence
-		r.Summary = fmt.Sprintf("The signal counted %d requests through %s, but the evidence service holds none for the window. A person must review the case.",
-			f.Signal.ObservedRequests, b.integration)
+		r.Summary = fmt.Sprintf("The evidence service holds fewer requests than Watchman counted through %s: %d against %d. A person must review the case.",
+			b.integration, held, f.Signal.ObservedRequests)
 		r.Hypotheses = []Hypothesis{
 			{
-				Text:             "The collector did not send response receipts for the signal window.",
+				Text:             "The collector did not send response receipts for every request in the signal window.",
 				Status:           HypothesisOpen,
 				Evidence:         cites(signalID, jobsID),
 				WouldDistinguish: "Response receipts from the collector for the signal window.",
@@ -78,7 +79,7 @@ func Deterministic(f Facts) Report {
 		}
 		r.RecommendedAction = Action{
 			Type:      ActionPreserveAndEscalate,
-			Rationale: "The evidence does not show the requests that the signal counted.",
+			Rationale: "The evidence service holds fewer requests than Watchman counted, so the evidence cannot account for every request.",
 			Impact:    escalateImpact,
 			Evidence:  cites(signalID, jobsID),
 		}
@@ -142,14 +143,20 @@ func Deterministic(f Facts) Report {
 			coverage = "missing"
 		}
 		r.Assessment = AssessmentInsufficientEvidence
-		r.Summary = fmt.Sprintf("The evidence cannot attribute %d requests through %s, because scheduler coverage for the window is %s. A person must review the case.",
-			attr.UnmatchedRequests, b.integration, coverage)
 		r.Hypotheses = b.openHypotheses(signalID, jobsID)
 		r.RecommendedAction = Action{
-			Type:      ActionPreserveAndEscalate,
-			Rationale: fmt.Sprintf("Scheduler coverage is %s, so %d requests are unattributed, not shown to be unapproved.", coverage, attr.UnmatchedRequests),
-			Impact:    escalateImpact,
-			Evidence:  cites(jobsID),
+			Type:     ActionPreserveAndEscalate,
+			Impact:   escalateImpact,
+			Evidence: cites(jobsID),
+		}
+		if attr.UnmatchedRequests == 0 {
+			r.Summary = fmt.Sprintf("Signed job receipts account for all %d requests through %s, but scheduler coverage for the window is %s. A person must review the case.",
+				attr.MatchedRequests, b.integration, coverage)
+			r.RecommendedAction.Rationale = fmt.Sprintf("Scheduler coverage is %s, so the scheduler has not vouched for every approved job in the window.", coverage)
+		} else {
+			r.Summary = fmt.Sprintf("The evidence cannot attribute %d requests through %s, because scheduler coverage for the window is %s. A person must review the case.",
+				attr.UnmatchedRequests, b.integration, coverage)
+			r.RecommendedAction.Rationale = fmt.Sprintf("Scheduler coverage is %s, so %d requests are unattributed, not shown to be unapproved.", coverage, attr.UnmatchedRequests)
 		}
 	}
 	return r
@@ -251,11 +258,19 @@ func (b builder) observations() []Observation {
 			add(j.EvidenceID, "The scheduler has reported every approved job for the window. Signed job receipts account for %d requests, and %d requests match no approved job.",
 				j.Matched, j.Unmatched)
 		case CoveragePartial:
-			add(j.EvidenceID, "The scheduler has reported approved jobs for only part of the window. Signed job receipts account for %d requests; %d requests are unmatched and may belong to jobs not reported yet.",
-				j.Matched, j.Unmatched)
+			if j.Unmatched == 0 {
+				add(j.EvidenceID, "The scheduler has reported approved jobs for only part of the window. Signed job receipts account for all %d requests.", j.Matched)
+			} else {
+				add(j.EvidenceID, "The scheduler has reported approved jobs for only part of the window. Signed job receipts account for %d requests; %d requests are unmatched and may belong to jobs not reported yet.",
+					j.Matched, j.Unmatched)
+			}
 		default:
-			add(j.EvidenceID, "The scheduler has not reported approved jobs for the window. Signed job receipts account for %d requests; %d requests are unattributed, not shown to be unapproved.",
-				j.Matched, j.Unmatched)
+			if j.Unmatched == 0 {
+				add(j.EvidenceID, "The scheduler has not reported approved jobs for the window. Signed job receipts account for all %d requests.", j.Matched)
+			} else {
+				add(j.EvidenceID, "The scheduler has not reported approved jobs for the window. Signed job receipts account for %d requests; %d requests are unattributed, not shown to be unapproved.",
+					j.Matched, j.Unmatched)
+			}
 		}
 	}
 	if e := f.Exposure; e != nil {

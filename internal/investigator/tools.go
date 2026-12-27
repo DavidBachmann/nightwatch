@@ -49,7 +49,7 @@ func lookupEvidenceTool(name string) (evidenceTool, bool) {
 		}, true
 	case toolGetDeployment:
 		return evidenceTool{
-			description: "Releases of the case service deployed within the case window, and the age of the release that was live at a time. Releases appear as opaque refs such as D1.",
+			description: "Releases of the case service deployed within the case window, and the age of the release that was live at a time. Use the signal window_start as at. Releases appear as opaque refs such as D1.",
 			schema: `{
   "type": "object",
   "properties": {"at": {"type": "string", "format": "date-time", "description": "RFC 3339 time to check."}},

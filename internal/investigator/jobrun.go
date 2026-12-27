@@ -214,12 +214,16 @@ func (j *jobRun) facts() report.Facts {
 
 // answeredForSignal reports whether a tool has answered for the signal
 // window. A missing status counts as an answer: it records a gap, and
-// asking again gives the same gap. A denied or failed call does not count.
+// asking again gives the same gap. A missing status with the code
+// evidence_unavailable does not, because the store failed and asking again
+// may work. A denied or failed call does not count either.
 func (j *jobRun) answeredForSignal(tool string) bool {
 	s := j.job.Signal
 	for _, g := range j.gathered {
-		if g.tool == tool && g.window.WindowStart.Equal(s.WindowStart) && g.window.WindowEnd.Equal(s.WindowEnd) &&
-			(answered(g.env.Status) || g.env.Status == envMissing) {
+		if g.tool != tool || !g.window.WindowStart.Equal(s.WindowStart) || !g.window.WindowEnd.Equal(s.WindowEnd) {
+			continue
+		}
+		if answered(g.env.Status) || (g.env.Status == envMissing && g.env.ErrorCode != "evidence_unavailable") {
 			return true
 		}
 	}

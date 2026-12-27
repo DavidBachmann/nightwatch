@@ -2,7 +2,11 @@ package investigator
 
 import (
 	"encoding/json"
+	"io"
+	"net/http"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -128,5 +132,79 @@ func TestClampedWindowIsNotAFact(t *testing.T) {
 	wantSignalAttribution(t, res)
 	if res.Usage.ToolCalls != 4 {
 		t.Errorf("tool calls = %d, want 4", res.Usage.ToolCalls)
+	}
+}
+
+func TestFewerRequestsThanTheSignalNeedReview(t *testing.T) {
+	e := newEnv(t, setup{})
+	e.seedSyncOnly()
+
+	res, _ := e.run(e.job("job-short", RoleExpert))
+
+	wantFallback(t, res, reasonNotConnected)
+	r := res.Report
+	if r.Assessment != report.AssessmentInsufficientEvidence || r.RecommendedAction.Type != report.ActionPreserveAndEscalate ||
+		r.Attribution != (report.Attribution{MatchedRequests: 12, Coverage: report.CoverageComplete}) {
+		t.Errorf("report = %+v", r)
+	}
+}
+
+func TestShortfallRefusesAttributedAndObserve(t *testing.T) {
+	p := fake.New()
+	e := newEnv(t, setup{provider: p})
+	e.seedSyncOnly()
+	s := attackSubmission()
+	s.Assessment = report.AssessmentAttributed
+	s.Summary = "Signed job receipts account for every request."
+	s.RecommendedAction.Type = report.ActionObserve
+	s.Attribution = report.Attribution{MatchedRequests: 12, Coverage: report.CoverageComplete}
+	p.Push(e.gatherAll(), submit("s1", s))
+
+	res, _ := e.run(e.job("job-short-model", RoleExpert))
+
+	results := lastResults(t, p.Requests()[2])
+	if len(results) != 1 || !strings.Contains(string(results[0].Content),
+		`"field":"assessment","message":"must be insufficient_evidence, because the evidence for the signal window holds fewer requests than the signal counted"`) {
+		t.Errorf("rejection = %+v", results)
+	}
+	wantFallback(t, res, reasonModelError)
+	if res.Report.Assessment != report.AssessmentInsufficientEvidence {
+		t.Errorf("fallback assessment = %s", res.Report.Assessment)
+	}
+}
+
+// unavailableOnce answers the first match_jobs call as the evidence service
+// does when its store fails, and passes every other call through.
+type unavailableOnce struct {
+	matchJobs atomic.Int32
+}
+
+func (u *unavailableOnce) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.Path == "/v1/tools/"+toolMatchJobs && u.matchJobs.Add(1) == 1 {
+		body := `{"status":"missing","evidence_id":"","collected_at":"2026-12-27T03:43:00Z","coverage":"not_applicable","truncated":false,` +
+			`"data":{},"gaps":[{"code":"evidence_unavailable","detail":"The evidence store did not answer or did not record the call."}],` +
+			`"error_code":"evidence_unavailable"}`
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Header: http.Header{"Content-Type": {"application/json"}},
+			Body: io.NopCloser(strings.NewReader(body)), Request: r}, nil
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func TestUnavailableStoreIsNotAnAnswer(t *testing.T) {
+	tr := &unavailableOnce{}
+	p := fake.New()
+	e := newEnv(t, setup{provider: p, evidenceHTTP: &http.Client{Transport: tr}})
+	e.seedAttack()
+	w := e.window()
+	p.Push(toolTurn(call("c1", toolMatchJobs, w), call("c2", toolSummarizeExposure, w), call("c3", toolCheckAdvisory, w)),
+		submit("s1", attackSubmission()))
+
+	res, _ := e.run(e.job("job-store-down", RoleExpert))
+
+	wantMissingMatchJobs(t, p)
+	wantFallback(t, res, reasonModelError)
+	wantSignalAttribution(t, res)
+	if n := tr.matchJobs.Load(); n != 2 {
+		t.Errorf("match_jobs ran %d times, want 2: the fallback asks once more", n)
 	}
 }

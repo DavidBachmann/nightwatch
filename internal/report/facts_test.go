@@ -160,3 +160,18 @@ func TestEmptyWindowCannotClearTheSignal(t *testing.T) {
 		t.Errorf("no requests in the evidence cleared a loud signal: %v", got)
 	}
 }
+
+func TestBuildFactsPicksTheHighestEvidenceNumber(t *testing.T) {
+	low := item("E5", ToolMatchJobs, signalStart, signalEnd, "ok", "complete", `{"matched_requests":42,"unmatched_requests":0,"coverage":"complete"}`)
+	high := item("E12", ToolMatchJobs, signalStart, signalEnd, "ok", "complete", `{"matched_requests":12,"unmatched_requests":30,"coverage":"complete"}`)
+	broken := item("E13", ToolMatchJobs, signalStart, signalEnd, "ok", "complete", `{"matched_requests":"many"}`)
+	for name, items := range map[string][]EvidenceItem{
+		"in order":     {low, high, broken},
+		"out of order": {broken, high, low},
+	} {
+		f := BuildFacts(probeSignal(), items)
+		if f.Jobs == nil || f.Jobs.EvidenceID != "E12" {
+			t.Errorf("%s: jobs = %+v, want E12", name, f.Jobs)
+		}
+	}
+}

@@ -65,6 +65,23 @@ func TestDeterministicPassesValidate(t *testing.T) {
 			action:     ActionPreserveAndEscalate,
 		},
 		{
+			name: "fewer requests than the signal",
+			edit: func(f *Facts) {
+				f.Jobs = &Jobs{EvidenceID: "E2", Matched: 12, Coverage: CoverageComplete}
+				f.Advisory = &Advisory{EvidenceID: "E4"}
+			},
+			assessment: AssessmentInsufficientEvidence,
+			action:     ActionPreserveAndEscalate,
+		},
+		{
+			name: "partial coverage, nothing unmatched",
+			edit: func(f *Facts) {
+				f.Jobs = &Jobs{EvidenceID: "E2", Matched: 859, Coverage: CoveragePartial}
+			},
+			assessment: AssessmentInsufficientEvidence,
+			action:     ActionPreserveAndEscalate,
+		},
+		{
 			name: "quiet signal, no requests, advisory applies",
 			edit: func(f *Facts) {
 				f.Jobs = &Jobs{EvidenceID: "E2", Coverage: CoverageComplete}
@@ -206,5 +223,30 @@ func TestDeterministicNamesAnUnknownAdvisory(t *testing.T) {
 	if !strings.Contains(r.RecommendedAction.Rationale, "the advisory check gave no usable result") ||
 		!strings.Contains(r.Summary, "The advisory check gave no usable result") {
 		t.Errorf("rationale %q, summary %q", r.RecommendedAction.Rationale, r.Summary)
+	}
+}
+
+func TestDeterministicNamesAShortfall(t *testing.T) {
+	f := attackFacts()
+	f.Jobs = &Jobs{EvidenceID: "E2", Matched: 12, Coverage: CoverageComplete}
+	r := Deterministic(f)
+	if !strings.Contains(r.Summary, "The evidence service holds fewer requests than Watchman counted through analytics-sync: 12 against 859.") {
+		t.Errorf("summary = %q", r.Summary)
+	}
+}
+
+func TestDeterministicPartialCoverageWithNothingUnmatched(t *testing.T) {
+	f := attackFacts()
+	f.Jobs = &Jobs{EvidenceID: "E2", Matched: 859, Coverage: CoveragePartial}
+	r := Deterministic(f)
+	text := r.Summary + " " + r.RecommendedAction.Rationale
+	for _, o := range r.Observations {
+		text += " " + o.Text
+	}
+	if strings.Contains(text, " 0 requests") {
+		t.Errorf("text counts 0 requests: %s", text)
+	}
+	if !strings.Contains(r.Summary, "Signed job receipts account for all 859 requests") {
+		t.Errorf("summary = %q", r.Summary)
 	}
 }

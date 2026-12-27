@@ -138,9 +138,9 @@ func (c *checker) consistency(r Report) {
 func allowedAssessments(f Facts) ([]Assessment, string) {
 	attr := f.attribution()
 	switch {
-	case f.noRequestsSeen():
+	case f.shortfall():
 		return []Assessment{AssessmentInsufficientEvidence},
-			"the signal counted requests, but the evidence for the signal window shows none"
+			"the evidence for the signal window holds fewer requests than the signal counted"
 	case f.Jobs == nil:
 		return []Assessment{AssessmentInsufficientEvidence, AssessmentSuspectedMisuse},
 			"no match_jobs result for the signal window exists"
@@ -184,8 +184,8 @@ func ValidateTriage(t Triage, f Facts) []Problem {
 	c := newChecker(f)
 	switch t.Decision {
 	case DecisionObserve:
-		if j := f.Jobs; j == nil || j.Coverage != CoverageComplete || j.Unmatched != 0 {
-			c.add("decision", "observe needs a match_jobs result for the signal window with complete coverage and no unmatched requests")
+		if j := f.Jobs; j == nil || j.Coverage != CoverageComplete || j.Unmatched != 0 || f.shortfall() {
+			c.add("decision", "observe needs a match_jobs result for the signal window with complete coverage, no unmatched requests and at least as many requests as the signal counted")
 		}
 	case DecisionEscalate, DecisionInsufficientEvidence:
 	default:
@@ -224,7 +224,7 @@ func (c *checker) add(field, format string, args ...any) {
 // the proof words.
 func (c *checker) prose(field, s string, limit int) {
 	switch {
-	case strings.TrimSpace(s) == "":
+	case blank(s):
 		c.add(field, "is empty")
 		return
 	case !utf8.ValidString(s):
@@ -244,22 +244,47 @@ func (c *checker) prose(field, s string, limit int) {
 
 // proofWord returns the first of the words "confirmed", "proven", "proves"
 // and "proof" in s, matched as whole words in any letter case, unless the
-// word right before it is "not" or "no". So "not confirmed", "no proof" and
-// "unconfirmed" pass, and "breach confirmed" does not.
+// word right before it is "not" or "no" and only whitespace separates the
+// two. So "not confirmed", "no proof" and "unconfirmed" pass, and "breach
+// confirmed" and "No. Confirmed theft." do not.
 func proofWord(s string) string {
-	words := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	for i, w := range words {
-		switch w {
+	ws := wordsOf(s)
+	for i, w := range ws {
+		switch w.lower {
 		case "confirmed", "proven", "proves", "proof":
-			if i > 0 && (words[i-1] == "not" || words[i-1] == "no") {
+			if i > 0 && (ws[i-1].lower == "not" || ws[i-1].lower == "no") &&
+				strings.TrimFunc(s[ws[i-1].end:w.start], unicode.IsSpace) == "" {
 				continue
 			}
-			return w
+			return w.lower
 		}
 	}
 	return ""
+}
+
+// word is a run of letters and digits in a text, with its byte offsets.
+type word struct {
+	lower      string
+	start, end int
+}
+
+func wordsOf(s string) []word {
+	var out []word
+	start := -1
+	for i, r := range s {
+		inWord := unicode.IsLetter(r) || unicode.IsDigit(r)
+		switch {
+		case inWord && start < 0:
+			start = i
+		case !inWord && start >= 0:
+			out = append(out, word{lower: strings.ToLower(s[start:i]), start: start, end: i})
+			start = -1
+		}
+	}
+	if start >= 0 {
+		out = append(out, word{lower: strings.ToLower(s[start:]), start: start, end: len(s)})
+	}
+	return out
 }
 
 // cites checks a list of evidence IDs. An ID that does not look like one is
@@ -281,17 +306,35 @@ func (c *checker) cites(field string, ids []string, min int) {
 	}
 }
 
-// hasControl reports control characters, including newlines and tabs,
-// format characters such as bidirectional overrides, and the Unicode line
-// and paragraph separators. Each can make text read differently on screen
-// than it is stored.
+// hasControl reports a hidden character in s.
 func hasControl(s string) bool {
 	for _, r := range s {
-		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
+		if hidden(r) {
 			return true
 		}
 	}
 	return false
+}
+
+// hidden reports control characters, including newlines and tabs, format
+// characters such as bidirectional overrides, the Unicode line and
+// paragraph separators, variation selectors and other characters that
+// render as nothing, such as U+3164. Each can make text read differently on
+// screen than it is stored, or look filled when it is blank.
+func hidden(r rune) bool {
+	return unicode.IsControl(r) ||
+		unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+}
+
+// blank reports a text that holds nothing but whitespace and hidden
+// characters.
+func blank(s string) bool {
+	for _, r := range s {
+		if !unicode.IsSpace(r) && !hidden(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func orList[T ~string](vs []T) string {
