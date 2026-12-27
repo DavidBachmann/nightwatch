@@ -132,8 +132,8 @@ func TestOpen(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, "PRAGMA foreign_keys").Scan(&fk); err != nil {
 		t.Fatal(err)
 	}
-	if mode != "wal" || version != 7 || fk != 1 {
-		t.Errorf("journal_mode=%s user_version=%d foreign_keys=%d, want wal 7 1", mode, version, fk)
+	if mode != "wal" || version != 8 || fk != 1 {
+		t.Errorf("journal_mode=%s user_version=%d foreign_keys=%d, want wal 8 1", mode, version, fk)
 	}
 	if n := count(t, s, "events"); n != 1 {
 		t.Errorf("events after reopen = %d, want 1", n)
@@ -378,7 +378,7 @@ func TestOutbox(t *testing.T) {
 	}
 
 	// The first attempt lost its claim, so its late result changes nothing.
-	if err := s.MarkAccepted(ctx, first, "slack", "late", queued.Add(lease)); !errors.Is(err, ErrNotPending) {
+	if err := s.MarkAccepted(ctx, first, Receipt{Provider: "slack", ProviderRef: "late"}, queued.Add(lease)); !errors.Is(err, ErrNotPending) {
 		t.Errorf("result of a superseded attempt: error = %v, want ErrNotPending", err)
 	}
 
@@ -394,7 +394,7 @@ func TestOutbox(t *testing.T) {
 		t.Fatalf("retry claim = %+v, %v", third, ok)
 	}
 
-	if err := s.MarkAccepted(ctx, third, "slack", "1766806920.000100", retryAt); err != nil {
+	if err := s.MarkAccepted(ctx, third, Receipt{Provider: "slack", ProviderRef: "1766806920.000100"}, retryAt); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := claim(retryAt.Add(time.Hour)); ok {

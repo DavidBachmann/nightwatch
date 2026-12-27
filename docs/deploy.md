@@ -213,7 +213,26 @@ The preview shows the binding, the operation, the credential and the operations 
 
 Send a test page with `nightwatch watch test W-1`, and wait for the receipt. Then run `nightwatch watch enable W-1`. Watchman refuses to enable without an accepted test page on the current route. Only a match stored after enabling pages, once per case. A single match is enough, and the page needs no model.
 
-`nightwatch watch pause W-1` stops matching, and `nightwatch watch disconnect W-1` stops the watch for good. Matches stored before the change still count in the mode the watch had. Both commands print what stopped and what data stays. `nightwatch watch list` shows each watch, the other alert rules and the evaluation progress.
+Your consent covers only the recipients that the test page reached. If you change them in the notifier config, such as the Resend `to` list or the Slack channel, the notifier refuses the watch's pages and sends nothing. The page waits, and the watch shows a delivery warning until you send a new test page and enable the watch again.
+
+Watchman asks the notifier every 10 minutes whether the tested recipients are still the configured ones, so the warning shows in `nightwatch watch list` and `nightwatch coverage` before any match. When a watch needs a new test page, Watchman sends one notice through the primary route. The notice holds no case data: it names the watches and the two commands that recover them. Watchman sends it again only when another watch needs a new test page.
+
+The case file of a watch case follows the same consent when the test page went by email: it waits with the page and goes to the new recipients after the new test page. When the test page went to Slack, or the watch was never enabled, the case file still goes to the Resend recipients, as for every other case. The pages of the built-in alert rules need no test page, so they keep going to the primary route, as before.
+
+`nightwatch watch pause W-1` stops matching, and `nightwatch watch disconnect W-1` stops the watch for good. Matches stored before the change still count in the mode the watch had. Both commands print what stopped and what data stays. A disconnect cancels the pages that wait for a new test page, because a disconnected watch cannot get one. `nightwatch watch list` shows each watch, the other alert rules and the evaluation progress.
+
+### Upgrade to recipient-checked watches
+
+Before you upgrade, run `nightwatch watch list` and note every enabled watch. A watch that you enabled before this version has no record of which recipients its test page reached, so after the upgrade it does not page. Its pages wait, the watch shows a delivery warning, and Watchman sends one notice. Deploy the notifier first and Watchman second: a new Watchman cannot enable a watch through an older notifier. Then send a new test page and enable each watch again:
+
+```sh
+nightwatch watch test W-1
+nightwatch watch enable W-1
+```
+
+The built-in alert rules keep paging during the upgrade.
+
+The notifier keeps the key of the recipient versions in `recipient-key` in its state directory. A key file with the wrong size stops the notifier at start. To recover, delete the file and start the notifier again: it writes a new key, every recipient version changes, and every enabled watch needs a new test page.
 
 ## Pair a live feed
 

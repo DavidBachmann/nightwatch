@@ -50,6 +50,8 @@ func TestCoverage(t *testing.T) {
 			},
 		},
 		LastPage: &watchman.PageReport{CaseID: "NW-42", Status: "accepted", Attempts: 1, At: at("03:42:12")},
+		DeliveryWarnings: []watchman.WatchDeliveryWarning{{WatchID: "W-1", DeliveryWarning: watchman.DeliveryWarning{
+			Code: "recipients_changed", HeldPages: 1, Text: "The notifier refused a page. Send a new test page."}}},
 	})
 	var stdout, stderr bytes.Buffer
 	if err := run([]string{"coverage"}, &stdout, &stderr); err != nil {
@@ -57,7 +59,7 @@ func TestCoverage(t *testing.T) {
 	}
 	out := stdout.String()
 	for _, want := range []string{
-		`Last page: accepted for NW-42 at 2026-12-27 03:42:12 UTC \(attempts: 1\)`,
+		`Last page: accepted for NW-42 at 2026-12-27 03:42:12 UTC \(attempts: 1\)\nDelivery warning for W-1: The notifier refused a page\. Send a new test page\.`,
 		`fictionalco-api \(production\) +Connected, activity unverified +2026-12-27 03:45 UTC`,
 		`Coverage impaired \(auth_failed\) +never +never +never +never +not built`,
 		`FIRST VERIFIED\*`, `not built\n`, `\* First verified: stored and read back; private evidence check not built yet\.`,

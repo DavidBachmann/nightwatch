@@ -38,10 +38,19 @@ const (
 	// KindTest is a test page with a fixed text, sent to POST /v1/deliver.
 	// It belongs to no incident.
 	KindTest DeliveryKind = "test"
+	// KindNotice tells the primary route which watches need a new test
+	// page, sent to POST /v1/deliver. It belongs to no incident and holds
+	// no case data. Its payload is the JSON list of the watch IDs.
+	KindNotice DeliveryKind = "notice"
 )
 
 // TestPageSymptom is the fixed text of every test page.
 const TestPageSymptom = "Nightwatch test page. No incident."
+
+// CancelledHeldDelivery is the last error of a held page or case file whose
+// watch was disconnected: no approval can release it any more. Health does
+// not count it as a failed delivery.
+const CancelledHeldDelivery = "cancelled: the watch was disconnected while this waited for a new test page"
 
 // Delivery is one logical page or export in the outbox. A page's message
 // fields were fixed when it was queued.
@@ -64,32 +73,54 @@ type Delivery struct {
 	LastError   string
 	Provider    string
 	ProviderRef string
-	// Payload is the stored case file of an export. It is nil until an
-	// attempt stores it, and for pages. Only ClaimDelivery loads it.
+	// Route and RecipientVersion come from the notifier's receipt: the
+	// route that sent the message and the version of its recipients. They
+	// are empty without a receipt and for receipts that named neither.
+	Route            string
+	RecipientVersion string
+	// ApprovedRoute and ApprovedVersion are the approval of the watch when
+	// ClaimDelivery took a page or a case file of a watch case. A page names
+	// them, and so does a case file when the route is resend, so the
+	// notifier sends it only to the approved recipients. They are empty for
+	// every other delivery. Only ClaimDelivery sets them.
+	ApprovedRoute   string
+	ApprovedVersion string
+	// Payload is the stored case file of an export, or the watch IDs of a
+	// notice. It is nil until an attempt stores a case file, and for pages.
+	// Only ClaimDelivery loads it.
 	Payload []byte
 }
 
+// Receipt is the notifier's acceptance of a delivery.
+type Receipt struct {
+	Provider         string
+	ProviderRef      string
+	Route            string
+	RecipientVersion string
+}
+
 // CaseID returns the case ID of the delivery's incident, or "" for a test
-// page.
+// page or a notice.
 func (d Delivery) CaseID() string {
-	if d.Kind == KindTest {
+	if d.Kind == KindTest || d.Kind == KindNotice {
 		return ""
 	}
 	return CaseID(d.IncidentID)
 }
 
 // Key returns the logical delivery key, such as <installation>/NW-42/1/primary,
-// or <installation>/test/17/primary for a test page. It stays the same across
+// or <installation>/test/17/primary for a test page and
+// <installation>/notice/18/primary for a notice. It stays the same across
 // retries and differs between installations.
 func (d Delivery) Key() string {
-	if d.Kind == KindTest {
-		return fmt.Sprintf("%s/test/%d/%s", d.InstallationID, d.ID, d.Destination)
+	if d.Kind == KindTest || d.Kind == KindNotice {
+		return fmt.Sprintf("%s/%s/%d/%s", d.InstallationID, d.Kind, d.ID, d.Destination)
 	}
 	return fmt.Sprintf("%s/%s/%d/%s", d.InstallationID, d.CaseID(), d.UpdateNo, d.Destination)
 }
 
 const deliveryColumns = `id, incident_id, update_no, kind, destination, status, severity, symptom, observed_at,
-	case_link, attempts, next_try, last_error, provider, provider_ref`
+	case_link, attempts, next_try, last_error, provider, provider_ref, route, recipient_version`
 
 func (s *Store) scanDelivery(row scanner) (Delivery, error) {
 	var (
@@ -99,7 +130,8 @@ func (s *Store) scanDelivery(row scanner) (Delivery, error) {
 		observed, nextTry      string
 	)
 	if err := row.Scan(&d.ID, &incident, &d.UpdateNo, &kind, &d.Destination, &status, &severity, &d.Symptom,
-		&observed, &d.CaseLink, &d.Attempts, &nextTry, &d.LastError, &d.Provider, &d.ProviderRef); err != nil {
+		&observed, &d.CaseLink, &d.Attempts, &nextTry, &d.LastError, &d.Provider, &d.ProviderRef, &d.Route,
+		&d.RecipientVersion); err != nil {
 		return Delivery{}, err
 	}
 	d.IncidentID = incident.Int64
@@ -117,10 +149,24 @@ func (s *Store) scanDelivery(row scanner) (Delivery, error) {
 	return d, nil
 }
 
+// heldWatchSQL matches a watch, as w, whose deliveries the outbox holds:
+// the notifier refused its approval, or it was enabled before Watchman
+// recorded recipient versions. A watch that was never enabled holds
+// nothing. It is the SQL form of Watch.PageHold.
+const heldWatchSQL = `(w.approval_refused <> '' OR (w.approved_version = '' AND w.enabled_at <> ''))`
+
+// heldDeliverySQL matches a page or a case file of a watch case whose watch
+// is held. The outbox holds such a delivery: it stays pending, and no
+// attempt claims it until an operator enables the watch again with a new
+// approval. The query must select FROM deliveries without an alias.
+const heldDeliverySQL = `(deliveries.kind IN ('page', 'export') AND EXISTS (SELECT 1 FROM incidents i
+	JOIN watches w ON w.id = i.watch_id WHERE i.id = deliveries.incident_id AND ` + heldWatchSQL + `))`
+
 // ClaimDelivery takes the oldest pending page that is due at now, or else the
 // oldest due export. It counts the attempt and moves next_try to now plus
 // lease, so the delivery becomes due again if this process dies before it
-// records a result.
+// records a result. It skips held deliveries, and it gives a page or a case
+// file of a watch case the watch's approval.
 func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, lease time.Duration) (Delivery, bool, error) {
 	var (
 		d     Delivery
@@ -131,7 +177,7 @@ func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, lease time.Dur
 		// Pages go before exports: a person waits for a page, nobody waits
 		// for a case file.
 		d, err = s.scanDelivery(tx.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries
-			WHERE status = 'pending' AND next_try <= ?
+			WHERE status = 'pending' AND next_try <= ? AND NOT `+heldDeliverySQL+`
 			ORDER BY kind = 'export', next_try, id
 			LIMIT 1`, formatTime(now)))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -141,9 +187,16 @@ func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, lease time.Dur
 			return fmt.Errorf("find due delivery: %w", err)
 		}
 		found = true
-		if d.Kind == KindExport {
+		if d.Kind == KindPage || d.Kind == KindExport {
+			err := tx.QueryRowContext(ctx, `SELECT w.approved_route, w.approved_version FROM incidents i
+				JOIN watches w ON w.id = i.watch_id WHERE i.id = ?`, d.IncidentID).Scan(&d.ApprovedRoute, &d.ApprovedVersion)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return fmt.Errorf("read the approval of a watch case: %w", err)
+			}
+		}
+		if d.Kind == KindExport || d.Kind == KindNotice {
 			if err := tx.QueryRowContext(ctx, `SELECT payload FROM deliveries WHERE id = ?`, d.ID).Scan(&d.Payload); err != nil {
-				return fmt.Errorf("read export payload: %w", err)
+				return fmt.Errorf("read the payload of delivery %s: %w", d.Key(), err)
 			}
 		}
 		d.Attempts++
@@ -162,12 +215,110 @@ func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, lease time.Dur
 
 // The result updates below match only the attempt that holds the claim.
 
-// MarkAccepted records that the provider accepted the delivery.
-func (s *Store) MarkAccepted(ctx context.Context, d Delivery, provider, providerRef string, now time.Time) error {
-	return s.recordResult(ctx, d, now, "accepted by "+provider,
-		`UPDATE deliveries SET status = 'accepted', provider = ?, provider_ref = ?, last_error = '', updated_at = ?
+// MarkAccepted records that the provider accepted the delivery, with the
+// notifier's receipt. When the delivery named an approval and the receipt
+// names no recipient version, the audit says that the notifier did not
+// check the approval, as an older notifier would not.
+func (s *Store) MarkAccepted(ctx context.Context, d Delivery, r Receipt, now time.Time) error {
+	result := "accepted by " + r.Provider
+	if r.Route != "" && r.Route != r.Provider {
+		result += " on route " + r.Route
+	}
+	if ApprovalUnchecked(d, r) {
+		result += "; the receipt names no recipient version, so the notifier did not check the approval"
+	}
+	return s.recordResult(ctx, d, now, result,
+		`UPDATE deliveries SET status = 'accepted', provider = ?, provider_ref = ?, route = ?, recipient_version = ?,
+			last_error = '', updated_at = ?
 		WHERE id = ? AND status = 'pending' AND attempts = ?`,
-		provider, providerRef, formatTime(now), d.ID, d.Attempts)
+		r.Provider, r.ProviderRef, r.Route, r.RecipientVersion, formatTime(now), d.ID, d.Attempts)
+}
+
+// ExportRoute is the notifier route that emails every case file. Only a
+// watch approval on this route covers the case file of a watch case.
+const ExportRoute = "resend"
+
+// NamesApproval reports whether d names its watch's approval to the
+// notifier. A page of a watch case always does, and a case file does when
+// the approval is on ExportRoute.
+func (d Delivery) NamesApproval() bool {
+	return d.ApprovedVersion != "" && (d.Kind == KindPage || d.Kind == KindExport && d.ApprovedRoute == ExportRoute)
+}
+
+// ApprovalUnchecked reports whether d named an approval and the receipt r
+// names no recipient version.
+func ApprovalUnchecked(d Delivery, r Receipt) bool {
+	return d.NamesApproval() && r.RecipientVersion == ""
+}
+
+// HoldDelivery records that the notifier refused a page or a case file of a
+// watch case with code, which is WarningRecipientsChanged or
+// WarningRouteNotConfigured: the approval that the delivery named no longer
+// matches the route's recipients, and nothing was sent. The delivery stays
+// pending and the attempt does not count. The watch keeps the refusal, so
+// the outbox holds its deliveries until an operator enables it again with a
+// new test page, and a notice goes out. When the watch got a new approval
+// after the claim, only the attempt is returned, and the delivery goes out
+// under the new approval. When the watch is disconnected, the delivery is
+// cancelled.
+func (s *Store) HoldDelivery(ctx context.Context, d Delivery, code string, now time.Time) error {
+	if code != WarningRecipientsChanged && code != WarningRouteNotConfigured {
+		return fmt.Errorf("hold delivery %s: unknown refusal %q", d.Key(), code)
+	}
+	if !d.NamesApproval() {
+		return fmt.Errorf("hold delivery %s: the delivery names no approval", d.Key())
+	}
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		r, err := tx.ExecContext(ctx, `UPDATE deliveries SET attempts = attempts - 1, next_try = ?, last_error = ?, updated_at = ?
+			WHERE id = ? AND status = 'pending' AND attempts = ?`,
+			formatTime(now), "the notifier refused the approved recipients: "+code, formatTime(now), d.ID, d.Attempts)
+		if err != nil {
+			return fmt.Errorf("update delivery: %w", err)
+		}
+		if n, err := r.RowsAffected(); err != nil {
+			return fmt.Errorf("update delivery: %w", err)
+		} else if n == 0 {
+			return ErrNotPending
+		}
+		var watchID int64
+		if err := tx.QueryRowContext(ctx, `SELECT watch_id FROM incidents WHERE id = ? AND watch_id IS NOT NULL`,
+			d.IncidentID).Scan(&watchID); err != nil {
+			return fmt.Errorf("find the watch of %s: %w", d.CaseID(), err)
+		}
+		r, err = tx.ExecContext(ctx, `UPDATE watches SET approval_refused = ?, updated_at = ?
+			WHERE id = ? AND approved_route = ? AND approved_version = ?`,
+			code, formatTime(now), watchID, d.ApprovedRoute, d.ApprovedVersion)
+		if err != nil {
+			return fmt.Errorf("record the refusal on %s: %w", WatchID(watchID), err)
+		}
+		n, err := r.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("record the refusal on %s: %w", WatchID(watchID), err)
+		}
+		if n == 0 {
+			return appendAudit(ctx, tx, now, AuditDeliveryResult, d.Key(), fmt.Sprintf(
+				"refused with %s under an earlier approval of %s, attempt not counted; it goes out under the new one",
+				code, WatchID(watchID)))
+		}
+		if err := appendAudit(ctx, tx, now, AuditWatchApprovalRefused, WatchID(watchID),
+			fmt.Sprintf("the notifier refused a %s of %s on route %s: %s", d.Kind, d.CaseID(), d.ApprovedRoute, code)); err != nil {
+			return err
+		}
+		if err := appendAudit(ctx, tx, now, AuditDeliveryResult, d.Key(), fmt.Sprintf(
+			"held: the notifier refused the approved recipients with %s, attempt not counted; "+
+				"it waits for a new test page and enabling of %s", code, WatchID(watchID))); err != nil {
+			return err
+		}
+		if _, err := s.cancelHeldDeliveries(ctx, tx, watchID, now); err != nil {
+			return err
+		}
+		_, err = s.queueHoldNotice(ctx, tx, now)
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("hold delivery %s attempt %d: %w", d.Key(), d.Attempts, err)
+	}
+	return nil
 }
 
 // ScheduleRetry records an uncertain outcome and makes the delivery due again

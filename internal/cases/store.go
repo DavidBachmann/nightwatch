@@ -210,6 +210,8 @@ const (
 	AuditWatchTestPage        = "watch.test_page"
 	AuditWatchMode            = "watch.mode"
 	AuditWatchDisconnected    = "watch.disconnected"
+	AuditWatchApprovalRefused = "watch.approval_refused"
+	AuditNoticeQueued         = "notice.queued"
 )
 
 // actorWatchman is the audit actor for everything Watchman does on its own.
@@ -246,15 +248,15 @@ func (s *Store) Health(ctx context.Context) (Health, error) {
 		h                                    Health
 		lastEvent, oldestPending, oldestFail sql.NullString
 	)
-	// A test page is no case, so a failed one must not mark Watchman
-	// unhealthy for good.
+	// A test page is no case, and a disconnect cancelled a held delivery on
+	// purpose, so neither failure must mark Watchman unhealthy for good.
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 			(SELECT MAX(received_at) FROM events),
 			(SELECT MIN(created_at) FROM deliveries WHERE status = 'pending' AND kind != 'test'),
-			(SELECT COUNT(*) FROM deliveries WHERE status = 'failed' AND kind != 'test'),
-			(SELECT MIN(created_at) FROM deliveries WHERE status = 'failed' AND kind != 'test'),
-			(SELECT COUNT(*) FROM coverage_warnings)`,
+			(SELECT COUNT(*) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error <> ?),
+			(SELECT MIN(created_at) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error <> ?),
+			(SELECT COUNT(*) FROM coverage_warnings)`, CancelledHeldDelivery, CancelledHeldDelivery,
 	).Scan(&lastEvent, &oldestPending, &h.FailedDeliveries, &oldestFail, &h.CoverageWarnings)
 	if err != nil {
 		return Health{}, fmt.Errorf("read health: %w", err)

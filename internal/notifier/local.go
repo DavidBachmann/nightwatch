@@ -21,6 +21,9 @@ type Local struct {
 	// It must be a plain http URL on a loopback address, so a local run
 	// cannot send a message to a real provider.
 	GatewayBaseURL string
+	// Clock, when set, replaces the system clock, as in a test that signs
+	// requests with a fake clock.
+	Clock Clock
 }
 
 // RunLocal serves the notifier like Run, but on l.Listener and with every
@@ -33,10 +36,14 @@ func RunLocal(ctx context.Context, cfg Config, logger *slog.Logger, l Local) err
 	if err := checkLoopbackGateway(l.GatewayBaseURL); err != nil {
 		return err
 	}
+	var clk Clock = clock.System{}
+	if l.Clock != nil {
+		clk = l.Clock
+	}
 	return run(ctx, cfg, deps{
 		resolver:     connector.Static{GatewayBaseURL: l.GatewayBaseURL},
 		client:       gatewayClient(),
-		clock:        clock.System{},
+		clock:        clk,
 		checkGateway: checkLoopbackGateway,
 		log:          logger,
 		listener:     l.Listener,

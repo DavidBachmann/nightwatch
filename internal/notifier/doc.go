@@ -9,9 +9,29 @@
 //
 // Routes:
 //
-//	POST /v1/deliver  send one page to the primary destination
-//	POST /v1/export   email the case file of a resolved case through Resend
-//	GET  /healthz     report which connectors are connected
+//	POST /v1/deliver           send one page, test page or notice to the primary
+//	                           destination, or a page to the route that a watch approved
+//	POST /v1/export            email the case file of a resolved case through Resend
+//	POST /v1/recipients/check  tell whether an approval is still current
+//	GET  /healthz              report which connectors are connected
+//
+// Every receipt names the route that sent the message, slack or resend, and
+// the recipient version of that route: an HMAC-SHA256 of the route's
+// connector and recipients, cut to 128 bits. The key is a random file in
+// Config.StateDir that never leaves the Sprite, so Watchman sees when the
+// recipients change but never who they are. A page of a watch names the
+// route and version of its accepted test page, and so does the case file of
+// a watch case when that route is resend. The service sends such a message
+// through that route only while the version matches, whichever route is
+// primary. Otherwise it answers 409 with recipients_changed or
+// route_not_configured and sends nothing. It gives Resend the key of such a
+// message with the version appended, because Resend refuses a key that it
+// saw with other recipients. A lost key file changes every version, so
+// every watch then needs a new test page. A key file of the wrong size stops
+// the service at start.
+//
+// A notice is fixed text with the IDs of the watches that need a new test
+// page and the two commands that recover them. It holds no case data.
 //
 // A repeated Idempotency-Key returns the first receipt for 24 hours, and a
 // request nonce passes once. The Sprite restarts the service on every wake,
@@ -22,8 +42,9 @@
 // Every message shows its case ID, and every page shows its update number,
 // so people can see such a duplicate.
 //
-// The service holds no secrets. It must never send an auth header to the
-// gateway, take a destination from a request, put request text other than
+// The service holds no provider credential. Its only secret is the
+// recipient key. It must never send an auth header to the gateway, take a
+// recipient from a request, put request text other than
 // the validated fields into a message, or log message content. The case file
 // of an export is the one exception: it travels only as the attachment, and
 // the service never parses it.

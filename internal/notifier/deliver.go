@@ -3,6 +3,7 @@ package notifier
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"strings"
@@ -34,17 +35,42 @@ var severityLabels = map[string]string{
 // carries no text at all.
 const kindTest = "test"
 
+// kindNotice marks a notice: fixed text that names the watches which need
+// a new test page. The request carries only the watch IDs.
+const kindNotice = "notice"
+
+// Bounds of a notice. Watchman counts the watches beyond the listed ones.
+const (
+	maxNoticeWatches = 20
+	maxMoreWatches   = 1_000_000
+)
+
+var watchIDPattern = regexp.MustCompile(`^W-[1-9][0-9]{0,17}$`)
+
 // deliverRequest is the body of POST /v1/deliver. Decoding drops every other
-// field, so nothing in a request can choose the destination.
+// field, so nothing in a request can name a recipient. A page of a watch
+// names the route and recipient version of the watch's accepted test page,
+// and goes out only through that route and only while the version matches.
+// A page without them goes to the primary route.
 type deliverRequest struct {
-	Kind       string    `json:"kind"`
-	DeliveryID int64     `json:"delivery_id"`
-	CaseID     string    `json:"case_id"`
-	UpdateNo   int       `json:"update_no"`
-	Severity   string    `json:"severity"`
-	Symptom    string    `json:"symptom"`
-	ObservedAt time.Time `json:"observed_at"`
-	CaseLink   string    `json:"case_link"`
+	Kind             string    `json:"kind"`
+	DeliveryID       int64     `json:"delivery_id"`
+	CaseID           string    `json:"case_id"`
+	UpdateNo         int       `json:"update_no"`
+	Severity         string    `json:"severity"`
+	Symptom          string    `json:"symptom"`
+	ObservedAt       time.Time `json:"observed_at"`
+	CaseLink         string    `json:"case_link"`
+	Route            string    `json:"route"`
+	RecipientVersion string    `json:"recipient_version"`
+	WatchIDs         []string  `json:"watch_ids"`
+	MoreWatches      int       `json:"more_watches"`
+}
+
+// notice holds the validated fields of a notice.
+type notice struct {
+	Count int
+	List  string
 }
 
 // page holds the validated fields that a template may show.
@@ -87,6 +113,16 @@ Nightwatch test page
 {{- define "test_text" -}}
 Nightwatch test page. No incident.
 Watchman, the notifier and the provider delivered this message. Nothing needs your attention.
+{{- end -}}
+
+{{- define "notice_subject" -}}
+Nightwatch notice · {{.Count}} {{if eq .Count 1}}watch needs{{else}}watches need{{end}} a new test page
+{{- end -}}
+
+{{- define "notice_text" -}}
+Nightwatch notice. No incident.
+{{.Count}} {{if eq .Count 1}}watch does{{else}}watches do{{end}} not page until a new test page: {{.List}}.
+For each watch W-n, run nightwatch watch test W-n, then nightwatch watch enable W-n.
 {{- end -}}
 
 {{- define "case_file_subject" -}}
@@ -140,6 +176,9 @@ func (s *service) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	case kindTest:
 		s.deliverTest(w, r, req, key)
 		return
+	case kindNotice:
+		s.deliverNotice(w, r, req, key)
+		return
 	default:
 		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, "invalid_kind")
 		return
@@ -149,20 +188,84 @@ func (s *service) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, code)
 		return
 	}
+	a := approval{Route: req.Route, RecipientVersion: req.RecipientVersion}
+	if code := approvalFormat(a); code != "" {
+		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, code)
+		return
+	}
 
-	provider := s.cfg.Primary
+	provider, approved := s.cfg.Primary, (*approval)(nil)
+	if a.Route != "" {
+		provider, approved = a.Route, &a
+	}
+	resendKey, ok := providerKey(key, approved)
+	if !ok {
+		s.reject(w, routeDeliver, http.StatusBadRequest, "invalid_idempotency_key")
+		return
+	}
 	attrs := []any{"case_id", p.CaseID, "update_no", p.UpdateNo, "delivery_id", req.DeliveryID, "provider", provider}
-	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "page", key: key, provider: provider, attrs: attrs},
+	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "page", key: key, provider: provider, approved: approved, attrs: attrs},
 		func(base string) (string, error) {
 			if provider == ProviderSlack {
 				return s.postSlack(r.Context(), base, p)
 			}
-			return s.sendEmail(r.Context(), base, p, key)
+			return s.sendEmail(r.Context(), base, p, resendKey)
 		})
 }
 
+// deliverNotice sends the fixed notice text through the primary provider,
+// the route of every page that names no approval. It reads only the
+// delivery ID and the watch IDs, so a notice holds no case data.
+func (s *service) deliverNotice(w http.ResponseWriter, r *http.Request, req deliverRequest, key string) {
+	n, code := validNotice(req)
+	if code != "" {
+		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, code)
+		return
+	}
+	provider := s.cfg.Primary
+	attrs := []any{"kind", kindNotice, "delivery_id", req.DeliveryID, "watches", n.Count, "provider", provider}
+	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "notice", key: key, provider: provider, attrs: attrs},
+		func(base string) (string, error) {
+			text, err := render("notice_text", n)
+			if err != nil {
+				return "", err
+			}
+			if provider == ProviderSlack {
+				return s.postSlackText(r.Context(), base, text)
+			}
+			subject, err := render("notice_subject", n)
+			if err != nil {
+				return "", err
+			}
+			return s.postResend(r.Context(), base, resendEmail{From: s.cfg.Resend.From, To: s.cfg.Resend.To, Subject: subject, Text: text}, key)
+		})
+}
+
+// validNotice checks the fields of a notice and returns it, or a fixed
+// error code.
+func validNotice(req deliverRequest) (notice, string) {
+	if req.DeliveryID < 1 {
+		return notice{}, "invalid_delivery_id"
+	}
+	if len(req.WatchIDs) == 0 || len(req.WatchIDs) > maxNoticeWatches || req.MoreWatches < 0 || req.MoreWatches > maxMoreWatches ||
+		req.MoreWatches > 0 && len(req.WatchIDs) < maxNoticeWatches {
+		return notice{}, "invalid_watch_ids"
+	}
+	for _, id := range req.WatchIDs {
+		if !watchIDPattern.MatchString(id) {
+			return notice{}, "invalid_watch_ids"
+		}
+	}
+	list := strings.Join(req.WatchIDs, ", ")
+	if req.MoreWatches > 0 {
+		list += fmt.Sprintf(" and %d more", req.MoreWatches)
+	}
+	return notice{Count: len(req.WatchIDs) + req.MoreWatches, List: list}, ""
+}
+
 // deliverTest sends the fixed test text through the primary provider. It
-// reads only the delivery ID from the request.
+// reads only the delivery ID from the request. Its receipt names the route
+// and recipient version that a watch may then approve.
 func (s *service) deliverTest(w http.ResponseWriter, r *http.Request, req deliverRequest, key string) {
 	if req.DeliveryID < 1 {
 		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, "invalid_delivery_id")

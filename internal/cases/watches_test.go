@@ -92,9 +92,27 @@ func addWatch(t *testing.T, s *Store, rule detect.Watch) Watch {
 	return w
 }
 
+// The recipient versions that the notifier reports in these tests.
+const (
+	testedVersion  = "0123456789abcdef0123456789abcdef"
+	changedVersion = "fedcba9876543210fedcba9876543210"
+)
+
 // enableWatch sends the watch's test page, accepts it and enables the
 // watch.
 func enableWatch(t *testing.T, s *Store, w Watch) WatchChange {
+	t.Helper()
+	acceptTestPage(t, s, w, testedVersion)
+	c, err := tryEnable(s, w.ID, "jon", watchNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+// acceptTestPage sends the watch's test page and accepts it with a receipt
+// that names route resend and version.
+func acceptTestPage(t *testing.T, s *Store, w Watch, version string) Delivery {
 	t.Helper()
 	_, tp, err := s.QueueWatchTestPage(ctx, w.ID, "jon", watchNow)
 	if err != nil {
@@ -104,14 +122,20 @@ func enableWatch(t *testing.T, s *Store, w Watch) WatchChange {
 	if err != nil || !ok || d.ID != tp.ID {
 		t.Fatalf("ClaimDelivery() = %+v, %v, %v; want the test page", d, ok, err)
 	}
-	if err := s.MarkAccepted(ctx, d, "resend", "re_9", watchNow); err != nil {
+	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "re_9", Route: "resend", RecipientVersion: version}, watchNow); err != nil {
 		t.Fatal(err)
 	}
-	c, err := s.SetWatchMode(ctx, w.ID, WatchEnabled, "jon", watchNow)
+	return d
+}
+
+// tryEnable enables the watch as Watchman does, with a notifier that
+// confirms every approval.
+func tryEnable(s *Store, id int64, actor string, now time.Time) (WatchChange, error) {
+	a, err := s.WatchApproval(ctx, id)
 	if err != nil {
-		t.Fatal(err)
+		return WatchChange{}, err
 	}
-	return c
+	return s.EnableWatch(ctx, id, a, actor, now)
 }
 
 func casePages(t *testing.T, s *Store) []Delivery {
@@ -407,21 +431,21 @@ func TestEnableNeedsAcceptedTestPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := addWatch(t, s, exportRule)
-	if _, err := s.SetWatchMode(ctx, w.ID, WatchEnabled, "jon", watchNow); !errors.Is(err, ErrNoTestPage) {
+	if _, err := tryEnable(s, w.ID, "jon", watchNow); !errors.Is(err, ErrNoTestPage) {
 		t.Errorf("enable without a test page: %v", err)
 	}
 	_, tp, err := s.QueueWatchTestPage(ctx, w.ID, "jon", watchNow)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetWatchMode(ctx, w.ID, WatchEnabled, "jon", watchNow); !errors.Is(err, ErrNoTestPage) || !strings.Contains(err.Error(), "pending") {
+	if _, err := tryEnable(s, w.ID, "jon", watchNow); !errors.Is(err, ErrNoTestPage) || !strings.Contains(err.Error(), "pending") {
 		t.Errorf("enable with a pending test page: %v", err)
 	}
 	d, _, _ := s.ClaimDelivery(ctx, watchNow, time.Minute)
 	if err := s.MarkFailed(ctx, d, "invalid sender", watchNow); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetWatchMode(ctx, w.ID, WatchEnabled, "jon", watchNow); !errors.Is(err, ErrNoTestPage) || !strings.Contains(err.Error(), "failed") {
+	if _, err := tryEnable(s, w.ID, "jon", watchNow); !errors.Is(err, ErrNoTestPage) || !strings.Contains(err.Error(), "failed") {
 		t.Errorf("enable with a failed test page: %v", err)
 	}
 	if got, _ := s.Watch(ctx, w.ID); got.Mode != WatchObserveOnly || got.TestPageID != tp.ID {
@@ -445,7 +469,7 @@ func TestEnableNeedsAcceptedTestPage(t *testing.T) {
 	if _, err := s.SetWatchMode(ctx, w.ID, WatchPaused, "jon", watchNow); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetWatchMode(ctx, w.ID, WatchEnabled, "jon", watchNow); !errors.Is(err, ErrNoTestPage) || !strings.Contains(err.Error(), "secondary") {
+	if _, err := tryEnable(s, w.ID, "jon", watchNow); !errors.Is(err, ErrNoTestPage) || !strings.Contains(err.Error(), "secondary") {
 		t.Errorf("enable on another route: %v", err)
 	}
 }
@@ -483,7 +507,7 @@ func TestPauseAndDisconnect(t *testing.T) {
 		t.Fatalf("incidents after resuming = %+v; the pause must not be read back", incs)
 	}
 
-	if _, err := s.SetWatchMode(ctx, w.ID, WatchEnabled, "sara", exportStart.Add(3*time.Minute)); err != nil {
+	if _, err := tryEnable(s, w.ID, "sara", exportStart.Add(3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	record(t, s, completions("after", 1, export, vendorKey, 200, exportStart.Add(3*time.Minute)), exportStart.Add(3*time.Minute))
@@ -502,7 +526,7 @@ func TestPauseAndDisconnect(t *testing.T) {
 	if err != nil || again.Changed || again.Watch.DisconnectedBy != "sara" {
 		t.Errorf("second disconnect = %+v, %v; want the stored one", again, err)
 	}
-	if _, err := s.SetWatchMode(ctx, w.ID, WatchEnabled, "jon", exportStart); !errors.Is(err, ErrWatchDisconnected) {
+	if _, err := tryEnable(s, w.ID, "jon", exportStart); !errors.Is(err, ErrWatchDisconnected) {
 		t.Errorf("enable after disconnect: %v", err)
 	}
 	if _, _, err := s.QueueWatchTestPage(ctx, w.ID, "jon", exportStart); !errors.Is(err, ErrWatchDisconnected) {
@@ -780,7 +804,7 @@ func TestIdenticalReplayAcrossRestart(t *testing.T) {
 	if err != nil || !ok || d.Kind != KindPage {
 		t.Fatalf("ClaimDelivery() = %+v, %v, %v; want the page", d, ok, err)
 	}
-	if err := s.MarkAccepted(ctx, d, "resend", "re_10", exportStart.Add(2*time.Second)); err != nil {
+	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "re_10"}, exportStart.Add(2*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	s.Close()

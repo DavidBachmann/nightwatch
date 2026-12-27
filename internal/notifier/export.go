@@ -1,6 +1,7 @@
 package notifier
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -18,12 +19,15 @@ const (
 
 // exportRequest is the body of POST /v1/export. Decoding drops every other
 // field, so nothing in a request can choose an address, the subject or the
-// body text.
+// body text. The case file of a watch case names the watch's approval when
+// it is on route resend, and goes out only while the version matches.
 type exportRequest struct {
-	CaseID        string    `json:"case_id"`
-	ResolvedAt    time.Time `json:"resolved_at"`
-	CaseLink      string    `json:"case_link"`
-	ContentBase64 string    `json:"content_base64"`
+	CaseID           string    `json:"case_id"`
+	ResolvedAt       time.Time `json:"resolved_at"`
+	CaseLink         string    `json:"case_link"`
+	ContentBase64    string    `json:"content_base64"`
+	Route            string    `json:"route"`
+	RecipientVersion string    `json:"recipient_version"`
 }
 
 // caseFile holds a validated export. The templates show its exported
@@ -50,13 +54,6 @@ func (s *service) handleExport(w http.ResponseWriter, r *http.Request) {
 	if !s.authenticate(w, r, routeExport, body) {
 		return
 	}
-	if s.cfg.Resend == nil {
-		// Watchman records only the error code, so the code names the
-		// missing section.
-		s.log.Error("export needs the resend section in the notifier config", "route", routeExport)
-		writeJSON(w, http.StatusServiceUnavailable, rejectedResponse{Status: "unavailable", Provider: ProviderResend, ErrorCode: "resend_not_configured"})
-		return
-	}
 	key := r.Header.Get("Idempotency-Key")
 	if !validIdempotencyKey(key) {
 		s.reject(w, routeExport, http.StatusBadRequest, "invalid_idempotency_key")
@@ -72,10 +69,32 @@ func (s *service) handleExport(w http.ResponseWriter, r *http.Request) {
 		s.reject(w, routeExport, status, code)
 		return
 	}
+	var approved *approval
+	if a := (approval{Route: req.Route, RecipientVersion: req.RecipientVersion}); a.Route != "" || a.RecipientVersion != "" {
+		if code := approvalFormat(a); code != "" || a.Route != ProviderResend {
+			s.reject(w, routeExport, http.StatusUnprocessableEntity, cmp.Or(code, "invalid_route"))
+			return
+		}
+		approved = &a
+	}
+	// Without the resend section an approved case file gets the refusal
+	// route_not_configured from sendOnce, which holds it in Watchman.
+	if s.cfg.Resend == nil && approved == nil {
+		// Watchman records only the error code, so the code names the
+		// missing section.
+		s.log.Error("export needs the resend section in the notifier config", "route", routeExport)
+		writeJSON(w, http.StatusServiceUnavailable, rejectedResponse{Status: "unavailable", Provider: ProviderResend, ErrorCode: "resend_not_configured"})
+		return
+	}
+	resendKey, ok := providerKey(key, approved)
+	if !ok {
+		s.reject(w, routeExport, http.StatusBadRequest, "invalid_idempotency_key")
+		return
+	}
 
 	attrs := []any{"case_id", f.CaseID, "bytes", len(f.content), "provider", ProviderResend}
-	s.sendOnce(w, r, sendRequest{route: routeExport, noun: "case file email", key: key, provider: ProviderResend, attrs: attrs},
-		func(base string) (string, error) { return s.emailCaseFile(r.Context(), base, f, key) })
+	s.sendOnce(w, r, sendRequest{route: routeExport, noun: "case file email", key: key, provider: ProviderResend, approved: approved, attrs: attrs},
+		func(base string) (string, error) { return s.emailCaseFile(r.Context(), base, f, resendKey) })
 }
 
 // validateExport checks every field. On failure it returns the status and a

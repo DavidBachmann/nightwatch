@@ -36,7 +36,7 @@ func sendFirstPage(t *testing.T, s *Store, at time.Time) {
 	if err != nil || !ok || d.Kind != KindPage || d.UpdateNo != 1 {
 		t.Fatalf("ClaimDelivery() = %+v, %v, %v; want the first page", d, ok, err)
 	}
-	if err := s.MarkAccepted(ctx, d, "resend", "email-1", at); err != nil {
+	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "email-1"}, at); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -395,7 +395,9 @@ func TestJobWaitsForFirstPageOutcome(t *testing.T) {
 		runs    bool
 	}{
 		{"attempt in flight", func(*Store, Delivery) error { return nil }, false},
-		{"accepted", func(s *Store, d Delivery) error { return s.MarkAccepted(ctx, d, "resend", "email-1", at) }, true},
+		{"accepted", func(s *Store, d Delivery) error {
+			return s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "email-1"}, at)
+		}, true},
 		{"failed", func(s *Store, d Delivery) error { return s.MarkFailed(ctx, d, "status 422", at) }, true},
 		{"uncertain", func(s *Store, d Delivery) error {
 			return s.ScheduleRetry(ctx, d, "timeout", at.Add(time.Hour), at)

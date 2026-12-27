@@ -24,7 +24,8 @@ func TestTestPageByEmailSendsFixedText(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d %v", status, resp)
 	}
-	wantResponse(t, resp, map[string]any{"status": "accepted", "provider": "resend", "provider_ref": "re_test"})
+	wantResponse(t, resp, map[string]any{"status": "accepted", "provider": "resend", "provider_ref": "re_test",
+		"route": "resend", "recipient_version": h.svc.versions["resend"]})
 	calls := h.gateway.recorded()
 	if len(calls) != 1 || calls[0].header.Get("Idempotency-Key") != "inst/test/17/primary" {
 		t.Fatalf("gateway calls = %+v", calls)
@@ -83,7 +84,7 @@ func TestTestPageFromWatchmanClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Deliver() = %v\n%s", err, h.logs.String())
 	}
-	if receipt != (notify.Receipt{Provider: "slack", ProviderRef: slackTS}) {
+	if receipt != (notify.Receipt{Provider: "slack", ProviderRef: slackTS, Route: "slack", RecipientVersion: h.svc.versions["slack"]}) {
 		t.Errorf("receipt = %+v", receipt)
 	}
 }

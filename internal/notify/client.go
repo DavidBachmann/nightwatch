@@ -20,24 +20,65 @@ const (
 	MaxExportBytes = 1 << 20
 	// KindTest marks a test page in Message.
 	KindTest = "test"
+	// KindNotice marks a notice in Message: fixed text that names the
+	// watches which need a new test page.
+	KindNotice = "notice"
+	// MaxNoticeWatches is the most watch IDs that a notice lists.
+	MaxNoticeWatches = 20
 	// maxReceiptField bounds provider and provider_ref, which the outbox
 	// stores.
 	maxReceiptField = 128
 	maxErrorCode    = 64
 )
 
+// The codes with which the notifier refuses an approval. It sent nothing,
+// and it sends nothing under this approval until an operator approves its
+// current recipients with a new test page.
+const (
+	CodeRecipientsChanged  = "recipients_changed"
+	CodeRouteNotConfigured = "route_not_configured"
+)
+
+// StaleApprovalError means that the notifier refused a page or an approval
+// check, because the approved route's recipients changed or the route is
+// gone. Code is CodeRecipientsChanged or CodeRouteNotConfigured.
+type StaleApprovalError struct {
+	Route string
+	Code  string
+}
+
+func (e *StaleApprovalError) Error() string {
+	return fmt.Sprintf("the notifier refused the approval of route %s: %s", e.Route, e.Code)
+}
+
+// Approval names the notifier route and the recipient version that an
+// accepted test page reported. Neither reveals a recipient.
+type Approval struct {
+	Route            string `json:"route"`
+	RecipientVersion string `json:"recipient_version"`
+}
+
 // Message is the request body of POST /v1/deliver. It carries only the
 // fields of the fixed message template. A test page sets Kind to KindTest
-// and only DeliveryID; the notifier then sends its own fixed text.
+// and only DeliveryID; the notifier then sends its own fixed text. A notice
+// sets Kind to KindNotice, DeliveryID and the watch IDs. A page of a watch
+// names the watch's approval, and the notifier sends it only to the
+// approved recipients.
 type Message struct {
-	Kind       string    `json:"kind,omitempty"`
-	DeliveryID int64     `json:"delivery_id"`
-	CaseID     string    `json:"case_id"`
-	UpdateNo   int       `json:"update_no"`
-	Severity   string    `json:"severity"`
-	Symptom    string    `json:"symptom"`
-	ObservedAt time.Time `json:"observed_at"`
-	CaseLink   string    `json:"case_link"`
+	Kind             string    `json:"kind,omitempty"`
+	DeliveryID       int64     `json:"delivery_id"`
+	CaseID           string    `json:"case_id"`
+	UpdateNo         int       `json:"update_no"`
+	Severity         string    `json:"severity"`
+	Symptom          string    `json:"symptom"`
+	ObservedAt       time.Time `json:"observed_at"`
+	CaseLink         string    `json:"case_link"`
+	Route            string    `json:"route,omitempty"`
+	RecipientVersion string    `json:"recipient_version,omitempty"`
+	// WatchIDs are at most 20 watch IDs of a notice, and MoreWatches
+	// counts the rest.
+	WatchIDs    []string `json:"watch_ids,omitempty"`
+	MoreWatches int      `json:"more_watches,omitempty"`
 }
 
 // Export is the case file of a resolved case for POST /v1/export. The
@@ -49,27 +90,39 @@ type Export struct {
 	CaseLink   string
 	// Content is the Markdown case file.
 	Content []byte
+	// Approval is the approval of the case's watch on route resend, or the
+	// zero value. With it, the notifier sends the case file only to the
+	// approved recipients.
+	Approval Approval
 }
 
 type exportBody struct {
-	CaseID        string    `json:"case_id"`
-	ResolvedAt    time.Time `json:"resolved_at"`
-	CaseLink      string    `json:"case_link"`
-	ContentBase64 string    `json:"content_base64"`
+	CaseID           string    `json:"case_id"`
+	ResolvedAt       time.Time `json:"resolved_at"`
+	CaseLink         string    `json:"case_link"`
+	ContentBase64    string    `json:"content_base64"`
+	Route            string    `json:"route,omitempty"`
+	RecipientVersion string    `json:"recipient_version,omitempty"`
 }
 
 // Receipt is the provider's acceptance of a message. Acceptance is not
-// acknowledgement by a human.
+// acknowledgement by a human. Route and RecipientVersion name the notifier
+// route that sent it and the version of that route's recipients. An older
+// notifier reports neither.
 type Receipt struct {
-	Provider    string
-	ProviderRef string
+	Provider         string
+	ProviderRef      string
+	Route            string
+	RecipientVersion string
 }
 
 type response struct {
-	Status      string `json:"status"`
-	Provider    string `json:"provider"`
-	ProviderRef string `json:"provider_ref"`
-	ErrorCode   string `json:"error_code"`
+	Status           string `json:"status"`
+	Provider         string `json:"provider"`
+	ProviderRef      string `json:"provider_ref"`
+	Route            string `json:"route"`
+	RecipientVersion string `json:"recipient_version"`
+	ErrorCode        string `json:"error_code"`
 }
 
 // Signer signs a request for the notifier. *wakesig.Signer with the notifier
@@ -82,6 +135,7 @@ type Signer interface {
 type Client struct {
 	url       string
 	exportURL string
+	checkURL  string
 	token     string
 	signer    Signer
 	http      *http.Client
@@ -99,12 +153,17 @@ func NewClient(baseURL, token string, signer Signer, timeout time.Duration) (*Cl
 	if err != nil {
 		return nil, fmt.Errorf("notifier URL: %w", err)
 	}
+	checkURL, err := url.JoinPath(baseURL, "v1", "recipients", "check")
+	if err != nil {
+		return nil, fmt.Errorf("notifier URL: %w", err)
+	}
 	if signer == nil {
 		return nil, errors.New("notifier client needs a request signer")
 	}
 	return &Client{
 		url:       endpoint,
 		exportURL: exportURL,
+		checkURL:  checkURL,
 		token:     token,
 		signer:    signer,
 		http: &http.Client{
@@ -134,10 +193,12 @@ func (c *Client) Export(ctx context.Context, key string, e Export) (Receipt, err
 		return Receipt{}, fmt.Errorf("export must hold 1 to %d bytes, not %d", MaxExportBytes, len(e.Content))
 	}
 	body, err := json.Marshal(exportBody{
-		CaseID:        e.CaseID,
-		ResolvedAt:    e.ResolvedAt,
-		CaseLink:      e.CaseLink,
-		ContentBase64: base64.StdEncoding.EncodeToString(e.Content),
+		CaseID:           e.CaseID,
+		ResolvedAt:       e.ResolvedAt,
+		CaseLink:         e.CaseLink,
+		ContentBase64:    base64.StdEncoding.EncodeToString(e.Content),
+		Route:            e.Approval.Route,
+		RecipientVersion: e.Approval.RecipientVersion,
 	})
 	if err != nil {
 		return Receipt{}, fmt.Errorf("encode export: %w", err)
@@ -145,11 +206,49 @@ func (c *Client) Export(ctx context.Context, key string, e Export) (Receipt, err
 	return c.post(ctx, c.exportURL, body, http.Header{"Idempotency-Key": {key}})
 }
 
-// post sends one signed request and reads the notifier's answer.
+// CheckApproval asks the notifier whether a's recipient version is still
+// the version of a's route. A nil error means it is. A
+// *StaleApprovalError means it is not, and any other error that the
+// notifier did not answer.
+func (c *Client) CheckApproval(ctx context.Context, a Approval) error {
+	body, err := json.Marshal(a)
+	if err != nil {
+		return fmt.Errorf("encode approval: %w", err)
+	}
+	r, err := c.send(ctx, c.checkURL, body, nil)
+	if err != nil {
+		return err
+	}
+	if r.Status != "current" || r.Route != a.Route || r.RecipientVersion != a.RecipientVersion {
+		return errors.New("notifier answer does not confirm the approval")
+	}
+	return nil
+}
+
+// post sends one signed request and reads the notifier's receipt.
 func (c *Client) post(ctx context.Context, endpoint string, body []byte, header http.Header) (Receipt, error) {
+	r, err := c.send(ctx, endpoint, body, header)
+	if err != nil {
+		return Receipt{}, err
+	}
+	switch {
+	case r.Status != "accepted":
+		return Receipt{}, errors.New("notifier response is not an acceptance")
+	case r.Provider == "" || r.ProviderRef == "":
+		return Receipt{}, errors.New("notifier acceptance has no provider receipt")
+	case len(r.Provider) > maxReceiptField || len(r.ProviderRef) > maxReceiptField:
+		return Receipt{}, fmt.Errorf("notifier receipt field exceeds %d bytes", maxReceiptField)
+	case (r.Route != "" || r.RecipientVersion != "") && !(safeErrorCode(r.Route) && safeErrorCode(r.RecipientVersion)):
+		return Receipt{}, errors.New("notifier receipt has a malformed route or recipient version")
+	}
+	return Receipt{Provider: r.Provider, ProviderRef: r.ProviderRef, Route: r.Route, RecipientVersion: r.RecipientVersion}, nil
+}
+
+// send sends one signed request and decodes the notifier's 200 answer.
+func (c *Client) send(ctx context.Context, endpoint string, body []byte, header http.Header) (response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
-		return Receipt{}, fmt.Errorf("build request: %w", err)
+		return response{}, fmt.Errorf("build request: %w", err)
 	}
 	for name, values := range header {
 		req.Header[name] = values
@@ -158,12 +257,12 @@ func (c *Client) post(ctx context.Context, endpoint string, body []byte, header 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
 	if err := c.signer.Sign(req, body); err != nil {
-		return Receipt{}, fmt.Errorf("sign request: %w", err)
+		return response{}, fmt.Errorf("sign request: %w", err)
 	}
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return Receipt{}, fmt.Errorf("post to notifier: %w", err)
+		return response{}, fmt.Errorf("post to notifier: %w", err)
 	}
 	defer func() {
 		// Reading the rest of a small body lets the transport reuse the
@@ -177,22 +276,21 @@ func (c *Client) post(ctx context.Context, endpoint string, body []byte, header 
 		// The error code, such as not_in_channel, tells the operator what to
 		// fix. It lands in the delivery's last error.
 		if json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&r) == nil && safeErrorCode(r.ErrorCode) {
-			return Receipt{}, fmt.Errorf("notifier returned status %d, error code %s", resp.StatusCode, r.ErrorCode)
+			if resp.StatusCode == http.StatusConflict && (r.ErrorCode == CodeRecipientsChanged || r.ErrorCode == CodeRouteNotConfigured) {
+				route := r.Provider
+				if !safeErrorCode(route) {
+					route = "unknown"
+				}
+				return response{}, &StaleApprovalError{Route: route, Code: r.ErrorCode}
+			}
+			return response{}, fmt.Errorf("notifier returned status %d, error code %s", resp.StatusCode, r.ErrorCode)
 		}
-		return Receipt{}, fmt.Errorf("notifier returned status %d", resp.StatusCode)
+		return response{}, fmt.Errorf("notifier returned status %d", resp.StatusCode)
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&r); err != nil {
-		return Receipt{}, fmt.Errorf("decode notifier response: %w", err)
+		return response{}, fmt.Errorf("decode notifier response: %w", err)
 	}
-	switch {
-	case r.Status != "accepted":
-		return Receipt{}, errors.New("notifier response is not an acceptance")
-	case r.Provider == "" || r.ProviderRef == "":
-		return Receipt{}, errors.New("notifier acceptance has no provider receipt")
-	case len(r.Provider) > maxReceiptField || len(r.ProviderRef) > maxReceiptField:
-		return Receipt{}, fmt.Errorf("notifier receipt field exceeds %d bytes", maxReceiptField)
-	}
-	return Receipt{Provider: r.Provider, ProviderRef: r.ProviderRef}, nil
+	return r, nil
 }
 
 // safeErrorCode accepts 1 to 64 lower-case letters, digits and underscores,

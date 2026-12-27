@@ -52,11 +52,16 @@ type Store interface {
 	WatchProgress(ctx context.Context) (cases.WatchProgress, error)
 	QueueWatchTestPage(ctx context.Context, id int64, actor string, now time.Time) (cases.Watch, cases.Delivery, error)
 	SetWatchMode(ctx context.Context, id int64, mode cases.WatchMode, actor string, now time.Time) (cases.WatchChange, error)
+	WatchApproval(ctx context.Context, id int64) (cases.Approval, error)
+	EnableWatch(ctx context.Context, id int64, a cases.Approval, actor string, now time.Time) (cases.WatchChange, error)
 	DisconnectWatch(ctx context.Context, id int64, actor string, now time.Time) (cases.WatchChange, error)
 
 	// Outbox.
 	ClaimDelivery(ctx context.Context, now time.Time, lease time.Duration) (cases.Delivery, bool, error)
-	MarkAccepted(ctx context.Context, d cases.Delivery, provider, providerRef string, now time.Time) error
+	MarkAccepted(ctx context.Context, d cases.Delivery, r cases.Receipt, now time.Time) error
+	HoldDelivery(ctx context.Context, d cases.Delivery, code string, now time.Time) error
+	RefuseApproval(ctx context.Context, id int64, route, version, code string, now time.Time) (bool, error)
+	ReviewHolds(ctx context.Context, now time.Time) (cases.HoldReview, error)
 	ScheduleRetry(ctx context.Context, d cases.Delivery, reason string, nextTry, now time.Time) error
 	MarkFailed(ctx context.Context, d cases.Delivery, reason string, now time.Time) error
 	ReleaseDelivery(ctx context.Context, d cases.Delivery, reason string, now time.Time) error
@@ -89,10 +94,14 @@ type Store interface {
 }
 
 // Notifier sends one page or one export. A nil error means the provider
-// accepted it. Any error means the outcome is uncertain.
+// accepted it. A *notify.StaleApprovalError means the notifier sent
+// nothing, because the approved recipients changed. Any other error means
+// the outcome is uncertain. CheckApproval asks whether an approval is
+// still current.
 type Notifier interface {
 	Deliver(ctx context.Context, key string, m notify.Message) (notify.Receipt, error)
 	Export(ctx context.Context, key string, e notify.Export) (notify.Receipt, error)
+	CheckApproval(ctx context.Context, a notify.Approval) error
 }
 
 // Investigator runs one job on the investigator Sprite and returns its
@@ -224,6 +233,10 @@ func (w *Watchman) Run(ctx context.Context) {
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateWatches) })
 	wg.Go(func() { runEvery(ctx, w.deliverInterval, w.deliverDue) })
 	wg.Go(func() { runEvery(ctx, w.dispatchInterval, w.dispatchDue) })
+	wg.Go(func() {
+		w.checkApprovals(ctx)
+		runEvery(ctx, approvalCheckInterval, w.checkApprovals)
+	})
 	wg.Wait()
 	w.running.Wait()
 }

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -54,11 +55,34 @@ type notifierStub struct {
 	messages      []notify.Message
 	exportKeys    []string
 	exports       []map[string]string
+	checks        []notify.Approval
+	checkDown     bool
 	respond       func(call int, w http.ResponseWriter, r *http.Request)
 	exportRespond func(call int, w http.ResponseWriter, r *http.Request)
 }
 
 func (n *notifierStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.URL.Path == "/v1/recipients/check" {
+		// The stub's recipients never change, so every approval of its
+		// version is current.
+		var a notify.Approval
+		json.NewDecoder(r.Body).Decode(&a)
+		n.mu.Lock()
+		n.checks = append(n.checks, a)
+		down := n.checkDown
+		n.mu.Unlock()
+		if down {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if a.RecipientVersion != stubVersion {
+			w.WriteHeader(http.StatusConflict)
+			fmt.Fprintf(w, `{"status": "rejected", "provider": %q, "error_code": "recipients_changed"}`, a.Route)
+			return
+		}
+		fmt.Fprintf(w, `{"status": "current", "route": %q, "recipient_version": %q}`, a.Route, a.RecipientVersion)
+		return
+	}
 	if r.URL.Path == "/v1/export" {
 		var e map[string]string
 		json.NewDecoder(r.Body).Decode(&e)
@@ -102,8 +126,12 @@ func (n *notifierStub) setExportRespond(f func(int, http.ResponseWriter, *http.R
 	n.exportRespond = f
 }
 
+// stubVersion is the recipient version that the notifier stub reports.
+const stubVersion = "5eed5eed5eed5eed5eed5eed5eed5eed"
+
 func accept(w http.ResponseWriter) {
-	w.Write([]byte(`{"status": "accepted", "provider": "slack", "provider_ref": "1766806920.000100"}`))
+	w.Write([]byte(`{"status": "accepted", "provider": "slack", "provider_ref": "1766806920.000100", "route": "slack", ` +
+		`"recipient_version": "` + stubVersion + `"}`))
 }
 
 func acceptExport(w http.ResponseWriter) {
@@ -457,7 +485,7 @@ func TestDemoSurge(t *testing.T) {
 		ObservedAt: minute.Add(time.Minute),
 		CaseLink:   "https://nightwatch.example/cases/NW-42",
 	}
-	if msgs[0] != wantMsg {
+	if !reflect.DeepEqual(msgs[0], wantMsg) {
 		t.Errorf("message = %+v\nwant %+v", msgs[0], wantMsg)
 	}
 	if d := h.deliveries()[0]; d.Status != cases.DeliveryAccepted || d.Provider != "slack" || d.ProviderRef != "1766806920.000100" {
@@ -579,7 +607,7 @@ func TestDeliveryRetriesWithSameKey(t *testing.T) {
 	if len(keys) != 2 || keys[0] != keys[1] || keys[0] != h.deliveries()[0].Key() {
 		t.Errorf("Idempotency-Keys = %v, want the same key twice", keys)
 	}
-	if len(msgs) == 2 && msgs[0] != msgs[1] {
+	if len(msgs) == 2 && !reflect.DeepEqual(msgs[0], msgs[1]) {
 		t.Errorf("retry sent a different message:\n%+v\n%+v", msgs[0], msgs[1])
 	}
 	if d := h.deliveries()[0]; d.Status != cases.DeliveryAccepted || d.Attempts != 2 {

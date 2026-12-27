@@ -1,15 +1,18 @@
 package watchman
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/notify"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
 )
 
@@ -72,6 +75,81 @@ type WatchView struct {
 	// app and environment, whose key another delivery used with different
 	// values, when either copy has the watched operation. They never match.
 	Conflicts int `json:"conflicts"`
+	// ApprovedRoute is the notifier route of the test page that allowed the
+	// latest enabling, and RecipientVersion the private version of that
+	// route's recipients. The notifier sends the watch's pages only to
+	// them. Neither names a recipient.
+	ApprovedRoute    string `json:"approved_route,omitempty"`
+	RecipientVersion string `json:"recipient_version,omitempty"`
+	// DeliveryWarning says why the outbox holds the watch's pages, and the
+	// next step. It is null while the pages can go out.
+	DeliveryWarning *DeliveryWarning `json:"delivery_warning"`
+}
+
+// DeliveryWarning says why the outbox holds pages and what the operator
+// does next.
+type DeliveryWarning struct {
+	// Code is recipients_changed, route_not_configured or
+	// no_recipient_version.
+	Code string `json:"code"`
+	Text string `json:"text"`
+	// HeldPages and HeldCaseFiles count the pages and case files that wait.
+	HeldPages     int `json:"held_pages"`
+	HeldCaseFiles int `json:"held_case_files"`
+}
+
+var warningReasons = map[string]string{
+	cases.WarningRecipientsChanged: "The recipients of route %s changed after the accepted test page, " +
+		"so the notifier refuses the pages of this watch.",
+	cases.WarningRouteNotConfigured: "Route %s is no longer in the notifier config, so the notifier refuses the pages of this watch.",
+	cases.WarningNoRecipientVersion: "The watch was enabled before Watchman recorded which recipients a test page reached, " +
+		"so it does not page.",
+}
+
+// deliveryWarning returns the fixed warning of w's hold code with the held
+// pages and case files, or nil for "".
+func deliveryWarning(w cases.Watch, code string, pages, caseFiles int) *DeliveryWarning {
+	if code == "" {
+		return nil
+	}
+	reason, ok := warningReasons[code]
+	if !ok {
+		reason = "The notifier refuses the pages of this watch: " + code + "."
+	} else if strings.Contains(reason, "%s") {
+		reason = fmt.Sprintf(reason, w.ApprovedRoute)
+	}
+	next := fmt.Sprintf("Send a new test page with nightwatch watch test %s, then enable the watch again with "+
+		"nightwatch watch enable %s. The waiting pages then go to the recipients of that test page.", w.WatchID(), w.WatchID())
+	if !w.Connected() {
+		next = "The watch is disconnected, so Watchman cancels what waits."
+	}
+	return &DeliveryWarning{Code: code, HeldPages: pages, HeldCaseFiles: caseFiles,
+		Text: reason + " " + heldText(pages, caseFiles) + " " + next}
+}
+
+// heldText says what waits in the outbox.
+func heldText(pages, caseFiles int) string {
+	var parts []string
+	if pages > 0 {
+		parts = append(parts, countText(pages, "page", "pages"))
+	}
+	if caseFiles > 0 {
+		parts = append(parts, countText(caseFiles, "case file", "case files"))
+	}
+	switch {
+	case len(parts) == 0:
+		return "New pages of this watch wait in the outbox."
+	case pages+caseFiles == 1:
+		return parts[0] + " waits in the outbox."
+	}
+	return strings.Join(parts, " and ") + " wait in the outbox."
+}
+
+func countText(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
 }
 
 // WatchCaseRef is one case of a watch. Matches leaves out the matches that
@@ -96,26 +174,29 @@ func optionalTime(t time.Time) *time.Time {
 
 func watchView(w cases.Watch) WatchView {
 	v := WatchView{
-		WatchID:         w.WatchID(),
-		Status:          watchStatus(w),
-		Source:          w.Rule.Source,
-		Service:         w.Rule.Service,
-		Environment:     w.Rule.Environment,
-		Operation:       w.Rule.Operation,
-		CredentialRef:   w.Rule.CredentialRef,
-		RouteOnly:       w.Rule.RouteOnly(),
-		Outcome:         string(observe.OutcomeSuccess),
-		MappingVersion:  w.MappingVersion,
-		AddedBy:         w.CreatedBy,
-		AddedAt:         w.CreatedAt,
-		TestPage:        w.TestPageID,
-		EnabledBy:       w.EnabledBy,
-		EnabledAt:       optionalTime(w.EnabledAt),
-		EnabledTestPage: w.EnabledTestPageID,
-		LastInScopeAt:   optionalTime(w.LastInScopeAt),
-		DisconnectedBy:  w.DisconnectedBy,
-		DisconnectedAt:  optionalTime(w.DisconnectedAt),
-		Conflicts:       w.Conflicts,
+		WatchID:          w.WatchID(),
+		Status:           watchStatus(w),
+		Source:           w.Rule.Source,
+		Service:          w.Rule.Service,
+		Environment:      w.Rule.Environment,
+		Operation:        w.Rule.Operation,
+		CredentialRef:    w.Rule.CredentialRef,
+		RouteOnly:        w.Rule.RouteOnly(),
+		Outcome:          string(observe.OutcomeSuccess),
+		MappingVersion:   w.MappingVersion,
+		AddedBy:          w.CreatedBy,
+		AddedAt:          w.CreatedAt,
+		TestPage:         w.TestPageID,
+		EnabledBy:        w.EnabledBy,
+		EnabledAt:        optionalTime(w.EnabledAt),
+		EnabledTestPage:  w.EnabledTestPageID,
+		LastInScopeAt:    optionalTime(w.LastInScopeAt),
+		DisconnectedBy:   w.DisconnectedBy,
+		DisconnectedAt:   optionalTime(w.DisconnectedAt),
+		Conflicts:        w.Conflicts,
+		ApprovedRoute:    w.ApprovedRoute,
+		RecipientVersion: w.ApprovedVersion,
+		DeliveryWarning:  deliveryWarning(w, w.DeliveryWarning(), w.PendingPages, w.PendingCaseFiles),
 	}
 	if c := w.OpenCase; c != nil {
 		ref := watchCaseRef(*c)
@@ -377,7 +458,7 @@ type WatchReceipt struct {
 	// Cases are the watch's cases, oldest first. They stay.
 	Cases []WatchCaseRef `json:"cases"`
 	// PendingPages counts the watch's pages that wait in the outbox. They
-	// still go out.
+	// still go out, unless the watch has a delivery warning.
 	PendingPages int `json:"pending_pages"`
 	// LateMatches counts the matches stored before the action that the
 	// evaluation had not read yet. The action recorded them first, in the
@@ -385,12 +466,19 @@ type WatchReceipt struct {
 	LateMatches int `json:"late_matches"`
 	// TestPage is the accepted test page that allowed enabling.
 	TestPage *TestPageResponse `json:"test_page,omitempty"`
+	// Released counts the pages and case files that wait in the outbox
+	// when an enabling records an approval. They go to its recipients.
+	Released int `json:"released"`
+	// Cancelled counts the held pages and case files that a disconnect
+	// cancelled, because no approval can release them any more.
+	Cancelled int `json:"cancelled"`
 }
 
 func watchReceipt(c cases.WatchChange, by string, at time.Time) WatchReceipt {
 	out := WatchReceipt{
 		Watch: watchView(c.Watch), PreviousMode: string(c.Previous), Changed: c.Changed, By: by, At: at,
-		Cases: []WatchCaseRef{}, PendingPages: c.PendingPages, LateMatches: c.LateMatches,
+		Cases: []WatchCaseRef{}, PendingPages: c.PendingPages, LateMatches: c.LateMatches, Released: c.Released,
+		Cancelled: c.Cancelled,
 	}
 	for _, wc := range c.Cases {
 		ref := watchCaseRef(wc)
@@ -419,7 +507,15 @@ func (w *Watchman) handleWatchMode(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := w.clock.Now()
-	c, err := w.store.SetWatchMode(r.Context(), id, mode, req.Actor, now)
+	var (
+		c   cases.WatchChange
+		err error
+	)
+	if mode == cases.WatchEnabled {
+		c, err = w.enableWatch(r.Context(), id, req.Actor, now)
+	} else {
+		c, err = w.store.SetWatchMode(r.Context(), id, mode, req.Actor, now)
+	}
 	if !w.watchError(rw, id, err) {
 		return
 	}
@@ -452,11 +548,54 @@ func (w *Watchman) handleDisconnectWatch(rw http.ResponseWriter, r *http.Request
 	writeJSON(rw, http.StatusOK, watchReceipt(c, by, at))
 }
 
+// staleTestPageError refuses an enabling whose test page the notifier no
+// longer confirms.
+type staleTestPageError struct {
+	testPage int64
+	stale    *notify.StaleApprovalError
+}
+
+func (e *staleTestPageError) Error() string {
+	if e.stale.Code == notify.CodeRouteNotConfigured {
+		return fmt.Sprintf("route %s of test page %d is no longer in the notifier config; send a new test page and enable again",
+			e.stale.Route, e.testPage)
+	}
+	return fmt.Sprintf("the recipients of route %s changed after test page %d, so the test page does not cover them; "+
+		"send a new test page and enable again", e.stale.Route, e.testPage)
+}
+
+// errApprovalUnchecked refuses an enabling when the notifier did not answer
+// the approval check.
+var errApprovalUnchecked = errors.New("the notifier did not confirm the tested recipients, so the watch stays as it was; try again")
+
+// enableWatch enables the watch with the approval of its latest test page,
+// after the notifier confirms that the page's recipients are still the
+// route's recipients. No transaction is open during the check.
+func (w *Watchman) enableWatch(ctx context.Context, id int64, actor string, now time.Time) (cases.WatchChange, error) {
+	a, err := w.store.WatchApproval(ctx, id)
+	if err != nil {
+		return cases.WatchChange{}, err
+	}
+	err = w.notifier.CheckApproval(ctx, notify.Approval{Route: a.Route, RecipientVersion: a.RecipientVersion})
+	var stale *notify.StaleApprovalError
+	switch {
+	case errors.As(err, &stale):
+		return cases.WatchChange{}, &staleTestPageError{testPage: a.TestPageID, stale: stale}
+	case err != nil:
+		w.log.Warn("approval check failed", "watch_id", cases.WatchID(id), "err", err)
+		return cases.WatchChange{}, errApprovalUnchecked
+	}
+	return w.store.EnableWatch(ctx, id, a, actor, now)
+}
+
 // watchError answers a failed watch action and returns false. It returns
 // true when err is nil. The store's messages name no credential or other
 // data from the observations.
 func (w *Watchman) watchError(rw http.ResponseWriter, id int64, err error) bool {
-	var exists *cases.WatchExistsError
+	var (
+		exists *cases.WatchExistsError
+		stale  *staleTestPageError
+	)
 	switch {
 	case err == nil:
 		return true
@@ -464,8 +603,10 @@ func (w *Watchman) watchError(rw http.ResponseWriter, id int64, err error) bool 
 		writeError(rw, http.StatusNotFound, "no such watch")
 	case errors.Is(err, cases.ErrWatchDisconnected):
 		writeError(rw, http.StatusConflict, "the watch is disconnected; add the watch file again to watch this rule")
-	case errors.Is(err, cases.ErrNoTestPage), errors.As(err, &exists):
+	case errors.Is(err, cases.ErrNoTestPage), errors.As(err, &exists), errors.As(err, &stale):
 		writeError(rw, http.StatusConflict, err.Error())
+	case errors.Is(err, errApprovalUnchecked):
+		writeError(rw, http.StatusServiceUnavailable, err.Error())
 	default:
 		w.log.Error("watch action", "watch_id", cases.WatchID(id), "err", err)
 		writeError(rw, http.StatusServiceUnavailable, "the watch action was not stored")

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -45,7 +46,7 @@ func TestTestPageRecordsReceiptWithoutCase(t *testing.T) {
 	h.w.deliverDue(ctx)
 
 	keys, msgs := h.notifier.calls()
-	if len(msgs) != 1 || msgs[0] != (notify.Message{Kind: notify.KindTest, DeliveryID: queued.DeliveryID}) {
+	if len(msgs) != 1 || !reflect.DeepEqual(msgs[0], notify.Message{Kind: notify.KindTest, DeliveryID: queued.DeliveryID}) {
 		t.Fatalf("notifier messages = %+v, want one test page with only its kind and ID", msgs)
 	}
 	if want := fmt.Sprintf("/test/%d/primary", queued.DeliveryID); len(keys) != 1 || !strings.HasSuffix(keys[0], want) {
@@ -57,7 +58,8 @@ func TestTestPageRecordsReceiptWithoutCase(t *testing.T) {
 	if status != http.StatusOK || json.Unmarshal([]byte(body), &got) != nil {
 		t.Fatalf("GET = %d %s", status, body)
 	}
-	want := TestPageResponse{DeliveryID: queued.DeliveryID, Status: "accepted", Provider: "slack", ProviderRef: "1766806920.000100", Attempts: 1}
+	want := TestPageResponse{DeliveryID: queued.DeliveryID, Status: "accepted", Provider: "slack", ProviderRef: "1766806920.000100",
+		Route: "slack", RecipientVersion: stubVersion, Attempts: 1}
 	if got != want {
 		t.Errorf("GET answer = %+v, want %+v", got, want)
 	}

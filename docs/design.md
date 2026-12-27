@@ -538,7 +538,7 @@ Watchman commits a critical page before inference. The dispatcher claims no job 
 > An integration exceeded its normal read volume. Investigation is running.  
 > The on-call engineer can open the private case for evidence.
 
-An accepted request proves provider acceptance only. A delivery timeout leaves the state uncertain, and Watchman retries with the same idempotency key. Each installation has one primary destination. Watchman's `GET /healthz` reports the age of the oldest pending page. An independent monitor that watches it from outside Fly.io is planned.
+An accepted request proves provider acceptance only. A delivery timeout leaves the state uncertain, and Watchman retries with the same idempotency key. Each installation has one primary route, which takes test pages, notices and the pages of the built-in alert rules. A watch pages through the route that its accepted test page reached, and only while the notifier reports the same recipient version for that route. The case file of a watch case follows that approval when the route is resend. Otherwise it goes to the Resend recipients, as for every other case. A message under an approval gets its own Resend idempotency key per recipient version, so a page that a new approval released never collides with an earlier attempt to the old recipients. Watchman's `GET /healthz` reports the age of the oldest pending page. An independent monitor that watches it from outside Fly.io is planned.
 
 ### Discovery and optional integrations
 
@@ -705,6 +705,7 @@ Every service authenticates every route except its health check. A bearer token 
 |---|---|---|
 | `POST /v1/deliver` | Watchman, with the Sprites token, a wake signature and an `Idempotency-Key` | 200 with the provider receipt |
 | `POST /v1/export` | Watchman, the same way | 200 with the provider receipt for the case file email |
+| `POST /v1/recipients/check` | Watchman, with the Sprites token and a wake signature, before it enables a watch and every 10 minutes for each enabled watch | 200 when a route's recipient version is still current |
 | `GET /healthz` | Anyone with Sprite access | 200 with each connector's state |
 
 **Evidence service** (`internal/evidence/server.go`, port 8080 on the private network)
@@ -721,7 +722,7 @@ Every service authenticates every route except its health check. A bearer token 
 | `GET /v1/health` | Watchman's token | 200 with the latest response receipt time and the scheduler's coverage time |
 | `GET /healthz` | Anyone who reaches the port | 200 while the process runs |
 
-A missing or wrong token gets 401. A grant that does not allow the call gets 403 with a `denied` envelope. Invalid fields get 422 on the evidence service and on operator actions. A resolved case refuses another action with 409. The notifier answers 409 while another request holds the same idempotency key. It answers 502 when the provider refuses, and 503 without a connected connector. Storage failure returns 503 before anything is acknowledged.
+A missing or wrong token gets 401. A grant that does not allow the call gets 403 with a `denied` envelope. Invalid fields get 422 on the evidence service and on operator actions. A resolved case refuses another action with 409. The notifier answers 409 while another request holds the same idempotency key. It also answers 409, with `recipients_changed` or `route_not_configured`, when a watch's page names a recipient version that its route no longer has, and then it sends nothing. It answers 502 when the provider refuses, and 503 without a connected connector. Storage failure returns 503 before anything is acknowledged.
 
 **Planned routes.** None of these exists: `POST /v1/releases` for trusted CI manifests, `POST /v1/incidents/{id}/replays` for release comparisons, and job claim and result routes. Today Watchman claims jobs in its own database, and the result returns on the wake request. So no Sprite needs a route back to Watchman.
 

@@ -12,6 +12,15 @@
 // order, and applies each exact-operation watch that an operator added.
 // One match opens or updates the watch's case. An enabled watch pages once
 // per case through the outbox, with no job and no model on the path.
+// Enabling approves the route and recipient version of the watch's
+// accepted test page, after the notifier confirms that the version is
+// still current. Every page of the watch names that approval, and so does
+// the case file of a watch case on route resend. When the notifier refuses
+// one because the recipients changed, it stays in the outbox and waits for
+// a new test page and enabling. At start and every 10 minutes Watchman asks
+// the notifier about each enabled watch's approval, so a change shows
+// before any match. Each new hold sends one notice with no case data
+// through the primary route.
 //
 // The dispatcher runs each job on the investigator Sprite. For each attempt
 // it registers the signal with the evidence service, mints a case grant,

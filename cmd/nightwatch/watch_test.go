@@ -80,6 +80,8 @@ func newWatchAPI(t *testing.T) *watchAPI {
 			last := at("03:41:52")
 			v := exportWatchView("enabled")
 			v.LastInScopeAt, v.OpenCase = &last, paused.OpenCase
+			v.DeliveryWarning = &watchman.DeliveryWarning{Code: "recipients_changed", HeldPages: 1,
+				Text: "The notifier refused a page. Send a new test page."}
 			json.NewEncoder(w).Encode(watchman.WatchList{
 				Watches: []watchman.WatchView{v, exportWatchView("disconnected")},
 				Rules: []watchman.RuleView{{Signal: "integration_read_surge", Paging: "pages at once", When: "500 or more"},
@@ -287,6 +289,7 @@ func TestWatchList(t *testing.T) {
 	wantLines(t, out,
 		"credential int_7f3a successfully calls "+exportOperation+" on fictionalco-api · production",
 		"NW-43, 47 matches", "2026-12-27 03:41 UTC", "none yet", "disconnected",
+		"Delivery warning for W-1: The notifier refused a page. Send a new test page.",
 		"Other alert rules that are on:", "integration_read_surge", "pages when the triage needs a person",
 		"Evaluation: the watches have read 860 of 861 stored observations.",
 		"Coverage: see nightwatch coverage.")
@@ -345,6 +348,41 @@ func TestWatchPauseAndDisconnectReceipts(t *testing.T) {
 		"Again      To watch this rule again, add its file again: nightwatch watch add FILE")
 	if strings.Contains(out, "Pending") {
 		t.Errorf("a receipt without pending pages names them:\n%s", out)
+	}
+}
+
+// The enable receipt says which recipients the consent covers and how many
+// held pages now go out. A pause receipt says that held pages wait.
+func TestWatchReceiptsNameRecipientApproval(t *testing.T) {
+	enabled := exportWatchView("enabled")
+	var out bytes.Buffer
+	printWatchReceipt(&out, watchman.WatchReceipt{Watch: enabled, PreviousMode: "enabled", Changed: true, By: "sara",
+		At: at("10:00:00"), Released: 1, TestPage: &watchman.TestPageResponse{DeliveryID: 12, Status: "accepted",
+			Provider: "resend", ProviderRef: "re_9", Route: "resend", RecipientVersion: "0123456789abcdef0123456789abcdef"}})
+	wantLines(t, out.String(), "Test page  12, accepted by resend (receipt re_9)",
+		"Recipients The ones that test page 12 reached on route resend. After a change of recipients, send a new test page and enable again.",
+		"Released   1 waiting page or case file now goes to these recipients.")
+
+	paused := exportWatchView("paused")
+	paused.DeliveryWarning = &watchman.DeliveryWarning{Code: "recipients_changed", HeldPages: 1, Text: "The notifier refused a page."}
+	out.Reset()
+	printWatchReceipt(&out, watchman.WatchReceipt{Watch: paused, PreviousMode: "enabled", Changed: true, By: "sara",
+		At: at("10:00:00"), PendingPages: 1})
+	wantLines(t, out.String(), "Warning    The notifier refused a page.",
+		"Pending    The outbox holds 1 page of this watch until a new test page and enabling.")
+	if strings.Contains(out.String(), "still sends") {
+		t.Errorf("the receipt says that a held page goes out:\n%s", out.String())
+	}
+
+	gone := exportWatchView("disconnected")
+	gone.DeliveryWarning = paused.DeliveryWarning
+	out.Reset()
+	printWatchReceipt(&out, watchman.WatchReceipt{Watch: gone, PreviousMode: "enabled", Changed: true, By: "sara",
+		At: at("10:05:00"), PendingPages: 1, Cancelled: 2})
+	wantLines(t, out.String(), "Pending    The outbox still sends 1 page of this watch.",
+		"Cancelled  2 pages and case files that waited for a new test page. A disconnected watch cannot get one.")
+	if strings.Contains(out.String(), "until a new test page and enabling") {
+		t.Errorf("the disconnect receipt asks for a new test page:\n%s", out.String())
 	}
 }
 

@@ -1,0 +1,228 @@
+package cases
+
+import (
+	"errors"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+// queueWatchPage stores one export by the vendor key and evaluates, so the
+// enabled export watch queues its page.
+func queueWatchPage(t *testing.T, s *Store) Delivery {
+	t.Helper()
+	record(t, s, completions("export", 1, export, vendorKey, 200, exportStart), exportStart.Add(time.Second))
+	evaluateAll(t, s, exportStart.Add(time.Second), 100)
+	pages := casePages(t, s)
+	if len(pages) != 1 || pages[0].Status != DeliveryPending {
+		t.Fatalf("pages = %+v, want one pending page", pages)
+	}
+	return pages[0]
+}
+
+func watchFromList(t *testing.T, s *Store, id int64) Watch {
+	t.Helper()
+	list, err := s.Watches(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range list {
+		if w.ID == id {
+			return w
+		}
+	}
+	t.Fatalf("no watch %s in the list", WatchID(id))
+	return Watch{}
+}
+
+func TestEnableNeedsRecipientVersion(t *testing.T) {
+	s := openStore(t, demo)
+	w := addWatch(t, s, exportRule)
+	_, tp, err := s.QueueWatchTestPage(ctx, w.ID, "jon", watchNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _, _ := s.ClaimDelivery(ctx, watchNow, time.Minute)
+	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "re_1"}, watchNow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tryEnable(s, w.ID, "jon", watchNow); !errors.Is(err, ErrNoTestPage) || !strings.Contains(err.Error(), "no recipient version") {
+		t.Errorf("enable with a receipt without version: %v", err)
+	}
+	if got, _ := s.Watch(ctx, w.ID); got.Mode != WatchObserveOnly || got.TestPageID != tp.ID || got.ApprovedVersion != "" {
+		t.Errorf("watch after the refusal = %+v", got)
+	}
+	if _, err := s.SetWatchMode(ctx, w.ID, WatchEnabled, "jon", watchNow); err == nil || !strings.Contains(err.Error(), "EnableWatch") {
+		t.Errorf("SetWatchMode(enabled) = %v, want a pointer to EnableWatch", err)
+	}
+}
+
+// Enabling records the approval, and every claim of a page of the watch
+// carries it. A page of no watch carries none.
+func TestEnableRecordsApproval(t *testing.T) {
+	s := openStore(t, demo)
+	w := addWatch(t, s, exportRule)
+	c := enableWatch(t, s, w)
+	if c.Watch.ApprovedRoute != "resend" || c.Watch.ApprovedVersion != testedVersion || c.Watch.ApprovalRefused != "" ||
+		c.TestPage == nil || c.TestPage.RecipientVersion != testedVersion {
+		t.Fatalf("enable = %+v", c)
+	}
+	queueWatchPage(t, s)
+	d, ok, err := s.ClaimDelivery(ctx, exportStart.Add(time.Second), time.Minute)
+	if err != nil || !ok || d.ApprovedRoute != "resend" || d.ApprovedVersion != testedVersion {
+		t.Errorf("claim = %+v, %v, %v; want the page with the approval", d, ok, err)
+	}
+	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "re_2", Route: "resend", RecipientVersion: testedVersion},
+		exportStart.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	pages := casePages(t, s)
+	if pages[0].Route != "resend" || pages[0].RecipientVersion != testedVersion {
+		t.Errorf("stored page = %+v, want the receipt's route and version", pages[0])
+	}
+
+	tp, err := s.QueueTestPage(ctx, exportStart.Add(3*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok, err = s.ClaimDelivery(ctx, exportStart.Add(3*time.Second), time.Minute)
+	if err != nil || !ok || d.ID != tp.ID || d.ApprovedRoute != "" || d.ApprovedVersion != "" {
+		t.Errorf("claim of a plain test page = %+v, %v, %v", d, ok, err)
+	}
+}
+
+// The notifier refuses a page because the recipients changed. The page
+// stays pending and the outbox holds it, also after a restart. A new
+// approval releases it, and it goes out once.
+func TestRefusedPageWaitsForNewApproval(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nightwatch.db")
+	s, err := Open(ctx, path, demo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := addWatch(t, s, exportRule)
+	enableWatch(t, s, w)
+	page := queueWatchPage(t, s)
+	at := exportStart.Add(time.Second)
+	d, ok, err := s.ClaimDelivery(ctx, at, time.Minute)
+	if err != nil || !ok || d.ID != page.ID {
+		t.Fatalf("claim = %+v, %v, %v", d, ok, err)
+	}
+	if err := s.HoldDelivery(ctx, d, WarningRecipientsChanged, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.HoldDelivery(ctx, d, WarningRecipientsChanged, at); !errors.Is(err, ErrNotPending) {
+		t.Errorf("a second hold of the same attempt = %v, want ErrNotPending", err)
+	}
+	n, ok, err := s.ClaimDelivery(ctx, at, time.Minute)
+	if err != nil || !ok || n.Kind != KindNotice || string(n.Payload) != `["W-1"]` || n.CaseID() != "" {
+		t.Fatalf("claim after the refusal = %+v, %v, %v; want the notice for W-1", n, ok, err)
+	}
+	if err := s.MarkAccepted(ctx, n, Receipt{Provider: "resend", ProviderRef: "re_n"}, at); err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(s *Store, when string) {
+		t.Helper()
+		pages := casePages(t, s)
+		if len(pages) != 1 || pages[0].Status != DeliveryPending || pages[0].Attempts != 0 ||
+			!strings.Contains(pages[0].LastError, "recipients_changed") {
+			t.Errorf("%s: pages = %+v, want one pending page with the refusal", when, pages)
+		}
+		if incs, err := s.Incidents(ctx); err != nil || len(incs) != 1 || incs[0].State != StateDetected {
+			t.Errorf("%s: incidents = %+v, %v", when, incs, err)
+		}
+		got := watchFromList(t, s, w.ID)
+		if got.ApprovalRefused != WarningRecipientsChanged || got.DeliveryWarning() != WarningRecipientsChanged || got.PendingPages != 1 {
+			t.Errorf("%s: watch = %+v, warning %q", when, got, got.DeliveryWarning())
+		}
+		if d, ok, err := s.ClaimDelivery(ctx, at.Add(time.Hour), time.Minute); err != nil || ok {
+			t.Errorf("%s: claim = %+v, %v, %v; want the page held", when, d, ok, err)
+		}
+	}
+	check(s, "after the refusal")
+	s.Close()
+	if s, err = Open(ctx, path, demo); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	check(s, "after a restart")
+
+	// A new test page reaches the new recipients, and enabling the enabled
+	// watch again approves them.
+	acceptTestPage(t, s, w, changedVersion)
+	c, err := tryEnable(s, w.ID, "sara", at.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Changed || c.Previous != WatchEnabled || c.Released != 1 || c.Watch.ApprovedVersion != changedVersion ||
+		c.Watch.ApprovalRefused != "" || c.Watch.EnabledBy != "sara" {
+		t.Errorf("enable again = %+v", c)
+	}
+	d, ok, err = s.ClaimDelivery(ctx, at.Add(time.Minute), time.Minute)
+	if err != nil || !ok || d.ID != page.ID || d.ApprovedVersion != changedVersion || d.Attempts != 1 {
+		t.Fatalf("claim after the new approval = %+v, %v, %v", d, ok, err)
+	}
+	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "re_3", Route: "resend", RecipientVersion: changedVersion},
+		at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok, err := s.ClaimDelivery(ctx, at.Add(time.Hour), time.Minute); err != nil || ok {
+		t.Errorf("claim after the page went out = %+v, %v, %v; want nothing", d, ok, err)
+	}
+	if again, err := tryEnable(s, w.ID, "sara", at.Add(time.Hour)); err != nil || again.Changed {
+		t.Errorf("enable with the same approval = %+v, %v; want no change", again, err)
+	}
+	if n := count(t, s, "deliveries WHERE kind = 'notice'"); n != 1 {
+		t.Errorf("notices = %d, want 1", n)
+	}
+}
+
+// A page claimed under an old approval comes back refused after the
+// operator approved new recipients. The refusal must not block the new
+// approval: the page goes out under it.
+func TestLateRefusalKeepsNewApproval(t *testing.T) {
+	s := openStore(t, demo)
+	w := addWatch(t, s, exportRule)
+	enableWatch(t, s, w)
+	queueWatchPage(t, s)
+	at := exportStart.Add(time.Second)
+	d, _, err := s.ClaimDelivery(ctx, at, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	acceptTestPage(t, s, w, changedVersion)
+	if c, err := tryEnable(s, w.ID, "sara", at); err != nil || c.Released != 1 {
+		t.Fatalf("enable again = %+v, %v; want the page in flight counted as released", c, err)
+	}
+	if err := s.HoldDelivery(ctx, d, WarningRecipientsChanged, at); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.Watch(ctx, w.ID); got.ApprovalRefused != "" || got.ApprovedVersion != changedVersion {
+		t.Errorf("watch = %+v, want the new approval without a refusal", got)
+	}
+	next, ok, err := s.ClaimDelivery(ctx, at, time.Minute)
+	if err != nil || !ok || next.ID != d.ID || next.ApprovedVersion != changedVersion {
+		t.Errorf("claim = %+v, %v, %v; want the page under the new approval", next, ok, err)
+	}
+}
+
+func TestHoldDeliveryNeedsApproval(t *testing.T) {
+	s := openStore(t, demo)
+	tp, err := s.QueueTestPage(ctx, watchNow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, _, _ := s.ClaimDelivery(ctx, watchNow, time.Minute)
+	if err := s.HoldDelivery(ctx, d, WarningRecipientsChanged, watchNow); err == nil {
+		t.Error("HoldDelivery held a test page")
+	}
+	d.Kind, d.ApprovedVersion = KindPage, testedVersion
+	if err := s.HoldDelivery(ctx, d, "not_in_channel", watchNow); err == nil {
+		t.Error("HoldDelivery took an unknown code")
+	}
+	if got, _, _ := s.TestPage(ctx, tp.ID); got.Attempts != 1 {
+		t.Errorf("test page attempts = %d, want 1", got.Attempts)
+	}
+}

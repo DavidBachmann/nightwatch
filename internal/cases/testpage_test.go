@@ -45,7 +45,7 @@ func TestTestPageGoesThroughTheOutbox(t *testing.T) {
 	if err != nil || !ok || d.ID != queued.ID || d.Kind != KindTest {
 		t.Fatalf("ClaimDelivery() = %+v, %v, %v; want the test page", d, ok, err)
 	}
-	if err := s.MarkAccepted(ctx, d, "resend", "re_123", now); err != nil {
+	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "re_123"}, now); err != nil {
 		t.Fatal(err)
 	}
 	got, ok, err := s.TestPage(ctx, d.ID)

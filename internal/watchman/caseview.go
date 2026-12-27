@@ -123,6 +123,10 @@ type CaseView struct {
 	// Watch is set for a case that a watch opened. It is null for any
 	// other case.
 	Watch *WatchCaseView `json:"watch"`
+	// DeliveryWarning says why the outbox holds a page of this case, and
+	// the next step. It is null while no page of the case waits for a new
+	// approval.
+	DeliveryWarning *DeliveryWarning `json:"delivery_warning"`
 }
 
 // WatchCaseView is the watch of a watch case and the matches that the
@@ -416,6 +420,19 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		}
 		if inc.State != cases.StateResolved {
 			v.NextStep = watchNextStep
+		}
+		pages, caseFiles := 0, 0
+		for _, d := range rec.Deliveries {
+			switch {
+			case d.Status != cases.DeliveryPending:
+			case d.Kind == cases.KindPage:
+				pages++
+			case d.Kind == cases.KindExport:
+				caseFiles++
+			}
+		}
+		if hold := wa.PageHold(); hold != "" && pages+caseFiles > 0 {
+			v.DeliveryWarning = deliveryWarning(*wa, hold, pages, caseFiles)
 		}
 	}
 	return v

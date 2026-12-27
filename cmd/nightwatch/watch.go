@@ -253,6 +253,11 @@ func runWatchList(args []string, stdout, stderr io.Writer) error {
 		if err := tw.Flush(); err != nil {
 			return err
 		}
+		for _, v := range list.Watches {
+			if dw := v.DeliveryWarning; dw != nil {
+				fmt.Fprintf(stdout, "\nDelivery warning for %s: %s\n", v.WatchID, dw.Text)
+			}
+		}
 	}
 	fmt.Fprintln(stdout, "\nOther alert rules that are on:")
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
@@ -337,6 +342,9 @@ func runWatchMode(name, mode string, args []string, stdout, stderr io.Writer) er
 	r, err := c.SetWatchMode(context.Background(), id, mode, *by)
 	if err != nil {
 		if mode == watchman.WatchStatusEnabled && strings.Contains(err.Error(), "test page") {
+			if strings.Contains(err.Error(), "send a new test page") {
+				return fmt.Errorf("watch enable: %w (commands: nightwatch watch test %s, then nightwatch watch enable %s)", err, id, id)
+			}
 			return fmt.Errorf("watch enable: %w; send one with nightwatch watch test %s and wait for the receipt", err, id)
 		}
 		return err
@@ -375,6 +383,9 @@ func printWatchReceipt(w io.Writer, r watchman.WatchReceipt) {
 		fmt.Fprintf(w, "%s is %s, by %s at %s.\n", v.WatchID, status, r.By, clockText(r.At))
 	}
 	labelLine(w, "When", v.RuleText())
+	if dw := v.DeliveryWarning; dw != nil {
+		labelLine(w, "Warning", dw.Text)
+	}
 	if r.LateMatches > 0 {
 		labelLine(w, "Late", fmt.Sprintf("%s stored before this change, recorded first in %s mode.",
 			plural(r.LateMatches, "match", "matches"), watchman.WatchStatusText(r.PreviousMode)))
@@ -385,6 +396,14 @@ func printWatchReceipt(w io.Writer, r watchman.WatchReceipt) {
 	case watchman.WatchStatusEnabled:
 		if tp := r.TestPage; tp != nil {
 			labelLine(w, "Test page", fmt.Sprintf("%d, accepted by %s (receipt %s)", tp.DeliveryID, tp.Provider, tp.ProviderRef))
+			labelLine(w, "Recipients", fmt.Sprintf("The ones that test page %d reached on route %s. "+
+				"After a change of recipients, send a new test page and enable again.", tp.DeliveryID, tp.Route))
+		}
+		switch {
+		case r.Released == 1:
+			labelLine(w, "Released", "1 waiting page or case file now goes to these recipients.")
+		case r.Released > 1:
+			labelLine(w, "Released", fmt.Sprintf("%d waiting pages and case files now go to these recipients.", r.Released))
 		}
 		labelLine(w, "Paging", "On. The first match of a case pages once. Later matches update the case and never page again.")
 	case watchman.WatchStatusObserveOnly:
@@ -408,8 +427,16 @@ func printWatchReceipt(w io.Writer, r watchman.WatchReceipt) {
 			}
 			labelLine(w, label, text)
 		}
-		if r.PendingPages > 0 {
+		switch {
+		case r.PendingPages > 0 && v.DeliveryWarning != nil && v.Status == watchman.WatchStatusPaused:
+			labelLine(w, "Pending", "The outbox holds "+plural(r.PendingPages, "page", "pages")+
+				" of this watch until a new test page and enabling.")
+		case r.PendingPages > 0:
 			labelLine(w, "Pending", "The outbox still sends "+plural(r.PendingPages, "page", "pages")+" of this watch.")
+		}
+		if r.Cancelled > 0 {
+			labelLine(w, "Cancelled", plural(r.Cancelled, "page or case file", "pages and case files")+
+				" that waited for a new test page. A disconnected watch cannot get one.")
 		}
 	}
 	switch v.Status {

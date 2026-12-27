@@ -2,6 +2,7 @@ package cases
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // legacyDatabase builds a database with the migrations up to version n
@@ -111,8 +113,8 @@ func checkUpgraded(t *testing.T, path, before string, watches int) {
 			t.Fatalf("open %d: %v", open+1, err)
 		}
 		var version int
-		if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 7 {
-			t.Errorf("open %d: version %d, %v; want 7", open+1, version, err)
+		if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 8 {
+			t.Errorf("open %d: version %d, %v; want 8", open+1, version, err)
 		}
 		if after := legacyRows(t, s.db); after != before {
 			t.Errorf("open %d: the case or its receipt changed:\nbefore %s\nafter  %s", open+1, before, after)
@@ -178,9 +180,84 @@ func TestUpgradeFromVersion6(t *testing.T) {
 	checkUpgraded(t, path, before, 1)
 }
 
+// A watch that an operator enabled before recipient versions existed has a
+// pending page. After the upgrade the outbox holds the page, the watch
+// shows why, and its old test page cannot enable it again. A new test page
+// and enabling release the page.
+func TestUpgradeHoldsWatchEnabledWithoutVersion(t *testing.T) {
+	path, db := legacyDatabase(t, 7)
+	at := formatTime(minute)
+	for _, q := range []string{
+		`INSERT INTO deliveries (id, incident_id, update_no, destination, status, severity, symptom, observed_at, case_link,
+			attempts, next_try, provider, provider_ref, created_at, updated_at, kind)
+			VALUES (1, NULL, 1, 'primary', 'accepted', '', 'Nightwatch test page. No incident.', ?, '', 1, ?, 'resend', 're_old',
+				?, ?, 'test')`,
+		`INSERT INTO watches (id, source, service, environment, operation, credential_ref, outcome, mapping_version, mode,
+			start_after, pages_after, created_by, created_at, test_page_id, enabled_test_page_id, enabled_by, enabled_at, updated_at)
+			VALUES (1, 'fictionalco-api', 'fictionalco-api', 'production', 'GET /v1/items/:id/export.csv', 'int_7f3a', 'success',
+				1, 'enabled', 0, 0, 'jon', ?, 1, 1, 'jon', ?, ?)`,
+		`INSERT INTO incidents (id, service, environment, integration_ref, credential_ref, signal, severity, state, first_seen,
+			last_seen, opened_at, updated_at, watch_id, watch_matches)
+			VALUES (42, 'fictionalco-api', 'production', '', 'int_7f3a', 'watch_match', 'critical', 'detected', ?, ?, ?, ?, 1, 1)`,
+		`INSERT INTO deliveries (id, incident_id, update_no, destination, status, severity, symptom, observed_at, case_link,
+			attempts, next_try, created_at, updated_at, kind)
+			VALUES (2, 42, 1, 'primary', 'pending', 'critical', 'Watch W-1: 1 match.', ?, 'https://x/NW-42', 0, ?, ?, ?, 'page')`,
+	} {
+		args := make([]any, strings.Count(q, "?"))
+		for i := range args {
+			args[i] = at
+		}
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+
+	s, err := Open(ctx, path, demo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	w := watchFromList(t, s, 1)
+	if w.Mode != WatchEnabled || w.ApprovedVersion != "" || w.DeliveryWarning() != WarningNoRecipientVersion || w.PendingPages != 1 {
+		t.Fatalf("upgraded watch = %+v, warning %q", w, w.DeliveryWarning())
+	}
+	if w.TestPageID != 1 || w.EnabledTestPageID != 1 {
+		t.Errorf("test pages of the upgraded watch = %d and %d, want 1 and 1: the copy of the outbox lost them",
+			w.TestPageID, w.EnabledTestPageID)
+	}
+	if d, ok, err := s.ClaimDelivery(ctx, minute.Add(time.Hour), time.Minute); err != nil || ok {
+		t.Fatalf("claim after the upgrade = %+v, %v, %v; want the page held", d, ok, err)
+	}
+	if _, err := tryEnable(s, 1, "jon", minute); !errors.Is(err, ErrNoTestPage) || !strings.Contains(err.Error(), "test page 1") {
+		t.Errorf("enable with the old test page: %v", err)
+	}
+
+	_, tp, err := s.QueueWatchTestPage(ctx, 1, "jon", minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, ok, err := s.ClaimDelivery(ctx, minute.Add(time.Hour), time.Minute)
+	if err != nil || !ok || d.ID != tp.ID {
+		t.Fatalf("claim = %+v, %v, %v; want the new test page, not the held page", d, ok, err)
+	}
+	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "re_new", Route: "resend", RecipientVersion: testedVersion},
+		minute.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	c, err := tryEnable(s, 1, "jon", minute.Add(time.Hour))
+	if err != nil || c.Released != 1 || c.Watch.ApprovedVersion != testedVersion {
+		t.Fatalf("enable with the new test page = %+v, %v", c, err)
+	}
+	d, ok, err = s.ClaimDelivery(ctx, minute.Add(time.Hour), time.Minute)
+	if err != nil || !ok || d.ID != 2 || d.ApprovedRoute != "resend" || d.ApprovedVersion != testedVersion {
+		t.Errorf("claim after the new approval = %+v, %v, %v; want the page with the approval", d, ok, err)
+	}
+}
+
 // TestVersionWithoutItsTables opens a database that an earlier draft
-// stamped with version 7 for its own tables. Migrations skip version 7, so
-// only the table check can refuse it.
+// stamped with version 7 for its own tables. Migrations skip version 7 and
+// apply version 8 on top, so only the table check can refuse it.
 func TestVersionWithoutItsTables(t *testing.T) {
 	path, db := legacyDatabase(t, 6)
 	if _, err := db.Exec("PRAGMA user_version = 7"); err != nil {
@@ -189,7 +266,7 @@ func TestVersionWithoutItsTables(t *testing.T) {
 	db.Close()
 	_, err := Open(ctx, path, demo)
 	if err == nil || !strings.Contains(err.Error(), "missing tables: feeds, feed_gaps") ||
-		!strings.Contains(err.Error(), "schema version 7") {
+		!strings.Contains(err.Error(), "schema version 8") {
 		t.Errorf("open a version 7 database without the feed tables: err = %v", err)
 	}
 }

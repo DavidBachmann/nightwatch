@@ -327,17 +327,22 @@ func (w *Watchman) handleResolve(rw http.ResponseWriter, r *http.Request) {
 }
 
 // TestPageResponse is the state of one test page. Status is pending,
-// accepted or failed, as in the page outbox.
+// accepted or failed, as in the page outbox. Route and RecipientVersion
+// name the notifier route that sent it and the private version of that
+// route's recipients, which enabling a watch approves.
 type TestPageResponse struct {
-	DeliveryID  int64  `json:"delivery_id"`
-	Status      string `json:"status"`
-	Provider    string `json:"provider,omitempty"`
-	ProviderRef string `json:"provider_ref,omitempty"`
-	Attempts    int    `json:"attempts"`
+	DeliveryID       int64  `json:"delivery_id"`
+	Status           string `json:"status"`
+	Provider         string `json:"provider,omitempty"`
+	ProviderRef      string `json:"provider_ref,omitempty"`
+	Route            string `json:"route,omitempty"`
+	RecipientVersion string `json:"recipient_version,omitempty"`
+	Attempts         int    `json:"attempts"`
 }
 
 func testPageResponse(d cases.Delivery) TestPageResponse {
-	return TestPageResponse{DeliveryID: d.ID, Status: string(d.Status), Provider: d.Provider, ProviderRef: d.ProviderRef, Attempts: d.Attempts}
+	return TestPageResponse{DeliveryID: d.ID, Status: string(d.Status), Provider: d.Provider, ProviderRef: d.ProviderRef,
+		Route: d.Route, RecipientVersion: d.RecipientVersion, Attempts: d.Attempts}
 }
 
 // handleTestPage queues a test page through the outbox. The page text is

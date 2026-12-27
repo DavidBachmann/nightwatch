@@ -277,7 +277,7 @@ func TestLastPage(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatalf("ClaimDelivery() = %v, %v", ok, err)
 		}
-		if err := s.MarkAccepted(ctx, d, "resend", "email-1", at.Add(time.Minute)); err != nil {
+		if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "email-1"}, at.Add(time.Minute)); err != nil {
 			t.Fatal(err)
 		}
 	}

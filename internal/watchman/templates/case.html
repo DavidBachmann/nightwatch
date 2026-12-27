@@ -23,6 +23,7 @@
 {{end}}</dl>
 {{if eq .Verification "rejected"}}<p class="warn">Watchman rejected the investigator's answer, because it does not match the evidence. This page shows the deterministic report, built from the evidence alone. Fields that failed: {{join .Problems ", "}}.</p>
 {{end}}{{with .Notice}}<p class="warn">{{.}}</p>
+{{end}}{{with .DeliveryWarning}}<p class="warn">{{.Text}}</p>
 {{end}}</section>
 {{with .Watch}}
 <h2>Watch</h2>

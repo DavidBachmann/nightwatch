@@ -34,8 +34,8 @@ type Config struct {
 	Primary string `json:"primary"`
 	// ProviderTimeout bounds one call through the gateway.
 	ProviderTimeout Duration `json:"provider_timeout"`
-	// StateDir holds the receipt and nonce files. It must be on the
-	// Sprite's disk, which keeps it while the Sprite sleeps.
+	// StateDir holds the receipt and nonce files and the recipient key. It
+	// must be on the Sprite's disk, which keeps it while the Sprite sleeps.
 	StateDir    string      `json:"state_dir"`
 	WakeSigning WakeSigning `json:"wake_signing"`
 	// A nil provider section means the provider is not used. POST

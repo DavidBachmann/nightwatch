@@ -29,6 +29,15 @@ type CoverageResponse struct {
 	// LastPage is the latest incident page in the outbox, or nil before
 	// the first one. Test pages and case file exports do not count.
 	LastPage *PageReport `json:"last_page"`
+	// DeliveryWarnings lists the watches whose pages the outbox holds, or
+	// would hold, until an operator approves their recipients again.
+	DeliveryWarnings []WatchDeliveryWarning `json:"delivery_warnings"`
+}
+
+// WatchDeliveryWarning is the delivery warning of one watch.
+type WatchDeliveryWarning struct {
+	WatchID string `json:"watch_id"`
+	DeliveryWarning
 }
 
 // PageReport is the outcome of one incident page. Status is pending,
@@ -116,13 +125,22 @@ func (w *Watchman) coverage(ctx context.Context) (CoverageResponse, error) {
 	if err != nil {
 		return CoverageResponse{}, err
 	}
-	resp := CoverageResponse{Feeds: []FeedCoverage{}}
+	resp := CoverageResponse{Feeds: []FeedCoverage{}, DeliveryWarnings: []WatchDeliveryWarning{}}
 	page, found, err := w.store.LastPage(ctx)
 	if err != nil {
 		return CoverageResponse{}, err
 	}
 	if found {
 		resp.LastPage = &PageReport{CaseID: page.CaseID, Status: string(page.Status), Attempts: page.Attempts, At: page.At}
+	}
+	watches, err := w.store.Watches(ctx)
+	if err != nil {
+		return CoverageResponse{}, err
+	}
+	for _, wa := range watches {
+		if dw := deliveryWarning(wa, wa.DeliveryWarning(), wa.PendingPages, wa.PendingCaseFiles); dw != nil {
+			resp.DeliveryWarnings = append(resp.DeliveryWarnings, WatchDeliveryWarning{WatchID: wa.WatchID(), DeliveryWarning: *dw})
+		}
 	}
 	byName := map[string]cases.FeedStatus{}
 	for _, st := range statuses {

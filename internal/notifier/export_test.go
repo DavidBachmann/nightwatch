@@ -129,7 +129,8 @@ func TestExportEmailsCaseFile(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d %v", status, resp)
 	}
-	wantResponse(t, resp, map[string]any{"status": "accepted", "provider": "resend", "provider_ref": emailID})
+	wantResponse(t, resp, map[string]any{"status": "accepted", "provider": "resend", "provider_ref": emailID,
+		"route": "resend", "recipient_version": h.svc.versions["resend"]})
 
 	calls := h.gateway.recorded()
 	if len(calls) != 1 || calls[0].path != "/v1/gateway/resend/conn_r/emails" {
@@ -174,7 +175,8 @@ func TestExportByEmailWhenPagesGoByEmail(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("export = %d %v", status, resp)
 	}
-	wantResponse(t, resp, map[string]any{"status": "accepted", "provider": "resend", "provider_ref": "e-2"})
+	wantResponse(t, resp, map[string]any{"status": "accepted", "provider": "resend", "provider_ref": "e-2",
+		"route": "resend", "recipient_version": h.svc.versions["resend"]})
 	calls := h.gateway.recorded()
 	if len(calls) != 2 {
 		t.Fatalf("gateway got %d requests, want a page and an export", len(calls))
@@ -351,7 +353,7 @@ func TestExportFromWatchmanClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Export() = %v\n%s", err, h.logs.String())
 	}
-	if receipt != (notify.Receipt{Provider: "resend", ProviderRef: emailID}) {
+	if receipt != (notify.Receipt{Provider: "resend", ProviderRef: emailID, Route: "resend", RecipientVersion: h.svc.versions["resend"]}) {
 		t.Errorf("receipt = %+v", receipt)
 	}
 	calls := h.gateway.recorded()

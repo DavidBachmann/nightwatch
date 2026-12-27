@@ -2,6 +2,7 @@ package watchman
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/rand/v2"
@@ -55,33 +56,42 @@ func (w *Watchman) deliverDue(ctx context.Context) {
 	}
 }
 
-// send sends a page, a test page, or the case file of an export for the
-// notifier to email. An export's ObservedAt is the time the case was
-// resolved.
+// send sends a page, a test page, a notice, or the case file of an export
+// for the notifier to email. An export's ObservedAt is the time the case was
+// resolved. A page and a case file name their approval when they have one.
 func (w *Watchman) send(ctx context.Context, d cases.Delivery) (notify.Receipt, error) {
 	switch d.Kind {
 	case cases.KindTest:
 		return w.notifier.Deliver(ctx, d.Key(), notify.Message{Kind: notify.KindTest, DeliveryID: d.ID})
+	case cases.KindNotice:
+		var ids []string
+		if err := json.Unmarshal(d.Payload, &ids); err != nil || len(ids) == 0 {
+			return notify.Receipt{}, fmt.Errorf("read the watch IDs of notice %s: %v", d.Key(), err)
+		}
+		shown := ids[:min(len(ids), notify.MaxNoticeWatches)]
+		return w.notifier.Deliver(ctx, d.Key(), notify.Message{Kind: notify.KindNotice, DeliveryID: d.ID,
+			WatchIDs: shown, MoreWatches: len(ids) - len(shown)})
 	case cases.KindExport:
 		file, err := w.exportPayload(ctx, d)
 		if err != nil {
 			return notify.Receipt{}, err
 		}
-		return w.notifier.Export(ctx, d.Key(), notify.Export{
-			CaseID:     d.CaseID(),
-			ResolvedAt: d.ObservedAt,
-			CaseLink:   d.CaseLink,
-			Content:    file,
-		})
+		e := notify.Export{CaseID: d.CaseID(), ResolvedAt: d.ObservedAt, CaseLink: d.CaseLink, Content: file}
+		if d.NamesApproval() {
+			e.Approval = notify.Approval{Route: d.ApprovedRoute, RecipientVersion: d.ApprovedVersion}
+		}
+		return w.notifier.Export(ctx, d.Key(), e)
 	}
 	return w.notifier.Deliver(ctx, d.Key(), notify.Message{
-		DeliveryID: d.ID,
-		CaseID:     d.CaseID(),
-		UpdateNo:   d.UpdateNo,
-		Severity:   string(d.Severity),
-		Symptom:    d.Symptom,
-		ObservedAt: d.ObservedAt,
-		CaseLink:   d.CaseLink,
+		DeliveryID:       d.ID,
+		CaseID:           d.CaseID(),
+		UpdateNo:         d.UpdateNo,
+		Severity:         string(d.Severity),
+		Symptom:          d.Symptom,
+		ObservedAt:       d.ObservedAt,
+		CaseLink:         d.CaseLink,
+		Route:            d.ApprovedRoute,
+		RecipientVersion: d.ApprovedVersion,
 	})
 }
 
@@ -129,16 +139,35 @@ func (w *Watchman) deliver(ctx context.Context, d cases.Delivery) {
 	attrs := []any{"case_id", d.CaseID(), "delivery_key", d.Key(), "attempt", d.Attempts}
 	noun := string(d.Kind)
 
-	var err error
+	var (
+		err   error
+		stale *notify.StaleApprovalError
+	)
 	switch {
 	case sendErr == nil:
-		if err = w.store.MarkAccepted(ctx, d, receipt.Provider, receipt.ProviderRef, now); err == nil {
-			w.log.Info(noun+" accepted by provider", append(attrs, "provider", receipt.Provider)...)
+		r := cases.Receipt{Provider: receipt.Provider, ProviderRef: receipt.ProviderRef, Route: receipt.Route,
+			RecipientVersion: receipt.RecipientVersion}
+		if err = w.store.MarkAccepted(ctx, d, r, now); err == nil {
+			w.log.Info(noun+" accepted by provider", append(attrs, "provider", receipt.Provider, "route", receipt.Route)...)
+			if cases.ApprovalUnchecked(d, r) {
+				// An older notifier ignores the approval and sends to its
+				// primary route, as after a rollback of the notifier.
+				w.log.Warn(noun+" receipt names no recipient version, so the notifier did not check the approval; "+
+					"update the notifier", attrs...)
+			}
 		}
 
 	case interrupted:
 		if err = w.store.ReleaseDelivery(ctx, d, sendErr.Error(), now); err == nil {
 			w.log.Warn(noun+" delivery interrupted by shutdown, attempt not counted", attrs...)
+		}
+
+	// The notifier sent nothing, and a retry would get the same answer. The
+	// delivery waits until an operator approves the current recipients.
+	case errors.As(sendErr, &stale) && d.NamesApproval():
+		if err = w.store.HoldDelivery(ctx, d, stale.Code, now); err == nil {
+			w.log.Warn(noun+" held: the notifier refused the approved recipients; send a new test page and enable the watch again",
+				append(attrs, "route", d.ApprovedRoute, "error_code", stale.Code)...)
 		}
 
 	case d.Attempts >= w.retry.maxAttempts:

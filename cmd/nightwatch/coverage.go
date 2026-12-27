@@ -28,6 +28,9 @@ func runCoverage(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "Last page: %s\n", pageText(resp.LastPage))
+	for _, dw := range resp.DeliveryWarnings {
+		fmt.Fprintf(stdout, "Delivery warning for %s: %s\n", dw.WatchID, dw.Text)
+	}
 	if len(resp.Feeds) == 0 {
 		fmt.Fprintln(stdout, "No live feed is paired. Watchman sees no application logs, so an empty case list proves nothing.")
 		return nil

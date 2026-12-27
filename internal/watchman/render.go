@@ -267,6 +267,9 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 	if v.EvidenceError != "" {
 		p("\nNote: %s\n", md(v.EvidenceError))
 	}
+	if dw := v.DeliveryWarning; dw != nil {
+		p("\nDelivery warning: %s\n", md(dw.Text))
+	}
 	if wa := v.Watch; wa != nil {
 		p("\n## Watch\n\n")
 		p("- **Watch:** %s, %s\n", md(wa.WatchID), md(WatchStatusText(wa.Status)))
@@ -433,6 +436,9 @@ func RenderTerminal(w io.Writer, v CaseView) {
 	}
 	if v.EvidenceError != "" {
 		block("Evidence", v.EvidenceError)
+	}
+	if dw := v.DeliveryWarning; dw != nil {
+		block("Delivery", dw.Text)
 	}
 	if v.Verification == "rejected" {
 		block("Check", "Watchman rejected the investigator's answer and shows the deterministic report.")

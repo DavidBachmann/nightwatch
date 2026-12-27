@@ -88,7 +88,8 @@ func TestDeliverPostsToSlack(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, response %v", status, resp)
 	}
-	wantResponse(t, resp, map[string]any{"status": "accepted", "provider": "slack", "provider_ref": slackTS})
+	wantResponse(t, resp, map[string]any{"status": "accepted", "provider": "slack", "provider_ref": slackTS,
+		"route": "slack", "recipient_version": h.svc.versions["slack"]})
 
 	calls := h.gateway.recorded()
 	if len(calls) != 1 {
@@ -456,7 +457,8 @@ func TestDeliverByEmail(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("status = %d %v", status, resp)
 	}
-	wantResponse(t, resp, map[string]any{"status": "accepted", "provider": "resend", "provider_ref": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c"})
+	wantResponse(t, resp, map[string]any{"status": "accepted", "provider": "resend", "provider_ref": "4ef9a417-02e9-4d39-ad75-9611e0fcc33c",
+		"route": "resend", "recipient_version": h.svc.versions["resend"]})
 	calls := h.gateway.recorded()
 	if len(calls) != 1 || calls[0].path != "/v1/gateway/resend/conn_r/emails" {
 		t.Fatalf("gateway calls = %+v", calls)
@@ -535,7 +537,7 @@ func TestDeliverFromWatchmanClient(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Deliver() = %v\n%s", err, h.logs.String())
 	}
-	if receipt != (notify.Receipt{Provider: "slack", ProviderRef: slackTS}) {
+	if receipt != (notify.Receipt{Provider: "slack", ProviderRef: slackTS, Route: "slack", RecipientVersion: h.svc.versions["slack"]}) {
 		t.Errorf("receipt = %+v", receipt)
 	}
 }
