@@ -24,8 +24,9 @@
 // zero. A window that holds the export's first or last observation is only
 // partly observed. A novelty claim needs at least three fully observed
 // prior windows, and an operation is new only when no credential used it in
-// them. A caller is new to a known operation only when every earlier
-// success on it names a credential and none names this one.
+// them. When no operation is new, the case leads with a credential that
+// the prior windows do not show on a known operation. It calls that caller
+// new only when every earlier success on the operation names a credential.
 //
 // The package must never claim more than the facts show. Without approval
 // evidence, authorization is unknown and no request counts as unapproved.

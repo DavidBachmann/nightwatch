@@ -394,10 +394,11 @@ func (b *builder) build(now time.Time) error {
 // headline picks what the case leads with: the focus, then an approved
 // watch rule that matched, then the newly observed operation with the most
 // successful completions, then the operation with the most successful
-// completions from a new caller. An operation is new only when no
-// credential used it in the observed prior windows. A caller is new only
-// when every earlier success on the operation names a credential and none
-// names this one.
+// completions from a caller that the prior windows do not show on it. An
+// operation is new only when no
+// credential used it in the observed prior windows. The case claims a new
+// caller only when every earlier success on the operation names a
+// credential and none names this one; otherwise it reports the split.
 func (b *builder) headline(ops []OperationCount) (HeadlineKind, Selector, error) {
 	c := b.c
 	if c.Focus != "" {
@@ -439,8 +440,11 @@ func (b *builder) headline(ops []OperationCount) (HeadlineKind, Selector, error)
 		if err != nil {
 			return "", Selector{}, err
 		}
-		if h.newCaller() {
+		switch {
+		case h.newCaller():
 			return HeadlineNewCaller, op.Selector(c.Window), nil
+		case h.change():
+			return HeadlineCallerChange, op.Selector(c.Window), nil
 		}
 	}
 	return HeadlineObservedCounts, Selector{Window: c.Window}, nil
@@ -453,9 +457,15 @@ type callerHistory struct {
 	opPrior, credPrior, unidentified int64
 }
 
-// newCaller reports whether the history supports a new-caller claim.
+// change reports whether other callers used the operation in the prior
+// windows and no success there names this credential.
+func (h callerHistory) change() bool { return h.opPrior > 0 && h.credPrior == 0 }
+
+// newCaller reports whether the history supports a new-caller claim: the
+// change, with every earlier success naming a credential and enough prior
+// windows fully observed.
 func (h callerHistory) newCaller() bool {
-	return h.full >= MinPriorWindows && h.opPrior > 0 && h.credPrior == 0 && h.unidentified == 0
+	return h.change() && h.unidentified == 0 && h.full >= MinPriorWindows
 }
 
 func (b *builder) callers(op OperationCount) (callerHistory, error) {

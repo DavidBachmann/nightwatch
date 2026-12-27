@@ -22,6 +22,12 @@ const (
 	// completion of a known operation, and every earlier success on it names
 	// another credential.
 	HeadlineNewCaller HeadlineKind = "new_caller"
+	// HeadlineCallerChange: one named credential made every successful
+	// completion of a known operation and none of the earlier successes
+	// that name a credential, but the evidence cannot support a new-caller
+	// claim: some earlier success names no credential, or too few prior
+	// windows are fully observed.
+	HeadlineCallerChange HeadlineKind = "caller_change"
 	// HeadlineObservedCounts: nothing above applies, so the case leads with
 	// the window's counts and makes no novelty claim.
 	HeadlineObservedCounts HeadlineKind = "observed_counts"
@@ -568,6 +574,13 @@ func headlineText(r *reader, c *Case) string {
 		return "No date in this export has " + manyOf(n.Unit) + " for " + op + ". Check the operation name."
 	case n.int() == 0:
 		return "The window holds no successful " + manyOf(n.Unit) + " for " + op + "."
+	case c.Headline.Kind == HeadlineCallerChange:
+		verb := "come"
+		if n.int() == 1 {
+			verb = "comes"
+		}
+		return fmt.Sprintf("%s for %s %s from credential %s, which the observed prior windows do not show for this operation.",
+			successful, op, verb, r.selector(head).Credential)
 	case c.Headline.Kind == HeadlineNewCaller && newCallerHeadline(r):
 		verb := "come"
 		if n.int() == 1 {
@@ -614,7 +627,8 @@ func findingText(r *reader, c *Case, f Finding) string {
 		if unidentified.int() > 0 {
 			return out + " So this case does not claim that credential " + cred + " is new to this operation."
 		}
-		return out + " " + noNoveltyText(r)
+		return out + " Too few prior windows are fully observed, so this case does not claim that credential " +
+			cred + " is new to this operation."
 	case TemplateTenants:
 		n := r.fact(f.Subset, MetricSuccessful)
 		t := r.fact(f.Subset, MetricDistinctTenants)

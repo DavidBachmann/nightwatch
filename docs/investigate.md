@@ -26,7 +26,7 @@ The first answer takes three questions:
 2. **Which window?** Press Enter for the latest day in the file, or type a date and times, such as `2026-12-28 03:30-04:00`. Times are UTC unless you pass `-local`. Nightwatch never uses your computer's date.
 3. **Compare routes locally?** Nightwatch builds the case.
 
-A case leads with the strongest observed fact: your `-focus`, or an operation that is new in the window. It compares the window with the same clock interval on the seven earlier dates in the file. A date without observations is unknown, not zero. A window that the file covers only in part is marked so. With fewer than three fully observed earlier dates, the case makes no novelty claim.
+A case leads with the strongest observed fact: your `-focus`, or an operation that is new in the window. Next, it leads with a credential that the earlier dates do not show on a known operation. It calls that credential new only when every earlier success on the operation names a credential. It compares the window with the same clock interval on the seven earlier dates in the file. A date without observations is unknown, not zero. A window that the file covers only in part is marked so. With fewer than three fully observed earlier dates, the case makes no novelty claim.
 
 After the case, Nightwatch lists the operations in the window with their counts. Type a number to lead the case with one of them, for example the export that you want to check, even when the file holds no earlier days. Nightwatch investigates the same checked data again, so you retype nothing and approve nothing twice. Then it offers two actions: save the private request list, or preview the watch for this operation. The watch preview can save the rule and its mapping together.
 

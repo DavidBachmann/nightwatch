@@ -83,43 +83,44 @@ func TestCountsFollowTheIdentityRule(t *testing.T) {
 }
 
 // An operation that other credentials used before is not new, however new
-// its caller is. A new caller is claimed only when every earlier success on
-// the operation names a credential, and then the case finds it without a
-// focus.
-func TestNewCallerNeedsCompleteIdentity(t *testing.T) {
+// its caller is. The automatic path surfaces a caller that the prior
+// windows do not show on an operation. It claims a new caller only when
+// every earlier success on the operation names a credential.
+func TestCallerChangeWithoutAFocus(t *testing.T) {
+	const op, usual, newcomer = "GET /v1/fictionalco/guests/export.csv", "fictionalco_sync", "fictionalco_partner"
 	var history []night
 	for day := 13; day <= 19; day++ {
-		history = append(history, night{day, map[string]int{"GET /x": 20}})
+		history = append(history, night{day, map[string]int{op: 20}})
 	}
+	split := "The 7 observed prior windows show 0 from credential " + newcomer + ", 139 from other credentials " +
+		"and 1 with no credential. So this case does not claim that credential " + newcomer + " is new to this operation."
+	claim := "Credential " + newcomer + " is new to this operation. The 7 observed prior windows show none from it " +
+		"and 140 from other credentials. Every earlier success names a credential."
 	for _, tc := range []struct {
 		name     string
 		missing  bool
-		auto     HeadlineKind
-		findings []string
+		kind     HeadlineKind
+		headline string
+		want     []string
 		absent   []string
 	}{
-		{"complete identity", false, HeadlineNewCaller, []string{
-			"The logs show 5 successful requests for GET /x from credential b between",
-			"The 7 observed prior windows show 140 for this operation from any credential.",
-			"Credential b is new to this operation. The 7 observed prior windows show none from it and 140 from other credentials. " +
-				"Every earlier success names a credential.",
-			"S2: GET /x, credential b",
-			"S3: GET /x, any credential",
-		}, []string{"with no credential"}},
-		{"one earlier credential missing", true, HeadlineObservedCounts, []string{
-			"The logs show 5 successful requests for GET /x from credential b between",
-			"The 7 observed prior windows show 140 for this operation from any credential.",
-			"The 7 observed prior windows show 0 from credential b, 139 from other credentials and 1 with no credential. " +
-				"So this case does not claim that credential b is new to this operation.",
-		}, []string{"Credential b is new to this operation.", "come from credential b"}},
+		{"one earlier credential missing", true, HeadlineCallerChange,
+			"5 successful requests for " + op + " come from credential " + newcomer +
+				", which the observed prior windows do not show for this operation.",
+			[]string{"The logs show 5 successful requests for " + op + " from credential " + newcomer + " between", split},
+			[]string{"Credential " + newcomer + " is new", "which is new to this operation"}},
+		{"complete identity", false, HeadlineNewCaller,
+			"5 successful requests for " + op + " come from credential " + newcomer + ", which is new to this operation.",
+			[]string{"The logs show 5 successful requests for " + op + " from credential " + newcomer + " between", claim},
+			[]string{"with no credential"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
-			obs := append(smallObservations(history, "a"), smallObservations([]night{{20, map[string]int{"GET /x": 5}}}, "b")...)
+			obs := append(smallObservations(history, usual), smallObservations([]night{{20, map[string]int{op: 5}}}, newcomer)...)
 			if tc.missing {
 				for i := range obs {
-					if obs[i].Operation == "GET /x" && obs[i].Time.Day() == 16 {
+					if obs[i].Operation == op && obs[i].Time.Day() == 16 {
 						obs[i].CredentialRef = ""
 						break
 					}
@@ -130,74 +131,111 @@ func TestNewCallerNeedsCompleteIdentity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			auto, err := s.Investigate(ctx, snap, Question{Window: smallWindow})
-			if err != nil {
-				t.Fatal(err)
-			}
-			c, err := s.Investigate(ctx, snap, Question{Window: smallWindow, Focus: "GET /x"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, cs := range []*Case{auto, c} {
-				if err := s.Verify(ctx, cs); err != nil {
+			for _, focus := range []string{"", op} {
+				c, err := s.Investigate(ctx, snap, Question{Window: smallWindow, Focus: focus})
+				if err != nil {
 					t.Fatal(err)
 				}
-			}
-			if auto.Headline.Kind != tc.auto {
-				t.Errorf("automatic headline = %+v, want %s", auto.Headline, tc.auto)
-			}
-			head, _ := c.subset(c.Headline.Subset)
-			op, _ := c.subset(c.Headline.Operation)
-			if c.Headline.Novel || head.Selector.Credential != "b" || op.Selector.Credential != "" || op.Ref == head.Ref {
-				t.Errorf("headline = %+v, subsets %+v and %+v", c.Headline, head.Selector, op.Selector)
-			}
-			text, err := c.Text()
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, want := range tc.findings {
-				if !strings.Contains(text, want) {
-					t.Errorf("text lacks %q:\n%s", want, text)
+				if err := s.Verify(ctx, c); err != nil {
+					t.Fatal(err)
 				}
-			}
-			for _, word := range tc.absent {
-				if strings.Contains(text, word) {
-					t.Errorf("text says %q:\n%s", word, text)
+				head, _ := c.subset(c.Headline.Subset)
+				opSub, _ := c.subset(c.Headline.Operation)
+				if c.Headline.Novel || head.Selector.Credential != newcomer || opSub.Selector.Credential != "" || opSub.Ref == head.Ref {
+					t.Errorf("focus %q: headline = %+v, subsets %+v and %+v", focus, c.Headline, head.Selector, opSub.Selector)
 				}
-			}
+				text, err := c.Text()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if focus == "" {
+					if c.Headline.Kind != tc.kind || !strings.HasPrefix(text, tc.headline+"\n") {
+						t.Errorf("automatic headline = %s:\n%s", c.Headline.Kind, text)
+					}
+				}
+				answer, _, _ := strings.Cut(text, strings.Repeat("-", 72))
+				for _, want := range tc.want {
+					if !strings.Contains(answer, want) {
+						t.Errorf("focus %q: answer lacks %q:\n%s", focus, want, answer)
+					}
+				}
+				for _, word := range tc.absent {
+					if strings.Contains(text, word) {
+						t.Errorf("focus %q: text says %q:\n%s", focus, word, text)
+					}
+				}
 
-			// A case that claims a new caller against the facts fails.
-			claim := clone(c)
-			for i, f := range claim.Findings {
-				if f.Template == TemplateEarlierCallers {
-					claim.Findings[i].Template = TemplateNewCredential
+				// A case that claims a new caller against the facts fails.
+				swapped := clone(c)
+				for i, f := range swapped.Findings {
+					switch f.Template {
+					case TemplateEarlierCallers:
+						swapped.Findings[i].Template = TemplateNewCredential
+					case TemplateNewCredential:
+						swapped.Findings[i].Template = TemplateEarlierCallers
+					}
 				}
-				if f.Template == TemplateNewCredential {
-					claim.Findings[i].Template = TemplateEarlierCallers
+				if err := s.Verify(ctx, swapped); err == nil || !strings.Contains(err.Error(), "do not follow from the facts") {
+					t.Errorf("focus %q: err = %v, want the swapped caller finding rejected", focus, err)
 				}
-			}
-			if err := s.Verify(ctx, claim); err == nil || !strings.Contains(err.Error(), "do not follow from the facts") {
-				t.Errorf("err = %v, want the swapped caller finding rejected", err)
+				if focus == "" {
+					relabeled := clone(c)
+					relabeled.Headline.Kind = HeadlineNewCaller
+					if tc.kind == HeadlineNewCaller {
+						relabeled.Headline.Kind = HeadlineCallerChange
+					}
+					if err := s.Verify(ctx, relabeled); err == nil || !strings.Contains(err.Error(), "headline kind is") {
+						t.Errorf("err = %v, want the relabeled headline rejected", err)
+					}
+				}
 			}
 		})
 	}
 
-	// Without a focus, the complete run leads with the new caller.
-	obs := append(smallObservations(history, "a"), smallObservations([]night{{20, map[string]int{"GET /x": 5}}}, "b")...)
+	// With the claim, the briefing says the credential is newly seen; without
+	// it, the briefing compares the operation only.
+	for missing, want := range map[bool]string{
+		false: "From 12:00 to 12:01 UTC, our logs show 5 successful requests for " + op + " from a newly seen credential.",
+		true:  "From 12:00 to 12:01 UTC, our logs show 5 successful requests for " + op + ", and 140 at this time on 7 earlier days.",
+	} {
+		obs := append(smallObservations(history, usual), smallObservations([]night{{20, map[string]int{op: 5}}}, newcomer)...)
+		if missing {
+			for i := range obs {
+				if obs[i].Operation == op && obs[i].Time.Day() == 16 {
+					obs[i].CredentialRef = ""
+					break
+				}
+			}
+		}
+		c := investigate(t, newStore(t), obs, Question{Window: smallWindow})
+		brief, err := c.Briefing()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(brief, want) {
+			t.Errorf("missing %t: briefing = %s", missing, brief)
+		}
+	}
+}
+
+// With fewer than three fully observed prior windows, the case still shows
+// a caller that the prior windows do not show, and makes no claim.
+func TestCallerChangeWithShortHistory(t *testing.T) {
+	t.Parallel()
+	const op = "GET /v1/fictionalco/guests/export.csv"
+	obs := append(smallObservations([]night{{18, map[string]int{op: 20}}, {19, map[string]int{op: 20}}}, "fictionalco_sync"),
+		smallObservations([]night{{20, map[string]int{op: 5}}}, "fictionalco_partner")...)
 	c := investigate(t, newStore(t), obs, Question{Window: smallWindow})
+	if c.Headline.Kind != HeadlineCallerChange {
+		t.Fatalf("headline = %+v", c.Headline)
+	}
 	text, err := c.Text()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "5 successful requests for GET /x come from credential b, which is new to this operation.\n"; !strings.HasPrefix(text, want) {
-		t.Errorf("text does not start with %q:\n%s", want, text)
-	}
-	brief, err := c.Briefing()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.HasPrefix(brief, "From 12:00 to 12:01 UTC, our logs show 5 successful requests for GET /x from a newly seen credential.") {
-		t.Errorf("briefing = %s", brief)
+	if want := "The 2 observed prior windows show 0 from credential fictionalco_partner, 40 from other credentials and 0 with no credential. " +
+		"Too few prior windows are fully observed, so this case does not claim that credential fictionalco_partner is new to this operation."; !strings.Contains(text, want) {
+		t.Errorf("text lacks %q:\n%s", want, text)
 	}
 }
 

@@ -629,10 +629,10 @@ func (v *verifier) checkHeadline() {
 				full++
 			}
 		}
-		if full < MinPriorWindows {
-			break
-		}
 		for _, op := range ops {
+			if full < MinPriorWindows {
+				break
+			}
 			var prior int64
 			for k := 1; k <= PriorDays; k++ {
 				prior += goStats(v.obs[k], Selector{Window: v.windows[k], Operation: op.Operation}).successes
@@ -664,8 +664,11 @@ func (v *verifier) checkHeadline() {
 					}
 				}
 			}
-			if opPrior > 0 && credPrior == 0 && unidentified == 0 {
-				kind, sel = HeadlineNewCaller, op.Selector(c.Window)
+			if opPrior > 0 && credPrior == 0 {
+				kind, sel = HeadlineCallerChange, op.Selector(c.Window)
+				if unidentified == 0 && full >= MinPriorWindows {
+					kind = HeadlineNewCaller
+				}
 				break
 			}
 		}
