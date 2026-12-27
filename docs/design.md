@@ -621,7 +621,7 @@ The operator must account for provider retention, backup copies and legal holds.
 
 ## 11. Operator interface
 
-The operator uses the `nightwatch` CLI and a read-only case page. Both reach Watchman's private operator listener, port 8081, through `fly proxy`. The CLI reads `NIGHTWATCH_URL` (default `http://localhost:8081`) and the operator token in `NIGHTWATCH_TOKEN`.
+The operator uses the `nightwatch` CLI and a read-only case page. Both reach Watchman's private operator listener, port 8081, through `fly proxy 18081:8081`. The CLI reads `NIGHTWATCH_URL` (default `http://localhost:18081`) and the operator token in `NIGHTWATCH_TOKEN`.
 
 ```sh
 nightwatch setup                     # guided install in a Fly.io organization

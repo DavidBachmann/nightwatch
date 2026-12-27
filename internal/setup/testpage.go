@@ -42,7 +42,7 @@ type TestPage struct {
 // TestPageClient calls the test page route with the operator token.
 type TestPageClient struct {
 	HTTP *http.Client
-	// Base is the operator API, such as http://localhost:8081 behind fly
+	// Base is the operator API, such as http://localhost:18081 behind fly
 	// proxy.
 	Base  string
 	Token string

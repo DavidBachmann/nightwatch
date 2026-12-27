@@ -32,7 +32,7 @@ commands:
   doctor        check that a role reaches only what it should: doctor -role NAME
   version       print the version
 
-operator commands (NIGHTWATCH_URL, default http://localhost:8081, and NIGHTWATCH_TOKEN):
+operator commands (NIGHTWATCH_URL, default http://localhost:18081, and NIGHTWATCH_TOKEN):
   incidents     list the incidents
   inspect       show one case: inspect NW-42 [-json|-markdown|-ocsf]
   acknowledge   record that you have seen a case: acknowledge NW-42

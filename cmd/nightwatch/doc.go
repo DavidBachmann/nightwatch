@@ -20,7 +20,7 @@
 // on Sprites, and Watchman wakes them with signed requests.
 //
 // The operator commands talk to Watchman's operator API, at NIGHTWATCH_URL
-// (default http://localhost:8081) with the token in NIGHTWATCH_TOKEN:
+// (default http://localhost:18081) with the token in NIGHTWATCH_TOKEN:
 //
 //	nightwatch incidents
 //	nightwatch inspect NW-42 [-json|-markdown|-ocsf]

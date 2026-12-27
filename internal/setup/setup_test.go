@@ -120,7 +120,8 @@ func TestFullRunThenNoOp(t *testing.T) {
 		"https://fly.io/dashboard/personal/sprites/connectors/new?type=resend&sprite=nightwatch-notifier",
 		"Expected monthly cost",
 		"4 always-on Fly Machines",
-		"fly proxy 8081 -a nightwatch-watchman",
+		"fly proxy 18081:8081 -a nightwatch-watchman",
+		"Then open http://localhost:18081/cases.",
 		filepath.Join(h.config, "nightwatch", "nightwatch.operator-token"),
 		"NIGHTWATCH_APP_PREFIX=nightwatch scripts/demo-attack.sh",
 	} {
@@ -757,7 +758,7 @@ func TestPrefixNamesEverything(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.config, "nightwatch", "acme.operator-token")); err != nil {
 		t.Errorf("no acme operator token file: %v", err)
 	}
-	for _, want := range []string{"fly proxy 8081 -a acme-watchman", "NIGHTWATCH_APP_PREFIX=acme scripts/demo-attack.sh"} {
+	for _, want := range []string{"fly proxy 18081:8081 -a acme-watchman", "NIGHTWATCH_APP_PREFIX=acme scripts/demo-attack.sh"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q", want)
 		}

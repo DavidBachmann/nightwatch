@@ -26,7 +26,7 @@ type OperatorClient struct {
 }
 
 // NewOperatorClient returns a client for the operator API at baseURL, such
-// as http://localhost:8081 behind fly proxy.
+// as http://localhost:18081 behind fly proxy.
 func NewOperatorClient(baseURL, token string) (*OperatorClient, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {

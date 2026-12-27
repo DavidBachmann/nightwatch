@@ -28,17 +28,19 @@ const (
 
 const (
 	region = "iad"
-	// caseLinkBase is the operator view behind fly proxy 8081, so a case
-	// link carries no credential and opens only for someone who can reach
-	// the Watchman app.
-	caseLinkBase  = "http://localhost:8081/cases"
-	operatorPort  = 8081
-	servicePort   = 8080
-	spriteHome    = "/home/sprite/nightwatch"
-	watchmanBin   = "/usr/local/bin/nightwatch"
-	volumeSizeGB  = 1
-	tokenTTL      = 365 * 24 * 60 * 60
-	maxPrefixSize = 40
+	// caseLinkBase is the operator view behind fly proxy 18081:8081, so a
+	// case link carries no credential and opens only for someone who can
+	// reach the Watchman app. The local port is not 8081, because React
+	// Native's Metro dev server uses 8081 by default.
+	caseLinkBase      = "http://localhost:18081/cases"
+	localOperatorPort = 18081
+	operatorPort      = 8081
+	servicePort       = 8080
+	spriteHome        = "/home/sprite/nightwatch"
+	watchmanBin       = "/usr/local/bin/nightwatch"
+	volumeSizeGB      = 1
+	tokenTTL          = 365 * 24 * 60 * 60
+	maxPrefixSize     = 40
 )
 
 var (

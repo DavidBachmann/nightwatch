@@ -138,7 +138,7 @@ Each config starts from your `deploy/<role>.json`, or else from the example. Git
 | --- | --- |
 | The Sprite URLs, from the Sprites API | Watchman `notifier.url` and `investigator.url` |
 | The wake key ID and public key | `wake_signing` in Watchman, the investigator and the notifier |
-| `http://localhost:8081/cases` | Watchman `notifier.case_link_base`, notifier `case_link_base` |
+| `http://localhost:18081/cases` | Watchman `notifier.case_link_base`, notifier `case_link_base` |
 | `http://<prefix>-evidence.internal:8080` | Investigator `evidence_base_url`; `evidence.url` of Watchman, the demo API and the sync job |
 | `http://<prefix>-watchman.internal:8080` | Demo API `watchman.url` |
 | `https://<prefix>-demo.fly.dev` | Sync job `target_url` |
@@ -150,10 +150,10 @@ Each config starts from your `deploy/<role>.json`, or else from the example. Git
 
 ## Send a test page later
 
-`fly proxy` keeps running, so start it in its own terminal:
+`fly proxy` keeps running, so start it in its own terminal. It forwards local port 18081 to Watchman's operator port, 8081. The local port is not 8081, because React Native's Metro dev server uses that port by default.
 
 ```sh
-fly proxy 8081 -a nightwatch-watchman
+fly proxy 18081:8081 -a nightwatch-watchman
 ```
 
 Then, in a second terminal:
@@ -163,7 +163,7 @@ export NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/nig
 nightwatch test-page
 ```
 
-`nightwatch test-page` prints the sender and recipients from `deploy/generated/notifier.json` (or the file in `-notifier-config`). Then it asks Watchman for one test page through the notifier's primary route and waits for the delivery receipt. It reads `NIGHTWATCH_URL` (default `http://localhost:8081`) and `NIGHTWATCH_TOKEN`. While one test page is pending, a second request returns that page instead of sending another.
+`nightwatch test-page` prints the sender and recipients from `deploy/generated/notifier.json` (or the file in `-notifier-config`). Then it asks Watchman for one test page through the notifier's primary route and waits for the delivery receipt. It reads `NIGHTWATCH_URL` (default `http://localhost:18081`) and `NIGHTWATCH_TOKEN`. While one test page is pending, a second request returns that page instead of sending another.
 
 ## Run the demo
 
@@ -188,10 +188,10 @@ Resolve the attack case before the control run, as an operator would, for exampl
 Start the proxy in its own terminal, and leave it running:
 
 ```sh
-fly proxy 8081 -a nightwatch-watchman
+fly proxy 18081:8081 -a nightwatch-watchman
 ```
 
-Open `http://localhost:8081/cases`. The browser asks for a login: type any user name, and the operator token as the password. The token is in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`. The links in the email pages point to the same address, so they work only while the proxy runs on your computer.
+Open `http://localhost:18081/cases`. The browser asks for a login: type any user name, and the operator token as the password. The token is in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`. The links in the email pages point to the same address, so they work only while the proxy runs on your computer.
 
 The `nightwatch` CLI reads the same token. Set it without printing it:
 

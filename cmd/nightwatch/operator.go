@@ -18,8 +18,8 @@ import (
 )
 
 // defaultOperatorURL is Watchman's operator listener behind
-// fly proxy 8081 -a nightwatch-watchman.
-const defaultOperatorURL = "http://localhost:8081"
+// fly proxy 18081:8081 -a nightwatch-watchman.
+const defaultOperatorURL = "http://localhost:18081"
 
 // operatorClient reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN.
 func operatorClient() (*watchman.OperatorClient, error) {
