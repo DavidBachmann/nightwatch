@@ -105,7 +105,7 @@ func TestAgainstTheRealEvidenceService(t *testing.T) {
 	}
 	minute := time.Now().UTC().Truncate(time.Minute)
 
-	c := &collector{t: t}
+	c := &collector{t: t, serverNow: time.Now}
 	a := newApp(testAppConfig(c.watchman().URL, evURL), testAppOptions(), clock.System{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	base, stop := startApp(t, a)
 

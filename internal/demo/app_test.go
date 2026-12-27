@@ -40,6 +40,16 @@ type collector struct {
 	receipts []receiptJSON
 	// hang makes both stand-ins wait until the client gives up.
 	hang bool
+	// serverNow is the stand-in's clock for timestamp checks. Tests that run
+	// the app on the system clock must set it, or events drift out of range.
+	serverNow func() time.Time
+}
+
+func (c *collector) now() time.Time {
+	if c.serverNow != nil {
+		return c.serverNow()
+	}
+	return appNow.Add(time.Minute)
 }
 
 func (c *collector) watchman() *httptest.Server {
@@ -55,7 +65,7 @@ func (c *collector) watchman() *httptest.Server {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
-		events, err := ingest.Decode(r.Body, appNow.Add(time.Minute))
+		events, err := ingest.Decode(r.Body, c.now())
 		if err == nil {
 			err = ingest.Authorize(src, events)
 		}
