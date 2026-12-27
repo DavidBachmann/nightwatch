@@ -465,19 +465,23 @@ func approveRoutes(m observe.Mapping, suggestions []string, routes string, s ses
 	return observe.Mapping{}, fmt.Errorf("no route templates were approved after %d entries", maxRouteEntries)
 }
 
-// suggestLines bounds how many lines the template suggestions read. The
-// lines stay in memory only for the suggestion.
-const suggestLines = 200_000
-
-// suggestFromFile suggests route templates from the whole file in one pass,
-// because an incident route often first appears near the end, and a slug
-// becomes a placeholder only when its values are seen together.
+// suggestFromFile suggests route templates from the whole file in one
+// streaming pass, because an incident route often first appears near the
+// end, and a slug becomes a placeholder only when its values are seen
+// together.
 func suggestFromFile(path string, m observe.Mapping) ([]string, error) {
-	lines, err := readSample(path, suggestLines)
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}
-	return observe.SuggestTemplates(lines, m), nil
+	defer f.Close()
+	sug := observe.NewSuggester(m)
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	for sc.Scan() {
+		sug.Add(sc.Bytes())
+	}
+	return sug.Templates(), sc.Err()
 }
 
 // recoverRoutes lets the owner add templates for completion lines that

@@ -1,7 +1,11 @@
 package observe
 
 import (
+	"maps"
+	"os"
+	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -90,11 +94,12 @@ func TestSuggestTemplatesValues(t *testing.T) {
 	}
 }
 
+// A first segment never merges, so 30 of them test the bound and order.
 func TestSuggestTemplatesBound(t *testing.T) {
 	m := Mapping{Completed: Completion{Field: "msg", Equals: "request completed"}, Fields: Fields{RawURL: "req.url"}}
 	var sample [][]byte
 	for i := range 30 {
-		url := "/r/" + strings.Repeat("a", 1+i)
+		url := "/" + strings.Repeat("a", 1+i)
 		for range 1 + i%3 {
 			sample = append(sample, []byte(`{"msg":"request completed","req":{"url":"`+url+`"}}`))
 		}
@@ -103,7 +108,7 @@ func TestSuggestTemplatesBound(t *testing.T) {
 	if len(got) != maxSuggestions {
 		t.Fatalf("%d suggestions, want %d", len(got), maxSuggestions)
 	}
-	if got[0] != "/r/aaa" || got[9] != "/r/"+strings.Repeat("a", 30) {
+	if got[0] != "/aaa" || got[9] != "/"+strings.Repeat("a", 30) {
 		t.Errorf("not ordered by count, then text: %q", got[:10])
 	}
 	for _, template := range got {
@@ -115,5 +120,135 @@ func TestSuggestTemplatesBound(t *testing.T) {
 	m.Source, m.Fields.Time, m.Fields.Method, m.Fields.Status, m.TimeUnit, m.Version = "api", "time", "method", "status", TimeUnixMillis, 1
 	if err := m.Validate(); err != nil {
 		t.Errorf("a mapping with the suggestions does not validate: %v", err)
+	}
+}
+
+// slugSample writes one completion line for each url, n times.
+func slugSample(urls map[string]int) [][]byte {
+	var sample [][]byte
+	for _, url := range slices.Sorted(maps.Keys(urls)) {
+		for range urls[url] {
+			sample = append(sample, []byte(`{"msg":"request completed","res":{"statusCode":200},"time":1798429267412,`+
+				`"req":{"method":"GET","url":`+quote(url+"?q=1")+`}}`))
+		}
+	}
+	return sample
+}
+
+func TestSuggestTemplatesMergesSlugs(t *testing.T) {
+	m := Mapping{Completed: Completion{Field: "msg", Equals: "request completed"}, Fields: Fields{RawURL: "req.url"}}
+	sample := slugSample(map[string]int{
+		// A slug seen with two values merges, and so does the same slug at
+		// the end of a path once its collection has a placeholder.
+		"/api/v1/customers/acme/guests":   5,
+		"/api/v1/customers/globex/guests": 3,
+		"/api/v1/customers/acme":          1,
+		"/api/v1/customers/globex":        1,
+		// A route word stays beside the merged shape.
+		"/api/v1/customers/me/guests": 1,
+		// A slug seen with one value stays, for the owner to review.
+		"/api/v1/partners/initech/orders": 2,
+		// Collections after a version, file names and actions after a
+		// value are route parts.
+		"/api/v1/users":                      4,
+		"/api/v1/orders":                     4,
+		"/api/v1/hotels/7/guests/export.csv": 2,
+		"/api/v1/hotels/9/guests/report.pdf": 1,
+		"/api/v1/orders/41/cancel":           1,
+		"/api/v1/orders/42/refund":           1,
+		"/u/alice":                           1,
+		"/u/bob":                             1,
+		"/u/carol":                           1,
+		"/u/dave":                            1,
+		"/u/erin":                            1,
+		"/u/frank":                           1,
+		"/u/grace":                           1,
+		"/u/heidi":                           1,
+		"/u/ivan":                            1,
+		"/settings/profile":                  1,
+		// A shared action after collections under a prefix stays apart.
+		"/api/users/search":  1,
+		"/api/orders/search": 1,
+		"/settings/billing":  1,
+	})
+	got := SuggestTemplates(sample, m)
+	want := []string{
+		"/u/:param1",
+		"/api/v1/customers/:param1/guests",
+		"/api/v1/orders",
+		"/api/v1/users",
+		"/api/v1/customers/:param1",
+		"/api/v1/hotels/:param1/guests/export.csv",
+		"/api/v1/partners/initech/orders",
+		"/api/orders/search",
+		"/api/users/search",
+		"/api/v1/customers/me/guests",
+		"/api/v1/hotels/:param1/guests/report.pdf",
+		"/api/v1/orders/:param1/cancel",
+		"/api/v1/orders/:param1/refund",
+		"/settings/billing",
+		"/settings/profile",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("suggestions\n got %q\nwant %q", got, want)
+	}
+	joined := strings.Join(got, " ")
+	for _, slug := range []string{"acme", "globex", "alice", "ivan", "?q"} {
+		if strings.Contains(joined, slug) {
+			t.Errorf("a suggestion holds %q", slug)
+		}
+	}
+
+	// Batches give the same result only when one Suggester sees them all.
+	s := NewSuggester(m)
+	for _, line := range sample {
+		s.Add(line)
+	}
+	if !reflect.DeepEqual(s.Templates(), got) {
+		t.Error("a Suggester fed line by line differs from SuggestTemplates")
+	}
+}
+
+// With merged templates approved, a path that matches two of them is
+// ambiguous and never a success, an aborted response is no completion, and
+// the saved mapping holds no slug and no raw URL.
+func TestSuggestTemplatesApproved(t *testing.T) {
+	sample := slugSample(map[string]int{
+		"/api/v1/customers/acme/guests":   3,
+		"/api/v1/customers/globex/guests": 2,
+		"/api/v1/customers/me/guests":     1,
+	})
+	sample = append(sample, []byte(`{"msg":"request aborted","res":{"statusCode":200},"time":1798429267412,`+
+		`"req":{"method":"GET","url":"/api/v1/customers/acme/guests"}}`))
+	m, questions := Propose(sample)
+	if m.Fields.RawURL != "req.url" || len(questions) != 1 || questions[0].Kind != QuestionRoutes {
+		t.Fatalf("proposal %+v, questions %q", m.Fields, kinds(questions))
+	}
+	m.Source, m.AllowedRoutes = "api", SuggestTemplates(sample, m)
+	if !reflect.DeepEqual(m.AllowedRoutes, []string{"/api/v1/customers/:param1/guests", "/api/v1/customers/me/guests"}) {
+		t.Fatalf("suggestions %q", m.AllowedRoutes)
+	}
+	var input strings.Builder
+	for _, line := range sample {
+		input.Write(line)
+		input.WriteByte('\n')
+	}
+	imp := readString(t, input.String(), m)
+	want := Stats{Lines: 7, Completions: 6, Accepted: 5, Ignored: 1, AmbiguousRoutes: 1, Success: 5, RejectedBy: map[string]int{}}
+	if !reflect.DeepEqual(imp.Stats, want) {
+		t.Fatalf("stats\n got %+v\nwant %+v", imp.Stats, want)
+	}
+	path := filepath.Join(t.TempDir(), "mapping.json")
+	if err := m.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"acme", "globex", "?q", "q=1"} {
+		if strings.Contains(string(saved)+string(mustJSON(imp)), value) {
+			t.Errorf("saved mapping or import holds %q", value)
+		}
 	}
 }

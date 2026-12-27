@@ -10,83 +10,244 @@ import (
 	"strings"
 )
 
-// maxSuggestions bounds SuggestTemplates. The owner reviews every
-// suggestion before approval, and a longer list stops being reviewable. A
-// route left out shows up in the outside-routes count after the read.
-const maxSuggestions = 20
+const (
+	// maxSuggestions bounds the templates a Suggester returns. The owner
+	// reviews every suggestion before approval, and a longer list stops
+	// being reviewable. A route left out shows up in the outside-routes
+	// count after the read.
+	maxSuggestions = 20
+	// maxShapes bounds the distinct path shapes a Suggester holds, so a
+	// hostile file cannot grow it without end. Past it, a new shape is
+	// dropped, and the shapes already held keep counting.
+	maxShapes = 100_000
+	// placeholder marks a value position inside a shape. No literal segment
+	// holds a colon.
+	placeholder = ":"
+)
 
-// versionSegment is the one shape with a digit that stays literal, such as
-// "v1" in /api/v1/items.
-var versionSegment = regexp.MustCompile(`^v[0-9]{1,3}$`)
+var (
+	// versionSegment is the one shape with a digit that stays literal, such
+	// as "v1" in /api/v1/items.
+	versionSegment = regexp.MustCompile(`^v[0-9]{1,3}$`)
+	// fileSegment is a file name with an extension, such as export.csv.
+	fileSegment = regexp.MustCompile(`^[A-Za-z0-9_-]+\.[A-Za-z0-9]{1,8}$`)
+	// prefixWords open a path rather than name a collection, so the segment
+	// after one is never taken for a value.
+	prefixWords = map[string]bool{"api": true, "rest": true, "public": true, "private": true,
+		"internal": true, "admin": true, "app": true}
+	// routeWords are fixed route parts that a merge never replaces.
+	routeWords = map[string]bool{"me": true, "self": true, "new": true, "edit": true, "search": true,
+		"list": true, "all": true, "export": true, "import": true, "login": true, "logout": true,
+		"auth": true, "health": true, "status": true, "metrics": true, "settings": true,
+		"profile": true, "count": true, "stats": true, "latest": true, "current": true, "default": true}
+)
 
-// SuggestTemplates proposes route templates for the raw URL field of m,
-// from the completions in sample, for the owner to approve. It drops the
-// query and fragment, and replaces every segment that looks like a value
-// with a ":paramN" placeholder: digits, hex, UUIDs, IP addresses, anything
-// with "@" or a character outside a plain literal, and any other segment
-// that holds a digit. It returns at most 20 distinct templates, the most
-// frequent first. A value of letters only, such as a user name, stays
-// literal, so the owner must review each suggestion.
-func SuggestTemplates(sample [][]byte, m Mapping) []string {
+// Suggester proposes route templates for the raw URL field of a mapping,
+// for the owner to approve. Add every line of the file, then call
+// Templates. Templates must see all shapes at once: a value seen once in
+// each of two batches would otherwise survive as two literal templates.
+type Suggester struct {
+	completed, rawURL *fieldPath
+	equals            string
+	counts            map[string]int
+}
+
+// NewSuggester reads completions with m's completion rule and raw URL
+// field. Without a raw URL field it suggests nothing.
+func NewSuggester(m Mapping) *Suggester {
 	if m.Fields.RawURL == "" || !pathPattern.MatchString(m.Completed.Field) || !pathPattern.MatchString(m.Fields.RawURL) {
+		return &Suggester{}
+	}
+	return &Suggester{
+		completed: compilePath(m.Completed.Field),
+		rawURL:    compilePath(m.Fields.RawURL),
+		equals:    m.Completed.Equals,
+		counts:    map[string]int{},
+	}
+}
+
+// Add reads one line. It keeps only the shape of a completion's path, with
+// the query, the fragment and every value-like segment removed.
+func (s *Suggester) Add(line []byte) {
+	if s.counts == nil {
+		return
+	}
+	top, code := decodeObject(bytes.TrimSpace(line))
+	if code != "" {
+		return
+	}
+	app, _, f := unwrap(top)
+	if f != nil {
+		return
+	}
+	marker, _ := s.completed.lookup(app)
+	if m, ok := marker.(string); !ok || m != s.equals {
+		return
+	}
+	v, res := s.rawURL.lookup(app)
+	raw, ok := v.(string)
+	if res != found || !ok {
+		return
+	}
+	segments, ok := rawSegments(raw)
+	if !ok {
+		return
+	}
+	for i, seg := range segments {
+		if seg != "" && valueSegment(seg) {
+			segments[i] = placeholder
+		}
+	}
+	if _, ok := parsePattern(render(segments)); !ok {
+		return
+	}
+	key := strings.Join(segments, "/")
+	if _, held := s.counts[key]; !held && len(s.counts) >= maxShapes {
+		return
+	}
+	s.counts[key]++
+}
+
+// Templates returns at most 20 distinct templates, the most frequent first,
+// with placeholders named ":param1", ":param2" and so on. It first merges
+// shapes that differ in one literal segment, when the evidence says that
+// segment is a value; see mergeShapes. A letters-only value seen with only
+// one value stays literal, such as a customer slug with a single customer
+// in the file, so the owner must review each suggestion.
+func (s *Suggester) Templates() []string {
+	if s.counts == nil {
 		return nil
 	}
-	completed, rawURL := compilePath(m.Completed.Field), compilePath(m.Fields.RawURL)
-	counts := map[string]int{}
-	for _, line := range sample {
-		top, code := decodeObject(bytes.TrimSpace(line))
-		if code != "" {
-			continue
-		}
-		app, _, f := unwrap(top)
-		if f != nil {
-			continue
-		}
-		marker, _ := completed.lookup(app)
-		if s, ok := marker.(string); !ok || s != m.Completed.Equals {
-			continue
-		}
-		v, res := rawURL.lookup(app)
-		raw, ok := v.(string)
-		if res != found || !ok {
-			continue
-		}
-		segments, ok := rawSegments(raw)
-		if !ok {
-			continue
-		}
-		if template, ok := suggestTemplate(segments); ok {
-			counts[template]++
-		}
+	shapes := mergeShapes(s.counts)
+	count := make(map[string]int, len(shapes))
+	for key, n := range shapes {
+		count[render(strings.Split(key, "/"))] = n
 	}
-	templates := slices.SortedFunc(maps.Keys(counts), func(a, b string) int {
-		return cmp.Or(cmp.Compare(counts[b], counts[a]), strings.Compare(a, b))
+	templates := slices.SortedFunc(maps.Keys(count), func(a, b string) int {
+		return cmp.Or(cmp.Compare(count[b], count[a]), strings.Compare(a, b))
 	})
 	return templates[:min(len(templates), maxSuggestions)]
 }
 
-// suggestTemplate turns path segments into a template that keeps only
-// literal segments. It refuses a result that is not a valid allowed route.
-func suggestTemplate(segments []string) (string, bool) {
+// SuggestTemplates runs a Suggester over sample. See Suggester.Templates.
+func SuggestTemplates(sample [][]byte, m Mapping) []string {
+	s := NewSuggester(m)
+	for _, line := range sample {
+		s.Add(line)
+	}
+	return s.Templates()
+}
+
+// render writes shape segments as a template, numbering the placeholders.
+func render(segments []string) string {
 	var b strings.Builder
-	params := 0
+	n := 0
 	for _, seg := range segments {
 		b.WriteByte('/')
-		if seg != "" && valueSegment(seg) {
-			params++
-			b.WriteString(":param" + strconv.Itoa(params))
+		if seg == placeholder {
+			n++
+			b.WriteString(":param" + strconv.Itoa(n))
 			continue
 		}
 		b.WriteString(seg)
 	}
-	template := b.String()
-	if _, ok := parsePattern(template); !ok {
-		return "", false
-	}
-	return template, true
+	return b.String()
 }
 
 func valueSegment(seg string) bool {
 	return !literalSegment.MatchString(seg) || looksLikeValue(seg) ||
 		(strings.ContainsAny(seg, "0123456789") && !versionSegment.MatchString(seg))
+}
+
+// fixedWord reports whether a segment is a route part that a merge never
+// replaces: a file name, a version, a prefix or a common route word.
+func fixedWord(seg string) bool {
+	return fileSegment.MatchString(seg) || versionSegment.MatchString(seg) || prefixWords[seg] || routeWords[seg]
+}
+
+// mergeShapes merges shapes that are equal except for one literal segment
+// at the same position, such as /customers/acme/guests and
+// /customers/globex/guests, into one shape with a placeholder there. Two
+// real routes merged by mistake would hide a changed operation, so a merge
+// needs evidence that the position holds a value:
+//
+//   - the segment before it is a literal that is not a prefix or a version,
+//     so /api/v1/users and /api/v1/orders stay apart;
+//   - and a shared segment follows it, or the same collection already has
+//     a placeholder at that position, or more than 8 distinct values sit
+//     there.
+//
+// Fixed words never merge, and at least two other values must remain. The
+// merge repeats until nothing changes, so a merge can supply the evidence
+// for the next one.
+func mergeShapes(counts map[string]int) map[string]int {
+	shapes := maps.Clone(counts)
+	for {
+		type group struct {
+			segments []string // the shape, with the varying position blank
+			pos      int
+			byValue  map[string][]string
+		}
+		groups := map[string]*group{}
+		collections := map[string]bool{}
+		for key := range shapes {
+			segs := strings.Split(key, "/")
+			for i, seg := range segs {
+				if seg == placeholder {
+					collections[strings.Join(segs[:i], "/")] = true
+					continue
+				}
+				if seg == "" || fixedWord(seg) {
+					continue
+				}
+				hole := slices.Clone(segs)
+				hole[i] = ""
+				gk := strconv.Itoa(i) + "\x00" + strings.Join(hole, "/")
+				g := groups[gk]
+				if g == nil {
+					g = &group{segments: hole, pos: i, byValue: map[string][]string{}}
+					groups[gk] = g
+				}
+				g.byValue[seg] = append(g.byValue[seg], key)
+			}
+		}
+		merged := false
+		for _, gk := range slices.Sorted(maps.Keys(groups)) {
+			g := groups[gk]
+			if len(g.byValue) < 2 || !valuePosition(g.segments, g.pos, len(g.byValue), collections) {
+				continue
+			}
+			var members []string
+			for _, keys := range g.byValue {
+				members = append(members, keys...)
+			}
+			if slices.ContainsFunc(members, func(k string) bool { _, ok := shapes[k]; return !ok }) {
+				continue // an earlier merge in this pass took a member
+			}
+			to := slices.Clone(g.segments)
+			to[g.pos] = placeholder
+			total := 0
+			for _, k := range members {
+				total += shapes[k]
+				delete(shapes, k)
+			}
+			shapes[strings.Join(to, "/")] += total
+			merged = true
+		}
+		if !merged {
+			return shapes
+		}
+	}
+}
+
+func valuePosition(segs []string, pos, values int, collections map[string]bool) bool {
+	if pos == 0 {
+		return false
+	}
+	before := segs[pos-1]
+	if before == "" || before == placeholder || prefixWords[before] || versionSegment.MatchString(before) {
+		return false
+	}
+	followed := pos < len(segs)-1 && !(pos == len(segs)-2 && segs[len(segs)-1] == "")
+	return followed || collections[strings.Join(segs[:pos], "/")] || values > maxValueSiblings
 }
