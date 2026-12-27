@@ -181,6 +181,8 @@ scripts/demo-control.sh
 
 The control run sends the same crawl as an approved backfill. The script makes a fresh backfill plan and stages it as secrets of the sync and crawl apps. A short-lived Machine in the sync app signs and posts the backfill receipt before the crawl starts. The crawl shards then send request IDs that the receipt lists. The investigator should attribute the spike to the approved job. The advisory applies to both runs.
 
+Resolve the attack case before the control run, as an operator would, for example with `nightwatch resolve NW-42 -reason "Demo attack run"`. Watchman keeps one active case per credential and signal. While the attack case is open, the control run's spike only updates it and opens no new case.
+
 ## Open the case page
 
 Start the proxy in its own terminal, and leave it running:

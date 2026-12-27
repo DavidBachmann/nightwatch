@@ -6,6 +6,10 @@
 #
 # usage: scripts/demo-control.sh
 #
+# Resolve the attack case first (nightwatch resolve NW-42 -reason ...).
+# Watchman keeps one active case per credential and signal, so while the
+# attack case is open, this run's spike only updates it.
+#
 # Steps:
 #   1. Load the provider advisory again, so it overlaps this run too.
 #   2. Make a fresh backfill plan: a job ID and a secret run key. Stage both
