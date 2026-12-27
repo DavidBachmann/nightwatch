@@ -79,34 +79,86 @@ const (
 	envelopeTimestamp = "timestamp"
 )
 
-// unwrap finds the application's fields in one line. It recognizes three
+// These are the keys of a fly logs --json record besides message and
+// timestamp. The reader reads instance and region. It checks only that meta
+// is an object: meta repeats them and adds request details, such as the
+// URL, so no reader looks inside it.
+const (
+	cliInstance = "instance"
+	cliRegion   = "region"
+	cliMeta     = "meta"
+)
+
+// shape is the kind of line that unwrap found.
+type shape int
+
+const (
+	// shapeNone is a line that did not decode.
+	shapeNone shape = iota
+	// shapeApp is the application's own line, with no Fly fields.
+	shapeApp
+	// shapeFly is Fly's NATS envelope or a merged Loki line. Both name the
+	// Fly app.
+	shapeFly
+	// shapeCLI is a record of fly logs --json. It names no app.
+	shapeCLI
+)
+
+// unwrap finds the application's fields in one line. It recognizes four
 // shapes and decodes at most one nested JSON string:
 //
 //   - the application's own line, with no Fly fields;
 //   - Fly's NATS envelope, whose "message" holds the application's line as
 //     a JSON string;
 //   - a Loki export with merged fields, where Fly's fields and the
-//     application's fields share the top level.
+//     application's fields share the top level;
+//   - a record of fly logs --json, whose "message" holds the application's
+//     line as a JSON string. See cliRecord.
 //
 // env is the object that holds the Fly fields, or nil for an application
-// line. A Fly line whose message is plain text returns the envelope as app,
-// so the completion rule ignores it.
-func unwrap(top map[string]any) (app, env map[string]any, f *fault) {
+// line. A NATS line whose message is plain text returns the envelope as
+// app, so the completion rule ignores it. A fly logs record with plain text
+// returns an empty app, so that nothing can read its meta.
+func unwrap(top map[string]any) (app, env map[string]any, s shape, f *fault) {
 	switch _, res := flyAppName.lookup(top); res {
 	case ambiguous:
-		return nil, nil, &fault{field: "service", path: flyAppName.path, code: ReasonAmbiguousField}
+		return nil, nil, shapeNone, &fault{field: "service", path: flyAppName.path, code: ReasonAmbiguousField}
+	case found:
+		s = shapeFly
 	case absent:
-		return top, nil, nil
+		if !cliRecord(top) {
+			return top, nil, shapeApp, nil
+		}
+		s = shapeCLI
 	}
 	msg, ok := top[envelopeMessage].(string)
 	if !ok || !strings.HasPrefix(strings.TrimLeft(msg, " \t\r\n"), "{") {
-		return top, top, nil
+		if s == shapeCLI {
+			return map[string]any{}, top, s, nil
+		}
+		return top, top, s, nil
 	}
 	inner, code := decodeObject([]byte(msg))
 	if code != "" {
-		return nil, nil, &fault{path: envelopeMessage, code: code}
+		return nil, nil, s, &fault{path: envelopeMessage, code: code}
 	}
-	return inner, top, nil
+	return inner, top, s, nil
+}
+
+// cliRecord reports whether top is a record of fly logs --json: a string
+// message, timestamp, instance and region, an object meta, and no fly key.
+// An application line that merely has a message field lacks the rest.
+func cliRecord(top map[string]any) bool {
+	if _, ok := top["fly"]; ok {
+		return false
+	}
+	for _, key := range []string{envelopeMessage, envelopeTimestamp, cliInstance, cliRegion} {
+		if _, ok := top[key].(string); !ok {
+			return false
+		}
+	}
+	_, ok := top[cliMeta].(map[string]any)
+	return ok
 }
 
 // decodeObject decodes data as exactly one JSON object. Numbers stay

@@ -118,7 +118,7 @@ func Propose(sample [][]byte) (Mapping, []Question) {
 		if code != "" {
 			continue
 		}
-		app, env, f := unwrap(top)
+		app, env, _, f := unwrap(top)
 		if f != nil {
 			continue
 		}

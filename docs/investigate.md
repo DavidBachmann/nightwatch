@@ -8,13 +8,16 @@ nightwatch investigate ./api.jsonl
 
 ## What it reads
 
-The file holds one JSON object per line. Nightwatch accepts three line shapes:
+The file holds one JSON object per line, or a stream of indented objects, as `fly logs --json` writes. Nightwatch accepts four shapes:
 
 - the app's own JSON line, such as a structured request log;
 - Fly's log stream envelope, with the app's line as a JSON string in `message`;
-- a Loki export that merges Fly's fields into the app's fields.
+- a Loki export that merges Fly's fields into the app's fields;
+- the output of `fly logs -a APP --no-tail --json`, with the app's line as a JSON string in `message`. Nightwatch reads only its `message`, `timestamp`, `instance` and `region`, never `meta`.
 
-It rejects a line that mixes flat dotted keys with nested objects. Other log stores need their own adapter, and none exists yet.
+`fly logs` returns only recent lines, 100 by default. Its output usually holds no earlier days, so the case makes no novelty claim. The output names no app, so pass `-source` to name it.
+
+In a stream, a broken or oversize object counts as one rejected line, and reading goes on at the next line that starts with `{`. Nightwatch rejects a line that mixes flat dotted keys with nested objects. Other log stores need their own adapter, and none exists yet.
 
 A mapping names the input path for each field. `time`, `method`, `status` and a route are required. The route is either a route template that the app logs, or a raw URL that Nightwatch matches to approved templates. `request_id`, `credential_ref`, `integration_ref`, `tenant_ref`, `rows` and `record_refs` are optional. Without `-mapping`, Nightwatch proposes a mapping from the file, and you approve it.
 

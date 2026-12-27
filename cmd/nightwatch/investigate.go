@@ -713,8 +713,7 @@ func suggestFromFile(path string, m observe.Mapping) ([]observe.Suggestion, erro
 	}
 	defer f.Close()
 	sug := observe.NewSuggester(m)
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	sc := observe.NewRecordScanner(f, 0)
 	for sc.Scan() {
 		sug.Add(sc.Bytes())
 	}
@@ -887,8 +886,7 @@ func readSample(path string, lines int) ([][]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
+	sc := observe.NewRecordScanner(f, 0)
 	var out [][]byte
 	for len(out) < lines && sc.Scan() {
 		out = append(out, append([]byte(nil), sc.Bytes()...))

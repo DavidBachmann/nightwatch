@@ -76,7 +76,7 @@ func (s *Suggester) Add(line []byte) {
 	if code != "" {
 		return
 	}
-	app, _, f := unwrap(top)
+	app, _, _, f := unwrap(top)
 	if f != nil {
 		return
 	}

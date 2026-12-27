@@ -13,6 +13,7 @@ import (
 type Preview struct {
 	Source      string    `json:"source"`
 	Environment string    `json:"environment,omitempty"`
+	Format      string    `json:"format,omitempty"`
 	First       time.Time `json:"first,omitzero"`
 	Last        time.Time `json:"last,omitzero"`
 	// Dates counts the UTC dates that hold at least one observation, and
@@ -58,6 +59,7 @@ func NewPreview(imp Import, m Mapping) Preview {
 	p := Preview{
 		Source:           m.Source,
 		Environment:      m.Environment,
+		Format:           imp.Format,
 		First:            imp.First,
 		Last:             imp.Last,
 		Dates:            len(imp.Dates),
@@ -138,6 +140,15 @@ func (p Preview) Text() string {
 	fmt.Fprintf(&b, "%-48s Import preview\n\n", title)
 	row := func(label, value string) {
 		fmt.Fprintf(&b, "%-16s%s\n", label, value)
+	}
+
+	if p.Format == FormatFlyCLI {
+		row("Format", "Fly CLI output (fly logs --json)")
+		history := "fly logs returns only recent lines, 100 by default."
+		if p.Dates == 1 {
+			history += " This file holds no earlier days, so the case makes no novelty claim."
+		}
+		row("History", history)
 	}
 
 	if p.Stats.Accepted == 0 {

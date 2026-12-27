@@ -1,13 +1,10 @@
 package observe
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"io"
 	"math"
 	"os"
@@ -106,7 +103,8 @@ type Stats struct {
 // Problem names one line and field that the reader excluded. It never
 // holds a value from the line.
 type Problem struct {
-	// Line is 0 for a problem with the whole file.
+	// Line is 0 for a problem with the whole file. In a stream of indented
+	// objects, it counts objects.
 	Line int `json:"line"`
 	// Field is the observation field, such as "status".
 	Field string `json:"field,omitempty"`
@@ -177,12 +175,20 @@ func hasField(o Observation, field string) bool {
 	return false
 }
 
+// FormatFlyCLI is the format of the output of fly logs --json. Every line
+// that decodes in such a file is one of its records.
+const FormatFlyCLI = "fly_cli"
+
 // Import is the result of reading one file.
 type Import struct {
 	// ImportID is the SHA-256 of the file, in hex. An observation without a
 	// confirmed unique request ID takes its IDScope from it and its line
-	// number, so every such line is its own observation.
+	// number, so every such line is its own observation. In a stream of
+	// indented objects, the line number counts objects.
 	ImportID string
+	// Format is FormatFlyCLI for the output of fly logs --json, and empty
+	// for any other file.
+	Format string
 	// Observations holds one entry for each accepted line or unique
 	// request, in time order.
 	Observations []Observation
@@ -225,7 +231,7 @@ func (imp Import) Presence(field string) Presence {
 	return PresentNone
 }
 
-// ReadFile reads a JSON-lines log export with m. See Read.
+// ReadFile reads a log export with m. See Read.
 func ReadFile(ctx context.Context, path string, m Mapping, opts ReadOptions) (Import, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -235,10 +241,11 @@ func ReadFile(ctx context.Context, path string, m Mapping, opts ReadOptions) (Im
 	return Read(ctx, f, m, opts)
 }
 
-// Read streams JSON lines from src and turns the completions that m
-// selects into observations. A bad line never stops the read: it is
-// counted, and the first ones are listed in Problems. Read fails only when
-// m is invalid, src fails or ctx ends.
+// Read streams the records of src, as RecordScanner splits them, and turns
+// the completions that m selects into observations. Each record counts as
+// one line. A bad line never stops the read: it is counted, and the first
+// ones are listed in Problems. Read fails only when m is invalid, src fails
+// or ctx ends.
 func Read(ctx context.Context, src io.Reader, m Mapping, opts ReadOptions) (Import, error) {
 	if err := m.Validate(); err != nil {
 		return Import{}, err
@@ -251,35 +258,24 @@ func Read(ctx context.Context, src io.Reader, m Mapping, opts ReadOptions) (Impo
 	}
 	r := newReader(m, opts)
 	hash := sha256.New()
-	// Two extra bytes leave room for "\r\n" after a line of the maximum size.
-	br := bufio.NewReaderSize(io.TeeReader(src, hash), opts.MaxLineBytes+2)
-	n := 0
-	for {
-		// Lines can reach 1 MiB, so check the context on every line.
+	sc := NewRecordScanner(io.TeeReader(src, hash), opts.MaxLineBytes)
+	for n := 1; ; n++ {
+		// Records can reach 1 MiB, so check the context on every record.
 		if err := ctx.Err(); err != nil {
 			return Import{}, err
 		}
-		data, err := br.ReadSlice('\n')
-		if errors.Is(err, bufio.ErrBufferFull) {
-			n++
-			r.stats.Lines++
-			r.reject(n, fault{code: ReasonLineTooLong})
-			for errors.Is(err, bufio.ErrBufferFull) {
-				_, err = br.ReadSlice('\n')
-			}
-		} else if len(data) > 0 {
-			n++
-			if n == 1 {
-				data = bytes.TrimPrefix(data, []byte("\xef\xbb\xbf"))
-			}
-			r.line(n, bytes.TrimSpace(data))
-		}
-		if err == io.EOF {
+		if !sc.Scan() {
 			break
 		}
-		if err != nil {
-			return Import{}, err
+		if code := sc.Reason(); code != "" {
+			r.stats.Lines++
+			r.reject(n, fault{code: code})
+			continue
 		}
+		r.line(n, sc.Bytes())
+	}
+	if err := sc.Err(); err != nil {
+		return Import{}, err
 	}
 	return r.finish(hex.EncodeToString(hash.Sum(nil))), nil
 }
@@ -309,6 +305,10 @@ type reader struct {
 
 	// valid counts completions whose fields passed validation.
 	valid int
+	// cliLines counts the decoded lines that are fly logs --json records,
+	// and otherLines every other decoded line, so finish can name the
+	// format.
+	cliLines, otherLines int
 	// templates counts each route template, when no allowed routes bound
 	// them, so finish can tell templates from raw paths.
 	templates     map[string]int
@@ -402,7 +402,13 @@ const (
 
 func (r *reader) line(n int, data []byte) {
 	r.stats.Lines++
-	o, disp, kind, f := r.parse(data)
+	o, disp, kind, sh, f := r.parseShape(data)
+	switch sh {
+	case shapeCLI:
+		r.cliLines++
+	case shapeApp, shapeFly:
+		r.otherLines++
+	}
 	switch kind {
 	case lineIgnored:
 		r.stats.Ignored++
@@ -439,41 +445,51 @@ const (
 // parse decodes one line and builds the observation of a completion. It
 // counts nothing, so the file reader and the live decoder share every rule.
 func (r *reader) parse(data []byte) (Observation, disposition, lineKind, *fault) {
+	o, disp, kind, _, f := r.parseShape(data)
+	return o, disp, kind, f
+}
+
+// parseShape is parse, and it also returns the shape that unwrap found.
+func (r *reader) parseShape(data []byte) (Observation, disposition, lineKind, shape, *fault) {
 	if len(data) > r.opts.MaxLineBytes {
-		return Observation{}, keep, lineRejected, &fault{code: ReasonLineTooLong}
+		return Observation{}, keep, lineRejected, shapeNone, &fault{code: ReasonLineTooLong}
 	}
 	if len(data) == 0 {
-		return Observation{}, keep, lineIgnored, nil
+		return Observation{}, keep, lineIgnored, shapeNone, nil
 	}
 	top, code := decodeObject(data)
 	if code != "" {
-		return Observation{}, keep, lineRejected, &fault{code: code}
+		return Observation{}, keep, lineRejected, shapeNone, &fault{code: code}
 	}
-	app, env, f := unwrap(top)
+	app, env, sh, f := unwrap(top)
+	if r.live && sh == shapeCLI {
+		// The live stream carries only Fly's NATS envelope.
+		return Observation{}, keep, lineRejected, sh, &fault{code: ReasonNotEnvelope}
+	}
 	if f != nil {
-		return Observation{}, keep, lineRejected, f
+		return Observation{}, keep, lineRejected, sh, f
 	}
 	if r.live {
 		if env == nil {
-			return Observation{}, keep, lineRejected, &fault{code: ReasonNotEnvelope}
+			return Observation{}, keep, lineRejected, sh, &fault{code: ReasonNotEnvelope}
 		}
 		// The paired subscription is the app's identity, so a live line
 		// must name exactly that app, even when the name is malformed.
 		if v, _ := flyAppName.lookup(env); v != r.flyApp {
-			return Observation{}, keep, lineOtherApp, nil
+			return Observation{}, keep, lineOtherApp, sh, nil
 		}
-	} else if env != nil && r.otherApp(env) {
-		return Observation{}, keep, lineOtherApp, nil
+	} else if sh == shapeFly && r.otherApp(env) {
+		return Observation{}, keep, lineOtherApp, sh, nil
 	}
 	marker, res := r.completed.lookup(app)
 	if res == ambiguous {
-		return Observation{}, keep, lineRejected, &fault{field: "completed", path: r.completed.path, code: ReasonAmbiguousField}
+		return Observation{}, keep, lineRejected, sh, &fault{field: "completed", path: r.completed.path, code: ReasonAmbiguousField}
 	}
 	if s, ok := marker.(string); !ok || s != r.m.Completed.Equals {
-		return Observation{}, keep, lineIgnored, nil
+		return Observation{}, keep, lineIgnored, sh, nil
 	}
-	o, disp, f := r.observe(app, env)
-	return o, disp, lineCompletion, f
+	o, disp, f := r.observe(app, env, sh)
+	return o, disp, lineCompletion, sh, f
 }
 
 // otherApp reports whether an envelope names a valid Fly app other than the
@@ -560,6 +576,9 @@ func (r *reader) finish(importID string) Import {
 		r.cands, r.groups = nil, nil
 	}
 	imp := Import{ImportID: importID, Problems: r.problems, Conflicts: []ConflictRef{}, Dates: []time.Time{}}
+	if r.cliLines > 0 && r.otherLines == 0 {
+		imp.Format = FormatFlyCLI
+	}
 	if imp.Problems == nil {
 		imp.Problems = []Problem{}
 	}
@@ -662,7 +681,7 @@ func (r *reader) finish(importID string) Import {
 
 // observe builds an observation from the application's fields and the
 // envelope's. It reads only the mapped paths and the Fly fields.
-func (r *reader) observe(app, env map[string]any) (Observation, disposition, *fault) {
+func (r *reader) observe(app, env map[string]any, sh shape) (Observation, disposition, *fault) {
 	o := Observation{Source: r.m.Source, Service: r.m.Source, Environment: r.m.Environment}
 	invalid := func(field string, p *fieldPath) *fault {
 		return &fault{field: field, path: p.path, code: ReasonInvalidField}
@@ -747,10 +766,14 @@ func (r *reader) observe(app, env map[string]any) (Observation, disposition, *fa
 		}
 	}
 
-	if env != nil {
-		if f := readEnvelope(env, &o); f != nil {
-			return o, keep, f
-		}
+	switch sh {
+	case shapeFly:
+		f = readEnvelope(env, &o)
+	case shapeCLI:
+		f = readCLIRecord(env, &o)
+	}
+	if f != nil {
+		return o, keep, f
 	}
 
 	if !standardMethods[strings.ToUpper(method)] {
@@ -829,14 +852,41 @@ func readEnvelope(env map[string]any, o *Observation) *fault {
 		}
 		*e.dst = s
 	}
-	// The arrival time only describes the transport, so a missing or odd
-	// value leaves Arrived zero rather than rejecting the request.
+	o.Arrived = arrival(env)
+	return nil
+}
+
+// readCLIRecord copies the instance, region and arrival time of a fly logs
+// --json record. The record names no app, so the service stays the
+// mapping's source. It never reads meta.
+func readCLIRecord(rec map[string]any, o *Observation) *fault {
+	for _, e := range []struct {
+		key string
+		dst *string
+	}{
+		{cliInstance, &o.Instance},
+		{cliRegion, &o.Region},
+	} {
+		s, _ := rec[e.key].(string)
+		if !refPattern.MatchString(s) {
+			return &fault{field: e.key, path: e.key, code: ReasonInvalidField}
+		}
+		*e.dst = s
+	}
+	o.Arrived = arrival(rec)
+	return nil
+}
+
+// arrival reads the time at which Fly's log pipeline took the line. It only
+// describes the transport, so a missing or odd value gives the zero time
+// rather than rejecting the request.
+func arrival(env map[string]any) time.Time {
 	if s, ok := env[envelopeTimestamp].(string); ok && len(s) <= 64 {
 		if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
-			o.Arrived = t.UTC()
+			return t.UTC()
 		}
 	}
-	return nil
+	return time.Time{}
 }
 
 // get looks up an optional or required path. It returns nil and no fault
