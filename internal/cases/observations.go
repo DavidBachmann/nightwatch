@@ -74,8 +74,13 @@ func (s *Store) RecordObservations(ctx context.Context, feed string, obs []obser
 			if _, err := tx.ExecContext(ctx, `UPDATE observations SET conflict = 1 WHERE feed = ? AND key = ?`, feed, o.Key()); err != nil {
 				return fmt.Errorf("mark conflict: %w", err)
 			}
+			// A retried delivery passes the same receivedAt, so its
+			// conflict is logged once.
 			if _, err := tx.ExecContext(ctx, `INSERT INTO observation_conflicts (feed, key, completed_at, operation, received_at)
-				VALUES (?, ?, ?, ?, ?)`, feed, o.Key(), row.completed, o.Operation, formatTime(receivedAt)); err != nil {
+				SELECT ?, ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM observation_conflicts
+					WHERE feed = ? AND key = ? AND completed_at = ? AND operation = ? AND received_at = ?)`,
+				feed, o.Key(), row.completed, o.Operation, formatTime(receivedAt),
+				feed, o.Key(), row.completed, o.Operation, formatTime(receivedAt)); err != nil {
 				return fmt.Errorf("log conflict: %w", err)
 			}
 		}

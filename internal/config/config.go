@@ -3,6 +3,8 @@ package config
 import (
 	"bytes"
 	"crypto/ed25519"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,8 +20,10 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/feed"
 	"github.com/DavidBachmann/nightwatch/internal/grant"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
+	"github.com/DavidBachmann/nightwatch/internal/observe"
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
@@ -35,6 +39,7 @@ type Config struct {
 	DeliverInterval  Duration     `json:"deliver_interval"`
 	DispatchInterval Duration     `json:"dispatch_interval"`
 	Sources          []Source     `json:"sources"`
+	Feeds            []Feed       `json:"feeds"`
 	Baselines        []Baseline   `json:"baselines"`
 	Notifier         Notifier     `json:"notifier"`
 	Investigator     Investigator `json:"investigator"`
@@ -51,6 +56,38 @@ type Source struct {
 	TokenEnv string   `json:"token_env"`
 	Kinds    []string `json:"kinds"`
 	Token    string   `json:"-"`
+}
+
+// Feed pairs Watchman with one Fly app's live log stream. The collector
+// subscribes to that app's logs only and applies the saved mapping, bound to
+// the app, its environment and the confirmed routes. nightwatch pair-feed
+// writes this entry after a preview, so the mapping file needs no edit.
+type Feed struct {
+	Name   string `json:"name"`
+	FlyApp string `json:"fly_app"`
+	// Environment is the app's environment, such as "production".
+	Environment string `json:"environment"`
+	// OrgSlug is the Fly organization. The stream takes it as the user.
+	OrgSlug string `json:"org_slug"`
+	// TokenEnv names the variable that holds the stream password: a
+	// read-only token from fly tokens create readonly ORG.
+	TokenEnv string `json:"token_env"`
+	// MappingPath is the saved mapping of the app's logs, as nightwatch
+	// investigate -save-mapping writes it.
+	MappingPath string `json:"mapping_path"`
+	// MappingSHA256 is the hex digest of the mapping file that pairing
+	// previewed. When set, a changed file stops the config from loading.
+	MappingSHA256 string `json:"mapping_sha256,omitempty"`
+	// AllowedRoutes are the confirmed route templates. Empty takes the
+	// mapping's allowed_routes.
+	AllowedRoutes []string `json:"allowed_routes"`
+	// ServerURL is the stream's NATS server. It defaults to
+	// feed.DefaultServer.
+	ServerURL string `json:"server_url,omitempty"`
+	Token     string `json:"-"`
+	// Mapping is the mapping file as the owner approved it, before the
+	// binding.
+	Mapping observe.Mapping `json:"-"`
 }
 
 // Baseline is the fixed normal activity of one monitored credential.
@@ -231,6 +268,15 @@ func (s Source) GoString() string { return s.String() }
 // LogValue keeps the token out of logs.
 func (s Source) LogValue() slog.Value { return slog.StringValue(s.String()) }
 
+// String returns the feed as JSON without its token.
+func (f Feed) String() string { return redactedJSON(f) }
+
+// GoString makes %#v print the redacted JSON too.
+func (f Feed) GoString() string { return f.String() }
+
+// LogValue keeps the token out of logs.
+func (f Feed) LogValue() slog.Value { return slog.StringValue(f.String()) }
+
 // String returns the notifier settings as JSON without the token.
 func (n Notifier) String() string { return redactedJSON(n) }
 
@@ -353,6 +399,25 @@ func parse(data []byte, getenv func(string) string) (Config, error) {
 			cfg.Sources[i].Token = getenv(cfg.Sources[i].TokenEnv)
 		}
 	}
+	var mappingProblems []error
+	for i := range cfg.Feeds {
+		f := &cfg.Feeds[i]
+		if f.TokenEnv != "" {
+			f.Token = getenv(f.TokenEnv)
+		}
+		if f.ServerURL == "" {
+			f.ServerURL = feed.DefaultServer
+		}
+		if f.MappingPath == "" {
+			continue
+		}
+		m, err := loadFeedMapping(*f)
+		if err != nil {
+			mappingProblems = append(mappingProblems, fmt.Errorf("feeds[%d]: %w", i, err))
+			continue
+		}
+		f.Mapping = m
+	}
 	for _, secret := range []struct {
 		env string
 		dst *string
@@ -379,7 +444,7 @@ func parse(data []byte, getenv func(string) string) (Config, error) {
 		cfg.Tracing.Headers[name] = getenv(env)
 	}
 
-	problems := cfg.validate()
+	problems := append(cfg.validate(), mappingProblems...)
 	if key, err := readSigningKey(cfg.WakeSigning.PrivateKeyEnv, getenv); err != nil {
 		problems = append(problems, err)
 	} else {
@@ -419,8 +484,8 @@ func (c Config) validate() []error {
 		add("dispatch_interval must be positive")
 	}
 
-	if len(c.Sources) == 0 {
-		add("sources must list at least one source")
+	if len(c.Sources) == 0 && len(c.Feeds) == 0 {
+		add("sources must list at least one source, or feeds at least one feed")
 	}
 	sourceNames := map[string]bool{}
 	tokenOwners := map[string]string{}
@@ -452,6 +517,8 @@ func (c Config) validate() []error {
 			}
 		}
 	}
+
+	problems = append(problems, c.feedProblems()...)
 
 	baselineKeys := map[detect.CredentialKey]bool{}
 	for i, b := range c.Baselines {
@@ -564,6 +631,113 @@ func (c Config) validate() []error {
 	return problems
 }
 
+var (
+	// feedNamePattern keeps a feed name safe to store and to show.
+	feedNamePattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	environmentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+)
+
+// loadFeedMapping reads the feed's mapping file and checks that it binds to
+// the feed's app, environment and routes. With a digest set, the file must
+// be the one that pairing previewed.
+func loadFeedMapping(f Feed) (observe.Mapping, error) {
+	data, err := os.ReadFile(f.MappingPath)
+	if err != nil {
+		return observe.Mapping{}, fmt.Errorf("mapping_path: %w", err)
+	}
+	if f.MappingSHA256 != "" {
+		sum := sha256.Sum256(data)
+		if hex.EncodeToString(sum[:]) != strings.ToLower(f.MappingSHA256) {
+			return observe.Mapping{}, fmt.Errorf("the mapping in %s changed after pairing; run nightwatch pair-feed again", f.MappingPath)
+		}
+	}
+	m, err := observe.ParseMapping(data)
+	if err != nil {
+		return observe.Mapping{}, fmt.Errorf("mapping_path: %w", err)
+	}
+	if feed.ValidFlyApp(f.FlyApp) && environmentPattern.MatchString(f.Environment) {
+		if _, err := observe.Bind(m, observe.Binding{FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes}); err != nil {
+			return observe.Mapping{}, err
+		}
+	}
+	return m, nil
+}
+
+// CheckFeeds checks feed entries as nightwatch pair-feed writes them:
+// names, apps, environments, organizations, variables, mapping paths and
+// servers. It reads no secret and no file, so the mapping and the token
+// may live only on the Watchman Machine.
+func CheckFeeds(feeds []Feed) error { return errors.Join(feedEntryProblems(feeds)...) }
+
+func feedEntryProblems(feeds []Feed) []error {
+	var problems []error
+	add := func(format string, args ...any) {
+		problems = append(problems, fmt.Errorf(format, args...))
+	}
+	names, apps := map[string]bool{}, map[string]bool{}
+	for i, f := range feeds {
+		switch {
+		case !feedNamePattern.MatchString(f.Name):
+			add("feeds[%d].name must be 1 to 64 lowercase letters, digits, '-' or '_'", i)
+		case names[f.Name]:
+			add("feeds[%d].name %q is a duplicate", i, f.Name)
+		}
+		names[f.Name] = true
+		switch {
+		case !feed.ValidFlyApp(f.FlyApp):
+			add("feeds[%d].fly_app must be a Fly app name: lowercase letters, digits and '-'", i)
+		case apps[f.FlyApp]:
+			add("feeds[%d].fly_app %q is paired twice, so its lines would count twice", i, f.FlyApp)
+		}
+		apps[f.FlyApp] = true
+		if !environmentPattern.MatchString(f.Environment) {
+			add("feeds[%d].environment is required, such as \"production\"", i)
+		}
+		if !feed.ValidFlyApp(f.OrgSlug) {
+			add("feeds[%d].org_slug must be a Fly organization slug: lowercase letters, digits and '-'", i)
+		}
+		if f.TokenEnv == "" {
+			add("feeds[%d].token_env is required", i)
+		}
+		if f.MappingPath == "" {
+			add("feeds[%d].mapping_path is required", i)
+		}
+		server := f.ServerURL
+		if server == "" {
+			server = feed.DefaultServer
+		}
+		if _, err := feed.ParseServer(server); err != nil {
+			add("feeds[%d].server_url %v", i, err)
+		}
+	}
+	return problems
+}
+
+// feedProblems checks the feeds and their tokens. loadFeedMapping checks
+// each mapping.
+func (c Config) feedProblems() []error {
+	problems := feedEntryProblems(c.Feeds)
+	add := func(format string, args ...any) {
+		problems = append(problems, fmt.Errorf(format, args...))
+	}
+	for i, f := range c.Feeds {
+		switch {
+		case f.TokenEnv == "":
+		case f.Token == "":
+			add("feeds[%d]: environment variable %s is unset or empty", i, f.TokenEnv)
+		case !singleLine(f.Token):
+			add("feeds[%d]: environment variable %s must hold the token on one line", i, f.TokenEnv)
+		case f.Token == c.Operator.Token:
+			add("feeds[%d]: the token in %s is also the operator token; give the stream its own read-only token", i, f.TokenEnv)
+		default:
+			if other := c.componentSecret(f.Token); other != "" {
+				add("feeds[%d]: the token in %s is also %s; give the stream its own read-only token", i, f.TokenEnv, other)
+			}
+		}
+	}
+	return problems
+}
+
 // headerNamePattern is an HTTP field name: an RFC 9110 token.
 var headerNamePattern = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 
@@ -643,6 +817,20 @@ func singleLine(s string) bool {
 // An operator token that another component also holds would let that
 // component read every case.
 func (c Config) secretHolding(token string) string {
+	if name := c.componentSecret(token); name != "" {
+		return name
+	}
+	for _, f := range c.Feeds {
+		if f.Token == token {
+			return "the token of feed " + f.Name
+		}
+	}
+	return ""
+}
+
+// componentSecret names the secret of a source or another component that
+// equals token, or returns "". Two feeds may share one organization token.
+func (c Config) componentSecret(token string) string {
 	for _, src := range c.Sources {
 		if src.Token == token {
 			return "the token of source " + src.Name

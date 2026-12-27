@@ -21,6 +21,7 @@ const usage = `usage: nightwatch <command> [flags]
 
 commands:
   investigate   investigate a window of a log export on this computer, offline
+  pair-feed     pair a saved mapping with a Fly app's live log stream, after one preview
   setup         set up Nightwatch in a Fly organization, from this checkout
   watchman      run the always-on rule engine
   evidence      run the private evidence service
@@ -35,6 +36,7 @@ commands:
 
 operator commands (NIGHTWATCH_URL, default http://localhost:18081, and NIGHTWATCH_TOKEN):
   incidents     list the incidents
+  coverage      show what Watchman sees of each paired live feed, and its gaps
   inspect       show one case: inspect NW-42 [-json|-markdown|-ocsf]
   acknowledge   record that you have seen a case: acknowledge NW-42
   resolve       close a case: resolve NW-42 -reason "..."
@@ -63,6 +65,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return nil
 	case "investigate":
 		return runInvestigate(args[1:], stdout, stderr)
+	case "pair-feed":
+		return runPairFeed(args[1:], stdout, stderr)
 	case "setup":
 		return runSetup(args[1:], stdout, stderr)
 	case "watchman":
@@ -87,6 +91,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runVersion(args[1:], stdout, stderr)
 	case "incidents":
 		return runIncidents(args[1:], stdout, stderr)
+	case "coverage":
+		return runCoverage(args[1:], stdout, stderr)
 	case "inspect":
 		return runInspect(args[1:], stdout, stderr)
 	case "acknowledge":

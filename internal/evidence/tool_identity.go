@@ -41,6 +41,9 @@ func runIdentityHistory(_ context.Context, s *service, c toolCall, cs caseScope)
 	if a.CredentialRef != "" && a.CredentialRef != cs.CredentialRef {
 		return denied(codeCredentialNotInCase)
 	}
+	if !s.fixtures.configured() {
+		return missing(codeSourceNotConfigured)
+	}
 	id, found := s.fixtures.identities[cs.CredentialRef]
 	if !found {
 		return missing(codeIdentityNotFound)

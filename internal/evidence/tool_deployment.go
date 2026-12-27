@@ -44,6 +44,9 @@ func runGetDeployment(_ context.Context, s *service, c toolCall, cs caseScope) t
 	if a.At.IsZero() {
 		return invalid(codeInvalidArgs)
 	}
+	if !s.fixtures.configured() {
+		return missing(codeSourceNotConfigured)
+	}
 	rels, found := s.fixtures.releases[cs.Service]
 	if !found {
 		return missing(codeDeploymentNotFound)

@@ -46,7 +46,8 @@ type Observation struct {
 	// when the mapping confirms that IDs are unique across the source.
 	// Without a RequestID, or when the mapping does not confirm that IDs
 	// are unique, it identifies the import and the line position instead,
-	// so an exact file repeats exactly and every line counts.
+	// so an exact file repeats exactly and every line counts. A live line
+	// takes its decoder's session and its number in that session.
 	IDScope string
 
 	// Operation is the method and the route template, such as

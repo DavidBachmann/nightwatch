@@ -122,6 +122,49 @@ func (s *Store) migrate(ctx context.Context) error {
 			return fmt.Errorf("apply migration %s: %w", m.name, err)
 		}
 	}
+	return s.checkTables(ctx, latest)
+}
+
+// schemaTables lists every table of the latest schema. A migration that
+// adds or drops a table updates it; TestSchemaTables compares it with a new
+// database.
+var schemaTables = []string{
+	"meta", "events", "collectors", "windows", "coverage_warnings", "window_regions", "incidents",
+	"incident_windows", "jobs", "job_results", "deliveries", "audit", "observations",
+	"observation_conflicts", "watches", "watch_cursor", "incident_observations", "feeds", "feed_gaps",
+}
+
+// checkTables refuses a database that carries the latest version number but
+// lacks a table, such as one that another build stamped with a number that
+// this build uses for other tables. Migrations skip every version at or
+// below user_version, so nothing else would notice.
+func (s *Store) checkTables(ctx context.Context, version int) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table'`)
+	if err != nil {
+		return fmt.Errorf("list tables: %w", err)
+	}
+	defer rows.Close()
+	have := map[string]bool{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return fmt.Errorf("list tables: %w", err)
+		}
+		have[name] = true
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("list tables: %w", err)
+	}
+	var missing []string
+	for _, t := range schemaTables {
+		if !have[t] {
+			missing = append(missing, t)
+		}
+	}
+	if len(missing) > 0 {
+		return fmt.Errorf("the database says schema version %d but is missing tables: %s; another build of Nightwatch wrote that version number",
+			version, strings.Join(missing, ", "))
+	}
 	return nil
 }
 

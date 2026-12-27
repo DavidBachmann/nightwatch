@@ -142,9 +142,9 @@ Each config starts from your `deploy/<role>.json`, or else from the example. Git
 | `http://<prefix>-evidence.internal:8080` | Investigator `evidence_base_url`; `evidence.url` of Watchman, the demo API and the sync job |
 | `http://<prefix>-watchman.internal:8080` | Demo API `watchman.url` |
 | `https://<prefix>-demo.fly.dev` | Sync job `target_url` |
-| `["fly-iad"]` | Watchman `baselines[].expected_regions` |
+| `["fly-iad"]` | Watchman `baselines[].expected_regions`, only in a baseline that has none |
 | `/data/nightwatch.db`, `/data/evidence.db` | `database_path` of Watchman and the evidence service |
-| `/etc/nightwatch/fixtures/evidence` | Evidence `fixtures_dir` |
+| `/etc/nightwatch/fixtures/evidence` | Evidence `fixtures_dir`, only with the demo. Without the demo, setup removes the key. |
 | Your sender and alert address | Notifier `resend.from` and `resend.to` |
 | Your models and their OpenRouter prices | Investigator `model.expert_model`, `model.guard_model` and `model.prices` |
 
@@ -214,6 +214,24 @@ The preview shows the binding, the operation, the credential and the operations 
 Send a test page with `nightwatch watch test W-1`, and wait for the receipt. Then run `nightwatch watch enable W-1`. Watchman refuses to enable without an accepted test page on the current route. Only a match stored after enabling pages, once per case. A single match is enough, and the page needs no model.
 
 `nightwatch watch pause W-1` stops matching, and `nightwatch watch disconnect W-1` stops the watch for good. Matches stored before the change still count in the mode the watch had. Both commands print what stopped and what data stays. `nightwatch watch list` shows each watch, the other alert rules and the evaluation progress.
+
+## Pair a live feed
+
+Watchman can read one Fly app's live log stream. Pairing reuses the mapping that `nightwatch investigate -save-mapping` wrote, without an edit:
+
+```sh
+nightwatch pair-feed -mapping mapping.json -export api.jsonl \
+  -fly-app nw-demo -environment production -org personal \
+  -mapping-at /data/mapping.json -config deploy/watchman.json
+```
+
+One preview shows the app, the environment, the route templates from the export and the operations that the feed leaves out. Confirm it in the terminal, or pass `-yes`. Pairing writes the feed into `deploy/watchman.json` and changes nothing else in that file. Setup keeps the entry when it renders the config.
+
+Watchman reads the mapping on its own Machine. Copy `mapping.json` to the path in `-mapping-at`, such as the `/data` volume. Watchman refuses to load its config if that file differs from the one you previewed.
+
+The stream password is a read-only token from `fly tokens create readonly personal`. Store it as the Watchman secret `NIGHTWATCH_FLY_LOGS_TOKEN`. The token can read every app in the organization, but Watchman subscribes to the paired app only.
+
+`nightwatch coverage` shows each feed's state, its gaps and the last page. "Waiting for first verified request" lasts until Watchman stores a completion and reads it back. The private evidence check of that request is not built yet. "Receiving requests" means a valid request in the last 10 minutes, and "Connected, activity unverified" means none since then. "Coverage impaired" means a disconnect, a stale subscription check or an open gap. "Watch missing required fields" means that lines arrive without the mapped fields. An empty case list proves nothing while a feed is impaired.
 
 ## Tracing
 

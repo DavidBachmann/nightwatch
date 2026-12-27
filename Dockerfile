@@ -22,6 +22,9 @@ COPY --from=build /out/nightwatch /usr/local/bin/nightwatch
 # non-root user must read them whatever mode the build host gave them.
 COPY --chmod=0444 deploy/generated/watchman.json deploy/generated/evidence.json \
 	deploy/generated/demo-app.json deploy/generated/demo-sync.json /etc/nightwatch/
+# The demo's synthetic identities and releases. The evidence service reads
+# them only when its config names fixtures_dir, and setup writes that key
+# for the demo alone.
 COPY --chmod=0444 fixtures/evidence/identities.json fixtures/evidence/deployments.json /etc/nightwatch/fixtures/evidence/
 # A numeric user, because Fly gives a mounted volume to the image's user.
 USER 65532:65532

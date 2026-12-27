@@ -46,6 +46,9 @@ type renderValues struct {
 	guardModel      string
 	// prices replaces model.prices when the provider is OpenRouter.
 	prices model.PriceTable
+	// demo points the evidence service at the synthetic identity and
+	// deployment fixtures. Without the demo it has no such source.
+	demo bool
 }
 
 func (v renderValues) complete() bool {
@@ -94,16 +97,24 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 			set(doc, v.investigatorURL, "investigator", "url")
 			set(doc, n.evidenceURL(), "evidence", "url")
 			set(doc, v.wake.ID, "wake_signing", "key_id")
+			// The demo app runs in the setup region. An operator's explicit
+			// regions, even an empty list, stay as written.
 			if baselines, ok := doc["baselines"].([]any); ok {
 				for _, b := range baselines {
 					if m, ok := b.(map[string]any); ok {
-						m["expected_regions"] = []any{"fly-" + region}
+						if _, has := m["expected_regions"]; !has {
+							m["expected_regions"] = []any{"fly-" + region}
+						}
 					}
 				}
 			}
 		case "evidence":
 			set(doc, "/data/evidence.db", "database_path")
-			set(doc, "/etc/nightwatch/fixtures/evidence", "fixtures_dir")
+			if v.demo {
+				set(doc, "/etc/nightwatch/fixtures/evidence", "fixtures_dir")
+			} else {
+				delete(doc, "fixtures_dir")
+			}
 		case "demo-app":
 			set(doc, n.watchmanURL(), "watchman", "url")
 			set(doc, n.evidenceURL(), "evidence", "url")

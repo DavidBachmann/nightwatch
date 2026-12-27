@@ -21,6 +21,7 @@ const (
 	codeIdentityNotFound     = "identity_not_found"
 	codeCredentialNotConfig  = "credential_not_configured"
 	codeDeploymentNotFound   = "deployment_history_not_found"
+	codeSourceNotConfigured  = "source_not_configured"
 	codeToolTimeout          = "tool_timeout"
 	codeEvidenceUnavailable  = "evidence_unavailable"
 	codeWindowClamped        = "window_clamped"
@@ -72,6 +73,8 @@ func gapDetail(code string) string {
 		return "The case credential has no baseline or approved dataset scope on the evidence service."
 	case codeDeploymentNotFound:
 		return "No deployment history exists for the case service."
+	case codeSourceNotConfigured:
+		return "The evidence service has no source for this evidence. Connect one to answer this question."
 	case codeToolTimeout:
 		return "The evidence query did not finish in time."
 	case codeEvidenceUnavailable:

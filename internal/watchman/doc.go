@@ -1,6 +1,7 @@
 // Package watchman wires Watchman together: the HTTP intake server, the
 // window evaluation loop, the watch evaluation loop, the delivery loop, the
-// dispatch loop and the private operator view.
+// dispatch loop, one collector per paired live feed and the private
+// operator view.
 //
 // Intake, evaluation, delivery and dispatch run in separate goroutines and
 // do bounded work per tick, so a slow notifier or investigator never blocks

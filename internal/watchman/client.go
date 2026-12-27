@@ -61,6 +61,19 @@ func (c *OperatorClient) Incidents(ctx context.Context) ([]IncidentSummary, erro
 	return out.Incidents, nil
 }
 
+// Coverage returns what Watchman can see of each paired feed.
+func (c *OperatorClient) Coverage(ctx context.Context) (CoverageResponse, error) {
+	raw, err := c.do(ctx, http.MethodGet, "/v1/coverage", nil)
+	if err != nil {
+		return CoverageResponse{}, err
+	}
+	var out CoverageResponse
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return CoverageResponse{}, fmt.Errorf("decode coverage: %w", err)
+	}
+	return out, nil
+}
+
 // Incident returns the case view and the JSON it came in.
 func (c *OperatorClient) Incident(ctx context.Context, caseID string) (CaseView, json.RawMessage, error) {
 	if !caseIDPath.MatchString(caseID) {

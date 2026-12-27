@@ -138,6 +138,7 @@ Codes in tool results:
 - no_prior_release: no recorded release comes before the requested time.
 - window_clamped, time_clamped: the tool used only the part of your request inside the case window, so the result is not for the window you asked for.
 - identity_not_found, credential_not_configured, deployment_history_not_found: that evidence does not exist; list it as unknown.
+- source_not_configured: no source for that evidence is connected; list it as unknown and do not call the tool again.
 - tool_timeout, evidence_unavailable: the evidence service did not answer; you may try once more.
 - invalid_args, invalid_body, window_outside_grant: fix the arguments.
 - tool_call_limit: no tool calls are left; call submit_report.

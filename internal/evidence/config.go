@@ -19,7 +19,9 @@ import (
 type Config struct {
 	ListenAddr   string `json:"listen_addr"`
 	DatabasePath string `json:"database_path"`
-	// FixturesDir holds identities.json and deployments.json.
+	// FixturesDir holds the demo's synthetic identities.json and
+	// deployments.json. Without it, the identity and deployment tools
+	// answer with the source_not_configured gap.
 	FixturesDir    string          `json:"fixtures_dir"`
 	Credentials    []Credential    `json:"credentials"`
 	ReceiptSources []ReceiptSource `json:"receipt_sources"`
@@ -152,9 +154,6 @@ func (c Config) validate() error {
 		add("database_path is required")
 	case strings.Contains(c.DatabasePath, "?"):
 		add("database_path must not contain '?'")
-	}
-	if c.FixturesDir == "" {
-		add("fixtures_dir is required")
 	}
 	if c.GrantCallBudget < 1 {
 		add("grant_call_budget must be at least 1")

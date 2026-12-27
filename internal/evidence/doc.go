@@ -2,9 +2,11 @@
 //
 // The service owns the audit data for investigations: response receipts from
 // the application, signed job receipts from the scheduler, case signals and
-// curated advisories from Watchman, and identity and deployment fixtures. It
-// answers bounded tool calls from the investigator, who presents a case
-// grant, and it serves a fuller operator projection to Watchman.
+// curated advisories from Watchman, and, in the demo only, synthetic
+// identity and deployment fixtures. Without fixtures_dir the identity and
+// deployment tools answer with the source_not_configured gap. It answers
+// bounded tool calls from the investigator, who presents a case grant, and
+// it serves a fuller operator projection to Watchman.
 //
 // A case starts with its first signal, which is always evidence E1. Every
 // later tool call for the case produces one evidence row with two

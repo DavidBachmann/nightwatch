@@ -19,12 +19,15 @@ const (
 )
 
 // fixtures is the identity and deployment history loaded at startup. It is
-// read-only after load.
+// read-only after load. The zero value means that no source is configured.
 type fixtures struct {
 	identities map[string]identity
 	// releases maps a service to its releases, oldest first.
 	releases map[string][]release
 }
+
+// configured reports whether the service loaded a fixtures directory.
+func (f fixtures) configured() bool { return f.identities != nil }
 
 type identity struct {
 	CredentialRef string

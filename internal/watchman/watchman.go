@@ -80,6 +80,11 @@ type Store interface {
 	QueueTestPage(ctx context.Context, now time.Time) (cases.Delivery, error)
 	TestPage(ctx context.Context, id int64) (cases.Delivery, bool, error)
 
+	// Coverage of the paired feeds.
+	FeedStatuses(ctx context.Context) ([]cases.FeedStatus, error)
+	FeedGaps(ctx context.Context, feed string, limit int) ([]cases.FeedGap, error)
+	LastPage(ctx context.Context) (cases.PageOutcome, bool, error)
+
 	Health(ctx context.Context) (cases.Health, error)
 }
 
@@ -150,6 +155,8 @@ type Watchman struct {
 	// fixed-size digests keeps the comparison constant-time.
 	operatorDigest [sha256.Size]byte
 	exportTo       string
+	// feeds are the paired feeds that the coverage view lists.
+	feeds []config.Feed
 
 	// uncoveredLogged holds the credentials whose missing baseline this
 	// process has logged. Only the evaluation loop touches it.
@@ -201,6 +208,7 @@ func New(cfg config.Config, d Deps) *Watchman {
 		grantKey:        cfg.Grant.Key,
 		operatorDigest:  sha256.Sum256([]byte(cfg.Operator.Token)),
 		exportTo:        cfg.Notifier.Export,
+		feeds:           cfg.Feeds,
 		uncoveredLogged: map[detect.CredentialKey]bool{},
 		jobSlots:        make(chan struct{}, maxRunningJobs),
 	}

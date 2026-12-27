@@ -8,12 +8,14 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/clock"
 	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
+	"github.com/DavidBachmann/nightwatch/internal/feed"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
 	"github.com/DavidBachmann/nightwatch/internal/notify"
 	"github.com/DavidBachmann/nightwatch/internal/tracing"
@@ -147,6 +149,24 @@ func newEvidence(cfg config.Config) (*client.Client, error) {
 	return c.WithToken(cfg.Evidence.Token), nil
 }
 
+// newCollectors builds one collector per paired feed. Each subscribes to
+// its app's logs with the organization slug as the user and the read-only
+// token as the password.
+func newCollectors(cfg config.Config, store *cases.Store, log *slog.Logger) ([]*feed.Collector, error) {
+	var out []*feed.Collector
+	for _, f := range cfg.Feeds {
+		c, err := feed.New(feed.Config{
+			Name: f.Name, FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes, Mapping: f.Mapping,
+			NATS: feed.NATSOptions{Server: f.ServerURL, User: f.OrgSlug, Password: f.Token},
+		}, store, clock.System{}, log)
+		if err != nil {
+			return nil, fmt.Errorf("feed %s: %w", f.Name, err)
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
 func newServer(h http.Handler) *http.Server {
 	return &http.Server{
 		Handler:           h,
@@ -158,8 +178,8 @@ func newServer(h http.Handler) *http.Server {
 }
 
 // Serve runs Watchman with cfg until ctx is done, then shuts down: it stops
-// both listeners, waits for the loops and running jobs and closes the
-// database.
+// both listeners, waits for the loops, the running jobs and the feed
+// collectors and closes the database.
 func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	return serve(ctx, cfg, log, nil, nil)
 }
@@ -217,6 +237,10 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, ln, opLn ne
 		log.Info("job tracing on", "service_name", cfg.Tracing.ServiceName)
 	}
 	w := New(cfg, deps)
+	collectors, err := newCollectors(cfg, store, log)
+	if err != nil {
+		return err
+	}
 
 	if ln == nil {
 		if ln, err = net.Listen("tcp", cfg.ListenAddr); err != nil {
@@ -236,6 +260,14 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, ln, opLn ne
 		w.Run(loopCtx)
 		close(loopsDone)
 	}()
+	var feeds sync.WaitGroup
+	for _, c := range collectors {
+		feeds.Go(func() {
+			if err := c.Run(loopCtx); err != nil {
+				log.Error("feed collector stopped", "err", err)
+			}
+		})
+	}
 
 	serveErr := make(chan error, 2)
 	go func() { serveErr <- fmt.Errorf("http server: %w", srv.Serve(ln)) }()
@@ -259,6 +291,7 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, ln, opLn ne
 	}
 	stopLoops()
 	<-loopsDone
+	feeds.Wait()
 	log.Info("watchman stopped")
 	return runErr
 }

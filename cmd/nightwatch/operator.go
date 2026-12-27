@@ -86,7 +86,7 @@ func runIncidents(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	if len(list) == 0 {
-		fmt.Fprintln(stdout, "No incidents.")
+		fmt.Fprintln(stdout, "No incidents. This is not proof of safety: nightwatch coverage shows what Watchman can see.")
 		return nil
 	}
 	tw := tabwriter.NewWriter(stdout, 0, 4, 3, ' ', 0)

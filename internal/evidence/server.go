@@ -64,9 +64,11 @@ func newService(ctx context.Context, cfg Config, logger *slog.Logger, clk wallCl
 		return nil, err
 	}
 	now := clk.Now()
-	fx, err := loadFixtures(cfg.FixturesDir, now)
-	if err != nil {
-		return nil, err
+	var fx fixtures
+	if cfg.FixturesDir != "" {
+		if fx, err = loadFixtures(cfg.FixturesDir, now); err != nil {
+			return nil, err
+		}
 	}
 	st, err := openStore(ctx, cfg.DatabasePath, now)
 	if err != nil {

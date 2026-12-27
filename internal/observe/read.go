@@ -33,6 +33,10 @@ const (
 	// ReasonConflict marks a completion excluded because another line has
 	// the same key and different values. It counts in Stats.Conflicts.
 	ReasonConflict = "conflict"
+	// ReasonNotEnvelope rejects a live line without Fly's envelope fields.
+	ReasonNotEnvelope = "not_envelope"
+	// ReasonOtherApp refuses a live line that names another Fly app.
+	ReasonOtherApp = "other_app"
 )
 
 const (
@@ -300,6 +304,9 @@ type reader struct {
 	stats                               Stats
 	problems                            []Problem
 
+	// live makes parse require Fly's envelope and the exact paired app.
+	live bool
+
 	// valid counts completions whose fields passed validation.
 	valid int
 	// templates counts each route template, when no allowed routes bound
@@ -395,40 +402,19 @@ const (
 
 func (r *reader) line(n int, data []byte) {
 	r.stats.Lines++
-	if len(data) > r.opts.MaxLineBytes {
-		r.reject(n, fault{code: ReasonLineTooLong})
-		return
-	}
-	if len(data) == 0 {
+	o, disp, kind, f := r.parse(data)
+	switch kind {
+	case lineIgnored:
 		r.stats.Ignored++
 		return
-	}
-	top, code := decodeObject(data)
-	if code != "" {
-		r.reject(n, fault{code: code})
+	case lineOtherApp:
+		r.stats.OtherApps++
 		return
-	}
-	app, env, f := unwrap(top)
-	if f != nil {
+	case lineRejected:
 		r.reject(n, *f)
 		return
 	}
-	if env != nil && r.otherApp(env) {
-		r.stats.OtherApps++
-		return
-	}
-	marker, res := r.completed.lookup(app)
-	if res == ambiguous {
-		r.reject(n, fault{field: "completed", path: r.completed.path, code: ReasonAmbiguousField})
-		return
-	}
-	if s, ok := marker.(string); !ok || s != r.m.Completed.Equals {
-		r.stats.Ignored++
-		return
-	}
 	r.stats.Completions++
-
-	o, disp, f := r.observe(app, env)
 	if f != nil {
 		r.reject(n, *f)
 		return
@@ -436,6 +422,58 @@ func (r *reader) line(n int, data []byte) {
 	r.valid++
 	r.countRoute(o)
 	r.add(n, o, disp)
+}
+
+// lineKind is what parse found in one line.
+type lineKind int
+
+const (
+	lineIgnored lineKind = iota
+	lineRejected
+	lineOtherApp
+	// lineCompletion is a completed request. Its fault is set when a field
+	// is missing, invalid or ambiguous.
+	lineCompletion
+)
+
+// parse decodes one line and builds the observation of a completion. It
+// counts nothing, so the file reader and the live decoder share every rule.
+func (r *reader) parse(data []byte) (Observation, disposition, lineKind, *fault) {
+	if len(data) > r.opts.MaxLineBytes {
+		return Observation{}, keep, lineRejected, &fault{code: ReasonLineTooLong}
+	}
+	if len(data) == 0 {
+		return Observation{}, keep, lineIgnored, nil
+	}
+	top, code := decodeObject(data)
+	if code != "" {
+		return Observation{}, keep, lineRejected, &fault{code: code}
+	}
+	app, env, f := unwrap(top)
+	if f != nil {
+		return Observation{}, keep, lineRejected, f
+	}
+	if r.live {
+		if env == nil {
+			return Observation{}, keep, lineRejected, &fault{code: ReasonNotEnvelope}
+		}
+		// The paired subscription is the app's identity, so a live line
+		// must name exactly that app, even when the name is malformed.
+		if v, _ := flyAppName.lookup(env); v != r.flyApp {
+			return Observation{}, keep, lineOtherApp, nil
+		}
+	} else if env != nil && r.otherApp(env) {
+		return Observation{}, keep, lineOtherApp, nil
+	}
+	marker, res := r.completed.lookup(app)
+	if res == ambiguous {
+		return Observation{}, keep, lineRejected, &fault{field: "completed", path: r.completed.path, code: ReasonAmbiguousField}
+	}
+	if s, ok := marker.(string); !ok || s != r.m.Completed.Equals {
+		return Observation{}, keep, lineIgnored, nil
+	}
+	o, disp, f := r.observe(app, env)
+	return o, disp, lineCompletion, f
 }
 
 // otherApp reports whether an envelope names a valid Fly app other than the
