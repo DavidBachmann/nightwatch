@@ -48,7 +48,7 @@ type Store interface {
 	SaveFeedGap(ctx context.Context, g cases.FeedGap) (int64, error)
 	FeedGaps(ctx context.Context, feed string, limit int) ([]cases.FeedGap, error)
 	RecordObservations(ctx context.Context, feed string, obs []observe.Observation, receivedAt time.Time) (cases.RecordResult, error)
-	CheckObservation(ctx context.Context, feed string, o observe.Observation) (bool, error)
+	CheckObservation(ctx context.Context, feed string, since time.Time, o observe.Observation) (bool, error)
 }
 
 // Clock tells the collector the time.
@@ -474,9 +474,12 @@ func (c *Collector) write(db context.Context, batch []item) {
 		time.Sleep(c.cfg.WriteRetry)
 	}
 	c.mu.Lock()
-	unverified := c.st.FirstVerifiedAt.IsZero()
+	unverified, paired := c.st.FirstVerifiedAt.IsZero(), c.st.PairedAt
 	c.mu.Unlock()
-	verified := err == nil && res.Stored > 0 && unverified && c.verify(db, obs)
+	// A duplicate counts too: when an attempt commits but its acknowledgement
+	// is lost, the retry finds the row as a duplicate. verify still refuses a
+	// row from an earlier pairing.
+	verified := err == nil && res.Stored+res.Duplicates > 0 && unverified && c.verify(db, paired, obs)
 
 	now := c.clock.Now()
 	c.mu.Lock()
@@ -508,9 +511,10 @@ func (c *Collector) write(db context.Context, batch []item) {
 const maxVerifyReads = 8
 
 // verify reads stored observations back until one holds the paired app and
-// environment and the values that the decoder produced. Only that check,
-// not the write alone, ends "Waiting for first verified request".
-func (c *Collector) verify(db context.Context, obs []observe.Observation) bool {
+// environment and the values that the decoder produced, and the store
+// received it at or after paired. Only that check, not the write alone,
+// ends "Waiting for first verified request".
+func (c *Collector) verify(db context.Context, paired time.Time, obs []observe.Observation) bool {
 	ctx, cancel := context.WithTimeout(db, storeTimeout)
 	defer cancel()
 	for i, o := range obs {
@@ -520,7 +524,7 @@ func (c *Collector) verify(db context.Context, obs []observe.Observation) bool {
 		if o.Source != c.cfg.FlyApp || o.Service != c.cfg.FlyApp || o.Environment != c.cfg.Environment {
 			continue
 		}
-		ok, err := c.store.CheckObservation(ctx, c.cfg.Name, o)
+		ok, err := c.store.CheckObservation(ctx, c.cfg.Name, paired, o)
 		if err != nil {
 			c.log.Error("read back the first observation", "feed", c.cfg.Name, "err", err)
 			return false

@@ -223,9 +223,11 @@ func (s *Store) FeedGaps(ctx context.Context, feed string, limit int) ([]FeedGap
 }
 
 // CheckObservation reads back the stored observation with o's key and
-// reports whether it holds o's values and is no conflict. The collector
-// verifies a feed's first request with it.
-func (s *Store) CheckObservation(ctx context.Context, feed string, o observe.Observation) (bool, error) {
+// reports whether it holds o's values, is no conflict and was received at
+// or after since. The collector verifies a feed's first request with it
+// and passes the pairing's start as since, so a row stored under an
+// earlier pairing never verifies the current one.
+func (s *Store) CheckObservation(ctx context.Context, feed string, since time.Time, o observe.Observation) (bool, error) {
 	row, err := observationRow(o)
 	if err != nil {
 		return false, err
@@ -236,11 +238,15 @@ func (s *Store) CheckObservation(ctx context.Context, feed string, o observe.Obs
 		if err != nil || !same {
 			return err
 		}
-		var conflict bool
-		if err := tx.QueryRowContext(ctx, `SELECT conflict FROM observations WHERE feed = ? AND key = ?`, feed, o.Key()).Scan(&conflict); err != nil {
+		var (
+			conflict bool
+			received string
+		)
+		if err := tx.QueryRowContext(ctx, `SELECT conflict, received_at FROM observations WHERE feed = ? AND key = ?`,
+			feed, o.Key()).Scan(&conflict, &received); err != nil {
 			return err
 		}
-		ok = !conflict
+		ok = !conflict && received >= formatTime(since)
 		return nil
 	})
 	if err != nil {

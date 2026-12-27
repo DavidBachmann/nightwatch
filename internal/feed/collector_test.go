@@ -463,10 +463,20 @@ func TestCollectorCountsIdenticalLinesWithoutConfirmedIDs(t *testing.T) {
 }
 
 // commitThenFail stores the first batch and then reports a failure, as a
-// lost commit acknowledgement would, so the collector retries it.
+// lost commit acknowledgement would, so the collector retries it. It counts
+// the read-backs that passed.
 type commitThenFail struct {
 	*cases.Store
 	failed atomic.Bool
+	checks atomic.Int64
+}
+
+func (s *commitThenFail) CheckObservation(ctx context.Context, feed string, since time.Time, o observe.Observation) (bool, error) {
+	ok, err := s.Store.CheckObservation(ctx, feed, since, o)
+	if ok {
+		s.checks.Add(1)
+	}
+	return ok, err
 }
 
 func (s *commitThenFail) RecordObservations(ctx context.Context, feed string, obs []observe.Observation, at time.Time) (cases.RecordResult, error) {
@@ -477,11 +487,15 @@ func (s *commitThenFail) RecordObservations(ctx context.Context, feed string, ob
 	return res, err
 }
 
+// TestCollectorRetriedWriteCountsOnce loses the acknowledgement of the
+// first write, which did commit. The retry finds a duplicate. The feed must
+// count the line once and still verify it from the stored row, without
+// another line from the stream.
 func TestCollectorRetriedWriteCountsOnce(t *testing.T) {
 	srv := natstest.NewServer(t, testUser, testPassword)
 	store := openTestStore(t, "")
 	flaky := &commitThenFail{Store: store}
-	startCollector(t, srv, flaky, runOptions{unique: false, batchSize: 1})
+	first := startCollector(t, srv, flaky, runOptions{unique: false, batchSize: 1})
 	waitSubscribed(t, store)
 	srv.Publish("logs."+testApp+".fra.demo01", envelope(testApp, completion(3, exportRoute, 200)))
 	eventually(t, "the retry is recorded", func() bool { return status(t, store).Duplicates == 1 })
@@ -490,6 +504,57 @@ func TestCollectorRetriedWriteCountsOnce(t *testing.T) {
 	}
 	if g := gaps(t, store); len(g) != 0 {
 		t.Errorf("a retry that succeeded opened gaps: %+v", g)
+	}
+	eventually(t, "the stored row verifies the feed", func() bool { return !status(t, store).FirstVerifiedAt.IsZero() })
+	st := status(t, store)
+	if flaky.checks.Load() != 1 || st.Messages != 1 || st.Stored != 0 {
+		t.Errorf("read-backs %d, record %+v; want one read-back of the one line", flaky.checks.Load(), st)
+	}
+	before := Assess(st, openCount(gaps(t, store)), time.Now())
+	if before.State != StateReceiving {
+		t.Errorf("coverage after the retry = %+v, want receiving", before)
+	}
+	first.stop(t)
+
+	startCollector(t, srv, store, runOptions{unique: false, batchSize: 1})
+	waitSubscribed(t, store)
+	after := status(t, store)
+	if !after.FirstVerifiedAt.Equal(st.FirstVerifiedAt) {
+		t.Errorf("first verified after a restart = %v, want %v", after.FirstVerifiedAt, st.FirstVerifiedAt)
+	}
+	if c := Assess(after, openCount(gaps(t, store)), time.Now()); c != before {
+		t.Errorf("coverage after a restart = %+v, want %+v", c, before)
+	}
+}
+
+// TestCollectorReplayFromAnEarlierPairingDoesNotVerify stores a line, pairs
+// the feed again with other routes and delivers the same line. The store
+// holds it as a duplicate from the earlier pairing, so it must not verify
+// the new one.
+func TestCollectorReplayFromAnEarlierPairingDoesNotVerify(t *testing.T) {
+	srv := natstest.NewServer(t, testUser, testPassword)
+	store := openTestStore(t, "")
+	line := envelope(testApp, completion(1, exportRoute, 200))
+	first := startCollector(t, srv, store, runOptions{unique: true, batchSize: 1})
+	waitSubscribed(t, store)
+	srv.Publish("logs."+testApp+".fra.demo01", line)
+	eventually(t, "the first pairing verifies", func() bool { return !status(t, store).FirstVerifiedAt.IsZero() })
+	old := status(t, store)
+	first.stop(t)
+
+	startCollector(t, srv, store, runOptions{unique: true, batchSize: 1, routes: []string{exportRoute}})
+	waitSubscribed(t, store)
+	if st := status(t, store); st.Binding == old.Binding || !st.FirstVerifiedAt.IsZero() {
+		t.Fatalf("record after pairing again = %+v", st)
+	}
+	srv.Publish("logs."+testApp+".fra.demo01", line)
+	eventually(t, "the replay is counted", func() bool { return status(t, store).Duplicates == 1 })
+	st := status(t, store)
+	if !st.FirstVerifiedAt.IsZero() || Assess(st, openCount(gaps(t, store)), time.Now()).State != StateWaiting {
+		t.Errorf("record after a replay from the earlier pairing = %+v; it must keep waiting", st)
+	}
+	if n := len(observations(t, store)); n != 1 {
+		t.Errorf("observations = %d, want 1", n)
 	}
 }
 
@@ -858,7 +923,7 @@ func TestCollectorNeverLogsThePassword(t *testing.T) {
 // uncheckedStore stores observations, but its read-back never matches.
 type uncheckedStore struct{ *cases.Store }
 
-func (uncheckedStore) CheckObservation(context.Context, string, observe.Observation) (bool, error) {
+func (uncheckedStore) CheckObservation(context.Context, string, time.Time, observe.Observation) (bool, error) {
 	return false, nil
 }
 

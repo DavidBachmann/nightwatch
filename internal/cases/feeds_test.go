@@ -94,24 +94,34 @@ func TestCheckObservation(t *testing.T) {
 	at := time.Date(2026, 12, 28, 3, 41, 0, 0, time.UTC)
 	o := observe.Observation{Source: "fictionalco-api", Service: "fictionalco-api", Environment: "production", Time: at,
 		RequestID: "r1", Operation: "GET /v1/items/:id/export.csv", Status: 200, Outcome: observe.OutcomeSuccess}
-	if ok, err := s.CheckObservation(ctx, "api", o); err != nil || ok {
+	paired := at.Add(-time.Hour)
+	if ok, err := s.CheckObservation(ctx, "api", paired, o); err != nil || ok {
 		t.Errorf("check before the write = %v, %v", ok, err)
 	}
 	if _, err := s.RecordObservations(ctx, "api", []observe.Observation{o}, at); err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := s.CheckObservation(ctx, "api", o); err != nil || !ok {
+	if ok, err := s.CheckObservation(ctx, "api", paired, o); err != nil || !ok {
 		t.Errorf("check after the write = %v, %v", ok, err)
+	}
+	if ok, err := s.CheckObservation(ctx, "api", at, o); err != nil || !ok {
+		t.Errorf("check of a row received at the pairing's start = %v, %v", ok, err)
+	}
+	if ok, _ := s.CheckObservation(ctx, "api", at.Add(time.Millisecond), o); ok {
+		t.Error("a row received before the pairing passed the check")
+	}
+	if ok, _ := s.CheckObservation(ctx, "other", paired, o); ok {
+		t.Error("a row of another feed passed the check")
 	}
 	staging := o
 	staging.Environment = "staging"
-	if ok, _ := s.CheckObservation(ctx, "api", staging); ok {
+	if ok, _ := s.CheckObservation(ctx, "api", paired, staging); ok {
 		t.Error("a staging copy passed the check")
 	}
 	if _, err := s.RecordObservations(ctx, "api", []observe.Observation{staging}, at); err != nil {
 		t.Fatal(err)
 	}
-	if ok, _ := s.CheckObservation(ctx, "api", o); ok {
+	if ok, _ := s.CheckObservation(ctx, "api", paired, o); ok {
 		t.Error("an observation marked as a conflict passed the check")
 	}
 }
