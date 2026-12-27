@@ -1,0 +1,39 @@
+# The demo analytics API, public at https://nightwatch-demo.fly.dev. It sends
+# access events to Watchman and response receipts to the evidence service
+# over the private network. Run exactly one Machine: deploy with --ha=false.
+
+app = "nightwatch-demo"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+# The event and receipt emitters need up to 15 seconds to flush on shutdown.
+kill_timeout = 20
+
+[processes]
+  app = "/usr/local/bin/nightwatch demo-app -config /etc/nightwatch/demo-app.json"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # The Machine must stay up during a demo, or the first crawl minute would
+  # wait for a cold start.
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  processes = ["app"]
+
+  # Far above the crawl's 24 parallel requests, so the proxy never queues
+  # or sheds them.
+  [http_service.concurrency]
+    type = "requests"
+    soft_limit = 200
+    hard_limit = 250
+
+  [[http_service.checks]]
+    method = "GET"
+    path = "/healthz"
+    interval = "15s"
+    timeout = "5s"
+    grace_period = "10s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

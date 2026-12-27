@@ -24,6 +24,7 @@ const (
 	envSchedulerPrivateKey    = "NIGHTWATCH_SCHEDULER_PRIVATE_KEY"
 	envWakeSigningKey         = "NIGHTWATCH_WAKE_SIGNING_KEY"
 	envDemoIntegrationToken   = "NIGHTWATCH_DEMO_INTEGRATION_TOKEN"
+	envOperatorToken          = "NIGHTWATCH_OPERATOR_TOKEN"
 )
 
 type appBlock struct {
@@ -32,9 +33,9 @@ type appBlock struct {
 }
 
 // appSecrets lists the variables each Fly app gets. A private key goes only
-// to the app that signs with it.
+// to the app that signs with it, and the operator token only to Watchman.
 var appSecrets = []appBlock{
-	{"nightwatch-watchman", []string{envAccessAuditToken, envEvidenceWatchmanToken, envGrantKey, envWakeSigningKey}},
+	{"nightwatch-watchman", []string{envAccessAuditToken, envEvidenceWatchmanToken, envGrantKey, envWakeSigningKey, envOperatorToken}},
 	{"nightwatch-evidence", []string{envEvidenceDemoAppToken, envEvidenceSchedulerToken, envEvidenceWatchmanToken, envGrantKey, envSchedulerPublicKey}},
 	{"nightwatch-demo", []string{envDemoIntegrationToken, envAccessAuditToken, envEvidenceDemoAppToken}},
 	{"nightwatch-demo-sync", []string{envDemoIntegrationToken, envEvidenceSchedulerToken, envSchedulerPrivateKey}},
@@ -68,6 +69,7 @@ func GenerateKeys(w io.Writer, app string) error {
 		envEvidenceSchedulerToken: newToken(),
 		envEvidenceWatchmanToken:  newToken(),
 		envDemoIntegrationToken:   newToken(),
+		envOperatorToken:          newToken(),
 		envGrantKey:               std(randomBytes(32)),
 		envSchedulerPublicKey:     std(schedulerPub),
 		envSchedulerPrivateKey:    std(schedulerPriv.Seed()),

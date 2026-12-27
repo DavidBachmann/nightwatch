@@ -1,0 +1,20 @@
+# The image build needs only the Go sources, the configs of the roles on Fly
+# Machines and the evidence fixtures. Everything else stays out, hidden
+# directories too.
+*
+.*
+!go.mod
+!go.sum
+!cmd/
+!internal/
+!deploy/generated/watchman.json
+!deploy/generated/evidence.json
+!deploy/generated/demo-app.json
+!deploy/generated/demo-sync.json
+!fixtures/evidence/identities.json
+!fixtures/evidence/deployments.json
+**/*_test.go
+**/*.db
+**/*.db-*
+**/*.sqlite*
+**/.*

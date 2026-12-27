@@ -1,2 +1,5 @@
 /nightwatch
 /deploy/generated/
+# Operator copies of the example configs hold real channel IDs and addresses.
+/deploy/*.json
+!/deploy/*.example.json

@@ -96,6 +96,7 @@ func TestGenerateKeys(t *testing.T) {
 	for name, app := range map[string]string{
 		envSchedulerPrivateKey: "nightwatch-demo-sync",
 		envWakeSigningKey:      "nightwatch-watchman",
+		envOperatorToken:       "nightwatch-watchman",
 	} {
 		if !slices.Equal(owners[name], []string{app}) {
 			t.Errorf("%s goes to %v, want only %s", name, owners[name], app)
@@ -135,7 +136,7 @@ func TestGenerateKeys(t *testing.T) {
 	if err != nil || len(grant) != 32 {
 		t.Errorf("grant key is not base64 of 32 bytes: %v", err)
 	}
-	for _, name := range []string{envAccessAuditToken, envEvidenceDemoAppToken, envEvidenceSchedulerToken, envEvidenceWatchmanToken, envDemoIntegrationToken} {
+	for _, name := range []string{envAccessAuditToken, envEvidenceDemoAppToken, envEvidenceSchedulerToken, envEvidenceWatchmanToken, envDemoIntegrationToken, envOperatorToken} {
 		if b, err := base64.RawURLEncoding.DecodeString(byName[name]); err != nil || len(b) != 32 {
 			t.Errorf("%s is not a 256-bit token: %v", name, err)
 		}

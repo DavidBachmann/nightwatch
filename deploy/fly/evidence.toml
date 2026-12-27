@@ -1,0 +1,29 @@
+# The private evidence service. It has no public service. Watchman, the demo
+# apps and the investigator Sprite reach it over the private network at
+# nightwatch-evidence.internal:8080. Run exactly one Machine: deploy with
+# --ha=false, because the SQLite file on the volume has a single writer.
+
+app = "nightwatch-evidence"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = 30
+
+[processes]
+  app = "/usr/local/bin/nightwatch evidence -config /etc/nightwatch/evidence.json"
+
+[mounts]
+  source = "evidence_data"
+  destination = "/data"
+
+[checks.healthz]
+  type = "http"
+  port = 8080
+  method = "GET"
+  path = "/healthz"
+  interval = "15s"
+  timeout = "5s"
+  grace_period = "15s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

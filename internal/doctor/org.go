@@ -1,0 +1,305 @@
+package doctor
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/DavidBachmann/nightwatch/internal/notifier"
+)
+
+// orgConnection is one connector in the Sprites API's connector list.
+type orgConnection struct {
+	ID           string        `json:"id"`
+	Provider     string        `json:"provider"`
+	SpriteCount  *int          `json:"sprite_count"`
+	AccessPolicy *accessPolicy `json:"access_policy"`
+	// ManageURL is not documented for this list, so it may be empty.
+	ManageURL string `json:"manage_url"`
+}
+
+type accessPolicy struct {
+	AllowAll     bool     `json:"allow_all"`
+	NamePrefix   string   `json:"name_prefix"`
+	SpriteLabels []string `json:"sprite_labels"`
+}
+
+// nightwatchSprite is a Nightwatch Sprite and the label it carries.
+type nightwatchSprite struct {
+	name  string
+	label string
+}
+
+func (r *run) nightwatchSprites() []nightwatchSprite {
+	return []nightwatchSprite{
+		{r.opts.InvestigatorSprite, LabelInvestigator},
+		{r.opts.NotifierSprite, LabelNotifier},
+	}
+}
+
+// reaches returns the Nightwatch Sprites that a policy admits. Allow all
+// admits both. A Nightwatch label admits its Sprite. A name prefix admits
+// each Sprite whose name starts with it, but only without labels, because a
+// policy needs its labels and its prefix to match together.
+func reaches(p *accessPolicy, sprites []nightwatchSprite) []nightwatchSprite {
+	if p == nil {
+		return nil
+	}
+	var out []nightwatchSprite
+	for _, s := range sprites {
+		switch {
+		case p.AllowAll, slices.Contains(p.SpriteLabels, s.label):
+			out = append(out, s)
+		case p.NamePrefix != "" && len(p.SpriteLabels) == 0 && strings.HasPrefix(s.name, p.NamePrefix):
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func spriteNames(sprites []nightwatchSprite) string {
+	names := make([]string, len(sprites))
+	for i, s := range sprites {
+		names[i] = s.name
+	}
+	return strings.Join(names, " and ")
+}
+
+// orgRole is a kind of connector that the design gives to one Sprite.
+type orgRole struct {
+	// check names the presence check.
+	check     string
+	sprite    nightwatchSprite
+	providers []string
+	missing   string
+	setUp     string
+	// labelOnly is for the Fly private network connector. Setup creates it
+	// through the API with a label, so any name prefix on it is wrong.
+	labelOnly bool
+}
+
+// orgRoles returns the connector kinds that the design needs: the Fly
+// private network and a model for the investigator, and each provider that
+// the notifier config uses.
+func (r *run) orgRoles(cfg notifier.Config) []orgRole {
+	sprites := r.nightwatchSprites()
+	inv, ntf := sprites[0], sprites[1]
+	roles := []orgRole{
+		{check: "fly private network", sprite: inv, providers: []string{"fly"},
+			missing: "no Fly private network connector exists", setUp: "run nightwatch setup, which creates it", labelOnly: true},
+		{check: "model connector", sprite: inv, providers: []string{"openrouter", "anthropic", "custom_api"},
+			missing: "no OpenRouter, Anthropic or Custom API connector admits " + inv.name,
+			setUp:   "connect OpenRouter in the Sprites dashboard with access for the name prefix " + inv.name},
+	}
+	notifierRole := func(check, display string, providers ...string) orgRole {
+		return orgRole{check: check, sprite: ntf, providers: providers,
+			missing: fmt.Sprintf("the notifier config uses %s, but no %s connector admits %s", display, display, ntf.name),
+			setUp:   fmt.Sprintf("connect %s in the Sprites dashboard with access for the name prefix %s", display, ntf.name)}
+	}
+	if cfg.Resend != nil {
+		roles = append(roles, notifierRole("resend connector", "Resend", "resend"))
+	}
+	if cfg.Slack != nil {
+		roles = append(roles, notifierRole("slack connector", "Slack (Bot)", "slack_bot", "slack"))
+	}
+	if cfg.Box != nil {
+		roles = append(roles, notifierRole("box connector", "Box", "box"))
+	}
+	return roles
+}
+
+func roleFor(roles []orgRole, provider string) (orgRole, bool) {
+	for _, role := range roles {
+		if slices.Contains(role.providers, provider) {
+			return role, true
+		}
+	}
+	return orgRole{}, false
+}
+
+// org checks every connector whose policy admits a Nightwatch Sprite. Such
+// a connector belongs to the role whose config uses its provider. One that
+// no role uses widens access. Connectors that admit no Nightwatch Sprite
+// belong to someone else and stay out of the report.
+func (r *run) org(cfg notifier.Config) {
+	token := r.deps.Getenv("SPRITES_TOKEN")
+	if token == "" {
+		r.fail("sprites token", "SPRITES_TOKEN is unset or empty", "export SPRITES_TOKEN with an organization token from the Sprites dashboard")
+		return
+	}
+	conns, err := r.listConnections(token)
+	if err != nil {
+		r.fail("list connectors", err.Error(), "check SPRITES_TOKEN and run the doctor again")
+		return
+	}
+	r.pass("list connectors", fmt.Sprintf("the organization has %d connectors", len(conns)))
+
+	sprites := r.nightwatchSprites()
+	roles := r.orgRoles(cfg)
+	found := map[string]int{}
+	byProvider := map[string][]string{}
+	var providers []string
+	for _, c := range conns {
+		reached := reaches(c.AccessPolicy, sprites)
+		if len(reached) == 0 {
+			r.prefixNote(c)
+			continue
+		}
+		role, ok := roleFor(roles, c.Provider)
+		if !ok {
+			r.fail(connectionName(c), fmt.Sprintf("its access admits %s, but Nightwatch uses no %s connector", spriteNames(reached), c.Provider),
+				withManage(c, removeAccess("its", reached)))
+			continue
+		}
+		found[role.check]++
+		if len(byProvider[c.Provider]) == 0 {
+			providers = append(providers, c.Provider)
+		}
+		byProvider[c.Provider] = append(byProvider[c.Provider], c.ID)
+		r.ownPolicy(c, role)
+	}
+	for _, p := range providers {
+		if ids := byProvider[p]; len(ids) > 1 {
+			role, _ := roleFor(roles, p)
+			r.fail(p+" connectors", fmt.Sprintf("%d %s connectors admit %s (%s), so a lookup cannot tell which one to use", len(ids), p, role.sprite.name, strings.Join(ids, ", ")),
+				fmt.Sprintf("change the access of all but one so that they no longer admit %s", role.sprite.name))
+		}
+	}
+	for _, role := range roles {
+		if found[role.check] == 0 {
+			r.fail(role.check, role.missing, role.setUp)
+		}
+	}
+}
+
+func (r *run) listConnections(token string) ([]orgConnection, error) {
+	u := spritesAPI + "/oauth/connections"
+	rep, err := r.send(apiTimeout, http.MethodGet, u, nil, 4<<20, withHeaders(map[string]string{
+		"Authorization":       "Bearer " + token,
+		"Sprites-Api-Version": spritesAPIVersion,
+		"Accept":              "application/json",
+	}))
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: %w", u, err)
+	}
+	if rep.status != http.StatusOK {
+		return nil, fmt.Errorf("GET %s answered HTTP %d", u, rep.status)
+	}
+	var list struct {
+		Connections []orgConnection `json:"connections"`
+	}
+	if err := json.Unmarshal(rep.body, &list); err != nil || list.Connections == nil {
+		return nil, fmt.Errorf("GET %s did not answer with a connections list", u)
+	}
+	return list.Connections, nil
+}
+
+func connectionName(c orgConnection) string {
+	return fmt.Sprintf("connector %s %s", c.Provider, c.ID)
+}
+
+// accessFix is the next step that gives a connector to one Sprite. The
+// Sprites dashboard sets access only as a name prefix; setup can set the
+// label through the API.
+func accessFix(s nightwatchSprite) string {
+	return fmt.Sprintf("set the connector's access to the name prefix %s in the Sprites dashboard, or run nightwatch setup to switch it to the label %s", s.name, s.label)
+}
+
+// removeAccess is the next step that takes a connector away from Sprites.
+// whose is "its" for one connector, or a phrase such as "each one's".
+func removeAccess(whose string, sprites []nightwatchSprite) string {
+	var labels []string
+	for _, s := range sprites {
+		labels = append(labels, s.label)
+	}
+	names := "that name"
+	if len(sprites) > 1 {
+		names = "those names"
+	}
+	return fmt.Sprintf("change %s access so that it no longer admits %s: no allow all, no label %s, and no name prefix that matches %s",
+		whose, spriteNames(sprites), strings.Join(labels, " or "), names)
+}
+
+func withManage(c orgConnection, next string) string {
+	if c.ManageURL != "" {
+		return next + "; manage it at " + c.ManageURL
+	}
+	return next
+}
+
+// ownPolicy checks a connector that the design gives to role's Sprite: that
+// Sprite and no other may use it.
+func (r *run) ownPolicy(c orgConnection, role orgRole) {
+	name := connectionName(c)
+	s := role.sprite
+	fix := withManage(c, accessFix(s))
+	if role.labelOnly {
+		fix = "run nightwatch setup, which gives the Fly private network connection the label " + s.label + " and nothing else"
+	}
+	p := c.AccessPolicy
+	labelsOnly := len(p.SpriteLabels) > 0 && p.NamePrefix == ""
+	var warning string
+	switch {
+	case p.AllowAll:
+		r.fail(name, "its access allows every Sprite in the organization", fix)
+		return
+	case p.NamePrefix != "" && role.labelOnly:
+		r.fail(name, fmt.Sprintf("its access uses the name prefix %q, but this connection must use the label %s only", p.NamePrefix, s.label), fix)
+		return
+	case p.NamePrefix == s.name && len(p.SpriteLabels) == 0:
+		warning = fmt.Sprintf("its access uses the name prefix %q, so any later Sprite whose name starts with %q also gets access; nightwatch setup can switch the policy to the label %s",
+			p.NamePrefix, p.NamePrefix, s.label)
+	case p.NamePrefix != "":
+		r.fail(name, fmt.Sprintf("its access uses the name prefix %q, which must be exactly %q, or the policy must use the label %s alone", p.NamePrefix, s.name, s.label), fix)
+		return
+	case labelsOnly && !sameLabels(p.SpriteLabels, s.label):
+		r.fail(name, fmt.Sprintf("its access names the labels [%s], want exactly [%s]", strings.Join(p.SpriteLabels, ", "), s.label), fix)
+		return
+	}
+
+	switch {
+	case c.SpriteCount == nil:
+		r.fail(name, "the Sprites API did not say how many Sprites may use it", "run the doctor again; if this stays, check the connector in the Sprites dashboard")
+	case *c.SpriteCount == 0:
+		r.fail(name, "0 Sprites may use it, want 1", fmt.Sprintf("check that the Sprite %s exists; scripts/sprite-install.sh gives it the label %s", s.name, s.label))
+	case *c.SpriteCount != 1:
+		r.fail(name, fmt.Sprintf("%d Sprites may use it, want 1", *c.SpriteCount),
+			fmt.Sprintf("make sure that only %s has the label %s, and that no other Sprite name starts with the connector's name prefix", s.name, s.label))
+	case warning != "":
+		r.warn(name, warning, withManage(c, "run nightwatch setup to switch the policy to the label "+s.label))
+	default:
+		r.pass(name, fmt.Sprintf("only %s may use it", s.name))
+	}
+}
+
+// prefixNote warns about a connector that admits no Nightwatch Sprite only
+// because of its labels, while its name prefix matches one. The connector
+// belongs to someone else, so the note asks for no change.
+func (r *run) prefixNote(c orgConnection) {
+	p := c.AccessPolicy
+	if p == nil || p.NamePrefix == "" || len(p.SpriteLabels) == 0 {
+		return
+	}
+	for _, s := range r.nightwatchSprites() {
+		if strings.HasPrefix(s.name, p.NamePrefix) {
+			r.warn(connectionName(c)+" prefix", fmt.Sprintf("its name prefix %q matches %s, and only its labels [%s] keep that Sprite out", p.NamePrefix, s.name, strings.Join(p.SpriteLabels, ", ")),
+				fmt.Sprintf("never give %s the labels [%s]", s.name, strings.Join(p.SpriteLabels, ", ")))
+			return
+		}
+	}
+}
+
+// sameLabels reports whether labels holds want and nothing else.
+func sameLabels(labels []string, want string) bool {
+	if len(labels) == 0 {
+		return false
+	}
+	for _, l := range labels {
+		if l != want {
+			return false
+		}
+	}
+	return true
+}

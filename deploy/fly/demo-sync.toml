@@ -1,0 +1,20 @@
+# The approved sync job of the demo. It calls the public demo API every
+# minute and posts a signed scheduler receipt for its own requests.
+#
+# It is its own app, so the scheduler's private key never sits on the
+# public demo app's Machines. Run exactly one Machine: deploy with
+# --ha=false and never scale it, because a second Machine would sign a
+# second receipt with the same sync-<minute> job ID. It serves no HTTP, so
+# it has no health check.
+
+app = "nightwatch-demo-sync"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = 20
+
+[processes]
+  app = "/usr/local/bin/nightwatch demo sync -config /etc/nightwatch/demo-sync.json"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

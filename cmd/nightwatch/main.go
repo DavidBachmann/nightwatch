@@ -27,6 +27,8 @@ commands:
   demo-app      run the demo analytics API
   demo          run a demo job: sync, crawl, backfill-plan, backfill-receipt or advisory
   keys          print fresh secrets for every app: keys generate
+  doctor        check that a role reaches only what it should: doctor -role NAME
+  version       print the version
 `
 
 func main() {
@@ -62,6 +64,10 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runDemo(args[1:], stdout, stderr)
 	case "keys":
 		return runKeys(args[1:], stdout, stderr)
+	case "doctor":
+		return runDoctor(args[1:], stdout, stderr)
+	case "version":
+		return runVersion(args[1:], stdout, stderr)
 	default:
 		fmt.Fprint(stderr, usage)
 		return fmt.Errorf("unknown command %q", args[0])
