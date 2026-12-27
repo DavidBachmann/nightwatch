@@ -1,0 +1,9 @@
+// Package notify is the HTTP client for the notifier Sprite's delivery
+// contract, POST /v1/deliver.
+//
+// It sends one templated message per call and reports the provider receipt.
+// Any result other than an explicit acceptance is an error, and the caller
+// treats it as an uncertain outcome. The package must never send raw event
+// data or credential values, and must never retry on its own: the outbox owns
+// retries.
+package notify

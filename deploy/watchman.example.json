@@ -1,0 +1,35 @@
+{
+  "listen_addr": ":8080",
+  "database_path": "/data/nightwatch.db",
+  "case_id_start": 42,
+  "lateness": "10s",
+  "evaluate_interval": "1s",
+  "deliver_interval": "1s",
+  "sources": [
+    {
+      "name": "access-audit",
+      "token_env": "NIGHTWATCH_ACCESS_AUDIT_TOKEN",
+      "kinds": ["read.completed", "heartbeat"]
+    }
+  ],
+  "baselines": [
+    {
+      "service": "analytics",
+      "environment": "demo",
+      "integration_ref": "analytics-sync",
+      "credential_ref": "cred-17",
+      "expected_per_minute": 12,
+      "expected_regions": ["region-1"]
+    }
+  ],
+  "notifier": {
+    "url": "https://nightwatch-notifier.example",
+    "token_env": "NIGHTWATCH_SPRITES_TOKEN",
+    "destination": "primary",
+    "case_link_base": "https://nightwatch.example/cases",
+    "timeout": "30s",
+    "retry_base": "2s",
+    "retry_cap": "60s",
+    "max_attempts": 10
+  }
+}

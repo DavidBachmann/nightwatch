@@ -1,0 +1,167 @@
+package notify
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+var message = Message{
+	DeliveryID: 7,
+	CaseID:     "NW-42",
+	UpdateNo:   1,
+	Severity:   "critical",
+	Symptom:    "An integration exceeded its normal read volume. Investigation is running.",
+	ObservedAt: time.Date(2026, 12, 27, 3, 42, 0, 0, time.UTC),
+	CaseLink:   "https://nightwatch.example/cases/NW-42",
+}
+
+func TestDeliverAccepted(t *testing.T) {
+	var got struct {
+		method, path, auth, key, accept string
+		body                            map[string]any
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got.method, got.path = r.Method, r.URL.Path
+		got.auth = r.Header.Get("Authorization")
+		got.key = r.Header.Get("Idempotency-Key")
+		got.accept = r.Header.Get("Accept")
+		if err := json.NewDecoder(r.Body).Decode(&got.body); err != nil {
+			t.Errorf("decode request body: %v", err)
+		}
+		w.Write([]byte(`{"status": "accepted", "provider": "slack", "provider_ref": "1766806920.000100"}`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient(srv.URL+"/", "sprites-token", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := c.Deliver(context.Background(), "NW-42/1/primary", message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receipt != (Receipt{Provider: "slack", ProviderRef: "1766806920.000100"}) {
+		t.Errorf("receipt = %+v", receipt)
+	}
+	if got.method != http.MethodPost || got.path != "/v1/deliver" {
+		t.Errorf("request = %s %s, want POST /v1/deliver", got.method, got.path)
+	}
+	if got.auth != "Bearer sprites-token" || got.key != "NW-42/1/primary" || got.accept != "application/json" {
+		t.Errorf("headers: auth=%q key=%q accept=%q", got.auth, got.key, got.accept)
+	}
+	want := map[string]any{
+		"delivery_id": float64(7),
+		"case_id":     "NW-42",
+		"update_no":   float64(1),
+		"severity":    "critical",
+		"symptom":     message.Symptom,
+		"observed_at": "2026-12-27T03:42:00Z",
+		"case_link":   message.CaseLink,
+	}
+	if len(got.body) != len(want) {
+		t.Errorf("body has fields %v, want exactly %v", got.body, want)
+	}
+	for k, v := range want {
+		if got.body[k] != v {
+			t.Errorf("body[%q] = %v, want %v", k, got.body[k], v)
+		}
+	}
+}
+
+func TestDeliverUncertain(t *testing.T) {
+	tests := []struct {
+		name    string
+		handler http.HandlerFunc
+		want    string
+	}{
+		{"server error", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+		}, "status 500"},
+		{"redirect is not followed", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "https://elsewhere.example/", http.StatusTemporaryRedirect)
+		}, "status 307"},
+		{"body is not JSON", func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte("ok"))
+		}, "decode notifier response"},
+		{"status is not accepted", func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"status": "queued", "provider": "slack"}`))
+		}, "not an acceptance"},
+		{"provider is missing", func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"status": "accepted", "provider_ref": "1"}`))
+		}, "no provider receipt"},
+		{"provider_ref is missing", func(w http.ResponseWriter, r *http.Request) {
+			w.Write([]byte(`{"status": "accepted", "provider": "slack"}`))
+		}, "no provider receipt"},
+		{"provider_ref is too long", func(w http.ResponseWriter, r *http.Request) {
+			fmt.Fprintf(w, `{"status": "accepted", "provider": "slack", "provider_ref": %q}`, strings.Repeat("r", 129))
+		}, "exceeds 128 bytes"},
+		{"timeout", func(w http.ResponseWriter, r *http.Request) {
+			// The server notices the client hang up only after the handler
+			// has read the whole body.
+			io.Copy(io.Discard, r.Body)
+			<-r.Context().Done()
+		}, "Client.Timeout"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(tt.handler)
+			defer srv.Close()
+			c, err := NewClient(srv.URL, "sprites-token", 100*time.Millisecond)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = c.Deliver(context.Background(), "NW-42/1/primary", message)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("Deliver() error = %v, want one containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestNewClientJoinsPath(t *testing.T) {
+	c, err := NewClient("https://notifier.example/base/", "t", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.url != "https://notifier.example/base/v1/deliver" {
+		t.Errorf("endpoint = %q", c.url)
+	}
+}
+
+// A drained error body lets the client reuse one connection for every call.
+func TestDeliverReusesConnection(t *testing.T) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		w.Write([]byte(strings.Repeat("busy ", 1000)))
+	}))
+	var conns atomic.Int32
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	c, err := NewClient(srv.URL, "t", time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		if _, err := c.Deliver(context.Background(), "k", message); err == nil {
+			t.Fatal("Deliver() succeeded on a 503")
+		}
+	}
+	if n := conns.Load(); n != 1 {
+		t.Errorf("client opened %d connections, want 1", n)
+	}
+}

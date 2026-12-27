@@ -1,0 +1,176 @@
+package watchman
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/clock"
+	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/ingest"
+	"github.com/DavidBachmann/nightwatch/internal/notify"
+)
+
+const shutdownTimeout = 10 * time.Second
+
+// Handler returns the HTTP routes: POST /v1/events and GET /healthz.
+func (w *Watchman) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /v1/events", w.handleEvents)
+	mux.HandleFunc("GET /healthz", w.handleHealth)
+	return mux
+}
+
+type intakeResponse struct {
+	Accepted   int `json:"accepted"`
+	Duplicates int `json:"duplicates"`
+}
+
+// handleEvents answers 202 only after the batch is committed.
+func (w *Watchman) handleEvents(rw http.ResponseWriter, r *http.Request) {
+	src, ok := w.auth.Authenticate(r.Header.Get("Authorization"))
+	if !ok {
+		w.log.Info("events rejected", "status", http.StatusUnauthorized, "code", "unauthenticated")
+		rw.Header().Set("WWW-Authenticate", "Bearer")
+		writeError(rw, http.StatusUnauthorized, "missing or invalid bearer token")
+		return
+	}
+
+	now := w.clock.Now()
+	events, err := ingest.Decode(r.Body, now)
+	if err == nil {
+		err = ingest.Authorize(src, events)
+	}
+	if err != nil {
+		var rejection *ingest.Error
+		if !errors.As(err, &rejection) {
+			rejection = &ingest.Error{Status: http.StatusBadRequest, Code: "invalid_request", Reason: "invalid request"}
+		}
+		// The reason can name a field from the payload, so only the fixed
+		// code reaches the log.
+		w.log.Info("events rejected", "source", src.Name, "status", rejection.Status, "code", rejection.Code)
+		writeError(rw, rejection.Status, rejection.Reason)
+		return
+	}
+
+	res, err := w.store.IngestEvents(r.Context(), events, now)
+	if err != nil {
+		w.log.Error("store events", "source", src.Name, "events", len(events), "err", err)
+		writeError(rw, http.StatusServiceUnavailable, "events were not stored")
+		return
+	}
+	w.log.Info("events accepted", "source", src.Name, "accepted", res.Accepted, "duplicates", res.Duplicates)
+	writeJSON(rw, http.StatusAccepted, intakeResponse{Accepted: res.Accepted, Duplicates: res.Duplicates})
+}
+
+type healthResponse struct {
+	Status                          string     `json:"status"`
+	LastEventAt                     *time.Time `json:"last_event_at"`
+	OldestPendingDeliveryAgeSeconds *int64     `json:"oldest_pending_delivery_age_seconds"`
+	FailedDeliveries                int        `json:"failed_deliveries"`
+	OldestFailedDeliveryAt          *time.Time `json:"oldest_failed_delivery_at"`
+	CoverageWarnings                int        `json:"coverage_warnings"`
+}
+
+func (w *Watchman) handleHealth(rw http.ResponseWriter, r *http.Request) {
+	h, err := w.store.Health(r.Context())
+	if err != nil {
+		w.log.Error("read health", "err", err)
+		writeJSON(rw, http.StatusServiceUnavailable, healthResponse{Status: "unavailable"})
+		return
+	}
+	resp := healthResponse{
+		Status:           "ok",
+		FailedDeliveries: h.FailedDeliveries,
+		CoverageWarnings: h.CoverageWarnings,
+	}
+	if !h.LastEventAt.IsZero() {
+		resp.LastEventAt = &h.LastEventAt
+	}
+	if !h.OldestFailedDeliveryAt.IsZero() {
+		resp.OldestFailedDeliveryAt = &h.OldestFailedDeliveryAt
+	}
+	if !h.OldestPendingDeliveryAt.IsZero() {
+		age := int64(w.clock.Now().Sub(h.OldestPendingDeliveryAt) / time.Second)
+		resp.OldestPendingDeliveryAgeSeconds = &age
+	}
+	writeJSON(rw, http.StatusOK, resp)
+}
+
+func writeError(rw http.ResponseWriter, status int, reason string) {
+	writeJSON(rw, status, map[string]string{"error": reason})
+}
+
+func writeJSON(rw http.ResponseWriter, status int, body any) {
+	rw.Header().Set("Content-Type", "application/json")
+	rw.WriteHeader(status)
+	json.NewEncoder(rw).Encode(body)
+}
+
+// Serve runs Watchman with cfg until ctx is done, then shuts down: it stops
+// intake, waits for the loops and closes the database.
+func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	store, err := cases.Open(ctx, cfg.DatabasePath, cases.Options{
+		CaseIDStart:  int64(cfg.CaseIDStart),
+		Destination:  cfg.Notifier.Destination,
+		CaseLinkBase: cfg.Notifier.CaseLinkBase,
+	})
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+
+	notifier, err := notify.NewClient(cfg.Notifier.URL, cfg.Notifier.Token, time.Duration(cfg.Notifier.Timeout))
+	if err != nil {
+		return err
+	}
+	w := New(cfg, store, notifier, clock.System{}, log)
+
+	ln, err := net.Listen("tcp", cfg.ListenAddr)
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	srv := &http.Server{
+		Handler:           w.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
+	loopCtx, stopLoops := context.WithCancel(ctx)
+	defer stopLoops()
+	loopsDone := make(chan struct{})
+	go func() {
+		w.Run(loopCtx)
+		close(loopsDone)
+	}()
+
+	serveErr := make(chan error, 1)
+	go func() { serveErr <- srv.Serve(ln) }()
+	log.Info("watchman started", "addr", ln.Addr().String(), "database", cfg.DatabasePath)
+
+	var runErr error
+	select {
+	case <-ctx.Done():
+		log.Info("watchman shutting down")
+	case err := <-serveErr:
+		runErr = fmt.Errorf("http server: %w", err)
+	}
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Error("http shutdown", "err", err)
+	}
+	stopLoops()
+	<-loopsDone
+	log.Info("watchman stopped")
+	return runErr
+}

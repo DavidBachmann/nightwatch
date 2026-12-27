@@ -1,0 +1,107 @@
+package watchman
+
+import (
+	"context"
+	"errors"
+	"math/rand/v2"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/notify"
+)
+
+type retryPolicy struct {
+	base        time.Duration
+	cap         time.Duration
+	maxAttempts int
+	lease       time.Duration
+}
+
+// backoff returns the delay after the given attempt (1 for the first): base
+// doubled per earlier attempt, capped, with equal jitter. jitter is in [0, 1),
+// so the delay is in [d/2, d).
+func backoff(attempt int, base, cap time.Duration, jitter float64) time.Duration {
+	d := min(base, cap)
+	for i := 1; i < attempt && d < cap; i++ {
+		// Doubling stops at the cap, so d never overflows.
+		if d > cap/2 {
+			d = cap
+			break
+		}
+		d *= 2
+	}
+	half := d / 2
+	return half + time.Duration(jitter*float64(d-half))
+}
+
+// deliverDue sends due deliveries one at a time. Each delivery is claimed in
+// its own short transaction, and no transaction is open while the notifier
+// call runs.
+func (w *Watchman) deliverDue(ctx context.Context) {
+	for range maxDeliveriesPerTick {
+		if ctx.Err() != nil {
+			return
+		}
+		d, ok, err := w.store.ClaimDelivery(ctx, w.clock.Now(), w.retry.lease)
+		if err != nil {
+			w.log.Error("claim delivery", "err", err)
+			return
+		}
+		if !ok {
+			return
+		}
+		w.deliver(ctx, d)
+	}
+}
+
+func (w *Watchman) deliver(ctx context.Context, d cases.Delivery) {
+	receipt, sendErr := w.notifier.Deliver(ctx, d.Key(), notify.Message{
+		DeliveryID: d.ID,
+		CaseID:     d.CaseID(),
+		UpdateNo:   d.UpdateNo,
+		Severity:   string(d.Severity),
+		Symptom:    d.Symptom,
+		ObservedAt: d.ObservedAt,
+		CaseLink:   d.CaseLink,
+	})
+
+	// A send cut short by shutdown says nothing about the notifier.
+	interrupted := sendErr != nil && ctx.Err() != nil
+	// Record the outcome even during shutdown, so every attempt in the audit
+	// log has a result.
+	ctx = context.WithoutCancel(ctx)
+	now := w.clock.Now()
+	attrs := []any{"case_id", d.CaseID(), "delivery_key", d.Key(), "attempt", d.Attempts}
+
+	var err error
+	switch {
+	case sendErr == nil:
+		if err = w.store.MarkAccepted(ctx, d, receipt.Provider, receipt.ProviderRef, now); err == nil {
+			w.log.Info("page accepted by provider", append(attrs, "provider", receipt.Provider)...)
+		}
+
+	case interrupted:
+		if err = w.store.ReleaseDelivery(ctx, d, sendErr.Error(), now); err == nil {
+			w.log.Warn("page delivery interrupted by shutdown, attempt not counted", attrs...)
+		}
+
+	case d.Attempts >= w.retry.maxAttempts:
+		if err = w.store.MarkFailed(ctx, d, sendErr.Error(), now); err == nil {
+			w.log.Error("page failed: delivery used up its attempts without a provider acceptance",
+				append(attrs, "err", sendErr)...)
+		}
+
+	default:
+		nextTry := now.Add(backoff(d.Attempts, w.retry.base, w.retry.cap, rand.Float64()))
+		if err = w.store.ScheduleRetry(ctx, d, sendErr.Error(), nextTry, now); err == nil {
+			w.log.Warn("page delivery uncertain, retry scheduled", append(attrs, "next_try", nextTry, "err", sendErr)...)
+		}
+	}
+
+	switch {
+	case errors.Is(err, cases.ErrNotPending):
+		w.log.Warn("delivery result discarded: a later attempt owns the delivery or it has finished", attrs...)
+	case err != nil:
+		w.log.Error("record delivery result", append(attrs, "err", err)...)
+	}
+}

@@ -1,0 +1,213 @@
+package cases
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"fmt"
+	"io/fs"
+	"strconv"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
+// timeLayout is fixed-width, so stored times sort as text.
+const timeLayout = "2006-01-02T15:04:05.000Z"
+
+func formatTime(t time.Time) string { return t.UTC().Format(timeLayout) }
+
+func parseTime(s string) (time.Time, error) {
+	t, err := time.Parse(timeLayout, s)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("parse stored time %q: %w", s, err)
+	}
+	return t, nil
+}
+
+// Options are the incident and outbox settings that the store applies when a
+// rule fires.
+type Options struct {
+	// CaseIDStart is the lowest incident number. Later incidents count up
+	// from the highest existing number.
+	CaseIDStart int64
+	// Destination names the delivery route in each logical delivery key.
+	Destination string
+	// CaseLinkBase is the private case page URL without the case ID.
+	CaseLinkBase string
+}
+
+// Store is the SQLite store. It is safe for concurrent use.
+type Store struct {
+	db             *sql.DB
+	opts           Options
+	installationID string
+}
+
+// Open opens or creates the database at path and applies pending migrations.
+// It refuses a database whose schema is newer than this binary knows.
+func Open(ctx context.Context, path string, opts Options) (*Store, error) {
+	dsn := path + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	// One connection makes this process the single writer and serializes
+	// transactions, so intake and rule evaluation never interleave.
+	db.SetMaxOpenConns(1)
+
+	s := &Store{db: db, opts: opts}
+	if err := s.migrate(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'installation_id'`).Scan(&s.installationID); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("read installation ID: %w", err)
+	}
+	return s, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+type migration struct {
+	version int
+	name    string
+}
+
+func (s *Store) migrate(ctx context.Context) error {
+	entries, err := fs.ReadDir(migrationFiles, "migrations")
+	if err != nil {
+		return fmt.Errorf("list migrations: %w", err)
+	}
+	var migrations []migration
+	for _, e := range entries {
+		number, _, _ := strings.Cut(e.Name(), "_")
+		version, err := strconv.Atoi(number)
+		if err != nil {
+			return fmt.Errorf("migration %s: name must start with a number: %w", e.Name(), err)
+		}
+		migrations = append(migrations, migration{version: version, name: e.Name()})
+	}
+	latest := migrations[len(migrations)-1].version
+
+	var current int
+	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
+		return fmt.Errorf("read schema version: %w", err)
+	}
+	if current > latest {
+		return fmt.Errorf("database schema version %d is newer than this binary supports (%d)", current, latest)
+	}
+
+	for _, m := range migrations {
+		if m.version <= current {
+			continue
+		}
+		script, err := fs.ReadFile(migrationFiles, "migrations/"+m.name)
+		if err != nil {
+			return fmt.Errorf("read migration %s: %w", m.name, err)
+		}
+		if err := s.inTx(ctx, func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(ctx, string(script)); err != nil {
+				return err
+			}
+			_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", m.version))
+			return err
+		}); err != nil {
+			return fmt.Errorf("apply migration %s: %w", m.name, err)
+		}
+	}
+	return nil
+}
+
+// inTx runs fn in a transaction. It commits when fn returns nil and rolls back
+// otherwise.
+func (s *Store) inTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	if err := fn(tx); err != nil {
+		tx.Rollback()
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// Audit actions.
+const (
+	auditIncidentOpened  = "incident.opened"
+	auditIncidentUpdated = "incident.updated"
+	auditJobQueued       = "job.queued"
+	auditPageQueued      = "page.queued"
+	auditDeliveryTry     = "delivery.attempt"
+	auditDeliveryResult  = "delivery.result"
+)
+
+func appendAudit(ctx context.Context, db execer, at time.Time, action, target, result string) error {
+	_, err := db.ExecContext(ctx,
+		`INSERT INTO audit (at, actor, action, target, result) VALUES (?, 'watchman', ?, ?, ?)`,
+		formatTime(at), action, target, result)
+	if err != nil {
+		return fmt.Errorf("append audit %s: %w", action, err)
+	}
+	return nil
+}
+
+// Health is the store's view of Watchman's liveness. A zero time means none.
+type Health struct {
+	LastEventAt             time.Time
+	OldestPendingDeliveryAt time.Time
+	FailedDeliveries        int
+	OldestFailedDeliveryAt  time.Time
+	// CoverageWarnings counts credentials that have windows but no baseline.
+	CoverageWarnings int
+}
+
+// Health returns the latest accepted event time, the outbox backlog and
+// failures, and the number of credentials without a baseline.
+func (s *Store) Health(ctx context.Context) (Health, error) {
+	var (
+		h                                    Health
+		lastEvent, oldestPending, oldestFail sql.NullString
+	)
+	err := s.db.QueryRowContext(ctx, `
+		SELECT
+			(SELECT MAX(received_at) FROM events),
+			(SELECT MIN(created_at) FROM deliveries WHERE status = 'pending'),
+			(SELECT COUNT(*) FROM deliveries WHERE status = 'failed'),
+			(SELECT MIN(created_at) FROM deliveries WHERE status = 'failed'),
+			(SELECT COUNT(*) FROM coverage_warnings)`,
+	).Scan(&lastEvent, &oldestPending, &h.FailedDeliveries, &oldestFail, &h.CoverageWarnings)
+	if err != nil {
+		return Health{}, fmt.Errorf("read health: %w", err)
+	}
+	for _, f := range []struct {
+		from sql.NullString
+		to   *time.Time
+	}{
+		{lastEvent, &h.LastEventAt},
+		{oldestPending, &h.OldestPendingDeliveryAt},
+		{oldestFail, &h.OldestFailedDeliveryAt},
+	} {
+		if !f.from.Valid {
+			continue
+		}
+		if *f.to, err = parseTime(f.from.String); err != nil {
+			return Health{}, err
+		}
+	}
+	return h, nil
+}
