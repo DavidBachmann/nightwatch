@@ -26,7 +26,7 @@ Read volume alone cannot tell an approved backfill from misuse. Nightwatch match
 | Checked report sent by email | 25 s after the case opened | 27 s after the case opened |
 | Model cost | $0.0005 for 3 model calls | $0.0005 for 3 model calls |
 
-In both runs, Resend accepted the first page before Watchman woke the investigator. A person closed both cases, and each case file arrived by email. Nightwatch never revokes, blocks or deploys anything.
+Watchman opens a case when the one-minute window closes, after a 10-second allowance for late events. In the attack run, the crawl ended at 15:07:11 UTC and the case opened at 15:08:10. In both runs, Resend accepted the first page before Watchman woke the investigator. A person closed both cases, and each case file arrived by email. Nightwatch never revokes, blocks or deploys anything.
 
 ## Try it on your laptop
 

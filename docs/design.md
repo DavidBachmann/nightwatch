@@ -376,7 +376,7 @@ Planned: an interpreter that intersects recipe permissions with an installation 
 
 ### Security recipe
 
-The YAML file below is a planned format. Today `internal/investigator/recipe.go` holds the same limits and tools in Go, and the report step uses `submit_report`, not `propose_action`. Fly does not interpret this file. The Expert chooses which supported explanation to investigate next.
+The YAML file below is a planned format. Today `internal/investigator/recipe.go` holds the same limits and tools in Go, and the report step uses `submit_report`, not `propose_action`. Fly does not interpret this file. Today the Expert prompt names the order of the tool calls: identity, activity and deployment first, then the scheduler, exposure and advisory, then the report. A planned recipe lets the Expert choose its next query from earlier results.
 
 ```yaml
 schema: 1

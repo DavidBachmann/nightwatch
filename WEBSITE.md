@@ -16,7 +16,7 @@ Three beats, always in this order:
 
 1. **It notices.** It watches how credentials are used, not your code.
 2. **It pages you first.** The email goes out before any AI runs, so a model outage can never hide an incident.
-3. **It proves its answer.** Every claim cites a piece of evidence, and the report says where the evidence ends.
+3. **It shows its evidence.** Every claim cites an evidence ID, Watchman checks the counts and citations, and the report says where the evidence ends.
 
 The punchline is the pair of runs. The same spike happens twice. In the first run, nothing explains it, and Nightwatch flags suspected misuse. In the second, a signed receipt from an approved backfill explains every request, and Nightwatch says so instead of crying breach. No other picture shows judgment as clearly.
 
@@ -90,7 +90,7 @@ The first idea is a bubble map of services. The map shows the life of a case. He
    - E5: 12 requests match the approved sync, 847 match nothing;
    - E6: 84,291 records returned.
 5. **Verdict.** "Suspected misuse. Human review needed." The bubble stays in the signal color until a person acknowledges the case.
-6. **The second run.** The same spike plays again. This time a chip for a signed receipt appears first: "Approved backfill, signed by the data team". The bubble turns the cool color, not the signal color. The verdict reads: "Explained by an approved job." The caption: "Same spike. Two answers. Both backed by evidence."
+6. **The second run.** The same spike plays again. This time a chip for a signed receipt appears first: "Approved backfill, signed by the data team". The bubble turns the cool color, not the signal color. The verdict reads: "Explained by an approved job." The caption: "The same 84,291 records. Only this crawl had a signed receipt."
 7. **Calm again.** The map settles, and the loop starts over.
 
 **Real numbers only.** The animation replays a real `nightwatch simulate -json` run, so every number on screen comes from the software. The caption says so.
