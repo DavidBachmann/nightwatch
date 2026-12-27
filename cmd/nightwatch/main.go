@@ -20,6 +20,7 @@ const usage = `usage: nightwatch <command> [flags]
 
 commands:
   watchman   run the always-on rule engine
+  evidence   run the private evidence service
   notifier   run the notifier service on its Sprite
   demo-app   run the demo analytics API
   demo       run a demo job: sync, crawl, backfill-plan, backfill-receipt or advisory
@@ -47,6 +48,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return nil
 	case "watchman":
 		return runWatchman(args[1:], stdout, stderr)
+	case "evidence":
+		return runEvidence(args[1:], stdout, stderr)
 	case "notifier":
 		return runNotifier(args[1:], stdout, stderr)
 	case "demo-app":
