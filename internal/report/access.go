@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // The access tools, as the evidence service names them.
@@ -144,13 +145,15 @@ type Link struct {
 }
 
 // RequestLink is the link of one request. JobRef and UploadRef are set only
-// when Status is linked.
+// when Status is linked. ObservedAt is the time of the request's response
+// receipt, and zero when the result does not give it.
 type RequestLink struct {
 	RequestRef   string
 	Status       string
 	JobRef       string
 	UploadRef    string
 	OperationRef string
+	ObservedAt   time.Time
 }
 
 // JobActivity is a job_activity result. DistinctRecords is nil when some of
@@ -265,11 +268,12 @@ func parseLink(it EvidenceItem) (Link, bool) {
 		Requests int `json:"requests"`
 		Linked   int `json:"linked"`
 		Links    []struct {
-			RequestRef   string `json:"request_ref"`
-			Status       string `json:"status"`
-			JobRef       string `json:"job_ref"`
-			UploadRef    string `json:"upload_ref"`
-			OperationRef string `json:"operation_ref"`
+			RequestRef   string    `json:"request_ref"`
+			Status       string    `json:"status"`
+			JobRef       string    `json:"job_ref"`
+			UploadRef    string    `json:"upload_ref"`
+			OperationRef string    `json:"operation_ref"`
+			ObservedAt   time.Time `json:"observed_at"`
 		} `json:"links"`
 	}
 	if json.Unmarshal(it.Data, &d) != nil || d.Requests != len(d.Links) || d.Requests > 1 {

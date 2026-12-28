@@ -13,7 +13,7 @@ import (
 func accessRecipe() recipe {
 	return recipe{
 		name:            RecipeAccess,
-		promptVersion:   "access.v2",
+		promptVersion:   "access.v3",
 		system:          accessPrompt,
 		tools:           []string{toolLinkRequest, toolJobActivity, toolCompareActivity, toolOwnershipHistory},
 		first:           toolLinkRequest,
@@ -65,7 +65,7 @@ Rules:
    - handover when the timeline has a region change time T and the history lists a handover inside the approved interval at or before T. change_ref is the handover_ref of the latest such handover, and review_start is its at. evidence holds the timeline and the history.
    - unexplained when the timeline has a region change time T and the history lists no handover inside the approved interval at or before T. review_start is the start of the approved interval, change_ref is "", and evidence holds the timeline and the history.
    - missing_evidence in every other case. review_start is the start of the approved interval, change_ref is "", and evidence is empty.
-   owner_ref: in a handover or unexplained focus, the to_owner_ref of the latest handover that the history lists inside the approved interval; otherwise "". skip_owner_ref: in a handover focus, the from_owner_ref of its handover when that differs from owner_ref; otherwise "".
+   owner_ref: in a handover or unexplained focus, the owner at the read. The read time R is the observed_at of the request in the link_request result, when it is inside the window of E1. Use the history's handovers inside the approved interval: owner_ref is the to_owner_ref of the latest handover before R, or, when none comes before R, the from_owner_ref of the earliest handover after R. owner_ref is "" when a handover comes exactly at R, when R is unknown and a handover comes inside the window of E1 (then any time in that window counts as R), when the history lists no handover, and in every other focus. skip_owner_ref: in a handover focus with an owner_ref, the from_owner_ref of its handover when that differs from owner_ref and no later handover up to review_end moves the credential back to that owner; otherwise "".
    A history with partial or no coverage never rules a handover out: a record that the change source has not delivered yet may be one. Asking ownership_history again later may find it complete.
    Copy every time exactly. A handover never makes the access fine: it only narrows the review, and rule 3 still holds.
 

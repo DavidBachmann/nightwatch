@@ -208,9 +208,11 @@ func parseOwnership(it EvidenceItem) (Ownership, bool) {
 //
 // A history that is not complete never rules a handover out, because a
 // record that it misses may be the handover. With a complete history, the
-// owner at the read is the new owner of the latest handover in the approved
-// interval. A handover never excuses the access: it narrows the review
-// only.
+// focus names the owner at the read, as ownerAtRead finds it. A handover
+// focus also names the owner before its handover, whom the person need not
+// contact, but only while the owner at the read is known and that earlier
+// owner gets the credential back from no later handover in the review. A
+// handover never excuses the access: it narrows the review only.
 func (f AccessFacts) Focus() FocusClaim {
 	start, end := approvedInterval(f.Signal)
 	c := FocusClaim{Kind: FocusMissingEvidence, ReviewStart: start, ReviewEnd: end, Evidence: []string{}}
@@ -223,25 +225,73 @@ func (f AccessFacts) Focus() FocusClaim {
 		return c
 	}
 	c.Kind, c.Evidence = FocusUnexplained, []string{t.EvidenceID, o.EvidenceID}
-	latest := func(until time.Time) *Handover {
-		var out *Handover
-		for i, h := range o.Handovers {
-			if !h.At.Before(start) && !h.At.After(until) && (out == nil || h.At.After(out.At)) {
-				out = &o.Handovers[i]
-			}
+	c.OwnerRef = f.ownerAtRead()
+	var h *Handover
+	for i, x := range o.Handovers {
+		if !x.At.Before(start) && !x.At.After(*t.RegionChangeAt) && (h == nil || x.At.After(h.At)) {
+			h = &o.Handovers[i]
 		}
-		return out
 	}
-	if h := latest(end); h != nil {
-		c.OwnerRef = h.ToOwnerRef
+	if h == nil {
+		return c
 	}
-	if h := latest(*t.RegionChangeAt); h != nil {
-		c.Kind, c.ChangeRef, c.ReviewStart = FocusHandover, h.Ref, h.At
-		if h.FromOwnerRef != c.OwnerRef {
-			c.SkipOwnerRef = h.FromOwnerRef
-		}
+	c.Kind, c.ChangeRef, c.ReviewStart = FocusHandover, h.Ref, h.At
+	regains := slices.ContainsFunc(o.Handovers, func(x Handover) bool {
+		return x.At.After(h.At) && !x.At.After(end) && x.ToOwnerRef == h.FromOwnerRef
+	})
+	if c.OwnerRef != "" && h.FromOwnerRef != c.OwnerRef && !regains {
+		c.SkipOwnerRef = h.FromOwnerRef
 	}
 	return c
+}
+
+// readTime returns the time of the case's read: the time of its response
+// receipt in the link_request result, when that time lies in the signal
+// window.
+func (f AccessFacts) readTime() (time.Time, bool) {
+	if f.Link == nil || len(f.Link.Links) != 1 {
+		return time.Time{}, false
+	}
+	at := f.Link.Links[0].ObservedAt
+	if at.IsZero() || at.Before(f.Signal.WindowStart) || !at.Before(f.Signal.WindowEnd) {
+		return time.Time{}, false
+	}
+	return at, true
+}
+
+// ownerAtRead returns the owner of the credential at the read, from the
+// handovers of a complete history in the approved interval: the new owner
+// of the latest handover before the read, or else the earlier owner of the
+// first handover after it. It is empty when no handover names the owner,
+// and when a handover may have come at the read: at the read's exact time,
+// or anywhere in the signal window when the read time is unknown.
+func (f AccessFacts) ownerAtRead() string {
+	start, end := approvedInterval(f.Signal)
+	from, to := f.Signal.WindowStart, f.Signal.WindowEnd
+	if at, ok := f.readTime(); ok {
+		from, to = at, at
+	}
+	var before, after *Handover
+	for i, h := range f.Ownership.Handovers {
+		switch {
+		case h.At.Before(start) || h.At.After(end):
+		case h.At.Before(from):
+			if before == nil || h.At.After(before.At) {
+				before = &f.Ownership.Handovers[i]
+			}
+		case !h.At.After(to):
+			return ""
+		case after == nil || h.At.Before(after.At):
+			after = &f.Ownership.Handovers[i]
+		}
+	}
+	switch {
+	case before != nil:
+		return before.ToOwnerRef
+	case after != nil:
+		return after.FromOwnerRef
+	}
+	return ""
 }
 
 // focusReason says in words why the facts permit their focus.

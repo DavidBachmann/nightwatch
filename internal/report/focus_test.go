@@ -144,29 +144,72 @@ func TestFocusMeasures(t *testing.T) {
 }
 
 // TestFocusOwners checks the owner at the read and the owner that the
-// person need not contact.
+// person need not contact. The read comes at 03:41:15, and the region
+// change at 03:23. A handover in the signal window binds to the read's own
+// time; when that time is unknown, the focus names neither owner.
 func TestFocusOwners(t *testing.T) {
+	read := signalStart.Add(15 * time.Second)
 	link := linkItem("E2", missingData)
+	noTime := linkItem("E2", strings.Replace(missingData, `"observed_at":"2026-12-27T03:41:15Z",`, "", 1))
 	for _, c := range []struct {
 		name        string
+		link        EvidenceItem
 		handovers   []time.Time
 		owner, skip string
+		// later is an owner that held the credential only after the read.
+		later string
 	}{
-		{"handover before the region change", []time.Time{minutes(-20)}, "P2", "P1"},
-		{"handover after the region change", []time.Time{minutes(-10)}, "P2", ""},
-		{"one before and one after", []time.Time{minutes(-20), minutes(-10)}, "P3", "P1"},
-		{"no handover", nil, "", ""},
+		{"handover before the region change", link, []time.Time{minutes(-20)}, "P2", "P1", ""},
+		{"handover after the region change", link, []time.Time{minutes(-10)}, "P2", "", ""},
+		{"one before and one after", link, []time.Time{minutes(-20), minutes(-10)}, "P3", "P1", ""},
+		{"no handover", link, nil, "", "", ""},
+		{"transfer 30 seconds after the read", link, []time.Time{minutes(-20), read.Add(30 * time.Second)}, "P2", "P1", "P3"},
+		{"transfer 5 seconds before the read", link, []time.Time{minutes(-20), read.Add(-5 * time.Second)}, "P3", "P1", ""},
+		{"transfer at the read", link, []time.Time{minutes(-20), read}, "", "", ""},
+		{"only a transfer after the read", link, []time.Time{read.Add(30 * time.Second)}, "P1", "", "P2"},
+		{"read time unknown, transfer in the signal window", noTime, []time.Time{minutes(-20), read.Add(30 * time.Second)}, "", "", "P3"},
+		{"read time unknown, no transfer in the signal window", noTime, []time.Time{minutes(-20)}, "P2", "P1", ""},
 	} {
-		f := BuildAccessFacts(accessSignal(), []EvidenceItem{link, timelineItem("E3", minutes(-18)), ownershipItem("E4", "complete", c.handovers...)})
+		f := BuildAccessFacts(accessSignal(), []EvidenceItem{c.link, timelineItem("E3", minutes(-18)), ownershipItem("E4", "complete", c.handovers...)})
 		if got := f.Focus(); got.OwnerRef != c.owner || got.SkipOwnerRef != c.skip {
 			t.Errorf("%s: owner %q, skip %q; want %q and %q", c.name, got.OwnerRef, got.SkipOwnerRef, c.owner, c.skip)
 		}
 		r := DeterministicAccess(f)
-		bad := r
-		bad.Focus.OwnerRef = "P9"
-		if ps := ValidateAccess(bad, f); len(ps) != 1 || ps[0].Field != "focus" {
-			t.Errorf("%s: a wrong owner passed: %+v", c.name, ps)
+		if ps := ValidateAccess(r, f); ps != nil {
+			t.Errorf("%s: the rule-based report breaks a rule: %+v", c.name, ps)
 		}
+		for _, wrong := range []string{"P9", c.later} {
+			if wrong == "" {
+				continue
+			}
+			bad := r
+			bad.Focus.OwnerRef = wrong
+			if ps := ValidateAccess(bad, f); len(ps) != 1 || ps[0].Field != "focus" {
+				t.Errorf("%s: owner %s passed: %+v", c.name, wrong, ps)
+			}
+		}
+		if c.owner == "" {
+			bad := r
+			bad.Focus.SkipOwnerRef = "P1"
+			if ps := ValidateAccess(bad, f); len(ps) != 1 || ps[0].Field != "focus" {
+				t.Errorf("%s: advice to skip P1 passed without a known owner at the read: %+v", c.name, ps)
+			}
+		}
+	}
+}
+
+// TestFocusKeepsAnOwnerWhoGetsTheCredentialBack checks that the person on
+// call is never told to skip an owner who holds the credential again
+// during the review. H1 moves the credential from P1 to P2, H2 back to P1
+// and H3 to P3, all before the read.
+func TestFocusKeepsAnOwnerWhoGetsTheCredentialBack(t *testing.T) {
+	item := ownershipItem("E4", "complete", minutes(-20), minutes(-10), minutes(-5))
+	item.Data = json.RawMessage(strings.NewReplacer(
+		`"from_owner_ref":"P2","to_owner_ref":"P3"`, `"from_owner_ref":"P2","to_owner_ref":"P1"`,
+		`"from_owner_ref":"P3","to_owner_ref":"P4"`, `"from_owner_ref":"P1","to_owner_ref":"P3"`).Replace(string(item.Data)))
+	f := BuildAccessFacts(accessSignal(), []EvidenceItem{linkItem("E2", missingData), timelineItem("E3", minutes(-18)), item})
+	if got := f.Focus(); got.Kind != FocusHandover || got.ChangeRef != "H1" || got.OwnerRef != "P3" || got.SkipOwnerRef != "" {
+		t.Errorf("focus = %+v, want handover H1 with owner P3 at the read and no owner to skip", got)
 	}
 }
 
