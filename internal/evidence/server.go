@@ -92,6 +92,9 @@ func newService(ctx context.Context, cfg Config, logger *slog.Logger, clk wallCl
 		newTokenEntry(cfg.Scheduler.Token, callerScheduler, "scheduler"),
 		newTokenEntry(cfg.WatchmanToken, callerWatchman, "watchman"),
 	)
+	if cfg.Gateway.configured() {
+		s.tokens = append(s.tokens, newTokenEntry(cfg.Gateway.Token, callerGateway, "gateway"))
+	}
 	return s, nil
 }
 
@@ -103,6 +106,8 @@ func (s *service) handler() http.Handler {
 	mux.HandleFunc("GET /v1/health", s.requireToken(callerWatchman, s.handleHealth))
 	mux.HandleFunc("POST /v1/receipts", s.requireToken(callerReceipts, s.handleReceipts))
 	mux.HandleFunc("POST /v1/scheduler/receipts", s.requireToken(callerScheduler, s.handleJobReceipt))
+	mux.HandleFunc("POST /v1/scheduler/jobs", s.requireToken(callerScheduler, s.handleJobRecord))
+	mux.HandleFunc("POST /v1/gateway/records", s.requireToken(callerGateway, s.handleGatewayRecords))
 	mux.HandleFunc("POST /v1/cases/{case_id}/signals", s.requireToken(callerWatchman, s.handleSignal))
 	mux.HandleFunc("POST /v1/advisories", s.requireToken(callerWatchman, s.handleAdvisory))
 	mux.HandleFunc("GET /v1/cases/{case_id}/evidence", s.requireToken(callerWatchman, s.handleEvidenceList))
@@ -119,6 +124,7 @@ const (
 	callerReceipts callerKind = iota + 1
 	callerScheduler
 	callerWatchman
+	callerGateway
 )
 
 type tokenEntry struct {

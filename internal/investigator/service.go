@@ -358,6 +358,8 @@ func (s *service) runJob(ctx context.Context, job Job) Result {
 		res = j.result(StatusReported)
 	case job.Role == RoleGuard:
 		res = j.fallbackTriage(reason)
+	case job.Recipe == RecipeAccess:
+		res = j.fallbackAccessReport(ctx, reason)
 	default:
 		res = j.fallbackReport(ctx, reason)
 	}

@@ -15,6 +15,7 @@ const (
 	RoleGuard      = "guard"
 	RecipeActivity = "integration-activity.v1"
 	RecipeTriage   = "integration-triage.v1"
+	RecipeAccess   = "access.v1"
 )
 
 // The job statuses.
@@ -77,12 +78,15 @@ type Signal struct {
 type Result struct {
 	JobID  string `json:"job_id"`
 	Status string `json:"status"`
-	// Report is set for an Expert job unless the status is failed.
+	// Report is set for an integration-activity.v1 job unless the status is
+	// failed.
 	Report *report.Report `json:"report"`
 	// Triage is set for a Guard job.
 	Triage *report.Triage `json:"triage"`
-	Trace  []TraceEntry   `json:"trace"`
-	Usage  Usage          `json:"usage"`
+	// AccessReport is set for an access.v1 job unless the status is failed.
+	AccessReport *report.AccessReport `json:"access_report,omitempty"`
+	Trace        []TraceEntry         `json:"trace"`
+	Usage        Usage                `json:"usage"`
 }
 
 // The trace entry kinds.
@@ -141,12 +145,12 @@ func (j Job) validate() error {
 		add("case_id must be 1 to 64 letters, digits, '-' or '_'")
 	}
 	switch {
-	case j.Role == RoleExpert && j.Recipe == RecipeActivity:
+	case j.Role == RoleExpert && (j.Recipe == RecipeActivity || j.Recipe == RecipeAccess):
 	case j.Role == RoleGuard && j.Recipe == RecipeTriage:
 	case j.Role != RoleExpert && j.Role != RoleGuard:
 		add("role must be expert or guard")
 	default:
-		add("recipe must be %s for the expert and %s for the guard", RecipeActivity, RecipeTriage)
+		add("recipe must be %s or %s for the expert and %s for the guard", RecipeActivity, RecipeAccess, RecipeTriage)
 	}
 	switch {
 	case j.Grant == "":

@@ -45,6 +45,58 @@ func (j *jobRun) fallbackReport(ctx context.Context, reason string) Result {
 	return j.result(StatusNeedsHuman)
 }
 
+// fallbackAccessReport ends an access job without the model. It calls
+// link_request for the signal window unless it has answered, and then takes
+// the recipe's branch: job_activity for the linked job when the case's
+// request is linked, and compare_activity for the signal window otherwise,
+// or when job_activity found that the link changed. Without a single answer
+// from the evidence service, the job fails.
+func (j *jobRun) fallbackAccessReport(ctx context.Context, reason string) Result {
+	j.addTrace(TraceEntry{Kind: TraceFallback, Name: "deterministic", Status: reason})
+	j.s.log.Info("job falls back to the deterministic report", "job_id", j.job.JobID, "case_id", j.job.CaseID, "reason", reason)
+
+	// Errors are impossible: windowArgs has only times.
+	window, _ := json.Marshal(windowArgs{WindowStart: j.job.Signal.WindowStart.UTC(), WindowEnd: j.job.Signal.WindowEnd.UTC()})
+	gather := func(calls []pendingCall) {
+		if len(calls) > 0 && ctx.Err() == nil {
+			for _, f := range j.fetchAll(ctx, calls) {
+				j.record(f)
+			}
+		}
+	}
+	if !j.answeredForSignal(toolLinkRequest) {
+		gather([]pendingCall{{tool: toolLinkRequest, args: window}})
+	}
+	if f := j.accessFacts(); f.FullyLinked() {
+		var calls []pendingCall
+		for _, ref := range f.LinkedJobRefs() {
+			if _, ok := f.Jobs[ref]; !ok {
+				// Errors are impossible: jobRefArgs has one string.
+				args, _ := json.Marshal(jobRefArgs{JobRef: ref})
+				calls = append(calls, pendingCall{tool: toolJobActivity, args: args})
+			}
+		}
+		gather(calls)
+	}
+	// job_activity may have found that the link changed.
+	if !j.accessFacts().FullyLinked() && !j.answeredForSignal(toolCompareActivity) {
+		gather([]pendingCall{{tool: toolCompareActivity, args: window}})
+	}
+	if len(j.gathered) == 0 {
+		j.s.log.Error("job failed: the evidence service did not answer", "job_id", j.job.JobID, "case_id", j.job.CaseID)
+		return j.result(StatusFailed)
+	}
+
+	f := j.accessFacts()
+	r := report.DeterministicAccess(f)
+	if ps := report.ValidateAccess(r, f); ps != nil {
+		// The templates cite only gathered evidence, so this is a bug.
+		j.s.log.Error("deterministic access report breaks a rule", "job_id", j.job.JobID, "problems", problemSummary(ps))
+	}
+	j.access = &r
+	return j.result(StatusNeedsHuman)
+}
+
 // fallbackTriage ends a Guard job without the model's triage.
 func (j *jobRun) fallbackTriage(reason string) Result {
 	j.addTrace(TraceEntry{Kind: TraceFallback, Name: "insufficient_evidence", Status: reason})

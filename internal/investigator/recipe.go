@@ -16,13 +16,16 @@ const (
 	toolMatchJobs         = report.ToolMatchJobs
 	toolSummarizeExposure = report.ToolSummarizeExposure
 	toolCheckAdvisory     = report.ToolCheckAdvisory
+	toolLinkRequest       = report.ToolLinkRequest
+	toolJobActivity       = report.ToolJobActivity
 )
 
 // The terminal tools, which end a job instead of calling the evidence
 // service.
 const (
-	toolSubmitReport = "submit_report"
-	toolSubmitTriage = "submit_triage"
+	toolSubmitReport       = "submit_report"
+	toolSubmitTriage       = "submit_triage"
+	toolSubmitAccessReport = "submit_access_report"
 )
 
 // Output bounds per model call.
@@ -39,6 +42,9 @@ type recipe struct {
 	promptVersion string
 	system        string
 	tools         []string
+	// first, when set, is the tool that must answer for the signal window
+	// before the recipe accepts a call to any other evidence tool.
+	first string
 	// required lists the tools that must have answered before the terminal
 	// tool is accepted.
 	required        []string

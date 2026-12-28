@@ -33,6 +33,14 @@ const (
 	codeNoPriorRelease       = "no_prior_release"
 	codeNoAdvisory           = "no_advisory"
 	codeSeveralAdvisories    = "several_advisories_apply"
+	codeLinkMissing          = "link_missing"
+	codeLinkConflicting      = "link_conflicting"
+	codePrincipalMismatch    = "principal_mismatch"
+	codeJobNotLinked         = "job_not_linked"
+	codeCaseRequestUnknown   = "case_request_unknown"
+	codeRequestNotFound      = "request_not_found"
+	codeOperationMismatch    = "operation_mismatch"
+	codeTimeMismatch         = "time_mismatch"
 )
 
 func gapFor(code string) gap { return gap{Code: code, Detail: gapDetail(code)} }
@@ -97,6 +105,22 @@ func gapDetail(code string) string {
 		return "No curated advisory names the case integration."
 	case codeSeveralAdvisories:
 		return "More than one advisory applies to the window. This result describes the one with the largest overlap."
+	case codeLinkMissing:
+		return "The gateway or the scheduler has no record that ties the request to a job, so the request has no link."
+	case codeLinkConflicting:
+		return "The gateway or the scheduler has more than one record for the request or its job, so the request has no link."
+	case codeOperationMismatch:
+		return "The gateway names another operation for the request than the case does, so the request has no link."
+	case codeTimeMismatch:
+		return "The gateway records the request more than 60 seconds from its response receipt, or the scheduler created the job after the request, so the request has no link."
+	case codePrincipalMismatch:
+		return "The gateway and the scheduler name different principals, or the gateway names another credential, so the request has no link."
+	case codeJobNotLinked:
+		return "The case's request does not link to this job now, or link_request never linked it in this case."
+	case codeCaseRequestUnknown:
+		return "No case signal for this window names a request, so link_request does not know which request to link."
+	case codeRequestNotFound:
+		return "No response receipt in the window names the case's request for the case credential, so the request has no link."
 	}
 	return "No detail is defined for this code."
 }

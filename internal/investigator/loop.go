@@ -135,6 +135,12 @@ func (j *jobRun) runTurn(ctx context.Context, calls []model.ToolCall) ([]model.P
 			parts[i] = errorResult(c.ID, "unknown_tool", "This recipe does not offer that tool. Use only the tools in the tool list.")
 			continue
 		}
+		if first := j.recipe.first; first != "" && c.Name != first && !j.answeredForSignal(first) {
+			rejected["first_tool_required"]++
+			parts[i] = errorResult(c.ID, "first_tool_required",
+				fmt.Sprintf("Call %s alone for the signal window first. Its result decides the follow-up.", first))
+			continue
+		}
 		t, _ := lookupEvidenceTool(c.Name)
 		args, err := t.parseArgs(c.Arguments)
 		if err != nil {
@@ -165,9 +171,12 @@ func (j *jobRun) runTurn(ctx context.Context, calls []model.ToolCall) ([]model.P
 			continue
 		}
 		var res model.ToolResult
-		if j.recipe.terminal.Name == toolSubmitReport {
+		switch j.recipe.terminal.Name {
+		case toolSubmitReport:
 			res = j.submitReport(calls[i])
-		} else {
+		case toolSubmitAccessReport:
+			res = j.submitAccessReport(calls[i])
+		default:
 			res = j.submitTriage(calls[i])
 		}
 		parts[i] = res
@@ -241,14 +250,7 @@ func (s submission) report() report.Report {
 // the required evidence has answered and the report passes report.Validate.
 func (j *jobRun) submitReport(c model.ToolCall) model.ToolResult {
 	if missing := j.missingRequired(); len(missing) > 0 {
-		j.addTrace(TraceEntry{Kind: TraceValidation, Name: toolSubmitReport, Status: "missing_evidence",
-			Detail: strings.Join(missing, ", ")})
-		content, _ := json.Marshal(struct {
-			Error   string   `json:"error"`
-			Message string   `json:"message"`
-			Missing []string `json:"missing"`
-		}{"required_evidence_missing", "Call these tools for the signal window, then call submit_report again.", missing})
-		return model.ToolResult{CallID: c.ID, Content: content, IsError: true}
+		return j.requiredMissing(c.ID, toolSubmitReport, missing)
 	}
 
 	var problems []report.Problem
@@ -264,6 +266,77 @@ func (j *jobRun) submitReport(c model.ToolCall) model.ToolResult {
 		}
 	}
 	return j.reject(c.ID, toolSubmitReport, problems)
+}
+
+// requiredMissing answers a submission that came before the required
+// evidence, without counting it as a failure.
+func (j *jobRun) requiredMissing(callID, tool string, missing []string) model.ToolResult {
+	j.addTrace(TraceEntry{Kind: TraceValidation, Name: tool, Status: "missing_evidence", Detail: strings.Join(missing, ", ")})
+	content, _ := json.Marshal(struct {
+		Error   string   `json:"error"`
+		Message string   `json:"message"`
+		Missing []string `json:"missing"`
+	}{"required_evidence_missing", fmt.Sprintf("Call these tools for the signal window, then call %s again.", tool), missing})
+	return model.ToolResult{CallID: callID, Content: content, IsError: true}
+}
+
+// accessSubmission is the argument object of submit_access_report.
+type accessSubmission struct {
+	Assessment        report.Assessment         `json:"assessment"`
+	Summary           string                    `json:"summary"`
+	Observations      []report.Observation      `json:"observations"`
+	Hypotheses        []report.Hypothesis       `json:"hypotheses"`
+	Unknowns          []string                  `json:"unknowns"`
+	MissingEvidence   []string                  `json:"missing_evidence"`
+	RecommendedAction report.Action             `json:"recommended_action"`
+	Link              report.LinkClaim          `json:"link"`
+	JobActivity       []report.JobActivityClaim `json:"job_activity"`
+}
+
+// report returns the submission as a model report, with empty lists in place
+// of missing ones so that the JSON never holds null lists.
+func (s accessSubmission) report() report.AccessReport {
+	base := submission{Observations: s.Observations, Hypotheses: s.Hypotheses, Unknowns: s.Unknowns,
+		RecommendedAction: s.RecommendedAction}.report()
+	r := report.AccessReport{
+		Assessment:        s.Assessment,
+		Summary:           s.Summary,
+		Observations:      base.Observations,
+		Hypotheses:        base.Hypotheses,
+		Unknowns:          base.Unknowns,
+		MissingEvidence:   nonNil(s.MissingEvidence),
+		RecommendedAction: base.RecommendedAction,
+		Link:              s.Link,
+		JobActivity:       nonNil(s.JobActivity),
+		Source:            report.SourceModel,
+	}
+	r.Link.JobRefs, r.Link.UploadRefs, r.Link.Evidence = nonNil(r.Link.JobRefs), nonNil(r.Link.UploadRefs), nonNil(r.Link.Evidence)
+	for i := range r.JobActivity {
+		r.JobActivity[i].Evidence = nonNil(r.JobActivity[i].Evidence)
+	}
+	return r
+}
+
+// submitAccessReport checks a submit_access_report call. It accepts the
+// report only after link_request has answered and the report passes
+// report.ValidateAccess.
+func (j *jobRun) submitAccessReport(c model.ToolCall) model.ToolResult {
+	if missing := j.missingRequired(); len(missing) > 0 {
+		return j.requiredMissing(c.ID, toolSubmitAccessReport, missing)
+	}
+	var problems []report.Problem
+	var sub accessSubmission
+	if err := decodeStrict(c.Arguments, &sub); err != nil {
+		problems = []report.Problem{{Field: "arguments", Message: "must be one JSON object that matches the submit_access_report schema, with no other fields"}}
+	} else {
+		r := sub.report()
+		if problems = report.ValidateAccess(r, j.accessFacts()); problems == nil {
+			j.access = &r
+			j.addTrace(TraceEntry{Kind: TraceValidation, Name: toolSubmitAccessReport, Status: "accepted"})
+			return model.ToolResult{CallID: c.ID, Content: json.RawMessage(`{"status":"accepted"}`)}
+		}
+	}
+	return j.reject(c.ID, toolSubmitAccessReport, problems)
 }
 
 // submitTriage checks a submit_triage call against report.ValidateTriage.

@@ -47,6 +47,7 @@ type jobRun struct {
 	failures int
 	report   *report.Report
 	triage   *report.Triage
+	access   *report.AccessReport
 }
 
 type gatheredEvidence struct {
@@ -59,8 +60,11 @@ type gatheredEvidence struct {
 
 func (s *service) newJobRun(job Job) *jobRun {
 	rec, modelID := activityRecipe(), s.cfg.Model.ExpertModel
-	if job.Role == RoleGuard {
+	switch {
+	case job.Role == RoleGuard:
 		rec, modelID = triageRecipe(), s.cfg.Model.GuardModel
+	case job.Recipe == RecipeAccess:
+		rec = accessRecipe()
 	}
 	// Config validation has checked that every model and every fallback
 	// model has a price.
@@ -100,12 +104,12 @@ func (j *jobRun) addTrace(e TraceEntry) {
 	j.trace = append(j.trace, e)
 }
 
-func (j *jobRun) accepted() bool { return j.report != nil || j.triage != nil }
+func (j *jobRun) accepted() bool { return j.report != nil || j.triage != nil || j.access != nil }
 
 func (j *jobRun) result(status string) Result {
 	r := Result{JobID: j.job.JobID, Status: status, Trace: j.trace, Usage: j.usage}
 	if status != StatusFailed {
-		r.Report, r.Triage = j.report, j.triage
+		r.Report, r.Triage, r.AccessReport = j.report, j.triage, j.access
 	}
 	return r
 }
@@ -186,6 +190,17 @@ func (j *jobRun) record(f fetched) {
 // facts decides what the gathered evidence establishes, with the same rules
 // that Watchman applies.
 func (j *jobRun) facts() report.Facts {
+	return report.BuildFacts(j.factsInput())
+}
+
+// accessFacts decides what the gathered evidence establishes about an
+// access, with the same rules that Watchman applies.
+func (j *jobRun) accessFacts() report.AccessFacts {
+	return report.BuildAccessFacts(j.factsInput())
+}
+
+// factsInput returns the signal and the gathered evidence as report input.
+func (j *jobRun) factsInput() (report.Signal, []report.EvidenceItem) {
 	s := j.job.Signal
 	signal := report.Signal{
 		EvidenceID:       s.EvidenceID,
@@ -206,10 +221,11 @@ func (j *jobRun) facts() report.Facts {
 			WindowEnd:   g.window.WindowEnd,
 			Status:      g.env.Status,
 			Coverage:    g.env.Coverage,
+			ErrorCode:   g.env.ErrorCode,
 			Data:        g.env.Data,
 		}
 	}
-	return report.BuildFacts(signal, items)
+	return signal, items
 }
 
 // answeredForSignal reports whether a tool has answered for the signal

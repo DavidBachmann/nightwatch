@@ -64,6 +64,10 @@ func lookupTool(name string) (toolFunc, bool) {
 		return runSummarizeExposure, true
 	case "check_advisory":
 		return runCheckAdvisory, true
+	case "link_request":
+		return runLinkRequest, true
+	case "job_activity":
+		return runJobActivity, true
 	}
 	return nil, false
 }

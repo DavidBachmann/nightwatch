@@ -390,6 +390,17 @@ type signalJSON struct {
 	ExpectedRequests int       `json:"expected_requests"`
 	RegionsObserved  int       `json:"regions_observed"`
 	RegionsExpected  int       `json:"regions_expected"`
+	// RequestRef and Operation name the one request that the signal is
+	// about. They are optional and private: no strict projection holds
+	// them.
+	RequestRef string `json:"request_ref"`
+	Operation  string `json:"operation"`
+}
+
+// signalSubject is the request that a signal is about.
+type signalSubject struct {
+	RequestRef string `json:"request_ref"`
+	Operation  string `json:"operation"`
 }
 
 // signalStrict is the investigator's view of a case signal.
@@ -409,6 +420,7 @@ type signalStrict struct {
 
 type signalOperator struct {
 	Signal     json.RawMessage `json:"signal"`
+	Subject    *signalSubject  `json:"subject,omitempty"`
 	ReceivedAt time.Time       `json:"received_at"`
 }
 
@@ -423,6 +435,12 @@ func (sg signalJSON) validate(now time.Time) error {
 		if err := checkField(f.name, f.value, true); err != nil {
 			return err
 		}
+	}
+	if err := errors.Join(checkField("request_ref", sg.RequestRef, false), checkField("operation", sg.Operation, false)); err != nil {
+		return err
+	}
+	if (sg.RequestRef == "") != (sg.Operation == "") {
+		return errors.New("request_ref and operation must come together")
 	}
 	if sg.WindowStart.IsZero() {
 		return errors.New(`missing field "window_start"`)
@@ -482,7 +500,11 @@ func (s *service) handleSignal(w http.ResponseWriter, r *http.Request, caller st
 		writeError(w, http.StatusInternalServerError, "internal", "encode signal")
 		return
 	}
-	operatorJSON, err := json.Marshal(signalOperator{Signal: strictJSON, ReceivedAt: now})
+	op := signalOperator{Signal: strictJSON, ReceivedAt: now}
+	if sg.RequestRef != "" {
+		op.Subject = &signalSubject{RequestRef: sg.RequestRef, Operation: sg.Operation}
+	}
+	operatorJSON, err := json.Marshal(op)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "encode signal")
 		return
@@ -492,10 +514,12 @@ func (s *service) handleSignal(w http.ResponseWriter, r *http.Request, caller st
 	duplicate := false
 	err = s.store.inWrite(r.Context(), func(tx *sql.Tx) error {
 		var stored string
-		err := tx.QueryRowContext(r.Context(), `SELECT seq, payload FROM signals WHERE case_id = ? AND window_start = ? AND window_end = ?`,
-			caseID, dbTime(sg.WindowStart), dbTime(sg.WindowEnd)).Scan(&seq, &stored)
+		var subject signalSubject
+		err := tx.QueryRowContext(r.Context(), `SELECT seq, payload, request_ref, operation FROM signals
+			WHERE case_id = ? AND window_start = ? AND window_end = ?`,
+			caseID, dbTime(sg.WindowStart), dbTime(sg.WindowEnd)).Scan(&seq, &stored, &subject.RequestRef, &subject.Operation)
 		switch {
-		case err == nil && stored == string(strictJSON):
+		case err == nil && stored == string(strictJSON) && subject == (signalSubject{sg.RequestRef, sg.Operation}):
 			duplicate = true
 		case err == nil:
 			return errSignalConflict
@@ -514,8 +538,9 @@ func (s *service) handleSignal(w http.ResponseWriter, r *http.Request, caller st
 			}); err != nil {
 				return err
 			}
-			if _, err := tx.ExecContext(r.Context(), `INSERT INTO signals (case_id, window_start, window_end, seq, payload) VALUES (?, ?, ?, ?, ?)`,
-				caseID, dbTime(sg.WindowStart), dbTime(sg.WindowEnd), seq, string(strictJSON)); err != nil {
+			if _, err := tx.ExecContext(r.Context(), `INSERT INTO signals (case_id, window_start, window_end, seq, payload, request_ref, operation)
+				VALUES (?, ?, ?, ?, ?, ?, ?)`,
+				caseID, dbTime(sg.WindowStart), dbTime(sg.WindowEnd), seq, string(strictJSON), sg.RequestRef, sg.Operation); err != nil {
 				return err
 			}
 		}

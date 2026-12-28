@@ -53,6 +53,26 @@
 // choice wherever the facts leave room, and it always passes Validate when
 // the facts include the signal.
 //
+// An AccessReport covers an unexpected access, such as a worker credential
+// that read a route it never read before. BuildAccessFacts takes the
+// link_request result for the signal window and the job_activity result of
+// each job. ValidateAccess allows one assessment and one action for the
+// facts. linked_unexpected_access needs a verified link for the case's own
+// request, which the signal names, and no later job_activity result that
+// withheld the job because the link changed. It calls for a review of the
+// worker's permissions and the job's other accesses.
+// unlinked_unexpected_access covers every other case, and it calls for an
+// investigation of the credential's other uses. Neither explains the access away, so both need a person. The
+// report must repeat the link, each job's counts and the missing evidence
+// codes, and each claim must cite the one result it repeats. An observation
+// that counts a job's requests must match and cite that job's result. No
+// report may explain the access away: no hypothesis may be supported,
+// because a link shows which job made an access, never why; one hypothesis
+// stays open; a contradicted one needs evidence besides the link; and the
+// summary, the rationale and the impact must not call the access explained,
+// expected, benign, harmless, legitimate, routine or authorized.
+// DeterministicAccess builds the same structure from the facts alone.
+//
 // Confidence rates how far the facts carry a report's assessment: high,
 // medium or low, with fixed reasons. High needs complete coverage, counts
 // that match the signal exactly, a full result from every other tool, and

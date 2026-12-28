@@ -1,5 +1,6 @@
-// Package receipt owns the scheduler's signed job receipt: its fields, its
-// canonical encoding, and its Ed25519 signature.
+// Package receipt owns the scheduler's signed statements, the job receipt
+// and the job record: their fields, their canonical encodings and their
+// Ed25519 signatures.
 //
 // A job receipt is the scheduler's statement that it approved a job, which
 // credential and dataset scope the job used, and which requests the job
@@ -38,11 +39,25 @@
 // signatures may use standard or URL-safe base64. The payload must equal the
 // canonical encoding byte for byte.
 //
+// A job record is the scheduler's statement about one worker job: the
+// installation, environment and service it runs in, its job reference, the
+// principal it runs as and the upload that created it. Its canonical
+// encoding is a JSON object with exactly these keys, in this order, under
+// the same rules for strings and times:
+//
+//	installation, environment, service, job_ref, principal_ref,
+//	upload_ref, created_at, signed_at
+//
+// created_at must not be after signed_at. A job record arrives only in a
+// DSSE envelope with JobRecordPayloadType, so a signature over a job
+// receipt never verifies as a job record, and the other way round.
+//
 // The older format is the receipt JSON with a signature field. Its signature
 // covers the canonical encoding itself, without the PAE. Sign and Verify
 // handle it, and the evidence service still accepts it.
 //
-// The scheduler and the demo jobs use SignEnvelope and ParsePrivateKey. The
-// evidence service must use only VerifyEnvelope, Verify and ParsePublicKey,
-// and must never hold a private key. This package must never log a key.
+// The scheduler and the demo jobs use SignEnvelope, SignJobRecord and
+// ParsePrivateKey. The evidence service must use only VerifyEnvelope,
+// VerifyJobRecord, Verify and ParsePublicKey, and must never hold a private
+// key. This package must never log a key.
 package receipt

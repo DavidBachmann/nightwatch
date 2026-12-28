@@ -76,6 +76,23 @@ func lookupEvidenceTool(name string) (evidenceTool, bool) {
 			schema:      windowSchema,
 			parseArgs:   parseWindowArgs,
 		}, true
+	case toolLinkRequest:
+		return evidenceTool{
+			description: "Links the request that the case signal for a window names, and no other, to the job that the API gateway attached and to the upload that created the job, by request ID only. Use the exact signal window. A link needs exactly one gateway record and one scheduler job record in the case scope that agree with the case; otherwise the request gets the status link_missing, link_conflicting or principal_mismatch and no job. The request, job, upload and operation appear as opaque refs such as Q1, W1, U1 and O1.",
+			schema:      windowSchema,
+			parseArgs:   parseWindowArgs,
+		}, true
+	case toolJobActivity:
+		return evidenceTool{
+			description: "What a linked job accessed in the case window: its requests, the operations it used, the distinct records it received when every response listed them, and the time span. Takes the job_ref of the linked request from link_request, such as W1. It checks the link again and withholds the activity with a gap code when the link has changed.",
+			schema: `{
+  "type": "object",
+  "properties": {"job_ref": {"type": "string", "pattern": "^W[1-9][0-9]{0,8}$", "description": "The job_ref of a linked request."}},
+  "required": ["job_ref"],
+  "additionalProperties": false
+}`,
+			parseArgs: parseJobRefArgs,
+		}, true
 	}
 	return evidenceTool{}, false
 }
@@ -105,6 +122,18 @@ func parseDeploymentArgs(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, errInvalidArgs
 	}
 	return json.Marshal(deploymentArgs{At: a.At.UTC()})
+}
+
+type jobRefArgs struct {
+	JobRef string `json:"job_ref"`
+}
+
+func parseJobRefArgs(raw json.RawMessage) (json.RawMessage, error) {
+	var a jobRefArgs
+	if err := decodeStrict(raw, &a); err != nil || !workerJobRef.MatchString(a.JobRef) {
+		return nil, errInvalidArgs
+	}
+	return json.Marshal(a)
 }
 
 func parseNoArgs(raw json.RawMessage) (json.RawMessage, error) {
@@ -145,11 +174,15 @@ const (
 func answered(status string) bool { return status == envOK || status == envAmbiguous }
 
 var (
-	codePattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
-	regionRef   = regexp.MustCompile(`^R[1-9][0-9]{0,8}$`)
-	jobRef      = regexp.MustCompile(`^J[1-9][0-9]{0,8}$`)
-	releaseRef  = regexp.MustCompile(`^D[1-9][0-9]{0,8}$`)
-	advisoryRef = regexp.MustCompile(`^A[1-9][0-9]{0,8}$`)
+	codePattern  = regexp.MustCompile(`^[a-z_]{1,64}$`)
+	regionRef    = regexp.MustCompile(`^R[1-9][0-9]{0,8}$`)
+	jobRef       = regexp.MustCompile(`^J[1-9][0-9]{0,8}$`)
+	releaseRef   = regexp.MustCompile(`^D[1-9][0-9]{0,8}$`)
+	advisoryRef  = regexp.MustCompile(`^A[1-9][0-9]{0,8}$`)
+	requestRef   = regexp.MustCompile(`^Q[1-9][0-9]{0,8}$`)
+	workerJobRef = regexp.MustCompile(`^W[1-9][0-9]{0,8}$`)
+	uploadRef    = regexp.MustCompile(`^U[1-9][0-9]{0,8}$`)
+	operationRef = regexp.MustCompile(`^O[1-9][0-9]{0,8}$`)
 )
 
 // maxListedRefs matches the evidence service's bound on refs per list.
@@ -259,6 +292,42 @@ func dataView(tool string, data json.RawMessage) (any, bool) {
 			v.OverlapMinutes = 0
 		}
 		return v, true
+	case toolLinkRequest:
+		var v linkView
+		if json.Unmarshal(data, &v) != nil {
+			return nil, false
+		}
+		links := []linkEntryView{}
+		for _, l := range v.Links {
+			if len(links) == maxListedRefs {
+				break
+			}
+			l.RequestRef = matchOrEmpty(requestRef, l.RequestRef)
+			l.Status = oneOf(l.Status, "linked", "link_missing", "link_conflicting", "principal_mismatch", "operation_mismatch", "time_mismatch")
+			l.JobRef = matchOrEmpty(workerJobRef, l.JobRef)
+			l.UploadRef = matchOrEmpty(uploadRef, l.UploadRef)
+			l.OperationRef = matchOrEmpty(operationRef, l.OperationRef)
+			links = append(links, l)
+		}
+		v.Links = links
+		return v, true
+	case toolJobActivity:
+		var v jobActivityView
+		if json.Unmarshal(data, &v) != nil {
+			return nil, false
+		}
+		v.JobRef = matchOrEmpty(workerJobRef, v.JobRef)
+		v.UploadRef = matchOrEmpty(uploadRef, v.UploadRef)
+		ops := []operationView{}
+		for _, op := range v.ByOperation {
+			if len(ops) == maxListedRefs {
+				break
+			}
+			op.OperationRef = matchOrEmpty(operationRef, op.OperationRef)
+			ops = append(ops, op)
+		}
+		v.ByOperation = ops
+		return v, true
 	}
 	return nil, false
 }
@@ -301,6 +370,34 @@ type (
 		Applies            bool    `json:"applies"`
 		OverlapMinutes     float64 `json:"overlap_minutes"`
 		IssuedBeforeWindow *bool   `json:"issued_before_window"`
+	}
+	linkView struct {
+		Requests int             `json:"requests"`
+		Linked   int             `json:"linked"`
+		Links    []linkEntryView `json:"links"`
+	}
+	linkEntryView struct {
+		RequestRef   string    `json:"request_ref"`
+		ObservedAt   time.Time `json:"observed_at"`
+		Status       string    `json:"status"`
+		JobRef       string    `json:"job_ref"`
+		UploadRef    string    `json:"upload_ref"`
+		OperationRef string    `json:"operation_ref"`
+	}
+	jobActivityView struct {
+		JobRef          string          `json:"job_ref"`
+		UploadRef       string          `json:"upload_ref"`
+		Requests        int             `json:"requests"`
+		Operations      int             `json:"operations"`
+		DistinctRecords *int            `json:"distinct_records"`
+		FirstAt         *time.Time      `json:"first_at"`
+		LastAt          *time.Time      `json:"last_at"`
+		ByOperation     []operationView `json:"by_operation"`
+	}
+	operationView struct {
+		OperationRef    string `json:"operation_ref"`
+		Requests        int    `json:"requests"`
+		DistinctRecords *int   `json:"distinct_records"`
 	}
 )
 

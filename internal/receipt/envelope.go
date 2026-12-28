@@ -15,12 +15,13 @@ import (
 // PayloadType is the DSSE payload type of a Nightwatch job receipt.
 const PayloadType = "application/vnd.nightwatch.job-receipt+json"
 
-// MaxEnvelopeSignatures bounds the signatures that VerifyEnvelope tries.
+// MaxEnvelopeSignatures bounds the signatures that a verifier tries.
 const MaxEnvelopeSignatures = 16
 
-// Envelope is a DSSE JSON envelope that carries one job receipt.
+// Envelope is a DSSE JSON envelope that carries one job receipt or one job
+// record.
 type Envelope struct {
-	// Payload is the base64 of the receipt's canonical encoding.
+	// Payload is the base64 of the canonical encoding.
 	Payload     string              `json:"payload"`
 	PayloadType string              `json:"payloadType"`
 	Signatures  []EnvelopeSignature `json:"signatures"`
@@ -44,14 +45,19 @@ func SignEnvelope(key ed25519.PrivateKey, r Receipt) (Envelope, error) {
 	if err != nil {
 		return Envelope{}, err
 	}
+	return sealPayload(key, PayloadType, payload), nil
+}
+
+// sealPayload signs the PAE of payload and wraps both in an envelope.
+func sealPayload(key ed25519.PrivateKey, payloadType string, payload []byte) Envelope {
 	return Envelope{
 		Payload:     base64.StdEncoding.EncodeToString(payload),
-		PayloadType: PayloadType,
+		PayloadType: payloadType,
 		Signatures: []EnvelopeSignature{{
 			KeyID: keyID(key.Public().(ed25519.PublicKey)),
-			Sig:   base64.StdEncoding.EncodeToString(ed25519.Sign(key, pae(PayloadType, payload))),
+			Sig:   base64.StdEncoding.EncodeToString(ed25519.Sign(key, pae(payloadType, payload))),
 		}},
-	}, nil
+	}
 }
 
 // VerifyEnvelope checks env and returns the receipt in its payload and the
@@ -60,21 +66,35 @@ func SignEnvelope(key ed25519.PrivateKey, r Receipt) (Envelope, error) {
 // canonical encoding of a valid receipt. A signature failure wraps
 // ErrBadSignature.
 func VerifyEnvelope(key ed25519.PublicKey, env Envelope) (r Receipt, sig string, err error) {
-	if len(key) != ed25519.PublicKeySize {
-		return Receipt{}, "", errors.New("receipt: public key has the wrong length")
-	}
-	if env.PayloadType != PayloadType {
-		return Receipt{}, "", fmt.Errorf("receipt: envelope payloadType must be %q", PayloadType)
-	}
-	payload, err := decodeBase64(env.Payload)
+	payload, sig, err := openEnvelope(key, env, PayloadType)
 	if err != nil {
-		return Receipt{}, "", errors.New("receipt: envelope payload is not base64")
+		return Receipt{}, "", err
+	}
+	if r, err = parsePayload(payload); err != nil {
+		return Receipt{}, "", err
+	}
+	return r, sig, nil
+}
+
+// openEnvelope checks that env has payloadType and that one of its
+// signatures verifies with key over the PAE of the payload. It returns the
+// payload and that signature in standard base64.
+func openEnvelope(key ed25519.PublicKey, env Envelope, payloadType string) (payload []byte, sig string, err error) {
+	if len(key) != ed25519.PublicKeySize {
+		return nil, "", errors.New("receipt: public key has the wrong length")
+	}
+	if env.PayloadType != payloadType {
+		return nil, "", fmt.Errorf("receipt: envelope payloadType must be %q", payloadType)
+	}
+	payload, err = decodeBase64(env.Payload)
+	if err != nil {
+		return nil, "", errors.New("receipt: envelope payload is not base64")
 	}
 	switch {
 	case len(env.Signatures) == 0:
-		return Receipt{}, "", fmt.Errorf("%w: envelope has no signatures", ErrBadSignature)
+		return nil, "", fmt.Errorf("%w: envelope has no signatures", ErrBadSignature)
 	case len(env.Signatures) > MaxEnvelopeSignatures:
-		return Receipt{}, "", fmt.Errorf("receipt: envelope has %d signatures, the limit is %d", len(env.Signatures), MaxEnvelopeSignatures)
+		return nil, "", fmt.Errorf("receipt: envelope has %d signatures, the limit is %d", len(env.Signatures), MaxEnvelopeSignatures)
 	}
 
 	// DSSE rejects an envelope that fails to decode, but skips a decoded
@@ -82,24 +102,16 @@ func VerifyEnvelope(key ed25519.PublicKey, env Envelope) (r Receipt, sig string,
 	sigs := make([][]byte, len(env.Signatures))
 	for i, s := range env.Signatures {
 		if sigs[i], err = decodeBase64(s.Sig); err != nil {
-			return Receipt{}, "", fmt.Errorf("%w: signatures[%d] is not base64", ErrBadSignature, i)
+			return nil, "", fmt.Errorf("%w: signatures[%d] is not base64", ErrBadSignature, i)
 		}
 	}
 	msg := pae(env.PayloadType, payload)
 	for _, s := range sigs {
 		if len(s) == ed25519.SignatureSize && ed25519.Verify(key, msg, s) {
-			sig = base64.StdEncoding.EncodeToString(s)
-			break
+			return payload, base64.StdEncoding.EncodeToString(s), nil
 		}
 	}
-	if sig == "" {
-		return Receipt{}, "", ErrBadSignature
-	}
-
-	if r, err = parsePayload(payload); err != nil {
-		return Receipt{}, "", err
-	}
-	return r, sig, nil
+	return nil, "", ErrBadSignature
 }
 
 // parsePayload reads the receipt from a verified payload. encoding/json

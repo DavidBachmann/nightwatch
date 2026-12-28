@@ -10,13 +10,15 @@ import (
 
 // Audit actions.
 const (
-	actionIngestReceipts    = "ingest_receipts"
-	actionIngestJobReceipt  = "ingest_job_receipt"
-	actionIngestSignal      = "ingest_signal"
-	actionIngestAdvisory    = "ingest_advisory"
-	actionToolCall          = "tool_call"
-	actionOperatorRead      = "operator_read"
-	actionOperatorReadBatch = "operator_read_list"
+	actionIngestReceipts       = "ingest_receipts"
+	actionIngestJobReceipt     = "ingest_job_receipt"
+	actionIngestSignal         = "ingest_signal"
+	actionIngestAdvisory       = "ingest_advisory"
+	actionIngestGatewayRecords = "ingest_gateway_records"
+	actionIngestJobRecord      = "ingest_job_record"
+	actionToolCall             = "tool_call"
+	actionOperatorRead         = "operator_read"
+	actionOperatorReadBatch    = "operator_read_list"
 	// actionRefusalSummary counts refused requests for one route and code.
 	actionRefusalSummary = "refusal_summary"
 )

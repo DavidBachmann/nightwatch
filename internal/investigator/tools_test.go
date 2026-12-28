@@ -2,6 +2,7 @@ package investigator
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -47,7 +48,7 @@ func TestToolResultDropsDataOfRefusals(t *testing.T) {
 }
 
 func TestEveryToolViewDropsUnknownFields(t *testing.T) {
-	for _, tool := range allTools {
+	for _, tool := range append(slices.Clone(allTools), toolLinkRequest, toolJobActivity) {
 		v, ok := dataView(tool, json.RawMessage(`{"region":"fly-ams","title":"secret","body":"secret","release_ref":"analytics-r42",
 			"advisory_ref":"adv-1","new_region_refs":["fly-ams"],"job_refs":["sync-1"],"status":"active"}`))
 		if !ok {
@@ -89,7 +90,7 @@ func TestParseArgsReencodesOnlyKnownFields(t *testing.T) {
 }
 
 func TestSchemasAreJSONObjects(t *testing.T) {
-	for _, r := range []recipe{activityRecipe(), triageRecipe()} {
+	for _, r := range []recipe{activityRecipe(), triageRecipe(), accessRecipe()} {
 		for _, tl := range r.modelTools() {
 			var m map[string]any
 			if err := json.Unmarshal(tl.Schema, &m); err != nil || m["type"] != "object" {

@@ -14,6 +14,13 @@ const (
 	refJob      = "job"
 	refAdvisory = "advisory"
 	refRelease  = "release"
+	refRequest  = "request"
+	// refWorkerJob is a job that one signal's link reached, through the
+	// gateway and the scheduler's job records; see linkRefValue. refJob is
+	// an approved job from a job receipt.
+	refWorkerJob = "worker_job"
+	refUpload    = "upload"
+	refOperation = "operation"
 )
 
 func refPrefix(kind string) string {
@@ -26,6 +33,14 @@ func refPrefix(kind string) string {
 		return "A"
 	case refRelease:
 		return "D"
+	case refRequest:
+		return "Q"
+	case refWorkerJob:
+		return "W"
+	case refUpload:
+		return "U"
+	case refOperation:
+		return "O"
 	}
 	panic("evidence: unknown ref kind " + kind)
 }
@@ -61,4 +76,18 @@ func (m *refMinter) ref(ctx context.Context, kind, value string) (string, error)
 		return "", fmt.Errorf("mint %s ref: %w", kind, err)
 	}
 	return ref, nil
+}
+
+// lookupRef returns the value behind an opaque ref of a case. ok is false
+// when the case has no such ref of that kind.
+func lookupRef(ctx context.Context, q rowQuerier, caseID, kind, ref string) (value string, ok bool, err error) {
+	err = q.QueryRowContext(ctx, `SELECT value FROM opaque_refs WHERE case_id = ? AND kind = ? AND ref = ?`,
+		caseID, kind, ref).Scan(&value)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", false, nil
+	case err != nil:
+		return "", false, fmt.Errorf("look up %s ref: %w", kind, err)
+	}
+	return value, true, nil
 }

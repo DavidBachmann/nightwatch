@@ -13,6 +13,14 @@
 //     round is allowed.
 //   - integration-triage.v1 (the Guard) lets a smaller model make one
 //     evidence query and submit a triage.
+//   - access.v1 (the Expert) investigates one unexpected access within five
+//     model calls and eight tool calls. link_request must answer for the
+//     signal window before any other evidence tool. It links only the
+//     request that the signal names. With a verified link the model follows
+//     the job with job_activity, which checks the link again; without a
+//     link, or after the link changed, it looks at the credential's other
+//     uses with compare_activity. The report must pass report.ValidateAccess,
+//     with one repair round. Watchman does not send this recipe yet.
 //
 // Facts come from report.BuildFacts, the same function Watchman uses. A
 // result for a window other than the signal window stays citable, but it is
@@ -22,8 +30,9 @@
 // it reaches the model. When the model fails, runs out of budget, calls or
 // time, or submits two invalid reports, the Expert gathers the missing
 // signal-window evidence itself and returns report.Deterministic with status
-// needs_human. When the model connector is not connected, every job runs
-// that way.
+// needs_human. For access.v1 it takes the recipe's branch itself and returns
+// report.DeterministicAccess. When the model connector is not connected,
+// every job runs that way.
 //
 // The cost cap applies per job. It reserves each call's highest possible
 // cost before the call, including a configured fallback model. A monthly

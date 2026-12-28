@@ -1,18 +1,36 @@
 // Package evidence is the private evidence service.
 //
 // The service owns the audit data for investigations: response receipts from
-// the application, signed job receipts from the scheduler, case signals and
-// curated advisories from Watchman, and, in the demo only, synthetic
-// identity and deployment fixtures. Without fixtures_dir the identity and
-// deployment tools answer with the source_not_configured gap. It answers
-// bounded tool calls from the investigator, who presents a case grant, and
-// it serves a fuller operator projection to Watchman.
+// the application, signed job receipts and signed job records from the
+// scheduler, request records from the API gateway, case signals and curated
+// advisories from Watchman, and, in the demo only, synthetic identity and
+// deployment fixtures. Without fixtures_dir the identity and deployment
+// tools answer with the source_not_configured gap, and without a gateway the
+// link tools do. It answers bounded tool calls from the investigator, who
+// presents a case grant, and it serves a fuller operator projection to
+// Watchman.
+//
+// A signal may name the one request it is about: its private request ID
+// and operation. link_request ties that request, and no other, to a job and
+// an upload. The request ID is the only key, and a response receipt in the
+// signal window must name it for the case credential. The link needs
+// exactly one gateway record for the request and exactly one job record for
+// the job the gateway attached, both from this installation and the case's
+// environment and service. The gateway credential and operation must match
+// the case, and the gateway and job principals must agree. The gateway time
+// must be within 60 seconds of the receipt, and the job must be created no
+// later than 5 seconds after the request. Otherwise the request gets the
+// gap link_missing, link_conflicting, principal_mismatch,
+// operation_mismatch or time_mismatch, and no job or upload ref. Names and
+// times never make a link. A job ref belongs to the signal whose link
+// minted it. job_activity decides that signal's link again at call time and
+// withholds the job's activity when its request no longer links to the job.
 //
 // A case starts with its first signal, which is always evidence E1. Every
 // later tool call for the case produces one evidence row with two
 // projections. The strict projection goes to the investigator. It holds
-// counts, flags, times and opaque per-case refs (R1, J1, A1, D1), and each
-// tool builds it from its own allowlist struct. Each gap carries only a code
+// counts, flags, times and opaque per-case refs (R1, J1, A1, D1, Q1, W1, U1,
+// O1), and each tool builds it from its own allowlist struct. Each gap carries only a code
 // and the fixed text for that code. The operator projection adds the real
 // values behind the refs. Each grant may make a configured number of calls.
 //
@@ -27,8 +45,9 @@
 // starting a new one. That rotation is future work.
 //
 // The service must never return raw records, region names, job IDs,
-// approvers, advisory text, release digests or record refs to a grant
-// holder. It must never log tokens, grants, request bodies or any of those
-// operator-only values. It must never accept a scheduler receipt that fails
-// signature verification.
+// approvers, advisory text, release digests, record refs, request IDs,
+// principals, job and upload references, operations or the installation
+// name to a grant holder. It must never log tokens, grants, request bodies
+// or any of those operator-only values. It must never accept a scheduler
+// receipt or job record that fails signature verification.
 package evidence

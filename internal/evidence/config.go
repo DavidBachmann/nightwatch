@@ -26,6 +26,14 @@ type Config struct {
 	Credentials    []Credential    `json:"credentials"`
 	ReceiptSources []ReceiptSource `json:"receipt_sources"`
 	Scheduler      Scheduler       `json:"scheduler"`
+	// Installation names the Nightwatch installation that this service
+	// serves. A gateway record or a job record links a request only when it
+	// names this installation.
+	Installation string `json:"installation"`
+	// Gateway is the API gateway that reports the principal and the job of
+	// each request. Without it, link_request and job_activity answer with
+	// the source_not_configured gap.
+	Gateway Gateway `json:"gateway"`
 
 	// GrantCallBudget is how many tool calls one grant may make.
 	GrantCallBudget int `json:"grant_call_budget"`
@@ -84,6 +92,16 @@ type Scheduler struct {
 	PublicKey string `json:"-"`
 }
 
+// Gateway is the API gateway that posts request records. It is independent
+// of the workers whose requests it records.
+type Gateway struct {
+	TokenEnv string `json:"token_env"`
+	Token    string `json:"-"`
+}
+
+// configured reports whether the config names a gateway.
+func (g Gateway) configured() bool { return g.TokenEnv != "" }
+
 func defaultConfig() Config {
 	return Config{
 		ListenAddr:       ":8080",
@@ -129,6 +147,7 @@ func parseConfig(data []byte, getenv func(string) string) (Config, error) {
 	}
 	cfg.Scheduler.Token = read(cfg.Scheduler.TokenEnv)
 	cfg.Scheduler.PublicKey = read(cfg.Scheduler.PublicKeyEnv)
+	cfg.Gateway.Token = read(cfg.Gateway.TokenEnv)
 	cfg.WatchmanToken = read(cfg.WatchmanTokenEnv)
 	cfg.GrantKey = read(cfg.GrantKeyEnv)
 
@@ -216,6 +235,15 @@ func (c Config) validate() error {
 	}
 	checkToken("scheduler.token_env", c.Scheduler.TokenEnv, c.Scheduler.Token, "the scheduler")
 	checkToken("watchman_token_env", c.WatchmanTokenEnv, c.WatchmanToken, "Watchman")
+	if c.Gateway.configured() {
+		checkToken("gateway.token_env", c.Gateway.TokenEnv, c.Gateway.Token, "the gateway")
+		if c.Installation == "" {
+			add("installation is required with a gateway, so gateway and job records can name it")
+		}
+	}
+	if err := checkField("installation", c.Installation, false); err != nil {
+		add("%v", err)
+	}
 
 	switch {
 	case c.Scheduler.PublicKeyEnv == "":

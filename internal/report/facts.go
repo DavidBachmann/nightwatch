@@ -117,6 +117,9 @@ type EvidenceItem struct {
 	// Status is ok, missing, denied, ambiguous, timeout or invalid.
 	Status   string
 	Coverage string
+	// ErrorCode is the result's error code. BuildAccessFacts reads it to
+	// see that job_activity withheld a job because its link changed.
+	ErrorCode string
 	// Data is the strict projection of the result.
 	Data json.RawMessage
 }
