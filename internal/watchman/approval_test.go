@@ -178,8 +178,9 @@ func TestWatchEnabledBeforeVersionsDoesNotPage(t *testing.T) {
 	if r.Released != 1 || r.Watch.DeliveryWarning != nil || r.Watch.RecipientVersion != stubVersion {
 		t.Errorf("enable with a new test page = %+v", r)
 	}
-	if rc := r.Recovery; rc == nil || rc.UnpagedSeconds != 90*60 || rc.TestPages != 1 || rc.RecoveryActions != 2 {
-		t.Errorf("recovery = %+v, want 90 minutes without paging and 2 actions", rc)
+	if rc := r.Recovery; rc == nil || rc.UnpagedSeconds != 90*60 || rc.TestPages != 1 || rc.BacklogChoice != cases.BacklogReleased ||
+		rc.RecoveryActions != 3 {
+		t.Errorf("recovery = %+v, want 90 minutes without paging and 3 actions: the test page, the enabling and the release", rc)
 	}
 	h.w.deliverDue(ctx)
 	_, msgs = h.notifier.calls()

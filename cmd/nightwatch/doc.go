@@ -30,8 +30,9 @@
 //	nightwatch watch add FILE [-app NAME] [-environment NAME] [-yes] [-by NAME]
 //	nightwatch watch list
 //	nightwatch watch test W-3 [-route resend|slack] [-wait DURATION] [-notifier-config FILE]
-//	nightwatch watch enable|case-files W-3 [-release|-keep-private] [-by NAME]
-//	nightwatch watch release|observe|pause|disconnect W-3 [-by NAME]
+//	nightwatch watch enable|case-files W-3 [-release|-keep-private] [-notifier-config FILE] [-by NAME]
+//	nightwatch watch release W-3 [-pages] [-case-files] [-notifier-config FILE] [-by NAME]
+//	nightwatch watch observe|pause|disconnect W-3 [-by NAME]
 //
 // With -ocsf, inspect prints the case as an OCSF Incident Finding (class
 // 2005) in JSON, for a SIEM or a data lake.
@@ -45,10 +46,15 @@
 // out, and stores it in observe-only mode once you confirm: a match opens
 // or updates a case, and nothing pages. watch enable needs an accepted
 // test page from watch test, and then the first match of each case pages
-// once. watch case-files lets the watch's case files go by email after a
-// test page on route resend. When pages or case files wait from before a
-// new approval, enable and case-files ask whether they go to the new
-// recipients too, and watch release sends them later. pause and disconnect
+// the approved recipients once. After an approval of new recipients, an
+// open case pages them once more, about the matches since the approval.
+// watch case-files lets the watch's case files go by email after a test
+// page on route resend. When pages or case files wait from before a new
+// approval, enable and case-files show each kind with its count and route,
+// and ask whether the kinds that the approval covers go to the new
+// recipients too. An enabling covers pages, and case files only after an
+// email test page. A case-file approval covers only case files. watch
+// release sends either kind later. pause and disconnect
 // print what stopped and what data stays.
 //
 // The tools:

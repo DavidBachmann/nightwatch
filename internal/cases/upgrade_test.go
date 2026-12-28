@@ -349,6 +349,149 @@ func TestUpgradeFromVersion8StampsPendingDeliveries(t *testing.T) {
 	}
 }
 
+// A page and a case file wait in the outbox under recipients A. Before the
+// upgrade, an operator approves recipients B, and version 9 gives both the
+// approval of B. After the upgrade, B gets neither on its own: both stay
+// private until an operator releases them, one kind at a time. A page
+// queued after the approval of B, and a case file that an operator
+// released under B, still go out. The test starts from version 8, where an
+// older build approved B, and from version 12, where version 9 already ran.
+func TestUpgradeHoldsDeliveriesQueuedBeforeTheApproval(t *testing.T) {
+	queued, approved, after := minute, minute.Add(time.Hour), minute.Add(2*time.Hour)
+	for _, from := range []int{8, 12} {
+		t.Run(fmt.Sprintf("from version %d", from), func(t *testing.T) {
+			path, db := legacyDatabase(t, from)
+			stamp, stampCols := "", ""
+			if from >= 9 {
+				// What version 9 left: every pending delivery carries B.
+				stamp, stampCols = ", 'resend', '"+changedVersion+"'", ", approved_route, approved_version"
+			}
+			for _, q := range []struct {
+				sql  string
+				args []any
+			}{
+				{`INSERT INTO deliveries (id, incident_id, update_no, destination, status, severity, symptom, observed_at,
+					case_link, attempts, next_try, provider, provider_ref, created_at, updated_at, kind, route, recipient_version)
+					VALUES (1, NULL, 1, 'primary', 'accepted', '', 'test', ?1, '', 1, ?1, 'resend', 're_1', ?1, ?1, 'test',
+						'resend', '` + testedVersion + `'),
+					(2, NULL, 1, 'primary', 'accepted', '', 'test', ?2, '', 1, ?2, 'resend', 're_2', ?2, ?2, 'test',
+						'resend', '` + changedVersion + `')`, []any{formatTime(queued.Add(-time.Minute)), formatTime(approved)}},
+				{`INSERT INTO watches (id, source, service, environment, operation, credential_ref, outcome, mapping_version,
+					mode, start_after, created_by, created_at, test_page_id, enabled_test_page_id, enabled_by, enabled_at,
+					updated_at, approved_route, approved_version)
+					VALUES (1, 'fictionalco-api', 'fictionalco-api', 'production', 'GET /v1/a', 'int_7f3a', 'success', 1,
+						'enabled', 0, 'jon', ?1, 2, 2, 'jon', ?2, ?2, 'resend', '` + changedVersion + `')`,
+					[]any{formatTime(queued.Add(-time.Hour)), formatTime(approved)}},
+				{`INSERT INTO incidents (id, service, environment, integration_ref, credential_ref, signal, severity, state,
+					first_seen, last_seen, opened_at, updated_at, watch_id, watch_matches)
+					VALUES (42, 'fictionalco-api', 'production', '', 'int_7f3a', 'watch_match', 'critical', 'resolved',
+						?1, ?1, ?1, ?1, 1, 1),
+					(43, 'fictionalco-api', 'production', '', 'int_7f3a', 'watch_match', 'critical', 'detected',
+						?2, ?2, ?2, ?2, 1, 1)`, []any{formatTime(queued), formatTime(after)}},
+				{`INSERT INTO deliveries (id, incident_id, update_no, destination, status, severity, symptom, observed_at,
+					case_link, attempts, next_try, created_at, updated_at, kind` + stampCols + `)
+					VALUES (3, 42, 1, 'primary', 'pending', 'critical', 'Watch W-1: 1 match.', ?1, 'https://x/NW-42', 0, ?1,
+						?1, ?1, 'page'` + stamp + `),
+					(4, 42, 2, 'email', 'pending', 'critical', 'Case file of NW-42', ?1, 'https://x/NW-42', 0, ?1, ?1, ?1,
+						'export'` + stamp + `),
+					(5, 43, 1, 'primary', 'pending', 'critical', 'Watch W-1: 1 match.', ?2, 'https://x/NW-43', 0, ?2,
+						?2, ?2, 'page'` + stamp + `)`, []any{formatTime(queued), formatTime(after)}},
+			} {
+				if _, err := db.Exec(q.sql, q.args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := []int64{5}
+			if from >= 9 {
+				if _, err := db.Exec(`UPDATE watches SET files_test_page_id = 2, files_version = ? WHERE id = 1`,
+					changedVersion); err != nil {
+					t.Fatal(err)
+				}
+				// An operator released case file 6 under B after version 9.
+				var installation string
+				if err := db.QueryRow(`SELECT value FROM meta WHERE key = 'installation_id'`).Scan(&installation); err != nil {
+					t.Fatal(err)
+				}
+				at := formatTime(queued)
+				if _, err := db.Exec(`INSERT INTO deliveries (id, incident_id, update_no, destination, status, severity,
+					symptom, observed_at, case_link, attempts, next_try, created_at, updated_at, kind, approved_route,
+					approved_version)
+					VALUES (6, 42, 3, 'email', 'pending', 'critical', 'Case file of NW-42', ?, 'https://x/NW-42', 0, ?, ?, ?,
+						'export', 'resend', ?)`, at, at, at, at, changedVersion); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := db.Exec(`INSERT INTO audit (at, actor, action, target, result) VALUES (?, 'sara', ?, ?, 'released')`,
+					formatTime(after), AuditDeliveryReleased, installation+"/NW-42/3/email"); err != nil {
+					t.Fatal(err)
+				}
+				want = []int64{5, 6}
+			}
+			db.Close()
+
+			s, err := Open(ctx, path, demo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			w := watchFromList(t, s, 1)
+			if w.FilesVersion != changedVersion || w.HeldPages != 1 || w.HeldCaseFiles != 1 ||
+				w.DeliveryWarning() != WarningHeldBacklog {
+				t.Fatalf("upgraded watch = %+v, warning %q; want the page and case file from before B held",
+					w, w.DeliveryWarning())
+			}
+			// claimAll sends every due delivery to B, as the notifier would.
+			claimAll := func(at time.Time) []int64 {
+				t.Helper()
+				var ids []int64
+				for {
+					d, ok, err := s.ClaimDelivery(ctx, at, time.Minute)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if !ok {
+						return ids
+					}
+					if d.ApprovedRoute != ExportRoute || d.ApprovedVersion != changedVersion {
+						t.Errorf("delivery %d carries %q %q, want the approval of B", d.ID, d.ApprovedRoute, d.ApprovedVersion)
+					}
+					if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "re", Route: ExportRoute,
+						RecipientVersion: changedVersion}, at); err != nil {
+						t.Fatal(err)
+					}
+					ids = append(ids, d.ID)
+				}
+			}
+			if got := claimAll(after); !slices.Equal(got, want) {
+				t.Fatalf("claimed after the upgrade = %v, want %v and nothing from before the approval of B", got, want)
+			}
+			s.Close()
+
+			// The deliveries stay private across a restart, until an operator
+			// releases them: the case file first, then the page.
+			if s, err = Open(ctx, path, demo); err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			if got := claimAll(after.Add(time.Hour)); len(got) != 0 {
+				t.Fatalf("claimed after a restart = %v, want nothing", got)
+			}
+			r, err := s.ReleaseHeld(ctx, 1, ReleaseKinds{CaseFiles: true}, "sara", after)
+			if err != nil || r.Released != 1 || r.Watch.HeldPages != 1 || r.Watch.HeldCaseFiles != 0 {
+				t.Fatalf("release of the case files = %+v, %v", r, err)
+			}
+			if got := claimAll(after); !slices.Equal(got, []int64{4}) {
+				t.Fatalf("claimed after the case-file release = %v, want the case file only", got)
+			}
+			if r, err = s.ReleaseHeld(ctx, 1, ReleaseKinds{Pages: true}, "sara", after); err != nil || r.Released != 1 {
+				t.Fatalf("release of the pages = %+v, %v", r, err)
+			}
+			if got := claimAll(after); !slices.Equal(got, []int64{3}) {
+				t.Fatalf("claimed after the page release = %v, want the page", got)
+			}
+		})
+	}
+}
+
 // TestVersionWithoutItsTables opens a database that an earlier draft
 // stamped with version 7 for its own tables. Migrations skip version 7 and
 // apply the later versions on top, so only the table check can refuse it.

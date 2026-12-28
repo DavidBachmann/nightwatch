@@ -68,7 +68,7 @@ Say you want a page the next time the thumbnail worker successfully calls `GET /
 3. **Observe matches.** [Add the watch](docs/deploy.md#watch-for-this-again) for your app and environment. The first match opens a case without paging anyone.
 4. **Enable alerts.** For watch `W-1`, run `nightwatch watch test W-1`. After delivery succeeds, run `nightwatch watch enable W-1`. If recipients change, pages wait until you test and enable again.
 
-Nightwatch pages once per case. Later matches update the case. Use `nightwatch watch pause W-1` to stop matching.
+Nightwatch pages once per case. Later matches update the case. After you approve new recipients, an open case pages them once, about the matches since then. Use `nightwatch watch pause W-1` to stop matching.
 
 ## How Nightwatch checks a surge
 

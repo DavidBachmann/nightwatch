@@ -29,12 +29,13 @@ import (
 // The recipients in the notifier config of these tests. Only the notifier
 // may know them: no store, log or API answer of Watchman may hold one.
 const (
-	firstPager   = "first-pager@recipients.example"
-	secondPager  = "second-pager@recipients.example"
-	slackChannel = "C0RECIPIENT7"
+	firstPager    = "first-pager@recipients.example"
+	secondPager   = "second-pager@recipients.example"
+	slackChannel  = "C0RECIPIENT7"
+	secondChannel = "C0RECIPIENT8"
 )
 
-var recipientValues = []string{firstPager, secondPager, "recipients.example", slackChannel}
+var recipientValues = []string{firstPager, secondPager, "recipients.example", slackChannel, secondChannel}
 
 // providerCall is one message that the provider stand-in accepted.
 type providerCall struct {
@@ -42,6 +43,7 @@ type providerCall struct {
 	to      []string
 	channel string
 	subject string
+	text    string
 	key     string
 	// attachment is true for a case file email.
 	attachment bool
@@ -67,6 +69,7 @@ func newProviderStub(t *testing.T) *providerStub {
 			To          []string          `json:"to"`
 			Channel     string            `json:"channel"`
 			Subject     string            `json:"subject"`
+			Text        string            `json:"text"`
 			Attachments []json.RawMessage `json:"attachments"`
 		}
 		json.Unmarshal(raw, &body)
@@ -74,7 +77,7 @@ func newProviderStub(t *testing.T) *providerStub {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		if !strings.HasSuffix(r.URL.Path, "/emails") {
-			p.calls = append(p.calls, providerCall{path: r.URL.Path, channel: body.Channel})
+			p.calls = append(p.calls, providerCall{path: r.URL.Path, channel: body.Channel, text: body.Text})
 			fmt.Fprintf(w, `{"ok": true, "ts": "1766806920.%06d"}`, len(p.calls))
 			return
 		}
@@ -89,7 +92,7 @@ func newProviderStub(t *testing.T) *providerStub {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
-		p.calls = append(p.calls, providerCall{path: r.URL.Path, to: body.To, subject: body.Subject, key: key,
+		p.calls = append(p.calls, providerCall{path: r.URL.Path, to: body.To, subject: body.Subject, text: body.Text, key: key,
 			attachment: len(body.Attachments) > 0})
 		fmt.Fprintf(w, `{"id": "re_%d"}`, len(p.calls))
 	}))
@@ -452,14 +455,16 @@ func TestChangedRecipientsHoldThePage(t *testing.T) {
 		r.Watch.DeliveryWarning.Code != cases.WarningHeldBacklog || r.Watch.DeliveryWarning.HeldPages != 1 {
 		t.Errorf("enable again = %+v", r)
 	}
-	if rc := r.Recovery; rc == nil || rc.TestPages != 1 || rc.RecoveryActions != 2 || rc.UnpagedSeconds != int64(2*time.Hour/time.Second) {
-		t.Errorf("recovery = %+v, want 2 hours without paging and 2 actions", rc)
+	if rc := r.Recovery; rc == nil || rc.TestPages != 1 || rc.BacklogChoice != cases.BacklogKeptPrivate || rc.RecoveryActions != 3 ||
+		rc.UnpagedSeconds != int64(2*time.Hour/time.Second) {
+		t.Errorf("recovery = %+v, want 2 hours without paging and 3 actions", rc)
 	}
 	h.w.deliverDue(ctx)
 	if n := len(live.provider.recorded()); n != 3 {
 		t.Fatalf("provider got %d messages, want no page before the release", n)
 	}
-	release := h.mustOperator(http.MethodPost, "/v1/watches/W-1/release", `{"actor": "sara"}`, http.StatusOK)
+	h.mustOperator(http.MethodPost, "/v1/watches/W-1/release", `{"actor": "sara"}`, http.StatusUnprocessableEntity)
+	release := h.mustOperator(http.MethodPost, "/v1/watches/W-1/release", `{"actor": "sara", "pages": true}`, http.StatusOK)
 	answers = append(answers, release)
 	if err := json.Unmarshal([]byte(release), &r); err != nil || r.Released != 1 || r.Watch.DeliveryWarning != nil {
 		t.Errorf("release = %+v, %v", r, err)

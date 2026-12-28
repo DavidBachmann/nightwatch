@@ -24,6 +24,10 @@ import (
 
 const exportOperation = "GET /api/v1/hotels/:hotelId/guests/export.csv"
 
+// example is the example notifier config. The tests name it, so a notifier
+// config that setup generated in this checkout never reaches their output.
+const example = "../../deploy/notifier.example.json"
+
 func exportWatchView(status string) watchman.WatchView {
 	return watchman.WatchView{
 		WatchID: "W-1", Status: status, Source: "fictionalco-api", Service: "fictionalco-api", Environment: "production",
@@ -82,8 +86,13 @@ func newWatchAPI(t *testing.T) *watchAPI {
 			last := at("03:41:52")
 			v := exportWatchView("enabled")
 			v.LastInScopeAt, v.OpenCase = &last, paused.OpenCase
-			v.DeliveryWarning = &watchman.DeliveryWarning{Code: "recipients_changed", HeldPages: 1,
-				Text: "The notifier refused a page. Send a new test page."}
+			// The latest test page went to Slack. A page and a case file
+			// wait, and a release would send each under its approval.
+			v.TestPage, v.TestPageRoute = 12, "slack"
+			v.DeliveryWarning = &watchman.DeliveryWarning{Code: "recipients_changed", HeldPages: 1, HeldCaseFiles: 1,
+				Text:            "The notifier refused a page. Send a new test page.",
+				PageRelease:     &watchman.ReleaseTarget{Route: "slack", TestPage: 9},
+				CaseFileRelease: &watchman.ReleaseTarget{Route: "resend", TestPage: 11}}
 			api.mu.Lock()
 			if api.noBacklog {
 				v.DeliveryWarning = nil
@@ -122,7 +131,7 @@ func newWatchAPI(t *testing.T) *watchAPI {
 		case "POST /v1/watches/W-1/release":
 			enabled := exportWatchView("enabled")
 			json.NewEncoder(w).Encode(watchman.WatchReceipt{Watch: enabled, PreviousMode: "enabled", Changed: true,
-				By: "sara", At: at("10:10:00"), Cases: cases, Released: 2})
+				By: "sara", At: at("10:10:00"), Cases: cases, Released: 1})
 		default:
 			w.WriteHeader(http.StatusNotFound)
 			io.WriteString(w, `{"error": "Not Found"}`)
@@ -324,16 +333,23 @@ func TestWatchTestAndEnable(t *testing.T) {
 		t.Errorf("test page requests = %q", got)
 	}
 
-	// W-1 has a held page, and stdin is no terminal, so enabling needs a
-	// choice.
-	_, err = runWatchCLI(t, "enable", "W-1")
-	if err == nil || !strings.Contains(err.Error(), "1 page of W-1 waits, private") || !strings.Contains(err.Error(), "-keep-private") {
+	// W-1 has a held page and a held case file, and stdin is no terminal.
+	// The Slack test page covers the page only, so enabling shows both and
+	// needs a choice for the page.
+	out, err = runWatchCLI(t, "enable", "W-1", "-notifier-config", example)
+	if err == nil || !strings.Contains(err.Error(), "send the 1 page to the newly approved recipients") ||
+		!strings.Contains(err.Error(), "-keep-private") {
 		t.Errorf("enable with a backlog and no choice: %v", err)
 	}
+	wantLines(t, out, "1 page of W-1 waits, private, in the outbox.",
+		"  A release sends it through route slack, to the recipients that test page 12 reached.",
+		"    The notifier config has no slack section",
+		"1 case file of W-1 waits, private, in the outbox.",
+		"  This action keeps it private: test page 12 did not go to route resend, and only an email test page approves case files.")
 	if got := api.body("/v1/watches/W-1/mode"); len(got) != 0 {
 		t.Errorf("mode requests = %q, want none before a choice", got)
 	}
-	_, err = runWatchCLI(t, "enable", "W-1", "-keep-private")
+	_, err = runWatchCLI(t, "enable", "W-1", "-keep-private", "-notifier-config", example)
 	if err == nil || !strings.Contains(err.Error(), "no test page yet") || !strings.Contains(err.Error(), "nightwatch watch test W-1") {
 		t.Errorf("enable without a test page: %v", err)
 	}
@@ -356,18 +372,37 @@ func TestWatchTestAndEnable(t *testing.T) {
 	if _, err := runWatchCLI(t, "test", "W-1", "-route", "pager"); err == nil || !strings.Contains(err.Error(), "resend or slack") {
 		t.Errorf("test on an unknown route: %v", err)
 	}
-	_, err = runWatchCLI(t, "case-files", "W-1", "-release")
+	// A case-file approval never sends the page, and the Slack test page
+	// covers no case file, so it asks nothing.
+	out, err = runWatchCLI(t, "case-files", "W-1", "-release", "-notifier-config", example)
 	if err == nil || !strings.Contains(err.Error(), "route resend") || !strings.Contains(err.Error(), "nightwatch watch test W-1 -route resend") {
 		t.Errorf("case files with a Slack test page: %v", err)
 	}
+	wantLines(t, out, "  This action keeps it private: a case-file approval never sends pages.",
+		"  This action keeps it private: test page 12 did not go to route resend")
 	if got := api.body("/v1/watches/W-1/case-files"); len(got) != 1 || !strings.Contains(got[0], `"release":true`) {
 		t.Errorf("case-file requests = %q", got)
 	}
-	out, err = runWatchCLI(t, "release", "W-1")
+
+	// A release shows each kind and needs a choice when stdin is no
+	// terminal. It sends only the kinds that the flags name.
+	out, err = runWatchCLI(t, "release", "W-1", "-notifier-config", example)
+	if err == nil || !strings.Contains(err.Error(), "pass -pages, -case-files or both") {
+		t.Errorf("release without a choice: %v", err)
+	}
+	wantLines(t, out, "  A release sends it through route slack, to the recipients that test page 9 reached.",
+		"  A release sends it through route resend, to the recipients that test page 11 reached.", "    To:   you@example.com")
+	if got := api.body("/v1/watches/W-1/release"); len(got) != 0 {
+		t.Errorf("release requests = %q, want none before a choice", got)
+	}
+	out, err = runWatchCLI(t, "release", "W-1", "-case-files", "-notifier-config", example)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantLines(t, out, "Released   2 held pages and case files now go to the current recipients.")
+	wantLines(t, out, "Released   1 held page or case file now goes to the current recipients.")
+	if got := api.body("/v1/watches/W-1/release"); len(got) != 1 || !strings.Contains(got[0], `"pages":false,"case_files":true`) {
+		t.Errorf("release requests = %q, want the case files only", got)
+	}
 	if _, err := runWatchCLI(t, "enable", "NW-42"); err == nil || !strings.Contains(err.Error(), "W-3") {
 		t.Errorf("enable NW-42: %v", err)
 	}
@@ -410,11 +445,12 @@ func TestWatchEnableAsksOnlyWithBacklog(t *testing.T) {
 	api := newWatchAPI(t)
 	var prompts, out bytes.Buffer
 	s := session{interactive: true, in: bufio.NewReader(strings.NewReader("y\n")), out: &prompts}
-	if err := watchApprove("enable", []string{"W-1"}, s, &out, &out); err == nil || !strings.Contains(err.Error(), "no test page yet") {
+	args := []string{"W-1", "-notifier-config", example}
+	if err := watchApprove("enable", args, s, &out, &out); err == nil || !strings.Contains(err.Error(), "no test page yet") {
 		t.Fatalf("enable = %v", err)
 	}
 	if !strings.Contains(out.String(), "1 page of W-1 waits, private, in the outbox.") ||
-		!strings.Contains(prompts.String(), "Send them to the newly approved recipients too? [y/N]") {
+		!strings.Contains(prompts.String(), "Send the 1 page to the newly approved recipients too? [y/N]") {
 		t.Errorf("output %q, prompts %q; want the backlog and the question", out.String(), prompts.String())
 	}
 	if got := api.body("/v1/watches/W-1/mode"); len(got) != 1 || !strings.Contains(got[0], `"release":true`) {
@@ -427,7 +463,7 @@ func TestWatchEnableAsksOnlyWithBacklog(t *testing.T) {
 	prompts.Reset()
 	out.Reset()
 	s = session{interactive: true, in: bufio.NewReader(strings.NewReader("")), out: &prompts}
-	if err := watchApprove("enable", []string{"W-1"}, s, &out, &out); err == nil || !strings.Contains(err.Error(), "no test page yet") {
+	if err := watchApprove("enable", args, s, &out, &out); err == nil || !strings.Contains(err.Error(), "no test page yet") {
 		t.Fatalf("enable = %v", err)
 	}
 	if prompts.Len() != 0 || strings.Contains(out.String(), "private") {
@@ -451,6 +487,14 @@ func TestWatchReceiptsNameRecipientApproval(t *testing.T) {
 		"Recipients The ones that test page 12 reached on route resend. After a change of recipients, send a new test page and approve again.",
 		"Released   1 held page or case file now goes to the current recipients.",
 		"Recovery   Paging was off for 2h 13m, since 2026-12-27 07:47:00 UTC. Recovery took 2 actions: 1 test page and this enabling.")
+
+	// With a held backlog, the choice about it is one more action.
+	out.Reset()
+	printWatchReceipt(&out, watchman.WatchReceipt{Watch: enabled, PreviousMode: "enabled", Changed: true, By: "sara",
+		At: at("10:00:00"), Recovery: &watchman.RecoveryView{HeldSince: at("09:58:30"), UnpagedSeconds: 90, TestPages: 1,
+			BacklogChoice: "keep_private", RecoveryActions: 3}})
+	wantLines(t, out.String(), "Recovery   Paging was off for 1m, since 2026-12-27 09:58:30 UTC. Recovery took 3 actions: "+
+		"1 test page, this enabling, and the choice to keep the held ones private.")
 
 	paused := exportWatchView("paused")
 	paused.DeliveryWarning = &watchman.DeliveryWarning{Code: "recipients_changed", HeldPages: 1, Text: "The notifier refused a page."}

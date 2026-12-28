@@ -56,7 +56,7 @@ type Store interface {
 	EnableWatch(ctx context.Context, id int64, a cases.Approval, release bool, actor string, now time.Time) (cases.WatchChange, error)
 	CaseFilesApproval(ctx context.Context, id int64) (cases.Approval, error)
 	ApproveCaseFiles(ctx context.Context, id int64, a cases.Approval, release bool, actor string, now time.Time) (cases.WatchChange, error)
-	ReleaseHeld(ctx context.Context, id int64, actor string, now time.Time) (cases.WatchChange, error)
+	ReleaseHeld(ctx context.Context, id int64, kinds cases.ReleaseKinds, actor string, now time.Time) (cases.WatchChange, error)
 	DisconnectWatch(ctx context.Context, id int64, actor string, now time.Time) (cases.WatchChange, error)
 
 	// Outbox.

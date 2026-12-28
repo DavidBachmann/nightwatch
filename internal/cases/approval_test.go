@@ -2,6 +2,7 @@ package cases
 
 import (
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -165,7 +166,7 @@ func TestRefusedPageWaitsForNewApproval(t *testing.T) {
 	if d, ok, err := s.ClaimDelivery(ctx, at.Add(time.Hour), time.Minute); err != nil || ok {
 		t.Fatalf("claim after the new approval = %+v, %v, %v; want the page private", d, ok, err)
 	}
-	r, err := s.ReleaseHeld(ctx, w.ID, "sara", at.Add(time.Minute))
+	r, err := s.ReleaseHeld(ctx, w.ID, ReleaseKinds{Pages: true}, "sara", at.Add(time.Minute))
 	if err != nil || r.Released != 1 || r.Watch.HeldPages != 0 || r.Watch.DeliveryWarning() != "" {
 		t.Fatalf("release = %+v, %v", r, err)
 	}
@@ -217,12 +218,101 @@ func TestLateRefusalJoinsBacklog(t *testing.T) {
 	if next, ok, err := s.ClaimDelivery(ctx, at.Add(time.Hour), time.Minute); err != nil || ok {
 		t.Errorf("claim = %+v, %v, %v; want the page private", next, ok, err)
 	}
-	if r, err := s.ReleaseHeld(ctx, w.ID, "sara", at); err != nil || r.Released != 1 {
+	if r, err := s.ReleaseHeld(ctx, w.ID, ReleaseKinds{Pages: true}, "sara", at); err != nil || r.Released != 1 {
 		t.Fatalf("release = %+v, %v", r, err)
 	}
 	next, ok, err := s.ClaimDelivery(ctx, at, time.Minute)
 	if err != nil || !ok || next.ID != d.ID || next.ApprovedVersion != changedVersion {
 		t.Errorf("claim = %+v, %v, %v; want the page under the new approval", next, ok, err)
+	}
+}
+
+// The notifier refuses the page of an open case for recipients A. The
+// operator tests recipients B and enables future pages only. A fresh match
+// on the still open case pages B once, and that page counts only the match
+// after the new approval: not the matches that A's page reported, nor one
+// stored before the approval. A's page stays private, also after a restart.
+func TestNewApprovalPagesTheOpenCaseOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nightwatch.db")
+	s, err := Open(ctx, path, demo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := addWatch(t, s, exportRule)
+	enableWatch(t, s, w)
+	old := queueWatchPage(t, s)
+	at := exportStart.Add(time.Second)
+	d, _, err := s.ClaimDelivery(ctx, at, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.HoldDelivery(ctx, d, WarningRecipientsChanged, at); err != nil {
+		t.Fatal(err)
+	}
+	sendNotices(t, s, at)
+
+	// Matches while the watch holds its pages update the case and queue no
+	// second page for A.
+	held := exportStart.Add(time.Minute)
+	record(t, s, completions("held", 2, export, vendorKey, 200, held), held)
+	evaluateAll(t, s, held, 100)
+	// A match that the evaluation has not read when the operator enables.
+	record(t, s, completions("late", 1, export, vendorKey, 200, held.Add(time.Second)), held.Add(time.Second))
+	if pages := casePages(t, s); len(pages) != 1 {
+		t.Fatalf("pages while held = %d, want A's page only", len(pages))
+	}
+
+	acceptTestPageOn(t, s, w, "resend", changedVersion, held.Add(30*time.Second))
+	enabledAt := exportStart.Add(2 * time.Minute)
+	c, err := tryEnable(s, w.ID, "sara", enabledAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Released != 0 || c.LateMatches != 1 || c.Watch.HeldPages != 1 || c.Recovery == nil ||
+		c.Recovery.TestPages != 1 || c.Recovery.BacklogChoice != BacklogKeptPrivate || !c.Recovery.HeldSince.Equal(at) {
+		t.Fatalf("enable for future pages = %+v, recovery %+v", c, c.Recovery)
+	}
+	s.Close()
+	if s, err = Open(ctx, path, demo); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	fresh := exportStart.Add(3 * time.Minute)
+	for i := range 2 {
+		at := fresh.Add(time.Duration(i) * time.Minute)
+		record(t, s, completions(fmt.Sprint("fresh", i), 1, export, vendorKey, 200, at), at)
+		evaluateAll(t, s, at, 100)
+	}
+	incs, err := s.Incidents(ctx)
+	if err != nil || len(incs) != 1 || incs[0].State == StateResolved || incs[0].WatchMatches != 6 {
+		t.Fatalf("incidents = %+v, %v; want the one open case with 6 matches", incs, err)
+	}
+	pages := casePages(t, s)
+	if len(pages) != 2 || pages[0].ID != old.ID || pages[0].ApprovedVersion != testedVersion {
+		t.Fatalf("pages = %+v; want A's page and one new page", pages)
+	}
+	page := pages[1]
+	want := "Watch W-1: 1 match for " + export + " on fictionalco-api (production), at " + fresh.Format("15:04:05") +
+		" UTC on " + fresh.Format("2006-01-02") + "."
+	if page.ApprovedRoute != "resend" || page.ApprovedVersion != changedVersion || page.Symptom != want ||
+		!page.ObservedAt.Equal(fresh) || page.Severity != "critical" {
+		t.Errorf("new page = %+v; want B's approval and only the match after it: %q", page, want)
+	}
+
+	d, ok, err := s.ClaimDelivery(ctx, fresh.Add(time.Hour), time.Minute)
+	if err != nil || !ok || d.ID != page.ID {
+		t.Fatalf("claim = %+v, %v, %v; want the new page", d, ok, err)
+	}
+	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "re_b", Route: "resend",
+		RecipientVersion: changedVersion}, fresh.Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok, err := s.ClaimDelivery(ctx, fresh.Add(2*time.Hour), time.Minute); err != nil || ok {
+		t.Errorf("claim = %+v, %v, %v; want A's page private", d, ok, err)
+	}
+	if got := watchFromList(t, s, w.ID); got.HeldPages != 1 || got.DeliveryWarning() != WarningHeldBacklog {
+		t.Errorf("watch = %+v, warning %q; want A's page in the backlog", got, got.DeliveryWarning())
 	}
 }
 

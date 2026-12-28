@@ -63,6 +63,10 @@ type WatchView struct {
 	TestPage       int64      `json:"test_page_id,omitempty"`
 	EnabledBy      string     `json:"enabled_by,omitempty"`
 	EnabledAt      *time.Time `json:"enabled_at,omitempty"`
+	// TestPageRoute is the notifier route that the receipt of the latest
+	// test page named, or "" before a receipt. An enabling with that test
+	// page approves this route.
+	TestPageRoute string `json:"test_page_route,omitempty"`
 	// EnabledTestPage is the accepted test page that allowed enabling.
 	EnabledTestPage int64 `json:"enabled_test_page_id,omitempty"`
 	// LastInScopeAt is the completion time of the latest observation from
@@ -104,6 +108,31 @@ type DeliveryWarning struct {
 	// private, for an operator.
 	HeldPages     int `json:"held_pages"`
 	HeldCaseFiles int `json:"held_case_files"`
+	// PageRelease and CaseFileRelease say where a release sends the held
+	// pages and case files. Each is null while none of its kind waits or no
+	// current approval covers them, so a release leaves them held.
+	PageRelease     *ReleaseTarget `json:"page_release"`
+	CaseFileRelease *ReleaseTarget `json:"case_file_release"`
+}
+
+// ReleaseTarget is where a release sends held deliveries of one kind: the
+// notifier route, and the test page whose receipt approved its recipients.
+type ReleaseTarget struct {
+	Route    string `json:"route"`
+	TestPage int64  `json:"test_page_id"`
+}
+
+// releaseTargets returns where a release sends w's held pages and case
+// files, or nil for each kind that none waits of or that a release leaves
+// held.
+func releaseTargets(w cases.Watch, heldPages, heldCaseFiles int) (pages, caseFiles *ReleaseTarget) {
+	if route := w.PageReleaseRoute(); route != "" && heldPages > 0 {
+		pages = &ReleaseTarget{Route: route, TestPage: w.EnabledTestPageID}
+	}
+	if route := w.CaseFileReleaseRoute(); route != "" && heldCaseFiles > 0 {
+		caseFiles = &ReleaseTarget{Route: route, TestPage: w.FilesTestPageID}
+	}
+	return pages, caseFiles
 }
 
 var warningReasons = map[string]string{
@@ -153,7 +182,11 @@ func deliveryWarning(w cases.Watch, code string, pages, caseFiles int) *Delivery
 	if code == cases.WarningHeldBacklog {
 		reason, held = held, reason
 	}
-	return &DeliveryWarning{Code: code, HeldPages: pages, HeldCaseFiles: caseFiles, Text: reason + " " + held + " " + next}
+	dw := &DeliveryWarning{Code: code, HeldPages: pages, HeldCaseFiles: caseFiles, Text: reason + " " + held + " " + next}
+	if w.Connected() {
+		dw.PageRelease, dw.CaseFileRelease = releaseTargets(w, pages, caseFiles)
+	}
+	return dw
 }
 
 // heldText says what waits in the outbox.
@@ -216,6 +249,7 @@ func watchView(w cases.Watch) WatchView {
 		AddedBy:          w.CreatedBy,
 		AddedAt:          w.CreatedAt,
 		TestPage:         w.TestPageID,
+		TestPageRoute:    w.TestPageRoute,
 		EnabledBy:        w.EnabledBy,
 		EnabledAt:        optionalTime(w.EnabledAt),
 		EnabledTestPage:  w.EnabledTestPageID,
@@ -456,13 +490,16 @@ func (w *Watchman) checkWatchRoute(rw http.ResponseWriter, rule detect.Watch) bo
 // watchActionRequest is the body of a watch action. Mode is for a mode
 // change. Route is for a test page: "" for the primary route, or slack or
 // resend. Release is for an enabling or a case-file approval: true sends
-// the held pages and case files on under the new approval, and false keeps
-// them private.
+// what the new approval covers of the held pages and case files on under
+// it, and false keeps them private. Pages and CaseFiles are for a release
+// and name the kinds that it sends.
 type watchActionRequest struct {
-	Actor   string `json:"actor"`
-	Mode    string `json:"mode"`
-	Route   string `json:"route"`
-	Release bool   `json:"release"`
+	Actor     string `json:"actor"`
+	Mode      string `json:"mode"`
+	Route     string `json:"route"`
+	Release   bool   `json:"release"`
+	Pages     bool   `json:"pages"`
+	CaseFiles bool   `json:"case_files"`
 }
 
 // readWatchAction reads the watch ID from the path and the optional body.
@@ -542,11 +579,14 @@ type WatchReceipt struct {
 
 // RecoveryView counts what a time without paging cost: how long the watch
 // did not page and the recovery actions. The actions are the test pages
-// since the watch stopped paging and this enabling.
+// since the watch stopped paging, this enabling, and the choice for the
+// held backlog when one waited. BacklogChoice is release or keep_private,
+// or "" when nothing waited.
 type RecoveryView struct {
 	HeldSince       time.Time `json:"held_since"`
 	UnpagedSeconds  int64     `json:"unpaged_seconds"`
 	TestPages       int       `json:"test_pages"`
+	BacklogChoice   string    `json:"backlog_choice,omitempty"`
 	RecoveryActions int       `json:"recovery_actions"`
 }
 
@@ -558,7 +598,10 @@ func watchReceipt(c cases.WatchChange, by string, at time.Time) WatchReceipt {
 	}
 	if rc := c.Recovery; rc != nil {
 		out.Recovery = &RecoveryView{HeldSince: rc.HeldSince, UnpagedSeconds: int64(at.Sub(rc.HeldSince) / time.Second),
-			TestPages: rc.TestPages, RecoveryActions: rc.TestPages + 1}
+			TestPages: rc.TestPages, BacklogChoice: rc.BacklogChoice, RecoveryActions: rc.TestPages + 1}
+		if rc.BacklogChoice != "" {
+			out.Recovery.RecoveryActions++
+		}
 	}
 	for _, wc := range c.Cases {
 		ref := watchCaseRef(wc)
@@ -705,19 +748,24 @@ func (w *Watchman) handleWatchCaseFiles(rw http.ResponseWriter, r *http.Request)
 	writeJSON(rw, http.StatusOK, watchReceipt(c, req.Actor, now))
 }
 
-// handleWatchRelease sends the watch's held pages and case files on under
-// its current approvals.
+// handleWatchRelease sends the watch's held deliveries of the asked kinds
+// on under its current approvals.
 func (w *Watchman) handleWatchRelease(rw http.ResponseWriter, r *http.Request) {
 	id, req, ok := readWatchAction(rw, r)
 	if !ok {
 		return
 	}
+	if !req.Pages && !req.CaseFiles {
+		writeError(rw, http.StatusUnprocessableEntity, "a release names pages, case_files or both")
+		return
+	}
 	now := w.clock.Now()
-	c, err := w.store.ReleaseHeld(r.Context(), id, req.Actor, now)
+	c, err := w.store.ReleaseHeld(r.Context(), id, cases.ReleaseKinds{Pages: req.Pages, CaseFiles: req.CaseFiles}, req.Actor, now)
 	if !w.watchError(rw, id, err) {
 		return
 	}
-	w.log.Info("watch held deliveries released", "watch_id", c.Watch.WatchID(), "released", c.Released, "actor", req.Actor)
+	w.log.Info("watch held deliveries released", "watch_id", c.Watch.WatchID(), "pages", req.Pages,
+		"case_files", req.CaseFiles, "released", c.Released, "actor", req.Actor)
 	writeJSON(rw, http.StatusOK, watchReceipt(c, req.Actor, now))
 }
 

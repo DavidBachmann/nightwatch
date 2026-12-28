@@ -2,6 +2,7 @@ package cases
 
 import (
 	"errors"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -273,7 +274,7 @@ func TestCaseFileWaitsForCaseFileApproval(t *testing.T) {
 	if e, ok, err := s.ClaimDelivery(ctx, exportStart.Add(time.Hour), time.Minute); err != nil || ok {
 		t.Fatalf("claim = %+v, %v, %v; want the earlier case file private", e, ok, err)
 	}
-	if r, err := s.ReleaseHeld(ctx, w.ID, "sara", exportStart); err != nil || r.Released != 1 {
+	if r, err := s.ReleaseHeld(ctx, w.ID, ReleaseKinds{CaseFiles: true}, "sara", exportStart); err != nil || r.Released != 1 {
 		t.Fatalf("release = %+v, %v", r, err)
 	}
 	e, ok, err := s.ClaimDelivery(ctx, exportStart, time.Minute)
@@ -331,8 +332,88 @@ func TestSlackApprovalKeepsCaseFilesPrivate(t *testing.T) {
 	if e, ok, err := s.ClaimDelivery(ctx, exportStart.Add(time.Hour), time.Minute); err != nil || ok {
 		t.Errorf("claim = %+v, %v, %v; want the case file private", e, ok, err)
 	}
-	if r, err := s.ReleaseHeld(ctx, w.ID, "sara", exportStart.Add(time.Hour)); err != nil || r.Released != 0 {
+	if r, err := s.ReleaseHeld(ctx, w.ID, ReleaseKinds{Pages: true, CaseFiles: true}, "sara", exportStart.Add(time.Hour)); err != nil || r.Released != 0 {
 		t.Errorf("release under a refused case-file approval = %+v, %v; want nothing released", r, err)
+	}
+}
+
+// A watch pages through Slack and sends case files by email. Both
+// approvals are refused, so a page and a case file wait. New Slack
+// recipients are approved for future pages only, so the page waits under a
+// current Slack approval. A new case-file approval with a release sends
+// only the case file, to the tested email recipients. The page stays
+// private, also after a restart, and the new Slack approval pages a new
+// case.
+func TestCaseFileApprovalReleasesOnlyCaseFiles(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nightwatch.db")
+	s, err := Open(ctx, path, demo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := addWatch(t, s, exportRule)
+	acceptTestPageOn(t, s, w, "resend", testedVersion, watchNow)
+	a, err := s.CaseFilesApproval(ctx, w.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ApproveCaseFiles(ctx, w.ID, a, false, "jon", watchNow); err != nil {
+		t.Fatal(err)
+	}
+	acceptTestPageOn(t, s, w, "slack", slackVersion, watchNow)
+	if _, err := tryEnable(s, w.ID, "jon", watchNow); err != nil {
+		t.Fatal(err)
+	}
+	page := queueWatchPage(t, s)
+	at := exportStart.Add(time.Second)
+	for _, refusal := range []struct{ route, version string }{{"slack", slackVersion}, {"resend", testedVersion}} {
+		if ok, err := s.RefuseApproval(ctx, w.ID, refusal.route, refusal.version, WarningRecipientsChanged, at); err != nil || !ok {
+			t.Fatalf("refusal on route %s = %t, %v", refusal.route, ok, err)
+		}
+	}
+	resolveWatchCase(t, s, w, at)
+	sendNotices(t, s, at)
+
+	const newSlack = "5ac15ac15ac15ac15ac15ac15ac15ac1"
+	acceptTestPageOn(t, s, w, "slack", newSlack, at)
+	if c, err := tryEnable(s, w.ID, "sara", at); err != nil || c.Released != 0 || c.Watch.HeldPages != 1 ||
+		c.Watch.HeldCaseFiles != 1 || c.Watch.PageReleaseRoute() != "slack" {
+		t.Fatalf("enable for future pages = %+v, %v; want the page and the case file held", c, err)
+	}
+	acceptTestPageOn(t, s, w, "resend", changedVersion, at)
+	if a, err = s.CaseFilesApproval(ctx, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.ApproveCaseFiles(ctx, w.ID, a, true, "sara", at)
+	if err != nil || c.Released != 1 || c.Watch.HeldPages != 1 || c.Watch.HeldCaseFiles != 0 {
+		t.Fatalf("approve case files with a release = %+v, %v; want the case file released and the page held", c, err)
+	}
+	e, ok, err := s.ClaimDelivery(ctx, at.Add(time.Hour), time.Minute)
+	if err != nil || !ok || e.Kind != KindExport || e.ApprovedRoute != ExportRoute || e.ApprovedVersion != changedVersion {
+		t.Fatalf("claim = %+v, %v, %v; want the case file under the new email approval", e, ok, err)
+	}
+	if err := s.MarkAccepted(ctx, e, Receipt{Provider: "resend", ProviderRef: "re_e", Route: "resend",
+		RecipientVersion: changedVersion}, at); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	if s, err = Open(ctx, path, demo); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if d, ok, err := s.ClaimDelivery(ctx, at.Add(2*time.Hour), time.Minute); err != nil || ok {
+		t.Fatalf("claim after a restart = %+v, %v, %v; want the Slack page private", d, ok, err)
+	}
+	if r, err := s.ReleaseHeld(ctx, w.ID, ReleaseKinds{CaseFiles: true}, "sara", at); err != nil || r.Released != 0 ||
+		r.Watch.HeldPages != 1 {
+		t.Errorf("release of case files = %+v, %v; want the page untouched", r, err)
+	}
+
+	later := exportStart.Add(time.Hour)
+	record(t, s, completions("later", 1, export, vendorKey, 200, later), later)
+	evaluateAll(t, s, later, 100)
+	d, ok, err := s.ClaimDelivery(ctx, later, time.Minute)
+	if err != nil || !ok || d.Kind != KindPage || d.ID == page.ID || d.ApprovedRoute != "slack" || d.ApprovedVersion != newSlack {
+		t.Fatalf("claim = %+v, %v, %v; want the new case's page on route slack", d, ok, err)
 	}
 }
 

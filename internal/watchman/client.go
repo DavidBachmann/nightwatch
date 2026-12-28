@@ -217,11 +217,12 @@ func (c *OperatorClient) ApproveCaseFiles(ctx context.Context, watchID string, r
 	return out, c.watchAction(ctx, watchID, "case-files", watchActionRequest{Actor: actor, Release: release}, &out)
 }
 
-// ReleaseHeld sends the watch's held pages and case files on under its
+// ReleaseHeld sends the watch's held pages, case files or both on under its
 // current approvals.
-func (c *OperatorClient) ReleaseHeld(ctx context.Context, watchID, actor string) (WatchReceipt, error) {
+func (c *OperatorClient) ReleaseHeld(ctx context.Context, watchID string, pages, caseFiles bool, actor string) (WatchReceipt, error) {
 	var out WatchReceipt
-	return out, c.watchAction(ctx, watchID, "release", watchActionRequest{Actor: actor}, &out)
+	return out, c.watchAction(ctx, watchID, "release",
+		watchActionRequest{Actor: actor, Pages: pages, CaseFiles: caseFiles}, &out)
 }
 
 // DisconnectWatch stops the watch for good.

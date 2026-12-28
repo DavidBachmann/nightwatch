@@ -11,18 +11,20 @@
 // The watch loop reads the observations that live feeds stored, in ID
 // order, and applies each exact-operation watch that an operator added.
 // One match opens or updates the watch's case. An enabled watch pages once
-// per case through the outbox, with no job and no model on the path.
+// per case and page approval through the outbox, with no job and no model
+// on the path. After an approval of new recipients, an open case pages them
+// once more, and that page counts only the matches since the approval.
 // Enabling approves the route and recipient version of the watch's
 // accepted test page, after the notifier confirms that the version is
 // still current. A case-file approval, from a test page on route resend,
 // covers the email recipients of the watch's case files. Each page and
 // case file carries the approval in force when Watchman queued it, and
 // goes out only while that approval is current and unrefused. Otherwise it
-// waits, private, until an operator releases it under a new approval. At
-// start and every 10 minutes Watchman asks the notifier about each
-// approval, so a change shows before any match. Each new paging hold sends
-// one notice with no case data through the primary route. History and
-// routes that the owner did not approve never match a watch.
+// waits, private, until an operator releases it under a new approval of
+// its kind. At start and every 10 minutes Watchman asks the notifier about
+// each approval, so a change shows before any match. Each new paging hold
+// sends one notice with no case data through the primary route. History
+// and routes that the owner did not approve never match a watch.
 //
 // The baseline loop compares each closed window of every paired feed with
 // the windows one period apart before it. It builds a temporary inquiry

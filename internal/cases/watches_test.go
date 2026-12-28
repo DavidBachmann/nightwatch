@@ -389,7 +389,8 @@ func TestWatchCaseGrouping(t *testing.T) {
 }
 
 // A case that opened in observe-only mode pages on its next match after
-// the watch is enabled, once.
+// the watch is enabled, once. The page counts only the matches that the
+// approval covers.
 func TestEnabledLaterPagesOnce(t *testing.T) {
 	s := openStore(t, demo)
 	w := addWatch(t, s, exportRule)
@@ -409,8 +410,8 @@ func TestEnabledLaterPagesOnce(t *testing.T) {
 	if len(incs) != 1 || incs[0].WatchMatches != 5 || incs[0].Severity != detect.Critical {
 		t.Fatalf("incidents = %+v; want one critical case with 5 matches", incs)
 	}
-	if len(pages) != 1 || !strings.HasPrefix(pages[0].Symptom, "Watch W-1: 4 matches for ") {
-		t.Errorf("pages = %+v; want one page that counts 4 matches", pages)
+	if len(pages) != 1 || !strings.HasPrefix(pages[0].Symptom, "Watch W-1: 1 match for ") {
+		t.Errorf("pages = %+v; want one page that counts only the match after the enabling", pages)
 	}
 	var raised int
 	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM audit WHERE action = ? AND target = ? AND result LIKE ?`,
@@ -672,7 +673,7 @@ func TestWatchActionsAreAudited(t *testing.T) {
 func TestWatchSymptom(t *testing.T) {
 	w := Watch{ID: 1, Rule: exportRule}
 	inc := Incident{WatchMatches: 47, FirstSeen: exportStart, LastSeen: exportStart.Add(32 * time.Second)}
-	got := watchSymptom(w, inc)
+	got := watchSymptom(w, inc.WatchMatches, inc.FirstSeen, inc.LastSeen)
 	want := "Watch W-1: 47 matches for " + export + " on fictionalco-api (production), from 03:41:20 to 03:41:52 UTC on 2026-12-28."
 	if got != want {
 		t.Errorf("symptom = %q, want %q", got, want)
@@ -681,12 +682,12 @@ func TestWatchSymptom(t *testing.T) {
 		t.Errorf("symptom names a credential or tenant: %q", got)
 	}
 	inc.LastSeen = exportStart.Add(24 * time.Hour)
-	if got := watchSymptom(w, inc); !strings.HasSuffix(got, "from 2026-12-28 03:41:20 to 2026-12-29 03:41:20 UTC.") {
+	if got := watchSymptom(w, inc.WatchMatches, inc.FirstSeen, inc.LastSeen); !strings.HasSuffix(got, "from 2026-12-28 03:41:20 to 2026-12-29 03:41:20 UTC.") {
 		t.Errorf("symptom across days = %q", got)
 	}
 	w.Rule.Operation = "GET /" + strings.Repeat("a/", 120) + "x"
 	w.Rule.Service = strings.Repeat("s", 128)
-	if got := watchSymptom(w, inc); len([]rune(got)) > maxSymptomRunes || !strings.HasPrefix(got, "Watch W-1: 47 matches") {
+	if got := watchSymptom(w, inc.WatchMatches, inc.FirstSeen, inc.LastSeen); len([]rune(got)) > maxSymptomRunes || !strings.HasPrefix(got, "Watch W-1: 47 matches") {
 		t.Errorf("long symptom = %d runes: %q", len([]rune(got)), got)
 	}
 }
