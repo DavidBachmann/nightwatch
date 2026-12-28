@@ -1,6 +1,7 @@
 package watchman
 
 import (
+	"database/sql"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -11,6 +12,32 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
 )
+
+// storedNoticePayloads returns the stored payloads of the evidence notices
+// under recipient version, in queue order.
+func (h *harness) storedNoticePayloads(version string) []string {
+	h.t.Helper()
+	db, err := sql.Open("sqlite", h.dbPath+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(ctx, `SELECT payload FROM deliveries WHERE kind = 'notice' AND watch_id IS NOT NULL
+		AND approved_version = ? ORDER BY id`, version)
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			h.t.Fatal(err)
+		}
+		out = append(out, p)
+	}
+	return out
+}
 
 // The consent test for evidence notices. The recipients of route resend
 // change from A to B after the watch's test page, so the watch's delivery
@@ -97,6 +124,9 @@ func TestKeepPrivateKeepsHistoricalEvidenceFromNewRecipients(t *testing.T) {
 			}
 			settle()
 			current := watchNoticeCalls(live.provider.recorded())
+			// B's current warning names the watch, the operation and the
+			// degraded state, and holds no count or time from A's requests,
+			// in the message and in the stored payload.
 			check := func(when string) {
 				t.Helper()
 				calls := live.provider.recorded()
@@ -107,9 +137,15 @@ func TestKeepPrivateKeepsHistoricalEvidenceFromNewRecipients(t *testing.T) {
 				switch {
 				case tc.recovered && len(notices) != 0:
 					t.Fatalf("%s: provider got %d watch notices, want none about the old episode", when, len(notices))
-				case !tc.recovered && (len(notices) != 1 || notices[0].text != degradedText(10, 11) ||
-					!slices.Equal(notices[0].to, []string{secondPager})):
-					t.Fatalf("%s: watch notices = %+v, want one current warning to B", when, notices)
+				case tc.recovered:
+				case len(notices) != 1 || notices[0].text != withheldDegradedText || !slices.Equal(notices[0].to, []string{secondPager}):
+					t.Fatalf("%s: watch notices = %+v, want one current warning to B without counts", when, notices)
+				default:
+					payloads := h.storedNoticePayloads(r.Watch.RecipientVersion)
+					if len(payloads) != 1 || payloads[0] != `{"watch_id":"W-1","condition":"caller_identity","state":"degraded",`+
+						`"operation":"GET /v1/records","missing":0,"window":0,"since_approval":true}` {
+						t.Fatalf("%s: payloads under B = %q", when, payloads)
+					}
 				}
 			}
 			check("after the enabling")
@@ -139,6 +175,45 @@ func TestKeepPrivateKeepsHistoricalEvidenceFromNewRecipients(t *testing.T) {
 			}
 			if n := attachments(live.provider.recorded()); n != 0 {
 				t.Errorf("provider got %d case files, want none", n)
+			}
+
+			// New traffic under B. The window still holds A's requests, so the
+			// next notice counts only the requests since the approval.
+			var next string
+			wantPayload := cases.WatchNotice{WatchID: "W-1", Condition: cases.ConditionCallerIdentity, Operation: recordsOp,
+				SinceApproval: true}
+			if tc.recovered {
+				anon := markedCompletions("b-anon", 10, "", at.Add(2*time.Minute))
+				h.evidenceRun(anon)
+				next = "Monitoring degraded · W-1\n\n10 of the 11 successful requests to GET /v1/records since your approval " +
+					"lack caller identity. The feed is connected, but this watch cannot tell whether the watched credential made " +
+					"those requests. Check the application's authentication logging."
+				wantPayload.State, wantPayload.Missing, wantPayload.Window, wantPayload.At = cases.NoticeDegraded, 10, 11, anon[9].Time
+			} else {
+				// The watch recovers while 2 of A's requests without caller
+				// identity are still in the window.
+				named := markedCompletions("b-named", 16, watchedCredential, at.Add(2*time.Minute))
+				h.evidenceRun(named)
+				next = "Warning threshold cleared · W-1\n\nThe warning threshold has cleared: at " + named[15].Time.Format("2006-01-02 15:04") +
+					" UTC, none of the 17 successful requests to GET /v1/records since your approval lacked caller identity. " +
+					"This notice leaves out requests from before your approval. " +
+					"The feed is connected. nightwatch coverage shows the gap until no recent request lacks caller identity."
+				wantPayload.State, wantPayload.Window, wantPayload.At = cases.NoticeRecovered, 17, named[15].Time
+				if _, e := h.coverageEvidence(); e.Checks[0].Missing != 2 || e.Checks[0].Window != 20 {
+					t.Errorf("coverage after the recovery = %+v, want 2 of A's requests still in the window", e.Checks[0])
+				}
+			}
+			wantJSON, err := json.Marshal(wantPayload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			notices := watchNoticeCalls(live.provider.recorded())
+			if len(notices) != len(current)+1 || notices[len(notices)-1].text != next ||
+				!slices.Equal(notices[len(notices)-1].to, []string{secondPager}) {
+				t.Fatalf("watch notices after traffic under B = %+v, want one more notice that counts only B's requests", notices)
+			}
+			if p := h.storedNoticePayloads(r.Watch.RecipientVersion); len(p) != len(current)+1 || p[len(p)-1] != string(wantJSON) {
+				t.Errorf("payloads under B = %q, want the last one %s", p, wantJSON)
 			}
 			if n := len(h.investigator.received()); n != 0 {
 				t.Errorf("the investigator got %d calls, want none: a watch case needs no model", n)

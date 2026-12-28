@@ -62,7 +62,7 @@ func TestCoverageShowsWatchEvidence(t *testing.T) {
 		`W-5 +enabled +GET /v1/rooms +unknown +no successful request yet +none +none\n`,
 		`A watch for one credential shows a gap at its first successful request without caller identity\. ` +
 			`The gap closes when none of its last 20 lacks it\. The watch is degraded at 10 of its last 20, ` +
-			`and it recovers at 2 or fewer\.\n\nAn empty case list`,
+			`and its warning threshold clears at 2 or fewer\.\n\nAn empty case list`,
 	} {
 		if !regexp.MustCompile(want).MatchString(out) {
 			t.Errorf("output does not match %q:\n%s", want, out)

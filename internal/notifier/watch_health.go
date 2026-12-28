@@ -12,14 +12,17 @@ import (
 // watchNoticeRequest is the evidence of one watch in a watch notice, as
 // Watchman sends it: the watch ID, the operation template, the state, the
 // counts of the window and the completion time of the request at which the
-// state changed.
+// state changed. SinceApproval means that the counts cover only requests
+// after the approval of the recipients. Then a zero window means that the
+// notice shows no counts, and a zero time that it shows no time.
 type watchNoticeRequest struct {
-	WatchID   string    `json:"watch_id"`
-	Operation string    `json:"operation"`
-	State     string    `json:"state"`
-	Missing   int       `json:"missing"`
-	Window    int       `json:"window"`
-	At        time.Time `json:"at"`
+	WatchID       string    `json:"watch_id"`
+	Operation     string    `json:"operation"`
+	State         string    `json:"state"`
+	Missing       int       `json:"missing"`
+	Window        int       `json:"window"`
+	At            time.Time `json:"at,omitzero"`
+	SinceApproval bool      `json:"since_approval,omitempty"`
 }
 
 // The states of a watch notice.
@@ -34,34 +37,64 @@ const maxWatchWindow = 1_000_000
 // the title and the operation for Slack's formatting; an email shows them
 // as plain text.
 type watchNotice struct {
-	WatchID   string
-	Operation string
-	Degraded  bool
-	Missing   int
-	Window    int
-	At        string
-	Slack     bool
+	WatchID       string
+	Operation     string
+	Degraded      bool
+	Missing       int
+	Window        int
+	At            string
+	SinceApproval bool
+	// Whole is true for a recovery notice whose window holds no request
+	// without caller identity and leaves nothing out. Only such a notice
+	// says that monitoring recovered; any other one says that the warning
+	// threshold cleared, also in its subject and its first line.
+	Whole bool
+	Slack bool
 }
 
 // watchNoticeTemplates hold the fixed text of a watch notice. Like the
 // other templates, the text holds no '&', '<' or '>'.
 var watchNoticeTemplates = template.Must(template.New("").Option("missingkey=error").Parse(`
 {{- define "subject" -}}
-Monitoring {{if .Degraded}}degraded{{else}}recovered{{end}} · {{.WatchID}}
+{{if .Degraded}}Monitoring degraded{{else if .Whole}}Monitoring recovered{{else}}Warning threshold cleared{{end}} · {{.WatchID}}
 {{- end -}}
 
 {{- define "operation" -}}
 {{if .Slack}}` + "`{{.Operation}}`" + `{{else}}{{.Operation}}{{end}}
 {{- end -}}
 
-{{- define "text" -}}
-{{if .Slack}}*{{end}}Monitoring {{if .Degraded}}degraded{{else}}recovered{{end}} · {{.WatchID}}{{if .Slack}}*{{end}}
+{{- define "withheld" -}}
+This notice leaves out the counts and times from before your approval.
+{{- end -}}
 
-{{if .Degraded -}}
-{{if eq .Missing .Window}}The last {{.Window}} successful requests{{else}}{{.Missing}} of the last {{.Window}} successful requests{{end}} to {{template "operation" .}} {{if eq .Missing 1}}lacks{{else}}lack{{end}} caller identity. The feed is connected, but this watch cannot tell whether the watched credential made those requests. Check the application's authentication logging.
-{{- else -}}
-Successful requests to {{template "operation" .}} carry caller identity again: at {{.At}}, {{if eq .Missing 0}}none{{else}}{{.Missing}}{{end}} of the last {{.Window}} lacked it. The feed is connected, and this watch can again tell whether the watched credential made a request.
+{{- define "requests" -}}
+{{if .SinceApproval}}the {{.Window}} successful requests to {{template "operation" .}} since your approval{{else}}the last {{.Window}} successful requests to {{template "operation" .}}{{end}}
+{{- end -}}
+
+{{- define "degraded" -}}
+{{if eq .Window 0}}This watch is degraded: recent successful requests to {{template "operation" .}} lack caller identity. {{template "withheld" .}}
+{{- else if and (eq .Missing .Window) (not .SinceApproval)}}The last {{.Window}} successful requests to {{template "operation" .}} lack caller identity.
+{{- else}}{{.Missing}} of {{template "requests" .}} {{if eq .Missing 1}}lacks{{else}}lack{{end}} caller identity.
+{{- end}} The feed is connected, but this watch cannot tell whether the watched credential made those requests. Check the application's authentication logging.
+{{- end -}}
+
+{{- define "recovered" -}}
+{{if eq .Window 0}}The warning threshold has cleared for {{template "operation" .}}. {{template "withheld" .}}
+{{- else}}The warning threshold has cleared: {{if .At}}at {{.At}}, {{end}}{{if eq .Missing 0}}none{{else}}{{.Missing}}{{end}} of {{template "requests" .}} lacked caller identity.
+{{- if .SinceApproval}} This notice leaves out requests from before your approval.{{end}}
+{{- if eq .Missing 1}} That request stays unattributed: this watch cannot tell whether the watched credential made it.
+{{- else if gt .Missing 1}} Those {{.Missing}} requests stay unattributed: this watch cannot tell whether the watched credential made them.
 {{- end}}
+{{- end}}
+{{- if .Whole}} The feed is connected, and this watch can again tell whether the watched credential made a request.
+{{- else}} The feed is connected. nightwatch coverage shows the gap until no recent request lacks caller identity.
+{{- end}}
+{{- end -}}
+
+{{- define "text" -}}
+{{if .Slack}}*{{end}}{{template "subject" .}}{{if .Slack}}*{{end}}
+
+{{if .Degraded}}{{template "degraded" .}}{{else}}{{template "recovered" .}}{{end}}
 {{- end -}}
 `))
 
@@ -122,7 +155,14 @@ func (s *service) deliverWatchNotice(w http.ResponseWriter, r *http.Request, req
 // path with its values never reaches a message.
 func validWatchNotice(req deliverRequest) (watchNotice, string) {
 	wn := req.Watch
-	n := watchNotice{WatchID: wn.WatchID, Operation: wn.Operation, Missing: wn.Missing, Window: wn.Window}
+	n := watchNotice{WatchID: wn.WatchID, Operation: wn.Operation, Missing: wn.Missing, Window: wn.Window,
+		SinceApproval: wn.SinceApproval}
+	// Only a notice that keeps to the approval's boundary may leave out its
+	// counts or its time.
+	minWindow := 1
+	if wn.SinceApproval {
+		minWindow = 0
+	}
 	switch {
 	case req.DeliveryID < 1:
 		return watchNotice{}, "invalid_delivery_id"
@@ -132,24 +172,27 @@ func validWatchNotice(req deliverRequest) (watchNotice, string) {
 		return watchNotice{}, "invalid_watch_id"
 	case !observe.ValidOperation(wn.Operation):
 		return watchNotice{}, "invalid_operation"
-	case wn.Window < 1 || wn.Window > maxWatchWindow || wn.Missing < 0 || wn.Missing > wn.Window:
+	case wn.Window < minWindow || wn.Window > maxWatchWindow || wn.Missing < 0 || wn.Missing > wn.Window:
 		return watchNotice{}, "invalid_counts"
-	case wn.At.IsZero():
+	case wn.At.IsZero() && !wn.SinceApproval:
 		return watchNotice{}, "invalid_at"
 	}
 	switch wn.State {
 	case watchDegraded:
-		if wn.Missing < 1 {
+		if wn.Missing < 1 && wn.Window > 0 {
 			return watchNotice{}, "invalid_counts"
 		}
 		n.Degraded = true
 	case watchRecovered:
-		if wn.Missing == wn.Window {
+		if wn.Missing == wn.Window && !wn.SinceApproval {
 			return watchNotice{}, "invalid_counts"
 		}
 	default:
 		return watchNotice{}, "invalid_state"
 	}
-	n.At = wn.At.UTC().Format(shownTime)
+	if !wn.At.IsZero() {
+		n.At = wn.At.UTC().Format(shownTime)
+	}
+	n.Whole = !n.Degraded && n.Missing == 0 && n.Window > 0 && !n.SinceApproval
 	return n, ""
 }

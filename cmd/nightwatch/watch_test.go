@@ -503,8 +503,14 @@ func TestWatchReceiptsNameRecipientApproval(t *testing.T) {
 	printWatchReceipt(&out, watchman.WatchReceipt{Watch: enabled, PreviousMode: "enabled", Changed: true, By: "sara",
 		At: at("10:00:00"), Released: 1, TestPage: &watchman.TestPageResponse{DeliveryID: 12, Status: "accepted",
 			Provider: "resend", ProviderRef: "re_9", Route: "resend", RecipientVersion: "0123456789abcdef0123456789abcdef"},
-		Recovery: &watchman.RecoveryView{HeldSince: at("07:47:00"), UnpagedSeconds: 2*3600 + 13*60, TestPages: 1, RecoveryActions: 2}})
-	wantLines(t, out.String(), "Test page  12, accepted by resend (receipt re_9)",
+		Recovery: &watchman.RecoveryView{HeldSince: at("07:47:00"), UnpagedSeconds: 2*3600 + 13*60, TestPages: 1, RecoveryActions: 2},
+		Alerting: &watchman.AlertingView{Wakes: []string{"A match pages the approved recipients once per case.",
+			"A notice goes to them when 12 of the last 30 successful requests to POST /v1/exports lack caller identity."},
+			Check: "A gap from the first successful request without caller identity sends no message. Check nightwatch coverage for it."}})
+	wantLines(t, out.String(), "Wakes you  A match pages the approved recipients once per case. A notice goes to them when 12 of the "+
+		"last 30 successful requests to POST /v1/exports lack caller identity.",
+		"Check      A gap from the first successful request without caller identity sends no message. Check nightwatch coverage for it.",
+		"Test page  12, accepted by resend (receipt re_9)",
 		"Recipients The ones that test page 12 reached on route resend. After a change of recipients, send a new test page and approve again.",
 		"Released   1 held page, case file or evidence notice now goes to the current recipients.",
 		"Recovery   Paging was off for 2h 13m, since 2026-12-27 07:47:00 UTC. Recovery took 2 actions: 1 test page and this enabling.")

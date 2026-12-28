@@ -1,6 +1,7 @@
 package watchman
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
 )
@@ -160,7 +162,7 @@ func TestIntermittentLossAcrossARestartWarnsOnce(t *testing.T) {
 		h.evidenceRun(back[i : i+1])
 	}
 	notices = watchNoticeCalls(live.provider.recorded())
-	if len(notices) != 2 || notices[1].subject != "Monitoring recovered · W-1" {
+	if len(notices) != 2 || notices[1].subject != "Warning threshold cleared · W-1" {
 		t.Fatalf("watch notices = %+v, want one recovery notice", notices)
 	}
 	_, e = h.coverageEvidence()
@@ -177,5 +179,89 @@ func TestIntermittentLossAcrossARestartWarnsOnce(t *testing.T) {
 	}
 	if n := len(h.investigator.received()); n != 0 {
 		t.Errorf("the investigator got %d calls, want none", n)
+	}
+}
+
+// The owner's recovery sequence: 20 requests without caller identity,
+// then 18 by the watched credential, and the traffic stops. The recovery
+// notice and coverage agree: the warning threshold has cleared, but 2 of
+// the last 20 still lack caller identity and stay unattributed. After a
+// restart, 2 more requests close the gap. Coverage keeps the gap and its
+// 20 requests without identity, and no second recovery notice goes out.
+func TestRecoveryLeavesEarlierRequestsUnattributed(t *testing.T) {
+	h, live := newLiveHarness(t)
+	h.evidence.setDown(true)
+	h.failInvestigator()
+	h.mustOperator(http.MethodPost, "/v1/watches", recordsWatchBody(false), http.StatusCreated)
+	h.testAndEnable()
+	h.w.monitorWatches(ctx)
+
+	anon := markedCompletions("anon", 20, "", exportAt)
+	h.evidenceRun(anon)
+	named := markedCompletions("named", 18, watchedCredential, exportAt.Add(time.Second))
+	h.evidenceRun(named)
+	h.clock.Advance(time.Hour)
+	h.w.monitorWatches(ctx)
+	h.w.deliverDue(ctx)
+
+	notices := watchNoticeCalls(live.provider.recorded())
+	if len(notices) != 2 || notices[1].text != recoveredText(named[17].Time, 2, 20) {
+		t.Fatalf("watch notices = %+v, want the degraded and the recovery notice", notices)
+	}
+	_, e := h.coverageEvidence()
+	requireGap(t, "after 18 with identity", e, 2, 20, anon[0].Time)
+	c := e.Checks[0]
+	wantText := "The warning threshold cleared at " + named[17].Time.Format("2006-01-02 15:04") + " UTC, but 2 of the last 20 " +
+		"successful requests to GET /v1/records lack caller identity (10%). Those requests stay unattributed: this watch " +
+		"cannot tell whether the watched credential made those requests. The gap started at " +
+		anon[0].Time.Format("2006-01-02 15:04") + " UTC. The gap closes when none of the last 20 lacks caller identity."
+	if c.Text != wantText || c.GapMissing != 20 || c.LastGapEnd == nil || !c.LastGapEnd.Equal(named[17].Time) {
+		t.Errorf("check after 18 with identity = %+v", c)
+	}
+
+	h.restartWatchman()
+	more := markedCompletions("more", 2, watchedCredential, exportAt.Add(2*time.Second))
+	h.evidenceRun(more)
+	h.clock.Advance(time.Hour)
+	h.w.monitorWatches(ctx)
+	h.w.deliverDue(ctx)
+	if n := len(watchNoticeCalls(live.provider.recorded())); n != 2 {
+		t.Errorf("provider got %d watch notices after the gap closed, want still 2", n)
+	}
+	_, e = h.coverageEvidence()
+	requireEvidence(t, "after 20 with identity", e, cases.EvidenceOK, 0, 20)
+	c = e.Checks[0]
+	if c.MissingStart == nil || !c.MissingStart.Equal(anon[0].Time) || c.MissingEnd == nil || !c.MissingEnd.Equal(more[1].Time) ||
+		c.GapMissing != 20 || c.Gaps != 1 || !strings.Contains(c.Text, "The last gap, from "+anon[0].Time.Format("2006-01-02 15:04")+
+		" UTC to "+more[1].Time.Format("2006-01-02 15:04")+" UTC, held 20 requests without caller identity. They stay unattributed.") {
+		t.Errorf("check after the gap closed = %+v", c)
+	}
+}
+
+// The enable receipt says what wakes the recipients and what only coverage
+// shows, with the configured counts.
+func TestEnableReceiptSaysWhatWakesTheRecipients(t *testing.T) {
+	live := newLiveNotifier(t)
+	h := newHarness(t, alwaysAccept, func(c *config.Config) {
+		c.Notifier.URL = live.proxy.URL
+		c.WatchHealth = config.WatchHealth{Window: 30, DegradedMissing: 12, RecoveredMissing: 3}
+	})
+	live.clock = h.clock
+	live.start(live.config(h, nil))
+	h.mustOperator(http.MethodPost, "/v1/watches", recordsWatchBody(false), http.StatusCreated)
+	answers := h.testAndEnable()
+	var r WatchReceipt
+	if err := json.Unmarshal([]byte(answers[1]), &r); err != nil {
+		t.Fatal(err)
+	}
+	want := AlertingView{Wakes: []string{"A match pages the approved recipients once per case.",
+		"A notice goes to them when 12 of the last 30 successful requests to GET /v1/records lack caller identity."},
+		Check: "A gap from the first successful request without caller identity sends no message. Check nightwatch coverage for it."}
+	if r.Alerting == nil || !slices.Equal(r.Alerting.Wakes, want.Wakes) || r.Alerting.Check != want.Check {
+		t.Errorf("alerting = %+v, want %+v", r.Alerting, want)
+	}
+	body := h.mustOperator(http.MethodPost, "/v1/watches/W-1/mode", `{"actor": "jon", "mode": "observe_only"}`, http.StatusOK)
+	if strings.Contains(body, `"alerting"`) {
+		t.Errorf("an observe-only receipt names alerting: %s", body)
 	}
 }

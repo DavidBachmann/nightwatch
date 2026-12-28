@@ -62,7 +62,7 @@ func writeEvidenceTable(out io.Writer, list []watchman.WatchEvidenceReport) erro
 	if rule != nil {
 		fmt.Fprintf(out, "A watch for one credential shows a gap at its first successful request without caller identity. "+
 			"The gap closes when none of its last %d lacks it. The watch is degraded at %d of its last %d, "+
-			"and it recovers at %d or fewer.\n", rule.WindowSize, rule.DegradedMissing, rule.WindowSize, rule.RecoveredMissing)
+			"and its warning threshold clears at %d or fewer.\n", rule.WindowSize, rule.DegradedMissing, rule.WindowSize, rule.RecoveredMissing)
 	}
 	return nil
 }

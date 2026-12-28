@@ -1037,6 +1037,16 @@ func (s *Store) changeWatchMode(ctx context.Context, id int64, mode WatchMode, a
 					WHERE watch_id = ? AND noticed = 1`, formatTime(now), id); err != nil {
 					return fmt.Errorf("renew the evidence notices of %s: %w", w.WatchID(), err)
 				}
+				// Future only: an approval that replaces an earlier one and keeps
+				// the backlog private lets its notices count only the requests
+				// after it. A release, or a first enabling, shows the window.
+				bounded := !release && !w.EnabledAt.IsZero()
+				if _, err := tx.ExecContext(ctx, `UPDATE watch_health SET
+						shown_after = CASE WHEN ? THEN (SELECT COALESCE(MAX(id), 0) FROM observations) ELSE 0 END,
+						shown = CASE WHEN ? THEN 0 ELSE length(recent) END, updated_at = ?
+					WHERE watch_id = ?`, bounded, bounded, formatTime(now), id); err != nil {
+					return fmt.Errorf("set the notice boundary of %s: %w", w.WatchID(), err)
+				}
 			}
 		}
 		if err := appendAuditAs(ctx, tx, now, actor, AuditWatchMode, w.WatchID(), result); err != nil {

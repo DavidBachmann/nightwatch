@@ -97,6 +97,11 @@ type evidenceStep struct {
 	state           EvidenceState
 	missing, window int
 	since           time.Time
+	// id is the observation ID of the completion, and shown and
+	// shownMissing are the counts of the window after the approval
+	// boundary.
+	id                  int64
+	shown, shownMissing int
 }
 
 // evidenceRead is what one read of a condition found: its changes of state
@@ -106,6 +111,7 @@ type evidenceRead struct {
 	steps                    []evidenceStep
 	recent                   string
 	missingStart, missingEnd time.Time
+	gapMissing, shown        int
 	cursor                   int64
 }
 
@@ -134,6 +140,9 @@ type EvidenceRecord struct {
 	// that does not need the evidence keeps both zero.
 	MissingStart time.Time
 	MissingEnd   time.Time
+	// GapMissing counts the completions of the latest gap that fail the
+	// condition. Later completions never lower it.
+	GapMissing int
 	// Noticed is true while the degraded notice of the current episode is
 	// queued.
 	Noticed bool
@@ -141,10 +150,20 @@ type EvidenceRecord struct {
 	// first: '1' when it fails the condition.
 	recent string
 	cursor int64
+	// shownAfter is the approval boundary: the highest observation ID when
+	// an approval of new recipients kept the backlog private, or 0. shown
+	// counts the latest completions of the window after it, and
+	// shownMissing the ones among them that fail the condition. sinceID is
+	// the observation ID of the completion at Since.
+	shownAfter          int64
+	shown, shownMissing int
+	sinceID             int64
 }
 
-func (r *EvidenceRecord) setRecent(recent string) {
+func (r *EvidenceRecord) setRecent(recent string, shown int) {
 	r.recent, r.Window, r.Missing = recent, len(recent), strings.Count(recent, "1")
+	r.shown = min(shown, len(recent))
+	r.shownMissing = strings.Count(recent[len(recent)-r.shown:], "1")
 }
 
 // EvidenceChange is one change of a watch's evidence state that a
@@ -252,6 +271,7 @@ func (s *Store) monitorWatch(ctx context.Context, tx *sql.Tx, w Watch, c healthC
 			rec.GapEnd = st.since
 		}
 		rec.State, rec.Missing, rec.Window, rec.Since = st.state, st.missing, st.window, st.since
+		rec.sinceID, rec.shown, rec.shownMissing = st.id, st.shown, st.shownMissing
 		r.Changes = append(r.Changes, EvidenceChange{WatchID: w.ID, Condition: c.code, State: st.state, Missing: st.missing,
 			Window: st.window, Since: st.since})
 		if err := appendAudit(ctx, tx, now, AuditWatchEvidence, w.WatchID(),
@@ -262,8 +282,8 @@ func (s *Store) monitorWatch(ctx context.Context, tx *sql.Tx, w Watch, c healthC
 			return err
 		}
 	}
-	rec.setRecent(read.recent)
-	rec.MissingStart, rec.MissingEnd = read.missingStart, read.missingEnd
+	rec.setRecent(read.recent, read.shown)
+	rec.MissingStart, rec.MissingEnd, rec.GapMissing = read.missingStart, read.missingEnd, read.gapMissing
 	rec.cursor = read.cursor
 	// A watch that an operator enabled while it was degraded gets the
 	// episode's notice now.
@@ -274,15 +294,16 @@ func (s *Store) monitorWatch(ctx context.Context, tx *sql.Tx, w Watch, c healthC
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO watch_health (watch_id, condition, state, recent, since, gap_start, gap_end,
-			gaps, missing_start, missing_end, cursor, noticed, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			gaps, missing_start, missing_end, gap_missing, shown, since_id, cursor, noticed, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (watch_id, condition) DO UPDATE SET state = excluded.state, recent = excluded.recent,
 			since = excluded.since, gap_start = excluded.gap_start, gap_end = excluded.gap_end, gaps = excluded.gaps,
-			missing_start = excluded.missing_start, missing_end = excluded.missing_end, cursor = excluded.cursor,
+			missing_start = excluded.missing_start, missing_end = excluded.missing_end, gap_missing = excluded.gap_missing,
+			shown = excluded.shown, since_id = excluded.since_id, cursor = excluded.cursor,
 			noticed = excluded.noticed, updated_at = excluded.updated_at`,
 		rec.WatchID, rec.Condition, rec.State, rec.recent, optionalTimeText(rec.Since), optionalTimeText(rec.GapStart),
 		optionalTimeText(rec.GapEnd), rec.Gaps, optionalTimeText(rec.MissingStart), optionalTimeText(rec.MissingEnd),
-		rec.cursor, rec.Noticed, formatTime(now)); err != nil {
+		rec.GapMissing, rec.shown, rec.sinceID, rec.cursor, rec.Noticed, formatTime(now)); err != nil {
 		return fmt.Errorf("record the evidence of %s: %w", w.WatchID(), err)
 	}
 	return nil
@@ -298,9 +319,26 @@ func optionalTimeText(t time.Time) string {
 // respondToEvidence queues the notice that rec calls for: the degraded
 // notice of the episode once, while w is enabled, and a recovery notice
 // after a degraded notice, also when w is in observe-only mode by then.
+//
+// After an approval of new recipients that kept the backlog private, a
+// notice shows only what the new recipients may see: the counts of the
+// completions after the approval, and the time only when its completion
+// came after the approval. While the window still holds earlier
+// completions, the notice says that its counts cover only the requests
+// since the approval. A degraded notice whose later completions all carry
+// caller identity shows no counts, and no counts is also what a notice
+// shows before any later completion.
 func (s *Store) respondToEvidence(ctx context.Context, tx *sql.Tx, w Watch, rec *EvidenceRecord, now time.Time, r *EvidenceReview) error {
 	n := WatchNotice{WatchID: w.WatchID(), Condition: rec.Condition, Operation: w.Rule.Operation, Missing: rec.Missing,
 		Window: rec.Window, At: rec.Since}
+	if rec.shownAfter > 0 {
+		if rec.sinceID <= rec.shownAfter {
+			n.At = time.Time{}
+		}
+		if rec.shown < rec.Window {
+			n.Missing, n.Window, n.SinceApproval = rec.shownMissing, rec.shown, true
+		}
+	}
 	switch {
 	case rec.State == EvidenceDegraded && !rec.Noticed && w.Mode == WatchEnabled:
 		n.State = NoticeDegraded
@@ -308,6 +346,9 @@ func (s *Store) respondToEvidence(ctx context.Context, tx *sql.Tx, w Watch, rec 
 		n.State = NoticeRecovered
 	default:
 		return nil
+	}
+	if n.State == NoticeDegraded && n.SinceApproval && n.Missing == 0 {
+		n.Window = 0
 	}
 	d, err := s.queueWatchNotice(ctx, tx, w, n, now)
 	if err != nil {
@@ -322,17 +363,18 @@ func evidenceRecord(ctx context.Context, q querier, watchID int64, condition str
 	rec := EvidenceRecord{WatchID: watchID, Condition: condition, State: EvidenceUnknown}
 	var recent string
 	times := make([]string, 5)
-	err := q.QueryRowContext(ctx, `SELECT state, recent, since, gap_start, gap_end, gaps, missing_start, missing_end, cursor,
-			noticed FROM watch_health
+	var shown int
+	err := q.QueryRowContext(ctx, `SELECT state, recent, since, gap_start, gap_end, gaps, missing_start, missing_end, gap_missing,
+			shown_after, shown, since_id, cursor, noticed FROM watch_health
 		WHERE watch_id = ? AND condition = ?`, watchID, condition).Scan(&rec.State, &recent, &times[0], &times[1], &times[2],
-		&rec.Gaps, &times[3], &times[4], &rec.cursor, &rec.Noticed)
+		&rec.Gaps, &times[3], &times[4], &rec.GapMissing, &rec.shownAfter, &shown, &rec.sinceID, &rec.cursor, &rec.Noticed)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return rec, false, nil
 	case err != nil:
 		return EvidenceRecord{}, false, fmt.Errorf("read the evidence of %s: %w", WatchID(watchID), err)
 	}
-	rec.setRecent(recent)
+	rec.setRecent(recent, shown)
 	for i, to := range []*time.Time{&rec.Since, &rec.GapStart, &rec.GapEnd, &rec.MissingStart, &rec.MissingEnd} {
 		if times[i] == "" {
 			continue
@@ -378,7 +420,8 @@ func startCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, set HealthSet
 // completion of the window without caller identity, and it closes when the
 // window holds none again.
 func readCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, rec EvidenceRecord, set HealthSettings) (evidenceRead, error) {
-	out := evidenceRead{recent: rec.recent, missingStart: rec.MissingStart, missingEnd: rec.MissingEnd, cursor: rec.cursor}
+	out := evidenceRead{recent: rec.recent, missingStart: rec.MissingStart, missingEnd: rec.MissingEnd, gapMissing: rec.GapMissing,
+		shown: rec.shown, cursor: rec.cursor}
 	var latest int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM observations`).Scan(&latest); err != nil {
 		return evidenceRead{}, fmt.Errorf("read the latest observation: %w", err)
@@ -410,7 +453,14 @@ func readCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, rec EvidenceRe
 		if len(out.recent) > set.Window {
 			out.recent = out.recent[len(out.recent)-set.Window:]
 		}
+		if out.cursor > rec.shownAfter {
+			out.shown++
+		}
+		out.shown = min(out.shown, len(out.recent))
 		missing := strings.Count(out.recent, "1")
+		if needed && anonymous && open {
+			out.gapMissing++
+		}
 		next := EvidenceOK
 		switch {
 		case !needed:
@@ -431,13 +481,14 @@ func readCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, rec EvidenceRe
 		}
 		if gapChanged {
 			if open = missing > 0; open {
-				out.missingStart, out.missingEnd = at, time.Time{}
+				out.missingStart, out.missingEnd, out.gapMissing = at, time.Time{}, 1
 			} else {
 				out.missingEnd = at
 			}
 		}
 		if next != state {
-			out.steps = append(out.steps, evidenceStep{state: next, missing: missing, window: len(out.recent), since: at})
+			out.steps = append(out.steps, evidenceStep{state: next, missing: missing, window: len(out.recent), since: at,
+				id: out.cursor, shown: out.shown, shownMissing: strings.Count(out.recent[len(out.recent)-out.shown:], "1")})
 			state = next
 		}
 	}
@@ -547,10 +598,14 @@ type WatchNotice struct {
 	State     string `json:"state"`
 	Operation string `json:"operation"`
 	// Missing counts the successful completions without caller identity
-	// among the last Window.
-	Missing int       `json:"missing"`
-	Window  int       `json:"window"`
-	At      time.Time `json:"at"`
+	// among the last Window. SinceApproval means that both count only
+	// completions after an approval of new recipients that kept the
+	// backlog private. Then a zero Window means no counts, and a zero At
+	// means that the time is from before the approval.
+	Missing       int       `json:"missing"`
+	Window        int       `json:"window"`
+	At            time.Time `json:"at,omitzero"`
+	SinceApproval bool      `json:"since_approval,omitempty"`
 }
 
 // WatchNotice returns the payload of a notice about one watch. ok is false
@@ -569,11 +624,24 @@ func (s *Store) queueWatchNotice(ctx context.Context, tx *sql.Tx, w Watch, n Wat
 	if err != nil {
 		return Delivery{}, err
 	}
-	symptom := fmt.Sprintf("Notice: watch %s cannot tell who calls %s: %d of the last %d successful requests lack caller identity.",
-		n.WatchID, n.Operation, n.Missing, n.Window)
-	if n.State == NoticeRecovered {
-		symptom = fmt.Sprintf("Notice: watch %s can tell who calls %s again: %d of the last %d successful requests lack caller identity.",
-			n.WatchID, n.Operation, n.Missing, n.Window)
+	counts := fmt.Sprintf("%d of the last %d successful requests", n.Missing, n.Window)
+	switch {
+	case n.SinceApproval && n.Window == 0:
+		counts = ""
+	case n.SinceApproval:
+		counts = fmt.Sprintf("%d of the %d successful requests since the approval", n.Missing, n.Window)
+	}
+	symptom := fmt.Sprintf("Notice: watch %s cannot tell who calls %s: %s lack caller identity.", n.WatchID, n.Operation, counts)
+	switch {
+	case n.State == NoticeDegraded && counts == "":
+		symptom = fmt.Sprintf("Notice: watch %s cannot tell who calls %s. The counts from before the approval stay private.",
+			n.WatchID, n.Operation)
+	case n.State == NoticeRecovered && counts == "":
+		symptom = fmt.Sprintf("Notice: the warning threshold of watch %s for %s has cleared. The counts from before the approval "+
+			"stay private.", n.WatchID, n.Operation)
+	case n.State == NoticeRecovered:
+		symptom = fmt.Sprintf("Notice: the warning threshold of watch %s for %s has cleared: %s still lack caller identity "+
+			"and stay unattributed.", n.WatchID, n.Operation, counts)
 	}
 	r, err := tx.ExecContext(ctx, `
 		INSERT INTO deliveries (incident_id, update_no, kind, destination, severity, symptom, observed_at, case_link,

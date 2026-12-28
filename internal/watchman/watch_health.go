@@ -40,7 +40,7 @@ func (w *Watchman) monitorWatches(ctx context.Context) {
 func (w *Watchman) sendWatchNotice(ctx context.Context, d cases.Delivery, n cases.WatchNotice) (notify.Receipt, error) {
 	return w.notifier.Deliver(ctx, d.Key(), notify.Message{Kind: notify.KindNotice, DeliveryID: d.ID, Route: d.ApprovedRoute,
 		RecipientVersion: d.ApprovedVersion, Watch: &notify.WatchNotice{WatchID: n.WatchID, Operation: n.Operation, State: n.State,
-			Missing: n.Missing, Window: n.Window, At: n.At}})
+			Missing: n.Missing, Window: n.Window, At: n.At, SinceApproval: n.SinceApproval}})
 }
 
 // WatchEvidenceReport is what the evidence monitor found for one watch in
@@ -93,6 +93,10 @@ type EvidenceCheckReport struct {
 	// while it lasts. Both are null for a watch that needs no identity.
 	MissingStart *time.Time `json:"missing_start"`
 	MissingEnd   *time.Time `json:"missing_end"`
+	// GapMissing counts the successful requests without caller identity in
+	// the latest gap. Later requests never lower it: those requests stay
+	// unattributed.
+	GapMissing int `json:"gap_missing"`
 	// Text is a fixed text with the watch ID, the operation and the counts.
 	Text string `json:"text"`
 }
@@ -114,7 +118,7 @@ func (w *Watchman) watchEvidence(ctx context.Context) ([]WatchEvidenceReport, er
 				NeedsIdentity: !e.Watch.Rule.RouteOnly(), DegradedMissing: w.health.DegradedMissing,
 				RecoveredMissing: w.health.RecoveredMissing, Since: optionalTime(rec.Since),
 				LastGapStart: optionalTime(rec.GapStart), LastGapEnd: optionalTime(rec.GapEnd), Gaps: rec.Gaps,
-				MissingStart: optionalTime(rec.MissingStart), MissingEnd: optionalTime(rec.MissingEnd)}
+				MissingStart: optionalTime(rec.MissingStart), MissingEnd: optionalTime(rec.MissingEnd), GapMissing: rec.GapMissing}
 			c.Text = evidenceText(e.Watch, c)
 			r.Checks = append(r.Checks, c)
 		}
@@ -142,7 +146,7 @@ func evidenceText(w cases.Watch, c EvidenceCheckReport) string {
 		return windowText(op, c) + " The watch matches any caller, so it needs no caller identity."
 	case c.State == string(cases.EvidenceDegraded):
 		return fmt.Sprintf("%s The feed is connected, but this watch cannot tell whether the watched credential made those requests. "+
-			"Check the application's authentication logging. The watch recovers at %d or fewer of the last %d.",
+			"Check the application's authentication logging. The warning threshold clears at %d or fewer of the last %d.",
 			windowText(op, c), c.RecoveredMissing, c.WindowSize)
 	case c.State == string(cases.EvidenceGap):
 		made := "made that request"
@@ -151,16 +155,33 @@ func evidenceText(w cases.Watch, c EvidenceCheckReport) string {
 		}
 		started := ""
 		if c.MissingStart != nil {
-			started = " The gap started at " + c.MissingStart.UTC().Format("2006-01-02 15:04") + " UTC."
+			started = " The gap started at " + minuteUTC(*c.MissingStart) + "."
+		}
+		closes := fmt.Sprintf(" The gap closes when none of the last %d lacks caller identity.", c.WindowSize)
+		// The recovery notice of an episode in this gap says the same.
+		if c.LastGapEnd != nil && c.MissingStart != nil && !c.LastGapEnd.Before(*c.MissingStart) {
+			return fmt.Sprintf("The warning threshold cleared at %s, but %s Those requests stay unattributed: "+
+				"this watch cannot tell whether the watched credential %s.%s%s", minuteUTC(*c.LastGapEnd), windowText(op, c),
+				made, started, closes)
 		}
 		return fmt.Sprintf("%s%s This watch cannot tell whether the watched credential %s. "+
-			"Check the application's authentication logging now. Watchman sends a notice at %d of the last %d. "+
-			"The gap closes when none of the last %d lacks caller identity.",
-			windowText(op, c), started, made, c.DegradedMissing, c.WindowSize, c.WindowSize)
+			"Check the application's authentication logging now. Watchman sends a notice at %d of the last %d.%s",
+			windowText(op, c), started, made, c.DegradedMissing, c.WindowSize, closes)
 	}
-	return fmt.Sprintf("%s A gap shows at the first request without caller identity. The watch is degraded at %d of the last %d.",
+	text := fmt.Sprintf("%s A gap shows at the first request without caller identity. The watch is degraded at %d of the last %d.",
 		windowText(op, c), c.DegradedMissing, c.WindowSize)
+	if c.MissingStart != nil && c.MissingEnd != nil && c.GapMissing > 0 {
+		held := fmt.Sprintf("%d requests without caller identity. They stay", c.GapMissing)
+		if c.GapMissing == 1 {
+			held = "1 request without caller identity. It stays"
+		}
+		text += fmt.Sprintf(" The last gap, from %s to %s, held %s unattributed.", minuteUTC(*c.MissingStart),
+			minuteUTC(*c.MissingEnd), held)
+	}
+	return text
 }
+
+func minuteUTC(t time.Time) string { return t.UTC().Format("2006-01-02 15:04") + " UTC" }
 
 // windowText says how many successful requests of the window lack caller
 // identity, and their share.

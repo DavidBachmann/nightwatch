@@ -56,6 +56,12 @@ const TestPageSymptom = "Nightwatch test page. No incident."
 // not count it as a failed delivery.
 const CancelledHeldDelivery = "cancelled: the watch was disconnected while this waited for a new test page"
 
+// ReplacedAtUpgrade is the last error of an evidence notice that migration
+// 19 replaced, because it held counts that no approval boundary checked.
+// The text is the same in that migration. Health does not count it as a
+// failed delivery.
+const ReplacedAtUpgrade = "replaced at the upgrade: it held counts from before the approval boundary"
+
 // Delivery is one logical page or export in the outbox. A page's message
 // fields were fixed when it was queued.
 type Delivery struct {

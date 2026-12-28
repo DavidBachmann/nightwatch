@@ -596,6 +596,31 @@ type WatchReceipt struct {
 	Cancelled int `json:"cancelled"`
 	// Recovery is set when an enabling ends a time without paging.
 	Recovery *RecoveryView `json:"recovery,omitempty"`
+	// Alerting is set by an enabling. It says what sends a message to the
+	// approved recipients, and what only nightwatch coverage shows.
+	Alerting *AlertingView `json:"alerting,omitempty"`
+}
+
+// AlertingView is what an enabled watch tells its recipients, with the
+// configured counts. Wakes lists what sends a message, and Check what
+// shows only in nightwatch coverage, or "" when nothing does.
+type AlertingView struct {
+	Wakes []string `json:"wakes"`
+	Check string   `json:"check,omitempty"`
+}
+
+// alerting describes the messages of the enabled watch wa.
+func (w *Watchman) alerting(wa cases.Watch) *AlertingView {
+	v := &AlertingView{Wakes: []string{"A match pages the approved recipients once per case."}}
+	if wa.Rule.RouteOnly() {
+		v.Wakes = append(v.Wakes, "The watch matches any caller, so missing caller identity sends nothing.")
+		return v
+	}
+	v.Wakes = append(v.Wakes, fmt.Sprintf("A notice goes to them when %d of the last %d successful requests to %s lack caller identity.",
+		w.health.DegradedMissing, w.health.Window, wa.Rule.Operation))
+	v.Check = "A gap from the first successful request without caller identity sends no message. " +
+		"Check nightwatch coverage for it."
+	return v
 }
 
 // RecoveryView counts what a time without paging cost: how long the watch
@@ -666,7 +691,11 @@ func (w *Watchman) handleWatchMode(rw http.ResponseWriter, r *http.Request) {
 	if c.Changed {
 		w.log.Info("watch mode changed", "watch_id", c.Watch.WatchID(), "from", c.Previous, "to", mode, "actor", req.Actor)
 	}
-	writeJSON(rw, http.StatusOK, watchReceipt(c, req.Actor, now))
+	receipt := watchReceipt(c, req.Actor, now)
+	if mode == cases.WatchEnabled {
+		receipt.Alerting = w.alerting(c.Watch)
+	}
+	writeJSON(rw, http.StatusOK, receipt)
 }
 
 func (w *Watchman) handleDisconnectWatch(rw http.ResponseWriter, r *http.Request) {

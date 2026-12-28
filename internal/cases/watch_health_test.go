@@ -206,7 +206,7 @@ func TestEvidenceDegradesAndRecovers(t *testing.T) {
 	want = WatchNotice{WatchID: "W-1", Condition: ConditionCallerIdentity, State: NoticeRecovered, Operation: records,
 		Missing: 2, Window: 20, At: back[15].Time}
 	if len(notices) != 2 || notices[1].notice != want ||
-		notices[1].symptom != "Notice: watch W-1 can tell who calls GET /v1/records again: 2 of the last 20 successful requests lack caller identity." {
+		notices[1].symptom != "Notice: the warning threshold of watch W-1 for GET /v1/records has cleared: 2 of the last 20 successful requests still lack caller identity and stay unattributed." {
 		t.Errorf("notices after the recovery = %+v", notices)
 	}
 	rec, _ = evidenceOf(t, s, w.ID)
@@ -486,7 +486,10 @@ func TestHeldWatchHoldsItsNotice(t *testing.T) {
 	if err != nil || !ok || d.ID != r.Notices[0].ID || d.ApprovedVersion != changedVersion || d.ApprovedRoute != "resend" {
 		t.Fatalf("claim after the new approval = %+v, %v, %v; want the current notice", d, ok, err)
 	}
-	if n, ok := d.WatchNotice(); !ok || n.State != NoticeDegraded || n.Missing != 10 || n.Window != 10 {
+	// The enabling kept the backlog private, so the current notice holds no
+	// count and no time from before the approval.
+	if n, ok := d.WatchNotice(); !ok || n.State != NoticeDegraded || n.Missing != 0 || n.Window != 0 || !n.At.IsZero() ||
+		!n.SinceApproval || strings.Contains(string(d.Payload), `"at"`) {
 		t.Errorf("current notice payload = %s", d.Payload)
 	}
 	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "re_c", Route: "resend", RecipientVersion: changedVersion},
@@ -513,6 +516,74 @@ func TestHeldWatchHoldsItsNotice(t *testing.T) {
 	}
 	if _, e := evidenceOf(t, s, w.ID); e.HeldNotices != 0 {
 		t.Errorf("held notices after the release = %d", e.HeldNotices)
+	}
+}
+
+// An approval of new recipients that keeps the backlog private bounds the
+// watch's later notices: they count only completions stored after the
+// approval, also when the monitor reads earlier ones after it, and they
+// show no earlier time. A release shows the whole window.
+func TestApprovalBoundsEvidenceNotices(t *testing.T) {
+	for _, release := range []bool{false, true} {
+		t.Run(fmt.Sprintf("release %t", release), func(t *testing.T) {
+			s := openStore(t, demo)
+			w := addWatch(t, s, recordsRule)
+			enableWatch(t, s, w)
+			if _, err := s.RefuseApproval(ctx, w.ID, "resend", testedVersion, WarningRecipientsChanged, watchNow); err != nil {
+				t.Fatal(err)
+			}
+			sendNotices(t, s, watchNow)
+			at := runStart
+			anon := completions("anon", 10, records, "", 200, at)
+			record(t, s, anon, at)
+			monitor(t, s, at)
+			// Two more arrive before the approval, and the monitor reads them
+			// after it.
+			record(t, s, completions("late", 2, records, "", 200, at.Add(time.Second)), at)
+			acceptTestPage(t, s, w, changedVersion)
+			a, err := s.WatchApproval(ctx, w.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.EnableWatch(ctx, w.ID, a, release, "sara", at.Add(time.Minute)); err != nil {
+				t.Fatal(err)
+			}
+			current := monitor(t, s, at.Add(time.Minute)).Notices
+			if len(current) != 1 {
+				t.Fatalf("current notices = %d, want 1", len(current))
+			}
+			stored := watchNotices(t, s)
+			n := stored[len(stored)-1].notice
+			want := WatchNotice{WatchID: "W-1", Condition: ConditionCallerIdentity, State: NoticeDegraded, Operation: records,
+				Missing: 12, Window: 12, At: anon[9].Time}
+			if !release {
+				want.Missing, want.Window, want.At, want.SinceApproval = 0, 0, time.Time{}, true
+			}
+			if n != want {
+				t.Errorf("current notice = %+v, want %+v", n, want)
+			}
+
+			named := completions("named", 18, records, vendorKey, 200, at.Add(2*time.Second))
+			record(t, s, named[:17], at)
+			if r := monitor(t, s, at.Add(time.Minute)); len(r.Notices) != 0 {
+				t.Fatalf("notices after 17 with identity = %+v", r.Notices)
+			}
+			record(t, s, named[17:], at)
+			r := monitor(t, s, at.Add(time.Minute))
+			if len(r.Notices) != 1 {
+				t.Fatalf("notices after 18 with identity = %+v, want the recovery notice", r.Notices)
+			}
+			stored = watchNotices(t, s)
+			n = stored[len(stored)-1].notice
+			want = WatchNotice{WatchID: "W-1", Condition: ConditionCallerIdentity, State: NoticeRecovered, Operation: records,
+				Missing: 2, Window: 20, At: named[17].Time}
+			if !release {
+				want.Missing, want.Window, want.SinceApproval = 0, 18, true
+			}
+			if n != want {
+				t.Errorf("recovery notice = %+v, want %+v", n, want)
+			}
+		})
 	}
 }
 

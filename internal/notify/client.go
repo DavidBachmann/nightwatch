@@ -100,13 +100,17 @@ type BaselineNotice struct {
 // State is degraded or recovered. Missing counts the successful requests
 // without caller identity among the last Window, as they stood when the
 // request at At completed. It names no credential and holds no case data.
+// SinceApproval means that the counts cover only requests after the
+// approval of the recipients. Then a zero Window means no counts, and a
+// zero At no time.
 type WatchNotice struct {
-	WatchID   string    `json:"watch_id"`
-	Operation string    `json:"operation"`
-	State     string    `json:"state"`
-	Missing   int       `json:"missing"`
-	Window    int       `json:"window"`
-	At        time.Time `json:"at"`
+	WatchID       string    `json:"watch_id"`
+	Operation     string    `json:"operation"`
+	State         string    `json:"state"`
+	Missing       int       `json:"missing"`
+	Window        int       `json:"window"`
+	At            time.Time `json:"at,omitzero"`
+	SinceApproval bool      `json:"since_approval,omitempty"`
 }
 
 // Export is the case file of a resolved case for POST /v1/export. The

@@ -38,6 +38,27 @@ func degradedText(missing, window int) string {
 		"Check the application's authentication logging.", missing, window)
 }
 
+// withheldDegradedText is the degraded notice under an approval that kept
+// the backlog private, before any request after the approval.
+const withheldDegradedText = "Monitoring degraded · W-1\n\nThis watch is degraded: recent successful requests to GET /v1/records " +
+	"lack caller identity. This notice leaves out the counts and times from before your approval. " +
+	"The feed is connected, but this watch cannot tell whether the watched credential made those requests. " +
+	"Check the application's authentication logging."
+
+// recoveredText returns the fixed text of the recovery notice at at, with
+// missing of the last window requests still without caller identity.
+func recoveredText(at time.Time, missing, window int) string {
+	text := fmt.Sprintf("Warning threshold cleared · W-1\n\nThe warning threshold has cleared: at %s UTC, %d of the last %d "+
+		"successful requests to GET /v1/records lacked caller identity. ", at.Format("2006-01-02 15:04"), missing, window)
+	switch missing {
+	case 1:
+		text += "That request stays unattributed: this watch cannot tell whether the watched credential made it. "
+	default:
+		text += fmt.Sprintf("Those %d requests stay unattributed: this watch cannot tell whether the watched credential made them. ", missing)
+	}
+	return text + "The feed is connected. nightwatch coverage shows the gap until no recent request lacks caller identity."
+}
+
 // recordsWatchBody is a watch on GET /v1/records for the watched
 // credential, or for any caller when routeOnly is set.
 func recordsWatchBody(routeOnly bool) string {
@@ -103,7 +124,9 @@ func (h *harness) coverageEvidence() (string, WatchEvidenceReport) {
 
 // watchNoticeCalls returns the watch notices that the provider accepted.
 func watchNoticeCalls(calls []providerCall) []providerCall {
-	return slices.DeleteFunc(slices.Clone(calls), func(c providerCall) bool { return !strings.HasPrefix(c.subject, "Monitoring ") })
+	return slices.DeleteFunc(slices.Clone(calls), func(c providerCall) bool {
+		return !strings.HasPrefix(c.subject, "Monitoring ") && !strings.HasPrefix(c.subject, "Warning threshold cleared ")
+	})
 }
 
 // pageCalls returns the pages that the provider accepted.
@@ -225,10 +248,7 @@ func TestEvidenceWarnsWhenCallerIdentityDisappears(t *testing.T) {
 	last := markedCompletions("steady-last", 1, watchedCredential, at.Add(7*time.Second))
 	h.evidenceRun(last)
 	notices = watchNoticeCalls(live.provider.recorded())
-	wantRecovered := "Monitoring recovered · W-1\n\nSuccessful requests to GET /v1/records carry caller identity again: at " +
-		last[0].Time.Format("2006-01-02 15:04") + " UTC, 2 of the last 20 lacked it. " +
-		"The feed is connected, and this watch can again tell whether the watched credential made a request."
-	if len(notices) != 2 || notices[1].subject != "Monitoring recovered · W-1" || notices[1].text != wantRecovered ||
+	if len(notices) != 2 || notices[1].subject != "Warning threshold cleared · W-1" || notices[1].text != recoveredText(last[0].Time, 2, 20) ||
 		!slices.Equal(notices[1].to, []string{firstPager}) {
 		t.Fatalf("watch notices = %+v, want the recovery notice", notices)
 	}
@@ -394,8 +414,7 @@ func TestHeldWatchHoldsItsEvidenceNotice(t *testing.T) {
 	h.w.monitorWatches(ctx)
 	h.w.deliverDue(ctx)
 	notices := watchNoticeCalls(live.provider.recorded())
-	if len(notices) != 1 || !strings.Contains(notices[0].text, "The last 10 successful requests to GET /v1/records lack caller identity.") ||
-		!slices.Equal(notices[0].to, []string{secondPager}) {
+	if len(notices) != 1 || notices[0].text != withheldDegradedText || !slices.Equal(notices[0].to, []string{secondPager}) {
 		t.Fatalf("watch notices = %+v, want one current degraded notice to the new recipients", notices)
 	}
 	if _, e := h.coverageEvidence(); e.HeldNotices != 1 {

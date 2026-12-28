@@ -763,6 +763,12 @@ func printWatchReceipt(w io.Writer, r watchman.WatchReceipt) {
 	case watchman.WatchStatusEnabled:
 		labelLine(w, "Paging", "On. The first match of a case pages the approved recipients once. Later matches update the case. "+
 			"After an approval of new recipients, the next match pages them once, about the matches since then.")
+		if a := r.Alerting; a != nil {
+			labelLine(w, "Wakes you", strings.Join(a.Wakes, " "))
+			if a.Check != "" {
+				labelLine(w, "Check", a.Check)
+			}
+		}
 	case watchman.WatchStatusObserveOnly:
 		labelLine(w, "Paging", "Off. Matches open and update a case, and nothing pages.")
 	case watchman.WatchStatusPaused:

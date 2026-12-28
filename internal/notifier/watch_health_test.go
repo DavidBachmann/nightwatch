@@ -41,6 +41,19 @@ func TestWatchNoticeSendsFixedText(t *testing.T) {
 		func(m, watch map[string]any) { watch["missing"] = 1 },
 		func(m, watch map[string]any) { watch["state"], watch["missing"] = "recovered", 2 },
 		func(m, watch map[string]any) { watch["state"], watch["missing"] = "recovered", 0 },
+		// The notices under an approval that kept the backlog private.
+		func(m, watch map[string]any) {
+			watch["missing"], watch["window"], watch["since_approval"] = 0, 0, true
+			delete(watch, "at")
+		},
+		func(m, watch map[string]any) { watch["missing"], watch["window"], watch["since_approval"] = 3, 5, true },
+		func(m, watch map[string]any) {
+			watch["state"], watch["missing"], watch["window"], watch["since_approval"] = "recovered", 0, 17, true
+		},
+		func(m, watch map[string]any) {
+			watch["state"], watch["missing"], watch["window"], watch["since_approval"] = "recovered", 0, 0, true
+			delete(watch, "at")
+		},
 	} {
 		key := "inst/notice/" + string(rune('a'+i)) + "/primary"
 		status, resp := h.deliver(watchNoticeBody(t, ProviderResend, version, change), key)
@@ -50,8 +63,8 @@ func TestWatchNoticeSendsFixedText(t *testing.T) {
 	}
 
 	calls := h.gateway.recorded()
-	if len(calls) != 5 {
-		t.Fatalf("gateway calls = %d, want 5", len(calls))
+	if len(calls) != 9 {
+		t.Fatalf("gateway calls = %d, want 9", len(calls))
 	}
 	if got := calls[0].header.Get("Idempotency-Key"); got != "inst/notice/a/primary/"+version {
 		t.Errorf("Idempotency-Key = %q, want the key with the version", got)
@@ -59,6 +72,8 @@ func TestWatchNoticeSendsFixedText(t *testing.T) {
 	const degraded = " The feed is connected, but this watch cannot tell whether the watched credential made those requests. " +
 		"Check the application's authentication logging."
 	const recovered = " The feed is connected, and this watch can again tell whether the watched credential made a request."
+	const gapOpen = " The feed is connected. nightwatch coverage shows the gap until no recent request lacks caller identity."
+	const withheld = "This notice leaves out the counts and times from before your approval."
 	for i, want := range []struct{ subject, text string }{
 		{"Monitoring degraded · W-1", "Monitoring degraded · W-1\n\n10 of the last 20 successful requests to GET /v1/records " +
 			"lack caller identity." + degraded},
@@ -66,10 +81,20 @@ func TestWatchNoticeSendsFixedText(t *testing.T) {
 			"lack caller identity." + degraded},
 		{"Monitoring degraded · W-1", "Monitoring degraded · W-1\n\n1 of the last 20 successful requests to GET /v1/records " +
 			"lacks caller identity." + degraded},
-		{"Monitoring recovered · W-1", "Monitoring recovered · W-1\n\nSuccessful requests to GET /v1/records carry caller " +
-			"identity again: at 2026-12-28 03:45 UTC, 2 of the last 20 lacked it." + recovered},
-		{"Monitoring recovered · W-1", "Monitoring recovered · W-1\n\nSuccessful requests to GET /v1/records carry caller " +
-			"identity again: at 2026-12-28 03:45 UTC, none of the last 20 lacked it." + recovered},
+		{"Warning threshold cleared · W-1", "Warning threshold cleared · W-1\n\nThe warning threshold has cleared: at 2026-12-28 03:45 UTC, " +
+			"2 of the last 20 successful requests to GET /v1/records lacked caller identity. Those 2 requests stay unattributed: " +
+			"this watch cannot tell whether the watched credential made them." + gapOpen},
+		{"Monitoring recovered · W-1", "Monitoring recovered · W-1\n\nThe warning threshold has cleared: at 2026-12-28 03:45 UTC, " +
+			"none of the last 20 successful requests to GET /v1/records lacked caller identity." + recovered},
+		{"Monitoring degraded · W-1", "Monitoring degraded · W-1\n\nThis watch is degraded: recent successful requests to " +
+			"GET /v1/records lack caller identity. " + withheld + degraded},
+		{"Monitoring degraded · W-1", "Monitoring degraded · W-1\n\n3 of the 5 successful requests to GET /v1/records since your " +
+			"approval lack caller identity." + degraded},
+		{"Warning threshold cleared · W-1", "Warning threshold cleared · W-1\n\nThe warning threshold has cleared: at 2026-12-28 03:45 UTC, " +
+			"none of the 17 successful requests to GET /v1/records since your approval lacked caller identity. " +
+			"This notice leaves out requests from before your approval." + gapOpen},
+		{"Warning threshold cleared · W-1", "Warning threshold cleared · W-1\n\nThe warning threshold has cleared for GET /v1/records. " +
+			withheld + gapOpen},
 	} {
 		var fields map[string]json.RawMessage
 		var e resendEmail
@@ -108,6 +133,66 @@ func TestWatchNoticeBySlack(t *testing.T) {
 	}
 	if !strings.HasPrefix(msg.Text, "*Monitoring degraded · W-1*\n\n10 of the last 20 successful requests to `GET /v1/records` lack") {
 		t.Errorf("slack text = %q", msg.Text)
+	}
+}
+
+// The preview of a recovery notice, its subject and its first line, says
+// "Monitoring recovered" only when no recent request lacks caller identity
+// and the notice leaves nothing out. While requests stay unattributed, or
+// while the counts are withheld, it says that the warning threshold
+// cleared, by email and on Slack.
+func TestRecoveryPreviewSaysWhatCleared(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		change  func(watch map[string]any)
+		heading string
+	}{
+		{"gap closed", func(w map[string]any) { w["missing"] = 0 }, "Monitoring recovered · W-1"},
+		{"2 of 20 unattributed", func(w map[string]any) { w["missing"] = 2 }, "Warning threshold cleared · W-1"},
+		{"counts since the approval", func(w map[string]any) { w["missing"], w["window"], w["since_approval"] = 0, 17, true },
+			"Warning threshold cleared · W-1"},
+		{"counts withheld", func(w map[string]any) {
+			w["missing"], w["window"], w["since_approval"] = 0, 0, true
+			delete(w, "at")
+		}, "Warning threshold cleared · W-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			change := func(_, w map[string]any) {
+				w["state"] = "recovered"
+				tc.change(w)
+			}
+			email := newHarness(t, resendOK)
+			if status, resp := email.deliver(watchNoticeBody(t, ProviderResend, email.svc.versions[ProviderResend], change),
+				"inst/notice/p/primary"); status != http.StatusOK {
+				t.Fatalf("email notice = %d %v", status, resp)
+			}
+			var e resendEmail
+			calls := email.gateway.recorded()
+			if len(calls) != 1 || json.Unmarshal(calls[0].body, &e) != nil {
+				t.Fatalf("email calls = %d", len(calls))
+			}
+			first, _, _ := strings.Cut(e.Text, "\n")
+			preview := e.Subject + " " + first
+			if e.Subject != tc.heading || first != tc.heading {
+				t.Errorf("email preview = %q, want the heading %q twice", preview, tc.heading)
+			}
+			if tc.heading != "Monitoring recovered · W-1" && strings.Contains(preview, "recovered") {
+				t.Errorf("email preview %q says that monitoring recovered", preview)
+			}
+
+			slack := newHarness(t, slackOK)
+			if status, resp := slack.deliver(watchNoticeBody(t, ProviderSlack, slack.svc.versions[ProviderSlack], change),
+				"inst/notice/q/primary"); status != http.StatusOK {
+				t.Fatalf("slack notice = %d %v", status, resp)
+			}
+			var msg slackMessage
+			if calls := slack.gateway.recorded(); len(calls) != 1 || json.Unmarshal(calls[0].body, &msg) != nil {
+				t.Fatalf("slack calls = %d", len(calls))
+			}
+			if first, _, _ := strings.Cut(msg.Text, "\n"); first != "*"+tc.heading+"*" {
+				t.Errorf("slack heading = %q, want %q", first, "*"+tc.heading+"*")
+			}
+		})
 	}
 }
 
@@ -162,8 +247,15 @@ func TestWatchNoticeRejectsBadFields(t *testing.T) {
 		"degraded with none":   {func(_, w map[string]any) { w["missing"] = 0 }, "invalid_counts"},
 		"recovered with all":   {func(_, w map[string]any) { w["state"], w["missing"] = "recovered", 20 }, "invalid_counts"},
 		"no time":              {func(_, w map[string]any) { delete(w, "at") }, "invalid_at"},
-		"unknown state":        {func(_, w map[string]any) { w["state"] = "ok" }, "invalid_state"},
-		"unknown route":        {func(m, _ map[string]any) { m["route"] = "pager" }, "invalid_route"},
+		"no counts":            {func(_, w map[string]any) { w["missing"], w["window"] = 0, 0 }, "invalid_counts"},
+		"since the approval, degraded with none": {func(_, w map[string]any) {
+			w["missing"], w["window"], w["since_approval"] = 0, 5, true
+		}, "invalid_counts"},
+		"since the approval, missing without a window": {func(_, w map[string]any) {
+			w["missing"], w["window"], w["since_approval"] = 1, 0, true
+		}, "invalid_counts"},
+		"unknown state": {func(_, w map[string]any) { w["state"] = "ok" }, "invalid_state"},
+		"unknown route": {func(m, _ map[string]any) { m["route"] = "pager" }, "invalid_route"},
 	} {
 		status, resp := h.deliver(watchNoticeBody(t, ProviderResend, version, tc.change), "k-"+strings.ReplaceAll(name, " ", "-"))
 		if status != http.StatusUnprocessableEntity || resp["error_code"] != tc.code {

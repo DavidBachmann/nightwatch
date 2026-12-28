@@ -118,7 +118,7 @@ Setup shows a plan and its monthly cost before creating resources, runs `nightwa
 
 ## What’s next
 
-Watchman compares each paired app with its own history after every window. A new operation or a volume surge is critical and enters the same held page and investigation as a built-in rule. A jump in distinct records or a new caller is moderate: it pages after a triage, unless Watchman's check of that triage finds approved work. A watch also tells you when most of its recent requests lack caller identity, so a quiet night does not hide a blind watch. For [Fly.io Hack-mas](https://fly.io/hackmas/), we're testing whether a real model chooses a better next check than a fixed rule, with the expected results fixed before the runs.
+Watchman compares each paired app with its own history after every window. A new operation or a volume surge is critical and enters the same held page and investigation as a built-in rule. A jump in distinct records or a new caller is moderate: it pages after a triage, unless Watchman's check of that triage finds approved work. A watch for one credential also warns you when 10 of its last 20 successful requests lack caller identity (the default counts), so a quiet night does not hide a blind watch. Before that, `nightwatch coverage` shows a gap from the first request without caller identity, and the gap sends no email. For [Fly.io Hack-mas](https://fly.io/hackmas/), we're testing whether a real model chooses a better next check than a fixed rule, with the expected results fixed before the runs.
 
 The [roadmap](ROADMAP.md) also covers access after file uploads, the scraping check and sensitive data in logs.
 

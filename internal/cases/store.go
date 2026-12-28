@@ -284,12 +284,12 @@ func (s *Store) Health(ctx context.Context) (Health, error) {
 		SELECT
 			(SELECT MAX(received_at) FROM events),
 			(SELECT MIN(created_at) FROM deliveries WHERE status = 'pending' AND kind != 'test' AND NOT `+heldDeliverySQL+`),
-			(SELECT COUNT(*) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error <> ?
+			(SELECT COUNT(*) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error NOT IN (?, ?)
 				AND triage_hold <> 'dropped'),
-			(SELECT MIN(created_at) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error <> ?
+			(SELECT MIN(created_at) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error NOT IN (?, ?)
 				AND triage_hold <> 'dropped'),
 			(SELECT COUNT(*) FROM deliveries WHERE status = 'pending' AND `+heldDeliverySQL+`),
-			(SELECT COUNT(*) FROM coverage_warnings)`, CancelledHeldDelivery, CancelledHeldDelivery,
+			(SELECT COUNT(*) FROM coverage_warnings)`, CancelledHeldDelivery, ReplacedAtUpgrade, CancelledHeldDelivery, ReplacedAtUpgrade,
 	).Scan(&lastEvent, &oldestPending, &h.FailedDeliveries, &oldestFail, &h.HeldDeliveries, &h.CoverageWarnings)
 	if err != nil {
 		return Health{}, fmt.Errorf("read health: %w", err)
