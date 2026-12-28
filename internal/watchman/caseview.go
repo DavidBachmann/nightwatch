@@ -630,7 +630,7 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 			v.NextStep = watchNextStep
 		}
 		held := *wa
-		held.HeldPages, held.HeldCaseFiles = 0, 0
+		held.HeldPages, held.HeldCaseFiles, held.HeldNotices = 0, 0, 0
 		for _, d := range rec.Deliveries {
 			switch {
 			case !wa.Holds(d):
@@ -641,7 +641,7 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 			}
 		}
 		if held.HeldPages+held.HeldCaseFiles > 0 {
-			v.DeliveryWarning = deliveryWarning(held, held.DeliveryWarning(), held.HeldPages, held.HeldCaseFiles)
+			v.DeliveryWarning = deliveryWarning(held, held.DeliveryWarning(), heldCounts{pages: held.HeldPages, caseFiles: held.HeldCaseFiles})
 		}
 	}
 	if inc.Baseline() {

@@ -47,17 +47,17 @@ func TestEnableNeedsNotifierCheck(t *testing.T) {
 func TestDeliveryWarningText(t *testing.T) {
 	w := cases.Watch{ID: 3, Mode: cases.WatchEnabled, ApprovedRoute: "resend", ApprovedVersion: stubVersion,
 		ApprovalRefused: cases.WarningRecipientsChanged}
-	if dw := deliveryWarning(w, "", 1, 0); dw != nil {
+	if dw := deliveryWarning(w, "", heldCounts{pages: 1}); dw != nil {
 		t.Errorf("warning without a code = %+v", dw)
 	}
-	dw := deliveryWarning(w, w.PageHold(), 2, 0)
+	dw := deliveryWarning(w, w.PageHold(), heldCounts{pages: 2})
 	if dw.Code != cases.WarningRecipientsChanged || dw.HeldPages != 2 ||
 		!strings.Contains(dw.Text, "The recipients of route resend changed") || !strings.Contains(dw.Text, "2 pages wait") ||
 		!strings.Contains(dw.Text, "nightwatch watch test W-3, then enable the watch again with nightwatch watch enable W-3") {
 		t.Errorf("warning = %+v", dw)
 	}
 	w.DisconnectedAt = exportAt
-	if dw := deliveryWarning(w, w.PageHold(), 1, 0); !strings.Contains(dw.Text, "disconnected") || strings.Contains(dw.Text, "watch enable") {
+	if dw := deliveryWarning(w, w.PageHold(), heldCounts{pages: 1}); !strings.Contains(dw.Text, "disconnected") || strings.Contains(dw.Text, "watch enable") {
 		t.Errorf("warning of a disconnected watch = %q", dw.Text)
 	}
 }

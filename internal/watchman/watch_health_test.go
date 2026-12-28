@@ -165,7 +165,7 @@ func TestEvidenceWarnsWhenCallerIdentityDisappears(t *testing.T) {
 	h.evidenceRun(markedCompletions("anon-more", 4, "", at.Add(2*time.Second)))
 	body, e = h.coverageEvidence()
 	answers = append(answers, body)
-	requireEvidence(t, "after 9 without identity", e, cases.EvidenceOK, 9, 14)
+	requireEvidence(t, "after 9 without identity", e, cases.EvidenceGap, 9, 14)
 	if n := len(watchNoticeCalls(live.provider.recorded())); n != 0 {
 		t.Fatalf("provider got %d watch notices before the tenth request", n)
 	}
@@ -237,7 +237,7 @@ func TestEvidenceWarnsWhenCallerIdentityDisappears(t *testing.T) {
 	}
 	body, e = h.coverageEvidence()
 	answers = append(answers, body)
-	requireEvidence(t, "after the sustained run", e, cases.EvidenceOK, 2, 20)
+	requireEvidence(t, "after the sustained run", e, cases.EvidenceGap, 2, 20)
 	if c := e.Checks[0]; c.LastGapStart == nil || c.LastGapEnd == nil || !c.LastGapEnd.Equal(last[0].Time) || c.Gaps != 1 {
 		t.Errorf("gap history = %+v", c)
 	}
@@ -292,12 +292,18 @@ func TestIntermittentLossWarnsOnce(t *testing.T) {
 
 // A route-only watch meets the same loss, with the evidence service down
 // and the investigator failing every call. It matches any caller, so it
-// stays healthy and sends no watch notice, and every case it opens pages.
+// never shows a gap, stays healthy and sends no watch notice, and every
+// case it opens pages. It needs no extra setup or recovery action.
 func TestRouteOnlyWatchStaysHealthyUnderLoss(t *testing.T) {
 	h, live := newLiveHarness(t)
 	h.evidence.setDown(true)
+	h.failInvestigator()
 	h.mustOperator(http.MethodPost, "/v1/watches", recordsWatchBody(true), http.StatusCreated)
 	h.testAndEnable()
+	h.evidenceRun(markedCompletions("first", 1, "", exportAt.Add(-time.Minute)))
+	if _, e := h.coverageEvidence(); e.State != string(cases.EvidenceOK) || e.Checks[0].MissingStart != nil || e.Checks[0].Missing != 1 {
+		t.Errorf("evidence after one request without identity = %+v, want ok without a gap", e)
+	}
 	h.lossRounds("loss", 10, otherCredential, exportAt)
 	if n := len(pageCalls(live.provider.recorded())); n != 1 {
 		t.Fatalf("provider got %d pages, want the page of the first case", n)
@@ -315,8 +321,13 @@ func TestRouteOnlyWatchStaysHealthyUnderLoss(t *testing.T) {
 	_, e := h.coverageEvidence()
 	c := e.Checks[0]
 	if e.State != string(cases.EvidenceOK) || c.NeedsIdentity || c.Missing != 18 || c.Window != 20 || c.Gaps != 0 ||
-		!strings.Contains(c.Text, "The watch matches any caller, so it needs no caller identity.") {
+		c.MissingStart != nil || !strings.Contains(c.Text, "The watch matches any caller, so it needs no caller identity.") {
 		t.Errorf("evidence = %+v", e)
+	}
+	for _, d := range ofKind(h.deliveries(), cases.KindPage) {
+		if d.Status != cases.DeliveryAccepted {
+			t.Errorf("page %s is %s, want accepted", d.Key(), d.Status)
+		}
 	}
 	if n := len(h.investigator.received()); n != 0 {
 		t.Errorf("the investigator got %d calls, want none", n)
@@ -345,7 +356,9 @@ func TestObserveOnlyWatchShowsDegradedEvidence(t *testing.T) {
 // The recipients change after the watch's test page, and the approval
 // check finds it. The watch then degrades: its notice waits with its
 // pages, and only the notice that asks for a new test page goes out. A
-// new test page and enabling send the watch notice to the new recipients.
+// new test page and enabling keep the old notice private, and the watch is
+// still degraded, so the new recipients get one current notice. A release
+// of notices sends the old one too.
 func TestHeldWatchHoldsItsEvidenceNotice(t *testing.T) {
 	h, live := newLiveHarness(t)
 	h.mustOperator(http.MethodPost, "/v1/watches", recordsWatchBody(false), http.StatusCreated)
@@ -371,16 +384,31 @@ func TestHeldWatchHoldsItsEvidenceNotice(t *testing.T) {
 		t.Errorf("notices = %+v, want the watch notice pending and never tried", ns)
 	}
 
-	h.reapprove("jon", false)
+	_, r := h.reapprove("jon", false)
+	if r.Recovery == nil || r.Recovery.BacklogChoice != cases.BacklogKeptPrivate || r.Released != 0 {
+		t.Errorf("enable receipt = %+v, want the held notice kept private", r)
+	}
+	if dw := r.Watch.DeliveryWarning; dw == nil || dw.Code != cases.WarningHeldBacklog || dw.HeldNotices != 1 || dw.NoticeRelease == nil {
+		t.Errorf("delivery warning after the new approval = %+v, want one held evidence notice", dw)
+	}
 	h.w.monitorWatches(ctx)
 	h.w.deliverDue(ctx)
 	notices := watchNoticeCalls(live.provider.recorded())
 	if len(notices) != 1 || !strings.Contains(notices[0].text, "The last 10 successful requests to GET /v1/records lack caller identity.") ||
 		!slices.Equal(notices[0].to, []string{secondPager}) {
-		t.Errorf("watch notices = %+v, want the degraded notice to the new recipients", notices)
+		t.Fatalf("watch notices = %+v, want one current degraded notice to the new recipients", notices)
+	}
+	if _, e := h.coverageEvidence(); e.HeldNotices != 1 {
+		t.Errorf("held notices after the new approval = %d, want the old one", e.HeldNotices)
+	}
+
+	h.mustOperator(http.MethodPost, "/v1/watches/W-1/release", `{"actor": "jon", "notices": true}`, http.StatusOK)
+	h.w.deliverDue(ctx)
+	if notices := watchNoticeCalls(live.provider.recorded()); len(notices) != 2 || !slices.Equal(notices[1].to, []string{secondPager}) {
+		t.Errorf("watch notices after the release = %+v, want the old one to the new recipients too", notices)
 	}
 	if _, e := h.coverageEvidence(); e.HeldNotices != 0 {
-		t.Errorf("held notices after the new approval = %d", e.HeldNotices)
+		t.Errorf("held notices after the release = %d", e.HeldNotices)
 	}
 }
 

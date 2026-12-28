@@ -4,40 +4,47 @@ import (
 	"fmt"
 	"io"
 	"text/tabwriter"
+	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
-// writeEvidenceWarnings prints one warning per degraded check of a watch.
+// writeEvidenceWarnings prints one line per degraded check and per gap of
+// a watch.
 func writeEvidenceWarnings(out io.Writer, list []watchman.WatchEvidenceReport) {
 	for _, e := range list {
 		for _, c := range e.Checks {
-			if c.State != string(cases.EvidenceDegraded) {
+			label := "Evidence warning"
+			switch c.State {
+			case string(cases.EvidenceDegraded):
+			case string(cases.EvidenceGap):
+				label = "Evidence gap"
+			default:
 				continue
 			}
 			text := c.Text
 			if e.HeldNotices > 0 {
-				text += " The notice waits with the watch's held pages."
+				text += " Its notices wait, private, with its held pages. nightwatch watch list names the next step."
 			}
-			fmt.Fprintf(out, "Evidence warning for %s: %s\n", e.WatchID, text)
+			fmt.Fprintf(out, "%s for %s: %s\n", label, e.WatchID, text)
 		}
 	}
 }
 
 // writeEvidenceTable prints the evidence of every watch in observe-only or
-// enabled mode: the share of recent requests without caller identity and
-// the latest degraded episode.
+// enabled mode: the share of recent requests without caller identity, the
+// latest gap and the latest degraded episode.
 func writeEvidenceTable(out io.Writer, list []watchman.WatchEvidenceReport) error {
 	if len(list) == 0 {
 		return nil
 	}
 	fmt.Fprintln(out)
 	tw := tabwriter.NewWriter(out, 0, 4, 3, ' ', 0)
-	fmt.Fprintln(tw, "WATCH\tSTATUS\tOPERATION\tEVIDENCE\tWITHOUT CALLER IDENTITY\tLAST GAP")
+	fmt.Fprintln(tw, "WATCH\tSTATUS\tOPERATION\tEVIDENCE\tWITHOUT CALLER IDENTITY\tLAST GAP\tLAST DEGRADED")
 	var rule *watchman.EvidenceCheckReport
 	for _, e := range list {
-		missing, gap := "-", "-"
+		missing, gap, degraded := "-", "-", "-"
 		for _, c := range e.Checks {
 			if c.Condition != cases.ConditionCallerIdentity {
 				continue
@@ -45,16 +52,17 @@ func writeEvidenceTable(out io.Writer, list []watchman.WatchEvidenceReport) erro
 			if c.NeedsIdentity && rule == nil {
 				rule = &c
 			}
-			missing, gap = missingText(c), gapText(c)
+			missing, gap, degraded = missingText(c), gapText(c), spanText(c.LastGapStart, c.LastGapEnd)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", e.WatchID, e.Status, e.Operation, e.State, missing, gap)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.WatchID, e.Status, e.Operation, e.State, missing, gap, degraded)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
 	}
 	if rule != nil {
-		fmt.Fprintf(out, "A watch for one credential is degraded at %d of its last %d successful requests without caller identity, "+
-			"and it recovers at %d or fewer.\n", rule.DegradedMissing, rule.WindowSize, rule.RecoveredMissing)
+		fmt.Fprintf(out, "A watch for one credential shows a gap at its first successful request without caller identity. "+
+			"The gap closes when none of its last %d lacks it. The watch is degraded at %d of its last %d, "+
+			"and it recovers at %d or fewer.\n", rule.WindowSize, rule.DegradedMissing, rule.WindowSize, rule.RecoveredMissing)
 	}
 	return nil
 }
@@ -71,13 +79,22 @@ func missingText(c watchman.EvidenceCheckReport) string {
 	return text
 }
 
-// gapText gives the latest degraded episode.
+// gapText gives the latest gap. A gap that opened before Watchman recorded
+// gap times has no start.
 func gapText(c watchman.EvidenceCheckReport) string {
-	switch {
-	case c.LastGapStart == nil:
-		return "none"
-	case c.LastGapEnd == nil:
-		return "since " + minuteText(c.LastGapStart)
+	if c.MissingStart == nil && (c.State == string(cases.EvidenceGap) || c.State == string(cases.EvidenceDegraded)) {
+		return "open, start not recorded"
 	}
-	return minuteText(c.LastGapStart) + " to " + minuteText(c.LastGapEnd)
+	return spanText(c.MissingStart, c.MissingEnd)
+}
+
+// spanText gives a span that may still last.
+func spanText(start, end *time.Time) string {
+	switch {
+	case start == nil:
+		return "none"
+	case end == nil:
+		return "since " + minuteText(start)
+	}
+	return minuteText(start) + " to " + minuteText(end)
 }

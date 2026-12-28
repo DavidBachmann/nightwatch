@@ -11,6 +11,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
 )
 
 const (
@@ -217,12 +219,12 @@ func (c *OperatorClient) ApproveCaseFiles(ctx context.Context, watchID string, r
 	return out, c.watchAction(ctx, watchID, "case-files", watchActionRequest{Actor: actor, Release: release}, &out)
 }
 
-// ReleaseHeld sends the watch's held pages, case files or both on under its
-// current approvals.
-func (c *OperatorClient) ReleaseHeld(ctx context.Context, watchID string, pages, caseFiles bool, actor string) (WatchReceipt, error) {
+// ReleaseHeld sends the watch's held deliveries of the asked kinds on under
+// its current approvals.
+func (c *OperatorClient) ReleaseHeld(ctx context.Context, watchID string, kinds cases.ReleaseKinds, actor string) (WatchReceipt, error) {
 	var out WatchReceipt
 	return out, c.watchAction(ctx, watchID, "release",
-		watchActionRequest{Actor: actor, Pages: pages, CaseFiles: caseFiles}, &out)
+		watchActionRequest{Actor: actor, Pages: kinds.Pages, CaseFiles: kinds.CaseFiles, Notices: kinds.Notices}, &out)
 }
 
 // DisconnectWatch stops the watch for good.

@@ -33,9 +33,14 @@
 // names a credential is degraded at watch_health.degraded_missing of them,
 // and it recovers only at watch_health.recovered_missing or fewer. An
 // enabled watch that becomes degraded sends one notice through its page
-// approval, and one recovery notice follows. The outbox holds both while
-// it holds the watch's pages. Coverage shows each watch's evidence state,
-// the counts of its window and its latest degraded episode.
+// approval, and one recovery notice follows. The outbox holds both as it
+// holds the watch's pages: after an approval of new recipients, they stay
+// private until an operator releases them. A watch that is still degraded
+// at such an approval sends one current notice under it. A gap shows in
+// coverage from the first completion without caller identity, long before
+// the degraded count, and it sends nothing. Coverage shows each watch's
+// evidence state, the counts of its window, its latest gap and its latest
+// degraded episode.
 //
 // The baseline loop compares each closed window of every paired feed with
 // the windows one period apart before it. It builds a temporary inquiry

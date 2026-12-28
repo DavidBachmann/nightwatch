@@ -12,6 +12,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
 	"github.com/DavidBachmann/nightwatch/internal/setup"
@@ -27,12 +28,13 @@ commands:
   test W-3        send one test page for the watch, and wait for the receipt; -route resend
                   tests the email recipients of case files
   enable W-3      page once per case and approval; needs an accepted test page. With held
-                  pages, it shows where they would go and asks whether they go to the new
-                  recipients too (-release or -keep-private)
+                  pages, case files or evidence notices, it shows where they would go and
+                  asks whether they go to the new recipients too (-release or -keep-private)
   case-files W-3  let the watch's case files go by email to the recipients of its latest
                   test page on route resend; it asks about held case files only
-  release W-3     send held pages (-pages), case files (-case-files) or both to the
-                  watch's current recipients, after it shows where each kind goes
+  release W-3     send held pages (-pages), case files (-case-files), evidence notices
+                  (-notices) or a mix to the watch's current recipients, after it shows
+                  where each kind goes
   observe W-3     record matches in a case and page nobody
   pause W-3       stop matching, and print what stopped and what stays
   disconnect W-3  stop the watch for good, and print what stopped and what stays
@@ -422,8 +424,8 @@ func runWatchApprove(name string, args []string, stdout, stderr io.Writer) error
 // approved recipients too, or keeps them private. It asks only then.
 func watchApprove(name string, args []string, s session, stdout, stderr io.Writer) error {
 	fs := newFlagSet("watch "+name, stderr)
-	release := fs.Bool("release", false, "also send the held pages or case files that the new approval covers to its recipients")
-	keep := fs.Bool("keep-private", false, "approve future pages or case files only, and keep the held ones private")
+	release := fs.Bool("release", false, "also send the held pages, case files or evidence notices that the new approval covers to its recipients")
+	keep := fs.Bool("keep-private", false, "approve future pages, case files and evidence notices only, and keep the held ones private")
 	configPath := fs.String("notifier-config", "", "notifier config that names the recipients (default: deploy/generated/notifier.json in this checkout)")
 	by := fs.String("by", "", "your name in the audit log (default operator)")
 	id, err := parseOneArg(fs, args, watchIDExample)
@@ -493,38 +495,65 @@ func watchOf(ctx context.Context, c *watchman.OperatorClient, id string) (watchm
 
 // heldKind is one kind of the watch's held deliveries and where an action
 // would send it. A nil target means that the action leaves them held, for
-// the reason in stays.
+// the reason in stays. note says more about the kind.
 type heldKind struct {
 	one, many string
 	count     int
 	target    *watchman.ReleaseTarget
 	stays     string
+	note      string
 }
 
 func (k heldKind) text() string { return plural(k.count, k.one, k.many) }
 
-// heldKinds lists the kinds of v's held deliveries with the targets that
-// pages and caseFiles give them, or nil when nothing is held.
-func heldKinds(v watchman.WatchView, pages, caseFiles *watchman.ReleaseTarget, pagesStay, caseFilesStay string) []heldKind {
+// The kinds of held deliveries, as heldKind.one names them.
+const (
+	heldPage     = "page"
+	heldCaseFile = "case file"
+	heldNotice   = "evidence notice"
+)
+
+// heldTargets says where an action sends each kind of held delivery, or
+// why it keeps a kind private.
+type heldTargets struct {
+	pages, caseFiles, notices             *watchman.ReleaseTarget
+	pagesStay, caseFilesStay, noticesStay string
+	noticeNote                            string
+}
+
+// noticeContent says what a held evidence notice reveals.
+const noticeContent = "Each one names the operation and counts of requests without caller identity from before the current approval."
+
+// heldKinds lists the kinds of v's held deliveries with their targets, or
+// nil when nothing is held.
+func heldKinds(v watchman.WatchView, t heldTargets) []heldKind {
 	dw := v.DeliveryWarning
 	if dw == nil {
 		return nil
 	}
 	var out []heldKind
 	if dw.HeldPages > 0 {
-		out = append(out, heldKind{one: "page", many: "pages", count: dw.HeldPages, target: pages, stays: pagesStay})
+		out = append(out, heldKind{one: heldPage, many: "pages", count: dw.HeldPages, target: t.pages, stays: t.pagesStay})
 	}
 	if dw.HeldCaseFiles > 0 {
-		out = append(out, heldKind{one: "case file", many: "case files", count: dw.HeldCaseFiles, target: caseFiles,
-			stays: caseFilesStay})
+		out = append(out, heldKind{one: heldCaseFile, many: "case files", count: dw.HeldCaseFiles, target: t.caseFiles,
+			stays: t.caseFilesStay})
+	}
+	if dw.HeldNotices > 0 {
+		note := noticeContent
+		if t.noticeNote != "" {
+			note += " " + t.noticeNote
+		}
+		out = append(out, heldKind{one: heldNotice, many: "evidence notices", count: dw.HeldNotices, target: t.notices,
+			stays: t.noticesStay, note: note})
 	}
 	return out
 }
 
 // approvalKinds lists what an enabling or a case-file approval with the
 // watch's latest test page could release. An enabling covers the held
-// pages, and the held case files when its test page went to route resend.
-// A case-file approval covers only the case files.
+// pages and evidence notices, and the held case files when its test page
+// went to route resend. A case-file approval covers only the case files.
 func approvalKinds(name string, v watchman.WatchView) []heldKind {
 	var tested *watchman.ReleaseTarget
 	if v.TestPageRoute != "" {
@@ -536,9 +565,11 @@ func approvalKinds(name string, v watchman.WatchView) []heldKind {
 	}
 	noEmail := fmt.Sprintf("test page %d did not go to route resend, and only an email test page approves case files", v.TestPage)
 	if name == "case-files" {
-		return heldKinds(v, nil, resend, "a case-file approval never sends pages", noEmail)
+		return heldKinds(v, heldTargets{caseFiles: resend, pagesStay: "a case-file approval never sends pages",
+			caseFilesStay: noEmail, noticesStay: "a case-file approval never sends evidence notices"})
 	}
-	return heldKinds(v, tested, resend, "", noEmail)
+	return heldKinds(v, heldTargets{pages: tested, caseFiles: resend, notices: tested, caseFilesStay: noEmail,
+		noticeNote: "-keep-private keeps each one private. If the watch is still degraded, the new recipients get one current notice instead."})
 }
 
 // printHeld shows each kind of held delivery with its count and where the
@@ -564,6 +595,9 @@ func printHeld(w io.Writer, id string, kinds []heldKind, configPath string) int 
 			fmt.Fprintf(w, "  This action keeps %s private: %s.\n", pronoun, k.stays)
 		default:
 			fmt.Fprintf(w, "  This action keeps %s private: no current approval covers %s.\n", pronoun, pronoun)
+		}
+		if k.note != "" {
+			fmt.Fprintln(w, "  "+k.note)
 		}
 	}
 	return covered
@@ -593,14 +627,15 @@ func runWatchRelease(args []string, stdout, stderr io.Writer) error {
 	return watchRelease(args, s, stdout, stderr)
 }
 
-// watchRelease sends held pages, case files or both on under the watch's
-// current approvals. It first shows each kind with its count and where the
-// release sends it. Without -pages or -case-files it asks for each kind
-// that a release can send.
+// watchRelease sends held pages, case files, evidence notices or a mix on
+// under the watch's current approvals. It first shows each kind with its
+// count and where the release sends it. Without -pages, -case-files or
+// -notices it asks for each kind that a release can send.
 func watchRelease(args []string, s session, stdout, stderr io.Writer) error {
 	fs := newFlagSet("watch release", stderr)
 	pages := fs.Bool("pages", false, "release the held pages")
 	caseFiles := fs.Bool("case-files", false, "release the held case files")
+	notices := fs.Bool("notices", false, "release the held evidence notices")
 	configPath := fs.String("notifier-config", "", "notifier config that names the recipients (default: deploy/generated/notifier.json in this checkout)")
 	by := fs.String("by", "", "your name in the audit log (default operator)")
 	id, err := parseOneArg(fs, args, watchIDExample)
@@ -617,44 +652,39 @@ func watchRelease(args []string, s session, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	var pageTarget, caseFileTarget *watchman.ReleaseTarget
+	var targets heldTargets
 	if dw := v.DeliveryWarning; dw != nil {
-		pageTarget, caseFileTarget = dw.PageRelease, dw.CaseFileRelease
+		targets.pages, targets.caseFiles, targets.notices = dw.PageRelease, dw.CaseFileRelease, dw.NoticeRelease
 	}
-	kinds := heldKinds(v, pageTarget, caseFileTarget, "", "")
+	kinds := heldKinds(v, targets)
 	if len(kinds) == 0 {
 		fmt.Fprintf(stdout, "Nothing of %s waits, private, in the outbox.\n", id)
 		return nil
 	}
 	covered := printHeld(stdout, id, kinds, *configPath)
-	if !*pages && !*caseFiles {
+	if !*pages && !*caseFiles && !*notices {
 		if covered == 0 {
 			fmt.Fprintln(stdout, "Nothing released. A new test page and approval come first; the warning of nightwatch watch list names them.")
 			return nil
 		}
 		if !s.interactive {
-			return fmt.Errorf("watch release: pass -pages, -case-files or both to say what goes to the current recipients")
+			return fmt.Errorf("watch release: pass -pages, -case-files, -notices or a mix to say what goes to the current recipients")
 		}
+		answers := map[string]*bool{heldPage: pages, heldCaseFile: caseFiles, heldNotice: notices}
 		for _, k := range kinds {
 			if k.target == nil {
 				continue
 			}
-			yes, err := s.confirm(fmt.Sprintf("Release the %s?", k.text()), false)
-			if err != nil {
+			if *answers[k.one], err = s.confirm(fmt.Sprintf("Release the %s?", k.text()), false); err != nil {
 				return err
 			}
-			if k.one == "page" {
-				*pages = yes
-			} else {
-				*caseFiles = yes
-			}
 		}
-		if !*pages && !*caseFiles {
+		if !*pages && !*caseFiles && !*notices {
 			fmt.Fprintln(stdout, "Nothing released. What waits stays private.")
 			return nil
 		}
 	}
-	r, err := c.ReleaseHeld(ctx, id, *pages, *caseFiles, *by)
+	r, err := c.ReleaseHeld(ctx, id, cases.ReleaseKinds{Pages: *pages, CaseFiles: *caseFiles, Notices: *notices}, *by)
 	if err != nil {
 		return err
 	}
@@ -710,9 +740,9 @@ func printWatchReceipt(w io.Writer, r watchman.WatchReceipt) {
 	}
 	switch {
 	case r.Released == 1:
-		labelLine(w, "Released", "1 held page or case file now goes to the current recipients.")
+		labelLine(w, "Released", "1 held page, case file or evidence notice now goes to the current recipients.")
 	case r.Released > 1:
-		labelLine(w, "Released", fmt.Sprintf("%d held pages and case files now go to the current recipients.", r.Released))
+		labelLine(w, "Released", fmt.Sprintf("%d held pages, case files and evidence notices now go to the current recipients.", r.Released))
 	}
 	if rc := r.Recovery; rc != nil {
 		steps := plural(rc.TestPages, "test page", "test pages")

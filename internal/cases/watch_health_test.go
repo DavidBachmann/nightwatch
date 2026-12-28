@@ -136,8 +136,11 @@ func TestEvidenceDegradesAndRecovers(t *testing.T) {
 	if r := monitor(t, s, at); len(r.Changes) != 0 || len(r.Notices) != 0 {
 		t.Errorf("monitor after 9 without identity = %+v", r)
 	}
-	rec, _ := evidenceOf(t, s, w.ID)
+	rec, e := evidenceOf(t, s, w.ID)
 	requireRecord(t, "after 9 without identity", rec, EvidenceOK, 9, 14)
+	if e.State() != EvidenceGap || !rec.MissingStart.Equal(runStart.Add(time.Second)) || rec.Noticed {
+		t.Errorf("evidence after 9 without identity = %+v, state %s; want a gap without a notice", rec, e.State())
+	}
 
 	tenth := completions("anon-tenth", 1, records, "", 200, at.Add(2*time.Second))
 	record(t, s, tenth, at)
@@ -168,7 +171,7 @@ func TestEvidenceDegradesAndRecovers(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	rec, e := evidenceOf(t, s, w.ID)
+	rec, e = evidenceOf(t, s, w.ID)
 	requireRecord(t, "after a restart", rec, EvidenceDegraded, 10, 15)
 	if !rec.Noticed || e.State() != EvidenceDegraded || !rec.GapStart.Equal(tenth[0].Time) || !rec.GapEnd.IsZero() || rec.Gaps != 1 {
 		t.Errorf("evidence after a restart = %+v", rec)
@@ -377,9 +380,67 @@ func TestEvidenceStartsFromStoredCompletions(t *testing.T) {
 	}
 }
 
+// One successful completion without caller identity opens a gap at once,
+// long before the degraded count, and queues no notice. The gap lasts
+// while the window holds such a completion, also after a recovery, and the
+// record keeps the closed gap until the next one opens. A route-only watch
+// with the same traffic never has a gap.
+func TestGapShowsAtTheFirstCompletionWithoutIdentity(t *testing.T) {
+	s := openStore(t, demo)
+	w := addWatch(t, s, recordsRule)
+	enableWatch(t, s, w)
+	rule := recordsRule
+	rule.CredentialRef = ""
+	routeOnly := addWatch(t, s, rule)
+	enableWatch(t, s, routeOnly)
+	at := runStart
+	monitor(t, s, at)
+
+	anon := completions("anon", 1, records, "", 200, at)
+	record(t, s, anon, at)
+	if r := monitor(t, s, at); len(r.Notices) != 0 || len(r.Changes) != 2 {
+		t.Errorf("monitor after one completion without identity = %+v, want two changes to ok and no notice", r)
+	}
+	rec, e := evidenceOf(t, s, w.ID)
+	requireRecord(t, "after one without identity", rec, EvidenceOK, 1, 1)
+	if e.StateOf(rec) != EvidenceGap || e.State() != EvidenceGap || !rec.MissingStart.Equal(anon[0].Time) || !rec.MissingEnd.IsZero() ||
+		rec.Gaps != 0 {
+		t.Errorf("evidence after one without identity = %+v, state %s", rec, e.State())
+	}
+	if rec, e := evidenceOf(t, s, routeOnly.ID); e.State() != EvidenceOK || !rec.MissingStart.IsZero() {
+		t.Errorf("route-only evidence = %+v, state %s", rec, e.State())
+	}
+
+	named := completions("named", 20, records, vendorKey, 200, at.Add(time.Second))
+	record(t, s, named[:19], at)
+	monitor(t, s, at)
+	if rec, e := evidenceOf(t, s, w.ID); e.State() != EvidenceGap || rec.Missing != 1 || rec.Window != 20 || !rec.MissingEnd.IsZero() {
+		t.Errorf("evidence after 19 with identity = %+v, state %s", rec, e.State())
+	}
+	record(t, s, named[19:], at)
+	monitor(t, s, at)
+	rec, e = evidenceOf(t, s, w.ID)
+	requireRecord(t, "after 20 with identity", rec, EvidenceOK, 0, 20)
+	if e.State() != EvidenceOK || !rec.MissingStart.Equal(anon[0].Time) || !rec.MissingEnd.Equal(named[19].Time) {
+		t.Errorf("evidence after the gap closed = %+v, state %s", rec, e.State())
+	}
+
+	again := completions("again", 1, records, "", 200, at.Add(2*time.Second))
+	record(t, s, again, at)
+	monitor(t, s, at)
+	if rec, e := evidenceOf(t, s, w.ID); e.State() != EvidenceGap || !rec.MissingStart.Equal(again[0].Time) || !rec.MissingEnd.IsZero() {
+		t.Errorf("evidence after a second gap opened = %+v, state %s", rec, e.State())
+	}
+	if n := watchNotices(t, s); len(n) != 0 {
+		t.Errorf("notices = %+v, want none", n)
+	}
+}
+
 // A watch whose approval the notifier refused holds its notice, as it
-// holds its pages. A new approval sends the notice on to the newly
-// approved recipients.
+// holds its pages. A new approval keeps the old notice private, and the
+// watch shows it as a held backlog. The watch is still degraded, so the
+// monitor queues one current notice under the new approval. Only a release
+// of notices sends the old one on.
 func TestHeldWatchHoldsItsNotice(t *testing.T) {
 	s := openStore(t, demo)
 	w := addWatch(t, s, recordsRule)
@@ -407,15 +468,45 @@ func TestHeldWatchHoldsItsNotice(t *testing.T) {
 	}
 
 	acceptTestPage(t, s, w, changedVersion)
-	if _, err := tryEnable(s, w.ID, "sara", at.Add(time.Minute)); err != nil {
+	c, err := tryEnable(s, w.ID, "sara", at.Add(time.Minute))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if r := monitor(t, s, at.Add(time.Minute)); r.Released != 1 || len(r.Notices) != 0 {
-		t.Errorf("monitor after the new approval = %+v, want the notice released", r)
+	if c.Recovery == nil || c.Recovery.BacklogChoice != BacklogKeptPrivate || c.Released != 0 {
+		t.Errorf("enabling = %+v, want the held notice kept private", c)
+	}
+	if got := watchFromList(t, s, w.ID); got.HeldNotices != 1 || got.DeliveryWarning() != WarningHeldBacklog {
+		t.Errorf("watch after the new approval = %+v, want one held notice as a backlog", got)
+	}
+	r := monitor(t, s, at.Add(time.Minute))
+	if len(r.Notices) != 1 || len(r.Changes) != 0 {
+		t.Fatalf("monitor after the new approval = %+v, want one current notice", r)
 	}
 	d, ok, err := s.ClaimDelivery(ctx, at.Add(time.Minute), time.Minute)
-	if err != nil || !ok || d.Kind != KindNotice || d.ApprovedVersion != changedVersion || d.ApprovedRoute != "resend" {
-		t.Fatalf("claim after the new approval = %+v, %v, %v", d, ok, err)
+	if err != nil || !ok || d.ID != r.Notices[0].ID || d.ApprovedVersion != changedVersion || d.ApprovedRoute != "resend" {
+		t.Fatalf("claim after the new approval = %+v, %v, %v; want the current notice", d, ok, err)
+	}
+	if n, ok := d.WatchNotice(); !ok || n.State != NoticeDegraded || n.Missing != 10 || n.Window != 10 {
+		t.Errorf("current notice payload = %s", d.Payload)
+	}
+	if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "re_c", Route: "resend", RecipientVersion: changedVersion},
+		at.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if d, ok, err := s.ClaimDelivery(ctx, at.Add(time.Hour), time.Minute); err != nil || ok {
+		t.Errorf("claim after the current notice = %+v, %v, %v; want the old notice held", d, ok, err)
+	}
+	if r := monitor(t, s, at.Add(time.Hour)); len(r.Notices) != 0 {
+		t.Errorf("a second monitor = %+v, want no notice", r)
+	}
+
+	rel, err := s.ReleaseHeld(ctx, w.ID, ReleaseKinds{Notices: true}, "sara", at.Add(2*time.Hour))
+	if err != nil || rel.Released != 1 || rel.Watch.HeldNotices != 0 {
+		t.Fatalf("release = %+v, %v; want the old notice released", rel, err)
+	}
+	d, ok, err = s.ClaimDelivery(ctx, at.Add(2*time.Hour), time.Minute)
+	if err != nil || !ok || d.Kind != KindNotice || d.ApprovedVersion != changedVersion {
+		t.Fatalf("claim after the release = %+v, %v, %v", d, ok, err)
 	}
 	if n, ok := d.WatchNotice(); !ok || n.State != NoticeDegraded || n.WatchID != "W-1" {
 		t.Errorf("released notice payload = %s", d.Payload)
@@ -466,7 +557,7 @@ func TestRefusedWatchNoticeWaits(t *testing.T) {
 	}
 	if err := s.db.QueryRow(`SELECT result FROM audit WHERE action = ? AND target = ? AND result LIKE 'held:%'`,
 		AuditDeliveryResult, d.Key()).Scan(&held); err != nil ||
-		!strings.HasSuffix(held, "it waits until a new approval of W-1 sends it on to the newly approved recipients") {
+		!strings.HasSuffix(held, "it stays private until an operator releases it under a new approval of W-1") {
 		t.Errorf("hold audit = %q, %v", held, err)
 	}
 

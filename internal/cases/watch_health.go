@@ -23,6 +23,11 @@ const (
 	// EvidenceDegraded: the logs lack the evidence that the watch needs,
 	// so the watch cannot reliably detect a match.
 	EvidenceDegraded EvidenceState = "degraded"
+	// EvidenceGap: the watch needs the evidence, and at least one
+	// completion of its window lacks it, while the watch is not degraded.
+	// It shows from the first such completion and sends no notice. Only
+	// WatchEvidence reports it: the stored state stays ok.
+	EvidenceGap EvidenceState = "gap"
 )
 
 // ConditionCallerIdentity is the evidence that a watch which names a
@@ -60,12 +65,15 @@ func (h HealthSettings) problem() string {
 
 // healthCondition is one row of the monitor's table: evidence that a watch
 // needs from its feed. countText names what the condition counts in its
-// window. start returns the observation ID after which the condition
-// starts to read for a watch that it has not read yet. read applies the
-// condition to the observations after the record's cursor.
+// window. needed reports whether a watch needs the evidence at all: a
+// watch that does not never degrades and never has a gap. start returns
+// the observation ID after which the condition starts to read for a watch
+// that it has not read yet. read applies the condition to the observations
+// after the record's cursor.
 type healthCondition struct {
 	code      string
 	countText string
+	needed    func(w Watch) bool
 	start     func(ctx context.Context, tx *sql.Tx, w Watch, set HealthSettings) (int64, error)
 	read      func(ctx context.Context, tx *sql.Tx, w Watch, rec EvidenceRecord, set HealthSettings) (evidenceRead, error)
 }
@@ -76,6 +84,7 @@ var healthConditions = []healthCondition{
 	{
 		code:      ConditionCallerIdentity,
 		countText: "successful completions lack caller identity",
+		needed:    needsCallerIdentity,
 		start:     startCallerIdentity,
 		read:      readCallerIdentity,
 	},
@@ -91,11 +100,13 @@ type evidenceStep struct {
 }
 
 // evidenceRead is what one read of a condition found: its changes of state
-// in ID order, its window and its cursor afterwards.
+// in ID order, its window, the bounds of its latest gap and its cursor
+// afterwards.
 type evidenceRead struct {
-	steps  []evidenceStep
-	recent string
-	cursor int64
+	steps                    []evidenceStep
+	recent                   string
+	missingStart, missingEnd time.Time
+	cursor                   int64
 }
 
 // EvidenceRecord is what one condition of the monitor last found for one
@@ -117,6 +128,12 @@ type EvidenceRecord struct {
 	GapStart time.Time
 	GapEnd   time.Time
 	Gaps     int
+	// MissingStart and MissingEnd bound the latest gap, as completion
+	// times: the latest time in which the window held a completion that
+	// fails the condition. MissingEnd is zero while the gap lasts. A watch
+	// that does not need the evidence keeps both zero.
+	MissingStart time.Time
+	MissingEnd   time.Time
 	// Noticed is true while the degraded notice of the current episode is
 	// queued.
 	Noticed bool
@@ -146,10 +163,8 @@ type EvidenceReview struct {
 	Changes []EvidenceChange
 	// Notices are the notices that it queued.
 	Notices []Delivery
-	// Released counts the held notices that it sent on under their
-	// watch's new approval, and Cancelled the held notices of disconnected
-	// watches that it cancelled.
-	Released  int
+	// Cancelled counts the held notices of disconnected watches that it
+	// cancelled.
 	Cancelled int
 }
 
@@ -168,10 +183,9 @@ const evidenceRowsSQL = `outcome = 'success' AND conflict = 0 AND unapproved = 0
 // window, state and cursor. When an enabled watch is degraded, it queues
 // one notice for the episode, and when the episode ends, one recovery
 // notice. Both go through the watch's page approval, and the outbox holds
-// them while it holds the watch's pages. An observe-only watch gets the
-// state without notices. The call also sends held notices on under their
-// watch's new approval, and cancels the held notices of disconnected
-// watches.
+// them as it holds the watch's pages, until an operator releases them. An
+// observe-only watch gets the state without notices. The call also cancels
+// the held notices of disconnected watches.
 func (s *Store) MonitorWatches(ctx context.Context, now time.Time, set HealthSettings) (EvidenceReview, error) {
 	if p := set.problem(); p != "" {
 		return EvidenceReview{}, fmt.Errorf("monitor watches: %s", p)
@@ -198,9 +212,6 @@ func (s *Store) MonitorWatches(ctx context.Context, now time.Time, set HealthSet
 					return err
 				}
 			}
-		}
-		if r.Released, err = s.releaseWatchNotices(ctx, tx, now); err != nil {
-			return err
 		}
 		r.Cancelled, err = s.cancelWatchNotices(ctx, tx, now)
 		return err
@@ -252,6 +263,7 @@ func (s *Store) monitorWatch(ctx context.Context, tx *sql.Tx, w Watch, c healthC
 		}
 	}
 	rec.setRecent(read.recent)
+	rec.MissingStart, rec.MissingEnd = read.missingStart, read.missingEnd
 	rec.cursor = read.cursor
 	// A watch that an operator enabled while it was degraded gets the
 	// episode's notice now.
@@ -262,13 +274,15 @@ func (s *Store) monitorWatch(ctx context.Context, tx *sql.Tx, w Watch, c healthC
 		return nil
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO watch_health (watch_id, condition, state, recent, since, gap_start, gap_end,
-			gaps, cursor, noticed, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			gaps, missing_start, missing_end, cursor, noticed, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (watch_id, condition) DO UPDATE SET state = excluded.state, recent = excluded.recent,
 			since = excluded.since, gap_start = excluded.gap_start, gap_end = excluded.gap_end, gaps = excluded.gaps,
-			cursor = excluded.cursor, noticed = excluded.noticed, updated_at = excluded.updated_at`,
+			missing_start = excluded.missing_start, missing_end = excluded.missing_end, cursor = excluded.cursor,
+			noticed = excluded.noticed, updated_at = excluded.updated_at`,
 		rec.WatchID, rec.Condition, rec.State, rec.recent, optionalTimeText(rec.Since), optionalTimeText(rec.GapStart),
-		optionalTimeText(rec.GapEnd), rec.Gaps, rec.cursor, rec.Noticed, formatTime(now)); err != nil {
+		optionalTimeText(rec.GapEnd), rec.Gaps, optionalTimeText(rec.MissingStart), optionalTimeText(rec.MissingEnd),
+		rec.cursor, rec.Noticed, formatTime(now)); err != nil {
 		return fmt.Errorf("record the evidence of %s: %w", w.WatchID(), err)
 	}
 	return nil
@@ -307,10 +321,11 @@ func (s *Store) respondToEvidence(ctx context.Context, tx *sql.Tx, w Watch, rec 
 func evidenceRecord(ctx context.Context, q querier, watchID int64, condition string) (EvidenceRecord, bool, error) {
 	rec := EvidenceRecord{WatchID: watchID, Condition: condition, State: EvidenceUnknown}
 	var recent string
-	times := make([]string, 3)
-	err := q.QueryRowContext(ctx, `SELECT state, recent, since, gap_start, gap_end, gaps, cursor, noticed FROM watch_health
+	times := make([]string, 5)
+	err := q.QueryRowContext(ctx, `SELECT state, recent, since, gap_start, gap_end, gaps, missing_start, missing_end, cursor,
+			noticed FROM watch_health
 		WHERE watch_id = ? AND condition = ?`, watchID, condition).Scan(&rec.State, &recent, &times[0], &times[1], &times[2],
-		&rec.Gaps, &rec.cursor, &rec.Noticed)
+		&rec.Gaps, &times[3], &times[4], &rec.cursor, &rec.Noticed)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return rec, false, nil
@@ -318,7 +333,7 @@ func evidenceRecord(ctx context.Context, q querier, watchID int64, condition str
 		return EvidenceRecord{}, false, fmt.Errorf("read the evidence of %s: %w", WatchID(watchID), err)
 	}
 	rec.setRecent(recent)
-	for i, to := range []*time.Time{&rec.Since, &rec.GapStart, &rec.GapEnd} {
+	for i, to := range []*time.Time{&rec.Since, &rec.GapStart, &rec.GapEnd, &rec.MissingStart, &rec.MissingEnd} {
 		if times[i] == "" {
 			continue
 		}
@@ -328,6 +343,10 @@ func evidenceRecord(ctx context.Context, q querier, watchID int64, condition str
 	}
 	return rec, true, nil
 }
+
+// needsCallerIdentity reports whether w matches only one credential. A
+// route-only watch matches any caller.
+func needsCallerIdentity(w Watch) bool { return !w.Rule.RouteOnly() }
 
 // startCallerIdentity starts before the latest Window successful
 // completions of the watch's operation, so a watch whose logs already lack
@@ -355,9 +374,11 @@ func startCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, set HealthSet
 // operation after the cursor into the window. A watch that names a
 // credential is degraded once DegradedMissing completions of the window
 // lack caller identity, and recovers only once RecoveredMissing or fewer
-// lack it, whichever credential the others name.
+// lack it, whichever credential the others name. Its gap opens at the first
+// completion of the window without caller identity, and it closes when the
+// window holds none again.
 func readCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, rec EvidenceRecord, set HealthSettings) (evidenceRead, error) {
-	out := evidenceRead{recent: rec.recent, cursor: rec.cursor}
+	out := evidenceRead{recent: rec.recent, missingStart: rec.MissingStart, missingEnd: rec.MissingEnd, cursor: rec.cursor}
 	var latest int64
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM observations`).Scan(&latest); err != nil {
 		return evidenceRead{}, fmt.Errorf("read the latest observation: %w", err)
@@ -370,7 +391,8 @@ func readCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, rec EvidenceRe
 		return evidenceRead{}, fmt.Errorf("read the completions of %s: %w", w.WatchID(), err)
 	}
 	defer rows.Close()
-	state, read := rec.State, 0
+	needed := needsCallerIdentity(w)
+	state, read, open := rec.State, 0, rec.Missing > 0
 	for rows.Next() {
 		var (
 			completed string
@@ -391,7 +413,7 @@ func readCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, rec EvidenceRe
 		missing := strings.Count(out.recent, "1")
 		next := EvidenceOK
 		switch {
-		case w.Rule.RouteOnly():
+		case !needed:
 		case state == EvidenceDegraded:
 			if missing > set.RecoveredMissing {
 				next = EvidenceDegraded
@@ -399,15 +421,25 @@ func readCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, rec EvidenceRe
 		case missing >= set.DegradedMissing:
 			next = EvidenceDegraded
 		}
-		if next == state {
+		gapChanged := needed && open != (missing > 0)
+		if next == state && !gapChanged {
 			continue
 		}
 		at, err := parseTime(completed)
 		if err != nil {
 			return evidenceRead{}, err
 		}
-		out.steps = append(out.steps, evidenceStep{state: next, missing: missing, window: len(out.recent), since: at})
-		state = next
+		if gapChanged {
+			if open = missing > 0; open {
+				out.missingStart, out.missingEnd = at, time.Time{}
+			} else {
+				out.missingEnd = at
+			}
+		}
+		if next != state {
+			out.steps = append(out.steps, evidenceStep{state: next, missing: missing, window: len(out.recent), since: at})
+			state = next
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return evidenceRead{}, fmt.Errorf("read the completions of %s: %w", w.WatchID(), err)
@@ -432,16 +464,35 @@ type WatchEvidence struct {
 	HeldNotices int
 }
 
-// State returns the worst state of the records: degraded before unknown
-// before ok.
+// StateOf returns the state that r shows for the watch: its stored state,
+// or EvidenceGap when the watch needs the evidence, r is ok and its window
+// holds a completion that lacks it.
+func (e WatchEvidence) StateOf(r EvidenceRecord) EvidenceState {
+	if r.State != EvidenceOK || r.Missing == 0 {
+		return r.State
+	}
+	for _, c := range healthConditions {
+		if c.code == r.Condition && c.needed(e.Watch) {
+			return EvidenceGap
+		}
+	}
+	return r.State
+}
+
+// State returns the worst state that the records show: degraded before
+// gap before unknown before ok.
 func (e WatchEvidence) State() EvidenceState {
 	state := EvidenceOK
 	for _, r := range e.Records {
-		switch {
-		case r.State == EvidenceDegraded:
+		switch e.StateOf(r) {
+		case EvidenceDegraded:
 			return EvidenceDegraded
-		case r.State == EvidenceUnknown:
-			state = EvidenceUnknown
+		case EvidenceGap:
+			state = EvidenceGap
+		case EvidenceUnknown:
+			if state == EvidenceOK {
+				state = EvidenceUnknown
+			}
 		}
 	}
 	return state
@@ -548,40 +599,12 @@ func (s *Store) queueWatchNotice(ctx context.Context, tx *sql.Tx, w Watch, n Wat
 // heldWatchNoticeSQL matches a notice about one watch that the outbox
 // holds, as it holds the watch's pages: it carries no approval, or one
 // that is not the watch's current page approval, or the watch does not
-// page. It is part of heldDeliverySQL.
+// page. It stays private until an operator releases it, as a held page
+// does, because it names the operation and counts from before the
+// approval. It is part of heldDeliverySQL.
 const heldWatchNoticeSQL = `(deliveries.kind = 'notice' AND deliveries.watch_id IS NOT NULL AND EXISTS (SELECT 1 FROM watches w
 	WHERE w.id = deliveries.watch_id AND (deliveries.approved_version = '' OR deliveries.approved_version <> w.approved_version
 		OR ` + heldWatchSQL + `)))`
-
-// releaseWatchNotices gives each held notice of a connected watch the
-// watch's new page approval, once the watch pages again. A notice holds no
-// case data, and it tells the newly approved recipients what they missed,
-// so it needs no release by an operator. It returns how many it released.
-func (s *Store) releaseWatchNotices(ctx context.Context, tx *sql.Tx, now time.Time) (int, error) {
-	held, err := s.queryDeliveries(ctx, tx, `SELECT `+deliveryColumns+` FROM deliveries
-		WHERE status = 'pending' AND `+heldDeliverySQL+` AND watch_id IN (SELECT w.id FROM watches w
-			WHERE w.disconnected_at = '' AND w.approved_version <> '' AND NOT `+heldWatchSQL+`)
-		ORDER BY id`)
-	if err != nil {
-		return 0, err
-	}
-	for _, d := range held {
-		var watchID int64
-		if err := tx.QueryRowContext(ctx, `UPDATE deliveries SET
-				approved_route = (SELECT approved_route FROM watches WHERE id = deliveries.watch_id),
-				approved_version = (SELECT approved_version FROM watches WHERE id = deliveries.watch_id),
-				next_try = ?, updated_at = ?
-			WHERE id = ? RETURNING watch_id`,
-			formatTime(now), formatTime(now), d.ID).Scan(&watchID); err != nil {
-			return 0, fmt.Errorf("release notice %s: %w", d.Key(), err)
-		}
-		if err := appendAudit(ctx, tx, now, AuditDeliveryReleased, d.Key(),
-			"released under the current approval of "+WatchID(watchID)); err != nil {
-			return 0, err
-		}
-	}
-	return len(held), nil
-}
 
 // cancelWatchNotices cancels the held notices of disconnected watches, as
 // a disconnect cancels their held pages. It returns how many it cancelled.

@@ -332,9 +332,6 @@ func (s *Store) HoldDelivery(ctx context.Context, d Delivery, code string, now t
 			return err
 		}
 		waits := "it stays private until an operator releases it under a new approval of " + WatchID(watchID)
-		if d.Kind == KindNotice {
-			waits = "it waits until a new approval of " + WatchID(watchID) + " sends it on to the newly approved recipients"
-		}
 		if err := appendAudit(ctx, tx, now, AuditDeliveryResult, d.Key(), fmt.Sprintf(
 			"held: the notifier refused the approved recipients with %s, attempt not counted; %s", code, waits)); err != nil {
 			return err

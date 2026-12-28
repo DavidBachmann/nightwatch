@@ -104,15 +104,20 @@ type DeliveryWarning struct {
 	// held_backlog.
 	Code string `json:"code"`
 	Text string `json:"text"`
-	// HeldPages and HeldCaseFiles count the pages and case files that wait,
-	// private, for an operator.
+	// HeldPages, HeldCaseFiles and HeldNotices count the pages, case files
+	// and evidence notices that wait, private, for an operator. An evidence
+	// notice names the operation and counts of requests without caller
+	// identity.
 	HeldPages     int `json:"held_pages"`
 	HeldCaseFiles int `json:"held_case_files"`
-	// PageRelease and CaseFileRelease say where a release sends the held
-	// pages and case files. Each is null while none of its kind waits or no
-	// current approval covers them, so a release leaves them held.
+	HeldNotices   int `json:"held_notices"`
+	// PageRelease, CaseFileRelease and NoticeRelease say where a release
+	// sends the held pages, case files and evidence notices. Each is null
+	// while none of its kind waits or no current approval covers them, so a
+	// release leaves them held. Evidence notices go under the page approval.
 	PageRelease     *ReleaseTarget `json:"page_release"`
 	CaseFileRelease *ReleaseTarget `json:"case_file_release"`
+	NoticeRelease   *ReleaseTarget `json:"notice_release"`
 }
 
 // ReleaseTarget is where a release sends held deliveries of one kind: the
@@ -122,17 +127,25 @@ type ReleaseTarget struct {
 	TestPage int64  `json:"test_page_id"`
 }
 
-// releaseTargets returns where a release sends w's held pages and case
-// files, or nil for each kind that none waits of or that a release leaves
-// held.
-func releaseTargets(w cases.Watch, heldPages, heldCaseFiles int) (pages, caseFiles *ReleaseTarget) {
-	if route := w.PageReleaseRoute(); route != "" && heldPages > 0 {
-		pages = &ReleaseTarget{Route: route, TestPage: w.EnabledTestPageID}
+// heldCounts counts what of a watch waits, private, for an operator.
+type heldCounts struct{ pages, caseFiles, notices int }
+
+// releaseTargets returns where a release sends w's held pages, case files
+// and evidence notices, or nil for each kind that none waits of or that a
+// release leaves held.
+func releaseTargets(w cases.Watch, held heldCounts) (pages, caseFiles, notices *ReleaseTarget) {
+	if route := w.PageReleaseRoute(); route != "" {
+		if held.pages > 0 {
+			pages = &ReleaseTarget{Route: route, TestPage: w.EnabledTestPageID}
+		}
+		if held.notices > 0 {
+			notices = &ReleaseTarget{Route: route, TestPage: w.EnabledTestPageID}
+		}
 	}
-	if route := w.CaseFileReleaseRoute(); route != "" && heldCaseFiles > 0 {
+	if route := w.CaseFileReleaseRoute(); route != "" && held.caseFiles > 0 {
 		caseFiles = &ReleaseTarget{Route: route, TestPage: w.FilesTestPageID}
 	}
-	return pages, caseFiles
+	return pages, caseFiles, notices
 }
 
 var warningReasons = map[string]string{
@@ -145,12 +158,13 @@ var warningReasons = map[string]string{
 		"so they stay private.",
 	cases.WarningCaseFilesRefused: "The Resend recipients changed after the case-file test page, so the case files " +
 		"of this watch stay private.",
-	cases.WarningHeldBacklog: "Pages and case files that Watchman queued before the watch's current approval stay private.",
+	cases.WarningHeldBacklog: "Pages, case files and evidence notices that Watchman queued before the watch's current approval " +
+		"stay private.",
 }
 
-// deliveryWarning returns the fixed warning of w's code with the held pages
-// and case files, or nil for "".
-func deliveryWarning(w cases.Watch, code string, pages, caseFiles int) *DeliveryWarning {
+// deliveryWarning returns the fixed warning of w's code with what is held,
+// or nil for "".
+func deliveryWarning(w cases.Watch, code string, held heldCounts) *DeliveryWarning {
 	if code == "" {
 		return nil
 	}
@@ -171,38 +185,44 @@ func deliveryWarning(w cases.Watch, code string, pages, caseFiles int) *Delivery
 	default:
 		next = fmt.Sprintf("Send a new test page with nightwatch watch test %s, then enable the watch again with "+
 			"nightwatch watch enable %s.", id, id)
-		if pages+caseFiles > 0 {
+		if held.pages+held.caseFiles+held.notices > 0 {
 			next += " Enabling asks whether the waiting ones go to the new recipients too."
 		}
 	}
 	if !w.Connected() {
 		next = "The watch is disconnected, so Watchman cancels what waits."
 	}
-	held := heldText(pages, caseFiles)
+	waiting := heldText(held)
 	if code == cases.WarningHeldBacklog {
-		reason, held = held, reason
+		reason, waiting = waiting, reason
 	}
-	dw := &DeliveryWarning{Code: code, HeldPages: pages, HeldCaseFiles: caseFiles, Text: reason + " " + held + " " + next}
+	dw := &DeliveryWarning{Code: code, HeldPages: held.pages, HeldCaseFiles: held.caseFiles, HeldNotices: held.notices,
+		Text: reason + " " + waiting + " " + next}
 	if w.Connected() {
-		dw.PageRelease, dw.CaseFileRelease = releaseTargets(w, pages, caseFiles)
+		dw.PageRelease, dw.CaseFileRelease, dw.NoticeRelease = releaseTargets(w, held)
 	}
 	return dw
 }
 
 // heldText says what waits in the outbox.
-func heldText(pages, caseFiles int) string {
+func heldText(held heldCounts) string {
 	var parts []string
-	if pages > 0 {
-		parts = append(parts, countText(pages, "page", "pages"))
+	if held.pages > 0 {
+		parts = append(parts, countText(held.pages, "page", "pages"))
 	}
-	if caseFiles > 0 {
-		parts = append(parts, countText(caseFiles, "case file", "case files"))
+	if held.caseFiles > 0 {
+		parts = append(parts, countText(held.caseFiles, "case file", "case files"))
+	}
+	if held.notices > 0 {
+		parts = append(parts, countText(held.notices, "evidence notice", "evidence notices"))
 	}
 	switch {
 	case len(parts) == 0:
 		return "New pages of this watch wait in the outbox."
-	case pages+caseFiles == 1:
+	case held.pages+held.caseFiles+held.notices == 1:
 		return parts[0] + " waits in the outbox."
+	case len(parts) == 3:
+		return parts[0] + ", " + parts[1] + " and " + parts[2] + " wait in the outbox."
 	}
 	return strings.Join(parts, " and ") + " wait in the outbox."
 }
@@ -260,7 +280,7 @@ func watchView(w cases.Watch) WatchView {
 		ApprovedRoute:    w.ApprovedRoute,
 		RecipientVersion: w.ApprovedVersion,
 		CaseFileVersion:  w.FilesVersion,
-		DeliveryWarning:  deliveryWarning(w, w.DeliveryWarning(), w.HeldPages, w.HeldCaseFiles),
+		DeliveryWarning:  deliveryWarning(w, w.DeliveryWarning(), heldCounts{w.HeldPages, w.HeldCaseFiles, w.HeldNotices}),
 	}
 	if c := w.OpenCase; c != nil {
 		ref := watchCaseRef(*c)
@@ -490,9 +510,9 @@ func (w *Watchman) checkWatchRoute(rw http.ResponseWriter, rule detect.Watch) bo
 // watchActionRequest is the body of a watch action. Mode is for a mode
 // change. Route is for a test page: "" for the primary route, or slack or
 // resend. Release is for an enabling or a case-file approval: true sends
-// what the new approval covers of the held pages and case files on under
-// it, and false keeps them private. Pages and CaseFiles are for a release
-// and name the kinds that it sends.
+// what the new approval covers of the held pages, case files and evidence
+// notices on under it, and false keeps them private. Pages, CaseFiles and
+// Notices are for a release and name the kinds that it sends.
 type watchActionRequest struct {
 	Actor     string `json:"actor"`
 	Mode      string `json:"mode"`
@@ -500,6 +520,7 @@ type watchActionRequest struct {
 	Release   bool   `json:"release"`
 	Pages     bool   `json:"pages"`
 	CaseFiles bool   `json:"case_files"`
+	Notices   bool   `json:"notices"`
 }
 
 // readWatchAction reads the watch ID from the path and the optional body.
@@ -567,8 +588,8 @@ type WatchReceipt struct {
 	// TestPage is the accepted test page that allowed enabling or approved
 	// case files.
 	TestPage *TestPageResponse `json:"test_page,omitempty"`
-	// Released counts the held pages and case files that this action sent
-	// on under the current approvals.
+	// Released counts the held pages, case files and evidence notices that
+	// this action sent on under the current approvals.
 	Released int `json:"released"`
 	// Cancelled counts the held pages and case files that a disconnect
 	// cancelled, because no approval can release them any more.
@@ -755,17 +776,18 @@ func (w *Watchman) handleWatchRelease(rw http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !req.Pages && !req.CaseFiles {
-		writeError(rw, http.StatusUnprocessableEntity, "a release names pages, case_files or both")
+	if !req.Pages && !req.CaseFiles && !req.Notices {
+		writeError(rw, http.StatusUnprocessableEntity, "a release names pages, case_files, notices or a mix of them")
 		return
 	}
 	now := w.clock.Now()
-	c, err := w.store.ReleaseHeld(r.Context(), id, cases.ReleaseKinds{Pages: req.Pages, CaseFiles: req.CaseFiles}, req.Actor, now)
+	kinds := cases.ReleaseKinds{Pages: req.Pages, CaseFiles: req.CaseFiles, Notices: req.Notices}
+	c, err := w.store.ReleaseHeld(r.Context(), id, kinds, req.Actor, now)
 	if !w.watchError(rw, id, err) {
 		return
 	}
 	w.log.Info("watch held deliveries released", "watch_id", c.Watch.WatchID(), "pages", req.Pages,
-		"case_files", req.CaseFiles, "released", c.Released, "actor", req.Actor)
+		"case_files", req.CaseFiles, "notices", req.Notices, "released", c.Released, "actor", req.Actor)
 	writeJSON(rw, http.StatusOK, watchReceipt(c, req.Actor, now))
 }
 

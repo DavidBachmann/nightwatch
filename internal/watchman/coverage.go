@@ -245,7 +245,7 @@ func (w *Watchman) coverage(ctx context.Context) (CoverageResponse, error) {
 		return CoverageResponse{}, err
 	}
 	for _, wa := range watches {
-		if dw := deliveryWarning(wa, wa.DeliveryWarning(), wa.PendingPages, wa.PendingCaseFiles); dw != nil {
+		if dw := deliveryWarning(wa, wa.DeliveryWarning(), heldCounts{wa.PendingPages, wa.PendingCaseFiles, wa.HeldNotices}); dw != nil {
 			resp.DeliveryWarnings = append(resp.DeliveryWarnings, WatchDeliveryWarning{WatchID: wa.WatchID(), DeliveryWarning: *dw})
 		}
 	}
