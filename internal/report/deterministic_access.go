@@ -133,7 +133,7 @@ func (b accessBuilder) observations() []Observation {
 		default:
 			add(l.EvidenceID, "The case's request has no verified link to a job, because %s.", linkGapReason(l.Links[0].Status))
 		}
-		add(f.Challenge, "A later job_activity call found that the link of the case's request no longer holds, so the job's activity was withheld.")
+		add(f.Challenge, "A later check found that the link of the case's request no longer holds.")
 		for _, ref := range f.LinkedJobRefs() {
 			j, ok := f.Jobs[ref]
 			switch {

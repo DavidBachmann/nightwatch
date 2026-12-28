@@ -45,7 +45,7 @@
 <pre>{{.Text}}</pre>
 {{end}}{{with .Report}}<h2>Report</h2>
 <p>{{clip .Summary}}</p>
-<p class="muted">Assessment {{.Assessment}}{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. Attribution: {{.Attribution.MatchedRequests}} requests matched approved jobs, {{.Attribution.UnmatchedRequests}} did not, scheduler coverage {{.Attribution.Coverage}}. Written by: {{.Source}}.</p>
+{{if $.Access}}<p class="muted">Assessment {{.Assessment}}. {{$.Access.LinkText}} Written by: {{.Source}}.</p>{{else}}<p class="muted">Assessment {{.Assessment}}{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. Attribution: {{.Attribution.MatchedRequests}} requests matched approved jobs, {{.Attribution.UnmatchedRequests}} did not, scheduler coverage {{.Attribution.Coverage}}. Written by: {{.Source}}.</p>{{end}}
 {{if $.Confidence}}<p class="muted">Confidence: {{confidenceNote}} {{join $.ConfidenceReasons " "}}</p>
 {{end}}<h3>Observations</h3>
 <ul>

@@ -355,9 +355,13 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 
 	if r := v.Report; r != nil {
 		p("\n## Report\n\nSummary: %s\n\n", mdClip(r.Summary))
-		p("Assessment %s%s. Attribution: %d requests matched approved jobs, %d did not, scheduler coverage %s. Written by: %s.\n\n",
-			md(string(r.Assessment)), confidenceClause(v.Confidence), r.Attribution.MatchedRequests, r.Attribution.UnmatchedRequests,
-			md(string(r.Attribution.Coverage)), md(string(r.Source)))
+		if a := v.Access; a != nil {
+			p("Assessment %s. %s Written by: %s.\n\n", md(string(r.Assessment)), md(a.LinkText()), md(string(r.Source)))
+		} else {
+			p("Assessment %s%s. Attribution: %d requests matched approved jobs, %d did not, scheduler coverage %s. Written by: %s.\n\n",
+				md(string(r.Assessment)), confidenceClause(v.Confidence), r.Attribution.MatchedRequests, r.Attribution.UnmatchedRequests,
+				md(string(r.Attribution.Coverage)), md(string(r.Source)))
+		}
 		if v.Confidence != "" {
 			p("Confidence: %s %s\n\n", confidenceNote, md(strings.Join(v.ConfidenceReasons, " ")))
 		}
@@ -539,6 +543,9 @@ func RenderTerminal(w io.Writer, v CaseView) {
 	}
 	if v.Assessment != "" {
 		block("Assessment", v.Assessment+confidenceClause(v.Confidence))
+	}
+	if a := v.Access; a != nil {
+		block("Link", a.LinkText())
 	}
 	if v.Confidence != "" {
 		block("Confidence", confidenceNote+" "+strings.Join(v.ConfidenceReasons, " "))

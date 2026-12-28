@@ -39,6 +39,7 @@ const (
 	envReceipts         = "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"
 	envScheduler        = "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN"
 	envSchedulerPublic  = "NIGHTWATCH_SCHEDULER_PUBLIC_KEY"
+	envGateway          = "NIGHTWATCH_EVIDENCE_GATEWAY_TOKEN"
 )
 
 const (
@@ -62,6 +63,7 @@ type secrets struct {
 	evidenceWatchman string
 	receipts         string
 	scheduler        string
+	gateway          string
 	operator         string
 	sprites          string
 	grantKey         string
@@ -76,6 +78,7 @@ func newSecrets() (secrets, error) {
 		evidenceWatchman: token(),
 		receipts:         token(),
 		scheduler:        token(),
+		gateway:          token(),
 		operator:         token(),
 		sprites:          token(),
 		grantKey:         base64.StdEncoding.EncodeToString(randomBytes(32)),
@@ -187,7 +190,11 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		Credentials: []evidence.Credential{{
 			CredentialRef: credentialRef, ExpectedPerMinute: baselinePerMin,
 			ExpectedRegions: []string{homeRegion}, DatasetScope: datasetScope,
+		}, {
+			CredentialRef: workerCredential, ExpectedPerMinute: workerPerMin, ExpectedRegions: []string{homeRegion}, DatasetScope: workerScope,
 		}},
+		Installation:   installationName,
+		Gateway:        evidence.Gateway{TokenEnv: envGateway, Token: sec.gateway},
 		ReceiptSources: []evidence.ReceiptSource{{Name: receiptSource, TokenEnv: envReceipts, Token: sec.receipts}},
 		Scheduler: evidence.Scheduler{
 			TokenEnv: envScheduler, PublicKeyEnv: envSchedulerPublic, Token: sec.scheduler,
@@ -212,6 +219,9 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		Baselines: []config.Baseline{{
 			Service: service, Environment: environment, IntegrationRef: integrationRef, CredentialRef: credentialRef,
 			ExpectedPerMinute: baselinePerMin, ExpectedRegions: []string{homeRegion},
+		}, {
+			Service: workerService, Environment: environment, IntegrationRef: workerIntegration, CredentialRef: workerCredential,
+			ExpectedPerMinute: workerPerMin, ExpectedRegions: []string{homeRegion},
 		}},
 		Notifier: config.Notifier{
 			URL: url(notifierLn), TokenEnv: envSprites, Destination: "primary", CaseLinkBase: caseLinkBase,

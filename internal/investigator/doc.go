@@ -20,7 +20,8 @@
 //     the job with job_activity, which checks the link again; without a
 //     link, or after the link changed, it looks at the credential's other
 //     uses with compare_activity. The report must pass report.ValidateAccess,
-//     with one repair round. Watchman does not send this recipe yet.
+//     with one repair round. Watchman sends it for a case that names exactly
+//     one request.
 //
 // Facts come from report.BuildFacts, the same function Watchman uses. A
 // result for a window other than the signal window stays citable, but it is

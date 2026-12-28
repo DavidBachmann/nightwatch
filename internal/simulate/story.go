@@ -31,6 +31,10 @@ func scenarioTitle(s Scenario) string {
 		return "the approved backfill, with its receipt late"
 	case LateReceiptRulesOnly:
 		return "the late backfill receipt, with the fixed rule alone"
+	case UploadWorker:
+		return "what did the upload worker do? one guest read, linked to upload 2"
+	case UploadWorkerUnlinked:
+		return "the same guest read, without the gateway record"
 	}
 	return "a crawl that no approved job explains"
 }
@@ -78,7 +82,11 @@ type entry struct {
 // it, and the case-closed email.
 func writeStory(w io.Writer, cfg Config, r RunResult) {
 	fmt.Fprintf(w, "== %s: %s ==\n%s\n\n", r.Scenario, scenarioTitle(r.Scenario), modelLine(cfg, r.Scenario))
-	if !r.minute.IsZero() {
+	switch {
+	case r.minute.IsZero():
+	case accessScenario(r.Scenario):
+		writeAccessTraffic(w, r)
+	default:
 		writeTraffic(w, cfg, r)
 	}
 
@@ -124,7 +132,11 @@ func writeStory(w io.Writer, cfg Config, r RunResult) {
 			fmt.Fprintln(w, strings.TrimRight(stamp+l, " "))
 		}
 	}
-	fmt.Fprintf(w, "\n%s\n%s\n", pageLine(r), ruleLine(r))
+	rule := ruleLine(r)
+	if accessScenario(r.Scenario) {
+		rule = "Rule versus Watchman: no fixed rule decides an access case. An access report never explains the access away, so the page always goes out."
+	}
+	fmt.Fprintf(w, "\n%s\n%s\n", pageLine(r), rule)
 	if r.Error != "" {
 		fmt.Fprintf(w, "\nThe run did not finish: %s\n", printable(r.Error))
 	}
@@ -270,8 +282,15 @@ func reportLines(cfg Config, r RunResult, verification string) []string {
 	}
 	field("Assessment", string(rep.Assessment))
 	field("Summary", rep.Summary)
-	field("Attribution", fmt.Sprintf("%s requests matched approved jobs, %s did not, scheduler coverage %s",
-		count(rep.Attribution.MatchedRequests), count(rep.Attribution.UnmatchedRequests), rep.Attribution.Coverage))
+	if a := r.view.Access; a != nil {
+		field("Link", a.LinkText())
+		if r.LinkCheck != "" {
+			field("Link check", "Watchman's own link check found the request "+r.LinkCheck+" to the same job.")
+		}
+	} else {
+		field("Attribution", fmt.Sprintf("%s requests matched approved jobs, %s did not, scheduler coverage %s",
+			count(rep.Attribution.MatchedRequests), count(rep.Attribution.UnmatchedRequests), rep.Attribution.Coverage))
+	}
 	field("Recommendation", string(rep.RecommendedAction.Type))
 	field("Usage", fmt.Sprintf("%s, %s, $%.4f", plural(r.ModelCalls, "model call"), plural(r.ToolCalls, "tool call"), r.CostUSD))
 	return lines

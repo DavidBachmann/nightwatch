@@ -13,6 +13,9 @@ import (
 const (
 	ToolLinkRequest = "link_request"
 	ToolJobActivity = "job_activity"
+	// ToolLinkCheck is Watchman's own link check. The investigator never
+	// calls it.
+	ToolLinkCheck = "link_check"
 )
 
 // The assessments of an access report. Neither explains an access away, so
@@ -111,9 +114,10 @@ type AccessFacts struct {
 	// Nil means there is none, and then the case's request has no known
 	// link.
 	Link *Link
-	// Challenge is the evidence ID of a job_activity result after Link that
-	// withheld a job, because the link of the case's request changed. Then
-	// Link no longer holds.
+	// Challenge is the evidence ID of a result after Link that found the
+	// link of the case's request changed: a job_activity result that
+	// withheld the job, or Watchman's link check that no longer finds the
+	// same job. Then Link no longer holds.
 	Challenge string
 	// Jobs holds the latest usable job_activity result for each job ref.
 	Jobs map[string]JobActivity
@@ -172,7 +176,21 @@ func BuildAccessFacts(signal Signal, items []EvidenceItem) AccessFacts {
 	}
 	bestLink, bestChallenge := 0, 0
 	bestJob := map[string]int{}
+	type linkCheck struct {
+		n      int
+		holds  bool
+		jobRef string
+	}
+	var checks []linkCheck
 	for _, it := range items {
+		if it.Tool == ToolLinkCheck && evidenceIDPattern.MatchString(it.EvidenceID) {
+			var d struct {
+				LinkStatus string `json:"link_status"`
+				JobRef     string `json:"job_ref"`
+			}
+			holds := it.Status == "ok" && json.Unmarshal(it.Data, &d) == nil && d.LinkStatus == LinkLinked
+			checks = append(checks, linkCheck{n: evidenceNumber(it.EvidenceID), holds: holds, jobRef: d.JobRef})
+		}
 		if it.Tool == ToolJobActivity && it.Status == "missing" && withheldCode(it.ErrorCode) && evidenceIDPattern.MatchString(it.EvidenceID) {
 			bestChallenge = max(bestChallenge, evidenceNumber(it.EvidenceID))
 		}
@@ -197,6 +215,13 @@ func BuildAccessFacts(signal Signal, items []EvidenceItem) AccessFacts {
 				continue
 			}
 			f.Jobs[j.JobRef], bestJob[j.JobRef] = j, n
+		}
+	}
+	if jobs, _ := f.linkedJobs(); f.Link != nil {
+		for _, c := range checks {
+			if c.n > bestLink && (!c.holds || !slices.Contains(jobs, c.jobRef)) {
+				bestChallenge = max(bestChallenge, c.n)
+			}
 		}
 	}
 	if f.Link != nil && bestChallenge > bestLink {

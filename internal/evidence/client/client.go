@@ -254,6 +254,48 @@ func (c *Client) CheckRequests(ctx context.Context, caseID string, rc RequestChe
 	return out, nil
 }
 
+// LinkCheck is the body of POST /v1/cases/{case_id}/link-check: the window
+// of the case signal whose request the service links again. The request
+// and its operation come from the stored signal, never from the caller.
+type LinkCheck struct {
+	WindowStart time.Time `json:"window_start"`
+	WindowEnd   time.Time `json:"window_end"`
+}
+
+// LinkCheckResult is the service's answer to a link check. Status is ok or
+// missing, with ErrorCode set for missing. LinkStatus is linked or a gap
+// code. Job, Request and Operation are the real values, which only
+// Watchman's token gets; Job is empty unless the request is linked.
+type LinkCheckResult struct {
+	EvidenceID string `json:"evidence_id"`
+	Status     string `json:"status"`
+	ErrorCode  string `json:"error_code"`
+	Data       struct {
+		LinkStatus string `json:"link_status"`
+		JobRef     string `json:"job_ref"`
+	} `json:"data"`
+	Request   string `json:"request"`
+	Operation string `json:"operation"`
+	Job       string `json:"job"`
+}
+
+// CheckLink asks the service to decide the link of the case's request again
+// now. Only Watchman's token may call it.
+func (c *Client) CheckLink(ctx context.Context, caseID string, lc LinkCheck) (LinkCheckResult, error) {
+	if err := checkCaseID(caseID); err != nil {
+		return LinkCheckResult{}, err
+	}
+	body, err := json.Marshal(lc)
+	if err != nil {
+		return LinkCheckResult{}, fmt.Errorf("evidence client: encode link check: %w", err)
+	}
+	var out LinkCheckResult
+	if err := c.call(ctx, http.MethodPost, "/v1/cases/"+caseID+"/link-check", body, &out); err != nil {
+		return LinkCheckResult{}, err
+	}
+	return out, nil
+}
+
 // OperatorEvidence is one evidence row as Watchman sees it: the strict
 // projection that the investigator got and the operator projection beside
 // it.

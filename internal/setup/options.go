@@ -215,13 +215,16 @@ func appRoles(demo bool) []string {
 	return []string{"watchman", "evidence"}
 }
 
-// deployRoles are the apps with a long-running Machine. The crawl app only
-// runs short-lived Machines from the demo app's image.
+// deployRoles are the apps with a long-running Machine, in deploy order. The
+// crawl app only runs short-lived Machines from the demo app's image. The
+// evidence service deploys before Watchman: it refuses unknown signal
+// fields, so an old evidence service would refuse the fields that a new
+// Watchman sends, while a new evidence service accepts an old Watchman.
 func deployRoles(demo bool) []string {
 	if demo {
-		return []string{"watchman", "evidence", "demo", "demo-sync"}
+		return []string{"evidence", "watchman", "demo", "demo-sync"}
 	}
-	return []string{"watchman", "evidence"}
+	return []string{"evidence", "watchman"}
 }
 
 // spriteRole is one Nightwatch Sprite.

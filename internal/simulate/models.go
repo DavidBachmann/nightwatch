@@ -79,12 +79,16 @@ func (scripted) Complete(_ context.Context, req model.Request) (model.Response, 
 	refuse := func(msg string) (model.Response, error) {
 		return model.Response{}, &model.Error{Kind: model.ErrRejected, Provider: scriptedModelID, Message: msg}
 	}
-	if !slices.ContainsFunc(req.Tools, func(t model.Tool) bool { return t.Name == toolSubmitReport }) {
-		return refuse("the scripted investigator plays only the expert recipe")
+	access := slices.ContainsFunc(req.Tools, func(t model.Tool) bool { return t.Name == toolSubmitAccessReport })
+	if !access && !slices.ContainsFunc(req.Tools, func(t model.Tool) bool { return t.Name == toolSubmitReport }) {
+		return refuse("the scripted investigator plays only the expert recipes")
 	}
 	c, err := readConversation(req.Messages)
 	if err != nil {
 		return refuse(err.Error())
+	}
+	if access {
+		return c.nextAccessStep()
 	}
 	window := windowArgs{Start: c.signal.WindowStart.UTC(), End: c.signal.WindowEnd.UTC()}
 	switch {
@@ -161,7 +165,7 @@ func readConversation(msgs []model.Message) (conversation, error) {
 			case model.ToolResult:
 				tc := pending[p.CallID]
 				c.calls = append(c.calls, answered{tool: tc.Name, args: tc.Arguments, content: p.Content, isError: p.IsError})
-				if tc.Name == toolSubmitReport && p.IsError {
+				if (tc.Name == toolSubmitReport || tc.Name == toolSubmitAccessReport) && p.IsError {
 					c.rejected = true
 				}
 			}
@@ -204,6 +208,7 @@ type toolResult struct {
 	Coverage   string          `json:"coverage"`
 	Data       json.RawMessage `json:"data"`
 	Gaps       []string        `json:"gaps"`
+	ErrorCode  string          `json:"error_code"`
 }
 
 // facts decides what the tool results establish, with the rules that the

@@ -97,11 +97,12 @@ func (w *Watchman) checkAtDetection(ctx context.Context, c cases.JobClaim) *case
 func pageDecision(o cases.JobOutcome, rep *report.Report, facts *report.Facts, check cases.SchedulerCheck) cases.PageDecision {
 	release := func(reason string) cases.PageDecision { return cases.PageDecision{Reason: reason} }
 	switch {
-	case o.Verification == cases.Unverified || facts == nil:
+	case o.Verification == cases.Unverified:
 		return release(cases.TriageUnverified)
 	case o.Verification == cases.Rejected:
 		return release(cases.TriageRejected)
-	case rep == nil:
+	case rep == nil || facts == nil:
+		// An access report or a missing report never explains a case.
 		return release(cases.TriageNotExplained)
 	case rep.Source != report.SourceModel:
 		return release(cases.TriageRuleBased)

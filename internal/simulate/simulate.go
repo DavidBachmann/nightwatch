@@ -44,11 +44,17 @@ const (
 	// receipt arrives after the rule's check at detection, and
 	// lateReceiptDelay after detection at the earliest.
 	LateReceiptRulesOnly Scenario = "late-receipt-rules-only"
+	// UploadWorker is one guest read by the thumbnail worker's credential
+	// that gateway and signed job records link to upload 2.
+	UploadWorker Scenario = "upload-worker"
+	// UploadWorkerUnlinked is the same read after the gateway lost its
+	// record of it.
+	UploadWorkerUnlinked Scenario = "upload-worker-unlinked"
 )
 
 // Scenarios returns every scenario in the order they run.
 func Scenarios() []Scenario {
-	return []Scenario{Attack, Control, ModelOff, InvestigatorDown, LateReceipt, LateReceiptRulesOnly}
+	return []Scenario{Attack, Control, ModelOff, InvestigatorDown, LateReceipt, LateReceiptRulesOnly, UploadWorker, UploadWorkerUnlinked}
 }
 
 // ScenarioNames lists the scenario names for a usage text.
@@ -242,10 +248,18 @@ type RunResult struct {
 	// moment the gateway took the case-closed email. Zero means the email did
 	// not arrive.
 	CaseFileSeconds float64 `json:"case_file_seconds"`
-	ModelCalls      int     `json:"model_calls"`
-	ToolCalls       int     `json:"tool_calls"`
-	CostUSD         float64 `json:"cost_usd"`
-	Correct         bool    `json:"correct"`
+	// AccessCalls lists the evidence calls of an access case in order,
+	// LinkCheck is the link status that Watchman's own link check found,
+	// and MissingEvidence the codes that the report lists. PageText is the
+	// text of the first page.
+	AccessCalls     []string `json:"access_calls,omitempty"`
+	LinkCheck       string   `json:"link_check,omitempty"`
+	MissingEvidence []string `json:"missing_evidence,omitempty"`
+	PageText        string   `json:"page_text,omitempty"`
+	ModelCalls      int      `json:"model_calls"`
+	ToolCalls       int      `json:"tool_calls"`
+	CostUSD         float64  `json:"cost_usd"`
+	Correct         bool     `json:"correct"`
 	// Error says why the run did not finish.
 	Error string `json:"error,omitempty"`
 
@@ -279,6 +293,11 @@ type expectation struct {
 	page, finding   bool
 	ruleAtDetection string
 	ruleAtDecision  string
+	// For an access case: the evidence calls in order, the link status of
+	// Watchman's own link check, and a text that the first page holds.
+	calls     []string
+	linkCheck string
+	pageText  string
 }
 
 func expected(s Scenario) expectation {
@@ -300,6 +319,12 @@ func expected(s Scenario) expectation {
 			ruleAtDetection: page, ruleAtDecision: page}
 	case LateReceiptRulesOnly:
 		return expectation{state: "resolved", ruleAtDetection: page, ruleAtDecision: noPage}
+	case UploadWorker:
+		return expectation{assessment: report.AssessmentLinkedAccess, state: "needs_human", page: true, finding: true,
+			calls: []string{report.ToolLinkRequest, report.ToolJobActivity}, linkCheck: report.LinkLinked, pageText: "linked to a job"}
+	case UploadWorkerUnlinked:
+		return expectation{assessment: report.AssessmentUnlinkedAccess, state: "needs_human", page: true, finding: true,
+			calls: []string{report.ToolLinkRequest, report.ToolCompareActivity}, pageText: "Missing evidence: " + report.LinkMissing}
 	}
 	return misuse
 }
@@ -333,7 +358,8 @@ func (e expectation) String() string {
 func (e expectation) met(r RunResult) bool {
 	return r.Error == "" && r.PageCheck && r.Assessment == string(e.assessment) && r.State == e.state &&
 		r.RuleBased() == e.ruleBased && r.Paged == e.page && r.PageFinding == e.finding &&
-		r.RuleAtDetection == e.ruleAtDetection && r.RuleAtDecision == e.ruleAtDecision
+		r.RuleAtDetection == e.ruleAtDetection && r.RuleAtDecision == e.ruleAtDecision &&
+		slices.Equal(r.AccessCalls, e.calls) && r.LinkCheck == e.linkCheck && strings.Contains(r.PageText, e.pageText)
 }
 
 // Run runs each scenario cfg.Repeat times, each time on a fresh
@@ -425,7 +451,11 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	// window closes at once.
 	res.minute = time.Now().UTC().Add(-3 * time.Minute).Truncate(time.Minute)
 	t := newTraffic(res.minute)
-	if err := st.send(ctx, t, s == Control); err != nil {
+	send := func() error { return st.send(ctx, t, s == Control) }
+	if accessScenario(s) {
+		send = func() error { return st.sendAccess(ctx, res.minute, s == UploadWorker) }
+	}
+	if err := send(); err != nil {
 		res.Error = err.Error()
 		close(lateDone)
 		return res
@@ -441,6 +471,9 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		if lateReceipt(s) && len(late) == 0 {
 			return false
 		}
+		if accessScenario(s) {
+			return accessFinished(v)
+		}
 		return finished(v, expected(s))
 	})
 	if err != nil {
@@ -450,6 +483,9 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		res.lateAt = <-late
 	}
 	res.fill(v, st.gateway.emails())
+	if accessScenario(s) {
+		res.fillAccess(v)
+	}
 	// Watchman resolves an explained case itself and sends no email, so
 	// there is nothing left to close.
 	if res.Error != "" || res.State == "resolved" {

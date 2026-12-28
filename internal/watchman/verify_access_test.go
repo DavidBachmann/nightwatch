@@ -534,6 +534,45 @@ func TestAccessCheckRegionExperiment(t *testing.T) {
 	}
 }
 
+// noLinkCheck answers every link check with an error.
+type noLinkCheck struct{ tamperedEvidence }
+
+func (noLinkCheck) CheckLink(context.Context, string, client.LinkCheck) (client.LinkCheckResult, error) {
+	return client.LinkCheckResult{}, errors.New("connection refused")
+}
+
+// TestAccessCheckRunsTheLinkCheck checks a linked report three ways. With
+// the records unchanged, Watchman's own link check finds the cited job and
+// the report stays verified. After a second gateway record moves the read
+// to job 1, the result is unverified, and the rule-based report cites the
+// check. Without an answer from the check, the result is unverified.
+func TestAccessCheckRunsTheLinkCheck(t *testing.T) {
+	a := newAccessEvidence(t, accessLinked)
+	res := a.investigate(nil)
+	c := a.check(t, nil, a.signal(), res)
+	if c.Verification != cases.Verified || c.LinkCheck == "" {
+		t.Fatalf("check with the records unchanged = %+v, want verified with a link check", c)
+	}
+
+	quiet := noLinkCheck{tamperedEvidence{inner: a.ev.WithToken(accessWatchmanToken), edit: func(r []client.OperatorEvidence) []client.OperatorEvidence { return r }}}
+	if c := a.check(t, quiet, a.signal(), res); c.Verification != cases.Unverified || !slices.Equal(c.Problems, []string{problemLinkUnchecked}) || c.Displayed != nil {
+		t.Errorf("check without a link check answer = %+v, want unverified with %s", c, problemLinkUnchecked)
+	}
+
+	a.post("/v1/gateway/records", accessGatewayToken, map[string]any{"records": []any{
+		a.gatewayRecord("req-guest-2", "job-1", "GET /v1/guests/{id}", a.minute.Add(15*time.Second)),
+	}})
+	c = a.check(t, nil, a.signal(), res)
+	if c.Verification != cases.Unverified || !slices.Equal(c.Problems, []string{problemLinkChanged}) || c.Displayed == nil {
+		t.Fatalf("check after the change = %+v, want unverified with %s", c, problemLinkChanged)
+	}
+	d := c.Displayed
+	if d.Source != report.SourceDeterministic || d.Assessment != report.AssessmentUnlinkedAccess ||
+		!slices.Contains(d.MissingEvidence, report.MissingLinkChanged) || !slices.Contains(d.Link.Evidence, c.LinkCheck) {
+		t.Errorf("displayed after the change = %+v, want the rule-based report that cites %s", d, c.LinkCheck)
+	}
+}
+
 // TestAccessFindingWithoutLinkSources runs the case with no gateway and no
 // job records. The finding stays: the signal row names the read, the case
 // needs a person, and the rule-based report investigates the credential.
@@ -570,6 +609,10 @@ func (t tamperedEvidence) Signal(c context.Context, caseID string, s client.Sign
 
 func (t tamperedEvidence) CheckRequests(c context.Context, caseID string, rc client.RequestCheck) (client.RequestCheckResult, error) {
 	return t.inner.CheckRequests(c, caseID, rc)
+}
+
+func (t tamperedEvidence) CheckLink(c context.Context, caseID string, lc client.LinkCheck) (client.LinkCheckResult, error) {
+	return t.inner.CheckLink(c, caseID, lc)
 }
 
 func (t tamperedEvidence) Evidence(c context.Context, caseID string) ([]client.OperatorEvidence, error) {
@@ -653,6 +696,10 @@ func (downEvidence) CheckRequests(context.Context, string, client.RequestCheck) 
 	return client.RequestCheckResult{}, errors.New("connection refused")
 }
 
+func (downEvidence) CheckLink(context.Context, string, client.LinkCheck) (client.LinkCheckResult, error) {
+	return client.LinkCheckResult{}, errors.New("connection refused")
+}
+
 // Watchman's own scheduler check rows sit between the investigator's rows.
 // accessItems must keep each item on its own row and never index past the
 // end.
@@ -662,7 +709,7 @@ func TestAccessItemsSkipCheckRows(t *testing.T) {
 		{CaseID: "NW-50", EvidenceID: "E2", Kind: evidenceKindCheck, Status: "ok"},
 		{CaseID: "NW-50", EvidenceID: "E3", Kind: evidenceKindTool, Tool: report.ToolCompareActivity, Status: "ok", ErrorCode: "window_clamped"},
 	}
-	items := accessItems("NW-50", client.Signal{}, rows)
+	items, _ := accessItems("NW-50", client.Signal{}, rows)
 	if len(items) != 2 {
 		t.Fatalf("items = %d, want 2 (the check row is not an item)", len(items))
 	}

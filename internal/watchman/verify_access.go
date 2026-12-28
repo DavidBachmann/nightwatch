@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
@@ -24,6 +26,16 @@ const (
 	linkJobClockSkew   = 5 * time.Second
 )
 
+// The problems of an access check that are not report fields. Each makes the
+// result unverified.
+const (
+	// problemLinkChanged: Watchman's own link check, after the report, no
+	// longer finds the job of the cited link.
+	problemLinkChanged = "link_changed_after_report"
+	// problemLinkUnchecked: Watchman's own link check got no answer.
+	problemLinkUnchecked = "link_check_unanswered"
+)
+
 // accessCheck is Watchman's verdict on the answer to an access.v1 job.
 type accessCheck struct {
 	// State is always needs_human: neither access assessment explains an
@@ -37,6 +49,8 @@ type accessCheck struct {
 	// when it passed, and the rule-based report otherwise. It is nil when
 	// Watchman could not check the answer.
 	Displayed *report.AccessReport
+	// LinkCheck is the evidence ID of Watchman's own link check, or "".
+	LinkCheck string
 }
 
 // checkAccessResult checks an access.v1 answer against evidence that
@@ -46,9 +60,16 @@ type accessCheck struct {
 // and accepts a link only for that exact request and operation. A row whose
 // strict projection disagrees is never a fact. Then it rechecks the cited
 // IDs, the link, a later withdrawal of the link and the counts with
-// report.ValidateAccess. Only rows of this case count. An error means the
-// check was cut short by shutdown.
+// report.ValidateAccess. Only rows of this case count.
+//
+// When the evidence links the case's request, Watchman then asks the
+// evidence service to decide the link again, now, and compares the job it
+// finds with the job of the cited link row. A changed link, or a check
+// without an answer, makes the result unverified, never verified. After a
+// change the rule-based report shows the change and cites the check. An
+// error means the check was cut short by shutdown.
 func (w *Watchman) checkAccessResult(ctx context.Context, caseID string, sig client.Signal, evidenceID string, res investigator.Result) (accessCheck, error) {
+	unverified := accessCheck{State: cases.StateNeedsHuman, Verification: cases.Unverified}
 	rows, err := w.evidence.Evidence(ctx, caseID)
 	if err != nil {
 		if ctx.Err() != nil {
@@ -56,12 +77,42 @@ func (w *Watchman) checkAccessResult(ctx context.Context, caseID string, sig cli
 		}
 		w.log.Warn("evidence service did not answer, so the investigator's access report stays unverified",
 			"case_id", caseID, "err", err)
-		return accessCheck{State: cases.StateNeedsHuman, Verification: cases.Unverified}, nil
+		return unverified, nil
 	}
-	facts := report.BuildAccessFacts(factsSignal(sig, evidenceID), accessItems(caseID, sig, rows))
+	signal := factsSignal(sig, evidenceID)
+	items, linkedJobs := accessItems(caseID, sig, rows)
+	facts := report.BuildAccessFacts(signal, items)
+
+	if facts.FullyLinked() {
+		check, err := w.evidence.CheckLink(ctx, caseID, client.LinkCheck{WindowStart: sig.WindowStart, WindowEnd: sig.WindowEnd})
+		switch {
+		case err != nil && ctx.Err() != nil:
+			return accessCheck{}, fmt.Errorf("check the link: %w", err)
+		case err != nil || !evidenceIDPattern.MatchString(check.EvidenceID):
+			w.log.Warn("link check got no answer, so the access report stays unverified", "case_id", caseID, "err", err)
+			unverified.Problems = []string{problemLinkUnchecked}
+			return unverified, nil
+		}
+		cited := linkedJobs[facts.LinkedJobRefs()[0]]
+		if check.Status != statusOK || check.Data.LinkStatus != report.LinkLinked || check.Job == "" || check.Job != cited ||
+			check.Request != sig.RequestRef || check.Operation != sig.Operation {
+			w.log.Warn("the link changed after the report, so the access report stays unverified", "case_id", caseID,
+				"link_status", check.Data.LinkStatus, "evidence_id", check.EvidenceID)
+			// The check withdraws the link whatever it says, because Watchman
+			// refused it, and the rule-based report cites it.
+			data, _ := json.Marshal(check.Data)
+			items = append(items, report.EvidenceItem{EvidenceID: check.EvidenceID, Tool: report.ToolLinkCheck,
+				Status: statusUnchecked, ErrorCode: check.ErrorCode, Data: data})
+			shown := report.DeterministicAccess(report.BuildAccessFacts(signal, items))
+			unverified.Problems, unverified.Displayed, unverified.LinkCheck = []string{problemLinkChanged}, &shown, check.EvidenceID
+			return unverified, nil
+		}
+		unverified.LinkCheck = check.EvidenceID
+	}
 
 	shown := report.DeterministicAccess(facts)
-	c := accessCheck{State: cases.StateNeedsHuman, Verification: cases.Rejected, Problems: []string{"access_report"}, Displayed: &shown}
+	c := accessCheck{State: cases.StateNeedsHuman, Verification: cases.Rejected, Problems: []string{"access_report"},
+		Displayed: &shown, LinkCheck: unverified.LinkCheck}
 	if res.AccessReport == nil {
 		return c, nil
 	}
@@ -70,15 +121,67 @@ func (w *Watchman) checkAccessResult(ctx context.Context, caseID string, sig cli
 		return c, nil
 	}
 	shown = *res.AccessReport
-	return accessCheck{State: cases.StateNeedsHuman, Verification: cases.Verified, Displayed: &shown}, nil
+	c.Verification, c.Problems = cases.Verified, nil
+	return c, nil
+}
+
+// checkAccess checks an access.v1 answer and returns the job outcome. The
+// case always needs a person, so the outcome pages, and an access report
+// never drops a page that waits under the triage hold. An error means the
+// check was cut short by shutdown.
+func (w *Watchman) checkAccess(ctx context.Context, c cases.JobClaim, sig client.Signal, evidenceID string, res investigator.Result) (cases.JobOutcome, error) {
+	ac, err := w.checkAccessResult(ctx, c.CaseID(), sig, evidenceID, res)
+	if err != nil {
+		return cases.JobOutcome{}, err
+	}
+	o := cases.JobOutcome{
+		Status:       res.Status,
+		Report:       marshalPresent(res.AccessReport),
+		Trace:        marshalPresent(res.Trace),
+		Usage:        marshalPresent(res.Usage),
+		Verification: ac.Verification,
+		Problems:     ac.Problems,
+		State:        ac.State,
+		Symptom:      accessSymptom(ac),
+	}
+	if ac.Displayed != nil {
+		o.DisplayedReport = marshalPresent(ac.Displayed)
+		o.Assessment = string(ac.Displayed.Assessment)
+	}
+	return o, nil
+}
+
+// maxSymptomCodes bounds the missing evidence codes that a page names, so
+// the page text stays short.
+const maxSymptomCodes = 3
+
+// accessSymptom is the fixed page text for an access result. It names the
+// assessment and the missing evidence codes, which come from Watchman's
+// facts, never from model text.
+func accessSymptom(ac accessCheck) string {
+	switch {
+	case slices.Contains(ac.Problems, problemLinkChanged):
+		return "Investigation finished, but the link of the read to a job changed after the report. Human review needed."
+	case ac.Displayed == nil:
+		return "Investigation finished, but Watchman could not check the report. Human review needed."
+	}
+	text := "Investigation finished: " + assessmentPhrase(ac.Displayed.Assessment) + "."
+	if missing := ac.Displayed.MissingEvidence; len(missing) > 0 {
+		text += " Missing evidence: " + strings.Join(missing[:min(len(missing), maxSymptomCodes)], ", ") + "."
+	}
+	if ac.Verification == cases.Rejected {
+		text += " Watchman did not accept the investigator's report."
+	}
+	return text + " Human review needed."
 }
 
 // accessItems turns the rows of this case into report items, with their
 // error codes. A link_request or job_activity row whose strict projection
 // disagrees with its operator projection, or with Watchman's signal, keeps
 // its evidence ID but loses its status. A job_activity row must name the
-// same job as the link_request row that issued its job ref.
-func accessItems(caseID string, sig client.Signal, rows []client.OperatorEvidence) []report.EvidenceItem {
+// same job as the link_request row that issued its job ref. It also
+// returns the job behind each job ref of an agreeing link row.
+func accessItems(caseID string, sig client.Signal, rows []client.OperatorEvidence) ([]report.EvidenceItem, map[string]string) {
 	own := make([]client.OperatorEvidence, 0, len(rows))
 	for _, r := range rows {
 		// evidenceItems skips Watchman's own check rows, so they leave own
@@ -109,7 +212,7 @@ func accessItems(caseID string, sig client.Signal, rows []client.OperatorEvidenc
 			items[i].Status = statusUnchecked
 		}
 	}
-	return items
+	return items, linkedJobs
 }
 
 // linkEntry is one link as both projections of link_request hold it.

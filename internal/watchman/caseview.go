@@ -25,6 +25,10 @@ const (
 		"The evidence is missing from this file."
 	answerUnchecked = "The investigator answered, but Watchman could not check the answer: the evidence service did not respond. " +
 		"The case page shows the checked report once the evidence service is back."
+	linkChangedNotice = "Watchman checked the link of the read again after the report, and the gateway and scheduler records no longer agree with it. " +
+		"The rule-based report below shows the change."
+	// linkCheckLabel labels the evidence row of Watchman's own link check.
+	linkCheckLabel = "Watchman's link check"
 )
 
 // Patterns for the trace entries the investigator sends. Entries that do
@@ -51,8 +55,9 @@ var traceKinds = map[string]bool{
 var traceNames = map[string]bool{
 	report.ToolIdentityHistory: true, report.ToolCompareActivity: true, report.ToolGetDeployment: true,
 	report.ToolMatchJobs: true, report.ToolSummarizeExposure: true, report.ToolCheckAdvisory: true,
-	investigator.RecipeActivity: true, investigator.RecipeTriage: true,
-	"submit_report": true, "submit_triage": true, "rejected_calls": true,
+	report.ToolLinkRequest: true, report.ToolJobActivity: true,
+	investigator.RecipeActivity: true, investigator.RecipeTriage: true, investigator.RecipeAccess: true,
+	"submit_report": true, "submit_triage": true, "submit_access_report": true, "rejected_calls": true,
 	"deterministic": true, "insufficient_evidence": true,
 }
 
@@ -67,6 +72,8 @@ var toolLabels = map[string]string{
 	report.ToolMatchJobs:         "Scheduler",
 	report.ToolSummarizeExposure: "Access ledger",
 	report.ToolCheckAdvisory:     "Provider notice",
+	report.ToolLinkRequest:       "Gateway and scheduler",
+	report.ToolJobActivity:       "Job activity",
 }
 
 // CaseView is one incident as operators see it. GET /v1/incidents/{id}
@@ -111,7 +118,10 @@ type CaseView struct {
 	// Report is the report operators see: the investigator's when it
 	// passes the check, else the deterministic one. It is nil while no
 	// checked report exists.
-	Report        *report.Report  `json:"report"`
+	Report *report.Report `json:"report"`
+	// Access holds the link of an access report. Report then holds the
+	// report's text, and its attribution stays empty.
+	Access        *AccessView     `json:"access,omitempty"`
 	Triage        *report.Triage  `json:"triage"`
 	Timeline      []TimelineEntry `json:"timeline"`
 	Evidence      []EvidenceView  `json:"evidence"`
@@ -137,6 +147,37 @@ type CaseView struct {
 	// Baseline is set for a case that a feed's baseline opened. It is null
 	// for any other case.
 	Baseline *BaselineCaseView `json:"baseline"`
+}
+
+// AccessView is the link part of an access report: the opaque refs that
+// the evidence service minted, the job counts and the codes of the missing
+// evidence.
+type AccessView struct {
+	Requests        int                       `json:"requests"`
+	Linked          int                       `json:"linked"`
+	JobRefs         []string                  `json:"job_refs"`
+	UploadRefs      []string                  `json:"upload_refs"`
+	MissingEvidence []string                  `json:"missing_evidence"`
+	JobActivity     []report.JobActivityClaim `json:"job_activity"`
+	// RefNames says what each kind of opaque ref names.
+	RefNames string `json:"ref_names"`
+}
+
+// accessRefNames names the opaque refs of the link tools.
+const accessRefNames = "Q names a request, W a job, U an upload and O an operation. Only the evidence service holds the real values."
+
+// LinkText describes the link in one line.
+func (a AccessView) LinkText() string {
+	text := "the case's request has no verified link to a job"
+	if a.Linked > 0 {
+		text = fmt.Sprintf("the case's request is linked to job %s, which upload %s created",
+			strings.Join(a.JobRefs, ", "), strings.Join(a.UploadRefs, ", "))
+	}
+	missing := "none"
+	if len(a.MissingEvidence) > 0 {
+		missing = strings.Join(a.MissingEvidence, ", ")
+	}
+	return "Link: " + text + ". Missing evidence: " + missing + ". " + a.RefNames
 }
 
 // PageHoldView is the triage hold of a first page. State is held, released
@@ -526,8 +567,11 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		shown = answerToShow(*answered, facts)
 		v.Verification = string(shown.verification)
 		v.Problems = append(v.Problems, shown.problems...)
-		v.Report, v.Triage = shown.report, shown.triage
-		if shown.verification == cases.Unverified {
+		v.Report, v.Triage, v.Access = shown.report, shown.triage, shown.access
+		switch {
+		case slices.Contains(shown.problems, problemLinkChanged):
+			v.Notice = linkChangedNotice
+		case shown.verification == cases.Unverified:
 			v.Notice = answerUnchecked
 		}
 	}
@@ -607,6 +651,7 @@ func baselineCaseView(inc cases.Incident, findings []cases.BaselineFinding) *Bas
 type shownAnswer struct {
 	report       *report.Report
 	triage       *report.Triage
+	access       *AccessView
 	verification cases.Verification
 	problems     []string
 	confidence   report.Level
@@ -622,6 +667,14 @@ type shownAnswer struct {
 // Guard job never shows a report, and an Expert job never shows a triage.
 func answerToShow(j cases.JobRecord, facts *report.Facts) shownAnswer {
 	r := j.Result
+	// An access answer shows the report that Watchman stored when it
+	// checked the answer, and nothing when it stored none.
+	if ar := decodeAccessReport(r.DisplayedReport); ar != nil {
+		return shownAnswer{report: accessText(*ar), access: accessView(*ar), verification: r.Verification, problems: r.Problems}
+	}
+	if decodeAccessReport(r.Report) != nil {
+		return shownAnswer{verification: r.Verification, problems: r.Problems}
+	}
 	switch {
 	case r.Verification != cases.Unverified:
 		a := shownAnswer{verification: r.Verification, problems: r.Problems}
@@ -811,6 +864,8 @@ func usageView(raw json.RawMessage) *investigator.Usage {
 func evidenceView(r client.OperatorEvidence) EvidenceView {
 	label := toolLabels[r.Tool]
 	switch {
+	case ownCheckRow(r) && r.Tool == report.ToolLinkCheck:
+		label = linkCheckLabel
 	case ownCheckRow(r):
 		label = ownCheckLabel
 	case r.Kind != evidenceKindTool:
@@ -865,6 +920,31 @@ func decodeReport(raw json.RawMessage) *report.Report {
 	return &r
 }
 
+// decodeAccessReport decodes an access report. It returns nil for any other
+// report.
+func decodeAccessReport(raw json.RawMessage) *report.AccessReport {
+	if raw == nil {
+		return nil
+	}
+	var r report.AccessReport
+	if json.Unmarshal(raw, &r) != nil || (r.Assessment != report.AssessmentLinkedAccess && r.Assessment != report.AssessmentUnlinkedAccess) {
+		return nil
+	}
+	return &r
+}
+
+// accessText returns the text of an access report in the shape that every
+// view renders.
+func accessText(r report.AccessReport) *report.Report {
+	return &report.Report{Assessment: r.Assessment, Summary: r.Summary, Observations: r.Observations, Hypotheses: r.Hypotheses,
+		Unknowns: r.Unknowns, RecommendedAction: r.RecommendedAction, Source: r.Source}
+}
+
+func accessView(r report.AccessReport) *AccessView {
+	return &AccessView{Requests: r.Link.Requests, Linked: r.Link.Linked, JobRefs: r.Link.JobRefs, UploadRefs: r.Link.UploadRefs,
+		MissingEvidence: r.MissingEvidence, JobActivity: r.JobActivity, RefNames: accessRefNames}
+}
+
 func decodeTriage(raw json.RawMessage) *report.Triage {
 	if raw == nil {
 		return nil
@@ -886,6 +966,10 @@ func title(assessment string, signal detect.Signal) string {
 		return "Evidence cannot settle the case"
 	case report.AssessmentNoIssueObserved:
 		return "No issue observed"
+	case report.AssessmentLinkedAccess:
+		return "Unexpected access linked to a job"
+	case report.AssessmentUnlinkedAccess:
+		return "Unexpected access without a verified link"
 	}
 	switch signal {
 	case detect.ReadSurge:
@@ -912,10 +996,12 @@ func statusLabel(s cases.State) string {
 }
 
 var nextSteps = map[report.ActionType]string{
-	report.ActionReviewSuspension:       "Review suspension and rotation with the integration owner.",
-	report.ActionReviewProviderGuidance: "Review the provider guidance for this credential.",
-	report.ActionPreserveAndEscalate:    "Preserve the evidence and escalate to the integration owner.",
-	report.ActionObserve:                "Keep observing. Nothing needs to change now.",
+	report.ActionReviewSuspension:         "Review suspension and rotation with the integration owner.",
+	report.ActionReviewProviderGuidance:   "Review the provider guidance for this credential.",
+	report.ActionPreserveAndEscalate:      "Preserve the evidence and escalate to the integration owner.",
+	report.ActionObserve:                  "Keep observing. Nothing needs to change now.",
+	report.ActionReviewJobAccess:          "Review the worker's permissions and the job's other accesses. The cause of the access is unknown.",
+	report.ActionInvestigateCredentialUse: "Investigate the other uses of the credential, and get the missing evidence.",
 }
 
 var triageSteps = map[report.Decision]string{
@@ -1007,10 +1093,14 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 			continue
 		}
 		text := observed[e.EvidenceID]
-		if text == "" {
+		switch {
+		case text != "":
+		case e.Label == linkCheckLabel:
+			text = "Watchman linked the case's request again: " + linkCheckStatus(e) + "."
+		default:
 			text = fmt.Sprintf("%s answered %s", e.Tool, e.Status)
 			if e.Kind != evidenceKindTool {
-				text = "Watchman registered the signal."
+				text = "Watchman registered the signal"
 			}
 			if e.ErrorCode != "" {
 				text += " (" + e.ErrorCode + ")"
@@ -1018,7 +1108,7 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 			text += "."
 		}
 		source := e.Label
-		if e.Kind != evidenceKindTool && rec.Incident.Fingerprint.Key.IntegrationRef != "" {
+		if e.Kind != evidenceKindTool && e.Label != linkCheckLabel && rec.Incident.Fingerprint.Key.IntegrationRef != "" {
 			source = rec.Incident.Fingerprint.Key.IntegrationRef
 		}
 		out = append(out, TimelineEntry{At: e.CollectedAt, Source: source, Text: text, EvidenceID: e.EvidenceID, Status: e.Status})
@@ -1028,6 +1118,21 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 	}
 	slices.SortStableFunc(out, func(a, b TimelineEntry) int { return a.At.Compare(b.At) })
 	return out
+}
+
+// linkCheckStatus returns the link status that Watchman's link check
+// found, or its error code.
+func linkCheckStatus(e EvidenceView) string {
+	var d struct {
+		LinkStatus string `json:"link_status"`
+	}
+	switch {
+	case e.ErrorCode != "":
+		return e.ErrorCode
+	case json.Unmarshal(e.Strict, &d) == nil && traceStatusPattern.MatchString(d.LinkStatus):
+		return d.LinkStatus
+	}
+	return "unknown"
 }
 
 // auditEntry turns an audit row into a timeline entry. Claims, queued

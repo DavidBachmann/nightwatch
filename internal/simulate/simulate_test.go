@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -25,7 +26,7 @@ import (
 // check depends on how fast the run is.
 func TestRun(t *testing.T) {
 	if testing.Short() {
-		t.Skip("starts the whole system twelve times")
+		t.Skip("starts the whole system sixteen times")
 	}
 	var out bytes.Buffer
 	dir := t.TempDir()
@@ -34,9 +35,9 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("twelve runs took %s", time.Since(start).Round(time.Millisecond))
-	if len(sc.Runs) != 12 {
-		t.Fatalf("runs = %d, want 12", len(sc.Runs))
+	t.Logf("sixteen runs took %s", time.Since(start).Round(time.Millisecond))
+	if len(sc.Runs) != 16 {
+		t.Fatalf("runs = %d, want 16", len(sc.Runs))
 	}
 
 	for _, r := range sc.Runs {
@@ -82,6 +83,20 @@ func TestRun(t *testing.T) {
 			case LateReceipt, LateReceiptRulesOnly:
 				if r.lateAt.IsZero() {
 					t.Error("the late receipt was never sent")
+				}
+			case UploadWorker:
+				checkOutcome(t, r, RunResult{Assessment: "linked_unexpected_access", State: "needs_human", Source: "model",
+					Recommendation: "review_permissions_and_job_access"})
+				if !slices.Equal(r.AccessCalls, []string{"link_request", "job_activity"}) || r.LinkCheck != "linked" ||
+					len(r.MissingEvidence) != 0 || !strings.Contains(r.PageText, "linked to a job") {
+					t.Errorf("upload worker: calls %v, link check %q, missing %v, page %q", r.AccessCalls, r.LinkCheck, r.MissingEvidence, r.PageText)
+				}
+			case UploadWorkerUnlinked:
+				checkOutcome(t, r, RunResult{Assessment: "unlinked_unexpected_access", State: "needs_human", Source: "model",
+					Recommendation: "investigate_credential_use"})
+				if !slices.Equal(r.AccessCalls, []string{"link_request", "compare_activity"}) || r.LinkCheck != "" ||
+					!slices.Equal(r.MissingEvidence, []string{"link_missing"}) || !strings.Contains(r.PageText, "Missing evidence: link_missing") {
+					t.Errorf("unlinked upload worker: calls %v, link check %q, missing %v, page %q", r.AccessCalls, r.LinkCheck, r.MissingEvidence, r.PageText)
 				}
 			}
 			if r.Scenario == LateReceiptRulesOnly && (r.Paged || !r.explainedAt.After(r.lateAt) || r.RuleAtDetection != "page" ||
@@ -144,7 +159,7 @@ func TestRun(t *testing.T) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		t.Fatalf("scorecard JSON does not parse: %v", err)
 	}
-	if parsed.Model != "scripted" || len(parsed.Scenarios) != 6 || len(parsed.Runs) != 12 {
+	if parsed.Model != "scripted" || len(parsed.Scenarios) != 8 || len(parsed.Runs) != 16 {
 		t.Errorf("scorecard JSON = model %q, %d scenarios, %d runs", parsed.Model, len(parsed.Scenarios), len(parsed.Runs))
 	}
 	if s := parsed.Scenarios[1]; s.Scenario != "control" || s.FalseAlarms == nil || *s.FalseAlarms != 0 {
@@ -159,16 +174,16 @@ func TestRun(t *testing.T) {
 	if err := sc.WriteTable(&table); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(table.String(), "no language model ran") || strings.Count(table.String(), "2 (100%)") != 6 {
+	if !strings.Contains(table.String(), "no language model ran") || strings.Count(table.String(), "2 (100%)") != 8 {
 		t.Errorf("table:\n%s", table.String())
 	}
-	if got := strings.Count(out.String(), " correct\n"); got != 12 {
-		t.Errorf("run lines say correct %d times, want 12:\n%s", got, out.String())
+	if got := strings.Count(out.String(), " correct\n"); got != 16 {
+		t.Errorf("run lines say correct %d times, want 16:\n%s", got, out.String())
 	}
 
 	files, err := filepath.Glob(filepath.Join(dir, "NW-42-*-run*.md"))
-	if err != nil || len(files) != 12 {
-		t.Fatalf("case files = %v, %v; want 12", files, err)
+	if err != nil || len(files) != 16 {
+		t.Fatalf("case files = %v, %v; want 16", files, err)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "NW-42-control-run1.md"))
 	if err != nil || !bytes.HasPrefix(b, []byte("# NW-42 Activity attributed to an approved job")) {
@@ -206,6 +221,21 @@ func TestRun(t *testing.T) {
 		"page dropped: Explained, no page sent",
 		"Page: none. Watchman explained the activity",
 		"a fixed rule at detection: page; a fixed rule after the same wait: no page; Watchman: no page.",
+	)
+
+	story.Reset()
+	writeStory(&story, Config{Model: Scripted}, sc.Runs[12])
+	checkOrder(t, story.String(),
+		"upload-worker",
+		"the gateway attaches job 2 to that read",
+		"recipe access.v1",
+		"link_request",
+		"job_activity",
+		"report by the scripted model",
+		"Link check",
+		"Investigation finished: the read is linked to a job",
+		"no fixed rule decides an access case",
+		"Unexpected access linked to a job",
 	)
 }
 

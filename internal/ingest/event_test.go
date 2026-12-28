@@ -147,6 +147,18 @@ func TestDecode(t *testing.T) {
 	}
 }
 
+// The operation is optional, and bounded like every other field.
+func TestDecodeOperation(t *testing.T) {
+	events, err := Decode(strings.NewReader(batch(t, with(readEvent(), "operation", "GET /v1/guests/{id}"), readEvent())), now)
+	if err != nil || events[0].Operation != "GET /v1/guests/{id}" || events[1].Operation != "" {
+		t.Fatalf("Decode() = %+v, %v", events, err)
+	}
+	long := with(readEvent(), "operation", strings.Repeat("o", MaxFieldBytes+1))
+	if _, err := Decode(strings.NewReader(batch(t, long)), now); err == nil || !strings.Contains(err.Error(), "field_too_long") {
+		t.Errorf("long operation = %v, want field_too_long", err)
+	}
+}
+
 func TestDecodeNormalizes(t *testing.T) {
 	events, err := Decode(strings.NewReader(batch(t, with(readEvent(), "observed_at", "2026-12-27T04:41:25.25+01:00"))), now)
 	if err != nil {

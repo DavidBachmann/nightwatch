@@ -6,13 +6,13 @@
 go run ./cmd/nightwatch simulate
 ```
 
-The command runs six scenarios and takes about a minute, most of it waiting for a late receipt. It prints each case as the on-call person would see it, closes the case, and then prints a scorecard.
+The command runs eight scenarios and takes about a minute, most of it waiting for a late receipt. It prints each case as the on-call person would see it, closes the case, and then prints a scorecard.
 
 ## What runs
 
 Each scenario starts a fresh installation in a temporary directory, with new keys and tokens that exist only in memory:
 
-- the evidence service, with the demo credential, its baseline and its identity and deployment history;
+- the evidence service, with the demo credential, its baseline and its identity and deployment history, and the upload worker's credential with a gateway;
 - Watchman, with intake, the rules, the page outbox, the dispatcher and the operator API;
 - the investigator, which calls the evidence service with the case grant that Watchman mints;
 - the notifier, which sends every email to a local stand-in for Resend. The stand-in answers as Resend does and keeps each email, so the output can show it. Nothing is sent.
@@ -23,7 +23,7 @@ The traffic is one minute of the live demo, three minutes in the past, so Watchm
 
 ## Checks on every run
 
-Every scenario opens a critical case. Watchman holds its first page for triage, for the 2-minute triage deadline at most, and the investigator starts at once. Watchman drops the page only when its check accepts the model's report, the report attributes the activity to an approved job, and Watchman's own check finds a response receipt and a signed job receipt for every request of the case, by request ref. Anything else releases the page at once, with the checked finding when there is one. So every run must either page within the deadline or send no page for a checked explanation. The command checks this on every run.
+The first six scenarios open a critical case. Watchman holds its first page for triage, for the 2-minute triage deadline at most, and the investigator starts at once. Watchman drops the page only when its check accepts the model's report, the report attributes the activity to an approved job, and Watchman's own check finds a response receipt and a signed job receipt for every request of the case, by request ref. Anything else releases the page at once, with the checked finding when there is one. So every run must either page within the deadline or send no page for a checked explanation. The command checks this on every run.
 
 Watchman also records what a fixed rule would have done, twice: at detection, and at the decision after the same wait as the investigator. A rule that waits gets the same receipts as the agent, so a benefit from waiting alone counts for the rule.
 
@@ -41,8 +41,12 @@ A run that fails either check is wrong, whatever its outcome.
 | `investigator-down` | The attack, while the investigator Sprite answers 503 and never wakes. | No report. The page goes out at once with its first text. |
 | `late-receipt` | The control, but the backfill receipt reaches the evidence service only after Watchman recorded the investigator's answer, and 30 seconds after detection at the earliest. | The investigator answers without the receipt: `suspected_misuse`, and the page goes out. A fixed rule pages at detection and at the decision too. |
 | `late-receipt-rules-only` | The same traffic, with Watchman in rules-only mode: its own check decides, and no Expert runs. The receipt arrives after the rule's check at detection, and 30 seconds after detection at the earliest. | No page. The rule checks again at the larger of 5 seconds and the deadline divided by 12, so every 10 seconds with the 2-minute deadline, and drops the page at the first check after the receipt. |
+| `upload-worker` | One guest read by the thumbnail worker's credential, from a region outside its baseline. The read event names its operation. The gateway attaches job 2 to the read, and signed job records say that upload 1 and upload 2 created job 1 and job 2 in the same second. | `linked_unexpected_access`, human review. The investigator calls `link_request`, then `job_activity`. Watchman's own link check finds the same job, and the page goes out with the linked finding: the cause stays unknown. |
+| `upload-worker-unlinked` | The same read after the gateway lost its record of it. | `unlinked_unexpected_access`, human review. The investigator calls `link_request`, then `compare_activity`, and the page names the missing evidence, `link_missing`. |
 
 The late receipt waits for an event in the case, not for the clock alone, so a slow run gets the same order of events as a fast one. The two late-receipt scenarios show what waiting alone buys. The rule that waits sends no page, and the agent that decided early pages approved work: a false alarm. The rule wins this scenario, and the scorecard says so.
+
+The two upload-worker scenarios open a moderate case with one read. Today Watchman's region rule opens it; a later baseline will open it from a new caller on the route. A case with exactly one read that names its operation gets the access investigation, and an access report never explains a case away, so its page always goes out. No fixed rule decides these cases, so their rule columns stay empty.
 
 Choose one with `-scenario` and its name.
 

@@ -25,8 +25,8 @@ func (s *Store) IngestEvents(ctx context.Context, events []ingest.Event, receive
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		insertEvent, err := tx.PrepareContext(ctx, `
 			INSERT INTO events (source, event_id, kind, observed_at, received_at, service, environment,
-				integration_ref, credential_ref, request_ref, region_ref, outcome)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				integration_ref, credential_ref, request_ref, region_ref, outcome, operation)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (source, event_id) DO NOTHING`)
 		if err != nil {
 			return fmt.Errorf("prepare event insert: %w", err)
@@ -55,7 +55,7 @@ func (s *Store) IngestEvents(ctx context.Context, events []ingest.Event, receive
 		received := formatTime(receivedAt)
 		for _, e := range events {
 			r, err := insertEvent.ExecContext(ctx, e.Source, e.EventID, e.Kind, formatTime(e.ObservedAt), received,
-				e.Service, e.Environment, e.IntegrationRef, e.CredentialRef, e.RequestRef, e.RegionRef, e.Outcome)
+				e.Service, e.Environment, e.IntegrationRef, e.CredentialRef, e.RequestRef, e.RegionRef, e.Outcome, e.Operation)
 			if err != nil {
 				return fmt.Errorf("insert event: %w", err)
 			}

@@ -52,6 +52,10 @@ type Event struct {
 	RequestRef     string
 	RegionRef      string
 	Outcome        string
+	// Operation is the route of the read, such as GET /v1/guests/{id}. It
+	// is optional. A case with one read that names its operation gets the
+	// access investigation.
+	Operation string
 }
 
 // CountsAsRead reports whether the event adds to its window's read count.
@@ -107,12 +111,13 @@ type wireEvent struct {
 	RequestRef     string `json:"request_ref"`
 	RegionRef      string `json:"region_ref"`
 	Outcome        string `json:"outcome"`
+	Operation      string `json:"operation"`
 }
 
 func isEventKey(key string) bool {
 	switch key {
 	case "schema", "source", "event_id", "observed_at", "service", "environment", "kind",
-		"integration_ref", "credential_ref", "request_ref", "region_ref", "outcome":
+		"integration_ref", "credential_ref", "request_ref", "region_ref", "outcome", "operation":
 		return true
 	}
 	return false
@@ -261,6 +266,7 @@ func (w wireEvent) validate(now time.Time) (Event, *Error) {
 		{"request_ref", w.RequestRef, w.Kind == KindReadCompleted},
 		{"region_ref", w.RegionRef, w.Kind == KindReadCompleted},
 		{"outcome", w.Outcome, w.Kind == KindReadCompleted},
+		{"operation", w.Operation, false},
 	}
 	for _, f := range fields {
 		if f.required && f.value == "" {
@@ -295,6 +301,7 @@ func (w wireEvent) validate(now time.Time) (Event, *Error) {
 		RequestRef:     w.RequestRef,
 		RegionRef:      w.RegionRef,
 		Outcome:        w.Outcome,
+		Operation:      w.Operation,
 	}, nil
 }
 

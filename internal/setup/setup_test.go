@@ -82,8 +82,10 @@ func TestFullRunThenNoOp(t *testing.T) {
 		"sprites push nightwatch-notifier notifier.json",
 		"sprites service nightwatch-notifier /home/sprite/nightwatch/current/nightwatch notifier -config /home/sprite/nightwatch/current/notifier.json",
 		"fly deploy --build-only --app nightwatch-watchman",
-		"fly deploy --app nightwatch-watchman --image registry.fly.io/nightwatch-watchman:nightwatch-",
+		// The evidence service deploys before Watchman, so it never
+		// refuses the signal fields that a new Watchman sends.
 		"fly deploy --app nightwatch-evidence --image registry.fly.io/nightwatch-watchman:nightwatch-",
+		"fly deploy --app nightwatch-watchman --image registry.fly.io/nightwatch-watchman:nightwatch-",
 		"fly deploy --app nightwatch-demo --image registry.fly.io/nightwatch-watchman:nightwatch-",
 		"fly deploy --app nightwatch-demo-sync --image registry.fly.io/nightwatch-watchman:nightwatch-",
 		"sprite-env connectors find resend in nightwatch-notifier",

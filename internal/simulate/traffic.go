@@ -123,6 +123,7 @@ type eventJSON struct {
 	RequestRef     string `json:"request_ref"`
 	RegionRef      string `json:"region_ref"`
 	Outcome        string `json:"outcome"`
+	Operation      string `json:"operation,omitempty"`
 }
 
 // receiptJSON is one response receipt for the evidence service.

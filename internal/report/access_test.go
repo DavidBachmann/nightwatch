@@ -61,6 +61,28 @@ func TestAChallengeWithdrawsTheLink(t *testing.T) {
 	if refused.Challenge != "" || !refused.FullyLinked() {
 		t.Errorf("refused call = %+v", refused)
 	}
+	// Watchman's link check challenges the link when it finds another job
+	// or no link, and confirms it when it finds the same job.
+	check := func(id, data string) EvidenceItem {
+		return EvidenceItem{EvidenceID: id, Tool: ToolLinkCheck, Status: "ok", Data: json.RawMessage(data)}
+	}
+	for name, c := range map[string]struct {
+		item      EvidenceItem
+		challenge string
+	}{
+		"same job":    {check("E4", `{"link_status":"linked","job_ref":"W1"}`), ""},
+		"another job": {check("E4", `{"link_status":"linked","job_ref":"W2"}`), "E4"},
+		"no link":     {check("E4", `{"link_status":"link_conflicting","job_ref":""}`), "E4"},
+		"no answer":   {EvidenceItem{EvidenceID: "E4", Tool: ToolLinkCheck, Status: "missing", Data: json.RawMessage(`{}`)}, "E4"},
+	} {
+		f := BuildAccessFacts(accessSignal(), []EvidenceItem{linkItem("E2", linkedData), jobItem("E3", jobData), c.item})
+		if f.Challenge != c.challenge {
+			t.Errorf("link check %s: challenge %q, want %q", name, f.Challenge, c.challenge)
+		}
+		if r := DeterministicAccess(f); ValidateAccess(r, f) != nil {
+			t.Errorf("link check %s: the rule-based report fails: %v", name, ValidateAccess(r, f))
+		}
+	}
 	// A later link_request that links again ends the challenge.
 	again := BuildAccessFacts(accessSignal(), []EvidenceItem{linkItem("E2", linkedData),
 		{EvidenceID: "E3", Tool: ToolJobActivity, Status: "missing", ErrorCode: LinkConflicting, Data: json.RawMessage(`{}`)},

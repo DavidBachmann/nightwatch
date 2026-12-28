@@ -28,6 +28,10 @@
 // times never make a link. A job ref belongs to the signal whose link
 // minted it. job_activity decides that signal's link again at call time and
 // withholds the job's activity when its request no longer links to the job.
+// Watchman's link check, POST /v1/cases/{case_id}/link-check, decides the
+// link again for Watchman when it checks a report. It reads the request from
+// the stored signal, writes an evidence row of kind check and an audit row,
+// and uses no grant.
 //
 // A case starts with its first signal, which is always evidence E1. Every
 // later tool call for the case produces one evidence row with two

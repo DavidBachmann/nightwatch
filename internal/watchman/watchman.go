@@ -82,6 +82,7 @@ type Store interface {
 	ReleaseLeases(ctx context.Context, now time.Time) (int, error)
 	RecordSchedulerCheck(ctx context.Context, incidentID int64, c cases.SchedulerCheck, now time.Time) error
 	CaseRequests(ctx context.Context, incidentID int64) (cases.CaseMembership, error)
+	CaseSubject(ctx context.Context, incidentID int64) (cases.CaseSubject, bool, error)
 	FinishRuleJob(ctx context.Context, c cases.JobClaim, d cases.PageDecision, check cases.SchedulerCheck, state cases.State, now time.Time) error
 	RecheckRuleJob(ctx context.Context, c cases.JobClaim, check cases.SchedulerCheck, dueAt, now time.Time) error
 
@@ -138,6 +139,7 @@ type Evidence interface {
 	Signal(ctx context.Context, caseID string, s client.Signal) (string, error)
 	Evidence(ctx context.Context, caseID string) ([]client.OperatorEvidence, error)
 	CheckRequests(ctx context.Context, caseID string, rc client.RequestCheck) (client.RequestCheckResult, error)
+	CheckLink(ctx context.Context, caseID string, lc client.LinkCheck) (client.LinkCheckResult, error)
 }
 
 // Tracer exports the spans of a job attempt whose result Watchman recorded.

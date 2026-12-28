@@ -61,13 +61,28 @@ func newDispatchPolicy(deadline time.Duration) dispatchPolicy {
 }
 
 // grantTools returns the evidence tools a job's grant allows. They match the
-// tools of the investigator's recipe for the step.
-func grantTools(step cases.Step) []string {
-	if step == cases.StepTriage {
+// tools of the investigator's recipe.
+func grantTools(recipe string) []string {
+	switch recipe {
+	case investigator.RecipeTriage:
 		return []string{report.ToolCompareActivity, report.ToolMatchJobs}
+	case investigator.RecipeAccess:
+		return []string{report.ToolLinkRequest, report.ToolJobActivity, report.ToolCompareActivity, report.ToolIdentityHistory}
 	}
 	return []string{report.ToolIdentityHistory, report.ToolCompareActivity, report.ToolGetDeployment,
 		report.ToolMatchJobs, report.ToolSummarizeExposure, report.ToolCheckAdvisory}
+}
+
+// jobRecipe picks the role and the recipe of a job. A case that names
+// exactly one request gets the access investigation, whatever its step.
+func jobRecipe(step cases.Step, sig client.Signal) (role, recipe string) {
+	switch {
+	case sig.RequestRef != "":
+		return investigator.RoleExpert, investigator.RecipeAccess
+	case step == cases.StepTriage:
+		return investigator.RoleGuard, investigator.RecipeTriage
+	}
+	return investigator.RoleExpert, investigator.RecipeActivity
 }
 
 // dispatchDue claims due jobs while a job slot is free and runs each in its
@@ -103,6 +118,16 @@ func (w *Watchman) dispatchDue(ctx context.Context) {
 func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 	w.log.Info("job claimed", "case_id", c.CaseID(), "job_id", c.ID, "step", c.Step, "attempt", c.Attempt)
 	sig := jobSignal(c)
+	// A case with exactly one read that names its operation names that
+	// request in its signal, so the evidence service links only it.
+	subject, ok, err := w.store.CaseSubject(ctx, c.IncidentID)
+	if err != nil {
+		w.jobFailed(ctx, c, fmt.Errorf("read the case's request: %w", err))
+		return
+	}
+	if ok {
+		sig.RequestRef, sig.Operation = subject.RequestRef, subject.Operation
+	}
 
 	evidenceID, err := w.evidence.Signal(ctx, c.CaseID(), sig)
 	if err != nil {
@@ -136,7 +161,7 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 		w.jobFailed(ctx, c, fmt.Errorf("run the job: %w", err))
 		return
 	}
-	if err := checkAnswer(c.Step, job.JobID, res); err != nil {
+	if err := checkAnswer(job, res); err != nil {
 		failure := tracing.FailureInvalidAnswer
 		if res.Status == investigator.StatusFailed {
 			failure = tracing.FailureInvestigator
@@ -145,20 +170,32 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 		w.jobFailed(ctx, c, fmt.Errorf("run the job: %w", err))
 		return
 	}
-	outcome, facts, err := w.checkResult(ctx, c, factsSignal(sig, evidenceID), res)
+	var (
+		outcome cases.JobOutcome
+		rep     *report.Report
+		facts   *report.Facts
+	)
+	if job.Recipe == investigator.RecipeAccess {
+		outcome, err = w.checkAccess(ctx, c, sig, evidenceID, res)
+	} else {
+		rep = res.Report
+		outcome, facts, err = w.checkResult(ctx, c, factsSignal(sig, evidenceID), res)
+	}
 	if err != nil {
 		w.traceAttempt(c, job, sentAt, &res, "", tracing.FailureCanceled)
 		w.jobFailed(ctx, c, err)
 		return
 	}
+	// An access report never explains a case away, so its page always goes
+	// out.
 	if c.Step == cases.StepInvestigate {
-		w.decidePage(ctx, c, res.Report, facts, &outcome)
+		w.decidePage(ctx, c, rep, facts, &outcome)
 	}
 
 	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID, "attempt", c.Attempt, "status", res.Status,
 		"verification", outcome.Verification, "state", outcome.State}
 	// The result is in hand, so it is recorded even during shutdown.
-	err = w.recordResult(context.WithoutCancel(ctx), c, res.Report, facts, &outcome)
+	err = w.recordResult(context.WithoutCancel(ctx), c, rep, facts, &outcome)
 	failure := ""
 	switch {
 	case errors.Is(err, cases.ErrStaleFence):
@@ -252,10 +289,11 @@ func (w *Watchman) newJob(c cases.JobClaim, sig client.Signal, evidenceID string
 	if err != nil {
 		return investigator.Job{}, err
 	}
+	role, recipe := jobRecipe(c.Step, sig)
 	token, err := grant.Mint(w.grantKey, grant.Claims{
 		CaseID:      c.CaseID(),
 		Role:        grantRole,
-		Tools:       grantTools(c.Step),
+		Tools:       grantTools(recipe),
 		WindowStart: sig.WindowStart.Add(-grantLookback),
 		WindowEnd:   sig.WindowEnd.Add(grantLookahead),
 		ExpiresAt:   w.clock.Now().Add(w.dispatch.deadline + grantSlack),
@@ -263,10 +301,6 @@ func (w *Watchman) newJob(c cases.JobClaim, sig client.Signal, evidenceID string
 	})
 	if err != nil {
 		return investigator.Job{}, fmt.Errorf("mint the grant: %w", err)
-	}
-	role, recipe := investigator.RoleExpert, investigator.RecipeActivity
-	if c.Step == cases.StepTriage {
-		role, recipe = investigator.RoleGuard, investigator.RecipeTriage
 	}
 	return investigator.Job{
 		JobID:  c.Key(),
@@ -301,19 +335,21 @@ func newJTI() (string, error) {
 }
 
 // checkAnswer accepts a result for this job with a known status and the
-// answer the step needs. Its errors are fixed text, so nothing from the
+// answer its recipe needs. Its errors are fixed text, so nothing from the
 // response reaches the job row or the audit log.
-func checkAnswer(step cases.Step, jobID string, res investigator.Result) error {
+func checkAnswer(job investigator.Job, res investigator.Result) error {
 	switch {
-	case res.JobID != jobID:
+	case res.JobID != job.JobID:
 		return errors.New("the result names another job")
 	case res.Status == investigator.StatusFailed:
 		return errors.New("the investigator answered status failed")
 	case res.Status != investigator.StatusReported && res.Status != investigator.StatusNeedsHuman:
 		return errors.New("the result has an unknown status")
-	case step == cases.StepInvestigate && res.Report == nil:
+	case job.Recipe == investigator.RecipeAccess && res.AccessReport == nil:
+		return errors.New("the result has no access report")
+	case job.Recipe == investigator.RecipeActivity && res.Report == nil:
 		return errors.New("the result has no report")
-	case step == cases.StepTriage && res.Triage == nil:
+	case job.Recipe == investigator.RecipeTriage && res.Triage == nil:
 		return errors.New("the result has no triage")
 	}
 	return nil
@@ -400,6 +436,10 @@ func assessmentPhrase(a report.Assessment) string {
 		return "the evidence cannot settle the case"
 	case report.AssessmentNoIssueObserved:
 		return "no issue observed"
+	case report.AssessmentLinkedAccess:
+		return "the read is linked to a job, but the access is still unexpected and its cause is unknown"
+	case report.AssessmentUnlinkedAccess:
+		return "no verified link ties the read to a job, so the credential's other uses need a review"
 	}
 	return "the case needs review"
 }

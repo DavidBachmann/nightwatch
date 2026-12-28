@@ -68,7 +68,7 @@ func TestSimulateRealModelChecks(t *testing.T) {
 		if strings.Contains(stderr.String()+stdout.String(), "test-key") {
 			t.Errorf("%s: output shows the API key", tt.name)
 		}
-		if tt.answer == "no\n" && !strings.Contains(stderr.String(), "costs money: up to $0.50 for each of 6 jobs") {
+		if tt.answer == "no\n" && !strings.Contains(stderr.String(), "costs money: up to $0.50 for each of 10 jobs") {
 			t.Errorf("%s: notice = %q", tt.name, stderr.String())
 		}
 	}
