@@ -129,10 +129,13 @@ func (st *stack) sendAccess(ctx context.Context, minute time.Time, linked bool) 
 }
 
 // accessFinished reports that an access case reached its end: the
-// investigator's answer is on record, Watchman shows a report, and the page
-// with the finding reached the gateway.
+// investigator's answer is on record, Watchman shows a report or calls the
+// answer unverified, and the page with the finding reached the gateway.
+// Watchman checks an access answer only when it arrives, so a view without
+// a report then stays without one.
 func accessFinished(v watchman.CaseView) bool {
-	return v.Report != nil && slices.ContainsFunc(v.Jobs, func(j watchman.JobView) bool { return j.Result != nil }) &&
+	return (v.Report != nil || v.Verification == "unverified") &&
+		slices.ContainsFunc(v.Jobs, func(j watchman.JobView) bool { return j.Result != nil }) &&
 		slices.ContainsFunc(v.Deliveries, func(d watchman.DeliveryView) bool {
 			return d.Kind == "page" && d.Status == "accepted" && strings.Contains(d.Symptom, "Investigation finished")
 		})

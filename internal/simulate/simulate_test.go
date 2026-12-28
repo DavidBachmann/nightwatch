@@ -18,6 +18,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/model"
 	"github.com/DavidBachmann/nightwatch/internal/report"
+	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // TestRun runs every scenario twice with the scripted model, end to end on
@@ -533,6 +534,29 @@ func TestCount(t *testing.T) {
 	for n, want := range map[int]string{0: "0", 12: "12", 847: "847", 1000: "1,000", 84291: "84,291", 1234567: "1,234,567", -4321: "-4,321"} {
 		if got := count(n); got != want {
 			t.Errorf("count(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+// TestAccessFinished checks that the wait ends at an access answer that
+// Watchman could not check, as it ends at a report, and not before the
+// answer or the page.
+func TestAccessFinished(t *testing.T) {
+	answered := []watchman.JobView{{Result: &watchman.JobResultView{}}}
+	paged := []watchman.DeliveryView{{Kind: "page", Status: "accepted",
+		Symptom: "Investigation finished, but Watchman could not check the report. Human review needed."}}
+	for _, c := range []struct {
+		name string
+		v    watchman.CaseView
+		want bool
+	}{
+		{"report", watchman.CaseView{Report: &report.Report{}, Verification: "verified", Jobs: answered, Deliveries: paged}, true},
+		{"unchecked", watchman.CaseView{Verification: "unverified", Jobs: answered, Deliveries: paged}, true},
+		{"no answer", watchman.CaseView{Deliveries: paged}, false},
+		{"no page", watchman.CaseView{Verification: "unverified", Jobs: answered}, false},
+	} {
+		if got := accessFinished(c.v); got != c.want {
+			t.Errorf("%s: accessFinished = %v, want %v", c.name, got, c.want)
 		}
 	}
 }

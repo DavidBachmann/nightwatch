@@ -25,6 +25,14 @@ const (
 		"The evidence is missing from this file."
 	answerUnchecked = "The investigator answered, but Watchman could not check the answer: the evidence service did not respond. " +
 		"The case page shows the checked report once the evidence service is back."
+	// accessUnchecked takes the place of answerUnchecked for an access
+	// answer, which Watchman checks only when it arrives.
+	accessUnchecked = "The investigator answered, but Watchman could not check its access report. " +
+		"The evidence service or Watchman's link check did not answer. " +
+		"Watchman checks an access report only when it arrives, so this case shows no report. " +
+		"The pages of this case use only Watchman's own text."
+	accessUncheckedStep = "Check by hand whether the gateway and scheduler records link the read to a job. " +
+		"Watchman does not check this answer again."
 	linkChangedNotice = "Watchman checked the link of the read again after the report, and the gateway and scheduler records no longer agree with it. " +
 		"The rule-based report below shows the change."
 	// linkCheckLabel labels the evidence row of Watchman's own link check.
@@ -571,6 +579,8 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		switch {
 		case slices.Contains(shown.problems, problemLinkChanged):
 			v.Notice = linkChangedNotice
+		case shown.uncheckedAccess:
+			v.Notice = accessUnchecked
 		case shown.verification == cases.Unverified:
 			v.Notice = answerUnchecked
 		}
@@ -583,7 +593,7 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 	}
 	v.Title = title(v.Assessment, inc.Fingerprint.Signal)
 
-	v.Impact, v.NextStep, v.Rationale = leadText(inc.State, v.Report, v.Triage, answered != nil, shown.verification)
+	v.Impact, v.NextStep, v.Rationale = leadText(inc.State, shown, answered != nil)
 	var trace json.RawMessage
 	if answered != nil {
 		trace = answered.Result.Trace
@@ -647,15 +657,17 @@ func baselineCaseView(inc cases.Incident, findings []cases.BaselineFinding) *Bas
 }
 
 // shownAnswer is the part of the investigator's answer that a view may show.
-// confidence and reasons belong to report.
+// confidence and reasons belong to report. uncheckedAccess marks an access
+// answer that Watchman could not check.
 type shownAnswer struct {
-	report       *report.Report
-	triage       *report.Triage
-	access       *AccessView
-	verification cases.Verification
-	problems     []string
-	confidence   report.Level
-	reasons      []string
+	report          *report.Report
+	triage          *report.Triage
+	access          *AccessView
+	verification    cases.Verification
+	problems        []string
+	confidence      report.Level
+	reasons         []string
+	uncheckedAccess bool
 }
 
 // answerToShow returns what a view may show of the stored answer. An answer
@@ -665,15 +677,19 @@ type shownAnswer struct {
 // facts: a report that fails gives way to the deterministic report, and a
 // triage that fails shows nothing. Without fresh facts it shows nothing. A
 // Guard job never shows a report, and an Expert job never shows a triage.
+// An access answer shows the report that Watchman stored when it checked
+// the answer, and nothing when it stored none: Watchman never checks an
+// access answer again.
 func answerToShow(j cases.JobRecord, facts *report.Facts) shownAnswer {
 	r := j.Result
-	// An access answer shows the report that Watchman stored when it
-	// checked the answer, and nothing when it stored none.
+	// Only Watchman's own output tells an access answer apart. The
+	// investigator can give any report an access assessment. The activity
+	// check refuses that assessment, so only an access check displays it.
 	if ar := decodeAccessReport(r.DisplayedReport); ar != nil {
 		return shownAnswer{report: accessText(*ar), access: accessView(*ar), verification: r.Verification, problems: r.Problems}
 	}
-	if decodeAccessReport(r.Report) != nil {
-		return shownAnswer{verification: r.Verification, problems: r.Problems}
+	if slices.Contains(r.Problems, problemLinkUnchecked) || slices.Contains(r.Problems, problemEvidenceUnanswered) {
+		return shownAnswer{verification: r.Verification, problems: r.Problems, uncheckedAccess: true}
 	}
 	switch {
 	case r.Verification != cases.Unverified:
@@ -1010,9 +1026,11 @@ var triageSteps = map[report.Decision]string{
 	report.DecisionInsufficientEvidence: "Review the activity. The triage could not settle the case.",
 }
 
-// leadText returns the impact, the next step and its rationale. A resolved
-// case has no next step. An unchecked answer gives only a fixed next step.
-func leadText(state cases.State, r *report.Report, t *report.Triage, answered bool, v cases.Verification) (impact, next, rationale string) {
+// leadText returns the impact, the next step and its rationale of the
+// answer that a view shows. A resolved case has no next step. An unchecked
+// answer gives only a fixed next step.
+func leadText(state cases.State, a shownAnswer, answered bool) (impact, next, rationale string) {
+	r, t := a.report, a.triage
 	switch {
 	case state == cases.StateResolved:
 		if r != nil {
@@ -1031,7 +1049,9 @@ func leadText(state cases.State, r *report.Report, t *report.Triage, answered bo
 			next = "Review the case."
 		}
 		return "", next, t.Hypothesis
-	case v == cases.Unverified:
+	case a.uncheckedAccess:
+		return "", accessUncheckedStep, ""
+	case a.verification == cases.Unverified:
 		return "", "Reload this page once the evidence service responds. Until then, review the evidence by hand.", ""
 	case state == cases.StateNeedsHuman && !answered:
 		return "", "Review the evidence by hand. The investigation could not finish.", ""

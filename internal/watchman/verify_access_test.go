@@ -592,8 +592,9 @@ func TestAccessFindingWithoutLinkSources(t *testing.T) {
 		c.Displayed.RecommendedAction.Type != report.ActionInvestigateCredentialUse {
 		t.Errorf("check = %+v, want the rule-based unlinked report", c)
 	}
-	if down := a.check(t, downEvidence{}, a.signal(), investigator.Result{}); down.Verification != cases.Unverified {
-		t.Errorf("check without the evidence service = %+v", down)
+	if down := a.check(t, downEvidence{}, a.signal(), investigator.Result{}); down.Verification != cases.Unverified ||
+		!slices.Equal(down.Problems, []string{problemEvidenceUnanswered}) || down.Displayed != nil {
+		t.Errorf("check without the evidence service = %+v, want unverified with %s", down, problemEvidenceUnanswered)
 	}
 }
 

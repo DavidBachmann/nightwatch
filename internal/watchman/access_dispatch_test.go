@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
@@ -126,9 +127,112 @@ func TestCaseViewShowsAnAccessReport(t *testing.T) {
 		t.Error("the access assessment has no title or next step")
 	}
 
-	// An unchecked access answer shows nothing.
-	j.Result = &cases.JobResult{Verification: cases.Unverified, Report: raw}
-	if s := answerToShow(j, nil); s.report != nil || s.access != nil {
-		t.Errorf("unchecked access answer shows %+v", s)
+	// An access answer that Watchman could not check shows nothing, also
+	// with fresh facts, and the view says so.
+	for _, problem := range []string{problemLinkUnchecked, problemEvidenceUnanswered} {
+		j.Result = &cases.JobResult{Verification: cases.Unverified, Report: raw, Problems: []string{problem}}
+		s := answerToShow(j, &report.Facts{})
+		if s.report != nil || s.access != nil || s.triage != nil || !s.uncheckedAccess || s.verification != cases.Unverified {
+			t.Errorf("%s: unchecked access answer shows %+v", problem, s)
+		}
+		if _, next, _ := leadText(cases.StateNeedsHuman, s, true); next != accessUncheckedStep {
+			t.Errorf("%s: next step %q, want %q", problem, next, accessUncheckedStep)
+		}
+	}
+}
+
+// TestModelAccessAssessmentHidesNoCheckedOutput gives the access assessment
+// to an Expert's activity report and to the extra report of a Guard's
+// triage. Neither job ran the access recipe, so each view shows what
+// Watchman checked: the rule-based report and the escalate triage.
+func TestModelAccessAssessmentHidesNoCheckedOutput(t *testing.T) {
+	rep := attackReport()
+	rep["assessment"] = string(report.AssessmentLinkedAccess)
+
+	t.Run("expert", func(t *testing.T) {
+		h := newHarness(t, alwaysAccept)
+		h.openSpike()
+		h.evidence.setRows(demoRows(false))
+		h.investigator.setRespond(answer(modelAnswer("reported", rep)))
+		h.dispatch()
+		if r := h.record(42).Jobs[0].Result; r == nil || r.Verification != cases.Rejected || r.DisplayedReport == nil {
+			t.Fatalf("result = %+v, want a rejected report with the rule-based report displayed", r)
+		}
+		for _, down := range []bool{false, true} {
+			h.evidence.setDown(down)
+			v, _ := h.views()
+			if v.Report == nil || v.Report.Source != report.SourceDeterministic || v.Access != nil || v.Verification != "rejected" {
+				t.Errorf("evidence down %v: report %+v, access %+v, verification %q; want the rule-based report",
+					down, v.Report, v.Access, v.Verification)
+			}
+		}
+	})
+
+	t.Run("guard", func(t *testing.T) {
+		h := moderateCase(t)
+		h.investigator.setRespond(triageAnswer("escalate", rep))
+		h.dispatch()
+		if r := h.record(42).Jobs[0].Result; r == nil || r.Verification != cases.Verified {
+			t.Fatalf("result = %+v, want a verified triage", r)
+		}
+		for _, down := range []bool{false, true} {
+			h.evidence.setDown(down)
+			v, _ := h.views()
+			if v.Triage == nil || v.Triage.Decision != report.DecisionEscalate || v.Report != nil || v.Access != nil {
+				t.Errorf("evidence down %v: triage %+v, report %v; want the checked escalate decision only", down, v.Triage, v.Report != nil)
+			}
+		}
+	})
+}
+
+// accessCase opens NW-42 with one read that names its operation, from a
+// region outside the baseline, so its job runs the access recipe.
+func accessCase(t *testing.T) *harness {
+	t.Helper()
+	h := newHarness(t, alwaysAccept)
+	read := readEvent("guest", minute.Add(15*time.Second), "region-2")
+	read["operation"] = "GET /v1/guests/{id}"
+	h.mustPost(read)
+	h.clock.Set(complete)
+	h.w.evaluateWindows(ctx)
+	return h
+}
+
+// TestUncheckedAccessAnswerSaysWhatHappens answers the access job while the
+// evidence service lists no evidence. Watchman checks an access answer only
+// when it arrives, so the views never show the answer and never ask for a
+// reload, also after the evidence service is back.
+func TestUncheckedAccessAnswerSaysWhatHappens(t *testing.T) {
+	h := accessCase(t)
+	h.evidence.setListDown(true)
+	h.investigator.setRespond(answer(map[string]any{
+		"status": "reported", "trace": demoTrace(), "usage": map[string]any{},
+		"access_report": report.AccessReport{Assessment: report.AssessmentLinkedAccess, Summary: "The read belongs to job W1. " + marker,
+			Link: report.LinkClaim{Requests: 1, Linked: 1, JobRefs: []string{"W1"}, UploadRefs: []string{"U1"}}},
+	}))
+	h.dispatch()
+	if calls := h.investigator.received(); len(calls) != 1 || calls[0].job.Recipe != investigator.RecipeAccess {
+		t.Fatalf("investigator calls = %+v, want one access job", calls)
+	}
+	r := h.record(42).Jobs[0].Result
+	if r == nil || r.Verification != cases.Unverified || r.DisplayedReport != nil || !slices.Equal(r.Problems, []string{problemEvidenceUnanswered}) {
+		t.Fatalf("result = %+v, want an unverified answer with %s and no displayed report", r, problemEvidenceUnanswered)
+	}
+
+	h.evidence.setListDown(false)
+	for _, down := range []bool{true, false} {
+		h.evidence.setDown(down)
+		v, all := h.views()
+		if hasMarker(all) || v.Report != nil || v.Access != nil || v.Verification != "unverified" {
+			t.Errorf("evidence down %v: report %v, access %v, verification %q, marker shown %v; want no report",
+				down, v.Report != nil, v.Access != nil, v.Verification, hasMarker(all))
+		}
+		if v.Notice != accessUnchecked || v.NextStep != accessUncheckedStep || strings.Contains(all, "Reload") ||
+			strings.Contains(all, "once the evidence service") {
+			t.Errorf("evidence down %v: notice %q, next step %q; want the access notice and step, without a reload", down, v.Notice, v.NextStep)
+		}
+		if !strings.Contains(all, "Watchman checks an access report only when it arrives") || !strings.Contains(all, "Watchman does not check this answer again") {
+			t.Errorf("evidence down %v: a view lacks the access notice or its next step", down)
+		}
 	}
 }

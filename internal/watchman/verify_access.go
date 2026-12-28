@@ -27,13 +27,17 @@ const (
 )
 
 // The problems of an access check that are not report fields. Each makes the
-// result unverified.
+// result unverified. Only an access check writes them. The case view relies
+// on that to find an access answer that Watchman stored without a report.
 const (
 	// problemLinkChanged: Watchman's own link check, after the report, no
 	// longer finds the job of the cited link.
 	problemLinkChanged = "link_changed_after_report"
 	// problemLinkUnchecked: Watchman's own link check got no answer.
 	problemLinkUnchecked = "link_check_unanswered"
+	// problemEvidenceUnanswered: the evidence service did not answer, so
+	// Watchman could not check the answer at all.
+	problemEvidenceUnanswered = "evidence_unanswered"
 )
 
 // accessCheck is Watchman's verdict on the answer to an access.v1 job.
@@ -77,6 +81,7 @@ func (w *Watchman) checkAccessResult(ctx context.Context, caseID string, sig cli
 		}
 		w.log.Warn("evidence service did not answer, so the investigator's access report stays unverified",
 			"case_id", caseID, "err", err)
+		unverified.Problems = []string{problemEvidenceUnanswered}
 		return unverified, nil
 	}
 	signal := factsSignal(sig, evidenceID)
