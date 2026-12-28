@@ -118,8 +118,8 @@ Setup shows a plan before creating resources, runs `nightwatch doctor` and asks 
 
 ## What’s next
 
-Watchman already compares each paired app with its own history after every window. For [Fly.io Hack-mas](https://fly.io/hackmas/), we're connecting those baseline breaks to the investigator and the page, and warning you when a watch can no longer see the evidence it needs. Verified job receipts already prevent unnecessary pages, and explicit watches page directly.
+Watchman compares each paired app with its own history after every window, and a break enters the same held page and investigation as a built-in rule. A watch also tells you when most of its recent requests lack caller identity, so a quiet night does not hide a blind watch. For [Fly.io Hack-mas](https://fly.io/hackmas/), we're testing whether a real model chooses a better next check than a fixed rule, with the expected results fixed before the runs.
 
-The [roadmap](ROADMAP.md) also covers planned checks for scraping, access after file uploads and sensitive data in logs.
+The [roadmap](ROADMAP.md) also covers access after file uploads, the scraping check and sensitive data in logs.
 
 [Architecture](docs/design.md) · [Threat model](docs/threat-model.md) · [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Apache 2.0](LICENSE)
