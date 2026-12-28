@@ -87,11 +87,12 @@
 // tracing.
 //
 // The operator view listens on its own address. It serves a JSON API, the
-// HTML case pages and, on resolution, queues the Markdown case file for
-// export. It never shows model reasoning. Its live page follows the one
-// credential that the config's live section names: the current window
-// against the same window in the earlier periods, from the store, and the
-// credential's latest baseline case, with Watchman's own checks. Its
+// HTML case pages behind a sign-in page and, on resolution, queues the
+// Markdown case file for export. It never shows model reasoning. Its live
+// page follows the one credential that the config's live section names:
+// the current window against the same window in the earlier periods, from
+// the store, and the credential's latest baseline case, with Watchman's
+// own checks. Its
 // script refreshes the page from JSON every two seconds. The first export attempt renders
 // the case file and stores it, and every retry sends the stored bytes.
 //

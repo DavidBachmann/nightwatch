@@ -3,274 +3,352 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
 <title>NW-42 Suspected integration credential misuse - Nightwatch</title>
-<style>
-body { font: 16px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; color: #1d1d1f; background: #fafafa; margin: 0; }
-main { max-width: 1180px; margin: 0 auto; padding: 24px 32px 48px; }
-h1 { font-size: 28px; margin: 8px 0; }
-h2 { font-size: 20px; margin: 32px 0 8px; border-bottom: 1px solid #ddd; padding-bottom: 4px; }
-h3 { font-size: 16px; margin: 16px 0 4px; }
-a { color: #0b57d0; }
-.nav { margin: 0; font-size: 14px; }
-.case { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #555; }
-.muted { color: #666; font-size: 14px; }
-.badge { display: inline-block; padding: 2px 8px; border-radius: 4px; background: #e8e8ed; font-size: 13px; font-weight: 600; letter-spacing: 0.02em; }
-.state-needs_human { background: #fde2e1; color: #a1160a; }
-.state-investigating, .state-triaging, .state-detected { background: #fff4d6; color: #7a5200; }
-.state-reported { background: #e3f1ff; color: #0b4a8f; }
-.state-resolved { background: #e4f5e8; color: #1e6b33; }
-.lead { background: #fff; border: 1px solid #ddd; border-left: 6px solid #a1160a; border-radius: 6px; padding: 12px 20px; margin: 16px 0; }
-.lead dl { display: grid; grid-template-columns: 140px 1fr; gap: 6px 16px; margin: 0; }
-.lead dt { font-weight: 600; color: #555; }
-.lead dd { margin: 0; }
-.warn { background: #fff4d6; border-radius: 4px; padding: 8px 12px; }
-table { border-collapse: collapse; width: 100%; background: #fff; font-size: 14px; }
-th, td { border: 1px solid #ddd; padding: 6px 8px; text-align: left; vertical-align: top; }
-th { background: #f0f0f3; }
-table.kv { font-size: 13px; }
-table.kv td { border: none; border-bottom: 1px solid #eee; padding: 2px 6px; }
-table.kv td:first-child { color: #555; white-space: nowrap; }
-td.time, td.id { white-space: nowrap; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.strict { background: #f7fbff; }
-.private { background: #fff8f5; }
-.label { font-size: 12px; font-weight: 600; text-transform: uppercase; color: #555; }
-ul { margin: 4px 0; padding-left: 22px; }
-.cite { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: #555; font-size: 13px; }
-</style>
+<link rel="stylesheet" href="/assets/nightwatch.css">
 </head>
-<body>
-<main>
-<p class="nav"><a href="/cases">All cases</a></p>
-<h1><span class="case">NW-42</span> Suspected integration credential misuse</h1>
-<p><span class="badge state-needs_human">HUMAN REVIEW</span> <span class="badge">critical</span> integration_read_surge on analytics-sync (cred-17), analytics/demo</p>
+<body class="page-cases">
+<svg class="icon-set" aria-hidden="true" focusable="false">
+<symbol id="i-live" viewBox="0 0 24 24"><path d="M3 12h4l3-7 4 14 3-7h4"/></symbol>
+<symbol id="i-cases" viewBox="0 0 24 24"><path d="M3.5 13.5 6.5 5h11l3 8.5V19h-17z"/><path d="M3.5 13.5h5l1 2h5l1-2h5"/></symbol>
+<symbol id="i-feed" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="6"/><rect x="3.5" y="13.5" width="17" height="6"/><path d="M7 7.5h2M7 16.5h2"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+<symbol id="i-signout" viewBox="0 0 24 24"><path d="M14 4.5h5.5v15H14"/><path d="M10 8.5 6.5 12l3.5 3.5M6.5 12h9"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11"/><path d="M15.5 8.5v-4h-11v11h4"/></symbol>
+<symbol id="i-chevron" viewBox="0 0 24 24"><path d="m10 7 5 5-5 5"/></symbol>
+<symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15.5" r="3.5"/><path d="m10.5 13 8-8M16 7.5l2.5 2.5M14 9.5l2 2"/></symbol>
+<symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2"/><circle cx="18" cy="6" r="2"/><path d="M8 18h7.5a3 3 0 0 0 0-6h-7a3 3 0 0 1 0-6H16"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="14"/><path d="M3.5 10h17M8 3.5v4M16 3.5v4"/></symbol>
+<symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5.5M12 16v.5"/></symbol>
+<symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="m5.5 12.5 4 4 9-9"/></symbol>
+<symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/></symbol>
+<symbol id="i-progress" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 1-8.5 8.5"/><path d="M12 8v4h3"/></symbol>
+<symbol id="i-gap" viewBox="0 0 24 24"><path d="M4 4l16 16"/><path d="M9.5 6.3A8.6 8.6 0 0 1 12 6c5 0 8 4.4 9 6a15 15 0 0 1-2.4 3M6.4 7.9C4.6 9.2 3.5 10.9 3 12c1 1.6 4 6 9 6 1.4 0 2.7-.3 3.8-.9"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 4 8.5 4.5L12 13 3.5 8.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M20 4 10.5 13.5M20 4l-6 16-3.5-6.5L4 10z"/></symbol>
+<symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="6" rx="7.5" ry="2.5"/><path d="M4.5 6v12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5V6M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><circle cx="12" cy="7" r="2.5"/><circle cx="7" cy="16" r="2.5"/><circle cx="17" cy="16" r="2.5"/></symbol>
+<symbol id="i-open" viewBox="0 0 24 24"><path d="M8 16 16 8M9.5 8H16v6.5"/></symbol>
+</svg>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="topbar">
+<div class="tb-cell tb-mark"><span class="wordmark">Nightwatch</span></div>
+<div class="tb-cell tb-install"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-feed"></use></svg><span class="data">Watchman</span></div>
+<nav class="tb-crumbs" aria-label="Breadcrumb">
+<ol>
+<li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-grid"></use></svg></li>
+<li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron"></use></svg><a href="/cases">Cases</a></li>
+<li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron"></use></svg><span aria-current="page">NW-42</span></li>
+</ol>
+</nav>
+<div class="tb-cell tb-clock"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"></use></svg><span class="tb-clock-label">Watchman</span><time id="clock" class="data" datetime="2026-12-27T03:45:00Z">2026-12-27 03:45 UTC</time></div>
+</header>
+<div class="frame">
+<aside class="sidebar">
+<p class="side-title"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-feed"></use></svg><span class="side-label data">Watchman</span></p>
+<nav class="side-nav" aria-label="Pages">
+<p class="side-group">Monitor</p>
+<ul>
+<li><a id="nav-live" href="/live"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-live"></use></svg><span class="side-label">Live</span></a></li>
+<li><a id="nav-cases" href="/cases" aria-current="page"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-cases"></use></svg><span class="side-label">Cases</span></a></li>
+</ul>
+</nav>
+<p class="side-foot">Times are UTC.</p>
+</aside>
+<main id="main" tabindex="-1">
 
-<section class="lead">
-<dl>
-<dt>Impact</dt><dd>Pausing the connection will delay analytics updates.</dd>
-<dt>Status</dt><dd>HUMAN REVIEW, report verified by Watchman</dd>
-<dt>Next step</dt><dd><strong>Review suspension and rotation with the integration owner.</strong><br>847 requests match no approved job while coverage is complete.</dd>
-<dt>First seen</dt><dd>2026-12-27 03:41:00 UTC</dd>
-<dt>Acknowledged</dt><dd>2026-12-27 03:45:00 UTC by dana</dd>
-<dt>Page</dt><dd>Sent at once after triage. The checked report does not attribute every request to an approved job.</dd>
-<dt>Rule comparison</dt><dd>At detection, a fixed rule would page: 847 of 859 case requests have no signed job receipt.<br>At the decision, a fixed rule would page: 847 of 859 case requests have no signed job receipt.<br><span class="muted">The fixed rule is Watchman&#39;s rule. It is a comparison, except in rules-only mode, where it decides the page. Its check at the decision waited as long as the decision did.</span></dd>
+<article id="case" class="case" data-state="needs_human" data-case-id="NW-42" data-page="accepted" data-verification="verified">
+<header class="page-head">
+<div class="page-head-main">
+<p class="type-label"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-layers"></use></svg><span>Rule case</span></p>
+<div class="title-row"><h1 id="verdict">Suspected integration credential misuse</h1><span class="pill tone-unexplained"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-alert"></use></svg><span>Human review</span></span></div>
+<ul class="meta">
+<li><span class="meta-key">Case ID</span> <span class="data meta-value">NW-42</span><button id="copy-case-id" class="copy" type="button" data-copy="NW-42" aria-label="Copy the case ID"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-copy"></use></svg></button></li>
+<li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-alert"></use></svg><span class="data">critical · integration_read_surge</span></li>
+<li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-feed"></use></svg><span class="data">analytics-sync</span></li>
+<li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-key"></use></svg><span class="data">cred-17</span></li>
+<li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-calendar"></use></svg><span>First seen <span class="data">27 Dec 03:41 UTC</span></span></li>
+</ul>
+</div>
+</header>
+
+<section id="counts" class="counts" aria-label="Counts">
+<dl class="count-grid">
+<div id="count-requests" class="count tone-plain"><dt>requests in the case</dt><dd class="data">859</dd></div>
+<div id="count-matched" class="count tone-explained"><dt>match signed scheduler receipts</dt><dd class="data">12</dd></div>
+<div id="count-unexplained" class="count tone-unexplained"><dt>unexplained</dt><dd class="data">847</dd></div>
+<div id="count-coverage" class="count tone-healthy"><dt>scheduler coverage</dt><dd class="data">complete</dd></div>
+</dl>
+<p class="count-source">Watchman&#39;s own scheduler check by request ID, at the decision, 2026-12-27 03:43:20 UTC. <a class="ref" href="#E9">E9</a> </p>
+</section>
+
+<section class="block status" aria-labelledby="status-title">
+<h2 id="status-title">Page and next step</h2>
+<dl class="facts">
+<div class="fact"><dt>Page</dt><dd id="page-state" data-page="accepted"><span class="pill tone-healthy">Sent</span> <span class="fact-text">Sent at once after triage. The checked report does not attribute every request to an approved job.</span></dd></div>
+<div class="fact"><dt>Next step</dt><dd id="next-step"><strong>Review suspension and rotation with the integration owner.</strong> <span class="rationale">847 requests match no approved job while coverage is complete.</span></dd></div>
+<div class="fact"><dt>Impact</dt><dd>Pausing the connection will delay analytics updates.</dd></div>
+<div class="fact"><dt>First seen</dt><dd class="data">2026-12-27 03:41:00 UTC</dd></div>
+<div class="fact"><dt>Acknowledged</dt><dd><span class="data">2026-12-27 03:45:00 UTC</span> by dana</dd></div>
 </dl>
 </section>
 
-<h2>Report</h2>
-<p>No approved job accounts for 847 of 859 requests through analytics-sync, and scheduler coverage is complete. The evidence cannot identify the caller.</p>
-<p class="muted">Assessment suspected_misuse, confidence <strong>high</strong>. Attribution: 12 requests matched approved jobs, 847 did not, scheduler coverage complete. Written by: model.</p>
+<section class="block" aria-labelledby="check-title">
+<h2 id="check-title">Watchman's check</h2>
+<dl class="facts">
+<div class="fact"><dt>Report</dt><dd><span class="data">verified</span> by Watchman</dd></div>
+<div class="fact"><dt>Fixed rule</dt><dd><p>At detection, a fixed rule would page: 847 of 859 case requests have no signed job receipt.</p><p>At the decision, a fixed rule would page: 847 of 859 case requests have no signed job receipt.</p><p class="muted">The fixed rule is Watchman&#39;s rule. It is a comparison, except in rules-only mode, where it decides the page. Its check at the decision waited as long as the decision did.</p></dd></div>
+</dl>
+</section>
+
+<section id="report" class="block" aria-labelledby="report-title">
+<h2 id="report-title">Report</h2>
+<p class="byline" id="report-source" data-source="model"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-search"></use></svg><span>Written by the investigator. Watchman checked it against the evidence.</span></p>
+<p class="summary">No approved job accounts for 847 of 859 requests through analytics-sync, and scheduler coverage is complete. The evidence cannot identify the caller.</p>
+<p class="muted">Assessment <span class="data">suspected_misuse</span>, confidence <strong>high</strong>. The report counts <span class="data">12</span> requests that matched approved jobs and <span class="data">847</span> that did not, with scheduler coverage <span class="data">complete</span>.</p>
 <p class="muted">Confidence: Watchman sets it from the evidence, not the model. Scheduler coverage is complete. The evidence counts match the signal. No approved job accounts for the requests above the baseline. Every supporting check answered.</p>
 <h3>Observations</h3>
-<ul>
-<li>The integration made 859 requests in the signal window against a baseline of 12, from 3 regions. <span class="cite">E1, E4</span></li>
-<li>Signed job receipts account for 12 requests, and 847 requests match no approved job. <span class="cite">E6</span></li>
-<li>Successful responses returned 84291 distinct records. <span class="cite">E7</span></li>
-<li>A provider advisory for this integration overlaps the window. <span class="cite">E8</span></li>
+<ul class="observations">
+<li><span>The integration made 859 requests in the signal window against a baseline of 12, from 3 regions.</span> <span class="cites"><a class="ref" href="#E1">E1</a> <a class="ref" href="#E4">E4</a> </span></li>
+<li><span>Signed job receipts account for 12 requests, and 847 requests match no approved job.</span> <span class="cites"><a class="ref" href="#E6">E6</a> </span></li>
+<li><span>Successful responses returned 84291 distinct records.</span> <span class="cites"><a class="ref" href="#E7">E7</a> </span></li>
+<li><span>A provider advisory for this integration overlaps the window.</span> <span class="cites"><a class="ref" href="#E8">E8</a> </span></li>
 </ul>
 <h3>Hypotheses</h3>
-<table>
-<tr><th>Hypothesis</th><th>Status</th><th>Evidence</th><th>What would tell it apart</th></tr>
-<tr><td>Someone outside the approved jobs used the credential.</td><td>supported</td><td class="id">E6</td><td>Provider access logs that identify the client behind the unmatched requests.</td></tr>
-<tr><td>An approved job ran without a signed receipt.</td><td>contradicted</td><td class="id">E6</td><td>A signed receipt that lists the unmatched requests.</td></tr>
+<div class="table-wrap">
+<table class="grid-table">
+<thead><tr><th scope="col">Hypothesis</th><th scope="col">Status</th><th scope="col">Evidence</th><th scope="col">What would tell it apart</th></tr></thead>
+<tbody>
+<tr><td>Someone outside the approved jobs used the credential.</td><td class="data">supported</td><td class="cites"><a class="ref" href="#E6">E6</a> </td><td>Provider access logs that identify the client behind the unmatched requests.</td></tr>
+<tr><td>An approved job ran without a signed receipt.</td><td class="data">contradicted</td><td class="cites"><a class="ref" href="#E6">E6</a> </td><td>A signed receipt that lists the unmatched requests.</td></tr>
+</tbody>
 </table>
-<h2>Rule mapping (MITRE ATT&amp;CK)</h2>
-<p class="muted">The rule that opened this case watches for these techniques. The mapping describes what the rule looks for. It is not a finding about this case.</p>
-<table>
-<tr><th>Technique</th><th>Name</th></tr>
-<tr><td class="id">T1550.001</td><td>Use Alternate Authentication Material: Application Access Token</td></tr>
-<tr><td class="id">T1119</td><td>Automated Collection</td></tr>
-</table>
+</div>
+</section>
 
-<h2>Timeline</h2>
-<table>
-<tr><th>Time (UTC)</th><th>Source</th><th>What happened</th><th>Evidence</th></tr>
-<tr><td class="time">03:42:10</td><td>Watchman</td><td>Opened the case: critical integration_read_surge.</td><td class="id"></td></tr>
-<tr><td class="time">03:42:10</td><td>Watchman</td><td>Queued the investigate job.</td><td class="id"></td></tr>
-<tr><td class="time">03:42:10</td><td>Watchman</td><td>Page 1 held for triage until 2026-12-27T03:44:10.000Z.</td><td class="id"></td></tr>
-<tr><td class="time">03:43:00</td><td>Watchman</td><td>Woke the investigator: attempt 1 of the investigate job.</td><td class="id"></td></tr>
-<tr><td class="time">03:43:00</td><td>Watchman</td><td>Checked the scheduler itself: at detection, E2: of 859 case requests, 859 have a response receipt and 12 a signed job receipt, coverage complete; a fixed rule would page.</td><td class="id"></td></tr>
-<tr><td class="time">03:43:06</td><td>analytics-sync</td><td>analytics-sync made 859 requests in the signal window against a baseline of 12, from 3 regions against 1 expected.</td><td class="id">E1 ok</td></tr>
-<tr><td class="time">03:43:08</td><td>Identity audit</td><td>The credential is 183 days old, its status is active, and its scopes changed 0 times in the grant window.</td><td class="id">E3 ok</td></tr>
-<tr><td class="time">03:43:09</td><td>Activity</td><td>The evidence service counted 859 requests on the credential against 12 expected, from 3 regions against 1 expected.</td><td class="id">E4 ok</td></tr>
-<tr><td class="time">03:43:10</td><td>Deployment history</td><td>0 releases were deployed in the grant window.</td><td class="id">E5 ok</td></tr>
-<tr><td class="time">03:43:11</td><td>Scheduler</td><td>The scheduler has reported every approved job for the window. Signed job receipts account for 12 requests, and 847 requests match no approved job.</td><td class="id">E6 ok</td></tr>
-<tr><td class="time">03:43:12</td><td>Access ledger</td><td>Successful responses returned 84291 distinct records in 84291 rows.</td><td class="id">E7 ok</td></tr>
-<tr><td class="time">03:43:13</td><td>Provider notice</td><td>A curated provider advisory for this integration overlaps the window.</td><td class="id">E8 ok</td></tr>
-<tr><td class="time">03:43:20</td><td>Investigator</td><td>Job attempt 1 answered reported; Watchman&#39;s check: verified.</td><td class="id"></td></tr>
-<tr><td class="time">03:43:20</td><td>Watchman</td><td>Checked the scheduler itself: at decision, E9: of 859 case requests, 859 have a response receipt and 12 a signed job receipt, coverage complete; a fixed rule would page.</td><td class="id"></td></tr>
-<tr><td class="time">03:43:20</td><td>Watchman</td><td>Page 1 released at once: The checked report does not attribute every request to an approved job.</td><td class="id"></td></tr>
-<tr><td class="time">03:43:20</td><td>Watchman</td><td>Case state: needs_human, assessment suspected_misuse.</td><td class="id"></td></tr>
-<tr><td class="time">03:43:25</td><td>Notifier</td><td>Page 1: accepted by slack.</td><td class="id"></td></tr>
-<tr><td class="time">03:45:00</td><td>dana</td><td>Acknowledged the case.</td><td class="id"></td></tr>
+<section id="evidence" class="block" aria-labelledby="evidence-title">
+<h2 id="evidence-title">Evidence</h2>
+<div class="table-wrap">
+<table class="grid-table evidence">
+<thead>
+<tr><th scope="col">ID</th><th scope="col">Source</th><th scope="col">Status</th><th scope="col" class="proj proj-strict"><span class="proj-label">Seen by the model</span> <span class="proj-sub">strict projection</span></th><th scope="col" class="proj proj-private"><span class="proj-label">Private</span> <span class="proj-sub">operator projection, never sent to a model</span></th></tr>
+</thead>
+<tbody>
+<tr id="E1">
+<td><a class="ref" href="#E1">E1</a></td>
+<td>Signal<br><span class="data muted">03:43:06</span></td>
+<td class="data">ok<br><span class="muted">coverage complete</span></td>
+<td class="proj proj-strict"><table class="kv">
+<tr><th scope="row">code</th><td>integration_read_surge</td></tr>
+<tr><th scope="row">credential_ref</th><td>cred-17</td></tr>
+<tr><th scope="row">environment</th><td>demo</td></tr>
+<tr><th scope="row">expected_requests</th><td>12</td></tr>
+<tr><th scope="row">integration_ref</th><td>analytics-sync</td></tr>
+<tr><th scope="row">observed_requests</th><td>859</td></tr>
+<tr><th scope="row">regions_expected</th><td>1</td></tr>
+<tr><th scope="row">regions_observed</th><td>3</td></tr>
+<tr><th scope="row">service</th><td>analytics</td></tr>
+<tr><th scope="row">window_end</th><td>2026-12-27T03:42:00Z</td></tr>
+<tr><th scope="row">window_start</th><td>2026-12-27T03:41:00Z</td></tr>
+</table></td>
+<td class="proj proj-private"><table class="kv">
+<tr><th scope="row">received_at</th><td>2026-12-27T03:42:10Z</td></tr>
+<tr><th scope="row">signal.code</th><td>integration_read_surge</td></tr>
+<tr><th scope="row">signal.credential_ref</th><td>cred-17</td></tr>
+<tr><th scope="row">signal.environment</th><td>demo</td></tr>
+<tr><th scope="row">signal.expected_requests</th><td>12</td></tr>
+<tr><th scope="row">signal.integration_ref</th><td>analytics-sync</td></tr>
+<tr><th scope="row">signal.observed_requests</th><td>859</td></tr>
+<tr><th scope="row">signal.regions_expected</th><td>1</td></tr>
+<tr><th scope="row">signal.regions_observed</th><td>3</td></tr>
+<tr><th scope="row">signal.service</th><td>analytics</td></tr>
+<tr><th scope="row">signal.window_end</th><td>2026-12-27T03:42:00Z</td></tr>
+<tr><th scope="row">signal.window_start</th><td>2026-12-27T03:41:00Z</td></tr>
+</table></td>
+</tr>
+<tr id="E2">
+<td><a class="ref" href="#E2">E2</a></td>
+<td>Watchman&#39;s scheduler check<br><span class="data muted">match_requests</span><br><span class="data muted">03:43:07</span></td>
+<td class="data">ok<br><span class="muted">coverage complete</span></td>
+<td class="proj proj-strict"><table class="kv">
+<tr><th scope="row">coverage</th><td>complete</td></tr>
+<tr><th scope="row">requests</th><td>859</td></tr>
+<tr><th scope="row">signed</th><td>12</td></tr>
+<tr><th scope="row">with_receipt</th><td>859</td></tr>
+</table></td>
+<td class="proj proj-private"><span class="muted">none</span></td>
+</tr>
+<tr id="E3">
+<td><a class="ref" href="#E3">E3</a></td>
+<td>Identity audit<br><span class="data muted">get_identity_history</span><br><span class="data muted">03:43:08</span></td>
+<td class="data">ok<br><span class="muted">coverage complete</span></td>
+<td class="proj proj-strict"><table class="kv">
+<tr><th scope="row">age_days</th><td>183</td></tr>
+<tr><th scope="row">last_rotated_days</th><td>null</td></tr>
+<tr><th scope="row">scope_changes_in_window</th><td>0</td></tr>
+<tr><th scope="row">status</th><td>active</td></tr>
+</table></td>
+<td class="proj proj-private"><table class="kv">
+<tr><th scope="row">credential_ref</th><td>cred-17</td></tr>
+<tr><th scope="row">owner</th><td>data-team@example.test</td></tr>
+<tr><th scope="row">scopes</th><td>events:read</td></tr>
+</table></td>
+</tr>
+<tr id="E4">
+<td><a class="ref" href="#E4">E4</a></td>
+<td>Activity<br><span class="data muted">compare_activity</span><br><span class="data muted">03:43:09</span></td>
+<td class="data">ok<br><span class="muted">coverage complete</span></td>
+<td class="proj proj-strict"><table class="kv">
+<tr><th scope="row">expected_requests</th><td>12</td></tr>
+<tr><th scope="row">new_region_refs</th><td>R1, R2</td></tr>
+<tr><th scope="row">observed_requests</th><td>859</td></tr>
+<tr><th scope="row">regions_expected</th><td>1</td></tr>
+<tr><th scope="row">regions_observed</th><td>3</td></tr>
+</table></td>
+<td class="proj proj-private"><table class="kv">
+<tr><th scope="row">expected_regions</th><td>fly-iad</td></tr>
+<tr><th scope="row">new_regions</th><td>fly-ams, fly-sin</td></tr>
+</table></td>
+</tr>
+<tr id="E5">
+<td><a class="ref" href="#E5">E5</a></td>
+<td>Deployment history<br><span class="data muted">get_deployment</span><br><span class="data muted">03:43:10</span></td>
+<td class="data">ok<br><span class="muted">coverage complete</span></td>
+<td class="proj proj-strict"><table class="kv">
+<tr><th scope="row">last_release_age_minutes</th><td>4320</td></tr>
+<tr><th scope="row">release_ref</th><td>D1</td></tr>
+<tr><th scope="row">releases_in_window</th><td>0</td></tr>
+</table></td>
+<td class="proj proj-private"><table class="kv">
+<tr><th scope="row">deployed_by</th><td>ci@example.test</td></tr>
+<tr><th scope="row">release</th><td>v2026.12.24-1</td></tr>
+</table></td>
+</tr>
+<tr id="E6">
+<td><a class="ref" href="#E6">E6</a></td>
+<td>Scheduler<br><span class="data muted">match_jobs</span><br><span class="data muted">03:43:11</span></td>
+<td class="data">ok<br><span class="muted">coverage complete</span></td>
+<td class="proj proj-strict"><table class="kv">
+<tr><th scope="row">coverage</th><td>complete</td></tr>
+<tr><th scope="row">job_refs</th><td>J1</td></tr>
+<tr><th scope="row">matched_requests</th><td>12</td></tr>
+<tr><th scope="row">unmatched_requests</th><td>847</td></tr>
+</table></td>
+<td class="proj proj-private"><table class="kv">
+<tr><th scope="row">credential_ref</th><td>cred-17</td></tr>
+<tr><th scope="row">dataset_scope</th><td>analytics.events</td></tr>
+<tr><th scope="row">jobs[0].approved_by</th><td>ops-lead@example.test</td></tr>
+<tr><th scope="row">jobs[0].job_id</th><td>sync-0341</td></tr>
+<tr><th scope="row">jobs[0].requests</th><td>12</td></tr>
+<tr><th scope="row">observed_requests</th><td>859</td></tr>
+</table></td>
+</tr>
+<tr id="E7">
+<td><a class="ref" href="#E7">E7</a></td>
+<td>Access ledger<br><span class="data muted">summarize_exposure</span><br><span class="data muted">03:43:12</span></td>
+<td class="data">ok<br><span class="muted">coverage complete</span></td>
+<td class="proj proj-strict"><table class="kv">
+<tr><th scope="row">counting_method</th><td>distinct_record_refs</td></tr>
+<tr><th scope="row">distinct_records</th><td>84291</td></tr>
+<tr><th scope="row">duplicate_rows</th><td>0</td></tr>
+<tr><th scope="row">rows_returned</th><td>84291</td></tr>
+</table></td>
+<td class="proj proj-private"><table class="kv">
+<tr><th scope="row">dataset_scope</th><td>analytics.events</td></tr>
+<tr><th scope="row">tables</th><td>events_2026_12</td></tr>
+</table></td>
+</tr>
+<tr id="E8">
+<td><a class="ref" href="#E8">E8</a></td>
+<td>Provider notice<br><span class="data muted">check_advisory</span><br><span class="data muted">03:43:13</span></td>
+<td class="data">ok<br><span class="muted">coverage complete</span></td>
+<td class="proj proj-strict"><table class="kv">
+<tr><th scope="row">advisory_ref</th><td>A1</td></tr>
+<tr><th scope="row">applies</th><td>true</td></tr>
+<tr><th scope="row">issued_before_window</th><td>true</td></tr>
+<tr><th scope="row">overlap_minutes</th><td>1</td></tr>
+</table></td>
+<td class="proj proj-private"><table class="kv">
+<tr><th scope="row">advisory_id</th><td>VENDOR-2026-117</td></tr>
+<tr><th scope="row">title</th><td>Vendor token exposure &lt;script&gt;alert(1)&lt;/script&gt;</td></tr>
+</table></td>
+</tr>
+<tr id="E9">
+<td><a class="ref" href="#E9">E9</a></td>
+<td>Watchman&#39;s scheduler check<br><span class="data muted">match_requests</span><br><span class="data muted">03:43:14</span></td>
+<td class="data">ok<br><span class="muted">coverage complete</span></td>
+<td class="proj proj-strict"><table class="kv">
+<tr><th scope="row">coverage</th><td>complete</td></tr>
+<tr><th scope="row">requests</th><td>859</td></tr>
+<tr><th scope="row">signed</th><td>12</td></tr>
+<tr><th scope="row">with_receipt</th><td>859</td></tr>
+</table></td>
+<td class="proj proj-private"><span class="muted">none</span></td>
+</tr>
+</tbody>
 </table>
+</div>
+</section>
 
-<h2>Evidence</h2>
-<table>
-<tr><th>ID</th><th>Source</th><th>Status</th><th class="strict"><span class="label">Seen by the model</span><br>strict projection</th><th class="private"><span class="label">Private</span><br>operator projection, never sent to a model</th></tr>
-<tr>
-<td class="id">E1</td>
-<td>Signal<br><span class="muted">03:43:06</span></td>
-<td>ok<br>coverage complete</td>
-<td class="strict"><table class="kv">
-<tr><td>code</td><td>integration_read_surge</td></tr>
-<tr><td>credential_ref</td><td>cred-17</td></tr>
-<tr><td>environment</td><td>demo</td></tr>
-<tr><td>expected_requests</td><td>12</td></tr>
-<tr><td>integration_ref</td><td>analytics-sync</td></tr>
-<tr><td>observed_requests</td><td>859</td></tr>
-<tr><td>regions_expected</td><td>1</td></tr>
-<tr><td>regions_observed</td><td>3</td></tr>
-<tr><td>service</td><td>analytics</td></tr>
-<tr><td>window_end</td><td>2026-12-27T03:42:00Z</td></tr>
-<tr><td>window_start</td><td>2026-12-27T03:41:00Z</td></tr>
-</table></td>
-<td class="private"><table class="kv">
-<tr><td>received_at</td><td>2026-12-27T03:42:10Z</td></tr>
-<tr><td>signal.code</td><td>integration_read_surge</td></tr>
-<tr><td>signal.credential_ref</td><td>cred-17</td></tr>
-<tr><td>signal.environment</td><td>demo</td></tr>
-<tr><td>signal.expected_requests</td><td>12</td></tr>
-<tr><td>signal.integration_ref</td><td>analytics-sync</td></tr>
-<tr><td>signal.observed_requests</td><td>859</td></tr>
-<tr><td>signal.regions_expected</td><td>1</td></tr>
-<tr><td>signal.regions_observed</td><td>3</td></tr>
-<tr><td>signal.service</td><td>analytics</td></tr>
-<tr><td>signal.window_end</td><td>2026-12-27T03:42:00Z</td></tr>
-<tr><td>signal.window_start</td><td>2026-12-27T03:41:00Z</td></tr>
-</table></td>
-</tr>
-<tr>
-<td class="id">E2</td>
-<td>Watchman&#39;s scheduler check<br><span class="cite">match_requests</span><br><span class="muted">03:43:07</span></td>
-<td>ok<br>coverage complete</td>
-<td class="strict"><table class="kv">
-<tr><td>coverage</td><td>complete</td></tr>
-<tr><td>requests</td><td>859</td></tr>
-<tr><td>signed</td><td>12</td></tr>
-<tr><td>with_receipt</td><td>859</td></tr>
-</table></td>
-<td class="private"><span class="muted">none</span></td>
-</tr>
-<tr>
-<td class="id">E3</td>
-<td>Identity audit<br><span class="cite">get_identity_history</span><br><span class="muted">03:43:08</span></td>
-<td>ok<br>coverage complete</td>
-<td class="strict"><table class="kv">
-<tr><td>age_days</td><td>183</td></tr>
-<tr><td>last_rotated_days</td><td>null</td></tr>
-<tr><td>scope_changes_in_window</td><td>0</td></tr>
-<tr><td>status</td><td>active</td></tr>
-</table></td>
-<td class="private"><table class="kv">
-<tr><td>credential_ref</td><td>cred-17</td></tr>
-<tr><td>owner</td><td>data-team@example.test</td></tr>
-<tr><td>scopes</td><td>events:read</td></tr>
-</table></td>
-</tr>
-<tr>
-<td class="id">E4</td>
-<td>Activity<br><span class="cite">compare_activity</span><br><span class="muted">03:43:09</span></td>
-<td>ok<br>coverage complete</td>
-<td class="strict"><table class="kv">
-<tr><td>expected_requests</td><td>12</td></tr>
-<tr><td>new_region_refs</td><td>R1, R2</td></tr>
-<tr><td>observed_requests</td><td>859</td></tr>
-<tr><td>regions_expected</td><td>1</td></tr>
-<tr><td>regions_observed</td><td>3</td></tr>
-</table></td>
-<td class="private"><table class="kv">
-<tr><td>expected_regions</td><td>fly-iad</td></tr>
-<tr><td>new_regions</td><td>fly-ams, fly-sin</td></tr>
-</table></td>
-</tr>
-<tr>
-<td class="id">E5</td>
-<td>Deployment history<br><span class="cite">get_deployment</span><br><span class="muted">03:43:10</span></td>
-<td>ok<br>coverage complete</td>
-<td class="strict"><table class="kv">
-<tr><td>last_release_age_minutes</td><td>4320</td></tr>
-<tr><td>release_ref</td><td>D1</td></tr>
-<tr><td>releases_in_window</td><td>0</td></tr>
-</table></td>
-<td class="private"><table class="kv">
-<tr><td>deployed_by</td><td>ci@example.test</td></tr>
-<tr><td>release</td><td>v2026.12.24-1</td></tr>
-</table></td>
-</tr>
-<tr>
-<td class="id">E6</td>
-<td>Scheduler<br><span class="cite">match_jobs</span><br><span class="muted">03:43:11</span></td>
-<td>ok<br>coverage complete</td>
-<td class="strict"><table class="kv">
-<tr><td>coverage</td><td>complete</td></tr>
-<tr><td>job_refs</td><td>J1</td></tr>
-<tr><td>matched_requests</td><td>12</td></tr>
-<tr><td>unmatched_requests</td><td>847</td></tr>
-</table></td>
-<td class="private"><table class="kv">
-<tr><td>credential_ref</td><td>cred-17</td></tr>
-<tr><td>dataset_scope</td><td>analytics.events</td></tr>
-<tr><td>jobs[0].approved_by</td><td>ops-lead@example.test</td></tr>
-<tr><td>jobs[0].job_id</td><td>sync-0341</td></tr>
-<tr><td>jobs[0].requests</td><td>12</td></tr>
-<tr><td>observed_requests</td><td>859</td></tr>
-</table></td>
-</tr>
-<tr>
-<td class="id">E7</td>
-<td>Access ledger<br><span class="cite">summarize_exposure</span><br><span class="muted">03:43:12</span></td>
-<td>ok<br>coverage complete</td>
-<td class="strict"><table class="kv">
-<tr><td>counting_method</td><td>distinct_record_refs</td></tr>
-<tr><td>distinct_records</td><td>84291</td></tr>
-<tr><td>duplicate_rows</td><td>0</td></tr>
-<tr><td>rows_returned</td><td>84291</td></tr>
-</table></td>
-<td class="private"><table class="kv">
-<tr><td>dataset_scope</td><td>analytics.events</td></tr>
-<tr><td>tables</td><td>events_2026_12</td></tr>
-</table></td>
-</tr>
-<tr>
-<td class="id">E8</td>
-<td>Provider notice<br><span class="cite">check_advisory</span><br><span class="muted">03:43:13</span></td>
-<td>ok<br>coverage complete</td>
-<td class="strict"><table class="kv">
-<tr><td>advisory_ref</td><td>A1</td></tr>
-<tr><td>applies</td><td>true</td></tr>
-<tr><td>issued_before_window</td><td>true</td></tr>
-<tr><td>overlap_minutes</td><td>1</td></tr>
-</table></td>
-<td class="private"><table class="kv">
-<tr><td>advisory_id</td><td>VENDOR-2026-117</td></tr>
-<tr><td>title</td><td>Vendor token exposure &lt;script&gt;alert(1)&lt;/script&gt;</td></tr>
-</table></td>
-</tr>
-<tr>
-<td class="id">E9</td>
-<td>Watchman&#39;s scheduler check<br><span class="cite">match_requests</span><br><span class="muted">03:43:14</span></td>
-<td>ok<br>coverage complete</td>
-<td class="strict"><table class="kv">
-<tr><td>coverage</td><td>complete</td></tr>
-<tr><td>requests</td><td>859</td></tr>
-<tr><td>signed</td><td>12</td></tr>
-<tr><td>with_receipt</td><td>859</td></tr>
-</table></td>
-<td class="private"><span class="muted">none</span></td>
-</tr>
-</table>
-
-<h2>Gaps and unknowns</h2>
-<ul>
-<li>Who sent the requests.</li>
-<li>Whether the caller kept the returned data.</li>
+<section class="block" aria-labelledby="gaps-title">
+<h2 id="gaps-title">Gaps and unknowns</h2>
+<ul class="gaps">
+<li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-gap"></use></svg><span><strong>Unknown.</strong> Who sent the requests.</span></li>
+<li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-gap"></use></svg><span><strong>Unknown.</strong> Whether the caller kept the returned data.</span></li>
 </ul>
+</section>
 
-<h2>Pages and exports</h2>
-<table>
-<tr><th>Update</th><th>Kind</th><th>Destination</th><th>Status</th><th>Message</th><th>Provider</th></tr>
-<tr><td>1</td><td>page</td><td>primary</td><td>accepted</td><td>An integration exceeded its normal read volume. Investigation finished: suspected misuse of an integration credential, confidence high. Human review needed.</td><td>slack</td></tr>
+<section id="timeline" class="block" aria-labelledby="timeline-title">
+<h2 id="timeline-title">Timeline <span class="count-badge data">18</span></h2>
+<ol class="events">
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Opened the case: critical integration_read_surge.</p><p class="event-time data">27 Dec 2026, 03:42:10 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Queued the investigate job.</p><p class="event-time data">27 Dec 2026, 03:42:10 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Page 1 held for triage until 2026-12-27T03:44:10.000Z.</p><p class="event-time data">27 Dec 2026, 03:42:10 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Woke the investigator: attempt 1 of the investigate job.</p><p class="event-time data">27 Dec 2026, 03:43:00 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Checked the scheduler itself: at detection, E2: of 859 case requests, 859 have a response receipt and 12 a signed job receipt, coverage complete; a fixed rule would page.</p><p class="event-time data">27 Dec 2026, 03:43:00 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>analytics-sync</strong> analytics-sync made 859 requests in the signal window against a baseline of 12, from 3 regions against 1 expected. <a class="ref" href="#E1">E1</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:06 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Identity audit</strong> The credential is 183 days old, its status is active, and its scopes changed 0 times in the grant window. <a class="ref" href="#E3">E3</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:08 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Activity</strong> The evidence service counted 859 requests on the credential against 12 expected, from 3 regions against 1 expected. <a class="ref" href="#E4">E4</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:09 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Deployment history</strong> 0 releases were deployed in the grant window. <a class="ref" href="#E5">E5</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:10 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Scheduler</strong> The scheduler has reported every approved job for the window. Signed job receipts account for 12 requests, and 847 requests match no approved job. <a class="ref" href="#E6">E6</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:11 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Access ledger</strong> Successful responses returned 84291 distinct records in 84291 rows. <a class="ref" href="#E7">E7</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:12 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Provider notice</strong> A curated provider advisory for this integration overlaps the window. <a class="ref" href="#E8">E8</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:13 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-search"></use></svg></span><div class="event-body"><p class="event-line"><strong>Investigator</strong> Job attempt 1 answered reported; Watchman&#39;s check: verified.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Checked the scheduler itself: at decision, E9: of 859 case requests, 859 have a response receipt and 12 a signed job receipt, coverage complete; a fixed rule would page.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Page 1 released at once: The checked report does not attribute every request to an approved job.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Case state: needs_human, assessment suspected_misuse.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"></use></svg></span><div class="event-body"><p class="event-line"><strong>Notifier</strong> Page 1: accepted by slack.</p><p class="event-time data">27 Dec 2026, 03:43:25 UTC</p></div></li>
+<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>dana</strong> Acknowledged the case.</p><p class="event-time data">27 Dec 2026, 03:45:00 UTC</p></div></li>
+</ol>
+</section>
+
+<section class="block" aria-labelledby="mapping-title">
+<h2 id="mapping-title">Rule mapping (MITRE ATT&amp;CK)</h2>
+<p class="muted">The rule that opened this case watches for these techniques. The mapping describes what the rule looks for. It is not a finding about this case.</p>
+<ul class="techniques">
+<li><span class="data">T1550.001</span> Use Alternate Authentication Material: Application Access Token</li>
+<li><span class="data">T1119</span> Automated Collection</li>
+</ul>
+</section>
+
+<section id="deliveries" class="block" aria-labelledby="deliveries-title">
+<h2 id="deliveries-title">Pages and exports</h2>
+<div class="table-wrap">
+<table class="grid-table">
+<thead><tr><th scope="col" class="num">Update</th><th scope="col">Kind</th><th scope="col">Destination</th><th scope="col">Status</th><th scope="col">Message</th><th scope="col">Provider</th></tr></thead>
+<tbody>
+<tr data-kind="page" data-status="accepted"><td class="data num">1</td><td>page</td><td class="data">primary</td><td>accepted</td><td>An integration exceeded its normal read volume. Investigation finished: suspected misuse of an integration credential, confidence high. Human review needed.</td><td class="data">slack</td></tr>
+</tbody>
 </table>
+</div>
+</section>
+</article>
+
+<script src="/assets/nightwatch.js" defer></script>
 </main>
+</div>
 </body>
 </html>

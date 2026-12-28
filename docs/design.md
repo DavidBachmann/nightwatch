@@ -728,7 +728,8 @@ Every service authenticates every route except its health check. A bearer token 
 | `POST /v1/watches/{id}/mode` | Operator, bearer token, with the mode and, for `enabled`, `release` | 200 with the receipt: the released count and, after a time without paging, its length and recovery actions |
 | `POST /v1/watches/{id}/case-files` | Operator, bearer token, with `release` | 200 after the notifier confirms the watch's latest test page on route resend |
 | `POST /v1/watches/{id}/release` | Operator, bearer token | 200 with the count of held pages and case files that go out under the current approvals |
-| `GET /cases` and `GET /cases/{id}` | Operator, HTTP Basic with the token as password | 200 with an HTML page |
+| `GET /sign-in`, `POST /sign-in` and `POST /sign-out` | Operator. A POST must come from Watchman's own origin, and sign-out needs the session's form token | 303 to the page, with a session cookie for 12 hours |
+| `GET /cases`, `GET /cases/{id}`, `GET /live` and `GET /live.json` | Operator, the session cookie or HTTP Basic with the token as password | 200 with an HTML page or JSON. A navigation without either goes to `/sign-in`. |
 
 **Investigator** (`internal/investigator/service.go`, port 8080 on its Sprite, reached through the Sprite's service URL)
 

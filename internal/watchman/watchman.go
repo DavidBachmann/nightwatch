@@ -216,6 +216,8 @@ type Watchman struct {
 	// holds the view's last evidence read.
 	live   config.Live
 	liveEv liveEvidence
+	// sessions holds the browsers that signed in on the sign-in page.
+	sessions sessions
 
 	// uncoveredLogged holds the credentials whose missing baseline this
 	// process has logged. Only the evaluation loop touches it.

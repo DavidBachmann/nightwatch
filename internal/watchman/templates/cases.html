@@ -1,28 +1,24 @@
-{{define "cases"}}<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cases - Nightwatch</title>
-{{template "style"}}
-</head>
-<body>
-<main>
-<h1>Nightwatch cases</h1>
-{{if .}}<table>
-<tr><th>Case</th><th>Finding</th><th>Status</th><th>Severity</th><th>Integration</th><th>Opened</th><th>Acknowledged</th></tr>
-{{range .}}<tr>
-<td class="id"><a href="/cases/{{.CaseID}}">{{.CaseID}}</a></td>
-<td>{{.Title}}</td>
-<td><span class="badge state-{{.State}}">{{.StatusLabel}}</span></td>
-<td>{{.Severity}}</td>
-<td>{{.IntegrationRef}} ({{.CredentialRef}})</td>
-<td class="time">{{stamp .OpenedAt}}</td>
-<td class="time">{{with .AcknowledgedAt}}{{stamp .}}{{else}}no{{end}}</td>
+{{define "cases"}}{{template "top" .}}{{with .Data}}
+<header class="page-head">
+<div class="page-head-main">
+<p class="type-label">{{icon "cases"}}<span>Monitor</span></p>
+<div class="title-row"><h1>Cases</h1></div>
+<p class="page-sub">Every case that Watchman opened, newest first.</p>
+</div>
+</header>
+{{if .}}<table id="cases" class="list cases">
+<thead>
+<tr><th scope="col">Cases <span class="count-badge data">{{len .}}</span></th><th scope="col">State</th><th scope="col">Activity</th><th scope="col">Severity</th><th scope="col">Acknowledged</th></tr>
+</thead>
+<tbody>
+{{range .}}{{$s := caseState .State}}<tr data-state="{{.State}}" data-case-id="{{.CaseID}}">
+<td class="lead-cell"><div class="lead"><span class="row-icon tone-{{$s.Tone}}">{{icon $s.Icon}}</span><div class="row-text"><p class="row-title">{{.Title}}</p><p class="row-sub"><a id="case-{{.CaseID}}" class="ref" href="/cases/{{.CaseID}}">{{.CaseID}}</a> <span aria-hidden="true">·</span> Opened {{shortTime .OpenedAt}}</p></div></div></td>
+<td>{{template "state" .}}</td>
+<td class="data muted what">{{with .Baseline}}<span>{{.Operation}}</span><span>{{if .NoCredential}}no credential{{else if .CredentialRef}}{{.CredentialRef}}{{else}}any credential{{end}}</span>{{else}}{{with .WatchID}}<span>watch {{.}}</span>{{else}}<span>{{.IntegrationRef}}</span><span>{{.CredentialRef}}</span>{{end}}{{end}}</td>
+<td class="data muted">{{.Severity}}</td>
+<td class="data muted">{{with .AcknowledgedAt}}{{shortTime .}}{{else}}no{{end}}</td>
 </tr>
-{{end}}</table>
-{{else}}<p>No cases yet.</p>
-{{end}}</main>
-</body>
-</html>
-{{end}}
+{{end}}</tbody>
+</table>
+{{else}}<p class="empty">No cases yet. Watchman opens a case when a rule, a watch or the baseline finds activity to check.</p>
+{{end}}{{end}}{{template "bottom" .}}{{end}}

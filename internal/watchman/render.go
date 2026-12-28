@@ -47,6 +47,21 @@ var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"breakText":      baselineBreakText,
 	"breakWindows":   baselineWindowsText,
 	"caseLabel":      baselineCaseLabel,
+	"lead":           caseLeadOf,
+	"pageState":      casePageState,
+	"pageLabel":      func(state string) string { return pageStateLabels[state] },
+	"writtenBy":      writtenBy,
+	"navGroups":      func() []navGroup { return navGroups },
+	"icon":           icon,
+	"caseState":      caseStateOf,
+	"caseKind":       caseKind,
+	"pageTone":       pageTone,
+	"sourceIcon":     sourceIcon,
+	"longTime":       longTime,
+	"shortTime":      shortTime,
+	"minute":         func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04") },
+	"iso":            func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+	"formTokenField": func() string { return formTokenField },
 }).ParseFS(templateFiles, "templates/*.html"))
 
 func stamp(t time.Time) string {
@@ -242,14 +257,9 @@ func caseHeader(v CaseView, t func(string) string) string {
 		t(v.Service), t(v.Environment))
 }
 
-// RenderCasePage writes the HTML case page.
-func RenderCasePage(w io.Writer, v CaseView) error {
-	return pageTemplates.ExecuteTemplate(w, "case", v)
-}
-
-// RenderCasesPage writes the HTML list of cases.
-func RenderCasesPage(w io.Writer, list []IncidentSummary) error {
-	return pageTemplates.ExecuteTemplate(w, "cases", list)
+// renderPage writes the page template name inside the shared shell.
+func renderPage(w io.Writer, name string, s shell, data any) error {
+	return pageTemplates.ExecuteTemplate(w, name, page{Shell: s, Data: data})
 }
 
 // printable replaces control and format characters, so text from evidence

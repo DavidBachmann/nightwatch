@@ -21,10 +21,9 @@ import (
 )
 
 const (
-	maxOperatorBody    = 4 << 10
-	maxReasonRunes     = 500
-	defaultActor       = "operator"
-	caseSecurityPolicy = "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+	maxOperatorBody = 4 << 10
+	maxReasonRunes  = 500
+	defaultActor    = "operator"
 )
 
 var (
@@ -33,9 +32,9 @@ var (
 )
 
 // OperatorHandler returns the routes of the private operator listener. The
-// API takes the operator token as a bearer token. The HTML pages take it
-// as the password of HTTP Basic authentication, with any user name, so a
-// browser can open them.
+// API takes the operator token as a bearer token. The HTML pages take the
+// session of the sign-in page, or the token as the password of HTTP Basic
+// authentication with any user name, so scripts can read them.
 //
 //	GET  /v1/incidents
 //	GET  /v1/incidents/{id}
@@ -51,6 +50,12 @@ var (
 //	POST /v1/watches/{id}/disconnection
 //	GET  /v1/coverage
 //	POST /v1/feeds/{name}/history
+//	GET  /sign-in
+//	POST /sign-in
+//	POST /sign-out
+//	GET  /assets/sign-in.css
+//	GET  /assets/nightwatch.css
+//	GET  /assets/nightwatch.js
 //	GET  /cases
 //	GET  /cases/{id}
 //	GET  /live
@@ -79,11 +84,16 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux.HandleFunc("/v1/watches/{id}/disconnection", w.requireBearer(http.MethodPost, w.handleDisconnectWatch))
 	mux.HandleFunc("/v1/coverage", w.requireBearer(http.MethodGet, w.handleCoverage))
 	mux.HandleFunc("/v1/feeds/{name}/history", w.requireBearer(http.MethodPost, w.handleImportHistory))
-	mux.HandleFunc("/cases", w.requireBasic(w.handleCasesPage))
-	mux.HandleFunc("/cases/{id}", w.requireBasic(w.handleCasePage))
-	mux.HandleFunc("/live", w.requireBasicPolicy(livePolicy, w.handleLivePage))
-	mux.HandleFunc("/live.json", w.requireBasic(w.handleLiveJSON))
-	mux.HandleFunc("/live.js", w.requireBasic(w.handleLiveScript))
+	mux.HandleFunc("/sign-in", w.handleSignIn)
+	mux.HandleFunc("/sign-out", w.requireForm(w.handleSignOut))
+	mux.HandleFunc("/assets/sign-in.css", w.handleSignInStylesheet)
+	mux.HandleFunc("/assets/nightwatch.css", w.requirePage(w.handleStylesheet))
+	mux.HandleFunc("/assets/nightwatch.js", w.requirePage(w.handlePageScript))
+	mux.HandleFunc("/cases", w.requirePage(w.handleCasesPage))
+	mux.HandleFunc("/cases/{id}", w.requirePage(w.handleCasePage))
+	mux.HandleFunc("/live", w.requirePage(w.handleLivePage))
+	mux.HandleFunc("/live.json", w.requirePage(w.handleLiveJSON))
+	mux.HandleFunc("/live.js", w.requirePage(w.handleLiveScript))
 	return mux
 }
 
@@ -117,42 +127,6 @@ func (w *Watchman) requireBearerMethods(handlers map[string]http.HandlerFunc) ht
 		}
 		rw.Header().Set("Cache-Control", "no-store")
 		handlers[r.Method](rw, r)
-	}
-}
-
-// requireBasic guards the HTML pages. A browser sends the stored password to
-// any request for the origin, also to one that another site starts. So a
-// cross-site request passes only as a navigation, such as the case link in
-// a page; an image, a fetch or a form from another site does not.
-func (w *Watchman) requireBasic(next http.HandlerFunc) http.HandlerFunc {
-	return w.requireBasicPolicy(caseSecurityPolicy, next)
-}
-
-// requireBasicPolicy is requireBasic with the page's own
-// Content-Security-Policy.
-func (w *Watchman) requireBasicPolicy(policy string, next http.HandlerFunc) http.HandlerFunc {
-	return func(rw http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Sec-Fetch-Site") == "cross-site" && r.Header.Get("Sec-Fetch-Mode") != "navigate" {
-			w.log.Info("operator request rejected", "path", r.URL.Path, "status", http.StatusForbidden)
-			http.Error(rw, "Open the case page directly.", http.StatusForbidden)
-			return
-		}
-		_, password, ok := r.BasicAuth()
-		if !ok || !w.operatorToken(password) {
-			w.log.Info("operator request rejected", "path", r.URL.Path, "status", http.StatusUnauthorized)
-			rw.Header().Set("WWW-Authenticate", `Basic realm="Nightwatch", charset="UTF-8"`)
-			http.Error(rw, "Enter the operator token as the password.", http.StatusUnauthorized)
-			return
-		}
-		if !allowMethod(rw, r, http.MethodGet) {
-			return
-		}
-		h := rw.Header()
-		h.Set("Cache-Control", "no-store")
-		h.Set("Content-Security-Policy", policy)
-		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
-		next(rw, r)
 	}
 }
 
@@ -443,29 +417,30 @@ func (w *Watchman) actionError(rw http.ResponseWriter, id int64, err error) bool
 	return false
 }
 
-func (w *Watchman) handleCasesPage(rw http.ResponseWriter, r *http.Request) {
+func (w *Watchman) handleCasesPage(rw http.ResponseWriter, r *http.Request, s *session) {
 	list, err := w.incidentList(r)
 	if err != nil {
 		http.Error(rw, "Incidents could not be read.", http.StatusServiceUnavailable)
 		return
 	}
-	w.writePage(rw, func(b *bytes.Buffer) error { return RenderCasesPage(b, list) })
+	w.writePage(rw, "cases", w.shell(s, "cases", "Cases", crumb{Label: "Cases"}), list)
 }
 
-func (w *Watchman) handleCasePage(rw http.ResponseWriter, r *http.Request) {
+func (w *Watchman) handleCasePage(rw http.ResponseWriter, r *http.Request, s *session) {
 	v, status := w.operatorCase(r)
 	if status != http.StatusOK {
 		http.Error(rw, http.StatusText(status), status)
 		return
 	}
-	w.writePage(rw, func(b *bytes.Buffer) error { return RenderCasePage(b, v) })
+	w.writePage(rw, "case", w.shell(s, "cases", v.CaseID+" "+v.Title, crumb{Label: "Cases", Path: "/cases"},
+		crumb{Label: v.CaseID}), v)
 }
 
 // writePage renders into a buffer first, so a template error never sends a
 // half page.
-func (w *Watchman) writePage(rw http.ResponseWriter, render func(*bytes.Buffer) error) {
+func (w *Watchman) writePage(rw http.ResponseWriter, name string, sh shell, data any) {
 	var b bytes.Buffer
-	if err := render(&b); err != nil {
+	if err := renderPage(&b, name, sh, data); err != nil {
 		w.log.Error("render page", "err", err)
 		http.Error(rw, "The page could not be rendered.", http.StatusInternalServerError)
 		return

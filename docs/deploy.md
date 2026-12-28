@@ -191,7 +191,11 @@ Start the proxy in its own terminal, and leave it running:
 fly proxy 18081:8081 -a nightwatch-watchman
 ```
 
-Open `http://localhost:18081/cases`. The browser asks for a login: type any user name, and the operator token as the password. The token is in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`. The links in the email pages point to the same address, so they work only while the proxy runs on your computer.
+Open `http://localhost:18081/cases`. Watchman shows its sign-in page: paste the operator token and choose Sign in. The token is in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`. The links in the email pages point to the same address, so they work only while the proxy runs on your computer. A link from a page email opens the case directly while you are signed in.
+
+The session lasts 12 hours. Watchman keeps sessions in memory, so a restart of Watchman signs you out. Sign out ends the session at once. After 10 wrong tokens in one minute, the sign-in page refuses every token until the minute ends. Scripts can still read the pages with the operator token as the HTTP Basic password and any user name, for example `curl -u "any:$NIGHTWATCH_TOKEN" http://localhost:18081/cases`.
+
+The pages load only Watchman's own stylesheet and script, and every form posts back to Watchman only. Each control and region has a stable `id`, and the case page, the case list and the live page carry their states in `data-` attributes, such as `data-state` and `data-page`. Assistive tools and test scripts can find them and wait for a state.
 
 The `nightwatch` CLI reads the same token. Set it without printing it:
 
@@ -212,24 +216,24 @@ Watchman has a live page for one credential on one operation of a paired feed. I
 - `credential_ref` is the credential as the mapping's trusted field logs it.
 - `display_name` is optional. The page shows it in place of the credential ref.
 
-Start the operator proxy, as for the case page, and open `http://localhost:18081/live` with the same login. Without a `live` section, the page says how to add one. The page asks Watchman for `/live.json` every two seconds and changes in place.
+Start the operator proxy, as for the case page, and open `http://localhost:18081/live` with the same session. Without a `live` section, the page says how to add one. The page asks Watchman for `/live.json` every two seconds and changes in place.
 
 Before a case, the page shows the current baseline window:
 
 - The large number counts the credential's requests on the operation in the window so far, from the feed's stored lines. The line below says how many got a 2xx status.
-- The bars show the 2xx requests of the same window in the seven earlier periods, oldest first, and of the current window last. The white dashed line is the usual count: the median of the ordinary earlier windows. The yellow dashed line is the surge threshold. A hollow bar does not set the usual count, because the feed observed only part of that window or a baseline case holds its requests. A dashed outline is a window without data.
+- The bars show the 2xx requests of the same window in the seven earlier periods, oldest first, and of the current window last. A boxed number above each bar gives its count. Only the current window takes a color: black before a case, coral for unexplained requests, blue when the evidence explains them. The dashed line is the usual count: the median of the ordinary earlier windows. The dotted line is the surge threshold. A hollow bar does not set the usual count, because the feed observed only part of that window or a baseline case holds its requests. A dashed outline is a window without data.
 - A window that closed at or above the threshold stays in front until the baseline compares it. The page says when that happens.
 - The footer shows the feed's state from coverage. "Verified by read-back" appears only while the feed receives requests, after Watchman stored one and read it back. The footer also shows an open gap, or a closed gap in the shown windows. The baseline is learning until three earlier windows are ordinary. Then it is ready.
 
 When a baseline case opens for the credential on the operation, the page shows it without a reload. A resolved case stays for one hour.
 
-- The red band pins the number of unexplained requests once Watchman's own scheduler check has answered: the case's requests without a signed job receipt. The link opens the case page.
+- The band above the window says when no case is open. When a case opens, it pins the number of unexplained requests in coral once Watchman's own scheduler check has answered: the case's requests without a signed job receipt. The link opens the case page.
 - The count is the case window's checked count, and the usual count that the case's job froze.
 - Page: held under the triage hold, sending, accepted by the notifier's provider, failed, or not sent after a drop.
 - Investigator: queued, running, waiting for its next attempt, done with Watchman's check of the answer, failed, or cancelled. Queries lists the evidence calls with their time and evidence ID, in the order the evidence service recorded them. Watchman reads them from the evidence service at most every two seconds while the job runs, and once more after it ends. The evidence service audits each read.
 - Scheduler and Watchman: the scheduler coverage and the counts of Watchman's latest check by request ID, at detection or at the decision. The page never shows the investigator's own counts.
 
-When Watchman stops answering, the page dims its data and says "Not current" with the time of the last update. The page shows counts, the operation, the credential ref, the display name and evidence IDs. It shows no log line, token, IP address, request ID or record ID. Its Content-Security-Policy allows only Watchman's own script and requests.
+When Watchman stops answering, the page dims its data and says "Not current" with the time of the last update. When the session ends, it says so and shows a link to the sign-in page. The page shows counts, the operation, the credential ref, the display name and evidence IDs. It shows no log line, token, IP address, request ID or record ID. Its Content-Security-Policy allows only Watchman's own script and requests.
 
 ## Watch for this again
 

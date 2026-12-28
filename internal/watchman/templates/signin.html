@@ -1,0 +1,15 @@
+{{define "sign-in"}}{{template "top" .}}{{with .Data}}
+<section class="sign-in" aria-labelledby="sign-in-title">
+<p class="type-label">{{icon "eye"}}<span>Operator</span></p>
+<h1 id="sign-in-title">Sign in to Nightwatch</h1>
+<p class="lede">Enter the operator token to open the cases and the live view.</p>
+<form id="sign-in-form" method="post" action="/sign-in">
+<input type="hidden" name="next" value="{{.Next}}">
+<label for="token">Operator token</label>
+<input id="token" name="token" type="password" autocomplete="current-password" spellcheck="false" required autofocus{{if .Message}} aria-describedby="sign-in-message" aria-invalid="true"{{end}}>
+<p id="sign-in-message" class="form-message" role="alert">{{with .Message}}{{icon "alert"}}<span>{{.}}</span>{{end}}</p>
+<button id="sign-in" class="button primary" type="submit">Sign in</button>
+</form>
+<p class="fine">The session lasts 12 hours. Watchman keeps it in memory, so a restart of Watchman signs you out.</p>
+</section>
+{{end}}{{template "bottom" .}}{{end}}

@@ -1,7 +1,6 @@
 package watchman
 
 import (
-	"bytes"
 	"context"
 	_ "embed"
 	"fmt"
@@ -24,10 +23,6 @@ import (
 var liveScript []byte
 
 const (
-	// livePolicy is caseSecurityPolicy with the page's own script and its
-	// JSON requests allowed.
-	livePolicy = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; " +
-		"frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
 	liveSetup = `Watchman follows no credential yet. Add a "live" section with feed, operation and credential_ref ` +
 		`to the Watchman config, and restart Watchman.`
 	// liveResolvedHold is how long the view keeps showing a case after it
@@ -247,16 +242,16 @@ type liveEvidence struct {
 	final  bool
 }
 
-func (w *Watchman) handleLivePage(rw http.ResponseWriter, _ *http.Request) {
-	w.writePage(rw, func(b *bytes.Buffer) error { return pageTemplates.ExecuteTemplate(b, "live", nil) })
+func (w *Watchman) handleLivePage(rw http.ResponseWriter, _ *http.Request, s *session) {
+	w.writePage(rw, "live", w.shell(s, "live", "Live", crumb{Label: "Live"}), nil)
 }
 
-func (w *Watchman) handleLiveScript(rw http.ResponseWriter, _ *http.Request) {
+func (w *Watchman) handleLiveScript(rw http.ResponseWriter, _ *http.Request, _ *session) {
 	rw.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	rw.Write(liveScript)
 }
 
-func (w *Watchman) handleLiveJSON(rw http.ResponseWriter, r *http.Request) {
+func (w *Watchman) handleLiveJSON(rw http.ResponseWriter, r *http.Request, _ *session) {
 	v, err := w.liveView(r.Context())
 	if err != nil {
 		w.log.Error("read the live view", "err", err)

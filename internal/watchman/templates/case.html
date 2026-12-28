@@ -1,108 +1,168 @@
-{{define "case"}}<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{.CaseID}} {{.Title}} - Nightwatch</title>
-{{template "style"}}
-</head>
-<body>
-<main>
-<p class="nav"><a href="/cases">All cases</a></p>
-<h1><span class="case">{{.CaseID}}</span> {{.Title}}</h1>
-<p><span class="badge state-{{.State}}">{{.StatusLabel}}</span> <span class="badge">{{.Severity}}</span> {{with .Watch}}{{$.Signal}} of watch {{.WatchID}}{{else}}{{.Signal}} on {{.IntegrationRef}} ({{.CredentialRef}}){{end}}, {{.Service}}/{{.Environment}}</p>
+{{define "case"}}{{template "top" .}}{{with .Data}}{{template "case-body" .}}{{end}}
+<script src="/assets/nightwatch.js" defer></script>
+{{template "bottom" .}}{{end}}
 
-<section class="lead">
-<dl>
-<dt>Impact</dt><dd>{{with .Impact}}{{clip .}}{{else}}Not known yet.{{end}}</dd>
-<dt>Status</dt><dd>{{.StatusLabel}}{{with .Verification}}, report {{.}} by Watchman{{end}}</dd>
-<dt>Next step</dt><dd><strong>{{.NextStep}}</strong>{{with .Rationale}}<br>{{clip .}}{{end}}</dd>
-<dt>First seen</dt><dd>{{stamp .FirstSeen}}</dd>
-{{with .Acknowledged}}<dt>Acknowledged</dt><dd>{{stamp .At}} by {{.By}}</dd>
-{{end}}{{with .Resolved}}<dt>Resolved</dt><dd>{{stamp .At}} by {{.By}}: {{.Reason}}</dd>
-{{end}}{{with .PageHold}}<dt>Page</dt><dd>{{pageHold .}}</dd>
-{{end}}{{with .RuleComparison}}<dt>Rule comparison</dt><dd>{{range .Texts}}{{.}}<br>{{end}}<span class="muted">{{ruleNote}}</span></dd>
+{{define "case-body"}}{{$lead := lead .}}{{$page := pageState .}}
+<article id="case" class="case" data-state="{{.State}}" data-case-id="{{.CaseID}}" data-page="{{$page}}"{{with .Verification}} data-verification="{{.}}"{{end}}>
+<header class="page-head">
+<div class="page-head-main">
+<p class="type-label">{{icon "layers"}}<span>{{caseKind .Signal}}</span></p>
+<div class="title-row"><h1 id="verdict">{{.Title}}</h1>{{template "state" .}}</div>
+<ul class="meta">
+<li><span class="meta-key">Case ID</span> <span class="data meta-value">{{.CaseID}}</span><button id="copy-case-id" class="copy" type="button" data-copy="{{.CaseID}}" aria-label="Copy the case ID">{{icon "copy"}}</button></li>
+<li>{{icon "alert"}}<span class="data">{{.Severity}} · {{.Signal}}</span></li>
+{{with .Watch}}<li>{{icon "eye"}}<span class="data">watch {{.WatchID}}</span></li>
+<li>{{icon "route"}}<span class="data">{{.Operation}}</span></li>
+{{else}}{{with .Baseline}}<li>{{icon "feed"}}<span class="data">{{.Feed}}</span></li>
+<li>{{icon "key"}}<span class="data">{{if .NoCredential}}no credential{{else if .CredentialRef}}{{.CredentialRef}}{{else}}any credential{{end}}</span></li>
+<li>{{icon "route"}}<span class="data">{{.Operation}}</span></li>
+{{else}}<li>{{icon "feed"}}<span class="data">{{.IntegrationRef}}</span></li>
+<li>{{icon "key"}}<span class="data">{{.CredentialRef}}</span></li>
+{{end}}{{end}}<li>{{icon "calendar"}}<span>First seen <span class="data">{{shortTime .FirstSeen}}</span></span></li>
+</ul>
+</div>
+{{if .Baseline}}<div class="page-actions"><a id="open-live" class="button secondary" href="/live">{{icon "live"}}<span>Live view</span></a></div>
+{{end}}</header>
+
+<section id="counts" class="counts" aria-label="Counts">
+{{if $lead.Counts}}<dl class="count-grid">
+{{range $lead.Counts}}<div id="{{.ID}}" class="count tone-{{.Tone}}"><dt>{{.Label}}</dt><dd class="data">{{.Value}}</dd></div>
 {{end}}</dl>
-{{if eq .Verification "rejected"}}<p class="warn">Watchman rejected the investigator's answer, because it does not match the evidence. This page shows the deterministic report, built from the evidence alone. Fields that failed: {{join .Problems ", "}}.</p>
-{{end}}{{with .Notice}}<p class="warn">{{.}}</p>
-{{end}}{{with .DeliveryWarning}}<p class="warn">{{.Text}}</p>
+{{end}}<p class="count-source">{{with $lead.Source}}{{.}} {{end}}{{with $lead.EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a> {{end}}{{with $lead.Note}}<span class="count-note">{{icon "gap"}}{{.}}</span>{{end}}{{if not (or $lead.Counts $lead.Note)}}No count yet.{{end}}</p>
+</section>
+
+<section class="block status" aria-labelledby="status-title">
+<h2 id="status-title">Page and next step</h2>
+<dl class="facts">
+<div class="fact"><dt>Page</dt><dd id="page-state" data-page="{{$page}}"><span class="pill tone-{{pageTone $page}}">{{pageLabel $page}}</span>{{with .PageHold}} <span class="fact-text">{{pageHold .}}</span>{{end}}</dd></div>
+<div class="fact"><dt>Next step</dt><dd id="next-step"><strong>{{.NextStep}}</strong>{{with .Rationale}} <span class="rationale">{{clip .}}</span>{{end}}</dd></div>
+<div class="fact"><dt>Impact</dt><dd>{{with .Impact}}{{clip .}}{{else}}Not known yet.{{end}}</dd></div>
+<div class="fact"><dt>First seen</dt><dd class="data">{{stamp .FirstSeen}}</dd></div>
+{{with .Acknowledged}}<div class="fact"><dt>Acknowledged</dt><dd><span class="data">{{stamp .At}}</span> by {{.By}}</dd></div>
+{{end}}{{with .Resolved}}<div class="fact"><dt>Resolved</dt><dd><span class="data">{{stamp .At}}</span> by {{.By}}: {{.Reason}}</dd></div>
+{{end}}</dl>
+</section>
+
+<section class="block" aria-labelledby="check-title">
+<h2 id="check-title">Watchman's check</h2>
+<dl class="facts">
+<div class="fact"><dt>Report</dt><dd>{{if .Verification}}<span class="data">{{.Verification}}</span> by Watchman{{else}}No answer from the investigator yet.{{end}}</dd></div>
+{{with .RuleComparison}}<div class="fact"><dt>Fixed rule</dt><dd>{{range .Texts}}<p>{{.}}</p>{{end}}<p class="muted">{{ruleNote}}</p></dd></div>
+{{end}}</dl>
+{{if eq .Verification "rejected"}}<p class="note">{{icon "gap"}}<span><strong>Rejected.</strong> Watchman rejected the investigator's answer, because it does not match the evidence. This page shows the deterministic report, built from the evidence alone. Fields that failed: <span class="data">{{join .Problems ", "}}</span>.</span></p>
+{{end}}{{with .Notice}}<p class="note">{{icon "gap"}}<span><strong>Not checked.</strong> {{.}}</span></p>
+{{end}}{{with .DeliveryWarning}}<p class="note">{{icon "gap"}}<span><strong>Page held.</strong> {{.Text}}</span></p>
 {{end}}</section>
 {{with .Watch}}
-<h2>Watch</h2>
-<dl>
-<dt>Watch</dt><dd>{{.WatchID}}, {{watchStatus .Status}}</dd>
-<dt>When</dt><dd>{{watchRule .}}</dd>
-<dt>Matches</dt><dd>{{watchMatches .}}</dd>
+<section class="block" aria-labelledby="watch-title">
+<h2 id="watch-title">Watch</h2>
+<dl class="facts">
+<div class="fact"><dt>Watch</dt><dd>{{.WatchID}}, {{watchStatus .Status}}</dd></div>
+<div class="fact"><dt>When</dt><dd>{{watchRule .}}</dd></div>
+<div class="fact"><dt>Matches</dt><dd>{{watchMatches .}}</dd></div>
 </dl>
-{{end}}
-{{with .Baseline}}<h2>Baseline</h2>
-<dl>
-<dt>Break</dt><dd>{{breakText .}}</dd>
-<dt>Windows</dt><dd>{{breakWindows .}}</dd>
-<dt>Members</dt><dd>{{.Members}}</dd>
-</dl>
-<h3>{{caseLabel .}}</h3>
-<pre>{{.Text}}</pre>
-{{end}}{{with .Report}}<h2>Report</h2>
-<p>{{clip .Summary}}</p>
-{{if $.Access}}<p class="muted">Assessment {{.Assessment}}. {{$.Access.LinkText}} Written by: {{.Source}}.</p>{{else}}<p class="muted">Assessment {{.Assessment}}{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. Attribution: {{.Attribution.MatchedRequests}} requests matched approved jobs, {{.Attribution.UnmatchedRequests}} did not, scheduler coverage {{.Attribution.Coverage}}. Written by: {{.Source}}.</p>{{end}}
+</section>
+{{end}}{{with .Report}}
+<section id="report" class="block" aria-labelledby="report-title">
+<h2 id="report-title">Report</h2>
+<p class="byline" id="report-source" data-source="{{.Source}}">{{icon (sourceIcon "Investigator")}}<span>{{writtenBy .Source}}</span></p>
+<p class="summary">{{clip .Summary}}</p>
+{{if $.Access}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.Access.LinkText}}</p>{{else}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. The report counts <span class="data">{{.Attribution.MatchedRequests}}</span> requests that matched approved jobs and <span class="data">{{.Attribution.UnmatchedRequests}}</span> that did not, with scheduler coverage <span class="data">{{.Attribution.Coverage}}</span>.</p>{{end}}
 {{if $.Confidence}}<p class="muted">Confidence: {{confidenceNote}} {{join $.ConfidenceReasons " "}}</p>
 {{end}}<h3>Observations</h3>
-<ul>
-{{range .Observations}}<li>{{clip .Text}} <span class="cite">{{join .Evidence ", "}}</span></li>
+<ul class="observations">
+{{range .Observations}}<li><span>{{clip .Text}}</span> <span class="cites">{{template "refs" .Evidence}}</span></li>
 {{end}}</ul>
 <h3>Hypotheses</h3>
-<table>
-<tr><th>Hypothesis</th><th>Status</th><th>Evidence</th><th>What would tell it apart</th></tr>
-{{range .Hypotheses}}<tr><td>{{clip .Text}}</td><td>{{.Status}}</td><td class="id">{{join .Evidence ", "}}</td><td>{{clip .WouldDistinguish}}</td></tr>
-{{end}}</table>
-{{end}}{{with .Triage}}<h2>Triage</h2>
-<p>Decision: <strong>{{.Decision}}</strong>. {{clip .Hypothesis}} <span class="cite">{{join .Evidence ", "}}</span></p>
-{{end}}{{with .Techniques}}<h2>Rule mapping (MITRE ATT&amp;CK)</h2>
-<p class="muted">{{mappingNote}}</p>
-<table>
-<tr><th>Technique</th><th>Name</th></tr>
-{{range .}}<tr><td class="id">{{.ID}}</td><td>{{.Name}}</td></tr>
-{{end}}</table>
+<div class="table-wrap">
+<table class="grid-table">
+<thead><tr><th scope="col">Hypothesis</th><th scope="col">Status</th><th scope="col">Evidence</th><th scope="col">What would tell it apart</th></tr></thead>
+<tbody>
+{{range .Hypotheses}}<tr><td>{{clip .Text}}</td><td class="data">{{.Status}}</td><td class="cites">{{template "refs" .Evidence}}</td><td>{{clip .WouldDistinguish}}</td></tr>
+{{end}}</tbody>
+</table>
+</div>
+</section>
+{{end}}{{with .Triage}}
+<section class="block" aria-labelledby="triage-title">
+<h2 id="triage-title">Triage</h2>
+<p>Decision: <strong>{{.Decision}}</strong>. {{clip .Hypothesis}} <span class="cites">{{template "refs" .Evidence}}</span></p>
+</section>
+{{end}}{{with .Baseline}}
+<section id="baseline" class="block" aria-labelledby="baseline-title">
+<h2 id="baseline-title">Baseline</h2>
+<dl class="facts">
+<div class="fact"><dt>Break</dt><dd>{{breakText .}}</dd></div>
+<div class="fact"><dt>Windows</dt><dd>{{breakWindows .}}</dd></div>
+<div class="fact"><dt>Members</dt><dd class="data">{{.Members}}</dd></div>
+</dl>
+<details class="case-text">
+<summary>{{icon "chevron"}}<span>{{caseLabel .}}</span></summary>
+<pre>{{.Text}}</pre>
+</details>
+</section>
 {{end}}
-<h2>Timeline</h2>
-<table>
-<tr><th>Time (UTC)</th><th>Source</th><th>What happened</th><th>Evidence</th></tr>
-{{range .Timeline}}<tr><td class="time">{{clock .At}}</td><td>{{.Source}}</td><td>{{clip .Text}}</td><td class="id">{{.EvidenceID}}{{with .Status}} {{.}}{{end}}</td></tr>
-{{end}}</table>
-
-<h2>Evidence</h2>
-{{with .EvidenceError}}<p class="warn">{{.}}</p>
-{{else}}{{if .Evidence}}<table>
-<tr><th>ID</th><th>Source</th><th>Status</th><th class="strict"><span class="label">Seen by the model</span><br>strict projection</th><th class="private"><span class="label">Private</span><br>operator projection, never sent to a model</th></tr>
-{{range .Evidence}}<tr>
-<td class="id">{{.EvidenceID}}</td>
-<td>{{.Label}}{{with .Tool}}<br><span class="cite">{{.}}</span>{{end}}<br><span class="muted">{{clock .CollectedAt}}</span></td>
-<td>{{.Status}}{{with .Coverage}}<br>coverage {{.}}{{end}}{{if .Truncated}}<br>truncated{{end}}{{with .ErrorCode}}<br>{{.}}{{end}}</td>
-<td class="strict">{{template "fields" fields .Strict}}</td>
-<td class="private">{{template "fields" fields .Operator}}</td>
+<section id="evidence" class="block" aria-labelledby="evidence-title">
+<h2 id="evidence-title">Evidence</h2>
+{{with .EvidenceError}}<p class="note">{{icon "gap"}}<span><strong>Not available.</strong> {{.}}</span></p>
+{{else}}{{if .Evidence}}<div class="table-wrap">
+<table class="grid-table evidence">
+<thead>
+<tr><th scope="col">ID</th><th scope="col">Source</th><th scope="col">Status</th><th scope="col" class="proj proj-strict"><span class="proj-label">Seen by the model</span> <span class="proj-sub">strict projection</span></th><th scope="col" class="proj proj-private"><span class="proj-label">Private</span> <span class="proj-sub">operator projection, never sent to a model</span></th></tr>
+</thead>
+<tbody>
+{{range .Evidence}}<tr id="{{.EvidenceID}}">
+<td><a class="ref" href="#{{.EvidenceID}}">{{.EvidenceID}}</a></td>
+<td>{{.Label}}{{with .Tool}}<br><span class="data muted">{{.}}</span>{{end}}<br><span class="data muted">{{clock .CollectedAt}}</span></td>
+<td class="data">{{.Status}}{{with .Coverage}}<br><span class="muted">coverage {{.}}</span>{{end}}{{if .Truncated}}<br>truncated{{end}}{{with .ErrorCode}}<br>{{.}}{{end}}</td>
+<td class="proj proj-strict">{{template "fields" fields .Strict}}</td>
+<td class="proj proj-private">{{template "fields" fields .Operator}}</td>
 </tr>
-{{end}}</table>
-{{else}}<p>No evidence yet.</p>
-{{end}}{{end}}
-<h2>Gaps and unknowns</h2>
-{{if or .Gaps .Unknowns}}<ul>
-{{range .Gaps}}<li>{{.}}</li>
-{{end}}{{range .Unknowns}}<li>{{clip .}}</li>
+{{end}}</tbody>
+</table>
+</div>
+{{else}}<p class="empty">No evidence yet.</p>
+{{end}}{{end}}</section>
+
+<section class="block" aria-labelledby="gaps-title">
+<h2 id="gaps-title">Gaps and unknowns</h2>
+{{if or .Gaps .Unknowns}}<ul class="gaps">
+{{range .Gaps}}<li>{{icon "gap"}}<span><strong>Gap.</strong> {{.}}</span></li>
+{{end}}{{range .Unknowns}}<li>{{icon "gap"}}<span><strong>Unknown.</strong> {{clip .}}</span></li>
 {{end}}</ul>
-{{else}}<p>None recorded.</p>
+{{else}}<p class="empty">None recorded.</p>
+{{end}}</section>
+
+<section id="timeline" class="block" aria-labelledby="timeline-title">
+<h2 id="timeline-title">Timeline <span class="count-badge data">{{len .Timeline}}</span></h2>
+<ol class="events">
+{{range .Timeline}}<li class="event"><span class="event-icon">{{icon (sourceIcon .Source)}}</span><div class="event-body"><p class="event-line"><strong>{{.Source}}</strong> {{clip .Text}}{{with .EvidenceID}} <a class="ref" href="#{{.}}">{{.}}</a>{{end}}{{with .Status}} <span class="data muted">{{.}}</span>{{end}}</p><p class="event-time data">{{longTime .At}}</p></div></li>
+{{end}}</ol>
+</section>
+{{with .Techniques}}
+<section class="block" aria-labelledby="mapping-title">
+<h2 id="mapping-title">Rule mapping (MITRE ATT&amp;CK)</h2>
+<p class="muted">{{mappingNote}}</p>
+<ul class="techniques">
+{{range .}}<li><span class="data">{{.ID}}</span> {{.Name}}</li>
+{{end}}</ul>
+</section>
 {{end}}
-<h2>Pages and exports</h2>
-{{if .Deliveries}}<table>
-<tr><th>Update</th><th>Kind</th><th>Destination</th><th>Status</th><th>Message</th><th>Provider</th></tr>
-{{range .Deliveries}}<tr><td>{{.UpdateNo}}</td><td>{{.Kind}}</td><td>{{.Destination}}</td><td>{{deliveryStatus .}}{{if gt .Attempts 1}} after {{.Attempts}} attempts{{end}}{{with .LastError}}<br><span class="muted">{{.}}</span>{{end}}</td><td>{{.Symptom}}</td><td>{{.Provider}}</td></tr>
-{{end}}</table>
-{{else}}<p>No pages yet.</p>
-{{end}}</main>
-</body>
-</html>
+<section id="deliveries" class="block" aria-labelledby="deliveries-title">
+<h2 id="deliveries-title">Pages and exports</h2>
+{{if .Deliveries}}<div class="table-wrap">
+<table class="grid-table">
+<thead><tr><th scope="col" class="num">Update</th><th scope="col">Kind</th><th scope="col">Destination</th><th scope="col">Status</th><th scope="col">Message</th><th scope="col">Provider</th></tr></thead>
+<tbody>
+{{range .Deliveries}}<tr data-kind="{{.Kind}}" data-status="{{.Status}}"><td class="data num">{{.UpdateNo}}</td><td>{{.Kind}}</td><td class="data">{{.Destination}}</td><td>{{deliveryStatus .}}{{if gt .Attempts 1}} after {{.Attempts}} attempts{{end}}{{with .LastError}}<br><span class="muted">{{.}}</span>{{end}}</td><td>{{.Symptom}}</td><td class="data">{{.Provider}}</td></tr>
+{{end}}</tbody>
+</table>
+</div>
+{{else}}<p class="empty">No pages yet.</p>
+{{end}}</section>
+</article>
 {{end}}
 
 {{define "fields"}}{{if .}}<table class="kv">
-{{range .}}<tr><td>{{.Key}}</td><td>{{.Value}}</td></tr>
+{{range .}}<tr><th scope="row">{{.Key}}</th><td>{{.Value}}</td></tr>
 {{end}}</table>{{else}}<span class="muted">none</span>{{end}}{{end}}
