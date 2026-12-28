@@ -365,7 +365,9 @@ func TestUpgradeFromVersion8StampsPendingDeliveries(t *testing.T) {
 // in the same millisecond, where the stored times cannot tell the order.
 // From version 16, the database holds what the first version 14 left: a
 // delivery queued in the same millisecond still carries B, and version 18
-// must hold it.
+// must hold it. From version 9 on, two case files share the queue time, and
+// an operator released only one of them, so only that one reaches B, also
+// after a restart.
 func TestUpgradeHoldsDeliveriesQueuedBeforeTheApproval(t *testing.T) {
 	approved, after := minute.Add(time.Hour), minute.Add(2*time.Hour)
 	for _, tc := range []struct {
@@ -455,6 +457,13 @@ func TestUpgradeHoldsDeliveriesQueuedBeforeTheApproval(t *testing.T) {
 				t.Fatalf("upgraded watch = %+v, warning %q; want the page and case file from before B held",
 					w, w.DeliveryWarning())
 			}
+			// The notifier first claims after a restart, so the hold and the
+			// audited release must both survive one.
+			s.Close()
+			if s, err = Open(ctx, path, demo); err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
 			// claimAll sends every due delivery to B, as the notifier would.
 			claimAll := func(at time.Time) []int64 {
 				t.Helper()
