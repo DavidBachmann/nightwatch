@@ -39,7 +39,7 @@ Our goal is to investigate unusual activity in your application and wake you whe
 
 These are experiments we want to demonstrate before January 1.
 
-- **Unexpected access after an upload.** Investigate a thumbnail worker's first successful read of guest data. Link the read to an upload only when independent request and job records agree. An unfamiliar access pattern can surface the effects of an unknown vulnerability. Its cause may remain unknown. The evidence service already links one exact read to its job and upload through gateway records and signed scheduler records, rechecks the link on every call, and Watchman checks the answer. Connecting it to live cases is next.
+- **Unexpected access after an upload.** Investigate a thumbnail worker's first successful read of guest data. Link the read to an upload only when independent request and job records agree. An unfamiliar access pattern can surface the effects of an unknown vulnerability. Its cause may remain unknown. The evidence service links one exact read to its job and upload through gateway records and signed scheduler records, and rechecks the link on every call. Watchman runs this investigation for a case with one read, runs the link check again itself before it accepts an answer, and always pages the finding. Opening such cases from the live baseline is next.
 - **Possible scraping.** Detect a jump in distinct records read even when request volume stays flat. Show when the logs lack enough information to compare.
 - **Log health.** Show which investigations the logs support and warn when important fields disappear. Offer a local check for likely personal data and exposed credentials. Report categories and counts without copying the values into alerts.
 
