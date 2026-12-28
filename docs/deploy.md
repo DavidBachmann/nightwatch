@@ -41,7 +41,7 @@ Watchman and the evidence service have no public address. Each Sprite's egress p
 | --- | --- | --- |
 | Fly organization | `-org` | your only organization, or `personal` |
 | App prefix | `-prefix` | `$NIGHTWATCH_APP_PREFIX`, or `nightwatch` |
-| Deploy the demo app | `-demo` | yes |
+| Deploy the demo app | `-demo` | no |
 | Alert email address | `-email` | none |
 | Sender address | `-from` | `Nightwatch <onboarding@resend.dev>` |
 
@@ -404,7 +404,11 @@ Spans hold case IDs, job IDs, model and tool names, token counts, statuses and t
 
 ## Cost
 
-At December 2026 prices, a shared-cpu-1x Machine with 256 MB costs about $2.19 a month in iad. With the demo, the four always-on Machines cost about $8.76 a month; without it, the two cost $4.38. The two 1 GB volumes add about $0.30 a month. Each crawl Machine lives for about a minute. A Sprite costs about $0.06 for each hour it is awake, and both Sprites sleep between cases. One Expert investigation with Claude Opus 5.5 costs about $0.30 in OpenRouter credits. The plan screen shows these figures for the models you choose.
+Nightwatch aims for less than $3 a month to watch one small application. The current layout costs more, and the plan screen says by how much.
+
+At December 2026 prices, a shared-cpu-1x Machine with 256 MB costs about $2.19 for 30 days in iad. Without the demo, the two always-on Machines cost $4.38; with it, the four cost $8.76. The two 1 GB volumes add about $0.30. Each crawl Machine lives for about a minute. A Sprite costs about $0.06 for each hour it is awake, and both Sprites sleep between cases. Setup assumes 180 awake minutes a month. Machines and volumes bill for every day, so a 31-day month costs a little more.
+
+Model calls come on top. One Expert investigation with Claude Opus 5.5 costs about $0.30 in OpenRouter credits; with a small model such as DeepSeek V4.1 Flash, one investigation and one Guard call cost about $0.0017 together. A retry costs its call again. The investigator config caps the spend of one case, but it sets no monthly limit, so a noisy source can still add many cases. The plan screen shows these figures, and the cost of 100 and 1,000 cases, for the models you choose.
 
 ## Teardown
 

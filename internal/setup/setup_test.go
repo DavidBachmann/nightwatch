@@ -395,7 +395,7 @@ func deployed(t *testing.T) *harness {
 	h := newHarness(t)
 	h.api.addConn("conn_resend", "resend", labels(LabelNotifier))
 	h.api.addConn("conn_openrouter", "openrouter", labels(LabelInvestigator))
-	out, err := h.run(context.Background(), Options{Yes: true, Email: "ops@nightwatch.test"}, Auto{})
+	out, err := h.run(context.Background(), Options{Yes: true, Email: "ops@nightwatch.test", Demo: new(true)}, Auto{})
 	if err != nil {
 		t.Fatalf("setup: %v\n%s", err, out)
 	}
@@ -677,6 +677,54 @@ func TestCustomSenderIsWarnedAndRemembered(t *testing.T) {
 	}
 }
 
+// A fresh installation watches the operator's own application, so the demo
+// is opt-in, and the plan shows the cost against the monthly target.
+func TestFreshInstallationLeavesTheDemoOut(t *testing.T) {
+	h := newHarness(t)
+	h.api.addConn("conn_resend", "resend", labels(LabelNotifier))
+	h.api.addConn("conn_openrouter", "openrouter", labels(LabelInvestigator))
+	out, err := h.run(context.Background(), Options{Yes: true, Email: "ops@nightwatch.test",
+		ExpertModel: "deepseek/deepseek-v4.1-flash-1214", GuardModel: "deepseek/deepseek-v4.1-flash-1214"}, Auto{})
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, e := range h.ev.all() {
+		if strings.Contains(e, "nightwatch-demo") {
+			t.Errorf("a fresh installation without -demo ran %q", e)
+		}
+	}
+	for _, want := range []string{
+		"2 always-on Fly Machines, shared-cpu-1x with 256 MB in iad   $4.38",
+		"Total before model calls and other usage                   $4.86",
+		"Other usage is Sprite storage, transfer and delivery.",
+		"A 31-day month costs $5.02.",
+		"Nightwatch aims for less than $3.00 a month for one small application. This plan costs $1.86 more.",
+		"A case with one of each costs $0.0017,",
+		"so 100 cases a month add $0.17 and 1,000 add $1.70.",
+		"It sets no monthly limit.",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q", want)
+		}
+	}
+	if strings.Contains(out, "demo-attack.sh") || strings.Contains(out, "The demo's") {
+		t.Errorf("a run without the demo names it:\n%s", out)
+	}
+
+	// The interactive question names the demo's cost, and a later run keeps
+	// the earlier choice.
+	p := &fakePrompter{t: t,
+		answers: map[string]string{"App prefix": "", "Alert email address": "", "Sender address": ""},
+		confirm: map[string]bool{"Deploy the demo app": false, "Send the test email?": false},
+	}
+	if out, err = h.run(context.Background(), Options{}, p); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if !slices.Contains(p.asked, "Deploy the demo app to try Nightwatch? It adds 2 always-on Machines, about $4.38 a month.") {
+		t.Errorf("questions: %q", p.asked)
+	}
+}
+
 func TestUnknownOrToollessModelIsRefused(t *testing.T) {
 	for model, want := range map[string]string{
 		"example/missing":  "is not in OpenRouter's model list",
@@ -733,7 +781,7 @@ func TestPrefixNamesEverything(t *testing.T) {
 	h.env["NIGHTWATCH_APP_PREFIX"] = "acme"
 	h.api.addConn("conn_resend", "resend", labels(LabelNotifier))
 	h.api.addConn("conn_openrouter", "openrouter", labels(LabelInvestigator))
-	out, err := h.run(context.Background(), Options{Yes: true, Email: "ops@nightwatch.test"}, Auto{})
+	out, err := h.run(context.Background(), Options{Yes: true, Email: "ops@nightwatch.test", Demo: new(true)}, Auto{})
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}

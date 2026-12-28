@@ -291,7 +291,10 @@ func (r *run) answer(ctx context.Context) error {
 		return fmt.Errorf("setup: this checkout set up the prefix %q, not %q; use another checkout or delete deploy/generated", s.Prefix, prefix)
 	}
 
-	r.demo = true
+	// A fresh installation watches the operator's own application, so the
+	// demo, which serves and generates the traffic to catch, is opt-in. An
+	// installation keeps the choice of its last run.
+	r.demo = false
 	switch {
 	case o.Demo != nil:
 		r.demo = *o.Demo
@@ -300,7 +303,9 @@ func (r *run) answer(ctx context.Context) error {
 	}
 	if o.Demo == nil && r.p.Interactive() {
 		var err error
-		if r.demo, err = r.p.Confirm(ctx, "Deploy the demo app to try Nightwatch?", r.demo); err != nil {
+		q := fmt.Sprintf("Deploy the demo app to try Nightwatch? It adds %d always-on Machines, about %s a month.",
+			len(deployRoles(true))-len(deployRoles(false)), dollars(demoMonth()))
+		if r.demo, err = r.p.Confirm(ctx, q, r.demo); err != nil {
 			return err
 		}
 	}
@@ -491,35 +496,66 @@ func summary(c map[Status]int) string {
 	return strings.Join(parts, ", ")
 }
 
-// printCost shows the expected monthly cost at the December 2026 prices of
-// design section 12.
+// The December 2026 prices of design section 12, for 30 days in iad.
+const (
+	machineMonth   = 2.19
+	volumeGBMonth  = 0.15
+	spriteHour     = 0.06
+	awakeMinutes   = 180
+	expertInTokens = 50_000
+	expertOutTok   = 5_000
+	guardInTokens  = 5_000
+	guardOutTokens = 1_000
+	// costTarget is the monthly cost that Nightwatch aims to stay below
+	// when it watches one small application.
+	costTarget = 3.0
+)
+
+func demoMonth() float64 {
+	return float64(len(deployRoles(true))-len(deployRoles(false))) * machineMonth
+}
+
+// printCost shows the expected monthly cost and the assumptions behind it,
+// so the operator sees them before approving the plan.
 func (r *run) printCost() {
-	const (
-		machineMonth   = 2.19
-		volumeGBMonth  = 0.15
-		spriteHour     = 0.06
-		awakeMinutes   = 180
-		expertInTokens = 50_000
-		expertOutTok   = 5_000
-		guardInTokens  = 5_000
-		guardOutTokens = 1_000
-	)
 	machines := len(deployRoles(r.demo))
 	m := float64(machines) * machineMonth
 	v := 2 * volumeSizeGB * volumeGBMonth
 	sp := spriteHour * awakeMinutes / 60
-	r.say("\nExpected monthly cost at December 2026 prices:")
+	total := m + v + sp
+	r.say("\nExpected monthly cost at December 2026 prices, for 30 days:")
 	r.say("  %d always-on Fly Machines, shared-cpu-1x with 256 MB in %s   $%.2f", machines, region, m)
 	r.say("  2 volumes of %d GB                                          $%.2f", volumeSizeGB, v)
 	r.say("  2 Sprites, about %d awake minutes at $%.2f an hour          $%.2f", awakeMinutes, spriteHour, sp)
-	r.say("  Total before model calls                                   $%.2f", m+v+sp)
-	if e, ok := r.priceOf(r.expertModel); ok {
-		g, _ := r.priceOf(r.guardModel)
-		r.say("  Model calls: about %s for each Expert investigation (%s input and %s output tokens)",
-			dollars(e.Cost(expertInTokens, expertOutTok)), thousands(expertInTokens), thousands(expertOutTok))
-		r.say("  and %s for each Guard call (%s and %s tokens). The investigator config caps the spend of one case.",
-			dollars(g.Cost(guardInTokens, guardOutTokens)), thousands(guardInTokens), thousands(guardOutTokens))
+	r.say("  Total before model calls and other usage                   $%.2f", total)
+	r.say("  Other usage is Sprite storage, transfer and delivery.")
+	// Machines and volumes bill for every day; the Sprite minutes follow
+	// the cases, not the length of the month.
+	r.say("  A 31-day month costs $%.2f.", (m+v)*31/30+sp)
+	if total < costTarget {
+		r.say("  Nightwatch aims for less than %s a month for one small application. That leaves %s",
+			dollars(costTarget), dollars(costTarget-total))
+		r.say("  for model calls and other usage.")
+	} else {
+		r.say("  Nightwatch aims for less than %s a month for one small application. This plan costs %s more.",
+			dollars(costTarget), dollars(total-costTarget))
+		if r.demo {
+			r.say("  The demo's %d Machines cost %s of it.", len(deployRoles(true))-len(deployRoles(false)), dollars(demoMonth()))
+		}
 	}
+	e, ok := r.priceOf(r.expertModel)
+	if !ok {
+		return
+	}
+	g, _ := r.priceOf(r.guardModel)
+	ec, gc := e.Cost(expertInTokens, expertOutTok), g.Cost(guardInTokens, guardOutTokens)
+	r.say("  Model calls: about %s for each Expert investigation (%s input and %s output tokens)",
+		dollars(ec), thousands(expertInTokens), thousands(expertOutTok))
+	r.say("  and %s for each Guard call (%s and %s tokens). A case with one of each costs %s,",
+		dollars(gc), thousands(guardInTokens), thousands(guardOutTokens), dollars(ec+gc))
+	r.say("  so 100 cases a month add %s and 1,000 add %s. Each retry costs its call again.",
+		dollars(100*(ec+gc)), dollars(1000*(ec+gc)))
+	r.say("  The investigator config caps the spend of one case. It sets no monthly limit.")
 }
 
 // dollars shows cents, or four decimals for an amount below one cent.

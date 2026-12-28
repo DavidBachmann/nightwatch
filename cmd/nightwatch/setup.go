@@ -28,7 +28,7 @@ func runSetup(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&o.Prefix, "prefix", "", "prefix of every Fly app name (default: $NIGHTWATCH_APP_PREFIX, or "+setup.DefaultPrefix+")")
 	fs.StringVar(&o.Email, "email", "", "address that receives the pages")
 	fs.StringVar(&o.From, "from", "", "sender of the pages, on a domain you own (default: "+setup.DefaultFrom+")")
-	demo := fs.Bool("demo", true, "deploy the demo app to try Nightwatch")
+	demo := fs.Bool("demo", false, "deploy the demo app to try Nightwatch (default: the choice of the last run, or no)")
 	fs.StringVar(&o.InvestigatorSprite, "investigator-sprite", "", "investigator Sprite (default: <prefix>-investigator)")
 	fs.StringVar(&o.NotifierSprite, "notifier-sprite", "", "notifier Sprite (default: <prefix>-notifier)")
 	fs.StringVar(&o.ExpertModel, "expert-model", "", "OpenRouter model of the Expert (default: from deploy/investigator.example.json)")

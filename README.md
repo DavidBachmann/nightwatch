@@ -112,7 +112,7 @@ go install ./cmd/nightwatch
 nightwatch setup
 ```
 
-Setup shows a plan before creating resources, runs `nightwatch doctor` and asks before sending a test email. The default setup includes a public demo API with synthetic data. Use `nightwatch setup -demo=false` to skip it.
+Setup shows a plan and its monthly cost before creating resources, runs `nightwatch doctor` and asks before sending a test email. To try Nightwatch on a public demo API with synthetic data, run `nightwatch setup -demo`. The demo adds two always-on Machines.
 
 **Data and permissions.** Watchman and the evidence service run in your Fly organization. The read-only log token covers the organization, even though Watchman subscribes only to the paired app. The model sees counts, coverage flags and opaque references. The delivery provider handles alerts and emailed case files. [Sprites connectors](docs/connectors.md) keep provider keys out of the Sprites.
 
