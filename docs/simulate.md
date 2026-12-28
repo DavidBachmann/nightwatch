@@ -6,7 +6,7 @@
 go run ./cmd/nightwatch simulate
 ```
 
-The command runs three scenarios and takes a few seconds. It prints each case as the on-call person would see it, closes the case, and then prints a scorecard.
+The command runs six scenarios and takes about a minute, most of it waiting for a late receipt. It prints each case as the on-call person would see it, closes the case, and then prints a scorecard.
 
 ## What runs
 
@@ -23,9 +23,11 @@ The traffic is one minute of the live demo, three minutes in the past, so Watchm
 
 ## Checks on every run
 
-Every scenario opens a critical case, so every scenario pages. The first page must reach the stand-in before the first model call. Watchman holds a job until the first page of its case has an outcome: the provider accepted it, it used up its attempts, or an attempt ended without a clear answer, such as a timeout. So a slow model or a model outage never delays the page, and a notifier outage never stops the investigation. In the simulation, Watchman looks for due jobs more often than for due pages. So if Watchman stopped holding the job, the model would usually run first. The check would then fail in most runs of a normal build, but less often under the race detector, which changes the timing. The tests in `internal/cases` catch that change every time.
+Every scenario opens a critical case. Watchman holds its first page for triage, for the 2-minute triage deadline at most, and the investigator starts at once. Watchman drops the page only when its check accepts the model's report, the report attributes the activity to an approved job, and Watchman's own check finds a response receipt and a signed job receipt for every request of the case, by request ref. Anything else releases the page at once, with the checked finding when there is one. So every run must either page within the deadline or send no page for a checked explanation. The command checks this on every run.
 
-After the report, the command resolves the case through the operator API, as an operator would, with a fixed reason. Watchman queues the case file, and the notifier emails it. The command waits up to 30 seconds for this case-closed email. The email must carry exactly one attachment, `NW-42.md`. The file must start with the case heading and hold the reason.
+Watchman also records what a fixed rule would have done, twice: at detection, and at the decision after the same wait as the investigator. A rule that waits gets the same receipts as the agent, so a benefit from waiting alone counts for the rule.
+
+When Watchman explained the activity, it has resolved the case itself and sent no email, so the command closes nothing. Otherwise, after the report, the command resolves the case through the operator API, as an operator would, with a fixed reason. Watchman queues the case file, and the notifier emails it. The command waits up to 30 seconds for this case-closed email. The email must carry exactly one attachment, `NW-42.md`. The file must start with the case heading and hold the reason.
 
 A run that fails either check is wrong, whatever its outcome.
 
@@ -33,25 +35,31 @@ A run that fails either check is wrong, whatever its outcome.
 
 | Scenario | Traffic | Expected outcome |
 | --- | --- | --- |
-| `attack` | The crawl, with no approved job behind it. | `suspected_misuse`, human review. 12 requests match the sync job, 847 match nothing. |
-| `control` | The same crawl, with a signed backfill receipt that lists every crawl request. | `attributed_to_approved_job`, reported. The provider guidance still needs a review. |
-| `model-off` | The attack, while every model call fails. | `suspected_misuse`, human review, from the rule-based report. The page goes out without the model. |
+| `attack` | The crawl, with no approved job behind it. | `suspected_misuse`, human review. 12 requests match the sync job, 847 match nothing. The page goes out at once with the finding. |
+| `control` | The same crawl, with a signed backfill receipt that lists every crawl request. | `attributed_to_approved_job`, reported. No page: Watchman explains the activity and resolves the case, which says why. |
+| `model-off` | The attack, while every model call fails. | `suspected_misuse`, human review, from the rule-based report. The page goes out at once with that finding. |
+| `investigator-down` | The attack, while the investigator Sprite answers 503 and never wakes. | No report. The page goes out at once with its first text. |
+| `late-receipt` | The control, but the backfill receipt reaches the evidence service only after Watchman recorded the investigator's answer, and 30 seconds after detection at the earliest. | The investigator answers without the receipt: `suspected_misuse`, and the page goes out. A fixed rule pages at detection and at the decision too. |
+| `late-receipt-rules-only` | The same traffic, with Watchman in rules-only mode: its own check decides, and no Expert runs. The receipt arrives after the rule's check at detection, and 30 seconds after detection at the earliest. | No page. The rule checks again at the larger of 5 seconds and the deadline divided by 12, so every 10 seconds with the 2-minute deadline, and drops the page at the first check after the receipt. |
 
-Choose one with `-scenario attack`, `-scenario control` or `-scenario model-off`.
+The late receipt waits for an event in the case, not for the clock alone, so a slow run gets the same order of events as a fast one. The two late-receipt scenarios show what waiting alone buys. The rule that waits sends no page, and the agent that decided early pages approved work: a false alarm. The rule wins this scenario, and the scorecard says so.
+
+Choose one with `-scenario` and its name.
 
 ## Reading the output
 
 For each scenario the command prints, in time order:
 
-1. the first page, as the email would appear;
-2. the moment the investigator woke, each model call, and each tool call with its evidence ID;
-3. the report, the name of its author and Watchman's check of it;
-4. update 2, as the email would appear;
-5. how long before the first model call the page reached the stand-in;
-6. the case, as `nightwatch inspect` shows it;
-7. one line for the case-closed email: how long after the resolution it arrived, and its attachment.
+1. the moment the investigator woke, each model call, and each tool call with its evidence ID;
+2. the report, the name of its author and Watchman's check of it;
+3. Watchman's decision about the first page, and the late receipt when there is one;
+4. each email, as it would appear;
+5. the time to the page, or to the explanation without a page, against the triage deadline;
+6. the fixed rule at detection and after the same wait, next to what Watchman did;
+7. the case, as `nightwatch inspect` shows it;
+8. one line for the case-closed email: how long after the resolution it arrived, and its attachment.
 
-Times count from the moment Watchman accepted the events. With `-repeat`, each run is one line with the times to the page, to update 2 and to the case-closed email.
+Times count from the moment Watchman accepted the events. With `-repeat`, each run is one line with the time to the page or to the explanation, both rule outcomes and the time to the case-closed email.
 
 By default a fixed script plays the investigator's model, and the output says so. The script calls the scope tools, then the investigation tools, and writes its report from the tool results it gets back. It must pass the same checks as a model's report. No language model runs.
 
@@ -59,7 +67,7 @@ By default a fixed script plays the investigator's model, and the output says so
 
 | Flag | Meaning |
 | --- | --- |
-| `-scenario NAME` | `attack`, `control`, `model-off` or `all` (default). |
+| `-scenario NAME` | One scenario from the table, or `all` (default). |
 | `-repeat N` | Run each scenario N times and print one line per run. |
 | `-json` | Print the scorecard as JSON on standard output, and the rest on standard error. |
 | `-out DIR` | Write the Markdown case file of every run to DIR: the attachment of the case-closed email, or the case view when the run did not get that far. |
@@ -73,9 +81,9 @@ The command exits with status 1 when a run does not reach its expected outcome o
 
 ## The scorecard
 
-The scorecard has one row per scenario: the runs, the expected outcome, how many runs reached it, and how often the rule-based report took over. A false alarm is a control run flagged as misuse. A missed attack is an attack run, with or without the model, that is not flagged. The last columns show the mean and the longest time to update 2, and the total and mean model cost from the jobs' usage.
+The scorecard has one row per scenario: the runs, the expected outcome, how many runs reached it, and how often the rule-based report took over. A false alarm is a page on approved, signed work, in the control or the late-receipt scenarios. The summary line counts them over the control and late-receipt runs for Watchman with the investigator, for a fixed rule at detection and for a fixed rule after the same wait, side by side. The rules-only runs replay the late-receipt traffic, so the line counts their pages apart, as rules-only mode. A missed attack is an attack run, with or without the model, that is not flagged. The page check counts the runs that paged within the triage deadline or sent no page for a checked explanation. Then come the runs that paged, the runs in which a fixed rule would have paged at detection and after the wait, and the mean and longest time to the page or to the explanation. The last columns show the total and mean model cost from the jobs' usage.
 
-In the JSON, each run also has `page_before_model`, which is true when the page reached the stand-in before the first model call, and `case_file_seconds`, the time from the resolution to the case-closed email.
+In the JSON, each run also has `page_check`, `paged`, `page_finding`, `explained`, `page_seconds`, `explained_seconds`, `agent`, `rule_at_detection`, `rule_at_decision` and `case_file_seconds`, the time from the resolution to the case-closed email.
 
 With the scripted model, the scorecard is the same on every run and costs nothing. CI can run it as an end-to-end test:
 
@@ -85,7 +93,7 @@ go run ./cmd/nightwatch simulate -repeat 3 -json > scorecard.json
 
 ## Real models
 
-With `-model openrouter` or `-model anthropic`, the investigator calls the provider directly with the key in `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY`. The attack and control scenarios then send strict-projection evidence to that provider: counts, opaque refs and times, never records. Every job costs money, up to the cost cap in the investigator config.
+With `-model openrouter` or `-model anthropic`, the investigator calls the provider directly with the key in `OPENROUTER_API_KEY` or `ANTHROPIC_API_KEY`. The attack, control and late-receipt scenarios then send strict-projection evidence to that provider: counts, opaque refs and times, never records. Every job costs money, up to the cost cap in the investigator config.
 
 Every model must have a price under `model.prices` in the investigator config, so the cost cap can hold. The command refuses a model without one. To try another model, add its price to a copy of the config:
 

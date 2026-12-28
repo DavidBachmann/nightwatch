@@ -81,7 +81,9 @@ func (w *Watchman) checkAccessResult(ctx context.Context, caseID string, sig cli
 func accessItems(caseID string, sig client.Signal, rows []client.OperatorEvidence) []report.EvidenceItem {
 	own := make([]client.OperatorEvidence, 0, len(rows))
 	for _, r := range rows {
-		if r.CaseID == caseID {
+		// evidenceItems skips Watchman's own check rows, so they leave own
+		// too, and items[i] stays the item of own[i].
+		if r.CaseID == caseID && !ownCheckRow(r) {
 			own = append(own, r)
 		}
 	}

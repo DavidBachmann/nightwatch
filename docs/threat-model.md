@@ -9,7 +9,7 @@ Names below use the default app prefix `nightwatch`. With another prefix, the ev
 Three things decide what Nightwatch believes. Protect each of them like a production deploy credential.
 
 - **The Watchman Machine.** It holds the case grant key and the wake-signing private key. It also holds the operator token, the Sprites token and its evidence service token. It decides which reports operators see.
-- **The scheduler signing key.** A signed scheduler receipt attributes requests to an approved job. Whoever holds the key can make an attack look like approved work.
+- **The scheduler signing key.** A signed scheduler receipt attributes requests to an approved job. Whoever holds the key can make an attack look like approved work. Watchman drops the page of a critical case that it verifies as approved, signed work, so the key can also stop a page from going out.
 - **The Fly.io organization and its Sprites connectors.** An organization admin can change a connector's access policy. The doctor's organization check finds such a change when it runs, but it cannot prevent it.
 
 ## If an attacker controls a part
@@ -21,7 +21,7 @@ Three things decide what Nightwatch believes. Protect each of them like a produc
 | Watchman's Sprites token | Send HTTP requests to port 8080 on the two Nightwatch Sprites, which wakes them. With the optional `start` action, start them too. | Run commands, read files, change configuration or reach other Sprites. Get a request accepted: each Sprite rejects a request without a valid Watchman signature for its own audience. |
 | A case grant, copied from a wake request | Make tool calls from a host that reaches the evidence service. The calls stay within its case, its tools and its time window. The evidence service allows 20 calls per grant by default. The grant expires at the job deadline plus 60 seconds. The service refuses any grant with more than one hour left. | Query another case. Read the operator routes. Change its own case, tools, window or lifetime, because an HMAC signature covers them. |
 | A collector token, such as the demo API's | Send events to Watchman for its own source, or response receipts to the evidence service. Fake events can open a case or add noise to a window. | Sign a scheduler receipt. Read evidence or cases. |
-| The scheduler signing key | Attribute requests to an approved job, which hides an attack. **This is a trust root.** | Change events, response receipts or Watchman's rules. |
+| The scheduler signing key | Attribute requests to an approved job, which hides an attack. Suppress the page of a critical case: when signed receipts cover every request of the case, and the model attributes the activity to them, Watchman sends no page. **This is a trust root.** | Change events, response receipts or Watchman's rules. Suppress a page for a request that has no response receipt, because Watchman checks every case request by its ref. Delay a page past the triage deadline. |
 | The Watchman Machine | Everything that Watchman does: mint grants, sign wake requests, read the operator projection, page through the notifier and decide which report operators see. **This is the main trust root.** | Read connector keys. They exist only in the Sprites gateway. Choose page recipients, which the notifier config fixes. |
 | The operator token | Read every case, including the operator projection. Acknowledge and resolve cases, and send test pages. A resolution sends the case file to the configured recipients. | Change rules, evidence, recipients or reports. |
 | A model provider, or a model that writes hostile text | See the strict projection of each case it serves. Return a wrong report. | Get a report shown that cites unknown evidence, contradicts the scheduler counts or claims proof. Links and hidden characters fail too. The investigator and Watchman both check every report. Put text in a page email, because pages use fixed texts. Close a case. |
@@ -29,7 +29,7 @@ Three things decide what Nightwatch believes. Protect each of them like a produc
 
 ## Built-in limits
 
-- Watchman pages for a read surge before any model runs. A model outage, a refusal or a budget stop never blocks that page.
+- Watchman holds the page of a read surge for the triage deadline at most, 2 minutes by default, while it checks the investigator's answer. A model outage, a refusal, a budget stop, a failed wake or an answer that fails the check releases the page at once. Only a checked attribution to approved work, confirmed by Watchman's own check that every request of the case has a response receipt and a signed job receipt, drops the page. That check compares request refs, never totals.
 - The investigator only reads and recommends. Its six evidence tools only read, and its one other tool submits the report or the triage. It has no delivery connector.
 - Each Expert job makes at most 5 model calls and 12 tool calls. Its deadline is at most 300 seconds. It reserves the highest possible cost of each call against a cap of $1 per job by default.
 - Every claim in a report cites an evidence ID that the evidence service issued. The investigator and Watchman both reject reports that cite unknown IDs, contradict the scheduler counts or claim proof. Watchman runs its check on evidence that it fetches itself.
@@ -40,8 +40,8 @@ Three things decide what Nightwatch believes. Protect each of them like a produc
 
 ## Residual risks and gaps
 
-- A model can still draw a weak conclusion from valid evidence. A person closes every case.
-- Whoever controls the scheduler key or the Watchman Machine controls attribution.
+- A model can still draw a weak conclusion from valid evidence. A person closes every case that pages.
+- Whoever controls the scheduler key or the Watchman Machine controls attribution. A stolen scheduler signing key can now suppress a page, not only change a verdict: receipts signed for the attacker's requests make the case look like approved work, and Watchman then sends no page. The case still opens and records why no page went out. One forged drop costs one case: Watchman resolves that case, and the next firing on the credential opens a new case that goes through triage again.
 - Each Sprite's egress policy denies every public domain and allows the connector gateway. A connector service that accepts uploads can still carry out data that a Sprite holds. For the investigator, that is the strict projection of the cases it serves.
 - A Resend key may be able to send from every domain in its Resend account. Give Nightwatch a separate Resend team with no domain of value, as [the connectors guide](connectors.md#resend) explains.
 - Evidence requests use plain HTTP on the Fly private network, which runs over WireGuard. Every request still carries a signed case grant.

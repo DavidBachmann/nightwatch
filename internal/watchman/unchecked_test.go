@@ -62,7 +62,7 @@ func hostileReports() map[string]map[string]any {
 		"300 observations": edit(func(r map[string]any) {
 			obs := make([]map[string]any, 300)
 			for i := range obs {
-				obs[i] = map[string]any{"text": "Observation " + marker, "evidence": []string{"E5"}}
+				obs[i] = map[string]any{"text": "Observation " + marker, "evidence": []string{"E6"}}
 			}
 			r["observations"] = obs
 		}),
@@ -481,7 +481,7 @@ func TestTraceKeepsOnlyKnownNames(t *testing.T) {
 	trace := demoTrace()
 	for _, name := range []string{"https://evil.example/rotate-now", "www.evil.example/rotate-now"} {
 		trace = append(trace,
-			map[string]any{"at": collectedAt, "kind": "tool", "name": name, "status": "ok", "evidence_id": "E5", "detail": ""},
+			map[string]any{"at": collectedAt, "kind": "tool", "name": name, "status": "ok", "evidence_id": "E6", "detail": ""},
 			map[string]any{"at": collectedAt, "kind": "model", "name": name, "status": "ok", "evidence_id": "", "detail": ""},
 			map[string]any{"at": collectedAt, "kind": "recipe", "name": name, "status": "started", "evidence_id": "", "detail": ""})
 	}
@@ -518,7 +518,7 @@ func TestRejectedAnswerStaysRejected(t *testing.T) {
 	h.openSpike()
 	var withoutJobs []client.OperatorEvidence
 	for _, r := range demoRows(false) {
-		if r.EvidenceID != "E5" {
+		if r.EvidenceID != "E6" {
 			withoutJobs = append(withoutJobs, r)
 		}
 	}

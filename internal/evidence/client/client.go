@@ -209,6 +209,51 @@ func (c *Client) Signal(ctx context.Context, caseID string, s Signal) (string, e
 	return out.EvidenceID, nil
 }
 
+// RequestCheck is the body of POST /v1/cases/{case_id}/request-check: the
+// request refs of a case's reads in the window, as Watchman's own events
+// list them.
+type RequestCheck struct {
+	WindowStart time.Time `json:"window_start"`
+	WindowEnd   time.Time `json:"window_end"`
+	RequestRefs []string  `json:"request_refs"`
+}
+
+// RequestCheckCounts says how many of the checked requests have a response
+// receipt and how many a signed job receipt accounts for, with the
+// scheduler coverage of the window.
+type RequestCheckCounts struct {
+	Requests    int    `json:"requests"`
+	WithReceipt int    `json:"with_receipt"`
+	Signed      int    `json:"signed"`
+	Coverage    string `json:"coverage"`
+}
+
+// RequestCheckResult is the service's answer to a request check. It holds
+// counts and the evidence ID of the stored check, never a request ref.
+type RequestCheckResult struct {
+	EvidenceID string             `json:"evidence_id"`
+	Status     string             `json:"status"`
+	Coverage   string             `json:"coverage"`
+	Data       RequestCheckCounts `json:"data"`
+}
+
+// CheckRequests asks which of the case's requests have a response receipt
+// and a signed job receipt. Only Watchman's token may call it.
+func (c *Client) CheckRequests(ctx context.Context, caseID string, rc RequestCheck) (RequestCheckResult, error) {
+	if err := checkCaseID(caseID); err != nil {
+		return RequestCheckResult{}, err
+	}
+	body, err := json.Marshal(rc)
+	if err != nil {
+		return RequestCheckResult{}, fmt.Errorf("evidence client: encode request check: %w", err)
+	}
+	var out RequestCheckResult
+	if err := c.call(ctx, http.MethodPost, "/v1/cases/"+caseID+"/request-check", body, &out); err != nil {
+		return RequestCheckResult{}, err
+	}
+	return out, nil
+}
+
 // OperatorEvidence is one evidence row as Watchman sees it: the strict
 // projection that the investigator got and the operator projection beside
 // it.

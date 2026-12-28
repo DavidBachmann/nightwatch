@@ -82,6 +82,8 @@ func reportedCase(t *testing.T, control bool, adjust ...func(*config.Config)) *h
 		h.clock.Advance(20 * time.Second)
 		send(call, job, w, r)
 	})
+	// The first page waits for triage, and the checked finding releases it,
+	// so one page says what happened and what Watchman found.
 	h.clock.Set(complete.Add(2 * time.Second))
 	h.w.deliverDue(ctx)
 	h.clock.Set(minute.Add(2 * time.Minute))
@@ -150,11 +152,20 @@ func TestOperatorAuth(t *testing.T) {
 func TestIncidentDetail(t *testing.T) {
 	h := reportedCase(t, false)
 	v := h.caseJSON("/v1/incidents/NW-42")
-	if v.State != "needs_human" || v.Verification != "verified" || v.Report == nil || len(v.Jobs) != 1 || len(v.Deliveries) != 2 {
+	if v.State != "needs_human" || v.Verification != "verified" || v.Report == nil || len(v.Jobs) != 1 || len(v.Deliveries) != 1 {
 		t.Fatalf("case = %+v", v)
 	}
-	if len(v.Evidence) != 7 || v.EvidenceError != "" {
-		t.Errorf("evidence = %d rows, error %q; want 7 rows", len(v.Evidence), v.EvidenceError)
+	if len(v.Evidence) != 9 || v.EvidenceError != "" || v.Evidence[1].Label != "Watchman's scheduler check" ||
+		v.Evidence[8].Label != "Watchman's scheduler check" {
+		t.Errorf("evidence = %d rows, error %q; want the investigator's 6 tool rows, the signal and Watchman's two checks", len(v.Evidence), v.EvidenceError)
+	}
+	if r := v.RuleComparison; r == nil || r.AtDetection == nil || r.AtDecision == nil || r.AtDetection.EvidenceID != "E2" ||
+		r.AtDecision.EvidenceID != "E9" || r.AtDecision.Outcome != OutcomePage || r.AtDecision.Requests != spikeReads ||
+		r.AtDecision.Text != "At the decision, a fixed rule would page: 847 of 859 case requests have no signed job receipt." {
+		t.Errorf("rule comparison = %+v, want a page at detection and at the decision", r)
+	}
+	if v.PageHold == nil || v.PageHold.Reason != cases.TriageNotExplained {
+		t.Errorf("page hold = %+v, want the first page released with the finding", v.PageHold)
 	}
 	if r := v.Jobs[0].Result; r == nil || len(r.Trace) != len(demoTrace()) || r.Usage == nil || r.Usage.ToolCalls != 6 {
 		t.Errorf("job result = %+v, want the trace and the usage", r)
@@ -172,7 +183,7 @@ func TestIncidentDetail(t *testing.T) {
 	}
 	found := false
 	for _, e := range v.Timeline {
-		if e.EvidenceID == "E5" && e.Source == "Scheduler" && strings.Contains(e.Text, "847 requests match no approved job") {
+		if e.EvidenceID == "E6" && e.Source == "Scheduler" && strings.Contains(e.Text, "847 requests match no approved job") {
 			found = true
 		}
 	}
@@ -185,13 +196,13 @@ func TestIncidentDetail(t *testing.T) {
 	if v.EvidenceError == "" || len(v.Evidence) != 0 {
 		t.Errorf("evidence error %q with %d rows, want the outage named", v.EvidenceError, len(v.Evidence))
 	}
-	if v.Report == nil || len(v.Deliveries) != 2 || len(v.Jobs) != 1 || v.Title != "Suspected integration credential misuse" ||
+	if v.Report == nil || len(v.Deliveries) != 1 || len(v.Jobs) != 1 || v.Title != "Suspected integration credential misuse" ||
 		v.Confidence != "high" || len(v.Techniques) != 2 {
 		t.Errorf("case without evidence = %+v, want everything else", v)
 	}
 	traced := false
 	for _, e := range v.Timeline {
-		if e.EvidenceID == "E5" && strings.Contains(e.Text, "as the investigator reports it") {
+		if e.EvidenceID == "E6" && strings.Contains(e.Text, "as the investigator reports it") {
 			traced = true
 		}
 		if strings.Contains(e.Text, "steal_data") {
@@ -312,7 +323,7 @@ func TestExportQueuedOnResolveOnlyWithEmail(t *testing.T) {
 			if status, _, body := h.operatorCall("POST", "/v1/incidents/NW-42/acknowledgements", "bearer "+operatorToken, ""); status != http.StatusCreated {
 				t.Fatalf("acknowledge = %d %s", status, body)
 			}
-			if n := len(h.deliveries()); n != 2 {
+			if n := len(h.deliveries()); n != 1 {
 				t.Fatalf("deliveries after acknowledge = %d, want no export", n)
 			}
 			status, _, body := h.operatorCall("POST", "/v1/incidents/NW-42/resolution", "bearer "+operatorToken, `{"reason": "Rotated the credential"}`)
@@ -325,17 +336,17 @@ func TestExportQueuedOnResolveOnlyWithEmail(t *testing.T) {
 			ds := h.deliveries()
 			keys, exports := h.notifier.exported()
 			if export == "" {
-				if len(ds) != 2 || len(exports) != 0 {
+				if len(ds) != 1 || len(exports) != 0 {
 					t.Errorf("deliveries %d, exports %d; want no export without email", len(ds), len(exports))
 				}
 				return
 			}
 			d := ds[len(ds)-1]
-			if len(ds) != 3 || d.Kind != cases.KindExport || d.Destination != "email" || d.UpdateNo != 3 ||
+			if len(ds) != 2 || d.Kind != cases.KindExport || d.Destination != "email" || d.UpdateNo != 2 ||
 				d.Status != cases.DeliveryAccepted || d.Provider != "resend" || d.ProviderRef != "4ef9a417-02e9-4d39-ad75-9611e0fcc33c" {
 				t.Fatalf("export delivery = %+v", d)
 			}
-			if len(keys) != 1 || keys[0] != d.Key() || !strings.HasSuffix(keys[0], "/NW-42/3/email") {
+			if len(keys) != 1 || keys[0] != d.Key() || !strings.HasSuffix(keys[0], "/NW-42/2/email") {
 				t.Errorf("export keys = %q, want the delivery key %q", keys, d.Key())
 			}
 			if len(exports) != 1 || len(exports[0]) != 4 || exports[0]["case_id"] != "NW-42" ||
@@ -348,7 +359,7 @@ func TestExportQueuedOnResolveOnlyWithEmail(t *testing.T) {
 				!strings.Contains(string(md), "Rotated the credential") || hasMarker(string(md)) {
 				t.Errorf("exported case file = %.300s (%v)", md, err)
 			}
-			if keys, _ := h.notifier.calls(); len(keys) != 2 {
+			if keys, _ := h.notifier.calls(); len(keys) != 1 {
 				t.Errorf("pages = %d, want the export kept off the page route", len(keys))
 			}
 		})
@@ -409,7 +420,7 @@ func TestExportRetrySendsTheStoredCaseFile(t *testing.T) {
 	}
 }
 
-// resolveForExport resolves NW-42 with an export queued as update 3.
+// resolveForExport resolves NW-42 with an export queued as update 2.
 func (h *harness) resolveForExport() {
 	h.t.Helper()
 	status, _, body := h.operatorCall("POST", "/v1/incidents/NW-42/resolution", "bearer "+operatorToken,
@@ -458,7 +469,7 @@ func TestExportWaitsForTheEvidenceService(t *testing.T) {
 	if _, exports := h.notifier.exported(); len(exports) != 0 {
 		t.Fatalf("exports = %d while the evidence service was down, want none", len(exports))
 	}
-	d := h.deliveries()[2]
+	d := h.deliveries()[1]
 	if d.Kind != cases.KindExport || d.Status != cases.DeliveryPending || d.Attempts != 1 ||
 		!strings.Contains(d.LastError, "evidence service did not answer") {
 		t.Fatalf("export = %+v, want pending after a counted attempt", d)
@@ -475,13 +486,13 @@ func TestExportWaitsForTheEvidenceService(t *testing.T) {
 		t.Fatalf("exports = %d, want one once the evidence service is back", len(exports))
 	}
 	file := exportedFile(t, exports[0])
-	if !strings.Contains(file, "| E7 | Provider notice | ok") || strings.Contains(file, evidenceMissingFromFile) {
+	if !strings.Contains(file, "| E8 | Provider notice | ok") || strings.Contains(file, evidenceMissingFromFile) {
 		t.Errorf("case file = %.600s, want the evidence", file)
 	}
 	if stored := h.storedCaseFile(); string(stored) != file {
 		t.Errorf("stored case file differs from the sent one")
 	}
-	if d := h.deliveries()[2]; d.Status != cases.DeliveryAccepted || d.Attempts != 2 {
+	if d := h.deliveries()[1]; d.Status != cases.DeliveryAccepted || d.Attempts != 2 {
 		t.Errorf("export = %+v, want accepted on attempt 2", d)
 	}
 }
@@ -506,7 +517,7 @@ func TestExportWithoutEvidenceGoesAfterTheWaits(t *testing.T) {
 		t.Fatalf("exports = %d, want one", len(exports))
 	}
 	// 5 attempts: 2 wait for the evidence service, and the third sends.
-	if d := h.deliveries()[2]; d.Status != cases.DeliveryAccepted || d.Attempts != 3 {
+	if d := h.deliveries()[1]; d.Status != cases.DeliveryAccepted || d.Attempts != 3 {
 		t.Errorf("export = %+v, want accepted on attempt 3", d)
 	}
 	file := exportedFile(t, exports[0])
@@ -554,7 +565,7 @@ func TestExportKeepsNotifierAttemptsAfterTheWaits(t *testing.T) {
 	if len(exports) != 2 || keys[0] != keys[1] || !maps.Equal(exports[0], exports[1]) {
 		t.Fatalf("exports = %d with keys %q, want the same request twice", len(exports), keys)
 	}
-	if d := h.deliveries()[2]; d.Status != cases.DeliveryAccepted || d.Attempts != 3 {
+	if d := h.deliveries()[1]; d.Status != cases.DeliveryAccepted || d.Attempts != 3 {
 		t.Errorf("export = %+v, want accepted on attempt 3", d)
 	}
 	if file := exportedFile(t, exports[1]); !strings.Contains(file, evidenceMissingFromFile) {
@@ -638,6 +649,9 @@ func TestCasePageGolden(t *testing.T) {
 			golden(t, "case_"+tt.name+".txt", term.String())
 			for name, view := range map[string]string{"page": page, "case file": md.String(), "terminal": term.String()} {
 				for _, want := range []string{"confidence high", "T1550.001", "T1119", "It is not a finding"} {
+					if name == "page" && want == "confidence high" {
+						want = "confidence <strong>high</strong>"
+					}
 					if !strings.Contains(view, want) {
 						t.Errorf("the %s lacks %q", name, want)
 					}

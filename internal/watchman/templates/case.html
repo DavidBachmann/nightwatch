@@ -20,6 +20,8 @@
 <dt>First seen</dt><dd>{{stamp .FirstSeen}}</dd>
 {{with .Acknowledged}}<dt>Acknowledged</dt><dd>{{stamp .At}} by {{.By}}</dd>
 {{end}}{{with .Resolved}}<dt>Resolved</dt><dd>{{stamp .At}} by {{.By}}: {{.Reason}}</dd>
+{{end}}{{with .PageHold}}<dt>Page</dt><dd>{{pageHold .}}</dd>
+{{end}}{{with .RuleComparison}}<dt>Rule comparison</dt><dd>{{range .Texts}}{{.}}<br>{{end}}<span class="muted">{{ruleNote}}</span></dd>
 {{end}}</dl>
 {{if eq .Verification "rejected"}}<p class="warn">Watchman rejected the investigator's answer, because it does not match the evidence. This page shows the deterministic report, built from the evidence alone. Fields that failed: {{join .Problems ", "}}.</p>
 {{end}}{{with .Notice}}<p class="warn">{{.}}</p>
@@ -85,7 +87,7 @@
 <h2>Pages and exports</h2>
 {{if .Deliveries}}<table>
 <tr><th>Update</th><th>Kind</th><th>Destination</th><th>Status</th><th>Message</th><th>Provider</th></tr>
-{{range .Deliveries}}<tr><td>{{.UpdateNo}}</td><td>{{.Kind}}</td><td>{{.Destination}}</td><td>{{.Status}}{{if gt .Attempts 1}} after {{.Attempts}} attempts{{end}}{{with .LastError}}<br><span class="muted">{{.}}</span>{{end}}</td><td>{{.Symptom}}</td><td>{{.Provider}}</td></tr>
+{{range .Deliveries}}<tr><td>{{.UpdateNo}}</td><td>{{.Kind}}</td><td>{{.Destination}}</td><td>{{deliveryStatus .}}{{if gt .Attempts 1}} after {{.Attempts}} attempts{{end}}{{with .LastError}}<br><span class="muted">{{.}}</span>{{end}}</td><td>{{.Symptom}}</td><td>{{.Provider}}</td></tr>
 {{end}}</table>
 {{else}}<p>No pages yet.</p>
 {{end}}</main>

@@ -69,6 +69,7 @@ type Store interface {
 	MarkFailed(ctx context.Context, d cases.Delivery, reason string, now time.Time) error
 	ReleaseDelivery(ctx context.Context, d cases.Delivery, reason string, now time.Time) error
 	FreezePayload(ctx context.Context, d cases.Delivery, payload []byte, now time.Time) error
+	ReleaseDueHolds(ctx context.Context, now time.Time) (int, error)
 
 	// Dispatch.
 	ClaimJob(ctx context.Context, now time.Time, lease time.Duration) (cases.JobClaim, bool, error)
@@ -79,6 +80,10 @@ type Store interface {
 	DeferJob(ctx context.Context, c cases.JobClaim, reason string, dueAt, now time.Time) error
 	ReleaseJob(ctx context.Context, c cases.JobClaim, reason string, dueAt, now time.Time) error
 	ReleaseLeases(ctx context.Context, now time.Time) (int, error)
+	RecordSchedulerCheck(ctx context.Context, incidentID int64, c cases.SchedulerCheck, now time.Time) error
+	CaseRequests(ctx context.Context, incidentID int64) (cases.CaseMembership, error)
+	FinishRuleJob(ctx context.Context, c cases.JobClaim, d cases.PageDecision, check cases.SchedulerCheck, state cases.State, now time.Time) error
+	RecheckRuleJob(ctx context.Context, c cases.JobClaim, check cases.SchedulerCheck, dueAt, now time.Time) error
 
 	// Operator view.
 	Incidents(ctx context.Context) ([]cases.Incident, error)
@@ -118,6 +123,7 @@ type Investigator interface {
 type Evidence interface {
 	Signal(ctx context.Context, caseID string, s client.Signal) (string, error)
 	Evidence(ctx context.Context, caseID string) ([]client.OperatorEvidence, error)
+	CheckRequests(ctx context.Context, caseID string, rc client.RequestCheck) (client.RequestCheckResult, error)
 }
 
 // Tracer exports the spans of a job attempt whose result Watchman recorded.
@@ -167,6 +173,10 @@ type Watchman struct {
 	// fixed-size digests keeps the comparison constant-time.
 	operatorDigest [sha256.Size]byte
 	exportTo       string
+	// rulesOnly means the fixed rule alone decides a page under the triage
+	// hold, and no Expert runs.
+	rulesOnly      bool
+	triageDeadline time.Duration
 	// feeds are the paired feeds that the coverage view lists.
 	feeds []config.Feed
 
@@ -220,6 +230,8 @@ func New(cfg config.Config, d Deps) *Watchman {
 		grantKey:        cfg.Grant.Key,
 		operatorDigest:  sha256.Sum256([]byte(cfg.Operator.Token)),
 		exportTo:        cfg.Notifier.Export,
+		rulesOnly:       cfg.Notifier.TriageMode == config.TriageModeRulesOnly,
+		triageDeadline:  time.Duration(cfg.Notifier.TriageDeadline),
 		feeds:           cfg.Feeds,
 		uncoveredLogged: map[detect.CredentialKey]bool{},
 		jobSlots:        make(chan struct{}, maxRunningJobs),
@@ -228,9 +240,11 @@ func New(cfg config.Config, d Deps) *Watchman {
 
 // Run runs the window evaluation, watch evaluation, delivery and dispatch
 // loops until ctx is done. It first releases the job claims of a previous
-// process. It returns after every running job has recorded its outcome.
+// process and the pages whose triage deadline passed while Watchman was
+// down. It returns after every running job has recorded its outcome.
 func (w *Watchman) Run(ctx context.Context) {
 	w.releaseLeases(ctx)
+	w.releaseHolds(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateWindows) })
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateWatches) })

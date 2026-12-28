@@ -30,7 +30,18 @@
 // report.Validate, against evidence it fetches itself. A report that fails
 // stays on record, and operators see report.Deterministic instead. Watchman
 // rates the report that operators see with report.Confidence. The result,
-// the incident's new state and the second page commit in one transaction.
+// the incident's new state and the next page commit in one transaction.
+//
+// The first page of a critical case waits under the triage hold, and its
+// job runs at once. Watchman checks the scheduler itself at detection and
+// at the decision: it sends the request refs of the case's reads, from its
+// own events, to the evidence service's request check. It drops the page
+// only when the checked report attributes the activity to an approved job
+// and its own check finds a response receipt and a signed job receipt for
+// every case request, in every window of the case. A drop resolves the case
+// as explained. Anything else releases the page at once, and the triage
+// deadline releases it in any case. In rules-only mode the check alone
+// decides, and no Expert runs.
 // Every attempt that reaches the investigator then goes to the Tracer,
 // which exports OpenTelemetry spans when tracing is on; see package
 // tracing.

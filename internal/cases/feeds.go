@@ -257,8 +257,8 @@ type PageOutcome struct {
 }
 
 // LastPage returns the latest incident page, newest by creation. Test
-// pages and case file exports do not count. found is false before the
-// first page.
+// pages, case file exports and pages that a triage drop ended do not count.
+// found is false before the first page.
 func (s *Store) LastPage(ctx context.Context) (p PageOutcome, found bool, err error) {
 	var (
 		incident int64
@@ -266,7 +266,7 @@ func (s *Store) LastPage(ctx context.Context) (p PageOutcome, found bool, err er
 		at       string
 	)
 	err = s.db.QueryRowContext(ctx, `SELECT incident_id, status, attempts, updated_at FROM deliveries
-		WHERE kind = 'page' ORDER BY created_at DESC, id DESC LIMIT 1`).Scan(&incident, &status, &p.Attempts, &at)
+		WHERE kind = 'page' AND triage_hold <> 'dropped' ORDER BY created_at DESC, id DESC LIMIT 1`).Scan(&incident, &status, &p.Attempts, &at)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return PageOutcome{}, false, nil

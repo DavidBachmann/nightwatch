@@ -3,6 +3,7 @@ package cases
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -90,6 +91,15 @@ type Delivery struct {
 	// notice. It is nil until an attempt stores a case file, and for pages.
 	// Only ClaimDelivery loads it.
 	Payload []byte
+	// TriageHold is the state of a first page under the triage hold, or ""
+	// for a delivery that never entered it. TriageUntil is the deadline of
+	// the hold. TriageReason, TriageDecidedAt and TriageEvidence record the
+	// decision that ended it.
+	TriageHold      TriageHold
+	TriageUntil     time.Time
+	TriageReason    string
+	TriageDecidedAt time.Time
+	TriageEvidence  []string
 }
 
 // Receipt is the notifier's acceptance of a delivery.
@@ -122,18 +132,20 @@ func (d Delivery) Key() string {
 
 const deliveryColumns = `id, incident_id, update_no, kind, destination, status, severity, symptom, observed_at,
 	case_link, attempts, next_try, last_error, provider, provider_ref, route, recipient_version, approved_route,
-	approved_version`
+	approved_version, triage_hold, triage_until, triage_reason, triage_decided_at, triage_evidence`
 
 func (s *Store) scanDelivery(row scanner) (Delivery, error) {
 	var (
-		d                      Delivery
-		incident               sql.NullInt64
-		kind, status, severity string
-		observed, nextTry      string
+		d                                 Delivery
+		incident                          sql.NullInt64
+		kind, status, severity, hold      string
+		observed, nextTry, until, decided string
+		evidence                          string
 	)
 	if err := row.Scan(&d.ID, &incident, &d.UpdateNo, &kind, &d.Destination, &status, &severity, &d.Symptom,
 		&observed, &d.CaseLink, &d.Attempts, &nextTry, &d.LastError, &d.Provider, &d.ProviderRef, &d.Route,
-		&d.RecipientVersion, &d.ApprovedRoute, &d.ApprovedVersion); err != nil {
+		&d.RecipientVersion, &d.ApprovedRoute, &d.ApprovedVersion, &hold, &until, &d.TriageReason, &decided,
+		&evidence); err != nil {
 		return Delivery{}, err
 	}
 	d.IncidentID = incident.Int64
@@ -141,12 +153,27 @@ func (s *Store) scanDelivery(row scanner) (Delivery, error) {
 	d.Kind = DeliveryKind(kind)
 	d.Status = DeliveryStatus(status)
 	d.Severity = detect.Severity(severity)
+	d.TriageHold = TriageHold(hold)
 	var err error
 	if d.ObservedAt, err = parseTime(observed); err != nil {
 		return Delivery{}, err
 	}
 	if d.NextTry, err = parseTime(nextTry); err != nil {
 		return Delivery{}, err
+	}
+	for _, f := range []struct {
+		from string
+		to   *time.Time
+	}{{until, &d.TriageUntil}, {decided, &d.TriageDecidedAt}} {
+		if f.from == "" {
+			continue
+		}
+		if *f.to, err = parseTime(f.from); err != nil {
+			return Delivery{}, err
+		}
+	}
+	if err := json.Unmarshal([]byte(evidence), &d.TriageEvidence); err != nil {
+		return Delivery{}, fmt.Errorf("decode the triage evidence of delivery %d: %w", d.ID, err)
 	}
 	return d, nil
 }
@@ -170,18 +197,22 @@ const heldDeliverySQL = `(deliveries.kind IN ('page', 'export') AND EXISTS (SELE
 // ClaimDelivery takes the oldest pending page that is due at now, or else the
 // oldest due export. It counts the attempt and moves next_try to now plus
 // lease, so the delivery becomes due again if this process dies before it
-// records a result. It skips held deliveries.
+// records a result. It first releases every page whose triage deadline has
+// passed. It skips held deliveries.
 func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, lease time.Duration) (Delivery, bool, error) {
 	var (
 		d     Delivery
 		found bool
 	)
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := s.releaseDueHolds(ctx, tx, now); err != nil {
+			return err
+		}
 		var err error
 		// Pages go before exports: a person waits for a page, nobody waits
 		// for a case file.
 		d, err = s.scanDelivery(tx.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries
-			WHERE status = 'pending' AND next_try <= ? AND NOT `+heldDeliverySQL+`
+			WHERE status = 'pending' AND next_try <= ? AND triage_hold <> 'held' AND NOT `+heldDeliverySQL+`
 			ORDER BY kind = 'export', next_try, id
 			LIMIT 1`, formatTime(now)))
 		if errors.Is(err, sql.ErrNoRows) {
@@ -464,7 +495,8 @@ func (s *Store) TestPage(ctx context.Context, id int64) (Delivery, bool, error) 
 }
 
 // queuedDelivery is a delivery to add to the outbox. A page or a case file
-// of a watch case carries the approval in force now, or none.
+// of a watch case carries the approval in force now, or none. A page with
+// a triageUntil waits under the triage hold until then at the latest.
 type queuedDelivery struct {
 	kind            DeliveryKind
 	destination     string
@@ -473,6 +505,7 @@ type queuedDelivery struct {
 	observedAt      time.Time
 	approvedRoute   string
 	approvedVersion string
+	triageUntil     time.Time
 }
 
 // queueDelivery adds the incident's next update to the outbox and audits
@@ -487,18 +520,28 @@ func (s *Store) queueDelivery(ctx context.Context, tx *sql.Tx, inc Incident, q q
 	if err != nil {
 		return fmt.Errorf("build case link: %w", err)
 	}
-	d := Delivery{InstallationID: s.installationID, IncidentID: inc.ID, UpdateNo: next, Destination: q.destination}
+	hold, until := "", ""
+	if !q.triageUntil.IsZero() {
+		hold, until = string(TriageHeld), formatTime(q.triageUntil)
+	}
+	d := Delivery{InstallationID: s.installationID, IncidentID: inc.ID, UpdateNo: next, Kind: q.kind, Destination: q.destination}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO deliveries (incident_id, update_no, kind, destination, severity, symptom, observed_at, case_link,
-			next_try, created_at, updated_at, approved_route, approved_version)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			next_try, created_at, updated_at, approved_route, approved_version, triage_hold, triage_until)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.IncidentID, d.UpdateNo, q.kind, d.Destination, q.severity, q.symptom, formatTime(q.observedAt), caseLink,
-		formatTime(now), formatTime(now), formatTime(now), q.approvedRoute, q.approvedVersion); err != nil {
+		formatTime(now), formatTime(now), formatTime(now), q.approvedRoute, q.approvedVersion, hold, until); err != nil {
 		return fmt.Errorf("insert delivery: %w", err)
 	}
 	action := AuditPageQueued
 	if q.kind == KindExport {
 		action = AuditExportQueued
 	}
-	return appendAudit(ctx, tx, now, action, d.Key(), "pending")
+	if err := appendAudit(ctx, tx, now, action, d.Key(), "pending"); err != nil {
+		return err
+	}
+	if hold == "" {
+		return nil
+	}
+	return appendAudit(ctx, tx, now, AuditPageTriage, d.Key(), "held for triage until "+until)
 }

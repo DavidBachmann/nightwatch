@@ -34,7 +34,7 @@ func TestDispatchExportsJobSpans(t *testing.T) {
 	exp := keptExporter{tracetest.NewInMemoryExporter()}
 	p := tracing.NewWithExporter(tracingConfig, exp)
 	h.w.tracer = p
-	h.openSpike()
+	h.evaluateSpike()
 	h.evidence.setRows(demoRows(false))
 	h.investigator.setRespond(answer(modelAnswer("reported", attackReport())))
 	h.clock.Advance(time.Second)

@@ -127,7 +127,67 @@ type CaseView struct {
 	// the next step. It is null while no page of the case waits for a new
 	// approval.
 	DeliveryWarning *DeliveryWarning `json:"delivery_warning"`
+	// PageHold is the triage hold of the case's first page and Watchman's
+	// decision about it. It is null for a case whose page never entered
+	// the hold.
+	PageHold *PageHoldView `json:"page_hold"`
+	// RuleComparison is what a fixed rule would have done with Watchman's
+	// own scheduler check. It is null before the check ran.
+	RuleComparison *RuleComparison `json:"rule_comparison"`
 }
+
+// PageHoldView is the triage hold of a first page. State is held, released
+// or dropped. Outcome is page once the page may go out, no_page after a
+// drop, and empty while the page waits. Text says why for a person, and
+// Evidence lists the evidence IDs behind a drop.
+type PageHoldView struct {
+	UpdateNo  int        `json:"update_no"`
+	State     string     `json:"state"`
+	Outcome   string     `json:"outcome"`
+	Deadline  time.Time  `json:"deadline"`
+	Reason    string     `json:"reason"`
+	Text      string     `json:"text"`
+	DecidedAt *time.Time `json:"decided_at"`
+	Evidence  []string   `json:"evidence"`
+}
+
+// RuleComparison is what a fixed rule would have done: page unless every
+// request of the case has a response receipt and a signed job receipt,
+// with complete scheduler coverage. Watchman asks the rule twice: at
+// detection, as a rule that never waits, and at the decision, after the
+// same wait as the agent. So a receipt that arrived during the wait counts
+// for the rule, not for the investigator. Each check is nil before it ran.
+type RuleComparison struct {
+	AtDetection *RuleCheck `json:"at_detection"`
+	AtDecision  *RuleCheck `json:"at_decision"`
+}
+
+// RuleCheck is one of Watchman's own scheduler checks and what the fixed
+// rule does with it. Outcome is page or no_page.
+type RuleCheck struct {
+	Outcome     string    `json:"outcome"`
+	Text        string    `json:"text"`
+	EvidenceID  string    `json:"evidence_id"`
+	Status      string    `json:"status"`
+	Coverage    string    `json:"coverage"`
+	Requests    int       `json:"requests"`
+	WithReceipt int       `json:"with_receipt"`
+	Signed      int       `json:"signed"`
+	CheckedAt   time.Time `json:"checked_at"`
+}
+
+// The outcomes of a page decision and of the fixed rule.
+const (
+	OutcomePage   = "page"
+	OutcomeNoPage = "no_page"
+)
+
+// Fixed notes about the rule comparison and Watchman's own check.
+const (
+	ruleNote = "The fixed rule is Watchman's rule. It is a comparison, except in rules-only mode, where it decides the page. " +
+		"Its check at the decision waited as long as the decision did."
+	ownCheckLabel = "Watchman's scheduler check"
+)
 
 // WatchCaseView is the watch of a watch case and the matches that the
 // store counted. FirstMatchAt and LastMatchAt are completion times from
@@ -189,18 +249,29 @@ type EvidenceView struct {
 	Operator    json.RawMessage `json:"operator"`
 }
 
-// DeliveryView is one page or export of the case.
+// DeliveryView is one page or export of the case. Status is pending,
+// accepted, failed, or dropped for a page that the triage hold ended
+// without a send. Holds names what keeps a pending delivery in the outbox.
 type DeliveryView struct {
-	UpdateNo    int    `json:"update_no"`
-	Kind        string `json:"kind"`
-	Destination string `json:"destination"`
-	Status      string `json:"status"`
-	Symptom     string `json:"symptom"`
-	Attempts    int    `json:"attempts"`
-	Provider    string `json:"provider"`
-	ProviderRef string `json:"provider_ref"`
-	LastError   string `json:"last_error"`
+	UpdateNo    int      `json:"update_no"`
+	Kind        string   `json:"kind"`
+	Destination string   `json:"destination"`
+	Status      string   `json:"status"`
+	Symptom     string   `json:"symptom"`
+	Attempts    int      `json:"attempts"`
+	Provider    string   `json:"provider"`
+	ProviderRef string   `json:"provider_ref"`
+	LastError   string   `json:"last_error"`
+	Holds       []string `json:"holds"`
 }
+
+// The holds in DeliveryView.Holds: the triage hold of a rule case's first
+// page, and the approval hold of a watch's page or case file. A delivery
+// never waits for both, because a watch case never enters the triage hold.
+const (
+	HoldTriage   = "triage"
+	HoldApproval = "approval"
+)
 
 // JobView is one job of the case with the result Watchman accepted.
 type JobView struct {
@@ -365,11 +436,10 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		}
 	}
 	for _, d := range rec.Deliveries {
-		v.Deliveries = append(v.Deliveries, DeliveryView{
-			UpdateNo: d.UpdateNo, Kind: string(d.Kind), Destination: d.Destination, Status: string(d.Status),
-			Symptom: d.Symptom, Attempts: d.Attempts, Provider: d.Provider, ProviderRef: d.ProviderRef, LastError: d.LastError,
-		})
+		v.Deliveries = append(v.Deliveries, deliveryView(d, rec.Watch))
 	}
+	v.PageHold = pageHoldView(rec.Deliveries)
+	v.RuleComparison = ruleComparison(rec)
 
 	var facts *report.Facts
 	if evidenceDown {
@@ -502,6 +572,99 @@ func answerToShow(j cases.JobRecord, facts *report.Facts) shownAnswer {
 	return a
 }
 
+// deliveryView shows one delivery. wa is the watch of a watch case, or nil.
+func deliveryView(d cases.Delivery, wa *cases.Watch) DeliveryView {
+	dv := DeliveryView{
+		UpdateNo: d.UpdateNo, Kind: string(d.Kind), Destination: d.Destination, Status: string(d.Status),
+		Symptom: d.Symptom, Attempts: d.Attempts, Provider: d.Provider, ProviderRef: d.ProviderRef, LastError: d.LastError,
+		Holds: []string{},
+	}
+	if d.TriageHold == cases.TriageDropped {
+		dv.Status = string(cases.TriageDropped)
+	}
+	if d.Status != cases.DeliveryPending {
+		return dv
+	}
+	if d.TriageHold == cases.TriageHeld {
+		dv.Holds = append(dv.Holds, HoldTriage)
+	}
+	if wa != nil && wa.Holds(d) {
+		dv.Holds = append(dv.Holds, HoldApproval)
+	}
+	return dv
+}
+
+// pageHoldView shows the triage hold of the first page that entered it.
+func pageHoldView(ds []cases.Delivery) *PageHoldView {
+	for _, d := range ds {
+		if d.TriageHold == "" {
+			continue
+		}
+		p := &PageHoldView{UpdateNo: d.UpdateNo, State: string(d.TriageHold), Deadline: d.TriageUntil,
+			Reason: d.TriageReason, Text: cases.TriageText(d.TriageReason), Evidence: append([]string{}, d.TriageEvidence...)}
+		switch d.TriageHold {
+		case cases.TriageHeld:
+			p.Text = "The page waits while Watchman checks the investigator's answer, until " + stamp(d.TriageUntil) +
+				" at the latest."
+		case cases.TriageReleased:
+			p.Outcome = OutcomePage
+		case cases.TriageDropped:
+			p.Outcome = OutcomeNoPage
+		}
+		if !d.TriageDecidedAt.IsZero() {
+			at := d.TriageDecidedAt
+			p.DecidedAt = &at
+		}
+		return p
+	}
+	return nil
+}
+
+// ruleComparison shows what a fixed rule would have done with the two
+// scheduler checks.
+func ruleComparison(rec cases.CaseRecord) *RuleComparison {
+	if rec.DetectionCheck == nil && rec.DecisionCheck == nil {
+		return nil
+	}
+	return &RuleComparison{AtDetection: ruleCheck(rec.DetectionCheck, "At detection"),
+		AtDecision: ruleCheck(rec.DecisionCheck, "At the decision")}
+}
+
+func ruleCheck(c *cases.SchedulerCheck, when string) *RuleCheck {
+	if c == nil {
+		return nil
+	}
+	r := &RuleCheck{Outcome: OutcomePage, EvidenceID: c.EvidenceID, Status: c.Status, Coverage: c.Coverage,
+		Requests: c.Requests, WithReceipt: c.WithReceipt, Signed: c.Signed, CheckedAt: c.CheckedAt}
+	page := when + ", a fixed rule would page: "
+	switch {
+	case c.Accounted():
+		r.Outcome = OutcomeNoPage
+		r.Text = fmt.Sprintf("%s, a fixed rule would not page: all %d case requests have a response receipt and a signed job receipt, "+
+			"with complete scheduler coverage.", when, c.Requests)
+	case c.Status != statusOK:
+		r.Text = page + "Watchman's check got no answer."
+	case c.Coverage != string(report.CoverageComplete):
+		r.Text = page + fmt.Sprintf("scheduler coverage is %s.", c.Coverage)
+	case c.WithReceipt < c.Requests:
+		r.Text = page + fmt.Sprintf("%d of %d case requests have no response receipt.", c.Requests-c.WithReceipt, c.Requests)
+	default:
+		r.Text = page + fmt.Sprintf("%d of %d case requests have no signed job receipt.", c.Requests-c.Signed, c.Requests)
+	}
+	return r
+}
+
+// Texts returns the texts of the checks that ran.
+func (r RuleComparison) Texts() []string {
+	var out []string
+	for _, c := range []*RuleCheck{r.AtDetection, r.AtDecision} {
+		if c != nil {
+			out = append(out, c.Text)
+		}
+	}
+	return out
+}
+
 func jobView(j cases.JobRecord) JobView {
 	jv := JobView{Step: string(j.Step), Status: string(j.Status), Attempts: j.Attempts, LastError: j.LastError}
 	if r := j.Result; r != nil {
@@ -554,9 +717,12 @@ func usageView(raw json.RawMessage) *investigator.Usage {
 
 func evidenceView(r client.OperatorEvidence) EvidenceView {
 	label := toolLabels[r.Tool]
-	if r.Kind != evidenceKindTool {
+	switch {
+	case ownCheckRow(r):
+		label = ownCheckLabel
+	case r.Kind != evidenceKindTool:
 		label = "Signal"
-	} else if label == "" {
+	case label == "":
 		label = r.Tool
 	}
 	gaps := r.Gaps
@@ -577,7 +743,7 @@ func viewFacts(rows []client.OperatorEvidence, signal *cases.JobSignal) *report.
 	if signal == nil {
 		return nil
 	}
-	i := slices.IndexFunc(rows, func(r client.OperatorEvidence) bool { return r.Kind != evidenceKindTool })
+	i := slices.IndexFunc(rows, func(r client.OperatorEvidence) bool { return r.Kind != evidenceKindTool && !ownCheckRow(r) })
 	if i < 0 {
 		return nil
 	}
@@ -696,12 +862,34 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 	for _, d := range rec.Deliveries {
 		kinds[d.Key()] = d
 	}
-	var out []TimelineEntry
+	var (
+		out     []TimelineEntry
+		recheck []TimelineEntry
+	)
+	// The fixed rule's rechecks in rules-only mode are compacted: the
+	// first, a count, and the last.
+	flush := func() {
+		switch n := len(recheck); {
+		case n > 2:
+			out = append(out, recheck[0], TimelineEntry{At: recheck[n-1].At, Source: recheck[0].Source,
+				Text: moreRuleChecks(n - 2)}, recheck[n-1])
+		default:
+			out = append(out, recheck...)
+		}
+		recheck = recheck[:0]
+	}
 	for _, a := range rec.Audit {
-		if e, ok := auditEntry(a, kinds); ok {
+		e, ok := auditEntry(a, kinds)
+		switch {
+		case !ok:
+		case a.Action == cases.AuditRuleRecheck:
+			recheck = append(recheck, e)
+		default:
+			flush()
 			out = append(out, e)
 		}
 	}
+	flush()
 
 	observed := map[string]string{}
 	if facts != nil {
@@ -712,6 +900,11 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 		}
 	}
 	for _, e := range evidence {
+		// The audit row of Watchman's own scheduler check tells what it
+		// found.
+		if e.Label == ownCheckLabel {
+			continue
+		}
 		text := observed[e.EvidenceID]
 		if text == "" {
 			text = fmt.Sprintf("%s answered %s", e.Tool, e.Status)
@@ -773,6 +966,21 @@ func auditEntry(a cases.AuditEntry, deliveries map[string]cases.Delivery) (Timel
 		} else {
 			e.Text = fmt.Sprintf("Page %d: %s.", d.UpdateNo, a.Result)
 		}
+	case cases.AuditPageTriage:
+		d, ok := deliveries[a.Target]
+		if !ok {
+			return TimelineEntry{}, false
+		}
+		e.Text = fmt.Sprintf("Page %d %s", d.UpdateNo, a.Result)
+		if !strings.HasSuffix(e.Text, ".") {
+			e.Text += "."
+		}
+	case cases.AuditSchedulerCheck:
+		e.Text = "Checked the scheduler itself: " + a.Result + "."
+	case cases.AuditRuleRecheck:
+		e.Source, e.Text = "Watchman's rule", "Rule check "+a.Result+"."
+	case cases.AuditRuleDecision:
+		e.Source, e.Text = "Watchman's rule", "Decided: "+a.Result+"."
 	default:
 		return TimelineEntry{}, false
 	}
@@ -823,4 +1031,12 @@ func gaps(evidence []EvidenceView, facts *report.Facts) []string {
 		}
 	}
 	return out
+}
+
+// moreRuleChecks says how many rule checks the timeline leaves out.
+func moreRuleChecks(n int) string {
+	if n == 1 {
+		return "1 more rule check ran."
+	}
+	return fmt.Sprintf("%d more rule checks ran.", n)
 }

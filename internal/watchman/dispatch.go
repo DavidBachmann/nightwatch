@@ -109,6 +109,11 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 		w.jobFailed(ctx, c, fmt.Errorf("register the signal: %w", err))
 		return
 	}
+	det := w.checkAtDetection(ctx, c)
+	if w.rulesOnly && c.Step == cases.StepInvestigate {
+		w.decideByRule(ctx, c, det)
+		return
+	}
 	job, err := w.newJob(c, sig, evidenceID)
 	if err != nil {
 		w.jobFailed(ctx, c, err)
@@ -140,17 +145,20 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 		w.jobFailed(ctx, c, fmt.Errorf("run the job: %w", err))
 		return
 	}
-	outcome, err := w.checkResult(ctx, c, factsSignal(sig, evidenceID), res)
+	outcome, facts, err := w.checkResult(ctx, c, factsSignal(sig, evidenceID), res)
 	if err != nil {
 		w.traceAttempt(c, job, sentAt, &res, "", tracing.FailureCanceled)
 		w.jobFailed(ctx, c, err)
 		return
 	}
+	if c.Step == cases.StepInvestigate {
+		w.decidePage(ctx, c, res.Report, facts, &outcome)
+	}
 
 	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID, "attempt", c.Attempt, "status", res.Status,
 		"verification", outcome.Verification, "state", outcome.State}
 	// The result is in hand, so it is recorded even during shutdown.
-	err = w.store.RecordJobResult(context.WithoutCancel(ctx), c, outcome, w.clock.Now())
+	err = w.recordResult(context.WithoutCancel(ctx), c, res.Report, facts, &outcome)
 	failure := ""
 	switch {
 	case errors.Is(err, cases.ErrStaleFence):
@@ -169,8 +177,10 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 	case outcome.Verification == cases.Rejected:
 		w.log.Warn("investigator report rejected by Watchman's check; the deterministic report replaces it",
 			append(attrs, "problems", len(outcome.Problems))...)
+		w.logPageDecision(c, outcome.Page)
 	default:
 		w.log.Info("job result recorded", attrs...)
+		w.logPageDecision(c, outcome.Page)
 	}
 }
 
@@ -313,7 +323,9 @@ func checkAnswer(step cases.Step, jobID string, res investigator.Result) error {
 // counting the attempt. So does an investigator that still runs the job that
 // an earlier attempt sent, as after a Watchman restart: the next try waits
 // until that run must have ended. The last attempt moves the incident to
-// needs_human.
+// needs_human. A counted failure releases a page under the triage hold at
+// once, and then Watchman checks the scheduler itself for the rule
+// comparison, if the case has no decision check yet.
 func (w *Watchman) jobFailed(ctx context.Context, c cases.JobClaim, cause error) {
 	interrupted := ctx.Err() != nil
 	ctx = context.WithoutCancel(ctx)
@@ -327,6 +339,7 @@ func (w *Watchman) jobFailed(ctx context.Context, c cases.JobClaim, cause error)
 	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID, "attempt", c.Attempt}
 
 	var err error
+	counted := false
 	switch {
 	case interrupted:
 		if err = w.store.ReleaseJob(ctx, c, reason, now, now); err == nil {
@@ -337,10 +350,12 @@ func (w *Watchman) jobFailed(ctx context.Context, c cases.JobClaim, cause error)
 			w.log.Warn("investigator still runs the job, attempt not counted", append(attrs, "next_try", runEnd)...)
 		}
 	case c.Attempt >= maxJobAttempts:
+		counted = true
 		if err = w.store.FailJob(ctx, c, reason, failureSymptom(c.Step), now); err == nil {
 			w.log.Error("job failed: it used up its attempts, so the case needs a human", append(attrs, "err", cause)...)
 		}
 	default:
+		counted = true
 		nextTry := now.Add(backoff(c.Attempt, jobRetryBase, 2*jobRetryBase, rand.Float64()))
 		if err = w.store.ScheduleJobRetry(ctx, c, reason, nextTry, now); err == nil {
 			w.log.Warn("job attempt failed, retry scheduled", append(attrs, "next_try", nextTry, "err", cause)...)
@@ -351,6 +366,11 @@ func (w *Watchman) jobFailed(ctx context.Context, c cases.JobClaim, cause error)
 		w.log.Warn("job failure discarded: a later claim owns the job or it has finished", attrs...)
 	case err != nil:
 		w.log.Error("record job failure", append(attrs, "err", err)...)
+	case counted:
+		w.logPageDecision(c, cases.PageDecision{Reason: cases.TriageJobFailed})
+		if c.Step == cases.StepInvestigate && !c.CheckedAtDecision {
+			w.recordRuleCheck(ctx, c)
+		}
 	}
 }
 

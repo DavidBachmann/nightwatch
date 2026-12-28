@@ -69,7 +69,7 @@ All names, counts and times are fictional. The exercise models a provider incide
 
 | UTC | Record | Response |
 |---|---|---|
-| 03:42 | E1 closes the 03:41–03:42 UTC window with 847 requests from three regions. The baseline is 12 requests from one region. | Watchman pages immediately and wakes the Expert. |
+| 03:42 | E1 closes the 03:41–03:42 UTC window with 847 requests from three regions. The baseline is 12 requests from one region. | Watchman holds the page for triage and wakes the Expert at once. |
 | 03:43 | E2 identifies the unchanged credential. E3 shows no deployment change in the window. | The Expert checks whether scheduled work explains the spike. |
 | 03:43 | E4 shows successful responses containing 84,291 distinct records. A normal minute returns 240. | The private service computes the count without exposing customer records. |
 | 03:44 | E5 links a synthetic advisory to the provider, product and time window. E6 reports complete scheduler coverage with no matching job. | The agent flags suspected credential misuse and requests human review. |
@@ -79,7 +79,7 @@ All names, counts and times are fictional. The exercise models a provider incide
 > The application returned 84,291 distinct records through analytics-sync. No scheduled job accounts for those requests. A provider incident overlaps the activity. The evidence cannot identify the caller or establish external retention.  
 > Preserve the audit records. Review suspension and rotation with the integration owner. Pausing the connection delays analytics updates.
 
-**Control run.** Keep E1–E5 identical. Replace E6 with a trusted, preapproved backfill receipt covering all 847 request IDs and the correct scope. The agent attributes the spike to that job and still recommends reviewing provider guidance. Only a human closes the case.
+**Control run.** Keep E1–E5 identical. Replace E6 with a trusted, preapproved backfill receipt covering all 847 request IDs and the correct scope. The agent attributes the spike to that job and still recommends reviewing provider guidance. Watchman's own check finds a response receipt and a signed job receipt for every request of the case, so no page goes out. Watchman resolves the case as explained, with the evidence IDs. The operator finds the resolved case in the case list: the report, its advice to review the provider guidance and the advisory are all there, but nobody was woken. Any later firing on the credential opens a new case.
 
 **Incomplete evidence.** If the scheduler lacks coverage, report attribution as unknown. If only some requests match, report matched and unmatched counts separately. Neither case permits a blanket conclusion about the caller.
 
@@ -174,7 +174,7 @@ Watchman implements the first two rules (`internal/detect`). The other threshold
 
 | Signal | Initial rule | Action | Status |
 |---|---|---|---|
-| Integration read surge | A complete minute contains at least 500 reads and at least ten times the expected count for that credential. | Queue a critical page and invoke the Expert directly. | Built |
+| Integration read surge | A complete minute contains at least 500 reads and at least ten times the expected count for that credential. | Queue a critical page under the triage hold and invoke the Expert directly. | Built |
 | Unusual integration activity | A new region appears without a critical volume match. | Ask the Guard to check the scheduled workload. Page only when the triage needs a person. | Built |
 | Sustained 5xx | Two consecutive one-minute windows each have at least 100 requests, 20 errors and 10% errors. | Page immediately and request Expert review. | Planned |
 | New exception after deploy | Five occurrences of a new exception within ten minutes of deployment | Ask the Guard to triage. | Planned |
@@ -260,7 +260,7 @@ detected -> triaging -> investigating -> reported -> resolved
                                needs_human -> resolved
 ```
 
-A critical incident opens in `investigating`, and a moderate one opens in `triaging`. A checked report or triage moves the case to `reported` or `needs_human`. Only a person resolves a case. A signal after resolution opens a new case. Planned: an observation period, automatic closing after ten clean windows, and links between related cases.
+A critical incident opens in `investigating`, and a moderate one opens in `triaging`. A checked report or triage moves the case to `reported` or `needs_human`. Only a person resolves a case, with one exception: Watchman resolves a case whose page it dropped as explained. A signal after resolution opens a new case. Planned: an observation period, automatic closing after ten clean windows, and links between related cases.
 
 A page has its own delivery state. Sending, acknowledgement and resolution are separate events. Acknowledging an incident does not stop evidence collection.
 
@@ -274,6 +274,7 @@ A page has its own delivery state. Sending, acknowledgement and resolution are s
 | jobs | id, incident_id, step, lease_until, attempts, fence, the frozen signal counts | Only the current lease holder can commit its result. |
 | job_results | job_id, attempt, status, report, triage, verification, displayed_report | At most one accepted answer per job |
 | deliveries | id, incident_id, kind, destination, update_no, status, next_try | One logical delivery per update and destination |
+| scheduler_checks | incident_id, stage, requests, with_receipt, signed, coverage | One check per case at detection and one at the decision; the first of each stays |
 | audit | sequence, at, actor, action, target | Triggers reject updates and deletes. |
 | workers (planned) | id, incident_id, release, expires_at, last_status | Every worker has an expiry before creation. |
 | ledger (planned) | reservation_id, incident_id, resource, maximum, actual, status | A reservation precedes any billable call. |
@@ -282,7 +283,7 @@ Evidence rows live in the evidence service's own database, not in Watchman's. It
 
 The security fingerprint groups service, environment, integration, credential reference and signal. A later window with the same fingerprint updates the active case. A planned reliability adapter would group release and route events separately, without arbitrary message text.
 
-Watchman writes the incident, first job and any required page in one transaction. Dispatch and delivery both use at-least-once semantics. Each retry carries the same logical key. Providers without idempotency support can produce duplicate messages. Each message includes its case ID and update number. A page's message is fixed when Watchman queues it. An export renders the case file once, at its first attempt with the evidence service up (or without evidence once half its attempts have waited for that service), and stores the bytes with the delivery. Every retry after that sends exactly those bytes. The dispatcher claims a case's job only after the case's first page has an outcome.
+Watchman writes the incident, first job and any required page in one transaction. Dispatch and delivery both use at-least-once semantics. Each retry carries the same logical key. Providers without idempotency support can produce duplicate messages. Each message includes its case ID and update number. A page's message is fixed at its first attempt. A page under the triage hold has no attempt, so it can take the checked finding before it leaves the hold. An export renders the case file once, at its first attempt with the evidence service up (or without evidence once half its attempts have waited for that service), and stores the bytes with the delivery. Every retry after that sends exactly those bytes. A job never waits for a page.
 
 A job claim holds a lease of twice the investigator call timeout, which is the job deadline plus 30 seconds. The lease outlasts a whole attempt, so it needs no renewal. Each claim increments the fencing token, and Watchman rejects results with older tokens. Watchman is the only writer. At startup it releases every lease without counting the attempt, so a crash recovers at once. A failed attempt waits 30 to 60 seconds before the second try and 60 to 120 seconds before the third. Three failed attempts move the case to human review. When the investigator answers that it still runs the job, the attempt does not count. Watchman records each wake request, and the next try waits until the run of the last one must have ended. Watchman cancels a due job of a resolved case, so it never runs.
 
@@ -533,7 +534,13 @@ The gateway keeps the credential outside the Sprite. The configured providers st
 
 ### Email and Slack delivery
 
-Watchman commits a critical page before inference. The dispatcher claims no job of a case until the case's first page has an outcome: the provider accepted it, it failed for good, or an attempt ended without an answer. So a person hears about the case before any model runs, and a notifier outage delays the investigation by at most one notifier timeout. Its delivery loop sends each page to the notifier with a signed request and an idempotency key. The notifier renders a fixed template. It receives no evidence, raw logs or model text. Watchman records the provider receipt in the outbox.
+Watchman holds the first page of a critical case for triage. It queues the page in the same transaction as the case, with a deadline in the database: `notifier.triage_deadline`, 2 minutes by default, at most 10 minutes. The Expert job starts at once. Watchman drops the page only when all of these hold: Watchman's check accepts the report, the model wrote it, the case needs no person, the report attributes the activity to an approved job with complete scheduler coverage, and Watchman's own check finds a response receipt and a signed job receipt for every request of the case. That check compares request refs, never totals. Watchman sends the request refs of the reads in every window linked to the case, as its own events list them, to the evidence service, which answers with counts. A case with fewer distinct refs than reads accounts for nothing. The check keeps the incident version it saw; when a later window joined the case after the check, the store refuses the drop and Watchman checks again. A drop resolves the case with a fixed reason and the evidence IDs, so a later firing, a late event in the same window included, opens a new case that goes through triage again. An operator who resolves a case during the hold drops its page too. The refs stay on Watchman and the evidence service; the model never sees them. A dropped page never goes out. The case records "explained, no page sent" with the evidence IDs, in the audit log and the case view.
+
+Anything else releases the page at once: suspected misuse, a case that needs a person, a report that fails the check or could not be checked, the rule-based report after a model failure, a failed wake of the investigator or another job error. A page released with a checked answer carries the finding, so one email says what happened and what Watchman found. Without a checked answer, the page goes out at the deadline with its first text, and the finding follows as update 2. After a restart, Watchman releases every page whose deadline passed while it was down. Watches page at once, with no hold and no investigator. A page is never under both holds: the triage hold applies only to the built-in rule cases, and a watch page goes out under its approval alone.
+
+Watchman also records what a fixed rule would have done: page unless every request of the case has a response receipt and a signed job receipt. It asks the rule twice, at detection and at the decision, after the same wait as the agent. A receipt that arrives during the wait then counts for the rule, not for the investigator. The rule decides nothing in the default mode. With `notifier.triage_mode` set to `rules_only`, the rule decides alone: Watchman checks again until the check accounts for every request or the deadline releases the page, at most about 12 times per hold and at least 5 seconds apart, and no Expert runs. The case view names Watchman's rule, never the investigator, and shows the first and the last recheck with a count. `nightwatch simulate` compares the two modes on the same receipt arrivals.
+
+Its delivery loop sends each page to the notifier with a signed request and an idempotency key. The notifier renders a fixed template. It receives no evidence, raw logs or model text. Watchman records the provider receipt in the outbox.
 
 - Resend uses a sending-only key restricted to the verified sender domain. Nightwatch enforces the recipient list from its config, and the notifier ignores destinations supplied by events or models. Sending-only access cannot read delivery status [8]. To try Nightwatch with no domain, use Resend's shared test sender `onboarding@resend.dev`; it delivers only to the address of the operator's own Resend account.
 - Slack, when configured, uses a bot identity. The operator sets one channel ID in the notifier config and invites the bot.
@@ -584,7 +591,7 @@ The two tables cover the OWASP Top 10 for Agentic Applications (2026) and the OW
 | ASI05 Unexpected Code Execution (RCE) | Not applicable. The model has no shell, code or file tool, and Nightwatch never runs model output. | `internal/investigator/recipe.go` |
 | ASI06 Memory & Context Poisoning | Each job starts from its signal alone, and no memory carries over between cases. Finished results stay for 24 hours only to answer a retry of the same job. A feedback loop is not built, and the roadmap requires a person to approve any learning. | `internal/investigator/store.go` |
 | ASI07 Insecure Inter-Agent Communication | Watchman signs every wake request with Ed25519 for one audience, with a timestamp and a single-use nonce. The answer returns on the same request. The Guard and the Expert never talk to each other. Gap: evidence calls use plain HTTP over the WireGuard private network. | `internal/wakesig`, `internal/grant` |
-| ASI08 Cascading Failures | A read surge pages before any model runs. A model failure ends in the rule-based report. Watchman re-checks every report, and a job moves to human review after three attempts. Separate loops keep a slow Sprite from blocking intake. | `internal/watchman/dispatch.go`, `internal/report/deterministic.go` |
+| ASI08 Cascading Failures | A read surge pages within the triage deadline, and at once when the model fails, the investigator does not wake or the answer fails Watchman's check. A model failure ends in the rule-based report. Watchman re-checks every report, and a job moves to human review after three attempts. Separate loops keep a slow Sprite from blocking intake. | `internal/watchman/dispatch.go`, `internal/report/deterministic.go` |
 | ASI09 Human-Agent Trust Exploitation | Code sets the confidence level, and the model never sees it. Reports list unknowns and must not claim proof or hold links. Pages use fixed texts. The ATT&CK mapping is labeled as a rule mapping, not a finding. Only a person closes a case. | `internal/report`, `internal/notifier/deliver.go` |
 | ASI10 Rogue Agents | The investigator acts only while Watchman's request is open. It has no write tool and no delivery connector. The evidence service audits every tool call in append-only tables. Without the model connector, every job uses the rule-based report. | `internal/evidence/audit.go`, `internal/investigator/service.go` |
 
@@ -728,6 +735,7 @@ Every service authenticates every route except its health check. A bearer token 
 |---|---|---|
 | `POST /v1/tools/{tool}` | Investigator, with a case grant | 200 with the strict envelope |
 | `POST /v1/cases/{case_id}/signals` | Watchman's token | 200 with the evidence ID of the signal, E1 |
+| `POST /v1/cases/{case_id}/request-check` | Watchman's token, with the request refs of the case's reads | 200 with counts: requests, with a response receipt, with a signed job receipt, and the coverage. The refs that lack either stay in the operator projection. |
 | `GET /v1/cases/{case_id}/evidence` | Watchman's token | 200 with every row in the operator projection |
 | `GET /v1/cases/{case_id}/evidence/{evidence_id}` | Watchman's token | 200 with one row in the operator projection |
 | `POST /v1/advisories` | Watchman's token | 200 after the curated advisory is stored |
@@ -788,10 +796,10 @@ The demo uses synthetic audit records, fixed baselines and expected case outcome
 |---|---|---|
 | Quiet traffic | No paid inference occurs. Fixed rules remain available. | Built |
 | Sudden legitimate traffic spike | The report shows the volume change without declaring an attack. | Built (`simulate -scenario control`) |
-| Existing credential, unchanged permissions | The surge queues a page before inference. | Built |
+| Existing credential, unchanged permissions | The surge queues a page under the triage hold. It goes out within the deadline unless Watchman verifies that approved, signed work accounts for every request. | Built |
 | Successful responses with repeated records | The count excludes duplicate record references. Missing IDs prevent a distinct count. | Built |
 | Matching advisory alone | The report preserves uncertainty about theft and retention. | Built |
-| Approved backfill | All 847 crawl requests match the approved job. The provider notice still receives separate review. | Built |
+| Approved backfill | All 847 crawl requests match the approved job. No page goes out, and Watchman resolves the case as explained. The resolved case still shows the advisory and the report's advice to review the provider guidance. | Built |
 | Partial job coverage | The report gives matched and unmatched counts separately and treats unmatched requests as unattributed. The assessment is `insufficient_evidence`. | Built |
 | Guard path | A new-region event exercises the Guard without an automatic critical page. | Built |
 | Duplicate, delayed and reordered events | Counts remain correct. The incident has one logical initial page. | Built |

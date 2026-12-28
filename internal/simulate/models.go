@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/connector"
@@ -52,32 +51,6 @@ func realProvider(cfg Config) (model.Provider, error) {
 		return anthropic.New(anthropic.Config{BaseURL: base, Mode: connector.ModeDev, APIKey: cfg.APIKey, HTTPClient: cfg.ModelHTTPClient})
 	}
 	return nil, fmt.Errorf("model %q is not a real model", cfg.Model)
-}
-
-// recorder counts the calls to a provider and notes when the first one
-// came, so a run can show that the page went out before any model call.
-type recorder struct {
-	model.Provider
-	mu    sync.Mutex
-	first time.Time
-	calls int
-}
-
-func (r *recorder) Complete(ctx context.Context, req model.Request) (model.Response, error) {
-	r.mu.Lock()
-	if r.calls == 0 {
-		r.first = time.Now()
-	}
-	r.calls++
-	r.mu.Unlock()
-	return r.Provider.Complete(ctx, req)
-}
-
-// firstCall returns the time of the first call, or the zero time.
-func (r *recorder) firstCall() time.Time {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.first
 }
 
 // offline is a provider that is always down, as during a provider outage.

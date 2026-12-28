@@ -14,6 +14,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
@@ -40,6 +41,9 @@ var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"watchStatus":    WatchStatusText,
 	"watchRule":      watchRuleText,
 	"watchMatches":   watchMatchesText,
+	"pageHold":       PageHoldText,
+	"ruleNote":       func() string { return ruleNote },
+	"deliveryStatus": deliveryStatus,
 }).ParseFS(templateFiles, "templates/*.html"))
 
 func stamp(t time.Time) string {
@@ -256,6 +260,12 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 	if r := v.Resolved; r != nil {
 		p("- **Resolved:** %s by %s: %s\n", stamp(r.At), md(r.By), md(r.Reason))
 	}
+	if ph := v.PageHold; ph != nil {
+		p("- **Page:** %s\n", md(PageHoldText(*ph)))
+	}
+	if r := v.RuleComparison; r != nil {
+		p("- **Rule comparison:** %s %s\n", md(strings.Join(r.Texts(), " ")), ruleNote)
+	}
 	if v.Verification == "rejected" {
 		p("\nWatchman rejected the investigator's answer, because it does not match the evidence. "+
 			"This file shows the deterministic report, built from the evidence alone. Fields that failed: %s.\n",
@@ -350,8 +360,29 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 		return
 	}
 	for _, d := range v.Deliveries {
-		p("- Update %d, %s to %s: %s. %s\n", d.UpdateNo, md(d.Kind), md(d.Destination), md(d.Status), md(d.Symptom))
+		p("- Update %d, %s to %s: %s. %s\n", d.UpdateNo, md(d.Kind), md(d.Destination), md(deliveryStatus(d)), md(d.Symptom))
 	}
+}
+
+// deliveryStatus is the status of a delivery with the holds that keep it.
+func deliveryStatus(d DeliveryView) string {
+	if len(d.Holds) == 0 {
+		return d.Status
+	}
+	return d.Status + ", held: " + strings.Join(d.Holds, ", ")
+}
+
+// PageHoldText says what became of a first page under the triage hold.
+func PageHoldText(ph PageHoldView) string {
+	switch {
+	case ph.Outcome == OutcomeNoPage:
+		return ph.Text + " Evidence: " + strings.Join(ph.Evidence, ", ") + "."
+	case ph.Outcome == OutcomePage && ph.Reason == cases.TriageDeadline:
+		return "Sent at the triage deadline. " + ph.Text
+	case ph.Outcome == OutcomePage:
+		return "Sent at once after triage. " + ph.Text
+	}
+	return ph.Text
 }
 
 // Fixed texts that the case file and the terminal view share with the case
@@ -468,6 +499,12 @@ func RenderTerminal(w io.Writer, v CaseView) {
 	}
 	if r := v.Resolved; r != nil {
 		block("Resolved", fmt.Sprintf("%s by %s: %s", stamp(r.At), r.By, r.Reason))
+	}
+	if ph := v.PageHold; ph != nil {
+		block("Page", PageHoldText(*ph))
+	}
+	if r := v.RuleComparison; r != nil {
+		block("Rule", append(r.Texts(), ruleNote)...)
 	}
 	if len(v.Techniques) > 0 {
 		mapping := []string{mappingNote}

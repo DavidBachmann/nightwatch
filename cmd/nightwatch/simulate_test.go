@@ -68,7 +68,7 @@ func TestSimulateRealModelChecks(t *testing.T) {
 		if strings.Contains(stderr.String()+stdout.String(), "test-key") {
 			t.Errorf("%s: output shows the API key", tt.name)
 		}
-		if tt.answer == "no\n" && !strings.Contains(stderr.String(), "costs money: up to $0.50 for each of 4 jobs") {
+		if tt.answer == "no\n" && !strings.Contains(stderr.String(), "costs money: up to $0.50 for each of 6 jobs") {
 			t.Errorf("%s: notice = %q", tt.name, stderr.String())
 		}
 	}
@@ -91,7 +91,8 @@ func TestSimulateJSON(t *testing.T) {
 			CorrectRate   float64 `json:"correct_rate"`
 		} `json:"scenarios"`
 		Runs []struct {
-			PageBeforeModel bool    `json:"page_before_model"`
+			PageCheck       bool    `json:"page_check"`
+			PageFinding     bool    `json:"page_finding"`
 			CaseFileSeconds float64 `json:"case_file_seconds"`
 		} `json:"runs"`
 	}
@@ -101,8 +102,8 @@ func TestSimulateJSON(t *testing.T) {
 	if sc.Model != "scripted" || len(sc.Scenarios) != 1 || sc.Scenarios[0].RuleBasedRate != 1 || sc.Scenarios[0].CorrectRate != 1 {
 		t.Errorf("scorecard = %+v", sc)
 	}
-	if len(sc.Runs) != 1 || !sc.Runs[0].PageBeforeModel || sc.Runs[0].CaseFileSeconds <= 0 {
-		t.Errorf("runs = %+v, want the page before the model and the case-closed email", sc.Runs)
+	if len(sc.Runs) != 1 || !sc.Runs[0].PageCheck || !sc.Runs[0].PageFinding || sc.Runs[0].CaseFileSeconds <= 0 {
+		t.Errorf("runs = %+v, want the page within the deadline with the rule-based finding, and the case-closed email", sc.Runs)
 	}
 	if !strings.Contains(stderr.String(), "page sent by email (update 1)") || !strings.Contains(stderr.String(), "SCENARIO") {
 		t.Errorf("stderr lacks the story or the table:\n%s", stderr.String())

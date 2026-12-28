@@ -201,9 +201,11 @@ func ServeListeners(ctx context.Context, cfg config.Config, log *slog.Logger, ln
 // serve listens on the addresses in cfg when ln and opLn are nil.
 func serve(ctx context.Context, cfg config.Config, log *slog.Logger, ln, opLn net.Listener) error {
 	store, err := cases.Open(ctx, cfg.DatabasePath, cases.Options{
-		CaseIDStart:  int64(cfg.CaseIDStart),
-		Destination:  cfg.Notifier.Destination,
-		CaseLinkBase: cfg.Notifier.CaseLinkBase,
+		CaseIDStart:    int64(cfg.CaseIDStart),
+		Destination:    cfg.Notifier.Destination,
+		CaseLinkBase:   cfg.Notifier.CaseLinkBase,
+		TriageDeadline: time.Duration(cfg.Notifier.TriageDeadline),
+		RulesOnly:      cfg.Notifier.TriageMode == config.TriageModeRulesOnly,
 	})
 	if err != nil {
 		return err

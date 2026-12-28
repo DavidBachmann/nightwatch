@@ -39,6 +39,14 @@ type Options struct {
 	Destination string
 	// CaseLinkBase is the private case page URL without the case ID.
 	CaseLinkBase string
+	// TriageDeadline is how long the first page of a critical case waits
+	// for Watchman's check of the investigator's answer. Zero sends the
+	// page at once.
+	TriageDeadline time.Duration
+	// RulesOnly means the fixed rule decides a page under the triage hold,
+	// and no investigator runs for it. The job claims of such cases leave
+	// no audit row; the rule's checks record what happened.
+	RulesOnly bool
 }
 
 // Store is the SQLite store. It is safe for concurrent use.
@@ -132,6 +140,7 @@ var schemaTables = []string{
 	"meta", "events", "collectors", "windows", "coverage_warnings", "window_regions", "incidents",
 	"incident_windows", "jobs", "job_results", "deliveries", "audit", "observations",
 	"observation_conflicts", "watches", "watch_cursor", "incident_observations", "feeds", "feed_gaps",
+	"scheduler_checks",
 }
 
 // checkTables refuses a database that carries the latest version number but
@@ -202,6 +211,10 @@ const (
 	AuditJobCancelled         = "job.cancelled"
 	AuditReportRejected       = "report.rejected"
 	AuditPageQueued           = "page.queued"
+	AuditPageTriage           = "page.triage"
+	AuditSchedulerCheck       = "scheduler.check"
+	AuditRuleRecheck          = "rule.recheck"
+	AuditRuleDecision         = "rule.decision"
 	AuditExportQueued         = "export.queued"
 	AuditTestPageQueued       = "test_page.queued"
 	AuditDeliveryTry          = "delivery.attempt"
@@ -254,14 +267,18 @@ func (s *Store) Health(ctx context.Context) (Health, error) {
 		h                                    Health
 		lastEvent, oldestPending, oldestFail sql.NullString
 	)
-	// A test page is no case, and a disconnect cancelled a held delivery on
-	// purpose, so neither failure must mark Watchman unhealthy for good.
+	// A test page is no case, a disconnect cancelled a held delivery on
+	// purpose, and a triage drop ended a page that was never needed, so no
+	// such failure must mark Watchman unhealthy for good. A page under the
+	// triage hold counts as pending: it has not gone out.
 	err := s.db.QueryRowContext(ctx, `
 		SELECT
 			(SELECT MAX(received_at) FROM events),
 			(SELECT MIN(created_at) FROM deliveries WHERE status = 'pending' AND kind != 'test' AND NOT `+heldDeliverySQL+`),
-			(SELECT COUNT(*) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error <> ?),
-			(SELECT MIN(created_at) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error <> ?),
+			(SELECT COUNT(*) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error <> ?
+				AND triage_hold <> 'dropped'),
+			(SELECT MIN(created_at) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error <> ?
+				AND triage_hold <> 'dropped'),
 			(SELECT COUNT(*) FROM deliveries WHERE status = 'pending' AND `+heldDeliverySQL+`),
 			(SELECT COUNT(*) FROM coverage_warnings)`, CancelledHeldDelivery, CancelledHeldDelivery,
 	).Scan(&lastEvent, &oldestPending, &h.FailedDeliveries, &oldestFail, &h.HeldDeliveries, &h.CoverageWarnings)

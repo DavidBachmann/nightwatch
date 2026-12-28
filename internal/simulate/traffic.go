@@ -14,6 +14,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/demo"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
 	"github.com/DavidBachmann/nightwatch/internal/receipt"
+	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The simulated installation. The names match the example configs in
@@ -168,15 +169,8 @@ func (st *stack) send(ctx context.Context, t traffic, backfill bool) error {
 
 	now := time.Now().UTC()
 	if backfill {
-		signed := t.minute.Add(-time.Minute)
-		suffix := make([]byte, 6)
-		rand.Read(suffix)
-		if err := st.postJobReceipt(ctx, receipt.Receipt{
-			JobID:   "backfill-" + hex.EncodeToString(suffix),
-			JobKind: receipt.KindBackfill, ApprovedBy: backfillBy,
-			RequestRefs: refsOf(t.crawl), CoverageThrough: signed, SignedAt: signed,
-		}, t.minute); err != nil {
-			return fmt.Errorf("send the backfill receipt: %w", err)
+		if err := st.postBackfill(ctx, t, t.minute.Add(-time.Minute)); err != nil {
+			return err
 		}
 	}
 	if err := st.postJobReceipt(ctx, receipt.Receipt{
@@ -202,6 +196,63 @@ func (st *stack) send(ctx context.Context, t traffic, backfill bool) error {
 		return fmt.Errorf("send access events: %w", err)
 	}
 	return nil
+}
+
+// postBackfill posts the signed receipt of the approved backfill for every
+// crawl request, signed at signed.
+func (st *stack) postBackfill(ctx context.Context, t traffic, signed time.Time) error {
+	suffix := make([]byte, 6)
+	rand.Read(suffix)
+	if err := st.postJobReceipt(ctx, receipt.Receipt{
+		JobID:   "backfill-" + hex.EncodeToString(suffix),
+		JobKind: receipt.KindBackfill, ApprovedBy: backfillBy,
+		RequestRefs: refsOf(t.crawl), CoverageThrough: signed, SignedAt: signed,
+	}, t.minute); err != nil {
+		return fmt.Errorf("send the backfill receipt: %w", err)
+	}
+	return nil
+}
+
+// sendLateBackfill waits until the case view shows ready, and at least
+// delay after Watchman opened the case, then posts the backfill receipt,
+// signed when it is sent. ready is an event in the case, so the receipt
+// arrives at the same point of every run, however long the run takes. It
+// reports the send time on sent. It gives up when ctx ends.
+func (st *stack) sendLateBackfill(ctx context.Context, t traffic, delay time.Duration, ready func(watchman.CaseView) bool,
+	sent chan<- time.Time) {
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	var (
+		caseID   string
+		detected time.Time
+	)
+	for detected.IsZero() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		if caseID == "" {
+			list, err := st.operator.Incidents(ctx)
+			if err != nil || len(list) == 0 {
+				continue
+			}
+			caseID = list[len(list)-1].CaseID
+		}
+		if v, _, err := st.operator.Incident(ctx, caseID); err == nil && ready(v) {
+			detected = v.OpenedAt
+		}
+	}
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(time.Until(detected.Add(delay))):
+	}
+	now := time.Now().UTC()
+	if err := st.postBackfill(ctx, t, now); err != nil {
+		return
+	}
+	sent <- now
 }
 
 func refsOf(rs []request) []string {

@@ -50,7 +50,9 @@ ul { margin: 4px 0; padding-left: 22px; }
 <dt>Status</dt><dd>RESOLVED, report verified by Watchman</dd>
 <dt>Next step</dt><dd><strong>None. The case is resolved.</strong></dd>
 <dt>First seen</dt><dd>2026-12-27 03:41:00 UTC</dd>
-<dt>Resolved</dt><dd>2026-12-27 03:45:00 UTC by dana: The approved backfill explains the spike. Provider guidance reviewed.</dd>
+<dt>Resolved</dt><dd>2026-12-27 03:43:20 UTC by watchman: Explained by approved, signed work: every case request has a response receipt and a signed job receipt (evidence E6, E9). No page went out.</dd>
+<dt>Page</dt><dd>Explained, no page sent: the checked report and Watchman&#39;s own scheduler check agree that approved, signed work accounts for every request. Evidence: E6, E9.</dd>
+<dt>Rule comparison</dt><dd>At detection, a fixed rule would not page: all 859 case requests have a response receipt and a signed job receipt, with complete scheduler coverage.<br>At the decision, a fixed rule would not page: all 859 case requests have a response receipt and a signed job receipt, with complete scheduler coverage.<br><span class="muted">The fixed rule is Watchman&#39;s rule. It is a comparison, except in rules-only mode, where it decides the page. Its check at the decision waited as long as the decision did.</span></dd>
 </dl>
 </section>
 
@@ -60,13 +62,13 @@ ul { margin: 4px 0; padding-left: 22px; }
 <p class="muted">Confidence: Watchman sets it from the evidence, not the model. Scheduler coverage is complete. The evidence counts match the signal. Approved jobs account for every request. Every supporting check answered.</p>
 <h3>Observations</h3>
 <ul>
-<li>Signed job receipts for the sync job and an approved backfill account for every request. <span class="cite">E5</span></li>
-<li>A provider advisory for this integration overlaps the window. <span class="cite">E7</span></li>
+<li>Signed job receipts for the sync job and an approved backfill account for every request. <span class="cite">E6</span></li>
+<li>A provider advisory for this integration overlaps the window. <span class="cite">E8</span></li>
 </ul>
 <h3>Hypotheses</h3>
 <table>
 <tr><th>Hypothesis</th><th>Status</th><th>Evidence</th><th>What would tell it apart</th></tr>
-<tr><td>The approved backfill explains the spike.</td><td>supported</td><td class="id">E5</td><td>Requests in the window that no signed receipt lists.</td></tr>
+<tr><td>The approved backfill explains the spike.</td><td>supported</td><td class="id">E6</td><td>Requests in the window that no signed receipt lists.</td></tr>
 </table>
 <h2>Rule mapping (MITRE ATT&amp;CK)</h2>
 <p class="muted">The rule that opened this case watches for these techniques. The mapping describes what the rule looks for. It is not a finding about this case.</p>
@@ -81,19 +83,21 @@ ul { margin: 4px 0; padding-left: 22px; }
 <tr><th>Time (UTC)</th><th>Source</th><th>What happened</th><th>Evidence</th></tr>
 <tr><td class="time">03:42:10</td><td>Watchman</td><td>Opened the case: critical integration_read_surge.</td><td class="id"></td></tr>
 <tr><td class="time">03:42:10</td><td>Watchman</td><td>Queued the investigate job.</td><td class="id"></td></tr>
-<tr><td class="time">03:42:12</td><td>Notifier</td><td>Page 1: accepted by slack.</td><td class="id"></td></tr>
+<tr><td class="time">03:42:10</td><td>Watchman</td><td>Page 1 held for triage until 2026-12-27T03:44:10.000Z.</td><td class="id"></td></tr>
 <tr><td class="time">03:43:00</td><td>Watchman</td><td>Woke the investigator: attempt 1 of the investigate job.</td><td class="id"></td></tr>
+<tr><td class="time">03:43:00</td><td>Watchman</td><td>Checked the scheduler itself: at detection, E2: of 859 case requests, 859 have a response receipt and 859 a signed job receipt, coverage complete; a fixed rule would not page.</td><td class="id"></td></tr>
 <tr><td class="time">03:43:06</td><td>analytics-sync</td><td>analytics-sync made 859 requests in the signal window against a baseline of 12, from 3 regions against 1 expected.</td><td class="id">E1 ok</td></tr>
-<tr><td class="time">03:43:07</td><td>Identity audit</td><td>The credential is 183 days old, its status is active, and its scopes changed 0 times in the grant window.</td><td class="id">E2 ok</td></tr>
-<tr><td class="time">03:43:08</td><td>Activity</td><td>The evidence service counted 859 requests on the credential against 12 expected, from 3 regions against 1 expected.</td><td class="id">E3 ok</td></tr>
-<tr><td class="time">03:43:09</td><td>Deployment history</td><td>0 releases were deployed in the grant window.</td><td class="id">E4 ok</td></tr>
-<tr><td class="time">03:43:10</td><td>Scheduler</td><td>The scheduler has reported every approved job for the window. Signed job receipts account for 859 requests, and 0 requests match no approved job.</td><td class="id">E5 ok</td></tr>
-<tr><td class="time">03:43:11</td><td>Access ledger</td><td>Successful responses returned 84291 distinct records in 84291 rows.</td><td class="id">E6 ok</td></tr>
-<tr><td class="time">03:43:12</td><td>Provider notice</td><td>A curated provider advisory for this integration overlaps the window.</td><td class="id">E7 ok</td></tr>
+<tr><td class="time">03:43:08</td><td>Identity audit</td><td>The credential is 183 days old, its status is active, and its scopes changed 0 times in the grant window.</td><td class="id">E3 ok</td></tr>
+<tr><td class="time">03:43:09</td><td>Activity</td><td>The evidence service counted 859 requests on the credential against 12 expected, from 3 regions against 1 expected.</td><td class="id">E4 ok</td></tr>
+<tr><td class="time">03:43:10</td><td>Deployment history</td><td>0 releases were deployed in the grant window.</td><td class="id">E5 ok</td></tr>
+<tr><td class="time">03:43:11</td><td>Scheduler</td><td>The scheduler has reported every approved job for the window. Signed job receipts account for 859 requests, and 0 requests match no approved job.</td><td class="id">E6 ok</td></tr>
+<tr><td class="time">03:43:12</td><td>Access ledger</td><td>Successful responses returned 84291 distinct records in 84291 rows.</td><td class="id">E7 ok</td></tr>
+<tr><td class="time">03:43:13</td><td>Provider notice</td><td>A curated provider advisory for this integration overlaps the window.</td><td class="id">E8 ok</td></tr>
 <tr><td class="time">03:43:20</td><td>Investigator</td><td>Job attempt 1 answered reported; Watchman&#39;s check: verified.</td><td class="id"></td></tr>
+<tr><td class="time">03:43:20</td><td>Watchman</td><td>Checked the scheduler itself: at decision, E9: of 859 case requests, 859 have a response receipt and 859 a signed job receipt, coverage complete; a fixed rule would not page.</td><td class="id"></td></tr>
+<tr><td class="time">03:43:20</td><td>Watchman</td><td>Page 1 dropped: Explained, no page sent: the checked report and Watchman&#39;s own scheduler check agree that approved, signed work accounts for every request. Evidence: E6, E9.</td><td class="id"></td></tr>
 <tr><td class="time">03:43:20</td><td>Watchman</td><td>Case state: reported, assessment attributed_to_approved_job.</td><td class="id"></td></tr>
-<tr><td class="time">03:43:25</td><td>Notifier</td><td>Page 2: accepted by slack.</td><td class="id"></td></tr>
-<tr><td class="time">03:45:00</td><td>dana</td><td>Resolved the case: The approved backfill explains the spike. Provider guidance reviewed.</td><td class="id"></td></tr>
+<tr><td class="time">03:43:20</td><td>watchman</td><td>Resolved the case: Explained by approved, signed work: every case request has a response receipt and a signed job receipt (evidence E6, E9). No page went out.</td><td class="id"></td></tr>
 </table>
 
 <h2>Evidence</h2>
@@ -133,7 +137,19 @@ ul { margin: 4px 0; padding-left: 22px; }
 </tr>
 <tr>
 <td class="id">E2</td>
-<td>Identity audit<br><span class="cite">get_identity_history</span><br><span class="muted">03:43:07</span></td>
+<td>Watchman&#39;s scheduler check<br><span class="cite">match_requests</span><br><span class="muted">03:43:07</span></td>
+<td>ok<br>coverage complete</td>
+<td class="strict"><table class="kv">
+<tr><td>coverage</td><td>complete</td></tr>
+<tr><td>requests</td><td>859</td></tr>
+<tr><td>signed</td><td>859</td></tr>
+<tr><td>with_receipt</td><td>859</td></tr>
+</table></td>
+<td class="private"><span class="muted">none</span></td>
+</tr>
+<tr>
+<td class="id">E3</td>
+<td>Identity audit<br><span class="cite">get_identity_history</span><br><span class="muted">03:43:08</span></td>
 <td>ok<br>coverage complete</td>
 <td class="strict"><table class="kv">
 <tr><td>age_days</td><td>183</td></tr>
@@ -148,8 +164,8 @@ ul { margin: 4px 0; padding-left: 22px; }
 </table></td>
 </tr>
 <tr>
-<td class="id">E3</td>
-<td>Activity<br><span class="cite">compare_activity</span><br><span class="muted">03:43:08</span></td>
+<td class="id">E4</td>
+<td>Activity<br><span class="cite">compare_activity</span><br><span class="muted">03:43:09</span></td>
 <td>ok<br>coverage complete</td>
 <td class="strict"><table class="kv">
 <tr><td>expected_requests</td><td>12</td></tr>
@@ -164,8 +180,8 @@ ul { margin: 4px 0; padding-left: 22px; }
 </table></td>
 </tr>
 <tr>
-<td class="id">E4</td>
-<td>Deployment history<br><span class="cite">get_deployment</span><br><span class="muted">03:43:09</span></td>
+<td class="id">E5</td>
+<td>Deployment history<br><span class="cite">get_deployment</span><br><span class="muted">03:43:10</span></td>
 <td>ok<br>coverage complete</td>
 <td class="strict"><table class="kv">
 <tr><td>last_release_age_minutes</td><td>4320</td></tr>
@@ -178,8 +194,8 @@ ul { margin: 4px 0; padding-left: 22px; }
 </table></td>
 </tr>
 <tr>
-<td class="id">E5</td>
-<td>Scheduler<br><span class="cite">match_jobs</span><br><span class="muted">03:43:10</span></td>
+<td class="id">E6</td>
+<td>Scheduler<br><span class="cite">match_jobs</span><br><span class="muted">03:43:11</span></td>
 <td>ok<br>coverage complete</td>
 <td class="strict"><table class="kv">
 <tr><td>coverage</td><td>complete</td></tr>
@@ -200,8 +216,8 @@ ul { margin: 4px 0; padding-left: 22px; }
 </table></td>
 </tr>
 <tr>
-<td class="id">E6</td>
-<td>Access ledger<br><span class="cite">summarize_exposure</span><br><span class="muted">03:43:11</span></td>
+<td class="id">E7</td>
+<td>Access ledger<br><span class="cite">summarize_exposure</span><br><span class="muted">03:43:12</span></td>
 <td>ok<br>coverage complete</td>
 <td class="strict"><table class="kv">
 <tr><td>counting_method</td><td>distinct_record_refs</td></tr>
@@ -215,8 +231,8 @@ ul { margin: 4px 0; padding-left: 22px; }
 </table></td>
 </tr>
 <tr>
-<td class="id">E7</td>
-<td>Provider notice<br><span class="cite">check_advisory</span><br><span class="muted">03:43:12</span></td>
+<td class="id">E8</td>
+<td>Provider notice<br><span class="cite">check_advisory</span><br><span class="muted">03:43:13</span></td>
 <td>ok<br>coverage complete</td>
 <td class="strict"><table class="kv">
 <tr><td>advisory_ref</td><td>A1</td></tr>
@@ -229,6 +245,18 @@ ul { margin: 4px 0; padding-left: 22px; }
 <tr><td>title</td><td>Vendor token exposure &lt;script&gt;alert(1)&lt;/script&gt;</td></tr>
 </table></td>
 </tr>
+<tr>
+<td class="id">E9</td>
+<td>Watchman&#39;s scheduler check<br><span class="cite">match_requests</span><br><span class="muted">03:43:14</span></td>
+<td>ok<br>coverage complete</td>
+<td class="strict"><table class="kv">
+<tr><td>coverage</td><td>complete</td></tr>
+<tr><td>requests</td><td>859</td></tr>
+<tr><td>signed</td><td>859</td></tr>
+<tr><td>with_receipt</td><td>859</td></tr>
+</table></td>
+<td class="private"><span class="muted">none</span></td>
+</tr>
 </table>
 
 <h2>Gaps and unknowns</h2>
@@ -239,8 +267,7 @@ ul { margin: 4px 0; padding-left: 22px; }
 <h2>Pages and exports</h2>
 <table>
 <tr><th>Update</th><th>Kind</th><th>Destination</th><th>Status</th><th>Message</th><th>Provider</th></tr>
-<tr><td>1</td><td>page</td><td>primary</td><td>accepted</td><td>An integration exceeded its normal read volume. Investigation is running.</td><td>slack</td></tr>
-<tr><td>2</td><td>page</td><td>primary</td><td>accepted</td><td>Investigation finished: an approved job accounts for the activity, confidence high. Review the case when you can.</td><td>slack</td></tr>
+<tr><td>1</td><td>page</td><td>primary</td><td>dropped<br><span class="muted">dropped: approved, signed work accounts for every request, so no page went out</span></td><td>An integration exceeded its normal read volume. Investigation is running.</td><td></td></tr>
 </table>
 </main>
 </body>

@@ -1,6 +1,7 @@
 package watchman
 
 import (
+	"cmp"
 	"crypto/ed25519"
 	"encoding/json"
 	"fmt"
@@ -21,8 +22,11 @@ import (
 )
 
 // evidenceStub is the evidence service. It answers signals with E1 and
-// lists rows for the evidence route. When down is set, both routes answer
-// 503.
+// lists rows for the evidence route. When down is set, every route
+// answers 503. A request check finds a response receipt for every
+// request, and signs as many as the investigator's match_jobs row matched,
+// unless signed is set. It adds a row of kind check, as the evidence
+// service does.
 type evidenceStub struct {
 	srv *httptest.Server
 
@@ -35,10 +39,18 @@ type evidenceStub struct {
 	rows     []client.OperatorEvidence
 	signals  []client.Signal
 	auth     []string
+	// signed replaces the signed count of a request check when it is not
+	// negative.
+	signed int
+	// checks holds the request refs of each request check.
+	checks [][]string
+	// checkHook runs at the start of each request check, with the number of
+	// earlier checks.
+	checkHook func(earlier int)
 }
 
 func newEvidenceStub(t *testing.T) *evidenceStub {
-	e := &evidenceStub{}
+	e := &evidenceStub{signed: -1}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/cases/{case_id}/signals", func(w http.ResponseWriter, r *http.Request) {
 		var s client.Signal
@@ -67,15 +79,79 @@ func newEvidenceStub(t *testing.T) *evidenceStub {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}
-		rows := e.rows
+		rows := slices.Clone(e.rows)
 		if rows == nil {
 			rows = []client.OperatorEvidence{}
 		}
+		slices.SortStableFunc(rows, func(a, b client.OperatorEvidence) int {
+			return cmp.Compare(len(a.EvidenceID), len(b.EvidenceID))*2 + cmp.Compare(a.EvidenceID, b.EvidenceID)
+		})
 		json.NewEncoder(w).Encode(map[string]any{"case_id": r.PathValue("case_id"), "evidence": rows})
+	})
+	mux.HandleFunc("POST /v1/cases/{case_id}/request-check", func(w http.ResponseWriter, r *http.Request) {
+		var rc client.RequestCheck
+		json.NewDecoder(r.Body).Decode(&rc)
+		e.mu.Lock()
+		hook := e.checkHook
+		e.mu.Unlock()
+		if hook != nil {
+			hook(len(e.requestChecks()))
+		}
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.checks = append(e.checks, rc.RequestRefs)
+		i := slices.IndexFunc(e.rows, func(r client.OperatorEvidence) bool { return r.Tool == "match_jobs" })
+		if e.down || r.Header.Get("Authorization") != "Bearer "+evidenceToken || i < 0 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		var jobs struct {
+			Matched int `json:"matched_requests"`
+		}
+		json.Unmarshal(e.rows[i].Strict, &jobs)
+		signed := min(jobs.Matched, len(rc.RequestRefs))
+		if e.signed >= 0 {
+			signed = e.signed
+		}
+		counts := client.RequestCheckCounts{Requests: len(rc.RequestRefs), WithReceipt: len(rc.RequestRefs), Signed: signed,
+			Coverage: e.rows[i].Coverage}
+		added := row(e.freeID(), "match_requests", "ok", counts.Coverage, rawJSON(map[string]any{}), counts, map[string]any{})
+		added.Kind = "check"
+		e.rows = append(e.rows, added)
+		json.NewEncoder(w).Encode(client.RequestCheckResult{EvidenceID: added.EvidenceID, Status: "ok", Coverage: counts.Coverage,
+			Data: counts})
 	})
 	e.srv = httptest.NewServer(mux)
 	t.Cleanup(e.srv.Close)
 	return e
+}
+
+// freeID returns the lowest free evidence number from 2. The demo rows
+// leave E2 free for the check at detection, which the evidence service
+// stores before the investigator's first call.
+func (e *evidenceStub) freeID() int {
+	used := map[string]bool{}
+	for _, r := range e.rows {
+		used[r.EvidenceID] = true
+	}
+	n := 2
+	for used[fmt.Sprintf("E%d", n)] {
+		n++
+	}
+	return n
+}
+
+func (e *evidenceStub) setSigned(n int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.signed = n
+}
+
+// requestChecks returns the request refs of each request check.
+func (e *evidenceStub) requestChecks() [][]string {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return slices.Clone(e.checks)
 }
 
 func (e *evidenceStub) setRows(rows []client.OperatorEvidence) {
@@ -263,22 +339,22 @@ func demoRows(control bool) []client.OperatorEvidence {
 	}
 	return []client.OperatorEvidence{
 		row(1, "", "ok", "complete", json.RawMessage(`{}`), signal, map[string]any{"signal": signal, "received_at": complete}),
-		row(2, "get_identity_history", "ok", "complete",
+		row(3, "get_identity_history", "ok", "complete",
 			rawJSON(map[string]any{"args": map[string]any{}, "effective": map[string]any{"credential_ref": cred.CredentialRef, "window": grantWindow}}),
 			map[string]any{"age_days": 183, "status": "active", "scope_changes_in_window": 0, "last_rotated_days": nil},
 			map[string]any{"credential_ref": cred.CredentialRef, "owner": "data-team@example.test", "scopes": []string{"events:read"}}),
-		row(3, "compare_activity", "ok", "complete", windowRequest(minute, signalEnd),
+		row(4, "compare_activity", "ok", "complete", windowRequest(minute, signalEnd),
 			map[string]any{"observed_requests": spikeReads, "expected_requests": 12, "regions_observed": 3, "regions_expected": 1, "new_region_refs": []string{"R1", "R2"}},
 			map[string]any{"new_regions": []string{"fly-ams", "fly-sin"}, "expected_regions": []string{"fly-iad"}}),
-		row(4, "get_deployment", "ok", "complete",
+		row(5, "get_deployment", "ok", "complete",
 			rawJSON(map[string]any{"args": map[string]any{}, "effective": map[string]any{"window": grantWindow}}),
 			map[string]any{"releases_in_window": 0, "last_release_age_minutes": 4320, "release_ref": "D1"},
 			map[string]any{"release": "v2026.12.24-1", "deployed_by": "ci@example.test"}),
-		row(5, "match_jobs", "ok", "complete", windowRequest(minute, signalEnd), jobs, jobsPrivate),
-		row(6, "summarize_exposure", "ok", "complete", windowRequest(minute, signalEnd),
+		row(6, "match_jobs", "ok", "complete", windowRequest(minute, signalEnd), jobs, jobsPrivate),
+		row(7, "summarize_exposure", "ok", "complete", windowRequest(minute, signalEnd),
 			map[string]any{"distinct_records": recordsShown, "rows_returned": recordsShown, "duplicate_rows": 0, "counting_method": "distinct_record_refs"},
 			map[string]any{"dataset_scope": "analytics.events", "tables": []string{"events_2026_12"}}),
-		row(7, "check_advisory", "ok", "complete", windowRequest(minute, signalEnd),
+		row(8, "check_advisory", "ok", "complete", windowRequest(minute, signalEnd),
 			map[string]any{"advisory_ref": "A1", "applies": true, "overlap_minutes": 1, "issued_before_window": true},
 			map[string]any{"advisory_id": "VENDOR-2026-117", "title": "Vendor token exposure <script>alert(1)</script>"}),
 	}
@@ -290,21 +366,21 @@ func attackReport() map[string]any {
 		"assessment": "suspected_misuse",
 		"summary":    "No approved job accounts for 847 of 859 requests through analytics-sync, and scheduler coverage is complete. The evidence cannot identify the caller.",
 		"observations": []map[string]any{
-			{"text": "The integration made 859 requests in the signal window against a baseline of 12, from 3 regions.", "evidence": []string{"E1", "E3"}},
-			{"text": "Signed job receipts account for 12 requests, and 847 requests match no approved job.", "evidence": []string{"E5"}},
-			{"text": "Successful responses returned 84291 distinct records.", "evidence": []string{"E6"}},
-			{"text": "A provider advisory for this integration overlaps the window.", "evidence": []string{"E7"}},
+			{"text": "The integration made 859 requests in the signal window against a baseline of 12, from 3 regions.", "evidence": []string{"E1", "E4"}},
+			{"text": "Signed job receipts account for 12 requests, and 847 requests match no approved job.", "evidence": []string{"E6"}},
+			{"text": "Successful responses returned 84291 distinct records.", "evidence": []string{"E7"}},
+			{"text": "A provider advisory for this integration overlaps the window.", "evidence": []string{"E8"}},
 		},
 		"hypotheses": []map[string]any{
-			{"text": "Someone outside the approved jobs used the credential.", "status": "supported", "evidence": []string{"E5"},
+			{"text": "Someone outside the approved jobs used the credential.", "status": "supported", "evidence": []string{"E6"},
 				"would_distinguish": "Provider access logs that identify the client behind the unmatched requests."},
-			{"text": "An approved job ran without a signed receipt.", "status": "contradicted", "evidence": []string{"E5"},
+			{"text": "An approved job ran without a signed receipt.", "status": "contradicted", "evidence": []string{"E6"},
 				"would_distinguish": "A signed receipt that lists the unmatched requests."},
 		},
 		"unknowns": []string{"Who sent the requests.", "Whether the caller kept the returned data."},
 		"recommended_action": map[string]any{
 			"type": "review_suspension_and_rotation", "rationale": "847 requests match no approved job while coverage is complete.",
-			"impact": "Pausing the connection will delay analytics updates.", "evidence": []string{"E5", "E6"},
+			"impact": "Pausing the connection will delay analytics updates.", "evidence": []string{"E6", "E7"},
 		},
 		"attribution": map[string]any{"matched_requests": syncReads, "unmatched_requests": crawlReads, "coverage": "complete"},
 		"source":      "model",
@@ -317,17 +393,17 @@ func controlReport() map[string]any {
 		"assessment": "attributed_to_approved_job",
 		"summary":    "Signed job receipts account for all 859 requests through analytics-sync in the window. A provider advisory overlaps the window and needs a separate review.",
 		"observations": []map[string]any{
-			{"text": "Signed job receipts for the sync job and an approved backfill account for every request.", "evidence": []string{"E5"}},
-			{"text": "A provider advisory for this integration overlaps the window.", "evidence": []string{"E7"}},
+			{"text": "Signed job receipts for the sync job and an approved backfill account for every request.", "evidence": []string{"E6"}},
+			{"text": "A provider advisory for this integration overlaps the window.", "evidence": []string{"E8"}},
 		},
 		"hypotheses": []map[string]any{
-			{"text": "The approved backfill explains the spike.", "status": "supported", "evidence": []string{"E5"},
+			{"text": "The approved backfill explains the spike.", "status": "supported", "evidence": []string{"E6"},
 				"would_distinguish": "Requests in the window that no signed receipt lists."},
 		},
 		"unknowns": []string{"Whether the provider advisory affects this credential."},
 		"recommended_action": map[string]any{
 			"type": "review_provider_guidance", "rationale": "Receipts account for every request, but a provider advisory overlaps the window.",
-			"impact": "A guidance review does not change the integration.", "evidence": []string{"E5", "E7"},
+			"impact": "A guidance review does not change the integration.", "evidence": []string{"E6", "E8"},
 		},
 		"attribution": map[string]any{"matched_requests": spikeReads, "unmatched_requests": 0, "coverage": "complete"},
 		"source":      "model",
@@ -345,13 +421,13 @@ func demoTrace() []map[string]any {
 	return []map[string]any{
 		entry(0, "recipe", "integration-activity.v1", "started", "", "prompt_version=expert.v2"),
 		entry(1, "model", "anthropic/claude-opus-5.5", "ok", "", marker),
-		entry(2, "tool", "get_identity_history", "ok", "E2", ""),
-		entry(3, "tool", "compare_activity", "ok", "E3", ""),
-		entry(4, "tool", "get_deployment", "ok", "E4", ""),
-		entry(5, "tool", "match_jobs", "ok", "E5", ""),
-		entry(6, "tool", "summarize_exposure", "ok", "E6", ""),
-		entry(7, "tool", "check_advisory", "ok", "E7", ""),
-		entry(7, "tool", "steal_data", "ok", "E9", ""),
+		entry(2, "tool", "get_identity_history", "ok", "E3", ""),
+		entry(3, "tool", "compare_activity", "ok", "E4", ""),
+		entry(4, "tool", "get_deployment", "ok", "E5", ""),
+		entry(5, "tool", "match_jobs", "ok", "E6", ""),
+		entry(6, "tool", "summarize_exposure", "ok", "E7", ""),
+		entry(7, "tool", "check_advisory", "ok", "E8", ""),
+		entry(7, "tool", "steal_data", "ok", "E10", ""),
 		entry(8, "validation", "submit_report", "passed", "", marker),
 	}
 }

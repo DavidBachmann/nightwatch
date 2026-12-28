@@ -65,6 +65,11 @@ type CaseRecord struct {
 	Watch      *Watch
 	Jobs       []JobRecord
 	Deliveries []Delivery
+	// DetectionCheck and DecisionCheck are Watchman's own scheduler checks
+	// of the case at detection and at the decision about its page. Each is
+	// nil before it ran.
+	DetectionCheck *SchedulerCheck
+	DecisionCheck  *SchedulerCheck
 	// Audit holds the rows whose target is the case or one of its
 	// deliveries, in order.
 	Audit []AuditEntry
@@ -139,6 +144,10 @@ func (s *Store) Resolve(ctx context.Context, id int64, actor, reason, exportDest
 		if err := appendAuditAs(ctx, tx, now, actor, AuditIncidentResolved, inc.CaseID(), reason); err != nil {
 			return err
 		}
+		// The person who resolved the case needs no page about it.
+		if err := s.dropOperatorHeld(ctx, tx, inc.ID, now); err != nil {
+			return err
+		}
 		if exportDestination == "" {
 			return nil
 		}
@@ -193,6 +202,11 @@ func (s *Store) CaseRecord(ctx context.Context, id int64) (CaseRecord, error) {
 		`SELECT `+deliveryColumns+` FROM deliveries WHERE incident_id = ? ORDER BY id`, id); err != nil {
 		return CaseRecord{}, err
 	}
+	checks, err := schedulerChecks(ctx, tx, id)
+	if err != nil {
+		return CaseRecord{}, err
+	}
+	rec.DetectionCheck, rec.DecisionCheck = checks[StageDetection], checks[StageDecision]
 	if rec.Audit, err = caseAudit(ctx, tx, CaseID(id)); err != nil {
 		return CaseRecord{}, err
 	}

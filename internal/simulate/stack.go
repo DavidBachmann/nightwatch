@@ -14,7 +14,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/config"
@@ -105,6 +104,11 @@ type stackOptions struct {
 	costCap  float64
 	deadline time.Duration
 	log      *slog.Logger
+	// investigatorDown replaces the investigator with a listener that
+	// answers 503, as the Sprite proxy does when the Sprite cannot wake.
+	investigatorDown bool
+	// rulesOnly puts Watchman in rules-only mode.
+	rulesOnly bool
 }
 
 // stack is one installation on loopback: the evidence service, Watchman,
@@ -125,6 +129,8 @@ type stack struct {
 	exits      chan roleExit
 	running    int
 	gatewaySrv *http.Server
+	// downSrv stands in for an investigator that cannot wake.
+	downSrv *http.Server
 }
 
 type roleExit struct {
@@ -201,9 +207,6 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		Lateness:         config.Duration(10 * time.Second),
 		EvaluateInterval: config.Duration(100 * time.Millisecond),
 		DeliverInterval:  config.Duration(100 * time.Millisecond),
-		// Dispatch runs more often than delivery. Without Watchman's rule
-		// that a job waits for its first page, the model would run before
-		// the page leaves, so the order check tests the rule, not the timing.
 		DispatchInterval: config.Duration(50 * time.Millisecond),
 		Sources:          []config.Source{{Name: eventSource, TokenEnv: envAccessAudit, Kinds: []string{ingest.KindReadCompleted, ingest.KindHeartbeat}}},
 		Baselines: []config.Baseline{{
@@ -214,6 +217,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 			URL: url(notifierLn), TokenEnv: envSprites, Destination: "primary", CaseLinkBase: caseLinkBase,
 			Timeout: config.Duration(10 * time.Second), RetryBase: config.Duration(time.Second),
 			RetryCap: config.Duration(5 * time.Second), MaxAttempts: 5, Export: config.ExportEmail,
+			TriageDeadline: config.Duration(triageDeadline), TriageMode: triageMode(o.rulesOnly),
 		},
 		Investigator: config.Investigator{URL: url(investigatorLn), TokenEnv: envSprites, Deadline: config.Duration(o.deadline)},
 		Evidence:     config.Evidence{URL: st.evidenceURL, TokenEnv: envEvidenceWatchman},
@@ -262,10 +266,17 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 	st.start("watchman", func() error {
 		return watchman.ServeListeners(roleCtx, watchmanCfg, logFor("watchman"), intakeLn, operatorLn)
 	})
-	st.start("investigator", func() error {
-		return investigator.RunLocal(roleCtx, investigatorCfg, logFor("investigator"),
-			investigator.Local{Listener: investigatorLn, Provider: o.provider})
-	})
+	if o.investigatorDown {
+		st.downSrv = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})}
+		go st.downSrv.Serve(investigatorLn)
+	} else {
+		st.start("investigator", func() error {
+			return investigator.RunLocal(roleCtx, investigatorCfg, logFor("investigator"),
+				investigator.Local{Listener: investigatorLn, Provider: o.provider})
+		})
+	}
 	st.start("notifier", func() error {
 		return notifier.RunLocal(roleCtx, notifierCfg, logFor("notifier"),
 			notifier.Local{Listener: notifierLn, GatewayBaseURL: url(gatewayLn)})
@@ -274,9 +285,11 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 	go st.gatewaySrv.Serve(gatewayLn)
 	listeners = nil
 
-	for _, health := range []string{
-		st.evidenceURL + "/healthz", st.intakeURL + "/healthz", url(investigatorLn) + "/healthz", url(notifierLn) + "/healthz",
-	} {
+	health := []string{st.evidenceURL + "/healthz", st.intakeURL + "/healthz", url(notifierLn) + "/healthz"}
+	if !o.investigatorDown {
+		health = append(health, url(investigatorLn)+"/healthz")
+	}
+	for _, health := range health {
 		if err := st.waitHealthy(ctx, health); err != nil {
 			return nil, err
 		}
@@ -354,9 +367,17 @@ func errOrUnexpected(err error) error {
 	return err
 }
 
-// waitForCase polls the operator API until the case has reached reported or
-// needs_human and both its first page and update 2 are accepted.
-func (st *stack) waitForCase(ctx context.Context, timeout time.Duration) (watchman.CaseView, error) {
+// triageMode is Watchman's triage mode for a run.
+func triageMode(rulesOnly bool) string {
+	if rulesOnly {
+		return config.TriageModeRulesOnly
+	}
+	return config.TriageModeAgent
+}
+
+// waitForCase polls the operator API until done reports that the case has
+// reached the end that the run waits for.
+func (st *stack) waitForCase(ctx context.Context, timeout time.Duration, done func(watchman.CaseView) bool) (watchman.CaseView, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	tick := time.NewTicker(100 * time.Millisecond)
@@ -393,7 +414,7 @@ func (st *stack) waitForCase(ctx context.Context, timeout time.Duration) (watchm
 			continue
 		}
 		last, lastErr = v, nil
-		if finished(v) {
+		if done(v) {
 			return v, nil
 		}
 	}
@@ -417,8 +438,8 @@ func (st *stack) closeCase(ctx context.Context, caseID string, timeout time.Dura
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		// Both pages are out, and a resolved case gets no more pages, so the
-		// next email is the case-closed email.
+		// The run waited for every page of the case, and a resolved case
+		// gets no more pages, so the next email is the case-closed email.
 		if sent := st.gateway.emails(); len(sent) > before {
 			return sent[before], resolvedAt, nil
 		}
@@ -451,18 +472,6 @@ func checkCaseFile(m email, caseID string) error {
 	return nil
 }
 
-func finished(v watchman.CaseView) bool {
-	if v.State != "reported" && v.State != "needs_human" {
-		return false
-	}
-	accepted := func(update int) bool {
-		return slices.ContainsFunc(v.Deliveries, func(d watchman.DeliveryView) bool {
-			return d.Kind == "page" && d.UpdateNo == update && d.Status == "accepted"
-		})
-	}
-	return accepted(1) && accepted(2)
-}
-
 // stop ends every role, waits for them, stops the gateway and removes the
 // run directory.
 func (st *stack) stop() error {
@@ -484,10 +493,13 @@ func (st *stack) stop() error {
 			st.running = 0
 		}
 	}
-	if st.gatewaySrv != nil {
+	for _, srv := range []*http.Server{st.gatewaySrv, st.downSrv} {
+		if srv == nil {
+			continue
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		st.gatewaySrv.Shutdown(ctx)
+		srv.Shutdown(ctx)
+		cancel()
 	}
 	if err := os.RemoveAll(st.dir); err != nil {
 		errs = append(errs, fmt.Errorf("remove the run directory: %w", err))

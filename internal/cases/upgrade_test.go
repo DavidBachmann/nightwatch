@@ -113,8 +113,8 @@ func checkUpgraded(t *testing.T, path, before string, watches int) {
 			t.Fatalf("open %d: %v", open+1, err)
 		}
 		var version int
-		if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 9 {
-			t.Errorf("open %d: version %d, %v; want 9", open+1, version, err)
+		if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 10 {
+			t.Errorf("open %d: version %d, %v; want 10", open+1, version, err)
 		}
 		if after := legacyRows(t, s.db); after != before {
 			t.Errorf("open %d: the case or its receipt changed:\nbefore %s\nafter  %s", open+1, before, after)
@@ -336,7 +336,7 @@ func TestUpgradeFromVersion8StampsPendingDeliveries(t *testing.T) {
 
 // TestVersionWithoutItsTables opens a database that an earlier draft
 // stamped with version 7 for its own tables. Migrations skip version 7 and
-// apply the later ones on top, so only the table check can refuse it.
+// apply the later versions on top, so only the table check can refuse it.
 func TestVersionWithoutItsTables(t *testing.T) {
 	path, db := legacyDatabase(t, 6)
 	if _, err := db.Exec("PRAGMA user_version = 7"); err != nil {
@@ -345,7 +345,7 @@ func TestVersionWithoutItsTables(t *testing.T) {
 	db.Close()
 	_, err := Open(ctx, path, demo)
 	if err == nil || !strings.Contains(err.Error(), "missing tables: feeds, feed_gaps") ||
-		!strings.Contains(err.Error(), "schema version 9") {
+		!strings.Contains(err.Error(), "schema version 10") {
 		t.Errorf("open a version 7 database without the feed tables: err = %v", err)
 	}
 }

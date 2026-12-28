@@ -198,6 +198,9 @@ func testConfig(notifierURL string) config.Config {
 			RetryBase:    config.Duration(2 * time.Second),
 			RetryCap:     config.Duration(60 * time.Second),
 			MaxAttempts:  3,
+			// The validated defaults: a critical page waits for triage.
+			TriageDeadline: config.DefaultTriageDeadline,
+			TriageMode:     config.TriageModeAgent,
 		},
 		Investigator: config.Investigator{URL: "http://127.0.0.1:1", Token: spritesToken, Deadline: config.Duration(300 * time.Second)},
 		Evidence:     config.Evidence{URL: "http://127.0.0.1:1", Token: evidenceToken},
@@ -226,9 +229,11 @@ func newHarness(t *testing.T, respond func(int, http.ResponseWriter, *http.Reque
 
 	dbPath := filepath.Join(t.TempDir(), "nightwatch.db")
 	store, err := cases.Open(ctx, dbPath, cases.Options{
-		CaseIDStart:  int64(cfg.CaseIDStart),
-		Destination:  cfg.Notifier.Destination,
-		CaseLinkBase: cfg.Notifier.CaseLinkBase,
+		CaseIDStart:    int64(cfg.CaseIDStart),
+		Destination:    cfg.Notifier.Destination,
+		CaseLinkBase:   cfg.Notifier.CaseLinkBase,
+		TriageDeadline: time.Duration(cfg.Notifier.TriageDeadline),
+		RulesOnly:      cfg.Notifier.TriageMode == config.TriageModeRulesOnly,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -472,6 +477,11 @@ func TestDemoSurge(t *testing.T) {
 	}
 
 	h.w.deliverDue(ctx)
+	if keys, _ := h.notifier.calls(); len(keys) != 0 {
+		t.Fatalf("notifier calls = %v, want the first page held for triage", keys)
+	}
+	h.passTriageDeadline()
+	h.w.deliverDue(ctx)
 	keys, msgs := h.notifier.calls()
 	if len(keys) != 1 || keys[0] != h.deliveries()[0].Key() || !strings.HasSuffix(keys[0], "/NW-42/1/primary") {
 		t.Fatalf("notifier calls = %v, want one with key <installation>/NW-42/1/primary", keys)
@@ -532,6 +542,8 @@ func TestLateEventCrossingThresholdFiresOnce(t *testing.T) {
 		h.w.evaluateWindows(ctx)
 		h.w.deliverDue(ctx)
 	}
+	h.clock.Advance(time.Duration(h.cfg.Notifier.TriageDeadline))
+	h.w.deliverDue(ctx)
 
 	if incs := h.incidents(); len(incs) != 1 || incs[0].Severity != detect.Critical {
 		t.Errorf("incidents = %+v, want one critical incident", incs)
@@ -574,6 +586,13 @@ func (h *harness) queueSurgePage() {
 	if n := len(h.deliveries()); n != 1 {
 		h.t.Fatalf("deliveries = %d, want 1", n)
 	}
+	h.passTriageDeadline()
+}
+
+// passTriageDeadline moves the clock to the triage deadline of a case that
+// opened at complete, so the outbox releases its first page.
+func (h *harness) passTriageDeadline() {
+	h.clock.Set(complete.Add(time.Duration(h.cfg.Notifier.TriageDeadline)))
 }
 
 func TestDeliveryRetriesWithSameKey(t *testing.T) {
@@ -592,7 +611,7 @@ func TestDeliveryRetriesWithSameKey(t *testing.T) {
 		t.Fatalf("after a 500: %+v, want pending with the error recorded", d)
 	}
 	// Equal jitter puts the first retry between 1s and 2s after the failure.
-	if wait := d.NextTry.Sub(complete); wait < time.Second || wait >= 2*time.Second {
+	if wait := d.NextTry.Sub(h.clock.Now()); wait < time.Second || wait >= 2*time.Second {
 		t.Errorf("retry in %v, want between 1s and 2s", wait)
 	}
 

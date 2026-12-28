@@ -1,6 +1,7 @@
 package simulate
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"slices"
@@ -24,6 +25,12 @@ func scenarioTitle(s Scenario) string {
 		return "the same crawl as an approved backfill"
 	case ModelOff:
 		return "the attack while the model provider is down"
+	case InvestigatorDown:
+		return "the attack while the investigator cannot be woken"
+	case LateReceipt:
+		return "the approved backfill, with its receipt late"
+	case LateReceiptRulesOnly:
+		return "the late backfill receipt, with the fixed rule alone"
 	}
 	return "a crawl that no approved job explains"
 }
@@ -34,6 +41,10 @@ func modelLine(cfg Config, s Scenario) string {
 	switch {
 	case s == ModelOff:
 		return "Model: offline. Every model call fails, as in a provider outage."
+	case s == InvestigatorDown:
+		return "Model: not reached. The investigator Sprite does not wake."
+	case s == LateReceiptRulesOnly:
+		return "Model: none. Watchman runs in rules-only mode: its own scheduler check alone decides the page."
 	case cfg.realModel():
 		return fmt.Sprintf("Model: %s, expert %s, guard %s. The investigator sends strict-projection evidence to the provider.",
 			cfg.Model, cfg.ExpertModel, cfg.GuardModel)
@@ -61,13 +72,14 @@ type entry struct {
 }
 
 // writeStory writes what happened in one run, in time order: the traffic,
-// the first page, the investigator's steps, the report, update 2, whether
-// the page came before the model, the case view as nightwatch inspect shows
+// the investigator's steps, the report, Watchman's decision about the first
+// page, the emails, then the time to the page or to the explanation, the
+// fixed rule next to Watchman, the case view as nightwatch inspect shows
 // it, and the case-closed email.
 func writeStory(w io.Writer, cfg Config, r RunResult) {
 	fmt.Fprintf(w, "== %s: %s ==\n%s\n\n", r.Scenario, scenarioTitle(r.Scenario), modelLine(cfg, r.Scenario))
 	if !r.minute.IsZero() {
-		writeTraffic(w, r)
+		writeTraffic(w, cfg, r)
 	}
 
 	var entries []entry
@@ -84,6 +96,12 @@ func writeStory(w io.Writer, cfg Config, r RunResult) {
 		m.render(&b, "  ")
 		lines = append(lines, strings.Split(strings.TrimRight(b.String(), "\n"), "\n")...)
 		entries = append(entries, entry{at: m.At, lines: lines})
+	}
+	if ph := r.view.PageHold; ph != nil && ph.DecidedAt != nil {
+		entries = append(entries, entry{at: *ph.DecidedAt, lines: holdLines(*ph)})
+	}
+	if !r.lateAt.IsZero() {
+		entries = append(entries, entry{at: r.lateAt, lines: []string{"the signed backfill receipt reached the evidence service"}})
 	}
 	for _, j := range r.view.Jobs {
 		if j.Result == nil {
@@ -106,9 +124,7 @@ func writeStory(w io.Writer, cfg Config, r RunResult) {
 			fmt.Fprintln(w, strings.TrimRight(stamp+l, " "))
 		}
 	}
-	if line := orderLine(r); line != "" {
-		fmt.Fprintf(w, "\n%s\n", line)
-	}
+	fmt.Fprintf(w, "\n%s\n%s\n", pageLine(r), ruleLine(r))
 	if r.Error != "" {
 		fmt.Fprintf(w, "\nThe run did not finish: %s\n", printable(r.Error))
 	}
@@ -122,18 +138,55 @@ func writeStory(w io.Writer, cfg Config, r RunResult) {
 	fmt.Fprintln(w)
 }
 
-// orderLine says whether the first page reached the gateway before the
-// first model call. It is empty when either one did not happen.
-func orderLine(r RunResult) string {
-	if r.pageAt.IsZero() || r.firstModelCall.IsZero() {
-		return ""
+// holdLines say what Watchman decided about the first page.
+func holdLines(ph watchman.PageHoldView) []string {
+	first := "page released: "
+	if ph.Outcome == watchman.OutcomeNoPage {
+		first = "page dropped: "
 	}
-	if r.PageBeforeModel {
-		return fmt.Sprintf("Page before model: the page reached the email stand-in %s before the first model call.",
-			r.firstModelCall.Sub(r.pageAt).Round(time.Millisecond))
+	lines := wrap(printable(watchman.PageHoldText(ph)), textWidth-len(first))
+	out := []string{first + lines[0]}
+	for _, l := range lines[1:] {
+		out = append(out, strings.Repeat(" ", len(first))+l)
 	}
-	return fmt.Sprintf("Page before model: no. The first model call came %s before the page reached the email stand-in.",
-		r.pageAt.Sub(r.firstModelCall).Round(time.Millisecond))
+	return out
+}
+
+// pageLine says how long the run took to page, or to explain the activity
+// without a page, against the triage deadline.
+func pageLine(r RunResult) string {
+	switch {
+	case r.Explained && !r.Paged:
+		return fmt.Sprintf("Page: none. Watchman explained the activity %s after the events.",
+			r.explainedAt.Sub(r.trafficIn).Round(time.Millisecond))
+	case r.Paged && r.PageCheck:
+		finding := ""
+		if r.PageFinding {
+			finding = ", with the checked finding"
+		}
+		return fmt.Sprintf("Page: the first page reached the email stand-in %s after the events, within the %s triage deadline%s.",
+			r.pageAt.Sub(r.trafficIn).Round(time.Millisecond), triageDeadline, finding)
+	case r.Paged:
+		return fmt.Sprintf("Page: late. The first page reached the email stand-in %s after the events, after the %s triage deadline.",
+			r.pageAt.Sub(r.trafficIn).Round(time.Millisecond), triageDeadline)
+	}
+	return "Page: none, and Watchman explained nothing. The run is wrong."
+}
+
+// ruleLine puts the fixed rule at detection and at the decision next to
+// what Watchman did, so a benefit from waiting alone counts for the rule.
+func ruleLine(r RunResult) string {
+	word := func(outcome string) string {
+		switch outcome {
+		case watchman.OutcomePage:
+			return "page"
+		case watchman.OutcomeNoPage:
+			return "no page"
+		}
+		return "unknown"
+	}
+	return fmt.Sprintf("Rule versus Watchman: a fixed rule at detection: %s; a fixed rule after the same wait: %s; Watchman: %s.",
+		word(r.RuleAtDetection), word(r.RuleAtDecision), word(r.Agent))
 }
 
 // caseFileLine says when the case-closed email arrived and what it carried.
@@ -154,14 +207,21 @@ func caseFileLine(r RunResult) string {
 		m.At.Sub(r.resolvedAt).Round(time.Millisecond), strings.Join(files, ", "))
 }
 
-func writeTraffic(w io.Writer, r RunResult) {
+func writeTraffic(w io.Writer, cfg Config, r RunResult) {
 	crawl := demo.PageCount(crawlPageSize) + crawlRetries
 	fmt.Fprintf(w, "Traffic for the minute %s UTC, sent through the real APIs with the real tokens:\n", r.minute.Format("15:04"))
 	fmt.Fprintf(w, "  sync job   %d requests from %s, listed in a signed scheduler receipt\n", syncRequests, homeRegion)
 	fmt.Fprintf(w, "  crawl      %d requests from %s: all %s records, %d pages read twice\n",
 		crawl, strings.Join(crawlRegions, ", "), count(demo.DatasetSize), crawlRetries)
-	if r.Scenario == Control {
+	switch {
+	case r.Scenario == Control:
 		fmt.Fprintf(w, "  backfill   a signed receipt approves all %d crawl requests\n", crawl)
+	case r.Scenario == LateReceipt:
+		fmt.Fprintf(w, "  backfill   a signed receipt approves all %d crawl requests, after Watchman recorded the investigator's\n"+
+			"             answer and %s after detection at the earliest\n", crawl, cmp.Or(cfg.lateDelay, lateReceiptDelay))
+	case r.Scenario == LateReceiptRulesOnly:
+		fmt.Fprintf(w, "  backfill   a signed receipt approves all %d crawl requests, after the fixed rule's check at detection\n"+
+			"             and %s after detection at the earliest\n", crawl, cmp.Or(cfg.lateDelay, lateReceiptDelay))
 	}
 	fmt.Fprintf(w, "  advisory   a fictional provider notice overlaps the minute\n\n")
 }
@@ -223,17 +283,27 @@ func writeRunLine(w io.Writer, r RunResult) {
 	switch {
 	case r.Error != "":
 		outcome = "FAILED: " + printable(r.Error)
-	case !r.PageBeforeModel:
-		outcome = "WRONG: a model call came before the page"
+	case !r.PageCheck && r.Explained:
+		outcome = "WRONG: a page went out for a checked explanation"
+	case !r.PageCheck:
+		outcome = "WRONG: no page within the triage deadline"
 	case !r.Correct:
 		outcome = "WRONG"
 	}
 	writer := "model"
-	if r.RuleBased() {
+	switch {
+	case r.RuleBased():
 		writer = "rule-based"
+	case r.Assessment == "":
+		writer = "no report"
 	}
-	fmt.Fprintf(w, "%-10s run %-3d %-27s %-12s %-11s page %5.1fs  update %5.1fs  case file %5.2fs  $%.4f  %s\n",
-		r.Scenario, r.Run, r.Assessment, r.State, writer, r.PageSeconds, r.UpdateSeconds, r.CaseFileSeconds, r.CostUSD, outcome)
+	timing := fmt.Sprintf("page      %5.1fs", r.PageSeconds)
+	if r.Explained {
+		timing = fmt.Sprintf("explained %5.1fs", r.ExplainedSeconds)
+	}
+	fmt.Fprintf(w, "%-23s run %-3d %-27s %-13s %-10s %s  rule %-7s/%-7s  case file %5.2fs  $%.4f  %s\n",
+		r.Scenario, r.Run, r.Assessment, r.State, writer, timing, r.RuleAtDetection, r.RuleAtDecision, r.CaseFileSeconds,
+		r.CostUSD, outcome)
 }
 
 // wrap breaks text into lines of at most width runes at spaces.

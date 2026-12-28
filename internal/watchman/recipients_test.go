@@ -341,7 +341,7 @@ func ofKind(ds []cases.Delivery, kind cases.DeliveryKind) []cases.Delivery {
 func (h *harness) restartWatchman() {
 	h.t.Helper()
 	store, err := cases.Open(ctx, h.dbPath, cases.Options{CaseIDStart: 42, Destination: "primary",
-		CaseLinkBase: h.cfg.Notifier.CaseLinkBase})
+		CaseLinkBase: h.cfg.Notifier.CaseLinkBase, TriageDeadline: time.Duration(h.cfg.Notifier.TriageDeadline)})
 	if err != nil {
 		h.t.Fatal(err)
 	}

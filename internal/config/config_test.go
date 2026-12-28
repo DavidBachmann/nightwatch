@@ -93,7 +93,8 @@ func TestParseDefaults(t *testing.T) {
 	n := cfg.Notifier
 	if cfg.CaseIDStart != 1 || time.Duration(cfg.Lateness) != 10*time.Second || n.Destination != "primary" ||
 		time.Duration(n.Timeout) != 30*time.Second || time.Duration(n.RetryBase) != 2*time.Second ||
-		time.Duration(n.RetryCap) != 60*time.Second || n.MaxAttempts != 10 || n.Export != "" {
+		time.Duration(n.RetryCap) != 60*time.Second || n.MaxAttempts != 10 || n.Export != "" ||
+		time.Duration(n.TriageDeadline) != 2*time.Minute || n.TriageMode != TriageModeAgent {
 		t.Errorf("defaults not applied: %+v", cfg)
 	}
 	if time.Duration(cfg.DispatchInterval) != time.Second || time.Duration(cfg.Investigator.Deadline) != 300*time.Second {
@@ -203,7 +204,7 @@ func TestParseRejects(t *testing.T) {
 					{"service": "s", "environment": "e", "integration_ref": "i", "credential_ref": "c"},
 					{"integration_ref": "i"}
 				],
-				"notifier": {"url": "ftp://x", "retry_base": "5s", "retry_cap": "1s", "max_attempts": 0}
+				"notifier": {"url": "ftp://x", "retry_base": "5s", "retry_cap": "1s", "max_attempts": 0, "triage_deadline": "0s", "triage_mode": "model"}
 			}`,
 			env: env(map[string]string{"T": "same-token"}),
 			want: []string{
@@ -221,6 +222,8 @@ func TestParseRejects(t *testing.T) {
 				"notifier.case_link_base is required",
 				"notifier.retry_cap must be between notifier.retry_base and 1h0m0s",
 				"notifier.max_attempts must be between 1 and 100",
+				"notifier.triage_deadline must be between 1s and 10m0s",
+				`notifier.triage_mode must be "agent" or "rules_only"`,
 				"wake_signing.key_id: wakesig: key ID must have 1 to 64 characters",
 				"wake_signing.private_key_env is required",
 			},
@@ -232,7 +235,7 @@ func TestParseRejects(t *testing.T) {
 				"sources": [{"name": "a", "token_env": "NIGHTWATCH_ACCESS_AUDIT_TOKEN", "kinds": ["heartbeat"]}],
 				"baselines": [{"service": "s", "environment": "e", "integration_ref": "i", "credential_ref": "c", "expected_per_minute": 1000001}],
 				"notifier": {"url": "http://localhost:9000", "token_env": "NIGHTWATCH_SPRITES_TOKEN", "case_link_base": "http://localhost/cases",
-					"retry_cap": "2h", "max_attempts": 101}
+					"retry_cap": "2h", "max_attempts": 101, "triage_deadline": "11m"}
 			}`,
 			env: demoEnv,
 			want: []string{
@@ -240,6 +243,7 @@ func TestParseRejects(t *testing.T) {
 				"baselines[0].expected_per_minute must be between 0 and 1000000",
 				"notifier.retry_cap must be between notifier.retry_base and 1h0m0s",
 				"notifier.max_attempts must be between 1 and 100",
+				"notifier.triage_deadline must be between 1s and 10m0s",
 			},
 		},
 		{

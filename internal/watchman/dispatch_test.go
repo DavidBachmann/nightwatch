@@ -32,11 +32,12 @@ func (h *harness) evaluateSpike() {
 	}
 }
 
-// openSpike evaluates the demo spike and sends the first page, so the job
-// of NW-42 may run.
+// openSpike evaluates the demo spike, lets the triage deadline pass and
+// sends the first page, so the job's result goes out as update 2.
 func (h *harness) openSpike() {
 	h.t.Helper()
 	h.evaluateSpike()
+	h.clock.Set(complete.Add(time.Duration(h.cfg.Notifier.TriageDeadline)))
 	h.w.deliverDue(ctx)
 }
 
@@ -126,8 +127,8 @@ func TestDispatchStoresResultAndQueuesUpdate(t *testing.T) {
 	if d.UpdateNo != 2 || d.Kind != cases.KindPage || d.Symptom != want || !d.ObservedAt.Equal(signalEnd) {
 		t.Errorf("update 2 = %+v, want the fixed symptom %q", d, want)
 	}
-	wantActions := []string{"incident.opened", "job.queued", "page.queued", "delivery.attempt", "delivery.result",
-		"job.claimed", "job.result", "incident.state", "page.queued"}
+	wantActions := []string{"incident.opened", "job.queued", "page.queued", "page.triage", "page.triage", "delivery.attempt",
+		"delivery.result", "job.claimed", "scheduler.check", "job.result", "scheduler.check", "incident.state", "page.queued"}
 	if got := actions(rec); !slices.Equal(got, wantActions) {
 		t.Errorf("audit = %v\nwant %v", got, wantActions)
 	}
@@ -561,11 +562,9 @@ func TestShutdownReleasesJob(t *testing.T) {
 	}
 }
 
-// The investigator wakes only after the first page has an outcome. While
-// the notifier holds the page, the job waits. When the notifier times out,
-// the page is uncertain and the job runs: a notifier outage must not stop
-// the case.
-func TestJobWaitsWhileFirstPageIsInFlight(t *testing.T) {
+// The investigator wakes while the first page is in flight: a job never
+// waits for a page, so a notifier outage never holds up the case.
+func TestJobRunsWhileFirstPageIsInFlight(t *testing.T) {
 	received := make(chan struct{}, 1)
 	h := newHarness(t, func(_ int, w http.ResponseWriter, r *http.Request) {
 		io.Copy(io.Discard, r.Body)
@@ -575,11 +574,7 @@ func TestJobWaitsWhileFirstPageIsInFlight(t *testing.T) {
 	h.evaluateSpike()
 	h.evidence.setRows(demoRows(false))
 	h.investigator.setRespond(answer(modelAnswer("reported", attackReport())))
-
-	h.dispatch()
-	if n := len(h.investigator.received()); n != 0 {
-		t.Fatalf("investigator calls = %d before the page was tried, want 0", n)
-	}
+	h.clock.Set(complete.Add(time.Duration(h.cfg.Notifier.TriageDeadline)))
 
 	done := make(chan struct{})
 	go func() {
@@ -592,22 +587,13 @@ func TestJobWaitsWhileFirstPageIsInFlight(t *testing.T) {
 		t.Fatal("the notifier was never called")
 	}
 	h.dispatch()
-	if n := len(h.investigator.received()); n != 0 {
-		t.Fatalf("investigator calls = %d while the page was in flight, want 0", n)
+	if j := h.record(42).Jobs[0]; len(h.investigator.received()) != 1 || j.Status != cases.JobDone {
+		t.Errorf("job = %+v after %d investigator calls, want done while the page was in flight", j, len(h.investigator.received()))
 	}
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("deliverDue did not return after the notifier timeout")
-	}
-
-	h.dispatch()
-	rec := h.record(42)
-	if d := rec.Deliveries[0]; d.Status != cases.DeliveryPending || !strings.Contains(d.LastError, "Client.Timeout") {
-		t.Errorf("first page = %+v, want pending as uncertain", d)
-	}
-	if j := rec.Jobs[0]; len(h.investigator.received()) != 1 || j.Status != cases.JobDone {
-		t.Errorf("job = %+v after %d investigator calls, want done after the uncertain page", j, len(h.investigator.received()))
 	}
 }
 
@@ -639,6 +625,8 @@ func TestHangingInvestigatorDoesNotBlockIntake(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the dispatcher never called the investigator")
 	}
+	// The triage deadline passes while the investigator hangs.
+	h.clock.Advance(time.Duration(h.cfg.Notifier.TriageDeadline))
 
 	// The investigator now holds a job and does not answer.
 	client := &http.Client{Timeout: 2 * time.Second}

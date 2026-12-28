@@ -126,7 +126,23 @@ type Notifier struct {
 	// empty for no export. The email needs the resend section of the
 	// notifier config, even when pages go to Slack.
 	Export string `json:"export"`
+	// TriageDeadline is how long the first page of a critical case waits
+	// for Watchman's check of the investigator's answer. The page goes out
+	// at the deadline when no checked answer has arrived.
+	TriageDeadline Duration `json:"triage_deadline"`
+	// TriageMode says who decides a page under the triage hold: "agent",
+	// the default, where Watchman checks the investigator's answer, or
+	// "rules_only", where Watchman's own scheduler check alone decides and
+	// no Expert runs. Rules-only is the baseline that the agent is
+	// compared with.
+	TriageMode string `json:"triage_mode"`
 }
+
+// The triage modes.
+const (
+	TriageModeAgent     = "agent"
+	TriageModeRulesOnly = "rules_only"
+)
 
 // ExportEmail is the only export destination the notifier offers: an email
 // through Resend with the case file attached.
@@ -229,6 +245,11 @@ const (
 	maxAttempts          = 100
 	// maxDeadline is the longest job the investigator runs.
 	maxDeadline = Duration(300 * time.Second)
+	// maxTriageDeadline bounds how long a critical page may wait for a
+	// checked answer.
+	maxTriageDeadline = Duration(10 * time.Minute)
+	// DefaultTriageDeadline is the triage deadline without a configured one.
+	DefaultTriageDeadline = Duration(2 * time.Minute)
 )
 
 // minOperatorToken keeps a short, guessable operator token out of a config.
@@ -358,11 +379,13 @@ func defaults() Config {
 		DeliverInterval:  Duration(time.Second),
 		DispatchInterval: Duration(time.Second),
 		Notifier: Notifier{
-			Destination: "primary",
-			Timeout:     Duration(30 * time.Second),
-			RetryBase:   Duration(2 * time.Second),
-			RetryCap:    Duration(60 * time.Second),
-			MaxAttempts: 10,
+			Destination:    "primary",
+			Timeout:        Duration(30 * time.Second),
+			RetryBase:      Duration(2 * time.Second),
+			RetryCap:       Duration(60 * time.Second),
+			MaxAttempts:    10,
+			TriageDeadline: DefaultTriageDeadline,
+			TriageMode:     TriageModeAgent,
 		},
 		Investigator: Investigator{Deadline: maxDeadline},
 		Evidence:     Evidence{URL: DefaultEvidenceURL, TokenEnv: DefaultEvidenceTokenEnv},
@@ -564,6 +587,12 @@ func (c Config) validate() []error {
 	}
 	if n.Export != "" && n.Export != ExportEmail {
 		add("notifier.export must be empty or %q", ExportEmail)
+	}
+	if n.TriageDeadline < Duration(time.Second) || n.TriageDeadline > maxTriageDeadline {
+		add("notifier.triage_deadline must be between 1s and %s", time.Duration(maxTriageDeadline))
+	}
+	if n.TriageMode != TriageModeAgent && n.TriageMode != TriageModeRulesOnly {
+		add("notifier.triage_mode must be %q or %q", TriageModeAgent, TriageModeRulesOnly)
 	}
 
 	inv := c.Investigator

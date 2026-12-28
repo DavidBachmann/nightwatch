@@ -109,6 +109,7 @@ func (s *service) handler() http.Handler {
 	mux.HandleFunc("POST /v1/scheduler/jobs", s.requireToken(callerScheduler, s.handleJobRecord))
 	mux.HandleFunc("POST /v1/gateway/records", s.requireToken(callerGateway, s.handleGatewayRecords))
 	mux.HandleFunc("POST /v1/cases/{case_id}/signals", s.requireToken(callerWatchman, s.handleSignal))
+	mux.HandleFunc("POST /v1/cases/{case_id}/request-check", s.requireToken(callerWatchman, s.handleRequestCheck))
 	mux.HandleFunc("POST /v1/advisories", s.requireToken(callerWatchman, s.handleAdvisory))
 	mux.HandleFunc("GET /v1/cases/{case_id}/evidence", s.requireToken(callerWatchman, s.handleEvidenceList))
 	mux.HandleFunc("GET /v1/cases/{case_id}/evidence/{evidence_id}", s.requireToken(callerWatchman, s.handleEvidenceGet))

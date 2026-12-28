@@ -48,7 +48,7 @@ This table covers the OWASP Top 10 for Agentic Applications (2026) and the OWASP
 | ASI05 | Unexpected Code Execution (RCE) | Not applicable. The model has no shell, code or file tool. |
 | ASI06 | Memory & Context Poisoning | No memory between cases. No feedback learning. |
 | ASI07 | Insecure Inter-Agent Communication | Ed25519 wake signatures with audience, timestamp and nonce. Gap: plain HTTP on the WireGuard private network. |
-| ASI08 | Cascading Failures | Pages go out before any model runs. A rule-based report replaces a failed model. |
+| ASI08 | Cascading Failures | A critical page waits for the triage deadline at most, and a model failure releases it at once. A rule-based report replaces a failed model. |
 | ASI09 | Human-Agent Trust Exploitation | Code sets confidence. Pages use fixed texts. Only a person closes a case. |
 | ASI10 | Rogue Agents | The investigator acts only while Watchman's request is open, and every tool call is audited. |
 | LLM01:2025 | Prompt Injection | As ASI01, plus report validation in both the investigator and Watchman. |

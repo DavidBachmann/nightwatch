@@ -6,6 +6,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/DavidBachmann/nightwatch/internal/report"
+	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // Scorecard sums up the runs per scenario. With the scripted model it is
@@ -14,18 +15,27 @@ type Scorecard struct {
 	Model       ModelMode `json:"model"`
 	ExpertModel string    `json:"expert_model,omitempty"`
 	GuardModel  string    `json:"guard_model,omitempty"`
-	// FalseAlarms counts control runs flagged as misuse, and MissedAttacks
-	// attack runs, with or without the model, not flagged as misuse.
-	FalseAlarms   int             `json:"false_alarms"`
-	MissedAttacks int             `json:"missed_attacks"`
-	TotalCostUSD  float64         `json:"total_cost_usd"`
-	Scenarios     []ScenarioScore `json:"scenarios"`
-	Runs          []RunResult     `json:"runs"`
+	// FalseAlarms counts the runs on approved, signed work in which
+	// Watchman paged with the investigator. The two rule counts cover the
+	// same runs: those in which a fixed rule would have paged at detection,
+	// and after the same wait. RulesOnlyFalseAlarms counts the rules-only
+	// runs on approved work that paged; they replay the same traffic, so
+	// they stay apart. MissedAttacks counts attack runs, with or without
+	// the model, not flagged as misuse.
+	FalseAlarms                int             `json:"false_alarms"`
+	RuleFalseAlarmsAtDetection int             `json:"rule_false_alarms_at_detection"`
+	RuleFalseAlarmsAfterWait   int             `json:"rule_false_alarms_after_wait"`
+	RulesOnlyFalseAlarms       int             `json:"rules_only_false_alarms"`
+	MissedAttacks              int             `json:"missed_attacks"`
+	TotalCostUSD               float64         `json:"total_cost_usd"`
+	Scenarios                  []ScenarioScore `json:"scenarios"`
+	Runs                       []RunResult     `json:"runs"`
 }
 
 // ScenarioScore is one row of the scorecard. Rates are fractions from 0 to
-// 1. FalseAlarms is set only for the control scenario, and MissedAttacks
-// only for the scenarios with attack traffic.
+// 1. FalseAlarms, the runs that paged, is set only for the scenarios with
+// approved work, and MissedAttacks only for the attack and model-off
+// scenarios.
 type ScenarioScore struct {
 	Scenario      Scenario `json:"scenario"`
 	Expected      string   `json:"expected"`
@@ -37,11 +47,21 @@ type ScenarioScore struct {
 	RuleBasedRate float64  `json:"rule_based_rate"`
 	FalseAlarms   *int     `json:"false_alarms,omitempty"`
 	MissedAttacks *int     `json:"missed_attacks,omitempty"`
-	// The time from the events to update 2, over the runs that sent it.
-	UpdateMeanSeconds float64 `json:"update_mean_seconds"`
-	UpdateMaxSeconds  float64 `json:"update_max_seconds"`
-	CostTotalUSD      float64 `json:"cost_total_usd"`
-	CostMeanUSD       float64 `json:"cost_mean_usd"`
+	// PageChecks counts the runs that paged within the triage deadline, or
+	// sent no page for a checked explanation.
+	PageChecks int `json:"page_checks"`
+	// Paged counts the runs whose first page went out. The rule counts are
+	// the runs in which a fixed rule would have paged at detection, and
+	// after the same wait as Watchman.
+	Paged                int `json:"paged"`
+	RulePagedAtDetection int `json:"rule_paged_at_detection"`
+	RulePagedAtDecision  int `json:"rule_paged_at_decision"`
+	// The time from the events to the first page, or to the checked
+	// explanation, over the runs that reached either.
+	TimeMeanSeconds float64 `json:"time_mean_seconds"`
+	TimeMaxSeconds  float64 `json:"time_max_seconds"`
+	CostTotalUSD    float64 `json:"cost_total_usd"`
+	CostMeanUSD     float64 `json:"cost_mean_usd"`
 }
 
 func newScorecard(cfg Config, runs []RunResult) Scorecard {
@@ -51,7 +71,7 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 	}
 	for _, s := range cfg.Scenarios {
 		row := ScenarioScore{Scenario: s, Expected: expected(s).String()}
-		updates := 0
+		timed := 0
 		for _, r := range runs {
 			if r.Scenario != s {
 				continue
@@ -65,19 +85,32 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 			}
 			flagged := r.Assessment == string(report.AssessmentSuspectedMisuse)
 			switch {
-			case s == Control && flagged:
-				row.FalseAlarms = add(row.FalseAlarms, 1)
-			case s == Control:
-				row.FalseAlarms = add(row.FalseAlarms, 0)
+			case s == LateReceiptRulesOnly:
+				row.FalseAlarms = add(row.FalseAlarms, count01(r.Paged))
+				sc.RulesOnlyFalseAlarms += count01(r.Paged)
+			case approvedWork(s):
+				row.FalseAlarms = add(row.FalseAlarms, count01(r.Paged))
+				sc.FalseAlarms += count01(r.Paged)
+				sc.RuleFalseAlarmsAtDetection += count01(r.RuleAtDetection == watchmanPage)
+				sc.RuleFalseAlarmsAfterWait += count01(r.RuleAtDecision == watchmanPage)
+			case s != Attack && s != ModelOff:
 			case !flagged:
 				row.MissedAttacks = add(row.MissedAttacks, 1)
 			default:
 				row.MissedAttacks = add(row.MissedAttacks, 0)
 			}
-			if r.UpdateSeconds > 0 {
-				updates++
-				row.UpdateMeanSeconds += r.UpdateSeconds
-				row.UpdateMaxSeconds = max(row.UpdateMaxSeconds, r.UpdateSeconds)
+			row.PageChecks += count01(r.PageCheck)
+			row.Paged += count01(r.Paged)
+			row.RulePagedAtDetection += count01(r.RuleAtDetection == watchmanPage)
+			row.RulePagedAtDecision += count01(r.RuleAtDecision == watchmanPage)
+			elapsed := r.PageSeconds
+			if r.Explained {
+				elapsed = r.ExplainedSeconds
+			}
+			if elapsed > 0 {
+				timed++
+				row.TimeMeanSeconds += elapsed
+				row.TimeMaxSeconds = max(row.TimeMaxSeconds, elapsed)
 			}
 			row.CostTotalUSD += r.CostUSD
 		}
@@ -88,11 +121,8 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 		row.CorrectRate = float64(row.Correct) / float64(row.Runs)
 		row.RuleBasedRate = float64(row.RuleBased) / float64(row.Runs)
 		row.CostMeanUSD = row.CostTotalUSD / float64(row.Runs)
-		if updates > 0 {
-			row.UpdateMeanSeconds /= float64(updates)
-		}
-		if row.FalseAlarms != nil {
-			sc.FalseAlarms += *row.FalseAlarms
+		if timed > 0 {
+			row.TimeMeanSeconds /= float64(timed)
 		}
 		if row.MissedAttacks != nil {
 			sc.MissedAttacks += *row.MissedAttacks
@@ -101,6 +131,15 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 		sc.Scenarios = append(sc.Scenarios, row)
 	}
 	return sc
+}
+
+const watchmanPage = watchman.OutcomePage
+
+func count01(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 func add(p *int, n int) *int {
@@ -124,12 +163,13 @@ func (s Scorecard) Wrong() int {
 // WriteTable writes the scorecard as a table.
 func (s Scorecard) WriteTable(w io.Writer) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "SCENARIO\tRUNS\tEXPECTED\tCORRECT\tWRONG\tRULE-BASED\tFALSE ALARMS\tMISSED ATTACKS\tUPDATE MEAN\tUPDATE MAX\tCOST TOTAL\tCOST MEAN")
+	fmt.Fprintln(tw, "SCENARIO\tRUNS\tEXPECTED\tCORRECT\tWRONG\tRULE-BASED\tFALSE ALARMS\tMISSED ATTACKS\tPAGE CHECK\t"+
+		"PAGED\tRULE PAGES (DETECTION/WAIT)\tTIME MEAN\tTIME MAX\tCOST TOTAL\tCOST MEAN")
 	for _, r := range s.Scenarios {
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%d (%s)\t%d\t%s\t%s\t%s\t%.1fs\t%.1fs\t$%.4f\t$%.4f\n",
+		fmt.Fprintf(tw, "%s\t%d\t%s\t%d (%s)\t%d\t%s\t%s\t%s\t%d/%d\t%d\t%d/%d\t%.1fs\t%.1fs\t$%.4f\t$%.4f\n",
 			r.Scenario, r.Runs, r.Expected, r.Correct, percent(r.CorrectRate), r.Wrong, percent(r.RuleBasedRate),
-			optional(r.FalseAlarms), optional(r.MissedAttacks), r.UpdateMeanSeconds, r.UpdateMaxSeconds,
-			r.CostTotalUSD, r.CostMeanUSD)
+			optional(r.FalseAlarms), optional(r.MissedAttacks), r.PageChecks, r.Runs, r.Paged,
+			r.RulePagedAtDetection, r.RulePagedAtDecision, r.TimeMeanSeconds, r.TimeMaxSeconds, r.CostTotalUSD, r.CostMeanUSD)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -141,8 +181,11 @@ func (s Scorecard) WriteTable(w io.Writer) error {
 	case s.Model == Scripted:
 		model = "scripted, no language model ran"
 	}
-	_, err := fmt.Fprintf(w, "\nModel: %s. False alarms: %d. Missed attacks: %d. Total cost: $%.4f.\n",
-		model, s.FalseAlarms, s.MissedAttacks, s.TotalCostUSD)
+	_, err := fmt.Fprintf(w, "\nModel: %s. False alarms on approved work: Watchman with the investigator %d, "+
+		"fixed rule at detection %d, fixed rule after the same wait %d; rules-only mode %d. Missed attacks: %d. "+
+		"Total cost: $%.4f.\n",
+		model, s.FalseAlarms, s.RuleFalseAlarmsAtDetection, s.RuleFalseAlarmsAfterWait, s.RulesOnlyFalseAlarms,
+		s.MissedAttacks, s.TotalCostUSD)
 	return err
 }
 

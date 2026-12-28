@@ -24,8 +24,9 @@ const evidenceKindTool = "tool"
 // instead. Watchman computes the confidence of the displayed report from
 // the same facts. An answer that Watchman could not check gets no
 // displayed report and no confidence, so none of its text reaches a view.
-// An error means the check was cut short by shutdown.
-func (w *Watchman) checkResult(ctx context.Context, c cases.JobClaim, signal report.Signal, res investigator.Result) (cases.JobOutcome, error) {
+// It also returns the facts of the check, or nil when Watchman could not
+// check the answer. An error means the check was cut short by shutdown.
+func (w *Watchman) checkResult(ctx context.Context, c cases.JobClaim, signal report.Signal, res investigator.Result) (cases.JobOutcome, *report.Facts, error) {
 	o := cases.JobOutcome{
 		Status: res.Status,
 		Report: marshalPresent(res.Report),
@@ -36,7 +37,7 @@ func (w *Watchman) checkResult(ctx context.Context, c cases.JobClaim, signal rep
 	rows, err := w.evidence.Evidence(ctx, c.CaseID())
 	if err != nil {
 		if ctx.Err() != nil {
-			return cases.JobOutcome{}, fmt.Errorf("fetch the evidence: %w", err)
+			return cases.JobOutcome{}, nil, fmt.Errorf("fetch the evidence: %w", err)
 		}
 		w.log.Warn("evidence service did not answer, so the investigator's answer stays unverified",
 			"case_id", c.CaseID(), "job_id", c.ID, "err", err)
@@ -46,7 +47,7 @@ func (w *Watchman) checkResult(ctx context.Context, c cases.JobClaim, signal rep
 		} else {
 			o.Symptom = reportSymptom("", "", o.State, o.Verification)
 		}
-		return o, nil
+		return o, nil, nil
 	}
 	facts := report.BuildFacts(signal, evidenceItems(rows))
 
@@ -58,7 +59,7 @@ func (w *Watchman) checkResult(ctx context.Context, c cases.JobClaim, signal rep
 			o.State = cases.StateReported
 		}
 		o.Symptom = triageSymptom(res.Triage.Decision, o.State, o.Verification)
-		return o, nil
+		return o, &facts, nil
 	}
 
 	shown := *res.Report
@@ -74,7 +75,7 @@ func (w *Watchman) checkResult(ctx context.Context, c cases.JobClaim, signal rep
 	o.Assessment = string(shown.Assessment)
 	o.Confidence, o.ConfidenceReasons = string(level), reasons
 	o.Symptom = reportSymptom(shown.Assessment, level, o.State, o.Verification)
-	return o, nil
+	return o, &facts, nil
 }
 
 // needsPerson reports the assessments that a person must act on, even when
@@ -85,10 +86,15 @@ func needsPerson(a report.Assessment) bool {
 
 // evidenceItems turns the rows of the operator projection into report
 // items. The window of each item is the effective window the evidence
-// service stored, which is the window the tool actually used.
+// service stored, which is the window the tool actually used. The rows of
+// Watchman's own scheduler checks stay out: the investigator never saw
+// them, so its report cannot rest on them.
 func evidenceItems(rows []client.OperatorEvidence) []report.EvidenceItem {
 	items := make([]report.EvidenceItem, 0, len(rows))
 	for _, r := range rows {
+		if ownCheckRow(r) {
+			continue
+		}
 		it := report.EvidenceItem{EvidenceID: r.EvidenceID, Status: r.Status, Coverage: r.Coverage, Data: r.Strict}
 		if r.Kind == evidenceKindTool {
 			it.Tool = r.Tool

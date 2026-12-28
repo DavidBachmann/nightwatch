@@ -8,7 +8,10 @@
 // tools answer with the source_not_configured gap, and without a gateway the
 // link tools do. It answers bounded tool calls from the investigator, who
 // presents a case grant, and it serves a fuller operator projection to
-// Watchman.
+// Watchman. Before Watchman drops a page, it sends the request refs of the
+// case's reads to the request check, and the service counts which of exactly
+// those requests have a response receipt and a signed job receipt. The
+// check's strict projection holds counts only.
 //
 // A signal may name the one request it is about: its private request ID
 // and operation. link_request ties that request, and no other, to a job and

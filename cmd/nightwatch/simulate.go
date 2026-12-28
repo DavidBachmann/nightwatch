@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
@@ -43,7 +44,7 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 		fmt.Fprint(stderr, simulateUsage)
 		fs.PrintDefaults()
 	}
-	scenario := fs.String("scenario", "all", "attack, control, model-off or all")
+	scenario := fs.String("scenario", "all", simulate.ScenarioNames()+" or all")
 	modelMode := fs.String("model", string(simulate.Scripted), "who plays the investigator's model: scripted, openrouter or anthropic")
 	expert := fs.String("expert-model", "", "expert model ID for a real provider (default from -investigator-config)")
 	guard := fs.String("guard-model", "", "guard model ID for a real provider (default from -investigator-config)")
@@ -66,12 +67,12 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 	}
 
 	cfg := simulate.Config{Model: simulate.ModelMode(*modelMode), Repeat: *repeat, OutDir: *outDir}
-	switch *scenario {
-	case "all":
-	case string(simulate.Attack), string(simulate.Control), string(simulate.ModelOff):
+	switch {
+	case *scenario == "all":
+	case slices.Contains(simulate.Scenarios(), simulate.Scenario(*scenario)):
 		cfg.Scenarios = []simulate.Scenario{simulate.Scenario(*scenario)}
 	default:
-		return fmt.Errorf("simulate: unknown scenario %q: use attack, control, model-off or all", *scenario)
+		return fmt.Errorf("simulate: unknown scenario %q: use %s or all", *scenario, simulate.ScenarioNames())
 	}
 	switch cfg.Model {
 	case simulate.Scripted:

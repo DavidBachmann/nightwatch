@@ -568,6 +568,10 @@ func (t tamperedEvidence) Signal(c context.Context, caseID string, s client.Sign
 	return t.inner.Signal(c, caseID, s)
 }
 
+func (t tamperedEvidence) CheckRequests(c context.Context, caseID string, rc client.RequestCheck) (client.RequestCheckResult, error) {
+	return t.inner.CheckRequests(c, caseID, rc)
+}
+
 func (t tamperedEvidence) Evidence(c context.Context, caseID string) ([]client.OperatorEvidence, error) {
 	rows, err := t.inner.Evidence(c, caseID)
 	if err != nil {
@@ -643,4 +647,26 @@ func (downEvidence) Signal(context.Context, string, client.Signal) (string, erro
 
 func (downEvidence) Evidence(context.Context, string) ([]client.OperatorEvidence, error) {
 	return nil, errors.New("connection refused")
+}
+
+func (downEvidence) CheckRequests(context.Context, string, client.RequestCheck) (client.RequestCheckResult, error) {
+	return client.RequestCheckResult{}, errors.New("connection refused")
+}
+
+// Watchman's own scheduler check rows sit between the investigator's rows.
+// accessItems must keep each item on its own row and never index past the
+// end.
+func TestAccessItemsSkipCheckRows(t *testing.T) {
+	rows := []client.OperatorEvidence{
+		{CaseID: "NW-50", EvidenceID: "E1", Kind: "signal", Status: "ok"},
+		{CaseID: "NW-50", EvidenceID: "E2", Kind: evidenceKindCheck, Status: "ok"},
+		{CaseID: "NW-50", EvidenceID: "E3", Kind: evidenceKindTool, Tool: report.ToolCompareActivity, Status: "ok", ErrorCode: "window_clamped"},
+	}
+	items := accessItems("NW-50", client.Signal{}, rows)
+	if len(items) != 2 {
+		t.Fatalf("items = %d, want 2 (the check row is not an item)", len(items))
+	}
+	if items[1].EvidenceID != "E3" || items[1].ErrorCode != "window_clamped" {
+		t.Errorf("item 2 = %s with code %q, want E3 with window_clamped", items[1].EvidenceID, items[1].ErrorCode)
+	}
 }

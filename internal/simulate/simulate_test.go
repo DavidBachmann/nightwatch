@@ -20,21 +20,23 @@ import (
 )
 
 // TestRun runs every scenario twice with the scripted model, end to end on
-// loopback, and checks each case, the scorecard and the outputs.
+// loopback, and checks each case, the scorecard and the outputs. The late
+// receipt waits for its event only, not for the 30-second delay, so no
+// check depends on how fast the run is.
 func TestRun(t *testing.T) {
 	if testing.Short() {
-		t.Skip("starts the whole system six times")
+		t.Skip("starts the whole system twelve times")
 	}
 	var out bytes.Buffer
 	dir := t.TempDir()
 	start := time.Now()
-	sc, err := Run(context.Background(), Config{Repeat: 2, Out: &out, OutDir: dir})
+	sc, err := Run(context.Background(), Config{Repeat: 2, Out: &out, OutDir: dir, lateDelay: time.Millisecond})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("six runs took %s", time.Since(start).Round(time.Millisecond))
-	if len(sc.Runs) != 6 {
-		t.Fatalf("runs = %d, want 6", len(sc.Runs))
+	t.Logf("twelve runs took %s", time.Since(start).Round(time.Millisecond))
+	if len(sc.Runs) != 12 {
+		t.Fatalf("runs = %d, want 12", len(sc.Runs))
 	}
 
 	for _, r := range sc.Runs {
@@ -42,15 +44,13 @@ func TestRun(t *testing.T) {
 			if r.Error != "" {
 				t.Fatalf("run failed: %s", r.Error)
 			}
-			if r.PageSeconds <= 0 || r.UpdateSeconds <= 0 {
-				t.Errorf("page at %.3fs, update 2 at %.3fs; both must arrive", r.PageSeconds, r.UpdateSeconds)
+			if !r.PageCheck {
+				t.Errorf("page check failed: paged %v after %.3fs, explained %v", r.Paged, r.PageSeconds, r.Explained)
 			}
-			// Every scenario pages, and Watchman holds the job until the page
-			// has an outcome, so the page reaches the gateway first.
-			if r.pageAt.IsZero() || r.firstModelCall.IsZero() || !r.pageAt.Before(r.firstModelCall) || !r.PageBeforeModel {
-				t.Errorf("first page at %v, first model call at %v; want both, the page first", r.pageAt, r.firstModelCall)
-			}
-			if r.CaseFileSeconds <= 0 || checkCaseFile(r.caseFile, r.CaseID) != nil {
+			switch {
+			case r.Explained && (r.State != "resolved" || r.CaseFileSeconds != 0):
+				t.Errorf("explained run: state %s, case file after %.3fs; want it resolved by Watchman with no email", r.State, r.CaseFileSeconds)
+			case !r.Explained && (r.CaseFileSeconds <= 0 || checkCaseFile(r.caseFile, r.CaseID) != nil):
 				t.Errorf("case-closed email after %.3fs: %+v", r.CaseFileSeconds, r.caseFile.Attachments)
 			}
 			if r.CostUSD != 0 {
@@ -65,11 +65,33 @@ func TestRun(t *testing.T) {
 					t.Errorf("distinct records = %v, want 84,291", r.DistinctRecords)
 				}
 			case Control:
-				checkOutcome(t, r, RunResult{Assessment: "attributed_to_approved_job", State: "reported", Source: "model",
+				checkOutcome(t, r, RunResult{Assessment: "attributed_to_approved_job", State: "resolved", Source: "model",
 					Recommendation: "review_provider_guidance", Matched: 859, Unmatched: 0, Coverage: "complete"})
+				if r.Paged || !r.Explained || r.ExplainedSeconds <= 0 || r.Agent != "no_page" {
+					t.Errorf("control: paged %v, explained %v after %.3fs; want no page and an explanation",
+						r.Paged, r.Explained, r.ExplainedSeconds)
+				}
 			case ModelOff:
 				checkOutcome(t, r, RunResult{Assessment: "suspected_misuse", State: "needs_human", Source: "deterministic",
 					Recommendation: "review_suspension_and_rotation", Matched: 12, Unmatched: 847, Coverage: "complete"})
+			case InvestigatorDown:
+				if r.Assessment != "" || !r.Paged || r.PageFinding || r.ModelCalls != 0 {
+					t.Errorf("investigator down: assessment %q, paged %v, finding %v; want the first page alone",
+						r.Assessment, r.Paged, r.PageFinding)
+				}
+			case LateReceipt, LateReceiptRulesOnly:
+				if r.lateAt.IsZero() {
+					t.Error("the late receipt was never sent")
+				}
+			}
+			if r.Scenario == LateReceiptRulesOnly && (r.Paged || !r.explainedAt.After(r.lateAt) || r.RuleAtDetection != "page" ||
+				r.RuleAtDecision != "no_page") {
+				t.Errorf("rules only: paged %v, explained at %v after the receipt at %v, rule %s then %s; want no page after the late receipt",
+					r.Paged, r.explainedAt, r.lateAt, r.RuleAtDetection, r.RuleAtDecision)
+			}
+			if r.Scenario == LateReceipt && r.view.PageHold != nil && r.view.PageHold.DecidedAt != nil &&
+				!r.lateAt.After(*r.view.PageHold.DecidedAt) {
+				t.Errorf("late receipt at %v, before the decision at %v", r.lateAt, *r.view.PageHold.DecidedAt)
 			}
 			if !r.Correct {
 				t.Error("run is not counted as correct")
@@ -81,15 +103,28 @@ func TestRun(t *testing.T) {
 	for _, row := range sc.Scenarios {
 		rows[row.Scenario] = row
 	}
-	for s, want := range map[Scenario]float64{Attack: 0, Control: 0, ModelOff: 1} {
+	for _, s := range Scenarios() {
+		want := 0.0
+		if s == ModelOff {
+			want = 1
+		}
 		row := rows[s]
-		if row.Runs != 2 || row.CorrectRate != 1 || row.RuleBasedRate != want {
-			t.Errorf("%s: runs %d, correct %.2f, rule-based %.2f; want 2 runs, 1.00 correct, %.2f rule-based",
-				s, row.Runs, row.CorrectRate, row.RuleBasedRate, want)
+		if row.Runs != 2 || row.CorrectRate != 1 || row.RuleBasedRate != want || row.PageChecks != 2 {
+			t.Errorf("%s: runs %d, correct %.2f, rule-based %.2f, page checks %d; want 2 runs, 1.00 correct, %.2f rule-based, 2 checks",
+				s, row.Runs, row.CorrectRate, row.RuleBasedRate, row.PageChecks, want)
 		}
 	}
-	if sc.FalseAlarms != 0 || sc.MissedAttacks != 0 || sc.Wrong() != 0 {
-		t.Errorf("false alarms %d, missed attacks %d, wrong %d; want none", sc.FalseAlarms, sc.MissedAttacks, sc.Wrong())
+	if l, r := rows[LateReceipt], rows[LateReceiptRulesOnly]; l.Paged != 2 || r.Paged != 0 || r.RulePagedAtDecision != 0 ||
+		r.RulePagedAtDetection != 2 {
+		t.Errorf("late receipt rows = %+v and %+v; want the agent to page and the waiting rule not to", l, r)
+	}
+	// The agent pages the late backfill twice; the rule that waits does
+	// not, so the rule wins that scenario.
+	if sc.FalseAlarms != 2 || sc.RuleFalseAlarmsAtDetection != 2 || sc.RuleFalseAlarmsAfterWait != 2 ||
+		sc.RulesOnlyFalseAlarms != 0 || sc.MissedAttacks != 0 || sc.Wrong() != 0 {
+		t.Errorf("false alarms %d, rule %d at detection and %d after the wait, rules-only %d, missed attacks %d, wrong %d; "+
+			"want 2, 2, 2, 0, 0, 0", sc.FalseAlarms, sc.RuleFalseAlarmsAtDetection, sc.RuleFalseAlarmsAfterWait,
+			sc.RulesOnlyFalseAlarms, sc.MissedAttacks, sc.Wrong())
 	}
 
 	raw, err := json.Marshal(sc)
@@ -109,55 +144,68 @@ func TestRun(t *testing.T) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		t.Fatalf("scorecard JSON does not parse: %v", err)
 	}
-	if parsed.Model != "scripted" || len(parsed.Scenarios) != 3 || len(parsed.Runs) != 6 {
+	if parsed.Model != "scripted" || len(parsed.Scenarios) != 6 || len(parsed.Runs) != 12 {
 		t.Errorf("scorecard JSON = model %q, %d scenarios, %d runs", parsed.Model, len(parsed.Scenarios), len(parsed.Runs))
 	}
 	if s := parsed.Scenarios[1]; s.Scenario != "control" || s.FalseAlarms == nil || *s.FalseAlarms != 0 {
 		t.Errorf("control row in JSON = %+v, want a false_alarms count of 0", s)
 	}
-	if run := parsed.Runs[0]; run["page_before_model"] != true || run["case_file_seconds"] == nil || run["page_seconds"] == nil {
-		t.Errorf("run in JSON = %v, want page_before_model, case_file_seconds and page_seconds", run)
+	if run := parsed.Runs[0]; run["page_check"] != true || run["rule_at_detection"] != "page" || run["rule_at_decision"] != "page" ||
+		run["case_file_seconds"] == nil || run["page_seconds"] == nil || run["explained_seconds"] == nil {
+		t.Errorf("run in JSON = %v, want the page check, both rule outcomes and the times", run)
 	}
 
 	var table bytes.Buffer
 	if err := sc.WriteTable(&table); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(table.String(), "no language model ran") || strings.Count(table.String(), "2 (100%)") != 3 {
+	if !strings.Contains(table.String(), "no language model ran") || strings.Count(table.String(), "2 (100%)") != 6 {
 		t.Errorf("table:\n%s", table.String())
 	}
-	if got := strings.Count(out.String(), " correct\n"); got != 6 {
-		t.Errorf("run lines say correct %d times, want 6:\n%s", got, out.String())
+	if got := strings.Count(out.String(), " correct\n"); got != 12 {
+		t.Errorf("run lines say correct %d times, want 12:\n%s", got, out.String())
 	}
 
 	files, err := filepath.Glob(filepath.Join(dir, "NW-42-*-run*.md"))
-	if err != nil || len(files) != 6 {
-		t.Fatalf("case files = %v, %v; want 6", files, err)
+	if err != nil || len(files) != 12 {
+		t.Fatalf("case files = %v, %v; want 12", files, err)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "NW-42-control-run1.md"))
 	if err != nil || !bytes.HasPrefix(b, []byte("# NW-42 Activity attributed to an approved job")) {
 		t.Errorf("control case file starts %.60q, %v", b, err)
 	}
-	if control := sc.Runs[2]; control.Scenario != Control || len(control.caseFile.Attachments) != 1 ||
-		!bytes.Equal(b, control.caseFile.Attachments[0].Content) {
-		t.Error("the control case file differs from the attachment of its case-closed email")
+	if !bytes.Contains(b, []byte("Explained by approved, signed work")) {
+		t.Error("the control case file does not say that Watchman explained the case")
 	}
 
 	var story bytes.Buffer
 	writeStory(&story, Config{Model: Scripted}, sc.Runs[0])
 	checkOrder(t, story.String(),
 		"No language model runs.",
-		"page sent by email (update 1)",
-		"Subject: NW-42",
 		"investigator woke",
 		"match_jobs",
 		"report by the scripted model",
-		"update 2 sent by email",
-		"Page before model: the page reached the email stand-in",
+		"page sent by email (update 1)",
+		"Subject: NW-42",
+		"Investigation finished: suspected misuse",
+		"Page: the first page reached the email stand-in",
+		"within the 2m0s triage deadline, with the checked finding.",
+		"Rule versus Watchman: a fixed rule at detection: page; a fixed rule after the same wait: page; Watchman: page.",
 		"Case view, as nightwatch inspect NW-42 shows it:",
 		"Suspected integration credential misuse",
 		"Case closed: the case-closed email arrived",
 		"with NW-42.md (",
+	)
+
+	story.Reset()
+	writeStory(&story, Config{Model: Scripted}, sc.Runs[10])
+	checkOrder(t, story.String(),
+		"late-receipt-rules-only",
+		"rules-only mode",
+		"the signed backfill receipt reached the evidence service",
+		"page dropped: Explained, no page sent",
+		"Page: none. Watchman explained the activity",
+		"a fixed rule at detection: page; a fixed rule after the same wait: no page; Watchman: no page.",
 	)
 }
 

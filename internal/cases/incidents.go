@@ -85,14 +85,23 @@ func response(sev detect.Severity) (state State, step Step, page bool) {
 // symptom is the fixed message text for a signal. It carries no event data.
 func symptom(s detect.Signal) string {
 	if s == detect.ReadSurge {
-		return "An integration exceeded its normal read volume. Investigation is running."
+		return signalText(s) + " Investigation is running."
 	}
-	return "An integration showed unusual activity. Triage is running."
+	return signalText(s) + " Triage is running."
+}
+
+// signalText is the fixed sentence that says what a signal saw.
+func signalText(s detect.Signal) string {
+	if s == detect.ReadSurge {
+		return "An integration exceeded its normal read volume."
+	}
+	return "An integration showed unusual activity."
 }
 
 // recordFiring opens an incident for the signal's fingerprint, or updates the
 // active one. Only a new incident queues a job and an initial page, so a
-// repeated firing never pages twice.
+// repeated firing never pages twice. The initial page of a critical case
+// waits under the triage hold, and its job runs at once.
 func (s *Store) recordFiring(ctx context.Context, tx *sql.Tx, windowID int64, w detect.Window, v Verdict, now time.Time) (Incident, bool, error) {
 	signal := v.Signal
 	fp := Fingerprint{Key: w.Key, Signal: signal}
@@ -165,7 +174,7 @@ func (s *Store) recordFiring(ctx context.Context, tx *sql.Tx, windowID int64, w 
 	}
 
 	if page {
-		if err := s.queueDelivery(ctx, tx, inc, queuedDelivery{
+		if err := s.queueTriagePage(ctx, tx, inc, queuedDelivery{
 			kind:        KindPage,
 			destination: s.opts.Destination,
 			severity:    inc.Severity,
