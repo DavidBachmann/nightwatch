@@ -59,7 +59,7 @@
 //
 // The tools:
 //
-//	nightwatch simulate [-scenario attack|control|model-off|all] [-repeat N] [-json]
+//	nightwatch simulate [-scenario NAME|variants|all] [-model scripted|off|openrouter|anthropic] [-repeat N] [-json]
 //	nightwatch doctor -role investigator|notifier|watchman|org
 //	nightwatch keys generate [-app NAME]
 //	nightwatch version

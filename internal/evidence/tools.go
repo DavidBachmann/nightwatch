@@ -68,6 +68,8 @@ func lookupTool(name string) (toolFunc, bool) {
 		return runLinkRequest, true
 	case "job_activity":
 		return runJobActivity, true
+	case "ownership_history":
+		return runOwnershipHistory, true
 	}
 	return nil, false
 }

@@ -67,7 +67,7 @@ func grantTools(recipe string) []string {
 	case investigator.RecipeTriage:
 		return []string{report.ToolCompareActivity, report.ToolMatchJobs}
 	case investigator.RecipeAccess:
-		return []string{report.ToolLinkRequest, report.ToolJobActivity, report.ToolCompareActivity, report.ToolIdentityHistory}
+		return []string{report.ToolLinkRequest, report.ToolJobActivity, report.ToolCompareActivity, report.ToolOwnershipHistory}
 	}
 	return []string{report.ToolIdentityHistory, report.ToolCompareActivity, report.ToolGetDeployment,
 		report.ToolMatchJobs, report.ToolSummarizeExposure, report.ToolCheckAdvisory}

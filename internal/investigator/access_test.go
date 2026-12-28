@@ -1,6 +1,7 @@
 package investigator
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -32,7 +33,12 @@ const (
 	accessCredential = "cred-thumb"
 )
 
-var accessTools = []string{toolLinkRequest, toolJobActivity, toolCompareActivity, toolIdentityHistory}
+var accessTools = []string{toolLinkRequest, toolJobActivity, toolCompareActivity, toolOwnershipHistory}
+
+const changesToken = "changes-token-0123456789"
+
+// changesKey signs the change records of the tests.
+var changesKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
 
 // story picks a variant of the thumbnail worker's case.
 type story int
@@ -127,8 +133,10 @@ func startAccessEvidence(t *testing.T, tag string) string {
 		ReceiptSources: []evidence.ReceiptSource{{Name: "guest-api", TokenEnv: "RECEIPT_TOKEN", Token: receiptToken}},
 		Scheduler: evidence.Scheduler{TokenEnv: "SCHED_TOKEN", PublicKeyEnv: "SCHED_KEY", Token: schedToken,
 			PublicKey: base64.StdEncoding.EncodeToString(schedulerKey.Public().(ed25519.PublicKey))},
-		Installation:     tag + "nw-demo",
-		Gateway:          evidence.Gateway{TokenEnv: "GATEWAY_TOKEN", Token: gatewayToken},
+		Installation: tag + "nw-demo",
+		Gateway:      evidence.Gateway{TokenEnv: "GATEWAY_TOKEN", Token: gatewayToken},
+		Changes: evidence.Changes{TokenEnv: "CHANGES_TOKEN", PublicKeyEnv: "CHANGES_KEY", Token: changesToken,
+			PublicKey: base64.StdEncoding.EncodeToString(changesKey.Public().(ed25519.PublicKey))},
 		GrantCallBudget:  20,
 		MaxGrantLifetime: evidence.Duration(time.Hour),
 		WatchmanTokenEnv: "WATCHMAN_TOKEN",
@@ -252,11 +260,57 @@ type branchingModel struct {
 	turns    [][]model.ToolCall
 }
 
-// seenResult is what the model read in one tool result.
+// seenResult is what the model read in one tool result, with the arguments
+// of its call.
 type seenResult struct {
 	tool string
+	args json.RawMessage
 	env  envelopeView
 	data json.RawMessage
+}
+
+// seenFacts decides what the results establish, with the rules that the
+// investigator applies. A clamped window is not the window the tool used.
+func seenFacts(signal Signal, seen []seenResult) report.AccessFacts {
+	var items []report.EvidenceItem
+	for _, r := range seen {
+		if r.tool == toolSubmitAccessReport {
+			continue
+		}
+		it := report.EvidenceItem{EvidenceID: r.env.EvidenceID, Tool: r.tool, Status: r.env.Status, Coverage: r.env.Coverage,
+			ErrorCode: r.env.ErrorCode, Data: r.data}
+		var w windowArgs
+		if json.Unmarshal(r.args, &w) == nil && !slices.Contains(r.env.Gaps, "window_clamped") {
+			it.WindowStart, it.WindowEnd = w.WindowStart, w.WindowEnd
+		}
+		items = append(items, it)
+	}
+	return report.BuildAccessFacts(report.Signal{EvidenceID: signal.EvidenceID, IntegrationRef: signal.IntegrationRef,
+		WindowStart: signal.WindowStart, WindowEnd: signal.WindowEnd, ObservedRequests: signal.ObservedRequests,
+		ExpectedRequests: signal.ExpectedRequests, RegionsObserved: signal.RegionsObserved, RegionsExpected: signal.RegionsExpected}, items)
+}
+
+// readSeen pairs each tool call of a request with its result.
+func readSeen(req model.Request) []seenResult {
+	calls := map[string]model.ToolCall{}
+	var seen []seenResult
+	for _, msg := range req.Messages {
+		for _, p := range msg.Parts {
+			switch v := p.(type) {
+			case model.ToolCall:
+				calls[v.ID] = v
+			case model.ToolResult:
+				var r struct {
+					envelopeView
+					Data json.RawMessage `json:"data"`
+				}
+				if c := calls[v.CallID]; json.Unmarshal(v.Content, &r) == nil {
+					seen = append(seen, seenResult{tool: c.Name, args: c.Arguments, env: r.envelopeView, data: r.Data})
+				}
+			}
+		}
+	}
+	return seen
 }
 
 func (m *branchingModel) Complete(_ context.Context, req model.Request) (model.Response, error) {
@@ -264,25 +318,7 @@ func (m *branchingModel) Complete(_ context.Context, req model.Request) (model.R
 	if err != nil {
 		return model.Response{}, err
 	}
-	names := map[string]string{}
-	var seen []seenResult
-	for _, msg := range req.Messages {
-		for _, p := range msg.Parts {
-			switch v := p.(type) {
-			case model.ToolCall:
-				names[v.ID] = v.Name
-			case model.ToolResult:
-				var r struct {
-					envelopeView
-					Data json.RawMessage `json:"data"`
-				}
-				if json.Unmarshal(v.Content, &r) == nil {
-					seen = append(seen, seenResult{tool: names[v.CallID], env: r.envelopeView, data: r.Data})
-				}
-			}
-		}
-	}
-	calls := m.next(seen)
+	calls := m.next(readSeen(req))
 
 	m.mu.Lock()
 	m.requests = append(m.requests, string(raw))
@@ -406,6 +442,7 @@ func (m *branchingModel) submission(seen []seenResult) accessSubmission {
 		s.RecommendedAction = report.Action{Type: report.ActionInvestigateCredentialUse, Rationale: "No job explains the read.",
 			Impact: "An investigation changes nothing by itself.", Evidence: actionEvidence}
 	}
+	s.Focus = seenFacts(m.signal, seen).Focus()
 	return s
 }
 

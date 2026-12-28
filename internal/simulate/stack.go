@@ -40,6 +40,8 @@ const (
 	envScheduler        = "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN"
 	envSchedulerPublic  = "NIGHTWATCH_SCHEDULER_PUBLIC_KEY"
 	envGateway          = "NIGHTWATCH_EVIDENCE_GATEWAY_TOKEN"
+	envChanges          = "NIGHTWATCH_EVIDENCE_CHANGES_TOKEN"
+	envChangesPublic    = "NIGHTWATCH_CHANGES_PUBLIC_KEY"
 )
 
 const (
@@ -64,11 +66,14 @@ type secrets struct {
 	receipts         string
 	scheduler        string
 	gateway          string
+	changes          string
 	operator         string
 	sprites          string
 	grantKey         string
 	schedulerKey     ed25519.PrivateKey
-	wakeKey          ed25519.PrivateKey
+	// changesKey signs change records. It is apart from the scheduler key.
+	changesKey ed25519.PrivateKey
+	wakeKey    ed25519.PrivateKey
 }
 
 func newSecrets() (secrets, error) {
@@ -79,6 +84,7 @@ func newSecrets() (secrets, error) {
 		receipts:         token(),
 		scheduler:        token(),
 		gateway:          token(),
+		changes:          token(),
 		operator:         token(),
 		sprites:          token(),
 		grantKey:         base64.StdEncoding.EncodeToString(randomBytes(32)),
@@ -86,6 +92,9 @@ func newSecrets() (secrets, error) {
 	var err error
 	if _, s.schedulerKey, err = ed25519.GenerateKey(rand.Reader); err != nil {
 		return secrets{}, fmt.Errorf("generate the scheduler key: %w", err)
+	}
+	if _, s.changesKey, err = ed25519.GenerateKey(rand.Reader); err != nil {
+		return secrets{}, fmt.Errorf("generate the change source key: %w", err)
 	}
 	if _, s.wakeKey, err = ed25519.GenerateKey(rand.Reader); err != nil {
 		return secrets{}, fmt.Errorf("generate the wake signing key: %w", err)
@@ -112,6 +121,11 @@ type stackOptions struct {
 	investigatorDown bool
 	// rulesOnly puts Watchman in rules-only mode.
 	rulesOnly bool
+	// workerRegions is the worker credential's baseline on the evidence
+	// service. Nil means the home region.
+	workerRegions []string
+	// changes connects the change source to the evidence service.
+	changes bool
 }
 
 // stack is one installation on loopback: the evidence service, Watchman,
@@ -191,7 +205,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 			CredentialRef: credentialRef, ExpectedPerMinute: baselinePerMin,
 			ExpectedRegions: []string{homeRegion}, DatasetScope: datasetScope,
 		}, {
-			CredentialRef: workerCredential, ExpectedPerMinute: workerPerMin, ExpectedRegions: []string{homeRegion}, DatasetScope: workerScope,
+			CredentialRef: workerCredential, ExpectedPerMinute: workerPerMin, ExpectedRegions: workerRegions(o), DatasetScope: workerScope,
 		}},
 		Installation:   installationName,
 		Gateway:        evidence.Gateway{TokenEnv: envGateway, Token: sec.gateway},
@@ -206,6 +220,10 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		GrantKeyEnv:      envGrantKey,
 		WatchmanToken:    sec.evidenceWatchman,
 		GrantKey:         sec.grantKey,
+	}
+	if o.changes {
+		evidenceCfg.Changes = evidence.Changes{TokenEnv: envChanges, PublicKeyEnv: envChangesPublic, Token: sec.changes,
+			PublicKey: base64.StdEncoding.EncodeToString(sec.changesKey.Public().(ed25519.PublicKey))}
 	}
 	watchmanCfg, err := loadWatchmanConfig(dir, config.Config{
 		ListenAddr:       intakeLn.Addr().String(),
@@ -305,6 +323,14 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		}
 	}
 	return st, nil
+}
+
+// workerRegions is the worker credential's baseline on the evidence service.
+func workerRegions(o stackOptions) []string {
+	if o.workerRegions == nil {
+		return []string{homeRegion}
+	}
+	return o.workerRegions
 }
 
 // listenLoopback opens n listeners on free loopback ports.

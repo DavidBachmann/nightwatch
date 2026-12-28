@@ -17,6 +17,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/model"
+	"github.com/DavidBachmann/nightwatch/internal/receipt"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
@@ -57,13 +58,25 @@ func Scenarios() []Scenario {
 	return []Scenario{Attack, Control, ModelOff, InvestigatorDown, LateReceipt, LateReceiptRulesOnly, UploadWorker, UploadWorkerUnlinked}
 }
 
-// ScenarioNames lists the scenario names for a usage text.
+// ScenarioNames lists the scenario names for a usage text, the
+// experiment's variants last.
 func ScenarioNames() string {
-	names := make([]string, 0, len(Scenarios()))
-	for _, s := range Scenarios() {
+	var names []string
+	for _, s := range knownScenarios() {
 		names = append(names, string(s))
 	}
 	return strings.Join(names, ", ")
+}
+
+// knownScenarios lists every scenario that a run accepts.
+func knownScenarios() []Scenario {
+	out := Scenarios()
+	for _, s := range Variants() {
+		if !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // The triage deadline of every run, and how long after detection the late
@@ -99,6 +112,9 @@ const (
 	// OpenRouter and Anthropic call that provider directly with an API key.
 	OpenRouter ModelMode = "openrouter"
 	Anthropic  ModelMode = "anthropic"
+	// Off switches the model off, so the rule-based fallback answers every
+	// access case. It runs only the access scenarios.
+	Off ModelMode = "off"
 )
 
 // Job deadlines and the time a run may take to finish its case.
@@ -111,7 +127,8 @@ const (
 
 // Config configures Run.
 type Config struct {
-	// Scenarios run in this order. Empty means every scenario.
+	// Scenarios run in this order. Empty means every scenario, or every
+	// variant of the handover experiment with the Off model.
 	Scenarios []Scenario
 	// Repeat runs each scenario this many times. Zero means once.
 	Repeat int
@@ -147,12 +164,21 @@ func (c Config) realModel() bool { return c.Model == OpenRouter || c.Model == An
 
 // withDefaults fills empty settings and checks the rest.
 func (c Config) withDefaults() (Config, error) {
+	if c.Model == "" {
+		c.Model = Scripted
+	}
 	if len(c.Scenarios) == 0 {
 		c.Scenarios = Scenarios()
+		if c.Model == Off {
+			c.Scenarios = Variants()
+		}
 	}
 	for _, s := range c.Scenarios {
-		if !slices.Contains(Scenarios(), s) {
+		if !slices.Contains(knownScenarios(), s) {
 			return c, fmt.Errorf("unknown scenario %q: use %s", s, ScenarioNames())
+		}
+		if c.Model == Off && !accessScenario(s) {
+			return c, fmt.Errorf("the off model runs only the access scenarios, not %q", s)
 		}
 	}
 	if c.lateDelay == 0 {
@@ -164,11 +190,8 @@ func (c Config) withDefaults() (Config, error) {
 	if c.Repeat < 0 {
 		return c, errors.New("repeat must be at least 1")
 	}
-	if c.Model == "" {
-		c.Model = Scripted
-	}
 	switch c.Model {
-	case Scripted:
+	case Scripted, Off:
 	case OpenRouter, Anthropic:
 		if c.APIKey == "" {
 			return c, fmt.Errorf("the %s model needs an API key", c.Model)
@@ -182,7 +205,7 @@ func (c Config) withDefaults() (Config, error) {
 			}
 		}
 	default:
-		return c, fmt.Errorf("unknown model %q: use scripted, openrouter or anthropic", c.Model)
+		return c, fmt.Errorf("unknown model %q: use scripted, off, openrouter or anthropic", c.Model)
 	}
 	if c.CostCapUSD == 0 {
 		c.CostCapUSD = investigator.DefaultCostCapUSD
@@ -256,10 +279,24 @@ type RunResult struct {
 	LinkCheck       string   `json:"link_check,omitempty"`
 	MissingEvidence []string `json:"missing_evidence,omitempty"`
 	PageText        string   `json:"page_text,omitempty"`
-	ModelCalls      int      `json:"model_calls"`
-	ToolCalls       int      `json:"tool_calls"`
-	CostUSD         float64  `json:"cost_usd"`
-	Correct         bool     `json:"correct"`
+	// Variant is the run's name in the handover experiment, such as V1.
+	// Focus, ReviewMinutes, Settled, OwnerRef and SkipOwnerRef come from the
+	// focus of the report that operators see, which Watchman checked.
+	// WastedCalls counts the evidence calls that no checked part of that
+	// report uses, and RepeatedRefusals the refused calls that repeat an
+	// earlier refusal of the same tool.
+	Variant          string   `json:"variant,omitempty"`
+	Focus            string   `json:"focus,omitempty"`
+	ReviewMinutes    int      `json:"review_minutes,omitempty"`
+	Settled          []string `json:"settled,omitempty"`
+	OwnerRef         string   `json:"owner_ref,omitempty"`
+	SkipOwnerRef     string   `json:"skip_owner_ref,omitempty"`
+	WastedCalls      int      `json:"wasted_calls"`
+	RepeatedRefusals int      `json:"repeated_refusals"`
+	ModelCalls       int      `json:"model_calls"`
+	ToolCalls        int      `json:"tool_calls"`
+	CostUSD          float64  `json:"cost_usd"`
+	Correct          bool     `json:"correct"`
 	// Error says why the run did not finish.
 	Error string `json:"error,omitempty"`
 
@@ -294,13 +331,28 @@ type expectation struct {
 	ruleAtDetection string
 	ruleAtDecision  string
 	// For an access case: the evidence calls in order, the link status of
-	// Watchman's own link check, and a text that the first page holds.
-	calls     []string
-	linkCheck string
-	pageText  string
+	// Watchman's own link check, a text that the first page holds, the
+	// recommendation and the checked focus. checkCalls is false for a real
+	// model, which may choose other calls: its outcome counts, not its path.
+	calls          []string
+	checkCalls     bool
+	linkCheck      string
+	pageText       string
+	recommendation report.ActionType
+	focus          accessOutcome
 }
 
-func expected(s Scenario) expectation {
+func expected(s Scenario, mode ModelMode) expectation {
+	if v, ok := lookupVariant(s); ok {
+		o := v.outcome(mode)
+		action := report.ActionInvestigateCredentialUse
+		if v.assessment == report.AssessmentLinkedAccess {
+			action = report.ActionReviewJobAccess
+		}
+		return expectation{assessment: v.assessment, state: "needs_human", ruleBased: mode == Off, page: true, finding: true,
+			calls: o.calls, checkCalls: mode == Scripted || mode == Off, linkCheck: v.linkCheck, pageText: v.pageText,
+			recommendation: action, focus: o}
+	}
 	page, noPage := watchman.OutcomePage, watchman.OutcomeNoPage
 	misuse := expectation{assessment: report.AssessmentSuspectedMisuse, state: "needs_human", page: true, finding: true,
 		ruleAtDetection: page, ruleAtDecision: page}
@@ -319,12 +371,6 @@ func expected(s Scenario) expectation {
 			ruleAtDetection: page, ruleAtDecision: page}
 	case LateReceiptRulesOnly:
 		return expectation{state: "resolved", ruleAtDetection: page, ruleAtDecision: noPage}
-	case UploadWorker:
-		return expectation{assessment: report.AssessmentLinkedAccess, state: "needs_human", page: true, finding: true,
-			calls: []string{report.ToolLinkRequest, report.ToolJobActivity}, linkCheck: report.LinkLinked, pageText: "linked to a job"}
-	case UploadWorkerUnlinked:
-		return expectation{assessment: report.AssessmentUnlinkedAccess, state: "needs_human", page: true, finding: true,
-			calls: []string{report.ToolLinkRequest, report.ToolCompareActivity}, pageText: "Missing evidence: " + report.LinkMissing}
 	}
 	return misuse
 }
@@ -352,14 +398,24 @@ func (e expectation) String() string {
 	default:
 		s += ", no page"
 	}
+	if f := e.focus; f.focus != "" {
+		s += fmt.Sprintf(", focus %s for %d minutes", f.focus, f.reviewMinutes)
+	}
 	return s
 }
 
 func (e expectation) met(r RunResult) bool {
-	return r.Error == "" && r.PageCheck && r.Assessment == string(e.assessment) && r.State == e.state &&
+	ok := r.Error == "" && r.PageCheck && r.Assessment == string(e.assessment) && r.State == e.state &&
 		r.RuleBased() == e.ruleBased && r.Paged == e.page && r.PageFinding == e.finding &&
 		r.RuleAtDetection == e.ruleAtDetection && r.RuleAtDecision == e.ruleAtDecision &&
-		slices.Equal(r.AccessCalls, e.calls) && r.LinkCheck == e.linkCheck && strings.Contains(r.PageText, e.pageText)
+		r.LinkCheck == e.linkCheck && strings.Contains(r.PageText, e.pageText)
+	if e.focus.focus == "" {
+		return ok && slices.Equal(r.AccessCalls, e.calls)
+	}
+	f := e.focus
+	return ok && (!e.checkCalls || slices.Equal(r.AccessCalls, e.calls)) && r.Recommendation == string(e.recommendation) &&
+		r.Verification == "verified" && r.Focus == string(f.focus) && r.ReviewMinutes == f.reviewMinutes &&
+		slices.Equal(r.Settled, f.settled) && r.OwnerRef == f.owner && r.SkipOwnerRef == f.skip
 }
 
 // Run runs each scenario cfg.Repeat times, each time on a fresh
@@ -408,13 +464,17 @@ func Run(ctx context.Context, cfg Config) (Scorecard, error) {
 // runOnce runs one scenario on a fresh installation.
 func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario, n int) (res RunResult) {
 	res = RunResult{Scenario: s, Run: n}
-	defer func() { res.Correct = expected(s).met(res) }()
+	defer func() { res.Correct = expected(s, cfg.Model).met(res) }()
 
 	opts := stackOptions{costCap: cfg.CostCapUSD, deadline: scriptedDeadline, log: cfg.Log.With("scenario", string(s), "run", n),
 		investigatorDown: s == InvestigatorDown, rulesOnly: s == LateReceiptRulesOnly}
+	variant, access := lookupVariant(s)
+	res.Variant = variant.id
+	opts.workerRegions, opts.changes = variant.evidenceRegions, variant.history
+	historyReady := make(chan struct{})
 	timeout := scriptedTimeout
 	switch {
-	case !UsesModel(s):
+	case !UsesModel(s) || cfg.Model == Off:
 		opts.provider = offline{}
 		opts.models = standInModels(offlineModelID)
 	case cfg.realModel():
@@ -424,7 +484,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		}
 		opts.deadline, timeout = realDeadline, realTimeout
 	default:
-		opts.provider = scripted{}
+		opts.provider = scripted{historyReady: historyReady}
 		opts.models = standInModels(scriptedModelID)
 	}
 	if lateReceipt(s) {
@@ -451,9 +511,13 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	// window closes at once.
 	res.minute = time.Now().UTC().Add(-3 * time.Minute).Truncate(time.Minute)
 	t := newTraffic(res.minute)
+	var lateChanges []receipt.Envelope
 	send := func() error { return st.send(ctx, t, s == Control) }
-	if accessScenario(s) {
-		send = func() error { return st.sendAccess(ctx, res.minute, s == UploadWorker) }
+	if access {
+		send = func() (err error) {
+			lateChanges, err = st.sendAccess(ctx, res.minute, variant)
+			return err
+		}
 	}
 	if err := send(); err != nil {
 		res.Error = err.Error()
@@ -463,18 +527,21 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	res.trafficIn = time.Now()
 	go func() {
 		defer close(lateDone)
-		if lateReceipt(s) {
+		switch {
+		case lateReceipt(s):
 			st.sendLateBackfill(runCtx, t, cfg.lateDelay, lateReady(s), late)
+		case len(lateChanges) > 0:
+			st.sendLateChanges(runCtx, lateChanges, historyReady)
 		}
 	}()
 	v, err := st.waitForCase(ctx, timeout, func(v watchman.CaseView) bool {
 		if lateReceipt(s) && len(late) == 0 {
 			return false
 		}
-		if accessScenario(s) {
+		if access {
 			return accessFinished(v)
 		}
-		return finished(v, expected(s))
+		return finished(v, expected(s, cfg.Model))
 	})
 	if err != nil {
 		res.Error = err.Error()
@@ -483,7 +550,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		res.lateAt = <-late
 	}
 	res.fill(v, st.gateway.emails())
-	if accessScenario(s) {
+	if access {
 		res.fillAccess(v)
 	}
 	// Watchman resolves an explained case itself and sends no email, so

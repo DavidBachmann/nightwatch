@@ -18,6 +18,7 @@ const (
 	toolCheckAdvisory     = report.ToolCheckAdvisory
 	toolLinkRequest       = report.ToolLinkRequest
 	toolJobActivity       = report.ToolJobActivity
+	toolOwnershipHistory  = report.ToolOwnershipHistory
 )
 
 // The terminal tools, which end a job instead of calling the evidence

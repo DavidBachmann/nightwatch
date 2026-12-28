@@ -20,6 +20,12 @@ const (
 )
 
 func scenarioTitle(s Scenario) string {
+	if v, ok := lookupVariant(s); ok {
+		if v.id != "" {
+			return v.id + ": " + v.title
+		}
+		return v.title
+	}
 	switch s {
 	case Control:
 		return "the same crawl as an approved backfill"
@@ -31,10 +37,6 @@ func scenarioTitle(s Scenario) string {
 		return "the approved backfill, with its receipt late"
 	case LateReceiptRulesOnly:
 		return "the late backfill receipt, with the fixed rule alone"
-	case UploadWorker:
-		return "what did the upload worker do? one guest read, linked to upload 2"
-	case UploadWorkerUnlinked:
-		return "the same guest read, without the gateway record"
 	}
 	return "a crawl that no approved job explains"
 }
@@ -49,9 +51,14 @@ func modelLine(cfg Config, s Scenario) string {
 		return "Model: not reached. The investigator Sprite does not wake."
 	case s == LateReceiptRulesOnly:
 		return "Model: none. Watchman runs in rules-only mode: its own scheduler check alone decides the page."
+	case cfg.Model == Off:
+		return "Model: off. Every model call fails, so the shipped rule-based fallback gathers the evidence and writes the report."
 	case cfg.realModel():
 		return fmt.Sprintf("Model: %s, expert %s, guard %s. The investigator sends strict-projection evidence to the provider.",
 			cfg.Model, cfg.ExpertModel, cfg.GuardModel)
+	}
+	if accessScenario(s) {
+		return "Model: scripted. The owner's flowchart plays the investigator's model. No language model runs."
 	}
 	return "Model: scripted. Fixed rules play the investigator's model. No language model runs."
 }

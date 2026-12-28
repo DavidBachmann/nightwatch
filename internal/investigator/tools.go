@@ -43,7 +43,13 @@ func lookupEvidenceTool(name string) (evidenceTool, bool) {
 		}, true
 	case toolCompareActivity:
 		return evidenceTool{
-			description: "Observed and expected request counts and regions of the case credential in a window. New regions appear as opaque refs such as R1.",
+			description: "Observed and expected request counts and regions of the case credential in a window. New regions appear as opaque refs such as R1. first_new_region_at is the first request in the window from a region outside the baseline, or null.",
+			schema:      windowSchema,
+			parseArgs:   parseWindowArgs,
+		}, true
+	case toolOwnershipHistory:
+		return evidenceTool{
+			description: "Approved handovers of the case credential in a window, from signed change records: each handover's time and its owners as opaque refs such as H1 and P1. The coverage says whether the change source has signed every change up to the window end: complete, partial or none.",
 			schema:      windowSchema,
 			parseArgs:   parseWindowArgs,
 		}, true
@@ -183,6 +189,8 @@ var (
 	workerJobRef = regexp.MustCompile(`^W[1-9][0-9]{0,8}$`)
 	uploadRef    = regexp.MustCompile(`^U[1-9][0-9]{0,8}$`)
 	operationRef = regexp.MustCompile(`^O[1-9][0-9]{0,8}$`)
+	handoverRef  = regexp.MustCompile(`^H[1-9][0-9]{0,8}$`)
+	ownerRef     = regexp.MustCompile(`^P[1-9][0-9]{0,8}$`)
 )
 
 // maxListedRefs matches the evidence service's bound on refs per list.
@@ -255,6 +263,23 @@ func dataView(tool string, data json.RawMessage) (any, bool) {
 			return nil, false
 		}
 		v.NewRegionRefs = keepRefs(regionRef, v.NewRegionRefs)
+		return v, true
+	case toolOwnershipHistory:
+		var v historyView
+		if json.Unmarshal(data, &v) != nil {
+			return nil, false
+		}
+		entries := []handoverView{}
+		for _, e := range v.Entries {
+			if len(entries) == maxListedRefs {
+				break
+			}
+			e.HandoverRef = matchOrEmpty(handoverRef, e.HandoverRef)
+			e.FromOwnerRef = matchOrEmpty(ownerRef, e.FromOwnerRef)
+			e.ToOwnerRef = matchOrEmpty(ownerRef, e.ToOwnerRef)
+			entries = append(entries, e)
+		}
+		v.Entries = entries
 		return v, true
 	case toolGetDeployment:
 		var v deploymentView
@@ -342,11 +367,22 @@ type (
 		LastRotatedDays      *int   `json:"last_rotated_days"`
 	}
 	activityView struct {
-		ObservedRequests int      `json:"observed_requests"`
-		ExpectedRequests int      `json:"expected_requests"`
-		RegionsObserved  int      `json:"regions_observed"`
-		RegionsExpected  int      `json:"regions_expected"`
-		NewRegionRefs    []string `json:"new_region_refs"`
+		ObservedRequests int        `json:"observed_requests"`
+		ExpectedRequests int        `json:"expected_requests"`
+		RegionsObserved  int        `json:"regions_observed"`
+		RegionsExpected  int        `json:"regions_expected"`
+		NewRegionRefs    []string   `json:"new_region_refs"`
+		FirstNewRegionAt *time.Time `json:"first_new_region_at"`
+	}
+	historyView struct {
+		Handovers int            `json:"handovers"`
+		Entries   []handoverView `json:"entries"`
+	}
+	handoverView struct {
+		HandoverRef  string    `json:"handover_ref"`
+		At           time.Time `json:"at"`
+		FromOwnerRef string    `json:"from_owner_ref"`
+		ToOwnerRef   string    `json:"to_owner_ref"`
 	}
 	deploymentView struct {
 		ReleasesInWindow      int     `json:"releases_in_window"`

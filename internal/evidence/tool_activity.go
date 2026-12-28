@@ -20,6 +20,9 @@ type activityStrict struct {
 	RegionsObserved  int      `json:"regions_observed"`
 	RegionsExpected  int      `json:"regions_expected"`
 	NewRegionRefs    []string `json:"new_region_refs"`
+	// FirstNewRegionAt is the earliest request in the window from a region
+	// outside the baseline, or null.
+	FirstNewRegionAt *time.Time `json:"first_new_region_at"`
 }
 
 type activityOperator struct {
@@ -30,6 +33,7 @@ type activityOperator struct {
 	ExpectedPerMinute int              `json:"expected_per_minute"`
 	ExpectedRegions   []string         `json:"expected_regions"`
 	RegionsTotal      int              `json:"regions_total"`
+	FirstNewRegionAt  *time.Time       `json:"first_new_region_at"`
 	Regions           []regionActivity `json:"regions"`
 }
 
@@ -66,11 +70,16 @@ func runCompareActivity(ctx context.Context, s *service, c toolCall, cs caseScop
 	observed := 0
 	var listed []int // indexes of new regions that the strict projection lists
 	newRegions := 0
+	// It comes from every region, before the lists are cut short.
+	var firstNew *time.Time
 	for i := range regions {
 		observed += regions[i].Requests
 		regions[i].Expected = slices.Contains(baseline.ExpectedRegions, regions[i].Region)
 		if regions[i].Expected {
 			continue
+		}
+		if firstNew == nil || regions[i].FirstSeen.Before(*firstNew) {
+			firstNew = &regions[i].FirstSeen
 		}
 		newRegions++
 		if len(listed) < maxStrictRefs {
@@ -97,6 +106,7 @@ func runCompareActivity(ctx context.Context, s *service, c toolCall, cs caseScop
 			RegionsObserved:  len(regions),
 			RegionsExpected:  len(baseline.ExpectedRegions),
 			NewRegionRefs:    newRefs,
+			FirstNewRegionAt: firstNew,
 		}
 		operator := activityOperator{
 			CredentialRef:     cs.CredentialRef,
@@ -106,6 +116,7 @@ func runCompareActivity(ctx context.Context, s *service, c toolCall, cs caseScop
 			ExpectedPerMinute: baseline.ExpectedPerMinute,
 			ExpectedRegions:   nonNil(baseline.ExpectedRegions),
 			RegionsTotal:      len(regions),
+			FirstNewRegionAt:  firstNew,
 			Regions:           operatorRegions(regions, listed),
 		}
 		return strict, operator, nil

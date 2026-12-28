@@ -50,8 +50,10 @@ type service struct {
 	tokens       []tokenEntry
 	grantKey     []byte
 	schedulerKey ed25519.PublicKey
-	fixtures     fixtures
-	refusals     *refusalCounter
+	// changesKey is nil without a change source.
+	changesKey ed25519.PublicKey
+	fixtures   fixtures
+	refusals   *refusalCounter
 }
 
 // newService validates cfg, loads fixtures and opens the database.
@@ -62,6 +64,12 @@ func newService(ctx context.Context, cfg Config, logger *slog.Logger, clk wallCl
 	pub, err := receipt.ParsePublicKey(cfg.Scheduler.PublicKey)
 	if err != nil {
 		return nil, err
+	}
+	var changesKey ed25519.PublicKey
+	if cfg.Changes.configured() {
+		if changesKey, err = receipt.ParsePublicKey(cfg.Changes.PublicKey); err != nil {
+			return nil, err
+		}
 	}
 	now := clk.Now()
 	var fx fixtures
@@ -82,6 +90,7 @@ func newService(ctx context.Context, cfg Config, logger *slog.Logger, clk wallCl
 		log:          logger,
 		grantKey:     []byte(cfg.GrantKey),
 		schedulerKey: pub,
+		changesKey:   changesKey,
 		fixtures:     fx,
 		refusals:     newRefusalCounter(now),
 	}
@@ -94,6 +103,9 @@ func newService(ctx context.Context, cfg Config, logger *slog.Logger, clk wallCl
 	)
 	if cfg.Gateway.configured() {
 		s.tokens = append(s.tokens, newTokenEntry(cfg.Gateway.Token, callerGateway, "gateway"))
+	}
+	if cfg.Changes.configured() {
+		s.tokens = append(s.tokens, newTokenEntry(cfg.Changes.Token, callerChanges, "changes"))
 	}
 	return s, nil
 }
@@ -108,6 +120,7 @@ func (s *service) handler() http.Handler {
 	mux.HandleFunc("POST /v1/scheduler/receipts", s.requireToken(callerScheduler, s.handleJobReceipt))
 	mux.HandleFunc("POST /v1/scheduler/jobs", s.requireToken(callerScheduler, s.handleJobRecord))
 	mux.HandleFunc("POST /v1/gateway/records", s.requireToken(callerGateway, s.handleGatewayRecords))
+	mux.HandleFunc("POST /v1/changes", s.requireToken(callerChanges, s.handleChangeRecord))
 	mux.HandleFunc("POST /v1/cases/{case_id}/signals", s.requireToken(callerWatchman, s.handleSignal))
 	mux.HandleFunc("POST /v1/cases/{case_id}/request-check", s.requireToken(callerWatchman, s.handleRequestCheck))
 	mux.HandleFunc("POST /v1/cases/{case_id}/link-check", s.requireToken(callerWatchman, s.handleLinkCheck))
@@ -127,6 +140,7 @@ const (
 	callerScheduler
 	callerWatchman
 	callerGateway
+	callerChanges
 )
 
 type tokenEntry struct {

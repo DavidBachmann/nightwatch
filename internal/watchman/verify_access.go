@@ -217,6 +217,7 @@ func accessItems(caseID string, sig client.Signal, rows []client.OperatorEvidenc
 			items[i].Status = statusUnchecked
 		}
 	}
+	checkHistoryRows(own, items, sig)
 	return items, linkedJobs
 }
 

@@ -291,6 +291,7 @@ type accessSubmission struct {
 	RecommendedAction report.Action             `json:"recommended_action"`
 	Link              report.LinkClaim          `json:"link"`
 	JobActivity       []report.JobActivityClaim `json:"job_activity"`
+	Focus             report.FocusClaim         `json:"focus"`
 }
 
 // report returns the submission as a model report, with empty lists in place
@@ -308,8 +309,10 @@ func (s accessSubmission) report() report.AccessReport {
 		RecommendedAction: base.RecommendedAction,
 		Link:              s.Link,
 		JobActivity:       nonNil(s.JobActivity),
+		Focus:             s.Focus,
 		Source:            report.SourceModel,
 	}
+	r.Focus.Evidence = nonNil(r.Focus.Evidence)
 	r.Link.JobRefs, r.Link.UploadRefs, r.Link.Evidence = nonNil(r.Link.JobRefs), nonNil(r.Link.UploadRefs), nonNil(r.Link.Evidence)
 	for i := range r.JobActivity {
 		r.JobActivity[i].Evidence = nonNil(r.JobActivity[i].Evidence)

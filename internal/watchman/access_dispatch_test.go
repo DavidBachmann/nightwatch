@@ -33,7 +33,7 @@ func TestJobRecipeFollowsTheCaseRequest(t *testing.T) {
 		}
 	}
 	if got := grantTools(investigator.RecipeAccess); !slices.Equal(got,
-		[]string{report.ToolLinkRequest, report.ToolJobActivity, report.ToolCompareActivity, report.ToolIdentityHistory}) {
+		[]string{report.ToolLinkRequest, report.ToolJobActivity, report.ToolCompareActivity, report.ToolOwnershipHistory}) {
 		t.Errorf("access grant tools = %v", got)
 	}
 }

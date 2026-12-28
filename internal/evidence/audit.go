@@ -16,6 +16,7 @@ const (
 	actionIngestAdvisory       = "ingest_advisory"
 	actionIngestGatewayRecords = "ingest_gateway_records"
 	actionIngestJobRecord      = "ingest_job_record"
+	actionIngestChangeRecord   = "ingest_change_record"
 	actionToolCall             = "tool_call"
 	actionOperatorRead         = "operator_read"
 	actionOperatorReadBatch    = "operator_read_list"

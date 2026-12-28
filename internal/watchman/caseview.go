@@ -63,7 +63,7 @@ var traceKinds = map[string]bool{
 var traceNames = map[string]bool{
 	report.ToolIdentityHistory: true, report.ToolCompareActivity: true, report.ToolGetDeployment: true,
 	report.ToolMatchJobs: true, report.ToolSummarizeExposure: true, report.ToolCheckAdvisory: true,
-	report.ToolLinkRequest: true, report.ToolJobActivity: true,
+	report.ToolLinkRequest: true, report.ToolJobActivity: true, report.ToolOwnershipHistory: true,
 	investigator.RecipeActivity: true, investigator.RecipeTriage: true, investigator.RecipeAccess: true,
 	"submit_report": true, "submit_triage": true, "submit_access_report": true, "rejected_calls": true,
 	"deterministic": true, "insufficient_evidence": true,
@@ -82,6 +82,7 @@ var toolLabels = map[string]string{
 	report.ToolCheckAdvisory:     "Provider notice",
 	report.ToolLinkRequest:       "Gateway and scheduler",
 	report.ToolJobActivity:       "Job activity",
+	report.ToolOwnershipHistory:  "Change source",
 }
 
 // CaseView is one incident as operators see it. GET /v1/incidents/{id}
@@ -167,12 +168,17 @@ type AccessView struct {
 	UploadRefs      []string                  `json:"upload_refs"`
 	MissingEvidence []string                  `json:"missing_evidence"`
 	JobActivity     []report.JobActivityClaim `json:"job_activity"`
+	// Focus is what the person on call reviews, and from when. Settled
+	// lists the manual checks that the checked report settles. Both are
+	// empty for a report from before the focus existed.
+	Focus   report.FocusClaim `json:"focus"`
+	Settled []string          `json:"settled"`
 	// RefNames says what each kind of opaque ref names.
 	RefNames string `json:"ref_names"`
 }
 
 // accessRefNames names the opaque refs of the link tools.
-const accessRefNames = "Q names a request, W a job, U an upload and O an operation. Only the evidence service holds the real values."
+const accessRefNames = "Q names a request, W a job, U an upload, O an operation, H a handover and P an owner. Only the evidence service holds the real values."
 
 // LinkText describes the link in one line.
 func (a AccessView) LinkText() string {
@@ -185,7 +191,15 @@ func (a AccessView) LinkText() string {
 	if len(a.MissingEvidence) > 0 {
 		missing = strings.Join(a.MissingEvidence, ", ")
 	}
-	return "Link: " + text + ". Missing evidence: " + missing + ". " + a.RefNames
+	line := "Link: " + text + ". Missing evidence: " + missing + "."
+	if focus := a.Focus.Text(); focus != "" {
+		settled := "none"
+		if len(a.Settled) > 0 {
+			settled = strings.Join(a.Settled, ", ")
+		}
+		line += " " + focus + " Settled checks: " + settled + "."
+	}
+	return line + " " + a.RefNames
 }
 
 // PageHoldView is the triage hold of a first page. State is held, released
@@ -958,7 +972,8 @@ func accessText(r report.AccessReport) *report.Report {
 
 func accessView(r report.AccessReport) *AccessView {
 	return &AccessView{Requests: r.Link.Requests, Linked: r.Link.Linked, JobRefs: r.Link.JobRefs, UploadRefs: r.Link.UploadRefs,
-		MissingEvidence: r.MissingEvidence, JobActivity: r.JobActivity, RefNames: accessRefNames}
+		MissingEvidence: r.MissingEvidence, JobActivity: r.JobActivity, Focus: r.Focus, Settled: r.SettledChecks(),
+		RefNames: accessRefNames}
 }
 
 func decodeTriage(raw json.RawMessage) *report.Triage {

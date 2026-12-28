@@ -41,6 +41,9 @@ const (
 	codeRequestNotFound      = "request_not_found"
 	codeOperationMismatch    = "operation_mismatch"
 	codeTimeMismatch         = "time_mismatch"
+	// The change source's coverage of an ownership_history window.
+	codeHistoryCoveragePartial = "history_coverage_partial"
+	codeHistoryCoverageNone    = "history_coverage_none"
 )
 
 func gapFor(code string) gap { return gap{Code: code, Detail: gapDetail(code)} }
@@ -119,6 +122,10 @@ func gapDetail(code string) string {
 		return "The case's request does not link to this job now, or link_request never linked it in this case."
 	case codeCaseRequestUnknown:
 		return "No case signal for this window names a request, so link_request does not know which request to link."
+	case codeHistoryCoveragePartial:
+		return "The change source has signed the credential's changes for only part of the window. A handover after that point may be missing."
+	case codeHistoryCoverageNone:
+		return "The change source has not signed the credential's changes for any part of the window, so no handover list is complete."
 	case codeRequestNotFound:
 		return "No response receipt in the window names the case's request for the case credential, so the request has no link."
 	}

@@ -34,6 +34,10 @@ type Config struct {
 	// each request. Without it, link_request and job_activity answer with
 	// the source_not_configured gap.
 	Gateway Gateway `json:"gateway"`
+	// Changes is the issuer of signed change records: credential handovers
+	// and checkpoints. Without it, ownership_history answers with the
+	// source_not_configured gap.
+	Changes Changes `json:"changes"`
 
 	// GrantCallBudget is how many tool calls one grant may make.
 	GrantCallBudget int `json:"grant_call_budget"`
@@ -102,6 +106,19 @@ type Gateway struct {
 // configured reports whether the config names a gateway.
 func (g Gateway) configured() bool { return g.TokenEnv != "" }
 
+// Changes is the issuer that posts signed change records. It has its own
+// token and its own signing key, apart from the scheduler.
+type Changes struct {
+	TokenEnv     string `json:"token_env"`
+	PublicKeyEnv string `json:"public_key_env"`
+	Token        string `json:"-"`
+	// PublicKey is the base64 Ed25519 public key.
+	PublicKey string `json:"-"`
+}
+
+// configured reports whether the config names a change source.
+func (c Changes) configured() bool { return c.TokenEnv != "" || c.PublicKeyEnv != "" }
+
 func defaultConfig() Config {
 	return Config{
 		ListenAddr:       ":8080",
@@ -148,6 +165,8 @@ func parseConfig(data []byte, getenv func(string) string) (Config, error) {
 	cfg.Scheduler.Token = read(cfg.Scheduler.TokenEnv)
 	cfg.Scheduler.PublicKey = read(cfg.Scheduler.PublicKeyEnv)
 	cfg.Gateway.Token = read(cfg.Gateway.TokenEnv)
+	cfg.Changes.Token = read(cfg.Changes.TokenEnv)
+	cfg.Changes.PublicKey = read(cfg.Changes.PublicKeyEnv)
 	cfg.WatchmanToken = read(cfg.WatchmanTokenEnv)
 	cfg.GrantKey = read(cfg.GrantKeyEnv)
 
@@ -239,6 +258,27 @@ func (c Config) validate() error {
 		checkToken("gateway.token_env", c.Gateway.TokenEnv, c.Gateway.Token, "the gateway")
 		if c.Installation == "" {
 			add("installation is required with a gateway, so gateway and job records can name it")
+		}
+	}
+	if c.Changes.configured() {
+		checkToken("changes.token_env", c.Changes.TokenEnv, c.Changes.Token, "the change source")
+		if c.Installation == "" {
+			add("installation is required with a change source, so change records can name it")
+		}
+		switch {
+		case c.Changes.PublicKeyEnv == "":
+			add("changes.public_key_env is required")
+		case c.Changes.PublicKey == "":
+			add("changes.public_key_env: environment variable %s is unset or empty", c.Changes.PublicKeyEnv)
+		default:
+			key, err := receipt.ParsePublicKey(c.Changes.PublicKey)
+			schedulerKey, _ := receipt.ParsePublicKey(c.Scheduler.PublicKey)
+			if err != nil {
+				add("changes.public_key_env: environment variable %s: %w", c.Changes.PublicKeyEnv, err)
+			} else if key.Equal(schedulerKey) {
+				// One key for both would let the scheduler sign handovers.
+				add("changes.public_key_env: the key in %s is also the scheduler key", c.Changes.PublicKeyEnv)
+			}
 		}
 	}
 	if err := checkField("installation", c.Installation, false); err != nil {

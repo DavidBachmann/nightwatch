@@ -3,6 +3,8 @@ package simulate
 import (
 	"fmt"
 	"io"
+	"slices"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/DavidBachmann/nightwatch/internal/report"
@@ -70,7 +72,7 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 		sc.ExpertModel, sc.GuardModel = cfg.ExpertModel, cfg.GuardModel
 	}
 	for _, s := range cfg.Scenarios {
-		row := ScenarioScore{Scenario: s, Expected: expected(s).String()}
+		row := ScenarioScore{Scenario: s, Expected: expected(s, cfg.Model).String()}
 		timed := 0
 		for _, r := range runs {
 			if r.Scenario != s {
@@ -174,12 +176,17 @@ func (s Scorecard) WriteTable(w io.Writer) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	if err := s.writeAccessTable(w); err != nil {
+		return err
+	}
 	model := string(s.Model)
 	switch {
 	case s.ExpertModel != "":
 		model = fmt.Sprintf("%s, expert %s, guard %s", s.Model, s.ExpertModel, s.GuardModel)
 	case s.Model == Scripted:
 		model = "scripted, no language model ran"
+	case s.Model == Off:
+		model = "off, the rule-based fallback answered every case"
 	}
 	_, err := fmt.Fprintf(w, "\nModel: %s. False alarms on approved work: Watchman with the investigator %d, "+
 		"fixed rule at detection %d, fixed rule after the same wait %d; rules-only mode %d. Missed attacks: %d. "+
@@ -187,6 +194,96 @@ func (s Scorecard) WriteTable(w io.Writer) error {
 		model, s.FalseAlarms, s.RuleFalseAlarmsAtDetection, s.RuleFalseAlarmsAfterWait, s.RulesOnlyFalseAlarms,
 		s.MissedAttacks, s.TotalCostUSD)
 	return err
+}
+
+// writeAccessTable writes one row per access scenario: what the
+// investigation cost, the focus that Watchman checked, the manual checks it
+// settles and the calls that no checked part of the report uses. With
+// several runs, counts are means and texts list each distinct value.
+func (s Scorecard) writeAccessTable(w io.Writer) error {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	rows := 0
+	for _, row := range s.Scenarios {
+		v, ok := lookupVariant(row.Scenario)
+		if !ok {
+			continue
+		}
+		if rows == 0 {
+			fmt.Fprintln(w)
+			fmt.Fprintln(tw, "VARIANT\tSCENARIO\tPOLICY\tCALLS\tTOOL CALLS\tMODEL CALLS\tCOST\tFOCUS\tREVIEW MIN\tSETTLED\tOWNER (SKIP)\t"+
+				"WASTED\tREPEATED REFUSALS\tSOURCE/VERIFICATION\tCORRECT")
+		}
+		rows++
+		var calls, focus, settled, owners, source []string
+		var tools, models, review, wasted, refusals float64
+		var cost float64
+		for _, r := range s.Runs {
+			if r.Scenario != row.Scenario {
+				continue
+			}
+			calls = addDistinct(calls, shortCalls(r.AccessCalls))
+			focus = addDistinct(focus, r.Focus)
+			settled = addDistinct(settled, fmt.Sprintf("%d %s", len(r.Settled), strings.Join(r.Settled, ",")))
+			owner := r.OwnerRef
+			if r.SkipOwnerRef != "" {
+				owner += " (" + r.SkipOwnerRef + ")"
+			}
+			owners = addDistinct(owners, owner)
+			source = addDistinct(source, r.Source+"/"+r.Verification)
+			tools += float64(r.ToolCalls)
+			models += float64(r.ModelCalls)
+			review += float64(r.ReviewMinutes)
+			wasted += float64(r.WastedCalls)
+			refusals += float64(r.RepeatedRefusals)
+			cost += r.CostUSD
+		}
+		n := float64(row.Runs)
+		id := v.id
+		if id == "" {
+			id = "-"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t$%.4f\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%d/%d\n",
+			id, row.Scenario, s.Model, strings.Join(calls, " | "), mean(tools, n), mean(models, n), cost,
+			strings.Join(focus, " | "), mean(review, n), strings.Join(settled, " | "), strings.Join(owners, " | "),
+			mean(wasted, n), mean(refusals, n), strings.Join(source, " | "), row.Correct, row.Runs)
+	}
+	return tw.Flush()
+}
+
+// shortCalls writes the evidence calls of a run in one short word each.
+func shortCalls(calls []string) string {
+	short := map[string]string{
+		report.ToolLinkRequest: "link", report.ToolJobActivity: "job", report.ToolCompareActivity: "compare",
+		report.ToolOwnershipHistory: "history",
+	}
+	out := make([]string, len(calls))
+	for i, c := range calls {
+		out[i] = c
+		if s, ok := short[c]; ok {
+			out[i] = s
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+func addDistinct(list []string, v string) []string {
+	if v == "" {
+		v = "-"
+	}
+	if slices.Contains(list, v) {
+		return list
+	}
+	return append(list, v)
+}
+
+func mean(total, n float64) string {
+	if n == 0 {
+		return "-"
+	}
+	if m := total / n; m != float64(int(m)) {
+		return fmt.Sprintf("%.1f", m)
+	}
+	return fmt.Sprint(int(total / n))
 }
 
 func percent(f float64) string { return fmt.Sprintf("%.0f%%", f*100) }

@@ -33,8 +33,6 @@ const (
 	toolSubmitAccessReport = "submit_access_report"
 )
 
-func accessScenario(s Scenario) bool { return s == UploadWorker || s == UploadWorkerUnlinked }
-
 // workerRequest is one request of the worker: its response receipt and,
 // when gateway is set, the gateway's record of it.
 type workerRequest struct {
@@ -43,29 +41,41 @@ type workerRequest struct {
 	gateway                             bool
 }
 
-// workerTraffic is the worker's story around the minute. The scheduler
-// creates job 1 for upload 1 and job 2 for upload 2 in the same second. Each
-// job reads its upload and writes a thumbnail in the minute before. At 15
-// seconds into the minute the guest API returns one guest record to the
+// workerTraffic is the worker's story around the minute. The variant's
+// hour work comes first, with gateway records but no job. The scheduler
+// creates job 1 for upload 1 and job 2 for upload 2 in the same second.
+// Each job reads its upload and writes a thumbnail in the minute before. At
+// 15 seconds into the minute the guest API returns one guest record to the
 // worker's credential, and the gateway attaches job 2 to that read, unless
-// the gateway lost its record.
-func workerTraffic(minute time.Time, linked bool) (read workerRequest, all []workerRequest) {
+// the variant says that the gateway lost its record.
+func workerTraffic(minute time.Time, v accessVariant) (read workerRequest, all []workerRequest) {
+	for _, w := range v.hour {
+		for m := w.from; m <= w.to; m += 2 {
+			all = append(all, workerRequest{newRequestRef(), "", "GET /v1/uploads/{id}", "upload-rec-hour", w.region,
+				minute.Add(time.Duration(m) * time.Minute), false})
+		}
+	}
+	jobRegion := v.jobRegion
+	if jobRegion == "" {
+		jobRegion = homeRegion
+	}
 	for i, n := range []string{"1", "2"} {
 		at := minute.Add(-20*time.Second + time.Duration(i)*time.Second)
 		all = append(all,
-			workerRequest{newRequestRef(), "job-" + n, "GET /v1/uploads/{id}", "upload-rec-" + n, homeRegion, at, true},
-			workerRequest{newRequestRef(), "job-" + n, "PUT /v1/uploads/{id}/thumbnail", "upload-rec-" + n, homeRegion, at.Add(10 * time.Second), true})
+			workerRequest{newRequestRef(), "job-" + n, "GET /v1/uploads/{id}", "upload-rec-" + n, jobRegion, at, true},
+			workerRequest{newRequestRef(), "job-" + n, "PUT /v1/uploads/{id}/thumbnail", "upload-rec-" + n, jobRegion, at.Add(10 * time.Second), true})
 	}
-	read = workerRequest{newRequestRef(), "job-2", guestOperation, "guest-0042", workerReadRegion, minute.Add(15 * time.Second), linked}
+	read = workerRequest{newRequestRef(), "job-2", guestOperation, "guest-0042", workerReadRegion, minute.Add(15 * time.Second), v.linked}
 	return read, append(all, read)
 }
 
 // sendAccess delivers the worker's story through the real HTTP APIs: the
-// response receipts, the gateway records and the signed job records reach
-// the evidence service before the one read event, with its operation,
-// reaches Watchman.
-func (st *stack) sendAccess(ctx context.Context, minute time.Time, linked bool) error {
-	read, all := workerTraffic(minute, linked)
+// response receipts, the gateway records, the signed job records and the
+// signed change records reach the evidence service before the one read
+// event, with its operation, reaches Watchman. It returns the late change
+// records, signed but not sent.
+func (st *stack) sendAccess(ctx context.Context, minute time.Time, v accessVariant) ([]receipt.Envelope, error) {
+	read, all := workerTraffic(minute, v)
 	receipts := struct {
 		Receipts []receiptJSON `json:"receipts"`
 	}{}
@@ -96,10 +106,10 @@ func (st *stack) sendAccess(ctx context.Context, minute time.Time, linked bool) 
 		}
 	}
 	if err := st.post(ctx, st.evidenceURL+"/v1/receipts", st.secrets.receipts, receipts); err != nil {
-		return fmt.Errorf("send response receipts: %w", err)
+		return nil, fmt.Errorf("send response receipts: %w", err)
 	}
 	if err := st.post(ctx, st.evidenceURL+"/v1/gateway/records", st.secrets.gateway, gateway); err != nil {
-		return fmt.Errorf("send gateway records: %w", err)
+		return nil, fmt.Errorf("send gateway records: %w", err)
 	}
 	created := minute.Add(-30 * time.Second)
 	for _, n := range []string{"1", "2"} {
@@ -108,11 +118,15 @@ func (st *stack) sendAccess(ctx context.Context, minute time.Time, linked bool) 
 			PrincipalRef: workerPrincipal, UploadRef: "upload-" + n, CreatedAt: created, SignedAt: created.Add(time.Second),
 		})
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if err := st.post(ctx, st.evidenceURL+"/v1/scheduler/jobs", st.secrets.scheduler, env); err != nil {
-			return fmt.Errorf("send a job record: %w", err)
+			return nil, fmt.Errorf("send a job record: %w", err)
 		}
+	}
+	late, err := st.sendChanges(ctx, minute, v)
+	if err != nil {
+		return nil, err
 	}
 	events := struct {
 		Events []eventJSON `json:"events"`
@@ -123,9 +137,82 @@ func (st *stack) sendAccess(ctx context.Context, minute time.Time, linked bool) 
 		RequestRef: read.ref, RegionRef: read.region, Outcome: ingest.OutcomeSuccess, Operation: guestOperation,
 	}}}
 	if err := st.post(ctx, st.intakeURL+"/v1/events", st.secrets.accessAudit, events); err != nil {
-		return fmt.Errorf("send the access event: %w", err)
+		return nil, fmt.Errorf("send the access event: %w", err)
 	}
-	return nil
+	return late, nil
+}
+
+// sendChanges signs the variant's change records with the change source's
+// key, numbers them in order and sends those that are not late. Without a
+// change source it sends nothing.
+func (st *stack) sendChanges(ctx context.Context, minute time.Time, v accessVariant) ([]receipt.Envelope, error) {
+	if !v.history {
+		return nil, nil
+	}
+	now := time.Now().UTC().Add(-time.Second)
+	var late []receipt.Envelope
+	handovers := 0
+	for i, c := range v.changes {
+		at := minute.Add(time.Duration(c.at) * time.Minute)
+		if c.now {
+			at = now
+		}
+		r := receipt.ChangeRecord{
+			Installation: installationName, Environment: environment, CredentialRef: workerCredential,
+			Sequence: int64(i + 1), ChangeRef: fmt.Sprintf("chk-%d", i+1), Kind: receipt.ChangeCheckpoint,
+			EffectiveAt: at, CoverageThrough: at, SignedAt: now,
+		}
+		if c.handover {
+			r.Kind, r.ChangeRef = receipt.ChangeHandover, fmt.Sprintf("chg-%d", i+1)
+			r.FromOwner, r.ToOwner = owners[handovers], owners[handovers+1]
+			handovers++
+		}
+		env, err := receipt.SignChangeRecord(st.secrets.changesKey, r)
+		if err != nil {
+			return nil, err
+		}
+		if c.late {
+			late = append(late, env)
+			continue
+		}
+		if err := st.post(ctx, st.evidenceURL+"/v1/changes", st.secrets.changes, env); err != nil {
+			return nil, fmt.Errorf("send a change record: %w", err)
+		}
+	}
+	return late, nil
+}
+
+// sendLateChanges sends the late change records once the case holds an
+// ownership_history answer with partial coverage, and then closes ready.
+// So the first answer never sees them, and an investigator that asks again
+// after ready closes always does.
+func (st *stack) sendLateChanges(ctx context.Context, late []receipt.Envelope, ready chan<- struct{}) {
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+		list, err := st.operator.Incidents(ctx)
+		if err != nil || len(list) == 0 {
+			continue
+		}
+		v, _, err := st.operator.Incident(ctx, list[len(list)-1].CaseID)
+		if err != nil || !slices.ContainsFunc(v.Evidence, func(e watchman.EvidenceView) bool {
+			return e.Tool == report.ToolOwnershipHistory && e.Coverage == "partial"
+		}) {
+			continue
+		}
+		for _, env := range late {
+			if err := st.post(ctx, st.evidenceURL+"/v1/changes", st.secrets.changes, env); err != nil {
+				return
+			}
+		}
+		close(ready)
+		return
+	}
 }
 
 // accessFinished reports that an access case reached its end: the
@@ -142,8 +229,8 @@ func accessFinished(v watchman.CaseView) bool {
 }
 
 // fillAccess copies the parts of an access case that a run checks: the
-// evidence calls in order, Watchman's own link check and the missing
-// evidence.
+// evidence calls in order, Watchman's own link check, the missing
+// evidence, the checked focus and how many calls the report does not use.
 func (r *RunResult) fillAccess(v watchman.CaseView) {
 	for _, e := range v.Evidence {
 		switch {
@@ -160,7 +247,12 @@ func (r *RunResult) fillAccess(v watchman.CaseView) {
 	}
 	if a := v.Access; a != nil {
 		r.MissingEvidence = a.MissingEvidence
+		r.Focus = string(a.Focus.Kind)
+		r.ReviewMinutes = a.Focus.ReviewMinutes()
+		r.Settled = a.Settled
+		r.OwnerRef, r.SkipOwnerRef = a.Focus.OwnerRef, a.Focus.SkipOwnerRef
 	}
+	r.WastedCalls, r.RepeatedRefusals = callUse(v, r.minute)
 	for _, d := range v.Deliveries {
 		if d.Kind == "page" && d.UpdateNo == 1 {
 			r.PageText = d.Symptom
@@ -168,35 +260,64 @@ func (r *RunResult) fillAccess(v watchman.CaseView) {
 	}
 }
 
-// nextAccessStep plays the access recipe: link_request for the signal
-// window first; with a link, job_activity for the linked job; without one,
-// or when job_activity finds that the link changed, compare_activity for
-// the signal window; then the report that the rules permit.
-func (c conversation) nextAccessStep() (model.Response, error) {
-	window := windowArgs{Start: c.signal.WindowStart.UTC(), End: c.signal.WindowEnd.UTC()}
+// nextAccessStep plays the owner's flowchart with report.FlowchartNext, and
+// then submits the report that the rules permit. When the flowchart waits
+// for the change source, it waits for historyReady; a nil channel means
+// that nothing is late, so it asks again at once.
+func (c conversation) nextAccessStep(ctx context.Context, historyReady <-chan struct{}) (model.Response, error) {
 	f := c.accessFacts()
-	switch {
-	case !c.called(report.ToolLinkRequest):
-		return c.toolUse(call{report.ToolLinkRequest, window})
-	case f.FullyLinked() && !c.called(report.ToolJobActivity):
-		return c.toolUse(call{report.ToolJobActivity, struct {
-			JobRef string `json:"job_ref"`
-		}{f.LinkedJobRefs()[0]}})
-	case !f.FullyLinked() && !c.called(report.ToolCompareActivity):
-		return c.toolUse(call{report.ToolCompareActivity, window})
+	next, ok := report.FlowchartNext(f, c.countCalls)
+	if !ok {
+		r := report.DeterministicAccess(f)
+		return c.toolUse(call{toolSubmitAccessReport, struct {
+			Assessment        report.Assessment         `json:"assessment"`
+			Summary           string                    `json:"summary"`
+			Observations      []report.Observation      `json:"observations"`
+			Hypotheses        []report.Hypothesis       `json:"hypotheses"`
+			Unknowns          []string                  `json:"unknowns"`
+			MissingEvidence   []string                  `json:"missing_evidence"`
+			RecommendedAction report.Action             `json:"recommended_action"`
+			Link              report.LinkClaim          `json:"link"`
+			JobActivity       []report.JobActivityClaim `json:"job_activity"`
+			Focus             report.FocusClaim         `json:"focus"`
+		}{r.Assessment, r.Summary, r.Observations, r.Hypotheses, r.Unknowns, r.MissingEvidence, r.RecommendedAction, r.Link,
+			r.JobActivity, r.Focus}})
 	}
-	r := report.DeterministicAccess(f)
-	return c.toolUse(call{toolSubmitAccessReport, struct {
-		Assessment        report.Assessment         `json:"assessment"`
-		Summary           string                    `json:"summary"`
-		Observations      []report.Observation      `json:"observations"`
-		Hypotheses        []report.Hypothesis       `json:"hypotheses"`
-		Unknowns          []string                  `json:"unknowns"`
-		MissingEvidence   []string                  `json:"missing_evidence"`
-		RecommendedAction report.Action             `json:"recommended_action"`
-		Link              report.LinkClaim          `json:"link"`
-		JobActivity       []report.JobActivityClaim `json:"job_activity"`
-	}{r.Assessment, r.Summary, r.Observations, r.Hypotheses, r.Unknowns, r.MissingEvidence, r.RecommendedAction, r.Link, r.JobActivity}})
+	if next.Wait && historyReady != nil {
+		select {
+		case <-historyReady:
+		case <-ctx.Done():
+			return model.Response{}, ctx.Err()
+		}
+	}
+	if next.Tool == report.ToolJobActivity {
+		return c.toolUse(call{next.Tool, struct {
+			JobRef string `json:"job_ref"`
+		}{next.JobRef}})
+	}
+	return c.toolUse(call{next.Tool, windowArgs{Start: next.WindowStart.UTC(), End: next.WindowEnd.UTC()}})
+}
+
+// countCalls counts the earlier calls of a flowchart step: the same tool
+// with the same window, or with the same job ref.
+func (c conversation) countCalls(fc report.FlowchartCall) int {
+	n := 0
+	for _, a := range c.calls {
+		if a.tool != fc.Tool {
+			continue
+		}
+		var args struct {
+			windowArgs
+			JobRef string `json:"job_ref"`
+		}
+		if json.Unmarshal(a.args, &args) != nil {
+			continue
+		}
+		if args.JobRef == fc.JobRef && args.Start.Equal(fc.WindowStart) && args.End.Equal(fc.WindowEnd) {
+			n++
+		}
+	}
+	return n
 }
 
 // accessFacts decides what the tool results establish about the access,
@@ -225,13 +346,39 @@ func (c conversation) accessFacts() report.AccessFacts {
 }
 
 func writeAccessTraffic(w io.Writer, r RunResult) {
+	v, _ := lookupVariant(r.Scenario)
 	fmt.Fprintf(w, "Traffic around the minute %s UTC, sent through the real APIs with the real tokens:\n", r.minute.Format("15:04"))
+	for _, h := range v.hour {
+		fmt.Fprintf(w, "  hour       the credential reads uploads from %s, from minute %d to minute %d\n", h.region, h.from, h.to)
+	}
 	fmt.Fprintf(w, "  jobs       the scheduler creates job 1 for upload 1 and job 2 for upload 2 in the same second, in signed job records\n")
 	fmt.Fprintf(w, "  job work   each job reads its upload and writes a thumbnail, with a gateway record for every request\n")
-	fmt.Fprintf(w, "  read       one guest record goes to the %s credential from %s, outside its baseline\n", workerIntegration, workerReadRegion)
-	if r.Scenario == UploadWorker {
-		fmt.Fprintf(w, "  gateway    the gateway attaches job 2 to that read\n\n")
-	} else {
-		fmt.Fprintf(w, "  gateway    the gateway lost its record of that read\n\n")
+	fmt.Fprintf(w, "  read       one guest record goes to the %s credential from %s, outside Watchman's baseline\n", workerIntegration, workerReadRegion)
+	if v.evidenceRegions != nil {
+		fmt.Fprintf(w, "  baseline   the evidence service's baseline for the credential lists %s\n", strings.Join(v.evidenceRegions, " and "))
 	}
+	if v.linked {
+		fmt.Fprintf(w, "  gateway    the gateway attaches job 2 to that read\n")
+	} else {
+		fmt.Fprintf(w, "  gateway    the gateway lost its record of that read\n")
+	}
+	switch {
+	case !v.history:
+		fmt.Fprintf(w, "  changes    no change source is connected\n")
+	default:
+		for i, c := range v.changes {
+			what := fmt.Sprintf("a checkpoint that covers the time up to minute %d", c.at)
+			switch {
+			case c.handover:
+				what = fmt.Sprintf("a handover to a new owner at minute %d", c.at)
+			case c.now:
+				what = "a checkpoint that covers the time up to its sending"
+			}
+			if c.late {
+				what += ", sent only after the first ownership_history answer"
+			}
+			fmt.Fprintf(w, "  changes    record %d: %s\n", i+1, what)
+		}
+	}
+	fmt.Fprintln(w)
 }

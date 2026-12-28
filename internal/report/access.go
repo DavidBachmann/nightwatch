@@ -82,7 +82,9 @@ type AccessReport struct {
 	RecommendedAction Action             `json:"recommended_action"`
 	Link              LinkClaim          `json:"link"`
 	JobActivity       []JobActivityClaim `json:"job_activity"`
-	Source            Source             `json:"source"`
+	// Focus tells the person on call what to review and from when.
+	Focus  FocusClaim `json:"focus"`
+	Source Source     `json:"source"`
 }
 
 // LinkClaim repeats the link of the case's request. JobRefs and UploadRefs
@@ -124,6 +126,10 @@ type AccessFacts struct {
 	// Activity and Identity follow the rules of BuildFacts.
 	Activity *Activity
 	Identity *Identity
+	// Timeline and Ownership are the latest usable compare_activity and
+	// ownership_history results whose window holds the approved interval.
+	Timeline  *Timeline
+	Ownership *Ownership
 	// tools names the tool of each evidence ID that a tool call produced.
 	tools map[string]string
 }
@@ -174,7 +180,7 @@ func BuildAccessFacts(signal Signal, items []EvidenceItem) AccessFacts {
 		Identity:    base.Identity,
 		tools:       map[string]string{},
 	}
-	bestLink, bestChallenge := 0, 0
+	bestLink, bestChallenge, bestTimeline, bestOwnership := 0, 0, 0, 0
 	bestJob := map[string]int{}
 	type linkCheck struct {
 		n      int
@@ -215,6 +221,20 @@ func BuildAccessFacts(signal Signal, items []EvidenceItem) AccessFacts {
 				continue
 			}
 			f.Jobs[j.JobRef], bestJob[j.JobRef] = j, n
+		case ToolCompareActivity:
+			if n <= bestTimeline || !holdsApproved(it, signal) {
+				continue
+			}
+			if t, ok := parseTimeline(it, signal); ok {
+				f.Timeline, bestTimeline = &t, n
+			}
+		case ToolOwnershipHistory:
+			if n <= bestOwnership || !holdsApproved(it, signal) {
+				continue
+			}
+			if o, ok := parseOwnership(it); ok {
+				f.Ownership, bestOwnership = &o, n
+			}
 		}
 	}
 	if jobs, _ := f.linkedJobs(); f.Link != nil {
@@ -426,7 +446,8 @@ func accessAssessment(f AccessFacts) (Assessment, ActionType, string) {
 // later result withdrew, calls for an investigation of the credential's
 // other uses. The link claim, the job activity claims and the
 // missing evidence must repeat the facts, and each claim must cite the
-// result it repeats. An observation that counts a job's requests must
+// result it repeats. The focus must be the one that AccessFacts.Focus
+// derives, with the exact review times. An observation that counts a job's requests must
 // repeat that job's result and cite it.
 //
 // No report may explain the access away. No hypothesis may be supported,
@@ -519,6 +540,7 @@ func ValidateAccess(r AccessReport, f AccessFacts) []Problem {
 	c.missingEvidence(r.MissingEvidence, f.missingEvidence())
 	c.linkClaim(r.Link, f)
 	c.jobClaims(r.JobActivity, f)
+	c.focus(r.Focus, f)
 	return c.problems
 }
 

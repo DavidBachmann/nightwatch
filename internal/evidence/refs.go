@@ -21,6 +21,10 @@ const (
 	refWorkerJob = "worker_job"
 	refUpload    = "upload"
 	refOperation = "operation"
+	// refHandover is a signed handover, by the issuer's change ref, and
+	// refOwner one of its owners.
+	refHandover = "handover"
+	refOwner    = "owner"
 )
 
 func refPrefix(kind string) string {
@@ -41,6 +45,10 @@ func refPrefix(kind string) string {
 		return "U"
 	case refOperation:
 		return "O"
+	case refHandover:
+		return "H"
+	case refOwner:
+		return "P"
 	}
 	panic("evidence: unknown ref kind " + kind)
 }

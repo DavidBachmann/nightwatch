@@ -66,13 +66,17 @@ func (offline) Complete(context.Context, model.Request) (model.Response, error) 
 }
 
 // scripted is a model.Provider that plays the expert without a language
-// model. It follows the steps of the expert prompt: the scope tools, then
-// the investigation tools for the signal window, then a report built from
-// the tool results in the conversation. It keeps no state, so each answer
-// follows from the request alone.
-type scripted struct{}
+// model. For the activity recipe it follows the steps of the expert prompt:
+// the scope tools, then the investigation tools for the signal window, then
+// a report built from the tool results in the conversation. For the access
+// recipe it plays the owner's flowchart. It keeps no state, so each answer
+// follows from the request alone. historyReady closes when the late change
+// records have reached the evidence service.
+type scripted struct {
+	historyReady <-chan struct{}
+}
 
-func (scripted) Complete(_ context.Context, req model.Request) (model.Response, error) {
+func (s scripted) Complete(ctx context.Context, req model.Request) (model.Response, error) {
 	if err := req.Validate(); err != nil {
 		return model.Response{}, err
 	}
@@ -88,7 +92,7 @@ func (scripted) Complete(_ context.Context, req model.Request) (model.Response, 
 		return refuse(err.Error())
 	}
 	if access {
-		return c.nextAccessStep()
+		return c.nextAccessStep(ctx, s.historyReady)
 	}
 	window := windowArgs{Start: c.signal.WindowStart.UTC(), End: c.signal.WindowEnd.UTC()}
 	switch {

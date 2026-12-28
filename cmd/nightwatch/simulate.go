@@ -44,8 +44,8 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 		fmt.Fprint(stderr, simulateUsage)
 		fs.PrintDefaults()
 	}
-	scenario := fs.String("scenario", "all", simulate.ScenarioNames()+" or all")
-	modelMode := fs.String("model", string(simulate.Scripted), "who plays the investigator's model: scripted, openrouter or anthropic")
+	scenario := fs.String("scenario", "all", simulate.ScenarioNames()+", variants or all")
+	modelMode := fs.String("model", string(simulate.Scripted), "who plays the investigator's model: scripted, off, openrouter or anthropic")
 	expert := fs.String("expert-model", "", "expert model ID for a real provider (default from -investigator-config)")
 	guard := fs.String("guard-model", "", "guard model ID for a real provider (default from -investigator-config)")
 	investigatorConfig := fs.String("investigator-config", "deploy/investigator.example.json",
@@ -69,13 +69,15 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 	cfg := simulate.Config{Model: simulate.ModelMode(*modelMode), Repeat: *repeat, OutDir: *outDir}
 	switch {
 	case *scenario == "all":
-	case slices.Contains(simulate.Scenarios(), simulate.Scenario(*scenario)):
+	case *scenario == "variants":
+		cfg.Scenarios = simulate.Variants()
+	case slices.Contains(simulate.Scenarios(), simulate.Scenario(*scenario)) || slices.Contains(simulate.Variants(), simulate.Scenario(*scenario)):
 		cfg.Scenarios = []simulate.Scenario{simulate.Scenario(*scenario)}
 	default:
-		return fmt.Errorf("simulate: unknown scenario %q: use %s or all", *scenario, simulate.ScenarioNames())
+		return fmt.Errorf("simulate: unknown scenario %q: use %s, variants or all", *scenario, simulate.ScenarioNames())
 	}
 	switch cfg.Model {
-	case simulate.Scripted:
+	case simulate.Scripted, simulate.Off:
 	case simulate.OpenRouter, simulate.Anthropic:
 		if err := realModel(&cfg, *investigatorConfig, *expert, *guard, getenv); err != nil {
 			return err
@@ -84,7 +86,7 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 			return err
 		}
 	default:
-		return fmt.Errorf("simulate: unknown model %q: use scripted, openrouter or anthropic", cfg.Model)
+		return fmt.Errorf("simulate: unknown model %q: use scripted, off, openrouter or anthropic", cfg.Model)
 	}
 
 	human := stdout

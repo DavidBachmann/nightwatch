@@ -28,6 +28,7 @@ func DeterministicAccess(f AccessFacts) AccessReport {
 		MissingEvidence: f.missingEvidence(),
 		Link:            f.linkClaim(),
 		JobActivity:     f.jobClaims(),
+		Focus:           f.Focus(),
 		Source:          SourceDeterministic,
 	}
 	if assessment == AssessmentLinkedAccess {
@@ -150,6 +151,11 @@ func (b accessBuilder) observations() []Observation {
 	if a := f.Activity; a != nil {
 		add(a.EvidenceID, "The evidence service counted %d requests on the credential in the signal window against %d expected, from %d regions against %d expected.",
 			a.Observed, a.Expected, a.RegionsObserved, a.RegionsExpected)
+	}
+	for _, o := range f.focusObservations() {
+		if len(out) < MaxObservations {
+			out = append(out, o)
+		}
 	}
 	if i := f.Identity; i != nil {
 		status := "unknown"

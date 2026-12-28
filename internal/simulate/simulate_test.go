@@ -95,7 +95,7 @@ func TestRun(t *testing.T) {
 			case UploadWorkerUnlinked:
 				checkOutcome(t, r, RunResult{Assessment: "unlinked_unexpected_access", State: "needs_human", Source: "model",
 					Recommendation: "investigate_credential_use"})
-				if !slices.Equal(r.AccessCalls, []string{"link_request", "compare_activity"}) || r.LinkCheck != "" ||
+				if !slices.Equal(r.AccessCalls, []string{"link_request", "compare_activity", "ownership_history"}) || r.LinkCheck != "" ||
 					!slices.Equal(r.MissingEvidence, []string{"link_missing"}) || !strings.Contains(r.PageText, "Missing evidence: link_missing") {
 					t.Errorf("unlinked upload worker: calls %v, link check %q, missing %v, page %q", r.AccessCalls, r.LinkCheck, r.MissingEvidence, r.PageText)
 				}
@@ -388,6 +388,7 @@ func TestConfigChecks(t *testing.T) {
 		{"real model without a key", Config{Model: OpenRouter, ExpertModel: "a", GuardModel: "b", Prices: priced}, "needs an API key"},
 		{"real model without a guard", Config{Model: Anthropic, APIKey: "k", ExpertModel: "a", Prices: priced}, "needs an expert and a guard model"},
 		{"unpriced model", Config{Model: OpenRouter, APIKey: "k", ExpertModel: "a", GuardModel: "c", Prices: priced}, `no pinned price for model "c"`},
+		{"off model on the crawl", Config{Model: Off, Scenarios: []Scenario{Attack}}, "runs only the access scenarios"},
 	} {
 		_, err := Run(context.Background(), tt.cfg)
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
