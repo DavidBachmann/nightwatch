@@ -26,8 +26,9 @@ const (
 	liveSetup = `Watchman follows no credential yet. Add a "live" section with feed, operation and credential_ref ` +
 		`to the Watchman config, and restart Watchman.`
 	// liveResolvedHold is how long the view keeps showing a case after it
-	// was resolved, so a drop stays on screen.
-	liveResolvedHold = time.Hour
+	// was resolved. The operator sees the resolution land, and the view is
+	// soon back to watching the next window.
+	liveResolvedHold = 5 * time.Minute
 	// liveEvidenceEvery is how often the view reads the evidence of a
 	// case whose job runs. The evidence service audits each read.
 	liveEvidenceEvery   = 2 * time.Second

@@ -249,7 +249,7 @@ Before a case, the page shows the current baseline window:
 - The footer shows the feed's state from coverage. "Verified by read-back" appears only while the feed receives requests, after Watchman stored one and read it back. The footer also shows an open gap, or a closed gap in the shown windows. The baseline is learning until three earlier windows are ordinary. Then it is ready.
 - When requests of the credential on the operation got no 2xx answer in the current window, the chart says how many and which status the store kept, such as "2 requests got 401". The line stays for one more window. This is how you see that a revoked key is now refused.
 
-When a baseline case opens for the credential on the operation, the page shows it without a reload. A resolved case stays for one hour.
+When a baseline case opens for the credential on the operation, the page shows it without a reload. A resolved case stays for five minutes.
 
 - The band above the window says when no case is open. When a case opens, it pins the number of unexplained requests in coral once Watchman's own scheduler check has answered: the case's requests without a signed job receipt. The link opens the case page.
 - The count is the case window's checked count, and the usual count that the case's job froze.

@@ -260,7 +260,7 @@ func TestLiveViewFollowsTheBaselineCase(t *testing.T) {
 		t.Error("the live view shows the investigator's counts")
 	}
 
-	// A resolved case stays an hour, then the view lets it go. Another
+	// A resolved case stays for the hold, then the view lets it go. Another
 	// credential's case never shows.
 	if status, _, out := p.operatorCall(http.MethodPost, "/v1/incidents/"+c.CaseID+"/resolution", "bearer "+operatorToken,
 		`{"reason": "Crawl reviewed."}`); status != http.StatusOK {
@@ -271,7 +271,7 @@ func TestLiveViewFollowsTheBaselineCase(t *testing.T) {
 	}
 	p.clock.Advance(liveResolvedHold + time.Second)
 	if v, _ = p.liveJSON(); v.Case != nil {
-		t.Errorf("case an hour after the resolution = %+v", v.Case)
+		t.Errorf("case after the hold = %+v", v.Case)
 	}
 }
 
