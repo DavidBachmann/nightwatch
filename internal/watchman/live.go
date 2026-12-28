@@ -268,7 +268,7 @@ type liveEvidence struct {
 }
 
 func (w *Watchman) handleLivePage(rw http.ResponseWriter, _ *http.Request, s *session) {
-	w.writePage(rw, "live", w.shell(s, "live", "Live", crumb{Label: "Live"}), liveStepNames)
+	w.writePage(rw, "live", w.shell(s, "live", pageTitle("Live", w.live.Name()), crumb{Label: "Live"}), liveStepNames)
 }
 
 func (w *Watchman) handleLiveScript(rw http.ResponseWriter, _ *http.Request, _ *session) {

@@ -202,7 +202,7 @@ func TestCaseFormChecks(t *testing.T) {
 			{"cross-site", http.Header{"Sec-Fetch-Site": {"cross-site"}, "Sec-Fetch-Mode": {"navigate"}, "Origin": {"https://evil.example"}}, token},
 			{"another origin", http.Header{"Origin": {"https://evil.example"}}, token},
 			{"missing form token", http.Header{"Origin": {h.operator.URL}}, ""},
-			{"wrong form token", http.Header{"Origin": {h.operator.URL}}, "x" + token[1:]},
+			{"wrong form token", http.Header{"Origin": {h.operator.URL}}, otherToken(token)},
 		} {
 			hd := tt.header.Clone()
 			hd.Set("Cookie", session)

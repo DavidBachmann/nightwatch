@@ -32,6 +32,13 @@ var signInStylesheet = func() []byte {
 	return stylesheet[:i]
 }()
 
+// logo is the Nightwatch mark: a white torch on a dark tile. The tile
+// keeps it readable on light and dark browser tabs. It is the favicon and
+// the mark beside the wordmark in the top bar.
+//
+//go:embed assets/favicon.svg
+var logo []byte
+
 // pageScript holds the small behaviors of the pages, such as the copy
 // buttons. The live page has its own script.
 //
@@ -106,6 +113,15 @@ func (w *Watchman) shell(s *session, pageID, title string, crumbs ...crumb) shel
 	return sh
 }
 
+// pageTitle names the page and the thing it shows, such as "Live: Report
+// sync key". The layout adds " - Nightwatch", so a title has one dash.
+func pageTitle(page, subject string) string {
+	if subject == "" {
+		return page
+	}
+	return page + ": " + subject
+}
+
 // installation names what this Watchman watches: the feed that the live
 // view follows, else the first paired feed.
 func (w *Watchman) installation() string {
@@ -171,6 +187,35 @@ func (w *Watchman) handleSignInStylesheet(rw http.ResponseWriter, r *http.Reques
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Content-Type", "text/css; charset=utf-8")
 	rw.Write(signInStylesheet)
+}
+
+// handleLogo serves the logo without a session, because the browser
+// fetches the favicon before sign-in. Another site may not load it, so a
+// page elsewhere cannot use it to find a Watchman on the private network.
+func (w *Watchman) handleLogo(rw http.ResponseWriter, r *http.Request) {
+	if crossSiteSubresource(r) {
+		http.Error(rw, "Open Nightwatch directly.", http.StatusForbidden)
+		return
+	}
+	if !allowMethod(rw, r, http.MethodGet) {
+		return
+	}
+	h := rw.Header()
+	h.Set("Cache-Control", "public, max-age=86400")
+	h.Set("Content-Security-Policy", "default-src 'none'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Type", "image/svg+xml")
+	rw.Write(logo)
+}
+
+// handleFaviconICO sends a browser that asks for the old favicon path to
+// the SVG. The redirect is temporary, so a browser does not keep it for a
+// local port that another program may use later.
+func (w *Watchman) handleFaviconICO(rw http.ResponseWriter, r *http.Request) {
+	if !allowMethod(rw, r, http.MethodGet) {
+		return
+	}
+	http.Redirect(rw, r, "/favicon.svg", http.StatusFound)
 }
 
 // leadCount is one large number at the top of a case page. Tone names the

@@ -54,6 +54,8 @@ var (
 //	POST /sign-in
 //	POST /sign-out
 //	GET  /assets/sign-in.css
+//	GET  /favicon.svg
+//	GET  /favicon.ico
 //	GET  /assets/nightwatch.css
 //	GET  /assets/nightwatch.js
 //	GET  /cases
@@ -93,6 +95,8 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux.HandleFunc("/sign-in", w.handleSignIn)
 	mux.HandleFunc("/sign-out", w.requireForm(w.handleSignOut))
 	mux.HandleFunc("/assets/sign-in.css", w.handleSignInStylesheet)
+	mux.HandleFunc("/favicon.svg", w.handleLogo)
+	mux.HandleFunc("/favicon.ico", w.handleFaviconICO)
 	mux.HandleFunc("/assets/nightwatch.css", w.requirePage(w.handleStylesheet))
 	mux.HandleFunc("/assets/nightwatch.js", w.requirePage(w.handlePageScript))
 	mux.HandleFunc("/cases", w.requirePage(w.handleCasesPage))

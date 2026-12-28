@@ -1,6 +1,7 @@
 package watchman
 
 import (
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -236,7 +237,7 @@ func TestFormPostChecks(t *testing.T) {
 		{"null origin", http.Header{"Origin": {"null"}}, token},
 		{"no origin", http.Header{}, token},
 		{"missing form token", http.Header{"Origin": {h.operator.URL}}, ""},
-		{"wrong form token", http.Header{"Origin": {h.operator.URL}}, "x" + token[1:]},
+		{"wrong form token", http.Header{"Origin": {h.operator.URL}}, otherToken(token)},
 	}
 	for _, tt := range tests {
 		hd := tt.header.Clone()
@@ -344,6 +345,84 @@ func TestStylesheetRoutes(t *testing.T) {
 		!strings.Contains(part, "--surface: #ffffff;") || !strings.Contains(part, ".sign-in") || strings.Contains(part, ".count-grid") ||
 		!strings.HasPrefix(css, part) {
 		t.Errorf("GET /assets/sign-in.css = %d, %d of %d bytes", status, len(part), len(css))
+	}
+}
+
+// The logo loads without a session, because the browser asks for the
+// favicon before sign-in. Another site may not load it.
+func TestLogoRoutes(t *testing.T) {
+	h := newHarness(t, alwaysAccept)
+	resp, body := h.pageCall(http.MethodGet, "/favicon.svg", http.Header{"Sec-Fetch-Site": {"same-origin"}, "Sec-Fetch-Mode": {"no-cors"}}, nil)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/svg+xml" ||
+		resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Cache-Control") != "public, max-age=86400" ||
+		body != string(logo) || !strings.HasPrefix(body, "<svg ") {
+		t.Errorf("GET /favicon.svg = %d %q %q", resp.StatusCode, resp.Header.Get("Content-Type"), resp.Header.Get("Cache-Control"))
+	}
+	resp, _ = h.pageCall(http.MethodGet, "/favicon.svg", http.Header{"Sec-Fetch-Site": {"cross-site"}, "Sec-Fetch-Mode": {"no-cors"}}, nil)
+	if resp.StatusCode != http.StatusForbidden {
+		t.Errorf("GET /favicon.svg from another site = %d, want 403", resp.StatusCode)
+	}
+	resp, _ = h.pageCall(http.MethodGet, "/favicon.ico", nil, nil)
+	if resp.StatusCode != http.StatusFound || resp.Header.Get("Location") != "/favicon.svg" {
+		t.Errorf("GET /favicon.ico = %d to %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
+	resp, _ = h.pageCall(http.MethodPost, "/favicon.svg", nil, nil)
+	if resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST /favicon.svg = %d, want 405", resp.StatusCode)
+	}
+}
+
+// otherToken changes the first character of a form token, so the result
+// never equals the token, whatever its first character is.
+func otherToken(token string) string {
+	if token[0] == 'x' {
+		return "y" + token[1:]
+	}
+	return "x" + token[1:]
+}
+
+var pageTitleTag = regexp.MustCompile(`<title>([^<]*)</title>`)
+
+// Each page title names the page, then the thing it shows, and ends with
+// the product name. Every page links the logo as its icon.
+func TestPageTitles(t *testing.T) {
+	h := reportedCase(t, false, withLive)
+	caseTitle := h.caseJSON("/v1/incidents/NW-42").Title
+	_, signIn := h.pageCall(http.MethodGet, "/sign-in", navigate(), nil)
+	pages := map[string]string{"/sign-in": signIn}
+	want := map[string]string{
+		"/sign-in":     "Sign in - Nightwatch",
+		"/":            "Overview - Nightwatch",
+		"/live":        "Live: Report sync key - Nightwatch",
+		"/cases":       "Cases - Nightwatch",
+		"/cases/NW-42": "NW-42: " + caseTitle + " - Nightwatch",
+		"/coverage":    "Coverage - Nightwatch",
+	}
+	for path := range want {
+		if path == "/sign-in" {
+			continue
+		}
+		status, _, page := h.operatorCall(http.MethodGet, path, "basic "+operatorToken, "")
+		if status != http.StatusOK {
+			t.Fatalf("GET %s = %d", path, status)
+		}
+		pages[path] = page
+	}
+	for path, page := range pages {
+		m := pageTitleTag.FindStringSubmatch(page)
+		if m == nil || html.UnescapeString(m[1]) != want[path] {
+			t.Errorf("GET %s has the title %q, want %q", path, m, want[path])
+		}
+		if !strings.Contains(page, `<link rel="icon" type="image/svg+xml" href="/favicon.svg">`) ||
+			!strings.Contains(page, `<img class="logo" src="/favicon.svg" alt=""`) {
+			t.Errorf("GET %s lacks the logo", path)
+		}
+	}
+
+	h = newHarness(t, alwaysAccept)
+	_, _, page := h.operatorCall(http.MethodGet, "/live", "basic "+operatorToken, "")
+	if m := pageTitleTag.FindStringSubmatch(page); m == nil || m[1] != "Live - Nightwatch" {
+		t.Errorf("GET /live without a followed credential has the title %q", m)
 	}
 }
 

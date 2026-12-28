@@ -171,7 +171,7 @@ func (w *Watchman) writeCaseForm(rw http.ResponseWriter, r *http.Request, s *ses
 }
 
 func (w *Watchman) writeCasePage(rw http.ResponseWriter, s *session, status int, p casePage) {
-	sh := w.shell(s, "cases", p.CaseID+" "+p.Title, crumb{Label: "Cases", Path: "/cases"}, crumb{Label: p.CaseID})
+	sh := w.shell(s, "cases", pageTitle(p.CaseID, p.Title), crumb{Label: "Cases", Path: "/cases"}, crumb{Label: p.CaseID})
 	p.FormToken = sh.FormToken
 	setPageHeaders(rw)
 	w.writePageStatus(rw, status, "case", sh, p)
