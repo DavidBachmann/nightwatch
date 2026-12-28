@@ -62,6 +62,8 @@ var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"minute":         func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04") },
 	"iso":            func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 	"formTokenField": func() string { return formTokenField },
+	"stepLabel":      func(name string) string { return liveStepLabels[name] },
+	"pillIcon":       pillIcon,
 }).ParseFS(templateFiles, "templates/*.html"))
 
 func stamp(t time.Time) string {

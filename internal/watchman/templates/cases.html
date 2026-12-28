@@ -6,7 +6,11 @@
 <p class="page-sub">Every case that Watchman opened, newest first.</p>
 </div>
 </header>
-{{if .}}<table id="cases" class="list cases">
+{{if .}}{{template "case-table" .}}
+{{else}}<p class="empty">No cases yet. Watchman opens a case when a rule, a watch or the baseline finds activity to check.</p>
+{{end}}{{end}}{{template "bottom" .}}{{end}}
+
+{{define "case-table"}}<table id="cases" class="list cases">
 <thead>
 <tr><th scope="col">Cases <span class="count-badge data">{{len .}}</span></th><th scope="col">State</th><th scope="col">Activity</th><th scope="col">Severity</th><th scope="col">Acknowledged</th></tr>
 </thead>
@@ -20,5 +24,4 @@
 </tr>
 {{end}}</tbody>
 </table>
-{{else}}<p class="empty">No cases yet. Watchman opens a case when a rule, a watch or the baseline finds activity to check.</p>
-{{end}}{{end}}{{template "bottom" .}}{{end}}
+{{end}}

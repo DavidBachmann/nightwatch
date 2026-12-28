@@ -261,6 +261,9 @@ func TestLastPage(t *testing.T) {
 	if _, found, _ := s.LastPage(ctx); found {
 		t.Error("a test page counted as the last page")
 	}
+	if _, found, err := s.LastAcceptedPage(ctx); err != nil || found {
+		t.Errorf("last accepted page before any acceptance = %v, %v", found, err)
+	}
 
 	ingestAll(t, s, reads("a", 3, minute, "region-1"), minute)
 	if _, err := s.EvaluateWindow(ctx, windowID(t, s, minute), at, fire(detect.ReadSurge)); err != nil {
@@ -272,17 +275,23 @@ func TestLastPage(t *testing.T) {
 	}
 	// The test page was queued first, so the next claim takes it; the
 	// incident page comes after.
-	for range 2 {
+	for i := range 2 {
 		d, ok, err := s.ClaimDelivery(ctx, at.Add(time.Minute), time.Minute)
 		if err != nil || !ok {
 			t.Fatalf("ClaimDelivery() = %v, %v", ok, err)
 		}
-		if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "email-1"}, at.Add(time.Minute)); err != nil {
+		accepted := at.Add(time.Minute + time.Duration(i)*time.Second)
+		if err := s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "email-1"}, accepted); err != nil {
 			t.Fatal(err)
+		}
+		wantCase := map[int]string{0: "", 1: "NW-42"}[i]
+		if p, found, err := s.LastAcceptedPage(ctx); err != nil || !found || p.CaseID != wantCase || p.Status != DeliveryAccepted ||
+			p.Attempts != 1 || !p.At.Equal(accepted) {
+			t.Errorf("last accepted page after acceptance %d = %+v, %v, %v; want case %q at %s", i+1, p, found, err, wantCase, accepted)
 		}
 	}
 	p, found, err = s.LastPage(ctx)
-	if err != nil || !found || p.Status != DeliveryAccepted || p.Attempts != 1 || !p.At.Equal(at.Add(time.Minute)) {
+	if err != nil || !found || p.Status != DeliveryAccepted || p.Attempts != 1 || !p.At.Equal(at.Add(time.Minute+time.Second)) {
 		t.Errorf("last page after acceptance = %+v, %v, %v", p, found, err)
 	}
 }

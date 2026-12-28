@@ -1,5 +1,5 @@
 {{define "live"}}{{template "top" .}}
-<section id="live" class="live" aria-labelledby="name" data-fresh="waiting" data-window="none" data-case="none" data-page="none" data-investigator="none" data-updated="">
+<section id="live" class="live" aria-labelledby="name" data-fresh="waiting" data-window="none" data-case="none" data-page="none" data-investigator="none" data-updated="" data-refused="0"{{range .Data}} data-step-{{.}}="pending"{{end}}>
 <header class="page-head live-head">
 <div class="page-head-main">
 <p class="type-label">{{icon "live"}}<span>Live view</span></p>
@@ -26,6 +26,7 @@
 <div id="count-label" class="label"></div>
 <div id="success" class="sub"></div>
 <div id="usual" class="label"></div>
+<div id="refused" class="refused" role="status"></div>
 <div id="closed" class="closed" hidden></div>
 </div>
 </div>
@@ -35,14 +36,8 @@
 </section>
 <aside class="card side-card" aria-labelledby="case-card-title">
 <h2 id="case-card-title" class="card-title">Case timeline</h2>
-<dl id="case" class="live-facts">
-<div><dt>Page</dt><dd id="page">-</dd></div>
-<div><dt>Investigator</dt><dd id="investigator">-</dd></div>
-<div><dt>Scheduler</dt><dd id="coverage">-</dd></div>
-<div><dt>Watchman</dt><dd id="check" class="check">-</dd></div>
-</dl>
-<p class="side-sub">Evidence queries</p>
-<ol id="queries" class="queries"><li>-</li></ol>
+<ol id="case" class="steps">
+{{range .Data}}{{template "live-step" .}}{{end}}</ol>
 </aside>
 </div>
 <div class="live-foot"><span>Times are UTC.</span><span id="feed"></span><span id="baseline"></span><span id="now"></span></div>
@@ -50,3 +45,15 @@
 </section>
 <script src="/live.js"></script>
 {{template "bottom" .}}{{end}}
+
+{{define "live-step"}}<li id="step-{{.}}" class="step" data-state="pending" data-tone="plain">
+<span class="step-icon">{{icon "circle"}}{{icon "progress"}}{{icon "check-circle"}}{{icon "x-circle"}}</span>
+<div class="step-body">
+<p class="step-head"><span id="{{.}}-label" class="step-label">{{stepLabel .}}</span><time id="{{.}}-at" class="step-at"></time></p>
+<p id="{{.}}-short" class="step-short">-</p>
+{{if eq . "evidence"}}<ol id="queries" class="chips" aria-label="Evidence queries"><li class="chip-none">None yet.</li></ol>
+{{else if eq . "check"}}<p class="step-text"><span id="check">-</span> <span id="coverage"></span></p>
+{{else}}<p id="{{.}}" class="step-text">-</p>
+{{end}}</div>
+</li>
+{{end}}

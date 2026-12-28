@@ -23,7 +23,7 @@ const (
 	// further sign-in until the oldest failure leaves the window.
 	signInFailures = 10
 	signInWindow   = time.Minute
-	defaultNext    = "/cases"
+	defaultNext    = "/"
 	// pageSecurityPolicy allows only Watchman's own stylesheet, script and
 	// JSON requests, and forms that post back to Watchman.
 	pageSecurityPolicy = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; " +
@@ -188,7 +188,7 @@ func navigation(r *http.Request) bool {
 // backslash form can turn the redirect into one to another site.
 func localNext(next string) string {
 	switch {
-	case next == "/cases" || next == "/live" || next == "/coverage":
+	case next == "/" || next == "/cases" || next == "/live" || next == "/coverage":
 		return next
 	case strings.HasPrefix(next, "/cases/") && caseIDPath.MatchString(strings.TrimPrefix(next, "/cases/")):
 		return next

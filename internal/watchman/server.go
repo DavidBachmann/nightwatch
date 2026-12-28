@@ -183,9 +183,10 @@ func newServer(h http.Handler) *http.Server {
 
 // Serve runs Watchman with cfg until ctx is done, then shuts down: it stops
 // both listeners, waits for the loops, the running jobs and the feed
-// collectors and closes the database.
-func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	return serve(ctx, cfg, log, nil, nil)
+// collectors and closes the database. version is the release that the
+// pages show, or "" for the one that Go recorded in the binary.
+func Serve(ctx context.Context, cfg config.Config, log *slog.Logger, version string) error {
+	return serve(ctx, cfg, log, version, nil, nil)
 }
 
 // ServeListeners is Serve on listeners that the caller opened, such as the
@@ -195,11 +196,11 @@ func Serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 func ServeListeners(ctx context.Context, cfg config.Config, log *slog.Logger, ln, opLn net.Listener) error {
 	defer ln.Close()
 	defer opLn.Close()
-	return serve(ctx, cfg, log, ln, opLn)
+	return serve(ctx, cfg, log, "", ln, opLn)
 }
 
 // serve listens on the addresses in cfg when ln and opLn are nil.
-func serve(ctx context.Context, cfg config.Config, log *slog.Logger, ln, opLn net.Listener) error {
+func serve(ctx context.Context, cfg config.Config, log *slog.Logger, version string, ln, opLn net.Listener) error {
 	store, err := cases.Open(ctx, cfg.DatabasePath, cases.Options{
 		CaseIDStart:    int64(cfg.CaseIDStart),
 		Destination:    cfg.Notifier.Destination,
@@ -224,7 +225,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, ln, opLn ne
 	if err != nil {
 		return err
 	}
-	deps := Deps{Store: store, Notifier: notifier, Investigator: inv, Evidence: ev, Clock: clock.System{}, Log: log}
+	deps := Deps{Store: store, Notifier: notifier, Investigator: inv, Evidence: ev, Clock: clock.System{}, Log: log,
+		Version: version}
 	if cfg.Tracing.Enabled() {
 		tp, err := tracing.New(cfg.Tracing, log)
 		if err != nil {

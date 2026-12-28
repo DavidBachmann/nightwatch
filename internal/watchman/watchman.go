@@ -101,6 +101,8 @@ type Store interface {
 	FeedStatuses(ctx context.Context) ([]cases.FeedStatus, error)
 	FeedGaps(ctx context.Context, feed string, limit int) ([]cases.FeedGap, error)
 	LastPage(ctx context.Context) (cases.PageOutcome, bool, error)
+	LastAcceptedPage(ctx context.Context) (cases.PageOutcome, bool, error)
+	LastAnswer(ctx context.Context) (cases.LastAnswer, bool, error)
 
 	// Baselines of the paired feeds.
 	StartBaseline(ctx context.Context, feed string, next, now time.Time) (cases.BaselineCursor, error)
@@ -108,6 +110,8 @@ type Store interface {
 	BaselineCount(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool) (int, error)
 	BaselinePairCount(ctx context.Context, sc cases.BaselineScope, operation, credential string, from, to time.Time,
 		liveOnly bool) (cases.BaselinePairCount, error)
+	BaselinePairStatuses(ctx context.Context, sc cases.BaselineScope, operation, credential string, from, to time.Time,
+		liveOnly bool) ([]cases.StatusCount, error)
 	BaselineObservations(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool, limit int) ([]cases.BaselineObservation, error)
 	BaselineCoverage(ctx context.Context, sc cases.BaselineScope, from, to time.Time) (cases.BaselineCoverage, error)
 	BaselineGroupCounts(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool) ([]cases.BaselineGroupCount, int64, error)
@@ -173,6 +177,9 @@ type Deps struct {
 	// the window and the count of such windows, and queues the window's
 	// notice, either way.
 	BaselineUncertain func(context.Context, BaselineUncertainty)
+	// Version is the release that the pages show in their footer. Empty
+	// means the module version or VCS revision that Go recorded, if any.
+	Version string
 }
 
 // Watchman is the always-on rule engine.
@@ -221,6 +228,8 @@ type Watchman struct {
 	caseEv caseEvidenceCache
 	// sessions holds the browsers that signed in on the sign-in page.
 	sessions sessions
+	// version is the release that the page footer shows, or "".
+	version string
 
 	// uncoveredLogged holds the credentials whose missing baseline this
 	// process has logged. Only the evaluation loop touches it.
@@ -245,6 +254,10 @@ func New(cfg config.Config, d Deps) *Watchman {
 	tracer := d.Tracer
 	if tracer == nil {
 		tracer = noTracer{}
+	}
+	version := d.Version
+	if version == "" {
+		version = buildVersion()
 	}
 	return &Watchman{
 		store:            d.Store,
@@ -279,6 +292,7 @@ func New(cfg config.Config, d Deps) *Watchman {
 		health:          newHealthSettings(cfg.WatchHealth),
 		live:            cfg.Live,
 		uncertain:       d.BaselineUncertain,
+		version:         version,
 		uncoveredLogged: map[detect.CredentialKey]bool{},
 		jobSlots:        make(chan struct{}, maxRunningJobs),
 	}

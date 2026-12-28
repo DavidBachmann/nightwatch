@@ -284,6 +284,34 @@ func (s *Store) LastPage(ctx context.Context) (p PageOutcome, found bool, err er
 	return p, true, nil
 }
 
+// LastAcceptedPage returns the incident page or test page that the
+// notifier's provider accepted last, newest by its acceptance. CaseID is ""
+// for a test page. found is false before the first acceptance.
+func (s *Store) LastAcceptedPage(ctx context.Context) (p PageOutcome, found bool, err error) {
+	var (
+		incident sql.NullInt64
+		status   string
+		at       string
+	)
+	err = s.db.QueryRowContext(ctx, `SELECT incident_id, status, attempts, updated_at FROM deliveries
+		WHERE kind IN ('page', 'test') AND status = 'accepted' ORDER BY updated_at DESC, id DESC LIMIT 1`).Scan(&incident, &status,
+		&p.Attempts, &at)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return PageOutcome{}, false, nil
+	case err != nil:
+		return PageOutcome{}, false, fmt.Errorf("read last accepted page: %w", err)
+	}
+	if p.At, err = parseTime(at); err != nil {
+		return PageOutcome{}, false, err
+	}
+	if incident.Valid {
+		p.CaseID = CaseID(incident.Int64)
+	}
+	p.Status = DeliveryStatus(status)
+	return p, true, nil
+}
+
 type rowScanner interface {
 	Scan(dest ...any) error
 }

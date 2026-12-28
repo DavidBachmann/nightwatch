@@ -66,6 +66,7 @@ var (
 //	GET  /live
 //	GET  /live.json
 //	GET  /live.js
+//	GET  /
 //
 // The patterns carry no method, so authentication runs before the method
 // check: a caller without the token learns nothing about the routes.
@@ -105,6 +106,8 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux.HandleFunc("/cases/{id}/resolution", w.requireForm(w.handleResolveForm))
 	mux.HandleFunc("/assets/case.js", w.requirePage(w.handleCaseScript))
 	mux.HandleFunc("/coverage", w.requirePage(w.handleCoveragePage))
+	// The overview matches "/" alone, so any other path still gets 404.
+	mux.HandleFunc("/{$}", w.requirePage(w.handleOverviewPage))
 	return mux
 }
 

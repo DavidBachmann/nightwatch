@@ -159,7 +159,7 @@ func TestSignInLimitsFailures(t *testing.T) {
 // or a scheme, goes to the default page.
 func TestSignInNext(t *testing.T) {
 	for next, want := range map[string]string{
-		"/cases": "/cases", "/live": "/live", "/coverage": "/coverage", "/cases/NW-42": "/cases/NW-42",
+		"/": "/", "/cases": "/cases", "/live": "/live", "/coverage": "/coverage", "/cases/NW-42": "/cases/NW-42",
 		"": defaultNext, "//evil.example": defaultNext, `/\evil.example`: defaultNext, "https://evil.example": defaultNext,
 		"javascript:alert(1)": defaultNext, "/cases/../v1/incidents": defaultNext, "/v1/incidents": defaultNext,
 		"/cases/NW-0": defaultNext, "/cases/NW-42/": defaultNext, "/cases?x=1": defaultNext, "/live.json": defaultNext,
@@ -281,7 +281,7 @@ var (
 func TestPagesNeedNoInlineCode(t *testing.T) {
 	h := reportedCase(t, false, withLive)
 	_, cookie := h.signIn("")
-	for _, path := range []string{"/sign-in", "/cases", "/cases/NW-42", "/live", "/coverage"} {
+	for _, path := range []string{"/sign-in", "/", "/cases", "/cases/NW-42", "/live", "/coverage"} {
 		hd := navigate()
 		if path != "/sign-in" {
 			hd = withCookie(hd, cookie)
@@ -361,13 +361,13 @@ func TestPageIDsAndStates(t *testing.T) {
 
 	_, cookie := h.signIn("")
 	pages := map[string]string{}
-	for _, path := range []string{"/cases", "/cases/NW-42", "/live"} {
+	for _, path := range []string{"/", "/cases", "/cases/NW-42", "/live"} {
 		resp, page := h.pageCall(http.MethodGet, path, withCookie(navigate(), cookie), nil)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("GET %s = %d", path, resp.StatusCode)
 		}
 		pages[path] = page
-		for _, want := range []string{`id="nav-live"`, `id="nav-cases"`, `id="sign-out"`, `id="clock"`, `id="main"`} {
+		for _, want := range []string{`id="nav-overview"`, `id="nav-live"`, `id="nav-cases"`, `id="sign-out"`, `id="clock"`, `id="main"`} {
 			if !strings.Contains(page, want) {
 				t.Errorf("GET %s lacks %s", path, want)
 			}
@@ -381,6 +381,8 @@ func TestPageIDsAndStates(t *testing.T) {
 			`id="count-unexplained"`, `id="count-coverage"`, `<article id="case" class="case" data-state="` + v.State + `"`,
 			`data-page="accepted"`, `id="page-state" data-page="accepted"`, `id="E1"`, `href="#E1"`,
 			`id="copy-case-id" class="copy" type="button" data-copy="NW-42"`, `<script src="/assets/nightwatch.js" defer></script>`},
+		"/": {`id="health"`, `id="health-feed"`, `id="open-cases"`, `id="followed"`, `id="overall"`,
+			`id="nav-overview" href="/" aria-current="page"`},
 		"/live": {`id="live"`, `data-fresh="waiting"`, `data-window="none"`, `data-case="none"`, `data-page="none"`,
 			`data-investigator="none"`, `id="pinned"`, `id="pin-link"`, `id="count"`, `id="bars"`, `id="live-pill"`,
 			`id="nav-live" href="/live" aria-current="page"`},

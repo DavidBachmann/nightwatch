@@ -1,0 +1,49 @@
+{{define "overview"}}{{template "top" .}}{{with .Data}}
+<header class="page-head">
+<div class="page-head-main">
+<p class="type-label">{{icon "overview"}}<span>Overview</span></p>
+<div class="title-row"><h1 id="installation">{{.Installation}}</h1><span id="overall" class="pill tone-{{.Tone}}" data-tone="{{.Tone}}">{{icon .Icon}}<span>{{.Label}}</span></span></div>
+<p id="status-line" class="page-sub">{{.Status}}</p>
+</div>
+</header>
+<section id="health" class="health" aria-label="Health">
+{{range .Cards}}{{template "health-card" .}}{{end}}</section>
+<div class="overview-grid">
+<section id="open-cases" class="overview-cases" aria-labelledby="open-cases-title">
+<div class="section-head"><h2 id="open-cases-title">Open cases</h2><a id="all-cases" href="/cases">All cases</a></div>
+{{with .Cases}}{{template "case-table" .}}{{else}}<p id="no-open-cases" class="calm">{{icon "check-circle"}}<span>No open cases.</span></p>
+{{end}}</section>
+{{with .Followed}}{{template "followed" .}}{{else}}<section id="followed" class="card followed" aria-labelledby="followed-title" data-configured="false">
+<p class="type-label">{{icon "key"}}<span>Followed credential</span></p>
+<h2 id="followed-title">No credential followed</h2>
+<p class="followed-setup">{{$.Data.Setup}}</p>
+</section>
+{{end}}</div>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "health-card"}}<article id="health-{{.ID}}" class="health-card" data-tone="{{.Tone}}" aria-labelledby="health-{{.ID}}-title">
+<div class="health-head"><h2 id="health-{{.ID}}-title" class="health-title">{{icon .Icon}}<span>{{.Title}}</span></h2><span class="pill tone-{{.Tone}}">{{icon (pillIcon .Tone)}}<span>{{.Pill}}</span></span></div>
+<p class="health-value">{{.Value}}</p>
+{{range .Lines}}<p class="health-line">{{.}}</p>
+{{end}}</article>
+{{end}}
+
+{{define "followed"}}<section id="followed" class="card followed" aria-labelledby="followed-title" data-configured="true">
+<div class="followed-head">
+<div class="followed-name"><p class="type-label">{{icon "key"}}<span>Followed credential</span></p>
+<h2 id="followed-title">{{.Name}}</h2>
+<p class="followed-op data">{{.Operation}}</p></div>
+<a id="open-live" class="button" href="/live">{{icon "live"}}<span>Live view</span></a>
+</div>
+<div class="followed-count"><span class="followed-big data">{{.Window.Requests}}</span><span class="followed-text"><span>{{.Window.Label}}</span><span>{{.Window.SuccessText}}</span></span></div>
+{{with .Chart}}<div class="chart mini"><svg id="followed-chart" viewBox="0 0 {{.Width}} {{.Height}}" role="img" aria-label="{{.Label}}">
+<line class="grid" x1="0" x2="{{.Width}}" y1="{{.Base}}.5" y2="{{.Base}}.5"/>
+{{range .Bars}}<text class="marker-text" x="{{.Center}}" y="14" text-anchor="middle">{{.Value}}</text>
+<rect class="bar{{if ne .Class "ordinary"}} {{.Class}}{{end}}" x="{{.X}}" y="{{.Y}}" width="{{.W}}" height="{{.H}}"/>
+<text class="axis" x="{{.Center}}" y="{{$.Chart.Height}}" dy="-4" text-anchor="middle">{{.Time}}</text>
+{{end}}<line class="line threshold" x1="0" x2="{{.Width}}" y1="{{.Threshold}}" y2="{{.Threshold}}"/>
+{{with .Usual}}<line class="line usual" x1="0" x2="{{$.Chart.Width}}" y1="{{.}}" y2="{{.}}"/>
+{{end}}</svg></div>
+{{end}}<p class="followed-foot">{{.Window.Baseline.Text}}</p>
+</section>
+{{end}}

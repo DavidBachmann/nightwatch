@@ -138,7 +138,13 @@ func runWatchman(args []string, stdout, stderr io.Writer) error {
 		// the process at once.
 		stop()
 	}()
-	return watchman.Serve(ctx, cfg, log)
+	// A build without -ldflags keeps "dev". Watchman then shows the VCS
+	// revision that Go recorded, which names the build more precisely.
+	v := version
+	if v == "dev" {
+		v = ""
+	}
+	return watchman.Serve(ctx, cfg, log, v)
 }
 
 func runNotifier(args []string, stdout, stderr io.Writer) error {

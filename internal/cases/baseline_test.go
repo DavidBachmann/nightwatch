@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -451,6 +452,15 @@ func TestBaselinePairCount(t *testing.T) {
 	got, err = s.BaselinePairCount(ctx, apiScope("b", paired), "GET /v1/items", "key_1", start.Add(window), start.Add(2*window), true)
 	if err != nil || got != (BaselinePairCount{}) {
 		t.Errorf("pair count of an empty window = %+v, %v; want zero", got, err)
+	}
+	// Only the pair's requests without a 2xx answer count, by status.
+	statuses, err := s.BaselinePairStatuses(ctx, apiScope("b", paired), "GET /v1/items", "key_1", start, start.Add(window), true)
+	if want := []StatusCount{{Status: 403, Requests: 1}}; err != nil || !slices.Equal(statuses, want) {
+		t.Errorf("pair statuses = %+v, %v; want %+v", statuses, err, want)
+	}
+	if statuses, err = s.BaselinePairStatuses(ctx, apiScope("b", paired), "GET /v1/items", "key_2", start, start.Add(window),
+		true); err != nil || len(statuses) != 0 {
+		t.Errorf("statuses of a pair whose requests all got a 2xx answer = %+v, %v; want none", statuses, err)
 	}
 }
 

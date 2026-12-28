@@ -58,6 +58,38 @@ type JobResult struct {
 	ReceivedAt        time.Time
 }
 
+// LastAnswer is the investigator's newest answer on any case: the case,
+// the answer's status and Watchman's check of it.
+type LastAnswer struct {
+	CaseID       string
+	Status       string
+	Verification Verification
+	ReceivedAt   time.Time
+}
+
+// LastAnswer returns the investigator's newest stored answer. found is
+// false before the first answer.
+func (s *Store) LastAnswer(ctx context.Context) (a LastAnswer, found bool, err error) {
+	var (
+		incident int64
+		at       string
+	)
+	err = s.db.QueryRowContext(ctx, `SELECT j.incident_id, r.status, r.verification, r.received_at
+		FROM job_results r JOIN jobs j ON j.id = r.job_id ORDER BY r.received_at DESC, r.id DESC LIMIT 1`).Scan(&incident,
+		&a.Status, &a.Verification, &at)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return LastAnswer{}, false, nil
+	case err != nil:
+		return LastAnswer{}, false, fmt.Errorf("read the last answer: %w", err)
+	}
+	if a.ReceivedAt, err = parseTime(at); err != nil {
+		return LastAnswer{}, false, err
+	}
+	a.CaseID = CaseID(incident)
+	return a, true, nil
+}
+
 // CaseRecord is everything Watchman holds about one incident.
 type CaseRecord struct {
 	Incident Incident

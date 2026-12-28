@@ -834,7 +834,7 @@ func TestServe(t *testing.T) {
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	served := make(chan error, 1)
-	go func() { served <- Serve(runCtx, cfg, log) }()
+	go func() { served <- Serve(runCtx, cfg, log, "") }()
 
 	var addr string
 	deadline := time.Now().Add(5 * time.Second)

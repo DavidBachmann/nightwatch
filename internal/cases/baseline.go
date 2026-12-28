@@ -311,6 +311,39 @@ func (s *Store) BaselinePairCount(ctx context.Context, sc BaselineScope, operati
 	return c, nil
 }
 
+// StatusCount is how many requests got one HTTP status.
+type StatusCount struct {
+	Status   int
+	Requests int64
+}
+
+// BaselinePairStatuses counts the requests of one operation and credential
+// of the scope from from up to to that got no 2xx answer, by HTTP status,
+// lowest status first.
+func (s *Store) BaselinePairStatuses(ctx context.Context, sc BaselineScope, operation, credential string, from, to time.Time,
+	liveOnly bool) ([]StatusCount, error) {
+	cond, args := sc.where(from, to, liveOnly)
+	rows, err := s.db.QueryContext(ctx, `SELECT status, COUNT(*) FROM observations
+		WHERE `+cond+` AND operation = ? AND credential_ref = ? AND outcome <> 'success'
+		GROUP BY status ORDER BY status`, append(args, operation, credential)...)
+	if err != nil {
+		return nil, fmt.Errorf("count the statuses of a baseline pair: %w", err)
+	}
+	defer rows.Close()
+	var out []StatusCount
+	for rows.Next() {
+		var c StatusCount
+		if err := rows.Scan(&c.Status, &c.Requests); err != nil {
+			return nil, fmt.Errorf("count the statuses of a baseline pair: %w", err)
+		}
+		out = append(out, c)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("count the statuses of a baseline pair: %w", err)
+	}
+	return out, nil
+}
+
 // BaselineGroupCount is the successful completions of one operation and
 // credential in a window, how many of them a baseline case holds, how many
 // carry no record refs, and the distinct record refs of those that carry

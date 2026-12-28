@@ -203,6 +203,19 @@ The `nightwatch` CLI reads the same token. Set it without printing it:
 export NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/nightwatch.operator-token")"
 ```
 
+### The overview
+
+`http://localhost:18081/` is the overview, and the sign-in page goes there when no other page asked for it. It answers two questions on one screen: can Nightwatch see right now, and does anything need a person? The pill beside the installation's name sums it up. Green means healthy, amber means Nightwatch cannot fully see, and red means a person must act. Grey means a case is open and Watchman still checks it.
+
+- Feed: the paired feed's state from coverage, when Watchman first verified a request by read-back, the last stored request and the newest gap.
+- Baseline: ready when enough of the 7 earlier windows are ordinary, or learning with the count it still needs.
+- Delivery: the last page or test page that the notifier's provider accepted, and when. A failed newest page turns the card red. Before the first page, it says how to send a test page.
+- Investigator: the investigator's last answer and Watchman's check of it: verified, rejected or unchecked.
+- Open cases: every case that is not resolved, in the same table as the case list.
+- Followed credential: a small version of the live chart for the credential that the `live` section names, with a link to the live page. Without a `live` section, it says how to add one. It reads no evidence.
+
+The overview reads its data when the page loads. Reload it for newer data. The footer of every page shows Watchman's version when the build set one with `-ldflags "-X main.version=..."`, as the release build and the image do.
+
 ### Acknowledge and resolve a case
 
 A signed-in session can act on an open case from its page. Acknowledge records that you saw the case, and the investigation goes on. Resolve opens a short form: enter a reason of up to 500 characters and choose Resolve the case. Both run the same code as `nightwatch acknowledge` and `nightwatch resolve`, so the audit log records the same rows and a resolution queues the case file email in the same way. The audit log names `web-ui` as the actor. After the action, the case page shows the new state and one line that confirms it. A case that is already resolved refuses a second resolution with a message on its page. A page opened with HTTP Basic shows no forms, and it says to sign in to act on the case.
@@ -234,14 +247,21 @@ Before a case, the page shows the current baseline window:
 - The bars show the 2xx requests of the same window in the seven earlier periods, oldest first, and of the current window last. A boxed number above each bar gives its count. Only the current window takes a color: black before a case, coral for unexplained requests, blue when the evidence explains them. The dashed line is the usual count: the median of the ordinary earlier windows. The dotted line is the surge threshold. A hollow bar does not set the usual count, because the feed observed only part of that window or a baseline case holds its requests. A dashed outline is a window without data.
 - A window that closed at or above the threshold stays in front until the baseline compares it. The page says when that happens.
 - The footer shows the feed's state from coverage. "Verified by read-back" appears only while the feed receives requests, after Watchman stored one and read it back. The footer also shows an open gap, or a closed gap in the shown windows. The baseline is learning until three earlier windows are ordinary. Then it is ready.
+- When requests of the credential on the operation got no 2xx answer in the current window, the chart says how many and which status the store kept, such as "2 requests got 401". The line stays for one more window. This is how you see that a revoked key is now refused.
 
 When a baseline case opens for the credential on the operation, the page shows it without a reload. A resolved case stays for one hour.
 
 - The band above the window says when no case is open. When a case opens, it pins the number of unexplained requests in coral once Watchman's own scheduler check has answered: the case's requests without a signed job receipt. The link opens the case page.
 - The count is the case window's checked count, and the usual count that the case's job froze.
-- Page: held under the triage hold, sending, accepted by the notifier's provider, failed, or not sent after a drop.
-- Investigator: queued, running, waiting for its next attempt, done with Watchman's check of the answer, failed, or cancelled. Queries lists the evidence calls with their time and evidence ID, in the order the evidence service recorded them. Watchman reads them from the evidence service at most every two seconds while the job runs, and once more after it ends. The evidence service audits each read.
-- Scheduler and Watchman: the scheduler coverage and the counts of Watchman's latest check by request ID, at detection or at the decision. The page never shows the investigator's own counts.
+- The case timeline lists seven steps in a fixed order, and each fills in when it happens, with its time in UTC. A step that has not happened yet shows as pending, so nothing moves. Each step's state is in a `data-step-<name>` attribute of `#live`: `pending`, `active`, `done` or `failed`.
+  - Surge detected: the window, its checked count, the usual count and the surge threshold.
+  - Page held: the triage hold, with its deadline and the time left, then when Watchman released or dropped the page and why.
+  - Investigator: queued, dispatched, waiting for its next attempt, then answered with Watchman's check of the answer, or failed.
+  - Evidence: one link per evidence query to its row on the case page, in the order the evidence service recorded them. Watchman reads them from the evidence service at most every two seconds while the job runs, and once more after it ends. The evidence service audits each read.
+  - Receipt check: Watchman's own check by request ID, at detection while the investigator runs and again at the decision: how many requests match signed scheduler receipts, how many are unexplained, and the scheduler coverage. The page never shows the investigator's own counts.
+  - Page: sending, accepted by the notifier's provider in green, failed, or not sent in blue because Watchman's check found approved, signed work for every request.
+  - Resolved: acknowledged by an operator, then resolved, with who resolved it and why.
+- A narrow or short window shows the same steps in one row, each with a few words.
 
 When Watchman stops answering, the page dims its data and says "Not current" with the time of the last update. When the session ends, it says so and shows a link to the sign-in page. The page shows counts, the operation, the credential ref, the display name and evidence IDs. It shows no log line, token, IP address, request ID or record ID. Its Content-Security-Policy allows only Watchman's own script and requests.
 

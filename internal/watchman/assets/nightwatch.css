@@ -404,22 +404,8 @@ body.page-live { height: 100vh; overflow: hidden; }
 .chart .line.threshold { stroke-dasharray: 1.5 3; stroke-width: 1.5; }
 
 .side-card { overflow: hidden; }
-.card-title { padding: 18px 20px 12px; font-size: 16px; }
-.live-facts { margin: 0; }
-.live-facts > div { padding: 10px 20px; border-top: 1px solid var(--rule); }
-.live-facts dt { font-family: var(--font-data); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
-.live-facts dd { margin: 2px 0 0; font-size: 14px; }
-body:not(.has-case) .live-facts dd { color: var(--text-muted); }
-.check { font-weight: 600; }
-.side-sub {
-  margin: 0; padding: 10px 20px 6px; border-top: 1px solid var(--rule);
-  font-family: var(--font-data); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted);
-}
-.queries { flex: 1; min-height: 0; overflow: hidden; padding: 0 20px 12px; font-size: 14px; }
-.queries li { display: flex; gap: 10px; padding: 3px 0; white-space: nowrap; }
-.queries .at { color: var(--text-muted); font-family: var(--font-data); font-size: 13px; font-variant-numeric: tabular-nums; }
-.queries .q-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.queries .q-ref { font-family: var(--font-data); font-size: 13px; }
+.card-title { padding: 16px 20px 12px; font-size: 16px; border-bottom: 1px solid var(--rule); }
+.refused { min-height: 1.5em; color: var(--text); }
 .live-foot { display: flex; flex-wrap: wrap; gap: 4px 24px; flex: none; font-size: 13px; color: var(--text-muted); }
 .has-case #baseline, #now:empty { display: none; }
 
@@ -440,18 +426,6 @@ body:not(.has-case) .live-facts dd { color: var(--text-muted); }
   #count-coverage dd { font-size: 22px; }
   .facts { grid-template-columns: 160px minmax(0, 1fr); }
 
-  .live-grid { display: flex; flex-direction: column; gap: 12px; }
-  .chart-card { flex: 1; }
-  .side-card { flex: none; }
-  .side-card .card-title, .side-sub { display: none; }
-  .live-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .live-facts > div { padding: 6px 16px; }
-  .live-facts > div:nth-child(-n+2) { border-top: 0; }
-  .live-facts > div:nth-child(even) { border-left: 1px solid var(--rule); }
-  .live-facts dd { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .queries { display: flex; gap: 16px; padding: 6px 16px; border-top: 1px solid var(--rule); }
-  .queries li { padding: 0; }
-  .queries .q-label { flex: none; }
 }
 
 @media (max-width: 720px) {
@@ -481,9 +455,6 @@ body:not(.has-case) .live-facts dd { color: var(--text-muted); }
   .chart { padding: 4px 18px 8px; }
   .count-text { font-size: 13px; }
   .count-text #usual { display: none; }
-  .live-facts > div { display: flex; align-items: baseline; gap: 10px; min-width: 0; padding: 5px 16px; }
-  .live-facts dt { flex: none; }
-  .live-facts dd { min-width: 0; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
 
 @media (max-height: 400px) {
@@ -508,9 +479,6 @@ body:not(.has-case) .live-facts dd { color: var(--text-muted); }
   .count-text #usual { display: none; }
   .chart { padding: 0 12px 4px; }
   .legend { display: none; }
-  .live-facts > div { padding: 2px 12px; }
-  .live-facts dd { font-size: 13px; margin: 0; }
-  .queries { padding: 3px 12px; font-size: 13px; }
   .live-foot { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; font-size: 12px; }
   body:not(.has-case) .side-card { display: none; }
   .has-case .chart, .has-case #success, .has-case .live-foot { display: none; }
@@ -581,4 +549,121 @@ body:not(.has-case) .live-facts dd { color: var(--text-muted); }
 @media (max-width: 720px) {
   .resolve-form { position: fixed; top: auto; bottom: 0; left: 0; right: 0; width: auto; }
   .page-head { flex-wrap: wrap; }
+}
+
+/* Live: case timeline. Every step keeps its row and its height, so a
+   step that happens fills in its place and nothing moves. The icon and
+   the label change with the state; the color follows the tone. */
+
+.steps { flex: 1; min-height: 0; overflow: hidden; padding: 6px 0; }
+.step { position: relative; display: flex; gap: 12px; padding: 5px 20px; }
+.step::before {
+  content: ""; position: absolute; left: 29px; top: 29px; bottom: -3px; border-left: 1px solid var(--rule);
+}
+.step:last-child::before { display: none; }
+.step-icon { flex: none; position: relative; display: flex; width: 20px; height: 20px; color: var(--text-muted); background: var(--surface); }
+.step-icon .icon { display: none; width: 20px; height: 20px; }
+.step[data-state="pending"] .step-icon .icon:nth-child(1),
+.step[data-state="active"] .step-icon .icon:nth-child(2),
+.step[data-state="done"] .step-icon .icon:nth-child(3),
+.step[data-state="failed"] .step-icon .icon:nth-child(4) { display: block; }
+.step[data-state="active"] .step-icon, .step[data-state="done"] .step-icon { color: var(--text); }
+.step[data-tone="healthy"] .step-icon { color: var(--healthy); }
+.step[data-tone="explained"] .step-icon { color: var(--explained); }
+.step[data-tone="unexplained"] .step-icon { color: var(--unexplained); }
+.step[data-tone="gap"] .step-icon { color: var(--gap); }
+.step-body { flex: 1; min-width: 0; }
+.step-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 0; font-size: 14px; line-height: 20px; }
+.step-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.step[data-state="pending"] .step-label { color: var(--text-muted); font-weight: 400; }
+.step-at { flex: none; font-size: 12px; color: var(--text-muted); }
+.step-short { display: none; }
+.step-text {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  height: 34px; margin: 2px 0 0; font-size: 13px; line-height: 17px; color: var(--text-muted);
+}
+#step-check[data-tone="unexplained"] .step-text { color: var(--unexplained-text); }
+#step-check[data-tone="explained"] .step-text { color: var(--explained-text); }
+.chips { display: flex; flex-wrap: wrap; align-content: flex-start; gap: 3px 6px; height: 37px; margin: 2px 0 0; overflow: hidden; }
+.chip {
+  display: block; height: 17px; padding: 0 6px; font: 12px/17px var(--font-data); font-variant-numeric: tabular-nums;
+  color: var(--link); background: var(--link-tint); border-radius: 2px;
+}
+.chip-none { font-size: 13px; line-height: 17px; color: var(--text-muted); }
+
+@media (max-height: 820px) and (min-height: 641px) and (min-width: 1101px) {
+  .step-text { -webkit-line-clamp: 1; height: 17px; }
+  .chips { height: 17px; }
+}
+
+/* Narrow or short windows: the timeline turns into one row of steps
+   below the chart, each with its label and a few words. */
+
+@media (max-width: 1100px), (max-height: 640px) {
+  .live-grid { display: flex; flex-direction: column; gap: 12px; }
+  .chart-card { flex: 1; }
+  .side-card { flex: none; }
+  .side-card .card-title { display: none; }
+  .steps { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); flex: none; padding: 0; }
+  .step { flex-direction: column; gap: 4px; padding: 8px 8px 8px 10px; }
+  .step::before { left: 34px; right: 0; top: 16px; bottom: auto; border-left: 0; border-top: 1px solid var(--rule); }
+  .step-icon, .step-icon .icon { width: 16px; height: 16px; }
+  .step-head { font-size: 13px; line-height: 18px; }
+  .step-at, .step-text, .chips { display: none; }
+  .step-short {
+    display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-size: 12px; line-height: 16px; font-variant-numeric: tabular-nums; color: var(--text-muted);
+  }
+}
+
+@media (max-height: 400px) {
+  .live-grid { gap: 6px; }
+  .step { gap: 2px; padding: 5px 8px; }
+  .step::before { top: 13px; left: 30px; }
+}
+
+/* Overview: health cards in one bordered row, then the open cases beside
+   the followed credential. */
+
+.health { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--rule); }
+.health-card { min-width: 0; padding: 18px 22px 18px; border-left: 1px solid var(--rule); }
+.health-card:first-child { border-left: 0; }
+.health-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.health-title {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+  font-family: var(--font-data); font-size: 12px; font-weight: 400; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted);
+}
+.health-value { margin: 0 0 8px; font-size: 17px; font-weight: 500; line-height: 1.35; }
+.health-line { margin: 0 0 4px; font-size: 14px; color: var(--text-muted); }
+.health-card[data-tone="unexplained"] .health-value { color: var(--unexplained-text); }
+
+.overview-grid { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 32px; margin-top: 32px; align-items: start; }
+.section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.section-head a { font-size: 14px; }
+.overview-cases th:nth-child(n+4), .overview-cases td:nth-child(n+4) { display: none; }
+.overview-cases .lead-cell { width: 52%; }
+.overview-cases .row-sub { overflow: hidden; text-overflow: ellipsis; }
+.calm { display: flex; align-items: center; gap: 10px; margin: 0; padding: 20px 0; border-top: 1px solid var(--rule-strong); border-bottom: 1px solid var(--rule); color: var(--text-muted); }
+.calm .icon { width: 18px; height: 18px; }
+
+.followed { padding: 20px 20px 16px; }
+.followed .type-label { margin-bottom: 6px; }
+.followed-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
+.followed-name { min-width: 0; }
+.followed-name h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.followed-op { margin: 2px 0 0; font-size: 13px; color: var(--text-muted); }
+.followed-count { display: flex; align-items: center; gap: 14px; margin: 14px 0 6px; }
+.followed-big { font-size: 34px; font-weight: 500; line-height: 1; letter-spacing: -0.02em; }
+.followed-text { display: flex; flex-direction: column; font-size: 13px; color: var(--text-muted); }
+.chart.mini { flex: none; padding: 0; }
+.chart.mini svg { width: 100%; height: auto; overflow: visible; }
+.followed-foot { margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--rule); font-size: 13px; color: var(--text-muted); }
+.followed-setup { margin: 8px 0 0; font-size: 14px; color: var(--text-muted); }
+
+@media (max-width: 1100px) {
+  .health { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .health-card:nth-child(3) { border-left: 0; }
+  .health-card:nth-child(n+3) { border-top: 1px solid var(--rule); }
+  .overview-grid { grid-template-columns: minmax(0, 1fr); gap: 32px; }
+  .followed { max-width: 420px; }
 }

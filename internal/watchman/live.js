@@ -2,18 +2,20 @@
 // each value in place with textContent, so no value becomes markup. When
 // Watchman stops answering, the page dims its data and names the time of
 // the last update, so old numbers never look current. Data attributes on
-// #live carry the states of the window, the case, its page and the
-// investigator, so assistive tools and test scripts can wait for a state
-// instead of a timer.
+// #live carry the states of the window, the case, its page, the
+// investigator and each step of the case timeline, so assistive tools and
+// test scripts can wait for a state instead of a timer.
 "use strict";
 
 (function () {
   var every = 2000, timeout = 4000, staleAfter = 6000;
   var lastOK = 0, lastAt = "", signedOut = false, drawn = null;
   var svgNS = "http://www.w3.org/2000/svg";
-  // compact matches the layouts that show the queries on one line, newest
-  // first, so a new query never falls off the line.
-  var compact = window.matchMedia("(max-height: 640px), (max-width: 1100px)");
+  var stepNames = ["surge", "hold", "investigator", "evidence", "check", "page", "resolution"];
+  // hold counts down to the deadline of a held page. It measures from
+  // Watchman's clock at the last update, so a skewed browser clock does
+  // not change it.
+  var hold = null;
 
   function el(id) { return document.getElementById(id); }
   function text(id, s) { el(id).textContent = s == null ? "" : String(s); }
@@ -73,7 +75,7 @@
     function y(v) { return Math.round(base - (base - top) * v / max) + 0.5; }
     // A short chart keeps only its base line, so the axis labels never
     // overlap.
-    var tall = base - top >= 60;
+    var tall = base - top >= 90;
     for (var v = 0; v <= max; v += step) {
       if (!tall && v > 0) break;
       node.appendChild(svg("line", { "class": "grid", x1: 0, x2: plot, y1: y(v), y2: y(v) }));
@@ -99,27 +101,73 @@
     show("legend-missing", missing);
   }
 
-  function renderQueries(list, queries) {
+  // stepLabels keep the label of each step before it happens.
+  var stepLabels = {};
+  stepNames.forEach(function (n) { stepLabels[n] = el(n + "-label").textContent; });
+
+  // renderChips lists the evidence IDs of the queries, oldest first. Each
+  // links to its row on the case page.
+  function renderChips(list, c) {
     while (list.firstChild) list.removeChild(list.firstChild);
-    queries = (queries || []).slice();
+    var queries = c ? c.investigator.queries.filter(function (q) { return q.evidence_id; }) : [];
     if (queries.length === 0) {
-      list.appendChild(document.createElement("li")).textContent = "None yet.";
+      var none = list.appendChild(document.createElement("li"));
+      none.className = "chip-none";
+      none.textContent = c ? "None yet." : "";
       return;
     }
-    if (compact.matches) queries.reverse();
     queries.forEach(function (q) {
-      var li = document.createElement("li");
-      function part(cls, value) {
-        var span = document.createElement("span");
-        span.className = cls;
-        span.textContent = value;
-        li.appendChild(span);
-      }
-      part("at", clock(q.at));
-      part("q-label", (q.label || q.tool) + (q.status && q.status !== "ok" ? " " + q.status : ""));
-      if (q.evidence_id) part("q-ref", q.evidence_id);
-      list.appendChild(li);
+      var a = document.createElement("a");
+      a.className = "chip";
+      a.href = c.link + "#" + q.evidence_id;
+      a.title = (q.label || q.tool) + ", " + (q.status || "no status") + ", " + clock(q.at) + " UTC";
+      a.textContent = q.evidence_id;
+      list.appendChild(document.createElement("li")).appendChild(a);
     });
+  }
+
+  // tick writes the time left on a held page, in minutes and seconds.
+  function tick() {
+    if (!hold) return;
+    var left = hold.until - (hold.server + Date.now() - hold.local);
+    var s = Math.max(0, Math.ceil(left / 1000));
+    var mmss = Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+    text("hold", hold.text + " " + mmss + " left.");
+    text("hold-short", mmss + " left");
+  }
+
+  // renderSteps fills the case timeline. Every step keeps its row, so a
+  // step that happens fills in its place and nothing moves.
+  function renderSteps(c, updatedAt) {
+    var byName = {};
+    ((c && c.steps) || []).forEach(function (s) { byName[s.name] = s; });
+    hold = null;
+    stepNames.forEach(function (n) {
+      var s = byName[n] || { state: "pending", tone: "plain", label: stepLabels[n], text: "", short: "-" };
+      if (!c && n === "surge") s.text = "No case is open. Watchman opens one when a window passes the surge line.";
+      var li = el("step-" + n), at = el(n + "-at");
+      li.setAttribute("data-state", s.state);
+      li.setAttribute("data-tone", s.tone);
+      state("step-" + n, s.state);
+      text(n + "-label", s.label);
+      text(n + "-short", s.short);
+      at.textContent = s.at ? clock(s.at) : "";
+      if (s.at) at.setAttribute("datetime", s.at);
+      else at.removeAttribute("datetime");
+      if (n === "evidence") {
+        el("queries").setAttribute("aria-label", s.text ? "Evidence queries. " + s.text : "Evidence queries");
+      } else if (n === "check") {
+        text("check", s.text);
+        text("coverage", c && c.check && c.check.answered ? "Coverage " + c.check.coverage + "." : "");
+      } else {
+        text(n, s.text);
+      }
+      if (n === "hold" && s.state === "active" && s.until) {
+        hold = { until: Date.parse(s.until), server: Date.parse(updatedAt), local: Date.now(), text: s.text };
+      }
+    });
+    renderChips(el("queries"), c);
+    tick();
   }
 
   // pillStates name each case state as the case page does.
@@ -174,24 +222,6 @@
     }
   }
 
-  function clearCase() {
-    ["page", "investigator", "coverage", "check"].forEach(function (id) { text(id, "-"); });
-    var list = el("queries");
-    while (list.firstChild) list.removeChild(list.firstChild);
-    list.appendChild(document.createElement("li")).textContent = "-";
-  }
-
-  function renderCase(c) {
-    renderCount(c.observed, c.window || {}, c.count_text);
-    text("page", c.page.text);
-    var inv = c.investigator;
-    text("investigator", inv.text + (inv.evidence_error ? " " + inv.evidence_error : ""));
-    renderQueries(el("queries"), inv.queries);
-    text("coverage", c.check && c.check.answered ? "Coverage " + c.check.coverage + ", as Watchman's own check found it."
-      : "Not checked yet.");
-    text("check", c.check ? c.check.text : "Watchman has not checked the scheduler yet.");
-  }
-
   function render(v) {
     text("name", v.name || "Live");
     text("operation", v.operation);
@@ -203,6 +233,7 @@
       show("setup", true);
       show("data", false);
       state("window", "none");
+      state("refused", 0);
       return;
     }
     show("setup", false);
@@ -219,12 +250,15 @@
     state("case", c ? c.state : "none");
     state("page", c ? c.page.state : "none");
     state("investigator", c ? c.investigator.state : "none");
+    renderSteps(c, v.updated_at);
+    var refused = v.refused;
+    text("refused", refused ? refused.text : "");
+    state("refused", refused ? refused.requests : 0);
     if (c) {
-      renderCase(c);
+      renderCount(c.observed, c.window || {}, c.count_text);
       text("now", "Now: " + win.requests + " " + win.label + ".");
       front = c.window;
     } else {
-      clearCase();
       renderCount(front.requests, front, front.baseline.usual_text);
       if (front === closed) {
         text("closed", closed.evaluates_text);
@@ -271,6 +305,7 @@
 
   setInterval(function () {
     if (Date.now() - lastOK > staleAfter) markStale();
+    tick();
   }, 1000);
   // The chart scales with its box, so a resized window redraws it at once.
   window.addEventListener("resize", function () {

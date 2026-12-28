@@ -66,6 +66,27 @@ type LiveView struct {
 	// Case is the newest baseline case of the credential on the
 	// operation, open or resolved within the last hour, or nil.
 	Case *LiveCase `json:"case"`
+	// Refused counts the requests of the credential on the operation that
+	// got no 2xx answer in the current window, or else in the last one.
+	// It is nil when both windows hold none.
+	Refused *LiveRefused `json:"refused"`
+}
+
+// LiveRefused is the requests of one window that got no 2xx answer, by
+// HTTP status, lowest first. Window is current or last.
+type LiveRefused struct {
+	Window   string       `json:"window"`
+	Start    time.Time    `json:"start"`
+	End      time.Time    `json:"end"`
+	Requests int64        `json:"requests"`
+	Statuses []LiveStatus `json:"statuses"`
+	Text     string       `json:"text"`
+}
+
+// LiveStatus is how many requests got one HTTP status.
+type LiveStatus struct {
+	Status   int   `json:"status"`
+	Requests int64 `json:"requests"`
 }
 
 // LiveFeed is the paired feed as coverage shows it. Verified is true only
@@ -165,6 +186,9 @@ type LiveCase struct {
 	Investigator LiveInvestigator `json:"investigator"`
 	Check        *LiveCheck       `json:"check"`
 	Unexplained  *int             `json:"unexplained"`
+	// Steps are the case's steps from detection to resolution, in order,
+	// pending ones included.
+	Steps []LiveStep `json:"steps"`
 }
 
 // LivePage is the first page of the case. State is held, sending,
@@ -243,7 +267,7 @@ type liveEvidence struct {
 }
 
 func (w *Watchman) handleLivePage(rw http.ResponseWriter, _ *http.Request, s *session) {
-	w.writePage(rw, "live", w.shell(s, "live", "Live", crumb{Label: "Live"}), nil)
+	w.writePage(rw, "live", w.shell(s, "live", "Live", crumb{Label: "Live"}), liveStepNames)
 }
 
 func (w *Watchman) handleLiveScript(rw http.ResponseWriter, _ *http.Request, _ *session) {
@@ -278,18 +302,12 @@ func (w *Watchman) liveView(ctx context.Context) (LiveView, error) {
 	}
 	v.Configured = true
 	f := w.feeds[i]
-	p, err := w.readPairing(ctx, f, false)
+	p, cur, win, err := w.liveOpenWindow(ctx, f, now)
 	if err != nil {
 		return v, err
 	}
+	v.Window = win
 	b := w.baseline
-	cur := inquiry.Interval{From: now.Truncate(b.window)}
-	cur.To = cur.From.Add(b.window)
-	if v.Window, err = w.liveWindow(ctx, p, cur, now); err != nil {
-		return v, err
-	}
-	v.Window.State = LiveWindowOpen
-	v.Window.Label = fmt.Sprintf("requests %s to %s UTC, so far", clockMinute(cur.From), clockMinute(cur.To))
 
 	cursor, found, err := w.baselineCursor(ctx, f.Name)
 	if err != nil {
@@ -307,7 +325,83 @@ func (w *Watchman) liveView(ctx context.Context) (LiveView, error) {
 	if v.Case, err = w.liveCase(ctx, p, now); err != nil {
 		return v, err
 	}
+	if v.Refused, err = w.liveRefused(ctx, p, cur); err != nil {
+		return v, err
+	}
 	return v, nil
+}
+
+// liveRefused counts the requests of the credential on the operation that
+// got no 2xx answer, in the current window cur or else in the window
+// before it, so a refusal stays on screen for one more window.
+func (w *Watchman) liveRefused(ctx context.Context, p baselinePairing, cur inquiry.Interval) (*LiveRefused, error) {
+	l := w.live
+	sc := liveScope(p, l.Operation)
+	last := inquiry.Interval{From: cur.From.Add(-w.baseline.window), To: cur.From}
+	for i, win := range []inquiry.Interval{cur, last} {
+		counts, err := w.store.BaselinePairStatuses(ctx, sc, l.Operation, l.CredentialRef, win.From, win.To, true)
+		if err != nil {
+			return nil, err
+		}
+		if len(counts) == 0 {
+			continue
+		}
+		r := &LiveRefused{Window: "current", Start: win.From, End: win.To, Statuses: make([]LiveStatus, 0, len(counts))}
+		if i == 1 {
+			r.Window = "last"
+		}
+		for _, c := range counts {
+			r.Requests += c.Requests
+			r.Statuses = append(r.Statuses, LiveStatus{Status: c.Status, Requests: c.Requests})
+		}
+		r.Text = refusedText(r)
+		return r, nil
+	}
+	return nil, nil
+}
+
+// refusedText says how many requests got which status, and in which
+// window.
+func refusedText(r *LiveRefused) string {
+	which := "this window"
+	if r.Window == "last" {
+		which = "the last window"
+	}
+	where := fmt.Sprintf("in %s, %s to %s UTC", which, clockMinute(r.Start), clockMinute(r.End))
+	if len(r.Statuses) == 1 {
+		return fmt.Sprintf("%s got %d %s.", requestsText(r.Requests), r.Statuses[0].Status, where)
+	}
+	parts := make([]string, len(r.Statuses))
+	for i, s := range r.Statuses {
+		parts[i] = fmt.Sprintf("%d got %d", s.Requests, s.Status)
+	}
+	return fmt.Sprintf("%s got no 2xx answer %s: %s.", requestsText(r.Requests), where, strings.Join(parts, ", "))
+}
+
+func requestsText(n int64) string {
+	if n == 1 {
+		return "1 request"
+	}
+	return fmt.Sprintf("%d requests", n)
+}
+
+// liveOpenWindow counts the followed credential in the window that holds
+// now, on the feed f that the live section names.
+func (w *Watchman) liveOpenWindow(ctx context.Context, f config.Feed, now time.Time) (baselinePairing, inquiry.Interval,
+	*LiveWindow, error) {
+	p, err := w.readPairing(ctx, f, false)
+	if err != nil {
+		return p, inquiry.Interval{}, nil, err
+	}
+	cur := inquiry.Interval{From: now.Truncate(w.baseline.window)}
+	cur.To = cur.From.Add(w.baseline.window)
+	win, err := w.liveWindow(ctx, p, cur, now)
+	if err != nil {
+		return p, cur, nil, err
+	}
+	win.State = LiveWindowOpen
+	win.Label = fmt.Sprintf("requests %s to %s UTC, so far", clockMinute(cur.From), clockMinute(cur.To))
+	return p, cur, win, nil
 }
 
 // baselineCursor returns the baseline cursor of the feed.
@@ -518,6 +612,20 @@ func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Tim
 	lc := &LiveCase{CaseID: v.CaseID, Link: "/cases/" + v.CaseID, Title: v.Title, State: v.State, StatusLabel: v.StatusLabel,
 		OpenedAt: inc.OpenedAt, Page: livePage(rec.Deliveries), Investigator: liveInvestigator(rec, v, evidenceAt)}
 
+	if err := w.liveCaseCounts(ctx, p, rec, lc, now); err != nil {
+		return nil, err
+	}
+	if lc.Check = liveCheck(rec); lc.Check != nil && lc.Check.Answered {
+		n := lc.Check.Unexplained
+		lc.Unexplained = &n
+	}
+	lc.Steps = liveSteps(rec, lc)
+	return lc, nil
+}
+
+// liveCaseCounts counts the case window again from the store, beside the
+// counts that the case's job froze. A case without a window keeps none.
+func (w *Watchman) liveCaseCounts(ctx context.Context, p baselinePairing, rec cases.CaseRecord, lc *LiveCase, now time.Time) error {
 	var win inquiry.Interval
 	var signal *cases.JobSignal
 	if len(rec.Jobs) > 0 {
@@ -530,10 +638,11 @@ func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Tim
 		last := rec.Findings[len(rec.Findings)-1]
 		win = inquiry.Interval{From: last.WindowStart, To: last.WindowEnd}
 	default:
-		return lc, nil
+		return nil
 	}
+	var err error
 	if lc.Window, err = w.liveWindow(ctx, p, win, now); err != nil {
-		return nil, err
+		return err
 	}
 	lc.Window.State = LiveWindowCase
 	lc.Window.Label = fmt.Sprintf("successful, case window %s to %s UTC", clockMinute(win.From), clockMinute(win.To))
@@ -550,11 +659,7 @@ func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Tim
 	if lc.Usual != nil {
 		lc.CountText = fmt.Sprintf("Usually %d in this window.", *lc.Usual)
 	}
-	if lc.Check = liveCheck(rec); lc.Check != nil && lc.Check.Answered {
-		n := lc.Check.Unexplained
-		lc.Unexplained = &n
-	}
-	return lc, nil
+	return nil
 }
 
 // liveEvidenceRows returns the case's evidence rows. It reads them again
@@ -593,8 +698,10 @@ func livePage(ds []cases.Delivery) LivePage {
 		return LivePage{State: "held", Deadline: optionalTime(d.TriageUntil),
 			Text: fmt.Sprintf("Held while Watchman checks the investigation, until %s UTC at the latest.",
 				d.TriageUntil.UTC().Format("15:04:05"))}
-	case d.TriageHold == cases.TriageDropped:
+	case explainedDrop(d):
 		return LivePage{State: "not_sent", Text: "Not sent. Watchman's check found approved, signed work for every request."}
+	case d.TriageHold == cases.TriageDropped:
+		return LivePage{State: "not_sent", Text: "Not sent. " + cases.TriageText(d.TriageReason)}
 	case d.Status == cases.DeliveryAccepted:
 		return LivePage{State: "accepted", Text: "Sent. The notifier's provider accepted the page."}
 	case d.Status == cases.DeliveryFailed:

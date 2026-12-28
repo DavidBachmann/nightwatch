@@ -176,7 +176,7 @@ func TestServeRunsFeedCollectors(t *testing.T) {
 	runCtx, stop := context.WithCancel(ctx)
 	defer stop()
 	served := make(chan error, 1)
-	go func() { served <- Serve(runCtx, cfg, log) }()
+	go func() { served <- Serve(runCtx, cfg, log, "") }()
 
 	var opAddr string
 	eventuallyTrue(t, "Serve logs its operator address", func() bool {

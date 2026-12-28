@@ -196,6 +196,28 @@ func TestJobOutcomes(t *testing.T) {
 		!strings.Contains(results[2], "no attempts left") {
 		t.Errorf("job results in the audit log = %q", results)
 	}
+	if _, found, err := s.LastAnswer(ctx); err != nil || found {
+		t.Errorf("last answer after a failed job = %v, %v; want none", found, err)
+	}
+}
+
+// The last answer is the newest stored result on any case, with Watchman's
+// check of it.
+func TestLastAnswer(t *testing.T) {
+	s := openedCase(t, demo)
+	at := minute.Add(90 * time.Second)
+	sendFirstPage(t, s, at)
+	c := claim(t, s, at)
+	o := outcome()
+	o.Verification = Rejected
+	if err := s.RecordJobResult(ctx, c, o, at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	a, found, err := s.LastAnswer(ctx)
+	if want := (LastAnswer{CaseID: "NW-42", Status: "reported", Verification: Rejected, ReceivedAt: at.Add(time.Second)}); err != nil ||
+		!found || a != want {
+		t.Errorf("last answer = %+v, %v, %v; want %+v", a, found, err, want)
+	}
 }
 
 func TestResultForResolvedIncidentKeepsState(t *testing.T) {
