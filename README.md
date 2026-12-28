@@ -1,6 +1,6 @@
 # Nightwatch
 
-**Nightwatch is an open-source security agent that investigates unusual API activity.** When an API key suddenly reads thousands of records, Nightwatch checks which requests belong to approved jobs and pages you unless signed receipts account for every one of them.
+**Nightwatch is an open-source security agent that investigates unusual API activity.** When an API key suddenly reads thousands of records, Nightwatch checks which requests belong to approved jobs and pages you unless signed receipts account for every one of them. A [watch](#watch-for-a-repeat) needs only your request logs. To let an approved job pass without a page, Nightwatch also needs [read events from your app](docs/design.md#intake-contract) and signed receipts from your scheduler.
 
 Host it in your own Fly.io organization or [investigate a log file offline](#find-one-unusual-request). There’s no Nightwatch account or hosted service.
 
@@ -118,7 +118,7 @@ Setup shows a plan before creating resources, runs `nightwatch doctor` and asks 
 
 ## What’s next
 
-For [Fly.io Hack-mas](https://fly.io/hackmas/), we're working on learning baselines from live logs. Verified job receipts already prevent unnecessary pages, and explicit watches page directly.
+Watchman already compares each paired app with its own history after every window. For [Fly.io Hack-mas](https://fly.io/hackmas/), we're connecting those baseline breaks to the investigator and the page, and warning you when a watch can no longer see the evidence it needs. Verified job receipts already prevent unnecessary pages, and explicit watches page directly.
 
 The [roadmap](ROADMAP.md) also covers planned checks for scraping, access after file uploads and sensitive data in logs.
 

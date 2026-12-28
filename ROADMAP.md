@@ -4,7 +4,7 @@ This file lists what Nightwatch does today, what we are building during Fly.io H
 
 Nightwatch is [open source](LICENSE) and self-hosted. You run it in your own Fly.io organization and connect your own providers. We operate no hosted Nightwatch service. You can also run `nightwatch investigate` offline against a log file before deploying anything.
 
-Our goal is to investigate unusual activity in your application and wake you when the evidence cannot explain it. We started with the API keys you issue to vendors.
+Our goal is a self-hosted security agent that watches your application, investigates suspicious activity and tells you when it can no longer trust what it sees. It wakes you when the evidence cannot explain a case. A quiet night should mean that Nightwatch found nothing that needed you, and that it could have seen it. We started with the API keys you issue to vendors.
 
 ## Built
 
@@ -32,16 +32,21 @@ Our goal is to investigate unusual activity in your application and wake you whe
 
 ## In progress, until January 1, 2027
 
-- **The on-call agent.** A baseline break enters the same held page as a built-in rule and wakes the investigator, which checks releases, the credential's identity and signed job receipts. Watches that you set yourself page without it.
-- **Releases.** A tagged release builds the binaries with checksums and a signed build provenance attestation. A published container image is still needed, so that setup works without a source checkout.
+In order of priority:
+
+1. **Baseline breaks wake you.** A break in the live baseline enters the same held page as a built-in rule and wakes the investigator. Watchman drops the page only when its own check covers every request of that break, and a window too large to check always pages. Watches that you set yourself page without the investigator.
+2. **Evidence health.** Nightwatch checks that it can still see what each watch needs, independently of the model. When an enabled watch stops receiving caller identity, Nightwatch tells the watch's recipients that it can no longer detect a match, and it sends a recovery notice when identity returns. Coverage shows the state of each watch.
+3. **Private route values.** New-route detection never keeps a customer value from a route. A route that fits an approved template is counted as that template, and you approve a new template on your laptop.
+4. **An investigator that earns its place.** A real model chooses the next check from what it finds. After an unexpected guest read, it follows the job link when one is verified. Otherwise it compares the credential's activity, and for an unfamiliar region it checks identity and deployment history to see whether a credential handover explains the change. Watchman checks each claim, and the case shows which manual checks you could skip. When the fixed rule saves the same work, we credit the rule.
+5. **The same wait for the investigator and the rule.** An answer of "not explained" keeps the page held while scheduler coverage is still incomplete, so the investigator gets the same bounded chance to see a late receipt as the fixed rule. The deadline stays.
+6. **Sensitive data in logs.** A local check for likely personal data and exposed credentials in fields you did not map. Only categories and counts leave the check, warnings are deduplicated, and no detected value appears in a notification.
+7. **Five actions to a verified watch.** Install, connect Fly.io, pair the app, save a watch and test it, without editing mappings, config files or tokens by hand.
+8. **Releases.** A tagged release builds the binaries with checksums and a signed build provenance attestation. A published container image is still needed, so that setup works without a source checkout.
 
 ## Additional Hack-mas targets
 
-These are experiments we want to demonstrate before January 1.
-
-- **Unexpected access after an upload.** Investigate a thumbnail worker's first successful read of guest data. Link the read to an upload only when independent request and job records agree. An unfamiliar access pattern can surface the effects of an unknown vulnerability. Its cause may remain unknown. The evidence service links one exact read to its job and upload through gateway records and signed scheduler records, and rechecks the link on every call. Watchman runs this investigation for a case with one read, runs the link check again itself before it accepts an answer, and always pages the finding. Opening such cases from the live baseline is next.
-- **Possible scraping.** Detect a jump in distinct records read even when request volume stays flat. Show when the logs lack enough information to compare.
-- **Log health.** Show which investigations the logs support and warn when important fields disappear. Offer a local check for likely personal data and exposed credentials. Report categories and counts without copying the values into alerts.
+- **Unexpected access after an upload.** Investigate a thumbnail worker's first successful read of guest data. Link the read to an upload only when independent request and job records agree. An unfamiliar access pattern can surface the effects of an unknown vulnerability. Its cause may remain unknown. The evidence service links one exact read to its job and upload through gateway records and signed scheduler records, and rechecks the link on every call. Watchman runs this investigation for a case with one read, runs the link check again itself before it accepts an answer, and always pages the finding. Next: find the worker's read among ordinary reads in a busy minute, and check the job's other reads before reporting the scope of the upload.
+- **Possible scraping.** Detect a jump in distinct records read even when request volume stays flat, also inside a surge of the whole route. Show when the logs lack enough information to compare. We finish the work underway and start no new threat categories before January 1.
 
 ## Next
 
@@ -51,6 +56,7 @@ These are experiments we want to demonstrate before January 1.
 - **Stolen provider keys.** Let your installation compare your outbound logs with usage or audit records it reads directly from your provider. Check for missing logs, reporting delays and shared keys before treating unmatched activity as suspected misuse.
 - **Follow one request through your app.** A server-generated job reference connects a request to the worker jobs and outbound calls that it caused. The investigator can then ask what else that job touched, and Watchman checks each link.
 - **A morning digest.** Nightwatch lists what it explained overnight and what each explanation rests on, so a quiet night is still reviewable without a page.
+- **More evidence health checks.** Warn when request IDs become unreliable and lower the confidence of attributions that depend on them. Report lost approval coverage when a scheduler stops signing receipts. Show coverage for each investigation recipe as well as each watch.
 - **Watch Nightwatch itself.** Pair Watchman's own job log, so that a hundred times as many investigations, each under its cost cap, still reach you.
 - **Extensions.** A mapping per log format and a recipe per investigation, so that you can add your own and share them. The core stays small and checks every extension's facts the same way.
 - **Response modes.** Today Nightwatch notifies and reports, and that stays the default. An opt-in mode would add proposed fixes:
