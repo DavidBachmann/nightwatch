@@ -162,7 +162,7 @@ func TestIntermittentLossAcrossARestartWarnsOnce(t *testing.T) {
 		h.evidenceRun(back[i : i+1])
 	}
 	notices = watchNoticeCalls(live.provider.recorded())
-	if len(notices) != 2 || notices[1].subject != "Warning threshold cleared · W-1" {
+	if len(notices) != 2 || notices[1].subject != "Warning threshold cleared - W-1" {
 		t.Fatalf("watch notices = %+v, want one recovery notice", notices)
 	}
 	_, e = h.coverageEvidence()

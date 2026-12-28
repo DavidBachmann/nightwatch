@@ -193,7 +193,7 @@ func ruleText(source, service, environment, operation, credential string) string
 		app = source
 	}
 	if environment != "" {
-		app += " · " + environment
+		app += " in " + environment
 	}
 	return fmt.Sprintf("%s successfully calls %s on %s", caller, operation, app)
 }
@@ -296,13 +296,13 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 	p("# %s %s\n\n", md(v.CaseID), md(v.Title))
 	switch {
 	case v.Watch != nil:
-		p("**%s** · %s · %s of watch %s, %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
+		p("**%s** - %s %s of watch %s, %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
 			md(v.Watch.WatchID), md(v.Service), md(v.Environment))
 	case v.Baseline != nil:
-		p("**%s** · %s · %s of feed %s, %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
+		p("**%s** - %s %s of feed %s, %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
 			md(v.Baseline.Feed), md(v.Service), md(v.Environment))
 	default:
-		p("**%s** · %s · %s on %s (%s), %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
+		p("**%s** - %s %s on %s (%s), %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
 			md(v.IntegrationRef), md(v.CredentialRef), md(v.Service), md(v.Environment))
 	}
 	impact := "Not known yet."

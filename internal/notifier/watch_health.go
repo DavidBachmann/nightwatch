@@ -56,7 +56,7 @@ type watchNotice struct {
 // other templates, the text holds no '&', '<' or '>'.
 var watchNoticeTemplates = template.Must(template.New("").Option("missingkey=error").Parse(`
 {{- define "subject" -}}
-{{if .Degraded}}Monitoring degraded{{else if .Whole}}Monitoring recovered{{else}}Warning threshold cleared{{end}} · {{.WatchID}}
+{{if .Degraded}}Monitoring degraded{{else if .Whole}}Monitoring recovered{{else}}Warning threshold cleared{{end}} - {{.WatchID}}
 {{- end -}}
 
 {{- define "operation" -}}

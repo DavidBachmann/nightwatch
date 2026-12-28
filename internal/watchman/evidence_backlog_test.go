@@ -185,7 +185,7 @@ func TestKeepPrivateKeepsHistoricalEvidenceFromNewRecipients(t *testing.T) {
 			if tc.recovered {
 				anon := markedCompletions("b-anon", 10, "", at.Add(2*time.Minute))
 				h.evidenceRun(anon)
-				next = "Monitoring degraded · W-1\n\n10 of the 11 successful requests to GET /v1/records since your approval " +
+				next = "Monitoring degraded - W-1\n\n10 of the 11 successful requests to GET /v1/records since your approval " +
 					"lack caller identity. The feed is connected, but this watch cannot tell whether the watched credential made " +
 					"those requests. Check the application's authentication logging."
 				wantPayload.State, wantPayload.Missing, wantPayload.Window, wantPayload.At = cases.NoticeDegraded, 10, 11, anon[9].Time
@@ -194,7 +194,7 @@ func TestKeepPrivateKeepsHistoricalEvidenceFromNewRecipients(t *testing.T) {
 				// identity are still in the window.
 				named := markedCompletions("b-named", 16, watchedCredential, at.Add(2*time.Minute))
 				h.evidenceRun(named)
-				next = "Warning threshold cleared · W-1\n\nThe warning threshold has cleared: at " + named[15].Time.Format("2006-01-02 15:04") +
+				next = "Warning threshold cleared - W-1\n\nThe warning threshold has cleared: at " + named[15].Time.Format("2006-01-02 15:04") +
 					" UTC, none of the 17 successful requests to GET /v1/records since your approval lacked caller identity. " +
 					"This notice leaves out requests from before your approval. " +
 					"The feed is connected. nightwatch coverage shows the gap until no recent request lacks caller identity."

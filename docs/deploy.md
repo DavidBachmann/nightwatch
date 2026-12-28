@@ -222,6 +222,20 @@ A signed-in session can act on an open case from its page. Acknowledge records t
 
 While a case is open, its page asks Watchman for `/cases/NW-42/live.json` every two seconds and changes in place: the state, the counts, the page, Watchman's check, the timeline and the evidence. A resolve form that you are typing in stays as it is. The evidence service audits each read, so Watchman reads the case's evidence at most every two seconds, and only while the case's investigation job runs. After the job ends, it reads the evidence once more and then serves that read. When Watchman stops answering for a few seconds, the page says "Not current" with the time of the last update. The page stops asking once the case is resolved.
 
+### The case thread
+
+`GET /v1/incidents/NW-44/thread` returns the case as a chat thread, so a chat adapter can show it as an incident room would. Watchman builds the thread from the stored case alone. Each read gives the same messages, with the same IDs, in the same order. Every message has an `id`, a `kind`, the time `at` of the event behind it, the author `Nightwatch`, a plain `text` and a `link` to the private case page or null. A case without messages returns an empty list.
+
+```sh
+curl -H "Authorization: Bearer $NIGHTWATCH_TOKEN" http://localhost:18081/v1/incidents/NW-44/thread
+```
+
+- `decision` is the paging decision. It names the finding and the recommended action of the checked report that Watchman held when it decided, with a link such as "View investigation NW-44". A chat adapter posts it to the channel. A page that the receipts explain, such as an approved backfill, has no decision, so nothing reaches the channel.
+- `follow_up` counts the requests of a baseline case's credential that got 401 after the page, on any operation of the feed. It gives the time of the first refusal, because Watchman does not know when a person revoked the key. Later refusals change its count and never add a message. It stays in the thread. A case of the built-in rules has no follow-up: its events carry no HTTP status.
+- `progress` says which key Watchman investigates, with the counts of the window, and what the signed job receipts explain. Progress messages stay in the thread, and only `notifier.thread_progress` adds them: it is `false` by default, so nothing comes before the decision. When the receipt result arrives with the decision, the decision holds it.
+
+The texts are fixed, with counts and times from Watchman's own records. A model's choice of finding or action appears only as a fixed label.
+
 ### Coverage
 
 `http://localhost:18081/coverage` shows what `nightwatch coverage` and `GET /v1/coverage` report. Four counts lead the page: the feeds that receive requests, the open feed gaps, the healthy watches and the last page. The feed table shows each feed's state, when Watchman first verified a request by reading it back, the last gap with the lines it lost, and the stored lines and the lines that lacked mapped fields. The watch table shows each watch in observe-only or enabled mode: its mode, its evidence health, how many of its last requests lack caller identity, its last gap and its last degraded interval. Green marks a healthy feed or watch, amber one that Nightwatch cannot fully see, and coral one that needs a person. Each state also has a label and an icon.
@@ -318,12 +332,12 @@ When 10 of the 20 lack caller identity, the watch is degraded: it cannot reliabl
 An enabled watch that becomes degraded sends one notice through the route of its accepted test page, to the recipients that the test page reached. The counts follow the window:
 
 ```text
-Monitoring degraded · W-1
+Monitoring degraded - W-1
 
 10 of the last 20 successful requests to GET /v1/records lack caller identity. The feed is connected, but this watch cannot tell whether the watched credential made those requests. Check the application's authentication logging.
 ```
 
-When 2 or fewer of the last 20 lack caller identity, one more notice says that the warning threshold has cleared, with the counts and the time of the request at which it cleared. It never says that the watch can tell who called while a request in the window lacks caller identity. Those requests stay unattributed, and the notice says how many there are. Its subject and first line are "Warning threshold cleared · W-1" then. Only when none of the last 20 lacks caller identity, and the notice leaves nothing out, do they say "Monitoring recovered · W-1". Coverage says the same at that moment: the warning threshold cleared, the gap is still open, and 2 of the last 20 lack caller identity. When the gap closes, coverage keeps it, with the count of its requests without caller identity. Later requests never count those as attributed. Each degraded episode gets one notice and one recovery notice, and a restart repeats neither. The watch's own pages do not change: a match still pages as before, also during an episode, and with the evidence service or the investigator down. An observe-only watch shows the state and sends nothing. Enabling a degraded watch sends the notice then.
+When 2 or fewer of the last 20 lack caller identity, one more notice says that the warning threshold has cleared, with the counts and the time of the request at which it cleared. It never says that the watch can tell who called while a request in the window lacks caller identity. Those requests stay unattributed, and the notice says how many there are. Its subject and first line are "Warning threshold cleared - W-1" then. Only when none of the last 20 lacks caller identity, and the notice leaves nothing out, do they say "Monitoring recovered - W-1". Coverage says the same at that moment: the warning threshold cleared, the gap is still open, and 2 of the last 20 lack caller identity. When the gap closes, coverage keeps it, with the count of its requests without caller identity. Later requests never count those as attributed. Each degraded episode gets one notice and one recovery notice, and a restart repeats neither. The watch's own pages do not change: a match still pages as before, also during an episode, and with the evidence service or the investigator down. An observe-only watch shows the state and sends nothing. Enabling a degraded watch sends the notice then.
 
 While the watch's pages wait for a new test page, its notices wait too. A notice holds no case data, but it names the operation, request counts and gaps from before the new approval. So it follows the backlog choice of the pages. `nightwatch watch enable` lists the waiting evidence notices as their own kind, with their count. With `-keep-private`, none of them ever reaches the new recipients, also after a restart. With `-release`, they go out with the pages, and the current notice below comes on top. `nightwatch watch release W-1 -notices` sends them later. If the watch is still degraded at the enabling, the new recipients get one current notice. If it has recovered, they get nothing about the old episode. A disconnect cancels the waiting notices.
 

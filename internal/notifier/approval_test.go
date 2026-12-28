@@ -191,7 +191,7 @@ func TestNoticeSendsFixedText(t *testing.T) {
 	}
 	wantText := "Nightwatch notice. No incident.\n2 watches do not page until a new test page: W-1, W-3.\n" +
 		"For each watch W-n, run nightwatch watch test W-n, then nightwatch watch enable W-n."
-	if email.Subject != "Nightwatch notice · 2 watches need a new test page" || email.Text != wantText {
+	if email.Subject != "Nightwatch notice - 2 watches need a new test page" || email.Text != wantText {
 		t.Errorf("notice email = %q / %q", email.Subject, email.Text)
 	}
 	if strings.Contains(string(calls[0].body), "evil") || strings.Contains(string(calls[0].body), "NW-42") {
@@ -256,7 +256,7 @@ func TestBaselineNoticeSendsFixedText(t *testing.T) {
 		"Feed nw-demo, window 2026-12-20 07:10 UTC to 2026-12-20 07:15 UTC: the window held more rows than one evaluation " +
 		"may copy, so Watchman counted it in SQL and checked no caller.\n" +
 		"A break in this window may have no checked case. Run nightwatch coverage to see the baseline of the feed."
-	if email.Subject != "Nightwatch notice · the baseline of feed nw-demo may have missed a break" || email.Text != wantText {
+	if email.Subject != "Nightwatch notice - the baseline of feed nw-demo may have missed a break" || email.Text != wantText {
 		t.Errorf("baseline notice email = %q / %q", email.Subject, email.Text)
 	}
 	if strings.Contains(string(calls[0].body), "evil") || strings.Contains(string(calls[0].body), "NW-42") {

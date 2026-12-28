@@ -123,17 +123,17 @@ type page struct {
 // caseFile, never its content.
 var templates = template.Must(template.New("").Option("missingkey=error").Parse(`
 {{- define "slack" -}}
-*{{.CaseID}} · {{.Severity}} · update {{.UpdateNo}}* · {{.Observed}}
+*{{.CaseID}} {{.Severity}}, update {{.UpdateNo}}* - {{.Observed}}
 {{.Symptom}}
 Open the private case for evidence: {{.CaseLink}}
 {{- end -}}
 
 {{- define "email_subject" -}}
-{{.CaseID}} · {{.Severity}} · {{.Symptom}}
+{{.CaseID}} {{.Severity}} - {{.Symptom}}
 {{- end -}}
 
 {{- define "email_text" -}}
-{{.CaseID}} · {{.Severity}} · update {{.UpdateNo}} · {{.Observed}}
+{{.CaseID}} {{.Severity}}, update {{.UpdateNo}} - {{.Observed}}
 {{.Symptom}}
 
 Open the private case for evidence: {{.CaseLink}}
@@ -150,7 +150,7 @@ Watchman, the notifier and the provider delivered this message. Nothing needs yo
 {{- end -}}
 
 {{- define "notice_subject" -}}
-Nightwatch notice · {{.Count}} {{if eq .Count 1}}watch needs{{else}}watches need{{end}} a new test page
+Nightwatch notice - {{.Count}} {{if eq .Count 1}}watch needs{{else}}watches need{{end}} a new test page
 {{- end -}}
 
 {{- define "notice_text" -}}
@@ -160,7 +160,7 @@ For each watch W-n, run nightwatch watch test W-n, then nightwatch watch enable 
 {{- end -}}
 
 {{- define "baseline_notice_subject" -}}
-Nightwatch notice · the baseline of feed {{.Feed}} may have missed a break
+Nightwatch notice - the baseline of feed {{.Feed}} may have missed a break
 {{- end -}}
 
 {{- define "baseline_notice_text" -}}
@@ -170,11 +170,11 @@ A break in this window may have no checked case. Run nightwatch coverage to see 
 {{- end -}}
 
 {{- define "case_file_subject" -}}
-{{.CaseID}} · resolved · case file
+{{.CaseID}} resolved - case file
 {{- end -}}
 
 {{- define "case_file_text" -}}
-{{.CaseID}} · resolved · {{.Resolved}}
+{{.CaseID}} resolved - {{.Resolved}}
 The case is closed. The case file is attached as {{.FileName}}.
 
 Open the private case: {{.CaseLink}}

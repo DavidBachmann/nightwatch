@@ -88,7 +88,9 @@
 //
 // The operator view listens on its own address. It serves a JSON API, the
 // HTML case pages behind a sign-in page and, on resolution, queues the
-// Markdown case file for export. It never shows model reasoning. Its live
+// Markdown case file for export. It never shows model reasoning. It
+// serves each case as a chat thread too, built from the stored case with
+// fixed texts. Its live
 // page follows the one credential that the config's live section names:
 // the current window against the same window in the earlier periods, from
 // the store, and the credential's latest baseline case, with Watchman's

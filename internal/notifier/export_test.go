@@ -19,8 +19,8 @@ const (
 	exportKey = "inst/NW-42/3/email"
 	emailID   = "4ef9a417-02e9-4d39-ad75-9611e0fcc33c"
 	// The fixed subject and text of the NW-42 case file email.
-	caseFileSubject = "NW-42 · resolved · case file"
-	caseFileText    = "NW-42 · resolved · 2026-12-27 04:10 UTC\n" +
+	caseFileSubject = "NW-42 resolved - case file"
+	caseFileText    = "NW-42 resolved - 2026-12-27 04:10 UTC\n" +
 		"The case is closed. The case file is attached as NW-42.md.\n\n" +
 		"Open the private case: https://nightwatch.example/cases/NW-42\n" +
 		"The link needs operator sign-in. It carries no credential."

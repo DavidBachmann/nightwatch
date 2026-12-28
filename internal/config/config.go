@@ -226,6 +226,11 @@ type Notifier struct {
 	// case has one read. Rules-only is the baseline that the agent is
 	// compared with.
 	TriageMode string `json:"triage_mode"`
+	// ThreadProgress adds the progress messages of a case to its chat
+	// thread: what Watchman investigates and what the job receipts
+	// explain. They stay in the thread. It is off by default, so the
+	// thread starts with the paging decision.
+	ThreadProgress bool `json:"thread_progress,omitempty"`
 }
 
 // The triage modes.

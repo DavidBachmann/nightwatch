@@ -25,7 +25,7 @@
   </defs>
   <rect width="880" height="410" rx="14" fill="#111e30"/>
   <text x="28" y="31" class="meta">ANALYTICS SYNC  /  FLY.IO DEMO</text>
-  <text x="852" y="31" class="meta" text-anchor="end">27 DEC 2026  ·  UTC</text>
+  <text x="852" y="31" class="meta" text-anchor="end">27 DEC 2026 - UTC</text>
   <path class="line" d="M0 50H880M440 50V410"/>
   <g transform="translate(28 115)">
     <text class="case" y="-31">NW-42</text>

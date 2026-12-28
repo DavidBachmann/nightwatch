@@ -119,7 +119,7 @@ func TestHistoryImportSendsOnlyApprovedObservations(t *testing.T) {
 		t.Fatalf("history import: %v\n%s", err, preview.String())
 	}
 	for _, want := range []string{
-		`fictionalco-api · production +Import history: preview`,
+		`fictionalco-api in production +Import history: preview`,
 		`To +the feed fictionalco-api at http://127\.0\.0\.1:\d+\n`,
 		`Period +2026-12-03 02:10:00 UTC to 2026-12-10 03:00:00 UTC\n`,
 		`Send +2381 completions on the approved routes\n`,

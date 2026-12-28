@@ -112,6 +112,7 @@ type Store interface {
 		liveOnly bool) (cases.BaselinePairCount, error)
 	BaselinePairStatuses(ctx context.Context, sc cases.BaselineScope, operation, credential string, from, to time.Time,
 		liveOnly bool) ([]cases.StatusCount, error)
+	CredentialRefusals(ctx context.Context, feed, credential string, after time.Time) (cases.Refusals, error)
 	BaselineObservations(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool, limit int) ([]cases.BaselineObservation, error)
 	BaselineCoverage(ctx context.Context, sc cases.BaselineScope, from, to time.Time) (cases.BaselineCoverage, error)
 	BaselineGroupCounts(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool) ([]cases.BaselineGroupCount, int64, error)
@@ -212,6 +213,9 @@ type Watchman struct {
 	// the Guard, or the Expert with the access recipe for one read.
 	rulesOnly      bool
 	triageDeadline time.Duration
+	// threadProgress puts the progress messages of a case into its chat
+	// thread, before the paging decision.
+	threadProgress bool
 	// feeds are the paired feeds that the coverage view lists and the
 	// baseline evaluates.
 	feeds     []config.Feed
@@ -287,6 +291,7 @@ func New(cfg config.Config, d Deps) *Watchman {
 		exportTo:        cfg.Notifier.Export,
 		rulesOnly:       cfg.Notifier.TriageMode == config.TriageModeRulesOnly,
 		triageDeadline:  time.Duration(cfg.Notifier.TriageDeadline),
+		threadProgress:  cfg.Notifier.ThreadProgress,
 		feeds:           cfg.Feeds,
 		baseline:        newBaselineSettings(cfg.Baseline),
 		health:          newHealthSettings(cfg.WatchHealth),

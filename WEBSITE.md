@@ -84,7 +84,7 @@ The first idea is a bubble map of services. The map shows the life of a case. He
 
 1. **Calm.** Each bubble is a service and its integration credential. A bubble's size shows its normal volume. Each request makes a faint pulse, and all bubbles are neutral.
 2. **Drift.** One bubble, `analytics-sync`, starts to pulse faster. Small dots for three new regions appear around it. Its color warms as its volume moves away from its baseline.
-3. **Threshold.** The bubble turns to the signal color. A case card slides in: "NW-42 · page held · 03:42". A two-minute timer starts on the card: the page goes out when it runs down, unless signed receipts explain every request first.
+3. **Threshold.** The bubble turns to the signal color. A case card slides in: "NW-42 - page held at 03:42". A two-minute timer starts on the card: the page goes out when it runs down, unless signed receipts explain every request first.
 4. **Investigation.** A small Sprite wakes up and draws a thin line to the evidence service. Evidence chips appear one by one:
    - E1: the credential and its permissions are unchanged;
    - E5: 12 requests match the approved sync, 847 match nothing;

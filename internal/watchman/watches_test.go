@@ -352,7 +352,7 @@ func TestWatchCaseViews(t *testing.T) {
 	RenderMarkdown(&md, v)
 	page := h.mustOperatorPage("/cases/NW-42")
 	matches := "47, first 2026-12-28 03:41:20 UTC, last 2026-12-28 03:41:20 UTC, by completion time"
-	rule := "any caller (route only) successfully calls " + exportOp + " on fictionalco-api · production"
+	rule := "any caller (route only) successfully calls " + exportOp + " on fictionalco-api in production"
 	for name, text := range map[string]string{"terminal": term.String(), "markdown": md.String(), "page": page} {
 		// The terminal wraps lines, and Markdown escapes the underscores.
 		flat := strings.Join(strings.Fields(strings.ReplaceAll(text, `\_`, "_")), " ")

@@ -75,25 +75,25 @@ func TestWatchNoticeSendsFixedText(t *testing.T) {
 	const gapOpen = " The feed is connected. nightwatch coverage shows the gap until no recent request lacks caller identity."
 	const withheld = "This notice leaves out the counts and times from before your approval."
 	for i, want := range []struct{ subject, text string }{
-		{"Monitoring degraded · W-1", "Monitoring degraded · W-1\n\n10 of the last 20 successful requests to GET /v1/records " +
+		{"Monitoring degraded - W-1", "Monitoring degraded - W-1\n\n10 of the last 20 successful requests to GET /v1/records " +
 			"lack caller identity." + degraded},
-		{"Monitoring degraded · W-1", "Monitoring degraded · W-1\n\nThe last 10 successful requests to GET /v1/records " +
+		{"Monitoring degraded - W-1", "Monitoring degraded - W-1\n\nThe last 10 successful requests to GET /v1/records " +
 			"lack caller identity." + degraded},
-		{"Monitoring degraded · W-1", "Monitoring degraded · W-1\n\n1 of the last 20 successful requests to GET /v1/records " +
+		{"Monitoring degraded - W-1", "Monitoring degraded - W-1\n\n1 of the last 20 successful requests to GET /v1/records " +
 			"lacks caller identity." + degraded},
-		{"Warning threshold cleared · W-1", "Warning threshold cleared · W-1\n\nThe warning threshold has cleared: at 2026-12-28 03:45 UTC, " +
+		{"Warning threshold cleared - W-1", "Warning threshold cleared - W-1\n\nThe warning threshold has cleared: at 2026-12-28 03:45 UTC, " +
 			"2 of the last 20 successful requests to GET /v1/records lacked caller identity. Those 2 requests stay unattributed: " +
 			"this watch cannot tell whether the watched credential made them." + gapOpen},
-		{"Monitoring recovered · W-1", "Monitoring recovered · W-1\n\nThe warning threshold has cleared: at 2026-12-28 03:45 UTC, " +
+		{"Monitoring recovered - W-1", "Monitoring recovered - W-1\n\nThe warning threshold has cleared: at 2026-12-28 03:45 UTC, " +
 			"none of the last 20 successful requests to GET /v1/records lacked caller identity." + recovered},
-		{"Monitoring degraded · W-1", "Monitoring degraded · W-1\n\nThis watch is degraded: recent successful requests to " +
+		{"Monitoring degraded - W-1", "Monitoring degraded - W-1\n\nThis watch is degraded: recent successful requests to " +
 			"GET /v1/records lack caller identity. " + withheld + degraded},
-		{"Monitoring degraded · W-1", "Monitoring degraded · W-1\n\n3 of the 5 successful requests to GET /v1/records since your " +
+		{"Monitoring degraded - W-1", "Monitoring degraded - W-1\n\n3 of the 5 successful requests to GET /v1/records since your " +
 			"approval lack caller identity." + degraded},
-		{"Warning threshold cleared · W-1", "Warning threshold cleared · W-1\n\nThe warning threshold has cleared: at 2026-12-28 03:45 UTC, " +
+		{"Warning threshold cleared - W-1", "Warning threshold cleared - W-1\n\nThe warning threshold has cleared: at 2026-12-28 03:45 UTC, " +
 			"none of the 17 successful requests to GET /v1/records since your approval lacked caller identity. " +
 			"This notice leaves out requests from before your approval." + gapOpen},
-		{"Warning threshold cleared · W-1", "Warning threshold cleared · W-1\n\nThe warning threshold has cleared for GET /v1/records. " +
+		{"Warning threshold cleared - W-1", "Warning threshold cleared - W-1\n\nThe warning threshold has cleared for GET /v1/records. " +
 			withheld + gapOpen},
 	} {
 		var fields map[string]json.RawMessage
@@ -131,7 +131,7 @@ func TestWatchNoticeBySlack(t *testing.T) {
 	if len(calls) != 1 || json.Unmarshal(calls[0].body, &msg) != nil {
 		t.Fatalf("gateway calls = %d", len(calls))
 	}
-	if !strings.HasPrefix(msg.Text, "*Monitoring degraded · W-1*\n\n10 of the last 20 successful requests to `GET /v1/records` lack") {
+	if !strings.HasPrefix(msg.Text, "*Monitoring degraded - W-1*\n\n10 of the last 20 successful requests to `GET /v1/records` lack") {
 		t.Errorf("slack text = %q", msg.Text)
 	}
 }
@@ -147,14 +147,14 @@ func TestRecoveryPreviewSaysWhatCleared(t *testing.T) {
 		change  func(watch map[string]any)
 		heading string
 	}{
-		{"gap closed", func(w map[string]any) { w["missing"] = 0 }, "Monitoring recovered · W-1"},
-		{"2 of 20 unattributed", func(w map[string]any) { w["missing"] = 2 }, "Warning threshold cleared · W-1"},
+		{"gap closed", func(w map[string]any) { w["missing"] = 0 }, "Monitoring recovered - W-1"},
+		{"2 of 20 unattributed", func(w map[string]any) { w["missing"] = 2 }, "Warning threshold cleared - W-1"},
 		{"counts since the approval", func(w map[string]any) { w["missing"], w["window"], w["since_approval"] = 0, 17, true },
-			"Warning threshold cleared · W-1"},
+			"Warning threshold cleared - W-1"},
 		{"counts withheld", func(w map[string]any) {
 			w["missing"], w["window"], w["since_approval"] = 0, 0, true
 			delete(w, "at")
-		}, "Warning threshold cleared · W-1"},
+		}, "Warning threshold cleared - W-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			change := func(_, w map[string]any) {
@@ -176,7 +176,7 @@ func TestRecoveryPreviewSaysWhatCleared(t *testing.T) {
 			if e.Subject != tc.heading || first != tc.heading {
 				t.Errorf("email preview = %q, want the heading %q twice", preview, tc.heading)
 			}
-			if tc.heading != "Monitoring recovered · W-1" && strings.Contains(preview, "recovered") {
+			if tc.heading != "Monitoring recovered - W-1" && strings.Contains(preview, "recovered") {
 				t.Errorf("email preview %q says that monitoring recovered", preview)
 			}
 

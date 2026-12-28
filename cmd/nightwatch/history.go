@@ -211,7 +211,7 @@ func (p historyPlan) text() string {
 	obs := p.upload.Observations
 	var b bytes.Buffer
 	tw := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintf(tw, "%s · %s\tImport history: preview\n\n", e.FlyApp, e.Environment)
+	fmt.Fprintf(tw, "%s in %s\tImport history: preview\n\n", e.FlyApp, e.Environment)
 	fmt.Fprintf(tw, "To\tthe feed %s at %s\n", e.Name, p.destination)
 	fmt.Fprintf(tw, "Period\t%s to %s\n", clockText(p.first), clockText(p.last))
 	fmt.Fprintf(tw, "Send\t%d completions on the approved routes\n", len(obs)-p.unapproved)

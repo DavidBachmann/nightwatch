@@ -414,7 +414,7 @@ func TestDemoHandoffReachesTheWatchThroughThePairedFeed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("watch add: %v\n%s", err, out)
 	}
-	wantLines(t, out, "Binding    "+demoApp+" · production", "Added W-1 in observe-only mode")
+	wantLines(t, out, "Binding    "+demoApp+" in production", "Added W-1 in observe-only mode")
 	if ws, err := store.Watches(context.Background()); err != nil || len(ws) != 1 || ws[0].Mode != cases.WatchObserveOnly ||
 		ws[0].Rule.Service != demoApp || ws[0].Rule.Environment != "production" || ws[0].Rule.Operation != demoOperation {
 		t.Fatalf("watches = %+v, %v; want W-1 on %s in production, observe only", ws, err, demoApp)

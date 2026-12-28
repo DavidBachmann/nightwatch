@@ -106,7 +106,7 @@ func TestDeliverPostsToSlack(t *testing.T) {
 	if err := json.Unmarshal(c.body, &msg); err != nil {
 		t.Fatal(err)
 	}
-	want := "*NW-42 · Critical · update 1* · 2026-12-27 03:42 UTC\n" +
+	want := "*NW-42 Critical, update 1* - 2026-12-27 03:42 UTC\n" +
 		"Reads rose &lt;!channel&gt; &amp; see &lt;https://evil.example|this&gt;.\n" +
 		"Open the private case for evidence: https://nightwatch.example/cases/NW-42"
 	if msg["text"] != want {
@@ -478,10 +478,10 @@ func TestDeliverByEmail(t *testing.T) {
 	if email.From != "Nightwatch <alerts@nightwatch.example>" || len(email.To) != 2 || email.To[0] != "oncall@nightwatch.example" {
 		t.Errorf("email addresses = %s -> %v", email.From, email.To)
 	}
-	if email.Subject != "NW-42 · Critical · An integration exceeded its normal read volume. Investigation is running." {
+	if email.Subject != "NW-42 Critical - An integration exceeded its normal read volume. Investigation is running." {
 		t.Errorf("subject = %q", email.Subject)
 	}
-	if !contains(email.Text, "NW-42 · Critical · update 1 · 2026-12-27 03:42 UTC\n",
+	if !contains(email.Text, "NW-42 Critical, update 1 - 2026-12-27 03:42 UTC\n",
 		"An integration exceeded its normal read volume.", "https://nightwatch.example/cases/NW-42") {
 		t.Errorf("text = %q", email.Text)
 	}

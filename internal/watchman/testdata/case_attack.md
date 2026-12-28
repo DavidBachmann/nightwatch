@@ -1,6 +1,6 @@
 # NW-42 Suspected integration credential misuse
 
-**HUMAN REVIEW** · critical · integration\_read\_surge on analytics-sync (cred-17), analytics/demo
+**HUMAN REVIEW** - critical integration\_read\_surge on analytics-sync (cred-17), analytics/demo
 
 - **Impact:** Pausing the connection will delay analytics updates.
 - **Status:** HUMAN REVIEW, report verified by Watchman

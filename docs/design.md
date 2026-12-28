@@ -1,7 +1,7 @@
 # Nightwatch
 ## Architecture and design for a self-hosted security agent
 
-**Design 0.5 · 27 December 2026**
+**Design 0.5 - 27 December 2026**
 
 Nightwatch helps a developer investigate suspicious use of existing credentials. It separates successful authentication, activity attribution, records returned and evidence of external retention. The operator receives a timeline, explicit gaps and a proposed containment decision.
 
@@ -566,9 +566,11 @@ Its delivery loop sends each page to the notifier with a signed request and an i
 
 **Example outbound message**
 
-> NW-42 · Critical · 03:42 UTC  
+> NW-42 Critical, update 1 - 2026-12-27 03:42 UTC  
 > An integration exceeded its normal read volume. Investigation is running.  
 > The on-call engineer can open the private case for evidence.
+
+Watchman also serves each case as a chat thread at `GET /v1/incidents/{id}/thread`, built from the stored case alone. The paging decision names the checked finding and the recommended action through fixed labels, with the private case link, and a chat adapter posts it to the channel. A follow-up in the thread counts the requests of the case's credential that got 401 after the page, from the time of the first one. Later refusals change its count. A page that the receipts explain has no decision. With `notifier.thread_progress`, progress messages about the key and its receipts come first, in the thread only. The notifier's Slack route does not post the thread: it posts each page as its own message.
 
 An accepted request proves provider acceptance only. A delivery timeout leaves the state uncertain, and Watchman retries with the same idempotency key. Each installation has one primary route, which takes notices, the pages of the built-in alert rules and test pages that name no other route. A watch pages through the route that its accepted test page reached, and only while the notifier reports the same recipient version for that route. A watch case's case file goes by email only under the watch's case-file approval: an accepted test page on route resend that approved the recipients of its case files. Enabling with a test page on route resend gives both approvals. Without a case-file approval the case file stays private, also for a watch that pages through Slack or only observes. The pages and case files of the built-in alert rules need no approval, and they go to the configured recipients, as before.
 
@@ -720,6 +722,7 @@ Every service authenticates every route except its health check. A bearer token 
 |---|---|---|
 | `GET /v1/incidents` | Operator, bearer token | 200 with every case, newest first |
 | `GET /v1/incidents/{id}` | Operator, bearer token | 200 with the case view |
+| `GET /v1/incidents/{id}/thread` | Operator, bearer token | 200 with the case's chat thread: the paging decision, the follow-up about the key's refused requests and, with `notifier.thread_progress`, the progress messages |
 | `POST /v1/incidents/{id}/acknowledgements` | Operator, bearer token | 201 for the first acknowledgement, 200 for a repeat |
 | `POST /v1/incidents/{id}/resolution` | Operator, bearer token, with a reason of at most 500 characters | 200, and the case file email is queued when Watchman's `notifier.export` is `email` |
 | `POST /v1/test-page` | Operator, bearer token | 202 with the delivery ID and status. A second request returns the pending page. |

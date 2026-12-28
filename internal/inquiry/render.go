@@ -100,7 +100,7 @@ func (c *Case) Text() (string, error) {
 	fmt.Fprintf(&b, "Next step for %s: %s\n\n", c.NextAction.who(), a.next)
 
 	b.WriteString(strings.Repeat("-", 72) + "\n")
-	fmt.Fprintf(&b, "%-14s %s\n", "Case", c.ID+" · snapshot "+fmt.Sprint(c.Snapshot))
+	fmt.Fprintf(&b, "%-14s %s\n", "Case", c.ID+" - snapshot "+fmt.Sprint(c.Snapshot))
 	fmt.Fprintf(&b, "%-14s %s\n", "App", scopeText(c.Scope))
 	fmt.Fprintf(&b, "%-14s %s\n", "Window", windowText(c.Window))
 	if c.period() != DefaultPeriod {
@@ -180,7 +180,7 @@ func (c *Case) Markdown() (string, error) {
 	b.WriteString("**Next step for " + md(c.NextAction.who()) + ":** " + md(a.next) + "\n\n")
 
 	b.WriteString("## Case\n\n| | |\n|---|---|\n")
-	fmt.Fprintf(&b, "| Case | %s · snapshot %d |\n", md(c.ID), c.Snapshot)
+	fmt.Fprintf(&b, "| Case | %s - snapshot %d |\n", md(c.ID), c.Snapshot)
 	fmt.Fprintf(&b, "| App | %s |\n", md(scopeText(c.Scope)))
 	fmt.Fprintf(&b, "| Window | %s |\n", md(windowText(c.Window)))
 	if c.period() != DefaultPeriod {
@@ -567,14 +567,14 @@ func unlistedText(n int64) string {
 }
 
 func scopeText(s Scope) string {
-	parts := []string{s.Source}
+	text := s.Source
 	if s.Service != "" && s.Service != s.Source {
-		parts = append(parts, s.Service)
+		text += " (" + s.Service + ")"
 	}
 	if s.Environment != "" {
-		parts = append(parts, s.Environment)
+		text += " in " + s.Environment
 	}
-	return strings.Join(parts, " · ")
+	return text
 }
 
 func subsetText(c *Case, ref string) string {

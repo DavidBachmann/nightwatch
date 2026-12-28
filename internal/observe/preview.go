@@ -135,7 +135,7 @@ func (p Preview) Text() string {
 	var b strings.Builder
 	title := p.Source
 	if p.Environment != "" {
-		title += " · " + p.Environment
+		title += " in " + p.Environment
 	}
 	fmt.Fprintf(&b, "%-48s Import preview\n\n", title)
 	row := func(label, value string) {

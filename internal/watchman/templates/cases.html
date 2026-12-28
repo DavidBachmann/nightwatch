@@ -16,7 +16,7 @@
 </thead>
 <tbody>
 {{range .}}{{$s := caseState .State}}<tr data-state="{{.State}}" data-case-id="{{.CaseID}}">
-<td class="lead-cell"><div class="lead"><span class="row-icon tone-{{$s.Tone}}">{{icon $s.Icon}}</span><div class="row-text"><p class="row-title">{{.Title}}</p><p class="row-sub"><a id="case-{{.CaseID}}" class="ref" href="/cases/{{.CaseID}}">{{.CaseID}}</a> <span aria-hidden="true">·</span> Opened {{shortTime .OpenedAt}}</p></div></div></td>
+<td class="lead-cell"><div class="lead"><span class="row-icon tone-{{$s.Tone}}">{{icon $s.Icon}}</span><div class="row-text"><p class="row-title">{{.Title}}</p><p class="row-sub"><a id="case-{{.CaseID}}" class="ref" href="/cases/{{.CaseID}}">{{.CaseID}}</a>, opened {{shortTime .OpenedAt}}</p></div></div></td>
 <td>{{template "state" .}}</td>
 <td class="data muted what">{{with .Baseline}}<span>{{.Operation}}</span><span>{{if .NoCredential}}no credential{{else if .CredentialRef}}{{.CredentialRef}}{{else}}any credential{{end}}</span>{{else}}{{with .WatchID}}<span>watch {{.}}</span>{{else}}<span>{{.IntegrationRef}}</span><span>{{.CredentialRef}}</span>{{end}}{{end}}</td>
 <td class="data muted">{{.Severity}}</td>

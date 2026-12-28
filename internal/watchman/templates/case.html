@@ -21,7 +21,7 @@
 <div class="title-row"><h1 id="verdict">{{.Title}}</h1><span id="case-state" class="pill tone-{{$s.Tone}}">{{icon $s.Icon}}<span id="case-state-text">{{$s.Label}}</span></span></div>
 <ul class="meta">
 <li><span class="meta-key">Case ID</span> <span class="data meta-value">{{.CaseID}}</span><button id="copy-case-id" class="copy" type="button" data-copy="{{.CaseID}}" aria-label="Copy the case ID">{{icon "copy"}}</button></li>
-<li>{{icon "alert"}}<span class="data">{{.Severity}} · {{.Signal}}</span></li>
+<li>{{icon "alert"}}<span class="data">{{.Severity}} {{.Signal}}</span></li>
 {{with .Watch}}<li>{{icon "eye"}}<span class="data">watch {{.WatchID}}</span></li>
 <li>{{icon "route"}}<span class="data">{{.Operation}}</span></li>
 {{else}}{{with .Baseline}}<li>{{icon "feed"}}<span class="data">{{.Feed}}</span></li>

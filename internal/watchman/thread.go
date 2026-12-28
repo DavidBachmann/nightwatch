@@ -1,0 +1,384 @@
+package watchman
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/report"
+)
+
+// Thread is the chat thread of one case, as GET /v1/incidents/{id}/thread
+// returns it. Watchman builds it from the stored case alone, so every read
+// gives the same messages in the same order, with the same IDs. Only the
+// count of a follow-up changes, as more refused requests arrive. Every
+// text is fixed text with counts and times from Watchman's own records.
+// A model's choice appears only as the fixed label of its enum.
+//
+// A chat adapter posts a decision to the channel. Progress messages and
+// the follow-up stay in the thread.
+type Thread struct {
+	CaseID   string          `json:"case_id"`
+	Messages []ThreadMessage `json:"messages"`
+}
+
+// ThreadMessage is one message of a thread. Kind is progress, decision or
+// follow_up. At is when the event behind the message happened. Link is
+// the path of the private case page, or nil.
+type ThreadMessage struct {
+	ID     string      `json:"id"`
+	Kind   string      `json:"kind"`
+	At     time.Time   `json:"at"`
+	Author string      `json:"author"`
+	Text   string      `json:"text"`
+	Link   *ThreadLink `json:"link"`
+}
+
+// ThreadLink is a link to a private page, which needs operator sign-in.
+type ThreadLink struct {
+	Text string `json:"text"`
+	Path string `json:"path"`
+}
+
+// The kinds of a ThreadMessage.
+const (
+	ThreadProgress = "progress"
+	ThreadDecision = "decision"
+	ThreadFollowUp = "follow_up"
+)
+
+const threadAuthor = "Nightwatch"
+
+// threadSlots name the messages that a thread can hold, in the order of
+// messages with the same time. A slot is the last part of a message ID.
+var threadSlots = []string{"investigating", "receipts", "no-page", "decision", "refused"}
+
+// recommendations are the fixed labels of the recommended actions.
+var recommendations = map[report.ActionType]string{
+	report.ActionReviewSuspension:         "reviewing suspension and rotation with the integration owner",
+	report.ActionReviewProviderGuidance:   "reviewing the provider guidance for this credential",
+	report.ActionPreserveAndEscalate:      "preserving the evidence and escalating to the integration owner",
+	report.ActionObserve:                  "observing. Nothing needs to change now",
+	report.ActionReviewJobAccess:          "reviewing the worker's permissions and the job's other accesses",
+	report.ActionInvestigateCredentialUse: "investigating the other uses of the credential",
+}
+
+// triageLabels are the fixed labels of the triage decisions.
+var triageLabels = map[report.Decision]string{
+	report.DecisionObserve:              "The triage found approved work.",
+	report.DecisionEscalate:             "The triage asks for a closer look.",
+	report.DecisionInsufficientEvidence: "The triage could not settle the case.",
+}
+
+func (w *Watchman) handleGetThread(rw http.ResponseWriter, r *http.Request) {
+	id, ok := incidentID(r)
+	if !ok {
+		writeError(rw, http.StatusNotFound, "no such incident")
+		return
+	}
+	t, err := w.thread(r.Context(), id)
+	switch {
+	case errors.Is(err, cases.ErrNotFound):
+		writeError(rw, http.StatusNotFound, "no such incident")
+	case err != nil:
+		w.log.Error("read case thread", "case_id", cases.CaseID(id), "err", err)
+		writeError(rw, http.StatusServiceUnavailable, "the thread could not be read")
+	default:
+		writeJSON(rw, http.StatusOK, t)
+	}
+}
+
+// thread reads the case and the refused requests of its credential since
+// the paging decision, and builds the thread.
+func (w *Watchman) thread(ctx context.Context, id int64) (Thread, error) {
+	rec, err := w.store.CaseRecord(ctx, id)
+	if err != nil {
+		return Thread{}, err
+	}
+	var refused cases.Refusals
+	fp := rec.Incident.Fingerprint
+	if at, ok := decisionTime(rec); ok && rec.Incident.Baseline() && fp.Key.CredentialRef != "" {
+		if refused, err = w.store.CredentialRefusals(ctx, fp.BaselineFeed, fp.Key.CredentialRef, at); err != nil {
+			return Thread{}, err
+		}
+	}
+	return buildThread(rec, refused, threadOptions{progress: w.threadProgress, keyName: w.keyName(rec.Incident)}), nil
+}
+
+// keyName names the case's credential: the live view's display name when
+// the live section follows it, else its ref.
+func (w *Watchman) keyName(inc cases.Incident) string {
+	fp := inc.Fingerprint
+	if l := w.live; l.Enabled() && l.CredentialRef == fp.Key.CredentialRef && l.Feed == fp.BaselineFeed {
+		return l.Name()
+	}
+	return fp.Key.CredentialRef
+}
+
+type threadOptions struct {
+	// progress adds the progress messages.
+	progress bool
+	keyName  string
+}
+
+// buildThread builds the thread of a case from its record and the refused
+// requests of its credential since the paging decision.
+func buildThread(rec cases.CaseRecord, refused cases.Refusals, opts threadOptions) Thread {
+	caseID := rec.Incident.CaseID()
+	t := Thread{CaseID: caseID, Messages: []ThreadMessage{}}
+	add := func(slot, kind string, at time.Time, text string, link *ThreadLink) {
+		t.Messages = append(t.Messages, ThreadMessage{ID: caseID + "/" + slot, Kind: kind, At: at.UTC(), Author: threadAuthor,
+			Text: text, Link: link})
+	}
+
+	decidedAt, decided := decisionTime(rec)
+	page, hasPage := firstCasePage(rec.Deliveries)
+	counted := noun(rec)
+	check, checkText := receiptCheck(rec, counted)
+	// The receipt result joins the decision when it was the decision's own
+	// check, so the channel gets one message.
+	joined := decided && check != nil && (check.Stage == cases.StageDecision || !check.CheckedAt.Before(decidedAt))
+
+	if opts.progress {
+		if len(rec.Jobs) > 0 {
+			j := rec.Jobs[0]
+			add("investigating", ThreadProgress, j.CreatedAt, investigatingText(opts.keyName, j.Signal, counted), nil)
+		}
+		if check != nil && !joined {
+			add("receipts", ThreadProgress, check.CheckedAt, checkText, nil)
+		}
+		if hasPage && page.TriageHold == cases.TriageDropped {
+			text := "No page went out. " + cases.TriageText(page.TriageReason)
+			if page.TriageReason == cases.TriageExplained || page.TriageReason == cases.TriageRuleExplained {
+				text = "Approved, signed work accounts for every request, so I did not page anyone."
+			}
+			add("no-page", ThreadProgress, page.TriageDecidedAt, text, nil)
+		}
+	}
+	if decided {
+		text := decisionText(rec, page, decidedAt)
+		if joined && opts.progress {
+			text += " " + checkText
+		}
+		add("decision", ThreadDecision, decidedAt, text, &ThreadLink{Text: "View investigation " + caseID, Path: "/cases/" + caseID})
+		if refused.Requests > 0 {
+			add("refused", ThreadFollowUp, refused.First, refusedThreadText(refused), nil)
+		}
+	}
+	slices.SortStableFunc(t.Messages, func(a, b ThreadMessage) int {
+		if c := a.At.Compare(b.At); c != 0 {
+			return c
+		}
+		return slices.Index(threadSlots, slotOf(a.ID)) - slices.Index(threadSlots, slotOf(b.ID))
+	})
+	return t
+}
+
+func slotOf(id string) string {
+	_, slot, _ := strings.Cut(id, "/")
+	return slot
+}
+
+// firstCasePage returns the case's first page.
+func firstCasePage(ds []cases.Delivery) (cases.Delivery, bool) {
+	i := slices.IndexFunc(ds, func(d cases.Delivery) bool { return d.Kind == cases.KindPage })
+	if i < 0 {
+		return cases.Delivery{}, false
+	}
+	return ds[i], true
+}
+
+// decisionTime returns when Watchman decided to page: when the triage hold
+// released the first page, or when Watchman queued a page that never
+// entered the hold. A watch's page waits for its approval, so its decision
+// is the notifier's acceptance. A held or dropped page has no decision.
+func decisionTime(rec cases.CaseRecord) (time.Time, bool) {
+	d, ok := firstCasePage(rec.Deliveries)
+	if !ok {
+		return time.Time{}, false
+	}
+	switch d.TriageHold {
+	case cases.TriageHeld, cases.TriageDropped:
+		return time.Time{}, false
+	case cases.TriageReleased:
+		return d.TriageDecidedAt, true
+	}
+	if rec.Watch != nil {
+		if d.Status != cases.DeliveryAccepted {
+			return time.Time{}, false
+		}
+		return firstAuditAt(rec, cases.AuditDeliveryResult, d.Key(), "accepted")
+	}
+	if at, ok := firstAuditAt(rec, cases.AuditPageQueued, d.Key(), ""); ok {
+		return at, true
+	}
+	return rec.Incident.OpenedAt, true
+}
+
+// firstAuditAt returns the time of the first audit row with action on
+// target whose result starts with prefix.
+func firstAuditAt(rec cases.CaseRecord, action, target, prefix string) (time.Time, bool) {
+	for _, a := range rec.Audit {
+		if a.Action == action && a.Target == target && strings.HasPrefix(a.Result, prefix) {
+			return a.At, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// noun is what the case counts: reads for a read rule or an operation that
+// reads, requests otherwise.
+func noun(rec cases.CaseRecord) string {
+	if rec.Incident.Fingerprint.Signal == detect.ReadSurge {
+		return "read"
+	}
+	op := rec.Incident.Fingerprint.Operation
+	if len(rec.Jobs) > 0 && rec.Jobs[0].Signal != nil && rec.Jobs[0].Signal.Operation != "" {
+		op = rec.Jobs[0].Signal.Operation
+	}
+	if strings.HasPrefix(op, "GET ") {
+		return "read"
+	}
+	return "request"
+}
+
+func countOf(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
+// spanText says how long a window is, such as "one minute" or
+// "5 minutes".
+func spanText(d time.Duration) string {
+	switch {
+	case d == time.Minute:
+		return "one minute"
+	case d == time.Hour:
+		return "one hour"
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%d hours", d/time.Hour)
+	}
+	return fmt.Sprintf("%d minutes", d/time.Minute)
+}
+
+// wholeSpan names all of a window, such as "the full minute".
+func wholeSpan(d time.Duration) string {
+	switch d {
+	case time.Minute:
+		return "the full minute"
+	case time.Hour:
+		return "the full hour"
+	}
+	return "all " + spanText(d)
+}
+
+// investigatingText names the credential and the counts that the job froze.
+// A display name such as "Report sync key" already says key.
+func investigatingText(name string, s *cases.JobSignal, noun string) string {
+	if !strings.HasSuffix(strings.ToLower(name), " key") {
+		name += " key"
+	}
+	text := "I'm investigating the " + name + "."
+	if s == nil {
+		return text
+	}
+	return fmt.Sprintf("%s %s in %s. Usually %d.", text, countOf(s.Reads, "successful "+noun), spanText(s.Window),
+		s.ExpectedRequests)
+}
+
+// receiptCheck returns the first of Watchman's own scheduler checks that
+// got an answer, and what it found. The check is nil when none answered.
+func receiptCheck(rec cases.CaseRecord, noun string) (*cases.SchedulerCheck, string) {
+	var c *cases.SchedulerCheck
+	for _, k := range []*cases.SchedulerCheck{rec.DetectionCheck, rec.DecisionCheck} {
+		if k != nil && k.Status == statusOK {
+			c = k
+			break
+		}
+	}
+	if c == nil {
+		return nil, ""
+	}
+	members := max(c.Requests, c.Reads)
+	unexplained := members - c.Signed
+	complete := c.Coverage == string(report.CoverageComplete)
+	var text string
+	switch {
+	case c.Signed == 0:
+		text = fmt.Sprintf("Signed job receipts account for none of the %s.", countOf(members, noun))
+	case unexplained <= 0:
+		text = fmt.Sprintf("Signed job receipts account for all %s.", countOf(members, noun))
+	default:
+		text = fmt.Sprintf("Signed job receipts account for %s.", countOf(c.Signed, noun))
+		switch {
+		case !complete:
+		case unexplained == 1:
+			text += " 1 remains unexplained."
+		default:
+			text += fmt.Sprintf(" %d remain unexplained.", unexplained)
+		}
+	}
+	// With partial coverage, the requests without a receipt are not known
+	// to be unapproved, so the text does not call them unexplained.
+	if !complete {
+		text += " The scheduler hasn't reported " + wholeSpan(checkWindow(rec)) + " yet."
+	}
+	if n := members - c.Requests; n > 0 {
+		text += fmt.Sprintf(" I couldn't check %d of them by request ID.", n)
+	}
+	return c, text
+}
+
+// checkWindow is the length of the case's signal window.
+func checkWindow(rec cases.CaseRecord) time.Duration {
+	if len(rec.Jobs) > 0 && rec.Jobs[0].Signal != nil {
+		return rec.Jobs[0].Signal.Window
+	}
+	return time.Minute
+}
+
+// decisionText is the paging decision: the finding of the checked answer
+// that Watchman held when it decided, and the recommended action. Without a
+// checked answer it names the signal and why the page went out.
+func decisionText(rec cases.CaseRecord, page cases.Delivery, decidedAt time.Time) string {
+	var shown shownAnswer
+	for _, j := range rec.Jobs {
+		if j.Result != nil && !j.Result.ReceivedAt.After(decidedAt) {
+			shown = answerToShow(j, nil)
+		}
+	}
+	assessment := ""
+	if shown.report != nil {
+		assessment = string(shown.report.Assessment)
+	}
+	text := title(assessment, rec.Incident.Fingerprint.Signal) + "."
+	switch {
+	case shown.report != nil && recommendations[shown.report.RecommendedAction.Type] != "":
+		return text + " I recommend " + recommendations[shown.report.RecommendedAction.Type] + "."
+	case shown.triage != nil && triageLabels[shown.triage.Decision] != "":
+		return text + " " + triageLabels[shown.triage.Decision]
+	case page.TriageHold == cases.TriageReleased && cases.TriageText(page.TriageReason) != "":
+		return text + " " + cases.TriageText(page.TriageReason)
+	}
+	return text
+}
+
+// refusedThreadText counts the requests of the case's credential that got
+// 401 since the paging decision. Watchman does not know who revoked the
+// key, or when, so the text gives the time of the first refusal.
+func refusedThreadText(r cases.Refusals) string {
+	verb := "have"
+	if r.Requests == 1 {
+		verb = "has"
+	}
+	return fmt.Sprintf("%s using that key %s been refused since %s UTC.", countOf(int(r.Requests), "request"), verb,
+		r.First.UTC().Format("15:04:05"))
+}

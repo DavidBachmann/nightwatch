@@ -96,7 +96,7 @@ func newCoveragePage(c CoverageResponse) coveragePage {
 	p := coveragePage{Feeds: []feedRow{}, Watches: []watchRow{}, Warnings: c.DeliveryWarnings}
 	receiving, openGaps := 0, 0
 	for _, f := range c.Feeds {
-		r := feedRow{Name: f.Name, App: f.FlyApp + " · " + f.Environment, State: f.State, Reason: f.Reason, Pill: feedPill(f),
+		r := feedRow{Name: f.Name, App: f.FlyApp + " in " + f.Environment, State: f.State, Reason: f.Reason, Pill: feedPill(f),
 			Verified: "Not yet", LastGap: "None", Stored: f.Counts.Stored, Missing: f.Counts.FieldRejects}
 		if f.State == string(feed.StateReceiving) {
 			receiving++

@@ -335,7 +335,7 @@ func (p feedPairing) text() string {
 	}
 	var b bytes.Buffer
 	tw := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	fmt.Fprintf(tw, "%s · %s\tPair a live feed: preview\n\n", e.FlyApp, e.Environment)
+	fmt.Fprintf(tw, "%s in %s\tPair a live feed: preview\n\n", e.FlyApp, e.Environment)
 	fmt.Fprintf(tw, "Subject\t%s on %s\n", feed.Subject(e.FlyApp), server)
 	if p.mapping.Source == e.FlyApp {
 		fmt.Fprintf(tw, "Mapping\t%s, unchanged.\n", filepath.Base(p.localMapping))

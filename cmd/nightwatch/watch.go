@@ -227,7 +227,7 @@ func scopeText(service, environment string) string {
 	if environment == "" {
 		return service + ", with no environment"
 	}
-	return service + " · " + environment
+	return service + " in " + environment
 }
 
 func runWatchList(args []string, stdout, stderr io.Writer) error {

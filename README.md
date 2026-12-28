@@ -14,8 +14,8 @@ Both runs, on December 27, triggered a page before the investigation began. To f
 
 Nightwatch now holds a critical page for up to two minutes while it checks. It drops the page only when its own check finds a signed receipt for every request in the case. Anything else pages you: unexplained requests, an unsure investigator, a model outage or the deadline. In the [simulation](docs/simulate.md), the approved backfill now pages nobody.
 
-- **NW-42** · Only the 12 routine requests matched. Nightwatch recommended preserving the evidence and escalating the 847 unexplained requests to the integration owner.
-- **NW-43** · A scheduled backfill accounted for all 847 extra requests. The team could leave the key active and review the vendor’s advisory.
+- **NW-42** - Only the 12 routine requests matched. Nightwatch recommended preserving the evidence and escalating the 847 unexplained requests to the integration owner.
+- **NW-43** - A scheduled backfill accounted for all 847 extra requests. The team could leave the key active and review the vendor’s advisory.
 
 You decide whether to suspend or rotate the key. Nightwatch never changes access on your behalf.
 
@@ -122,4 +122,4 @@ Watchman compares each paired app with its own history after every window. A new
 
 The [roadmap](ROADMAP.md) also covers access after file uploads, the scraping check and sensitive data in logs.
 
-[Architecture](docs/design.md) · [Threat model](docs/threat-model.md) · [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md) · [Apache 2.0](LICENSE)
+Read more in the [architecture](docs/design.md), the [threat model](docs/threat-model.md), the [security policy](SECURITY.md) and the [contributing guide](CONTRIBUTING.md). Nightwatch is licensed under [Apache 2.0](LICENSE).

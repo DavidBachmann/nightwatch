@@ -33,14 +33,14 @@ var logMarkers = []string{"cred-marker", requestMarker, tenantMarker, integratio
 // degradedText returns the fixed text of the degraded notice, in the
 // owner's words, for missing of the last window requests.
 func degradedText(missing, window int) string {
-	return fmt.Sprintf("Monitoring degraded · W-1\n\n%d of the last %d successful requests to GET /v1/records lack caller identity. "+
+	return fmt.Sprintf("Monitoring degraded - W-1\n\n%d of the last %d successful requests to GET /v1/records lack caller identity. "+
 		"The feed is connected, but this watch cannot tell whether the watched credential made those requests. "+
 		"Check the application's authentication logging.", missing, window)
 }
 
 // withheldDegradedText is the degraded notice under an approval that kept
 // the backlog private, before any request after the approval.
-const withheldDegradedText = "Monitoring degraded · W-1\n\nThis watch is degraded: recent successful requests to GET /v1/records " +
+const withheldDegradedText = "Monitoring degraded - W-1\n\nThis watch is degraded: recent successful requests to GET /v1/records " +
 	"lack caller identity. This notice leaves out the counts and times from before your approval. " +
 	"The feed is connected, but this watch cannot tell whether the watched credential made those requests. " +
 	"Check the application's authentication logging."
@@ -48,7 +48,7 @@ const withheldDegradedText = "Monitoring degraded · W-1\n\nThis watch is degrad
 // recoveredText returns the fixed text of the recovery notice at at, with
 // missing of the last window requests still without caller identity.
 func recoveredText(at time.Time, missing, window int) string {
-	text := fmt.Sprintf("Warning threshold cleared · W-1\n\nThe warning threshold has cleared: at %s UTC, %d of the last %d "+
+	text := fmt.Sprintf("Warning threshold cleared - W-1\n\nThe warning threshold has cleared: at %s UTC, %d of the last %d "+
 		"successful requests to GET /v1/records lacked caller identity. ", at.Format("2006-01-02 15:04"), missing, window)
 	switch missing {
 	case 1:
@@ -202,7 +202,7 @@ func TestEvidenceWarnsWhenCallerIdentityDisappears(t *testing.T) {
 		t.Errorf("degraded check = %+v", c)
 	}
 	notices := watchNoticeCalls(live.provider.recorded())
-	if len(notices) != 1 || notices[0].subject != "Monitoring degraded · W-1" || notices[0].text != degradedText(10, 15) ||
+	if len(notices) != 1 || notices[0].subject != "Monitoring degraded - W-1" || notices[0].text != degradedText(10, 15) ||
 		!slices.Equal(notices[0].to, []string{firstPager}) {
 		t.Fatalf("watch notices = %+v, want the degraded notice to the tested recipients", notices)
 	}
@@ -248,7 +248,7 @@ func TestEvidenceWarnsWhenCallerIdentityDisappears(t *testing.T) {
 	last := markedCompletions("steady-last", 1, watchedCredential, at.Add(7*time.Second))
 	h.evidenceRun(last)
 	notices = watchNoticeCalls(live.provider.recorded())
-	if len(notices) != 2 || notices[1].subject != "Warning threshold cleared · W-1" || notices[1].text != recoveredText(last[0].Time, 2, 20) ||
+	if len(notices) != 2 || notices[1].subject != "Warning threshold cleared - W-1" || notices[1].text != recoveredText(last[0].Time, 2, 20) ||
 		!slices.Equal(notices[1].to, []string{firstPager}) {
 		t.Fatalf("watch notices = %+v, want the recovery notice", notices)
 	}

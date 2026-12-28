@@ -38,6 +38,7 @@ var (
 //
 //	GET  /v1/incidents
 //	GET  /v1/incidents/{id}
+//	GET  /v1/incidents/{id}/thread
 //	POST /v1/incidents/{id}/acknowledgements
 //	POST /v1/incidents/{id}/resolution
 //	POST /v1/test-page
@@ -76,6 +77,7 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/incidents", w.requireBearer(http.MethodGet, w.handleListIncidents))
 	mux.HandleFunc("/v1/incidents/{id}", w.requireBearer(http.MethodGet, w.handleGetIncident))
+	mux.HandleFunc("/v1/incidents/{id}/thread", w.requireBearer(http.MethodGet, w.handleGetThread))
 	mux.HandleFunc("/v1/incidents/{id}/acknowledgements", w.requireBearer(http.MethodPost, w.handleAcknowledge))
 	mux.HandleFunc("/v1/incidents/{id}/resolution", w.requireBearer(http.MethodPost, w.handleResolve))
 	mux.HandleFunc("/v1/test-page", w.requireBearer(http.MethodPost, w.handleTestPage))

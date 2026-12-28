@@ -1,6 +1,6 @@
 # NW-42 Activity attributed to an approved job
 
-**RESOLVED** · critical · integration\_read\_surge on analytics-sync (cred-17), analytics/demo
+**RESOLVED** - critical integration\_read\_surge on analytics-sync (cred-17), analytics/demo
 
 - **Impact:** A guidance review does not change the integration.
 - **Status:** RESOLVED, report verified by Watchman

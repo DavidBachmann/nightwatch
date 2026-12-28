@@ -67,7 +67,7 @@ func (c *Case) writeWatch(b *strings.Builder, r *reader) {
 	w := c.Watch
 	head := w.Rule.Source
 	if w.Rule.Environment != "" {
-		head += " · " + w.Rule.Environment
+		head += " in " + w.Rule.Environment
 	}
 	fmt.Fprintf(b, "%-44s Preview only\n", head)
 	if w.Rule.RouteOnly() {

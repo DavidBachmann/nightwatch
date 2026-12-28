@@ -203,10 +203,10 @@ func TestWatchAddBindsTheLiveApp(t *testing.T) {
 		wantLines(t, out,
 			"Watch preview", "Not added yet",
 			"File       watch.json, mapping version 3. It names local-app, with no environment, from the investigation",
-			"Binding    fictionalco-api · production, as the live feed names it",
-			"every other app and environment, such as fictionalco-api · staging (12).",
-			"2 other operations of fictionalco-api · production: GET /api/v1/hotels/:hotelId/guests (812), GET /health (3).",
-			"Feed       815 observations of fictionalco-api · production so far, 0 for the watched operation.",
+			"Binding    fictionalco-api in production, as the live feed names it",
+			"every other app and environment, such as fictionalco-api in staging (12).",
+			"2 other operations of fictionalco-api in production: GET /api/v1/hotels/:hotelId/guests (812), GET /health (3).",
+			"Feed       815 observations of fictionalco-api in production so far, 0 for the watched operation.",
 			"nothing pages until a test page succeeds and you enable the watch.",
 			"Added W-1 in observe-only mode, by jon at 2026-12-27 09:10:00 UTC.",
 			"Next       nightwatch watch test W-1, then nightwatch watch enable W-1")
@@ -313,7 +313,7 @@ func TestWatchList(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantLines(t, out,
-		"credential int_7f3a successfully calls "+exportOperation+" on fictionalco-api · production",
+		"credential int_7f3a successfully calls "+exportOperation+" on fictionalco-api in production",
 		"NW-43, 47 matches", "2026-12-27 03:41 UTC", "none yet", "disconnected",
 		"Delivery warning for W-1: The notifier refused a page. Send a new test page.",
 		"No recorded recipients: W-1. This watch does not page under a Watchman with recipient checks until it gets a new "+

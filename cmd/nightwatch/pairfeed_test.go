@@ -105,7 +105,7 @@ func TestPairTheInvestigateHandoff(t *testing.T) {
 	}
 	preview := stderr.String()
 	for _, want := range []string{
-		"fictionalco-api · production", "logs.fictionalco-api.> on " + feed.DefaultServer,
+		"fictionalco-api in production", "logs.fictionalco-api.> on " + feed.DefaultServer,
 		"mapping.json, unchanged. Its source label local-api becomes fictionalco-api.",
 		"Trusted   credential (keyId)", "2 route templates seen in the export:",
 		"GET " + usualRoute, "GET " + exportRoute, "20 completions in the export",
