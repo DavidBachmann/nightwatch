@@ -55,7 +55,7 @@ func outcome() JobOutcome {
 		Status: "reported", Report: json.RawMessage(`{"assessment":"suspected_misuse"}`), Trace: json.RawMessage(`[]`),
 		Usage: json.RawMessage(`{}`), DisplayedReport: json.RawMessage(`{"assessment":"suspected_misuse"}`),
 		Verification: Verified, State: StateReported, Assessment: "suspected_misuse",
-		Confidence: "medium", ConfidenceReasons: []string{"The identity history is unknown."},
+		Confidence: "medium", ConfidenceReasons: []string{"The identity history is unknown."}, ResponseModel: "anthropic/claude-opus-5.5",
 		Symptom: "Investigation finished: suspected misuse of an integration credential, confidence medium. Human review needed.",
 	}
 }
@@ -239,8 +239,8 @@ func TestResultForResolvedIncidentKeepsState(t *testing.T) {
 			rec.Incident.State, rec.Incident.Assessment, len(rec.Deliveries))
 	}
 	if r := rec.Jobs[0].Result; r == nil || r.Verification != Verified || r.Confidence != "medium" ||
-		!slices.Equal(r.ConfidenceReasons, []string{"The identity history is unknown."}) {
-		t.Errorf("result = %+v, want it stored with its confidence", r)
+		!slices.Equal(r.ConfidenceReasons, []string{"The identity history is unknown."}) || r.ResponseModel != "anthropic/claude-opus-5.5" {
+		t.Errorf("result = %+v, want it stored with its confidence and its response model", r)
 	}
 }
 

@@ -227,6 +227,8 @@ type Watchman struct {
 	// holds the view's last evidence read.
 	live   config.Live
 	liveEv liveEvidence
+	// sprites are the Sprite names that the operator pages show.
+	sprites spriteNames
 	// caseEv holds the last evidence read of each case that a case page
 	// refreshes.
 	caseEv caseEvidenceCache
@@ -296,6 +298,7 @@ func New(cfg config.Config, d Deps) *Watchman {
 		baseline:        newBaselineSettings(cfg.Baseline),
 		health:          newHealthSettings(cfg.WatchHealth),
 		live:            cfg.Live,
+		sprites:         spriteNames{investigator: cfg.Investigator.Sprite, notifier: cfg.Notifier.Sprite},
 		uncertain:       d.BaselineUncertain,
 		version:         version,
 		uncoveredLogged: map[detect.CredentialKey]bool{},

@@ -59,6 +59,32 @@ func wantFallback(t *testing.T, res Result, reason string) {
 	if res.Status != StatusNeedsHuman || res.Report == nil || res.Report.Source != report.SourceDeterministic {
 		t.Fatalf("status %s, report %+v; want needs_human with a deterministic report", res.Status, res.Report)
 	}
+	if res.ResponseModel != "" {
+		t.Errorf("response model = %q; a fallback report credits no model", res.ResponseModel)
+	}
+}
+
+// The result names the served model of the turn that submitted the
+// accepted report, and only a plain model ID: a provider's response is
+// untrusted.
+func TestResultNamesTheResponseModel(t *testing.T) {
+	for _, tt := range []struct{ served, want string }{
+		{"anthropic/claude-opus-5.5-fallback", "anthropic/claude-opus-5.5-fallback"},
+		{"", ""},
+		{"<b>model</b>", ""},
+		{strings.Repeat("m", 200), ""},
+	} {
+		p := fake.New()
+		e := newEnv(t, setup{provider: p})
+		e.seedAttack()
+		last := submit("s1", attackSubmission())
+		last.Response.Model = tt.served
+		p.Push(e.gatherAll(), last)
+		res, raw := e.run(e.job("job-model", RoleExpert))
+		if res.Status != StatusReported || res.ResponseModel != tt.want {
+			t.Errorf("served %q: result = %s, want response_model %q", tt.served, raw, tt.want)
+		}
+	}
 }
 
 func TestAttackScenarioReportsSuspectedMisuse(t *testing.T) {
@@ -81,6 +107,9 @@ func TestAttackScenarioReportsSuspectedMisuse(t *testing.T) {
 	}
 	if res.Triage != nil {
 		t.Errorf("triage = %+v", res.Triage)
+	}
+	if res.ResponseModel != expertModel {
+		t.Errorf("response model = %q, want %q", res.ResponseModel, expertModel)
 	}
 	if res.Usage.ModelCalls != 2 || res.Usage.ToolCalls != 6 || res.Usage.InputTokens != 2000 || res.Usage.OutputTokens != 400 ||
 		res.Usage.Model != expertModel {

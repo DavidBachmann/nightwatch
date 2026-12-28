@@ -33,6 +33,8 @@ func (w *Watchman) checkResult(ctx context.Context, c cases.JobClaim, signal rep
 		Triage: marshalPresent(res.Triage),
 		Trace:  marshalPresent(res.Trace),
 		Usage:  marshalPresent(res.Usage),
+		// The name came from the provider, through the investigator.
+		ResponseModel: creditedModel(res.ResponseModel),
 	}
 	rows, err := w.evidence.Evidence(ctx, c.CaseID())
 	if err != nil {

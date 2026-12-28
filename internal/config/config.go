@@ -231,6 +231,9 @@ type Notifier struct {
 	// explain. They stay in the thread. It is off by default, so the
 	// thread starts with the paging decision.
 	ThreadProgress bool `json:"thread_progress,omitempty"`
+	// Sprite is the notifier Sprite's name, which the operator pages show
+	// while a page goes out. It is optional.
+	Sprite string `json:"sprite,omitempty"`
 }
 
 // The triage modes.
@@ -250,6 +253,9 @@ type Investigator struct {
 	Token    string `json:"-"`
 	// Deadline bounds one job on the investigator.
 	Deadline Duration `json:"deadline"`
+	// Sprite is the investigator Sprite's name, which the operator pages
+	// show while a job runs. It is optional.
+	Sprite string `json:"sprite,omitempty"`
 }
 
 // Evidence is the private evidence service. Watchman registers each signal
@@ -696,6 +702,9 @@ func (c Config) validate() []error {
 	if n.TriageMode != TriageModeAgent && n.TriageMode != TriageModeRulesOnly {
 		add("notifier.triage_mode must be %q or %q", TriageModeAgent, TriageModeRulesOnly)
 	}
+	if n.Sprite != "" && !spriteNamePattern.MatchString(n.Sprite) {
+		add("notifier.sprite must be 1 to 63 lowercase letters, digits or '-', and start and end with a letter or digit")
+	}
 
 	inv := c.Investigator
 	if err := checkBaseURL(inv.URL); err != nil {
@@ -709,6 +718,9 @@ func (c Config) validate() []error {
 	}
 	if inv.Deadline <= 0 || inv.Deadline > maxDeadline {
 		add("investigator.deadline must be between 1s and %s", time.Duration(maxDeadline))
+	}
+	if inv.Sprite != "" && !spriteNamePattern.MatchString(inv.Sprite) {
+		add("investigator.sprite must be 1 to 63 lowercase letters, digits or '-', and start and end with a letter or digit")
 	}
 
 	if err := checkBaseURL(c.Evidence.URL); err != nil {
@@ -766,6 +778,8 @@ var (
 	// feedNamePattern keeps a feed name safe to store and to show.
 	feedNamePattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	environmentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	// spriteNamePattern keeps a Sprite name safe to show.
+	spriteNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
 
 // loadFeedMapping reads the feed's mapping file and checks that it binds to

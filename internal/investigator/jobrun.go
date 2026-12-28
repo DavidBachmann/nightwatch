@@ -48,6 +48,9 @@ type jobRun struct {
 	report   *report.Report
 	triage   *report.Triage
 	access   *report.AccessReport
+	// responseModel is the served model of the turn whose submission was
+	// accepted.
+	responseModel string
 }
 
 type gatheredEvidence struct {
@@ -110,6 +113,7 @@ func (j *jobRun) result(status string) Result {
 	r := Result{JobID: j.job.JobID, Status: status, Trace: j.trace, Usage: j.usage}
 	if status != StatusFailed {
 		r.Report, r.Triage, r.AccessReport = j.report, j.triage, j.access
+		r.ResponseModel = j.responseModel
 	}
 	return r
 }

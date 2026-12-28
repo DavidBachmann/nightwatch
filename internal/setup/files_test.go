@@ -37,6 +37,12 @@ func TestRenderFailsOnExampleValues(t *testing.T) {
 		}
 	}
 
+	for _, want := range []string{`"sprite": "acme-investigator"`, `"sprite": "acme-notifier"`} {
+		if !strings.Contains(string(out["watchman"]), want) {
+			t.Errorf("watchman lacks %s", want)
+		}
+	}
+
 	// A notifier base without a resend section is refused.
 	writeFile(t, filepath.Join(repo, "deploy", "notifier.json"), []byte(`{"primary": "slack"}`))
 	if _, err := renderConfigs(repo, v); err == nil || !strings.Contains(err.Error(), "has no resend section") {

@@ -33,12 +33,14 @@
     "retry_cap": "60s",
     "max_attempts": 10,
     "export": "email",
-    "triage_deadline": "2m"
+    "triage_deadline": "2m",
+    "sprite": "nightwatch-notifier"
   },
   "investigator": {
     "url": "https://nightwatch-investigator.example",
     "token_env": "NIGHTWATCH_SPRITES_TOKEN",
-    "deadline": "300s"
+    "deadline": "300s",
+    "sprite": "nightwatch-investigator"
   },
   "evidence": {
     "url": "http://nightwatch-evidence.internal:8080",

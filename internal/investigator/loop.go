@@ -98,6 +98,9 @@ func (j *jobRun) modelLoop(ctx context.Context) string {
 
 		parts, stop := j.runTurn(ctx, resp.ToolCalls)
 		if j.accepted() {
+			if modelIDPattern.MatchString(resp.Model) {
+				j.responseModel = resp.Model
+			}
 			return ""
 		}
 		if stop != "" {

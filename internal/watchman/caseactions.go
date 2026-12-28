@@ -41,6 +41,16 @@ type casePage struct {
 	// again with the text and says what to change.
 	Reason      string
 	ReasonError string
+	// Investigation is the investigator's work on the case, or nil.
+	Investigation *Investigation
+}
+
+// casePageOf is the case page of a case and its view, with the
+// investigation of its job.
+func casePageOf(rec cases.CaseRecord, v CaseView, sprites spriteNames) casePage {
+	p := newCasePage(v)
+	p.Investigation = investigationOf(rec, v, caseHead(rec), sprites)
+	return p
 }
 
 // MaxReason is the limit of the resolution reason, for the form.
@@ -81,7 +91,7 @@ func (w *Watchman) handleCasePage(rw http.ResponseWriter, r *http.Request, s *se
 		w.writeCaseMissing(rw, s, r.PathValue("id"))
 		return
 	}
-	v, err := w.casePageView(r.Context(), id)
+	p, err := w.casePageView(r.Context(), id)
 	switch {
 	case errors.Is(err, cases.ErrNotFound):
 		w.writeCaseMissing(rw, s, r.PathValue("id"))
@@ -91,7 +101,6 @@ func (w *Watchman) handleCasePage(rw http.ResponseWriter, r *http.Request, s *se
 		http.Error(rw, "The case could not be read.", http.StatusServiceUnavailable)
 		return
 	}
-	p := newCasePage(v)
 	p.Done = caseDone[r.URL.Query().Get("done")]
 	w.writeCasePage(rw, s, http.StatusOK, p)
 }
@@ -150,7 +159,7 @@ func (w *Watchman) afterCaseForm(rw http.ResponseWriter, r *http.Request, s *ses
 
 // writeCaseForm shows the case page with the form state of keep.
 func (w *Watchman) writeCaseForm(rw http.ResponseWriter, r *http.Request, s *session, id int64, status int, keep casePage) {
-	v, err := w.casePageView(r.Context(), id)
+	p, err := w.casePageView(r.Context(), id)
 	switch {
 	case errors.Is(err, cases.ErrNotFound):
 		w.writeCaseMissing(rw, s, cases.CaseID(id))
@@ -160,7 +169,6 @@ func (w *Watchman) writeCaseForm(rw http.ResponseWriter, r *http.Request, s *ses
 		http.Error(rw, "The case could not be read.", http.StatusServiceUnavailable)
 		return
 	}
-	p := newCasePage(v)
 	p.Problem, p.Reason, p.ReasonError = keep.Problem, keep.Reason, keep.ReasonError
 	if p.Resolved != nil && p.ReasonError != "" {
 		// A resolved case shows no form, so the page names the reason

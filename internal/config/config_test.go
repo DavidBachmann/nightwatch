@@ -64,8 +64,10 @@ func TestLoadExample(t *testing.T) {
 		len(b.ExpectedRegions) != 1 || b.ExpectedRegions[0] != "fly-iad" {
 		t.Errorf("baseline = %+v, want the demo baseline", b)
 	}
-	if inv := cfg.Investigator; inv.Token != "sprites-secret" || time.Duration(inv.Deadline) != 300*time.Second {
-		t.Errorf("investigator = token read: %v, deadline %v", inv.Token != "", time.Duration(inv.Deadline))
+	if inv := cfg.Investigator; inv.Token != "sprites-secret" || time.Duration(inv.Deadline) != 300*time.Second ||
+		inv.Sprite != "nightwatch-investigator" || cfg.Notifier.Sprite != "nightwatch-notifier" {
+		t.Errorf("investigator = token read: %v, deadline %v, Sprites %q and %q", inv.Token != "", time.Duration(inv.Deadline),
+			inv.Sprite, cfg.Notifier.Sprite)
 	}
 	if cfg.Evidence.URL != "http://nightwatch-evidence.internal:8080" || cfg.Evidence.Token != "evidence-secret" {
 		t.Errorf("evidence = %s, token read: %v", cfg.Evidence, cfg.Evidence.Token != "")
@@ -208,7 +210,7 @@ func TestParseRejects(t *testing.T) {
 					{"service": "s", "environment": "e", "integration_ref": "i", "credential_ref": "c"},
 					{"integration_ref": "i"}
 				],
-				"notifier": {"url": "ftp://x", "retry_base": "5s", "retry_cap": "1s", "max_attempts": 0, "triage_deadline": "0s", "triage_mode": "model"}
+				"notifier": {"url": "ftp://x", "retry_base": "5s", "retry_cap": "1s", "max_attempts": 0, "triage_deadline": "0s", "triage_mode": "model", "sprite": "Notifier_1"}
 			}`,
 			env: env(map[string]string{"T": "same-token"}),
 			want: []string{
@@ -228,6 +230,7 @@ func TestParseRejects(t *testing.T) {
 				"notifier.max_attempts must be between 1 and 100",
 				"notifier.triage_deadline must be between 1s and 10m0s",
 				`notifier.triage_mode must be "agent" or "rules_only"`,
+				"notifier.sprite must be 1 to 63 lowercase letters, digits or '-', and start and end with a letter or digit",
 				"wake_signing.key_id: wakesig: key ID must have 1 to 64 characters",
 				"wake_signing.private_key_env is required",
 			},

@@ -137,6 +137,7 @@ Each config starts from your `deploy/<role>.json`, or else from the example. Git
 | Value | Config keys |
 | --- | --- |
 | The Sprite URLs, from the Sprites API | Watchman `notifier.url` and `investigator.url` |
+| The Sprite names | Watchman `notifier.sprite` and `investigator.sprite` |
 | The wake key ID and public key | `wake_signing` in Watchman, the investigator and the notifier |
 | `http://localhost:18081/cases` | Watchman `notifier.case_link_base`, notifier `case_link_base` |
 | `http://<prefix>-evidence.internal:8080` | Investigator `evidence_base_url`; `evidence.url` of Watchman, the demo API and the sync job |

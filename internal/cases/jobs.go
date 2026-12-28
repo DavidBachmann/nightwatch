@@ -134,6 +134,9 @@ type JobOutcome struct {
 	Triage json.RawMessage
 	Trace  json.RawMessage
 	Usage  json.RawMessage
+	// ResponseModel is the model that the provider named for the accepted
+	// answer, after Watchman's check of the name, or empty.
+	ResponseModel string
 	// DisplayedReport is the report that operators see.
 	DisplayedReport json.RawMessage
 	Verification    Verification
@@ -376,11 +379,11 @@ func (s *Store) RecordJobResult(ctx context.Context, c JobClaim, o JobOutcome, n
 		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO job_results (job_id, attempt, status, report, triage, trace, usage, verification, problems,
-				displayed_report, confidence, confidence_reasons, received_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				displayed_report, confidence, confidence_reasons, received_at, response_model)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			c.ID, c.Attempt, o.Status, string(o.Report), string(o.Triage), string(o.Trace), string(o.Usage),
 			o.Verification, string(problems), string(o.DisplayedReport), o.Confidence, string(reasons),
-			formatTime(now)); err != nil {
+			formatTime(now), o.ResponseModel); err != nil {
 			return fmt.Errorf("insert job result: %w", err)
 		}
 		if err := appendAudit(ctx, tx, now, AuditJobResult, c.CaseID(),

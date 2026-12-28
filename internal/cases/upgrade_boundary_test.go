@@ -66,6 +66,9 @@ func TestUpgradeWithholdsCountsThatNoBoundaryChecked(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if _, err := s.db.Exec(`ALTER TABLE job_results DROP COLUMN response_model`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.db.Exec(`PRAGMA user_version = 17`); err != nil {
 		t.Fatal(err)
 	}

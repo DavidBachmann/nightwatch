@@ -1,0 +1,39 @@
+{{define "investigation"}}<header id="inv-head" class="inv-head">
+<p id="inv-title" class="inv-title"><span class="inv-big data">{{.Head.Observed}}</span> <span class="inv-what">{{.Head.Text}}</span></p>
+<p id="inv-usual" class="inv-usual">{{.Head.UsualText}}</p>
+</header>
+<div class="inv-body">
+<div class="inv-main">
+<ul class="inv-rows">
+<li id="inv-hold" class="inv-row" data-hold="{{.Hold.State}}"><span class="inv-icon">{{icon "clock"}}</span><span class="inv-label">{{.Hold.Label}}</span><span id="inv-countdown" class="inv-value data"{{with .Hold.Until}} data-until="{{iso .}}"{{end}}>{{.Hold.Text}}</span></li>
+<li id="inv-runner" class="inv-row"><span class="inv-icon">{{icon "search"}}</span><span class="inv-label">{{.Runner}}{{with .Sprite}} <span class="data inv-sprite">{{.}}</span>{{end}}</span>{{if .Model}}<span id="inv-model" class="inv-value data">{{.Model}}</span>{{else}}<span id="inv-model" class="inv-value">{{.RunnerText}}</span>{{end}}</li>
+{{if and .Page (not .Handoff)}}{{if and (ne .Page.State "none") (ne .Page.State "held")}}<li id="inv-page" class="inv-row" data-page="{{.Page.State}}" data-tone="{{.Page.Tone}}"><span class="inv-icon">{{icon "send"}}</span><span class="inv-label">{{.Page.Text}}{{with .Page.Sprite}} <span class="data inv-sprite">{{.}}</span>{{end}}</span></li>
+{{end}}{{end}}</ul>
+{{with .SourceText}}<p id="inv-source" class="inv-source">{{icon "gap"}}<span>{{.}}</span></p>
+{{end}}<div id="inv-calls" class="inv-calls">
+<p class="inv-sub">Evidence calls <span class="data">{{.Calls}}</span></p>
+<ol class="inv-batches">
+{{range .Batches}}<li class="inv-batch"><time class="inv-batch-at" datetime="{{iso .At}}">{{clock .At}}</time><ul class="inv-batch-calls">
+{{range .Calls}}<li class="inv-call" data-result="{{.Result}}"><span class="inv-call-icon">{{icon .Icon}}</span><span class="inv-call-label">{{.Label}}</span>{{with .EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a>{{end}}</li>
+{{end}}</ul></li>
+{{end}}</ol>
+{{with .Pending}}<p id="inv-pending" class="inv-pending">{{icon "progress"}}<span>{{.}}</span></p>
+{{end}}</div>
+</div>
+{{with .Handoff}}<div id="handoff" class="handoff" data-handoff="{{.State}}" data-tone="{{.Tone}}">
+<div class="handoff-top"><p class="handoff-title">{{.Title}}</p><span id="handoff-assessment" class="pill tone-{{.Tone}}">{{.AssessmentLabel}}</span></div>
+<dl id="handoff-counts" class="handoff-counts">
+{{range .Counts}}<div id="{{.ID}}" class="hc tone-{{.Tone}}"><dt>{{.Label}}</dt><dd class="data">{{.Value}}</dd></div>
+{{end}}</dl>
+{{with .ActionLabel}}<div class="handoff-rec"><p class="handoff-label">Recommendation</p><p id="handoff-action" class="handoff-action">{{.}}</p></div>
+{{end}}{{if .Hypotheses}}<div id="handoff-hypotheses" class="handoff-hyps"><p class="handoff-label">Competing explanations</p>
+<ol>
+{{range .Hypotheses}}<li class="hyp"><span class="hyp-status" data-status="{{.Status}}" data-tone="{{.Tone}}">{{.StatusLabel}}</span><span class="hyp-text">{{.Text}}</span><span class="cites">{{template "refs" .Evidence}}</span></li>
+{{end}}</ol>
+<p class="handoff-words">{{.Words}}</p></div>
+{{end}}<p id="handoff-checked" class="handoff-line" data-tone="{{.CheckedTone}}">{{icon "check-circle"}}<span>{{.Checked}}</span></p>
+{{with $.Page}}<p id="handoff-page" class="handoff-line" data-page="{{.State}}" data-tone="{{.Tone}}">{{icon "send"}}<span>{{.Text}}{{with .Sprite}} <span class="data">{{.}}</span>{{end}}</span></p>
+{{end}}</div>
+{{end}}</div>
+<ul id="inv-notes" class="inv-notes">{{range .Notes}}<li data-tone="{{.Tone}}">{{icon .Icon}}<span>{{.Text}}</span></li>{{end}}</ul>
+{{end}}

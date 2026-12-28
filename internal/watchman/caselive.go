@@ -149,15 +149,15 @@ func jobRuns(rec cases.CaseRecord) bool {
 	return slices.ContainsFunc(rec.Jobs, func(j cases.JobRecord) bool { return j.Status == cases.JobPending })
 }
 
-// casePageView reads the case and its evidence, as caseView does, and keeps
-// the evidence for the page's refreshes.
-func (w *Watchman) casePageView(ctx context.Context, id int64) (CaseView, error) {
+// casePageView reads the case and its evidence, as caseView does, keeps
+// the evidence for the page's refreshes, and returns the case page.
+func (w *Watchman) casePageView(ctx context.Context, id int64) (casePage, error) {
 	rec, err := w.store.CaseRecord(ctx, id)
 	if err != nil {
-		return CaseView{}, err
+		return casePage{}, err
 	}
 	if !readsEvidence(rec) {
-		return buildCaseView(rec, nil, false), nil
+		return casePageOf(rec, buildCaseView(rec, nil, false), w.sprites), nil
 	}
 	rows, err := w.evidence.Evidence(ctx, rec.Incident.CaseID())
 	if err != nil {
@@ -168,7 +168,7 @@ func (w *Watchman) casePageView(ctx context.Context, id int64) (CaseView, error)
 	e.mu.Lock()
 	e.read, e.at, e.rows, e.down, e.final = true, now, rows, err != nil, err == nil && !jobRuns(rec)
 	e.mu.Unlock()
-	return buildCaseView(rec, rows, err != nil), nil
+	return casePageOf(rec, buildCaseView(rec, rows, err != nil), w.sprites), nil
 }
 
 // refreshEvidence returns the case's evidence for a refresh of its page.
@@ -227,6 +227,9 @@ type CaseLive struct {
 	EvidenceError string             `json:"evidence_error"`
 	Evidence      []liveEvidenceItem `json:"evidence"`
 	UpdatedAt     time.Time          `json:"updated_at"`
+	// Investigation is the investigator's work on the case, as on the
+	// live view, or nil for a case without a job.
+	Investigation *Investigation `json:"investigation"`
 }
 
 type liveLeadCount struct {
@@ -274,6 +277,7 @@ func liveFields(fs []field) []liveField {
 
 func (w *Watchman) handleCaseScript(rw http.ResponseWriter, _ *http.Request, _ *session) {
 	rw.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	rw.Write(investigationScript)
 	rw.Write(caseScript)
 }
 
@@ -299,7 +303,7 @@ func (w *Watchman) handleCaseJSON(rw http.ResponseWriter, r *http.Request, _ *se
 	if readsEvidence(rec) {
 		rows, down = w.refreshEvidence(r.Context(), rec, now)
 	}
-	writeJSON(rw, http.StatusOK, caseLiveOf(newCasePage(buildCaseView(rec, rows, down)), now))
+	writeJSON(rw, http.StatusOK, caseLiveOf(casePageOf(rec, buildCaseView(rec, rows, down), w.sprites), now))
 }
 
 func caseLiveOf(p casePage, now time.Time) CaseLive {
@@ -311,6 +315,7 @@ func caseLiveOf(p casePage, now time.Time) CaseLive {
 		NextStep: p.NextStep, Rationale: clip(p.Rationale, maxShownRunes), Impact: clip(p.Impact, maxShownRunes),
 		Check: p.Check, Timeline: p.Events, EvidenceError: p.EvidenceError, Evidence: []liveEvidenceItem{}, UpdatedAt: now.UTC()}
 	l.HasReport = p.Report != nil
+	l.Investigation = p.Investigation
 	l.Gaps = p.Gaps
 	for _, u := range p.Unknowns {
 		l.Unknowns = append(l.Unknowns, clip(u, maxShownRunes))

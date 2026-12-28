@@ -56,6 +56,9 @@ type JobResult struct {
 	Confidence        string
 	ConfidenceReasons []string
 	ReceivedAt        time.Time
+	// ResponseModel is the model that the provider named for the accepted
+	// answer, after Watchman's check of the name, or empty.
+	ResponseModel string
 }
 
 // LastAnswer is the investigator's newest answer on any case: the case,
@@ -259,7 +262,7 @@ func jobRecords(ctx context.Context, q querier, incidentID int64) ([]JobRecord, 
 			j.signal_reads, j.signal_regions, j.signal_expected_requests, j.signal_expected_regions, i.signal,
 			`+jobSignalSQL+`,
 			r.attempt, r.status, r.report, r.triage, r.trace, r.usage, r.displayed_report, r.verification, r.problems,
-			r.confidence, r.confidence_reasons, r.received_at
+			r.confidence, r.confidence_reasons, r.received_at, r.response_model
 		FROM jobs j
 		JOIN incidents i ON i.id = j.incident_id
 		LEFT JOIN windows w ON w.id = j.window_id
@@ -282,13 +285,13 @@ func jobRecords(ctx context.Context, q querier, incidentID int64) ([]JobRecord, 
 			attempt                                 sql.NullInt64
 			resStatus, rep, tri, trace, usage, disp sql.NullString
 			verification, problems, received        sql.NullString
-			confidence, reasons                     sql.NullString
+			confidence, reasons, responseModel      sql.NullString
 			reads, regions, expReqs, expRegions     int
 		)
 		if err := rows.Scan(&j.ID, &j.IncidentID, &step, &status, &created, &j.Attempts, &j.LastError,
 			&reads, &regions, &expReqs, &expRegions, &signal, &service, &env, &integration, &credential, &minute,
 			&windowSeconds, &operation, &attempt, &resStatus, &rep, &tri, &trace, &usage, &disp, &verification, &problems,
-			&confidence, &reasons, &received); err != nil {
+			&confidence, &reasons, &received, &responseModel); err != nil {
 			return nil, fmt.Errorf("scan job: %w", err)
 		}
 		j.Step, j.Status = Step(step), JobStatus(status)
@@ -324,6 +327,7 @@ func jobRecords(ctx context.Context, q querier, incidentID int64) ([]JobRecord, 
 				DisplayedReport: rawOrNil(disp.String),
 				Verification:    Verification(verification.String),
 				Confidence:      confidence.String,
+				ResponseModel:   responseModel.String,
 			}
 			if err := json.Unmarshal([]byte(problems.String), &r.Problems); err != nil {
 				return nil, fmt.Errorf("decode stored problems: %w", err)

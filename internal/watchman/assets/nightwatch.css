@@ -664,3 +664,254 @@ body.page-live { height: 100vh; overflow: hidden; }
   .overview-grid { grid-template-columns: minmax(0, 1fr); gap: 32px; }
   .followed { max-width: 420px; }
 }
+
+/* Investigation: the investigator's work on a case, on the live page and
+   the case page. Rows keep their height and calls join at the end of
+   their batch, so nothing above them moves. The countdown uses tabular
+   digits, so its width does not change as it ticks. */
+
+.inv { min-width: 0; }
+.inv-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 16px;
+  padding: 14px 24px 12px; border-bottom: 1px solid var(--rule);
+}
+.inv-title { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; color: var(--text-muted); }
+.inv-big { margin-right: 4px; font-size: 32px; font-weight: 500; line-height: 1; letter-spacing: -0.02em; color: var(--text); }
+.inv-usual { flex: none; margin: 0; font-size: 15px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.inv-body { display: grid; grid-template-columns: minmax(0, 1fr); min-height: 0; }
+.inv-main { min-width: 0; padding: 4px 24px 14px; }
+.inv-row { display: flex; align-items: center; gap: 12px; min-height: 42px; padding: 4px 0; border-bottom: 1px solid var(--rule); }
+.inv-icon { display: flex; flex: none; color: var(--text-muted); }
+.inv-icon .icon { width: 18px; height: 18px; }
+.inv-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; }
+.inv-sprite { color: var(--text-muted); }
+.inv-value { flex: none; font-size: 15px; white-space: nowrap; text-align: right; }
+#inv-hold[data-hold="held"] .inv-icon { color: var(--text); }
+#inv-hold[data-hold="held"] .inv-value { font-size: 22px; font-weight: 500; letter-spacing: -0.01em; }
+#inv-hold[data-hold="none"] { display: none; }
+.inv-row[data-tone="healthy"] .inv-icon { color: var(--healthy); }
+.inv-row[data-tone="healthy"] .inv-label { color: var(--healthy-text); }
+.inv-row[data-tone="unexplained"] .inv-icon { color: var(--unexplained); }
+.inv-row[data-tone="explained"] .inv-icon { color: var(--explained); }
+.inv-source { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 14px; color: var(--gap); }
+.inv-calls { padding-top: 12px; }
+.inv-sub, .handoff-label {
+  margin: 0 0 8px; font-family: var(--font-data); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted);
+}
+.inv-sub .data { font-size: 12px; color: var(--text); }
+.inv-batches { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 28px; }
+.inv-batch { min-width: 0; padding-left: 12px; border-left: 2px solid var(--rule); }
+.inv-batch-at { display: block; margin-bottom: 2px; font-size: 12px; line-height: 18px; color: var(--text-muted); }
+.inv-call { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 15px; }
+.inv-call-icon { display: flex; flex: none; color: var(--text); }
+.inv-call[data-result="partial"] .inv-call-icon, .inv-call[data-result="missing"] .inv-call-icon,
+.inv-call[data-result="failed"] .inv-call-icon { color: var(--gap); }
+.inv-call[data-result="missing"] .inv-call-label, .inv-call[data-result="failed"] .inv-call-label { color: var(--gap); }
+.inv-call-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inv-call .ref { flex: none; font-size: 12px; }
+.inv-pending { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 14px; color: var(--text-muted); }
+.inv-pending .icon { animation: inv-turn 2s linear infinite; }
+@keyframes inv-turn { to { transform: rotate(360deg); } }
+.inv-notes { display: flex; flex-direction: column; gap: 4px; padding: 10px 24px 12px; border-top: 1px solid var(--rule); font-size: 13px; color: var(--text-muted); }
+.inv-notes:empty { display: none; }
+.inv-notes li { display: flex; align-items: flex-start; gap: 8px; }
+.inv-notes .icon { width: 14px; height: 14px; margin-top: 2px; color: var(--gap); }
+.inv-notes li[data-tone="healthy"] .icon { color: var(--healthy); }
+
+/* The handoff leads once a report shows: the assessment, Watchman's own
+   counts, the recommendation and the page. */
+
+.handoff { order: -1; min-width: 0; padding: 16px 24px; border-bottom: 1px solid var(--rule); border-left: 3px solid var(--rule-strong); }
+.handoff[data-tone="unexplained"] { border-left-color: var(--unexplained); }
+.handoff[data-tone="explained"] { border-left-color: var(--explained); }
+.handoff[data-tone="gap"] { border-left-color: var(--gap); }
+.handoff-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.handoff-title { margin: 0; font-size: 17px; font-weight: 500; }
+.handoff .pill { height: 30px; padding: 0 12px; font-size: 16px; font-weight: 500; }
+.handoff-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 12px 0 0; border: 1px solid var(--rule); }
+.hc { display: flex; flex-direction: column-reverse; justify-content: flex-end; min-width: 0; padding: 8px 16px; border-left: 1px solid var(--rule); }
+.hc:first-child { border-left: 0; }
+.hc dd { margin: 0; font-size: 28px; font-weight: 500; line-height: 1.15; letter-spacing: -0.02em; }
+.hc dt { font-size: 13px; color: var(--text-muted); }
+.handoff-rec { margin-top: 12px; }
+.handoff-label { margin-bottom: 2px; }
+.handoff-action { margin: 0; font-size: 17px; font-weight: 500; }
+.handoff-hyps { margin-top: 12px; }
+.hyp { display: flex; align-items: baseline; gap: 10px; padding: 3px 0; font-size: 14px; }
+.hyp-status {
+  flex: none; min-width: 11ch; padding: 0 6px; font-family: var(--font-data); font-size: 12px; line-height: 20px; text-align: center;
+  background: var(--surface-chip); border-radius: 2px;
+}
+.hyp-status[data-tone="gap"] { color: var(--gap); background: var(--gap-tint); }
+.hyp-text { flex: 1; min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.hyp .cites .ref { font-size: 12px; }
+.handoff-words { margin: 2px 0 0; font-size: 12px; color: var(--text-muted); }
+.handoff-line { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 15px; }
+.handoff-line + .handoff-line { margin-top: 4px; }
+.handoff-line .icon { color: var(--text-muted); }
+.handoff-line[data-tone="healthy"] .icon { color: var(--healthy); }
+.handoff-line[data-tone="healthy"] { color: var(--healthy-text); }
+.handoff-line[data-tone="gap"] .icon { color: var(--gap); }
+.handoff-line[data-tone="unexplained"] .icon { color: var(--unexplained); }
+.handoff-line[data-tone="explained"] .icon { color: var(--explained); }
+
+/* The case page shows the region as one bordered block. */
+
+.inv-block .inv { border: 1px solid var(--rule); }
+.inv-block .inv-head, .inv-block .handoff-counts { display: none; }
+
+@media (min-width: 1101px) {
+  .inv-block .inv-body:has(.handoff) { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+  .inv-block .inv-body:has(.handoff) .handoff { border-bottom: 0; border-right: 1px solid var(--rule); }
+}
+
+/* Live page: once a case has a job, the investigation takes the main
+   space and the chart shrinks below it. */
+
+/* The investigation spans the left column; the chart moves to the top
+   of the right column, above the case timeline. The region's head holds
+   the case's count, so the chart keeps only its label and its bars. */
+.has-investigation .live-grid { grid-template-columns: minmax(0, 1fr) 340px; grid-template-rows: 220px minmax(0, 1fr); }
+.has-investigation #investigation { grid-column: 1; grid-row: 1 / 3; overflow: hidden; }
+.has-investigation .chart-card { grid-column: 2; grid-row: 1; }
+.has-investigation .side-card { grid-column: 2; grid-row: 2; }
+.has-investigation .chart-card .card-head { flex-direction: column; gap: 4px; padding: 12px 16px 0; }
+.has-investigation .chart-card #count, .has-investigation .chart-card #usual, .has-investigation .chart-card #success,
+.has-investigation .chart-card #refused { display: none; }
+.has-investigation .chart-card .count-text { font-size: 13px; }
+.has-investigation .chart-card .legend { justify-content: flex-start; }
+.has-investigation .chart-card .chart { padding: 4px 16px 8px; }
+.has-investigation .live-foot #feed { display: none; }
+.inv-sprite { white-space: nowrap; }
+/* Once a report shows, the page line holds the time, so the ended hold
+   gives way. */
+#investigation:has(.handoff) #inv-hold:not([data-hold="held"]) { display: none; }
+
+@media (max-width: 1100px) {
+  .has-investigation .live-grid { display: flex; }
+  .has-investigation #investigation { flex: 1; min-height: 0; }
+  .has-investigation .chart-card { flex: none; height: 150px; }
+  .has-investigation .chart-card .card-head { flex-direction: row; justify-content: space-between; }
+  .has-investigation:has(.handoff) .chart-card { display: none; }
+  .has-investigation .live-head .type-label { display: none; }
+  .has-investigation .live-head { margin-bottom: 14px; padding-bottom: 14px; }
+  .has-investigation .live-head .meta { margin-top: 8px; }
+  .has-investigation .band { height: 48px; }
+  .has-investigation .data-area { gap: 12px; }
+  .page-live #investigation .inv-body:has(.handoff) .inv-call { min-height: 24px; }
+  .page-live #investigation .inv-body:has(.handoff) .inv-calls { padding-top: 8px; }
+  .page-live #investigation .inv-body:has(.handoff) .inv-row { min-height: 36px; }
+}
+
+@media (max-height: 640px) {
+  .has-investigation .chart-card, .has-investigation .side-card, .has-investigation .live-foot { display: none; }
+  .has-investigation .band { height: 40px; }
+  .has-investigation .live-head h1 { font-size: 20px; }
+  .inv-head { padding: 8px 18px 6px; }
+  .inv-big { font-size: 24px; }
+  .inv-title { font-size: 14px; }
+  .inv-usual { font-size: 14px; }
+  .inv-main { padding: 2px 18px 8px; }
+  .inv-row { min-height: 32px; padding: 2px 0; }
+  .inv-label, .inv-value { font-size: 14px; }
+  #inv-hold[data-hold="held"] .inv-value { font-size: 18px; }
+  .inv-calls { padding-top: 6px; }
+  .inv-sub { margin-bottom: 4px; }
+  .inv-batches { gap: 6px 24px; }
+  .inv-call { min-height: 23px; font-size: 14px; }
+  .inv-pending { margin-top: 4px; font-size: 13px; }
+  .inv-notes { padding: 6px 18px 8px; gap: 2px; font-size: 12px; }
+  /* With a report, the handoff and the runner share the width, and the
+     calls and notes give way to them. */
+  .page-live #investigation .inv-body:has(.handoff) { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); }
+  .page-live #investigation .handoff { padding: 10px 18px; border-bottom: 0; border-right: 1px solid var(--rule); }
+  .page-live #investigation .inv-body:has(.handoff) .inv-calls, .page-live #investigation .inv-body:has(.handoff) .inv-source,
+  .page-live #investigation:has(.handoff) .inv-notes, .page-live #investigation .handoff-hyps { display: none; }
+  .page-live #investigation .inv-body:has(.handoff) .inv-row { align-items: flex-start; flex-wrap: wrap; gap: 2px 10px; padding: 6px 0; }
+  .page-live #investigation .inv-body:has(.handoff) .inv-label { flex-basis: calc(100% - 30px); white-space: normal; }
+  .page-live #investigation .inv-body:has(.handoff) .inv-value { margin-left: 28px; text-align: left; }
+  .handoff-title { font-size: 15px; }
+  .handoff .pill { height: 26px; font-size: 14px; }
+  .handoff-counts { margin-top: 8px; }
+  .hc { padding: 4px 12px; }
+  .hc dd { font-size: 22px; }
+  .hc dt { font-size: 12px; }
+  .handoff-rec { margin-top: 8px; }
+  .handoff-action { font-size: 15px; }
+  .handoff-line { margin-top: 6px; font-size: 14px; }
+  .handoff-line + .handoff-line { margin-top: 2px; }
+}
+
+/* Full stage: a wide, tall window gets a larger type scale, and the
+   handoff and the calls sit side by side. */
+
+@media (min-width: 1600px) and (min-height: 900px) {
+  .page-live main { padding: 32px 48px 24px; }
+  .live-head { margin: 0 -48px 24px; padding: 0 48px 24px; }
+  .live-head h1 { font-size: 40px; }
+  .live-head .meta { font-size: 16px; }
+  .page-live .pill { height: 32px; padding: 0 14px; font-size: 17px; }
+  .page-live .pill .icon { width: 17px; height: 17px; }
+  .band { height: 68px; padding-left: 24px; }
+  .pin-count { font-size: 36px; }
+  .pin-text { font-size: 21px; }
+  .pin-link { height: 44px; font-size: 16px; }
+  .data-area { gap: 20px; }
+  .live-grid { gap: 24px; grid-template-columns: minmax(0, 1fr) 400px; }
+  .has-investigation .live-grid { grid-template-columns: minmax(0, 1fr) 440px; grid-template-rows: 280px minmax(0, 1fr); }
+  .has-investigation .live-head .type-label { display: none; }
+  .has-investigation .live-head { margin-bottom: 20px; padding-bottom: 20px; }
+  .has-investigation .chart-card .count-text { font-size: 15px; }
+  .has-investigation .step-text { -webkit-line-clamp: 1; height: 20px; }
+  .has-investigation .legend { font-size: 15px; }
+  .card-title { font-size: 19px; }
+  .step-head { font-size: 16px; line-height: 24px; }
+  .step-text { height: 40px; font-size: 15px; line-height: 20px; }
+  .live-foot { font-size: 15px; }
+
+  .page-live .inv-head { padding: 20px 32px 16px; }
+  .page-live .inv-big { font-size: 56px; margin-right: 8px; }
+  .page-live .inv-title { font-size: 22px; }
+  .page-live .inv-usual { font-size: 22px; }
+  .page-live .inv-main { padding: 8px 32px 18px; }
+  .page-live .inv-row { min-height: 58px; gap: 16px; }
+  .page-live .inv-icon .icon { width: 22px; height: 22px; }
+  .page-live .inv-label, .page-live .inv-value { font-size: 20px; }
+  .page-live #inv-hold[data-hold="held"] .inv-value { font-size: 32px; }
+  .page-live .inv-source { font-size: 18px; }
+  .page-live .inv-calls { padding-top: 18px; }
+  .page-live .inv-sub, .page-live .handoff-label, .page-live .inv-sub .data { font-size: 14px; }
+  .page-live .inv-batches { gap: 18px 40px; }
+  .page-live .inv-batch { padding-left: 16px; border-left-width: 3px; }
+  .page-live .inv-batch-at { font-size: 14px; line-height: 22px; }
+  .page-live .inv-call { min-height: 40px; gap: 12px; font-size: 20px; }
+  .page-live .inv-call-icon .icon { width: 20px; height: 20px; }
+  .page-live .inv-call .ref { font-size: 15px; }
+  .page-live .inv-pending { font-size: 18px; }
+  .page-live .inv-notes { padding: 14px 32px 16px; font-size: 16px; }
+  .page-live .inv-notes .icon { width: 16px; height: 16px; }
+
+  .page-live #investigation .inv-body:has(.handoff) { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); }
+  .page-live #investigation .handoff { padding: 22px 32px; border-bottom: 0; border-right: 1px solid var(--rule); }
+  .page-live #investigation .inv-body:has(.handoff) .inv-row { align-items: flex-start; flex-wrap: wrap; gap: 2px 16px; padding: 10px 0; }
+  .page-live #investigation .inv-body:has(.handoff) .inv-label { flex-basis: calc(100% - 40px); white-space: normal; }
+  .page-live #investigation .inv-body:has(.handoff) .inv-value { margin-left: 38px; text-align: left; }
+  .page-live #investigation .inv-body:has(.handoff) .inv-batches { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .page-live #investigation .inv-body:has(.handoff) .inv-call { min-height: 34px; font-size: 18px; }
+  .page-live .handoff-title { font-size: 24px; }
+  .page-live .handoff .pill { height: 40px; padding: 0 16px; font-size: 22px; }
+  .page-live .handoff-counts { margin-top: 20px; }
+  .page-live .hc { padding: 10px 22px; }
+  .page-live .hc dd { font-size: 44px; }
+  .page-live .hc dt { font-size: 17px; }
+  .page-live .handoff-rec, .page-live .handoff-hyps { margin-top: 16px; }
+  .page-live .handoff-action { font-size: 24px; }
+  .page-live .hyp { gap: 14px; padding: 5px 0; font-size: 18px; }
+  .page-live .hyp-status { font-size: 14px; line-height: 26px; }
+  .page-live .hyp .cites .ref { font-size: 15px; }
+  .page-live .handoff-words { font-size: 14px; }
+  .page-live .handoff-line { margin-top: 14px; font-size: 20px; }
+  .page-live .handoff-line .icon { width: 20px; height: 20px; }
+  .has-investigation .chart-card .big { font-size: 44px; }
+}
+.inv.card > .inv-body { flex: 1; min-height: 0; overflow: hidden; }

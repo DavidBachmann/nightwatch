@@ -149,6 +149,8 @@ func (w *Watchman) checkAccess(ctx context.Context, c cases.JobClaim, sig client
 		State:        ac.State,
 		Symptom:      accessSymptom(ac),
 	}
+	// The name came from the provider, through the investigator.
+	o.ResponseModel = creditedModel(res.ResponseModel)
 	if ac.Displayed != nil {
 		o.DisplayedReport = marshalPresent(ac.Displayed)
 		o.Assessment = string(ac.Displayed.Assessment)

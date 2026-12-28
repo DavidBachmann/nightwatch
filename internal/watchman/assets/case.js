@@ -306,6 +306,11 @@
       place(byId("events"), v.timeline, function (e) { return e.key; }, eventNode);
     }
     byId("report-ready").hidden = !(v.has_report && !byId("report"));
+    var inv = byId("investigation");
+    if (inv && v.investigation) {
+      nwInvestigation.render(inv, v.investigation, "", v.updated_at);
+      nwInvestigation.attrs(inv, v.investigation);
+    }
   }
 
   function fresh(state, text) {
@@ -366,5 +371,6 @@
     });
   }
 
+  setInterval(nwInvestigation.tick, 1000);
   setTimeout(poll, every);
 })();

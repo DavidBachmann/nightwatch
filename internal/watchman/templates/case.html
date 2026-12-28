@@ -46,7 +46,13 @@
 {{end}}</dl>
 <p id="count-source" class="count-source">{{with $lead.Source}}{{.}} {{end}}{{with $lead.EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a> {{end}}{{with $lead.Note}}<span class="count-note">{{icon "gap"}}{{.}}</span>{{end}}</p>
 </section>
-
+{{with .Investigation}}
+<section id="investigation-block" class="block inv-block" aria-labelledby="investigation-title">
+<h2 id="investigation-title">Investigation</h2>
+<div id="investigation" class="inv" data-investigation="{{.State}}" data-calls="{{.Calls}}" data-handoff="{{.HandoffState}}" data-assessment="{{.AssessmentState}}" data-hold="{{.Hold.State}}"{{with .Model}} data-model="{{.}}"{{end}}>
+{{template "investigation" .}}</div>
+</section>
+{{end}}
 <section class="block status" aria-labelledby="status-title">
 <h2 id="status-title">Page and next step</h2>
 <dl class="facts">

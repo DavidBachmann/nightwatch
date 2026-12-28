@@ -3,8 +3,9 @@
 // Watchman stops answering, the page dims its data and names the time of
 // the last update, so old numbers never look current. Data attributes on
 // #live carry the states of the window, the case, its page, the
-// investigator and each step of the case timeline, so assistive tools and
-// test scripts can wait for a state instead of a timer.
+// investigator, the investigation region and each step of the case
+// timeline, so assistive tools and test scripts can wait for a state
+// instead of a timer.
 "use strict";
 
 (function () {
@@ -222,6 +223,17 @@
     }
   }
 
+  // renderInvestigation fills the investigation region. Once a case has a
+  // job, the region takes the main space and the chart shrinks.
+  function renderInvestigation(c, updatedAt) {
+    var inv = c ? c.investigation : null;
+    document.body.classList.toggle("has-investigation", !!inv);
+    show("investigation", !!inv);
+    nwInvestigation.render(el("investigation"), inv, c ? c.link : "", updatedAt);
+    nwInvestigation.attrs(el("investigation"), inv);
+    nwInvestigation.attrs(el("live"), inv);
+  }
+
   function render(v) {
     text("name", v.name || "Live");
     text("operation", v.operation);
@@ -234,6 +246,7 @@
       show("data", false);
       state("window", "none");
       state("refused", 0);
+      renderInvestigation(null, v.updated_at);
       return;
     }
     show("setup", false);
@@ -251,6 +264,7 @@
     state("page", c ? c.page.state : "none");
     state("investigator", c ? c.investigator.state : "none");
     renderSteps(c, v.updated_at);
+    renderInvestigation(c, v.updated_at);
     var refused = v.refused;
     text("refused", refused ? refused.text : "");
     state("refused", refused ? refused.requests : 0);
@@ -306,6 +320,7 @@
   setInterval(function () {
     if (Date.now() - lastOK > staleAfter) markStale();
     tick();
+    nwInvestigation.tick();
   }, 1000);
   // The chart scales with its box, so a resized window redraws it at once.
   window.addEventListener("resize", function () {

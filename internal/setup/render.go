@@ -95,6 +95,8 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 			set(doc, v.notifierURL, "notifier", "url")
 			set(doc, caseLinkBase, "notifier", "case_link_base")
 			set(doc, v.investigatorURL, "investigator", "url")
+			set(doc, n.notifier, "notifier", "sprite")
+			set(doc, n.investigator, "investigator", "sprite")
 			set(doc, n.evidenceURL(), "evidence", "url")
 			set(doc, v.wake.ID, "wake_signing", "key_id")
 			// The demo app runs in the setup region. An operator's explicit

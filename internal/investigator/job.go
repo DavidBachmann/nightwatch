@@ -87,6 +87,10 @@ type Result struct {
 	AccessReport *report.AccessReport `json:"access_report,omitempty"`
 	Trace        []TraceEntry         `json:"trace"`
 	Usage        Usage                `json:"usage"`
+	// ResponseModel is the model that the provider named in the response
+	// whose submission the investigator accepted. It is empty for a
+	// fallback answer, and when the provider named no plain model ID.
+	ResponseModel string `json:"response_model,omitempty"`
 }
 
 // The trace entry kinds.

@@ -95,6 +95,65 @@
 <p id="count-source" class="count-source">Watchman&#39;s own scheduler check by request ID, at the decision, 2026-12-27 03:43:20 UTC. <a class="ref" href="#E9">E9</a> </p>
 </section>
 
+<section id="investigation-block" class="block inv-block" aria-labelledby="investigation-title">
+<h2 id="investigation-title">Investigation</h2>
+<div id="investigation" class="inv" data-investigation="reported" data-calls="6" data-handoff="paged" data-assessment="suspected_misuse" data-hold="released">
+<header id="inv-head" class="inv-head">
+<p id="inv-title" class="inv-title"><span class="inv-big data">859</span> <span class="inv-what">successful requests</span></p>
+<p id="inv-usual" class="inv-usual">Usual 12</p>
+</header>
+<div class="inv-body">
+<div class="inv-main">
+<ul class="inv-rows">
+<li id="inv-hold" class="inv-row" data-hold="released"><span class="inv-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"></use></svg></span><span class="inv-label">Watchman released the page</span><span id="inv-countdown" class="inv-value data">at 03:43:20 UTC</span></li>
+<li id="inv-runner" class="inv-row"><span class="inv-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-search"></use></svg></span><span class="inv-label">LLM investigator on Fly Sprite</span><span id="inv-model" class="inv-value">Model report</span></li>
+</ul>
+<div id="inv-calls" class="inv-calls">
+<p class="inv-sub">Evidence calls <span class="data">6</span></p>
+<ol class="inv-batches">
+<li class="inv-batch"><time class="inv-batch-at" datetime="2026-12-27T03:43:08Z">03:43:08</time><ul class="inv-batch-calls">
+<li class="inv-call" data-result="ok"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><span class="inv-call-label">Checked credential history</span><a class="ref" href="#E3">E3</a></li>
+</ul></li>
+<li class="inv-batch"><time class="inv-batch-at" datetime="2026-12-27T03:43:09Z">03:43:09</time><ul class="inv-batch-calls">
+<li class="inv-call" data-result="ok"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><span class="inv-call-label">Compared recent activity</span><a class="ref" href="#E4">E4</a></li>
+</ul></li>
+<li class="inv-batch"><time class="inv-batch-at" datetime="2026-12-27T03:43:10Z">03:43:10</time><ul class="inv-batch-calls">
+<li class="inv-call" data-result="ok"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><span class="inv-call-label">Checked deployment history</span><a class="ref" href="#E5">E5</a></li>
+</ul></li>
+<li class="inv-batch"><time class="inv-batch-at" datetime="2026-12-27T03:43:11Z">03:43:11</time><ul class="inv-batch-calls">
+<li class="inv-call" data-result="ok"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><span class="inv-call-label">Matched requests to scheduled jobs</span><a class="ref" href="#E6">E6</a></li>
+</ul></li>
+<li class="inv-batch"><time class="inv-batch-at" datetime="2026-12-27T03:43:12Z">03:43:12</time><ul class="inv-batch-calls">
+<li class="inv-call" data-result="ok"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><span class="inv-call-label">Checked what the requests returned</span><a class="ref" href="#E7">E7</a></li>
+</ul></li>
+<li class="inv-batch"><time class="inv-batch-at" datetime="2026-12-27T03:43:13Z">03:43:13</time><ul class="inv-batch-calls">
+<li class="inv-call" data-result="ok"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><span class="inv-call-label">Checked provider notices</span><a class="ref" href="#E8">E8</a></li>
+</ul></li>
+</ol>
+</div>
+</div>
+<div id="handoff" class="handoff" data-handoff="paged" data-tone="unexplained">
+<div class="handoff-top"><p class="handoff-title">Investigator assessment</p><span id="handoff-assessment" class="pill tone-unexplained">Suspected misuse</span></div>
+<dl id="handoff-counts" class="handoff-counts">
+<div id="handoff-requests" class="hc tone-plain"><dt>requests</dt><dd class="data">859</dd></div>
+<div id="handoff-matched" class="hc tone-explained"><dt>matched</dt><dd class="data">12</dd></div>
+<div id="handoff-unexplained" class="hc tone-unexplained"><dt>unexplained</dt><dd class="data">847</dd></div>
+</dl>
+<div class="handoff-rec"><p class="handoff-label">Recommendation</p><p id="handoff-action" class="handoff-action">Review suspending and rotating the credential.</p></div>
+<div id="handoff-hypotheses" class="handoff-hyps"><p class="handoff-label">Competing explanations</p>
+<ol>
+<li class="hyp"><span class="hyp-status" data-status="supported" data-tone="plain">Supported</span><span class="hyp-text">Someone outside the approved jobs used the credential.</span><span class="cites"><a class="ref" href="#E6">E6</a> </span></li>
+<li class="hyp"><span class="hyp-status" data-status="contradicted" data-tone="plain">Contradicted</span><span class="hyp-text">An approved job ran without a signed receipt.</span><span class="cites"><a class="ref" href="#E6">E6</a> </span></li>
+</ol>
+<p class="handoff-words">The investigator&#39;s words, checked by Watchman.</p></div>
+<p id="handoff-checked" class="handoff-line" data-tone="healthy"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check-circle"></use></svg><span>Watchman independently verified the findings.</span></p>
+<p id="handoff-page" class="handoff-line" data-page="accepted" data-tone="healthy"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"></use></svg><span>Page accepted 03:43:25 UTC</span></p>
+</div>
+</div>
+<ul id="inv-notes" class="inv-notes"></ul>
+</div>
+</section>
+
 <section class="block status" aria-labelledby="status-title">
 <h2 id="status-title">Page and next step</h2>
 <dl class="facts">

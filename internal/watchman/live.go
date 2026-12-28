@@ -190,6 +190,9 @@ type LiveCase struct {
 	// Steps are the case's steps from detection to resolution, in order,
 	// pending ones included.
 	Steps []LiveStep `json:"steps"`
+	// Investigation is the investigator's work on the case, or nil for a
+	// case without a job.
+	Investigation *Investigation `json:"investigation"`
 }
 
 // LivePage is the first page of the case. State is held, sending,
@@ -273,6 +276,7 @@ func (w *Watchman) handleLivePage(rw http.ResponseWriter, _ *http.Request, s *se
 
 func (w *Watchman) handleLiveScript(rw http.ResponseWriter, _ *http.Request, _ *session) {
 	rw.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	rw.Write(investigationScript)
 	rw.Write(liveScript)
 }
 
@@ -329,7 +333,18 @@ func (w *Watchman) liveView(ctx context.Context) (LiveView, error) {
 	if v.Refused, err = w.liveRefused(ctx, p, cur); err != nil {
 		return v, err
 	}
+	if c := v.Case; c != nil && c.Investigation != nil {
+		c.Investigation.Notes = append([]InvestigationNote{feedNote(v.FeedState)}, c.Investigation.Notes...)
+	}
 	return v, nil
+}
+
+// feedNote keeps the health of the paired feed beside the evidence.
+func feedNote(f *LiveFeed) InvestigationNote {
+	if f.Verified && f.Gap == nil {
+		return InvestigationNote{Tone: toneHealthy, Text: f.Text}
+	}
+	return InvestigationNote{Tone: toneGap, Text: f.Text}
 }
 
 // liveRefused counts the requests of the credential on the operation that
@@ -621,6 +636,11 @@ func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Tim
 		lc.Unexplained = &n
 	}
 	lc.Steps = liveSteps(rec, lc)
+	head := caseHead(rec)
+	if lc.Window != nil {
+		head = investigationHead(lc.Observed, lc.Usual, lc.Window.End.Sub(lc.Window.Start))
+	}
+	lc.Investigation = investigationOf(rec, v, head, w.sprites)
 	return lc, nil
 }
 

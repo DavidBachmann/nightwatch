@@ -1,0 +1,370 @@
+package watchman
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/investigator"
+	"github.com/DavidBachmann/nightwatch/internal/report"
+)
+
+var invAt = time.Date(2026, 12, 28, 21, 32, 0, 0, time.UTC)
+
+// invRecord is a case whose one job was created at invAt, with a held page.
+func invRecord(status cases.JobStatus, audit ...cases.AuditEntry) cases.CaseRecord {
+	page := cases.Delivery{ID: 1, IncidentID: 42, UpdateNo: 1, Kind: cases.KindPage, Destination: "primary",
+		Status: cases.DeliveryPending, TriageHold: cases.TriageHeld, TriageUntil: invAt.Add(2 * time.Minute)}
+	return cases.CaseRecord{
+		Incident:   cases.Incident{ID: 42, State: cases.StateInvestigating},
+		Jobs:       []cases.JobRecord{{Job: cases.Job{ID: 1, IncidentID: 42, CreatedAt: invAt}, Status: status}},
+		Deliveries: []cases.Delivery{page},
+		Audit:      audit,
+	}
+}
+
+func claimed(at time.Time) cases.AuditEntry {
+	return cases.AuditEntry{At: at, Action: cases.AuditJobClaimed, Target: "NW-42"}
+}
+
+func toolRow(id int, tool, status string, at time.Time) EvidenceView {
+	return EvidenceView{EvidenceID: fmt.Sprintf("E%d", id), Kind: evidenceKindTool, Tool: tool, Status: status,
+		Coverage: "complete", CollectedAt: at}
+}
+
+// The labels come from a fixed table keyed by the tool. A call that
+// answered without evidence gets a label of its own, and a tool that the
+// table does not know never shows its name.
+func TestCallLabels(t *testing.T) {
+	for _, tt := range []struct{ tool, status, coverage, label, result string }{
+		{report.ToolIdentityHistory, "ok", "", "Checked credential history", "ok"},
+		{report.ToolGetDeployment, "missing", "", "No deployment history available", "missing"},
+		{report.ToolMatchJobs, "ok", "complete", "Matched requests to scheduled jobs", "ok"},
+		{report.ToolMatchJobs, "ok", "partial", "Matched requests to scheduled jobs", "partial"},
+		{report.ToolCheckAdvisory, "denied", "", "Provider notice: refused", "failed"},
+		{report.ToolSummarizeExposure, "timeout", "", "Access ledger: timed out", "failed"},
+		{report.ToolCompareActivity, "invalid", "", "Activity: no usable answer", "failed"},
+		{"read_secrets", "ok", "", "Ran an evidence query", "ok"},
+		{"read_secrets", "missing", "", "An evidence query found no evidence", "missing"},
+	} {
+		label, result := callLabel(tt.tool, tt.status, tt.coverage)
+		if label != tt.label || result != tt.result {
+			t.Errorf("callLabel(%s, %s, %s) = %q, %q; want %q, %q", tt.tool, tt.status, tt.coverage, label, result, tt.label, tt.result)
+		}
+	}
+}
+
+// Calls that reached the evidence service together form one batch.
+// Watchman's own check and the signal are not calls of the investigator.
+func TestInvestigationGroupsCallsIntoBatches(t *testing.T) {
+	first, second := invAt.Add(5*time.Second), invAt.Add(12*time.Second)
+	v := CaseView{Evidence: []EvidenceView{
+		{EvidenceID: "E1", Kind: "signal", CollectedAt: invAt},
+		{EvidenceID: "E2", Kind: evidenceKindCheck, Tool: "match_requests", Status: "ok", CollectedAt: invAt},
+		toolRow(3, report.ToolIdentityHistory, "ok", first),
+		toolRow(4, report.ToolCompareActivity, "ok", first.Add(40*time.Millisecond)),
+		toolRow(5, report.ToolGetDeployment, "missing", first.Add(900*time.Millisecond)),
+		toolRow(6, report.ToolMatchJobs, "ok", second),
+		toolRow(7, report.ToolSummarizeExposure, "ok", second.Add(30*time.Millisecond)),
+	}}
+	inv := investigationOf(invRecord(cases.JobPending, claimed(invAt.Add(time.Second))), v, InvestigationHead{}, spriteNames{})
+	if inv.State != InvestigationRunning || inv.Calls != 5 || len(inv.Batches) != 2 {
+		t.Fatalf("investigation = %s with %d calls in %d batches", inv.State, inv.Calls, len(inv.Batches))
+	}
+	b := inv.Batches
+	if !b[0].At.Equal(first) || len(b[0].Calls) != 3 || !b[1].At.Equal(second) || len(b[1].Calls) != 2 {
+		t.Errorf("batches = %+v", b)
+	}
+	if c := b[0].Calls[2]; c.Label != "No deployment history available" || c.Result != "missing" || c.EvidenceID != "E5" {
+		t.Errorf("missing call = %+v", c)
+	}
+	if inv.Pending != "Waiting for the next result." {
+		t.Errorf("pending = %q", inv.Pending)
+	}
+}
+
+// A job runs only after its first evidence call. Before it, the job is
+// dispatched, whether queued or claimed.
+func TestInvestigationStatesWhileTheJobRuns(t *testing.T) {
+	calls := CaseView{Evidence: []EvidenceView{toolRow(2, report.ToolIdentityHistory, "ok", invAt.Add(5*time.Second))}}
+	for _, tt := range []struct {
+		name          string
+		rec           cases.CaseRecord
+		v             CaseView
+		state, runner string
+	}{
+		{"queued", invRecord(cases.JobPending), CaseView{}, InvestigationDispatched, "Queued"},
+		{"claimed", invRecord(cases.JobPending, claimed(invAt.Add(time.Second))), CaseView{}, InvestigationDispatched,
+			"Started at 21:32:01 UTC"},
+		{"first call", invRecord(cases.JobPending, claimed(invAt.Add(time.Second))), calls, InvestigationRunning,
+			"Working since 21:32:01 UTC"},
+		{"next attempt", invRecord(cases.JobPending, claimed(invAt.Add(time.Second)),
+			cases.AuditEntry{At: invAt.Add(time.Minute), Action: cases.AuditJobResult}), calls, InvestigationWaiting, "Next attempt due"},
+		{"failed", invRecord(cases.JobFailed), calls, InvestigationFailed, "Could not finish"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := investigationOf(tt.rec, tt.v, InvestigationHead{}, spriteNames{investigator: "nw-investigator"})
+			if inv.State != tt.state || inv.RunnerText != tt.runner || inv.Model != "" || inv.Handoff != nil {
+				t.Errorf("investigation = %+v, want %s and %q without a model", inv, tt.state, tt.runner)
+			}
+			if inv.Runner != "LLM investigator on Fly Sprite" || inv.Sprite != "nw-investigator" {
+				t.Errorf("runner = %q on %q", inv.Runner, inv.Sprite)
+			}
+		})
+	}
+	if inv := investigationOf(cases.CaseRecord{}, CaseView{}, InvestigationHead{}, spriteNames{}); inv != nil {
+		t.Errorf("a case without a job has investigation %+v", inv)
+	}
+}
+
+// doneRecord is invRecord after the job answered, with the stored answer.
+func doneRecord(state cases.State, res cases.JobResult) cases.CaseRecord {
+	rec := invRecord(cases.JobDone, claimed(invAt.Add(time.Second)))
+	rec.Incident.State = state
+	rec.Jobs[0].Result = &res
+	d := &rec.Deliveries[0]
+	d.TriageHold, d.TriageDecidedAt, d.Status = cases.TriageReleased, invAt.Add(20*time.Second), cases.DeliveryPending
+	return rec
+}
+
+func modelReport() *report.Report {
+	return &report.Report{Assessment: report.AssessmentSuspectedMisuse, Source: report.SourceModel,
+		Summary:      "SUMMARYMARK the crawl looks like theft.",
+		Observations: []report.Observation{{Text: "OBSERVATIONMARK 500 reads.", Evidence: []string{"E6"}}},
+		Hypotheses: []report.Hypothesis{
+			{Text: "An approved backfill explains the reads.", Status: report.HypothesisContradicted, Evidence: []string{"E6", "javascript:x"}},
+			{Text: strings.Repeat("long ", 60), Status: report.HypothesisOpen, Evidence: []string{"E2"},
+				WouldDistinguish: "DISTINGUISHMARK"},
+			{Text: "A third.", Status: report.HypothesisSupported},
+			{Text: "FOURTHMARK", Status: report.HypothesisSupported},
+		},
+		Unknowns: []string{"UNKNOWNMARK"},
+		RecommendedAction: report.Action{Type: report.ActionReviewSuspension, Rationale: "RATIONALEMARK",
+			Impact: "IMPACTMARK"}}
+}
+
+// Only a model report that passed Watchman's check credits a model, and
+// only by a name that passes Watchman's own check. A dispatched job, a
+// rule-based report and a rejected answer credit none.
+func TestInvestigationCreditsTheModelOnlyForAVerifiedModelReport(t *testing.T) {
+	deterministic := modelReport()
+	deterministic.Source = report.SourceDeterministic
+	fallbackTrace := json.RawMessage(`[{"at":"2026-12-28T21:32:10Z","kind":"fallback","name":"deterministic","status":"deadline"}]`)
+	for _, tt := range []struct {
+		name       string
+		res        cases.JobResult
+		v          CaseView
+		state      string
+		model      string
+		sourceText string
+	}{
+		{"verified model report", cases.JobResult{ResponseModel: "claude-opus-5-5"},
+			CaseView{Report: modelReport(), Verification: "verified"}, InvestigationReported, "claude-opus-5-5", ""},
+		{"untrusted name", cases.JobResult{ResponseModel: "https://evil.example/x"},
+			CaseView{Report: modelReport(), Verification: "verified"}, InvestigationReported, "", ""},
+		{"fallback report", cases.JobResult{ResponseModel: "claude-opus-5-5", Trace: fallbackTrace},
+			CaseView{Report: deterministic, Verification: "verified"}, InvestigationFallback, "",
+			"Rule-based report: the model did not answer in time."},
+		{"rejected answer", cases.JobResult{ResponseModel: "claude-opus-5-5"},
+			CaseView{Report: deterministic, Verification: "rejected"}, InvestigationFallback, "",
+			"Rule-based report: Watchman rejected the model's answer."},
+		{"unchecked answer", cases.JobResult{ResponseModel: "claude-opus-5-5"},
+			CaseView{Verification: "unverified"}, InvestigationUnchecked, "",
+			"Watchman could not check the answer, so this view shows no report."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			inv := investigationOf(doneRecord(cases.StateNeedsHuman, tt.res), tt.v, InvestigationHead{}, spriteNames{})
+			if inv.State != tt.state || inv.Model != tt.model || inv.SourceText != tt.sourceText {
+				t.Errorf("investigation = %s, model %q, source %q; want %s, %q, %q", inv.State, inv.Model, inv.SourceText,
+					tt.state, tt.model, tt.sourceText)
+			}
+		})
+	}
+	// Rules-only mode decides without an answer, so no model ran.
+	rec := invRecord(cases.JobDone)
+	if inv := investigationOf(rec, CaseView{}, InvestigationHead{}, spriteNames{}); inv.State != InvestigationFallback || inv.Model != "" ||
+		!strings.HasPrefix(inv.SourceText, "Rules-only mode") {
+		t.Errorf("rules-only investigation = %+v", inv)
+	}
+}
+
+func TestCreditedModel(t *testing.T) {
+	for name, want := range map[string]string{
+		"claude-opus-5-5":           "claude-opus-5-5",
+		"anthropic/claude-opus-5.5": "anthropic/claude-opus-5.5",
+		"":                          "",
+		"Claude-Opus":               "",
+		"<b>claude</b>":             "",
+		"https://evil.example":      "",
+		"www.evil.example":          "",
+		"claude opus":               "",
+		strings.Repeat("a", 65):     "",
+		strings.Repeat("a", 64):     strings.Repeat("a", 64),
+	} {
+		if got := creditedModel(name); got != want {
+			t.Errorf("creditedModel(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// While the page is held, the hold carries its deadline for the page's
+// countdown. After the hold, it carries the release time instead.
+func TestInvestigationHold(t *testing.T) {
+	held := investigationHold(invRecord(cases.JobPending))
+	if held.State != "held" || held.Until == nil || !held.Until.Equal(invAt.Add(2*time.Minute)) || held.At != nil ||
+		held.Label != "Watchman held the page" || held.Text != "until 21:34:00 UTC" {
+		t.Errorf("held = %+v", held)
+	}
+	released := investigationHold(doneRecord(cases.StateNeedsHuman, cases.JobResult{}))
+	if released.State != "released" || released.Until != nil || released.At == nil || released.Text != "at 21:32:20 UTC" {
+		t.Errorf("released = %+v", released)
+	}
+	if none := investigationHold(cases.CaseRecord{}); none.State != "none" {
+		t.Errorf("no page = %+v", none)
+	}
+}
+
+// The handoff shows the checked enums through fixed labels, Watchman's own
+// counts of the case and the page. It stays after the page goes out, with
+// the time the provider accepted it.
+func TestInvestigationHandoffAfterThePage(t *testing.T) {
+	rec := doneRecord(cases.StateNeedsHuman, cases.JobResult{ResponseModel: "claude-opus-5-5"})
+	rec.DecisionCheck = &cases.SchedulerCheck{Stage: cases.StageDecision, CheckedAt: invAt.Add(20 * time.Second), Status: statusOK,
+		Coverage: "partial", Requests: 504, Reads: 512, WithReceipt: 12, Signed: 12}
+	v := CaseView{Report: modelReport(), Verification: "verified"}
+	sprites := spriteNames{investigator: "nw-investigator", notifier: "nw-notifier"}
+
+	inv := investigationOf(rec, v, investigationHead(512, nil, time.Minute), sprites)
+	h := inv.Handoff
+	if h == nil || h.State != HandoffReady || h.AssessmentLabel != "Suspected misuse" || h.Tone != toneUnexplained ||
+		h.ActionLabel != "Review suspending and rotating the credential." || h.Checked != "Watchman independently verified the findings." {
+		t.Fatalf("handoff = %+v", h)
+	}
+	if got := fmt.Sprint(h.Counts); got != "[{handoff-requests 512 requests plain} {handoff-matched 12 matched explained} "+
+		"{handoff-unexplained 500 unexplained unexplained}]" {
+		t.Errorf("counts = %s", got)
+	}
+	if p := inv.Page; p.State != pageSending || p.Text != "Sending page on Fly Sprite" || p.Sprite != "nw-notifier" {
+		t.Errorf("page while sending = %+v", p)
+	}
+	notes := fmt.Sprint(inv.Notes)
+	for _, want := range []string{"The scheduler has not reported the full minute yet",
+		"492 requests were checked and matched no signed receipt. 8 requests were never checked by request ID."} {
+		if !strings.Contains(notes, want) {
+			t.Errorf("notes = %s, want %q", notes, want)
+		}
+	}
+
+	rec.Deliveries[0].Status = cases.DeliveryAccepted
+	rec.Audit = append(rec.Audit, cases.AuditEntry{At: invAt.Add(37 * time.Second), Action: cases.AuditDeliveryResult,
+		Target: rec.Deliveries[0].Key(), Result: "accepted by slack"})
+	inv = investigationOf(rec, v, InvestigationHead{}, sprites)
+	if inv.Handoff.State != HandoffPaged || inv.Page.Text != "Page accepted 21:32:37 UTC" || inv.Page.At == nil ||
+		inv.Page.Sprite != "" {
+		t.Errorf("after the page: handoff %s, page %+v", inv.Handoff.State, inv.Page)
+	}
+	rec.Incident.State = cases.StateResolved
+	if inv = investigationOf(rec, v, InvestigationHead{}, sprites); inv.Handoff.State != HandoffReport {
+		t.Errorf("after the resolution: handoff %s, want report", inv.Handoff.State)
+	}
+}
+
+// The view shows the verified report's hypotheses, clipped, with their
+// statuses and plain evidence IDs. It shows no other text of the report,
+// and nothing of a report that Watchman rejected.
+func TestInvestigationShowsOnlyHypothesesOfACheckedReport(t *testing.T) {
+	rec := doneRecord(cases.StateNeedsHuman, cases.JobResult{})
+	inv := investigationOf(rec, CaseView{Report: modelReport(), Verification: "verified"}, InvestigationHead{}, spriteNames{})
+	body, err := json.Marshal(inv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mark := range []string{"SUMMARYMARK", "OBSERVATIONMARK", "UNKNOWNMARK", "RATIONALEMARK", "IMPACTMARK",
+		"DISTINGUISHMARK", "FOURTHMARK", "javascript"} {
+		if strings.Contains(string(body), mark) {
+			t.Errorf("the investigation shows %s: %s", mark, body)
+		}
+	}
+	hs := inv.Handoff.Hypotheses
+	if len(hs) != maxHypotheses || hs[0].StatusLabel != "Contradicted" || fmt.Sprint(hs[0].Evidence) != "[E6]" ||
+		len([]rune(hs[1].Text)) > maxHypothesisRunes+2 || !strings.HasSuffix(hs[1].Text, "...") || hs[1].Tone != toneGap {
+		t.Errorf("hypotheses = %+v", hs)
+	}
+	if inv.Handoff.Words != "The investigator's words, checked by Watchman." {
+		t.Errorf("words = %q", inv.Handoff.Words)
+	}
+}
+
+// The live view and the case page carry the investigation, with the
+// Sprite names from the config, and Watchman stores the response model of
+// the accepted answer after its own check of the name.
+func TestLiveViewShowsTheInvestigation(t *testing.T) {
+	for _, served := range []string{"claude-opus-5-5", "Claude <b>5</b>"} {
+		p := newPagingHarness(t, []string{recordsRoute}, func(c *config.Config) {
+			withLive(c)
+			c.Investigator.Sprite, c.Notifier.Sprite = "nw-investigator", "nw-notifier"
+		})
+		p.nineHours()
+		p.sync(7, signed)
+		p.reads(recordsRoute, vendorCred, 600, hourAt(7), time.Minute, unsigned)
+		p.evaluateAt(afterWindow(hourAt(7)))
+		v, body := p.liveJSON()
+		inv := v.Case.Investigation
+		if inv == nil || inv.State != InvestigationDispatched || inv.Hold.State != "held" || inv.Hold.Until == nil ||
+			inv.Head.Observed != 660 || inv.Head.Usual == nil || *inv.Head.Usual != 60 || inv.Head.Text != "successful requests in 5 minutes" ||
+			inv.Sprite != "nw-investigator" || !strings.Contains(body, `"investigation":{"state":"dispatched"`) {
+			t.Fatalf("investigation before the job = %+v", inv)
+		}
+		if n := inv.Notes; len(n) == 0 || n[0].Tone != toneHealthy || !strings.HasPrefix(n[0].Text, "Feed: ") {
+			t.Errorf("notes = %+v, want the feed first", n)
+		}
+
+		p.investigator.setRespond(func(_ int, job investigator.Job, w http.ResponseWriter, _ *http.Request) {
+			res := p.ev.investigate(job)
+			res.ResponseModel = served
+			json.NewEncoder(w).Encode(res)
+		})
+		p.clock.Advance(3 * time.Second)
+		p.dispatch()
+		v, _ = p.liveJSON()
+		inv = v.Case.Investigation
+		want := ""
+		if served == "claude-opus-5-5" {
+			want = served
+		}
+		if inv.State != InvestigationReported || inv.Model != want || inv.Calls != 6 || inv.Handoff == nil ||
+			inv.Handoff.State != HandoffReady || inv.Page.Sprite != "nw-notifier" {
+			t.Errorf("served %q: investigation after the report = %+v, page %+v", served, inv, inv.Page)
+		}
+		rec, err := p.store.CaseRecord(ctx, 42)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := rec.Jobs[0].Result.ResponseModel; got != want {
+			t.Errorf("served %q: stored response model %q, want %q", served, got, want)
+		}
+
+		p.w.deliverDue(ctx)
+		status, _, page := p.operatorCall(http.MethodGet, "/cases/"+v.Case.CaseID, "basic "+operatorToken, "")
+		if status != http.StatusOK || !strings.Contains(page, `data-handoff="paged"`) || !strings.Contains(page, `id="handoff-page"`) ||
+			strings.Contains(page, "Claude &lt;b&gt;") || strings.Contains(page, "Claude <b>") {
+			t.Errorf("case page = %d, want the paged handoff and no untrusted name", status)
+		}
+		if want != "" && !strings.Contains(page, `data-model="claude-opus-5-5"`) {
+			t.Error("the case page does not credit the model")
+		}
+		_, _, cl := p.operatorCall(http.MethodGet, "/cases/"+v.Case.CaseID+"/live.json", "basic "+operatorToken, "")
+		if !strings.Contains(cl, `"investigation":{"state":"reported"`) {
+			t.Errorf("case live JSON lacks the investigation: %s", cl)
+		}
+	}
+	_, _, script := newHarness(t, alwaysAccept, withLive).operatorCall(http.MethodGet, "/live.js", "basic "+operatorToken, "")
+	if !strings.Contains(script, "var nwInvestigation") || !strings.Contains(script, `fetch("/live.json"`) {
+		t.Error("the live script lacks the investigation region")
+	}
+}
