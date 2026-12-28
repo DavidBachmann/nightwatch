@@ -218,7 +218,8 @@ func TestBindPairsAnUneditedSavedMapping(t *testing.T) {
 
 // By default a live line outside the binding is counted and never kept.
 // With the opt-in, a valid template is kept and marked as unapproved,
-// unless it may hold a customer value.
+// under a route with only approved words and placeholders. A route that
+// carried a value is never kept, with or without the opt-in.
 func TestLineDecoderUnapprovedRoutes(t *testing.T) {
 	m := kitMapping(t, "fly")
 	plain := liveDecoder(t, m)
@@ -227,24 +228,27 @@ func TestLineDecoderUnapprovedRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		route string
-		keep  bool
+		route, stored string
 	}{
-		{"/api/v1/admin", true},
-		{"/api/v1/hotels/:hotelId/rooms", true},
-		{"/api/v1/hotels/acme/guests", false},
-		{"/api/v1/customers/globex", false},
+		{"/api/v1/admin", "/api/v1/{unknown}"},
+		{"/api/v1/hotels/:hotelId/rooms", "/api/v1/hotels/:hotelId/{unknown}"},
+		{"/api/v1/hotels/acme/guests", ""},
+		{"/api/v1/customers/globex", "/api/v1/{unknown}/{unknown}"},
 	} {
 		r := kitCompletion(5)
 		r["route"] = tc.route
-		if o, v := plain.Decode(mustJSON(kitEnvelope(r))); v.Reason != ReasonOutsideRoutes || o.Operation != "" {
+		reason := ReasonOutsideRoutes
+		if tc.stored == "" {
+			reason = ReasonRouteValue
+		}
+		if o, v := plain.Decode(mustJSON(kitEnvelope(r))); v != (Verdict{Kind: VerdictIgnored, Reason: reason}) || o.Operation != "" {
 			t.Errorf("%s without the opt-in = %+v, %+v; want it counted and never kept", tc.route, o, v)
 		}
 		o, v := keep.Decode(mustJSON(kitEnvelope(r)))
 		switch {
-		case tc.keep && (v.Kind != VerdictAccepted || !o.UnapprovedRoute):
-			t.Errorf("%s = %+v, %+v; want it kept as unapproved", tc.route, o, v)
-		case !tc.keep && (v != Verdict{Kind: VerdictIgnored, Reason: ReasonOutsideRoutes} || o.Operation != ""):
+		case tc.stored != "" && (v.Kind != VerdictAccepted || !o.UnapprovedRoute || o.Operation != "GET "+tc.stored):
+			t.Errorf("%s = %+v, %+v; want it kept as unapproved under %s", tc.route, o, v, tc.stored)
+		case tc.stored == "" && (v != Verdict{Kind: VerdictIgnored, Reason: ReasonRouteValue} || o.Operation != ""):
 			t.Errorf("%s = %+v, %+v; want it counted and never kept", tc.route, o, v)
 		}
 	}

@@ -146,7 +146,7 @@ func investigate(ctx context.Context, path string, f investigateFlags, s session
 	if err != nil {
 		return fmt.Errorf("investigate: %w", err)
 	}
-	if m.Fields.RawURL != "" && s.interactive {
+	if len(m.AllowedRoutes) > 0 && s.interactive {
 		if m, imp, err = recoverRoutes(ctx, path, m, imp, s); err != nil {
 			return fmt.Errorf("investigate: %w", err)
 		}
@@ -721,18 +721,41 @@ func suggestFromFile(path string, m observe.Mapping) ([]observe.Suggestion, erro
 }
 
 // recoverRoutes lets the owner add templates for completion lines that
-// match none, and reads the file again after each addition.
+// match none, and reads the file again after each addition. For a route
+// template field it proposes templates that hold only approved words and
+// placeholders, so it never shows a word of those lines that no approved
+// template holds.
 func recoverRoutes(ctx context.Context, path string, m observe.Mapping, imp observe.Import, s session) (observe.Mapping, observe.Import, error) {
-	for entry := 1; entry <= maxRouteEntries && imp.Stats.OutsideRoutes > 0; entry++ {
-		answer, err := s.line(fmt.Sprintf("%d completion lines match no approved template. Type a template to add, or press Enter to go on:", imp.Stats.OutsideRoutes), "")
+	if n := imp.Stats.RouteValues; n > 0 {
+		fmt.Fprintf(s.out, "%d completion lines fit an approved template but carry a value where it has a placeholder, so Nightwatch never keeps them. The app should log the template there.\n", n)
+	}
+	for entry := 1; entry <= maxRouteEntries && imp.Stats.OutsideRoutes > imp.Stats.RouteValues; entry++ {
+		unmatched := imp.Stats.OutsideRoutes - imp.Stats.RouteValues
+		question := fmt.Sprintf("%d completion lines match no approved template. Type a template to add, or press Enter to go on:", unmatched)
+		if len(imp.Proposals) > 0 {
+			fmt.Fprintf(s.out, "%d completion lines match no approved template. These templates fit them, with a placeholder for each part that no approved template holds:\n", unmatched)
+			for i, p := range imp.Proposals {
+				note := "as the app logs it"
+				if !p.Logged {
+					note = "the app logs other words in its placeholders, so its lines carry a value after the approval"
+				}
+				fmt.Fprintf(s.out, "  %d. %s  %d lines, %s\n", i+1, p.Template, p.Completions, note)
+			}
+			question = "Type a number to approve that template, type your own templates, or press Enter to go on:"
+		}
+		answer, err := s.line(question, "")
 		if err != nil {
 			return m, imp, err
 		}
 		if answer == "" {
 			break
 		}
+		add := splitList(answer)
+		if n, err := strconv.Atoi(answer); err == nil && n >= 1 && n <= len(imp.Proposals) {
+			add = []string{imp.Proposals[n-1].Template}
+		}
 		next := m
-		next.AllowedRoutes = append(slices.Clone(m.AllowedRoutes), splitList(answer)...)
+		next.AllowedRoutes = append(slices.Clone(m.AllowedRoutes), add...)
 		if err := next.Validate(); err != nil {
 			fmt.Fprintf(s.out, "Entry %d of %d was not accepted: %v\n", entry, maxRouteEntries, err)
 			continue
@@ -742,6 +765,11 @@ func recoverRoutes(ctx context.Context, path string, m observe.Mapping, imp obse
 			return m, imp, err
 		}
 		m, imp = next, again
+		if imp.Stats.RouteValues > 0 {
+			fmt.Fprintf(s.out, "Entry %d added. %d completion lines are accepted now, and %d carry a value in the route field.\n",
+				entry, imp.Stats.Accepted, imp.Stats.RouteValues)
+			continue
+		}
 		fmt.Fprintf(s.out, "Entry %d added. %d completion lines are accepted now.\n", entry, imp.Stats.Accepted)
 	}
 	return m, imp, nil

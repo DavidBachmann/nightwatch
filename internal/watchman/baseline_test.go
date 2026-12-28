@@ -443,15 +443,16 @@ func TestBaselineNewCredentialOpensAModerateCase(t *testing.T) {
 
 // A route that no prior window shows opens a critical new-operation case.
 // A watch can match an approved route. Another route reaches the store only
-// with the owner's opt-in, marked as unapproved: Watchman refuses a watch on
-// it, and its case proposes none.
+// with the owner's opt-in, marked as unapproved and with {unknown} for each
+// word that no approved route holds: Watchman refuses a watch on it, and
+// its case proposes none.
 func TestBaselineNewRouteOpensANewOperationCase(t *testing.T) {
 	for _, tc := range []struct {
-		name, route string
-		approved    bool
+		name, route, stored string
+		approved            bool
 	}{
-		{"approved", exportRoute, true},
-		{"unapproved", "/v1/admin/dump", false},
+		{"approved", exportRoute, exportRoute, true},
+		{"unapproved", "/v1/admin/dump", "/v1/{unknown}/{unknown}", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newBaselineHarnessWith(t, []string{recordsRoute, exportRoute}, func(c *config.Config) {
@@ -481,7 +482,7 @@ func TestBaselineNewRouteOpensANewOperationCase(t *testing.T) {
 			}
 			inc := incs[0]
 			if inc.Fingerprint.Signal != detect.BaselineNewOperation || inc.Severity != detect.Critical ||
-				inc.Fingerprint.Operation != "GET "+tc.route || inc.Fingerprint.Key.CredentialRef != "" || inc.BaselineMembers != 5 {
+				inc.Fingerprint.Operation != "GET "+tc.stored || inc.Fingerprint.Key.CredentialRef != "" || inc.BaselineMembers != 5 {
 				t.Errorf("case = %+v", inc)
 			}
 			if _, c := b.checked(inc.CaseID()); c.Unapproved == tc.approved || (!tc.approved && string(c.Watch) != "null") {
@@ -489,7 +490,7 @@ func TestBaselineNewRouteOpensANewOperationCase(t *testing.T) {
 			}
 			marked := 0
 			for _, o := range storedObservations(t, b.store) {
-				if o.Operation == "GET "+tc.route && o.UnapprovedRoute {
+				if o.Operation == "GET "+tc.stored && o.UnapprovedRoute {
 					marked++
 				}
 			}

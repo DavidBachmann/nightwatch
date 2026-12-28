@@ -111,7 +111,7 @@ func TestReadDuplicatesAndConflicts(t *testing.T) {
 		for _, c := range imp.Conflicts {
 			ops[c.Operation]++
 		}
-		if !reflect.DeepEqual(ops, map[string]int{"GET /v1/items/:id": 3, "GET /v1/other": 1}) {
+		if !reflect.DeepEqual(ops, map[string]int{"GET /v1/items/:id": 3, "GET /v1/{unknown}": 1}) {
 			t.Errorf("conflict refs %v", imp.Conflicts)
 		}
 	})

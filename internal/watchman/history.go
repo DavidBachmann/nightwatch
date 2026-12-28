@@ -143,8 +143,9 @@ func (w *Watchman) handleImportHistory(rw http.ResponseWriter, r *http.Request) 
 	}
 	obs := make([]observe.Observation, 0, len(up.Observations))
 	unapproved := 0
+	routes := observe.NewApprovedRoutes(bound.AllowedRoutes)
 	for n, h := range up.Observations {
-		o, err := historyObservation(h, f, bound)
+		o, err := historyObservation(h, f, bound, routes)
 		if err != nil {
 			writeError(rw, http.StatusUnprocessableEntity, fmt.Sprintf("observation %d: %v", n+1, err))
 			return
@@ -178,8 +179,10 @@ func (w *Watchman) handleImportHistory(rw http.ResponseWriter, r *http.Request) 
 }
 
 // historyObservation checks h against the feed's bound mapping, as the
-// live decoder would, and fills the fields that the feed sets.
-func historyObservation(h HistoryObservation, f config.Feed, bound observe.Mapping) (observe.Observation, error) {
+// live decoder would, and fills the fields that the feed sets. An
+// unapproved route must be one that the live decoder stores: a route that
+// routes.NewRoute returns unchanged.
+func historyObservation(h HistoryObservation, f config.Feed, bound observe.Mapping, routes observe.ApprovedRoutes) (observe.Observation, error) {
 	if h.Time.IsZero() {
 		return observe.Observation{}, errors.New("the completion time is missing")
 	}
@@ -188,12 +191,16 @@ func historyObservation(h HistoryObservation, f config.Feed, bound observe.Mappi
 	}
 	_, route, _ := strings.Cut(h.Operation, " ")
 	approved := slices.Contains(bound.AllowedRoutes, route)
+	stored := func() bool {
+		s, ok := routes.NewRoute(route)
+		return ok && s == route
+	}
 	switch {
 	case approved && h.UnapprovedRoute:
 		return observe.Observation{}, errors.New("the route is approved but marked as unapproved")
 	case !approved && !h.UnapprovedRoute:
 		return observe.Observation{}, errors.New("the route is not one that the owner approved")
-	case !approved && (!f.DetectNewRoutes || bound.Fields.RawURL != "" || !observe.StorableNewRoute(route)):
+	case !approved && (!f.DetectNewRoutes || bound.Fields.RawURL != "" || !stored()):
 		return observe.Observation{}, errors.New("the feed stores no completion on this route")
 	}
 	outcome, ok := observe.OutcomeOf(h.Status)

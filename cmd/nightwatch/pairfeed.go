@@ -100,7 +100,14 @@ type feedPairing struct {
 	entry    config.Feed
 	mapping  observe.Mapping
 	accepted []acceptedRoute
+	// excluded lists the export's operations outside the accepted routes,
+	// as the feed would store them: never with a word that the accepted
+	// templates do not hold. See observe.ApprovedRoutes.
 	excluded []routeCount
+	// valueLines counts the export's completions whose route field carried
+	// a value, and longLines those whose stored route would be too long.
+	// The feed stores neither.
+	valueLines, longLines int
 	// fromExport says that the routes came from the export.
 	fromExport bool
 	stats      *observe.Stats
@@ -186,8 +193,16 @@ func preparePairing(ctx context.Context, f pairFeedFlags) (feedPairing, error) {
 
 	routes := splitList(f.routes)
 	if len(routes) == 0 && len(m.AllowedRoutes) == 0 {
+		// A template that fits another one in the export with a literal
+		// where that one has a placeholder carried a value, so it is never
+		// offered.
+		var all []string
 		for _, c := range seen {
-			if !slices.Contains(routes, c.route) {
+			all = append(all, c.route)
+		}
+		values := observe.NewApprovedRoutes(all)
+		for _, c := range seen {
+			if !slices.Contains(routes, c.route) && !values.CarriesValue(c.route) {
 				routes = append(routes, c.route)
 			}
 		}
@@ -222,10 +237,30 @@ func preparePairing(ctx context.Context, f pairFeedFlags) (feedPairing, error) {
 		slices.SortFunc(a.seen, func(x, y routeCount) int { return strings.Compare(x.operation, y.operation) })
 		p.accepted = append(p.accepted, a)
 	}
+	approved := observe.NewApprovedRoutes(accept)
+	excluded := map[string]*routeCount{}
 	for _, c := range seen {
-		if !slices.Contains(accept, c.route) {
-			p.excluded = append(p.excluded, *c)
+		if slices.Contains(accept, c.route) {
+			continue
 		}
+		if approved.CarriesValue(c.route) {
+			p.valueLines += c.completions
+			continue
+		}
+		route, ok := approved.NewRoute(c.route)
+		if !ok {
+			p.longLines += c.completions
+			continue
+		}
+		method, _, _ := strings.Cut(c.operation, " ")
+		op := method + " " + route
+		if excluded[op] == nil {
+			excluded[op] = &routeCount{operation: op, route: route}
+		}
+		excluded[op].completions += c.completions
+	}
+	for _, c := range excluded {
+		p.excluded = append(p.excluded, *c)
 	}
 	slices.SortFunc(p.excluded, func(x, y routeCount) int { return strings.Compare(x.operation, y.operation) })
 
@@ -329,25 +364,28 @@ func (p feedPairing) text() string {
 	}
 	if e.DetectNewRoutes {
 		fmt.Fprintf(tw, "Other\tlines on another route template: stored as unapproved, so the baseline can see a new operation.\n")
-		fmt.Fprintf(tw, "\tWatches ignore them. A template is stored only when its first segment is a version, a prefix\n")
-		fmt.Fprintf(tw, "\tsuch as api or a word such as health, and no segment follows a word such as users or customer,\n")
-		fmt.Fprintf(tw, "\tmixes letters and digits, or holds a dot, a plus or a tilde outside a file name such as export.csv.\n")
-		fmt.Fprintf(tw, "\tEvery other line is counted, never stored.\n")
+		fmt.Fprintf(tw, "\tWatches ignore them. A stored route keeps only the words of the accepted templates and\n")
+		fmt.Fprintf(tw, "\tplaceholders such as :id. %s stands for every other part.\n", observe.UnknownSegment)
 	} else {
 		fmt.Fprintf(tw, "Exclude\tlines on any other route: counted, never stored\n")
 	}
+	unknown := false
 	for _, c := range p.excluded {
-		switch {
-		case !e.DetectNewRoutes:
-			fmt.Fprintf(tw, "\t  %s\t%d completions in the export\n", c.operation, c.completions)
-		case observe.StorableNewRoute(c.route):
+		unknown = unknown || strings.Contains(c.route, observe.UnknownSegment)
+		if e.DetectNewRoutes {
 			fmt.Fprintf(tw, "\t  %s\t%d completions in the export, stored as unapproved\n", c.operation, c.completions)
-		default:
-			fmt.Fprintf(tw, "\t  %s\t%d completions in the export, counted only\n", c.operation, c.completions)
+		} else {
+			fmt.Fprintf(tw, "\t  %s\t%d completions in the export\n", c.operation, c.completions)
 		}
 	}
+	if unknown && !e.DetectNewRoutes {
+		fmt.Fprintf(tw, "\t%s stands for a part that no accepted template holds.\n", observe.UnknownSegment)
+	}
+	if p.valueLines > 0 {
+		fmt.Fprintf(tw, "\t  %d completions in the export carry a value where an accepted template has a placeholder: counted only\n", p.valueLines)
+	}
 	if st := p.stats; st != nil {
-		if n := st.Rejected + st.UnsupportedMethod + st.UnsupportedStatus + st.OutsideRoutes + st.AmbiguousRoutes; n > 0 {
+		if n := st.Rejected + st.UnsupportedMethod + st.UnsupportedStatus + st.OutsideRoutes + st.AmbiguousRoutes + p.longLines; n > 0 {
 			fmt.Fprintf(tw, "\t  %d more completion lines in the export had no accepted route or a rejected field\n", n)
 		}
 	}

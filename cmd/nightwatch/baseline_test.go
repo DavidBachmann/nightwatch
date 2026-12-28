@@ -314,9 +314,11 @@ func TestCoverageShowsTheBaseline(t *testing.T) {
 	}
 }
 
-// New-route detection is a separate opt-in. Its preview says which
-// excluded operations the feed would store as unapproved and which stay a
-// count, because their template may hold a customer value.
+// New-route detection is a separate opt-in. Its preview shows each
+// excluded operation as the feed would store it, with {unknown} for each
+// part that no accepted template holds, and counts the lines whose route
+// carried a value. It never shows a route word that the owner did not
+// accept.
 func TestPairFeedDetectNewRoutesPreview(t *testing.T) {
 	export := writeExport(t)
 	mappingPath := savedHandoff(t, export)
@@ -324,8 +326,10 @@ func TestPairFeedDetectNewRoutesPreview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	data = fmt.Appendf(data, `{"event":"http.completed","time":%d,"reqId":"r-acme","method":"GET","route":"/api/v1/customers/acme/orders","res":{"statusCode":200},"keyId":"key_1"}`+"\n",
-		time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC).UnixMilli())
+	for _, route := range []string{"/api/v1/customers/acme/orders", "/api/v1/items/acme"} {
+		data = fmt.Appendf(data, `{"event":"http.completed","time":%d,"reqId":"r-%s","method":"GET","route":%q,"res":{"statusCode":200},"keyId":"key_1"}`+"\n",
+			time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC).UnixMilli(), route, route)
+	}
 	if err := os.WriteFile(export, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -338,11 +342,17 @@ func TestPairFeedDetectNewRoutesPreview(t *testing.T) {
 	}
 	for _, want := range []string{
 		`Other +lines on another route template: stored as unapproved, so the baseline can see a new operation\.`,
-		`GET ` + regexp.QuoteMeta(exportRoute) + ` +\d+ completions in the export, stored as unapproved\n`,
-		`GET /api/v1/customers/acme/orders +1 completions in the export, counted only\n`,
+		`GET /api/v1/items/:itemId/\{unknown\} +20 completions in the export, stored as unapproved\n`,
+		`GET /api/v1/\{unknown\}/\{unknown\}/\{unknown\} +1 completions in the export, stored as unapproved\n`,
+		`1 completions in the export carry a value where an accepted template has a placeholder: counted only\n`,
 	} {
 		if !regexp.MustCompile(want).MatchString(stderr.String()) {
 			t.Errorf("the preview does not match %q:\n%s", want, stderr.String())
+		}
+	}
+	for _, never := range []string{"acme", "customers", "export.csv"} {
+		if strings.Contains(stderr.String(), never) {
+			t.Errorf("the preview shows %q:\n%s", never, stderr.String())
 		}
 	}
 	cfg, err := config.Load(configPath, watchmanEnv)

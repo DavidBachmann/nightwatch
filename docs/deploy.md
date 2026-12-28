@@ -255,16 +255,11 @@ nightwatch pair-feed -mapping mapping.json -export api.jsonl \
   -mapping-at /data/mapping.json -config deploy/watchman.json
 ```
 
-One preview shows the app, the environment, the route templates from the export and the operations that the feed leaves out. A line on another route is counted and never stored, and `nightwatch coverage` shows the count in its EXCLUDED column. Confirm the preview in the terminal, or pass `-yes`.
+One preview shows the app, the environment, the route templates from the export and the operations that the feed leaves out. A line on another route is counted and never stored, and `nightwatch coverage` shows the count in its EXCLUDED column. The preview shows a left-out operation with only the words of the accepted templates and placeholders such as `:id`. `{unknown}` stands for every other part, so the list never shows a word that you did not accept. Confirm the preview in the terminal, or pass `-yes`.
 
-To let the baseline see a new operation, add `-detect-new-routes`. The feed then stores a line on another route template, marked as unapproved, when every literal segment of the template is a plain route word. Watches ignore such a line, and Watchman refuses a watch on its route. A template stays on the line, counted and never stored, when one of these holds:
+An app can log a raw path in its route template field by mistake. An example is `/v1/acme/guests` beside the accepted `/v1/:tenant/guests`. That route fits an accepted template with a literal where the template has a placeholder. The route field carried a value. The feed counts such a line as excluded and stores no part of it. The preview counts these lines on their own. When the routes come from the export, pairing never offers such a template.
 
-- its first segment is not a version such as `v1`, a prefix such as `api` or a route word such as `health`, as in `/acme/v1/records`;
-- a segment follows a collection word, plural or singular, such as `users`, `customer` or `people`, as in `/v1/user/jondoe`, unless it is a fixed route word such as `me`;
-- a segment holds a dot, a plus or a tilde, as in `/v1/customers/acme.com`, unless it is a file name with a known extension such as `export.csv`;
-- a segment mixes letters and digits, as in `/v1/files/:id/acme42`, unless it is a version.
-
-Placeholders such as `:id` never count as values. The preview marks each left-out operation as "stored as unapproved" or "counted only". The option needs a mapping with a route template field: raw paths never become templates. Pairing writes the feed into `deploy/watchman.json` and changes nothing else in that file. Setup keeps the entry when it renders the config.
+To let the baseline see a new operation, add `-detect-new-routes`. The feed then stores a line on any other route template, marked as unapproved. The stored route keeps only the words of the accepted templates and placeholders. `{unknown}` stands for every other part. So `/v1/acme/rooms` becomes `/v1/{unknown}/{unknown}` when no accepted template holds `rooms`. You still learn that a new operation exists, and the store holds no word that you did not accept. Watches ignore such a line, and Watchman refuses a watch on its route. To approve the new operation, add its template to the mapping on your computer with `nightwatch investigate`. [Its guide](investigate.md#routes-outside-the-mapping) explains how. Then pair the feed again. The option needs a mapping with a route template field: raw paths never become templates. Pairing writes the feed into `deploy/watchman.json` and changes nothing else in that file. Setup keeps the entry when it renders the config.
 
 Watchman reads the mapping on its own Machine. Copy `mapping.json` to the path in `-mapping-at`, such as the `/data` volume. Watchman refuses to load its config if that file differs from the one you previewed.
 

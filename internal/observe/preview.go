@@ -198,7 +198,8 @@ func (p Preview) Text() string {
 		{s.Rejected, "rejected", "rejected"},
 		{s.UnsupportedMethod, "unsupported method", "unsupported methods"},
 		{s.UnsupportedStatus, "unsupported status", "unsupported status"},
-		{s.OutsideRoutes, "outside the allowed routes", "outside the allowed routes"},
+		{s.OutsideRoutes - s.RouteValues, "outside the allowed routes", "outside the allowed routes"},
+		{s.RouteValues, "with a value in the route field", "with a value in the route field"},
 		{s.AmbiguousRoutes, "ambiguous route", "ambiguous routes"},
 		{s.OtherApps, "from another Fly app", "from other Fly apps"},
 	} {

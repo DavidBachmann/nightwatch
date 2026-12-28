@@ -50,9 +50,9 @@ type ReadOptions struct {
 	MaxLineBytes int
 	MaxProblems  int
 	// KeepUnapprovedRoutes keeps a completion whose route template is valid
-	// but outside allowed_routes, marked as UnapprovedRoute, when the
-	// template passes the review check for customer values. It applies to a
-	// route template field only; a raw URL never becomes a template.
+	// but outside allowed_routes, marked as UnapprovedRoute, under the route
+	// that ApprovedRoutes.NewRoute returns. It applies to a route template
+	// field only; a raw URL never becomes a template.
 	KeepUnapprovedRoutes bool
 }
 
@@ -86,6 +86,10 @@ type Stats struct {
 	UnsupportedStatus int `json:"unsupported_status"`
 	// OutsideRoutes counts completions whose route is not an allowed route.
 	OutsideRoutes int `json:"outside_routes"`
+	// RouteValues counts the completions of OutsideRoutes whose route field
+	// carried a value: the route fits an allowed template with a literal
+	// where the template has a placeholder. See ApprovedRoutes.
+	RouteValues int `json:"route_values,omitempty"`
 	// UnapprovedRoutes counts the accepted completions that keep a route
 	// outside allowed_routes, marked as UnapprovedRoute. They are part of
 	// Accepted. See ReadOptions.KeepUnapprovedRoutes.
@@ -220,11 +224,16 @@ type Import struct {
 	Conflicts []ConflictRef
 	// Problems lists the first excluded lines and why.
 	Problems []Problem
+	// Proposals lists route templates for the completions outside the
+	// allowed routes, when a route template field has allowed routes.
+	Proposals []RouteProposal
 }
 
 // ConflictRef places one excluded conflicting completion. Operation is
 // empty when the completion has no route template, such as a raw URL that
-// matched no allowed route.
+// matched no allowed route or a route field that carried a value. Another
+// route outside the allowed routes appears as ApprovedRoutes.NewRoute
+// returns it.
 type ConflictRef struct {
 	Time      time.Time `json:"time"`
 	Operation string    `json:"operation"`
@@ -304,6 +313,7 @@ type reader struct {
 	credential, integration, tenant     *fieldPath
 	routes                              routeMatcher
 	allowed                             map[string]bool
+	approved                            ApprovedRoutes
 	unique                              bool
 	flyApp                              string
 	stats                               Stats
@@ -380,6 +390,7 @@ func newReader(m Mapping, opts ReadOptions) *reader {
 		for _, route := range m.AllowedRoutes {
 			r.allowed[route] = true
 		}
+		r.approved = NewApprovedRoutes(m.AllowedRoutes)
 	default:
 		r.templates = map[string]int{}
 	}
@@ -409,6 +420,9 @@ const (
 	ambiguousRoute
 	// unapprovedRoute is kept, marked as UnapprovedRoute.
 	unapprovedRoute
+	// routeValue is outside the allowed routes because the route field
+	// carried a value. It counts in OutsideRoutes and RouteValues.
+	routeValue
 )
 
 func (r *reader) line(n int, data []byte) {
@@ -595,6 +609,7 @@ func (r *reader) finish(importID string) Import {
 	}
 	obs := make([]Observation, 0, len(r.cands))
 	idLines := map[string]int{}
+	outside := map[string]int{}
 	for _, c := range r.cands {
 		o := c.o
 		if r.unique && o.RequestID != "" {
@@ -618,6 +633,13 @@ func (r *reader) finish(importID string) Import {
 			continue
 		case outsideRoute:
 			r.stats.OutsideRoutes++
+			if _, route, _ := strings.Cut(o.Operation, " "); route != "" {
+				outside[route]++
+			}
+			continue
+		case routeValue:
+			r.stats.OutsideRoutes++
+			r.stats.RouteValues++
 			continue
 		case ambiguousRoute:
 			r.stats.AmbiguousRoutes++
@@ -660,6 +682,7 @@ func (r *reader) finish(importID string) Import {
 	r.stats.Accepted = len(obs)
 	imp.Observations = obs
 	imp.Stats = r.stats
+	imp.Proposals = proposeRoutes(outside)
 
 	allIDs := len(obs) > 0
 	for _, field := range optionalFields {
@@ -836,10 +859,16 @@ func (r *reader) routeOf(app map[string]any) (string, disposition, *fault) {
 		return "", keep, &fault{field: "route", path: r.route.path, code: ReasonInvalidField}
 	}
 	if r.allowed != nil && !r.allowed[route] {
-		if r.opts.KeepUnapprovedRoutes && StorableNewRoute(route) {
-			return route, unapprovedRoute, nil
+		// The route may hold a customer value, so only the route that
+		// NewRoute returns, which holds no value, goes on from here.
+		if r.approved.CarriesValue(route) {
+			return "", routeValue, nil
 		}
-		return route, outsideRoute, nil
+		stored, ok := r.approved.NewRoute(route)
+		if r.opts.KeepUnapprovedRoutes && ok {
+			return stored, unapprovedRoute, nil
+		}
+		return stored, outsideRoute, nil
 	}
 	return route, keep, nil
 }

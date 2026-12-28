@@ -51,6 +51,14 @@ Stock request logs often hold the raw URL, with path values and a query string. 
 
 In scripts, pass the templates with `-routes`.
 
+## Routes outside the mapping
+
+When the mapping lists approved routes, a line on another route is counted and never kept. The preview counts it under "Not counted".
+
+An app can log a raw path in its route template field by mistake. An example is `/v1/acme/guests` beside the approved `/v1/:tenant/guests`. That route fits an approved template with a literal where the template has a placeholder. The route field carried a value. Nightwatch counts such a line "with a value in the route field" and never shows or keeps its route. The app should log the template there.
+
+In a terminal, Nightwatch proposes templates for the other lines of a route template field. A proposal holds only the words of the approved templates and placeholders. When the app logged such a template itself, Nightwatch proposes it, and approving it makes its lines count. Otherwise the proposal has a placeholder such as `:param1` for each part that no approved template holds. Type a number to approve a proposal, or type the template that the app logs. Nightwatch reads the file again after each addition. Save the mapping with `-save-mapping`, then pair the feed again as the [deploy guide](deploy.md#pair-a-live-feed) explains.
+
 ## What a case says
 
 Every number in a case is a fact with an evidence ID. Nightwatch checks each fact against the stored observations before it prints anything.

@@ -338,7 +338,7 @@ func (c *Collector) message(own bool, o observe.Observation, v observe.Verdict, 
 		c.st.Ignored++
 		// A completion on a route outside the binding is the only trace of
 		// a new route when the feed keeps none.
-		if v.Reason == observe.ReasonOutsideRoutes || v.Reason == observe.ReasonAmbiguousRoute {
+		if v.Reason == observe.ReasonOutsideRoutes || v.Reason == observe.ReasonAmbiguousRoute || v.Reason == observe.ReasonRouteValue {
 			c.st.Excluded++
 		}
 		return

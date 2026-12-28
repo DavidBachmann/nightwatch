@@ -32,6 +32,11 @@ const (
 	ReasonUnsupportedStatus = "unsupported_status"
 	ReasonOutsideRoutes     = "outside_routes"
 	ReasonAmbiguousRoute    = "ambiguous_route"
+	// ReasonRouteValue is a route outside the bound routes that fits one
+	// of them with a literal where it has a placeholder, such as
+	// /v1/acme/guests for /v1/:tenant/guests. The route field carried a
+	// value, so nothing of the line is kept.
+	ReasonRouteValue = "route_value"
 )
 
 // Verdict says what the live decoder did with one line and why. It holds
@@ -134,7 +139,8 @@ type LineDecoder struct {
 // LiveOptions change what a LineDecoder keeps.
 type LiveOptions struct {
 	// KeepUnapprovedRoutes keeps a completion on a valid route template
-	// outside the bound routes, marked as UnapprovedRoute. See
+	// outside the bound routes, marked as UnapprovedRoute, under the route
+	// that ApprovedRoutes.NewRoute returns. See
 	// ReadOptions.KeepUnapprovedRoutes. Off, such a line is counted and
 	// never kept.
 	KeepUnapprovedRoutes bool
@@ -193,6 +199,8 @@ func (d *LineDecoder) Decode(line []byte) (Observation, Verdict) {
 		return Observation{}, Verdict{Kind: VerdictIgnored, Reason: ReasonOutsideRoutes}
 	case ambiguousRoute:
 		return Observation{}, Verdict{Kind: VerdictIgnored, Reason: ReasonAmbiguousRoute}
+	case routeValue:
+		return Observation{}, Verdict{Kind: VerdictIgnored, Reason: ReasonRouteValue}
 	case unapprovedRoute:
 		o.UnapprovedRoute = true
 	}
