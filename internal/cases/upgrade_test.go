@@ -363,13 +363,17 @@ func TestUpgradeFromVersion8StampsPendingDeliveries(t *testing.T) {
 // older build approved B, and from version 12, where version 9 already ran.
 // It queues the page and the case file an hour before the approval, and
 // in the same millisecond, where the stored times cannot tell the order.
+// From version 16, the database holds what the first version 14 left: a
+// delivery queued in the same millisecond still carries B, and version 18
+// must hold it.
 func TestUpgradeHoldsDeliveriesQueuedBeforeTheApproval(t *testing.T) {
 	approved, after := minute.Add(time.Hour), minute.Add(2*time.Hour)
 	for _, tc := range []struct {
 		from   int
 		queued time.Time
 		when   string
-	}{{8, minute, "an hour before"}, {12, minute, "an hour before"}, {8, approved, "at"}, {12, approved, "at"}} {
+	}{{8, minute, "an hour before"}, {12, minute, "an hour before"}, {8, approved, "at"}, {12, approved, "at"},
+		{16, approved, "at"}} {
 		from, queued := tc.from, tc.queued
 		t.Run(fmt.Sprintf("from version %d, queued %s the approval", from, tc.when), func(t *testing.T) {
 			path, db := legacyDatabase(t, from)
