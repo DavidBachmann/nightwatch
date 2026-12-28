@@ -18,13 +18,14 @@ const UnknownSegment = "{unknown}"
 // template with a value in it, such as /v1/acme/guests or /v1/:acme/guests
 // for /v1/:tenant/guests. Nothing of it is stored. Any other route may be
 // stored as a new route, with UnknownSegment in place of each segment that
-// no approved template holds, such as /v1/{unknown}/guests. A placeholder
-// is a segment like any other: :tenant stays only when an approved
-// template holds :tenant, because a misconfigured field can log a tenant
-// as :acme. So a stored route holds only segments that the owner approved,
-// and the owner still learns that a new operation exists. No list of
-// common route words is kept beside them: a tenant can be named health or
-// admin too.
+// no approved template holds, such as /v1/{unknown}/guests, and of each
+// segment in the place of an approved template's placeholder. A
+// placeholder is a segment like any other: :tenant stays only when an
+// approved template holds :tenant, because a misconfigured field can log a
+// tenant as :acme. So a stored route holds only segments that the owner
+// approved, never in a place where a value can stand, and the owner still
+// learns that a new operation exists. No list of common route words is
+// kept beside them: a tenant can be named health or admin too.
 type ApprovedRoutes struct {
 	shapes   [][]string
 	segments map[string]bool
@@ -71,13 +72,45 @@ func (a ApprovedRoutes) NewRoute(route string) (string, bool) {
 		return "", false
 	}
 	segs := strings.Split(route[1:], "/")
+	value := a.valuePositions(segs)
 	for i, seg := range segs {
-		if seg != "" && !a.segments[seg] {
+		if seg != "" && (!a.segments[seg] || value[i]) {
 			segs[i] = UnknownSegment
 		}
 	}
 	stored := "/" + strings.Join(segs, "/")
 	return stored, isRouteTemplate(stored)
+}
+
+// valuePositions marks each segment that sits where an approved template
+// has a placeholder, after a prefix that fits that template, unless the
+// segment is the placeholder itself. Such a segment can be a value even
+// when the rest of the route differs, and even when another template holds
+// it as a word: a tenant can be named admin, and /v1/admin/guests/export
+// fits /v1/:tenant/guests up to its last segment.
+func (a ApprovedRoutes) valuePositions(segs []string) []bool {
+	out := make([]bool, len(segs))
+	for _, shape := range a.shapes {
+		for j := 0; j < len(shape) && j < len(segs); j++ {
+			head := shape[j]
+			if !approvedPlaceholder(head) {
+				if segs[j] != head {
+					break
+				}
+				continue
+			}
+			if strings.ContainsAny(head, "*+") {
+				// It takes one or more segments, so every later one may be
+				// part of the value.
+				for k := j; k < len(segs); k++ {
+					out[k] = out[k] || segs[k] != head
+				}
+				break
+			}
+			out[j] = out[j] || segs[j] != head
+		}
+	}
+	return out
 }
 
 // approvedPlaceholder reports whether a template segment is a placeholder,

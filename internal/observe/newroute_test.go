@@ -41,22 +41,28 @@ func TestApprovedRoutesKeepValuesOut(t *testing.T) {
 			t.Errorf("NewRoute(%q) = %q, %v; a route with a value is never stored", route, stored, ok)
 		}
 	}
+	// /v1/:tenant/guests puts a placeholder second after v1, so a second
+	// segment after v1 is masked even where /v1/records holds it as a word:
+	// a tenant can be named records.
 	for route, want := range map[string]string{
-		"/v1/:acme/rooms":         "/v1/{unknown}/{unknown}",
-		"/v1/{acme}":              "/v1/{unknown}",
-		"/v1/:tenant/rooms":       "/v1/:tenant/{unknown}",
-		"/v1/records/{proxy+}":    "/v1/records/{proxy+}",
-		"/v1/records/:acme*":      "/v1/records/{unknown}",
-		"/v1/*":                   "/v1/{unknown}",
-		"/v1/admin/dump":          "/v1/{unknown}/{unknown}",
-		"/acme/v1/records":        "/{unknown}/v1/records",
-		"/v1/users/jon.doe":       "/v1/{unknown}/{unknown}",
-		"/v1/customers/acme/list": "/v1/{unknown}/{unknown}/{unknown}",
-		"/v1/records/export.csv":  "/v1/records/export.csv",
-		"/v1/records/:id/acme42":  "/v1/records/{unknown}/{unknown}",
-		"/v1/{jon.doe}":           "/v1/{unknown}",
-		"/v1/records/":            "/v1/records/",
-		"/health":                 "/{unknown}",
+		"/v1/:acme/rooms":                    "/v1/{unknown}/{unknown}",
+		"/v1/{acme}":                         "/v1/{unknown}",
+		"/v1/:tenant/rooms":                  "/v1/:tenant/{unknown}",
+		"/v1/records/{proxy+}":               "/v1/{unknown}/{proxy+}",
+		"/v1/records/:acme*":                 "/v1/{unknown}/{unknown}",
+		"/v1/*":                              "/v1/{unknown}",
+		"/v1/admin/dump":                     "/v1/{unknown}/{unknown}",
+		"/acme/v1/records":                   "/{unknown}/v1/records",
+		"/v1/users/jon.doe":                  "/v1/{unknown}/{unknown}",
+		"/v1/customers/acme/list":            "/v1/{unknown}/{unknown}/{unknown}",
+		"/v1/records/export.csv":             "/v1/{unknown}/export.csv",
+		"/v1/records/:id/acme42":             "/v1/{unknown}/{unknown}/{unknown}",
+		"/v1/{jon.doe}":                      "/v1/{unknown}",
+		"/v1/records/":                       "/v1/{unknown}/",
+		"/health":                            "/{unknown}",
+		"/v1/records/guests/export":          "/v1/{unknown}/guests/export",
+		"/api/v1/items/export.csv/x":         "/api/v1/items/{unknown}/{unknown}",
+		"/api/v1/items/:itemId/export.csv/x": "/api/v1/items/:itemId/export.csv/{unknown}",
 	} {
 		if a.CarriesValue(route) {
 			t.Errorf("CarriesValue(%q) = true", route)
@@ -79,6 +85,25 @@ func TestApprovedRoutesKeepValuesOut(t *testing.T) {
 	}
 	if stored, ok := NewApprovedRoutes(nil).NewRoute("/v1/acme/guests"); !ok || stored != "/{unknown}/{unknown}/{unknown}" {
 		t.Errorf("with no approved route, NewRoute = %q, %v", stored, ok)
+	}
+}
+
+// A tenant named like a word of another approved template stays out of a
+// new route that fits the tenant template only up to a changed suffix.
+func TestNewRouteMasksAnApprovedWordInAPlaceholderPosition(t *testing.T) {
+	a := NewApprovedRoutes([]string{"/v1/:tenant/guests", "/v1/admin/status"})
+	for route, want := range map[string]string{
+		"/v1/admin/guests/export": "/v1/{unknown}/guests/{unknown}",
+		"/v1/admin/rooms":         "/v1/{unknown}/{unknown}",
+		"/v1/:tenant/guests/x":    "/v1/:tenant/guests/{unknown}",
+		"/v1/status":              "/v1/{unknown}",
+	} {
+		if a.CarriesValue(route) {
+			t.Errorf("CarriesValue(%q) = true", route)
+		}
+		if stored, ok := a.NewRoute(route); !ok || stored != want {
+			t.Errorf("NewRoute(%q) = %q, %v; want %q", route, stored, ok, want)
+		}
 	}
 }
 
