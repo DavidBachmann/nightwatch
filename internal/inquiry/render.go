@@ -59,8 +59,8 @@ func (c *Case) answer(r *reader) answer {
 	a := answer{headline: headlineText(r, c)}
 	for _, f := range c.Findings {
 		switch f.Template {
-		case TemplateActivity, TemplateChange, TemplateCallerSplit, TemplateNewCredential, TemplateEarlierCallers, TemplateTenants, TemplateCredential,
-			TemplateNoNewOperation, TemplatePartialPrior, TemplateSkippedWindows:
+		case TemplateActivity, TemplateChange, TemplateSurge, TemplateCallerSplit, TemplateNewCredential, TemplateEarlierCallers,
+			TemplateTenants, TemplateCredential, TemplateNoNewOperation, TemplatePartialPrior, TemplateSkippedWindows:
 			a.change = append(a.change, findingText(r, c, f))
 		case TemplateIdentity, TemplatePartialCase:
 			a.limits = append(a.limits, findingText(r, c, f))
@@ -102,22 +102,29 @@ func (c *Case) Text() (string, error) {
 	fmt.Fprintf(&b, "%-14s %s\n", "Case", c.ID+" · snapshot "+fmt.Sprint(c.Snapshot))
 	fmt.Fprintf(&b, "%-14s %s\n", "App", scopeText(c.Scope))
 	fmt.Fprintf(&b, "%-14s %s\n", "Window", windowText(c.Window))
+	if c.period() != DefaultPeriod {
+		fmt.Fprintf(&b, "%-14s %s\n", "Period", periodText(c.period()))
+	}
 	if c.Focus != "" {
 		fmt.Fprintf(&b, "%-14s %s\n", "Focus", c.focusText())
 	}
 	fmt.Fprintf(&b, "%-14s %s\n", "Headline", c.Headline.Subset+", "+subsetText(c, c.Headline.Subset))
 	fmt.Fprintf(&b, "%-14s %s\n", "Counts", identityText(r))
-	fmt.Fprintf(&b, "%-14s %s\n", "Lines", linesText(r))
+	fmt.Fprintf(&b, "%-14s %s\n", "Lines", linesText(r, c))
 
 	b.WriteString("\nFindings\n")
 	for _, f := range c.Findings {
 		fmt.Fprintf(&b, "  %s  [%s]\n", findingText(r, c, f), strings.Join(f.Evidence, " "))
 	}
 
-	b.WriteString("\nComparison, the same clock interval on each date\n")
+	b.WriteString("\nComparison, " + c.comparisonText() + "\n")
 	rows := c.comparisonRows(r)
+	width := 18
 	for _, row := range rows {
-		line := fmt.Sprintf("  %-18s %-14s %-14s", row[0], row[1], row[2])
+		width = max(width, len(row[0])+1)
+	}
+	for _, row := range rows {
+		line := fmt.Sprintf("  %-*s %-14s %-14s", width, row[0], row[1], row[2])
 		for _, cell := range row[3:] {
 			line += fmt.Sprintf(" %-14s", cell)
 		}
@@ -175,19 +182,23 @@ func (c *Case) Markdown() (string, error) {
 	fmt.Fprintf(&b, "| Case | %s · snapshot %d |\n", md(c.ID), c.Snapshot)
 	fmt.Fprintf(&b, "| App | %s |\n", md(scopeText(c.Scope)))
 	fmt.Fprintf(&b, "| Window | %s |\n", md(windowText(c.Window)))
+	if c.period() != DefaultPeriod {
+		fmt.Fprintf(&b, "| Period | %s |\n", md(periodText(c.period())))
+	}
 	if c.Focus != "" {
 		fmt.Fprintf(&b, "| Focus | `%s` |\n", strings.ReplaceAll(c.focusText(), "`", "'"))
 	}
 	fmt.Fprintf(&b, "| Headline | %s |\n", md(c.Headline.Subset+", "+subsetText(c, c.Headline.Subset)))
 	fmt.Fprintf(&b, "| Counts | %s |\n", md(identityText(r)))
-	fmt.Fprintf(&b, "| Lines | %s |\n", md(linesText(r)))
+	fmt.Fprintf(&b, "| Lines | %s |\n", md(linesText(r, c)))
 
 	b.WriteString("\n## Findings\n\n")
 	for _, f := range c.Findings {
 		fmt.Fprintf(&b, "- %s (%s)\n", md(findingText(r, c, f)), strings.Join(f.Evidence, ", "))
 	}
 
-	b.WriteString("\n## Comparison\n\nThe same clock interval on each date.\n\n")
+	comparison := c.comparisonText()
+	b.WriteString("\n## Comparison\n\n" + strings.ToUpper(comparison[:1]) + comparison[1:] + ".\n\n")
 	for i, row := range c.comparisonRows(r) {
 		cells := make([]string, len(row))
 		for j, cell := range row {
@@ -258,10 +269,11 @@ func (c *Case) Briefing() (string, error) {
 	unique := n.Unit == UnitRequests
 	callerChange, newCaller := r.callerChange()
 	own := callerChange && c.Headline.Caller == head
-	days := plural(observed, "earlier day", "earlier days")
+	one, many := c.periodNouns()
+	days := plural(observed, "earlier "+one, "earlier "+many)
 	if callerChange && !own {
 		k := r.fact(c.Headline.Caller, MetricSuccessful)
-		from := "a credential that the earlier days do not show on this operation"
+		from := "a credential that the earlier " + many + " do not show on this operation"
 		if newCaller {
 			from = "a newly seen credential"
 		}
@@ -287,21 +299,24 @@ func (c *Case) Briefing() (string, error) {
 		}
 		span := "From " + first.Format("15:04") + " to " + last.Format("15:04") + " UTC"
 		switch {
+		case c.Headline.Kind == HeadlineVolumeSurge:
+			change = span + ", our logs show " + what + fmt.Sprintf(", at or above the surge threshold of %d that ordinary traffic at this time in earlier %s sets.",
+				r.fact(head, MetricSurgeThreshold).int(), many)
 		case own && newCaller:
 			change = span + ", our logs show " + successful + op + " from a newly seen credential."
 		case own:
-			change = span + ", our logs show " + successful + op + " from a credential that does not appear on this operation on " +
-				days + ", but the logs cannot rule out earlier use."
+			change = span + ", our logs show " + successful + op + " from a credential that does not appear on this operation " +
+				c.earlierPeriods(observed) + ", but the logs cannot rule out earlier use."
 		case !prior.known():
-			change = span + ", our logs show " + what + ", and we have no earlier days to compare."
+			change = span + ", our logs show " + what + ", and we have no earlier " + many + " to compare."
 		case c.Headline.Kind == HeadlineObservedCounts && r.fullyObserved() >= MinPriorWindows:
 			change = "Our logs show " + successful + " " + strings.ToLower(span[:1]) + span[1:] + ", all for operations seen at this time before."
 		case r.fullyObserved() < MinPriorWindows:
 			change = span + ", our logs show " + what + ", with only " + days + " to compare."
 		case prior.int() == 0:
-			change = span + ", our logs show " + what + ", and none" + fromIt + " at this time on " + days + "."
+			change = span + ", our logs show " + what + ", and none" + fromIt + " at this time " + c.earlierPeriods(observed) + "."
 		default:
-			change = span + ", our logs show " + what + fmt.Sprintf(", and %d%s at this time on %s.", prior.int(), fromIt, days)
+			change = span + ", our logs show " + what + fmt.Sprintf(", and %d%s at this time %s.", prior.int(), fromIt, c.earlierPeriods(observed))
 		}
 	}
 
@@ -337,7 +352,7 @@ func (c *Case) Briefing() (string, error) {
 	case ActionCheckFocus:
 		next = who + " will check the name of the operation and run the check again."
 	case ActionMoreHistory:
-		next = who + " will export logs from earlier days and run the comparison again."
+		next = who + " will export logs from earlier " + many + " and run the comparison again."
 	case ActionCheckExport:
 		next = who + " will check that the log export covers this time and run the check again."
 	default:
@@ -365,20 +380,50 @@ func identityText(r *reader) string {
 	return text
 }
 
-// linesText is the reader's account of the export's lines.
-func linesText(r *reader) string {
+// linesText is the reader's account of the export's lines, or of the
+// stored completions in a feed snapshot.
+func linesText(r *reader, c *Case) string {
 	v := func(m Metric) int64 { return r.snapshotFact(m).int() }
+	if c.FromFeed {
+		return fmt.Sprintf("%d stored completions in the compared windows: %d accepted, %d conflicting",
+			v(MetricCompletions), v(MetricAccepted), v(MetricConflicts))
+	}
 	return fmt.Sprintf("%d in the export: %d completion lines, %d accepted, %d ignored, %d rejected, %d duplicate, %d conflicting",
 		v(MetricLines), v(MetricCompletions), v(MetricAccepted), v(MetricIgnored), v(MetricRejected),
 		v(MetricDuplicates), v(MetricConflicts))
 }
 
-// comparisonRows are the header and one row per date, oldest first. The
-// headline subset has a column, and so does its operation from any
-// credential when the headline names a credential.
+// periodText names a comparison period, such as "1 hour" or "30 minutes".
+func periodText(p time.Duration) string {
+	switch {
+	case p%DefaultPeriod == 0:
+		return plural(int64(p/DefaultPeriod), "day", "days")
+	case p%time.Hour == 0:
+		return plural(int64(p/time.Hour), "hour", "hours")
+	case p%time.Minute == 0:
+		return plural(int64(p/time.Minute), "minute", "minutes")
+	}
+	return plural(int64(p/time.Second), "second", "seconds")
+}
+
+// comparisonText says what the comparison windows are.
+func (c *Case) comparisonText() string {
+	if c.period() == DefaultPeriod {
+		return "the same clock interval on each date"
+	}
+	return "the same interval in each of the earlier windows, " + periodText(c.period()) + " apart"
+}
+
+// comparisonRows are the header and one row per comparison window, oldest
+// first. The headline subset has a column, and so does its operation from
+// any credential when the headline names a credential.
 func (c *Case) comparisonRows(r *reader) [][]string {
 	refs := c.comparedSubsets()
-	header := append([]string{"Date", "Observations", "Successful"}, refs...)
+	label := "Date"
+	if !c.daily() {
+		label = "Window"
+	}
+	header := append([]string{label, "Observations", "Successful"}, refs...)
 	rows := [][]string{header}
 	cell := func(f Fact) string {
 		switch {
@@ -390,7 +435,7 @@ func (c *Case) comparisonRows(r *reader) [][]string {
 		return fmt.Sprint(f.int())
 	}
 	for k := PriorDays; k >= 0; k-- {
-		date := dateOf(c.Window.Prior(k).From)
+		date := c.windowLabel(c.prior(k))
 		get := func(ref string, m Metric) Fact { return r.prior(ref, m, k) }
 		if k == 0 {
 			date += " (case)"
@@ -398,7 +443,13 @@ func (c *Case) comparisonRows(r *reader) [][]string {
 		}
 		row := []string{date, cell(get(windowSubset, MetricObservations)), cell(get(windowSubset, MetricSuccessful))}
 		for _, ref := range refs {
-			row = append(row, cell(get(ref, MetricSuccessful)))
+			text := cell(get(ref, MetricSuccessful))
+			// A surge subset marks the prior windows that do not set its
+			// threshold.
+			if e, ok := r.has(ref, MetricPriorExceptions, c.prior(k).From); ok && k > 0 && e.int() > 0 {
+				text += " exception"
+			}
+			row = append(row, text)
 		}
 		rows = append(rows, row)
 	}
@@ -520,6 +571,9 @@ func subsetText(c *Case, ref string) string {
 	if s.Selector.Credential != "" {
 		parts = append(parts, "credential "+s.Selector.Credential)
 	}
+	if s.Selector.NoCredential {
+		parts = append(parts, "no credential")
+	}
 	if s.Selector.Tenant != "" {
 		parts = append(parts, "tenant "+s.Selector.Tenant)
 	}
@@ -550,11 +604,12 @@ func jsonWindow(w Interval) *jsonInterval {
 }
 
 type jsonSelector struct {
-	Window     *jsonInterval `json:"window"`
-	Operation  string        `json:"operation,omitempty"`
-	Credential string        `json:"credential_ref,omitempty"`
-	Tenant     string        `json:"tenant_ref,omitempty"`
-	Region     string        `json:"region,omitempty"`
+	Window       *jsonInterval `json:"window"`
+	Operation    string        `json:"operation,omitempty"`
+	Credential   string        `json:"credential_ref,omitempty"`
+	NoCredential bool          `json:"no_credential,omitempty"`
+	Tenant       string        `json:"tenant_ref,omitempty"`
+	Region       string        `json:"region,omitempty"`
 }
 
 type jsonText struct {
@@ -573,6 +628,7 @@ type jsonCase struct {
 		Environment string `json:"environment"`
 	} `json:"scope"`
 	Window          *jsonInterval `json:"window"`
+	PeriodSeconds   int64         `json:"period_seconds"`
 	Focus           *string       `json:"focus"`
 	FocusCredential string        `json:"focus_credential,omitempty"`
 	Identity        struct {
@@ -588,6 +644,7 @@ type jsonCase struct {
 		Novel     bool         `json:"novel"`
 		Text      string       `json:"text"`
 	} `json:"headline"`
+	Unapproved    bool       `json:"unapproved_route,omitempty"`
 	Summary       Summary    `json:"summary"`
 	Findings      []jsonText `json:"findings"`
 	Authorization struct {
@@ -663,6 +720,7 @@ func (c *Case) JSON() ([]byte, error) {
 	j.Case, j.Snapshot = c.ID, c.Snapshot
 	j.Scope.Source, j.Scope.Service, j.Scope.Environment = c.Scope.Source, c.Scope.Service, c.Scope.Environment
 	j.Window = jsonWindow(c.Window)
+	j.PeriodSeconds = periodSeconds(c.period())
 	if c.Focus != "" {
 		focus := c.Focus
 		j.Focus = &focus
@@ -674,6 +732,7 @@ func (c *Case) JSON() ([]byte, error) {
 	j.Headline.Kind, j.Headline.Subset, j.Headline.Novel = c.Headline.Kind, c.Headline.Subset, c.Headline.Novel
 	j.Headline.Operation, j.Headline.Caller = c.Headline.Operation, c.Headline.Caller
 	j.Headline.Text = headlineText(r, c)
+	j.Unapproved = c.Unapproved
 	j.Summary = c.summary(r)
 	j.Findings = []jsonText{}
 	for _, f := range c.Findings {
@@ -712,7 +771,7 @@ func (c *Case) JSON() ([]byte, error) {
 	for _, s := range c.Subsets {
 		j.Subsets = append(j.Subsets, jsonSubset{Ref: s.Ref, Selector: jsonSelector{
 			Window: jsonWindow(s.Selector.Window), Operation: s.Selector.Operation, Credential: s.Selector.Credential,
-			Tenant: s.Selector.Tenant, Region: s.Selector.Region}})
+			NoCredential: s.Selector.NoCredential, Tenant: s.Selector.Tenant, Region: s.Selector.Region}})
 	}
 	j.Breakdown = nonNil(c.Breakdown)
 	j.Unlisted = c.unlisted(r)

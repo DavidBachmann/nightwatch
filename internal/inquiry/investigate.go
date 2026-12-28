@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,8 +23,17 @@ const MaxTenants = 10
 // Question is what the operator asks about one snapshot.
 type Question struct {
 	// Window is the half-open UTC interval to investigate. It may span at
-	// most one day, so it never overlaps its comparison windows.
+	// most one comparison period, so it never overlaps its comparison
+	// windows.
 	Window Interval
+	// Period is how far apart the comparison windows are: zero for
+	// DefaultPeriod, or whole seconds from one minute to MaxPeriod.
+	Period time.Duration
+	// Surge is the volume surge rule. A zero rule never finds a surge.
+	Surge SurgeRule
+	// Lead names one break of the window for the case to lead with, from
+	// Assess. Nil leads with the first break in rank order.
+	Lead *Lead
 	// Focus is an operation the operator names. It leads the headline.
 	Focus string
 	// FocusCredential narrows the focus to one credential on its
@@ -40,17 +50,48 @@ type Question struct {
 	Operator string
 }
 
+// MaxPeriod is the longest comparison period: seven earlier weeks.
+const MaxPeriod = 7 * 24 * time.Hour
+
+// Bounds of a surge rule, so a typo never asks for an impossible surge.
+const (
+	maxSurgeFactor = 1000
+	maxSurgeFloor  = 1_000_000_000
+)
+
+// SurgeRule finds a volume surge: a count in the case window of at least
+// Floor successful completions and at least Factor times the median count
+// of the ordinary prior windows. A zero rule is off.
+type SurgeRule struct {
+	Factor int64
+	Floor  int64
+}
+
+func (r SurgeRule) on() bool { return r.Factor > 0 }
+
 func (q Question) validate() error {
-	w := q.Window
+	w, p, r := q.Window, q.Period, q.Surge
 	switch {
 	case w.From.IsZero() || w.To.IsZero():
 		return errors.New("the window needs a start and an end")
 	case !w.From.Before(w.To):
 		return errors.New("the window must end after it starts")
-	case w.To.Sub(w.From) > 24*time.Hour:
+	case p != 0 && (p < time.Minute || p > MaxPeriod || p%time.Second != 0):
+		return fmt.Errorf("the comparison period must be whole seconds from 1m to %s", MaxPeriod)
+	case (p == 0 || p == DefaultPeriod) && w.To.Sub(w.From) > DefaultPeriod:
 		return errors.New("the window must not be longer than one day")
+	case p != 0 && w.To.Sub(w.From) > p:
+		return errors.New("the window must not be longer than the comparison period")
+	case r.Factor < 0 || r.Factor > maxSurgeFactor:
+		return fmt.Errorf("the surge factor must be between 0 and %d", maxSurgeFactor)
+	case r.on() && (r.Floor < 1 || r.Floor > maxSurgeFloor):
+		return fmt.Errorf("the surge floor must be between 1 and %d", maxSurgeFloor)
+	case !r.on() && r.Floor != 0:
+		return errors.New("a surge floor needs a surge factor")
 	case strings.TrimSpace(q.FocusCredential) != "" && strings.TrimSpace(q.Focus) == "":
 		return errors.New("a focus credential needs a focus operation")
+	case q.Lead != nil && (strings.TrimSpace(q.Focus) != "" || len(q.Rules) > 0):
+		return errors.New("a lead excludes a focus and watch rules")
 	}
 	return nil
 }
@@ -65,13 +106,18 @@ func (s *Store) Investigate(ctx context.Context, snapshot int64, q Question) (*C
 	q.Window = q.Window.utc()
 	q.Focus = strings.TrimSpace(q.Focus)
 	q.FocusCredential = strings.TrimSpace(q.FocusCredential)
+	if q.Period == 0 {
+		q.Period = DefaultPeriod
+	}
 
-	c := &Case{Snapshot: snapshot, Window: q.Window, Focus: q.Focus, FocusCredential: q.FocusCredential, Operator: q.Operator}
+	c := &Case{Snapshot: snapshot, Window: q.Window, Period: q.Period, Surge: q.Surge, Lead: q.Lead, Focus: q.Focus,
+		FocusCredential: q.FocusCredential, Operator: q.Operator}
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
 		sn, err := loadSnapshot(ctx, tx, snapshot)
 		if err != nil {
 			return err
 		}
+		c.FromFeed = sn.info.Feed != nil
 		if c.Scope, err = resolveScope(ctx, tx, snapshot, sn.source, q); err != nil {
 			return err
 		}
@@ -133,11 +179,45 @@ func (s *Store) AddSubset(ctx context.Context, c *Case, sel Selector) (Subset, e
 	return sub, nil
 }
 
+// SubsetMembers returns the members of a case's subset as positions in the
+// slice that Import stored: an observation's position is its seq.
+func (s *Store) SubsetMembers(ctx context.Context, c *Case, ref string) ([]int64, error) {
+	if _, ok := c.subset(ref); !ok {
+		return nil, fmt.Errorf("subset members: case %s has no subset %s", c.ID, ref)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT seq FROM subset_members WHERE case_id = ? AND ref = ? ORDER BY seq`, c.ID, ref)
+	if err != nil {
+		return nil, fmt.Errorf("subset members: %w", err)
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, fmt.Errorf("subset members: %w", err)
+		}
+		out = append(out, seq)
+	}
+	return out, rows.Err()
+}
+
+// PriorCoverage returns, from the case's facts, how many prior windows are
+// fully observed and whether the case window is only partly observed.
+func (c *Case) PriorCoverage() (full int64, partial bool, err error) {
+	r := newReader(c)
+	full = r.fullyObserved()
+	partial = r.fact(windowSubset, MetricObservations).Coverage == CoveragePartial
+	return full, partial, r.err
+}
+
 // storedCase is a case row: what the case was asked.
 type storedCase struct {
 	snapshot        int64
 	scope           Scope
 	start, end      string
+	period          int64 // seconds
+	surge           SurgeRule
+	lead            Lead
 	focus, operator string
 	focusCredential string
 	rules           string
@@ -145,9 +225,14 @@ type storedCase struct {
 
 func loadCase(ctx context.Context, q querier, id string) (storedCase, error) {
 	var sc storedCase
+	var kind string
 	err := q.QueryRowContext(ctx, `SELECT snapshot_id, source, service, environment, window_start, window_end,
-		focus, focus_credential, operator, rules FROM cases WHERE case_id = ?`, id).Scan(&sc.snapshot, &sc.scope.Source,
-		&sc.scope.Service, &sc.scope.Environment, &sc.start, &sc.end, &sc.focus, &sc.focusCredential, &sc.operator, &sc.rules)
+		period_seconds, surge_factor, surge_floor, lead_kind, lead_operation, lead_credential, lead_no_credential, focus,
+		focus_credential, operator, rules FROM cases WHERE case_id = ?`,
+		id).Scan(&sc.snapshot, &sc.scope.Source, &sc.scope.Service, &sc.scope.Environment, &sc.start, &sc.end,
+		&sc.period, &sc.surge.Factor, &sc.surge.Floor, &kind, &sc.lead.Operation, &sc.lead.Credential,
+		&sc.lead.NoCredential, &sc.focus, &sc.focusCredential, &sc.operator, &sc.rules)
+	sc.lead.Kind = HeadlineKind(kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedCase{}, fmt.Errorf("the store has no case %s", id)
 	}
@@ -159,8 +244,19 @@ func loadCase(ctx context.Context, q querier, id string) (storedCase, error) {
 
 func (sc storedCase) matches(c *Case) bool {
 	return sc.snapshot == c.Snapshot && sc.scope == c.Scope && sc.start == dbTime(c.Window.From) &&
-		sc.end == dbTime(c.Window.To) && sc.focus == c.Focus && sc.focusCredential == c.FocusCredential &&
+		sc.end == dbTime(c.Window.To) && sc.period == periodSeconds(c.period()) && sc.surge == c.Surge &&
+		sc.lead == c.lead() && sc.focus == c.Focus && sc.focusCredential == c.FocusCredential &&
 		sc.operator == c.Operator && sc.rules == rulesJSON(c.Rules)
+}
+
+func periodSeconds(p time.Duration) int64 { return int64(p / time.Second) }
+
+// lead is the case's lead, or the zero lead without one.
+func (c *Case) lead() Lead {
+	if c.Lead == nil {
+		return Lead{}
+	}
+	return *c.Lead
 }
 
 func rulesJSON(rules []Rule) string {
@@ -219,7 +315,7 @@ type builder struct {
 	tx  *sql.Tx
 	c   *Case
 	sn  snapshot
-	// cov[0] is the case window and cov[k] the window k dates back.
+	// cov[0] is the case window and cov[k] the window k periods back.
 	cov      [PriorDays + 1]coverage
 	nextFact int
 	cache    map[statsKey]stats
@@ -233,7 +329,7 @@ type statsKey struct {
 
 func (b *builder) observe() error {
 	for k := range b.cov {
-		w := b.c.Window.Prior(k)
+		w := b.c.prior(k)
 		observed, err := windowObserved(b.ctx, b.tx, b.c.Snapshot, b.c.Scope, w)
 		if err != nil {
 			return err
@@ -243,7 +339,7 @@ func (b *builder) observe() error {
 	return nil
 }
 
-// stats returns a subset's stats for the window k dates back: from its
+// stats returns a subset's stats for the window k periods back: from its
 // recorded membership for k = 0, and from its selector otherwise. A window
 // the source did not observe gives zero stats.
 func (b *builder) stats(sub Subset, k int) (stats, error) {
@@ -260,7 +356,7 @@ func (b *builder) stats(sub Subset, k int) (stats, error) {
 	case k == 0:
 		st, err = memberStats(b.ctx, b.tx, c.Snapshot, c.ID, sub.Ref)
 	case b.cov[k].observed:
-		st, err = selectorStats(b.ctx, b.tx, c.Snapshot, c.Scope, sub.Selector.in(c.Window.Prior(k)))
+		st, err = selectorStats(b.ctx, b.tx, c.Snapshot, c.Scope, sub.Selector.in(c.prior(k)))
 	}
 	if err != nil {
 		return stats{}, err
@@ -290,10 +386,15 @@ func (b *builder) build(now time.Time) error {
 		return fmt.Errorf("next case: %w", err)
 	}
 	c.ID = "C" + strconv.Itoa(n+1)
+	lead := c.lead()
 	if _, err := b.tx.ExecContext(b.ctx, `INSERT INTO cases (case_id, snapshot_id, source, service, environment,
-		window_start, window_end, focus, focus_credential, operator, rules, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		window_start, window_end, period_seconds, surge_factor, surge_floor, lead_kind, lead_operation, lead_credential,
+		lead_no_credential, focus, focus_credential, operator, rules, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.Snapshot, c.Scope.Source, c.Scope.Service, c.Scope.Environment,
-		dbTime(c.Window.From), dbTime(c.Window.To), c.Focus, c.FocusCredential, c.Operator, rulesJSON(c.Rules), dbTime(now)); err != nil {
+		dbTime(c.Window.From), dbTime(c.Window.To), periodSeconds(c.period()), c.Surge.Factor, c.Surge.Floor,
+		string(lead.Kind), lead.Operation, lead.Credential, lead.NoCredential,
+		c.Focus, c.FocusCredential, c.Operator, rulesJSON(c.Rules), dbTime(now)); err != nil {
 		return fmt.Errorf("record case: %w", err)
 	}
 	if err := b.observe(); err != nil {
@@ -337,16 +438,32 @@ func (b *builder) build(now time.Time) error {
 		if err := b.facts(head.Ref, headlineMetrics, false); err != nil {
 			return err
 		}
-		if kind == HeadlineFocus {
+		switch kind {
+		case HeadlineFocus:
 			if err := b.operationInSnapshot(head); err != nil {
+				return err
+			}
+		case HeadlineVolumeSurge:
+			if err := b.surgeFacts(head); err != nil {
 				return err
 			}
 		}
 		// A comparison by credential alone would call an operation new when
 		// only its caller is new, so the operation also gets its own subset.
 		// A headline of a whole operation compares its callers too, so a
-		// chosen route never hides a credential that is new on it.
+		// chosen route never hides a credential that is new on it. The
+		// completions without a credential get the operation as a subset of
+		// their own, and no caller.
 		switch {
+		case sel.NoCredential:
+			op, err := b.subset(Selector{Window: c.Window, Operation: sel.Operation})
+			if err != nil {
+				return err
+			}
+			c.Headline.Operation = op.Ref
+			if err := b.facts(op.Ref, breakdownMetrics, false); err != nil {
+				return err
+			}
 		case sel.Credential != "":
 			op, err := b.subset(Selector{Window: c.Window, Operation: sel.Operation})
 			if err != nil {
@@ -381,6 +498,11 @@ func (b *builder) build(now time.Time) error {
 		if err := b.tenants(head); err != nil {
 			return err
 		}
+		st, err := b.stats(head, 0)
+		if err != nil {
+			return err
+		}
+		c.Unapproved = st.unapproved > 0
 	}
 
 	for _, op := range ops {
@@ -406,7 +528,10 @@ func (b *builder) build(now time.Time) error {
 		if err != nil {
 			return err
 		}
-		if st.successes > 0 {
+		// No watch matches a route that the owner has not approved, and no
+		// watch rule selects completions without a credential, so the case
+		// proposes none for either.
+		if st.successes > 0 && !c.Unapproved && !sel.NoCredential {
 			if err := b.spanFacts(head, watchMetrics); err != nil {
 				return err
 			}
@@ -422,13 +547,10 @@ func (b *builder) build(now time.Time) error {
 }
 
 // headline picks what the case leads with: the focus, then an approved
-// watch rule that matched, then the newly observed operation with the most
-// successful completions, then the first operation and named credential,
-// most successful completions first, that the prior windows do not show
-// together. An operation is new only when no credential used it in the
-// observed prior windows. The case claims a new caller only when every
-// earlier success on the operation names a credential and none names this
-// one; otherwise it reports the split.
+// watch rule that matched, then the case's lead, or else the first break
+// of the window in rank order; see windowCounts.breaks. The case claims a
+// new caller only when every earlier success on the operation names a
+// credential and none names this one; otherwise it reports the split.
 func (b *builder) headline(ops []OperationCount) (HeadlineKind, Selector, error) {
 	c := b.c
 	if c.Focus != "" {
@@ -444,29 +566,40 @@ func (b *builder) headline(ops []OperationCount) (HeadlineKind, Selector, error)
 			return HeadlineWatch, sel, nil
 		}
 	}
-	for _, op := range ops {
-		cmp, err := compare(b.ctx, b.tx, c.Snapshot, b.sn, c.Scope, Selector{Window: c.Window, Operation: op.Operation})
-		if err != nil {
-			return "", Selector{}, err
-		}
-		if !cmp.Usable() {
-			break
-		}
-		if cmp.New() {
-			return HeadlineNewOperation, op.Selector(c.Window), nil
-		}
-	}
-	x, err := b.loadCallers()
+	wc, err := b.windowCounts(ops)
 	if err != nil {
 		return "", Selector{}, err
 	}
-	if p, h, ok := x.firstChange(""); ok {
-		if h.newCaller() {
-			return HeadlineNewCaller, p.selector(c.Window), nil
-		}
-		return HeadlineCallerChange, p.selector(c.Window), nil
+	l, ok, err := pickLead(wc.breaks(c.Surge), c.Lead)
+	if err != nil || !ok {
+		return HeadlineObservedCounts, Selector{Window: c.Window}, err
 	}
-	return HeadlineObservedCounts, Selector{Window: c.Window}, nil
+	return l.Kind, l.selector(c.Window), nil
+}
+
+// pickLead returns the lead among the window's breaks, or the first break
+// without one. ok is false when the window has no break.
+func pickLead(breaks []Lead, lead *Lead) (Lead, bool, error) {
+	if lead == nil {
+		if len(breaks) == 0 {
+			return Lead{}, false, nil
+		}
+		return breaks[0], true, nil
+	}
+	if slices.Contains(breaks, *lead) {
+		return *lead, true, nil
+	}
+	return Lead{}, false, fmt.Errorf("the window has no %s break of %s", lead.Kind, leadText(*lead))
+}
+
+func leadText(l Lead) string {
+	switch {
+	case l.NoCredential:
+		return l.Operation + " without a credential"
+	case l.Credential == "":
+		return l.Operation
+	}
+	return l.Operation + " by credential " + l.Credential
 }
 
 // focusSelector is what a focus leads with: the operation and the focus
@@ -527,7 +660,7 @@ func (b *builder) loadCallers() (*callerIndex, error) {
 		if !b.cov[k].partial {
 			x.full++
 		}
-		counts, err := callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.Window.Prior(k))
+		counts, err := callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.prior(k))
 		if err != nil {
 			return nil, err
 		}
@@ -635,7 +768,7 @@ func (b *builder) callerFacts(head, op Subset) error {
 		if err != nil {
 			return err
 		}
-		if err := b.add(head.Ref, m, spanWindow(m, c.Window), v, cov, ids); err != nil {
+		if err := b.add(head.Ref, m, c.span(m), v, cov, ids); err != nil {
 			return err
 		}
 	}
@@ -650,7 +783,7 @@ func (b *builder) callerFacts(head, op Subset) error {
 	}
 	m := MetricFromEarlierCredentials
 	v, cov := earlierMetric(b.cov, x.earlier(op.Selector.Operation, head.Selector.Credential))
-	return b.add(head.Ref, m, spanWindow(m, c.Window), v, cov, now.notUnique == 0)
+	return b.add(head.Ref, m, c.span(m), v, cov, now.notUnique == 0)
 }
 
 // operationInSnapshot records how often the focus operation appears in the
@@ -716,9 +849,10 @@ func (b *builder) subset(sel Selector) (Subset, error) {
 		return Subset{}, fmt.Errorf("record subset %s: %w", ref, err)
 	}
 	if _, err := b.tx.ExecContext(b.ctx, `INSERT INTO subsets (case_id, ref, snapshot_id, window_start, window_end,
-		operation, credential_ref, tenant_ref, region, members) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		operation, credential_ref, no_credential, tenant_ref, region, members) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, ref, c.Snapshot, dbTime(sel.Window.From), dbTime(sel.Window.To),
-		nullable(sel.Operation), nullable(sel.Credential), nullable(sel.Tenant), nullable(sel.Region), s.Members); err != nil {
+		nullable(sel.Operation), nullable(sel.Credential), sel.NoCredential, nullable(sel.Tenant), nullable(sel.Region),
+		s.Members); err != nil {
 		return Subset{}, fmt.Errorf("record subset %s: %w", ref, err)
 	}
 	c.Subsets = append(c.Subsets, s)
@@ -757,7 +891,7 @@ func (b *builder) facts(ref string, metrics []Metric, window bool) error {
 		priorMetrics = []Metric{MetricObservations, MetricSuccessful}
 	}
 	for k := 1; k <= PriorDays; k++ {
-		w := c.Window.Prior(k)
+		w := c.prior(k)
 		pst, err := b.stats(sub, k)
 		if err != nil {
 			return err
@@ -805,7 +939,7 @@ func (b *builder) spanFacts(sub Subset, metrics []Metric) error {
 		if !priorOnly(m) {
 			ids = ids && cur.notUnique == 0
 		}
-		if err := b.add(sub.Ref, m, spanWindow(m, c.Window), v, cov, ids); err != nil {
+		if err := b.add(sub.Ref, m, c.span(m), v, cov, ids); err != nil {
 			return err
 		}
 	}

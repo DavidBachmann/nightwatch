@@ -45,6 +45,9 @@ type FeedStatus struct {
 	LastError string
 
 	Messages, Stored, Duplicates, Conflicts, Ignored, Rejected, FieldRejects, OtherApps, Dropped int64
+	// Excluded counts the ignored completions on a route outside the
+	// binding. They are never stored, so a new route shows only here.
+	Excluded int64
 }
 
 // FeedGap is a period in which a feed may have lost lines.
@@ -65,15 +68,15 @@ type FeedGap struct {
 func (g FeedGap) Open() bool { return g.End.IsZero() }
 
 // feedSelect reads feed records. The two subqueries take only this
-// pairing's observations that are no conflict.
+// pairing's live observations that are no conflict.
 const feedSelect = `SELECT f.name, f.fly_app, f.environment, f.binding, f.paired_at, f.connected, f.last_check_at,
 	f.last_message_at, f.first_verified_at,
 	(SELECT MAX(o.received_at) FROM observations o
-		WHERE o.feed = f.name AND o.conflict = 0 AND o.received_at >= f.paired_at),
+		WHERE o.feed = f.name AND o.conflict = 0 AND o.history_id IS NULL AND o.received_at >= f.paired_at),
 	(SELECT MAX(o.completed_at) FROM observations o
-		WHERE o.feed = f.name AND o.conflict = 0 AND o.received_at >= f.paired_at),
+		WHERE o.feed = f.name AND o.conflict = 0 AND o.history_id IS NULL AND o.received_at >= f.paired_at),
 	f.last_field_reject_at, f.last_evidence_ack_at, f.last_error, f.messages, f.stored, f.duplicates, f.conflicts,
-	f.ignored, f.rejected, f.field_rejects, f.other_apps, f.dropped
+	f.ignored, f.rejected, f.field_rejects, f.other_apps, f.dropped, f.excluded
 	FROM feeds f`
 
 // StartFeed records that the collector of a feed starts and returns the
@@ -95,7 +98,7 @@ func (s *Store) StartFeed(ctx context.Context, name, flyApp, environment, bindin
 				connected = 0, last_check_at = NULL, last_message_at = NULL, first_verified_at = NULL,
 				last_field_reject_at = NULL, last_evidence_ack_at = NULL, last_error = '', messages = 0,
 				stored = 0, duplicates = 0,
-				conflicts = 0, ignored = 0, rejected = 0, field_rejects = 0, other_apps = 0, dropped = 0
+				conflicts = 0, ignored = 0, rejected = 0, field_rejects = 0, other_apps = 0, dropped = 0, excluded = 0
 				WHERE name = ?`, flyApp, environment, binding, formatTime(now), name)
 			return err
 		case errors.Is(err, sql.ErrNoRows):
@@ -118,11 +121,11 @@ func (s *Store) SaveFeedStatus(ctx context.Context, st FeedStatus) error {
 	res, err := s.db.ExecContext(ctx, `UPDATE feeds SET connected = ?, last_check_at = ?, last_message_at = ?,
 		first_verified_at = ?, last_field_reject_at = ?, last_evidence_ack_at = ?, last_error = ?, messages = ?,
 		stored = ?, duplicates = ?, conflicts = ?, ignored = ?, rejected = ?, field_rejects = ?, other_apps = ?,
-		dropped = ?
+		dropped = ?, excluded = ?
 		WHERE name = ? AND fly_app = ? AND environment = ? AND binding = ?`,
 		st.Connected, nullTime(st.LastCheckAt), nullTime(st.LastMessageAt), nullTime(st.FirstVerifiedAt),
 		nullTime(st.LastFieldRejectAt), nullTime(st.LastEvidenceAckAt), st.LastError, st.Messages, st.Stored,
-		st.Duplicates, st.Conflicts, st.Ignored, st.Rejected, st.FieldRejects, st.OtherApps, st.Dropped,
+		st.Duplicates, st.Conflicts, st.Ignored, st.Rejected, st.FieldRejects, st.OtherApps, st.Dropped, st.Excluded,
 		st.Name, st.FlyApp, st.Environment, st.Binding)
 	if err != nil {
 		return fmt.Errorf("save feed status: %w", err)
@@ -223,10 +226,11 @@ func (s *Store) FeedGaps(ctx context.Context, feed string, limit int) ([]FeedGap
 }
 
 // CheckObservation reads back the stored observation with o's key and
-// reports whether it holds o's values, is no conflict and was received at
-// or after since. The collector verifies a feed's first request with it
-// and passes the pairing's start as since, so a row stored under an
-// earlier pairing never verifies the current one.
+// reports whether it holds o's values, is no conflict, is live and was
+// received at or after since. The collector verifies a feed's first
+// request with it and passes the pairing's start as since, so a row stored
+// under an earlier pairing, or from a history import, never verifies the
+// current one.
 func (s *Store) CheckObservation(ctx context.Context, feed string, since time.Time, o observe.Observation) (bool, error) {
 	row, err := observationRow(o)
 	if err != nil {
@@ -238,7 +242,7 @@ func (s *Store) CheckObservation(ctx context.Context, feed string, since time.Ti
 		if err != nil {
 			return err
 		}
-		ok = same.found && !same.conflict && same.received >= formatTime(since)
+		ok = same.found && !same.conflict && !same.history && same.received >= formatTime(since)
 		return nil
 	})
 	if err != nil {
@@ -292,7 +296,7 @@ func scanFeed(row rowScanner) (FeedStatus, error) {
 	)
 	err := row.Scan(&st.Name, &st.FlyApp, &st.Environment, &st.Binding, &paired, &st.Connected, &times[0], &times[1],
 		&times[2], &times[3], &times[4], &times[5], &times[6], &st.LastError, &st.Messages, &st.Stored, &st.Duplicates,
-		&st.Conflicts, &st.Ignored, &st.Rejected, &st.FieldRejects, &st.OtherApps, &st.Dropped)
+		&st.Conflicts, &st.Ignored, &st.Rejected, &st.FieldRejects, &st.OtherApps, &st.Dropped, &st.Excluded)
 	if err != nil {
 		return FeedStatus{}, err
 	}

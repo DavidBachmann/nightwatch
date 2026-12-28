@@ -290,7 +290,7 @@ func TestFewPriorWindows(t *testing.T) {
 func TestSkippedWindowIsUnknown(t *testing.T) {
 	t.Parallel()
 	_, c := exampleCase(t, "retained", true)
-	oldest := c.Window.Prior(PriorDays)
+	oldest := c.prior(PriorDays)
 	for _, m := range []Metric{MetricObservations, MetricSuccessful} {
 		f := factOf(t, c, windowSubset, m, oldest)
 		if f.Value != nil || f.Coverage != CoverageNotObserved {
@@ -437,7 +437,7 @@ func TestAddSubset(t *testing.T) {
 	if len(stale.Subsets) != len(c.Subsets)-1 || len(stale.Facts) != len(c.Facts)-len(headlineMetrics)-PriorDays-1 {
 		t.Errorf("a refused subset changed the case: %d subsets, %d facts", len(stale.Subsets), len(stale.Facts))
 	}
-	if _, err := s.AddSubset(ctx, c, Selector{Window: c.Window.Prior(1), Operation: k.changed}); err == nil {
+	if _, err := s.AddSubset(ctx, c, Selector{Window: c.prior(1), Operation: k.changed}); err == nil {
 		t.Error("added a subset with another window")
 	}
 }
@@ -544,7 +544,7 @@ func TestQueries(t *testing.T) {
 	if !slices.Equal(ops, want) {
 		t.Errorf("operations = %+v", ops)
 	}
-	cmp, err := s.Compare(ctx, c.Snapshot, c.Scope, ops[1].Selector(local))
+	cmp, err := s.Compare(ctx, c.Snapshot, c.Scope, ops[1].Selector(local), 0)
 	if err != nil {
 		t.Fatal(err)
 	}

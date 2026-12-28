@@ -50,6 +50,7 @@ var (
 //	POST /v1/watches/{id}/mode
 //	POST /v1/watches/{id}/disconnection
 //	GET  /v1/coverage
+//	POST /v1/feeds/{name}/history
 //	GET  /cases
 //	GET  /cases/{id}
 //
@@ -74,6 +75,7 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux.HandleFunc("/v1/watches/{id}/release", w.requireBearer(http.MethodPost, w.handleWatchRelease))
 	mux.HandleFunc("/v1/watches/{id}/disconnection", w.requireBearer(http.MethodPost, w.handleDisconnectWatch))
 	mux.HandleFunc("/v1/coverage", w.requireBearer(http.MethodGet, w.handleCoverage))
+	mux.HandleFunc("/v1/feeds/{name}/history", w.requireBearer(http.MethodPost, w.handleImportHistory))
 	mux.HandleFunc("/cases", w.requireBasic(w.handleCasesPage))
 	mux.HandleFunc("/cases/{id}", w.requireBasic(w.handleCasePage))
 	return mux
@@ -180,9 +182,18 @@ func (w *Watchman) incidentList(r *http.Request) ([]IncidentSummary, error) {
 		w.log.Error("read incidents", "err", err)
 		return nil, err
 	}
+	baselines, err := w.store.BaselineSummaries(r.Context())
+	if err != nil {
+		w.log.Error("read baseline summaries", "err", err)
+		return nil, err
+	}
 	list := make([]IncidentSummary, 0, len(incs))
 	for _, inc := range slices.Backward(incs) {
-		list = append(list, summarize(inc))
+		s := summarize(inc)
+		if sum, ok := baselines[inc.ID]; ok && inc.Baseline() {
+			summarizeBaseline(&s, inc, sum)
+		}
+		list = append(list, s)
 	}
 	return list, nil
 }

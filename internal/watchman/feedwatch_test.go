@@ -138,6 +138,7 @@ func startLiveFeed(t *testing.T, srv *natstest.Server, store *cases.Store, f con
 	t.Helper()
 	c, err := feed.New(feed.Config{
 		Name: f.Name, FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes, Mapping: f.Mapping,
+		NewRoutes: f.DetectNewRoutes,
 		NATS: feed.NATSOptions{Server: f.ServerURL, User: f.OrgSlug, Password: f.Token,
 			PingInterval: 20 * time.Millisecond, MinBackoff: 5 * time.Millisecond, MaxBackoff: 20 * time.Millisecond},
 		FlushInterval: 10 * time.Millisecond,

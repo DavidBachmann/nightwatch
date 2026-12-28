@@ -131,8 +131,22 @@ type LineDecoder struct {
 	seq     atomic.Uint64
 }
 
+// LiveOptions change what a LineDecoder keeps.
+type LiveOptions struct {
+	// KeepUnapprovedRoutes keeps a completion on a valid route template
+	// outside the bound routes, marked as UnapprovedRoute. See
+	// ReadOptions.KeepUnapprovedRoutes. Off, such a line is counted and
+	// never kept.
+	KeepUnapprovedRoutes bool
+}
+
 // NewLineDecoder returns a decoder for m bound to b. See Bind.
 func NewLineDecoder(m Mapping, b Binding) (*LineDecoder, error) {
+	return NewLineDecoderWith(m, b, LiveOptions{})
+}
+
+// NewLineDecoderWith is NewLineDecoder with options.
+func NewLineDecoderWith(m Mapping, b Binding, o LiveOptions) (*LineDecoder, error) {
 	bound, err := Bind(m, b)
 	if err != nil {
 		return nil, err
@@ -141,7 +155,7 @@ func NewLineDecoder(m Mapping, b Binding) (*LineDecoder, error) {
 	if _, err := rand.Read(id[:]); err != nil {
 		return nil, err
 	}
-	r := newReader(bound, ReadOptions{MaxLineBytes: DefaultMaxLineBytes})
+	r := newReader(bound, ReadOptions{MaxLineBytes: DefaultMaxLineBytes, KeepUnapprovedRoutes: o.KeepUnapprovedRoutes})
 	r.live = true
 	return &LineDecoder{r: r, session: "live:" + hex.EncodeToString(id[:])}, nil
 }
@@ -179,6 +193,8 @@ func (d *LineDecoder) Decode(line []byte) (Observation, Verdict) {
 		return Observation{}, Verdict{Kind: VerdictIgnored, Reason: ReasonOutsideRoutes}
 	case ambiguousRoute:
 		return Observation{}, Verdict{Kind: VerdictIgnored, Reason: ReasonAmbiguousRoute}
+	case unapprovedRoute:
+		o.UnapprovedRoute = true
 	}
 	if !d.r.unique || o.RequestID == "" {
 		o.IDScope = d.session + ":" + strconv.FormatUint(n, 10)

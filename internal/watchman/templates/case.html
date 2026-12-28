@@ -35,7 +35,15 @@
 <dt>Matches</dt><dd>{{watchMatches .}}</dd>
 </dl>
 {{end}}
-{{with .Report}}<h2>Report</h2>
+{{with .Baseline}}<h2>Baseline</h2>
+<dl>
+<dt>Break</dt><dd>{{breakText .}}</dd>
+<dt>Windows</dt><dd>{{breakWindows .}}</dd>
+<dt>Members</dt><dd>{{.Members}}</dd>
+</dl>
+<h3>{{caseLabel .}}</h3>
+<pre>{{.Text}}</pre>
+{{end}}{{with .Report}}<h2>Report</h2>
 <p>{{clip .Summary}}</p>
 <p class="muted">Assessment {{.Assessment}}{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. Attribution: {{.Attribution.MatchedRequests}} requests matched approved jobs, {{.Attribution.UnmatchedRequests}} did not, scheduler coverage {{.Attribution.Coverage}}. Written by: {{.Source}}.</p>
 {{if $.Confidence}}<p class="muted">Confidence: {{confidenceNote}} {{join $.ConfidenceReasons " "}}</p>

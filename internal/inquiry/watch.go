@@ -106,6 +106,9 @@ func noWatchReason(r *reader, c *Case) string {
 	switch {
 	case !n.known():
 		return "The source has no observations in the window."
+	case c.Unapproved:
+		return "The operation is on a route that the owner has not approved, so no watch can match it. " +
+			"Approve the route with nightwatch pair-feed first."
 	case head == windowSubset && r.fullyObserved() >= MinPriorWindows:
 		return "No operation in the window is new, so no single operation leads this case."
 	case head == windowSubset:

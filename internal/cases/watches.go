@@ -1124,7 +1124,10 @@ func (s *Store) PreviewWatch(ctx context.Context, rule detect.Watch) (WatchPrevi
 		return WatchPreview{}, fmt.Errorf("find an equal watch: %w", err)
 	}
 
+	// A watch never matches history or an unapproved route, so neither
+	// counts here.
 	rows, err := tx.QueryContext(ctx, `SELECT source, service, environment, COUNT(*) FROM observations
+		WHERE history_id IS NULL AND unapproved = 0
 		GROUP BY source, service, environment ORDER BY COUNT(*) DESC, source, service, environment LIMIT ?`, maxPreviewRows)
 	if err != nil {
 		return WatchPreview{}, fmt.Errorf("query scopes: %w", err)
@@ -1143,7 +1146,7 @@ func (s *Store) PreviewWatch(ctx context.Context, rule detect.Watch) (WatchPrevi
 	}
 
 	if rows, err = tx.QueryContext(ctx, `SELECT operation, COUNT(*) FROM observations
-		WHERE source = ? AND service = ? AND environment = ?
+		WHERE source = ? AND service = ? AND environment = ? AND history_id IS NULL AND unapproved = 0
 		GROUP BY operation ORDER BY COUNT(*) DESC, operation`,
 		rule.Source, rule.Service, rule.Environment); err != nil {
 		return WatchPreview{}, fmt.Errorf("query operations: %w", err)
@@ -1282,13 +1285,15 @@ func (s *Store) applyWatches(ctx context.Context, tx *sql.Tx, watches []Watch, o
 	inScope := make([]time.Time, len(watches))
 	for _, o := range obs {
 		for i, w := range watches {
-			if o.ID <= w.StartAfter || !w.Rule.InScope(o.Observation) {
+			// A history import gets new IDs, so its rows must never reach
+			// a watch.
+			if o.History || o.ID <= w.StartAfter || !w.Rule.InScope(o.Observation) {
 				continue
 			}
 			if o.Time.After(inScope[i]) {
 				inScope[i] = o.Time
 			}
-			if !o.Conflict && w.Rule.Matches(o.Observation) {
+			if !o.Conflict && !o.UnapprovedRoute && w.Rule.Matches(o.Observation) {
 				matched[i] = append(matched[i], o)
 			}
 		}

@@ -1,6 +1,10 @@
 package inquiry
 
-import "fmt"
+import (
+	"fmt"
+	"slices"
+	"time"
+)
 
 // Metric names what a fact measures. Counts other than observations and the
 // outcome counts are over the successful members of a subset.
@@ -55,6 +59,43 @@ const (
 	MetricFromEarlierCredentials Metric = "from_earlier_credentials"
 )
 
+// Metrics of the volume surge baseline. Only a surge subset records them:
+// the headline of a volume surge, or a pair whose baseline is still
+// learning. A prior window is ordinary for a subset when it is fully
+// observed and none of the subset's successful completions in it is an
+// exception: a completion that an earlier case already holds.
+const (
+	// MetricPriorExceptions counts the subset's successful completions in
+	// one prior window that are exceptions.
+	MetricPriorExceptions Metric = "prior_exceptions"
+	// MetricPriorWindowsOrdinary counts the prior windows that are ordinary
+	// for the subset.
+	MetricPriorWindowsOrdinary Metric = "prior_windows_ordinary"
+	// MetricPriorMedian is the median successful count of the ordinary
+	// prior windows, the lower middle one for an even number. One or two
+	// spikes cannot move it. It has no value while fewer than
+	// MinPriorWindows windows are ordinary.
+	MetricPriorMedian Metric = "prior_median_successful"
+	// MetricSurgeThreshold is the count that a surge must reach: the
+	// factor times the median, and at least the floor. While the baseline
+	// is still learning, it is the floor alone.
+	MetricSurgeThreshold Metric = "surge_threshold"
+	// MetricNoCredential counts the subset's successful completions in the
+	// case window that name no credential.
+	MetricNoCredential Metric = "without_credential"
+)
+
+// Metrics of the volume surge rule. Their facts name a surge subset and no
+// window.
+const (
+	// MetricSurgeFactor is how many times the median the case window must
+	// hold.
+	MetricSurgeFactor Metric = "surge_factor"
+	// MetricSurgeFloor is the fewest successful completions the case window
+	// must hold.
+	MetricSurgeFloor Metric = "surge_floor"
+)
+
 // Metrics of the whole snapshot. Their facts name no subset.
 const (
 	MetricOwnerConfirmedUnique Metric = "owner_confirmed_unique"
@@ -98,6 +139,7 @@ const (
 	UnitWindows         Unit = "windows"
 	UnitPeriods         Unit = "periods"
 	UnitRequestIDs      Unit = "request_ids"
+	UnitTimes           Unit = "times"
 )
 
 var metricUnits = map[Metric]Unit{
@@ -125,6 +167,8 @@ var metricUnits = map[Metric]Unit{
 	MetricSnapshotFirst:        UnitUnixMillis,
 	MetricSnapshotLast:         UnitUnixMillis,
 	MetricNotUniqueRequests:    UnitCompletionLines,
+	MetricSurgeFactor:          UnitTimes,
+	MetricPriorWindowsOrdinary: UnitWindows,
 }
 
 // countMetrics count completions, so their unit follows the identity rule.
@@ -133,7 +177,8 @@ var countMetrics = map[Metric]bool{
 	MetricServerErrors: true, MetricApprovalMatched: true, MetricApprovalUnmatched: true,
 	MetricApprovalUnknown: true, MetricPriorSuccessful: true, MetricMatching: true,
 	MetricOperationInSnapshot: true, MetricPriorOtherCredentials: true, MetricPriorWithoutCredential: true,
-	MetricFromEarlierCredentials: true,
+	MetricFromEarlierCredentials: true, MetricPriorExceptions: true, MetricPriorMedian: true,
+	MetricSurgeThreshold: true, MetricSurgeFloor: true, MetricNoCredential: true,
 }
 
 // unitOf is the unit of a metric. uniqueIDs says whether the owner
@@ -172,6 +217,9 @@ const (
 	// CoverageNoReceipts: no approval evidence was supplied, so every
 	// request counts as unknown.
 	CoverageNoReceipts Coverage = "no_receipts"
+	// CoverageLearning: fewer than MinPriorWindows prior windows are
+	// ordinary, so the surge baseline is still learning.
+	CoverageLearning Coverage = "learning"
 )
 
 // Fact is one number in a case. It binds to the snapshot, a subset, the
@@ -278,19 +326,28 @@ func windowValue(m Metric, st stats, observed bool) (*int64, Coverage, error) {
 	case MetricApprovalUnknown:
 		n := st.successes
 		return &n, CoverageNoReceipts, nil
+	case MetricPriorExceptions:
+		return v(st.exceptions)
+	case MetricNoCredential:
+		return v(st.noCredential)
 	}
 	return nil, "", fmt.Errorf("metric %s is not a window metric", m)
 }
 
-// window is one comparison window's coverage and its successful count for
-// a selector.
+// window is one comparison window's coverage, its successful count for a
+// selector, and how many of those are exceptions.
 type window struct {
 	coverage
 	successful int64
+	exceptions int64
 }
 
+// ordinary reports whether the window can set a surge baseline: it is fully
+// observed, and no earlier case holds any of its successful completions.
+func (w window) ordinary() bool { return w.observed && !w.partial && w.exceptions == 0 }
+
 // spanMetric derives a metric over the comparison windows. priors are the
-// prior windows, one date back first.
+// prior windows, one period back first.
 func spanMetric(m Metric, current window, priors []window) (*int64, Coverage, error) {
 	var observed, partial, sum, periods, matched, matching int64
 	for _, w := range priors {
@@ -335,11 +392,61 @@ func spanMetric(m Metric, current window, priors []window) (*int64, Coverage, er
 	return nil, "", fmt.Errorf("metric %s is not a span metric", m)
 }
 
-// spanWindow is the interval a span metric covers.
-func spanWindow(m Metric, w Interval) Interval {
-	oldest := w.Prior(PriorDays)
+// surgeBaseline is what the ordinary prior windows set: how many there are,
+// their median and the threshold of rule. learning is true with fewer than
+// MinPriorWindows ordinary windows; the median is then zero and the
+// threshold is the floor alone, so a large count still surges while
+// exceptions or gaps keep the baseline learning.
+func surgeBaseline(rule SurgeRule, priors []window) (ordinary, median, threshold int64, learning bool) {
+	var counts []int64
+	for _, w := range priors {
+		if w.ordinary() {
+			counts = append(counts, w.successful)
+		}
+	}
+	if len(counts) < MinPriorWindows {
+		return int64(len(counts)), 0, rule.Floor, true
+	}
+	slices.Sort(counts)
+	median = counts[(len(counts)-1)/2]
+	return int64(len(counts)), median, max(rule.Floor, rule.Factor*median), false
+}
+
+// surgeMetric derives a surge baseline metric from the prior windows.
+func surgeMetric(m Metric, rule SurgeRule, priors []window) (*int64, Coverage, error) {
+	ordinary, median, threshold, learning := surgeBaseline(rule, priors)
+	switch m {
+	case MetricPriorWindowsOrdinary:
+		return &ordinary, CoverageComplete, nil
+	case MetricPriorMedian:
+		if learning {
+			return nil, CoverageLearning, nil
+		}
+		return &median, CoverageComplete, nil
+	case MetricSurgeThreshold:
+		return &threshold, CoverageComplete, nil
+	}
+	return nil, "", fmt.Errorf("metric %s is not a surge metric", m)
+}
+
+// isSurgeMetric reports whether m is a surge baseline metric over the prior
+// windows.
+func isSurgeMetric(m Metric) bool {
+	return m == MetricPriorWindowsOrdinary || m == MetricPriorMedian || m == MetricSurgeThreshold
+}
+
+// surgeFact reports whether only a surge subset records facts of m.
+func surgeFact(m Metric) bool {
+	return isSurgeMetric(m) || m == MetricPriorExceptions || m == MetricSurgeFactor || m == MetricSurgeFloor ||
+		m == MetricNoCredential
+}
+
+// spanWindow is the interval a span metric covers, with prior windows one
+// period apart.
+func spanWindow(m Metric, w Interval, period time.Duration) Interval {
+	oldest := w.Prior(PriorDays, period)
 	if priorOnly(m) {
-		return Interval{From: oldest.From, To: w.Prior(1).To}
+		return Interval{From: oldest.From, To: w.Prior(1, period).To}
 	}
 	return Interval{From: oldest.From, To: w.To}
 }
@@ -349,7 +456,8 @@ func spanWindow(m Metric, w Interval) Interval {
 func priorOnly(m Metric) bool {
 	switch m {
 	case MetricPriorWindowsObserved, MetricPriorWindowsPartial, MetricPriorSuccessful,
-		MetricPriorOtherCredentials, MetricPriorWithoutCredential:
+		MetricPriorOtherCredentials, MetricPriorWithoutCredential,
+		MetricPriorWindowsOrdinary, MetricPriorMedian, MetricSurgeThreshold:
 		return true
 	}
 	return false
@@ -359,7 +467,7 @@ func isSpanMetric(m Metric) bool {
 	switch m {
 	case MetricPriorWindowsObserved, MetricPriorWindowsPartial, MetricPriorSuccessful, MetricPeriodsObserved,
 		MetricPeriodsWithMatch, MetricMatching, MetricPriorOtherCredentials, MetricPriorWithoutCredential,
-		MetricFromEarlierCredentials:
+		MetricFromEarlierCredentials, MetricPriorWindowsOrdinary, MetricPriorMedian, MetricSurgeThreshold:
 		return true
 	}
 	return false

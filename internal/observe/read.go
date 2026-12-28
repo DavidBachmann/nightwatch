@@ -49,6 +49,11 @@ const (
 type ReadOptions struct {
 	MaxLineBytes int
 	MaxProblems  int
+	// KeepUnapprovedRoutes keeps a completion whose route template is valid
+	// but outside allowed_routes, marked as UnapprovedRoute, when the
+	// template passes the review check for customer values. It applies to a
+	// route template field only; a raw URL never becomes a template.
+	KeepUnapprovedRoutes bool
 }
 
 // Stats accounts for every line. Lines equals the sum of Ignored, Rejected,
@@ -81,6 +86,10 @@ type Stats struct {
 	UnsupportedStatus int `json:"unsupported_status"`
 	// OutsideRoutes counts completions whose route is not an allowed route.
 	OutsideRoutes int `json:"outside_routes"`
+	// UnapprovedRoutes counts the accepted completions that keep a route
+	// outside allowed_routes, marked as UnapprovedRoute. They are part of
+	// Accepted. See ReadOptions.KeepUnapprovedRoutes.
+	UnapprovedRoutes int `json:"unapproved_routes,omitempty"`
 	// AmbiguousRoutes counts raw URLs that match more than one allowed
 	// route.
 	AmbiguousRoutes int `json:"ambiguous_routes"`
@@ -398,6 +407,8 @@ const (
 	unsupportedStatus
 	outsideRoute
 	ambiguousRoute
+	// unapprovedRoute is kept, marked as UnapprovedRoute.
+	unapprovedRoute
 )
 
 func (r *reader) line(n int, data []byte) {
@@ -611,6 +622,9 @@ func (r *reader) finish(importID string) Import {
 		case ambiguousRoute:
 			r.stats.AmbiguousRoutes++
 			continue
+		case unapprovedRoute:
+			o.UnapprovedRoute = true
+			r.stats.UnapprovedRoutes++
 		}
 		obs = append(obs, o)
 		if o.RequestID != "" {
@@ -822,6 +836,9 @@ func (r *reader) routeOf(app map[string]any) (string, disposition, *fault) {
 		return "", keep, &fault{field: "route", path: r.route.path, code: ReasonInvalidField}
 	}
 	if r.allowed != nil && !r.allowed[route] {
+		if r.opts.KeepUnapprovedRoutes && StorableNewRoute(route) {
+			return route, unapprovedRoute, nil
+		}
 		return route, outsideRoute, nil
 	}
 	return route, keep, nil
@@ -992,6 +1009,10 @@ func parseStatus(v any) (int, bool) {
 	n, err := strconv.Atoi(s)
 	return n, err == nil
 }
+
+// OutcomeOf classifies an HTTP status as the reader does. ok is false for a
+// status that the reader never keeps.
+func OutcomeOf(status int) (outcome Outcome, ok bool) { return outcomeOf(status) }
 
 func outcomeOf(status int) (Outcome, bool) {
 	switch {

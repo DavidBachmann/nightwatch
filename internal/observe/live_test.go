@@ -206,10 +206,68 @@ func TestBindPairsAnUneditedSavedMapping(t *testing.T) {
 	if v.Kind != VerdictAccepted || o.Source != kitApp || o.Service != kitApp || o.Environment != "production" || o.CredentialRef != "int_7f3a" {
 		t.Errorf("bound decode = %+v, %+v", o, v)
 	}
+	if o.UnapprovedRoute {
+		t.Errorf("a bound route is marked as unapproved: %+v", o)
+	}
 	usual := kitCompletion(2)
 	usual["route"] = kitUsualRoute
 	if _, v := d.Decode(mustJSON(kitEnvelope(usual))); v.Reason != ReasonOutsideRoutes {
 		t.Errorf("a route outside the binding = %+v", v)
+	}
+}
+
+// By default a live line outside the binding is counted and never kept.
+// With the opt-in, a valid template is kept and marked as unapproved,
+// unless it may hold a customer value.
+func TestLineDecoderUnapprovedRoutes(t *testing.T) {
+	m := kitMapping(t, "fly")
+	plain := liveDecoder(t, m)
+	keep, err := NewLineDecoderWith(m, Binding{FlyApp: kitApp, Environment: "production"}, LiveOptions{KeepUnapprovedRoutes: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		route string
+		keep  bool
+	}{
+		{"/api/v1/admin", true},
+		{"/api/v1/hotels/:hotelId/rooms", true},
+		{"/api/v1/hotels/acme/guests", false},
+		{"/api/v1/customers/globex", false},
+	} {
+		r := kitCompletion(5)
+		r["route"] = tc.route
+		if o, v := plain.Decode(mustJSON(kitEnvelope(r))); v.Reason != ReasonOutsideRoutes || o.Operation != "" {
+			t.Errorf("%s without the opt-in = %+v, %+v; want it counted and never kept", tc.route, o, v)
+		}
+		o, v := keep.Decode(mustJSON(kitEnvelope(r)))
+		switch {
+		case tc.keep && (v.Kind != VerdictAccepted || !o.UnapprovedRoute):
+			t.Errorf("%s = %+v, %+v; want it kept as unapproved", tc.route, o, v)
+		case !tc.keep && (v != Verdict{Kind: VerdictIgnored, Reason: ReasonOutsideRoutes} || o.Operation != ""):
+			t.Errorf("%s = %+v, %+v; want it counted and never kept", tc.route, o, v)
+		}
+	}
+}
+
+// A file read keeps unapproved routes only when asked, as history import
+// does.
+func TestReadKeepsUnapprovedRoutesOnRequest(t *testing.T) {
+	m := kitMapping(t, "fly")
+	r := kitCompletion(5)
+	r["route"] = "/api/v1/admin"
+	line := append(mustJSON(kitEnvelope(r)), '\n')
+	for _, keep := range []bool{false, true} {
+		imp, err := Read(context.Background(), bytes.NewReader(line), m, ReadOptions{KeepUnapprovedRoutes: keep})
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case keep && (len(imp.Observations) != 1 || !imp.Observations[0].UnapprovedRoute || imp.Stats.UnapprovedRoutes != 1):
+			t.Errorf("kept = %+v, stats %+v", imp.Observations, imp.Stats)
+		case !keep && (len(imp.Observations) != 0 || imp.Stats.OutsideRoutes != 1):
+			t.Errorf("without the option = %+v, stats %+v", imp.Observations, imp.Stats)
+		}
 	}
 }
 

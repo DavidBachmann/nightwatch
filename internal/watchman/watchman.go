@@ -98,6 +98,20 @@ type Store interface {
 	FeedGaps(ctx context.Context, feed string, limit int) ([]cases.FeedGap, error)
 	LastPage(ctx context.Context) (cases.PageOutcome, bool, error)
 
+	// Baselines of the paired feeds.
+	StartBaseline(ctx context.Context, feed string, next, now time.Time) (cases.BaselineCursor, error)
+	BaselineCursors(ctx context.Context) ([]cases.BaselineCursor, error)
+	BaselineCount(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool) (int, error)
+	BaselineObservations(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool, limit int) ([]cases.BaselineObservation, error)
+	BaselineCoverage(ctx context.Context, sc cases.BaselineScope, from, to time.Time) (cases.BaselineCoverage, error)
+	BaselineGroupCounts(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool) ([]cases.BaselineGroupCount, int64, error)
+	RecordBaselinePairing(ctx context.Context, feed string, p cases.BaselinePairing) error
+	BaselinePairings(ctx context.Context, feed string) ([]cases.BaselinePairing, error)
+	RecordStaleCheck(ctx context.Context, feed string, since, now time.Time) error
+	RecordBaselineWindow(ctx context.Context, w cases.BaselineWindow, now time.Time) ([]cases.BaselineResult, error)
+	BaselineSummaries(ctx context.Context) (map[int64]cases.BaselineSummary, error)
+	ImportHistory(ctx context.Context, r cases.HistoryRequest, now time.Time) (cases.HistoryImport, error)
+
 	Health(ctx context.Context) (cases.Health, error)
 }
 
@@ -147,6 +161,10 @@ type Deps struct {
 	Tracer       Tracer
 	Clock        Clock
 	Log          *slog.Logger
+	// BaselineUncertain hears of each baseline window that may hold a
+	// break but opened no case. Nil hears nothing. The window and the
+	// count of such windows are in the store either way.
+	BaselineUncertain func(context.Context, BaselineUncertainty)
 }
 
 // Watchman is the always-on rule engine.
@@ -177,8 +195,11 @@ type Watchman struct {
 	// hold, and no Expert runs.
 	rulesOnly      bool
 	triageDeadline time.Duration
-	// feeds are the paired feeds that the coverage view lists.
-	feeds []config.Feed
+	// feeds are the paired feeds that the coverage view lists and the
+	// baseline evaluates.
+	feeds     []config.Feed
+	baseline  baselineSettings
+	uncertain func(context.Context, BaselineUncertainty)
 
 	// uncoveredLogged holds the credentials whose missing baseline this
 	// process has logged. Only the evaluation loop touches it.
@@ -233,21 +254,25 @@ func New(cfg config.Config, d Deps) *Watchman {
 		rulesOnly:       cfg.Notifier.TriageMode == config.TriageModeRulesOnly,
 		triageDeadline:  time.Duration(cfg.Notifier.TriageDeadline),
 		feeds:           cfg.Feeds,
+		baseline:        newBaselineSettings(cfg.Baseline),
+		uncertain:       d.BaselineUncertain,
 		uncoveredLogged: map[detect.CredentialKey]bool{},
 		jobSlots:        make(chan struct{}, maxRunningJobs),
 	}
 }
 
-// Run runs the window evaluation, watch evaluation, delivery and dispatch
-// loops until ctx is done. It first releases the job claims of a previous
-// process and the pages whose triage deadline passed while Watchman was
-// down. It returns after every running job has recorded its outcome.
+// Run runs the window evaluation, watch evaluation, baseline evaluation,
+// delivery and dispatch loops until ctx is done. It first releases the job
+// claims of a previous process and the pages whose triage deadline passed
+// while Watchman was down. It returns after every running job has recorded
+// its outcome.
 func (w *Watchman) Run(ctx context.Context) {
 	w.releaseLeases(ctx)
 	w.releaseHolds(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateWindows) })
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateWatches) })
+	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateBaselines) })
 	wg.Go(func() { runEvery(ctx, w.deliverInterval, w.deliverDue) })
 	wg.Go(func() { runEvery(ctx, w.dispatchInterval, w.dispatchDue) })
 	wg.Go(func() {

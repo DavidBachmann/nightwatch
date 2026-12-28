@@ -18,14 +18,34 @@
 // completion lines, two lines may be one request, and the case lists no
 // request IDs for that scope.
 //
-// A comparison applies a subset's selector to the same clock interval on
-// each of the seven preceding dates. A prior window counts only when the
-// source has observations in it; a window without them is unknown, never
-// zero. A window that holds the export's first or last observation is only
-// partly observed. A novelty claim needs at least three fully observed
-// prior windows, and an operation is new only when no credential used it in
-// them. When no operation is new, the case leads with a credential that
-// the prior windows do not show on a known operation. It compares each
+// A comparison applies a subset's selector to the seven earlier windows,
+// one comparison period apart: by default a day, so the same clock
+// interval on each of the seven preceding dates. A prior window counts
+// only when the source has observations in it; a window without them is
+// unknown, never zero. A window that holds the export's first or last
+// observation is only partly observed. A snapshot of a live feed's store
+// says what the feed observed instead, and a window that its gaps overlap
+// is only partly observed. A novelty claim needs at least three fully
+// observed prior windows, and an operation is new only when no credential
+// used it in them.
+//
+// With a surge rule, a case without a new operation can lead with a volume
+// surge: a credential on an operation that reaches the rule's factor times
+// the median of its ordinary prior windows, and at least the rule's floor.
+// A whole operation surges when its completions outside the surging
+// credentials reach the operation's own threshold, so completions that
+// name no credential, or many new credentials, still surge. A prior window
+// is ordinary when it is fully observed and no earlier case holds any of
+// the subset's completions in it. The median ignores one or two spikes,
+// and an exception never sets the threshold. While fewer than three prior
+// windows are ordinary, the threshold is the floor alone, and the case
+// says that the baseline is still learning. Store.Assess lists every break
+// of a window, and Question.Lead picks the one that a case leads with.
+// AssessCounts applies the same rules to grouped counts from a caller's
+// own store, for a window too large to copy into a snapshot.
+// When no operation is new and nothing surges, the case
+// leads with a credential that the prior windows do not show on a known
+// operation. It compares each
 // named credential on each operation, most successful completions first,
 // so a second credential leads even when the usual one makes most requests
 // on the route. It calls that caller new only when every earlier success on

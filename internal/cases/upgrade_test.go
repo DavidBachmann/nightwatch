@@ -50,6 +50,21 @@ func legacyDatabase(t *testing.T, n int) (string, *sql.DB) {
 	return path, db
 }
 
+// latestVersion is the number of the newest migration.
+func latestVersion(t *testing.T) int {
+	t.Helper()
+	entries, err := fs.ReadDir(migrationFiles, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	number, _, _ := strings.Cut(entries[len(entries)-1].Name(), "_")
+	version, err := strconv.Atoi(number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return version
+}
+
 // addLegacyCase stores case NW-42 and its accepted page with a provider
 // receipt, in the columns that every schema since version 4 has.
 func addLegacyCase(t *testing.T, db *sql.DB) {
@@ -113,8 +128,8 @@ func checkUpgraded(t *testing.T, path, before string, watches int) {
 			t.Fatalf("open %d: %v", open+1, err)
 		}
 		var version int
-		if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != 10 {
-			t.Errorf("open %d: version %d, %v; want 10", open+1, version, err)
+		if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != latestVersion(t) {
+			t.Errorf("open %d: version %d, %v; want %d", open+1, version, err, latestVersion(t))
 		}
 		if after := legacyRows(t, s.db); after != before {
 			t.Errorf("open %d: the case or its receipt changed:\nbefore %s\nafter  %s", open+1, before, after)
@@ -345,7 +360,7 @@ func TestVersionWithoutItsTables(t *testing.T) {
 	db.Close()
 	_, err := Open(ctx, path, demo)
 	if err == nil || !strings.Contains(err.Error(), "missing tables: feeds, feed_gaps") ||
-		!strings.Contains(err.Error(), "schema version 10") {
+		!strings.Contains(err.Error(), fmt.Sprintf("schema version %d", latestVersion(t))) {
 		t.Errorf("open a version 7 database without the feed tables: err = %v", err)
 	}
 }

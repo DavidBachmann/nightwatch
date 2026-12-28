@@ -95,6 +95,39 @@ func runIncidents(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", inc.CaseID, inc.StatusLabel, inc.Severity, inc.Title,
 			inc.IntegrationRef, inc.OpenedAt.UTC().Format("2006-01-02 15:04 UTC"))
 	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	return writeBaselineCases(stdout, list)
+}
+
+// writeBaselineCases lists the break of each baseline case: what broke, its
+// latest window, the comparison period and how many members it holds.
+func writeBaselineCases(w io.Writer, list []watchman.IncidentSummary) error {
+	tw := tabwriter.NewWriter(w, 0, 4, 3, ' ', 0)
+	header := false
+	for _, inc := range list {
+		b := inc.Baseline
+		if b == nil {
+			continue
+		}
+		if !header {
+			fmt.Fprintln(tw, "\nBASELINE CASE\tFEED\tBREAK\tLATEST WINDOW\tPERIOD\tWINDOWS\tMEMBERS")
+			header = true
+		}
+		caller := "any credential"
+		switch {
+		case b.CredentialRef != "":
+			caller = "credential " + b.CredentialRef
+		case b.NoCredential:
+			caller = "completions without a credential"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s of %s on %s\t%s to %s UTC\t%s\t%d\t%d\n", inc.CaseID, b.Feed, b.Kind, caller, b.Operation,
+			b.WindowStart.UTC().Format("2006-01-02 15:04"), b.WindowEnd.UTC().Format("15:04"), b.Period, b.Windows, b.Members)
+	}
+	if header {
+		fmt.Fprintln(tw, "\nnightwatch inspect CASE shows the checked facts of a baseline case. No baseline case pages anyone yet.")
+	}
 	return tw.Flush()
 }
 

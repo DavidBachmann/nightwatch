@@ -127,6 +127,11 @@ func (s *Store) migrate(ctx context.Context) error {
 			_, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", m.version))
 			return err
 		}); err != nil {
+			// A database that another build stamped can lack a table that
+			// this migration changes. The missing tables say more then.
+			if terr := s.checkTables(ctx, latest); terr != nil {
+				return terr
+			}
 			return fmt.Errorf("apply migration %s: %w", m.name, err)
 		}
 	}
@@ -141,6 +146,7 @@ var schemaTables = []string{
 	"incident_windows", "jobs", "job_results", "deliveries", "audit", "observations",
 	"observation_conflicts", "watches", "watch_cursor", "incident_observations", "feeds", "feed_gaps",
 	"scheduler_checks",
+	"history_imports", "history_spans", "baseline_cursor", "baseline_findings", "baseline_pairings",
 }
 
 // checkTables refuses a database that carries the latest version number but
@@ -227,6 +233,7 @@ const (
 	AuditWatchCaseFiles       = "watch.case_files"
 	AuditDeliveryReleased     = "delivery.released"
 	AuditNoticeQueued         = "notice.queued"
+	AuditHistoryImported      = "history.imported"
 )
 
 // actorWatchman is the audit actor for everything Watchman does on its own.

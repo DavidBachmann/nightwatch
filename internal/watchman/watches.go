@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -395,7 +396,7 @@ type OperationView struct {
 
 func (w *Watchman) handlePreviewWatch(rw http.ResponseWriter, r *http.Request) {
 	rule, _, ok := readAddWatch(rw, r)
-	if !ok {
+	if !ok || !w.checkWatchRoute(rw, rule) {
 		return
 	}
 	p, err := w.store.PreviewWatch(r.Context(), rule)
@@ -420,7 +421,7 @@ func (w *Watchman) handlePreviewWatch(rw http.ResponseWriter, r *http.Request) {
 
 func (w *Watchman) handleAddWatch(rw http.ResponseWriter, r *http.Request) {
 	rule, req, ok := readAddWatch(rw, r)
-	if !ok {
+	if !ok || !w.checkWatchRoute(rw, rule) {
 		return
 	}
 	actor := req.Actor
@@ -430,6 +431,26 @@ func (w *Watchman) handleAddWatch(rw http.ResponseWriter, r *http.Request) {
 	}
 	w.log.Info("watch added", "watch_id", wa.WatchID(), "mode", wa.Mode, "route_only", rule.RouteOnly(), "actor", actor)
 	writeJSON(rw, http.StatusCreated, watchView(wa))
+}
+
+// checkWatchRoute refuses a rule on a route that the paired feed of its
+// app and environment did not approve: the feed never stores a completion
+// that could match it. It answers the request itself and returns false
+// then.
+func (w *Watchman) checkWatchRoute(rw http.ResponseWriter, rule detect.Watch) bool {
+	_, route, _ := strings.Cut(rule.Operation, " ")
+	for _, f := range w.feeds {
+		if f.FlyApp != rule.Source || f.Environment != rule.Environment {
+			continue
+		}
+		bound, err := observe.Bind(f.Mapping, observe.Binding{FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes})
+		if err != nil || !slices.Contains(bound.AllowedRoutes, route) {
+			writeError(rw, http.StatusUnprocessableEntity, fmt.Sprintf("the feed %s did not approve the route %s, so no completion can match "+
+				"this watch; approve the route with nightwatch pair-feed first", f.Name, route))
+			return false
+		}
+	}
+	return true
 }
 
 // watchActionRequest is the body of a watch action. Mode is for a mode

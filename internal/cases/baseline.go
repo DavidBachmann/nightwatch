@@ -1,0 +1,812 @@
+package cases
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/detect"
+)
+
+// ErrBaselineMoved means that the feed's baseline cursor is no longer at the
+// window's start: another evaluation recorded the window first.
+var ErrBaselineMoved = errors.New("the baseline cursor moved")
+
+// Reasons why a window opened no case although it may hold a break.
+const (
+	// BaselineVerifyFailed: the window's case failed its check, so its
+	// facts are unchecked.
+	BaselineVerifyFailed = "verify_failed"
+	// BaselineTooManyRows: the window and its prior windows hold more rows
+	// than one evaluation may copy, so Watchman counted them in SQL. Its
+	// cases have no verified case behind them, and it checks no caller.
+	BaselineTooManyRows = "too_many_rows"
+	// BaselineTooManyBreaks: the window holds more breaks than one window
+	// opens cases for, so it dropped some.
+	BaselineTooManyBreaks = "too_many_breaks"
+)
+
+// BaselineLearning is one operation and credential, or one whole operation
+// when the credential is empty, whose surge baseline was still learning in
+// a window.
+type BaselineLearning struct {
+	Operation  string `json:"operation"`
+	Credential string `json:"credential_ref,omitempty"`
+	Ordinary   int64  `json:"ordinary_windows"`
+	Successful int64  `json:"successful"`
+}
+
+// BaselineCursor is where the baseline evaluation of one feed stands. The
+// Last fields describe the last evaluated window; a zero LastStart means
+// none yet. A zero time means never.
+type BaselineCursor struct {
+	Feed string
+	// Next is the start of the next window to evaluate.
+	Next      time.Time
+	StartedAt time.Time
+
+	LastStart time.Time
+	LastKind  string
+	// LastFull and LastOrdinary count the fully observed and the ordinary
+	// prior windows of the last window.
+	LastFull, LastOrdinary int
+	LastPartial            bool
+	// LastReason says why the last window opened no case although it may
+	// hold a break, or is empty.
+	LastReason   string
+	LastLearning []BaselineLearning
+	EvaluatedAt  time.Time
+
+	FailedWindows    int
+	LastFailedAt     time.Time
+	SkippedWindows   int
+	LastSkippedAt    time.Time
+	TruncatedWindows int
+	LastTruncatedAt  time.Time
+	// LastDropped counts the breaks that the last window dropped.
+	LastDropped int
+}
+
+const baselineCursorColumns = `feed, window_end, started_at, last_start, last_kind, last_full, last_ordinary, last_partial,
+	last_reason, last_learning, evaluated_at, failed_windows, last_failed_at, skipped_windows, last_skipped_at,
+	truncated_windows, last_truncated_at, last_dropped`
+
+func scanBaselineCursor(row rowScanner) (BaselineCursor, error) {
+	var (
+		c                                                  BaselineCursor
+		next, started, learning                            string
+		lastStart, evaluated, lastFail, lastSkip, lastTrim sql.NullString
+	)
+	if err := row.Scan(&c.Feed, &next, &started, &lastStart, &c.LastKind, &c.LastFull, &c.LastOrdinary, &c.LastPartial,
+		&c.LastReason, &learning, &evaluated, &c.FailedWindows, &lastFail, &c.SkippedWindows, &lastSkip,
+		&c.TruncatedWindows, &lastTrim, &c.LastDropped); err != nil {
+		return BaselineCursor{}, err
+	}
+	var err error
+	if c.Next, err = parseTime(next); err != nil {
+		return BaselineCursor{}, err
+	}
+	if c.StartedAt, err = parseTime(started); err != nil {
+		return BaselineCursor{}, err
+	}
+	for _, f := range []struct {
+		from sql.NullString
+		to   *time.Time
+	}{{lastStart, &c.LastStart}, {evaluated, &c.EvaluatedAt}, {lastFail, &c.LastFailedAt}, {lastSkip, &c.LastSkippedAt},
+		{lastTrim, &c.LastTruncatedAt}} {
+		if f.from.Valid {
+			if *f.to, err = parseTime(f.from.String); err != nil {
+				return BaselineCursor{}, err
+			}
+		}
+	}
+	if err := json.Unmarshal([]byte(learning), &c.LastLearning); err != nil {
+		return BaselineCursor{}, fmt.Errorf("decode the learning baselines: %w", err)
+	}
+	return c, nil
+}
+
+// StartBaseline returns the feed's baseline cursor. A feed without one
+// starts at next, so the evaluation covers only windows from there on.
+func (s *Store) StartBaseline(ctx context.Context, feed string, next, now time.Time) (BaselineCursor, error) {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO baseline_cursor (feed, window_end, started_at) VALUES (?, ?, ?)
+		ON CONFLICT (feed) DO NOTHING`, feed, formatTime(next), formatTime(now)); err != nil {
+		return BaselineCursor{}, fmt.Errorf("start the baseline of %s: %w", feed, err)
+	}
+	c, err := scanBaselineCursor(s.db.QueryRowContext(ctx, `SELECT `+baselineCursorColumns+` FROM baseline_cursor WHERE feed = ?`, feed))
+	if err != nil {
+		return BaselineCursor{}, fmt.Errorf("read the baseline of %s: %w", feed, err)
+	}
+	return c, nil
+}
+
+// BaselineCursors returns the baseline cursor of every feed that has one.
+func (s *Store) BaselineCursors(ctx context.Context) ([]BaselineCursor, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+baselineCursorColumns+` FROM baseline_cursor ORDER BY feed`)
+	if err != nil {
+		return nil, fmt.Errorf("read baseline cursors: %w", err)
+	}
+	defer rows.Close()
+	var out []BaselineCursor
+	for rows.Next() {
+		c, err := scanBaselineCursor(rows)
+		if err != nil {
+			return nil, fmt.Errorf("read baseline cursors: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// BaselinePairing is one pairing of a feed as the baseline saw it: its
+// binding, its lineage, the routes that it approved, sorted, and when it
+// started. The lineage is the digest of the app, the environment and the
+// mapping, without the routes.
+type BaselinePairing struct {
+	Binding  string
+	Lineage  string
+	Routes   []string
+	PairedAt time.Time
+}
+
+// RecordBaselinePairing records a pairing of the feed once.
+func (s *Store) RecordBaselinePairing(ctx context.Context, feed string, p BaselinePairing) error {
+	routes, err := json.Marshal(p.Routes)
+	if err != nil {
+		return err
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO baseline_pairings (feed, binding, lineage, routes, paired_at)
+		VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, feed, p.Binding, p.Lineage, string(routes), formatTime(p.PairedAt)); err != nil {
+		return fmt.Errorf("record the pairing of %s: %w", feed, err)
+	}
+	return nil
+}
+
+// BaselinePairings returns the recorded pairings of the feed, oldest first.
+func (s *Store) BaselinePairings(ctx context.Context, feed string) ([]BaselinePairing, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT binding, lineage, routes, paired_at FROM baseline_pairings
+		WHERE feed = ? ORDER BY paired_at, binding`, feed)
+	if err != nil {
+		return nil, fmt.Errorf("read the pairings of %s: %w", feed, err)
+	}
+	defer rows.Close()
+	var out []BaselinePairing
+	for rows.Next() {
+		var (
+			p              BaselinePairing
+			routes, paired string
+		)
+		if err := rows.Scan(&p.Binding, &p.Lineage, &routes, &paired); err != nil {
+			return nil, fmt.Errorf("read the pairings of %s: %w", feed, err)
+		}
+		if err := json.Unmarshal([]byte(routes), &p.Routes); err != nil {
+			return nil, fmt.Errorf("decode the routes of a pairing: %w", err)
+		}
+		if p.PairedAt, err = parseTime(paired); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// BaselineScope is what a baseline reads of one feed: its app and
+// environment, the pairings whose rows count, and the routes. A live
+// observation counts when the feed received it from PairedAt on; a zero
+// PairedAt means that no live observation counts. History counts when an
+// import of one of Bindings holds it; Bindings[0] is the current pairing.
+// A nil Routes takes every route. Otherwise an approved observation counts
+// only on one of Routes, and an unapproved one only with Unapproved.
+// Repaired lists when later pairings that the scope spans started: the
+// feed may have missed the time before each of them.
+type BaselineScope struct {
+	Feed, Source, Environment string
+	PairedAt                  time.Time
+	Bindings                  []string
+	Routes                    []string
+	Unapproved                bool
+	Repaired                  []time.Time
+}
+
+// routeSQL is the route template of an observation's operation.
+const routeSQL = `substr(operation, instr(operation, ' ') + 1)`
+
+// where returns the SQL condition and arguments that select the scope's
+// observations that hold no conflict and complete from from up to to.
+// liveOnly leaves out history.
+func (sc BaselineScope) where(from, to time.Time, liveOnly bool) (string, []any) {
+	// No stored time sorts after this, so a pairing that has not started
+	// matches no live row.
+	paired := "9999-12-31T23:59:59.999Z"
+	if !sc.PairedAt.IsZero() {
+		paired = formatTime(sc.PairedAt)
+	}
+	cond := `feed = ? AND source = ? AND environment = ? AND conflict = 0 AND completed_at >= ? AND completed_at < ?`
+	args := []any{sc.Feed, sc.Source, sc.Environment, formatTime(from), formatTime(to)}
+	if sc.Routes != nil {
+		cond += ` AND ((unapproved = 0 AND ` + routeSQL + ` IN (SELECT value FROM json_each(?))) OR (? AND unapproved = 1))`
+		routes, _ := json.Marshal(sc.Routes)
+		args = append(args, string(routes), sc.Unapproved)
+	}
+	cond += ` AND ((history_id IS NULL AND received_at >= ?)`
+	args = append(args, paired)
+	if liveOnly || len(sc.Bindings) == 0 {
+		return cond + `)`, args
+	}
+	bindings, _ := json.Marshal(sc.Bindings)
+	return cond + ` OR history_id IN (SELECT id FROM history_imports WHERE feed = ? AND binding IN (SELECT value FROM json_each(?))))`,
+		append(args, sc.Feed, string(bindings))
+}
+
+// BaselineCount counts the scope's observations that a baseline would read
+// from from up to to, in SQL, so a caller can refuse a window before it
+// copies any row.
+func (s *Store) BaselineCount(ctx context.Context, sc BaselineScope, from, to time.Time, liveOnly bool) (int, error) {
+	cond, args := sc.where(from, to, liveOnly)
+	var n int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM observations WHERE `+cond, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count baseline observations: %w", err)
+	}
+	return n, nil
+}
+
+// inBaselineCaseSQL is true for an observation that a baseline case holds.
+const inBaselineCaseSQL = `EXISTS (SELECT 1 FROM incident_observations io JOIN incidents i ON i.id = io.incident_id
+	WHERE io.observation_id = observations.id AND i.baseline_feed IS NOT NULL)`
+
+// BaselineGroupCount is the successful completions of one operation and
+// credential in a window, and how many of them a baseline case holds. An
+// empty credential counts the completions that name none.
+type BaselineGroupCount struct {
+	Operation, Credential  string
+	Successful, Exceptions int64
+}
+
+// BaselineGroupCounts groups the scope's observations from from up to to
+// by operation and credential, in SQL, without copying a row. observations
+// counts them all, of any outcome.
+func (s *Store) BaselineGroupCounts(ctx context.Context, sc BaselineScope, from, to time.Time, liveOnly bool) (
+	counts []BaselineGroupCount, observations int64, err error) {
+	cond, args := sc.where(from, to, liveOnly)
+	rows, err := s.db.QueryContext(ctx, `SELECT operation, credential_ref, COUNT(*), SUM(outcome = 'success'),
+		SUM(outcome = 'success' AND `+inBaselineCaseSQL+`) FROM observations WHERE `+cond+`
+		GROUP BY operation, credential_ref ORDER BY operation, credential_ref`, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("count baseline groups: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			c BaselineGroupCount
+			n int64
+		)
+		if err := rows.Scan(&c.Operation, &c.Credential, &n, &c.Successful, &c.Exceptions); err != nil {
+			return nil, 0, fmt.Errorf("count baseline groups: %w", err)
+		}
+		observations += n
+		counts = append(counts, c)
+	}
+	return counts, observations, rows.Err()
+}
+
+// BaselineObservation is an observation that a baseline reads.
+type BaselineObservation struct {
+	StoredObservation
+	// InBaselineCase says that a baseline case, open or resolved, holds
+	// the observation.
+	InBaselineCase bool
+}
+
+// BaselineObservations returns at most limit of the scope's observations
+// that complete from from up to to and hold no conflict, in ID order.
+// liveOnly leaves out history.
+func (s *Store) BaselineObservations(ctx context.Context, sc BaselineScope, from, to time.Time, liveOnly bool, limit int) ([]BaselineObservation, error) {
+	cond, args := sc.where(from, to, liveOnly)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+observationColumns+`, `+inBaselineCaseSQL+`
+		FROM observations WHERE `+cond+` ORDER BY id LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("read baseline observations: %w", err)
+	}
+	defer rows.Close()
+	var out []BaselineObservation
+	for rows.Next() {
+		var o BaselineObservation
+		if o.StoredObservation, err = scanObservation(rows, &o.InBaselineCase); err != nil {
+			return nil, fmt.Errorf("read baseline observations: %w", err)
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// Span is a half-open interval of completion times.
+type Span struct {
+	From, To time.Time
+}
+
+// GapRepaired is the reason of a gap before a later pairing that a scope
+// spans: from the last live completion before the pairing started up to
+// its start.
+const GapRepaired = "repaired"
+
+// BaselineCoverage is what the store knows about the coverage of a scope:
+// when its first live observation completed, the stretches of its history
+// that hold lines, and the gaps that overlap the asked period, with a gap
+// before each later pairing.
+type BaselineCoverage struct {
+	// FirstLive is zero when the pairing has no live observation.
+	FirstLive time.Time
+	History   []Span
+	Gaps      []FeedGap
+}
+
+// BaselineCoverage returns the coverage of a feed for the period from from
+// up to to.
+func (s *Store) BaselineCoverage(ctx context.Context, sc BaselineScope, from, to time.Time) (BaselineCoverage, error) {
+	var cov BaselineCoverage
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return cov, fmt.Errorf("begin read: %w", err)
+	}
+	defer tx.Rollback()
+	if !sc.PairedAt.IsZero() {
+		var first sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT MIN(completed_at) FROM observations
+			WHERE feed = ? AND history_id IS NULL AND received_at >= ?`, sc.Feed, formatTime(sc.PairedAt)).Scan(&first); err != nil {
+			return cov, fmt.Errorf("read the first live observation: %w", err)
+		}
+		if first.Valid {
+			if cov.FirstLive, err = parseTime(first.String); err != nil {
+				return cov, err
+			}
+		}
+	}
+	for _, t := range sc.Repaired {
+		var last sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT MAX(completed_at) FROM observations
+			WHERE feed = ? AND history_id IS NULL AND received_at < ?`, sc.Feed, formatTime(t)).Scan(&last); err != nil {
+			return cov, fmt.Errorf("read the last live observation before a pairing: %w", err)
+		}
+		if !last.Valid {
+			continue
+		}
+		g := FeedGap{Feed: sc.Feed, Reason: GapRepaired, End: t}
+		if g.Start, err = parseTime(last.String); err != nil {
+			return cov, err
+		}
+		if g.Start.Before(t) {
+			cov.Gaps = append(cov.Gaps, g)
+		}
+	}
+	bindings, err := json.Marshal(sc.Bindings)
+	if err != nil {
+		return cov, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT p.start_at, p.end_at FROM history_spans p
+		JOIN history_imports h ON h.id = p.import_id
+		WHERE h.feed = ? AND h.binding IN (SELECT value FROM json_each(?)) AND p.start_at < ? AND p.end_at >= ?
+		ORDER BY p.start_at`,
+		sc.Feed, string(bindings), formatTime(to), formatTime(from))
+	if err != nil {
+		return cov, fmt.Errorf("read history spans: %w", err)
+	}
+	for rows.Next() {
+		var a, b string
+		if err := rows.Scan(&a, &b); err != nil {
+			rows.Close()
+			return cov, fmt.Errorf("read history spans: %w", err)
+		}
+		var sp Span
+		if sp.From, err = parseTime(a); err == nil {
+			sp.To, err = parseTime(b)
+		}
+		if err != nil {
+			rows.Close()
+			return cov, err
+		}
+		cov.History = append(cov.History, sp)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return cov, fmt.Errorf("read history spans: %w", err)
+	}
+	gaps, err := tx.QueryContext(ctx, `SELECT id, feed, reason, started_at, ended_at, lost FROM feed_gaps
+		WHERE feed = ? AND started_at < ? AND (ended_at IS NULL OR ended_at > ?) ORDER BY started_at, id`,
+		sc.Feed, formatTime(to), formatTime(from))
+	if err != nil {
+		return cov, fmt.Errorf("read feed gaps: %w", err)
+	}
+	defer gaps.Close()
+	for gaps.Next() {
+		var (
+			g     FeedGap
+			start string
+			end   sql.NullString
+			lost  sql.NullInt64
+		)
+		if err := gaps.Scan(&g.ID, &g.Feed, &g.Reason, &start, &end, &lost); err != nil {
+			return cov, fmt.Errorf("read feed gaps: %w", err)
+		}
+		if g.Start, err = parseTime(start); err != nil {
+			return cov, err
+		}
+		if end.Valid {
+			if g.End, err = parseTime(end.String); err != nil {
+				return cov, err
+			}
+		}
+		if lost.Valid {
+			n := lost.Int64
+			g.Lost = &n
+		}
+		cov.Gaps = append(cov.Gaps, g)
+	}
+	return cov, gaps.Err()
+}
+
+// GapStaleCheck is the reason of a gap for the time in which the feed's
+// subscription check was too old.
+const GapStaleCheck = "stale_check"
+
+// RecordStaleCheck records the time from the feed's last subscription check
+// at since up to now as a closed gap, so the stall still counts as a gap
+// after a later check succeeds. A later call for the same check extends the
+// gap. The gap is closed, so a collector never takes it over.
+func (s *Store) RecordStaleCheck(ctx context.Context, feed string, since, now time.Time) error {
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO feed_gaps (feed, reason, started_at, ended_at)
+			SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM feed_gaps WHERE feed = ? AND reason = ? AND started_at = ?)`,
+			feed, GapStaleCheck, formatTime(since), formatTime(now), feed, GapStaleCheck, formatTime(since)); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE feed_gaps SET ended_at = MAX(ended_at, ?) WHERE feed = ? AND reason = ? AND started_at = ?`,
+			formatTime(now), feed, GapStaleCheck, formatTime(since))
+		return err
+	})
+	if err != nil {
+		return fmt.Errorf("record the stale check of %s: %w", feed, err)
+	}
+	return nil
+}
+
+// BaselineBreak is one break of a window, which opens a baseline case or
+// adds to one.
+type BaselineBreak struct {
+	Signal      detect.Signal
+	Severity    detect.Severity
+	Kind        string
+	Service     string
+	Environment string
+	Operation   string
+	// CredentialRef is empty for a break of a whole operation, or of its
+	// completions that name no credential when NoCredential is set.
+	CredentialRef string
+	NoCredential  bool
+	// Event says that the break is one event, such as a volume surge: only
+	// an open case whose latest window ends between the window's JoinAfter
+	// and its start takes it. Otherwise the break opens a case of its own.
+	Event bool
+	// Members are the IDs of the break's observations, and First and Last
+	// the completion times of the first and last of them. With Select, the
+	// store selects the members itself and sets First and Last.
+	Members     []int64
+	First, Last time.Time
+	Select      *BaselineSelect
+	// CaseJSON and CaseText are the verified case of the break, or, with
+	// Counted, the counts that Watchman took in SQL.
+	CaseJSON json.RawMessage
+	CaseText string
+	Counted  bool
+}
+
+// BaselineSelect selects the members of a break in SQL, so a window too
+// large to copy needs no row in memory: the live observations of the scope
+// in the window, on the operation, of the credential or, with
+// NoCredential, without one, or of any credential when both are empty.
+type BaselineSelect struct {
+	Scope        BaselineScope
+	From, To     time.Time
+	Operation    string
+	Credential   string
+	NoCredential bool
+}
+
+func (sel BaselineSelect) where() (string, []any) {
+	cond, args := sel.Scope.where(sel.From, sel.To, true)
+	cond += ` AND operation = ?`
+	args = append(args, sel.Operation)
+	switch {
+	case sel.Credential != "":
+		cond += ` AND credential_ref = ?`
+		args = append(args, sel.Credential)
+	case sel.NoCredential:
+		cond += ` AND credential_ref = ''`
+	}
+	return cond, args
+}
+
+// BaselineWindow is one evaluated window of a feed.
+type BaselineWindow struct {
+	Feed       string
+	Start, End time.Time
+	Period     time.Duration
+	// JoinAfter is the earliest end of a surge window that a surge of this
+	// window continues.
+	JoinAfter time.Time
+	// Kind is the headline kind of the window's first break, or of its
+	// case when it has none.
+	Kind                     string
+	PriorFull, PriorOrdinary int
+	Partial                  bool
+	// Reason says why the window is impaired: BaselineVerifyFailed or
+	// BaselineTooManyBreaks when it opened fewer cases than it holds
+	// breaks, or BaselineTooManyRows when Watchman counted it in SQL. It
+	// is empty for a checked window.
+	Reason string
+	// Counted says that Watchman counted some of the window in SQL.
+	Counted  bool
+	Learning []BaselineLearning
+	// Dropped counts the breaks that the window holds beyond the cases
+	// that one window opens.
+	Dropped int
+	Breaks  []BaselineBreak
+}
+
+// BaselineResult is what RecordBaselineWindow did with one break.
+type BaselineResult struct {
+	Incident Incident
+	Opened   bool
+	// Added counts the members that the case did not hold yet.
+	Added int
+}
+
+// RecordBaselineWindow records one evaluated window and moves the feed's
+// cursor past it, in one transaction, so a restart neither repeats nor
+// skips a window. Each break opens a baseline case or adds its members and
+// its case to the open case of the same break. A baseline case is detected
+// and waits for triage: it gets no job and no page. The results follow the
+// order of the breaks.
+func (s *Store) RecordBaselineWindow(ctx context.Context, w BaselineWindow, now time.Time) ([]BaselineResult, error) {
+	var results []BaselineResult
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		learning, err := json.Marshal(w.Learning)
+		if err != nil {
+			return err
+		}
+		if w.Learning == nil {
+			learning = []byte("[]")
+		}
+		failed, skipped, truncated := w.Reason == BaselineVerifyFailed, w.Counted, w.Dropped > 0
+		r, err := tx.ExecContext(ctx, `UPDATE baseline_cursor SET window_end = ?, last_start = ?, last_kind = ?, last_full = ?,
+			last_ordinary = ?, last_partial = ?, last_reason = ?, last_learning = ?, evaluated_at = ?,
+			failed_windows = failed_windows + ?, last_failed_at = CASE WHEN ? THEN ? ELSE last_failed_at END,
+			skipped_windows = skipped_windows + ?, last_skipped_at = CASE WHEN ? THEN ? ELSE last_skipped_at END,
+			truncated_windows = truncated_windows + ?, last_truncated_at = CASE WHEN ? THEN ? ELSE last_truncated_at END,
+			last_dropped = ?
+			WHERE feed = ? AND window_end = ?`,
+			formatTime(w.End), formatTime(w.Start), w.Kind, w.PriorFull, w.PriorOrdinary, w.Partial, w.Reason,
+			string(learning), formatTime(now), failed, failed, formatTime(now), skipped, skipped, formatTime(now),
+			truncated, truncated, formatTime(now), w.Dropped, w.Feed, formatTime(w.Start))
+		if err != nil {
+			return fmt.Errorf("move the baseline cursor: %w", err)
+		}
+		if n, _ := r.RowsAffected(); n != 1 {
+			return ErrBaselineMoved
+		}
+		for _, b := range w.Breaks {
+			res, err := s.recordBaselineBreak(ctx, tx, w, b, now)
+			if err != nil {
+				return err
+			}
+			results = append(results, res)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("record the baseline window of %s: %w", w.Feed, err)
+	}
+	return results, nil
+}
+
+func (s *Store) recordBaselineBreak(ctx context.Context, tx *sql.Tx, w BaselineWindow, b BaselineBreak, now time.Time) (BaselineResult, error) {
+	var res BaselineResult
+	if b.Select != nil {
+		cond, args := b.Select.where()
+		var first, last sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT MIN(completed_at), MAX(completed_at) FROM observations WHERE `+cond,
+			args...).Scan(&first, &last); err != nil {
+			return res, fmt.Errorf("select the members of a break: %w", err)
+		}
+		if !first.Valid {
+			return res, errors.New("select the members of a break: the break has no members")
+		}
+		var err error
+		if b.First, err = parseTime(first.String); err == nil {
+			b.Last, err = parseTime(last.String)
+		}
+		if err != nil {
+			return res, err
+		}
+	}
+	query := `SELECT ` + incidentColumns + ` FROM incidents WHERE baseline_feed = ? AND signal = ? AND operation = ?
+		AND credential_ref = ? AND no_credential = ? AND state <> 'resolved'`
+	args := []any{w.Feed, b.Signal, b.Operation, b.CredentialRef, b.NoCredential}
+	if b.Event {
+		query += ` AND EXISTS (SELECT 1 FROM baseline_findings f WHERE f.incident_id = incidents.id
+			AND f.window_end >= ? AND f.window_end <= ?)`
+		args = append(args, formatTime(w.JoinAfter), formatTime(w.Start))
+	}
+	inc, err := scanIncident(tx.QueryRowContext(ctx, query+` ORDER BY id DESC LIMIT 1`, args...))
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		var next int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) + 1 FROM incidents`).Scan(&next); err != nil {
+			return res, fmt.Errorf("allocate incident number: %w", err)
+		}
+		inc.ID, res.Opened = max(next, s.opts.CaseIDStart), true
+		if _, err := tx.ExecContext(ctx, `INSERT INTO incidents (id, service, environment, integration_ref, credential_ref,
+			signal, severity, state, first_seen, last_seen, opened_at, updated_at, baseline_feed, operation, no_credential)
+			VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			inc.ID, b.Service, b.Environment, b.CredentialRef, b.Signal, b.Severity, StateDetected,
+			formatTime(b.First), formatTime(b.Last), formatTime(now), formatTime(now), w.Feed, b.Operation,
+			b.NoCredential); err != nil {
+			return res, fmt.Errorf("insert baseline case: %w", err)
+		}
+		if err := appendAudit(ctx, tx, now, AuditIncidentOpened, CaseID(inc.ID),
+			fmt.Sprintf("%s %s, feed %s, window from %s", b.Severity, b.Signal, w.Feed, formatTime(w.Start))); err != nil {
+			return res, err
+		}
+	case err != nil:
+		return res, fmt.Errorf("find the open baseline case: %w", err)
+	}
+
+	members := len(b.Members)
+	if b.Select != nil {
+		cond, args := b.Select.where()
+		r, err := tx.ExecContext(ctx, `INSERT INTO incident_observations (incident_id, observation_id)
+			SELECT ?, id FROM observations WHERE `+cond+` ON CONFLICT DO NOTHING`, append([]any{inc.ID}, args...)...)
+		if err != nil {
+			return res, fmt.Errorf("link members to case: %w", err)
+		}
+		n, _ := r.RowsAffected()
+		res.Added = int(n)
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM observations WHERE `+cond, args...).Scan(&members); err != nil {
+			return res, fmt.Errorf("count the members of a break: %w", err)
+		}
+	} else {
+		link, err := tx.PrepareContext(ctx, `INSERT INTO incident_observations (incident_id, observation_id) VALUES (?, ?)
+			ON CONFLICT DO NOTHING`)
+		if err != nil {
+			return res, fmt.Errorf("prepare member link: %w", err)
+		}
+		defer link.Close()
+		for _, id := range b.Members {
+			r, err := link.ExecContext(ctx, inc.ID, id)
+			if err != nil {
+				return res, fmt.Errorf("link member to case: %w", err)
+			}
+			if n, _ := r.RowsAffected(); n == 1 {
+				res.Added++
+			}
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO baseline_findings (incident_id, window_start, window_end, period_seconds,
+		kind, partial, counted, members, case_json, case_text, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		inc.ID, formatTime(w.Start), formatTime(w.End), int64(w.Period/time.Second), b.Kind, w.Partial, b.Counted, members,
+		string(b.CaseJSON), b.CaseText, formatTime(now)); err != nil {
+		return res, fmt.Errorf("record the baseline finding: %w", err)
+	}
+	if !res.Opened {
+		if _, err := tx.ExecContext(ctx, `UPDATE incidents SET first_seen = MIN(first_seen, ?), last_seen = MAX(last_seen, ?),
+			version = version + 1, updated_at = ? WHERE id = ?`, formatTime(b.First), formatTime(b.Last), formatTime(now), inc.ID); err != nil {
+			return res, fmt.Errorf("update baseline case %s: %w", CaseID(inc.ID), err)
+		}
+	}
+	if res.Incident, err = incidentByID(ctx, tx, inc.ID); err != nil {
+		return res, err
+	}
+	if !res.Opened {
+		if err := appendAudit(ctx, tx, now, AuditIncidentUpdated, res.Incident.CaseID(),
+			fmt.Sprintf("window from %s added %d members, %d in total, version %d", formatTime(w.Start), res.Added,
+				res.Incident.BaselineMembers, res.Incident.Version)); err != nil {
+			return res, err
+		}
+	}
+	return res, nil
+}
+
+// BaselineFinding is one window that a baseline case holds.
+type BaselineFinding struct {
+	WindowStart, WindowEnd time.Time
+	Period                 time.Duration
+	Kind                   string
+	Partial                bool
+	// Counted says that Watchman counted the window in SQL, so CaseJSON
+	// and CaseText hold counts, not a verified case.
+	Counted    bool
+	Members    int
+	CaseJSON   json.RawMessage
+	CaseText   string
+	RecordedAt time.Time
+}
+
+// BaselineSummary is the latest window of a baseline case, without its
+// case, and how many windows the case holds.
+type BaselineSummary struct {
+	Latest  BaselineFinding
+	Windows int
+}
+
+// BaselineSummaries returns the summary of every baseline case, by incident
+// number.
+func (s *Store) BaselineSummaries(ctx context.Context) (map[int64]BaselineSummary, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT f.incident_id, f.window_start, f.window_end, f.period_seconds, f.kind,
+		f.partial, f.members, f.recorded_at, (SELECT COUNT(*) FROM baseline_findings g WHERE g.incident_id = f.incident_id)
+		FROM baseline_findings f WHERE f.id = (SELECT MAX(g.id) FROM baseline_findings g WHERE g.incident_id = f.incident_id)`)
+	if err != nil {
+		return nil, fmt.Errorf("read baseline summaries: %w", err)
+	}
+	defer rows.Close()
+	out := map[int64]BaselineSummary{}
+	for rows.Next() {
+		var (
+			id                   int64
+			sum                  BaselineSummary
+			f                    = &sum.Latest
+			start, end, recorded string
+			period               int64
+		)
+		if err := rows.Scan(&id, &start, &end, &period, &f.Kind, &f.Partial, &f.Members, &recorded, &sum.Windows); err != nil {
+			return nil, fmt.Errorf("read baseline summaries: %w", err)
+		}
+		if f.WindowStart, err = parseTime(start); err != nil {
+			return nil, err
+		}
+		if f.WindowEnd, err = parseTime(end); err != nil {
+			return nil, err
+		}
+		if f.RecordedAt, err = parseTime(recorded); err != nil {
+			return nil, err
+		}
+		f.Period = time.Duration(period) * time.Second
+		out[id] = sum
+	}
+	return out, rows.Err()
+}
+
+func baselineFindings(ctx context.Context, q querier, incidentID int64) ([]BaselineFinding, error) {
+	rows, err := q.QueryContext(ctx, `SELECT window_start, window_end, period_seconds, kind, partial, counted, members,
+		case_json, case_text, recorded_at FROM baseline_findings WHERE incident_id = ? ORDER BY window_start`, incidentID)
+	if err != nil {
+		return nil, fmt.Errorf("read baseline findings: %w", err)
+	}
+	defer rows.Close()
+	var out []BaselineFinding
+	for rows.Next() {
+		var (
+			f                    BaselineFinding
+			start, end, recorded string
+			period               int64
+			caseJSON             string
+		)
+		if err := rows.Scan(&start, &end, &period, &f.Kind, &f.Partial, &f.Counted, &f.Members, &caseJSON, &f.CaseText,
+			&recorded); err != nil {
+			return nil, fmt.Errorf("read baseline findings: %w", err)
+		}
+		if f.WindowStart, err = parseTime(start); err != nil {
+			return nil, err
+		}
+		if f.WindowEnd, err = parseTime(end); err != nil {
+			return nil, err
+		}
+		if f.RecordedAt, err = parseTime(recorded); err != nil {
+			return nil, err
+		}
+		f.Period, f.CaseJSON = time.Duration(period)*time.Second, json.RawMessage(caseJSON)
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}

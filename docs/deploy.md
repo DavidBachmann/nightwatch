@@ -255,13 +255,77 @@ nightwatch pair-feed -mapping mapping.json -export api.jsonl \
   -mapping-at /data/mapping.json -config deploy/watchman.json
 ```
 
-One preview shows the app, the environment, the route templates from the export and the operations that the feed leaves out. Confirm it in the terminal, or pass `-yes`. Pairing writes the feed into `deploy/watchman.json` and changes nothing else in that file. Setup keeps the entry when it renders the config.
+One preview shows the app, the environment, the route templates from the export and the operations that the feed leaves out. A line on another route is counted and never stored, and `nightwatch coverage` shows the count in its EXCLUDED column. Confirm the preview in the terminal, or pass `-yes`.
+
+To let the baseline see a new operation, add `-detect-new-routes`. The feed then stores a line on another route template, marked as unapproved, when every literal segment of the template is a plain route word. Watches ignore such a line, and Watchman refuses a watch on its route. A template stays on the line, counted and never stored, when one of these holds:
+
+- its first segment is not a version such as `v1`, a prefix such as `api` or a route word such as `health`, as in `/acme/v1/records`;
+- a segment follows a collection word, plural or singular, such as `users`, `customer` or `people`, as in `/v1/user/jondoe`, unless it is a fixed route word such as `me`;
+- a segment holds a dot, a plus or a tilde, as in `/v1/customers/acme.com`, unless it is a file name with a known extension such as `export.csv`;
+- a segment mixes letters and digits, as in `/v1/files/:id/acme42`, unless it is a version.
+
+Placeholders such as `:id` never count as values. The preview marks each left-out operation as "stored as unapproved" or "counted only". The option needs a mapping with a route template field: raw paths never become templates. Pairing writes the feed into `deploy/watchman.json` and changes nothing else in that file. Setup keeps the entry when it renders the config.
 
 Watchman reads the mapping on its own Machine. Copy `mapping.json` to the path in `-mapping-at`, such as the `/data` volume. Watchman refuses to load its config if that file differs from the one you previewed.
 
 The stream password is a read-only token from `fly tokens create readonly personal`. Store it as the Watchman secret `NIGHTWATCH_FLY_LOGS_TOKEN`. The token can read every app in the organization, but Watchman subscribes to the paired app only.
 
 `nightwatch coverage` shows each feed's state, its gaps and the last page. "Waiting for first verified request" lasts until Watchman stores a completion and reads it back. The private evidence check of that request is not built yet. "Receiving requests" means a valid request in the last 10 minutes, and "Connected, activity unverified" means none since then. "Coverage impaired" means a disconnect, a stale subscription check or an open gap. "Watch missing required fields" means that lines arrive without the mapped fields. An empty case list proves nothing while a feed is impaired.
+
+## Compare a feed with its own history
+
+Watchman compares every paired feed with its own history. When a window closes and a short allowance for late lines has passed, Watchman takes the window's live completions. It compares them with the same window one period earlier, two periods earlier and so on, seven times. It checks every number of the comparison, as `nightwatch investigate` does. A break opens a baseline case:
+
+- a new operation is critical, on an approved route or, with `-detect-new-routes`, on an unapproved one;
+- a volume surge is critical;
+- a new caller or a caller change on a familiar operation is moderate.
+
+Each break in a window opens or updates its own case, with its own members. One window can open a surge case and a new-operation case at the same time. One window opens at most 10 cases. A window with more breaks keeps its surges first, then its new operations, then its caller breaks. Coverage then shows the baseline as impaired, with the number of dropped breaks.
+
+A volume surge is one credential on one operation that reaches the threshold. The operation as a whole surges too when the completions outside the surging credentials reach the operation's threshold. So a crawl stays visible when the logs name no credential, or when it spreads over many new credentials. Its case shows how many completions name no credential and never puts them on a known credential. When the operation does not surge as a whole, its completions that name no credential still surge against their own prior windows. So 900 unnamed reads beside a credential that makes 1,000 reads in every window open a case of their own.
+
+The threshold is `surge_factor` times the median of the ordinary prior windows, and at least `surge_floor` completions. A prior window is ordinary when the feed observed all of it and no baseline case holds its completions. A window that a baseline case holds is an exception. The case shows its count, but it does not set the threshold, so one or two spikes never move the median. An exception never counts as ordinary, so a backfill repeated each period keeps its credential learning. While fewer than three prior windows are ordinary, the threshold is `surge_floor` alone. A crawl above the floor therefore opens a case even then.
+
+A baseline case is detected and waits for triage. For now it pages nobody and starts no investigation. A later window with the same break adds its completions to the open case. A volume surge joins an open surge case when that case's latest window ended at most three windows earlier. A later surge opens a case of its own.
+
+A new operation, a new caller and a caller change open a case only when at least three prior windows are fully observed. `nightwatch coverage` counts the ordinary prior windows of the last window and lists each credential and operation whose baseline is still learning. The evaluation starts with the window in which Watchman first sees the feed. After a restart it goes on from the last evaluated window, so it never skips or repeats one.
+
+Missing data never counts as zero. A window is partly observed, and its case says so, when one of these overlaps it:
+
+- a gap of the feed;
+- the time from a subscription check that grew too old up to the time when Watchman saw it fresh again: Watchman keeps that time as a gap;
+- the time before the pairing's first live observation that no history covers;
+- a hole in a history import.
+
+A pairing that keeps the app, the environment and the mapping and only adds routes extends the pairing before it. The routes that were approved already keep their earlier windows, live and history. Each added route counts from the new pairing on, so its earlier windows are not observed, and a new-operation case waits until it has three of its own. Any other change starts the baseline over: after `pair-feed` changes the app, the environment or the mapping, or removes a route, the baseline reads only the live completions of the new pairing and only history imported under it. The windows before it are not observed. They do not count as zero.
+
+Watchman counts the rows of a window and its seven prior windows in SQL before it copies any. Up to `max_rows`, it copies them into a temporary snapshot and checks every case. Over `max_rows`, it takes grouped counts per operation and credential in SQL instead and copies no row. It still opens the surge and new-operation cases, and the store selects their members. These cases hold the counts, and no checked case stands behind them. No caller check runs for such a window. Coverage shows the baseline as impaired, with the reason and the number of such windows. With the defaults, 20,000 rows over eight 10-minute windows is 2,500 completions per window, about 4 requests per second. A busier feed gets counted cases. Raise `max_rows`, or shorten `window`, to keep checked cases. A window whose case fails its check is impaired too, and Watchman counts it. Coverage also warns when the next window starts after the current time, as after a clock jump back.
+
+The `baseline` section of `deploy/watchman.json` holds the settings. These are the defaults:
+
+```json
+"baseline": {"window": "10m", "period": "24h", "allowance": "1m", "surge_factor": 10, "surge_floor": 500, "max_rows": 20000}
+```
+
+- `window` is the length of each compared window, at least `1m`.
+- `period` is how far apart the compared windows are. It must be a whole number of windows and at most `168h`. The demo uses `"window": "5m"` and `"period": "1h"`.
+- `allowance` is how long Watchman waits after a window closes before it compares it.
+- `max_rows` bounds the rows of one evaluation, from 100 to 50000. One evaluation needs about 1.3 KB of memory per row, near 30 MB at the default.
+
+A new feed can get its history at once from a log export of the app. The export stays on your computer. The command reads it with the feed's approved mapping and routes, from the Watchman config and the mapping file:
+
+```sh
+nightwatch history import api-export.jsonl -feed nw-demo \
+  -config deploy/watchman.json -mapping mapping.json -by jon
+```
+
+A preview shows the destination, the period of the export, the completions to send and the lines it leaves out: lines on other routes, rejected lines and lines from other apps. After you confirm, or with `-yes`, it sends only the approved fields of each completion. No raw line, path, header or unmapped field leaves your computer. Watchman checks every completion against the feed's binding again. One import holds at most 100000 completions; split a larger export by date.
+
+Watchman stores only the completions before the pairing's first live observation, or before now when the pairing has none. It refuses an export that overlaps history that the pairing already holds. A stretch of more than one window without a line is a hole in the history, so a quiet night in an export counts as not observed. A completion that an earlier pairing already stored is a hole too. History counts for the baseline only. It never opens a case, never matches a watch and never verifies the feed.
+
+One edge remains. When request IDs are not confirmed unique, a live line that completes before the cutoff but arrives after the import counts twice in its window. Only a line that the stream delays across the import can do that.
+
+`nightwatch incidents` lists each baseline case with its break, its latest window, the period and its members. `nightwatch inspect NW-42` shows the checked case of the latest window, with the raw count of every prior window.
 
 ## Tracing
 

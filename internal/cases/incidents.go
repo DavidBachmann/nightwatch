@@ -14,7 +14,8 @@ import (
 type State string
 
 const (
-	// StateDetected is the state of a watch case. No job runs for it.
+	// StateDetected is the state of a watch case and of a baseline case:
+	// detected and waiting for triage. No job runs for it.
 	StateDetected      State = "detected"
 	StateTriaging      State = "triaging"
 	StateInvestigating State = "investigating"
@@ -32,12 +33,19 @@ const (
 )
 
 // Fingerprint groups the firings that belong to one incident: the credential
-// and the signal family, or the watch for a watch case.
+// and the signal family, the watch for a watch case, or the feed, signal,
+// operation and credential for a baseline case.
 type Fingerprint struct {
 	Key    detect.CredentialKey
 	Signal detect.Signal
 	// WatchID is the watch of a watch case, and 0 for any other case.
 	WatchID int64
+	// BaselineFeed is the feed of a baseline case, and empty for any other
+	// case. Operation is the operation of its break. NoCredential marks a
+	// break of the operation's completions that name no credential.
+	BaselineFeed string
+	Operation    string
+	NoCredential bool
 }
 
 // Incident is a case record. A zero time means the event has not happened.
@@ -65,7 +73,13 @@ type Incident struct {
 	// its first and last match as recorded.
 	WatchMatches    int
 	WatchConflicted int
+	// BaselineMembers counts the observations of a baseline case, from
+	// every window it holds.
+	BaselineMembers int
 }
+
+// Baseline reports whether a baseline evaluation opened the case.
+func (i Incident) Baseline() bool { return i.Fingerprint.BaselineFeed != "" }
 
 // CaseID returns the incident's case ID, such as NW-42.
 func (i Incident) CaseID() string { return CaseID(i.ID) }
@@ -198,7 +212,12 @@ func linkWindow(ctx context.Context, tx *sql.Tx, incidentID, windowID int64) err
 
 const incidentColumns = `id, service, environment, integration_ref, credential_ref, signal, severity, state,
 	version, first_seen, last_seen, opened_at, assessment, acknowledged_at, acknowledged_by, resolved_at, resolved_by,
-	resolution, watch_id, watch_matches, ` + laterConflictedSQL
+	resolution, watch_id, watch_matches, ` + laterConflictedSQL + `, COALESCE(baseline_feed, ''), operation, no_credential, ` +
+	baselineMembersSQL
+
+// baselineMembersSQL counts the observations of a baseline case.
+const baselineMembersSQL = `(CASE WHEN incidents.baseline_feed IS NULL THEN 0 ELSE (SELECT COUNT(*) FROM incident_observations io
+	WHERE io.incident_id = incidents.id) END)`
 
 // laterConflictedSQL counts the matches of a watch case whose observation
 // now holds a conflict. It runs for watch cases only, and conflicts are
@@ -224,7 +243,8 @@ func scanIncident(row scanner) (Incident, error) {
 	if err := row.Scan(&inc.ID, &inc.Fingerprint.Key.Service, &inc.Fingerprint.Key.Environment,
 		&inc.Fingerprint.Key.IntegrationRef, &inc.Fingerprint.Key.CredentialRef, &signal, &sev, &st,
 		&inc.Version, &first, &last, &opened, &inc.Assessment, &acknowledged, &inc.AcknowledgedBy,
-		&resolved, &inc.ResolvedBy, &inc.Resolution, &watch, &recorded, &inc.WatchConflicted); err != nil {
+		&resolved, &inc.ResolvedBy, &inc.Resolution, &watch, &recorded, &inc.WatchConflicted,
+		&inc.Fingerprint.BaselineFeed, &inc.Fingerprint.Operation, &inc.Fingerprint.NoCredential, &inc.BaselineMembers); err != nil {
 		return Incident{}, err
 	}
 	inc.WatchMatches = recorded - inc.WatchConflicted
@@ -257,7 +277,7 @@ func scanIncident(row scanner) (Incident, error) {
 func activeIncident(ctx context.Context, q querier, fp Fingerprint) (Incident, bool, error) {
 	row := q.QueryRowContext(ctx, `SELECT `+incidentColumns+` FROM incidents
 		WHERE service = ? AND environment = ? AND integration_ref = ? AND credential_ref = ? AND signal = ?
-			AND state <> 'resolved' AND watch_id IS NULL`,
+			AND state <> 'resolved' AND watch_id IS NULL AND baseline_feed IS NULL`,
 		fp.Key.Service, fp.Key.Environment, fp.Key.IntegrationRef, fp.Key.CredentialRef, fp.Signal)
 	inc, err := scanIncident(row)
 	if errors.Is(err, sql.ErrNoRows) {

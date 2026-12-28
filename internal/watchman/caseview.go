@@ -134,6 +134,9 @@ type CaseView struct {
 	// RuleComparison is what a fixed rule would have done with Watchman's
 	// own scheduler check. It is null before the check ran.
 	RuleComparison *RuleComparison `json:"rule_comparison"`
+	// Baseline is set for a case that a feed's baseline opened. It is null
+	// for any other case.
+	Baseline *BaselineCaseView `json:"baseline"`
 }
 
 // PageHoldView is the triage hold of a first page. State is held, released
@@ -188,6 +191,47 @@ const (
 		"Its check at the decision waited as long as the decision did."
 	ownCheckLabel = "Watchman's scheduler check"
 )
+
+// BaselineCaseView is the break of a baseline case: the feed, the break, the
+// windows that the case holds and the checked case of the latest window.
+type BaselineCaseView struct {
+	Feed string `json:"feed"`
+	// Kind is the headline kind of the latest window, such as
+	// volume_surge.
+	Kind          string `json:"kind"`
+	Operation     string `json:"operation"`
+	CredentialRef string `json:"credential_ref"`
+	// NoCredential marks a break of the operation's completions that name
+	// no credential.
+	NoCredential bool   `json:"no_credential,omitempty"`
+	Period       string `json:"period"`
+	// Members counts the case's observations over all its windows.
+	Members int                  `json:"members"`
+	Windows []BaselineWindowView `json:"windows"`
+	// Case is the checked case of the latest window as JSON, with every
+	// fact, and Text is the same case in words. With Counted, Watchman
+	// counted the window in SQL because it held too many rows, so both hold
+	// counts and no checked case stands behind them.
+	Case    json.RawMessage `json:"case"`
+	Text    string          `json:"text"`
+	Counted bool            `json:"counted,omitempty"`
+}
+
+// BaselineWindowView is one window that a baseline case holds.
+type BaselineWindowView struct {
+	Start      time.Time `json:"start"`
+	End        time.Time `json:"end"`
+	Kind       string    `json:"kind"`
+	Partial    bool      `json:"partly_observed"`
+	Counted    bool      `json:"counted,omitempty"`
+	Members    int       `json:"members"`
+	RecordedAt time.Time `json:"recorded_at"`
+}
+
+// baselineNextStep is the next step of an open baseline case. No
+// investigation runs for it yet, and it pages nobody.
+const baselineNextStep = "Check the facts of the break against what the app and its callers should do. " +
+	"Resolve the case when you know. Nightwatch pages nobody for it."
 
 // WatchCaseView is the watch of a watch case and the matches that the
 // store counted. FirstMatchAt and LastMatchAt are completion times from
@@ -323,6 +367,23 @@ type IncidentSummary struct {
 	// WatchID and WatchMatches are set for a watch case only.
 	WatchID      string `json:"watch_id,omitempty"`
 	WatchMatches int    `json:"watch_matches,omitempty"`
+	// Baseline is set for a baseline case only.
+	Baseline *BaselineSummary `json:"baseline,omitempty"`
+}
+
+// BaselineSummary is one baseline case in the list: its break, its latest
+// window and how many windows and members it holds.
+type BaselineSummary struct {
+	Feed          string    `json:"feed"`
+	Kind          string    `json:"kind"`
+	Operation     string    `json:"operation"`
+	CredentialRef string    `json:"credential_ref"`
+	NoCredential  bool      `json:"no_credential,omitempty"`
+	WindowStart   time.Time `json:"window_start"`
+	WindowEnd     time.Time `json:"window_end"`
+	Period        string    `json:"period"`
+	Windows       int       `json:"windows"`
+	Members       int       `json:"members"`
 }
 
 func summarize(inc cases.Incident) IncidentSummary {
@@ -351,16 +412,25 @@ func summarize(inc cases.Incident) IncidentSummary {
 	return s
 }
 
+// summarizeBaseline adds the break and the latest window of a baseline
+// case to its list row.
+func summarizeBaseline(s *IncidentSummary, inc cases.Incident, sum cases.BaselineSummary) {
+	f := sum.Latest
+	s.Baseline = &BaselineSummary{Feed: inc.Fingerprint.BaselineFeed, Kind: f.Kind, Operation: inc.Fingerprint.Operation,
+		CredentialRef: inc.Fingerprint.Key.CredentialRef, NoCredential: inc.Fingerprint.NoCredential, WindowStart: f.WindowStart,
+		WindowEnd: f.WindowEnd, Period: f.Period.String(), Windows: sum.Windows, Members: inc.BaselineMembers}
+}
+
 // caseView reads the case and fetches its evidence live. When the evidence
 // service does not answer, the view says so and holds everything else. A
-// watch case has no evidence in the evidence service: its facts are in the
-// store.
+// watch case and a baseline case have no evidence in the evidence service:
+// their facts are in the store.
 func (w *Watchman) caseView(ctx context.Context, id int64) (CaseView, error) {
 	rec, err := w.store.CaseRecord(ctx, id)
 	if err != nil {
 		return CaseView{}, err
 	}
-	if rec.Watch != nil {
+	if rec.Watch != nil || rec.Incident.Baseline() {
 		return buildCaseView(rec, nil, false), nil
 	}
 	rows, err := w.evidence.Evidence(ctx, rec.Incident.CaseID())
@@ -506,7 +576,30 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 			v.DeliveryWarning = deliveryWarning(held, held.DeliveryWarning(), held.HeldPages, held.HeldCaseFiles)
 		}
 	}
+	if inc.Baseline() {
+		v.Baseline = baselineCaseView(inc, rec.Findings)
+		if inc.State != cases.StateResolved {
+			v.NextStep = baselineNextStep
+		}
+	}
 	return v
+}
+
+// baselineCaseView shows the windows of a baseline case and the checked
+// case of the latest one.
+func baselineCaseView(inc cases.Incident, findings []cases.BaselineFinding) *BaselineCaseView {
+	b := &BaselineCaseView{Feed: inc.Fingerprint.BaselineFeed, Operation: inc.Fingerprint.Operation,
+		CredentialRef: inc.Fingerprint.Key.CredentialRef, NoCredential: inc.Fingerprint.NoCredential, Members: inc.BaselineMembers,
+		Windows: []BaselineWindowView{}}
+	for _, f := range findings {
+		b.Windows = append(b.Windows, BaselineWindowView{Start: f.WindowStart, End: f.WindowEnd, Kind: f.Kind,
+			Partial: f.Partial, Counted: f.Counted, Members: f.Members, RecordedAt: f.RecordedAt})
+	}
+	if n := len(findings); n > 0 {
+		last := findings[n-1]
+		b.Kind, b.Period, b.Case, b.Text, b.Counted = last.Kind, last.Period.String(), last.CaseJSON, last.CaseText, last.Counted
+	}
+	return b
 }
 
 // shownAnswer is the part of the investigator's answer that a view may show.
@@ -799,6 +892,14 @@ func title(assessment string, signal detect.Signal) string {
 		return "Integration read surge"
 	case detect.WatchMatch:
 		return "Watch matched"
+	case detect.BaselineNewOperation:
+		return "New operation against the baseline"
+	case detect.BaselineVolumeSurge:
+		return "Volume surge against the baseline"
+	case detect.BaselineNewCaller:
+		return "New caller against the baseline"
+	case detect.BaselineCallerChange:
+		return "Caller change against the baseline"
 	}
 	return "Unusual integration activity"
 }

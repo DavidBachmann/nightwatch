@@ -34,7 +34,7 @@ func TestVerifyRejectsTamperedCase(t *testing.T) {
 			*c.Facts[index(c, head, MetricSuccessful, c.Window)].Value = 48
 		}, "says 48 (complete), the store gives 7"},
 		{"prior count, the other side of the comparison", func(c *Case) {
-			*c.Facts[index(c, head, MetricSuccessful, c.Window.Prior(3))].Value = 5
+			*c.Facts[index(c, head, MetricSuccessful, c.prior(3))].Value = 5
 		}, "the store gives 0"},
 		{"unrecorded records shown as zero", func(c *Case) {
 			f := &c.Facts[index(c, head, MetricDistinctRecords, c.Window)]
@@ -42,7 +42,7 @@ func TestVerifyRejectsTamperedCase(t *testing.T) {
 		}, "the store gives no value (not_recorded)"},
 		{"fact moved to another window", func(c *Case) {
 			i := index(c, head, MetricSuccessful, c.Window)
-			c.Facts[i].Window = c.Window.Prior(8)
+			c.Facts[i].Window = c.prior(8)
 		}, "differs from the stored evidence"},
 		{"fact from another subset", func(c *Case) {
 			c.Facts[index(c, head, MetricSuccessful, c.Window)].Subset = windowSubset
@@ -78,7 +78,7 @@ func TestVerifyRejectsTamperedCase(t *testing.T) {
 			c.Authorization.Unknown = c.Authorization.Matched
 		}, "do not follow from the facts"},
 		{"dropped prior fact", func(c *Case) {
-			i := index(c, head, MetricSuccessful, c.Window.Prior(7))
+			i := index(c, head, MetricSuccessful, c.prior(7))
 			c.Facts = append(c.Facts[:i], c.Facts[i+1:]...)
 		}, fmt.Sprintf("case has %d facts, store %d", len(base.Facts)-1, len(base.Facts))},
 		{"watch widened to every caller", func(c *Case) {

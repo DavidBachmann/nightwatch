@@ -62,7 +62,10 @@ type JobResult struct {
 type CaseRecord struct {
 	Incident Incident
 	// Watch is the watch of a watch case, and nil for any other case.
-	Watch      *Watch
+	Watch *Watch
+	// Findings are the windows of a baseline case, oldest first, and nil
+	// for any other case.
+	Findings   []BaselineFinding
 	Jobs       []JobRecord
 	Deliveries []Delivery
 	// DetectionCheck and DecisionCheck are Watchman's own scheduler checks
@@ -194,6 +197,11 @@ func (s *Store) CaseRecord(ctx context.Context, id int64) (CaseRecord, error) {
 			return CaseRecord{}, err
 		}
 		rec.Watch = &w
+	}
+	if rec.Incident.Baseline() {
+		if rec.Findings, err = baselineFindings(ctx, tx, id); err != nil {
+			return CaseRecord{}, err
+		}
 	}
 	if rec.Jobs, err = jobRecords(ctx, tx, id); err != nil {
 		return CaseRecord{}, err

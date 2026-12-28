@@ -11,12 +11,17 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/observe"
 )
 
-// PriorDays is how many preceding dates a comparison looks at.
+// PriorDays is how many earlier windows a comparison looks at, one
+// comparison period apart.
 const PriorDays = 7
 
 // MinPriorWindows is the fewest observed prior windows that allow a novelty
 // claim. With fewer, a case gives descriptive counts only.
 const MinPriorWindows = 3
+
+// DefaultPeriod is the comparison period of a question that names none: the
+// same clock interval on earlier dates.
+const DefaultPeriod = 24 * time.Hour
 
 // Interval is a half-open UTC interval: it holds From and excludes To.
 type Interval struct {
@@ -24,19 +29,24 @@ type Interval struct {
 	To   time.Time
 }
 
-// Prior is the same clock interval days dates earlier.
-func (i Interval) Prior(days int) Interval {
-	return Interval{From: i.From.AddDate(0, 0, -days), To: i.To.AddDate(0, 0, -days)}
+// Prior is the interval k comparison periods earlier. Times are UTC, so a
+// period of 24 hours gives the same clock interval k dates earlier.
+func (i Interval) Prior(k int, period time.Duration) Interval {
+	d := time.Duration(k) * period
+	return Interval{From: i.From.Add(-d), To: i.To.Add(-d)}
 }
 
-// priors are the comparison windows, one date back first.
-func (i Interval) priors() []Interval {
+// priors are the comparison windows, one period back first.
+func (i Interval) priors(period time.Duration) []Interval {
 	out := make([]Interval, PriorDays)
 	for k := range out {
-		out[k] = i.Prior(k + 1)
+		out[k] = i.Prior(k+1, period)
 	}
 	return out
 }
+
+// overlaps reports whether i and j share an instant.
+func (i Interval) overlaps(j Interval) bool { return i.From.Before(j.To) && j.From.Before(i.To) }
 
 func (i Interval) contains(t time.Time) bool { return !t.Before(i.From) && t.Before(i.To) }
 
@@ -58,8 +68,11 @@ type Selector struct {
 	Window     Interval
 	Operation  string
 	Credential string
-	Tenant     string
-	Region     string
+	// NoCredential selects only the completions that name no credential.
+	// It never goes with a Credential.
+	NoCredential bool
+	Tenant       string
+	Region       string
 }
 
 // in returns the selector's filters applied to another window. A comparison
@@ -71,13 +84,14 @@ func (s Selector) in(w Interval) Selector {
 
 func (s Selector) equal(t Selector) bool {
 	return s.Window.equal(t.Window) && s.Operation == t.Operation && s.Credential == t.Credential &&
-		s.Tenant == t.Tenant && s.Region == t.Region
+		s.NoCredential == t.NoCredential && s.Tenant == t.Tenant && s.Region == t.Region
 }
 
 func (s Selector) matches(o storedObservation) bool {
 	return s.Window.contains(o.time) &&
 		(s.Operation == "" || o.operation == s.Operation) &&
 		(s.Credential == "" || o.credential == s.Credential) &&
+		(!s.NoCredential || o.credential == "") &&
 		(s.Tenant == "" || o.tenant == s.Tenant) &&
 		(s.Region == "" || o.region == s.Region)
 }
@@ -94,6 +108,9 @@ func (s Selector) where(snapshot int64, scope Scope) (string, []any) {
 			cond = append(cond, f.column+" = ?")
 			args = append(args, f.value)
 		}
+	}
+	if s.NoCredential {
+		cond = append(cond, "credential_ref = ''")
 	}
 	return strings.Join(cond, " AND "), args
 }
@@ -118,6 +135,10 @@ type stats struct {
 	noRows, rows              int64
 	notListed, records        int64
 	operations                int64
+	exceptions                int64
+	// unapproved counts members of any outcome on a route that the owner
+	// has not approved.
+	unapproved int64
 
 	first, last time.Time // of the successful members; zero without any
 }
@@ -143,12 +164,14 @@ func queryStats(ctx context.Context, q querier, snapshot int64, cond string, arg
 		COALESCE(SUM(CASE WHEN outcome = 'success' THEN row_count END), 0),
 		COALESCE(SUM(outcome = 'success' AND records_listed = 0), 0),
 		COUNT(DISTINCT CASE WHEN outcome = 'success' THEN operation END),
+		COALESCE(SUM(outcome = 'success' AND exception = 1), 0),
+		COALESCE(SUM(unapproved), 0),
 		MIN(CASE WHEN outcome = 'success' THEN time END),
 		MAX(CASE WHEN outcome = 'success' THEN time END)
 		FROM observations WHERE `+cond, args...).Scan(
 		&st.observations, &st.successes, &st.denied, &st.clientErrors, &st.serverErrors, &st.notUnique,
 		&st.noCredential, &st.credentials, &st.noTenant, &st.tenants,
-		&st.noRows, &st.rows, &st.notListed, &st.operations, &first, &last)
+		&st.noRows, &st.rows, &st.notListed, &st.operations, &st.exceptions, &st.unapproved, &first, &last)
 	if err != nil {
 		return stats{}, fmt.Errorf("query stats: %w", err)
 	}
@@ -279,11 +302,13 @@ func operations(ctx context.Context, q querier, snapshot int64, scope Scope, w I
 }
 
 // callerCount is one credential's successful count on one operation in a
-// window. An empty credential counts the completions that name none.
+// window, and how many of them are exceptions. An empty credential counts
+// the completions that name none.
 type callerCount struct {
 	operation  string
 	credential string
 	successful int64
+	exceptions int64
 }
 
 func (c callerCount) selector(w Interval) Selector {
@@ -295,7 +320,7 @@ func (c callerCount) selector(w Interval) Selector {
 // breaks ties. One grouped query serves any number of credentials.
 func callerCounts(ctx context.Context, q querier, snapshot int64, scope Scope, w Interval) ([]callerCount, error) {
 	cond, args := Selector{Window: w}.where(snapshot, scope)
-	rows, err := q.QueryContext(ctx, `SELECT operation, credential_ref, COUNT(*)
+	rows, err := q.QueryContext(ctx, `SELECT operation, credential_ref, COUNT(*), SUM(exception)
 		FROM observations WHERE outcome = 'success' AND `+cond+`
 		GROUP BY operation, credential_ref ORDER BY COUNT(*) DESC, operation, credential_ref`, args...)
 	if err != nil {
@@ -305,7 +330,7 @@ func callerCounts(ctx context.Context, q querier, snapshot int64, scope Scope, w
 	var out []callerCount
 	for rows.Next() {
 		var c callerCount
-		if err := rows.Scan(&c.operation, &c.credential, &c.successful); err != nil {
+		if err := rows.Scan(&c.operation, &c.credential, &c.successful, &c.exceptions); err != nil {
 			return nil, fmt.Errorf("query callers: %w", err)
 		}
 		out = append(out, c)
@@ -318,7 +343,7 @@ func callerCounts(ctx context.Context, q querier, snapshot int64, scope Scope, w
 
 // PriorWindow is one comparison window. Successful is meaningful only when
 // Observed is true. A partial window holds the snapshot's first or last
-// observation time.
+// observation time, or a gap of a feed snapshot overlaps it.
 type PriorWindow struct {
 	Window     Interval
 	Observed   bool
@@ -326,8 +351,8 @@ type PriorWindow struct {
 	Successful int64
 }
 
-// Comparison applies one selector to the same clock interval on each of the
-// preceding dates.
+// Comparison applies one selector to each of the earlier windows, one
+// comparison period apart.
 type Comparison struct {
 	Current  int64
 	Windows  []PriorWindow
@@ -350,23 +375,27 @@ func (c Comparison) New() bool {
 }
 
 // Compare counts the selector's successful completions in its window and in
-// each of the preceding seven windows.
-func (s *Store) Compare(ctx context.Context, snapshot int64, scope Scope, sel Selector) (Comparison, error) {
+// each of the seven earlier windows, one period apart. A zero period is
+// DefaultPeriod.
+func (s *Store) Compare(ctx context.Context, snapshot int64, scope Scope, sel Selector, period time.Duration) (Comparison, error) {
 	sn, err := s.checkScope(ctx, snapshot, scope)
 	if err != nil {
 		return Comparison{}, err
 	}
+	if period == 0 {
+		period = DefaultPeriod
+	}
 	sel.Window = sel.Window.utc()
-	return compare(ctx, s.db, snapshot, sn, scope, sel)
+	return compare(ctx, s.db, snapshot, sn, scope, sel, period)
 }
 
-func compare(ctx context.Context, q querier, snapshot int64, sn snapshot, scope Scope, sel Selector) (Comparison, error) {
+func compare(ctx context.Context, q querier, snapshot int64, sn snapshot, scope Scope, sel Selector, period time.Duration) (Comparison, error) {
 	cur, err := selectorStats(ctx, q, snapshot, scope, sel)
 	if err != nil {
 		return Comparison{}, err
 	}
 	c := Comparison{Current: cur.successes}
-	for _, w := range sel.Window.priors() {
+	for _, w := range sel.Window.priors(period) {
 		pw := PriorWindow{Window: w}
 		if pw.Observed, err = windowObserved(ctx, q, snapshot, scope, w); err != nil {
 			return Comparison{}, err
@@ -419,4 +448,6 @@ type storedObservation struct {
 	records    []string // nil when the source did not record them
 	requestID  string
 	idScope    string
+	exception  bool
+	unapproved bool
 }

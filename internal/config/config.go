@@ -23,6 +23,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/feed"
 	"github.com/DavidBachmann/nightwatch/internal/grant"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
+	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
@@ -40,6 +41,7 @@ type Config struct {
 	DispatchInterval Duration     `json:"dispatch_interval"`
 	Sources          []Source     `json:"sources"`
 	Feeds            []Feed       `json:"feeds"`
+	Baseline         FeedBaseline `json:"baseline,omitzero"`
 	Baselines        []Baseline   `json:"baselines"`
 	Notifier         Notifier     `json:"notifier"`
 	Investigator     Investigator `json:"investigator"`
@@ -81,6 +83,11 @@ type Feed struct {
 	// AllowedRoutes are the confirmed route templates. Empty takes the
 	// mapping's allowed_routes.
 	AllowedRoutes []string `json:"allowed_routes"`
+	// DetectNewRoutes stores a completion on another valid route template,
+	// marked as unapproved, so the baseline can see a new operation. It is
+	// off by default: such a completion is then counted as excluded and
+	// never stored.
+	DetectNewRoutes bool `json:"detect_new_routes,omitempty"`
 	// ServerURL is the stream's NATS server. It defaults to
 	// feed.DefaultServer.
 	ServerURL string `json:"server_url,omitempty"`
@@ -89,6 +96,71 @@ type Feed struct {
 	// binding.
 	Mapping observe.Mapping `json:"-"`
 }
+
+// FeedBaseline is how Watchman compares each paired feed with its own
+// history, in the "baseline" section. After each closed window and the
+// allowance for late lines, it compares the window with the windows one
+// period, two periods and so on earlier, and opens a case for a break. It
+// is not a Baseline, which fixes the normal activity of one credential.
+type FeedBaseline struct {
+	Window    Duration `json:"window"`
+	Period    Duration `json:"period"`
+	Allowance Duration `json:"allowance"`
+	// A volume surge is at least SurgeFactor times the median of the
+	// ordinary prior windows and at least SurgeFloor completions.
+	SurgeFactor int `json:"surge_factor"`
+	SurgeFloor  int `json:"surge_floor"`
+	// MaxRows bounds the stored completions that one evaluation copies,
+	// over a window and its seven prior windows, so a busy feed never
+	// exhausts Watchman's memory. Watchman counts a window over it in SQL
+	// instead: it opens counted surge and new-operation cases, and
+	// coverage shows the baseline as impaired.
+	MaxRows int `json:"max_rows"`
+}
+
+// Defaults of the baseline section.
+const (
+	DefaultBaselineWindow    = Duration(10 * time.Minute)
+	DefaultBaselinePeriod    = Duration(24 * time.Hour)
+	DefaultBaselineAllowance = Duration(time.Minute)
+	DefaultSurgeFactor       = 10
+	DefaultSurgeFloor        = 500
+	// DefaultBaselineMaxRows keeps one evaluation near 30 MB on a
+	// Watchman Machine with 256 MB. One evaluation needs about 1.3 KB of
+	// memory per row.
+	DefaultBaselineMaxRows = 20_000
+)
+
+// OrDefaults returns b with each zero setting replaced by its default, for
+// a config that did not come from Load.
+func (b FeedBaseline) OrDefaults() FeedBaseline {
+	if b.Window == 0 {
+		b.Window = DefaultBaselineWindow
+	}
+	if b.Period == 0 {
+		b.Period = DefaultBaselinePeriod
+	}
+	if b.SurgeFactor == 0 {
+		b.SurgeFactor = DefaultSurgeFactor
+	}
+	if b.SurgeFloor == 0 {
+		b.SurgeFloor = DefaultSurgeFloor
+	}
+	if b.MaxRows == 0 {
+		b.MaxRows = DefaultBaselineMaxRows
+	}
+	return b
+}
+
+// Bounds of the baseline section.
+const (
+	maxBaselineAllowance = Duration(time.Hour)
+	maxSurgeFactor       = 1000
+	maxSurgeFloor        = 1_000_000_000
+	minBaselineMaxRows   = 100
+	// maxBaselineMaxRows keeps one evaluation near 65 MB.
+	maxBaselineMaxRows = 50_000
+)
 
 // Baseline is the fixed normal activity of one monitored credential.
 type Baseline struct {
@@ -378,6 +450,9 @@ func defaults() Config {
 		EvaluateInterval: Duration(time.Second),
 		DeliverInterval:  Duration(time.Second),
 		DispatchInterval: Duration(time.Second),
+		Baseline: FeedBaseline{Window: DefaultBaselineWindow, Period: DefaultBaselinePeriod,
+			Allowance: DefaultBaselineAllowance, SurgeFactor: DefaultSurgeFactor, SurgeFloor: DefaultSurgeFloor,
+			MaxRows: DefaultBaselineMaxRows},
 		Notifier: Notifier{
 			Destination:    "primary",
 			Timeout:        Duration(30 * time.Second),
@@ -542,6 +617,7 @@ func (c Config) validate() []error {
 	}
 
 	problems = append(problems, c.feedProblems()...)
+	problems = append(problems, c.Baseline.problems()...)
 
 	baselineKeys := map[detect.CredentialKey]bool{}
 	for i, b := range c.Baselines {
@@ -684,6 +760,9 @@ func loadFeedMapping(f Feed) (observe.Mapping, error) {
 	if err != nil {
 		return observe.Mapping{}, fmt.Errorf("mapping_path: %w", err)
 	}
+	if f.DetectNewRoutes && m.Fields.RawURL != "" {
+		return observe.Mapping{}, errors.New("detect_new_routes needs a mapping with a route template field; raw paths never become templates")
+	}
 	if feed.ValidFlyApp(f.FlyApp) && environmentPattern.MatchString(f.Environment) {
 		if _, err := observe.Bind(m, observe.Binding{FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes}); err != nil {
 			return observe.Mapping{}, err
@@ -763,6 +842,36 @@ func (c Config) feedProblems() []error {
 				add("feeds[%d]: the token in %s is also %s; give the stream its own read-only token", i, f.TokenEnv, other)
 			}
 		}
+	}
+	return problems
+}
+
+// problems checks the baseline section. The period must be a whole number
+// of windows, so every prior window is a window that the evaluation also
+// closes.
+func (b FeedBaseline) problems() []error {
+	var problems []error
+	add := func(format string, args ...any) {
+		problems = append(problems, fmt.Errorf(format, args...))
+	}
+	w, p := time.Duration(b.Window), time.Duration(b.Period)
+	switch {
+	case w < time.Minute || w%time.Second != 0:
+		add("baseline.window must be whole seconds and at least 1m")
+	case p < w || p > inquiry.MaxPeriod || p%w != 0:
+		add("baseline.period must be a whole number of windows, from baseline.window to %s", inquiry.MaxPeriod)
+	}
+	if b.Allowance < 0 || b.Allowance > maxBaselineAllowance {
+		add("baseline.allowance must be between 0s and %s", time.Duration(maxBaselineAllowance))
+	}
+	if b.SurgeFactor < 1 || b.SurgeFactor > maxSurgeFactor {
+		add("baseline.surge_factor must be between 1 and %d", maxSurgeFactor)
+	}
+	if b.SurgeFloor < 1 || b.SurgeFloor > maxSurgeFloor {
+		add("baseline.surge_floor must be between 1 and %d", maxSurgeFloor)
+	}
+	if b.MaxRows < minBaselineMaxRows || b.MaxRows > maxBaselineMaxRows {
+		add("baseline.max_rows must be between %d and %d", minBaselineMaxRows, maxBaselineMaxRows)
 	}
 	return problems
 }

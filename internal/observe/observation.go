@@ -56,6 +56,11 @@ type Observation struct {
 	Status    int
 	Outcome   Outcome
 
+	// UnapprovedRoute says that the route template is valid but not one
+	// that the owner approved. Only a reader that keeps such routes sets
+	// it, so that a baseline can see a new operation. Watches ignore it.
+	UnapprovedRoute bool
+
 	// Region is where the Machine that served the request runs. It is not
 	// the edge region unless the source attests to that.
 	Region   string

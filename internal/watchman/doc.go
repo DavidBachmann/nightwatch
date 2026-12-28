@@ -1,7 +1,7 @@
 // Package watchman wires Watchman together: the HTTP intake server, the
-// window evaluation loop, the watch evaluation loop, the delivery loop, the
-// dispatch loop, one collector per paired live feed and the private
-// operator view.
+// window evaluation loop, the watch evaluation loop, the baseline loop, the
+// delivery loop, the dispatch loop, one collector per paired live feed and
+// the private operator view.
 //
 // Intake, evaluation, delivery and dispatch run in separate goroutines and
 // do bounded work per tick, so a slow notifier or investigator never blocks
@@ -21,7 +21,19 @@
 // waits, private, until an operator releases it under a new approval. At
 // start and every 10 minutes Watchman asks the notifier about each
 // approval, so a change shows before any match. Each new paging hold sends
-// one notice with no case data through the primary route.
+// one notice with no case data through the primary route. History and
+// routes that the owner did not approve never match a watch.
+//
+// The baseline loop compares each closed window of every paired feed with
+// the windows one period apart before it. It builds a temporary inquiry
+// snapshot from the stored observations, history included for the prior
+// windows only, and runs the engine and its Verify. A checked break opens
+// or updates a baseline case with its facts and members. A window with
+// more rows than baseline.max_rows is assessed from grouped SQL counts
+// instead, and its cases hold those counts. Routes that a later pairing
+// added count from that pairing on, in a snapshot of their own. The window
+// and the move of the feed's cursor commit together, so a restart neither
+// repeats nor skips a window. A baseline case pages nobody and gets no job.
 //
 // The dispatcher runs each job on the investigator Sprite. For each attempt
 // it registers the signal with the evidence service, mints a case grant,

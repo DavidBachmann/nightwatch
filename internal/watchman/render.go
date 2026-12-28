@@ -44,6 +44,9 @@ var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"pageHold":       PageHoldText,
 	"ruleNote":       func() string { return ruleNote },
 	"deliveryStatus": deliveryStatus,
+	"breakText":      baselineBreakText,
+	"breakWindows":   baselineWindowsText,
+	"caseLabel":      baselineCaseLabel,
 }).ParseFS(templateFiles, "templates/*.html"))
 
 func stamp(t time.Time) string {
@@ -192,6 +195,53 @@ func watchMatchesText(v WatchCaseView) string {
 	return text + fmt.Sprintf(". %d matches later conflicted: the count leaves them out, and the times include them", v.LaterConflicted)
 }
 
+// baselineBreakText says what broke the baseline, such as "volume_surge of
+// credential cred_vendor on GET /v1/records, feed nw-demo".
+func baselineBreakText(b *BaselineCaseView) string {
+	who := "any credential"
+	switch {
+	case b.CredentialRef != "":
+		who = "credential " + b.CredentialRef
+	case b.NoCredential:
+		who = "completions without a credential"
+	}
+	return fmt.Sprintf("%s of %s on %s, feed %s", b.Kind, who, b.Operation, b.Feed)
+}
+
+// baselineCaseLabel heads the case of the latest window.
+func baselineCaseLabel(b *BaselineCaseView) string {
+	if b.Counted {
+		return "Counts of the latest window, taken in SQL because it held too many rows; no checked case stands behind them"
+	}
+	return "Checked case of the latest window"
+}
+
+// baselineWindowsText lists the windows that a baseline case holds.
+func baselineWindowsText(b *BaselineCaseView) string {
+	parts := make([]string, 0, len(b.Windows))
+	for _, w := range b.Windows {
+		text := fmt.Sprintf("%s to %s UTC, %d members", w.Start.UTC().Format("2006-01-02 15:04"), w.End.UTC().Format("15:04"), w.Members)
+		if w.Partial {
+			text += ", partly observed"
+		}
+		parts = append(parts, text)
+	}
+	return fmt.Sprintf("%d, compared with earlier windows %s apart: %s", len(b.Windows), b.Period, strings.Join(parts, "; "))
+}
+
+// caseHeader is the line under a case's title: its severity and signal,
+// and what the signal belongs to.
+func caseHeader(v CaseView, t func(string) string) string {
+	switch {
+	case v.Watch != nil:
+		return fmt.Sprintf("%s %s of watch %s, %s/%s", t(v.Severity), t(v.Signal), t(v.Watch.WatchID), t(v.Service), t(v.Environment))
+	case v.Baseline != nil:
+		return fmt.Sprintf("%s %s of feed %s, %s/%s", t(v.Severity), t(v.Signal), t(v.Baseline.Feed), t(v.Service), t(v.Environment))
+	}
+	return fmt.Sprintf("%s %s on %s (%s), %s/%s", t(v.Severity), t(v.Signal), t(v.IntegrationRef), t(v.CredentialRef),
+		t(v.Service), t(v.Environment))
+}
+
 // RenderCasePage writes the HTML case page.
 func RenderCasePage(w io.Writer, v CaseView) error {
 	return pageTemplates.ExecuteTemplate(w, "case", v)
@@ -232,10 +282,14 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 	p := func(format string, args ...any) { fmt.Fprintf(w, format, args...) }
 
 	p("# %s %s\n\n", md(v.CaseID), md(v.Title))
-	if wa := v.Watch; wa != nil {
+	switch {
+	case v.Watch != nil:
 		p("**%s** · %s · %s of watch %s, %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
-			md(wa.WatchID), md(v.Service), md(v.Environment))
-	} else {
+			md(v.Watch.WatchID), md(v.Service), md(v.Environment))
+	case v.Baseline != nil:
+		p("**%s** · %s · %s of feed %s, %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
+			md(v.Baseline.Feed), md(v.Service), md(v.Environment))
+	default:
 		p("**%s** · %s · %s on %s (%s), %s/%s\n\n", md(v.StatusLabel), md(v.Severity), md(v.Signal),
 			md(v.IntegrationRef), md(v.CredentialRef), md(v.Service), md(v.Environment))
 	}
@@ -285,6 +339,18 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 		p("- **Watch:** %s, %s\n", md(wa.WatchID), md(WatchStatusText(wa.Status)))
 		p("- **When:** %s\n", md(watchRuleText(*wa)))
 		p("- **Matches:** %s\n", md(watchMatchesText(*wa)))
+	}
+	if b := v.Baseline; b != nil {
+		p("\n## Baseline\n\n")
+		p("- **Break:** %s\n", md(baselineBreakText(b)))
+		p("- **Windows:** %s\n", md(baselineWindowsText(b)))
+		p("- **Members:** %d\n", b.Members)
+		// Indented lines are a code block, so the case text can never
+		// open a heading or a list.
+		p("\n%s:\n\n", baselineCaseLabel(b))
+		for _, l := range strings.Split(strings.TrimRight(b.Text, "\n"), "\n") {
+			p("    %s\n", printable(l))
+		}
 	}
 
 	if r := v.Report; r != nil {
@@ -425,13 +491,7 @@ const (
 func RenderTerminal(w io.Writer, v CaseView) {
 	t := func(s string) string { return printable(s) }
 	fmt.Fprintf(w, "%-8s%-49s%s\n", t(v.CaseID), t(v.Title), t(v.StatusLabel))
-	if wa := v.Watch; wa != nil {
-		fmt.Fprintf(w, "%s%s %s of watch %s, %s/%s\n\n", strings.Repeat(" ", termTimeWidth), t(v.Severity), t(v.Signal),
-			t(wa.WatchID), t(v.Service), t(v.Environment))
-	} else {
-		fmt.Fprintf(w, "%s%s %s on %s (%s), %s/%s\n\n", strings.Repeat(" ", termTimeWidth), t(v.Severity), t(v.Signal),
-			t(v.IntegrationRef), t(v.CredentialRef), t(v.Service), t(v.Environment))
-	}
+	fmt.Fprintf(w, "%s%s\n\n", strings.Repeat(" ", termTimeWidth), caseHeader(v, t))
 
 	last := ""
 	for _, e := range v.Timeline {
@@ -490,6 +550,11 @@ func RenderTerminal(w io.Writer, v CaseView) {
 		block("Watch", wa.WatchID+", "+WatchStatusText(wa.Status)+": "+watchRuleText(*wa))
 		block("Matches", watchMatchesText(*wa))
 	}
+	if b := v.Baseline; b != nil {
+		block("Break", baselineBreakText(b))
+		block("Windows", baselineWindowsText(b))
+		block("Members", fmt.Sprint(b.Members))
+	}
 	block("Decision", v.NextStep)
 	if v.Impact != "" {
 		block("Impact", v.Impact)
@@ -512,6 +577,12 @@ func RenderTerminal(w io.Writer, v CaseView) {
 			mapping = append(mapping, tech.ID+" "+tech.Name)
 		}
 		block("ATT&CK", mapping...)
+	}
+	if b := v.Baseline; b != nil && b.Text != "" {
+		fmt.Fprint(w, "\n"+baselineCaseLabel(b)+"\n\n")
+		for _, l := range strings.Split(strings.TrimRight(b.Text, "\n"), "\n") {
+			fmt.Fprintln(w, "  "+t(l))
+		}
 	}
 }
 

@@ -68,6 +68,10 @@ type Config struct {
 	// Routes are the confirmed route templates. Empty takes the
 	// mapping's allowed_routes. See observe.Bind.
 	Routes []string
+	// NewRoutes keeps a completion on another valid route template,
+	// marked as unapproved, so a baseline can see a new operation. Off,
+	// such a completion is counted as excluded and never stored.
+	NewRoutes bool
 	// Mapping is the app's saved mapping, as the owner approved it.
 	Mapping observe.Mapping
 	// NATS holds the server, the user and the password. The collector sets
@@ -152,7 +156,7 @@ func New(cfg Config, store Store, clk Clock, log *slog.Logger) (*Collector, erro
 		return nil, errors.New("feed: fly_app must be a Fly app name")
 	}
 	b := observe.Binding{FlyApp: cfg.FlyApp, Environment: cfg.Environment, Routes: cfg.Routes}
-	decoder, err := observe.NewLineDecoder(cfg.Mapping, b)
+	decoder, err := observe.NewLineDecoderWith(cfg.Mapping, b, observe.LiveOptions{KeepUnapprovedRoutes: cfg.NewRoutes})
 	if err != nil {
 		return nil, fmt.Errorf("feed: %w", err)
 	}
@@ -332,6 +336,11 @@ func (c *Collector) message(own bool, o observe.Observation, v observe.Verdict, 
 	switch v.Kind {
 	case observe.VerdictIgnored:
 		c.st.Ignored++
+		// A completion on a route outside the binding is the only trace of
+		// a new route when the feed keeps none.
+		if v.Reason == observe.ReasonOutsideRoutes || v.Reason == observe.ReasonAmbiguousRoute {
+			c.st.Excluded++
+		}
 		return
 	case observe.VerdictRejected:
 		if v.Reason == observe.ReasonOtherApp {

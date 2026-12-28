@@ -120,6 +120,19 @@ func (c *OperatorClient) action(ctx context.Context, caseID, route string, req a
 	return out, nil
 }
 
+// ImportHistory stores approved observations, which the operator read from
+// a log export, as the history of the paired feed. An empty actor means the
+// server's default.
+func (c *OperatorClient) ImportHistory(ctx context.Context, feed, actor string, h HistoryUpload) (HistoryResponse, error) {
+	path := "/v1/feeds/" + url.PathEscape(feed) + "/history"
+	if actor != "" {
+		path += "?" + url.Values{"actor": {actor}}.Encode()
+	}
+	var out HistoryResponse
+	err := c.doJSON(ctx, http.MethodPost, path, h, &out)
+	return out, err
+}
+
 // do sends one request and returns the body of a 2xx answer. Other answers
 // become an error with the server's message.
 func (c *OperatorClient) do(ctx context.Context, method, path string, body []byte) ([]byte, error) {

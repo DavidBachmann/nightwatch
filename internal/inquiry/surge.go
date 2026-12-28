@@ -1,0 +1,501 @@
+package inquiry
+
+import (
+	"cmp"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+)
+
+// Lead is one break that a case can lead with: its kind and the operation
+// and credential of its headline subset. An empty credential means the
+// whole operation or, with NoCredential, its completions that name no
+// credential.
+type Lead struct {
+	Kind         HeadlineKind
+	Operation    string
+	Credential   string
+	NoCredential bool
+}
+
+func (l Lead) selector(w Interval) Selector {
+	return Selector{Window: w, Operation: l.Operation, Credential: l.Credential, NoCredential: l.NoCredential}
+}
+
+// windowCounts are the grouped counts that the breaks of a case window come
+// from: the case window's operations and callers, the callers of every
+// observed prior window, and the coverage of each window. A caller count
+// with an empty credential counts the completions that name none.
+type windowCounts struct {
+	ops    []OperationCount
+	now    []callerCount
+	priors [PriorDays][]callerCount
+	cov    [PriorDays + 1]coverage
+}
+
+// full counts the fully observed prior windows.
+func (wc windowCounts) full() int {
+	n := 0
+	for _, w := range wc.cov[1:] {
+		if w.observed && !w.partial {
+			n++
+		}
+	}
+	return n
+}
+
+// windows are the prior windows of one lead's subset: an operation and a
+// credential, the whole operation, or its completions without a credential.
+func (wc windowCounts) windows(l Lead) []window {
+	out := make([]window, PriorDays)
+	for k := range out {
+		out[k].coverage = wc.cov[k+1]
+		for _, q := range wc.priors[k] {
+			if q.operation == l.Operation && (l.Credential == "" || q.credential == l.Credential) &&
+				(!l.NoCredential || q.credential == "") {
+				out[k].successful += q.successful
+				out[k].exceptions += q.exceptions
+			}
+		}
+	}
+	return out
+}
+
+func (wc windowCounts) threshold(rule SurgeRule, l Lead) int64 {
+	_, _, threshold, _ := surgeBaseline(rule, wc.windows(l))
+	return threshold
+}
+
+// breaks lists every break of the case window in rank order. First come the
+// new operations, most successful completions first: an operation is new
+// when no credential used it in the observed prior windows, and the claim
+// needs MinPriorWindows fully observed ones. Then come the volume surges,
+// most successful completions first. A named credential on an operation
+// surges against its own prior windows. The whole operation surges when
+// its completions, apart from those of credentials that surge on their
+// own, reach the operation's threshold; so completions that name no
+// credential, or many small credentials, still show. When the operation
+// does not surge as a whole, its completions that name no credential surge
+// against their own prior windows, so a large named baseline never hides
+// them. A new operation is never also a surge. Last come the named
+// credentials, in rank order, that the prior windows do not show on a
+// known operation, unless they surge.
+func (wc windowCounts) breaks(rule SurgeRule) []Lead {
+	var out []Lead
+	newOp := map[string]bool{}
+	if wc.full() >= MinPriorWindows {
+		prior := map[string]int64{}
+		for k := range wc.priors {
+			if wc.cov[k+1].observed {
+				for _, q := range wc.priors[k] {
+					prior[q.operation] += q.successful
+				}
+			}
+		}
+		for _, op := range wc.ops {
+			if prior[op.Operation] == 0 {
+				out = append(out, Lead{Kind: HeadlineNewOperation, Operation: op.Operation, Credential: op.Credential})
+				newOp[op.Operation] = true
+			}
+		}
+	}
+
+	type pair struct{ operation, credential string }
+	surging := map[pair]bool{}
+	if rule.on() {
+		type surge struct {
+			lead Lead
+			n    int64
+		}
+		var surges []surge
+		bySurgingPairs, unnamed := map[string]int64{}, map[string]int64{}
+		for _, p := range wc.now {
+			if p.credential == "" {
+				unnamed[p.operation] += p.successful
+			}
+			l := Lead{Kind: HeadlineVolumeSurge, Operation: p.operation, Credential: p.credential}
+			if p.credential == "" || newOp[p.operation] || p.successful < wc.threshold(rule, l) {
+				continue
+			}
+			surges = append(surges, surge{l, p.successful})
+			surging[pair{p.operation, p.credential}] = true
+			bySurgingPairs[p.operation] += p.successful
+		}
+		for _, op := range wc.ops {
+			if newOp[op.Operation] {
+				continue
+			}
+			whole := Lead{Kind: HeadlineVolumeSurge, Operation: op.Operation}
+			if op.Successful-bySurgingPairs[op.Operation] >= wc.threshold(rule, whole) {
+				surges = append(surges, surge{whole, op.Successful})
+				continue
+			}
+			none := Lead{Kind: HeadlineVolumeSurge, Operation: op.Operation, NoCredential: true}
+			if n := unnamed[op.Operation]; n > 0 && n >= wc.threshold(rule, none) {
+				surges = append(surges, surge{none, n})
+			}
+		}
+		slices.SortStableFunc(surges, func(a, b surge) int {
+			return cmp.Or(cmp.Compare(b.n, a.n), strings.Compare(a.lead.Operation, b.lead.Operation),
+				strings.Compare(a.lead.Credential, b.lead.Credential))
+		})
+		for _, s := range surges {
+			out = append(out, s.lead)
+		}
+	}
+
+	type callers struct {
+		successes, unidentified int64
+		byCredential            map[string]int64
+	}
+	prior := map[string]*callers{}
+	for k := range wc.priors {
+		if !wc.cov[k+1].observed {
+			continue
+		}
+		for _, q := range wc.priors[k] {
+			pc := prior[q.operation]
+			if pc == nil {
+				pc = &callers{byCredential: map[string]int64{}}
+				prior[q.operation] = pc
+			}
+			pc.successes += q.successful
+			if q.credential == "" {
+				pc.unidentified += q.successful
+			} else {
+				pc.byCredential[q.credential] += q.successful
+			}
+		}
+	}
+	for _, p := range wc.now {
+		if p.credential == "" || surging[pair{p.operation, p.credential}] {
+			continue
+		}
+		h := callerHistory{full: wc.full()}
+		if pc := prior[p.operation]; pc != nil {
+			h.opPrior, h.credPrior, h.unidentified = pc.successes, pc.byCredential[p.credential], pc.unidentified
+		}
+		switch {
+		case h.newCaller():
+			out = append(out, Lead{Kind: HeadlineNewCaller, Operation: p.operation, Credential: p.credential})
+		case h.change():
+			out = append(out, Lead{Kind: HeadlineCallerChange, Operation: p.operation, Credential: p.credential})
+		}
+	}
+	return out
+}
+
+// Learning is one operation and credential, or one whole operation, with
+// successful completions in the case window and fewer than
+// MinPriorWindows ordinary prior windows. Its surge threshold is the floor
+// alone.
+type Learning struct {
+	Operation  string
+	Credential string
+	Ordinary   int64
+	Successful int64
+}
+
+// Assessment is what the surge rule and the novelty rules see in a window
+// before any case: every break, how many prior windows are fully observed,
+// how many are ordinary for the whole window, whether the case window is
+// only partly observed, and the counts whose surge baseline is still
+// learning, most successful completions first.
+type Assessment struct {
+	Breaks   []Lead
+	Full     int
+	Ordinary int
+	Partial  bool
+	Learning []Learning
+}
+
+// maxLearning bounds the learning counts that an assessment lists.
+const maxLearning = 10
+
+// Assess lists the breaks of the question's window and the state of its
+// baselines. It records nothing. A case for one break comes from
+// Investigate with that break as the question's Lead.
+func (s *Store) Assess(ctx context.Context, snapshot int64, q Question) (Assessment, error) {
+	if err := q.validate(); err != nil {
+		return Assessment{}, fmt.Errorf("assess: %w", err)
+	}
+	if q.Focus != "" || len(q.Rules) > 0 || q.Lead != nil {
+		return Assessment{}, errors.New("assess: a question with a focus, rules or a lead has no breaks to list")
+	}
+	q.Window = q.Window.utc()
+	if q.Period == 0 {
+		q.Period = DefaultPeriod
+	}
+	var a Assessment
+	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
+		sn, err := loadSnapshot(ctx, tx, snapshot)
+		if err != nil {
+			return err
+		}
+		c := &Case{Snapshot: snapshot, Window: q.Window, Period: q.Period, Surge: q.Surge}
+		if c.Scope, err = resolveScope(ctx, tx, snapshot, sn.source, q); err != nil {
+			return err
+		}
+		b := &builder{ctx: ctx, tx: tx, c: c, sn: sn}
+		if err := b.observe(); err != nil {
+			return err
+		}
+		ops, err := operations(ctx, tx, snapshot, c.Scope, c.Window)
+		if err != nil {
+			return err
+		}
+		wc, err := b.windowCounts(ops)
+		if err != nil {
+			return err
+		}
+		a = wc.assess(q.Surge)
+		a.Partial = b.cov[0].partial
+		for k := 1; k <= PriorDays; k++ {
+			if b.cov[k].observed && !b.cov[k].partial {
+				exceptions, err := windowExceptions(ctx, tx, snapshot, c.Scope, c.prior(k))
+				if err != nil {
+					return err
+				}
+				if exceptions == 0 {
+					a.Ordinary++
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Assessment{}, fmt.Errorf("assess: %w", err)
+	}
+	return a, nil
+}
+
+func (wc windowCounts) assess(rule SurgeRule) Assessment {
+	a := Assessment{Breaks: wc.breaks(rule), Full: wc.full()}
+	if !rule.on() {
+		return a
+	}
+	add := func(op, cred string, n int64) {
+		if ordinary, _, _, learning := surgeBaseline(rule, wc.windows(Lead{Operation: op, Credential: cred})); learning {
+			a.Learning = append(a.Learning, Learning{Operation: op, Credential: cred, Ordinary: ordinary, Successful: n})
+		}
+	}
+	for _, p := range wc.now {
+		if p.credential != "" {
+			add(p.operation, p.credential, p.successful)
+		}
+	}
+	for _, op := range wc.ops {
+		add(op.Operation, "", op.Successful)
+	}
+	slices.SortStableFunc(a.Learning, func(x, y Learning) int {
+		return cmp.Or(cmp.Compare(y.Successful, x.Successful), strings.Compare(x.Operation, y.Operation),
+			strings.Compare(x.Credential, y.Credential))
+	})
+	a.Learning = a.Learning[:min(len(a.Learning), maxLearning)]
+	return a
+}
+
+// Count is the successful completions of one operation and credential in
+// one window, and how many of them an earlier case already holds. An empty
+// credential counts the completions that name none.
+type Count struct {
+	Operation, Credential  string
+	Successful, Exceptions int64
+}
+
+// CountedWindow is one window as grouped counts: whether the source
+// observed any completion in it, whether it observed only part of it, and
+// its counts.
+type CountedWindow struct {
+	Observed, Partial bool
+	Counts            []Count
+}
+
+// AssessCounts applies the rules of Assess to grouped counts that a caller
+// took from its own store, so a window too large to copy into a snapshot
+// still gets its breaks. windows[0] is the case window and windows[k] the
+// window k periods before it. No case and no Verify stand behind the
+// result.
+func AssessCounts(windows [PriorDays + 1]CountedWindow, rule SurgeRule) Assessment {
+	wc := countedWindows(windows)
+	a := wc.assess(rule)
+	a.Partial = wc.cov[0].partial
+	for k := 1; k <= PriorDays; k++ {
+		if !wc.cov[k].observed || wc.cov[k].partial {
+			continue
+		}
+		var exceptions int64
+		for _, c := range windows[k].Counts {
+			exceptions += c.Exceptions
+		}
+		if exceptions == 0 {
+			a.Ordinary++
+		}
+	}
+	return a
+}
+
+// CountedSurge is what the surge rule sees for one lead in counted windows:
+// how many prior windows are ordinary, their median and the threshold.
+// While too few windows are ordinary, learning is true, the median is 0
+// and the threshold is the floor.
+func CountedSurge(windows [PriorDays + 1]CountedWindow, rule SurgeRule, l Lead) (ordinary, median, threshold int64, learning bool) {
+	return surgeBaseline(rule, countedWindows(windows).windows(l))
+}
+
+// countedWindows orders counted windows as the grouped queries of a
+// snapshot would.
+func countedWindows(windows [PriorDays + 1]CountedWindow) windowCounts {
+	var wc windowCounts
+	callers := func(counts []Count) []callerCount {
+		var out []callerCount
+		for _, c := range counts {
+			if c.Successful > 0 {
+				out = append(out, callerCount{operation: c.Operation, credential: c.Credential, successful: c.Successful,
+					exceptions: c.Exceptions})
+			}
+		}
+		slices.SortFunc(out, func(a, b callerCount) int {
+			return cmp.Or(cmp.Compare(b.successful, a.successful), strings.Compare(a.operation, b.operation),
+				strings.Compare(a.credential, b.credential))
+		})
+		return out
+	}
+	for k, w := range windows {
+		wc.cov[k] = coverage{observed: w.Observed, partial: w.Observed && w.Partial}
+		if k > 0 && w.Observed {
+			wc.priors[k-1] = callers(w.Counts)
+		}
+	}
+	wc.now = callers(windows[0].Counts)
+	byOp := map[string]*OperationCount{}
+	creds := map[string]map[string]bool{}
+	for _, p := range wc.now {
+		op := byOp[p.operation]
+		if op == nil {
+			op = &OperationCount{Operation: p.operation}
+			byOp[p.operation], creds[p.operation] = op, map[string]bool{}
+		}
+		op.Successful += p.successful
+		creds[p.operation][p.credential] = true
+	}
+	for name, op := range byOp {
+		// As operations does: one credential only when every completion
+		// names it.
+		if len(creds[name]) == 1 && !creds[name][""] {
+			for cred := range creds[name] {
+				op.Credential = cred
+			}
+		}
+		wc.ops = append(wc.ops, *op)
+	}
+	slices.SortFunc(wc.ops, func(a, b OperationCount) int {
+		return cmp.Or(cmp.Compare(b.Successful, a.Successful), strings.Compare(a.Operation, b.Operation))
+	})
+	return wc
+}
+
+// windowExceptions counts the successful completions in w that an earlier
+// case already holds.
+func windowExceptions(ctx context.Context, q querier, snapshot int64, scope Scope, w Interval) (int64, error) {
+	cond, args := Selector{Window: w}.where(snapshot, scope)
+	var n int64
+	if err := q.QueryRowContext(ctx, `SELECT COALESCE(SUM(exception), 0) FROM observations WHERE outcome = 'success' AND `+cond,
+		args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count exceptions: %w", err)
+	}
+	return n, nil
+}
+
+// windowCounts groups the case window and its observed prior windows in
+// SQL.
+func (b *builder) windowCounts(ops []OperationCount) (windowCounts, error) {
+	c := b.c
+	wc := windowCounts{ops: ops, cov: b.cov}
+	var err error
+	if wc.now, err = callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.Window); err != nil {
+		return windowCounts{}, err
+	}
+	for k := 1; k <= PriorDays; k++ {
+		if !b.cov[k].observed {
+			continue
+		}
+		if wc.priors[k-1], err = callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.prior(k)); err != nil {
+			return windowCounts{}, err
+		}
+	}
+	return wc, nil
+}
+
+// windowCounts groups the case window and its prior windows again from
+// the rows themselves.
+func (v *verifier) windowCounts() windowCounts {
+	wc := windowCounts{ops: goOperations(v.obs[0], v.c.Window), now: goCallerCounts(v.obs[0], v.c.Window), cov: v.cov}
+	for k := 1; k <= PriorDays; k++ {
+		wc.priors[k-1] = goCallerCounts(v.obs[k], v.windows[k])
+	}
+	return wc
+}
+
+// surgeFacts records what the surge rule saw for a subset: the exceptions
+// in each prior window, how many prior windows are ordinary, their median,
+// the threshold, the rule's factor and floor, and how many completions in
+// the case window name no credential. The subset's successful count in
+// each prior window is a fact already.
+func (b *builder) surgeFacts(sub Subset) error {
+	c := b.c
+	priors := make([]window, PriorDays)
+	ids := true
+	for k := 1; k <= PriorDays; k++ {
+		st, err := b.stats(sub, k)
+		if err != nil {
+			return err
+		}
+		v, cov, err := windowMetric(MetricPriorExceptions, st, b.cov[k])
+		if err != nil {
+			return err
+		}
+		if err := b.add(sub.Ref, MetricPriorExceptions, c.prior(k), v, cov, st.notUnique == 0); err != nil {
+			return err
+		}
+		priors[k-1] = window{coverage: b.cov[k], successful: st.successes, exceptions: st.exceptions}
+		ids = ids && st.notUnique == 0
+	}
+	for _, m := range []Metric{MetricPriorWindowsOrdinary, MetricPriorMedian, MetricSurgeThreshold} {
+		v, cov, err := surgeMetric(m, c.Surge, priors)
+		if err != nil {
+			return err
+		}
+		if err := b.add(sub.Ref, m, c.span(m), v, cov, ids); err != nil {
+			return err
+		}
+	}
+	st, err := b.stats(sub, 0)
+	if err != nil {
+		return err
+	}
+	v, cov, err := windowMetric(MetricNoCredential, st, b.cov[0])
+	if err != nil {
+		return err
+	}
+	if err := b.add(sub.Ref, MetricNoCredential, c.Window, v, cov, st.notUnique == 0); err != nil {
+		return err
+	}
+	factor, floor := c.Surge.Factor, c.Surge.Floor
+	if err := b.add(sub.Ref, MetricSurgeFactor, Interval{}, &factor, CoverageComplete, true); err != nil {
+		return err
+	}
+	return b.add(sub.Ref, MetricSurgeFloor, Interval{}, &floor, CoverageComplete, st.notUnique == 0)
+}
+
+// surgeSubsets are the subsets that record surge facts: the headline of a
+// volume surge.
+func (c *Case) surgeSubsets() []string {
+	if c.Headline.Kind == HeadlineVolumeSurge {
+		return []string{c.Headline.Subset}
+	}
+	return nil
+}

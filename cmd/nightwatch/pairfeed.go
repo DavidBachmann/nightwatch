@@ -39,7 +39,7 @@ const defaultFeedTokenEnv = "NIGHTWATCH_FLY_LOGS_TOKEN"
 type pairFeedFlags struct {
 	mappingPath, mappingAt, exportPath, flyApp, environment string
 	org, name, tokenEnv, server, routes, configPath         string
-	yes                                                     bool
+	yes, detectNewRoutes                                    bool
 }
 
 func runPairFeed(args []string, stdout, stderr io.Writer) error {
@@ -61,6 +61,8 @@ func runPairFeed(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&f.server, "server", "", "the stream's NATS server (default "+feed.DefaultServer+")")
 	fs.StringVar(&f.routes, "routes", "", "comma-separated route templates to accept; without it, every template in the export")
 	fs.StringVar(&f.configPath, "config", "", "the Watchman config to add the feed to; without it, the entry goes to stdout")
+	fs.BoolVar(&f.detectNewRoutes, "detect-new-routes", false,
+		"store completions on other route templates as unapproved, so the baseline can see a new operation")
 	fs.BoolVar(&f.yes, "yes", false, "pair without asking, after the preview")
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -202,6 +204,9 @@ func preparePairing(ctx context.Context, f pairFeedFlags) (feedPairing, error) {
 	if _, err := observe.Bind(m, observe.Binding{FlyApp: f.flyApp, Environment: f.environment, Routes: routes}); err != nil {
 		return feedPairing{}, err
 	}
+	if f.detectNewRoutes && m.Fields.RawURL != "" {
+		return feedPairing{}, errors.New("-detect-new-routes needs a mapping with a route template field; this mapping reads raw paths, which never become templates")
+	}
 	accept := slices.Clone(routes)
 	if len(accept) == 0 {
 		accept = slices.Clone(m.AllowedRoutes)
@@ -238,6 +243,7 @@ func preparePairing(ctx context.Context, f pairFeedFlags) (feedPairing, error) {
 	p.entry = config.Feed{
 		Name: name, FlyApp: f.flyApp, Environment: f.environment, OrgSlug: f.org, TokenEnv: f.tokenEnv,
 		MappingPath: at, MappingSHA256: hex.EncodeToString(sum[:]), AllowedRoutes: routes, ServerURL: f.server,
+		DetectNewRoutes: f.detectNewRoutes,
 	}
 	if p.entry.AllowedRoutes == nil {
 		p.entry.AllowedRoutes = []string{}
@@ -321,9 +327,24 @@ func (p feedPairing) text() string {
 			fmt.Fprintf(tw, "\t  %s\t%d completions in the export\n", c.operation, c.completions)
 		}
 	}
-	fmt.Fprintf(tw, "Exclude\tlines on any other route: counted, never stored\n")
+	if e.DetectNewRoutes {
+		fmt.Fprintf(tw, "Other\tlines on another route template: stored as unapproved, so the baseline can see a new operation.\n")
+		fmt.Fprintf(tw, "\tWatches ignore them. A template is stored only when its first segment is a version, a prefix\n")
+		fmt.Fprintf(tw, "\tsuch as api or a word such as health, and no segment follows a word such as users or customer,\n")
+		fmt.Fprintf(tw, "\tmixes letters and digits, or holds a dot, a plus or a tilde outside a file name such as export.csv.\n")
+		fmt.Fprintf(tw, "\tEvery other line is counted, never stored.\n")
+	} else {
+		fmt.Fprintf(tw, "Exclude\tlines on any other route: counted, never stored\n")
+	}
 	for _, c := range p.excluded {
-		fmt.Fprintf(tw, "\t  %s\t%d completions in the export\n", c.operation, c.completions)
+		switch {
+		case !e.DetectNewRoutes:
+			fmt.Fprintf(tw, "\t  %s\t%d completions in the export\n", c.operation, c.completions)
+		case observe.StorableNewRoute(c.route):
+			fmt.Fprintf(tw, "\t  %s\t%d completions in the export, stored as unapproved\n", c.operation, c.completions)
+		default:
+			fmt.Fprintf(tw, "\t  %s\t%d completions in the export, counted only\n", c.operation, c.completions)
+		}
 	}
 	if st := p.stats; st != nil {
 		if n := st.Rejected + st.UnsupportedMethod + st.UnsupportedStatus + st.OutsideRoutes + st.AmbiguousRoutes; n > 0 {

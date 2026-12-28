@@ -211,6 +211,37 @@ type ImportInfo struct {
 	// PossibleOverlaps counts request IDs seen on more than one line when the
 	// IDs are not confirmed unique.
 	PossibleOverlaps int
+
+	// Feed is set when the observations come from a live feed's store
+	// rather than an export. It replaces the export's edges: see
+	// FeedCoverage.
+	Feed *FeedCoverage
+	// Exceptions holds the keys of the observations that an earlier case
+	// already holds. A prior window with such a completion of a subset does
+	// not set the subset's surge baseline.
+	Exceptions map[string]bool
+}
+
+// FeedCoverage is what a live feed knows and an export does not: the feed
+// observed every completion in Span except in its Gaps. A window that
+// reaches outside the span, or that a gap overlaps, is only partly
+// observed. The first and last observations then mark no edge.
+type FeedCoverage struct {
+	Span Interval
+	Gaps []Interval
+}
+
+// Partial reports whether the feed may not have observed all of w.
+func (f FeedCoverage) Partial(w Interval) bool {
+	if w.From.Before(f.Span.From) || f.Span.To.Before(w.To) {
+		return true
+	}
+	for _, g := range f.Gaps {
+		if g.overlaps(w) {
+			return true
+		}
+	}
+	return false
 }
 
 func (info ImportInfo) validate(observations int) error {
@@ -226,13 +257,24 @@ func (info ImportInfo) validate(observations int) error {
 	case info.Completions > info.Lines || info.Accepted > info.Completions:
 		return errors.New("the line counts do not add up")
 	}
+	if f := info.Feed; f != nil {
+		if f.Span.From.IsZero() || !f.Span.From.Before(f.Span.To) {
+			return errors.New("the feed's span must end after it starts")
+		}
+		for _, g := range f.Gaps {
+			if g.From.IsZero() || !g.From.Before(g.To) {
+				return errors.New("a feed gap must end after it starts")
+			}
+		}
+	}
 	return nil
 }
 
 // Import stores observations as a new, sealed snapshot with the reader's
 // identity rule and line counts, and returns its ID. Every observation must
-// come from one source and carry a unique Key. The snapshot never changes
-// after Import returns.
+// come from one source and carry a unique Key. An observation's position in
+// obs is its seq in the snapshot. The snapshot never changes after Import
+// returns.
 func (s *Store) Import(ctx context.Context, obs []observe.Observation, info ImportInfo) (int64, error) {
 	if len(obs) == 0 {
 		return 0, errors.New("import: no observations")
@@ -254,6 +296,11 @@ func (s *Store) Import(ctx context.Context, obs []observe.Observation, info Impo
 		}
 		seen[o.Key()] = i
 	}
+	for key := range info.Exceptions {
+		if _, ok := seen[key]; !ok {
+			return 0, errors.New("import: an exception names no observation")
+		}
+	}
 
 	var id int64
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
@@ -270,7 +317,7 @@ func (s *Store) Import(ctx context.Context, obs []observe.Observation, info Impo
 		}
 		insert, err := tx.PrepareContext(ctx, `INSERT INTO observations (snapshot_id, seq, service, environment, time, arrived,
 			request_id, id_scope, operation, status, outcome, region, instance, credential_ref, integration_ref, tenant_ref,
-			row_count, records_listed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+			row_count, records_listed, exception, unapproved) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 		if err != nil {
 			return err
 		}
@@ -294,12 +341,24 @@ func (s *Store) Import(ctx context.Context, obs []observe.Observation, info Impo
 			}
 			if _, err := insert.ExecContext(ctx, id, i, o.Service, o.Environment, dbTime(o.Time), arrived,
 				o.RequestID, o.IDScope, o.Operation, o.Status, string(o.Outcome), o.Region, o.Instance,
-				o.CredentialRef, o.IntegrationRef, o.TenantRef, rows, listed); err != nil {
+				o.CredentialRef, o.IntegrationRef, o.TenantRef, rows, listed, info.Exceptions[o.Key()], o.UnapprovedRoute); err != nil {
 				return fmt.Errorf("observation %d: %w", i, err)
 			}
 			for _, ref := range o.RecordRefs {
 				if _, err := record.ExecContext(ctx, id, i, ref); err != nil {
 					return fmt.Errorf("observation %d: %w", i, err)
+				}
+			}
+		}
+		if f := info.Feed; f != nil {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO snapshot_feeds (snapshot_id, span_start, span_end) VALUES (?, ?, ?)`,
+				id, dbTime(f.Span.From), dbTime(f.Span.To)); err != nil {
+				return fmt.Errorf("feed coverage: %w", err)
+			}
+			for _, g := range f.Gaps {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO snapshot_gaps (snapshot_id, gap_start, gap_end) VALUES (?, ?, ?)`,
+					id, dbTime(g.From), dbTime(g.To)); err != nil {
+					return fmt.Errorf("feed gap: %w", err)
 				}
 			}
 		}
@@ -391,12 +450,61 @@ func loadSnapshot(ctx context.Context, q querier, id int64) (snapshot, error) {
 	if sn.last, err = parseDBTime(last); err != nil {
 		return snapshot{}, err
 	}
+	if sn.info.Feed, err = loadFeedCoverage(ctx, q, id); err != nil {
+		return snapshot{}, err
+	}
 	return sn, nil
 }
 
-// partial reports whether w holds the snapshot's first or last
-// observation time. The export may begin or end inside such a window.
-func (sn snapshot) partial(w Interval) bool { return w.contains(sn.first) || w.contains(sn.last) }
+// loadFeedCoverage reads the coverage of a feed snapshot, or returns nil
+// for a snapshot of an export.
+func loadFeedCoverage(ctx context.Context, q querier, id int64) (*FeedCoverage, error) {
+	var start, end string
+	err := q.QueryRowContext(ctx, `SELECT span_start, span_end FROM snapshot_feeds WHERE snapshot_id = ?`, id).Scan(&start, &end)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read feed coverage: %w", err)
+	}
+	f := &FeedCoverage{}
+	if f.Span.From, err = parseDBTime(start); err != nil {
+		return nil, err
+	}
+	if f.Span.To, err = parseDBTime(end); err != nil {
+		return nil, err
+	}
+	rows, err := q.QueryContext(ctx, `SELECT gap_start, gap_end FROM snapshot_gaps WHERE snapshot_id = ? ORDER BY gap_start`, id)
+	if err != nil {
+		return nil, fmt.Errorf("read feed gaps: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var g Interval
+		if err := rows.Scan(&start, &end); err != nil {
+			return nil, fmt.Errorf("read feed gaps: %w", err)
+		}
+		if g.From, err = parseDBTime(start); err != nil {
+			return nil, err
+		}
+		if g.To, err = parseDBTime(end); err != nil {
+			return nil, err
+		}
+		f.Gaps = append(f.Gaps, g)
+	}
+	return f, rows.Err()
+}
+
+// partial reports whether the source may not have observed all of w. An
+// export may begin or end inside a window that holds its first or last
+// observation time. A feed snapshot says what it observed instead.
+func (sn snapshot) partial(w Interval) bool {
+	f := sn.info.Feed
+	if f == nil {
+		return w.contains(sn.first) || w.contains(sn.last)
+	}
+	return f.Partial(w)
+}
 
 // value is a snapshot fact's value.
 func (sn snapshot) value(m Metric) (int64, error) {

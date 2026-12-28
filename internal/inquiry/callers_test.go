@@ -104,7 +104,7 @@ func TestSecondCredentialOnAFamiliarRoute(t *testing.T) {
 			}{
 				{op.Ref, MetricSuccessful, c.Window, 859},
 				{head.Ref, MetricSuccessful, c.Window, 47},
-				{head.Ref, MetricFromEarlierCredentials, spanWindow(MetricFromEarlierCredentials, c.Window), 812},
+				{head.Ref, MetricFromEarlierCredentials, c.span(MetricFromEarlierCredentials), 812},
 			} {
 				f := factOf(t, c, tf.subset, tf.m, tf.w)
 				if f.int() != tf.value || f.Unit != UnitRequests {
@@ -291,7 +291,7 @@ func TestManyCredentials(t *testing.T) {
 	if c.Headline.Kind != HeadlineNewCaller || head.Selector.Credential != "knew" {
 		t.Fatalf("headline = %+v, subset %+v", c.Headline, head.Selector)
 	}
-	if f := factOf(t, c, head.Ref, MetricFromEarlierCredentials, spanWindow(MetricFromEarlierCredentials, c.Window)); f.int() != n-1 {
+	if f := factOf(t, c, head.Ref, MetricFromEarlierCredentials, c.span(MetricFromEarlierCredentials)); f.int() != n-1 {
 		t.Errorf("from earlier credentials = %d, want %d", f.int(), n-1)
 	}
 }

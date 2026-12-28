@@ -1,0 +1,322 @@
+package cases
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/observe"
+)
+
+func apiScope(binding string, pairedAt time.Time) BaselineScope {
+	return BaselineScope{Feed: "api-feed", Source: "api", Environment: "production", PairedAt: pairedAt, Bindings: []string{binding}}
+}
+
+// History fills the time before the pairing's first live observation. Its
+// rows never verify the feed or reach a feed's last valid observation, an
+// export with a hole records two spans, and an import that overlaps an
+// earlier one of the same pairing is refused.
+func TestImportHistory(t *testing.T) {
+	s := openStore(t, Options{})
+	ctx := context.Background()
+	paired := observedAt.Add(-time.Hour)
+	if _, err := s.StartFeed(ctx, "api-feed", "api", "production", "b", paired); err != nil {
+		t.Fatal(err)
+	}
+	live := liveRead("live-1", "GET /v1/items", observedAt)
+	if _, err := s.RecordObservations(ctx, "api-feed", []observe.Observation{live}, observedAt); err != nil {
+		t.Fatal(err)
+	}
+	old := liveRead("old-1", "GET /v1/items", observedAt.Add(-2*time.Hour))
+	unapproved := liveRead("old-2", "GET /v1/admin", observedAt.Add(-time.Hour))
+	unapproved.UnapprovedRoute = true
+	late := liveRead("late-1", "GET /v1/items", observedAt.Add(time.Minute))
+	req := HistoryRequest{Scope: apiScope("b", paired), Observations: []observe.Observation{old, unapproved, late, live},
+		Lines: 4, Hole: 10 * time.Minute, Actor: "jon"}
+	h, err := s.ImportHistory(ctx, req, observedAt.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.ID == 0 || h.Stored != 2 || h.Skipped != 2 || h.Spans != 2 || !h.Cutoff.Equal(observedAt) || !h.First.Equal(old.Time) ||
+		!h.Last.Equal(unapproved.Time) {
+		t.Fatalf("history import = %+v", h)
+	}
+	got, err := s.ObservationsSince(ctx, 0, 10)
+	if err != nil || len(got) != 3 {
+		t.Fatalf("observations = %+v, %v", got, err)
+	}
+	if got[0].History || !got[1].History || !got[2].History || !got[2].UnapprovedRoute || got[1].UnapprovedRoute {
+		t.Errorf("marks = %+v", got)
+	}
+	ok, err := s.CheckObservation(ctx, "api-feed", time.Time{}, old)
+	if err != nil || ok {
+		t.Errorf("a history row verifies the feed: %v, %v", ok, err)
+	}
+	if st, err := s.FeedStatuses(ctx); err != nil || len(st) != 1 || !st[0].LatestCompletedAt.Equal(observedAt) {
+		t.Errorf("feed = %+v, %v; history is no live observation", st, err)
+	}
+
+	req.Observations = []observe.Observation{old}
+	_, err = s.ImportHistory(ctx, req, observedAt.Add(time.Hour))
+	var overlap *HistoryOverlapError
+	if !errors.As(err, &overlap) || !overlap.First.Equal(old.Time) || !overlap.Last.Equal(unapproved.Time) {
+		t.Errorf("an overlapping import: err = %v, want a HistoryOverlapError", err)
+	}
+
+	from, to := observedAt.Add(-3*time.Hour), observedAt.Add(time.Hour)
+	for _, tc := range []struct {
+		scope    BaselineScope
+		liveOnly bool
+		want     int
+	}{
+		{apiScope("b", paired), false, 3},
+		{apiScope("b", paired), true, 1},
+		// Another pairing reads neither the history nor the live rows of
+		// this one.
+		{apiScope("c", observedAt.Add(time.Minute)), false, 0},
+		{apiScope("b", time.Time{}), false, 2},
+	} {
+		if n, err := s.BaselineCount(ctx, tc.scope, from, to, tc.liveOnly); err != nil || n != tc.want {
+			t.Errorf("count of %+v, live only %v = %d, %v; want %d", tc.scope, tc.liveOnly, n, err, tc.want)
+		}
+	}
+}
+
+// A re-paired feed reads only the history of its own pairing. The same
+// export again under the new pairing stores only what is new, and the time
+// of each completion that an earlier pairing holds stays a hole, so the
+// baseline never counts it as zero.
+func TestHistoryOfAnotherPairingIsAHole(t *testing.T) {
+	s := openStore(t, Options{})
+	ctx := context.Background()
+	start := observedAt.Add(-24 * time.Hour)
+	var familiar, both []observe.Observation
+	for i := range 31 {
+		at := start.Add(time.Duration(i) * time.Minute)
+		familiar = append(familiar, liveRead(fmt.Sprintf("f-%d", i), "GET /v1/items", at))
+		both = append(both, familiar[i], liveRead(fmt.Sprintf("n-%d", i), "GET /v1/export", at.Add(30*time.Second)))
+	}
+	first, err := s.ImportHistory(ctx, HistoryRequest{Scope: apiScope("b", time.Time{}), Observations: familiar, Lines: 31,
+		Hole: 10 * time.Minute}, observedAt)
+	if err != nil || first.Stored != 31 || first.Spans != 1 {
+		t.Fatalf("first import = %+v, %v", first, err)
+	}
+	again, err := s.ImportHistory(ctx, HistoryRequest{Scope: apiScope("c", time.Time{}), Observations: both, Lines: 62,
+		Hole: 10 * time.Minute}, observedAt.Add(time.Minute))
+	if err != nil || again.Stored != 31 || again.Duplicates != 31 {
+		t.Fatalf("import under the new pairing = %+v, %v", again, err)
+	}
+	cov, err := s.BaselineCoverage(ctx, apiScope("c", time.Time{}), start, observedAt)
+	if err != nil || len(cov.History) != 31 {
+		t.Fatalf("coverage = %+v, %v", cov, err)
+	}
+	for _, sp := range cov.History {
+		if !sp.From.Equal(sp.To) {
+			t.Errorf("span %v to %v covers time that holds a completion of another pairing", sp.From, sp.To)
+		}
+	}
+	if n, err := s.BaselineCount(ctx, apiScope("c", time.Time{}), start, observedAt, false); err != nil || n != 31 {
+		t.Errorf("new pairing count = %d, %v; want only its own 31", n, err)
+	}
+}
+
+// A window moves the cursor once. Each break of a window opens or updates
+// its own case. A surge joins the open surge case only across at most
+// surgeJoin quiet windows. A window that opened no case although it may
+// hold a break counts on the cursor.
+func TestRecordBaselineWindow(t *testing.T) {
+	s := openStore(t, demo)
+	ctx := context.Background()
+	const window = 5 * time.Minute
+	start := observedAt.Truncate(window)
+	if _, err := s.StartBaseline(ctx, "api-feed", start, observedAt); err != nil {
+		t.Fatal(err)
+	}
+	var obs []observe.Observation
+	for i := range 12 {
+		obs = append(obs, liveRead(fmt.Sprintf("r-%d", i), "GET /v1/items", start.Add(time.Duration(i)*window)))
+	}
+	if _, err := s.RecordObservations(ctx, "api-feed", obs, observedAt); err != nil {
+		t.Fatal(err)
+	}
+	at := func(i int) BaselineWindow {
+		from := start.Add(time.Duration(i) * window)
+		return BaselineWindow{Feed: "api-feed", Start: from, End: from.Add(window), Period: time.Hour,
+			JoinAfter: from.Add(-3 * window), Kind: "observed_counts", PriorFull: 7, PriorOrdinary: 7}
+	}
+	brk := func(i int, signal detect.Signal, kind, op, cred string, event bool, members ...int64) BaselineBreak {
+		from := start.Add(time.Duration(i) * window)
+		return BaselineBreak{Signal: signal, Severity: signal.Severity(), Kind: kind, Service: "api", Environment: "production",
+			Operation: op, CredentialRef: cred, Event: event, Members: members, First: from, Last: from,
+			CaseJSON: []byte(`{}`), CaseText: "text"}
+	}
+	surge := func(i int, id int64) BaselineWindow {
+		w := at(i)
+		w.Kind = "volume_surge"
+		w.Breaks = []BaselineBreak{brk(i, detect.BaselineVolumeSurge, "volume_surge", "GET /v1/items", "key_1", true, id)}
+		return w
+	}
+	record := func(w BaselineWindow) []BaselineResult {
+		t.Helper()
+		res, err := s.RecordBaselineWindow(ctx, w, observedAt)
+		if err != nil || len(res) != len(w.Breaks) {
+			t.Fatalf("window from %s = %+v, %v", w.Start, res, err)
+		}
+		return res
+	}
+
+	first := record(surge(0, 1))
+	if !first[0].Opened || first[0].Incident.ID != 42 || first[0].Incident.State != StateDetected {
+		t.Fatalf("first window = %+v", first)
+	}
+	if _, err := s.RecordBaselineWindow(ctx, surge(0, 1), observedAt); !errors.Is(err, ErrBaselineMoved) {
+		t.Errorf("the same window again: err = %v, want ErrBaselineMoved", err)
+	}
+	next := record(surge(1, 2))
+	if next[0].Opened || next[0].Incident.ID != 42 || next[0].Added != 1 || next[0].Incident.BaselineMembers != 2 {
+		t.Fatalf("continuing window = %+v", next)
+	}
+	for i := 2; i <= 4; i++ {
+		record(at(i))
+	}
+	if joined := record(surge(5, 6)); joined[0].Opened || joined[0].Incident.ID != 42 {
+		t.Fatalf("a surge after three quiet windows = %+v; it joins the open case", joined)
+	}
+	for i := 6; i <= 9; i++ {
+		record(at(i))
+	}
+	if later := record(surge(10, 11)); !later[0].Opened || later[0].Incident.ID != 43 {
+		t.Fatalf("a surge after four quiet windows = %+v; it opens its own case", later)
+	}
+
+	two := at(11)
+	two.Breaks = []BaselineBreak{
+		brk(11, detect.BaselineVolumeSurge, "volume_surge", "GET /v1/items", "", true, 12),
+		brk(11, detect.BaselineNewOperation, "new_operation", "GET /v1/export", "", false, 7),
+	}
+	res := record(two)
+	if !res[0].Opened || !res[1].Opened || res[0].Incident.ID == res[1].Incident.ID ||
+		res[0].Incident.BaselineMembers != 1 || res[1].Incident.BaselineMembers != 1 {
+		t.Fatalf("two breaks in one window = %+v; each opens its own case", res)
+	}
+	if ds, err := s.Deliveries(ctx); err != nil || len(ds) != 0 {
+		t.Errorf("deliveries = %+v, %v", ds, err)
+	}
+	rec, err := s.CaseRecord(ctx, 42)
+	if err != nil || len(rec.Findings) != 3 || len(rec.Jobs) != 0 || !rec.Incident.Baseline() {
+		t.Errorf("case record = %+v, %v", rec, err)
+	}
+	sums, err := s.BaselineSummaries(ctx)
+	if err != nil || sums[42].Windows != 3 || sums[43].Windows != 1 || !sums[42].Latest.WindowStart.Equal(start.Add(5*window)) {
+		t.Errorf("summaries = %+v, %v", sums, err)
+	}
+
+	failed := at(12)
+	failed.Reason, failed.PriorOrdinary = BaselineVerifyFailed, 2
+	failed.Learning = []BaselineLearning{{Operation: "GET /v1/items", Credential: "key_1", Ordinary: 2, Successful: 30}}
+	record(failed)
+	skipped := at(13)
+	skipped.Reason, skipped.Counted = BaselineTooManyRows, true
+	record(skipped)
+	truncated := at(14)
+	truncated.Reason, truncated.Dropped = BaselineTooManyBreaks, 2
+	record(truncated)
+	cursors, err := s.BaselineCursors(ctx)
+	if err != nil || len(cursors) != 1 {
+		t.Fatalf("cursors = %+v, %v", cursors, err)
+	}
+	c := cursors[0]
+	if !c.Next.Equal(start.Add(15*window)) || c.LastReason != BaselineTooManyBreaks || c.FailedWindows != 1 ||
+		!c.LastFailedAt.Equal(observedAt) || c.SkippedWindows != 1 || !c.LastSkippedAt.Equal(observedAt) ||
+		c.TruncatedWindows != 1 || c.LastDropped != 2 || len(c.LastLearning) != 0 {
+		t.Errorf("cursor = %+v", c)
+	}
+}
+
+// A break of completions without a credential is its own case beside a
+// surge of the whole operation, and a break with a member selection gets
+// its members from the store, live rows of the scope only.
+func TestBaselineBreakKeysAndSelectedMembers(t *testing.T) {
+	s := openStore(t, demo)
+	ctx := context.Background()
+	const window = 5 * time.Minute
+	start := observedAt.Truncate(window)
+	paired := observedAt.Add(-time.Hour)
+	if _, err := s.StartBaseline(ctx, "api-feed", start, observedAt); err != nil {
+		t.Fatal(err)
+	}
+	var obs []observe.Observation
+	for i := range 4 {
+		o := liveRead(fmt.Sprintf("n-%d", i), "GET /v1/items", start.Add(time.Duration(i)*time.Second))
+		o.CredentialRef = ""
+		obs = append(obs, o)
+	}
+	obs = append(obs, liveRead("k-1", "GET /v1/items", start.Add(10*time.Second)), liveRead("x-1", "GET /v1/export", start))
+	if _, err := s.RecordObservations(ctx, "api-feed", obs, observedAt); err != nil {
+		t.Fatal(err)
+	}
+	sc := apiScope("b", paired)
+	sc.Routes = []string{"/v1/items"}
+	surge := func(noCred bool) BaselineBreak {
+		return BaselineBreak{Signal: detect.BaselineVolumeSurge, Severity: detect.Critical, Kind: "volume_surge", Service: "api",
+			Environment: "production", Operation: "GET /v1/items", NoCredential: noCred, Event: true, Counted: true,
+			Select:   &BaselineSelect{Scope: sc, From: start, To: start.Add(window), Operation: "GET /v1/items", NoCredential: noCred},
+			CaseJSON: []byte(`{}`), CaseText: "counts"}
+	}
+	w := BaselineWindow{Feed: "api-feed", Start: start, End: start.Add(window), Period: time.Hour, JoinAfter: start.Add(-15 * time.Minute),
+		Kind: "volume_surge", Counted: true, Reason: BaselineTooManyRows, Breaks: []BaselineBreak{surge(false), surge(true)}}
+	res, err := s.RecordBaselineWindow(ctx, w, observedAt)
+	if err != nil || len(res) != 2 {
+		t.Fatalf("results = %+v, %v", res, err)
+	}
+	whole, none := res[0].Incident, res[1].Incident
+	if !res[0].Opened || !res[1].Opened || whole.ID == none.ID || whole.BaselineMembers != 5 || none.BaselineMembers != 4 ||
+		whole.Fingerprint.NoCredential || !none.Fingerprint.NoCredential || !none.FirstSeen.Equal(start) {
+		t.Fatalf("cases = %+v, %+v", whole, none)
+	}
+	rec, err := s.CaseRecord(ctx, none.ID)
+	if err != nil || len(rec.Findings) != 1 || !rec.Findings[0].Counted || rec.Findings[0].Members != 4 {
+		t.Errorf("record = %+v, %v", rec.Findings, err)
+	}
+}
+
+// A pairing is recorded once, and the pairings come back oldest first.
+func TestBaselinePairings(t *testing.T) {
+	s := openStore(t, Options{})
+	ctx := context.Background()
+	first := BaselinePairing{Binding: "b1", Lineage: "l", Routes: []string{"/v1/items"}, PairedAt: observedAt.Add(-time.Hour)}
+	second := BaselinePairing{Binding: "b2", Lineage: "l", Routes: []string{"/v1/export", "/v1/items"}, PairedAt: observedAt}
+	for _, p := range []BaselinePairing{second, first, second} {
+		if err := s.RecordBaselinePairing(ctx, "api-feed", p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.BaselinePairings(ctx, "api-feed")
+	if err != nil || len(got) != 2 || got[0].Binding != "b1" || got[1].Binding != "b2" || len(got[1].Routes) != 2 ||
+		!got[0].PairedAt.Equal(first.PairedAt) {
+		t.Errorf("pairings = %+v, %v", got, err)
+	}
+}
+
+// A stale subscription check is a closed gap that a later call for the
+// same check extends.
+func TestRecordStaleCheck(t *testing.T) {
+	s := openStore(t, Options{})
+	ctx := context.Background()
+	if _, err := s.StartFeed(ctx, "api-feed", "api", "production", "b", observedAt.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	for _, now := range []time.Time{observedAt.Add(3 * time.Minute), observedAt.Add(5 * time.Minute), observedAt.Add(4 * time.Minute)} {
+		if err := s.RecordStaleCheck(ctx, "api-feed", observedAt, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gaps, err := s.FeedGaps(ctx, "api-feed", 10)
+	if err != nil || len(gaps) != 1 || gaps[0].Reason != GapStaleCheck || gaps[0].Open() || !gaps[0].Start.Equal(observedAt) ||
+		!gaps[0].End.Equal(observedAt.Add(5*time.Minute)) {
+		t.Errorf("gaps = %+v, %v", gaps, err)
+	}
+}

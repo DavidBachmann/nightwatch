@@ -335,8 +335,8 @@ func TestOneCompletionWithoutAnID(t *testing.T) {
 		{windowSubset, c.Window, UnitCompletionLines, 60},
 		{c.Headline.Subset, c.Window, UnitCompletionLines, 7},
 		{usual, c.Window, UnitRequests, 53},
-		{c.Headline.Subset, c.Window.Prior(1), UnitRequests, 0},
-		{windowSubset, c.Window.Prior(1), UnitRequests, 60},
+		{c.Headline.Subset, c.prior(1), UnitRequests, 0},
+		{windowSubset, c.prior(1), UnitRequests, 60},
 	} {
 		f := factOf(t, c, tc.subset, MetricSuccessful, tc.w)
 		if f.Unit != tc.unit || f.int() != tc.value {

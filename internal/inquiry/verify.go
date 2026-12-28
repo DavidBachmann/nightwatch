@@ -38,7 +38,8 @@ type verifier struct {
 	c        *Case
 	sn       snapshot
 	problems []string
-	// windows[0] is the case window and windows[k] the window k dates back.
+	// windows[0] is the case window and windows[k] the window k periods
+	// back.
 	windows [PriorDays + 1]Interval
 	obs     [PriorDays + 1][]storedObservation
 	cov     [PriorDays + 1]coverage
@@ -54,7 +55,7 @@ func (v *verifier) run() error {
 		return err
 	}
 	for k := range v.windows {
-		v.windows[k] = c.Window.Prior(k)
+		v.windows[k] = c.prior(k)
 		obs, err := v.load(v.windows[k])
 		if err != nil {
 			return err
@@ -109,12 +110,18 @@ func (v *verifier) checkCase() error {
 	if stored.start != dbTime(c.Window.From) || stored.end != dbTime(c.Window.To) {
 		v.fail("case window differs from the store")
 	}
+	if stored.period != periodSeconds(c.period()) || stored.surge != c.Surge || stored.lead != c.lead() {
+		v.fail("the comparison period, the surge rule or the lead differs from the store")
+	}
 	if stored.focus != c.Focus || stored.focusCredential != c.FocusCredential || stored.operator != c.Operator ||
 		stored.rules != rulesJSON(c.Rules) {
 		v.fail("the focus, operator or rules differ from the store")
 	}
 	if v.sn, err = loadSnapshot(v.ctx, v.db, stored.snapshot); err != nil || v.sn.source != c.Scope.Source {
 		return fmt.Errorf("snapshot %d is not a sealed snapshot of the case source", stored.snapshot)
+	}
+	if c.FromFeed != (v.sn.info.Feed != nil) {
+		v.fail("the case says the snapshot comes from a feed, and the snapshot says otherwise")
 	}
 	var accepted int
 	if err := v.db.QueryRowContext(v.ctx, `SELECT COUNT(*) FROM observations WHERE snapshot_id = ?`,
@@ -137,7 +144,7 @@ func (v *verifier) load(w Interval) ([]storedObservation, error) {
 	c := v.c
 	cond, args := Selector{Window: w}.where(c.Snapshot, c.Scope)
 	rows, err := v.db.QueryContext(v.ctx, `SELECT seq, time, operation, outcome, credential_ref, tenant_ref, region,
-		row_count, records_listed, request_id, id_scope FROM observations WHERE `+cond+` ORDER BY seq`, args...)
+		row_count, records_listed, request_id, id_scope, exception, unapproved FROM observations WHERE `+cond+` ORDER BY seq`, args...)
 	if err != nil {
 		return nil, fmt.Errorf("load observations: %w", err)
 	}
@@ -154,7 +161,7 @@ func (v *verifier) load(w Interval) ([]storedObservation, error) {
 			listed  int
 		)
 		if err := rows.Scan(&o.seq, &t, &o.operation, &outcome, &o.credential, &o.tenant, &o.region,
-			&count, &listed, &o.requestID, &o.idScope); err != nil {
+			&count, &listed, &o.requestID, &o.idScope, &o.exception, &o.unapproved); err != nil {
 			rows.Close()
 			return nil, fmt.Errorf("load observations: %w", err)
 		}
@@ -218,11 +225,12 @@ func (v *verifier) checkSubsets() error {
 			snapshot               int64
 			start, end             string
 			op, cred, tenant, regn sql.NullString
+			noCred                 bool
 			members                int64
 		)
 		err := v.db.QueryRowContext(v.ctx, `SELECT snapshot_id, window_start, window_end, operation, credential_ref,
-			tenant_ref, region, members FROM subsets WHERE case_id = ? AND ref = ?`, c.ID, sub.Ref).Scan(
-			&snapshot, &start, &end, &op, &cred, &tenant, &regn, &members)
+			no_credential, tenant_ref, region, members FROM subsets WHERE case_id = ? AND ref = ?`, c.ID, sub.Ref).Scan(
+			&snapshot, &start, &end, &op, &cred, &noCred, &tenant, &regn, &members)
 		if errors.Is(err, sql.ErrNoRows) {
 			v.fail("subset %s is not in the store", sub.Ref)
 			continue
@@ -232,7 +240,8 @@ func (v *verifier) checkSubsets() error {
 		}
 		sel := sub.Selector
 		if snapshot != c.Snapshot || start != dbTime(sel.Window.From) || end != dbTime(sel.Window.To) ||
-			op.String != sel.Operation || cred.String != sel.Credential || tenant.String != sel.Tenant || regn.String != sel.Region {
+			op.String != sel.Operation || cred.String != sel.Credential || noCred != sel.NoCredential ||
+			tenant.String != sel.Tenant || regn.String != sel.Region {
 			v.fail("subset %s differs from the store", sub.Ref)
 		}
 		if !sel.Window.equal(c.Window) {
@@ -338,6 +347,18 @@ func (v *verifier) checkFacts() error {
 	for _, m := range snapshotMetrics {
 		r.snapshotFact(m)
 	}
+	// A surge subset must carry each prior window's exceptions, the
+	// baseline and the rule as facts.
+	for _, ref := range c.surgeSubsets() {
+		for k := 1; k <= PriorDays; k++ {
+			r.prior(ref, MetricPriorExceptions, k)
+		}
+		for _, m := range []Metric{MetricPriorWindowsOrdinary, MetricPriorMedian, MetricSurgeThreshold} {
+			r.fact(ref, m)
+		}
+		r.surgeRule(ref, MetricSurgeFactor)
+		r.surgeRule(ref, MetricSurgeFloor)
+	}
 	if r.err != nil {
 		v.fail("%v", r.err)
 	}
@@ -417,8 +438,33 @@ func (v *verifier) recompute(sel Selector, f Fact) (*int64, Coverage, bool, erro
 		}
 		n, ids, err := v.operationInSnapshot(sel.Operation)
 		return &n, CoverageComplete, ids, err
+	case surgeFact(f.Metric) && !slices.Contains(v.c.surgeSubsets(), f.Subset):
+		return nil, "", false, errors.New("only a surge subset records surge facts")
+	case f.Metric == MetricSurgeFactor || f.Metric == MetricSurgeFloor:
+		if !f.Window.From.IsZero() {
+			return nil, "", false, errors.New("a surge rule fact has a window")
+		}
+		// checkCase compared the rule with the stored case.
+		n := v.c.Surge.Factor
+		if f.Metric == MetricSurgeFloor {
+			n = v.c.Surge.Floor
+		}
+		return &n, CoverageComplete, goStats(v.obs[0], sel).notUnique == 0, nil
+	case isSurgeMetric(f.Metric):
+		if !f.Window.equal(v.c.span(f.Metric)) {
+			return nil, "", false, errors.New("window is not the comparison span")
+		}
+		priors := make([]window, PriorDays)
+		ids := true
+		for k := 1; k <= PriorDays; k++ {
+			st := goStats(v.obs[k], sel.in(v.windows[k]))
+			priors[k-1] = window{coverage: v.cov[k], successful: st.successes, exceptions: st.exceptions}
+			ids = ids && st.notUnique == 0
+		}
+		val, cov, err := surgeMetric(f.Metric, v.c.Surge, priors)
+		return val, cov, ids, err
 	case f.Metric == MetricPriorOtherCredentials || f.Metric == MetricPriorWithoutCredential:
-		if !f.Window.equal(spanWindow(f.Metric, v.c.Window)) {
+		if !f.Window.equal(v.c.span(f.Metric)) {
 			return nil, "", false, errors.New("window is not the comparison span")
 		}
 		if sel.Credential == "" || f.Subset != v.c.Headline.Caller {
@@ -426,7 +472,7 @@ func (v *verifier) recompute(sel Selector, f Fact) (*int64, Coverage, bool, erro
 		}
 		return v.callers(sel, f.Metric)
 	case f.Metric == MetricFromEarlierCredentials:
-		if !f.Window.equal(spanWindow(f.Metric, v.c.Window)) {
+		if !f.Window.equal(v.c.span(f.Metric)) {
 			return nil, "", false, errors.New("window is not the comparison span")
 		}
 		if sel.Credential == "" || f.Subset != v.c.Headline.Caller {
@@ -435,7 +481,7 @@ func (v *verifier) recompute(sel Selector, f Fact) (*int64, Coverage, bool, erro
 		val, cov, ids := v.earlierCredentials(sel)
 		return val, cov, ids, nil
 	case isSpanMetric(f.Metric):
-		if !f.Window.equal(spanWindow(f.Metric, v.c.Window)) {
+		if !f.Window.equal(v.c.span(f.Metric)) {
 			return nil, "", false, errors.New("window is not the comparison span")
 		}
 		cur := goStats(v.obs[0], sel)
@@ -554,6 +600,9 @@ func goStats(obs []storedObservation, sel Selector) stats {
 		if !o.namesUniqueRequest() {
 			st.notUnique++
 		}
+		if o.unapproved {
+			st.unapproved++
+		}
 		switch o.outcome {
 		case observe.OutcomeDenied:
 			st.denied++
@@ -566,6 +615,9 @@ func goStats(obs []storedObservation, sel Selector) stats {
 			continue
 		}
 		st.successes++
+		if o.exception {
+			st.exceptions++
+		}
 		if o.credential == "" {
 			st.noCredential++
 		} else {
@@ -643,16 +695,38 @@ func goOperations(obs []storedObservation, w Interval) []OperationCount {
 // successful completions, with the operation and then the credential
 // breaking ties, as callerCounts does in SQL.
 func goCallers(obs []storedObservation, w Interval) []callerCount {
-	type key struct{ operation, credential string }
-	by := map[key]int64{}
-	for _, o := range obs {
-		if o.outcome == observe.OutcomeSuccess && o.credential != "" && w.contains(o.time) {
-			by[key{o.operation, o.credential}]++
+	var out []callerCount
+	for _, p := range goCallerCounts(obs, w) {
+		if p.credential != "" {
+			out = append(out, p)
 		}
 	}
-	var out []callerCount
-	for k, n := range by {
-		out = append(out, callerCount{operation: k.operation, credential: k.credential, successful: n})
+	return out
+}
+
+// goCallerCounts is goCallers with the completions that name no
+// credential, as one count per operation with an empty credential.
+func goCallerCounts(obs []storedObservation, w Interval) []callerCount {
+	type key struct{ operation, credential string }
+	by := map[key]*callerCount{}
+	for _, o := range obs {
+		if o.outcome != observe.OutcomeSuccess || !w.contains(o.time) {
+			continue
+		}
+		k := key{o.operation, o.credential}
+		p := by[k]
+		if p == nil {
+			p = &callerCount{operation: o.operation, credential: o.credential}
+			by[k] = p
+		}
+		p.successful++
+		if o.exception {
+			p.exceptions++
+		}
+	}
+	out := make([]callerCount, 0, len(by))
+	for _, p := range by {
+		out = append(out, *p)
 	}
 	slices.SortFunc(out, func(a, b callerCount) int {
 		return cmp.Or(cmp.Compare(b.successful, a.successful), strings.Compare(a.operation, b.operation),
@@ -683,33 +757,13 @@ func (v *verifier) checkHeadline() {
 		if kind == HeadlineWatch {
 			break
 		}
-		var full int
-		for k := 1; k <= PriorDays; k++ {
-			if v.cov[k].observed && !v.cov[k].partial {
-				full++
-			}
+		l, ok, err := pickLead(v.windowCounts().breaks(c.Surge), c.Lead)
+		if err != nil {
+			v.fail("%v", err)
+			return
 		}
-		for _, op := range ops {
-			if full < MinPriorWindows {
-				break
-			}
-			var prior int64
-			for k := 1; k <= PriorDays; k++ {
-				prior += goStats(v.obs[k], Selector{Window: v.windows[k], Operation: op.Operation}).successes
-			}
-			if prior == 0 {
-				kind, sel = HeadlineNewOperation, op.Selector(c.Window)
-				break
-			}
-		}
-		if kind == HeadlineNewOperation {
-			break
-		}
-		if p, newCaller, ok := v.firstCallerChange(""); ok {
-			kind, sel = HeadlineCallerChange, p.selector(c.Window)
-			if newCaller {
-				kind = HeadlineNewCaller
-			}
+		if ok {
+			kind, sel = l.Kind, l.selector(c.Window)
 		}
 	}
 	if c.Headline.Kind != kind {
@@ -732,18 +786,21 @@ func (v *verifier) checkHeadline() {
 	}
 	op, ok := c.subset(c.Headline.Operation)
 	want := sel
-	if sel.Credential != "" {
+	whole := sel.Credential == "" && !sel.NoCredential
+	if !whole {
 		want = Selector{Window: c.Window, Operation: sel.Operation}
 	}
-	if !ok || !op.Selector.equal(want) || (sel.Credential == "") != (op.Ref == head.Ref) {
+	if !ok || !op.Selector.equal(want) || whole != (op.Ref == head.Ref) {
 		v.fail("the operation subset of the headline is wrong")
 	}
 
 	// The caller subset is the headline subset when it names a credential.
 	// A headline of a whole operation has one only for the first credential
-	// on it that the prior windows do not show.
+	// on it that the prior windows do not show. A headline of completions
+	// without a credential has none.
 	var wantCaller Selector
 	switch {
+	case sel.NoCredential:
 	case sel.Credential != "":
 		wantCaller = sel
 	case sel.Operation != "":
@@ -857,8 +914,13 @@ func (v *verifier) checkTenants() {
 func (v *verifier) checkWatch() {
 	c := v.c
 	head, _ := c.subset(c.Headline.Subset)
-	successes := goStats(v.obs[0], head.Selector).successes
-	wantWatch := c.Headline.Kind != HeadlineObservedCounts && head.Selector.Operation != "" && successes > 0
+	st := goStats(v.obs[0], head.Selector)
+	unapproved := c.Headline.Kind != HeadlineObservedCounts && st.unapproved > 0
+	if c.Unapproved != unapproved {
+		v.fail("the case says that its route is unapproved, and the rows say otherwise")
+	}
+	wantWatch := c.Headline.Kind != HeadlineObservedCounts && head.Selector.Operation != "" && st.successes > 0 && !unapproved &&
+		!head.Selector.NoCredential
 	switch {
 	case c.Watch == nil && wantWatch:
 		v.fail("the case proposes no watch, but its headline has successful completions of one operation")

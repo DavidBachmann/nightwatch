@@ -7,6 +7,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/feed"
+	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
 )
 
@@ -83,6 +84,101 @@ type FeedCoverage struct {
 	EvidenceAck     string      `json:"evidence_ack"`
 	Counts          FeedCounts  `json:"counts"`
 	Gaps            []GapReport `json:"gaps"`
+	// Baseline is where the comparison of the feed with its own history
+	// stands.
+	Baseline BaselineReport `json:"baseline"`
+}
+
+// Baseline states.
+const (
+	// BaselineLearning: the last evaluated window had fewer than
+	// MinPriorWindows ordinary prior windows, or none was evaluated yet.
+	// The baseline opens no novelty case, and a surge needs the floor.
+	BaselineLearning = "learning"
+	// BaselineComparing: the last evaluated window had enough ordinary
+	// prior windows.
+	BaselineComparing = "comparing"
+	// BaselineImpaired: the last evaluated window may hold a break, but
+	// Watchman could not check it. Reason says why.
+	BaselineImpaired = "impaired"
+)
+
+// BaselineReport is where the baseline of one feed stands. A nil time
+// means none yet.
+type BaselineReport struct {
+	State string `json:"state"`
+	// Reason is cases.BaselineVerifyFailed, cases.BaselineTooManyRows or
+	// cases.BaselineTooManyBreaks while the state is impaired.
+	Reason string `json:"reason,omitempty"`
+	Window string `json:"window"`
+	Period string `json:"period"`
+	// LastWindowStart and LastWindowEnd bound the last evaluated window,
+	// and LastHeadline is the headline kind of its first break.
+	LastWindowStart *time.Time `json:"last_window_start"`
+	LastWindowEnd   *time.Time `json:"last_window_end"`
+	LastHeadline    string     `json:"last_headline,omitempty"`
+	// OrdinaryPriors counts the prior windows of the last evaluated window
+	// that are fully observed and hold no completion of a baseline case,
+	// out of PriorWindows. The baseline compares once it has NeededPriors
+	// of them. FullyObservedPriors counts the fully observed ones.
+	OrdinaryPriors      int `json:"ordinary_priors"`
+	FullyObservedPriors int `json:"fully_observed_priors"`
+	PriorWindows        int `json:"prior_windows"`
+	NeededPriors        int `json:"needed_priors"`
+	// Learning lists the counts of the last window whose surge baseline is
+	// still learning, most successful completions first.
+	Learning []cases.BaselineLearning `json:"learning"`
+	// FailedWindows counts the windows with a case that failed its check,
+	// SkippedWindows the windows with too many rows to copy, which
+	// Watchman counted in SQL, and TruncatedWindows the windows with more
+	// breaks than one window opens cases for. DroppedBreaks counts the
+	// breaks that the last window dropped.
+	FailedWindows    int        `json:"failed_windows"`
+	LastFailedAt     *time.Time `json:"last_failed_at"`
+	SkippedWindows   int        `json:"skipped_windows"`
+	LastSkippedAt    *time.Time `json:"last_skipped_at"`
+	TruncatedWindows int        `json:"truncated_windows"`
+	LastTruncatedAt  *time.Time `json:"last_truncated_at"`
+	DroppedBreaks    int        `json:"dropped_breaks"`
+	// NextWindowStart is the start of the next window to evaluate.
+	NextWindowStart *time.Time `json:"next_window_start"`
+	// Warning is a fixed text when the cursor is ahead of the clock, as
+	// after a clock jump: no window is due until the clock catches up.
+	Warning string `json:"warning,omitempty"`
+}
+
+// cursorAheadWarning says that the baseline waits for the clock.
+const cursorAheadWarning = "The next baseline window starts after the current time. The clock may have jumped back; " +
+	"no window is evaluated until it catches up."
+
+func (w *Watchman) baselineReport(c cases.BaselineCursor, found bool, now time.Time) BaselineReport {
+	r := BaselineReport{State: BaselineLearning, Window: w.baseline.window.String(), Period: w.baseline.period.String(),
+		PriorWindows: inquiry.PriorDays, NeededPriors: inquiry.MinPriorWindows, Learning: []cases.BaselineLearning{}}
+	if !found {
+		return r
+	}
+	r.NextWindowStart = optionalTime(c.Next)
+	r.FailedWindows, r.LastFailedAt = c.FailedWindows, optionalTime(c.LastFailedAt)
+	r.SkippedWindows, r.LastSkippedAt = c.SkippedWindows, optionalTime(c.LastSkippedAt)
+	r.TruncatedWindows, r.LastTruncatedAt, r.DroppedBreaks = c.TruncatedWindows, optionalTime(c.LastTruncatedAt), c.LastDropped
+	if c.Next.After(now.Add(w.baseline.window)) {
+		r.Warning = cursorAheadWarning
+	}
+	if c.LastStart.IsZero() {
+		return r
+	}
+	r.LastWindowStart, r.LastWindowEnd = optionalTime(c.LastStart), optionalTime(c.Next)
+	r.LastHeadline, r.OrdinaryPriors, r.FullyObservedPriors = c.LastKind, c.LastOrdinary, c.LastFull
+	if c.LastLearning != nil {
+		r.Learning = c.LastLearning
+	}
+	switch {
+	case c.LastReason != "":
+		r.State, r.Reason = BaselineImpaired, c.LastReason
+	case c.LastOrdinary >= inquiry.MinPriorWindows:
+		r.State = BaselineComparing
+	}
+	return r
 }
 
 // FeedCounts add up the lines since the feed was paired with its app.
@@ -96,6 +192,9 @@ type FeedCounts struct {
 	FieldRejects int64 `json:"missing_fields"`
 	OtherApps    int64 `json:"other_apps"`
 	Dropped      int64 `json:"dropped"`
+	// Excluded counts the completions on a route outside the binding,
+	// which the feed counts and never stores.
+	Excluded int64 `json:"excluded"`
 }
 
 // GapReport is a period in which the feed may have lost lines. End is nil
@@ -146,6 +245,14 @@ func (w *Watchman) coverage(ctx context.Context) (CoverageResponse, error) {
 	for _, st := range statuses {
 		byName[st.Name] = st
 	}
+	cursors, err := w.store.BaselineCursors(ctx)
+	if err != nil {
+		return CoverageResponse{}, err
+	}
+	baselines := map[string]cases.BaselineCursor{}
+	for _, c := range cursors {
+		baselines[c.Feed] = c
+	}
 	now := w.clock.Now()
 	for _, f := range w.feeds {
 		binding, _ := feed.BindingDigest(f.Mapping, observe.Binding{FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes})
@@ -166,6 +273,7 @@ func (w *Watchman) coverage(ctx context.Context) (CoverageResponse, error) {
 			reports = append(reports, GapReport{Reason: g.Reason, Start: g.Start, End: optionalTime(g.End), Lost: g.Lost})
 		}
 		c := feed.Assess(st, open, now)
+		cursor, found := baselines[f.Name]
 		resp.Feeds = append(resp.Feeds, FeedCoverage{
 			Name: f.Name, FlyApp: f.FlyApp, Environment: f.Environment, Subject: feed.Subject(f.FlyApp),
 			State: string(c.State), StateLabel: c.State.Label(), Reason: c.Reason,
@@ -183,8 +291,10 @@ func (w *Watchman) coverage(ctx context.Context) (CoverageResponse, error) {
 			Counts: FeedCounts{
 				Messages: st.Messages, Stored: st.Stored, Duplicates: st.Duplicates, Conflicts: st.Conflicts, Ignored: st.Ignored,
 				Rejected: st.Rejected, FieldRejects: st.FieldRejects, OtherApps: st.OtherApps, Dropped: st.Dropped,
+				Excluded: st.Excluded,
 			},
-			Gaps: reports,
+			Gaps:     reports,
+			Baseline: w.baselineReport(cursor, found, now),
 		})
 	}
 	return resp, nil

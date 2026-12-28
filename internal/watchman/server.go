@@ -160,8 +160,8 @@ func newCollectors(cfg config.Config, store *cases.Store, log *slog.Logger) ([]*
 	var out []*feed.Collector
 	for _, f := range cfg.Feeds {
 		c, err := feed.New(feed.Config{
-			Name: f.Name, FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes, Mapping: f.Mapping,
-			NATS: feed.NATSOptions{Server: f.ServerURL, User: f.OrgSlug, Password: f.Token},
+			Name: f.Name, FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes, NewRoutes: f.DetectNewRoutes,
+			Mapping: f.Mapping, NATS: feed.NATSOptions{Server: f.ServerURL, User: f.OrgSlug, Password: f.Token},
 		}, store, clock.System{}, log)
 		if err != nil {
 			return nil, fmt.Errorf("feed %s: %w", f.Name, err)
