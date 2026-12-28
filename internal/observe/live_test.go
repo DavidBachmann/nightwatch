@@ -218,8 +218,9 @@ func TestBindPairsAnUneditedSavedMapping(t *testing.T) {
 
 // By default a live line outside the binding is counted and never kept.
 // With the opt-in, a valid template is kept and marked as unapproved,
-// under a route with only approved words and placeholders. A route that
-// carried a value is never kept, with or without the opt-in.
+// under a route with only the words and placeholders of the approved
+// templates. A route that carried a value, also as a placeholder name, is
+// never kept, with or without the opt-in.
 func TestLineDecoderUnapprovedRoutes(t *testing.T) {
 	m := kitMapping(t, "fly")
 	plain := liveDecoder(t, m)
@@ -234,6 +235,10 @@ func TestLineDecoderUnapprovedRoutes(t *testing.T) {
 		{"/api/v1/hotels/:hotelId/rooms", "/api/v1/hotels/:hotelId/{unknown}"},
 		{"/api/v1/hotels/acme/guests", ""},
 		{"/api/v1/customers/globex", "/api/v1/{unknown}/{unknown}"},
+		{"/api/v1/hotels/:acme/guests", ""},
+		{"/api/v1/hotels/{acme}/guests", ""},
+		{"/api/v1/hotels/:acme/rooms", "/api/v1/hotels/{unknown}/{unknown}"},
+		{"/api/v1/{acme}", "/api/v1/{unknown}"},
 	} {
 		r := kitCompletion(5)
 		r["route"] = tc.route

@@ -3,40 +3,37 @@ package observe
 import (
 	"cmp"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 )
 
-// UnknownSegment stands in a stored route for a segment that no approved
-// route template holds.
+// UnknownSegment stands in a stored route for each segment that no approved
+// route template holds, a word or a placeholder.
 const UnknownSegment = "{unknown}"
-
-// routePlaceholder matches the placeholders of common routers, such as :id,
-// :path*, {id}, {proxy+}, * and *path. A segment of a logged route keeps
-// its place in a stored route only in one of these forms.
-var routePlaceholder = regexp.MustCompile(`^(:[A-Za-z_][A-Za-z0-9_]{0,63}[*+]?|\{[A-Za-z_][A-Za-z0-9_]{0,63}[*+]?\}|\*([A-Za-z_][A-Za-z0-9_]{0,63})?)$`)
 
 // ApprovedRoutes holds the route templates that the owner approved. It
 // decides what Nightwatch may store of a completion on any other template.
 //
-// A route that fits an approved template with a literal where the template
-// has a placeholder, such as /v1/acme/guests for /v1/:tenant/guests, is the
-// template with a value in it. Nothing of it is stored. Any other route may
-// be stored as a new route, with UnknownSegment in place of each segment
-// that is not a word of an approved template or a placeholder, such as
-// /v1/{unknown}/guests. So a stored route holds only words that the owner
-// approved, and the owner still learns that a new operation exists. No
-// list of common route words is kept beside them: a tenant can be named
-// health or admin too.
+// A route that fits an approved template but is not that template is the
+// template with a value in it, such as /v1/acme/guests or /v1/:acme/guests
+// for /v1/:tenant/guests. Nothing of it is stored. Any other route may be
+// stored as a new route, with UnknownSegment in place of each segment that
+// no approved template holds, such as /v1/{unknown}/guests. A placeholder
+// is a segment like any other: :tenant stays only when an approved
+// template holds :tenant, because a misconfigured field can log a tenant
+// as :acme. So a stored route holds only segments that the owner approved,
+// and the owner still learns that a new operation exists. No list of
+// common route words is kept beside them: a tenant can be named health or
+// admin too.
 type ApprovedRoutes struct {
-	shapes [][]string
-	words  map[string]bool
+	shapes   [][]string
+	segments map[string]bool
 }
 
 // NewApprovedRoutes returns the rule for the approved templates.
 func NewApprovedRoutes(templates []string) ApprovedRoutes {
-	a := ApprovedRoutes{words: map[string]bool{}}
+	// UnknownSegment stays, so a stored route comes back unchanged.
+	a := ApprovedRoutes{segments: map[string]bool{UnknownSegment: true}}
 	for _, t := range templates {
 		if !strings.HasPrefix(t, "/") {
 			continue
@@ -44,16 +41,14 @@ func NewApprovedRoutes(templates []string) ApprovedRoutes {
 		segs := strings.Split(t[1:], "/")
 		a.shapes = append(a.shapes, segs)
 		for _, seg := range segs {
-			if seg != "" && !approvedPlaceholder(seg) {
-				a.words[seg] = true
-			}
+			a.segments[seg] = true
 		}
 	}
 	return a
 }
 
-// CarriesValue reports whether route fits an approved template with a
-// literal segment where the template has a placeholder.
+// CarriesValue reports whether route fits an approved template but holds
+// another segment where the template has a placeholder.
 func (a ApprovedRoutes) CarriesValue(route string) bool {
 	if !strings.HasPrefix(route, "/") {
 		return false
@@ -77,7 +72,7 @@ func (a ApprovedRoutes) NewRoute(route string) (string, bool) {
 	}
 	segs := strings.Split(route[1:], "/")
 	for i, seg := range segs {
-		if seg != "" && !a.words[seg] && !routePlaceholder.MatchString(seg) {
+		if seg != "" && !a.segments[seg] {
 			segs[i] = UnknownSegment
 		}
 	}
@@ -85,16 +80,16 @@ func (a ApprovedRoutes) NewRoute(route string) (string, bool) {
 	return stored, isRouteTemplate(stored)
 }
 
-// approvedPlaceholder reports whether a segment of an approved template is
-// a placeholder. It reads any segment that opens like one as one, so a
-// route fits an unusual placeholder too.
+// approvedPlaceholder reports whether a template segment is a placeholder,
+// such as :id, {id}, {proxy+} or *. It reads any segment that opens like
+// one as one, so a route fits an unusual placeholder too.
 func approvedPlaceholder(seg string) bool {
 	return strings.HasPrefix(seg, ":") || strings.HasPrefix(seg, "{") || strings.HasPrefix(seg, "*")
 }
 
-// fitsWithValue reports whether segs fit shape with at least one literal
-// in a placeholder position. A placeholder takes one non-empty segment, and
-// one with a * or a +, such as {proxy+}, takes one or more.
+// fitsWithValue reports whether segs fit shape with another segment in at
+// least one placeholder position. A placeholder takes one non-empty
+// segment, and one with a * or a +, such as {proxy+}, takes one or more.
 func fitsWithValue(shape, segs []string, value bool) bool {
 	if len(shape) == 0 {
 		return len(segs) == 0 && value
@@ -103,23 +98,22 @@ func fitsWithValue(shape, segs []string, value bool) bool {
 	if !approvedPlaceholder(head) {
 		return len(segs) > 0 && segs[0] == head && fitsWithValue(shape[1:], segs[1:], value)
 	}
+	other := func(seg string) bool { return seg != head }
 	if !strings.ContainsAny(head, "*+") {
-		return len(segs) > 0 && segs[0] != "" && fitsWithValue(shape[1:], segs[1:], value || literalValue(segs[0]))
+		return len(segs) > 0 && segs[0] != "" && fitsWithValue(shape[1:], segs[1:], value || other(segs[0]))
 	}
 	for n := 1; n <= len(segs) && segs[n-1] != ""; n++ {
-		if fitsWithValue(shape[1:], segs[n:], value || slices.ContainsFunc(segs[:n], literalValue)) {
+		if fitsWithValue(shape[1:], segs[n:], value || slices.ContainsFunc(segs[:n], other)) {
 			return true
 		}
 	}
 	return false
 }
 
-func literalValue(seg string) bool { return seg != "" && !routePlaceholder.MatchString(seg) }
-
 // RouteProposal is a route template for the completions outside the
 // approved routes, for the owner to approve on this computer. Template
-// holds only words of the approved templates and placeholders, never a
-// value from a line.
+// holds only segments of the approved templates and placeholders such as
+// :param1, never a value from a line.
 type RouteProposal struct {
 	Template string
 	// Logged says that the app logged Template itself, so approving it
@@ -149,7 +143,7 @@ func proposeRoutes(stored map[string]int) []RouteProposal {
 			if seg == UnknownSegment {
 				masked = true
 			}
-			if routePlaceholder.MatchString(seg) {
+			if approvedPlaceholder(seg) {
 				segs[i] = placeholder
 			}
 		}

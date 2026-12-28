@@ -364,8 +364,8 @@ func (p feedPairing) text() string {
 	}
 	if e.DetectNewRoutes {
 		fmt.Fprintf(tw, "Other\tlines on another route template: stored as unapproved, so the baseline can see a new operation.\n")
-		fmt.Fprintf(tw, "\tWatches ignore them. A stored route keeps only the words of the accepted templates and\n")
-		fmt.Fprintf(tw, "\tplaceholders such as :id. %s stands for every other part.\n", observe.UnknownSegment)
+		fmt.Fprintf(tw, "\tWatches ignore them. A stored route keeps only the words and placeholders of the accepted\n")
+		fmt.Fprintf(tw, "\ttemplates. %s stands for every other part, also a placeholder name that they do not hold.\n", observe.UnknownSegment)
 	} else {
 		fmt.Fprintf(tw, "Exclude\tlines on any other route: counted, never stored\n")
 	}

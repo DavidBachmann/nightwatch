@@ -79,13 +79,17 @@ func noTenantMarker(t *testing.T, what, text string) {
 }
 
 // The owner approved /v1/:tenant/guests. The app logs a synthetic tenant
-// in its route template field on some lines, and one new route shape with
-// the tenant. No output of investigate, pair-feed or history import shows
-// the tenant, and the history import sends it nowhere. The lines with a
-// value are counted with their own reason. With new-route detection, the
-// new shape is sent with {unknown} in place of the tenant.
+// in its route template field on some lines: as a word, as a placeholder
+// name such as :acme and in braces such as {acme}. One new route shape
+// holds the tenant in the same three forms. No output of investigate,
+// pair-feed or history import shows the tenant, and the history import
+// sends it nowhere. The lines with a value are counted with their own
+// reason. With new-route detection, the new shape is sent with {unknown}
+// in place of the tenant.
 func TestRouteValueStaysOutOfTheCLI(t *testing.T) {
-	export := routeExport(t, map[string]int{tenantRoute: 4, "/v1/" + tenantMarker + "/guests": 3, "/v1/" + tenantMarker + "/rooms": 2})
+	export := routeExport(t, map[string]int{tenantRoute: 4, "/v1/" + tenantMarker + "/guests": 3, "/v1/" + tenantMarker + "/rooms": 2,
+		"/v1/:" + tenantMarker + "/guests": 2, "/v1/{" + tenantMarker + "}/guests": 1,
+		"/v1/:" + tenantMarker + "/rooms": 1, "/v1/{" + tenantMarker + "}/rooms": 1})
 	approved := routeMapping(t, tenantRoute, recordRoute)
 	window := []string{"-mapping", approved, "-date", "2026-12-10", "-from", "02:00", "-to", "02:30", "-yes"}
 
@@ -104,7 +108,7 @@ func TestRouteValueStaysOutOfTheCLI(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if s := doc.Import.Stats; s.OutsideRoutes != 5 || s.RouteValues != 3 {
+	if s := doc.Import.Stats; s.OutsideRoutes != 10 || s.RouteValues != 6 {
 		t.Errorf("import stats = %+v", s)
 	}
 	noTenantMarker(t, "investigate -json", out.String()+errOut.String())
@@ -114,7 +118,7 @@ func TestRouteValueStaysOutOfTheCLI(t *testing.T) {
 	if err := run(append([]string{"investigate", export}, window...), &out, &errOut); err != nil {
 		t.Fatalf("investigate: %v\n%s", err, errOut.String())
 	}
-	if !strings.Contains(out.String(), "2 outside the allowed routes, 3 with a value in the route field") {
+	if !strings.Contains(out.String(), "4 outside the allowed routes, 6 with a value in the route field") {
 		t.Errorf("the preview does not count the route values:\n%s", out.String())
 	}
 	noTenantMarker(t, "investigate", out.String()+errOut.String())
@@ -126,9 +130,9 @@ func TestRouteValueStaysOutOfTheCLI(t *testing.T) {
 		t.Fatalf("investigate in a terminal: %v\n%s", err, prompts.String())
 	}
 	for _, want := range []string{
-		"3 completion lines fit an approved template but carry a value where it has a placeholder",
-		"2 completion lines match no approved template.",
-		"1. /v1/:param1/:param2  2 lines, the app logs other words in its placeholders",
+		"6 completion lines fit an approved template but carry a value where it has a placeholder",
+		"4 completion lines match no approved template.",
+		"1. /v1/:param1/:param2  4 lines, the app logs other words in its placeholders",
 	} {
 		if !strings.Contains(prompts.String(), want) {
 			t.Errorf("the prompts lack %q:\n%s", want, prompts.String())
@@ -145,8 +149,8 @@ func TestRouteValueStaysOutOfTheCLI(t *testing.T) {
 		t.Fatalf("pair-feed: %v\n%s", err, preview.String())
 	}
 	for _, want := range []string{
-		`GET /v1/\{unknown\}/\{unknown\} +2 completions in the export, stored as unapproved\n`,
-		`3 completions in the export carry a value where an accepted template has a placeholder: counted only\n`,
+		`GET /v1/\{unknown\}/\{unknown\} +4 completions in the export, stored as unapproved\n`,
+		`6 completions in the export carry a value where an accepted template has a placeholder: counted only\n`,
 	} {
 		if !regexp.MustCompile(want).MatchString(preview.String()) {
 			t.Errorf("the pair-feed preview does not match %q:\n%s", want, preview.String())
@@ -162,8 +166,8 @@ func TestRouteValueStaysOutOfTheCLI(t *testing.T) {
 		t.Fatalf("history import: %v\n%s", err, preview.String())
 	}
 	for _, want := range []string{
-		`Send +164 completions on the approved routes\n +2 completions on new routes, stored as unapproved\.`,
-		`Exclude +3 lines with a value in the route field: counted, never sent\n`,
+		`Send +164 completions on the approved routes\n +4 completions on new routes, stored as unapproved\.`,
+		`Exclude +6 lines with a value in the route field: counted, never sent\n`,
 	} {
 		if !regexp.MustCompile(want).MatchString(preview.String()) {
 			t.Errorf("the history preview does not match %q:\n%s", want, preview.String())
@@ -188,47 +192,59 @@ func TestRouteValueStaysOutOfTheCLI(t *testing.T) {
 			}
 		}
 	}
-	if unapproved != 2 {
-		t.Errorf("sent %d unapproved observations, want 2", unapproved)
+	if unapproved != 4 {
+		t.Errorf("sent %d unapproved observations, want 4", unapproved)
 	}
 }
 
-// The app starts to log a new template, /v1/:tenant/guests, and logs a
-// tenant there by mistake on some lines. investigate proposes the logged
-// template, built only from approved words and placeholders, and approves
-// it on a yes. The lines on the template are accepted from then on, the
-// lines with a tenant count as route values, and the saved mapping holds
-// the template and never the tenant.
-func TestInvestigateApprovesAProposedTemplate(t *testing.T) {
-	export := routeExport(t, map[string]int{tenantRoute: 5, "/v1/" + tenantMarker + "/guests": 2})
-	f := investigateFlags{mappingPath: routeMapping(t, recordRoute, "/v1/hotels/:hotelId/guests"), date: "2026-12-10",
-		from: "02:00", to: "02:30", yes: true, saveMapping: filepath.Join(t.TempDir(), "saved.json")}
-	s, prompts := scripted("1", "", "", "")
-	var out, errOut bytes.Buffer
-	if err := investigate(context.Background(), export, f, s, &out, &errOut); err != nil {
-		t.Fatalf("investigate: %v\n%s", err, prompts.String())
-	}
-	for _, want := range []string{
-		"7 completion lines match no approved template.",
-		"1. /v1/:tenant/guests  7 lines, as the app logs it",
-		"Entry 1 added. 165 completion lines are accepted now, and 2 carry a value in the route field.",
+// The app starts to log a new template and logs a tenant there by mistake
+// on some lines, as a word and as a placeholder name. investigate proposes
+// a template built only from the segments of the approved templates. When
+// the app's template holds only such segments, the proposal is that
+// template and a number approves it. Otherwise the person types the
+// template. Either way its lines are accepted from then on, the lines with
+// a tenant count as route values, and no output or saved mapping holds the
+// tenant.
+func TestInvestigateApprovesATemplateLocally(t *testing.T) {
+	for _, tc := range []struct {
+		name, logged, answer, proposal string
+	}{
+		{"proposed", "/v1/:hotelId/guests", "1", "1. /v1/:hotelId/guests  8 lines, as the app logs it"},
+		{"typed", tenantRoute, tenantRoute, "1. /v1/:param1/guests  8 lines, the app logs other words in its placeholders"},
 	} {
-		if !strings.Contains(prompts.String(), want) {
-			t.Errorf("the prompts lack %q:\n%s", want, prompts.String())
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			export := routeExport(t, map[string]int{tc.logged: 5, "/v1/" + tenantMarker + "/guests": 2,
+				"/v1/:" + tenantMarker + "/guests": 1})
+			f := investigateFlags{mappingPath: routeMapping(t, recordRoute, "/v1/hotels/:hotelId/guests"), date: "2026-12-10",
+				from: "02:00", to: "02:30", yes: true, saveMapping: filepath.Join(t.TempDir(), "saved.json")}
+			s, prompts := scripted(tc.answer, "", "", "")
+			var out, errOut bytes.Buffer
+			if err := investigate(context.Background(), export, f, s, &out, &errOut); err != nil {
+				t.Fatalf("investigate: %v\n%s", err, prompts.String())
+			}
+			for _, want := range []string{
+				"8 completion lines match no approved template.",
+				tc.proposal,
+				"Entry 1 added. 165 completion lines are accepted now, and 3 carry a value in the route field.",
+			} {
+				if !strings.Contains(prompts.String(), want) {
+					t.Errorf("the prompts lack %q:\n%s", want, prompts.String())
+				}
+			}
+			saved, err := os.ReadFile(f.saveMapping)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var m struct {
+				AllowedRoutes []string `json:"allowed_routes"`
+			}
+			if err := json.Unmarshal(saved, &m); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(m.AllowedRoutes, []string{recordRoute, "/v1/hotels/:hotelId/guests", tc.logged}) {
+				t.Errorf("saved routes = %q", m.AllowedRoutes)
+			}
+			noTenantMarker(t, "investigate", out.String()+errOut.String()+prompts.String()+string(saved))
+		})
 	}
-	saved, err := os.ReadFile(f.saveMapping)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var m struct {
-		AllowedRoutes []string `json:"allowed_routes"`
-	}
-	if err := json.Unmarshal(saved, &m); err != nil {
-		t.Fatal(err)
-	}
-	if !slices.Equal(m.AllowedRoutes, []string{recordRoute, "/v1/hotels/:hotelId/guests", tenantRoute}) {
-		t.Errorf("saved routes = %q", m.AllowedRoutes)
-	}
-	noTenantMarker(t, "investigate", out.String()+errOut.String()+prompts.String()+string(saved))
 }

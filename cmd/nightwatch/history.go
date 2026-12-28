@@ -217,7 +217,7 @@ func (p historyPlan) text() string {
 	fmt.Fprintf(tw, "Send\t%d completions on the approved routes\n", len(obs)-p.unapproved)
 	if p.unapproved > 0 {
 		fmt.Fprintf(tw, "\t%d completions on new routes, stored as unapproved. Watches ignore them.\n", p.unapproved)
-		fmt.Fprintf(tw, "\tTheir routes keep only approved words and placeholders. %s stands for every other part.\n", observe.UnknownSegment)
+		fmt.Fprintf(tw, "\tTheir routes keep only the words and placeholders of the approved templates. %s stands for every other part.\n", observe.UnknownSegment)
 	}
 	fmt.Fprintf(tw, "Fields\tthe time, operation and status, and the IDs and refs that the mapping names.\n")
 	fmt.Fprintf(tw, "\tNo raw line, path, header or other field leaves this computer.\n")

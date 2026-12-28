@@ -12,10 +12,12 @@ import (
 var testApproved = []string{"/v1/:tenant/guests", "/v1/records", "/v1/records/export",
 	"/api/v1/items/:itemId/export.csv", "/files/{proxy+}"}
 
-// A route that fits an approved template with a literal in a placeholder
-// position is that template with a value in it, and nothing of it is
-// stored. Any other route is stored with only approved words and
-// placeholders, so no customer value can reach the store.
+// A route that fits an approved template but holds another segment where
+// the template has a placeholder is that template with a value in it, and
+// nothing of it is stored. That covers a placeholder with another name,
+// such as :acme or {acme}. Any other route is stored with only the
+// segments of the approved templates, words and placeholders alike, so no
+// customer value can reach the store.
 func TestApprovedRoutesKeepValuesOut(t *testing.T) {
 	a := NewApprovedRoutes(testApproved)
 	for _, route := range []string{
@@ -24,6 +26,13 @@ func TestApprovedRoutesKeepValuesOut(t *testing.T) {
 		"/v1/records/guests",
 		"/files/acme/report.pdf",
 		"/files/acme",
+		"/v1/:acme/guests",
+		"/v1/{acme}/guests",
+		"/v1/:t/guests",
+		"/v1/{tenant}/guests",
+		"/files/:path*",
+		"/files/{acme}",
+		"/v1/{unknown}/guests",
 	} {
 		if !a.CarriesValue(route) {
 			t.Errorf("CarriesValue(%q) = false", route)
@@ -33,15 +42,18 @@ func TestApprovedRoutesKeepValuesOut(t *testing.T) {
 		}
 	}
 	for route, want := range map[string]string{
-		"/v1/:t/guests":           "/v1/:t/guests",
-		"/v1/{tenant}/guests":     "/v1/{tenant}/guests",
-		"/files/:path*":           "/files/:path*",
+		"/v1/:acme/rooms":         "/v1/{unknown}/{unknown}",
+		"/v1/{acme}":              "/v1/{unknown}",
+		"/v1/:tenant/rooms":       "/v1/:tenant/{unknown}",
+		"/v1/records/{proxy+}":    "/v1/records/{proxy+}",
+		"/v1/records/:acme*":      "/v1/records/{unknown}",
+		"/v1/*":                   "/v1/{unknown}",
 		"/v1/admin/dump":          "/v1/{unknown}/{unknown}",
 		"/acme/v1/records":        "/{unknown}/v1/records",
 		"/v1/users/jon.doe":       "/v1/{unknown}/{unknown}",
 		"/v1/customers/acme/list": "/v1/{unknown}/{unknown}/{unknown}",
 		"/v1/records/export.csv":  "/v1/records/export.csv",
-		"/v1/records/:id/acme42":  "/v1/records/:id/{unknown}",
+		"/v1/records/:id/acme42":  "/v1/records/{unknown}/{unknown}",
 		"/v1/{jon.doe}":           "/v1/{unknown}",
 		"/v1/records/":            "/v1/records/",
 		"/health":                 "/{unknown}",
@@ -57,8 +69,8 @@ func TestApprovedRoutesKeepValuesOut(t *testing.T) {
 		if again, ok := a.NewRoute(stored); !ok || again != stored {
 			t.Errorf("NewRoute(%q) = %q, %v; a stored route must stay as it is", stored, again, ok)
 		}
-		if slices.Contains(testApproved, stored) {
-			t.Errorf("NewRoute(%q) = %q, an approved route", route, stored)
+		if slices.Contains(testApproved, stored) || strings.Contains(stored, "acme") {
+			t.Errorf("NewRoute(%q) = %q, an approved route or one with a value", route, stored)
 		}
 	}
 	long := strings.Repeat("/a", 100)
@@ -73,7 +85,8 @@ func TestApprovedRoutesKeepValuesOut(t *testing.T) {
 // The reader applies the rule to a route template field. A route with a
 // value counts as outside the routes, with its own reason, also without
 // new-route detection. With detection a new route is kept under its stored
-// route. The proposals and the import never hold the unknown literal.
+// route. The proposals and the import never hold the unknown literal, as
+// a word or as a placeholder name.
 func TestReadKeepsRouteValuesOut(t *testing.T) {
 	const marker = "nwtenantmarker"
 	m := kitMapping(t, "fly")
@@ -90,13 +103,17 @@ func TestReadKeepsRouteValuesOut(t *testing.T) {
 	file = append(file, line(5, "/api/v1/hotels/"+marker+"/rooms")...)
 	file = append(file, line(6, "/api/v1/hotels/:hotelId/rooms")...)
 	file = append(file, line(7, "/api/v1/hotels/:hotelId")...)
+	file = append(file, line(8, "/api/v1/hotels/:"+marker+"/guests")...)
+	file = append(file, line(9, "/api/v1/hotels/{"+marker+"}/guests")...)
+	file = append(file, line(10, "/api/v1/hotels/:"+marker+"/rooms")...)
+	file = append(file, line(11, "/api/v1/hotels/{"+marker+"}")...)
 	for _, keep := range []bool{false, true} {
 		imp, err := Read(context.Background(), bytes.NewReader(file), m, ReadOptions{KeepUnapprovedRoutes: keep})
 		if err != nil {
 			t.Fatal(err)
 		}
 		checkBalance(t, imp.Stats)
-		if s := imp.Stats; s.RouteValues != 2 || s.OutsideRoutes+s.UnapprovedRoutes != 6 {
+		if s := imp.Stats; s.RouteValues != 4 || s.OutsideRoutes+s.UnapprovedRoutes != 10 {
 			t.Errorf("keep %v: stats %+v", keep, s)
 		}
 		var ops []string
@@ -106,13 +123,14 @@ func TestReadKeepsRouteValuesOut(t *testing.T) {
 		want := []string{"GET " + kitUsualRoute + " false"}
 		if keep {
 			want = append(want, "GET /api/v1/hotels/:hotelId/{unknown} true", "GET /api/v1/hotels/{unknown}/{unknown} true",
-				"GET /api/v1/hotels/:hotelId/{unknown} true", "GET /api/v1/hotels/:hotelId true")
+				"GET /api/v1/hotels/:hotelId/{unknown} true", "GET /api/v1/hotels/:hotelId true",
+				"GET /api/v1/hotels/{unknown}/{unknown} true", "GET /api/v1/hotels/{unknown} true")
 		}
 		if !slices.Equal(ops, want) {
 			t.Errorf("keep %v: observations %q, want %q", keep, ops, want)
 		}
-		wantProposals := []RouteProposal{{Template: "/api/v1/hotels/:param1/:param2", Completions: 3},
-			{Template: "/api/v1/hotels/:hotelId", Logged: true, Completions: 1}}
+		wantProposals := []RouteProposal{{Template: "/api/v1/hotels/:param1/:param2", Completions: 4},
+			{Template: "/api/v1/hotels/:hotelId", Logged: true, Completions: 2}}
 		if keep {
 			wantProposals = []RouteProposal{}
 		}

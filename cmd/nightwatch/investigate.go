@@ -722,9 +722,10 @@ func suggestFromFile(path string, m observe.Mapping) ([]observe.Suggestion, erro
 
 // recoverRoutes lets the owner add templates for completion lines that
 // match none, and reads the file again after each addition. For a route
-// template field it proposes templates that hold only approved words and
-// placeholders, so it never shows a word of those lines that no approved
-// template holds.
+// template field it proposes templates that hold only the words and
+// placeholders of the approved templates, and placeholders such as :param1,
+// so it never shows a segment of those lines that no approved template
+// holds.
 func recoverRoutes(ctx context.Context, path string, m observe.Mapping, imp observe.Import, s session) (observe.Mapping, observe.Import, error) {
 	if n := imp.Stats.RouteValues; n > 0 {
 		fmt.Fprintf(s.out, "%d completion lines fit an approved template but carry a value where it has a placeholder, so Nightwatch never keeps them. The app should log the template there.\n", n)
