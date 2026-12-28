@@ -11,6 +11,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
 )
 
@@ -124,6 +125,41 @@ func (b *baselineHarness) noRecordRefs(inc cases.Incident) {
 		if strings.Contains(text, recordMarker) {
 			b.t.Errorf("%s names a record ref", where)
 		}
+	}
+}
+
+// A moderate breadth case wakes Jón when inference is down: the triage
+// cannot finish, and its page goes out after the last attempt. No page goes
+// out before the triage ends.
+func TestBaselineBreadthPagesWhenTriageCannotFinish(t *testing.T) {
+	b := newBreadthHarness(t, nil)
+	for h := range 7 {
+		b.sendReads(60, 3, hourAt(h), 5*time.Minute)
+	}
+	b.evaluateAt(hourAt(7).Add(30 * time.Second))
+	b.sendReads(60, 60, hourAt(7), time.Minute)
+	b.evaluateAt(afterWindow(hourAt(7)))
+	incs := b.baselineCases()
+	if len(incs) != 1 || incs[0].Severity != detect.Moderate {
+		t.Fatalf("baseline cases = %+v, want one moderate case", incs)
+	}
+	b.investigator.setRespond(func(_ int, _ investigator.Job, w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusBadGateway)
+	})
+	for attempt := 1; attempt <= maxJobAttempts; attempt++ {
+		b.dispatch()
+		b.w.deliverDue(ctx)
+		if attempt < maxJobAttempts && len(b.pages()) != 0 {
+			t.Fatalf("pages after attempt %d = %v, want none before the triage ends", attempt, b.pages())
+		}
+		b.clock.Advance(2 * jobRetryBase)
+	}
+	b.w.deliverDue(ctx)
+	rec := b.harness.record(incs[0].ID)
+	want := "Triage could not finish. Human review needed."
+	if rec.Incident.State != cases.StateNeedsHuman || len(rec.Deliveries) != 1 || rec.Deliveries[0].Kind != cases.KindPage ||
+		rec.Deliveries[0].Status != cases.DeliveryAccepted || rec.Deliveries[0].Symptom != want {
+		t.Errorf("state %s, deliveries %+v; want one accepted page: %q", rec.Incident.State, rec.Deliveries, want)
 	}
 }
 
