@@ -10,7 +10,8 @@
 // Routes:
 //
 //	POST /v1/deliver           send one page, test page or notice to the primary
-//	                           destination, or a page to the route that a watch approved
+//	                           destination, or a page or watch notice to the route
+//	                           that a watch approved
 //	POST /v1/export            email the case file of a resolved case through Resend
 //	POST /v1/recipients/check  tell whether an approval is still current
 //	GET  /healthz              report which connectors are connected
@@ -35,7 +36,11 @@
 // A notice is fixed text with the IDs of the watches that need a new test
 // page and the two commands that recover them. A baseline notice is a
 // second fixed text with a feed name, a window and a fixed reason: the
-// baseline may have missed a break in that window. Neither holds case data.
+// baseline may have missed a break in that window. A watch notice is a
+// third fixed text: whether one watch can tell who calls its operation,
+// with the watch ID, the operation template and counts of recent requests
+// that lack caller identity. It names the watch's approval, so it goes out
+// only as the watch's pages do. No notice holds case data.
 //
 // A repeated Idempotency-Key returns the first receipt for 24 hours, and a
 // request nonce passes once. The Sprite restarts the service on every wake,

@@ -33,6 +33,9 @@ type CoverageResponse struct {
 	// DeliveryWarnings lists the watches whose pages the outbox holds, or
 	// would hold, until an operator approves their recipients again.
 	DeliveryWarnings []WatchDeliveryWarning `json:"delivery_warnings"`
+	// WatchEvidence says, for each watch in observe-only or enabled mode,
+	// whether the logs hold the evidence that the watch needs.
+	WatchEvidence []WatchEvidenceReport `json:"watch_evidence"`
 }
 
 // WatchDeliveryWarning is the delivery warning of one watch.
@@ -245,6 +248,9 @@ func (w *Watchman) coverage(ctx context.Context) (CoverageResponse, error) {
 		if dw := deliveryWarning(wa, wa.DeliveryWarning(), wa.PendingPages, wa.PendingCaseFiles); dw != nil {
 			resp.DeliveryWarnings = append(resp.DeliveryWarnings, WatchDeliveryWarning{WatchID: wa.WatchID(), DeliveryWarning: *dw})
 		}
+	}
+	if resp.WatchEvidence, err = w.watchEvidence(ctx); err != nil {
+		return CoverageResponse{}, err
 	}
 	byName := map[string]cases.FeedStatus{}
 	for _, st := range statuses {

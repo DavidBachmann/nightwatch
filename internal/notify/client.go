@@ -61,9 +61,10 @@ type Approval struct {
 // Message is the request body of POST /v1/deliver. It carries only the
 // fields of the fixed message template. A test page sets Kind to KindTest
 // and only DeliveryID; the notifier then sends its own fixed text. A notice
-// sets Kind to KindNotice, DeliveryID and the watch IDs, or Baseline
-// instead of the watch IDs. A page of a watch names the watch's approval,
-// and the notifier sends it only to the approved recipients.
+// sets Kind to KindNotice, DeliveryID and the watch IDs, or Baseline or
+// Watch instead of the watch IDs. A page of a watch, and a watch notice,
+// name the watch's approval, and the notifier sends them only to the
+// approved recipients.
 type Message struct {
 	Kind             string    `json:"kind,omitempty"`
 	DeliveryID       int64     `json:"delivery_id"`
@@ -81,6 +82,8 @@ type Message struct {
 	MoreWatches int      `json:"more_watches,omitempty"`
 	// Baseline is the window of a baseline notice.
 	Baseline *BaselineNotice `json:"baseline,omitempty"`
+	// Watch is the evidence of one watch in a watch notice.
+	Watch *WatchNotice `json:"watch,omitempty"`
 }
 
 // BaselineNotice says that the baseline of a paired feed may have missed a
@@ -91,6 +94,19 @@ type BaselineNotice struct {
 	WindowStart time.Time `json:"window_start"`
 	WindowEnd   time.Time `json:"window_end"`
 	Reason      string    `json:"reason"`
+}
+
+// WatchNotice says whether one watch can tell who calls its operation.
+// State is degraded or recovered. Missing counts the successful requests
+// without caller identity among the last Window, as they stood when the
+// request at At completed. It names no credential and holds no case data.
+type WatchNotice struct {
+	WatchID   string    `json:"watch_id"`
+	Operation string    `json:"operation"`
+	State     string    `json:"state"`
+	Missing   int       `json:"missing"`
+	Window    int       `json:"window"`
+	At        time.Time `json:"at"`
 }
 
 // Export is the case file of a resolved case for POST /v1/export. The

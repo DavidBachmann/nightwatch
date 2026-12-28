@@ -65,7 +65,8 @@ var baselineReasons = map[string]string{
 // field, so nothing in a request can name a recipient. A page of a watch
 // names the route and recipient version of the watch's accepted test page,
 // and goes out only through that route and only while the version matches.
-// A page without them goes to the primary route.
+// A page without them goes to the primary route. A watch notice must name
+// them.
 type deliverRequest struct {
 	Kind             string    `json:"kind"`
 	DeliveryID       int64     `json:"delivery_id"`
@@ -81,6 +82,8 @@ type deliverRequest struct {
 	MoreWatches      int       `json:"more_watches"`
 	// Baseline is set on a baseline notice instead of WatchIDs.
 	Baseline *baselineNoticeRequest `json:"baseline"`
+	// Watch is set on a watch notice instead of WatchIDs.
+	Watch *watchNoticeRequest `json:"watch"`
 }
 
 // baselineNoticeRequest is the window of a baseline notice as Watchman
@@ -257,8 +260,13 @@ func (s *service) handleDeliver(w http.ResponseWriter, r *http.Request) {
 // deliverNotice sends a fixed notice text through the primary provider,
 // the route of every page that names no approval. It reads only the
 // delivery ID and the watch IDs, or the window of a baseline notice, so a
-// notice holds no case data.
+// notice holds no case data. A watch notice goes through the watch's
+// approval instead; see deliverWatchNotice.
 func (s *service) deliverNotice(w http.ResponseWriter, r *http.Request, req deliverRequest, key string) {
+	if req.Watch != nil {
+		s.deliverWatchNotice(w, r, req, key)
+		return
+	}
 	provider := s.cfg.Primary
 	attrs := []any{"kind", kindNotice, "delivery_id", req.DeliveryID, "provider", provider}
 	name, data, code := "notice", any(nil), ""

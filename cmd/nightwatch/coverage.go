@@ -34,6 +34,7 @@ func runCoverage(args []string, stdout, stderr io.Writer) error {
 	for _, dw := range resp.DeliveryWarnings {
 		fmt.Fprintf(stdout, "Delivery warning for %s: %s\n", dw.WatchID, dw.Text)
 	}
+	writeEvidenceWarnings(stdout, resp.WatchEvidence)
 	if len(resp.Feeds) == 0 {
 		fmt.Fprintln(stdout, "No live feed is paired. Watchman sees no application logs, so an empty case list proves nothing.")
 		return nil
@@ -116,6 +117,9 @@ func runCoverage(args []string, stdout, stderr io.Writer) error {
 		if err := tw.Flush(); err != nil {
 			return err
 		}
+	}
+	if err := writeEvidenceTable(stdout, resp.WatchEvidence); err != nil {
+		return err
 	}
 	fmt.Fprintln(stdout)
 	fmt.Fprintln(stdout, "An empty case list is not proof of safety. Watchman sees only what these feeds deliver, and nothing during a gap.")

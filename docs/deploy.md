@@ -234,6 +234,36 @@ Until then, and after the Resend recipients change, the watch's case files stay 
 
 `nightwatch watch pause W-1` stops matching, and `nightwatch watch disconnect W-1` stops the watch for good. Matches stored before the change still count in the mode the watch had. Both commands print what stopped and what data stays. A disconnect cancels the pages and case files that wait, because a disconnected watch cannot get a new approval. `nightwatch watch list` shows each watch, the other alert rules and the evaluation progress.
 
+### Check that a watch can still see a match
+
+A healthy feed is not enough. A watch for one credential matches only when the logs name the caller, so Watchman also checks the evidence that each watch needs. It does this for every watch in observe-only or enabled mode. It keeps a window of the latest 20 successful requests to the watch's operation, in arrival order, and counts those that lack caller identity. The first check fills the window from the requests that Watchman already holds, so a watch whose logs already lack identity shows it at once.
+
+When 10 of the 20 lack caller identity, the watch is degraded: it cannot reliably detect a match. A loss that comes and goes counts too, so 9 requests without identity in every 10 degrade the watch at the tenth of them. A degraded watch recovers only when 2 or fewer of the last 20 lack identity, so a few requests with identity do not end the episode. Requests with identity from any credential count. A route-only watch matches any caller, so it never degrades, and coverage shows its count only for information.
+
+`nightwatch coverage` lists each watch with its evidence state: ok, degraded or unknown before the first successful request to the operation. It shows how many of the last 20 requests lack caller identity, with their share, and the latest degraded episode: since when, or from when to when. It warns at the top about each degraded watch. It shows the watch ID, the operation and counts, never a credential, a request ID or another log value.
+
+An enabled watch that becomes degraded sends one notice through the route of its accepted test page, to the recipients that the test page reached. The counts follow the window:
+
+```text
+Monitoring degraded · W-1
+
+10 of the last 20 successful requests to GET /v1/records lack caller identity. The feed is connected, but this watch cannot tell whether the watched credential made those requests. Check the application's authentication logging.
+```
+
+When the watch recovers, one more notice gives the counts and the time of the request at which it recovered. Each degraded episode gets one notice and one recovery notice, and a restart repeats neither. The watch's own pages do not change: a match still pages as before, also during an episode, and with the evidence service or the investigator down. An observe-only watch shows the state and sends nothing. Enabling a degraded watch sends the notice then.
+
+While the watch's pages wait for a new test page, its notices wait too. A new test page and enabling send them to the newly approved recipients without a release, because a notice holds no case data. A disconnect cancels them.
+
+Setup asks nothing about this check. The `watch_health` section of `deploy/watchman.json` can change the counts. These are the defaults:
+
+```json
+"watch_health": {"window": 20, "degraded_missing": 10, "recovered_missing": 2}
+```
+
+- `window` is how many of the latest successful requests Watchman counts, from 2 to 1000.
+- `degraded_missing` is how many of them must lack caller identity to degrade a watch, at most `window`.
+- `recovered_missing` is the most that may lack it before a degraded watch recovers. It must be below `degraded_missing`.
+
 ### Upgrade to recipient-checked watches
 
 A watch that you enabled before this version has no record of which recipients its test page reached, so after the upgrade it does not page. Before the cutover, run `nightwatch watch list` with the new CLI against the running Watchman. It lists the enabled watches without recorded recipients, and it counts the commands that recover them: two per watch.
@@ -271,7 +301,7 @@ Watchman reads the mapping on its own Machine. Copy `mapping.json` to the path i
 
 The stream password is a read-only token from `fly tokens create readonly personal`. Store it as the Watchman secret `NIGHTWATCH_FLY_LOGS_TOKEN`. The token can read every app in the organization, but Watchman subscribes to the paired app only.
 
-`nightwatch coverage` shows each feed's state, its gaps and the last page. "Waiting for first verified request" lasts until Watchman stores a completion and reads it back. The private evidence check of that request is not built yet. "Receiving requests" means a valid request in the last 10 minutes, and "Connected, activity unverified" means none since then. "Coverage impaired" means a disconnect, a stale subscription check or an open gap. "Watch missing required fields" means that lines arrive without the mapped fields. An empty case list proves nothing while a feed is impaired.
+`nightwatch coverage` shows each feed's state, its gaps, the last page and the evidence of each watch. "Waiting for first verified request" lasts until Watchman stores a completion and reads it back. The private evidence check of that request is not built yet. "Receiving requests" means a valid request in the last 10 minutes, and "Connected, activity unverified" means none since then. "Coverage impaired" means a disconnect, a stale subscription check or an open gap. "Watch missing required fields" means that lines arrive without the mapped fields. An empty case list proves nothing while a feed is impaired, or while a watch is degraded: a feed can receive requests that no watch can match.
 
 ## Compare a feed with its own history
 

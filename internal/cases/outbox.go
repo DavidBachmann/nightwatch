@@ -41,7 +41,10 @@ const (
 	KindTest DeliveryKind = "test"
 	// KindNotice tells the primary route which watches need a new test
 	// page, sent to POST /v1/deliver. It belongs to no incident and holds
-	// no case data. Its payload is the JSON list of the watch IDs.
+	// no case data. Its payload is the JSON list of the watch IDs. A
+	// baseline notice has a BaselineNotice as its payload instead. A notice
+	// about the evidence of one watch has a WatchNotice, and goes through
+	// the watch's page approval.
 	KindNotice DeliveryKind = "notice"
 )
 
@@ -188,11 +191,14 @@ const heldWatchSQL = `(w.approval_refused <> '' OR (w.approved_version = '' AND 
 // outbox holds: it carries no approval, or one that is not the watch's
 // current approval of its kind, or one that the notifier refused. It stays
 // pending and private until an operator releases it under the current
-// approval. The query must select FROM deliveries without an alias.
-const heldDeliverySQL = `(deliveries.kind IN ('page', 'export') AND EXISTS (SELECT 1 FROM incidents i
+// approval. It also matches a notice about one watch that waits with the
+// watch's pages; see heldWatchNoticeSQL. The query must select FROM
+// deliveries without an alias.
+const heldDeliverySQL = `((deliveries.kind IN ('page', 'export') AND EXISTS (SELECT 1 FROM incidents i
 	JOIN watches w ON w.id = i.watch_id WHERE i.id = deliveries.incident_id AND (deliveries.approved_version = ''
 		OR (deliveries.kind = 'page' AND (w.approval_refused <> '' OR deliveries.approved_version <> w.approved_version))
-		OR (deliveries.kind = 'export' AND (w.files_refused <> '' OR deliveries.approved_version <> w.files_version)))))`
+		OR (deliveries.kind = 'export' AND (w.files_refused <> '' OR deliveries.approved_version <> w.files_version)))))
+	OR ` + heldWatchNoticeSQL + `)`
 
 // ClaimDelivery takes the oldest pending page that is due at now, or else the
 // oldest due export. It counts the attempt and moves next_try to now plus
@@ -267,9 +273,10 @@ func (s *Store) MarkAccepted(ctx context.Context, d Delivery, r Receipt, now tim
 const ExportRoute = "resend"
 
 // NamesApproval reports whether d names an approval to the notifier: a page
-// or a case file of a watch case that carries one.
+// or a case file of a watch case, or a notice about one watch, that
+// carries one.
 func (d Delivery) NamesApproval() bool {
-	return d.ApprovedVersion != "" && (d.Kind == KindPage || d.Kind == KindExport)
+	return d.ApprovedVersion != "" && (d.Kind == KindPage || d.Kind == KindExport || d.Kind == KindNotice)
 }
 
 // ApprovalUnchecked reports whether d named an approval and the receipt r
@@ -279,14 +286,16 @@ func ApprovalUnchecked(d Delivery, r Receipt) bool {
 }
 
 // HoldDelivery records that the notifier refused a page or a case file of a
-// watch case with code, which is WarningRecipientsChanged or
-// WarningRouteNotConfigured: the approval that the delivery named no longer
-// matches the route's recipients, and nothing was sent. The delivery stays
-// pending and private, and the attempt does not count. The watch's
-// approvals that hold the refused version get the refusal, and a refused
-// page approval queues a notice. When the watch has a newer approval by
-// now, the delivery joins its backlog. When the watch is disconnected, the
-// delivery is cancelled.
+// watch case, or a notice about one watch, with code, which is
+// WarningRecipientsChanged or WarningRouteNotConfigured: the approval that
+// the delivery named no longer matches the route's recipients, and nothing
+// was sent. The delivery stays pending and private, and the attempt does
+// not count. The watch's approvals that hold the refused version get the
+// refusal, and a refused page approval queues a notice. When the watch has
+// a newer approval by now, a page or a case file joins its backlog. When
+// the watch is disconnected, a page or a case file is cancelled. A notice
+// waits until the evidence monitor sends it on under the watch's next
+// approval, or cancels it after a disconnect.
 func (s *Store) HoldDelivery(ctx context.Context, d Delivery, code string, now time.Time) error {
 	if code != WarningRecipientsChanged && code != WarningRouteNotConfigured {
 		return fmt.Errorf("hold delivery %s: unknown refusal %q", d.Key(), code)
@@ -306,19 +315,28 @@ func (s *Store) HoldDelivery(ctx context.Context, d Delivery, code string, now t
 		} else if n == 0 {
 			return ErrNotPending
 		}
+		// A notice about one watch names its watch itself.
 		var watchID int64
-		if err := tx.QueryRowContext(ctx, `SELECT watch_id FROM incidents WHERE id = ? AND watch_id IS NOT NULL`,
-			d.IncidentID).Scan(&watchID); err != nil {
-			return fmt.Errorf("find the watch of %s: %w", d.CaseID(), err)
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(i.watch_id, d.watch_id) FROM deliveries d
+			LEFT JOIN incidents i ON i.id = d.incident_id WHERE d.id = ? AND COALESCE(i.watch_id, d.watch_id) IS NOT NULL`,
+			d.ID).Scan(&watchID); err != nil {
+			return fmt.Errorf("find the watch of %s: %w", d.Key(), err)
+		}
+		subject := d.CaseID()
+		if subject == "" {
+			subject = WatchID(watchID)
 		}
 		pageRefused, _, err := refuseVersion(ctx, tx, watchID, d.ApprovedRoute, d.ApprovedVersion, code,
-			fmt.Sprintf("the notifier refused a %s of %s", d.Kind, d.CaseID()), now)
+			fmt.Sprintf("the notifier refused a %s of %s", d.Kind, subject), now)
 		if err != nil {
 			return err
 		}
+		waits := "it stays private until an operator releases it under a new approval of " + WatchID(watchID)
+		if d.Kind == KindNotice {
+			waits = "it waits until a new approval of " + WatchID(watchID) + " sends it on to the newly approved recipients"
+		}
 		if err := appendAudit(ctx, tx, now, AuditDeliveryResult, d.Key(), fmt.Sprintf(
-			"held: the notifier refused the approved recipients with %s, attempt not counted; "+
-				"it stays private until an operator releases it under a new approval of %s", code, WatchID(watchID))); err != nil {
+			"held: the notifier refused the approved recipients with %s, attempt not counted; %s", code, waits)); err != nil {
 			return err
 		}
 		if _, err := s.cancelHeldDeliveries(ctx, tx, watchID, now); err != nil {

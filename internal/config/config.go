@@ -43,6 +43,7 @@ type Config struct {
 	Feeds            []Feed       `json:"feeds"`
 	Baseline         FeedBaseline `json:"baseline,omitzero"`
 	Baselines        []Baseline   `json:"baselines"`
+	WatchHealth      WatchHealth  `json:"watch_health,omitzero"`
 	Notifier         Notifier     `json:"notifier"`
 	Investigator     Investigator `json:"investigator"`
 	Evidence         Evidence     `json:"evidence"`
@@ -469,6 +470,7 @@ func defaults() Config {
 		Baseline: FeedBaseline{Window: DefaultBaselineWindow, Period: DefaultBaselinePeriod,
 			Allowance: DefaultBaselineAllowance, SurgeFactor: DefaultSurgeFactor, SurgeFloor: DefaultSurgeFloor,
 			BreadthFactor: DefaultBreadthFactor, BreadthFloor: DefaultBreadthFloor, MaxRows: DefaultBaselineMaxRows},
+		WatchHealth: WatchHealth{}.OrDefaults(),
 		Notifier: Notifier{
 			Destination:    "primary",
 			Timeout:        Duration(30 * time.Second),
@@ -634,6 +636,7 @@ func (c Config) validate() []error {
 
 	problems = append(problems, c.feedProblems()...)
 	problems = append(problems, c.Baseline.problems()...)
+	problems = append(problems, c.WatchHealth.problems()...)
 
 	baselineKeys := map[detect.CredentialKey]bool{}
 	for i, b := range c.Baselines {

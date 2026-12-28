@@ -147,6 +147,7 @@ var schemaTables = []string{
 	"observation_conflicts", "watches", "watch_cursor", "incident_observations", "feeds", "feed_gaps",
 	"scheduler_checks",
 	"history_imports", "history_spans", "baseline_cursor", "baseline_findings", "baseline_pairings",
+	"watch_health",
 }
 
 // checkTables refuses a database that carries the latest version number but
@@ -260,7 +261,8 @@ type Health struct {
 	FailedDeliveries        int
 	OldestFailedDeliveryAt  time.Time
 	// HeldDeliveries counts the pages and case files that wait for an
-	// operator to release them. OldestPendingDeliveryAt leaves them out.
+	// operator to release them, and the notices that wait with them.
+	// OldestPendingDeliveryAt leaves them out.
 	HeldDeliveries int
 	// CoverageWarnings counts credentials that have windows but no baseline.
 	CoverageWarnings int

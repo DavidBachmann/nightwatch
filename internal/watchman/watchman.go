@@ -58,6 +58,8 @@ type Store interface {
 	ApproveCaseFiles(ctx context.Context, id int64, a cases.Approval, release bool, actor string, now time.Time) (cases.WatchChange, error)
 	ReleaseHeld(ctx context.Context, id int64, kinds cases.ReleaseKinds, actor string, now time.Time) (cases.WatchChange, error)
 	DisconnectWatch(ctx context.Context, id int64, actor string, now time.Time) (cases.WatchChange, error)
+	MonitorWatches(ctx context.Context, now time.Time, set cases.HealthSettings) (cases.EvidenceReview, error)
+	WatchEvidence(ctx context.Context) ([]cases.WatchEvidence, error)
 
 	// Outbox.
 	ClaimDelivery(ctx context.Context, now time.Time, lease time.Duration) (cases.Delivery, bool, error)
@@ -206,6 +208,8 @@ type Watchman struct {
 	feeds     []config.Feed
 	baseline  baselineSettings
 	uncertain func(context.Context, BaselineUncertainty)
+	// health holds the thresholds of the evidence monitor.
+	health cases.HealthSettings
 
 	// uncoveredLogged holds the credentials whose missing baseline this
 	// process has logged. Only the evaluation loop touches it.
@@ -261,23 +265,25 @@ func New(cfg config.Config, d Deps) *Watchman {
 		triageDeadline:  time.Duration(cfg.Notifier.TriageDeadline),
 		feeds:           cfg.Feeds,
 		baseline:        newBaselineSettings(cfg.Baseline),
+		health:          newHealthSettings(cfg.WatchHealth),
 		uncertain:       d.BaselineUncertain,
 		uncoveredLogged: map[detect.CredentialKey]bool{},
 		jobSlots:        make(chan struct{}, maxRunningJobs),
 	}
 }
 
-// Run runs the window evaluation, watch evaluation, baseline evaluation,
-// delivery and dispatch loops until ctx is done. It first releases the job
-// claims of a previous process and the pages whose triage deadline passed
-// while Watchman was down. It returns after every running job has recorded
-// its outcome.
+// Run runs the window evaluation, watch evaluation, evidence monitor,
+// baseline evaluation, delivery and dispatch loops until ctx is done. It
+// first releases the job claims of a previous process and the pages whose
+// triage deadline passed while Watchman was down. It returns after every
+// running job has recorded its outcome.
 func (w *Watchman) Run(ctx context.Context) {
 	w.releaseLeases(ctx)
 	w.releaseHolds(ctx)
 	var wg sync.WaitGroup
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateWindows) })
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateWatches) })
+	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.monitorWatches) })
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateBaselines) })
 	wg.Go(func() { runEvery(ctx, w.deliverInterval, w.deliverDue) })
 	wg.Go(func() { runEvery(ctx, w.dispatchInterval, w.dispatchDue) })

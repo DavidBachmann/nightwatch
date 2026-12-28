@@ -1,7 +1,7 @@
 // Package watchman wires Watchman together: the HTTP intake server, the
-// window evaluation loop, the watch evaluation loop, the baseline loop, the
-// delivery loop, the dispatch loop, one collector per paired live feed and
-// the private operator view.
+// window evaluation loop, the watch evaluation loop, the evidence monitor,
+// the baseline loop, the delivery loop, the dispatch loop, one collector
+// per paired live feed and the private operator view.
 //
 // Intake, evaluation, delivery and dispatch run in separate goroutines and
 // do bounded work per tick, so a slow notifier or investigator never blocks
@@ -25,6 +25,17 @@
 // each approval, so a change shows before any match. Each new paging hold
 // sends one notice with no case data through the primary route. History
 // and routes that the owner did not approve never match a watch.
+//
+// The evidence monitor checks that each watch in observe-only or enabled
+// mode can still see a match. Its table holds one condition today: caller
+// identity. It counts the successful completions of the watch's operation
+// that lack caller identity in a window of the latest ones. A watch that
+// names a credential is degraded at watch_health.degraded_missing of them,
+// and it recovers only at watch_health.recovered_missing or fewer. An
+// enabled watch that becomes degraded sends one notice through its page
+// approval, and one recovery notice follows. The outbox holds both while
+// it holds the watch's pages. Coverage shows each watch's evidence state,
+// the counts of its window and its latest degraded episode.
 //
 // The baseline loop compares each closed window of every paired feed with
 // the windows one period apart before it. It builds a temporary inquiry
