@@ -10,15 +10,15 @@ This file holds ideas for the Nightwatch website. It is a working document, and 
 
 ## The message
 
-In one sentence: Nightwatch notices when an integration's credential starts to act strangely, pages you first, and then shows you the evidence for what happened.
+In one sentence: Nightwatch notices when an integration's credential starts to act strangely, checks the evidence, and wakes you when the evidence cannot explain it.
 
 Three beats, always in this order:
 
 1. **It notices.** It watches how credentials are used, not your code.
-2. **It pages you first.** The email goes out before any AI runs, so a model outage can never hide an incident.
+2. **It wakes you only when it must.** Watchman holds a critical page for at most two minutes while it checks. It drops the page only when its own check finds a signed receipt for every request. A model outage, an unsure investigator or the deadline all page you.
 3. **It shows its evidence.** Every claim cites an evidence ID, Watchman checks the counts and citations, and the report says where the evidence ends.
 
-The punchline is the pair of runs. The same spike happens twice. In the first run, nothing explains it, and Nightwatch flags suspected misuse. In the second, a signed receipt from an approved backfill explains every request, and Nightwatch says so instead of crying breach. No other picture shows judgment as clearly.
+The punchline is the pair of runs. The same spike happens twice. In the first run, nothing explains it, and Nightwatch wakes you with suspected misuse. In the second, a signed receipt from an approved backfill explains every request, and Nightwatch lets you sleep. No other picture shows judgment as clearly.
 
 The site also says plainly what Nightwatch never does. It needs no access to your repositories, changes nothing, opens no pull requests, and no Sprite holds a key.
 
@@ -84,7 +84,7 @@ The first idea is a bubble map of services. The map shows the life of a case. He
 
 1. **Calm.** Each bubble is a service and its integration credential. A bubble's size shows its normal volume. Each request makes a faint pulse, and all bubbles are neutral.
 2. **Drift.** One bubble, `analytics-sync`, starts to pulse faster. Small dots for three new regions appear around it. Its color warms as its volume moves away from its baseline.
-3. **Threshold.** The bubble turns to the signal color. A case card slides in: "NW-42 · page sent · 03:42". The page goes out before anything else happens.
+3. **Threshold.** The bubble turns to the signal color. A case card slides in: "NW-42 · page held · 03:42". A two-minute timer starts on the card: the page goes out when it runs down, unless signed receipts explain every request first.
 4. **Investigation.** A small Sprite wakes up and draws a thin line to the evidence service. Evidence chips appear one by one:
    - E1: the credential and its permissions are unchanged;
    - E5: 12 requests match the approved sync, 847 match nothing;

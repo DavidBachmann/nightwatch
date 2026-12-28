@@ -1,6 +1,6 @@
 # Nightwatch
 
-**Nightwatch is an open-source security agent that investigates unusual API activity.** When an API key suddenly reads thousands of records, Nightwatch pages you, checks which requests belong to approved jobs and sends you the findings.
+**Nightwatch is an open-source security agent that investigates unusual API activity.** When an API key suddenly reads thousands of records, Nightwatch checks which requests belong to approved jobs and pages you unless signed receipts account for every one of them.
 
 Host it in your own Fly.io organization or [investigate a log file offline](#find-one-unusual-request). There’s no Nightwatch account or hosted service.
 
@@ -10,7 +10,9 @@ An analytics integration normally makes 12 requests a minute. In one minute it m
 
 ![Nightwatch pages on both surges. In NW-42, signed receipts cover 12 of 859 requests. In NW-43, they cover all 859.](docs/images/incident-timelines.svg)
 
-Both runs triggered a page before the investigation began. To find out what happened, Nightwatch compared the API’s request IDs with signed receipts from the scheduler. The scheduler confirmed it had reported every approved job for the minute.
+Both runs, on December 27, triggered a page before the investigation began. To find out what happened, Nightwatch compared the API's request IDs with signed receipts from the scheduler. The scheduler confirmed it had reported every approved job for the minute.
+
+Nightwatch now holds a critical page for up to two minutes while it checks. It drops the page only when its own check finds a signed receipt for every request in the case. Anything else pages you: unexplained requests, an unsure investigator, a model outage or the deadline. In the [simulation](docs/simulate.md), the approved backfill now pages nobody.
 
 - **NW-42** · Only the 12 routine requests matched. Nightwatch recommended preserving the evidence and escalating the 847 unexplained requests to the integration owner.
 - **NW-43** · A scheduled backfill accounted for all 847 extra requests. The team could leave the key active and review the vendor’s advisory.
@@ -25,7 +27,7 @@ From a checkout with Go 1.26.1 or later, run the [simulation](docs/simulate.md).
 go run ./cmd/nightwatch simulate
 ```
 
-The simulation runs both scenarios and a model outage. Follow the page, the evidence queries and the final report in your terminal. A script plays the model and a local receiver collects the emails. No Fly account or API keys required.
+The simulation runs both scenarios, a model outage, an investigator that cannot be woken, and a receipt that arrives late, once with the investigator and once with the fixed rule alone. Follow the page, the evidence queries and the final report in your terminal. A script plays the model and a local receiver collects the emails. No Fly account or API keys required.
 
 Browse sample case files for [suspected misuse](internal/watchman/testdata/case_attack.md) and [an approved job](internal/watchman/testdata/case_control.md).
 
@@ -116,7 +118,7 @@ Setup shows a plan before creating resources, runs `nightwatch doctor` and asks 
 
 ## What’s next
 
-For [Fly.io Hack-mas](https://fly.io/hackmas/), we’re working on learning baselines from live logs and letting verified job receipts prevent unnecessary pages. Explicit watches will still page directly.
+For [Fly.io Hack-mas](https://fly.io/hackmas/), we're working on learning baselines from live logs. Verified job receipts already prevent unnecessary pages, and explicit watches page directly.
 
 The [roadmap](ROADMAP.md) also covers planned checks for scraping, access after file uploads and sensitive data in logs.
 
