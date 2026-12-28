@@ -201,7 +201,7 @@ export NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/nig
 
 ## Follow one credential live
 
-Watchman has a live page for one credential on one operation of a paired feed. It fits a screen of about 960 by 540 pixels, and a strip of 960 by 270. Name the credential in the `live` section of `deploy/watchman.json`, and restart Watchman:
+Watchman has a live page for one credential on one operation of a paired feed. It fits a small browser window, and it collapses to a strip when the window is short. Name the credential in the `live` section of `deploy/watchman.json`, and restart Watchman:
 
 ```json
 "live": {"feed": "nw-demo", "operation": "GET /v1/records", "credential_ref": "cred_sync", "display_name": "Report sync key"}
