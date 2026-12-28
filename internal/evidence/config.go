@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/grant"
 	"github.com/DavidBachmann/nightwatch/internal/receipt"
 )
@@ -38,6 +39,9 @@ type Config struct {
 	// and checkpoints. Without it, ownership_history answers with the
 	// source_not_configured gap.
 	Changes Changes `json:"changes"`
+	// HistoryWait is how long the service holds a repeated ownership_history
+	// call while the history is incomplete. Zero turns the wait off.
+	HistoryWait Duration `json:"history_wait"`
 
 	// GrantCallBudget is how many tool calls one grant may make.
 	GrantCallBudget int `json:"grant_call_budget"`
@@ -119,9 +123,13 @@ type Changes struct {
 // configured reports whether the config names a change source.
 func (c Changes) configured() bool { return c.TokenEnv != "" || c.PublicKeyEnv != "" }
 
+// DefaultHistoryWait is the history wait without a configured one.
+const DefaultHistoryWait = Duration(30 * time.Second)
+
 func defaultConfig() Config {
 	return Config{
 		ListenAddr:       ":8080",
+		HistoryWait:      DefaultHistoryWait,
 		GrantCallBudget:  20,
 		MaxGrantLifetime: Duration(time.Hour),
 	}
@@ -198,6 +206,11 @@ func (c Config) validate() error {
 	}
 	if c.MaxGrantLifetime <= 0 {
 		add("max_grant_lifetime must be positive")
+	}
+	// The investigator's client gives an ownership_history call only
+	// MaxHistoryWait more than any other call.
+	if c.HistoryWait < 0 || c.HistoryWait > Duration(client.MaxHistoryWait) {
+		add("history_wait must be between 0s and %s", client.MaxHistoryWait)
 	}
 
 	if len(c.Credentials) == 0 {

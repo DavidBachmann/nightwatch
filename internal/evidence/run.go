@@ -65,8 +65,9 @@ func run(ctx context.Context, cfg Config, logger *slog.Logger, ln net.Listener) 
 		Handler:           s.handler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		// WriteTimeout must exceed toolTimeout plus writeTimeout.
-		WriteTimeout:   30 * time.Second,
+		// WriteTimeout must exceed the longest tool call: toolTimeout, the
+		// history wait and writeTimeout.
+		WriteTimeout:   toolTimeout + time.Duration(cfg.HistoryWait) + writeTimeout + 15*time.Second,
 		IdleTimeout:    120 * time.Second,
 		MaxHeaderBytes: 64 << 10,
 		ErrorLog:       slog.NewLogLogger(logger.Handler(), slog.LevelWarn),

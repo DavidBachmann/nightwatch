@@ -213,10 +213,10 @@ func TestFocusKeepsAnOwnerWhoGetsTheCredentialBack(t *testing.T) {
 	}
 }
 
-// TestFlowchartWaitsForCompleteHistory plays the flowchart over a history
-// that is partial at first. It asks once more after a wait, and it stops
-// after a second partial answer.
-func TestFlowchartWaitsForCompleteHistory(t *testing.T) {
+// TestFlowchartAsksAgainForCompleteHistory plays the flowchart over a
+// history that is partial at first. It asks once more, and it stops after a
+// second partial answer.
+func TestFlowchartAsksAgainForCompleteHistory(t *testing.T) {
 	link := linkItem("E2", missingData)
 	timeline := timelineItem("E3", minutes(-18))
 	count := func(items []EvidenceItem) func(FlowchartCall) int {
@@ -239,12 +239,13 @@ func TestFlowchartWaitsForCompleteHistory(t *testing.T) {
 	if next, ok := step(link); !ok || next.Tool != ToolCompareActivity || !next.WindowStart.Equal(approvedStart) {
 		t.Errorf("after the link = %+v", next)
 	}
-	if next, ok := step(link, timeline); !ok || next.Tool != ToolOwnershipHistory || next.Wait {
+	if next, ok := step(link, timeline); !ok || next.Tool != ToolOwnershipHistory {
 		t.Errorf("after the timeline = %+v", next)
 	}
 	partial := ownershipItem("E4", "partial")
-	if next, ok := step(link, timeline, partial); !ok || next.Tool != ToolOwnershipHistory || !next.Wait {
-		t.Errorf("after a partial history = %+v, want ownership_history again after a wait", next)
+	if next, ok := step(link, timeline, partial); !ok || next.Tool != ToolOwnershipHistory ||
+		!next.WindowStart.Equal(approvedStart) {
+		t.Errorf("after a partial history = %+v, want ownership_history again over the approved interval", next)
 	}
 	complete := ownershipItem("E5", "complete", minutes(-20))
 	if next, ok := step(link, timeline, partial, complete); ok {

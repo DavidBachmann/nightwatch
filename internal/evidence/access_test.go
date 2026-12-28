@@ -2,6 +2,7 @@ package evidence
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -89,7 +90,13 @@ func (s *accessSeed) job(n int) *receipt.JobRecord { return &s.jobs[n-1] }
 // monitors the worker's credential.
 func accessHarness(t *testing.T, tag string, edit ...func(*Config)) *harness {
 	t.Helper()
-	h := newHarness(t, append([]func(*Config){func(c *Config) {
+	return accessHarnessWithLog(t, io.Discard, tag, edit...)
+}
+
+// accessHarnessWithLog is accessHarness with the service's logs in logs.
+func accessHarnessWithLog(t *testing.T, logs io.Writer, tag string, edit ...func(*Config)) *harness {
+	t.Helper()
+	h := newHarnessWithLog(t, logs, append([]func(*Config){func(c *Config) {
 		c.Installation = tag + "nw-demo"
 		c.Gateway = Gateway{TokenEnv: "GATEWAY_TOKEN", Token: testGatewayToken}
 		c.Credentials = append(c.Credentials, Credential{

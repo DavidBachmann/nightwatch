@@ -70,11 +70,8 @@ func (offline) Complete(context.Context, model.Request) (model.Response, error) 
 // the scope tools, then the investigation tools for the signal window, then
 // a report built from the tool results in the conversation. For the access
 // recipe it plays the owner's flowchart. It keeps no state, so each answer
-// follows from the request alone. historyReady closes when the late change
-// records have reached the evidence service.
-type scripted struct {
-	historyReady <-chan struct{}
-}
+// follows from the request alone.
+type scripted struct{}
 
 func (s scripted) Complete(ctx context.Context, req model.Request) (model.Response, error) {
 	if err := req.Validate(); err != nil {
@@ -92,7 +89,7 @@ func (s scripted) Complete(ctx context.Context, req model.Request) (model.Respon
 		return refuse(err.Error())
 	}
 	if access {
-		return c.nextAccessStep(ctx, s.historyReady)
+		return c.nextAccessStep()
 	}
 	window := windowArgs{Start: c.signal.WindowStart.UTC(), End: c.signal.WindowEnd.UTC()}
 	switch {

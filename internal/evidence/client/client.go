@@ -18,6 +18,14 @@ import (
 // per tool call by the same amount.
 const DefaultTimeout = 10 * time.Second
 
+// MaxHistoryWait is the longest history_wait that the evidence service
+// accepts: how long it may hold a repeated ownership_history call while the
+// history is incomplete. The client gives that call this much more time.
+const MaxHistoryWait = 60 * time.Second
+
+// toolOwnershipHistory is the tool whose call the evidence service may hold.
+const toolOwnershipHistory = "ownership_history"
+
 // DefaultMaxResponseBytes bounds the response body that the client reads.
 const DefaultMaxResponseBytes = 4 << 20
 
@@ -36,7 +44,8 @@ type Config struct {
 	// uses no proxy. The client never follows redirects, whatever this
 	// client's policy is.
 	HTTPClient *http.Client
-	// Timeout bounds one call. Zero means DefaultTimeout.
+	// Timeout bounds one call. Zero means DefaultTimeout. An
+	// ownership_history call gets MaxHistoryWait more.
 	Timeout time.Duration
 	// MaxResponseBytes bounds one response body. Zero means
 	// DefaultMaxResponseBytes.
@@ -155,7 +164,11 @@ func (c *Client) Tool(ctx context.Context, name, caseID string, args json.RawMes
 	if err != nil {
 		return Envelope{}, fmt.Errorf("evidence client: encode %s args: %w", name, err)
 	}
-	status, raw, err := c.do(ctx, http.MethodPost, "/v1/tools/"+name, body)
+	timeout := c.timeout
+	if name == toolOwnershipHistory {
+		timeout += MaxHistoryWait
+	}
+	status, raw, err := c.doWithin(ctx, timeout, http.MethodPost, "/v1/tools/"+name, body)
 	if err != nil {
 		return Envelope{}, err
 	}
@@ -358,7 +371,12 @@ func (c *Client) call(ctx context.Context, method, path string, body []byte, dst
 // do sends one request and returns the status and the body. A redirect is a
 // *StatusError.
 func (c *Client) do(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
-	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	return c.doWithin(ctx, c.timeout, method, path, body)
+}
+
+// doWithin is do with its own bound on the call.
+func (c *Client) doWithin(ctx context.Context, timeout time.Duration, method, path string, body []byte) (int, []byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var r io.Reader
 	if body != nil {

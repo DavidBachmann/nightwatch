@@ -247,7 +247,83 @@ func (s Scorecard) writeAccessTable(w io.Writer) error {
 			strings.Join(focus, " | "), mean(review, n), strings.Join(settled, " | "), strings.Join(owners, " | "),
 			mean(wasted, n), mean(refusals, n), strings.Join(source, " | "), row.Correct, row.Runs)
 	}
+	if err := tw.Flush(); err != nil {
+		return err
+	}
+	if rows == 0 {
+		return nil
+	}
+	return s.writeTimingTable(w)
+}
+
+// The setup's estimate of the investigator's awake time: $0.06 an hour, 180
+// awake minutes a month.
+const (
+	spriteHourUSD       = 0.06
+	monthlyAwakeMinutes = 180
+)
+
+// writeTimingTable writes one row per access run: when each evidence call
+// was asked and answered, when a held change record arrived, when the
+// investigator stopped, and the Sprite time that held calls added.
+func (s Scorecard) writeTimingTable(w io.Writer) error {
+	fmt.Fprintln(w, "\nTiming, in seconds after Watchman accepted the access event. The evidence service, not the investigator, "+
+		"holds a repeated ownership_history call; the held time keeps the investigator's Sprite awake.")
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "VARIANT\tPOLICY\tRUN\tEVIDENCE CALLS (ASKED-ANSWERED)\tCHANGE RECORD\tSTOPPED\tADDED SPRITE TIME")
+	for _, r := range s.Runs {
+		v, ok := lookupVariant(r.Scenario)
+		if !ok {
+			continue
+		}
+		id := v.id
+		if id == "" {
+			id = string(r.Scenario)
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", id, s.Model, r.Run, timingText(r.Timing),
+			optionalSeconds(r.ChangeSeconds), optionalSeconds(r.StoppedSeconds), addedSpriteText(r.HeldSeconds))
+	}
 	return tw.Flush()
+}
+
+// timingText writes the evidence calls of a run, such as "link 0.3,
+// history 0.4-10.0 complete (evidence service held it 9612 ms)".
+func timingText(calls []CallTiming) string {
+	if len(calls) == 0 {
+		return "-"
+	}
+	parts := make([]string, len(calls))
+	for i, c := range calls {
+		p := fmt.Sprintf("%s %.1f", shortCalls([]string{c.Tool}), c.AskedSeconds)
+		if c.Waited {
+			p += fmt.Sprintf("-%.1f", c.AnsweredSeconds)
+		}
+		if c.Tool == report.ToolOwnershipHistory {
+			p += " " + c.Coverage
+		}
+		if c.Waited {
+			p += fmt.Sprintf(" (evidence service held it %d ms)", c.WaitedMS)
+		}
+		parts[i] = p
+	}
+	return strings.Join(parts, ", ")
+}
+
+func optionalSeconds(v float64) string {
+	if v == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f", v)
+}
+
+// addedSpriteText prices the time that held calls kept the Sprite awake,
+// and compares it with the monthly estimate.
+func addedSpriteText(held float64) string {
+	if held == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.1f s, $%.5f, %.3f%% of %d minutes a month", held, held/3600*spriteHourUSD,
+		held/60/monthlyAwakeMinutes*100, monthlyAwakeMinutes)
 }
 
 // shortCalls writes the evidence calls of a run in one short word each.

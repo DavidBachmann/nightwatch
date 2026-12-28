@@ -395,6 +395,17 @@ func TestHistoryAgreementUnitCases(t *testing.T) {
 			t.Errorf("%s: agree = %v, want %v", c.name, got, c.want)
 		}
 	}
+	// A repeated call that waited says so in both projections.
+	waited := func(projection string) json.RawMessage {
+		return json.RawMessage(strings.Replace(projection, `"handovers":1,`, `"handovers":1,"waited":true,"waited_ms":900,`, 1))
+	}
+	operator := history(at(70), entry("chg-1", "a", "P1", "b", "P2"))
+	if !historyProjectionsAgree(waited(strict), waited(operator), "complete", sig, w) {
+		t.Error("a wait in both projections: agree = false, want true")
+	}
+	if historyProjectionsAgree(waited(strict), json.RawMessage(operator), "complete", sig, w) {
+		t.Error("a wait in the strict projection only: agree = true, want false")
+	}
 
 	activityStrict := `{"observed_requests":3,"expected_requests":0,"regions_observed":2,"regions_expected":1,"new_region_refs":["R1"],"first_new_region_at":"` + at(30) + `"}`
 	activity := func(firstNew, amsExpected string) string {

@@ -54,9 +54,14 @@ type service struct {
 	changesKey ed25519.PublicKey
 	fixtures   fixtures
 	refusals   *refusalCounter
+	// changed wakes the ownership_history calls that wait for a change
+	// record. stopping closes when the service stops, and ends every wait.
+	changed  changeNotice
+	stopping <-chan struct{}
 }
 
-// newService validates cfg, loads fixtures and opens the database.
+// newService validates cfg, loads fixtures and opens the database. Every
+// held ownership_history call ends when ctx ends.
 func newService(ctx context.Context, cfg Config, logger *slog.Logger, clk wallClock) (*service, error) {
 	if err := cfg.validate(); err != nil {
 		return nil, err
@@ -93,6 +98,7 @@ func newService(ctx context.Context, cfg Config, logger *slog.Logger, clk wallCl
 		changesKey:   changesKey,
 		fixtures:     fx,
 		refusals:     newRefusalCounter(now),
+		stopping:     ctx.Done(),
 	}
 	for _, src := range cfg.ReceiptSources {
 		s.tokens = append(s.tokens, newTokenEntry(src.Token, callerReceipts, src.Name))

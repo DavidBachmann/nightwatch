@@ -69,12 +69,18 @@ func workerTraffic(minute time.Time, v accessVariant) (read workerRequest, all [
 	return read, append(all, read)
 }
 
+// heldChanges are the signed change records of a variant that the story
+// does not send at once: the late ones and the timed ones.
+type heldChanges struct {
+	late, timed []receipt.Envelope
+}
+
 // sendAccess delivers the worker's story through the real HTTP APIs: the
 // response receipts, the gateway records, the signed job records and the
 // signed change records reach the evidence service before the one read
-// event, with its operation, reaches Watchman. It returns the late change
-// records, signed but not sent.
-func (st *stack) sendAccess(ctx context.Context, minute time.Time, v accessVariant) ([]receipt.Envelope, error) {
+// event, with its operation, reaches Watchman. It returns the change
+// records that it holds back.
+func (st *stack) sendAccess(ctx context.Context, minute time.Time, v accessVariant) (heldChanges, error) {
 	read, all := workerTraffic(minute, v)
 	receipts := struct {
 		Receipts []receiptJSON `json:"receipts"`
@@ -106,10 +112,10 @@ func (st *stack) sendAccess(ctx context.Context, minute time.Time, v accessVaria
 		}
 	}
 	if err := st.post(ctx, st.evidenceURL+"/v1/receipts", st.secrets.receipts, receipts); err != nil {
-		return nil, fmt.Errorf("send response receipts: %w", err)
+		return heldChanges{}, fmt.Errorf("send response receipts: %w", err)
 	}
 	if err := st.post(ctx, st.evidenceURL+"/v1/gateway/records", st.secrets.gateway, gateway); err != nil {
-		return nil, fmt.Errorf("send gateway records: %w", err)
+		return heldChanges{}, fmt.Errorf("send gateway records: %w", err)
 	}
 	created := minute.Add(-30 * time.Second)
 	for _, n := range []string{"1", "2"} {
@@ -118,15 +124,15 @@ func (st *stack) sendAccess(ctx context.Context, minute time.Time, v accessVaria
 			PrincipalRef: workerPrincipal, UploadRef: "upload-" + n, CreatedAt: created, SignedAt: created.Add(time.Second),
 		})
 		if err != nil {
-			return nil, err
+			return heldChanges{}, err
 		}
 		if err := st.post(ctx, st.evidenceURL+"/v1/scheduler/jobs", st.secrets.scheduler, env); err != nil {
-			return nil, fmt.Errorf("send a job record: %w", err)
+			return heldChanges{}, fmt.Errorf("send a job record: %w", err)
 		}
 	}
-	late, err := st.sendChanges(ctx, minute, v)
+	held, err := st.sendChanges(ctx, minute, v)
 	if err != nil {
-		return nil, err
+		return heldChanges{}, err
 	}
 	events := struct {
 		Events []eventJSON `json:"events"`
@@ -137,23 +143,24 @@ func (st *stack) sendAccess(ctx context.Context, minute time.Time, v accessVaria
 		RequestRef: read.ref, RegionRef: read.region, Outcome: ingest.OutcomeSuccess, Operation: guestOperation,
 	}}}
 	if err := st.post(ctx, st.intakeURL+"/v1/events", st.secrets.accessAudit, events); err != nil {
-		return nil, fmt.Errorf("send the access event: %w", err)
+		return heldChanges{}, fmt.Errorf("send the access event: %w", err)
 	}
-	return late, nil
+	return held, nil
 }
 
 // sendChanges signs the variant's change records with the change source's
-// key, numbers them in order and sends those that are not late. Without a
-// change source it sends nothing.
-func (st *stack) sendChanges(ctx context.Context, minute time.Time, v accessVariant) ([]receipt.Envelope, error) {
+// key, numbers them in order and sends those that it does not hold back. A
+// withheld record keeps its number but is never signed. Without a change
+// source it sends nothing.
+func (st *stack) sendChanges(ctx context.Context, minute time.Time, v accessVariant) (heldChanges, error) {
+	var held heldChanges
 	if !v.history {
-		return nil, nil
+		return held, nil
 	}
 	now := time.Now().UTC().Add(-time.Second)
-	var late []receipt.Envelope
 	handovers := 0
 	for i, c := range v.changes {
-		at := minute.Add(time.Duration(c.at) * time.Minute)
+		at := minute.Add(c.at)
 		if c.now {
 			at = now
 		}
@@ -167,26 +174,32 @@ func (st *stack) sendChanges(ctx context.Context, minute time.Time, v accessVari
 			r.FromOwner, r.ToOwner = owners[handovers], owners[handovers+1]
 			handovers++
 		}
-		env, err := receipt.SignChangeRecord(st.secrets.changesKey, r)
-		if err != nil {
-			return nil, err
-		}
-		if c.late {
-			late = append(late, env)
+		if c.withheld {
 			continue
 		}
-		if err := st.post(ctx, st.evidenceURL+"/v1/changes", st.secrets.changes, env); err != nil {
-			return nil, fmt.Errorf("send a change record: %w", err)
+		env, err := receipt.SignChangeRecord(st.secrets.changesKey, r)
+		if err != nil {
+			return held, err
+		}
+		switch {
+		case c.late:
+			held.late = append(held.late, env)
+		case c.timed:
+			held.timed = append(held.timed, env)
+		default:
+			if err := st.post(ctx, st.evidenceURL+"/v1/changes", st.secrets.changes, env); err != nil {
+				return held, fmt.Errorf("send a change record: %w", err)
+			}
 		}
 	}
-	return late, nil
+	return held, nil
 }
 
 // sendLateChanges sends the late change records once the case holds an
-// ownership_history answer with partial coverage, and then closes ready.
-// So the first answer never sees them, and an investigator that asks again
-// after ready closes always does.
-func (st *stack) sendLateChanges(ctx context.Context, late []receipt.Envelope, ready chan<- struct{}) {
+// ownership_history answer with partial coverage, so the first answer never
+// sees them, and sends the time they arrived to arrived. No investigator
+// gets a signal: one that asks again relies on the evidence service's wait.
+func (st *stack) sendLateChanges(ctx context.Context, late []receipt.Envelope, arrived chan<- time.Time) {
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
@@ -205,14 +218,32 @@ func (st *stack) sendLateChanges(ctx context.Context, late []receipt.Envelope, r
 		}) {
 			continue
 		}
-		for _, env := range late {
-			if err := st.post(ctx, st.evidenceURL+"/v1/changes", st.secrets.changes, env); err != nil {
-				return
-			}
-		}
-		close(ready)
+		st.sendHeld(ctx, late, arrived)
 		return
 	}
+}
+
+// sendTimedChanges sends the timed change records at the time at, whatever
+// any investigator has done by then, and sends that time to arrived.
+func (st *stack) sendTimedChanges(ctx context.Context, timed []receipt.Envelope, at time.Time, arrived chan<- time.Time) {
+	t := time.NewTimer(time.Until(at))
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-t.C:
+	}
+	st.sendHeld(ctx, timed, arrived)
+}
+
+// sendHeld sends held change records, and then the time to arrived.
+func (st *stack) sendHeld(ctx context.Context, envs []receipt.Envelope, arrived chan<- time.Time) {
+	for _, env := range envs {
+		if err := st.post(ctx, st.evidenceURL+"/v1/changes", st.secrets.changes, env); err != nil {
+			return
+		}
+	}
+	arrived <- time.Now()
 }
 
 // accessFinished reports that an access case reached its end: the
@@ -253,6 +284,7 @@ func (r *RunResult) fillAccess(v watchman.CaseView) {
 		r.OwnerRef, r.SkipOwnerRef = a.Focus.OwnerRef, a.Focus.SkipOwnerRef
 	}
 	r.WastedCalls, r.RepeatedRefusals = callUse(v, r.minute)
+	r.fillTiming(v)
 	for _, d := range v.Deliveries {
 		if d.Kind == "page" && d.UpdateNo == 1 {
 			r.PageText = d.Symptom
@@ -260,11 +292,70 @@ func (r *RunResult) fillAccess(v watchman.CaseView) {
 	}
 }
 
+// CallTiming is one evidence call of an access case. The times run from the
+// moment Watchman accepted the access event. WaitedMS is how long the
+// evidence service held the call before it answered.
+type CallTiming struct {
+	Tool            string  `json:"tool"`
+	Coverage        string  `json:"coverage"`
+	AskedSeconds    float64 `json:"asked_seconds"`
+	AnsweredSeconds float64 `json:"answered_seconds"`
+	Waited          bool    `json:"waited"`
+	WaitedMS        int64   `json:"waited_ms"`
+}
+
+// fillTiming records when each evidence call was asked and answered, when
+// a held change record arrived and when the investigator stopped. A call is
+// asked when the evidence service took it, and answered after the time
+// that the service says it held the call.
+func (r *RunResult) fillTiming(v watchman.CaseView) {
+	since := func(t time.Time) float64 { return seconds(t.Sub(r.trafficIn)) }
+	var held int64
+	for _, e := range v.Evidence {
+		if e.Kind != "tool" || e.Tool == report.ToolLinkCheck {
+			continue
+		}
+		var w struct {
+			Waited   bool  `json:"waited"`
+			WaitedMS int64 `json:"waited_ms"`
+		}
+		_ = json.Unmarshal(e.Operator, &w)
+		held += w.WaitedMS
+		r.Timing = append(r.Timing, CallTiming{Tool: e.Tool, Coverage: e.Coverage, Waited: w.Waited, WaitedMS: w.WaitedMS,
+			AskedSeconds: since(e.CollectedAt), AnsweredSeconds: since(e.CollectedAt.Add(time.Duration(w.WaitedMS) * time.Millisecond))})
+	}
+	r.HeldSeconds = seconds(time.Duration(held) * time.Millisecond)
+	if !r.changeAt.IsZero() {
+		r.ChangeSeconds = since(r.changeAt)
+	}
+	var stopped time.Time
+	for _, j := range v.Jobs {
+		if j.Result == nil {
+			continue
+		}
+		for _, t := range j.Result.Trace {
+			if t.At.After(stopped) {
+				stopped = t.At
+			}
+		}
+	}
+	if !stopped.IsZero() {
+		r.StoppedSeconds = since(stopped)
+	}
+}
+
+// firstHistoryWaited reports whether the first ownership_history call of
+// the run waited. It never may: only a repeated call waits.
+func (r RunResult) firstHistoryWaited() bool {
+	i := slices.IndexFunc(r.Timing, func(c CallTiming) bool { return c.Tool == report.ToolOwnershipHistory })
+	return i >= 0 && r.Timing[i].Waited
+}
+
 // nextAccessStep plays the owner's flowchart with report.FlowchartNext, and
-// then submits the report that the rules permit. When the flowchart waits
-// for the change source, it waits for historyReady; a nil channel means
-// that nothing is late, so it asks again at once.
-func (c conversation) nextAccessStep(ctx context.Context, historyReady <-chan struct{}) (model.Response, error) {
+// then submits the report that the rules permit. It never waits itself: a
+// repeated ownership_history call waits at the evidence service, as a real
+// model's call does.
+func (c conversation) nextAccessStep() (model.Response, error) {
 	f := c.accessFacts()
 	next, ok := report.FlowchartNext(f, c.countCalls)
 	if !ok {
@@ -282,13 +373,6 @@ func (c conversation) nextAccessStep(ctx context.Context, historyReady <-chan st
 			Focus             report.FocusClaim         `json:"focus"`
 		}{r.Assessment, r.Summary, r.Observations, r.Hypotheses, r.Unknowns, r.MissingEvidence, r.RecommendedAction, r.Link,
 			r.JobActivity, r.Focus}})
-	}
-	if next.Wait && historyReady != nil {
-		select {
-		case <-historyReady:
-		case <-ctx.Done():
-			return model.Response{}, ctx.Err()
-		}
 	}
 	if next.Tool == report.ToolJobActivity {
 		return c.toolUse(call{next.Tool, struct {
@@ -345,7 +429,7 @@ func (c conversation) accessFacts() report.AccessFacts {
 	}, items)
 }
 
-func writeAccessTraffic(w io.Writer, r RunResult) {
+func writeAccessTraffic(w io.Writer, cfg Config, r RunResult) {
 	v, _ := lookupVariant(r.Scenario)
 	fmt.Fprintf(w, "Traffic around the minute %s UTC, sent through the real APIs with the real tokens:\n", r.minute.Format("15:04"))
 	for _, h := range v.hour {
@@ -367,18 +451,36 @@ func writeAccessTraffic(w io.Writer, r RunResult) {
 		fmt.Fprintf(w, "  changes    no change source is connected\n")
 	default:
 		for i, c := range v.changes {
-			what := fmt.Sprintf("a checkpoint that covers the time up to minute %d", c.at)
+			what := "a checkpoint that covers the time up to " + offsetText(c.at)
 			switch {
 			case c.handover:
-				what = fmt.Sprintf("a handover to a new owner at minute %d", c.at)
+				what = "a handover to a new owner at " + offsetText(c.at)
 			case c.now:
 				what = "a checkpoint that covers the time up to its sending"
 			}
-			if c.late {
+			switch {
+			case c.late:
 				what += ", sent only after the first ownership_history answer"
+			case c.timed:
+				what += fmt.Sprintf(", sent %s after Watchman accepted the access event", cfg.releaseDelay)
+			case c.withheld:
+				what += ", never sent"
 			}
 			fmt.Fprintf(w, "  changes    record %d: %s\n", i+1, what)
 		}
 	}
 	fmt.Fprintln(w)
+}
+
+// offsetText names a time relative to the start of the signal minute, such
+// as "minute -20" or "minute -20, second 5".
+func offsetText(d time.Duration) string {
+	m, rest := d/time.Minute, d%time.Minute
+	if rest < 0 {
+		m, rest = m-1, rest+time.Minute
+	}
+	if rest == 0 {
+		return fmt.Sprintf("minute %d", m)
+	}
+	return fmt.Sprintf("minute %d, second %g", m, rest.Seconds())
 }

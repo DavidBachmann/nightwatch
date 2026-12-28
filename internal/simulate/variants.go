@@ -28,18 +28,28 @@ const (
 	// CheckpointFirst: the change source's last checkpoint arrives before
 	// the handover 20 minutes before the signal, which arrives late.
 	CheckpointFirst Scenario = "v6-checkpoint-first"
+	// HandoverOnAClock: V6's records, but the handover reaches the evidence
+	// service a fixed time after the access event reaches Watchman,
+	// whatever any investigator does.
+	HandoverOnAClock Scenario = "c1-handover-on-a-clock"
+	// HandoverWithheld: V6's records, but the handover never arrives.
+	HandoverWithheld Scenario = "c2-handover-withheld"
 )
 
 // change is one signed change record of a variant, in the issuer's
-// sequence order. at is the minute relative to the signal minute. A
-// checkpoint with now set covers the time up to its sending instead. A late
-// record reaches the evidence service only after the first
-// ownership_history answer with partial coverage.
+// sequence order. at is the time from the start of the signal minute; the
+// read comes at second 15. A checkpoint with now set covers the time up to
+// its sending instead. A late record reaches the evidence service only
+// after the first ownership_history answer with partial coverage, a timed
+// record the release delay after Watchman accepted the access event, and a
+// withheld record never.
 type change struct {
 	handover bool
-	at       int
+	at       time.Duration
 	now      bool
 	late     bool
+	timed    bool
+	withheld bool
 }
 
 // owners are the private owners of the credential: handover n moves it
@@ -105,6 +115,7 @@ var (
 	checkpointNow = change{now: true}
 	historyCalls  = []string{report.ToolLinkRequest, report.ToolCompareActivity, report.ToolOwnershipHistory}
 	waitCalls     = []string{report.ToolLinkRequest, report.ToolCompareActivity, report.ToolOwnershipHistory, report.ToolOwnershipHistory}
+	handoverFocus = accessOutcome{waitCalls, report.FocusHandover, 21, hourSettled, "P2", "P1"}
 	fallbackCalls = []string{report.ToolLinkRequest, report.ToolCompareActivity}
 	linkedCalls   = []string{report.ToolLinkRequest, report.ToolJobActivity}
 	linkSettled   = []string{report.CheckLinkLookup}
@@ -125,14 +136,14 @@ var accessVariants = []accessVariant{
 	},
 	{
 		id: "V1", scenario: HandoverBefore, title: "the unlinked guest read, after a handover 20 minutes before",
-		jobRegion: workerReadRegion, hour: movedHour, history: true, changes: []change{{handover: true, at: -20}, checkpointNow},
+		jobRegion: workerReadRegion, hour: movedHour, history: true, changes: []change{{handover: true, at: -20 * time.Minute}, checkpointNow},
 		assessment: report.AssessmentUnlinkedAccess, pageText: "Missing evidence: " + report.LinkMissing,
 		scripted: accessOutcome{historyCalls, report.FocusHandover, 21, hourSettled, "P2", "P1"},
 		fallback: noFocus,
 	},
 	{
 		id: "V2", scenario: HandoverAfter, title: "the unlinked guest read, with a handover after the region change",
-		jobRegion: workerReadRegion, hour: movedHour, history: true, changes: []change{{handover: true, at: -10}, checkpointNow},
+		jobRegion: workerReadRegion, hour: movedHour, history: true, changes: []change{{handover: true, at: -10 * time.Minute}, checkpointNow},
 		assessment: report.AssessmentUnlinkedAccess, pageText: "Missing evidence: " + report.LinkMissing,
 		scripted: accessOutcome{historyCalls, report.FocusUnexplained, 61, hourSettled, "P2", ""},
 		fallback: noFocus,
@@ -162,9 +173,25 @@ var accessVariants = []accessVariant{
 	{
 		id: "V6", scenario: CheckpointFirst, title: "the unlinked guest read, with the last checkpoint before a late handover",
 		jobRegion: workerReadRegion, hour: movedHour, history: true,
-		changes:    []change{{at: -30}, {handover: true, at: -20, late: true}, checkpointNow},
+		changes:    []change{{at: -30 * time.Minute}, {handover: true, at: -20 * time.Minute, late: true}, checkpointNow},
 		assessment: report.AssessmentUnlinkedAccess, pageText: "Missing evidence: " + report.LinkMissing,
-		scripted: accessOutcome{waitCalls, report.FocusHandover, 21, hourSettled, "P2", "P1"},
+		scripted: handoverFocus,
+		fallback: noFocus,
+	},
+	{
+		id: "C1", scenario: HandoverOnAClock, title: "the unlinked guest read, with a handover that arrives a fixed time after intake",
+		jobRegion: workerReadRegion, hour: movedHour, history: true,
+		changes:    []change{{at: -30 * time.Minute}, {handover: true, at: -20 * time.Minute, timed: true}, checkpointNow},
+		assessment: report.AssessmentUnlinkedAccess, pageText: "Missing evidence: " + report.LinkMissing,
+		scripted: handoverFocus,
+		fallback: noFocus,
+	},
+	{
+		id: "C2", scenario: HandoverWithheld, title: "the unlinked guest read, with a handover that never arrives",
+		jobRegion: workerReadRegion, hour: movedHour, history: true,
+		changes:    []change{{at: -30 * time.Minute}, {handover: true, at: -20 * time.Minute, withheld: true}, checkpointNow},
+		assessment: report.AssessmentUnlinkedAccess, pageText: "Missing evidence: " + report.LinkMissing,
+		scripted: accessOutcome{waitCalls, report.FocusMissingEvidence, 61, linkSettled, "", ""},
 		fallback: noFocus,
 	},
 	{
@@ -219,9 +246,10 @@ func approvedInterval(minute time.Time) (time.Time, time.Time) {
 // report cites, or the first one, which may withdraw the link; a row that
 // the focus cites; the latest compare_activity or ownership_history row
 // whose window holds the approved interval, because it decided the focus;
-// an earlier ownership_history row over that interval whose coverage was
-// partial, because it is why the investigator asked again instead of
-// ruling out a handover; or the first refused row of a tool, which shows
+// every ownership_history row over that interval whose coverage was
+// partial, because an earlier one is why the investigator asked again
+// instead of ruling out a handover, and the latest one decided the focus
+// even when it stayed partial; or the first refused row of a tool, which shows
 // that the evidence is not available. Every other row is wasted.
 func callUse(v watchman.CaseView, minute time.Time) (wasted, repeated int) {
 	start, end := approvedInterval(minute)
@@ -273,10 +301,8 @@ func callUse(v watchman.CaseView, minute time.Time) (wasted, repeated int) {
 	for _, id := range latest {
 		used[id] = true
 	}
-	if latest[report.ToolOwnershipHistory] != "" {
-		for _, id := range partialHistory {
-			used[id] = true
-		}
+	for _, id := range partialHistory {
+		used[id] = true
 	}
 	for _, e := range v.Evidence {
 		if e.Kind == "tool" && !used[e.EvidenceID] {

@@ -28,7 +28,7 @@ func TestExampleConfigLoads(t *testing.T) {
 		t.Fatalf("loadConfig: %v", err)
 	}
 	if cfg.ListenAddr != ":8080" || cfg.WatchmanToken != "watchman-token" || len(cfg.Credentials) != 1 ||
-		cfg.GrantCallBudget != 20 || cfg.MaxGrantLifetime != Duration(time.Hour) {
+		cfg.GrantCallBudget != 20 || cfg.MaxGrantLifetime != Duration(time.Hour) || cfg.HistoryWait != DefaultHistoryWait {
 		t.Errorf("config = %+v", cfg)
 	}
 }
@@ -40,7 +40,7 @@ func TestConfigReportsEveryProblem(t *testing.T) {
 	delete(env, "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN")
 	env["NIGHTWATCH_SCHEDULER_PUBLIC_KEY"] = "not base64"
 
-	data := `{"database_path": "a.db?x=1", "fixtures_dir": "f", "grant_call_budget": 0, "max_grant_lifetime": "0s",
+	data := `{"database_path": "a.db?x=1", "fixtures_dir": "f", "grant_call_budget": 0, "max_grant_lifetime": "0s", "history_wait": "2m",
 		"credentials": [{"credential_ref": "cred-17", "expected_per_minute": -1}],
 		"receipt_sources": [{"name": "demo-app", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"}],
 		"scheduler": {"token_env": "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN", "public_key_env": "NIGHTWATCH_SCHEDULER_PUBLIC_KEY"},
@@ -60,6 +60,7 @@ func TestConfigReportsEveryProblem(t *testing.T) {
 		"holds 5 bytes",
 		"grant_call_budget must be at least 1",
 		"max_grant_lifetime must be positive",
+		"history_wait must be between 0s and 1m0s",
 	} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("error lacks %q:\n%s", want, msg)

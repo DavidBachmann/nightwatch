@@ -49,7 +49,7 @@ func lookupEvidenceTool(name string) (evidenceTool, bool) {
 		}, true
 	case toolOwnershipHistory:
 		return evidenceTool{
-			description: "Approved handovers of the case credential in a window, from signed change records: each handover's time and its owners as opaque refs such as H1 and P1. The coverage says whether the change source has signed every change up to the window end: complete, partial or none.",
+			description: "Approved handovers of the case credential in a window, from signed change records: each handover's time and its owners as opaque refs such as H1 and P1. The coverage says whether the change source has signed every change up to the window end: complete, partial or none. After a partial answer, a new call for the same window waits at the evidence service while the history is incomplete; waited and waited_ms say whether and how long it waited.",
 			schema:      windowSchema,
 			parseArgs:   parseWindowArgs,
 		}, true
@@ -377,6 +377,8 @@ type (
 	historyView struct {
 		Handovers int            `json:"handovers"`
 		Entries   []handoverView `json:"entries"`
+		Waited    bool           `json:"waited"`
+		WaitedMS  int64          `json:"waited_ms"`
 	}
 	handoverView struct {
 		HandoverRef  string    `json:"handover_ref"`

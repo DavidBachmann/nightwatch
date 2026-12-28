@@ -3,10 +3,15 @@ package evidence
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"sync"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/receipt"
 )
+
+// toolOwnershipHistory is the one tool whose call may wait.
+const toolOwnershipHistory = "ownership_history"
 
 type historyArgs struct {
 	WindowStart time.Time `json:"window_start"`
@@ -17,6 +22,7 @@ type historyArgs struct {
 type historyStrict struct {
 	Handovers int                  `json:"handovers"`
 	Entries   []historyStrictEntry `json:"entries"`
+	historyWait
 }
 
 type historyStrictEntry struct {
@@ -37,6 +43,7 @@ type historyOperator struct {
 	SequenceMax     int64           `json:"sequence_max"`
 	Handovers       int             `json:"handovers"`
 	Entries         []handoverEntry `json:"entries"`
+	historyWait
 }
 
 // handoverEntry is one handover as the operator projection holds it. The
@@ -62,7 +69,11 @@ type changeCoverage struct {
 }
 
 // runOwnershipHistory lists the approved handovers of the case credential
-// in the window, and how far the change source covers the window.
+// in the window, and how far the change source covers the window. The first
+// call for a window never waits. A later call waits for the missing records
+// when the case already got a partial answer for that window and the history
+// is still incomplete, so a caller that cannot sleep still gets the records
+// that arrive within the history wait.
 func runOwnershipHistory(ctx context.Context, s *service, c toolCall, cs caseScope) toolResult {
 	var a historyArgs
 	if r := decodeArgs(c.args, &a); r != nil {
@@ -75,11 +86,26 @@ func runOwnershipHistory(ctx context.Context, s *service, c toolCall, cs caseSco
 	if !s.cfg.Changes.configured() {
 		return missing(codeSourceNotConfigured)
 	}
-	total, entries, cov, err := s.handovers(ctx, cs, sw.Window)
+	// Taken before the query, so a record stored after the query always
+	// wakes the wait.
+	changed := s.changed.next()
+	h, err := s.handovers(ctx, cs, sw.Window)
 	if err != nil {
 		return s.unavailable(c, err)
 	}
-
+	var wait historyWait
+	if s.cfg.HistoryWait > 0 && !h.complete(sw.Window) {
+		again, err := s.partialHistoryAnswered(ctx, c.caseID, sw.Window)
+		if err != nil {
+			return s.unavailable(c, err)
+		}
+		if again {
+			if h, wait, err = s.waitForHistory(ctx, cs, sw.Window, h, changed); err != nil {
+				return s.unavailable(c, err)
+			}
+		}
+	}
+	total, entries, cov := h.total, h.entries, h.cov
 	coverage := schedulerCoverage(cov.through, sw.Window)
 	gaps := sw.gaps()
 	switch coverage {
@@ -93,7 +119,7 @@ func runOwnershipHistory(ctx context.Context, s *service, c toolCall, cs caseSco
 	res := answered(coverage, gaps, sw, nil)
 	res.truncated = total > listed
 	res.project = func(ctx context.Context, refs *refMinter) (any, any, error) {
-		strict := historyStrict{Handovers: total, Entries: make([]historyStrictEntry, 0, listed)}
+		strict := historyStrict{Handovers: total, Entries: make([]historyStrictEntry, 0, listed), historyWait: wait}
 		for i := range listed {
 			e := &entries[i]
 			var err error
@@ -119,17 +145,94 @@ func runOwnershipHistory(ctx context.Context, s *service, c toolCall, cs caseSco
 			SequenceMax:     cov.sequenceMax,
 			Handovers:       total,
 			Entries:         entries,
+			historyWait:     wait,
 		}
 		return strict, operator, nil
 	}
 	return res
 }
 
+// historyAnswer is what the change records say about one window.
+type historyAnswer struct {
+	total   int
+	entries []handoverEntry
+	cov     changeCoverage
+}
+
+func (h historyAnswer) complete(w window) bool {
+	return schedulerCoverage(h.cov.through, w) == coverageComplete
+}
+
+// historyWait says whether a call waited for the change source, and for
+// how many milliseconds. Both projections repeat it.
+type historyWait struct {
+	Waited   bool  `json:"waited"`
+	WaitedMS int64 `json:"waited_ms"`
+}
+
+// partialHistoryAnswered reports whether the case already holds an
+// ownership_history answer with partial coverage for the window.
+func (s *service) partialHistoryAnswered(ctx context.Context, caseID string, w window) (bool, error) {
+	rows, err := s.store.read.QueryContext(ctx, `SELECT operator FROM evidence
+		WHERE case_id = ? AND kind = ? AND tool = ? AND status = ? AND coverage = ?`,
+		caseID, kindTool, toolOwnershipHistory, statusOK, coveragePartial)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return false, err
+		}
+		var o struct {
+			Window window `json:"window"`
+		}
+		if json.Unmarshal(raw, &o) == nil && o.Window.Start.Equal(w.Start) && o.Window.End.Equal(w.End) {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+// waitForHistory holds a repeated call until the window's history is
+// complete, the history wait passes, the call ends or the service stops.
+// It asks the store again after each stored change record, and returns
+// the last answer. changed must be taken before the query that gave h.
+func (s *service) waitForHistory(ctx context.Context, cs caseScope, w window, h historyAnswer,
+	changed <-chan struct{}) (historyAnswer, historyWait, error) {
+	start := s.clock.Now()
+	waited := func() historyWait {
+		return historyWait{Waited: true, WaitedMS: s.clock.Now().Sub(start).Milliseconds()}
+	}
+	timer := time.NewTimer(time.Duration(s.cfg.HistoryWait))
+	defer timer.Stop()
+	s.log.Info("ownership_history waits for change records", "case_id", cs.CaseID,
+		"history_wait", time.Duration(s.cfg.HistoryWait).String())
+	for !h.complete(w) {
+		select {
+		case <-changed:
+		case <-timer.C:
+			return h, waited(), nil
+		case <-ctx.Done():
+			return h, waited(), nil
+		case <-s.stopping:
+			return h, waited(), nil
+		}
+		changed = s.changed.next()
+		var err error
+		if h, err = s.handovers(ctx, cs, w); err != nil {
+			return h, historyWait{}, err
+		}
+	}
+	return h, waited(), nil
+}
+
 // handovers counts the case credential's handovers in the window and
 // returns the first maxOperatorRows of them in time order, with the trusted
 // coverage. Only records for this installation and the case's environment
 // count. Ties break on the row id, never on the change ref.
-func (s *service) handovers(ctx context.Context, cs caseScope, w window) (int, []handoverEntry, changeCoverage, error) {
+func (s *service) handovers(ctx context.Context, cs caseScope, w window) (historyAnswer, error) {
 	entries := []handoverEntry{}
 	var total int
 	var cov changeCoverage
@@ -168,7 +271,7 @@ func (s *service) handovers(ctx context.Context, cs caseScope, w window) (int, [
 		cov, err = changeCoverageOf(ctx, tx, scope)
 		return err
 	})
-	return total, entries, cov, err
+	return historyAnswer{total, entries, cov}, err
 }
 
 // changeCoverageOf decides how far the change source covers a credential.
@@ -211,4 +314,32 @@ func changeCoverageOf(ctx context.Context, tx *sql.Tx, scope []any) (changeCover
 		}
 	}
 	return cov, rows.Err()
+}
+
+// changeNotice wakes every waiting call when a change record is stored.
+// The zero value is ready to use.
+type changeNotice struct {
+	mu sync.Mutex
+	ch chan struct{}
+}
+
+// next returns a channel that closes when the next change record is
+// stored.
+func (n *changeNotice) next() <-chan struct{} {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.ch == nil {
+		n.ch = make(chan struct{})
+	}
+	return n.ch
+}
+
+// broadcast closes the channel that next returned.
+func (n *changeNotice) broadcast() {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if n.ch != nil {
+		close(n.ch)
+		n.ch = nil
+	}
 }

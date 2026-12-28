@@ -126,6 +126,8 @@ type stackOptions struct {
 	workerRegions []string
 	// changes connects the change source to the evidence service.
 	changes bool
+	// historyWait is the evidence service's history wait.
+	historyWait time.Duration
 }
 
 // stack is one installation on loopback: the evidence service, Watchman,
@@ -214,6 +216,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 			TokenEnv: envScheduler, PublicKeyEnv: envSchedulerPublic, Token: sec.scheduler,
 			PublicKey: base64.StdEncoding.EncodeToString(sec.schedulerKey.Public().(ed25519.PublicKey)),
 		},
+		HistoryWait:      evidence.Duration(o.historyWait),
 		GrantCallBudget:  20,
 		MaxGrantLifetime: evidence.Duration(time.Hour),
 		WatchmanTokenEnv: envEvidenceWatchman,

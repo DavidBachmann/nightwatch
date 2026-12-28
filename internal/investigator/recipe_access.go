@@ -13,7 +13,7 @@ import (
 func accessRecipe() recipe {
 	return recipe{
 		name:            RecipeAccess,
-		promptVersion:   "access.v3",
+		promptVersion:   "access.v4",
 		system:          accessPrompt,
 		tools:           []string{toolLinkRequest, toolJobActivity, toolCompareActivity, toolOwnershipHistory},
 		first:           toolLinkRequest,
@@ -66,7 +66,7 @@ Rules:
    - unexplained when the timeline has a region change time T and the history lists no handover inside the approved interval at or before T. review_start is the start of the approved interval, change_ref is "", and evidence holds the timeline and the history.
    - missing_evidence in every other case. review_start is the start of the approved interval, change_ref is "", and evidence is empty.
    owner_ref: in a handover or unexplained focus, the owner at the read. The read time R is the observed_at of the request in the link_request result, when it is inside the window of E1. Use the history's handovers inside the approved interval: owner_ref is the to_owner_ref of the latest handover before R, or, when none comes before R, the from_owner_ref of the earliest handover after R. owner_ref is "" when a handover comes exactly at R, when R is unknown and a handover comes inside the window of E1 (then any time in that window counts as R), when the history lists no handover, and in every other focus. skip_owner_ref: in a handover focus with an owner_ref, the from_owner_ref of its handover when that differs from owner_ref and no later handover up to review_end moves the credential back to that owner; otherwise "".
-   A history with partial or no coverage never rules a handover out: a record that the change source has not delivered yet may be one. Asking ownership_history again later may find it complete.
+   A history with partial or no coverage never rules a handover out: a record that the change source has not delivered yet may be one. After a partial answer for a window, a new ownership_history call for the same window waits at the evidence service while the history is incomplete, for up to a time that the installation sets. It answers as soon as the history is complete, and its waited and waited_ms say whether and how long it waited.
    Copy every time exactly. A handover never makes the access fine: it only narrows the review, and rule 3 still holds.
 
 Codes in tool results:

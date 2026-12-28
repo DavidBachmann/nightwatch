@@ -54,7 +54,7 @@ Choose one with `-scenario` and its name. The variants of the handover experimen
 
 The experiment asks one question: does the investigator make a choice that depends on the evidence and changes what Jón must do? Each variant changes one fact of the unlinked upload-worker story. In the base story the read comes from fly-ams, outside the baseline, and the gateway lost its record of it. In the hour before, the worker's jobs ran from fly-iad until minute -22 and from fly-ams from minute -18. A change source signs the credential's handovers and checkpoints.
 
-Two policies play the investigator. With `-model scripted`, the owner's flowchart plays the model: `link_request`; with a link, `job_activity`; without one, `compare_activity` over the approved interval; when that shows a region change, `ownership_history` over the same interval; when the history is not complete, a wait and one more `ownership_history`; then stop. The flowchart is `report.FlowchartNext`. Nothing in production calls it. With `-model off`, every model call fails, and the shipped fallback answers: `link_request`, then `job_activity` or `compare_activity` for the signal minute. With `-model anthropic` or `-model openrouter`, a real model chooses its own calls.
+Two policies play the investigator. With `-model scripted`, the owner's flowchart plays the model: `link_request`; with a link, `job_activity`; without one, `compare_activity` over the approved interval; when that shows a region change, `ownership_history` over the same interval; when the history is not complete, one more `ownership_history`; then stop. The flowchart has no clock of its own: the evidence service holds the repeated call, as it does for a real model (see below). The flowchart is `report.FlowchartNext`. Nothing in production calls it. With `-model off`, every model call fails, and the shipped fallback answers: `link_request`, then `job_activity` or `compare_activity` for the signal minute. With `-model anthropic` or `-model openrouter`, a real model chooses its own calls.
 
 The focus is the part of the report that says what Jón reviews and from when. Code derives it from the evidence, and Watchman checks it. A run settles a manual check when Watchman's checked report answers it: the link lookup when the report cites a `link_request` result, the job scope with a `job_scope` focus, and the hour timeline and the identity lookup with a `handover` or `unexplained` focus. Review minutes are the length of the focus interval. The owner is the owner at the read, from a complete history; the skipped owner is the owner before the handover, whom Jón need not contact.
 
@@ -69,16 +69,38 @@ This table is the expected outcome of every variant. The same table is data in `
 | V4 | `v4-no-new-region` | The evidence service's baseline already lists fly-ams. | link, compare; `missing_evidence`, 61 min; 1 check | as V0 |
 | V5 | `upload-worker` | The gateway keeps its record: the read is linked. | link, job; `job_scope`, 61 min; 2 checks | the same |
 | V6 | `v6-checkpoint-first` | The last checkpoint arrives before a handover at minute -20, which arrives only after the first history answer. | link, compare, history (partial), history; `handover`, 21 min; 3 checks; owner P2, skip P1 | as V0 |
+| C1 | `c1-handover-on-a-clock` | V6's records, but the handover reaches the evidence service 10 seconds after Watchman accepted the access event. | link, compare, history (partial), history (held, complete); `handover`, 21 min; 3 checks; owner P2, skip P1 | as V0 |
+| C2 | `c2-handover-withheld` | V6's records, but the handover never arrives. | link, compare, history (partial), history (held for the whole wait, partial); `missing_evidence`, 61 min; 1 check | as V0 |
 
-Every variant pages with the same text and urgency. V0 to V4 and V6 assess `unlinked_unexpected_access` and recommend `investigate_credential_use`; V5 assesses `linked_unexpected_access`. Watchman's region rule opens every case, so in V4 Watchman's baseline differs from the evidence service's on purpose.
+Every variant pages with the same text and urgency. V0 to V4, V6, C1 and C2 assess `unlinked_unexpected_access` and recommend `investigate_credential_use`; V5 assesses `linked_unexpected_access`. Watchman's region rule opens every case, so in V4 Watchman's baseline differs from the evidence service's on purpose.
 
-In V6 the first history answer has partial coverage, because a record before the checkpoint is missing. The flowchart does not rule a handover out. It waits, and the run sends the late handover once that answer is on record. Its next query finds a complete history, and the focus narrows to the handover. A report that claims no transfer before the handover arrives fails Watchman's check.
+In V6 the first history answer has partial coverage, because a record before the checkpoint is missing. The flowchart does not rule a handover out, and asks again at once. The run sends the late handover once the partial answer is on record, and the evidence service holds the repeated call until it arrives. The focus then narrows to the handover. A report that claims no transfer before the handover arrives fails Watchman's check. V6 is a scripted regression: its release follows the first answer, so it is not a fair comparison.
 
-Where the flowchart ties a good model, the rule gets the credit. Today the flowchart settles more checks than the fallback in V0, V1, V2 and V6, and the same in V3, V4 and V5.
+A later variant needs only a new entry in `accessVariants` and a row in this table: the hour's regions, the change records with their times from the start of the signal minute and whether each arrives late, on the clock or never, and the expected outcome. Times have second precision; the read comes at second 15 of the signal minute.
 
-A later variant needs only a new entry in `accessVariants` and a row in this table: the hour's regions, the change records with their times and whether each arrives late, and the expected outcome.
+### The comparison: C1 and C2
 
-After the main scorecard, a second table lists each access scenario: the calls, tool and model calls, cost, focus, review minutes, settled checks, owners, wasted calls, repeated refusals, the report's source and Watchman's verification, and whether the run was correct. A wasted call is an evidence call that no checked part of the report uses. A call counts as used when it is the first `link_request`, a cited or first `job_activity`, a call that the focus cites, the latest `compare_activity` or `ownership_history` over the approved interval, an earlier `ownership_history` over that interval with partial coverage when a later one completed it, or the first refused call of a tool. So in V6 the first, partial history answer counts as used: it is why the investigator asked again instead of ruling out a handover. A repeated refusal is a refused call that repeats an earlier refusal of the same tool.
+C1 and C2 compare the flowchart with any other policy on equal terms. Both tell V6's story. In C1 the handover reaches the evidence service a fixed time after Watchman accepted the access event, 10 seconds by default, whatever any investigator has done. In C2 it never arrives. No policy gets a signal when a record arrives.
+
+Every policy uses the same connector, the same job deadline and the same coverage information. A repeated `ownership_history` call for a window waits at the evidence service when the case already got a partial answer for that window and the history is still incomplete. The service answers as soon as the history is complete, or after `history_wait` (30 seconds by default) with the partial history. Its answer says that it waited and for how long, in `waited` and `waited_ms`. A real model cannot sleep between calls, and with this wait it does not need to. The first call for a window never waits, and every run must show that: a run whose first history call waited is wrong.
+
+Each run starts its own installation, so each policy gets a fresh copy of the case. No run inherits another run's history answers, and the order of the policies does not change a row. `TestComparisonOrderDoesNotChangeTheRows` runs C1 and C2 with the flowchart first and with the fallback first, and checks both orders against the table.
+
+In C1 the flowchart's repeated call is held until the handover arrives, and the focus narrows to 21 minutes. In C2 the call is held for the whole wait and stays partial, so the focus stays `missing_evidence`. A tied 21-minute review is credited to the rule: a model that reaches the same focus in C1 ties the flowchart, and the flowchart gets the credit. Today the flowchart settles more checks than the fallback in V0, V1, V2, V6 and C1, and the same in V3, V4, V5 and C2.
+
+The held time belongs to the evidence service, not to the investigator, but it keeps the investigator's Sprite awake. The timing table prices it at $0.06 an hour and compares it with the setup's estimate of 180 awake minutes a month. One C1 case adds about 10 seconds, about $0.00017, or 0.09% of that estimate. One C2 case adds the whole wait, 30 seconds, about $0.0005.
+
+The page of an access case goes out when the investigation finishes, so in C1 and C2 it follows the held call: after about 10 seconds in C1 and 30 seconds in C2, inside the 2-minute triage deadline. Its text and urgency are the same for every policy.
+
+### The access tables
+
+After the main scorecard, a second table lists each access scenario: the calls, tool and model calls, cost, focus, review minutes, settled checks, owners, wasted calls, repeated refusals, the report's source and Watchman's verification, and whether the run was correct. A wasted call is an evidence call that no checked part of the report uses. A call counts as used when it is the first `link_request`, a cited or first `job_activity`, a call that the focus cites, the latest `compare_activity` or `ownership_history` over the approved interval, every `ownership_history` over that interval with partial coverage, or the first refused call of a tool. So in V6 and C1 the first, partial history answer counts as used: it is why the investigator asked again instead of ruling out a handover. In C2 both partial answers count: the first is why the investigator asked again, and the second decided the focus. A repeated refusal is a refused call that repeats an earlier refusal of the same tool.
+
+A third table lists the timing of each access run, in seconds after Watchman accepted the access event: when each evidence call was asked and answered, how long the evidence service held a repeated history call, when a late or timed change record arrived, when the investigator stopped, and the Sprite time that held calls added. For C1 with the defaults it reads:
+
+```
+C1  scripted  1  link 0.1, compare 0.1, history 0.1 partial, history 0.1-10.0 complete (evidence service held it 9887 ms)  10.0  10.0  9.9 s, $0.00016, 0.092% of 180 minutes a month
+```
 
 For the scripted and off policies, a run must make exactly the calls in the table. A real model may choose other calls: its run is correct when the assessment, the recommendation, the focus, the settled checks, the page and Watchman's verification match.
 
@@ -113,7 +135,7 @@ By default a fixed script plays the investigator's model, and the output says so
 
 | Flag | Meaning |
 | --- | --- |
-| `-scenario NAME` | One scenario from the tables, `variants` for V0 to V6, or `all` (default): the eight scenarios. With `-model off`, the default is the variants. |
+| `-scenario NAME` | One scenario from the tables, `variants` for V0 to V6, C1 and C2, or `all` (default): the eight scenarios. With `-model off`, the default is the variants. |
 | `-repeat N` | Run each scenario N times and print one line per run. |
 | `-json` | Print the scorecard as JSON on standard output, and the rest on standard error. |
 | `-out DIR` | Write the Markdown case file of every run to DIR: the attachment of the case-closed email, or the case view when the run did not get that far. |
@@ -129,7 +151,7 @@ The command exits with status 1 when a run does not reach its expected outcome o
 
 The scorecard has one row per scenario: the runs, the expected outcome, how many runs reached it, and how often the rule-based report took over. A false alarm is a page on approved, signed work, in the control or the late-receipt scenarios. The summary line counts them over the control and late-receipt runs for Watchman with the investigator, for a fixed rule at detection and for a fixed rule after the same wait, side by side. The rules-only runs replay the late-receipt traffic, so the line counts their pages apart, as rules-only mode. A missed attack is an attack run, with or without the model, that is not flagged. The page check counts the runs that paged within the triage deadline or sent no page for a checked explanation. Then come the runs that paged, the runs in which a fixed rule would have paged at detection and after the wait, and the mean and longest time to the page or to the explanation. The last columns show the total and mean model cost from the jobs' usage.
 
-In the JSON, each run also has `page_check`, `paged`, `page_finding`, `explained`, `page_seconds`, `explained_seconds`, `agent`, `rule_at_detection`, `rule_at_decision` and `case_file_seconds`, the time from the resolution to the case-closed email.
+In the JSON, each run also has `page_check`, `paged`, `page_finding`, `explained`, `page_seconds`, `explained_seconds`, `agent`, `rule_at_detection`, `rule_at_decision` and `case_file_seconds`, the time from the resolution to the case-closed email. An access run also has `timing`, one entry per evidence call with `asked_seconds`, `answered_seconds`, `waited` and `waited_ms`, and `change_seconds`, `stopped_seconds` and `held_seconds`.
 
 With the scripted model, the scorecard is the same on every run and costs nothing. CI can run it as an end-to-end test:
 

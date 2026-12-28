@@ -68,7 +68,7 @@ func lookupTool(name string) (toolFunc, bool) {
 		return runLinkRequest, true
 	case "job_activity":
 		return runJobActivity, true
-	case "ownership_history":
+	case toolOwnershipHistory:
 		return runOwnershipHistory, true
 	}
 	return nil, false
@@ -211,7 +211,11 @@ func (s *service) handleTool(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, now, &claims, denied(codeCaseMismatch))
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), toolTimeout)
+	timeout := toolTimeout
+	if tool == toolOwnershipHistory {
+		timeout += time.Duration(s.cfg.HistoryWait)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	cs, found, err := s.loadCase(ctx, req.CaseID)
 	if err != nil {

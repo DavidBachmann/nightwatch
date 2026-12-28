@@ -168,6 +168,26 @@ func TestTimesOutEachCall(t *testing.T) {
 	}
 }
 
+// TestOwnershipHistoryOutlivesTheTimeout holds every call longer than the
+// timeout. Only ownership_history gets an answer, because the service may
+// hold that call for its history wait.
+func TestOwnershipHistoryOutlivesTheTimeout(t *testing.T) {
+	srv := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-time.After(200 * time.Millisecond):
+			io.WriteString(w, `{"status":"ok","coverage":"complete","data":{}}`)
+		case <-r.Context().Done():
+		}
+	})
+	c := newClient(t, srv.URL, func(c *Config) { c.Timeout = 50 * time.Millisecond })
+	if env, err := c.Tool(context.Background(), "ownership_history", "NW-42", nil); err != nil || env.Coverage != "complete" {
+		t.Errorf("ownership_history = %+v, %v; want the held answer", env, err)
+	}
+	if _, err := c.Tool(context.Background(), "compare_activity", "NW-42", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("compare_activity err = %v, want a deadline error", err)
+	}
+}
+
 func TestRejectsBadInputBeforeAnyRequest(t *testing.T) {
 	var calls atomic.Int32
 	srv := stub(t, func(w http.ResponseWriter, _ *http.Request) { calls.Add(1) })

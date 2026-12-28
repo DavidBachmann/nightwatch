@@ -15,9 +15,9 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/evidence"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/model"
-	"github.com/DavidBachmann/nightwatch/internal/receipt"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
@@ -87,6 +87,10 @@ const (
 	lateReceiptDelay = 30 * time.Second
 )
 
+// handoverReleaseDelay is how long after Watchman accepted the access event
+// a timed change record reaches the evidence service.
+const handoverReleaseDelay = 10 * time.Second
+
 func lateReceipt(s Scenario) bool { return s == LateReceipt || s == LateReceiptRulesOnly }
 
 // lateReady is the event after which the late receipt arrives: Watchman
@@ -117,9 +121,11 @@ const (
 	Off ModelMode = "off"
 )
 
-// Job deadlines and the time a run may take to finish its case.
+// Job deadlines and the time a run may take to finish its case. The
+// investigator's model loop gets the deadline less 35 seconds for the
+// fallback, and a held ownership_history call must fit in it.
 const (
-	scriptedDeadline = 60 * time.Second
+	scriptedDeadline = 120 * time.Second
 	scriptedTimeout  = 60 * time.Second
 	realDeadline     = 300 * time.Second
 	realTimeout      = realDeadline + 60*time.Second
@@ -156,8 +162,12 @@ type Config struct {
 	Out io.Writer
 	// Log receives the logs of every role. Nil discards them.
 	Log *slog.Logger
-	// lateDelay replaces lateReceiptDelay in tests.
-	lateDelay time.Duration
+	// lateDelay replaces lateReceiptDelay in tests, releaseDelay replaces
+	// handoverReleaseDelay, and historyWait the evidence service's default
+	// history wait.
+	lateDelay    time.Duration
+	releaseDelay time.Duration
+	historyWait  time.Duration
 }
 
 func (c Config) realModel() bool { return c.Model == OpenRouter || c.Model == Anthropic }
@@ -183,6 +193,12 @@ func (c Config) withDefaults() (Config, error) {
 	}
 	if c.lateDelay == 0 {
 		c.lateDelay = lateReceiptDelay
+	}
+	if c.releaseDelay == 0 {
+		c.releaseDelay = handoverReleaseDelay
+	}
+	if c.historyWait == 0 {
+		c.historyWait = time.Duration(evidence.DefaultHistoryWait)
 	}
 	if c.Repeat == 0 {
 		c.Repeat = 1
@@ -299,6 +315,16 @@ type RunResult struct {
 	Correct          bool     `json:"correct"`
 	// Error says why the run did not finish.
 	Error string `json:"error,omitempty"`
+	// Timing holds each evidence call of an access case. ChangeSeconds is
+	// when the late or timed change record reached the evidence service,
+	// and StoppedSeconds when the investigator stopped. Times run from the
+	// moment Watchman accepted the access event; zero means never.
+	// HeldSeconds is how long the evidence service held calls, which keeps
+	// the investigator's Sprite awake.
+	Timing         []CallTiming `json:"timing,omitempty"`
+	ChangeSeconds  float64      `json:"change_seconds,omitempty"`
+	StoppedSeconds float64      `json:"stopped_seconds,omitempty"`
+	HeldSeconds    float64      `json:"held_seconds,omitempty"`
 
 	view        watchman.CaseView
 	emails      []email
@@ -307,8 +333,10 @@ type RunResult struct {
 	pageAt      time.Time
 	updateAt    time.Time
 	explainedAt time.Time
-	// lateAt is when the late receipt reached the evidence service, or zero.
-	lateAt time.Time
+	// lateAt is when the late receipt reached the evidence service, or zero,
+	// and changeAt the same for a late or timed change record.
+	lateAt   time.Time
+	changeAt time.Time
 	// caseFile is the case-closed email. Its time is zero when it did not
 	// arrive.
 	caseFile   email
@@ -413,7 +441,7 @@ func (e expectation) met(r RunResult) bool {
 		return ok && slices.Equal(r.AccessCalls, e.calls)
 	}
 	f := e.focus
-	return ok && (!e.checkCalls || slices.Equal(r.AccessCalls, e.calls)) && r.Recommendation == string(e.recommendation) &&
+	return ok && !r.firstHistoryWaited() && (!e.checkCalls || slices.Equal(r.AccessCalls, e.calls)) && r.Recommendation == string(e.recommendation) &&
 		r.Verification == "verified" && r.Focus == string(f.focus) && r.ReviewMinutes == f.reviewMinutes &&
 		slices.Equal(r.Settled, f.settled) && r.OwnerRef == f.owner && r.SkipOwnerRef == f.skip
 }
@@ -471,8 +499,11 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	variant, access := lookupVariant(s)
 	res.Variant = variant.id
 	opts.workerRegions, opts.changes = variant.evidenceRegions, variant.history
-	historyReady := make(chan struct{})
+	opts.historyWait = cfg.historyWait
 	timeout := scriptedTimeout
+	if variant.history {
+		timeout += cfg.historyWait
+	}
 	switch {
 	case !UsesModel(s) || cfg.Model == Off:
 		opts.provider = offline{}
@@ -484,7 +515,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		}
 		opts.deadline, timeout = realDeadline, realTimeout
 	default:
-		opts.provider = scripted{historyReady: historyReady}
+		opts.provider = scripted{}
 		opts.models = standInModels(scriptedModelID)
 	}
 	if lateReceipt(s) {
@@ -498,6 +529,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	}
 	runCtx, stopRun := context.WithCancel(ctx)
 	late := make(chan time.Time, 1)
+	changeAt := make(chan time.Time, 1)
 	lateDone := make(chan struct{})
 	defer func() {
 		stopRun()
@@ -511,11 +543,11 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	// window closes at once.
 	res.minute = time.Now().UTC().Add(-3 * time.Minute).Truncate(time.Minute)
 	t := newTraffic(res.minute)
-	var lateChanges []receipt.Envelope
+	var held heldChanges
 	send := func() error { return st.send(ctx, t, s == Control) }
 	if access {
 		send = func() (err error) {
-			lateChanges, err = st.sendAccess(ctx, res.minute, variant)
+			held, err = st.sendAccess(ctx, res.minute, variant)
 			return err
 		}
 	}
@@ -530,8 +562,10 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		switch {
 		case lateReceipt(s):
 			st.sendLateBackfill(runCtx, t, cfg.lateDelay, lateReady(s), late)
-		case len(lateChanges) > 0:
-			st.sendLateChanges(runCtx, lateChanges, historyReady)
+		case len(held.late) > 0:
+			st.sendLateChanges(runCtx, held.late, changeAt)
+		case len(held.timed) > 0:
+			st.sendTimedChanges(runCtx, held.timed, res.trafficIn.Add(cfg.releaseDelay), changeAt)
 		}
 	}()
 	v, err := st.waitForCase(ctx, timeout, func(v watchman.CaseView) bool {
@@ -548,6 +582,9 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	}
 	if len(late) > 0 {
 		res.lateAt = <-late
+	}
+	if len(changeAt) > 0 {
+		res.changeAt = <-changeAt
 	}
 	res.fill(v, st.gateway.emails())
 	if access {

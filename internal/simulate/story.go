@@ -92,7 +92,7 @@ func writeStory(w io.Writer, cfg Config, r RunResult) {
 	switch {
 	case r.minute.IsZero():
 	case accessScenario(r.Scenario):
-		writeAccessTraffic(w, r)
+		writeAccessTraffic(w, cfg, r)
 	default:
 		writeTraffic(w, cfg, r)
 	}

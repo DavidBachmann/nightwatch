@@ -47,6 +47,14 @@ func checkHistoryRows(own []client.OperatorEvidence, items []report.EvidenceItem
 	}
 }
 
+// historyWait says whether a repeated ownership_history call waited for
+// the change source, and for how long. It decides nothing, but the two
+// projections must agree on it.
+type historyWait struct {
+	Waited   bool  `json:"waited"`
+	WaitedMS int64 `json:"waited_ms"`
+}
+
 // historyWindow is the window that a row's request says the tool used.
 type historyWindow struct {
 	Start time.Time `json:"start"`
@@ -147,7 +155,8 @@ func activityProjectionsAgree(strictJSON, operatorJSON json.RawMessage, sig clie
 // time order, and the same owner always has the same ref. Coverage exists
 // only when the service holds every record from sequence 1 up to the one
 // that vouches for it. The strict
-// projection must repeat the count and each listed handover exactly.
+// projection must repeat the count, each listed handover and the wait
+// exactly.
 func historyProjectionsAgree(strictJSON, operatorJSON json.RawMessage, coverage string, sig client.Signal, w historyWindow) bool {
 	var strict struct {
 		Handovers int `json:"handovers"`
@@ -157,6 +166,7 @@ func historyProjectionsAgree(strictJSON, operatorJSON json.RawMessage, coverage 
 			FromOwnerRef string    `json:"from_owner_ref"`
 			ToOwnerRef   string    `json:"to_owner_ref"`
 		} `json:"entries"`
+		historyWait
 	}
 	var operator struct {
 		CredentialRef   string        `json:"credential_ref"`
@@ -176,6 +186,7 @@ func historyProjectionsAgree(strictJSON, operatorJSON json.RawMessage, coverage 
 			ToOwnerRef   string    `json:"to_owner_ref"`
 			SignedAt     time.Time `json:"signed_at"`
 		} `json:"entries"`
+		historyWait
 	}
 	if json.Unmarshal(strictJSON, &strict) != nil || json.Unmarshal(operatorJSON, &operator) != nil ||
 		operator.CredentialRef != sig.CredentialRef || !operator.Window.equal(w) {
@@ -192,7 +203,8 @@ func historyProjectionsAgree(strictJSON, operatorJSON json.RawMessage, coverage 
 	if operator.SequenceThrough > operator.SequenceMax || (operator.CoverageThrough != nil) != (operator.SequenceThrough > 0) {
 		return false
 	}
-	if derived != operator.Coverage || derived != coverage || strict.Handovers != operator.Handovers ||
+	if derived != operator.Coverage || derived != coverage || strict.historyWait != operator.historyWait ||
+		strict.Handovers != operator.Handovers ||
 		len(strict.Entries) != min(operator.Handovers, maxStrictRefs) || len(operator.Entries) < len(strict.Entries) ||
 		len(operator.Entries) > operator.Handovers {
 		return false

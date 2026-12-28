@@ -3,14 +3,12 @@ package report
 import "time"
 
 // FlowchartCall is one evidence call of the owner's flowchart. JobRef is set
-// for job_activity only, and the window for every other tool. Wait asks the
-// caller to let the change source catch up before the call.
+// for job_activity only, and the window for every other tool.
 type FlowchartCall struct {
 	Tool        string
 	WindowStart time.Time
 	WindowEnd   time.Time
 	JobRef      string
-	Wait        bool
 }
 
 // FlowchartNext plays the owner's flowchart for an access case, one step
@@ -26,8 +24,10 @@ type FlowchartCall struct {
 //  3. Without one: compare_activity over the approved interval.
 //  4. When that shows a region change: ownership_history over the same
 //     interval.
-//  5. When the history is not complete, it cannot rule a handover out:
-//     wait, and ask ownership_history once more.
+//  5. When the history is not complete, it cannot rule a handover out: ask
+//     ownership_history once more. The evidence service holds that call
+//     until the history is complete or its history wait ends, so the
+//     flowchart needs no clock of its own.
 //  6. Stop. The focus then names the owner at the read when the history is
 //     complete.
 func FlowchartNext(f AccessFacts, calls func(FlowchartCall) int) (next FlowchartCall, ok bool) {
@@ -53,7 +53,6 @@ func FlowchartNext(f AccessFacts, calls func(FlowchartCall) int) (next Flowchart
 	case n == 0:
 		return history, true
 	case n == 1 && f.Ownership != nil && !f.Ownership.Complete:
-		history.Wait = true
 		return history, true
 	}
 	return FlowchartCall{}, false

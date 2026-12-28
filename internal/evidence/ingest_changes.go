@@ -83,6 +83,9 @@ func (s *service) handleChangeRecord(w http.ResponseWriter, r *http.Request, cal
 		writeError(w, http.StatusServiceUnavailable, codeStorageUnavailable, "storage unavailable")
 		return
 	}
+	if outcome == "accepted" {
+		s.changed.broadcast()
+	}
 	s.log.Info("change record stored", "outcome", outcome, "kind", rec.Kind)
 	writeJSON(w, http.StatusOK, map[string]string{"status": outcome})
 }

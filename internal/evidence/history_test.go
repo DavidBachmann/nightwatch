@@ -22,10 +22,13 @@ var changesKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize
 // changesHarness is an access harness with a change source.
 func changesHarness(t *testing.T, tag string) *harness {
 	t.Helper()
-	return accessHarness(t, tag, func(c *Config) {
-		c.Changes = Changes{TokenEnv: "CHANGES_TOKEN", PublicKeyEnv: "CHANGES_KEY", Token: testChangesToken,
-			PublicKey: base64.StdEncoding.EncodeToString(changesKey.Public().(ed25519.PublicKey))}
-	})
+	return accessHarness(t, tag, changeSource)
+}
+
+// changeSource connects the change source that changesKey signs for.
+func changeSource(c *Config) {
+	c.Changes = Changes{TokenEnv: "CHANGES_TOKEN", PublicKeyEnv: "CHANGES_KEY", Token: testChangesToken,
+		PublicKey: base64.StdEncoding.EncodeToString(changesKey.Public().(ed25519.PublicKey))}
 }
 
 // approvedWindow is the hour before the signal minute and the minute.
@@ -73,6 +76,8 @@ type historyData struct {
 		FromOwnerRef string    `json:"from_owner_ref"`
 		ToOwnerRef   string    `json:"to_owner_ref"`
 	} `json:"entries"`
+	Waited   bool  `json:"waited"`
+	WaitedMS int64 `json:"waited_ms"`
 }
 
 func TestOwnershipHistoryListsHandovers(t *testing.T) {
