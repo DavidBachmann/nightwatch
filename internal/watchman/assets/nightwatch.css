@@ -516,3 +516,69 @@ body:not(.has-case) .live-facts dd { color: var(--text-muted); }
   .has-case .chart, .has-case #success, .has-case .live-foot { display: none; }
   .has-case .chart-card { flex: none; }
 }
+
+/* Case actions: Acknowledge, the resolve panel and the line that confirms
+   an action. */
+
+.action-form { margin: 0; }
+.resolve { position: relative; }
+.resolve > summary { list-style: none; user-select: none; }
+.resolve > summary::-webkit-details-marker { display: none; }
+.resolve[open] > summary { background: var(--surface-side); border-color: var(--text); }
+.resolve-form {
+  position: absolute; top: calc(100% + 8px); right: 0; z-index: 2; width: 400px; padding: 20px;
+  background: var(--surface); border: 1px solid var(--rule-strong); border-radius: 2px;
+  box-shadow: 0 12px 32px rgba(17, 17, 17, 0.08);
+}
+.resolve-form label { margin: 0 0 8px; }
+.resolve-form textarea {
+  display: block; width: 100%; min-height: 112px; padding: 10px 12px; resize: vertical;
+  font: 15px/1.5 var(--font-sans); color: var(--text);
+  background: var(--surface); border: 1px solid var(--rule-strong); border-radius: 2px;
+}
+.resolve-form textarea:focus-visible { outline: 2px solid var(--link); outline-offset: 0; border-color: var(--link); }
+.resolve-form textarea[aria-invalid="true"] { border-color: var(--text); }
+.form-hint { display: flex; align-items: center; gap: 8px; min-height: 20px; margin: 8px 0 16px; font-size: 13px; color: var(--text-muted); }
+.form-hint.invalid { color: var(--text); font-weight: 500; }
+.resolve-form .button { width: 100%; }
+.act-hint { margin: 10px 0 0; font-size: 14px; color: var(--text-muted); white-space: nowrap; }
+
+.flash {
+  display: flex; align-items: center; gap: 10px; margin: -8px 0 28px; padding: 12px 16px;
+  background: var(--surface-side); border: 1px solid var(--rule); border-left: 2px solid var(--text);
+}
+
+/* Case refresh: an open case updates in place, and says when it is not
+   current. */
+
+.case .updated { color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.case.stale .updated { color: var(--gap); font-weight: 600; }
+.case.stale .counts, .case.stale .block { opacity: 0.45; }
+.counts, .block { transition: opacity var(--motion) ease-out; }
+
+/* Coverage. */
+
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.coverage-grid .count dd { font-size: 28px; letter-spacing: -0.01em; }
+.table-scroll { overflow-x: auto; }
+.coverage-table { min-width: 1040px; }
+.coverage-table td { white-space: nowrap; }
+.coverage-table .lead-cell { width: 26%; }
+.coverage-table .row-sub { overflow: hidden; text-overflow: ellipsis; }
+.coverage-table .sub-line { display: block; margin-top: 2px; font-size: 13px; color: var(--text-muted); }
+.coverage-table .row-icon.tone-healthy { color: var(--healthy); }
+.coverage-table .row-icon.tone-gap { color: var(--gap); }
+.gap-open { color: var(--gap); }
+#coverage-counts + .block { margin-top: 40px; }
+.empty-state { padding: 28px 32px; border: 1px dashed var(--rule-strong); }
+.empty-state .empty { margin: 0; }
+.empty-title { margin: 0 0 4px; font-weight: 500; }
+
+@media (max-width: 1100px) {
+  .coverage-grid .count dd { font-size: 24px; }
+}
+
+@media (max-width: 720px) {
+  .resolve-form { position: fixed; top: auto; bottom: 0; left: 0; right: 0; width: auto; }
+  .page-head { flex-wrap: wrap; }
+}

@@ -1,0 +1,56 @@
+{{define "coverage"}}{{template "top" .}}{{with .Data}}
+<header class="page-head">
+<div class="page-head-main">
+<p class="type-label">{{icon "coverage"}}<span>Monitor</span></p>
+<div class="title-row"><h1>Coverage</h1></div>
+<p class="page-sub">What Watchman can see of each paired feed and each watch. Watchman sees nothing during a gap, so an empty case list proves nothing then.</p>
+</div>
+</header>
+
+<section id="coverage-counts" class="counts" aria-label="Summary">
+<dl class="count-grid coverage-grid">
+{{range .Counts}}<div id="{{.ID}}" class="count tone-{{.Tone}}"><dt>{{.Label}}</dt><dd class="data">{{.Value}}</dd></div>
+{{end}}</dl>
+</section>
+
+<section id="feeds" class="block" aria-labelledby="feeds-title">
+<h2 id="feeds-title" class="visually-hidden">Feeds</h2>
+{{if .Feeds}}<div class="table-scroll">
+<table class="list coverage-table">
+<thead><tr><th scope="col">Feeds <span class="count-badge data">{{len .Feeds}}</span></th><th scope="col">State</th><th scope="col">Verified by read-back</th><th scope="col">Last gap</th><th scope="col" class="num">Stored</th><th scope="col" class="num">Missing fields</th></tr></thead>
+<tbody>
+{{range .Feeds}}<tr id="feed-{{.Name}}" data-state="{{.State}}" data-reason="{{.Reason}}">
+<td class="lead-cell"><div class="lead"><span class="row-icon tone-{{.Pill.Tone}}">{{icon "feed"}}</span><div class="row-text"><p class="row-title data">{{.Name}}</p><p class="row-sub data">{{.App}}</p></div></div></td>
+<td><span class="pill tone-{{.Pill.Tone}}">{{icon .Pill.Icon}}<span>{{.Pill.Label}}</span></span></td>
+<td class="data muted">{{.Verified}}</td>
+<td class="data{{if .GapOpen}} gap-open{{else}} muted{{end}}">{{.LastGap}}{{with .GapLost}}<span class="sub-line">{{.}}</span>{{end}}</td>
+<td class="data num">{{.Stored}}</td>
+<td class="data num">{{.Missing}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+</div>
+{{else}}<div class="empty-state"><p class="empty-title">No feed is paired</p><p class="empty">Watchman sees no application logs, so an empty case list proves nothing. Pair a feed with <span class="data">nightwatch pair-feed</span>.</p></div>
+{{end}}</section>
+
+<section id="watches" class="block" aria-labelledby="watches-title">
+<h2 id="watches-title" class="visually-hidden">Watches</h2>
+{{if .Watches}}<div class="table-scroll">
+<table class="list coverage-table">
+<thead><tr><th scope="col">Watches <span class="count-badge data">{{len .Watches}}</span></th><th scope="col">Mode</th><th scope="col">Health</th><th scope="col" class="num">No caller identity</th><th scope="col">Last gap</th><th scope="col">Last degraded</th></tr></thead>
+<tbody>
+{{range .Watches}}<tr id="watch-{{.WatchID}}" data-state="{{.State}}">
+<td class="lead-cell"><div class="lead"><span class="row-icon tone-{{.Pill.Tone}}">{{icon "eye"}}</span><div class="row-text"><p class="row-title data">{{.WatchID}}</p><p class="row-sub data">{{.Operation}}</p></div></div></td>
+<td class="muted">{{.Mode}}</td>
+<td><span class="pill tone-{{.Pill.Tone}}">{{icon .Pill.Icon}}<span>{{.Pill.Label}}</span></span></td>
+<td class="data num">{{.Missing}}</td>
+<td class="data muted">{{.LastGap}}</td>
+<td class="data muted">{{.LastDegraded}}</td>
+</tr>
+{{end}}</tbody>
+</table>
+</div>
+{{else}}<div class="empty-state"><p class="empty-title">No watch is running</p><p class="empty">A watch pages you when one exact operation happens again. <span class="data">nightwatch investigate</span> proposes one from a case.</p></div>
+{{end}}{{range .Warnings}}<p class="note">{{icon "gap"}}<span><strong>Page held.</strong> <span class="data">{{.WatchID}}</span>: {{.Text}}</span></p>
+{{end}}</section>
+{{end}}{{template "bottom" .}}{{end}}

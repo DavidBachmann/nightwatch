@@ -32,6 +32,7 @@
 <symbol id="i-eye" viewBox="0 0 24 24"><path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.5"/></symbol>
 <symbol id="i-grid" viewBox="0 0 24 24"><circle cx="12" cy="7" r="2.5"/><circle cx="7" cy="16" r="2.5"/><circle cx="17" cy="16" r="2.5"/></symbol>
 <symbol id="i-open" viewBox="0 0 24 24"><path d="M8 16 16 8M9.5 8H16v6.5"/></symbol>
+<symbol id="i-coverage" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><path d="M12 12 18 6"/></symbol>
 </svg>
 <a class="skip" href="#main">Skip to the content</a>
 <header class="topbar">
@@ -54,54 +55,62 @@
 <ul>
 <li><a id="nav-live" href="/live"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-live"></use></svg><span class="side-label">Live</span></a></li>
 <li><a id="nav-cases" href="/cases" aria-current="page"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-cases"></use></svg><span class="side-label">Cases</span></a></li>
+<li><a id="nav-coverage" href="/coverage"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-coverage"></use></svg><span class="side-label">Coverage</span></a></li>
 </ul>
 </nav>
 <p class="side-foot">Times are UTC.</p>
 </aside>
 <main id="main" tabindex="-1">
 
-<article id="case" class="case" data-state="needs_human" data-case-id="NW-42" data-page="accepted" data-verification="verified">
+<article id="case" class="case" data-state="needs_human" data-case-id="NW-42" data-page="accepted" data-verification="verified" data-acknowledged="true" data-refresh="on" data-fresh="current">
 <header class="page-head">
 <div class="page-head-main">
 <p class="type-label"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-layers"></use></svg><span>Rule case</span></p>
-<div class="title-row"><h1 id="verdict">Suspected integration credential misuse</h1><span class="pill tone-unexplained"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-alert"></use></svg><span>Human review</span></span></div>
+<div class="title-row"><h1 id="verdict">Suspected integration credential misuse</h1><span id="case-state" class="pill tone-unexplained"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-alert"></use></svg><span id="case-state-text">Human review</span></span></div>
 <ul class="meta">
 <li><span class="meta-key">Case ID</span> <span class="data meta-value">NW-42</span><button id="copy-case-id" class="copy" type="button" data-copy="NW-42" aria-label="Copy the case ID"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-copy"></use></svg></button></li>
 <li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-alert"></use></svg><span class="data">critical · integration_read_surge</span></li>
 <li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-feed"></use></svg><span class="data">analytics-sync</span></li>
 <li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-key"></use></svg><span class="data">cred-17</span></li>
 <li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-calendar"></use></svg><span>First seen <span class="data">27 Dec 03:41 UTC</span></span></li>
+<li class="updated-item"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"></use></svg><span id="case-updated" class="updated">Updates every 2 seconds</span><a id="case-sign-in" class="updated-link" href="/sign-in?next=/cases/NW-42" hidden>Sign in again</a><a id="report-ready" class="updated-link" href="/cases/NW-42" hidden>Open the report</a></li>
 </ul>
+</div>
+<div id="case-actions" class="page-actions">
+<p id="sign-in-to-act" class="act-hint"><a href="/sign-in?next=/cases/NW-42">Sign in</a> to acknowledge or resolve this case.</p>
 </div>
 </header>
 
 <section id="counts" class="counts" aria-label="Counts">
-<dl class="count-grid">
+<dl id="count-grid" class="count-grid">
 <div id="count-requests" class="count tone-plain"><dt>requests in the case</dt><dd class="data">859</dd></div>
 <div id="count-matched" class="count tone-explained"><dt>match signed scheduler receipts</dt><dd class="data">12</dd></div>
 <div id="count-unexplained" class="count tone-unexplained"><dt>unexplained</dt><dd class="data">847</dd></div>
 <div id="count-coverage" class="count tone-healthy"><dt>scheduler coverage</dt><dd class="data">complete</dd></div>
 </dl>
-<p class="count-source">Watchman&#39;s own scheduler check by request ID, at the decision, 2026-12-27 03:43:20 UTC. <a class="ref" href="#E9">E9</a> </p>
+<p id="count-source" class="count-source">Watchman&#39;s own scheduler check by request ID, at the decision, 2026-12-27 03:43:20 UTC. <a class="ref" href="#E9">E9</a> </p>
 </section>
 
 <section class="block status" aria-labelledby="status-title">
 <h2 id="status-title">Page and next step</h2>
 <dl class="facts">
-<div class="fact"><dt>Page</dt><dd id="page-state" data-page="accepted"><span class="pill tone-healthy">Sent</span> <span class="fact-text">Sent at once after triage. The checked report does not attribute every request to an approved job.</span></dd></div>
-<div class="fact"><dt>Next step</dt><dd id="next-step"><strong>Review suspension and rotation with the integration owner.</strong> <span class="rationale">847 requests match no approved job while coverage is complete.</span></dd></div>
-<div class="fact"><dt>Impact</dt><dd>Pausing the connection will delay analytics updates.</dd></div>
+<div class="fact"><dt>Page</dt><dd id="page-state" data-page="accepted"><span id="page-pill" class="pill tone-healthy">Sent</span> <span id="page-hold" class="fact-text">Sent at once after triage. The checked report does not attribute every request to an approved job.</span></dd></div>
+<div class="fact"><dt>Next step</dt><dd id="next-step"><strong id="next-step-text">Review suspension and rotation with the integration owner.</strong> <span id="rationale" class="rationale">847 requests match no approved job while coverage is complete.</span></dd></div>
+<div class="fact"><dt>Impact</dt><dd id="impact">Pausing the connection will delay analytics updates.</dd></div>
 <div class="fact"><dt>First seen</dt><dd class="data">2026-12-27 03:41:00 UTC</dd></div>
-<div class="fact"><dt>Acknowledged</dt><dd><span class="data">2026-12-27 03:45:00 UTC</span> by dana</dd></div>
+<div id="fact-acknowledged" class="fact"><dt>Acknowledged</dt><dd><span class="data">2026-12-27 03:45:00 UTC</span> by dana</dd></div>
+<div id="fact-resolved" class="fact" hidden><dt>Resolved</dt><dd></dd></div>
 </dl>
 </section>
 
 <section class="block" aria-labelledby="check-title">
 <h2 id="check-title">Watchman's check</h2>
+<div id="check-body">
 <dl class="facts">
 <div class="fact"><dt>Report</dt><dd><span class="data">verified</span> by Watchman</dd></div>
 <div class="fact"><dt>Fixed rule</dt><dd><p>At detection, a fixed rule would page: 847 of 859 case requests have no signed job receipt.</p><p>At the decision, a fixed rule would page: 847 of 859 case requests have no signed job receipt.</p><p class="muted">The fixed rule is Watchman&#39;s rule. It is a comparison, except in rules-only mode, where it decides the page. Its check at the decision waited as long as the decision did.</p></dd></div>
 </dl>
+</div>
 </section>
 
 <section id="report" class="block" aria-labelledby="report-title">
@@ -131,12 +140,13 @@
 
 <section id="evidence" class="block" aria-labelledby="evidence-title">
 <h2 id="evidence-title">Evidence</h2>
-<div class="table-wrap">
+<p id="evidence-error" class="note" hidden><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-gap"></use></svg><span><strong>Not available.</strong> <span id="evidence-error-text"></span></span></p>
+<div id="evidence-table" class="table-wrap">
 <table class="grid-table evidence">
 <thead>
 <tr><th scope="col">ID</th><th scope="col">Source</th><th scope="col">Status</th><th scope="col" class="proj proj-strict"><span class="proj-label">Seen by the model</span> <span class="proj-sub">strict projection</span></th><th scope="col" class="proj proj-private"><span class="proj-label">Private</span> <span class="proj-sub">operator projection, never sent to a model</span></th></tr>
 </thead>
-<tbody>
+<tbody id="evidence-rows">
 <tr id="E1">
 <td><a class="ref" href="#E1">E1</a></td>
 <td>Signal<br><span class="data muted">03:43:06</span></td>
@@ -291,37 +301,39 @@
 </tbody>
 </table>
 </div>
+<p id="evidence-empty" class="empty" hidden>No evidence yet.</p>
 </section>
 
 <section class="block" aria-labelledby="gaps-title">
 <h2 id="gaps-title">Gaps and unknowns</h2>
-<ul class="gaps">
+<ul id="gaps" class="gaps">
 <li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-gap"></use></svg><span><strong>Unknown.</strong> Who sent the requests.</span></li>
 <li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-gap"></use></svg><span><strong>Unknown.</strong> Whether the caller kept the returned data.</span></li>
 </ul>
+<p id="gaps-empty" class="empty" hidden>None recorded.</p>
 </section>
 
 <section id="timeline" class="block" aria-labelledby="timeline-title">
-<h2 id="timeline-title">Timeline <span class="count-badge data">18</span></h2>
-<ol class="events">
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Opened the case: critical integration_read_surge.</p><p class="event-time data">27 Dec 2026, 03:42:10 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Queued the investigate job.</p><p class="event-time data">27 Dec 2026, 03:42:10 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Page 1 held for triage until 2026-12-27T03:44:10.000Z.</p><p class="event-time data">27 Dec 2026, 03:42:10 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Woke the investigator: attempt 1 of the investigate job.</p><p class="event-time data">27 Dec 2026, 03:43:00 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Checked the scheduler itself: at detection, E2: of 859 case requests, 859 have a response receipt and 12 a signed job receipt, coverage complete; a fixed rule would page.</p><p class="event-time data">27 Dec 2026, 03:43:00 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>analytics-sync</strong> analytics-sync made 859 requests in the signal window against a baseline of 12, from 3 regions against 1 expected. <a class="ref" href="#E1">E1</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:06 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Identity audit</strong> The credential is 183 days old, its status is active, and its scopes changed 0 times in the grant window. <a class="ref" href="#E3">E3</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:08 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Activity</strong> The evidence service counted 859 requests on the credential against 12 expected, from 3 regions against 1 expected. <a class="ref" href="#E4">E4</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:09 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Deployment history</strong> 0 releases were deployed in the grant window. <a class="ref" href="#E5">E5</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:10 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Scheduler</strong> The scheduler has reported every approved job for the window. Signed job receipts account for 12 requests, and 847 requests match no approved job. <a class="ref" href="#E6">E6</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:11 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Access ledger</strong> Successful responses returned 84291 distinct records in 84291 rows. <a class="ref" href="#E7">E7</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:12 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Provider notice</strong> A curated provider advisory for this integration overlaps the window. <a class="ref" href="#E8">E8</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:13 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-search"></use></svg></span><div class="event-body"><p class="event-line"><strong>Investigator</strong> Job attempt 1 answered reported; Watchman&#39;s check: verified.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Checked the scheduler itself: at decision, E9: of 859 case requests, 859 have a response receipt and 12 a signed job receipt, coverage complete; a fixed rule would page.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Page 1 released at once: The checked report does not attribute every request to an approved job.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Case state: needs_human, assessment suspected_misuse.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"></use></svg></span><div class="event-body"><p class="event-line"><strong>Notifier</strong> Page 1: accepted by slack.</p><p class="event-time data">27 Dec 2026, 03:43:25 UTC</p></div></li>
-<li class="event"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>dana</strong> Acknowledged the case.</p><p class="event-time data">27 Dec 2026, 03:45:00 UTC</p></div></li>
+<h2 id="timeline-title">Timeline <span id="timeline-count" class="count-badge data">18</span></h2>
+<ol id="events" class="events">
+<li class="event" data-key="4d09c9de93710469-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Opened the case: critical integration_read_surge.</p><p class="event-time data">27 Dec 2026, 03:42:10 UTC</p></div></li>
+<li class="event" data-key="4d7f64e1ded20a5c-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Queued the investigate job.</p><p class="event-time data">27 Dec 2026, 03:42:10 UTC</p></div></li>
+<li class="event" data-key="c6e2df363a50558c-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Page 1 held for triage until 2026-12-27T03:44:10.000Z.</p><p class="event-time data">27 Dec 2026, 03:42:10 UTC</p></div></li>
+<li class="event" data-key="18650cb4b2dff2fb-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Woke the investigator: attempt 1 of the investigate job.</p><p class="event-time data">27 Dec 2026, 03:43:00 UTC</p></div></li>
+<li class="event" data-key="55cb74f65b367e3e-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Checked the scheduler itself: at detection, E2: of 859 case requests, 859 have a response receipt and 12 a signed job receipt, coverage complete; a fixed rule would page.</p><p class="event-time data">27 Dec 2026, 03:43:00 UTC</p></div></li>
+<li class="event" data-key="13972dff1cea5b4e-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>analytics-sync</strong> analytics-sync made 859 requests in the signal window against a baseline of 12, from 3 regions against 1 expected. <a class="ref" href="#E1">E1</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:06 UTC</p></div></li>
+<li class="event" data-key="068df330cc808ea9-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Identity audit</strong> The credential is 183 days old, its status is active, and its scopes changed 0 times in the grant window. <a class="ref" href="#E3">E3</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:08 UTC</p></div></li>
+<li class="event" data-key="ccac6055ba530e15-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Activity</strong> The evidence service counted 859 requests on the credential against 12 expected, from 3 regions against 1 expected. <a class="ref" href="#E4">E4</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:09 UTC</p></div></li>
+<li class="event" data-key="f829339d47fbbbb1-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Deployment history</strong> 0 releases were deployed in the grant window. <a class="ref" href="#E5">E5</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:10 UTC</p></div></li>
+<li class="event" data-key="50e1b244abf368dd-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Scheduler</strong> The scheduler has reported every approved job for the window. Signed job receipts account for 12 requests, and 847 requests match no approved job. <a class="ref" href="#E6">E6</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:11 UTC</p></div></li>
+<li class="event" data-key="38e4d7c2aa1df3e7-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Access ledger</strong> Successful responses returned 84291 distinct records in 84291 rows. <a class="ref" href="#E7">E7</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:12 UTC</p></div></li>
+<li class="event" data-key="1aa1fa864ade2ddd-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Provider notice</strong> A curated provider advisory for this integration overlaps the window. <a class="ref" href="#E8">E8</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:13 UTC</p></div></li>
+<li class="event" data-key="f41b6d3460245232-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-search"></use></svg></span><div class="event-body"><p class="event-line"><strong>Investigator</strong> Job attempt 1 answered reported; Watchman&#39;s check: verified.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
+<li class="event" data-key="7b879b48efa22ac0-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Checked the scheduler itself: at decision, E9: of 859 case requests, 859 have a response receipt and 12 a signed job receipt, coverage complete; a fixed rule would page.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
+<li class="event" data-key="213aebac8559897e-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Page 1 released at once: The checked report does not attribute every request to an approved job.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
+<li class="event" data-key="a7450a5050e04e26-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Case state: needs_human, assessment suspected_misuse.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
+<li class="event" data-key="4c92e811290d78d1-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"></use></svg></span><div class="event-body"><p class="event-line"><strong>Notifier</strong> Page 1: accepted by slack.</p><p class="event-time data">27 Dec 2026, 03:43:25 UTC</p></div></li>
+<li class="event" data-key="4ad5e5a91b6e6c5e-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>dana</strong> Acknowledged the case.</p><p class="event-time data">27 Dec 2026, 03:45:00 UTC</p></div></li>
 </ol>
 </section>
 
@@ -348,6 +360,7 @@
 </article>
 
 <script src="/assets/nightwatch.js" defer></script>
+<script src="/assets/case.js" defer></script>
 </main>
 </div>
 </body>

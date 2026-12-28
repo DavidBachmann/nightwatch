@@ -58,6 +58,11 @@ var (
 //	GET  /assets/nightwatch.js
 //	GET  /cases
 //	GET  /cases/{id}
+//	GET  /cases/{id}/live.json
+//	POST /cases/{id}/acknowledgement
+//	POST /cases/{id}/resolution
+//	GET  /assets/case.js
+//	GET  /coverage
 //	GET  /live
 //	GET  /live.json
 //	GET  /live.js
@@ -94,6 +99,12 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux.HandleFunc("/live", w.requirePage(w.handleLivePage))
 	mux.HandleFunc("/live.json", w.requirePage(w.handleLiveJSON))
 	mux.HandleFunc("/live.js", w.requirePage(w.handleLiveScript))
+	// Case actions, the case page's refresh and the coverage page.
+	mux.HandleFunc("/cases/{id}/live.json", w.requirePage(w.handleCaseJSON))
+	mux.HandleFunc("/cases/{id}/acknowledgement", w.requireForm(w.handleAcknowledgeForm))
+	mux.HandleFunc("/cases/{id}/resolution", w.requireForm(w.handleResolveForm))
+	mux.HandleFunc("/assets/case.js", w.requirePage(w.handleCaseScript))
+	mux.HandleFunc("/coverage", w.requirePage(w.handleCoveragePage))
 	return mux
 }
 
@@ -287,14 +298,13 @@ func (w *Watchman) handleAcknowledge(rw http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	inc, created, err := w.store.Acknowledge(r.Context(), id, req.Actor, w.clock.Now())
+	inc, created, err := w.acknowledge(r.Context(), id, req.Actor)
 	if !w.actionError(rw, id, err) {
 		return
 	}
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated
-		w.log.Info("incident acknowledged", "case_id", inc.CaseID(), "actor", req.Actor)
 	}
 	writeJSON(rw, status, ActionResponse{CaseID: inc.CaseID(), State: string(inc.State), By: inc.AcknowledgedBy, At: inc.AcknowledgedAt})
 }
@@ -313,12 +323,10 @@ func (w *Watchman) handleResolve(rw http.ResponseWriter, r *http.Request) {
 		writeError(rw, http.StatusUnprocessableEntity, msg)
 		return
 	}
-	reason := strings.TrimSpace(req.Reason)
-	inc, err := w.store.Resolve(r.Context(), id, req.Actor, reason, w.exportTo, w.clock.Now())
+	inc, err := w.resolve(r.Context(), id, req.Actor, req.Reason)
 	if !w.actionError(rw, id, err) {
 		return
 	}
-	w.log.Info("incident resolved", "case_id", inc.CaseID(), "actor", req.Actor, "export", w.exportTo)
 	writeJSON(rw, http.StatusOK, ActionResponse{
 		CaseID: inc.CaseID(), State: string(inc.State), By: inc.ResolvedBy, At: inc.ResolvedAt, Reason: inc.Resolution,
 		ExportQueued: w.exportTo != "",
@@ -426,19 +434,13 @@ func (w *Watchman) handleCasesPage(rw http.ResponseWriter, r *http.Request, s *s
 	w.writePage(rw, "cases", w.shell(s, "cases", "Cases", crumb{Label: "Cases"}), list)
 }
 
-func (w *Watchman) handleCasePage(rw http.ResponseWriter, r *http.Request, s *session) {
-	v, status := w.operatorCase(r)
-	if status != http.StatusOK {
-		http.Error(rw, http.StatusText(status), status)
-		return
-	}
-	w.writePage(rw, "case", w.shell(s, "cases", v.CaseID+" "+v.Title, crumb{Label: "Cases", Path: "/cases"},
-		crumb{Label: v.CaseID}), v)
-}
-
 // writePage renders into a buffer first, so a template error never sends a
 // half page.
 func (w *Watchman) writePage(rw http.ResponseWriter, name string, sh shell, data any) {
+	w.writePageStatus(rw, http.StatusOK, name, sh, data)
+}
+
+func (w *Watchman) writePageStatus(rw http.ResponseWriter, status int, name string, sh shell, data any) {
 	var b bytes.Buffer
 	if err := renderPage(&b, name, sh, data); err != nil {
 		w.log.Error("render page", "err", err)
@@ -446,5 +448,6 @@ func (w *Watchman) writePage(rw http.ResponseWriter, name string, sh shell, data
 		return
 	}
 	rw.Header().Set("Content-Type", "text/html; charset=utf-8")
+	rw.WriteHeader(status)
 	rw.Write(b.Bytes())
 }

@@ -159,7 +159,7 @@ func TestSignInLimitsFailures(t *testing.T) {
 // or a scheme, goes to the default page.
 func TestSignInNext(t *testing.T) {
 	for next, want := range map[string]string{
-		"/cases": "/cases", "/live": "/live", "/cases/NW-42": "/cases/NW-42",
+		"/cases": "/cases", "/live": "/live", "/coverage": "/coverage", "/cases/NW-42": "/cases/NW-42",
 		"": defaultNext, "//evil.example": defaultNext, `/\evil.example`: defaultNext, "https://evil.example": defaultNext,
 		"javascript:alert(1)": defaultNext, "/cases/../v1/incidents": defaultNext, "/v1/incidents": defaultNext,
 		"/cases/NW-0": defaultNext, "/cases/NW-42/": defaultNext, "/cases?x=1": defaultNext, "/live.json": defaultNext,
@@ -281,7 +281,7 @@ var (
 func TestPagesNeedNoInlineCode(t *testing.T) {
 	h := reportedCase(t, false, withLive)
 	_, cookie := h.signIn("")
-	for _, path := range []string{"/sign-in", "/cases", "/cases/NW-42", "/live"} {
+	for _, path := range []string{"/sign-in", "/cases", "/cases/NW-42", "/live", "/coverage"} {
 		hd := navigate()
 		if path != "/sign-in" {
 			hd = withCookie(hd, cookie)

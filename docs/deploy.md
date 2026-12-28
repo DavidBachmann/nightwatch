@@ -203,6 +203,16 @@ The `nightwatch` CLI reads the same token. Set it without printing it:
 export NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/nightwatch.operator-token")"
 ```
 
+### Acknowledge and resolve a case
+
+A signed-in session can act on an open case from its page. Acknowledge records that you saw the case, and the investigation goes on. Resolve opens a short form: enter a reason of up to 500 characters and choose Resolve the case. Both run the same code as `nightwatch acknowledge` and `nightwatch resolve`, so the audit log records the same rows and a resolution queues the case file email in the same way. The audit log names `web-ui` as the actor. After the action, the case page shows the new state and one line that confirms it. A case that is already resolved refuses a second resolution with a message on its page. A page opened with HTTP Basic shows no forms, and it says to sign in to act on the case.
+
+While a case is open, its page asks Watchman for `/cases/NW-42/live.json` every two seconds and changes in place: the state, the counts, the page, Watchman's check, the timeline and the evidence. A resolve form that you are typing in stays as it is. The evidence service audits each read, so Watchman reads the case's evidence at most every two seconds, and only while the case's investigation job runs. After the job ends, it reads the evidence once more and then serves that read. When Watchman stops answering for a few seconds, the page says "Not current" with the time of the last update. The page stops asking once the case is resolved.
+
+### Coverage
+
+`http://localhost:18081/coverage` shows what `nightwatch coverage` and `GET /v1/coverage` report. Four counts lead the page: the feeds that receive requests, the open feed gaps, the healthy watches and the last page. The feed table shows each feed's state, when Watchman first verified a request by reading it back, the last gap with the lines it lost, and the stored lines and the lines that lacked mapped fields. The watch table shows each watch in observe-only or enabled mode: its mode, its evidence health, how many of its last requests lack caller identity, its last gap and its last degraded interval. Green marks a healthy feed or watch, amber one that Nightwatch cannot fully see, and coral one that needs a person. Each state also has a label and an icon.
+
 ## Follow one credential live
 
 Watchman has a live page for one credential on one operation of a paired feed. It fits a small browser window, and it collapses to a strip when the window is short. Name the credential in the `live` section of `deploy/watchman.json`, and restart Watchman:

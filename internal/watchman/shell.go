@@ -58,6 +58,7 @@ var navGroups = []navGroup{
 	{Label: "Monitor", Items: []navItem{
 		{ID: "live", Label: "Live", Path: "/live", Icon: "live"},
 		{ID: "cases", Label: "Cases", Path: "/cases", Icon: "cases"},
+		{ID: "coverage", Label: "Coverage", Path: "/coverage", Icon: "coverage"},
 	}},
 }
 
@@ -298,7 +299,7 @@ var icons = map[string]bool{
 	"live": true, "cases": true, "feed": true, "clock": true, "signout": true, "copy": true, "chevron": true,
 	"key": true, "route": true, "calendar": true, "alert": true, "check-circle": true, "check": true,
 	"x-circle": true, "progress": true, "gap": true, "layers": true, "search": true, "send": true,
-	"database": true, "eye": true, "grid": true, "open": true,
+	"database": true, "eye": true, "grid": true, "open": true, "coverage": true,
 }
 
 // icon returns a reference to a symbol of the icon set. The icons are

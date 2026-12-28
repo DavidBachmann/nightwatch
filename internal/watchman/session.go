@@ -188,7 +188,7 @@ func navigation(r *http.Request) bool {
 // backslash form can turn the redirect into one to another site.
 func localNext(next string) string {
 	switch {
-	case next == "/cases" || next == "/live":
+	case next == "/cases" || next == "/live" || next == "/coverage":
 		return next
 	case strings.HasPrefix(next, "/cases/") && caseIDPath.MatchString(strings.TrimPrefix(next, "/cases/")):
 		return next

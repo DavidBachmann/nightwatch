@@ -493,7 +493,7 @@ func (w *Watchman) caseView(ctx context.Context, id int64) (CaseView, error) {
 	if err != nil {
 		return CaseView{}, err
 	}
-	if rec.Watch != nil || rec.Incident.Baseline() && len(rec.Jobs) == 0 {
+	if !readsEvidence(rec) {
 		return buildCaseView(rec, nil, false), nil
 	}
 	rows, err := w.evidence.Evidence(ctx, rec.Incident.CaseID())

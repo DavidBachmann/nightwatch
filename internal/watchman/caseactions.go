@@ -1,0 +1,191 @@
+package watchman
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
+)
+
+// webActor is the actor that the audit log records for an action on the
+// case page. The operator token has one holder, so the name says where the
+// action came from.
+const webActor = "web-ui"
+
+// The outcomes that the case page confirms after an action. The redirect
+// names one of them, so the page never shows text from the request.
+var caseDone = map[string]string{
+	"acknowledged": "You acknowledged the case.",
+	"resolved":     "You resolved the case.",
+}
+
+// casePage is the data of the case page: the case, and the state of its
+// forms. The forms show only for a session; HTTP Basic stays read-only.
+type casePage struct {
+	CaseView
+	Lead caseLead
+	// Counts are the lead counts, or one placeholder while there is none,
+	// so the counts keep their place on the page.
+	Counts []leadCount
+	Page   string
+	Check  caseCheck
+	Events []caseEvent
+	// FormToken is the session's form token, or empty for HTTP Basic.
+	FormToken string
+	// Done confirms an action, and Problem says why an action failed.
+	Done    string
+	Problem string
+	// Reason and ReasonError keep a refused resolution, so the form opens
+	// again with the text and says what to change.
+	Reason      string
+	ReasonError string
+}
+
+// MaxReason is the limit of the resolution reason, for the form.
+func (casePage) MaxReason() int { return maxReasonRunes }
+
+func newCasePage(v CaseView) casePage {
+	p := casePage{CaseView: v, Lead: caseLeadOf(v), Page: casePageState(v), Check: caseCheckOf(v), Events: caseEventsOf(v.Timeline)}
+	p.Counts = p.Lead.Counts
+	if len(p.Counts) == 0 {
+		p.Counts = []leadCount{{ID: "count-none", Value: "-", Label: "no count yet", Tone: "plain"}}
+	}
+	return p
+}
+
+// acknowledge records the acknowledgement of a case for the API and the
+// case page alike, so both write the same audit row.
+func (w *Watchman) acknowledge(ctx context.Context, id int64, actor string) (cases.Incident, bool, error) {
+	inc, created, err := w.store.Acknowledge(ctx, id, actor, w.clock.Now())
+	if err == nil && created {
+		w.log.Info("incident acknowledged", "case_id", inc.CaseID(), "actor", actor)
+	}
+	return inc, created, err
+}
+
+// resolve records the resolution of a case for the API and the case page
+// alike. reason must have passed checkReason.
+func (w *Watchman) resolve(ctx context.Context, id int64, actor, reason string) (cases.Incident, error) {
+	inc, err := w.store.Resolve(ctx, id, actor, strings.TrimSpace(reason), w.exportTo, w.clock.Now())
+	if err == nil {
+		w.log.Info("incident resolved", "case_id", inc.CaseID(), "actor", actor, "export", w.exportTo)
+	}
+	return inc, err
+}
+
+func (w *Watchman) handleCasePage(rw http.ResponseWriter, r *http.Request, s *session) {
+	id, ok := incidentID(r)
+	if !ok {
+		w.writeCaseMissing(rw, s, r.PathValue("id"))
+		return
+	}
+	v, err := w.casePageView(r.Context(), id)
+	switch {
+	case errors.Is(err, cases.ErrNotFound):
+		w.writeCaseMissing(rw, s, r.PathValue("id"))
+		return
+	case err != nil:
+		w.log.Error("read case", "case_id", cases.CaseID(id), "err", err)
+		http.Error(rw, "The case could not be read.", http.StatusServiceUnavailable)
+		return
+	}
+	p := newCasePage(v)
+	p.Done = caseDone[r.URL.Query().Get("done")]
+	w.writeCasePage(rw, s, http.StatusOK, p)
+}
+
+func (w *Watchman) handleAcknowledgeForm(rw http.ResponseWriter, r *http.Request, s *session) {
+	id, ok := incidentID(r)
+	if !ok {
+		w.writeCaseMissing(rw, s, r.PathValue("id"))
+		return
+	}
+	_, created, err := w.acknowledge(r.Context(), id, webActor)
+	// A repeated acknowledgement keeps the first one, so it confirms
+	// nothing.
+	done := "acknowledged"
+	if !created {
+		done = ""
+	}
+	w.afterCaseForm(rw, r, s, id, err, done, casePage{})
+}
+
+func (w *Watchman) handleResolveForm(rw http.ResponseWriter, r *http.Request, s *session) {
+	id, ok := incidentID(r)
+	if !ok {
+		w.writeCaseMissing(rw, s, r.PathValue("id"))
+		return
+	}
+	reason := r.PostFormValue("reason")
+	if msg := checkReason(reason); msg != "" {
+		w.writeCaseForm(rw, r, s, id, http.StatusUnprocessableEntity,
+			casePage{Reason: reason, ReasonError: strings.ToUpper(msg[:1]) + msg[1:] + "."})
+		return
+	}
+	_, err := w.resolve(r.Context(), id, webActor, reason)
+	w.afterCaseForm(rw, r, s, id, err, "resolved", casePage{Reason: reason})
+}
+
+// afterCaseForm sends the browser back to the case page after an action,
+// or shows the case page with what went wrong. keep holds the form input
+// to show again.
+func (w *Watchman) afterCaseForm(rw http.ResponseWriter, r *http.Request, s *session, id int64, err error, done string, keep casePage) {
+	switch {
+	case err == nil && done == "":
+		http.Redirect(rw, r, "/cases/"+cases.CaseID(id), http.StatusSeeOther)
+	case err == nil:
+		http.Redirect(rw, r, "/cases/"+cases.CaseID(id)+"?done="+done, http.StatusSeeOther)
+	case errors.Is(err, cases.ErrNotFound):
+		w.writeCaseMissing(rw, s, cases.CaseID(id))
+	case errors.Is(err, cases.ErrResolved):
+		w.writeCaseForm(rw, r, s, id, http.StatusConflict, casePage{Problem: "The case is already resolved. Nothing changed."})
+	default:
+		w.log.Error("operator action", "case_id", cases.CaseID(id), "err", err)
+		keep.Problem = "Nightwatch could not store the action. Try again."
+		w.writeCaseForm(rw, r, s, id, http.StatusServiceUnavailable, keep)
+	}
+}
+
+// writeCaseForm shows the case page with the form state of keep.
+func (w *Watchman) writeCaseForm(rw http.ResponseWriter, r *http.Request, s *session, id int64, status int, keep casePage) {
+	v, err := w.casePageView(r.Context(), id)
+	switch {
+	case errors.Is(err, cases.ErrNotFound):
+		w.writeCaseMissing(rw, s, cases.CaseID(id))
+		return
+	case err != nil:
+		w.log.Error("read case", "case_id", cases.CaseID(id), "err", err)
+		http.Error(rw, "The case could not be read.", http.StatusServiceUnavailable)
+		return
+	}
+	p := newCasePage(v)
+	p.Problem, p.Reason, p.ReasonError = keep.Problem, keep.Reason, keep.ReasonError
+	if p.Resolved != nil && p.ReasonError != "" {
+		// A resolved case shows no form, so the page names the reason
+		// for the refusal instead.
+		p.Problem = "The case is already resolved. Nothing changed."
+	}
+	w.writeCasePage(rw, s, status, p)
+}
+
+func (w *Watchman) writeCasePage(rw http.ResponseWriter, s *session, status int, p casePage) {
+	sh := w.shell(s, "cases", p.CaseID+" "+p.Title, crumb{Label: "Cases", Path: "/cases"}, crumb{Label: p.CaseID})
+	p.FormToken = sh.FormToken
+	setPageHeaders(rw)
+	w.writePageStatus(rw, status, "case", sh, p)
+}
+
+// writeCaseMissing answers a case ID that names no case.
+func (w *Watchman) writeCaseMissing(rw http.ResponseWriter, s *session, id string) {
+	setPageHeaders(rw)
+	label := "Not found"
+	if caseIDPath.MatchString(id) {
+		label = id
+	} else {
+		id = ""
+	}
+	w.writePageStatus(rw, http.StatusNotFound, "case-missing", w.shell(s, "cases", "No such case",
+		crumb{Label: "Cases", Path: "/cases"}, crumb{Label: label}), id)
+}

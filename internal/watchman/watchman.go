@@ -216,6 +216,9 @@ type Watchman struct {
 	// holds the view's last evidence read.
 	live   config.Live
 	liveEv liveEvidence
+	// caseEv holds the last evidence read of each case that a case page
+	// refreshes.
+	caseEv caseEvidenceCache
 	// sessions holds the browsers that signed in on the sign-in page.
 	sessions sessions
 
