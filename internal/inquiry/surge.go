@@ -69,7 +69,58 @@ func (wc windowCounts) threshold(rule SurgeRule, l Lead) int64 {
 	return threshold
 }
 
-// breaks lists every break of the case window in rank order. First come the
+// breadthWindows are the case window and the prior windows of a breadth
+// lead. A breadth lead is one pair of the grouped counts: a named
+// credential, or the completions that name none. Its distinct count is
+// therefore the pair's own and never a sum over pairs.
+func (wc windowCounts) breadthWindows(l Lead) (window, []window) {
+	fill := func(w *window, counts []callerCount) {
+		for _, q := range counts {
+			if q.operation == l.Operation && q.credential == l.Credential {
+				w.successful, w.exceptions, w.noRefs, w.records = q.successful, q.exceptions, q.noRefs, q.records
+			}
+		}
+	}
+	cur := window{coverage: wc.cov[0]}
+	fill(&cur, wc.now)
+	priors := make([]window, PriorDays)
+	for k := range priors {
+		priors[k].coverage = wc.cov[k+1]
+		fill(&priors[k], wc.priors[k])
+	}
+	return cur, priors
+}
+
+// breaks lists every break of the case window in rank order; see rank.
+func (wc windowCounts) breaks(surge SurgeRule, breadth BreadthRule) []Lead {
+	return wc.rank(surge, breadth).breaks
+}
+
+// MissingRefs is a breadth lead, with an empty kind, whose comparison
+// lacks record refs, and how many successful completions in the case
+// window and its ordinary prior windows carry none.
+type MissingRefs struct {
+	Lead        Lead
+	Completions int64
+}
+
+// ranking is what rank finds in a case window.
+type ranking struct {
+	breaks []Lead
+	// unknown lists the breadth leads that no break covers and whose
+	// comparison lacks record refs, in rank order.
+	unknown []MissingRefs
+	// surgeBreadth maps a surge to every breadth lead, with an empty kind,
+	// that it covers and keeps visible: first the breadth changes, most
+	// distinct records first, then the leads whose comparison lacks record
+	// refs, in rank order. A surge of one credential that also broadens
+	// covers its own lead.
+	surgeBreadth map[Lead][]Lead
+}
+
+// rank lists every break of the case window in rank order, the breadth
+// leads that missing record refs keep from a comparison, and the breadth
+// leads that each surge covers. First come the
 // new operations, most successful completions first: an operation is new
 // when no credential used it in the observed prior windows, and the claim
 // needs MinPriorWindows fully observed ones. Then come the volume surges,
@@ -80,11 +131,21 @@ func (wc windowCounts) threshold(rule SurgeRule, l Lead) int64 {
 // credential, or many small credentials, still show. When the operation
 // does not surge as a whole, its completions that name no credential surge
 // against their own prior windows, so a large named baseline never hides
-// them. A new operation is never also a surge. Last come the named
-// credentials, in rank order, that the prior windows do not show on a
-// known operation, unless they surge.
-func (wc windowCounts) breaks(rule SurgeRule) []Lead {
+// them. A new operation is never also a surge. Then come the breadth
+// changes, most distinct records first. Each pair of an operation and a
+// named credential, and each operation's completions that name no
+// credential, compares its distinct records with its own prior windows.
+// When no completion of the operation names a credential, the lead is the
+// whole operation. A breadth change never repeats a new operation, a
+// surge or a caller break on the same completions. A surge that covers a
+// breadth lead keeps its comparison in the surge's case instead, so a
+// surge of the whole route never hides a caller's broader access. Last
+// come the named credentials, in rank order, that the prior windows do not
+// show on a known operation, unless they surge.
+func (wc windowCounts) rank(rule SurgeRule, breadth BreadthRule) ranking {
 	var out []Lead
+	var unknown []MissingRefs
+	surgeBreadth := map[Lead][]Lead{}
 	newOp := map[string]bool{}
 	if wc.full() >= MinPriorWindows {
 		prior := map[string]int64{}
@@ -105,6 +166,7 @@ func (wc windowCounts) breaks(rule SurgeRule) []Lead {
 
 	type pair struct{ operation, credential string }
 	surging := map[pair]bool{}
+	var surgeLeads []Lead
 	if rule.on() {
 		type surge struct {
 			lead Lead
@@ -144,6 +206,7 @@ func (wc windowCounts) breaks(rule SurgeRule) []Lead {
 		})
 		for _, s := range surges {
 			out = append(out, s.lead)
+			surgeLeads = append(surgeLeads, s.lead)
 		}
 	}
 
@@ -170,22 +233,100 @@ func (wc windowCounts) breaks(rule SurgeRule) []Lead {
 			}
 		}
 	}
-	for _, p := range wc.now {
-		if p.credential == "" || surging[pair{p.operation, p.credential}] {
-			continue
-		}
+	history := func(p callerCount) callerHistory {
 		h := callerHistory{full: wc.full()}
 		if pc := prior[p.operation]; pc != nil {
 			h.opPrior, h.credPrior, h.unidentified = pc.successes, pc.byCredential[p.credential], pc.unidentified
 		}
-		switch {
+		return h
+	}
+
+	if breadth.on() {
+		named := map[string]bool{}
+		for _, counts := range append([][]callerCount{wc.now}, wc.priors[:]...) {
+			for _, q := range counts {
+				if q.credential != "" {
+					named[q.operation] = true
+				}
+			}
+		}
+		// A surge covers its own lead. A surge of the whole operation covers
+		// every breadth lead on it, and a surge of completions without a
+		// credential covers those too. A lead's own surge comes first.
+		covering := func(l Lead) (Lead, bool) {
+			var wider Lead
+			found := false
+			for _, s := range surgeLeads {
+				switch {
+				case s.Operation != l.Operation:
+				case s.Credential == l.Credential && s.NoCredential == l.NoCredential:
+					return s, true
+				case !found && ((s.Credential == "" && !s.NoCredential) || (s.NoCredential && l.Credential == "")):
+					wider, found = s, true
+				}
+			}
+			return wider, found
+		}
+		type broad struct {
+			lead, surge Lead
+			n           int64
+		}
+		var broads, covered []broad
+		for _, p := range wc.now {
+			l := Lead{Kind: HeadlineBreadthChange, Operation: p.operation, Credential: p.credential,
+				NoCredential: p.credential == "" && named[p.operation]}
+			if newOp[p.operation] || (p.credential != "" && history(p).change()) {
+				continue
+			}
+			s, isCovered := covering(l)
+			cur, priors := wc.breadthWindows(l)
+			change := breadthChange(breadth, cur, priors)
+			if !change && !breadthUnknown(breadth, cur, priors) {
+				continue
+			}
+			l.Kind = ""
+			switch {
+			case isCovered && change:
+				covered = append(covered, broad{l, s, cur.records})
+			case isCovered:
+				covered = append(covered, broad{l, s, -1})
+			case change:
+				l.Kind = HeadlineBreadthChange
+				broads = append(broads, broad{lead: l, n: cur.records})
+			default:
+				_, noRefs, _, _, _ := breadthBaseline(breadth, priors)
+				unknown = append(unknown, MissingRefs{Lead: l, Completions: noRefs + cur.noRefs})
+			}
+		}
+		byRecords := func(a, b broad) int {
+			return cmp.Or(cmp.Compare(b.n, a.n), strings.Compare(a.lead.Operation, b.lead.Operation),
+				strings.Compare(a.lead.Credential, b.lead.Credential))
+		}
+		slices.SortStableFunc(broads, byRecords)
+		for _, b := range broads {
+			out = append(out, b.lead)
+		}
+		// A covered lead without a comparison has n = -1, so a breadth
+		// change comes first and the stable sort keeps the rank order of
+		// the others.
+		slices.SortStableFunc(covered, func(a, b broad) int { return cmp.Compare(b.n, a.n) })
+		for _, b := range covered {
+			surgeBreadth[b.surge] = append(surgeBreadth[b.surge], b.lead)
+		}
+	}
+
+	for _, p := range wc.now {
+		if p.credential == "" || surging[pair{p.operation, p.credential}] {
+			continue
+		}
+		switch h := history(p); {
 		case h.newCaller():
 			out = append(out, Lead{Kind: HeadlineNewCaller, Operation: p.operation, Credential: p.credential})
 		case h.change():
 			out = append(out, Lead{Kind: HeadlineCallerChange, Operation: p.operation, Credential: p.credential})
 		}
 	}
-	return out
+	return ranking{breaks: out, unknown: unknown, surgeBreadth: surgeBreadth}
 }
 
 // Learning is one operation and credential, or one whole operation, with
@@ -199,17 +340,24 @@ type Learning struct {
 	Successful int64
 }
 
-// Assessment is what the surge rule and the novelty rules see in a window
+// Assessment is what the surge, breadth and novelty rules see in a window
 // before any case: every break, how many prior windows are fully observed,
 // how many are ordinary for the whole window, whether the case window is
 // only partly observed, and the counts whose surge baseline is still
-// learning, most successful completions first.
+// learning, most successful completions first. MissingRefs lists the
+// breadth leads that no break covers and whose comparison lacks record
+// refs: their case window's refs reach the breadth floor, but some
+// successful completion in the compared windows carries none. A case led
+// by the window shows the first of them. SurgeBreadth maps a surge in
+// Breaks to every breadth lead that its case shows; see rank.
 type Assessment struct {
-	Breaks   []Lead
-	Full     int
-	Ordinary int
-	Partial  bool
-	Learning []Learning
+	Breaks       []Lead
+	Full         int
+	Ordinary     int
+	Partial      bool
+	Learning     []Learning
+	MissingRefs  []MissingRefs
+	SurgeBreadth map[Lead][]Lead
 }
 
 // maxLearning bounds the learning counts that an assessment lists.
@@ -235,7 +383,7 @@ func (s *Store) Assess(ctx context.Context, snapshot int64, q Question) (Assessm
 		if err != nil {
 			return err
 		}
-		c := &Case{Snapshot: snapshot, Window: q.Window, Period: q.Period, Surge: q.Surge}
+		c := &Case{Snapshot: snapshot, Window: q.Window, Period: q.Period, Surge: q.Surge, Breadth: q.Breadth}
 		if c.Scope, err = resolveScope(ctx, tx, snapshot, sn.source, q); err != nil {
 			return err
 		}
@@ -251,7 +399,7 @@ func (s *Store) Assess(ctx context.Context, snapshot int64, q Question) (Assessm
 		if err != nil {
 			return err
 		}
-		a = wc.assess(q.Surge)
+		a = wc.assess(q.Surge, q.Breadth)
 		a.Partial = b.cov[0].partial
 		for k := 1; k <= PriorDays; k++ {
 			if b.cov[k].observed && !b.cov[k].partial {
@@ -272,8 +420,9 @@ func (s *Store) Assess(ctx context.Context, snapshot int64, q Question) (Assessm
 	return a, nil
 }
 
-func (wc windowCounts) assess(rule SurgeRule) Assessment {
-	a := Assessment{Breaks: wc.breaks(rule), Full: wc.full()}
+func (wc windowCounts) assess(rule SurgeRule, breadth BreadthRule) Assessment {
+	rk := wc.rank(rule, breadth)
+	a := Assessment{Breaks: rk.breaks, Full: wc.full(), MissingRefs: rk.unknown, SurgeBreadth: rk.surgeBreadth}
 	if !rule.on() {
 		return a
 	}
@@ -299,11 +448,13 @@ func (wc windowCounts) assess(rule SurgeRule) Assessment {
 }
 
 // Count is the successful completions of one operation and credential in
-// one window, and how many of them an earlier case already holds. An empty
-// credential counts the completions that name none.
+// one window, how many of them an earlier case already holds, how many
+// carry no record refs, and the distinct record refs of those that carry
+// them. An empty credential counts the completions that name none.
 type Count struct {
 	Operation, Credential  string
 	Successful, Exceptions int64
+	WithoutRefs, Records   int64
 }
 
 // CountedWindow is one window as grouped counts: whether the source
@@ -319,9 +470,9 @@ type CountedWindow struct {
 // still gets its breaks. windows[0] is the case window and windows[k] the
 // window k periods before it. No case and no Verify stand behind the
 // result.
-func AssessCounts(windows [PriorDays + 1]CountedWindow, rule SurgeRule) Assessment {
+func AssessCounts(windows [PriorDays + 1]CountedWindow, rule SurgeRule, breadth BreadthRule) Assessment {
 	wc := countedWindows(windows)
-	a := wc.assess(rule)
+	a := wc.assess(rule, breadth)
 	a.Partial = wc.cov[0].partial
 	for k := 1; k <= PriorDays; k++ {
 		if !wc.cov[k].observed || wc.cov[k].partial {
@@ -346,6 +497,19 @@ func CountedSurge(windows [PriorDays + 1]CountedWindow, rule SurgeRule, l Lead) 
 	return surgeBaseline(rule, countedWindows(windows).windows(l))
 }
 
+// CountedBreadth is what the breadth rule sees for one breadth lead in
+// counted windows: the case window's distinct records, how many prior
+// windows are ordinary, how many successful completions in the case window
+// and the ordinary prior windows carry no record refs, and the median and
+// threshold. cov is CoverageComplete when the median and threshold have
+// values, as for MetricPriorMedianRecords.
+func CountedBreadth(windows [PriorDays + 1]CountedWindow, rule BreadthRule, l Lead) (records, ordinary, noRefs, median,
+	threshold int64, cov Coverage) {
+	cur, priors := countedWindows(windows).breadthWindows(l)
+	ordinary, noRefs, median, threshold, cov = breadthBaseline(rule, priors)
+	return cur.records, ordinary, noRefs + cur.noRefs, median, threshold, cov
+}
+
 // countedWindows orders counted windows as the grouped queries of a
 // snapshot would.
 func countedWindows(windows [PriorDays + 1]CountedWindow) windowCounts {
@@ -355,7 +519,7 @@ func countedWindows(windows [PriorDays + 1]CountedWindow) windowCounts {
 		for _, c := range counts {
 			if c.Successful > 0 {
 				out = append(out, callerCount{operation: c.Operation, credential: c.Credential, successful: c.Successful,
-					exceptions: c.Exceptions})
+					exceptions: c.Exceptions, noRefs: c.WithoutRefs, records: c.Records})
 			}
 		}
 		slices.SortFunc(out, func(a, b callerCount) int {
@@ -416,14 +580,14 @@ func (b *builder) windowCounts(ops []OperationCount) (windowCounts, error) {
 	c := b.c
 	wc := windowCounts{ops: ops, cov: b.cov}
 	var err error
-	if wc.now, err = callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.Window); err != nil {
+	if wc.now, err = callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.Window, c.Breadth.on()); err != nil {
 		return windowCounts{}, err
 	}
 	for k := 1; k <= PriorDays; k++ {
 		if !b.cov[k].observed {
 			continue
 		}
-		if wc.priors[k-1], err = callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.prior(k)); err != nil {
+		if wc.priors[k-1], err = callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.prior(k), c.Breadth.on()); err != nil {
 			return windowCounts{}, err
 		}
 	}
@@ -498,4 +662,80 @@ func (c *Case) surgeSubsets() []string {
 		return []string{c.Headline.Subset}
 	}
 	return nil
+}
+
+// breadthFacts records what the breadth rule saw for a subset: its distinct
+// records in the case window and in each prior window, the exceptions in
+// each prior window, how many prior windows are ordinary, how many
+// successful completions in the case window and the ordinary prior windows
+// carry no record refs, the median distinct count, the threshold, the rule's
+// factor and floor, and the median successful count. A surge subset
+// records its exceptions, ordinary windows and median already, under the
+// same rule, so it does not record them again.
+func (b *builder) breadthFacts(sub Subset) error {
+	c := b.c
+	shared := !slices.Contains(c.surgeSubsets(), sub.Ref)
+	var current window
+	priors := make([]window, PriorDays)
+	ids, priorIDs := true, true
+	for k := 0; k <= PriorDays; k++ {
+		st, err := b.stats(sub, k)
+		if err != nil {
+			return err
+		}
+		v, cov, err := windowMetric(MetricDistinctRecordsRead, st, b.cov[k])
+		if err != nil {
+			return err
+		}
+		if err := b.add(sub.Ref, MetricDistinctRecordsRead, c.prior(k), v, cov, st.notUnique == 0); err != nil {
+			return err
+		}
+		w := window{coverage: b.cov[k], successful: st.successes, exceptions: st.exceptions, noRefs: st.notListed,
+			records: st.records}
+		ids = ids && st.notUnique == 0
+		if k == 0 {
+			current = w
+			continue
+		}
+		priors[k-1] = w
+		priorIDs = priorIDs && st.notUnique == 0
+		if !shared {
+			continue
+		}
+		if v, cov, err = windowMetric(MetricPriorExceptions, st, b.cov[k]); err != nil {
+			return err
+		}
+		if err := b.add(sub.Ref, MetricPriorExceptions, c.prior(k), v, cov, st.notUnique == 0); err != nil {
+			return err
+		}
+	}
+	if shared {
+		for _, m := range []Metric{MetricPriorWindowsOrdinary, MetricPriorMedian} {
+			v, cov, err := surgeMetric(m, c.Surge, priors)
+			if err != nil {
+				return err
+			}
+			if err := b.add(sub.Ref, m, c.span(m), v, cov, priorIDs); err != nil {
+				return err
+			}
+		}
+	}
+	for _, m := range []Metric{MetricWithoutRecordRefs, MetricPriorMedianRecords, MetricBreadthThreshold} {
+		v, cov, err := breadthMetric(m, c.Breadth, current, priors)
+		if err != nil {
+			return err
+		}
+		mIDs := priorIDs
+		if !priorOnly(m) {
+			mIDs = ids
+		}
+		if err := b.add(sub.Ref, m, c.span(m), v, cov, mIDs); err != nil {
+			return err
+		}
+	}
+	factor, floor := c.Breadth.Factor, c.Breadth.Floor
+	if err := b.add(sub.Ref, MetricBreadthFactor, Interval{}, &factor, CoverageComplete, true); err != nil {
+		return err
+	}
+	return b.add(sub.Ref, MetricBreadthFloor, Interval{}, &floor, CoverageComplete, true)
 }

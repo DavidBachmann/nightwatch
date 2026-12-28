@@ -302,13 +302,16 @@ func operations(ctx context.Context, q querier, snapshot int64, scope Scope, w I
 }
 
 // callerCount is one credential's successful count on one operation in a
-// window, and how many of them are exceptions. An empty credential counts
-// the completions that name none.
+// window, how many of them are exceptions and how many carry no record
+// refs, and the distinct record refs of those that carry them. An empty
+// credential counts the completions that name none.
 type callerCount struct {
 	operation  string
 	credential string
 	successful int64
 	exceptions int64
+	noRefs     int64
+	records    int64
 }
 
 func (c callerCount) selector(w Interval) Selector {
@@ -317,10 +320,11 @@ func (c callerCount) selector(w Interval) Selector {
 
 // callerCounts breaks the scope's successful completions in w down by
 // operation and credential, most first. The operation, then the credential,
-// breaks ties. One grouped query serves any number of credentials.
-func callerCounts(ctx context.Context, q querier, snapshot int64, scope Scope, w Interval) ([]callerCount, error) {
+// breaks ties. One grouped query serves any number of credentials. With
+// records, a second grouped query counts each pair's distinct record refs.
+func callerCounts(ctx context.Context, q querier, snapshot int64, scope Scope, w Interval, records bool) ([]callerCount, error) {
 	cond, args := Selector{Window: w}.where(snapshot, scope)
-	rows, err := q.QueryContext(ctx, `SELECT operation, credential_ref, COUNT(*), SUM(exception)
+	rows, err := q.QueryContext(ctx, `SELECT operation, credential_ref, COUNT(*), SUM(exception), SUM(records_listed = 0)
 		FROM observations WHERE outcome = 'success' AND `+cond+`
 		GROUP BY operation, credential_ref ORDER BY COUNT(*) DESC, operation, credential_ref`, args...)
 	if err != nil {
@@ -330,13 +334,42 @@ func callerCounts(ctx context.Context, q querier, snapshot int64, scope Scope, w
 	var out []callerCount
 	for rows.Next() {
 		var c callerCount
-		if err := rows.Scan(&c.operation, &c.credential, &c.successful, &c.exceptions); err != nil {
+		if err := rows.Scan(&c.operation, &c.credential, &c.successful, &c.exceptions, &c.noRefs); err != nil {
 			return nil, fmt.Errorf("query callers: %w", err)
 		}
 		out = append(out, c)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("query callers: %w", err)
+	}
+	if !records {
+		return out, nil
+	}
+	type pair struct{ operation, credential string }
+	distinct := map[pair]int64{}
+	recs, err := q.QueryContext(ctx, `SELECT o.operation, o.credential_ref, COUNT(DISTINCT r.record_ref)
+		FROM (SELECT seq, operation, credential_ref FROM observations WHERE outcome = 'success' AND `+cond+`) o
+		JOIN observation_records r ON r.snapshot_id = ? AND r.seq = o.seq
+		GROUP BY o.operation, o.credential_ref`, append(args, snapshot)...)
+	if err != nil {
+		return nil, fmt.Errorf("query caller records: %w", err)
+	}
+	defer recs.Close()
+	for recs.Next() {
+		var (
+			p pair
+			n int64
+		)
+		if err := recs.Scan(&p.operation, &p.credential, &n); err != nil {
+			return nil, fmt.Errorf("query caller records: %w", err)
+		}
+		distinct[p] = n
+	}
+	if err := recs.Err(); err != nil {
+		return nil, fmt.Errorf("query caller records: %w", err)
+	}
+	for i := range out {
+		out[i].records = distinct[pair{out[i].operation, out[i].credential}]
 	}
 	return out, nil
 }

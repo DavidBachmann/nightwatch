@@ -59,8 +59,9 @@ func (c *Case) answer(r *reader) answer {
 	a := answer{headline: headlineText(r, c)}
 	for _, f := range c.Findings {
 		switch f.Template {
-		case TemplateActivity, TemplateChange, TemplateSurge, TemplateCallerSplit, TemplateNewCredential, TemplateEarlierCallers,
-			TemplateTenants, TemplateCredential, TemplateNoNewOperation, TemplatePartialPrior, TemplateSkippedWindows:
+		case TemplateActivity, TemplateChange, TemplateSurge, TemplateBreadth, TemplateBreadthUnknown, TemplateCallerSplit,
+			TemplateNewCredential, TemplateEarlierCallers, TemplateTenants, TemplateCredential, TemplateNoNewOperation,
+			TemplatePartialPrior, TemplateSkippedWindows:
 			a.change = append(a.change, findingText(r, c, f))
 		case TemplateIdentity, TemplatePartialCase:
 			a.limits = append(a.limits, findingText(r, c, f))
@@ -302,6 +303,10 @@ func (c *Case) Briefing() (string, error) {
 		case c.Headline.Kind == HeadlineVolumeSurge:
 			change = span + ", our logs show " + what + fmt.Sprintf(", at or above the surge threshold of %d that ordinary traffic at this time in earlier %s sets.",
 				r.fact(head, MetricSurgeThreshold).int(), many)
+		case c.Headline.Kind == HeadlineBreadthChange:
+			change = span + ", our logs show " + what + fmt.Sprintf(", which read %s, at or above the breadth threshold of %d that ordinary traffic at this time in earlier %s sets.",
+				plural(r.fact(head, MetricDistinctRecordsRead).int(), "distinct record", "distinct records"),
+				r.fact(head, MetricBreadthThreshold).int(), many)
 		case own && newCaller:
 			change = span + ", our logs show " + successful + op + " from a newly seen credential."
 		case own:
@@ -424,15 +429,28 @@ func (c *Case) comparisonRows(r *reader) [][]string {
 		label = "Window"
 	}
 	header := append([]string{label, "Observations", "Successful"}, refs...)
+	for _, ref := range c.Headline.Breadth {
+		header = append(header, ref+" records")
+	}
 	rows := [][]string{header}
 	cell := func(f Fact) string {
 		switch {
+		case f.Coverage == CoverageNotRecorded || f.Coverage == CoverageIncomplete:
+			return "unknown"
 		case !f.known():
 			return "not observed"
 		case f.Coverage == CoveragePartial:
 			return fmt.Sprintf("%d partly", f.int())
 		}
 		return fmt.Sprint(f.int())
+	}
+	// A surge or breadth subset marks the prior windows that do not set
+	// its threshold.
+	exception := func(ref string, k int) string {
+		if e, ok := r.has(ref, MetricPriorExceptions, c.prior(k).From); ok && k > 0 && e.int() > 0 {
+			return " exception"
+		}
+		return ""
 	}
 	for k := PriorDays; k >= 0; k-- {
 		date := c.windowLabel(c.prior(k))
@@ -443,13 +461,10 @@ func (c *Case) comparisonRows(r *reader) [][]string {
 		}
 		row := []string{date, cell(get(windowSubset, MetricObservations)), cell(get(windowSubset, MetricSuccessful))}
 		for _, ref := range refs {
-			text := cell(get(ref, MetricSuccessful))
-			// A surge subset marks the prior windows that do not set its
-			// threshold.
-			if e, ok := r.has(ref, MetricPriorExceptions, c.prior(k).From); ok && k > 0 && e.int() > 0 {
-				text += " exception"
-			}
-			row = append(row, text)
+			row = append(row, cell(get(ref, MetricSuccessful))+exception(ref, k))
+		}
+		for _, ref := range c.Headline.Breadth {
+			row = append(row, cell(r.prior(ref, MetricDistinctRecordsRead, k))+exception(ref, k))
 		}
 		rows = append(rows, row)
 	}
@@ -516,6 +531,9 @@ func (c *Case) columnLabels() []string {
 			label += ", any credential"
 		}
 		out = append(out, label)
+	}
+	for _, ref := range c.Headline.Breadth {
+		out = append(out, ref+" records: distinct records read by "+subsetText(c, ref))
 	}
 	return out
 }
@@ -641,6 +659,7 @@ type jsonCase struct {
 		Subset    string       `json:"subset"`
 		Operation string       `json:"operation_subset,omitempty"`
 		Caller    string       `json:"caller_subset,omitempty"`
+		Breadth   []string     `json:"breadth_subsets,omitempty"`
 		Novel     bool         `json:"novel"`
 		Text      string       `json:"text"`
 	} `json:"headline"`
@@ -730,7 +749,7 @@ func (c *Case) JSON() ([]byte, error) {
 	j.Identity.Unit = r.fact(windowSubset, MetricSuccessful).Unit
 	j.Identity.Text = identityText(r)
 	j.Headline.Kind, j.Headline.Subset, j.Headline.Novel = c.Headline.Kind, c.Headline.Subset, c.Headline.Novel
-	j.Headline.Operation, j.Headline.Caller = c.Headline.Operation, c.Headline.Caller
+	j.Headline.Operation, j.Headline.Caller, j.Headline.Breadth = c.Headline.Operation, c.Headline.Caller, c.Headline.Breadth
 	j.Headline.Text = headlineText(r, c)
 	j.Unapproved = c.Unapproved
 	j.Summary = c.summary(r)
@@ -759,7 +778,7 @@ func (c *Case) JSON() ([]byte, error) {
 	}
 	j.Unknowns = []jsonText{}
 	for _, u := range c.Unknowns {
-		j.Unknowns = append(j.Unknowns, jsonText{Code: u.Code, Text: unknownText(r, c, u), Evidence: nonNil(u.Evidence)})
+		j.Unknowns = append(j.Unknowns, jsonText{Code: u.Code, Subset: u.Subset, Text: unknownText(r, c, u), Evidence: nonNil(u.Evidence)})
 	}
 	j.NextAction.Who, j.NextAction.Code = c.NextAction.who(), c.NextAction.Code
 	j.NextAction.Text, j.NextAction.Evidence = actionText(r, c, c.NextAction), nonNil(c.NextAction.Evidence)

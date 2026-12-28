@@ -43,6 +43,20 @@
 // of a window, and Question.Lead picks the one that a case leads with.
 // AssessCounts applies the same rules to grouped counts from a caller's
 // own store, for a window too large to copy into a snapshot.
+//
+// With a breadth rule, a credential on an operation, or an operation's
+// completions without a credential, can lead with a breadth change: its
+// distinct record refs reach the rule's factor times the median of its
+// ordinary prior windows, and at least the rule's floor, while the request
+// count may stay flat. It needs MinPriorWindows ordinary prior windows, and
+// it compares only when every successful completion in the case window and
+// in those prior windows carries record refs. When some do not, breadth is
+// unknown: a case led by the window records the pair and how many
+// completions lack refs, and it makes no breadth claim. A surge keeps the
+// breadth comparison of every pair that it covers in its own case, the
+// surging credential included, so a surge of the whole route never hides a
+// caller's broader access and no second case opens. A case prints counts
+// of record refs, never a ref.
 // When no operation is new and nothing surges, the case
 // leads with a credential that the prior windows do not show on a known
 // operation. It compares each

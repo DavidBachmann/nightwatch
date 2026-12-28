@@ -110,6 +110,11 @@ type FeedBaseline struct {
 	// ordinary prior windows and at least SurgeFloor completions.
 	SurgeFactor int `json:"surge_factor"`
 	SurgeFloor  int `json:"surge_floor"`
+	// A breadth change is at least BreadthFactor times the median distinct
+	// records of the ordinary prior windows and at least BreadthFloor
+	// distinct records, for one operation and credential.
+	BreadthFactor int `json:"breadth_factor"`
+	BreadthFloor  int `json:"breadth_floor"`
 	// MaxRows bounds the stored completions that one evaluation copies,
 	// over a window and its seven prior windows, so a busy feed never
 	// exhausts Watchman's memory. Watchman counts a window over it in SQL
@@ -125,6 +130,8 @@ const (
 	DefaultBaselineAllowance = Duration(time.Minute)
 	DefaultSurgeFactor       = 10
 	DefaultSurgeFloor        = 500
+	DefaultBreadthFactor     = 5
+	DefaultBreadthFloor      = 50
 	// DefaultBaselineMaxRows keeps one evaluation near 30 MB on a
 	// Watchman Machine with 256 MB. One evaluation needs about 1.3 KB of
 	// memory per row.
@@ -145,6 +152,12 @@ func (b FeedBaseline) OrDefaults() FeedBaseline {
 	}
 	if b.SurgeFloor == 0 {
 		b.SurgeFloor = DefaultSurgeFloor
+	}
+	if b.BreadthFactor == 0 {
+		b.BreadthFactor = DefaultBreadthFactor
+	}
+	if b.BreadthFloor == 0 {
+		b.BreadthFloor = DefaultBreadthFloor
 	}
 	if b.MaxRows == 0 {
 		b.MaxRows = DefaultBaselineMaxRows
@@ -455,7 +468,7 @@ func defaults() Config {
 		DispatchInterval: Duration(time.Second),
 		Baseline: FeedBaseline{Window: DefaultBaselineWindow, Period: DefaultBaselinePeriod,
 			Allowance: DefaultBaselineAllowance, SurgeFactor: DefaultSurgeFactor, SurgeFloor: DefaultSurgeFloor,
-			MaxRows: DefaultBaselineMaxRows},
+			BreadthFactor: DefaultBreadthFactor, BreadthFloor: DefaultBreadthFloor, MaxRows: DefaultBaselineMaxRows},
 		Notifier: Notifier{
 			Destination:    "primary",
 			Timeout:        Duration(30 * time.Second),
@@ -872,6 +885,12 @@ func (b FeedBaseline) problems() []error {
 	}
 	if b.SurgeFloor < 1 || b.SurgeFloor > maxSurgeFloor {
 		add("baseline.surge_floor must be between 1 and %d", maxSurgeFloor)
+	}
+	if b.BreadthFactor < 1 || b.BreadthFactor > maxSurgeFactor {
+		add("baseline.breadth_factor must be between 1 and %d", maxSurgeFactor)
+	}
+	if b.BreadthFloor < 1 || b.BreadthFloor > maxSurgeFloor {
+		add("baseline.breadth_floor must be between 1 and %d", maxSurgeFloor)
 	}
 	if b.MaxRows < minBaselineMaxRows || b.MaxRows > maxBaselineMaxRows {
 		add("baseline.max_rows must be between %d and %d", minBaselineMaxRows, maxBaselineMaxRows)

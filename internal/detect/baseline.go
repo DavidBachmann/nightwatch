@@ -8,6 +8,7 @@ package detect
 const (
 	BaselineNewOperation Signal = "baseline_new_operation"
 	BaselineVolumeSurge  Signal = "baseline_volume_surge"
+	BaselineBreadth      Signal = "baseline_breadth"
 	BaselineNewCaller    Signal = "baseline_new_caller"
 	BaselineCallerChange Signal = "baseline_caller_change"
 )

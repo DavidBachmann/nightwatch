@@ -65,6 +65,8 @@ Every number in a case is a fact with an evidence ID. Nightwatch checks each fac
 
 A case never says who operated a credential. Without approval records, approval is unknown. It counts returned records only when the logs list them. It ends with one next action and a three-sentence summary for the rest of the team, with no internal IDs.
 
+When the logs list record refs, the case also compares how many distinct records each credential read on each route. It leads with a breadth change when the window holds at least 50 distinct records and at least 5 times the median of the earlier dates, even when the number of requests stays the same. It needs at least three earlier dates that are fully observed. It compares only when every successful request in those windows lists its refs. When some do not, but the refs in the window still reach 50, the case says how many requests lack refs and that the logs cannot support the comparison. It then makes no claim. An approved job, such as an indexer, can also read many records, so the case asks for review and names no cause. The case prints counts only, never a record ref.
+
 ## Files you can ask for
 
 | Flag | File |

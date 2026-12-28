@@ -39,6 +39,20 @@ type BaselineLearning struct {
 	Successful int64  `json:"successful"`
 }
 
+// BaselineUnknownBreadth is a window in which the breadth rule could not
+// compare one operation and credential, or one operation's completions
+// without a credential, because some successful completions carry no
+// record refs. WithoutRefs counts them in the window and its ordinary
+// prior windows. It holds counts only, never a record ref.
+type BaselineUnknownBreadth struct {
+	WindowStart  time.Time `json:"window_start"`
+	WindowEnd    time.Time `json:"window_end"`
+	Operation    string    `json:"operation"`
+	Credential   string    `json:"credential_ref,omitempty"`
+	NoCredential bool      `json:"no_credential,omitempty"`
+	WithoutRefs  int64     `json:"without_record_refs"`
+}
+
 // BaselineCursor is where the baseline evaluation of one feed stands. The
 // Last fields describe the last evaluated window; a zero LastStart means
 // none yet. A zero time means never.
@@ -68,22 +82,33 @@ type BaselineCursor struct {
 	LastTruncatedAt  time.Time
 	// LastDropped counts the breaks that the last window dropped.
 	LastDropped int
+	// LastUnknownBreadth is the last window, of any so far, in which the
+	// breadth rule could not compare a pair and no break covered it, or
+	// nil.
+	LastUnknownBreadth *BaselineUnknownBreadth
 }
 
 const baselineCursorColumns = `feed, window_end, started_at, last_start, last_kind, last_full, last_ordinary, last_partial,
 	last_reason, last_learning, evaluated_at, failed_windows, last_failed_at, skipped_windows, last_skipped_at,
-	truncated_windows, last_truncated_at, last_dropped`
+	truncated_windows, last_truncated_at, last_dropped, last_unknown_breadth`
 
 func scanBaselineCursor(row rowScanner) (BaselineCursor, error) {
 	var (
 		c                                                  BaselineCursor
 		next, started, learning                            string
 		lastStart, evaluated, lastFail, lastSkip, lastTrim sql.NullString
+		unknown                                            sql.NullString
 	)
 	if err := row.Scan(&c.Feed, &next, &started, &lastStart, &c.LastKind, &c.LastFull, &c.LastOrdinary, &c.LastPartial,
 		&c.LastReason, &learning, &evaluated, &c.FailedWindows, &lastFail, &c.SkippedWindows, &lastSkip,
-		&c.TruncatedWindows, &lastTrim, &c.LastDropped); err != nil {
+		&c.TruncatedWindows, &lastTrim, &c.LastDropped, &unknown); err != nil {
 		return BaselineCursor{}, err
+	}
+	if unknown.Valid {
+		c.LastUnknownBreadth = &BaselineUnknownBreadth{}
+		if err := json.Unmarshal([]byte(unknown.String), c.LastUnknownBreadth); err != nil {
+			return BaselineCursor{}, fmt.Errorf("decode the last unknown breadth: %w", err)
+		}
 	}
 	var err error
 	if c.Next, err = parseTime(next); err != nil {
@@ -258,21 +283,31 @@ const inBaselineCaseSQL = `EXISTS (SELECT 1 FROM incident_observations io JOIN i
 	WHERE io.observation_id = observations.id AND i.baseline_feed IS NOT NULL)`
 
 // BaselineGroupCount is the successful completions of one operation and
-// credential in a window, and how many of them a baseline case holds. An
-// empty credential counts the completions that name none.
+// credential in a window, how many of them a baseline case holds, how many
+// carry no record refs, and the distinct record refs of those that carry
+// them. An empty credential counts the completions that name none.
 type BaselineGroupCount struct {
 	Operation, Credential  string
 	Successful, Exceptions int64
+	WithoutRefs, Records   int64
 }
+
+// refsListedSQL is true for an observation whose record_refs is a JSON
+// array. Any other value, NULL included, means that its refs are missing,
+// as decodeRecordRefs reads them. The CASE keeps json_type from an invalid
+// text.
+const refsListedSQL = `(CASE WHEN json_valid(record_refs) THEN json_type(record_refs) = 'array' ELSE 0 END)`
 
 // BaselineGroupCounts groups the scope's observations from from up to to
 // by operation and credential, in SQL, without copying a row. observations
-// counts them all, of any outcome.
+// counts them all, of any outcome. The distinct record refs come from the
+// stored JSON arrays in SQL too, so no ref leaves the database.
 func (s *Store) BaselineGroupCounts(ctx context.Context, sc BaselineScope, from, to time.Time, liveOnly bool) (
 	counts []BaselineGroupCount, observations int64, err error) {
 	cond, args := sc.where(from, to, liveOnly)
 	rows, err := s.db.QueryContext(ctx, `SELECT operation, credential_ref, COUNT(*), SUM(outcome = 'success'),
-		SUM(outcome = 'success' AND `+inBaselineCaseSQL+`) FROM observations WHERE `+cond+`
+		SUM(outcome = 'success' AND `+inBaselineCaseSQL+`), SUM(outcome = 'success' AND NOT `+refsListedSQL+`)
+		FROM observations WHERE `+cond+`
 		GROUP BY operation, credential_ref ORDER BY operation, credential_ref`, args...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("count baseline groups: %w", err)
@@ -283,13 +318,42 @@ func (s *Store) BaselineGroupCounts(ctx context.Context, sc BaselineScope, from,
 			c BaselineGroupCount
 			n int64
 		)
-		if err := rows.Scan(&c.Operation, &c.Credential, &n, &c.Successful, &c.Exceptions); err != nil {
+		if err := rows.Scan(&c.Operation, &c.Credential, &n, &c.Successful, &c.Exceptions, &c.WithoutRefs); err != nil {
 			return nil, 0, fmt.Errorf("count baseline groups: %w", err)
 		}
 		observations += n
 		counts = append(counts, c)
 	}
-	return counts, observations, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("count baseline groups: %w", err)
+	}
+	type pair struct{ operation, credential string }
+	distinct := map[pair]int64{}
+	recs, err := s.db.QueryContext(ctx, `SELECT o.operation, o.credential_ref, COUNT(DISTINCT r.value)
+		FROM (SELECT operation, credential_ref, record_refs FROM observations
+			WHERE outcome = 'success' AND `+refsListedSQL+` AND `+cond+`) o, json_each(o.record_refs) r
+		GROUP BY o.operation, o.credential_ref`, args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("count baseline records: %w", err)
+	}
+	defer recs.Close()
+	for recs.Next() {
+		var (
+			p pair
+			n int64
+		)
+		if err := recs.Scan(&p.operation, &p.credential, &n); err != nil {
+			return nil, 0, fmt.Errorf("count baseline records: %w", err)
+		}
+		distinct[p] = n
+	}
+	if err := recs.Err(); err != nil {
+		return nil, 0, fmt.Errorf("count baseline records: %w", err)
+	}
+	for i := range counts {
+		counts[i].Records = distinct[pair{counts[i].Operation, counts[i].Credential}]
+	}
+	return counts, observations, nil
 }
 
 // BaselineObservation is an observation that a baseline reads.
@@ -558,6 +622,10 @@ type BaselineWindow struct {
 	// that one window opens.
 	Dropped int
 	Breaks  []BaselineBreak
+	// UnknownBreadth is a pair whose breadth the window could not compare,
+	// in a group of routes without a break, or nil. The cursor keeps the
+	// last one.
+	UnknownBreadth *BaselineUnknownBreadth
 }
 
 // BaselineResult is what RecordBaselineWindow did with one break.
@@ -588,17 +656,25 @@ func (s *Store) RecordBaselineWindow(ctx context.Context, w BaselineWindow, now 
 		if w.Learning == nil {
 			learning = []byte("[]")
 		}
+		var unknown any
+		if w.UnknownBreadth != nil {
+			b, err := json.Marshal(w.UnknownBreadth)
+			if err != nil {
+				return err
+			}
+			unknown = string(b)
+		}
 		failed, skipped, truncated := w.Reason == BaselineVerifyFailed, w.Counted, w.Dropped > 0
 		r, err := tx.ExecContext(ctx, `UPDATE baseline_cursor SET window_end = ?, last_start = ?, last_kind = ?, last_full = ?,
 			last_ordinary = ?, last_partial = ?, last_reason = ?, last_learning = ?, evaluated_at = ?,
 			failed_windows = failed_windows + ?, last_failed_at = CASE WHEN ? THEN ? ELSE last_failed_at END,
 			skipped_windows = skipped_windows + ?, last_skipped_at = CASE WHEN ? THEN ? ELSE last_skipped_at END,
 			truncated_windows = truncated_windows + ?, last_truncated_at = CASE WHEN ? THEN ? ELSE last_truncated_at END,
-			last_dropped = ?
+			last_dropped = ?, last_unknown_breadth = COALESCE(?, last_unknown_breadth)
 			WHERE feed = ? AND window_end = ?`,
 			formatTime(w.End), formatTime(w.Start), w.Kind, w.PriorFull, w.PriorOrdinary, w.Partial, w.Reason,
 			string(learning), formatTime(now), failed, failed, formatTime(now), skipped, skipped, formatTime(now),
-			truncated, truncated, formatTime(now), w.Dropped, w.Feed, formatTime(w.Start))
+			truncated, truncated, formatTime(now), w.Dropped, unknown, w.Feed, formatTime(w.Start))
 		if err != nil {
 			return fmt.Errorf("move the baseline cursor: %w", err)
 		}

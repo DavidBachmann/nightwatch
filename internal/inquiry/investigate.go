@@ -31,6 +31,9 @@ type Question struct {
 	Period time.Duration
 	// Surge is the volume surge rule. A zero rule never finds a surge.
 	Surge SurgeRule
+	// Breadth is the breadth rule. A zero rule never finds a breadth
+	// change.
+	Breadth BreadthRule
 	// Lead names one break of the window for the case to lead with, from
 	// Assess. Nil leads with the first break in rank order.
 	Lead *Lead
@@ -53,7 +56,8 @@ type Question struct {
 // MaxPeriod is the longest comparison period: seven earlier weeks.
 const MaxPeriod = 7 * 24 * time.Hour
 
-// Bounds of a surge rule, so a typo never asks for an impossible surge.
+// Bounds of a surge or breadth rule, so a typo never asks for an
+// impossible break.
 const (
 	maxSurgeFactor = 1000
 	maxSurgeFloor  = 1_000_000_000
@@ -68,6 +72,18 @@ type SurgeRule struct {
 }
 
 func (r SurgeRule) on() bool { return r.Factor > 0 }
+
+// BreadthRule finds a breadth change: distinct record refs in the case
+// window of at least Floor and at least Factor times the median distinct
+// count of the ordinary prior windows. It compares only when every
+// successful completion in those windows carries record refs, and it needs
+// MinPriorWindows ordinary prior windows. A zero rule is off.
+type BreadthRule struct {
+	Factor int64
+	Floor  int64
+}
+
+func (r BreadthRule) on() bool { return r.Factor > 0 }
 
 func (q Question) validate() error {
 	w, p, r := q.Window, q.Period, q.Surge
@@ -88,6 +104,12 @@ func (q Question) validate() error {
 		return fmt.Errorf("the surge floor must be between 1 and %d", maxSurgeFloor)
 	case !r.on() && r.Floor != 0:
 		return errors.New("a surge floor needs a surge factor")
+	case q.Breadth.Factor < 0 || q.Breadth.Factor > maxSurgeFactor:
+		return fmt.Errorf("the breadth factor must be between 0 and %d", maxSurgeFactor)
+	case q.Breadth.on() && (q.Breadth.Floor < 1 || q.Breadth.Floor > maxSurgeFloor):
+		return fmt.Errorf("the breadth floor must be between 1 and %d", maxSurgeFloor)
+	case !q.Breadth.on() && q.Breadth.Floor != 0:
+		return errors.New("a breadth floor needs a breadth factor")
 	case strings.TrimSpace(q.FocusCredential) != "" && strings.TrimSpace(q.Focus) == "":
 		return errors.New("a focus credential needs a focus operation")
 	case q.Lead != nil && (strings.TrimSpace(q.Focus) != "" || len(q.Rules) > 0):
@@ -110,8 +132,8 @@ func (s *Store) Investigate(ctx context.Context, snapshot int64, q Question) (*C
 		q.Period = DefaultPeriod
 	}
 
-	c := &Case{Snapshot: snapshot, Window: q.Window, Period: q.Period, Surge: q.Surge, Lead: q.Lead, Focus: q.Focus,
-		FocusCredential: q.FocusCredential, Operator: q.Operator}
+	c := &Case{Snapshot: snapshot, Window: q.Window, Period: q.Period, Surge: q.Surge, Breadth: q.Breadth, Lead: q.Lead,
+		Focus: q.Focus, FocusCredential: q.FocusCredential, Operator: q.Operator}
 	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
 		sn, err := loadSnapshot(ctx, tx, snapshot)
 		if err != nil {
@@ -217,6 +239,7 @@ type storedCase struct {
 	start, end      string
 	period          int64 // seconds
 	surge           SurgeRule
+	breadth         BreadthRule
 	lead            Lead
 	focus, operator string
 	focusCredential string
@@ -227,11 +250,11 @@ func loadCase(ctx context.Context, q querier, id string) (storedCase, error) {
 	var sc storedCase
 	var kind string
 	err := q.QueryRowContext(ctx, `SELECT snapshot_id, source, service, environment, window_start, window_end,
-		period_seconds, surge_factor, surge_floor, lead_kind, lead_operation, lead_credential, lead_no_credential, focus,
-		focus_credential, operator, rules FROM cases WHERE case_id = ?`,
+		period_seconds, surge_factor, surge_floor, breadth_factor, breadth_floor, lead_kind, lead_operation, lead_credential,
+		lead_no_credential, focus, focus_credential, operator, rules FROM cases WHERE case_id = ?`,
 		id).Scan(&sc.snapshot, &sc.scope.Source, &sc.scope.Service, &sc.scope.Environment, &sc.start, &sc.end,
-		&sc.period, &sc.surge.Factor, &sc.surge.Floor, &kind, &sc.lead.Operation, &sc.lead.Credential,
-		&sc.lead.NoCredential, &sc.focus, &sc.focusCredential, &sc.operator, &sc.rules)
+		&sc.period, &sc.surge.Factor, &sc.surge.Floor, &sc.breadth.Factor, &sc.breadth.Floor, &kind, &sc.lead.Operation,
+		&sc.lead.Credential, &sc.lead.NoCredential, &sc.focus, &sc.focusCredential, &sc.operator, &sc.rules)
 	sc.lead.Kind = HeadlineKind(kind)
 	if errors.Is(err, sql.ErrNoRows) {
 		return storedCase{}, fmt.Errorf("the store has no case %s", id)
@@ -245,7 +268,7 @@ func loadCase(ctx context.Context, q querier, id string) (storedCase, error) {
 func (sc storedCase) matches(c *Case) bool {
 	return sc.snapshot == c.Snapshot && sc.scope == c.Scope && sc.start == dbTime(c.Window.From) &&
 		sc.end == dbTime(c.Window.To) && sc.period == periodSeconds(c.period()) && sc.surge == c.Surge &&
-		sc.lead == c.lead() && sc.focus == c.Focus && sc.focusCredential == c.FocusCredential &&
+		sc.breadth == c.Breadth && sc.lead == c.lead() && sc.focus == c.Focus && sc.focusCredential == c.FocusCredential &&
 		sc.operator == c.Operator && sc.rules == rulesJSON(c.Rules)
 }
 
@@ -388,12 +411,12 @@ func (b *builder) build(now time.Time) error {
 	c.ID = "C" + strconv.Itoa(n+1)
 	lead := c.lead()
 	if _, err := b.tx.ExecContext(b.ctx, `INSERT INTO cases (case_id, snapshot_id, source, service, environment,
-		window_start, window_end, period_seconds, surge_factor, surge_floor, lead_kind, lead_operation, lead_credential,
-		lead_no_credential, focus, focus_credential, operator, rules, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		window_start, window_end, period_seconds, surge_factor, surge_floor, breadth_factor, breadth_floor, lead_kind,
+		lead_operation, lead_credential, lead_no_credential, focus, focus_credential, operator, rules, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		c.ID, c.Snapshot, c.Scope.Source, c.Scope.Service, c.Scope.Environment,
 		dbTime(c.Window.From), dbTime(c.Window.To), periodSeconds(c.period()), c.Surge.Factor, c.Surge.Floor,
-		string(lead.Kind), lead.Operation, lead.Credential, lead.NoCredential,
+		c.Breadth.Factor, c.Breadth.Floor, string(lead.Kind), lead.Operation, lead.Credential, lead.NoCredential,
 		c.Focus, c.FocusCredential, c.Operator, rulesJSON(c.Rules), dbTime(now)); err != nil {
 		return fmt.Errorf("record case: %w", err)
 	}
@@ -417,7 +440,7 @@ func (b *builder) build(now time.Time) error {
 	if err != nil {
 		return err
 	}
-	kind, sel, err := b.headline(ops)
+	kind, sel, breadth, err := b.headline(ops)
 	if err != nil {
 		return err
 	}
@@ -445,6 +468,11 @@ func (b *builder) build(now time.Time) error {
 			}
 		case HeadlineVolumeSurge:
 			if err := b.surgeFacts(head); err != nil {
+				return err
+			}
+		case HeadlineBreadthChange:
+			c.Headline.Breadth = []string{head.Ref}
+			if err := b.breadthFacts(head); err != nil {
 				return err
 			}
 		}
@@ -505,6 +533,26 @@ func (b *builder) build(now time.Time) error {
 		c.Unapproved = st.unapproved > 0
 	}
 
+	// A surge case shows the breadth comparison of every caller that its
+	// surge covers, so a surge of the whole route never hides broader
+	// access. A case without a break shows a pair whose distinct records it
+	// cannot compare, so missing record refs never pass for quiet traffic.
+	for _, l := range breadth {
+		sub, ok := c.subset(c.Headline.Subset)
+		if !ok || !sub.Selector.equal(l.selector(c.Window)) {
+			if sub, err = b.subset(l.selector(c.Window)); err != nil {
+				return err
+			}
+			if err := b.facts(sub.Ref, breakdownMetrics, false); err != nil {
+				return err
+			}
+		}
+		c.Headline.Breadth = append(c.Headline.Breadth, sub.Ref)
+		if err := b.breadthFacts(sub); err != nil {
+			return err
+		}
+	}
+
 	for _, op := range ops {
 		if len(c.Breakdown) == MaxBreakdown {
 			break
@@ -548,33 +596,54 @@ func (b *builder) build(now time.Time) error {
 
 // headline picks what the case leads with: the focus, then an approved
 // watch rule that matched, then the case's lead, or else the first break
-// of the window in rank order; see windowCounts.breaks. The case claims a
+// of the window in rank order; see windowCounts.rank. The case claims a
 // new caller only when every earlier success on the operation names a
-// credential and none names this one; otherwise it reports the split.
-func (b *builder) headline(ops []OperationCount) (HeadlineKind, Selector, error) {
+// credential and none names this one; otherwise it reports the split. It
+// also returns the breadth leads that the case shows besides its headline:
+// for a surge, every breadth lead that the surge covers; without a
+// break, the first breadth lead whose comparison lacks record refs.
+func (b *builder) headline(ops []OperationCount) (HeadlineKind, Selector, []Lead, error) {
 	c := b.c
 	if c.Focus != "" {
-		return HeadlineFocus, focusSelector(c, ops), nil
+		return HeadlineFocus, focusSelector(c, ops), nil, nil
 	}
 	for _, r := range c.Rules {
 		sel := r.selector(c.Window)
 		st, err := selectorStats(b.ctx, b.tx, c.Snapshot, c.Scope, sel)
 		if err != nil {
-			return "", Selector{}, err
+			return "", Selector{}, nil, err
 		}
 		if st.successes > 0 {
-			return HeadlineWatch, sel, nil
+			return HeadlineWatch, sel, nil, nil
 		}
 	}
 	wc, err := b.windowCounts(ops)
 	if err != nil {
-		return "", Selector{}, err
+		return "", Selector{}, nil, err
 	}
-	l, ok, err := pickLead(wc.breaks(c.Surge), c.Lead)
-	if err != nil || !ok {
-		return HeadlineObservedCounts, Selector{Window: c.Window}, err
+	l, breadth, ok, err := wc.rank(c.Surge, c.Breadth).lead(c.Lead)
+	switch {
+	case err != nil:
+		return "", Selector{}, nil, err
+	case !ok:
+		return HeadlineObservedCounts, Selector{Window: c.Window}, breadth, nil
 	}
-	return l.Kind, l.selector(c.Window), nil
+	return l.Kind, l.selector(c.Window), breadth, nil
+}
+
+// lead picks the case's lead from the ranking, as pickLead does, and the
+// breadth leads that the case shows besides its headline.
+func (rk ranking) lead(asked *Lead) (l Lead, breadth []Lead, ok bool, err error) {
+	if l, ok, err = pickLead(rk.breaks, asked); err != nil {
+		return Lead{}, nil, false, err
+	}
+	switch {
+	case !ok && len(rk.unknown) > 0:
+		breadth = []Lead{rk.unknown[0].Lead}
+	case ok && l.Kind == HeadlineVolumeSurge:
+		breadth = rk.surgeBreadth[l]
+	}
+	return l, breadth, ok, nil
 }
 
 // pickLead returns the lead among the window's breaks, or the first break
@@ -643,7 +712,7 @@ func (b *builder) loadCallers() (*callerIndex, error) {
 		return b.callers, nil
 	}
 	c := b.c
-	now, err := callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.Window)
+	now, err := callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.Window, false)
 	if err != nil {
 		return nil, err
 	}
@@ -660,7 +729,7 @@ func (b *builder) loadCallers() (*callerIndex, error) {
 		if !b.cov[k].partial {
 			x.full++
 		}
-		counts, err := callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.prior(k))
+		counts, err := callerCounts(b.ctx, b.tx, c.Snapshot, c.Scope, c.prior(k), false)
 		if err != nil {
 			return nil, err
 		}

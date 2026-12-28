@@ -23,6 +23,12 @@ const (
 	// the threshold that its ordinary prior windows set under the case's
 	// surge rule.
 	HeadlineVolumeSurge HeadlineKind = "volume_surge"
+	// HeadlineBreadthChange: an operation and named credential, or an
+	// operation's completions without a credential, read at least the
+	// threshold of distinct records that the ordinary prior windows set
+	// under the case's breadth rule. Every successful completion in those
+	// windows carries record refs.
+	HeadlineBreadthChange HeadlineKind = "breadth_change"
 	// HeadlineNewCaller: a named credential made successful completions of
 	// a known operation, and every earlier success on it names another
 	// credential. Other credentials may share the operation in the window.
@@ -44,13 +50,19 @@ const (
 // names no credential. Caller is the subset whose credential the caller
 // comparison checks: the headline subset when it names a credential, or a
 // credential on the headline's operation that the prior windows do not
-// show on it. It is empty when there is none. Novel is true only when the
-// case claims that the operation is new.
+// show on it. It is empty when there is none. Breadth lists the subsets
+// whose distinct records the case compares with the ordinary prior
+// windows: the headline subset of a breadth change, every pair that a
+// surge covers with a breadth change or a comparison that lacks record
+// refs, or, in a case led by the window, the first pair whose comparison
+// lacks record refs. Novel is true only when the case claims that the
+// operation is new.
 type Headline struct {
 	Kind      HeadlineKind
 	Subset    string
 	Operation string
 	Caller    string
+	Breadth   []string
 	Novel     bool
 }
 
@@ -75,6 +87,8 @@ const (
 	TemplateActivity       = "activity"
 	TemplateChange         = "change"
 	TemplateSurge          = "volume_surge"
+	TemplateBreadth        = "breadth_change"
+	TemplateBreadthUnknown = "breadth_unknown"
 	TemplateNewCredential  = "new_credential"
 	TemplateEarlierCallers = "earlier_callers"
 	TemplateCallerSplit    = "caller_split"
@@ -121,9 +135,11 @@ type Exposure struct {
 	Records string
 }
 
-// Unknown is one question the evidence cannot answer.
+// Unknown is one question the evidence cannot answer. Subset names the
+// breadth subset of an UnknownBreadth, and is empty for the other codes.
 type Unknown struct {
 	Code     string
+	Subset   string
 	Evidence []string
 }
 
@@ -140,6 +156,7 @@ const (
 	UnknownPartial    = "partly_observed"
 	UnknownSkipped    = "skipped_windows"
 	UnknownCoverage   = "coverage"
+	UnknownBreadth    = "breadth"
 )
 
 // NextAction is the one next step and who should take it.
@@ -171,6 +188,8 @@ type Case struct {
 	Period time.Duration
 	// Surge is the volume surge rule that the headline applied.
 	Surge SurgeRule
+	// Breadth is the breadth rule that the headline applied.
+	Breadth BreadthRule
 	// Lead is the break that the question asked the case to lead with, or
 	// nil for the first break.
 	Lead *Lead
@@ -340,8 +359,8 @@ func (r *reader) prior(subset string, m Metric, k int) Fact {
 	return r.lookup(subset, m, r.c.prior(k).From)
 }
 
-// surgeRule returns a surge rule fact of a surge subset.
-func (r *reader) surgeRule(subset string, m Metric) Fact { return r.lookup(subset, m, time.Time{}) }
+// ruleFact returns a rule fact of a surge or breadth subset.
+func (r *reader) ruleFact(subset string, m Metric) Fact { return r.lookup(subset, m, time.Time{}) }
 
 // has reports whether the case holds a fact without recording a use.
 func (r *reader) has(subset string, m Metric, from time.Time) (Fact, bool) {
@@ -475,10 +494,23 @@ func narrate(c *Case) (narrative, error) {
 		switch {
 		case head == windowSubset:
 			add(TemplateNoNewOperation, windowSubset)
+			for _, ref := range c.Headline.Breadth {
+				add(TemplateBreadthUnknown, ref)
+			}
 		case !focusAbsent:
 			add(TemplateChange, head)
-			if c.Headline.Kind == HeadlineVolumeSurge {
+			switch c.Headline.Kind {
+			case HeadlineVolumeSurge:
 				add(TemplateSurge, head)
+				for _, ref := range c.Headline.Breadth {
+					if r.breadthChange(ref) {
+						add(TemplateBreadth, ref)
+					} else {
+						add(TemplateBreadthUnknown, ref)
+					}
+				}
+			case HeadlineBreadthChange:
+				add(TemplateBreadth, head)
 			}
 			if r.callerSplit() {
 				add(TemplateCallerSplit, c.Headline.Caller)
@@ -570,6 +602,11 @@ func narrate(c *Case) (narrative, error) {
 			unknown(UnknownExposure)
 		}
 		unknown(UnknownRetention)
+	}
+	for _, ref := range c.Headline.Breadth {
+		if !r.breadthChange(ref) {
+			nv.Unknowns = append(nv.Unknowns, Unknown{Code: UnknownBreadth, Subset: ref})
+		}
 	}
 	if r.countsAreLines() {
 		unknown(UnknownDuplicates)
@@ -707,6 +744,8 @@ func headlineText(r *reader, c *Case) string {
 		return "The window holds no successful " + manyOf(n.Unit) + " for " + op + "."
 	case c.Headline.Kind == HeadlineVolumeSurge:
 		return surgeHeadline(r, c, successful, op, verb)
+	case c.Headline.Kind == HeadlineBreadthChange:
+		return breadthHeadline(r, c, successful, op, verb)
 	case newCaller:
 		return fmt.Sprintf("%s for %s %s from credential %s, which is new to this operation.",
 			successful, op, verb, r.selector(head).Credential)
@@ -747,6 +786,97 @@ func surgeHeadline(r *reader, c *Case, successful, op, verb string) string {
 		successful, op, threshold.int())
 }
 
+// breadthHeadline leads a breadth change case with the distinct records
+// and the threshold that the ordinary prior windows set.
+func breadthHeadline(r *reader, c *Case, successful, op, verb string) string {
+	head := c.Headline.Subset
+	records, threshold := r.fact(head, MetricDistinctRecordsRead), r.fact(head, MetricBreadthThreshold)
+	sel := r.selector(head)
+	who, set := "", "the ordinary prior windows set"
+	switch {
+	case sel.Credential != "":
+		who = " from credential " + sel.Credential
+	case sel.NoCredential && verb == "comes":
+		who, set = " that names no credential", "its ordinary prior windows set"
+	case sel.NoCredential:
+		who, set = " that name no credential", "their ordinary prior windows set"
+	}
+	return fmt.Sprintf("%s for %s%s read %s, at or above the breadth threshold of %d that %s.",
+		successful, op, who, plural(records.int(), "distinct record", "distinct records"), threshold.int(), set)
+}
+
+// breadthWho names a breadth subset inside a sentence, such as "credential
+// key_1 on GET /a".
+func breadthWho(sel Selector) string {
+	switch {
+	case sel.Credential != "":
+		return "credential " + sel.Credential + " on " + sel.Operation
+	case sel.NoCredential:
+		return "the completions on " + sel.Operation + " that name no credential"
+	}
+	return sel.Operation
+}
+
+// breadthChange reports whether the facts of a breadth subset show a
+// breadth change: its distinct records in the case window reach the
+// threshold, and both are known, so every compared completion carries
+// record refs.
+func (r *reader) breadthChange(ref string) bool {
+	records, threshold := r.fact(ref, MetricDistinctRecordsRead), r.fact(ref, MetricBreadthThreshold)
+	return records.known() && threshold.known() && records.int() >= threshold.int()
+}
+
+// breadthText credits a breadth change to the breadth rule: how the
+// ordinary prior windows set the threshold that the subset's distinct
+// records reach. A subset that a surge covers opens no case of its own.
+func breadthText(r *reader, c *Case, s string) string {
+	records := r.fact(s, MetricDistinctRecordsRead)
+	ordinary := r.fact(s, MetricPriorWindowsOrdinary)
+	median, threshold := r.fact(s, MetricPriorMedianRecords), r.fact(s, MetricBreadthThreshold)
+	factor, floor := r.ruleFact(s, MetricBreadthFactor), r.ruleFact(s, MetricBreadthFloor)
+	missing := r.fact(s, MetricWithoutRecordRefs)
+	sel := r.selector(s)
+	who := "this operation"
+	switch {
+	case sel.Credential != "":
+		who = "credential " + sel.Credential + " on this operation"
+	case sel.NoCredential:
+		who = "the completions on this operation that name no credential"
+	}
+	one, _ := nouns(missing.Unit)
+	out := fmt.Sprintf("Under the breadth rule, %s ordinary for %s, and their median is %s. The breadth threshold is "+
+		"%d times the median and at least %d, so it is %d. In the window, %s read %s. Every successful %s in these "+
+		"windows carries record refs.",
+		plural(ordinary.int(), "prior window is", "prior windows are"), who,
+		plural(median.int(), "distinct record", "distinct records"), factor.int(), floor.int(), threshold.int(), who,
+		plural(records.int(), "distinct record", "distinct records"), one)
+	out += exceptionClause(exceptionWindows(r, s))
+	if c.Headline.Kind == HeadlineVolumeSurge {
+		out += " The surge already covers these requests, so the breadth change opens no case of its own."
+	}
+	return out + " Broader access needs review. An approved job, such as an indexer, can explain it."
+}
+
+// breadthUnknownText says that missing record refs keep the breadth rule
+// from comparing a subset, with how many completions lack them.
+func breadthUnknownText(r *reader, s string) string {
+	missing := r.fact(s, MetricWithoutRecordRefs)
+	ordinary := r.fact(s, MetricPriorWindowsOrdinary)
+	records := r.fact(s, MetricDistinctRecordsRead)
+	r.fact(s, MetricPriorMedianRecords)
+	verb := "carry"
+	if missing.int() == 1 {
+		verb = "carries"
+	}
+	out := fmt.Sprintf("For %s, %s in the case window and the %s %s no record refs.", breadthWho(r.selector(s)),
+		count(missing.int(), missing.Unit, "successful"),
+		plural(ordinary.int(), "ordinary prior window", "ordinary prior windows"), verb)
+	if records.known() {
+		out += " The case window holds " + plural(records.int(), "distinct record", "distinct records") + "."
+	}
+	return out + " The logs lack the references to compare distinct records with earlier windows, so this case makes no breadth claim."
+}
+
 // exceptionWindows counts the prior windows in which an earlier case holds
 // some of the subset's successful completions.
 func exceptionWindows(r *reader, s string) int64 {
@@ -777,7 +907,7 @@ func surgeText(r *reader, s string) string {
 	n := r.fact(s, MetricSuccessful)
 	ordinary := r.fact(s, MetricPriorWindowsOrdinary)
 	median, threshold := r.fact(s, MetricPriorMedian), r.fact(s, MetricSurgeThreshold)
-	factor, floor := r.surgeRule(s, MetricSurgeFactor), r.surgeRule(s, MetricSurgeFloor)
+	factor, floor := r.ruleFact(s, MetricSurgeFactor), r.ruleFact(s, MetricSurgeFloor)
 	sel := r.selector(s)
 	cred := sel.Credential
 	who := "this operation"
@@ -814,6 +944,10 @@ func findingText(r *reader, c *Case, f Finding) string {
 		return changeText(r, c, f.Subset)
 	case TemplateSurge:
 		return surgeText(r, f.Subset)
+	case TemplateBreadth:
+		return breadthText(r, c, f.Subset)
+	case TemplateBreadthUnknown:
+		return breadthUnknownText(r, f.Subset)
 	case TemplateNewCredential:
 		r.fact(f.Subset, MetricPriorSuccessful)
 		other := r.fact(f.Subset, MetricPriorOtherCredentials)
@@ -1119,6 +1253,11 @@ func unknownText(r *reader, c *Case, u Unknown) string {
 		return "What happened in the parts of windows that the export does not cover."
 	case UnknownSkipped:
 		return "What happened in the prior windows without observations."
+	case UnknownBreadth:
+		ref := u.Subset
+		missing := r.fact(ref, MetricWithoutRecordRefs)
+		return fmt.Sprintf("Whether %s read more distinct records than before. The logs lack record refs on %s.",
+			breadthWho(r.selector(ref)), count(missing.int(), missing.Unit, "successful"))
 	case UnknownCoverage:
 		if c.FromFeed {
 			return "Whether the feed delivered every request. Nightwatch cannot verify full coverage."

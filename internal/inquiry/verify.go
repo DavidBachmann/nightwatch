@@ -73,6 +73,7 @@ func (v *verifier) run() error {
 		return nil
 	}
 	v.checkHeadline()
+	v.checkBreadth()
 	v.checkBreakdown()
 	v.checkTenants()
 	v.checkWatch()
@@ -112,6 +113,9 @@ func (v *verifier) checkCase() error {
 	}
 	if stored.period != periodSeconds(c.period()) || stored.surge != c.Surge || stored.lead != c.lead() {
 		v.fail("the comparison period, the surge rule or the lead differs from the store")
+	}
+	if stored.breadth != c.Breadth {
+		v.fail("the breadth rule differs from the store")
 	}
 	if stored.focus != c.Focus || stored.focusCredential != c.FocusCredential || stored.operator != c.Operator ||
 		stored.rules != rulesJSON(c.Rules) {
@@ -356,8 +360,23 @@ func (v *verifier) checkFacts() error {
 		for _, m := range []Metric{MetricPriorWindowsOrdinary, MetricPriorMedian, MetricSurgeThreshold} {
 			r.fact(ref, m)
 		}
-		r.surgeRule(ref, MetricSurgeFactor)
-		r.surgeRule(ref, MetricSurgeFloor)
+		r.ruleFact(ref, MetricSurgeFactor)
+		r.ruleFact(ref, MetricSurgeFloor)
+	}
+	// Each breadth subset must carry each window's distinct records, each
+	// prior window's exceptions, the baseline and the rule as facts.
+	for _, ref := range c.Headline.Breadth {
+		r.fact(ref, MetricDistinctRecordsRead)
+		for k := 1; k <= PriorDays; k++ {
+			r.prior(ref, MetricDistinctRecordsRead, k)
+			r.prior(ref, MetricPriorExceptions, k)
+		}
+		for _, m := range []Metric{MetricPriorWindowsOrdinary, MetricPriorMedian, MetricWithoutRecordRefs,
+			MetricPriorMedianRecords, MetricBreadthThreshold} {
+			r.fact(ref, m)
+		}
+		r.ruleFact(ref, MetricBreadthFactor)
+		r.ruleFact(ref, MetricBreadthFloor)
 	}
 	if r.err != nil {
 		v.fail("%v", r.err)
@@ -438,8 +457,38 @@ func (v *verifier) recompute(sel Selector, f Fact) (*int64, Coverage, bool, erro
 		}
 		n, ids, err := v.operationInSnapshot(sel.Operation)
 		return &n, CoverageComplete, ids, err
-	case surgeFact(f.Metric) && !slices.Contains(v.c.surgeSubsets(), f.Subset):
+	case breadthFact(f.Metric) && !slices.Contains(v.c.Headline.Breadth, f.Subset):
+		return nil, "", false, errors.New("only a breadth subset records breadth facts")
+	case surgeFact(f.Metric) && !slices.Contains(v.c.surgeSubsets(), f.Subset) &&
+		!(sharedBaselineFact(f.Metric) && slices.Contains(v.c.Headline.Breadth, f.Subset)):
 		return nil, "", false, errors.New("only a surge subset records surge facts")
+	case f.Metric == MetricBreadthFactor || f.Metric == MetricBreadthFloor:
+		if !f.Window.From.IsZero() {
+			return nil, "", false, errors.New("a breadth rule fact has a window")
+		}
+		// checkCase compared the rule with the stored case.
+		n := v.c.Breadth.Factor
+		if f.Metric == MetricBreadthFloor {
+			n = v.c.Breadth.Floor
+		}
+		return &n, CoverageComplete, true, nil
+	case isBreadthMetric(f.Metric):
+		if !f.Window.equal(v.c.span(f.Metric)) {
+			return nil, "", false, errors.New("window is not the comparison span")
+		}
+		cur := goStats(v.obs[0], sel)
+		current := window{coverage: v.cov[0], successful: cur.successes, exceptions: cur.exceptions, noRefs: cur.notListed,
+			records: cur.records}
+		priors := make([]window, PriorDays)
+		ids := priorOnly(f.Metric) || cur.notUnique == 0
+		for k := 1; k <= PriorDays; k++ {
+			st := goStats(v.obs[k], sel.in(v.windows[k]))
+			priors[k-1] = window{coverage: v.cov[k], successful: st.successes, exceptions: st.exceptions, noRefs: st.notListed,
+				records: st.records}
+			ids = ids && st.notUnique == 0
+		}
+		val, cov, err := breadthMetric(f.Metric, v.c.Breadth, current, priors)
+		return val, cov, ids, err
 	case f.Metric == MetricSurgeFactor || f.Metric == MetricSurgeFloor:
 		if !f.Window.From.IsZero() {
 			return nil, "", false, errors.New("a surge rule fact has a window")
@@ -705,10 +754,12 @@ func goCallers(obs []storedObservation, w Interval) []callerCount {
 }
 
 // goCallerCounts is goCallers with the completions that name no
-// credential, as one count per operation with an empty credential.
+// credential, as one count per operation with an empty credential, and
+// each pair's completions without record refs and distinct record refs.
 func goCallerCounts(obs []storedObservation, w Interval) []callerCount {
 	type key struct{ operation, credential string }
 	by := map[key]*callerCount{}
+	refs := map[key]map[string]bool{}
 	for _, o := range obs {
 		if o.outcome != observe.OutcomeSuccess || !w.contains(o.time) {
 			continue
@@ -718,14 +769,22 @@ func goCallerCounts(obs []storedObservation, w Interval) []callerCount {
 		if p == nil {
 			p = &callerCount{operation: o.operation, credential: o.credential}
 			by[k] = p
+			refs[k] = map[string]bool{}
 		}
 		p.successful++
 		if o.exception {
 			p.exceptions++
 		}
+		if o.records == nil {
+			p.noRefs++
+		}
+		for _, ref := range o.records {
+			refs[k][ref] = true
+		}
 	}
 	out := make([]callerCount, 0, len(by))
-	for _, p := range by {
+	for k, p := range by {
+		p.records = int64(len(refs[k]))
 		out = append(out, *p)
 	}
 	slices.SortFunc(out, func(a, b callerCount) int {
@@ -757,7 +816,7 @@ func (v *verifier) checkHeadline() {
 		if kind == HeadlineWatch {
 			break
 		}
-		l, ok, err := pickLead(v.windowCounts().breaks(c.Surge), c.Lead)
+		l, ok, err := pickLead(v.windowCounts().breaks(c.Surge, c.Breadth), c.Lead)
 		if err != nil {
 			v.fail("%v", err)
 			return
@@ -816,6 +875,42 @@ func (v *verifier) checkHeadline() {
 		v.fail("the caller subset of the headline is wrong")
 	case sel.Credential != "" && caller.Ref != head.Ref:
 		v.fail("a headline subset with a credential must be its own caller subset")
+	}
+}
+
+// checkBreadth derives the breadth subsets again, in order: the headline
+// subset of a breadth change, every breadth lead that a surge covers or, in
+// a case led by the window, the first breadth lead whose comparison lacks
+// record refs. A surge's own lead is the headline subset itself.
+func (v *verifier) checkBreadth() {
+	c := v.c
+	var want []Selector
+	switch c.Headline.Kind {
+	case HeadlineBreadthChange:
+		if head, ok := c.subset(c.Headline.Subset); ok {
+			want = []Selector{head.Selector}
+		}
+	case HeadlineObservedCounts, HeadlineVolumeSurge:
+		if _, breadth, _, err := v.windowCounts().rank(c.Surge, c.Breadth).lead(c.Lead); err == nil {
+			for _, l := range breadth {
+				want = append(want, l.selector(c.Window))
+			}
+		}
+	}
+	var got []Selector
+	for _, ref := range c.Headline.Breadth {
+		sub, ok := c.subset(ref)
+		if !ok {
+			v.fail("breadth subset %s is not in the case", ref)
+			return
+		}
+		got = append(got, sub.Selector)
+	}
+	if !slices.EqualFunc(got, want, Selector.equal) {
+		v.fail("the breadth subsets of the case differ from the evidence")
+	}
+	if c.Headline.Kind == HeadlineBreadthChange && (len(c.Headline.Breadth) != 1 || c.Headline.Breadth[0] != c.Headline.Subset) {
+		v.fail("a breadth change must compare its own headline subset")
 	}
 }
 

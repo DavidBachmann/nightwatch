@@ -368,6 +368,96 @@ func TestBaselineBreakKeysAndSelectedMembers(t *testing.T) {
 	}
 }
 
+// The grouped counts of a window too large to copy count each pair's
+// distinct record refs and its successful completions without refs in
+// SQL. A ref listed twice counts once, an empty list is a response without
+// records, and a denied completion counts for neither.
+func TestBaselineGroupCountsRecords(t *testing.T) {
+	s := openStore(t, Options{})
+	ctx := context.Background()
+	paired := observedAt.Add(-time.Hour)
+	if _, err := s.StartFeed(ctx, "api-feed", "api", "production", "b", paired); err != nil {
+		t.Fatal(err)
+	}
+	read := func(id, cred string, refs []string) observe.Observation {
+		o := liveRead(id, "GET /v1/items", observedAt)
+		o.CredentialRef, o.RecordRefs = cred, refs
+		return o
+	}
+	denied := read("d-1", "key_1", []string{"r9"})
+	denied.Status, denied.Outcome = 403, observe.OutcomeDenied
+	obs := []observe.Observation{
+		read("a-1", "key_1", []string{"r1", "r2"}), read("a-2", "key_1", []string{"r2", "r2"}), read("a-3", "key_1", []string{"r3"}),
+		read("a-4", "key_1", nil), read("a-5", "key_1", []string{}), denied,
+		read("n-1", "", []string{"r1"}), read("n-2", "", nil),
+	}
+	if _, err := s.RecordObservations(ctx, "api-feed", obs, observedAt); err != nil {
+		t.Fatal(err)
+	}
+	counts, n, err := s.BaselineGroupCounts(ctx, apiScope("b", paired), observedAt, observedAt.Add(time.Minute), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []BaselineGroupCount{
+		{Operation: "GET /v1/items", Credential: "", Successful: 2, WithoutRefs: 1, Records: 1},
+		{Operation: "GET /v1/items", Credential: "key_1", Successful: 5, WithoutRefs: 1, Records: 3},
+	}
+	if n != 8 || len(counts) != 2 || counts[0] != want[0] || counts[1] != want[1] {
+		t.Errorf("counts = %+v (%d observations), want %+v", counts, n, want)
+	}
+}
+
+// Only a JSON array lists record refs. A stored scalar, object or JSON
+// null means missing refs, in the grouped SQL counts and in the rows that
+// a snapshot copies alike.
+func TestRecordRefsOtherThanAnArrayAreMissing(t *testing.T) {
+	s := openStore(t, Options{})
+	ctx := context.Background()
+	paired := observedAt.Add(-time.Hour)
+	if _, err := s.StartFeed(ctx, "api-feed", "api", "production", "b", paired); err != nil {
+		t.Fatal(err)
+	}
+	stored := map[string]string{"a-1": `["r1","r2"]`, "x-1": `5`, "x-2": `{"a":"r7"}`, "x-3": `null`, "x-4": `[]`}
+	var obs []observe.Observation
+	for id := range stored {
+		o := liveRead(id, "GET /v1/items", observedAt)
+		o.RecordRefs = []string{"placeholder"}
+		obs = append(obs, o)
+	}
+	if _, err := s.RecordObservations(ctx, "api-feed", obs, observedAt); err != nil {
+		t.Fatal(err)
+	}
+	for id, refs := range stored {
+		if _, err := s.db.ExecContext(ctx, `UPDATE observations SET record_refs = ? WHERE request_id = ?`, refs, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sc := apiScope("b", paired)
+	counts, _, err := s.BaselineGroupCounts(ctx, sc, observedAt, observedAt.Add(time.Minute), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(counts) != 1 || counts[0].Successful != 5 || counts[0].WithoutRefs != 3 || counts[0].Records != 2 {
+		t.Errorf("counts = %+v, want 5 reads, 3 without refs and 2 distinct records", counts)
+	}
+	rows, err := s.BaselineObservations(ctx, sc, observedAt, observedAt.Add(time.Minute), true, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	missing := 0
+	for _, o := range rows {
+		if o.RecordRefs == nil {
+			missing++
+		}
+		if o.RequestID == "x-4" && (o.RecordRefs == nil || len(o.RecordRefs) != 0) {
+			t.Errorf("an empty array reads as %v, want a response without records", o.RecordRefs)
+		}
+	}
+	if len(rows) != 5 || missing != 3 {
+		t.Errorf("rows = %d, %d without refs; want 5 and 3", len(rows), missing)
+	}
+}
+
 // A pairing is recorded once, and the pairings come back oldest first.
 func TestBaselinePairings(t *testing.T) {
 	s := openStore(t, Options{})

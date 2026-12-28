@@ -38,6 +38,7 @@ const (
 type baselineSettings struct {
 	window, period, allowance time.Duration
 	surge                     inquiry.SurgeRule
+	breadth                   inquiry.BreadthRule
 	maxRows                   int
 }
 
@@ -46,6 +47,7 @@ func newBaselineSettings(b config.FeedBaseline) baselineSettings {
 	return baselineSettings{
 		window: time.Duration(b.Window), period: time.Duration(b.Period), allowance: time.Duration(b.Allowance),
 		surge:   inquiry.SurgeRule{Factor: int64(b.SurgeFactor), Floor: int64(b.SurgeFloor)},
+		breadth: inquiry.BreadthRule{Factor: int64(b.BreadthFactor), Floor: int64(b.BreadthFloor)},
 		maxRows: b.MaxRows,
 	}
 }
@@ -67,10 +69,11 @@ var verifyBaselineCase = func(ctx context.Context, s *inquiry.Store, c *inquiry.
 
 // baselineSignals are the headline kinds that open a baseline case.
 var baselineSignals = map[inquiry.HeadlineKind]detect.Signal{
-	inquiry.HeadlineNewOperation: detect.BaselineNewOperation,
-	inquiry.HeadlineVolumeSurge:  detect.BaselineVolumeSurge,
-	inquiry.HeadlineNewCaller:    detect.BaselineNewCaller,
-	inquiry.HeadlineCallerChange: detect.BaselineCallerChange,
+	inquiry.HeadlineNewOperation:  detect.BaselineNewOperation,
+	inquiry.HeadlineVolumeSurge:   detect.BaselineVolumeSurge,
+	inquiry.HeadlineBreadthChange: detect.BaselineBreadth,
+	inquiry.HeadlineNewCaller:     detect.BaselineNewCaller,
+	inquiry.HeadlineCallerChange:  detect.BaselineCallerChange,
 }
 
 // baselinePairing is what the baseline reads of a feed's current pairing.
@@ -307,14 +310,16 @@ type candidate struct {
 
 // breakRank orders the breaks that a window keeps when it holds more than
 // it opens cases for: surges first, as the strongest sign of a crawl, then
-// new operations, then the caller kinds.
+// new operations, then breadth changes, then the caller kinds.
 var breakRank = map[inquiry.HeadlineKind]int{
-	inquiry.HeadlineVolumeSurge: 0, inquiry.HeadlineNewOperation: 1, inquiry.HeadlineNewCaller: 2, inquiry.HeadlineCallerChange: 3,
+	inquiry.HeadlineVolumeSurge: 0, inquiry.HeadlineNewOperation: 1, inquiry.HeadlineBreadthChange: 2, inquiry.HeadlineNewCaller: 3,
+	inquiry.HeadlineCallerChange: 4,
 }
 
 // headlineRank is the rank order of the engine, for the window's kind.
 var headlineRank = map[inquiry.HeadlineKind]int{
-	inquiry.HeadlineNewOperation: 0, inquiry.HeadlineVolumeSurge: 1, inquiry.HeadlineNewCaller: 2, inquiry.HeadlineCallerChange: 3,
+	inquiry.HeadlineNewOperation: 0, inquiry.HeadlineVolumeSurge: 1, inquiry.HeadlineBreadthChange: 2, inquiry.HeadlineNewCaller: 3,
+	inquiry.HeadlineCallerChange: 4,
 }
 
 // baselineWindow assesses one window, one group of routes at a time: the
@@ -324,7 +329,8 @@ var headlineRank = map[inquiry.HeadlineKind]int{
 // of its breaks a case after a check that it holds. A group over the cap
 // is assessed from grouped SQL counts, and its breaks open counted cases
 // whose members the store selects. A novelty break needs MinPriorWindows
-// fully observed prior windows; a surge needs only its threshold.
+// fully observed prior windows; a surge needs only its threshold, and a
+// breadth change needs MinPriorWindows ordinary prior windows.
 func (w *Watchman) baselineWindow(ctx context.Context, f config.Feed, p baselinePairing, win inquiry.Interval,
 	now time.Time) (cases.BaselineWindow, error) {
 	b := w.baseline
@@ -355,6 +361,7 @@ func (w *Watchman) baselineWindow(ctx context.Context, f config.Feed, p baseline
 			bw.Learning = append(bw.Learning, cases.BaselineLearning{Operation: l.Operation, Credential: l.Credential,
 				Ordinary: l.Ordinary, Successful: l.Successful})
 		}
+		before := len(cands)
 		for _, l := range g.a.Breaks {
 			// A caller change makes a novelty claim too, so it waits like
 			// the other novelty kinds while too few prior windows are fully
@@ -362,12 +369,21 @@ func (w *Watchman) baselineWindow(ctx context.Context, f config.Feed, p baseline
 			if l.Kind == inquiry.HeadlineCallerChange && g.a.Full < inquiry.MinPriorWindows {
 				continue
 			}
-			// A counted window opens only surge and new-operation cases: a
-			// caller claim needs the checked comparison of a snapshot.
-			if g.counted && l.Kind != inquiry.HeadlineVolumeSurge && l.Kind != inquiry.HeadlineNewOperation {
+			// A counted window opens only surge, new-operation and breadth
+			// cases: a caller claim needs the checked comparison of a
+			// snapshot.
+			if g.counted && l.Kind != inquiry.HeadlineVolumeSurge && l.Kind != inquiry.HeadlineNewOperation &&
+				l.Kind != inquiry.HeadlineBreadthChange {
 				continue
 			}
 			cands = append(cands, candidate{group: i, lead: l})
+		}
+		// As in a local case led by the window, an unknown breadth shows
+		// only when no break of its group of routes opens a case.
+		if m := g.a.MissingRefs; bw.UnknownBreadth == nil && len(cands) == before && len(m) > 0 {
+			bw.UnknownBreadth = &cases.BaselineUnknownBreadth{WindowStart: win.From, WindowEnd: win.To,
+				Operation: m[0].Lead.Operation, Credential: m[0].Lead.Credential, NoCredential: m[0].Lead.NoCredential,
+				WithoutRefs: m[0].Completions}
 		}
 	}
 	bw.Learning = bw.Learning[:min(len(bw.Learning), maxLearningListed)]
@@ -499,7 +515,8 @@ func (w *Watchman) assessGroup(ctx context.Context, f config.Feed, p baselinePai
 	if g.snapshot, err = g.store.Import(ctx, g.obs, info); err != nil {
 		return nil, err
 	}
-	g.question = inquiry.Question{Window: win, Period: b.period, Surge: b.surge, Service: f.FlyApp, Environment: f.Environment}
+	g.question = inquiry.Question{Window: win, Period: b.period, Surge: b.surge, Breadth: b.breadth, Service: f.FlyApp,
+		Environment: f.Environment}
 	if g.a, err = g.store.Assess(ctx, g.snapshot, g.question); err != nil {
 		return nil, err
 	}
@@ -524,11 +541,12 @@ func (w *Watchman) countGroup(ctx context.Context, g *groupWindow, sc cases.Base
 				c.Exceptions = 0
 			}
 			cw.Counts = append(cw.Counts, inquiry.Count{Operation: c.Operation, Credential: c.Credential,
-				Successful: c.Successful, Exceptions: c.Exceptions})
+				Successful: c.Successful, Exceptions: c.Exceptions, WithoutRefs: c.WithoutRefs,
+				Records: c.Records})
 		}
 		g.windows[k] = cw
 	}
-	g.a = inquiry.AssessCounts(g.windows, w.baseline.surge)
+	g.a = inquiry.AssessCounts(g.windows, w.baseline.surge, w.baseline.breadth)
 	return nil
 }
 
@@ -563,8 +581,10 @@ func baselineBreak(ctx context.Context, store *inquiry.Store, c *inquiry.Case, l
 
 // signalCounts reads the counts of a break's job from its checked case: the
 // headline subset's successful completions in the case window, and the
-// median of its ordinary prior windows. Only a surge has that median, and
-// only once its baseline stops learning; otherwise expected is 0.
+// median successful count of its ordinary prior windows. A surge has that
+// median once its baseline stops learning, and a breadth change always has
+// it, so its job expects the requests of an ordinary window, never its
+// distinct records. Otherwise expected is 0.
 func signalCounts(c *inquiry.Case) (observed, expected int) {
 	for _, f := range c.Facts {
 		if f.Subset != c.Headline.Subset || f.Value == nil {
@@ -581,13 +601,14 @@ func signalCounts(c *inquiry.Case) (observed, expected int) {
 }
 
 // newBreak is the key of a lead's break: its signal, severity and subset.
-// A new operation is one break, whichever credentials use it.
+// A new operation is one break, whichever credentials use it. A surge and
+// a breadth change are events: each joins only a recent open case.
 func newBreak(service, environment string, l inquiry.Lead) cases.BaselineBreak {
 	signal := baselineSignals[l.Kind]
 	br := cases.BaselineBreak{
 		Signal: signal, Severity: signal.Severity(), Kind: string(l.Kind), Service: service, Environment: environment,
 		Operation: l.Operation, CredentialRef: l.Credential, NoCredential: l.NoCredential,
-		Event: l.Kind == inquiry.HeadlineVolumeSurge,
+		Event: l.Kind == inquiry.HeadlineVolumeSurge || l.Kind == inquiry.HeadlineBreadthChange,
 	}
 	if l.Kind == inquiry.HeadlineNewOperation {
 		br.CredentialRef = ""

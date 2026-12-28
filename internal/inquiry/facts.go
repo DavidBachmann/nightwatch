@@ -96,6 +96,43 @@ const (
 	MetricSurgeFloor Metric = "surge_floor"
 )
 
+// Metrics of the breadth baseline. Only the breadth subset records them:
+// the headline of a breadth change, or a pair whose comparison lacks record
+// refs. A prior window is ordinary under the same rule as for a surge, and
+// the breadth subset records its exceptions and its ordinary windows with
+// MetricPriorExceptions and MetricPriorWindowsOrdinary.
+const (
+	// MetricDistinctRecordsRead counts the distinct record refs of the
+	// subset's successful completions in one window: the case window or a
+	// prior window. It is 0 without successful completions, and it has no
+	// value when some completion carries no record refs.
+	MetricDistinctRecordsRead Metric = "distinct_records_read"
+	// MetricWithoutRecordRefs counts the subset's successful completions
+	// without record refs in the case window and the ordinary prior
+	// windows. Above zero, the breadth rule makes no claim.
+	MetricWithoutRecordRefs Metric = "without_record_refs"
+	// MetricPriorMedianRecords is the median distinct count of the
+	// ordinary prior windows, the lower middle one for an even number. It
+	// has no value while fewer than MinPriorWindows windows are ordinary,
+	// or when an ordinary window has a completion without record refs.
+	MetricPriorMedianRecords Metric = "prior_median_distinct_records"
+	// MetricBreadthThreshold is the distinct count that a breadth change
+	// must reach: the factor times the median, and at least the floor. It
+	// has a value only when the median has one.
+	MetricBreadthThreshold Metric = "breadth_threshold"
+)
+
+// Metrics of the breadth rule. Their facts name the breadth subset and no
+// window.
+const (
+	// MetricBreadthFactor is how many times the median the case window
+	// must hold.
+	MetricBreadthFactor Metric = "breadth_factor"
+	// MetricBreadthFloor is the fewest distinct records the case window
+	// must hold.
+	MetricBreadthFloor Metric = "breadth_floor"
+)
+
 // Metrics of the whole snapshot. Their facts name no subset.
 const (
 	MetricOwnerConfirmedUnique Metric = "owner_confirmed_unique"
@@ -169,6 +206,11 @@ var metricUnits = map[Metric]Unit{
 	MetricNotUniqueRequests:    UnitCompletionLines,
 	MetricSurgeFactor:          UnitTimes,
 	MetricPriorWindowsOrdinary: UnitWindows,
+	MetricDistinctRecordsRead:  UnitRecords,
+	MetricPriorMedianRecords:   UnitRecords,
+	MetricBreadthThreshold:     UnitRecords,
+	MetricBreadthFactor:        UnitTimes,
+	MetricBreadthFloor:         UnitRecords,
 }
 
 // countMetrics count completions, so their unit follows the identity rule.
@@ -178,7 +220,7 @@ var countMetrics = map[Metric]bool{
 	MetricApprovalUnknown: true, MetricPriorSuccessful: true, MetricMatching: true,
 	MetricOperationInSnapshot: true, MetricPriorOtherCredentials: true, MetricPriorWithoutCredential: true,
 	MetricFromEarlierCredentials: true, MetricPriorExceptions: true, MetricPriorMedian: true,
-	MetricSurgeThreshold: true, MetricSurgeFloor: true, MetricNoCredential: true,
+	MetricSurgeThreshold: true, MetricSurgeFloor: true, MetricNoCredential: true, MetricWithoutRecordRefs: true,
 }
 
 // unitOf is the unit of a metric. uniqueIDs says whether the owner
@@ -218,7 +260,7 @@ const (
 	// request counts as unknown.
 	CoverageNoReceipts Coverage = "no_receipts"
 	// CoverageLearning: fewer than MinPriorWindows prior windows are
-	// ordinary, so the surge baseline is still learning.
+	// ordinary, so the surge or breadth baseline is still learning.
 	CoverageLearning Coverage = "learning"
 )
 
@@ -309,6 +351,11 @@ func windowValue(m Metric, st stats, observed bool) (*int64, Coverage, error) {
 		return field(st.noTenant, st.tenants)
 	case MetricDistinctRecords:
 		return field(st.notListed, st.records)
+	case MetricDistinctRecordsRead:
+		if st.successes == 0 {
+			return v(0)
+		}
+		return field(st.notListed, st.records)
 	case MetricRows:
 		return field(st.noRows, st.rows)
 	case MetricFirstSuccess, MetricLastSuccess:
@@ -335,11 +382,14 @@ func windowValue(m Metric, st stats, observed bool) (*int64, Coverage, error) {
 }
 
 // window is one comparison window's coverage, its successful count for a
-// selector, and how many of those are exceptions.
+// selector, how many of those are exceptions, how many carry no record
+// refs, and the distinct record refs of those that carry them.
 type window struct {
 	coverage
 	successful int64
 	exceptions int64
+	noRefs     int64
+	records    int64
 }
 
 // ordinary reports whether the window can set a surge baseline: it is fully
@@ -429,6 +479,95 @@ func surgeMetric(m Metric, rule SurgeRule, priors []window) (*int64, Coverage, e
 	return nil, "", fmt.Errorf("metric %s is not a surge metric", m)
 }
 
+// breadthBaseline is what the ordinary prior windows set for the breadth
+// rule: how many there are, how many of their successful completions carry
+// no record refs, and their median distinct count and the threshold. cov
+// is CoverageComplete when the median and threshold have values. It is
+// CoverageLearning with fewer than MinPriorWindows ordinary windows, and
+// CoverageIncomplete or CoverageNotRecorded when an ordinary window has a
+// completion without record refs.
+func breadthBaseline(rule BreadthRule, priors []window) (ordinary, noRefs, median, threshold int64, cov Coverage) {
+	var counts []int64
+	var successes int64
+	for _, w := range priors {
+		if w.ordinary() {
+			counts = append(counts, w.records)
+			noRefs += w.noRefs
+			successes += w.successful
+		}
+	}
+	ordinary = int64(len(counts))
+	switch {
+	case ordinary < MinPriorWindows:
+		return ordinary, noRefs, 0, 0, CoverageLearning
+	case noRefs > 0 && noRefs == successes:
+		return ordinary, noRefs, 0, 0, CoverageNotRecorded
+	case noRefs > 0:
+		return ordinary, noRefs, 0, 0, CoverageIncomplete
+	}
+	slices.Sort(counts)
+	median = counts[(len(counts)-1)/2]
+	return ordinary, noRefs, median, max(rule.Floor, rule.Factor*median), CoverageComplete
+}
+
+// breadthMetric derives a breadth baseline metric from the case window and
+// the prior windows.
+func breadthMetric(m Metric, rule BreadthRule, current window, priors []window) (*int64, Coverage, error) {
+	_, noRefs, median, threshold, cov := breadthBaseline(rule, priors)
+	switch m {
+	case MetricWithoutRecordRefs:
+		n := noRefs + current.noRefs
+		return &n, CoverageComplete, nil
+	case MetricPriorMedianRecords:
+		if cov != CoverageComplete {
+			return nil, cov, nil
+		}
+		return &median, cov, nil
+	case MetricBreadthThreshold:
+		if cov != CoverageComplete {
+			return nil, cov, nil
+		}
+		return &threshold, cov, nil
+	}
+	return nil, "", fmt.Errorf("metric %s is not a breadth metric", m)
+}
+
+// breadthChange reports whether a lead's case window reaches the breadth
+// threshold that its ordinary prior windows set, with record refs on every
+// successful completion in those windows.
+func breadthChange(rule BreadthRule, current window, priors []window) bool {
+	_, _, _, threshold, cov := breadthBaseline(rule, priors)
+	return cov == CoverageComplete && current.successful > 0 && current.noRefs == 0 && current.records >= threshold
+}
+
+// breadthUnknown reports whether missing record refs keep the breadth rule
+// from comparing a lead: enough prior windows are ordinary, some
+// successful completion in the case window or an ordinary prior window
+// carries no record refs, and the refs that the case window holds already
+// reach the floor. Logs without any record refs never reach it.
+func breadthUnknown(rule BreadthRule, current window, priors []window) bool {
+	ordinary, noRefs, _, _, _ := breadthBaseline(rule, priors)
+	return ordinary >= MinPriorWindows && noRefs+current.noRefs > 0 && current.records >= rule.Floor
+}
+
+// isBreadthMetric reports whether m is a breadth baseline metric that
+// breadthMetric derives.
+func isBreadthMetric(m Metric) bool {
+	return m == MetricWithoutRecordRefs || m == MetricPriorMedianRecords || m == MetricBreadthThreshold
+}
+
+// sharedBaselineFact reports whether a breadth subset records facts of m,
+// a surge metric, because the ordinary-window rule is the same. The median
+// successful count gives the job of a breadth case its expected requests.
+func sharedBaselineFact(m Metric) bool {
+	return m == MetricPriorExceptions || m == MetricPriorWindowsOrdinary || m == MetricPriorMedian
+}
+
+// breadthFact reports whether only the breadth subset records facts of m.
+func breadthFact(m Metric) bool {
+	return isBreadthMetric(m) || m == MetricDistinctRecordsRead || m == MetricBreadthFactor || m == MetricBreadthFloor
+}
+
 // isSurgeMetric reports whether m is a surge baseline metric over the prior
 // windows.
 func isSurgeMetric(m Metric) bool {
@@ -457,7 +596,8 @@ func priorOnly(m Metric) bool {
 	switch m {
 	case MetricPriorWindowsObserved, MetricPriorWindowsPartial, MetricPriorSuccessful,
 		MetricPriorOtherCredentials, MetricPriorWithoutCredential,
-		MetricPriorWindowsOrdinary, MetricPriorMedian, MetricSurgeThreshold:
+		MetricPriorWindowsOrdinary, MetricPriorMedian, MetricSurgeThreshold,
+		MetricPriorMedianRecords, MetricBreadthThreshold:
 		return true
 	}
 	return false
@@ -467,7 +607,8 @@ func isSpanMetric(m Metric) bool {
 	switch m {
 	case MetricPriorWindowsObserved, MetricPriorWindowsPartial, MetricPriorSuccessful, MetricPeriodsObserved,
 		MetricPeriodsWithMatch, MetricMatching, MetricPriorOtherCredentials, MetricPriorWithoutCredential,
-		MetricFromEarlierCredentials, MetricPriorWindowsOrdinary, MetricPriorMedian, MetricSurgeThreshold:
+		MetricFromEarlierCredentials, MetricPriorWindowsOrdinary, MetricPriorMedian, MetricSurgeThreshold,
+		MetricWithoutRecordRefs, MetricPriorMedianRecords, MetricBreadthThreshold:
 		return true
 	}
 	return false

@@ -128,6 +128,10 @@ type BaselineReport struct {
 	// Learning lists the counts of the last window whose surge baseline is
 	// still learning, most successful completions first.
 	Learning []cases.BaselineLearning `json:"learning"`
+	// BreadthUnknown is the last window in which the breadth rule could not
+	// compare a pair, because some completions carry no record refs, and no
+	// break covered it. It holds counts only. It is nil when there was none.
+	BreadthUnknown *cases.BaselineUnknownBreadth `json:"breadth_unknown"`
 	// FailedWindows counts the windows with a case that failed its check,
 	// SkippedWindows the windows with too many rows to copy, which
 	// Watchman counted in SQL, and TruncatedWindows the windows with more
@@ -161,6 +165,7 @@ func (w *Watchman) baselineReport(c cases.BaselineCursor, found bool, now time.T
 	r.FailedWindows, r.LastFailedAt = c.FailedWindows, optionalTime(c.LastFailedAt)
 	r.SkippedWindows, r.LastSkippedAt = c.SkippedWindows, optionalTime(c.LastSkippedAt)
 	r.TruncatedWindows, r.LastTruncatedAt, r.DroppedBreaks = c.TruncatedWindows, optionalTime(c.LastTruncatedAt), c.LastDropped
+	r.BreadthUnknown = c.LastUnknownBreadth
 	if c.Next.After(now.Add(w.baseline.window)) {
 		r.Warning = cursorAheadWarning
 	}

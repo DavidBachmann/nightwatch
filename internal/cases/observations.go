@@ -245,11 +245,27 @@ func scanObservation(row rowScanner, extra ...any) (StoredObservation, error) {
 		o.Rows = &n
 	}
 	if refs.Valid {
-		if err := json.Unmarshal([]byte(refs.String), &o.RecordRefs); err != nil {
+		if o.RecordRefs, err = decodeRecordRefs(refs.String); err != nil {
 			return StoredObservation{}, err
 		}
 	}
 	return o, nil
+}
+
+// decodeRecordRefs reads stored record refs. Only a JSON array lists refs:
+// any other JSON value, null included, means that the refs are missing, as
+// the grouped counts of a baseline read them.
+func decodeRecordRefs(s string) ([]string, error) {
+	var raw json.RawMessage
+	if err := json.Unmarshal([]byte(s), &raw); err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || raw[0] != '[' {
+		return nil, nil
+	}
+	var refs []string
+	err := json.Unmarshal(raw, &refs)
+	return refs, err
 }
 
 // HistoryImport is one history import of a feed. First and Last are the

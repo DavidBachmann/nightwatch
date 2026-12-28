@@ -12,6 +12,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/feed"
+	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
@@ -180,6 +181,22 @@ func writeBaselineNotes(out io.Writer, name string, b watchman.BaselineReport) {
 			pairs = append(pairs, fmt.Sprintf("%d more", more))
 		}
 		fmt.Fprintf(out, "Baseline of %s is still learning for %s. A surge there needs only the floor.\n", name, strings.Join(pairs, ", "))
+	}
+	if u := b.BreadthUnknown; u != nil {
+		who := u.Operation
+		switch {
+		case u.Credential != "":
+			who += " by " + u.Credential
+		case u.NoCredential:
+			who += " without a credential"
+		}
+		lack := fmt.Sprintf("%d completions carry", u.WithoutRefs)
+		if u.WithoutRefs == 1 {
+			lack = "1 completion carries"
+		}
+		fmt.Fprintf(out, "Breadth of %s was last unknown in %s for %s: %s no record refs, "+
+			"so Watchman could not compare distinct records.\n", name,
+			windowLabel(inquiry.Interval{From: u.WindowStart, To: u.WindowEnd}), who, lack)
 	}
 	if b.Warning != "" {
 		fmt.Fprintf(out, "Baseline of %s: %s\n", name, b.Warning)

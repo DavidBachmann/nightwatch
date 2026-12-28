@@ -373,7 +373,7 @@ func TestSurgeOfTheWholeOperation(t *testing.T) {
 			windows := []map[string]int{tc.now, steady, steady, steady, steady, steady, steady, steady}
 			s := newStore(t)
 			snap, a := assess(t, s, callerWindows(windows...), surgeQuestion())
-			if got := AssessCounts(countedOf(windows), surgeRule); !slices.Equal(got.Breaks, a.Breaks) {
+			if got := AssessCounts(countedOf(windows), surgeRule, BreadthRule{}); !slices.Equal(got.Breaks, a.Breaks) {
 				t.Errorf("counted breaks = %+v, snapshot breaks = %+v", got.Breaks, a.Breaks)
 			}
 			if tc.want == nil {
@@ -450,7 +450,7 @@ func TestUnnamedCompletionsSurgeOnTheirOwn(t *testing.T) {
 			if !slices.Equal(a.Breaks, []Lead{tc.want}) {
 				t.Fatalf("breaks = %+v, want %+v", a.Breaks, tc.want)
 			}
-			if got := AssessCounts(countedOf(windows), surgeRule); !slices.Equal(got.Breaks, a.Breaks) || got.Ordinary != a.Ordinary || got.Full != a.Full {
+			if got := AssessCounts(countedOf(windows), surgeRule, BreadthRule{}); !slices.Equal(got.Breaks, a.Breaks) || got.Ordinary != a.Ordinary || got.Full != a.Full {
 				t.Errorf("counted assessment = %+v, snapshot assessment = %+v", got, a)
 			}
 			q := surgeQuestion()

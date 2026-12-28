@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/clock"
+	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
 )
@@ -249,6 +250,10 @@ type investigation struct {
 	c     *inquiry.Case
 }
 
+// investigateBreadth is the breadth rule of a local investigation: the
+// defaults of Watchman's baseline, so a file and a feed compare alike.
+var investigateBreadth = inquiry.BreadthRule{Factor: config.DefaultBreadthFactor, Floor: config.DefaultBreadthFloor}
+
 // investigateOnce loads the observations into a fresh temporary store and
 // builds a case. ownerConfirmedUnique is the owner's answer about request
 // IDs; the store decides per scope whether every member names a request.
@@ -276,7 +281,7 @@ func investigateOnce(ctx context.Context, imp observe.Import, ownerConfirmedUniq
 	if err != nil {
 		return fail(err)
 	}
-	c, err := st.Investigate(ctx, snapshot, inquiry.Question{Window: window, Focus: focus})
+	c, err := st.Investigate(ctx, snapshot, inquiry.Question{Window: window, Focus: focus, Breadth: investigateBreadth})
 	if err != nil {
 		return fail(err)
 	}
