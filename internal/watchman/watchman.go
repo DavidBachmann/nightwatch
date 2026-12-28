@@ -83,6 +83,7 @@ type Store interface {
 	RecordSchedulerCheck(ctx context.Context, incidentID int64, c cases.SchedulerCheck, now time.Time) error
 	CaseRequests(ctx context.Context, incidentID int64) (cases.CaseMembership, error)
 	CaseSubject(ctx context.Context, incidentID int64) (cases.CaseSubject, bool, error)
+	FreezeJobRecipe(ctx context.Context, c cases.JobClaim, recipe string, subject cases.CaseSubject, now time.Time) error
 	FinishRuleJob(ctx context.Context, c cases.JobClaim, d cases.PageDecision, check cases.SchedulerCheck, state cases.State, now time.Time) error
 	RecheckRuleJob(ctx context.Context, c cases.JobClaim, check cases.SchedulerCheck, dueAt, now time.Time) error
 
@@ -164,8 +165,9 @@ type Deps struct {
 	Clock        Clock
 	Log          *slog.Logger
 	// BaselineUncertain hears of each baseline window that may hold a
-	// break but opened no case. Nil hears nothing. The window and the
-	// count of such windows are in the store either way.
+	// break that no checked case covers. Nil hears nothing. The store keeps
+	// the window and the count of such windows, and queues the window's
+	// notice, either way.
 	BaselineUncertain func(context.Context, BaselineUncertainty)
 }
 
@@ -194,7 +196,9 @@ type Watchman struct {
 	operatorDigest [sha256.Size]byte
 	exportTo       string
 	// rulesOnly means the fixed rule alone decides a page under the triage
-	// hold, and no Expert runs.
+	// hold, and no Expert runs for a critical case. The rule never drops the
+	// page of a case about one read. A moderate case still gets its triage:
+	// the Guard, or the Expert with the access recipe for one read.
 	rulesOnly      bool
 	triageDeadline time.Duration
 	// feeds are the paired feeds that the coverage view lists and the

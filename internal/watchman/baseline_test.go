@@ -160,12 +160,38 @@ func (b *baselineHarness) baselineCases() []cases.Incident {
 	return out
 }
 
-// noDeliveries checks that nothing went to the outbox but test pages.
-func (b *baselineHarness) noDeliveries() {
+// outboxFollowsSeverity checks the job and the first page of each baseline
+// case: a critical case with a credential is investigated and holds its
+// page for triage, a moderate case gets a triage and no page yet, and a
+// case without a credential needs a person and pages at once. A notice
+// belongs to no case.
+func (b *baselineHarness) outboxFollowsSeverity() {
 	b.t.Helper()
+	for _, inc := range b.baselineCases() {
+		rec := b.harness.record(inc.ID)
+		var pages []cases.Delivery
+		for _, d := range rec.Deliveries {
+			if d.Kind == cases.KindPage {
+				pages = append(pages, d)
+			}
+		}
+		var ok bool
+		switch {
+		case inc.Fingerprint.Key.CredentialRef == "":
+			ok = len(rec.Jobs) == 0 && len(pages) == 1 && pages[0].TriageHold == "" && inc.State == cases.StateNeedsHuman
+		case inc.Severity == detect.Critical:
+			ok = len(rec.Jobs) == 1 && rec.Jobs[0].Step == cases.StepInvestigate && len(pages) == 1 &&
+				pages[0].TriageHold == cases.TriageHeld && pages[0].Status == cases.DeliveryPending
+		default:
+			ok = len(rec.Jobs) == 1 && rec.Jobs[0].Step == cases.StepTriage && len(pages) == 0
+		}
+		if !ok {
+			b.t.Errorf("%s %s %s: jobs %+v, pages %+v", inc.CaseID(), inc.Severity, inc.Fingerprint.Signal, rec.Jobs, pages)
+		}
+	}
 	for _, d := range b.deliveries() {
-		if d.Kind != cases.KindTest {
-			b.t.Errorf("delivery %+v; a baseline case must not page", d)
+		if d.Kind == cases.KindNotice && d.IncidentID != 0 {
+			b.t.Errorf("notice %+v belongs to a case", d)
 		}
 	}
 }
@@ -222,8 +248,9 @@ func spanFrom(at time.Time) time.Time { return at.Add(-7 * time.Hour) }
 
 // Seven hours of the steady sync, then a crawl of 859 requests in one
 // minute with the sync's own credential. The crawl opens one critical
-// baseline case with the surge facts and its 859 members, and nobody gets
-// a page. Watchman restarts, the crawl goes on in the next window, and
+// baseline case with the surge facts and its 859 members. Its job freezes
+// the window and the counts of the checked case, and its first page waits
+// for triage. Watchman restarts, the crawl goes on in the next window, and
 // that window adds to the same case. No window is evaluated twice or
 // skipped.
 func TestBaselineSurgeOpensOneCaseAcrossARestart(t *testing.T) {
@@ -245,7 +272,7 @@ func TestBaselineSurgeOpensOneCaseAcrossARestart(t *testing.T) {
 		t.Fatalf("baseline cases = %+v, want one", incs)
 	}
 	inc := incs[0]
-	if inc.Severity != detect.Critical || inc.State != cases.StateDetected || inc.Fingerprint.Signal != detect.BaselineVolumeSurge ||
+	if inc.Severity != detect.Critical || inc.State != cases.StateInvestigating || inc.Fingerprint.Signal != detect.BaselineVolumeSurge ||
 		inc.BaselineMembers != 859 || inc.Fingerprint.Operation != "GET "+recordsRoute || inc.Fingerprint.Key.CredentialRef != vendorCred {
 		t.Errorf("case = %+v", inc)
 	}
@@ -253,10 +280,15 @@ func TestBaselineSurgeOpensOneCaseAcrossARestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.Jobs) != 0 || len(rec.Deliveries) != 0 {
-		t.Errorf("jobs %+v, deliveries %+v; a baseline case gets neither", rec.Jobs, rec.Deliveries)
+	if len(rec.Jobs) != 1 || rec.Jobs[0].Signal == nil {
+		t.Fatalf("jobs = %+v, want one investigation", rec.Jobs)
 	}
-	b.noDeliveries()
+	sig := *rec.Jobs[0].Signal
+	if !sig.WindowStart.Equal(hourAt(7)) || sig.Window != 5*time.Minute || sig.Reads != 859 || sig.ExpectedRequests != 60 ||
+		sig.Operation != "GET "+recordsRoute || sig.Key.IntegrationRef != demoApp || sig.Key.CredentialRef != vendorCred {
+		t.Errorf("job signal = %+v, want the window and the counts of the checked case", sig)
+	}
+	b.outboxFollowsSeverity()
 
 	v, c := b.checked(inc.CaseID())
 	if c.Headline.Kind != "volume_surge" || c.PeriodSeconds != 3600 {
@@ -313,7 +345,7 @@ func TestBaselineSurgeOpensOneCaseAcrossARestart(t *testing.T) {
 		cursors[0].LastFull != 7 {
 		t.Errorf("cursor = %+v; each window is evaluated once, in order", cursors)
 	}
-	b.noDeliveries()
+	b.outboxFollowsSeverity()
 }
 
 // A backfill and a crawl of the same size with the same credential, one
@@ -360,7 +392,7 @@ func TestBaselineBothSpikesOpenASurgeCase(t *testing.T) {
 					t.Errorf("case text lacks %q:\n%s", want, v.Baseline.Text)
 				}
 			}
-			b.noDeliveries()
+			b.outboxFollowsSeverity()
 		})
 	}
 }
@@ -406,7 +438,7 @@ func TestBaselineNewCredentialOpensAModerateCase(t *testing.T) {
 		inc.Fingerprint.Key.CredentialRef != "cred_other" || inc.BaselineMembers != 20 {
 		t.Errorf("case = %+v", inc)
 	}
-	b.noDeliveries()
+	b.outboxFollowsSeverity()
 }
 
 // A route that no prior window shows opens a critical new-operation case.
@@ -477,7 +509,7 @@ func TestBaselineNewRouteOpensANewOperationCase(t *testing.T) {
 				t.Errorf("watch cases = %d, want %d", watchCases, want)
 			}
 			if !tc.approved {
-				b.noDeliveries()
+				b.outboxFollowsSeverity()
 			}
 		})
 	}
@@ -603,7 +635,7 @@ func TestHistoryCountsForTheBaselineOnly(t *testing.T) {
 	if got := c.fact(t, "successful", hourAt(2)); got != 60 {
 		t.Errorf("a history window holds %d, want 60", got)
 	}
-	b.noDeliveries()
+	b.outboxFollowsSeverity()
 
 	b.w.evaluateWatches(ctx)
 	b.w.deliverDue(ctx)
@@ -660,7 +692,7 @@ func TestBaselineSurgeWhileLearningUsesTheFloor(t *testing.T) {
 	if pair < 0 {
 		t.Errorf("learning = %+v, want the vendor's pair", got.Learning)
 	}
-	b.noDeliveries()
+	b.outboxFollowsSeverity()
 }
 
 // A crawl of 859 requests over a small max_rows still opens a surge case:
@@ -693,7 +725,7 @@ func TestBaselineWindowOverTheRowCap(t *testing.T) {
 			t.Errorf("case view lacks %q: %+v", want, v.Baseline)
 		}
 	}
-	b.noDeliveries()
+	b.outboxFollowsSeverity()
 	got := b.coverageJSON().Feeds[0].Baseline
 	if got.State != BaselineImpaired || got.Reason != cases.BaselineTooManyRows || got.SkippedWindows != 1 || got.LastSkippedAt == nil ||
 		!got.LastWindowStart.Equal(hourAt(7)) || !got.NextWindowStart.Equal(hourAt(7).Add(5*time.Minute)) {
@@ -896,7 +928,7 @@ func TestBaselineSurgeOfTheWholeOperation(t *testing.T) {
 			if !strings.Contains(v.Baseline.Text, tc.text) || strings.Contains(v.Baseline.Text, "come from credential "+vendorCred) {
 				t.Errorf("case text:\n%s", v.Baseline.Text)
 			}
-			b.noDeliveries()
+			b.outboxFollowsSeverity()
 		})
 	}
 }
@@ -939,7 +971,7 @@ func TestEveryBreakOpensItsOwnCase(t *testing.T) {
 			t.Errorf("case %s = %+v, %v", inc.CaseID(), rec.Findings, err)
 		}
 	}
-	b.noDeliveries()
+	b.outboxFollowsSeverity()
 }
 
 // A case that fails its check opens no case, but the failure stays

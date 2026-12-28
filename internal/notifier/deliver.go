@@ -47,6 +47,20 @@ const (
 
 var watchIDPattern = regexp.MustCompile(`^W-[1-9][0-9]{0,17}$`)
 
+// feedNamePattern is the pattern of a feed name in Watchman's config.
+var feedNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+// maxBaselineWindow bounds the window of a baseline notice. Watchman's
+// baseline window is at most its period, which is at most 168 hours.
+const maxBaselineWindow = 168 * time.Hour
+
+// baselineReasons gives each reason of a baseline notice its fixed text.
+var baselineReasons = map[string]string{
+	"verify_failed":   "a case of the window failed its check, so it opened no case",
+	"too_many_rows":   "the window held more rows than one evaluation may copy, so Watchman counted it in SQL and checked no caller",
+	"too_many_breaks": "the window held more breaks than one window opens cases for, so Watchman dropped some of them",
+}
+
 // deliverRequest is the body of POST /v1/deliver. Decoding drops every other
 // field, so nothing in a request can name a recipient. A page of a watch
 // names the route and recipient version of the watch's accepted test page,
@@ -65,6 +79,23 @@ type deliverRequest struct {
 	RecipientVersion string    `json:"recipient_version"`
 	WatchIDs         []string  `json:"watch_ids"`
 	MoreWatches      int       `json:"more_watches"`
+	// Baseline is set on a baseline notice instead of WatchIDs.
+	Baseline *baselineNoticeRequest `json:"baseline"`
+}
+
+// baselineNoticeRequest is the window of a baseline notice as Watchman
+// sends it.
+type baselineNoticeRequest struct {
+	Feed        string    `json:"feed"`
+	WindowStart time.Time `json:"window_start"`
+	WindowEnd   time.Time `json:"window_end"`
+	Reason      string    `json:"reason"`
+}
+
+// baselineNotice holds the validated fields of a baseline notice: the
+// feed, the window as shown and the fixed text of the reason.
+type baselineNotice struct {
+	Feed, From, To, Reason string
 }
 
 // notice holds the validated fields of a notice.
@@ -123,6 +154,16 @@ Nightwatch notice · {{.Count}} {{if eq .Count 1}}watch needs{{else}}watches nee
 Nightwatch notice. No incident.
 {{.Count}} {{if eq .Count 1}}watch does{{else}}watches do{{end}} not page until a new test page: {{.List}}.
 For each watch W-n, run nightwatch watch test W-n, then nightwatch watch enable W-n.
+{{- end -}}
+
+{{- define "baseline_notice_subject" -}}
+Nightwatch notice · the baseline of feed {{.Feed}} may have missed a break
+{{- end -}}
+
+{{- define "baseline_notice_text" -}}
+Nightwatch notice. The baseline may have missed a break.
+Feed {{.Feed}}, window {{.From}} to {{.To}}: {{.Reason}}.
+A break in this window may have no checked case. Run nightwatch coverage to see the baseline of the feed.
 {{- end -}}
 
 {{- define "case_file_subject" -}}
@@ -213,32 +254,65 @@ func (s *service) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		})
 }
 
-// deliverNotice sends the fixed notice text through the primary provider,
+// deliverNotice sends a fixed notice text through the primary provider,
 // the route of every page that names no approval. It reads only the
-// delivery ID and the watch IDs, so a notice holds no case data.
+// delivery ID and the watch IDs, or the window of a baseline notice, so a
+// notice holds no case data.
 func (s *service) deliverNotice(w http.ResponseWriter, r *http.Request, req deliverRequest, key string) {
-	n, code := validNotice(req)
+	provider := s.cfg.Primary
+	attrs := []any{"kind", kindNotice, "delivery_id", req.DeliveryID, "provider", provider}
+	name, data, code := "notice", any(nil), ""
+	if req.Baseline != nil {
+		var b baselineNotice
+		b, code = validBaselineNotice(req)
+		name, data = "baseline_notice", b
+		attrs = append(attrs, "reason", req.Baseline.Reason)
+	} else {
+		var n notice
+		n, code = validNotice(req)
+		data = n
+		attrs = append(attrs, "watches", n.Count)
+	}
 	if code != "" {
 		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, code)
 		return
 	}
-	provider := s.cfg.Primary
-	attrs := []any{"kind", kindNotice, "delivery_id", req.DeliveryID, "watches", n.Count, "provider", provider}
 	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "notice", key: key, provider: provider, attrs: attrs},
 		func(base string) (string, error) {
-			text, err := render("notice_text", n)
+			text, err := render(name+"_text", data)
 			if err != nil {
 				return "", err
 			}
 			if provider == ProviderSlack {
 				return s.postSlackText(r.Context(), base, text)
 			}
-			subject, err := render("notice_subject", n)
+			subject, err := render(name+"_subject", data)
 			if err != nil {
 				return "", err
 			}
 			return s.postResend(r.Context(), base, resendEmail{From: s.cfg.Resend.From, To: s.cfg.Resend.To, Subject: subject, Text: text}, key)
 		})
+}
+
+// validBaselineNotice checks the fields of a baseline notice and returns
+// it, or a fixed error code. A baseline notice names no watch.
+func validBaselineNotice(req deliverRequest) (baselineNotice, string) {
+	b := req.Baseline
+	reason, known := baselineReasons[b.Reason]
+	switch {
+	case req.DeliveryID < 1:
+		return baselineNotice{}, "invalid_delivery_id"
+	case len(req.WatchIDs) > 0 || req.MoreWatches != 0:
+		return baselineNotice{}, "invalid_watch_ids"
+	case !feedNamePattern.MatchString(b.Feed):
+		return baselineNotice{}, "invalid_feed"
+	case b.WindowStart.IsZero() || !b.WindowEnd.After(b.WindowStart) || b.WindowEnd.Sub(b.WindowStart) > maxBaselineWindow:
+		return baselineNotice{}, "invalid_window"
+	case !known:
+		return baselineNotice{}, "invalid_reason"
+	}
+	return baselineNotice{Feed: b.Feed, From: b.WindowStart.UTC().Format(shownTime), To: b.WindowEnd.UTC().Format(shownTime),
+		Reason: reason}, ""
 }
 
 // validNotice checks the fields of a notice and returns it, or a fixed

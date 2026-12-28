@@ -233,7 +233,7 @@ func TestIncidentsListBaselineCases(t *testing.T) {
 		`NW-43 +DETECTED +critical +Volume surge against the baseline`,
 		`BASELINE CASE +FEED +BREAK +LATEST WINDOW +PERIOD +WINDOWS +MEMBERS`,
 		`NW-43 +nw-demo +volume_surge of credential cred_vendor on GET /v1/records +2026-12-27 07:10 to 07:15 UTC +1h0m0s +1 +859`,
-		`No baseline case pages anyone yet\.`,
+		`nightwatch inspect CASE shows the checked facts of a baseline case\.`,
 	} {
 		if !regexp.MustCompile(want).MatchString(out.String()) {
 			t.Errorf("output does not match %q:\n%s", want, out.String())

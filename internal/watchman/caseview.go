@@ -277,10 +277,10 @@ type BaselineWindowView struct {
 	RecordedAt time.Time `json:"recorded_at"`
 }
 
-// baselineNextStep is the next step of an open baseline case. No
-// investigation runs for it yet, and it pages nobody.
+// baselineNextStep is the next step of an open baseline case that has no
+// investigator answer yet.
 const baselineNextStep = "Check the facts of the break against what the app and its callers should do. " +
-	"Resolve the case when you know. Nightwatch pages nobody for it."
+	"Resolve the case when you know."
 
 // WatchCaseView is the watch of a watch case and the matches that the
 // store counted. FirstMatchAt and LastMatchAt are completion times from
@@ -472,14 +472,14 @@ func summarizeBaseline(s *IncidentSummary, inc cases.Incident, sum cases.Baselin
 
 // caseView reads the case and fetches its evidence live. When the evidence
 // service does not answer, the view says so and holds everything else. A
-// watch case and a baseline case have no evidence in the evidence service:
-// their facts are in the store.
+// watch case has no evidence in the evidence service, and neither has a
+// baseline case without a job: their facts are in the store.
 func (w *Watchman) caseView(ctx context.Context, id int64) (CaseView, error) {
 	rec, err := w.store.CaseRecord(ctx, id)
 	if err != nil {
 		return CaseView{}, err
 	}
-	if rec.Watch != nil || rec.Incident.Baseline() {
+	if rec.Watch != nil || rec.Incident.Baseline() && len(rec.Jobs) == 0 {
 		return buildCaseView(rec, nil, false), nil
 	}
 	rows, err := w.evidence.Evidence(ctx, rec.Incident.CaseID())
@@ -632,7 +632,7 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 	}
 	if inc.Baseline() {
 		v.Baseline = baselineCaseView(inc, rec.Findings)
-		if inc.State != cases.StateResolved {
+		if inc.State != cases.StateResolved && answered == nil {
 			v.NextStep = baselineNextStep
 		}
 	}

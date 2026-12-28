@@ -52,11 +52,16 @@ type Job struct {
 }
 
 // JobSignal is the window that opened a job's incident, with the counts it
-// had and the counts its baseline expected when the job was queued.
+// had and the counts its baseline expected when the job was queued. The
+// window of a built-in rule is one minute. A baseline case's window has the
+// length of the baseline window, and Operation names the operation of its
+// break.
 type JobSignal struct {
 	Signal           detect.Signal
 	Key              detect.CredentialKey
 	WindowStart      time.Time
+	Window           time.Duration
+	Operation        string
 	Reads            int
 	Regions          int
 	ExpectedRequests int
@@ -64,7 +69,20 @@ type JobSignal struct {
 }
 
 // WindowEnd returns the end of the signal window.
-func (s JobSignal) WindowEnd() time.Time { return s.WindowStart.Add(time.Minute) }
+func (s JobSignal) WindowEnd() time.Time {
+	if s.Window > 0 {
+		return s.WindowStart.Add(s.Window)
+	}
+	return s.WindowStart.Add(time.Minute)
+}
+
+// jobSignalSQL selects the key and the window of a job's signal, from the
+// job j, its incident i and its window row w. A job of a baseline case has
+// no window row: its key comes from the incident, with the feed as its
+// integration, and its window from the job.
+const jobSignalSQL = `COALESCE(w.service, i.service), COALESCE(w.environment, i.environment),
+	COALESCE(w.integration_ref, i.baseline_feed, i.integration_ref), COALESCE(w.credential_ref, i.credential_ref),
+	COALESCE(w.minute_start, NULLIF(j.signal_window_start, '')), j.signal_window_seconds, j.signal_operation`
 
 // JobClaim is one claimed attempt of a job. Only the claim with the job's
 // current fence can record a result.
@@ -87,6 +105,11 @@ type JobClaim struct {
 	HeldUntil          time.Time
 	CheckedAtDetection bool
 	CheckedAtDecision  bool
+	// Recipe is the recipe that the job's first attempt chose, and Subject
+	// the request that its signal names, if any. Recipe is "" until an
+	// attempt chose: that attempt freezes both with FreezeJobRecipe.
+	Recipe  string
+	Subject CaseSubject
 }
 
 // PageHeld reports that a page of the incident waited under the triage hold
@@ -183,27 +206,29 @@ func (s *Store) ClaimJob(ctx context.Context, now time.Time, lease time.Duration
 			return err
 		}
 		var (
-			step, signal, severity, created, minute, lastSent string
-			heldUntil                                         sql.NullString
+			step, signal, severity, created, lastSent string
+			minute, heldUntil                         sql.NullString
+			windowSeconds                             int64
 		)
 		err := tx.QueryRowContext(ctx, `
 			SELECT j.id, j.incident_id, j.step, j.created_at, j.attempts, j.fence, j.last_sent_at,
 				j.signal_reads, j.signal_regions, j.signal_expected_requests, j.signal_expected_regions,
-				i.signal, i.severity, w.service, w.environment, w.integration_ref, w.credential_ref, w.minute_start,
+				i.signal, i.severity, `+jobSignalSQL+`,
 				(SELECT MIN(d.triage_until) FROM deliveries d WHERE d.incident_id = j.incident_id AND d.status = 'pending'
 					AND d.triage_hold = 'held'),
 				EXISTS (SELECT 1 FROM scheduler_checks k WHERE k.incident_id = j.incident_id AND k.stage = 'detection'),
-				EXISTS (SELECT 1 FROM scheduler_checks k WHERE k.incident_id = j.incident_id AND k.stage = 'decision')
+				EXISTS (SELECT 1 FROM scheduler_checks k WHERE k.incident_id = j.incident_id AND k.stage = 'decision'),
+				j.recipe, j.subject_request_ref, j.subject_operation
 			FROM jobs j
 			JOIN incidents i ON i.id = j.incident_id
-			JOIN windows w ON w.id = j.window_id
+			LEFT JOIN windows w ON w.id = j.window_id
 			WHERE j.status = 'pending' AND j.lease_until <= ?
 			ORDER BY j.lease_until, j.id
 			LIMIT 1`, formatTime(now)).Scan(&c.ID, &c.IncidentID, &step, &created, &c.Attempt, &c.Fence, &lastSent,
 			&c.Signal.Reads, &c.Signal.Regions, &c.Signal.ExpectedRequests, &c.Signal.ExpectedRegions,
 			&signal, &severity, &c.Signal.Key.Service, &c.Signal.Key.Environment,
-			&c.Signal.Key.IntegrationRef, &c.Signal.Key.CredentialRef, &minute, &heldUntil, &c.CheckedAtDetection,
-			&c.CheckedAtDecision)
+			&c.Signal.Key.IntegrationRef, &c.Signal.Key.CredentialRef, &minute, &windowSeconds, &c.Signal.Operation,
+			&heldUntil, &c.CheckedAtDetection, &c.CheckedAtDecision, &c.Recipe, &c.Subject.RequestRef, &c.Subject.Operation)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -216,9 +241,13 @@ func (s *Store) ClaimJob(ctx context.Context, now time.Time, lease time.Duration
 		if c.CreatedAt, err = parseTime(created); err != nil {
 			return err
 		}
-		if c.Signal.WindowStart, err = parseTime(minute); err != nil {
+		if !minute.Valid {
+			return fmt.Errorf("job %d has no signal window", c.ID)
+		}
+		if c.Signal.WindowStart, err = parseTime(minute.String); err != nil {
 			return err
 		}
+		c.Signal.Window = time.Duration(windowSeconds) * time.Second
 		if lastSent != "" {
 			if c.LastSentAt, err = parseTime(lastSent); err != nil {
 				return err
@@ -453,6 +482,24 @@ func (s *Store) MarkJobSent(ctx context.Context, c JobClaim, now time.Time) erro
 	})
 	if err != nil {
 		return fmt.Errorf("mark job %d attempt %d sent: %w", c.ID, c.Attempt, err)
+	}
+	return nil
+}
+
+// FreezeJobRecipe records the recipe and the subject that the claim's
+// attempt chose for a job that has none yet. Later claims return them, so
+// every attempt registers the same signal and runs the same recipe.
+func (s *Store) FreezeJobRecipe(ctx context.Context, c JobClaim, recipe string, subject CaseSubject, now time.Time) error {
+	if recipe == "" {
+		return fmt.Errorf("freeze the recipe of job %d: the recipe is empty", c.ID)
+	}
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		return updateFenced(ctx, tx, c, `UPDATE jobs SET recipe = ?, subject_request_ref = ?, subject_operation = ?, updated_at = ?
+			WHERE id = ? AND status = 'pending' AND fence = ? AND recipe = ''`,
+			recipe, subject.RequestRef, subject.Operation, formatTime(now), c.ID, c.Fence)
+	})
+	if err != nil {
+		return fmt.Errorf("freeze the recipe of job %d attempt %d: %w", c.ID, c.Attempt, err)
 	}
 	return nil
 }

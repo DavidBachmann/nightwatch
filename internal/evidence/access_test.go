@@ -382,6 +382,34 @@ func TestSignalKeepsTheCaseRequestPrivate(t *testing.T) {
 	}
 }
 
+// TestSignalKeepsTheBreakOperationPrivate checks that a baseline signal,
+// which names the operation of its break and no request, keeps the
+// operation in the operator projection, and that link_request finds no
+// request to link for it.
+func TestSignalKeepsTheBreakOperationPrivate(t *testing.T) {
+	h := accessHarness(t, marker)
+	sg := accessSignal(marker)
+	sg.RequestRef = ""
+	sg.WindowEnd = sg.WindowStart.Add(5 * time.Minute)
+	id := h.postSignal(accessCase, sg)
+	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+id, testWatchmanToken, nil)
+	var row operatorEvidence
+	if status != http.StatusOK || json.Unmarshal(body, &row) != nil {
+		t.Fatalf("signal row = %d %s", status, body)
+	}
+	assertNoMarkers(t, "signal strict", row.Strict)
+	var op signalOperator
+	if err := json.Unmarshal(row.Operator, &op); err != nil || op.Operation != sg.Operation || op.Subject != nil {
+		t.Errorf("signal operator projection = %s, %v; want the operation and no subject", row.Operator, err)
+	}
+	w := window{Start: sg.WindowStart, End: sg.WindowEnd}
+	token := h.grant(accessCase, window{Start: w.Start.Add(-time.Hour), End: w.End},
+		func(c *grant.Claims) { c.Tools = append(c.Tools, "link_request") })
+	if res := h.tool(token, accessCase, "link_request", windowArgs(w)); res.ErrorCode != codeCaseRequestUnknown {
+		t.Errorf("link_request on a baseline signal = %s", res.Raw)
+	}
+}
+
 // TestRecordsFromAnotherScopeNeverLink moves one record to another
 // installation, environment or service. The record still stores, and the
 // read stays unlinked.

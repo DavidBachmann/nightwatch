@@ -2,8 +2,10 @@ package cases
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,10 +127,14 @@ func TestHistoryOfAnotherPairingIsAHole(t *testing.T) {
 
 // A window moves the cursor once. Each break of a window opens or updates
 // its own case. A surge joins the open surge case only across at most
-// surgeJoin quiet windows. A window that opened no case although it may
-// hold a break counts on the cursor.
+// surgeJoin quiet windows. A new case with a credential gets the job of its
+// severity and a held first page, and a case without one pages at once. A
+// window that may hold a break that no checked case covers counts on the
+// cursor and queues one notice.
 func TestRecordBaselineWindow(t *testing.T) {
-	s := openStore(t, demo)
+	opts := demo
+	opts.TriageDeadline = 2 * time.Minute
+	s := openStore(t, opts)
 	ctx := context.Background()
 	const window = 5 * time.Minute
 	start := observedAt.Truncate(window)
@@ -169,7 +175,7 @@ func TestRecordBaselineWindow(t *testing.T) {
 	}
 
 	first := record(surge(0, 1))
-	if !first[0].Opened || first[0].Incident.ID != 42 || first[0].Incident.State != StateDetected {
+	if !first[0].Opened || first[0].Incident.ID != 42 || first[0].Incident.State != StateInvestigating || !first[0].PageQueued {
 		t.Fatalf("first window = %+v", first)
 	}
 	if _, err := s.RecordBaselineWindow(ctx, surge(0, 1), observedAt); !errors.Is(err, ErrBaselineMoved) {
@@ -202,12 +208,35 @@ func TestRecordBaselineWindow(t *testing.T) {
 		res[0].Incident.BaselineMembers != 1 || res[1].Incident.BaselineMembers != 1 {
 		t.Fatalf("two breaks in one window = %+v; each opens its own case", res)
 	}
-	if ds, err := s.Deliveries(ctx); err != nil || len(ds) != 0 {
-		t.Errorf("deliveries = %+v, %v", ds, err)
+	for _, r := range res {
+		if r.Incident.State != StateNeedsHuman || !r.PageQueued {
+			t.Errorf("case without a credential = %+v; it needs a person and pages at once", r)
+		}
 	}
 	rec, err := s.CaseRecord(ctx, 42)
-	if err != nil || len(rec.Findings) != 3 || len(rec.Jobs) != 0 || !rec.Incident.Baseline() {
-		t.Errorf("case record = %+v, %v", rec, err)
+	if err != nil || len(rec.Findings) != 3 || !rec.Incident.Baseline() {
+		t.Fatalf("case record = %+v, %v", rec, err)
+	}
+	if len(rec.Jobs) != 1 || rec.Jobs[0].Step != StepInvestigate || rec.Jobs[0].Signal == nil {
+		t.Fatalf("jobs = %+v, want one investigation", rec.Jobs)
+	}
+	sig := *rec.Jobs[0].Signal
+	if sig.Key != (detect.CredentialKey{Service: "api", Environment: "production", IntegrationRef: "api-feed", CredentialRef: "key_1"}) ||
+		!sig.WindowStart.Equal(start) || sig.Window != window || !sig.WindowEnd().Equal(start.Add(window)) ||
+		sig.Operation != "GET /v1/items" || sig.Signal != detect.BaselineVolumeSurge {
+		t.Errorf("job signal = %+v, want the first window, its operation and the feed as the integration", sig)
+	}
+	if len(rec.Deliveries) != 1 || rec.Deliveries[0].TriageHold != TriageHeld ||
+		rec.Deliveries[0].Symptom != "A paired feed exceeded the volume of its own history. Investigation is running." {
+		t.Errorf("deliveries of NW-42 = %+v, want one held page", rec.Deliveries)
+	}
+	for _, r := range res {
+		rec, err := s.CaseRecord(ctx, r.Incident.ID)
+		if err != nil || len(rec.Jobs) != 0 || len(rec.Deliveries) != 1 || rec.Deliveries[0].TriageHold != "" ||
+			!strings.HasSuffix(rec.Deliveries[0].Symptom, noCredentialSymptom) {
+			t.Errorf("record of %s = jobs %+v, deliveries %+v, %v; want a page at once and no job", r.Incident.CaseID(),
+				rec.Jobs, rec.Deliveries, err)
+		}
 	}
 	sums, err := s.BaselineSummaries(ctx)
 	if err != nil || sums[42].Windows != 3 || sums[43].Windows != 1 || !sums[42].Latest.WindowStart.Equal(start.Add(5*window)) {
@@ -233,6 +262,62 @@ func TestRecordBaselineWindow(t *testing.T) {
 		!c.LastFailedAt.Equal(observedAt) || c.SkippedWindows != 1 || !c.LastSkippedAt.Equal(observedAt) ||
 		c.TruncatedWindows != 1 || c.LastDropped != 2 || len(c.LastLearning) != 0 {
 		t.Errorf("cursor = %+v", c)
+	}
+
+	rows, err := s.db.QueryContext(ctx, `SELECT payload FROM deliveries WHERE kind = 'notice' ORDER BY id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var notices []BaselineNotice
+	for rows.Next() {
+		d := Delivery{Kind: KindNotice}
+		if err := rows.Scan(&d.Payload); err != nil {
+			t.Fatal(err)
+		}
+		n, ok := d.BaselineNotice()
+		if !ok {
+			t.Fatalf("payload %s is no baseline notice", d.Payload)
+		}
+		notices = append(notices, n)
+	}
+	rows.Close()
+	if _, ok := (Delivery{Kind: KindNotice, Payload: []byte(`["W-1"]`)}).BaselineNotice(); ok {
+		t.Error("the notice of a watch reads as a baseline notice")
+	}
+	want := []BaselineNotice{
+		{Feed: "api-feed", WindowStart: start.Add(12 * window), WindowEnd: start.Add(13 * window), Reason: BaselineVerifyFailed},
+		{Feed: "api-feed", WindowStart: start.Add(13 * window), WindowEnd: start.Add(14 * window), Reason: BaselineTooManyRows},
+		{Feed: "api-feed", WindowStart: start.Add(14 * window), WindowEnd: start.Add(15 * window), Reason: BaselineTooManyBreaks},
+	}
+	if len(notices) != len(want) {
+		t.Fatalf("notices = %+v, want one for each window with a reason", notices)
+	}
+	for i := range want {
+		if n := notices[i]; n.Feed != want[i].Feed || !n.WindowStart.Equal(want[i].WindowStart) ||
+			!n.WindowEnd.Equal(want[i].WindowEnd) || n.Reason != want[i].Reason {
+			t.Errorf("notice %d = %+v, want %+v", i, n, want[i])
+		}
+	}
+}
+
+// A baseline notice goes out once per feed, window and reason, however
+// often the store queues it.
+func TestBaselineNoticeIsUnique(t *testing.T) {
+	s := openStore(t, demo)
+	start := observedAt.Truncate(5 * time.Minute)
+	w := BaselineWindow{Feed: "api-feed", Start: start, End: start.Add(5 * time.Minute), Reason: BaselineTooManyRows}
+	other := w
+	other.Reason = BaselineVerifyFailed
+	for _, bw := range []BaselineWindow{w, w, other, other} {
+		if err := s.inTx(ctx, func(tx *sql.Tx) error { return s.queueBaselineNotice(ctx, tx, bw, observedAt) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := count(t, s, "deliveries WHERE kind = 'notice'"); n != 2 {
+		t.Errorf("notices = %d, want one per window and reason", n)
+	}
+	if n := count(t, s, "audit WHERE action = 'notice.queued'"); n != 2 {
+		t.Errorf("notice audit rows = %d, want 2", n)
 	}
 }
 

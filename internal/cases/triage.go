@@ -40,6 +40,8 @@ const (
 	TriageCheckFailed        = "check_failed"
 	TriageResolvedByOperator = "resolved_by_operator"
 	TriageCaseChanging       = "case_kept_changing"
+	TriageAccessCase         = "access_case"
+	TriageCounted            = "counted_window"
 )
 
 var triageTexts = map[string]string{
@@ -58,6 +60,10 @@ var triageTexts = map[string]string{
 	TriageResolvedByOperator: "An operator resolved the case before the page went out.",
 	TriageCaseChanging: "New windows kept joining the case while Watchman checked it, so Watchman could not confirm " +
 		"every request before a drop.",
+	TriageAccessCase: "The case is about one unexpected read. Receipts can show which job made a read, never why, " +
+		"so the fixed rule never explains it away.",
+	TriageCounted: "A window of this case held more rows than baseline.max_rows, so Watchman counted it in SQL. No checked " +
+		"case stands behind its members, so nothing explains the case away.",
 }
 
 // TriageText returns the fixed text of a triage reason, or "" for an

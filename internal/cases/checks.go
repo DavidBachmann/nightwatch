@@ -58,10 +58,14 @@ func (c SchedulerCheck) Accounted() bool {
 // unless every request of the case is accounted for.
 func (c SchedulerCheck) RuleWouldPage() bool { return !c.Accounted() }
 
-// CaseMembership is the case's requests as Watchman's own events list them:
-// the distinct request refs of the successful reads in every window linked
-// to the incident, the span of those windows, their read count and the
-// incident version.
+// CaseMembership is the case's requests as Watchman's own records list
+// them, with the span of the case's windows, their read count and the
+// incident version. For a case of a built-in rule, Refs are the distinct
+// request refs of the successful reads in every window linked to the
+// incident, as its events list them. For a baseline case, Refs are the
+// distinct request IDs of the case's members, the observations that its
+// windows linked to it, and Reads counts those members. A member without a
+// request ID leaves fewer refs than reads, so the case accounts for nothing.
 type CaseMembership struct {
 	Refs        []string
 	Reads       int
@@ -73,19 +77,48 @@ type CaseMembership struct {
 // CaseRequests returns the membership of an incident, read in one
 // transaction.
 func (s *Store) CaseRequests(ctx context.Context, incidentID int64) (CaseMembership, error) {
-	var m CaseMembership
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return m, fmt.Errorf("begin read: %w", err)
+		return CaseMembership{}, fmt.Errorf("begin read: %w", err)
 	}
 	defer tx.Rollback()
-	if err := tx.QueryRowContext(ctx, `SELECT version FROM incidents WHERE id = ?`, incidentID).Scan(&m.Version); err != nil {
+	return caseRequests(ctx, tx, incidentID)
+}
+
+// caseReads counts the reads of an incident without reading its refs, and
+// says whether it is a baseline case.
+func caseReads(ctx context.Context, q querier, incidentID int64) (reads int, baseline bool, err error) {
+	if err := q.QueryRowContext(ctx, `SELECT baseline_feed IS NOT NULL FROM incidents WHERE id = ?`, incidentID).
+		Scan(&baseline); err != nil {
+		return 0, false, fmt.Errorf("read %s: %w", CaseID(incidentID), err)
+	}
+	query := `SELECT COALESCE(SUM(w.reads), 0) FROM incident_windows iw JOIN windows w ON w.id = iw.window_id
+		WHERE iw.incident_id = ?`
+	if baseline {
+		query = `SELECT COUNT(*) FROM incident_observations WHERE incident_id = ?`
+	}
+	if err := q.QueryRowContext(ctx, query, incidentID).Scan(&reads); err != nil {
+		return 0, false, fmt.Errorf("count the reads of %s: %w", CaseID(incidentID), err)
+	}
+	return reads, baseline, nil
+}
+
+func caseRequests(ctx context.Context, q querier, incidentID int64) (CaseMembership, error) {
+	var (
+		m        CaseMembership
+		baseline bool
+	)
+	if err := q.QueryRowContext(ctx, `SELECT version, baseline_feed IS NOT NULL FROM incidents WHERE id = ?`, incidentID).
+		Scan(&m.Version, &baseline); err != nil {
 		return m, fmt.Errorf("read the version of %s: %w", CaseID(incidentID), err)
+	}
+	if baseline {
+		return baselineRequests(ctx, q, incidentID, m)
 	}
 	type win struct {
 		service, environment, integration, credential, minute string
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT w.service, w.environment, w.integration_ref, w.credential_ref, w.minute_start, w.reads
+	rows, err := q.QueryContext(ctx, `SELECT w.service, w.environment, w.integration_ref, w.credential_ref, w.minute_start, w.reads
 		FROM incident_windows iw JOIN windows w ON w.id = iw.window_id WHERE iw.incident_id = ? ORDER BY w.minute_start`, incidentID)
 	if err != nil {
 		return m, fmt.Errorf("query the windows of %s: %w", CaseID(incidentID), err)
@@ -119,7 +152,7 @@ func (s *Store) CaseRequests(ctx context.Context, incidentID int64) (CaseMembers
 		if end := start.Add(time.Minute); end.After(m.WindowEnd) {
 			m.WindowEnd = end
 		}
-		refs, err := tx.QueryContext(ctx, `SELECT DISTINCT request_ref FROM events
+		refs, err := q.QueryContext(ctx, `SELECT DISTINCT request_ref FROM events
 			WHERE credential_ref = ? AND observed_at >= ? AND observed_at < ? AND service = ? AND environment = ?
 				AND integration_ref = ? AND kind = ? AND outcome = ?`,
 			w.credential, formatTime(start), formatTime(start.Add(time.Minute)), w.service, w.environment, w.integration,
@@ -142,6 +175,43 @@ func (s *Store) CaseRequests(ctx context.Context, incidentID int64) (CaseMembers
 		if err := refs.Err(); err != nil {
 			return m, fmt.Errorf("query case requests: %w", err)
 		}
+	}
+	slices.Sort(m.Refs)
+	return m, nil
+}
+
+// baselineRequests fills m with the members of a baseline case: their
+// distinct request IDs, their count and the span of the case's windows.
+func baselineRequests(ctx context.Context, q querier, incidentID int64, m CaseMembership) (CaseMembership, error) {
+	var start, end sql.NullString
+	if err := q.QueryRowContext(ctx, `SELECT MIN(window_start), MAX(window_end), (SELECT COUNT(*) FROM incident_observations
+		WHERE incident_id = ?1) FROM baseline_findings WHERE incident_id = ?1`, incidentID).Scan(&start, &end, &m.Reads); err != nil {
+		return m, fmt.Errorf("read the windows of %s: %w", CaseID(incidentID), err)
+	}
+	if start.Valid && end.Valid {
+		var err error
+		if m.WindowStart, err = parseTime(start.String); err != nil {
+			return m, err
+		}
+		if m.WindowEnd, err = parseTime(end.String); err != nil {
+			return m, err
+		}
+	}
+	rows, err := q.QueryContext(ctx, `SELECT DISTINCT o.request_id FROM incident_observations io
+		JOIN observations o ON o.id = io.observation_id WHERE io.incident_id = ? AND o.request_id <> ''`, incidentID)
+	if err != nil {
+		return m, fmt.Errorf("query the members of %s: %w", CaseID(incidentID), err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ref string
+		if err := rows.Scan(&ref); err != nil {
+			return m, fmt.Errorf("scan case member: %w", err)
+		}
+		m.Refs = append(m.Refs, ref)
+	}
+	if err := rows.Err(); err != nil {
+		return m, fmt.Errorf("query the members of %s: %w", CaseID(incidentID), err)
 	}
 	slices.Sort(m.Refs)
 	return m, nil

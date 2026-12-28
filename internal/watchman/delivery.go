@@ -64,6 +64,10 @@ func (w *Watchman) send(ctx context.Context, d cases.Delivery) (notify.Receipt, 
 	case cases.KindTest:
 		return w.notifier.Deliver(ctx, d.Key(), notify.Message{Kind: notify.KindTest, DeliveryID: d.ID, Route: d.ApprovedRoute})
 	case cases.KindNotice:
+		if b, ok := d.BaselineNotice(); ok {
+			return w.notifier.Deliver(ctx, d.Key(), notify.Message{Kind: notify.KindNotice, DeliveryID: d.ID,
+				Baseline: &notify.BaselineNotice{Feed: b.Feed, WindowStart: b.WindowStart, WindowEnd: b.WindowEnd, Reason: b.Reason}})
+		}
 		var ids []string
 		if err := json.Unmarshal(d.Payload, &ids); err != nil || len(ids) == 0 {
 			return notify.Receipt{}, fmt.Errorf("read the watch IDs of notice %s: %v", d.Key(), err)

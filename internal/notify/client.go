@@ -61,9 +61,9 @@ type Approval struct {
 // Message is the request body of POST /v1/deliver. It carries only the
 // fields of the fixed message template. A test page sets Kind to KindTest
 // and only DeliveryID; the notifier then sends its own fixed text. A notice
-// sets Kind to KindNotice, DeliveryID and the watch IDs. A page of a watch
-// names the watch's approval, and the notifier sends it only to the
-// approved recipients.
+// sets Kind to KindNotice, DeliveryID and the watch IDs, or Baseline
+// instead of the watch IDs. A page of a watch names the watch's approval,
+// and the notifier sends it only to the approved recipients.
 type Message struct {
 	Kind             string    `json:"kind,omitempty"`
 	DeliveryID       int64     `json:"delivery_id"`
@@ -79,6 +79,18 @@ type Message struct {
 	// counts the rest.
 	WatchIDs    []string `json:"watch_ids,omitempty"`
 	MoreWatches int      `json:"more_watches,omitempty"`
+	// Baseline is the window of a baseline notice.
+	Baseline *BaselineNotice `json:"baseline,omitempty"`
+}
+
+// BaselineNotice says that the baseline of a paired feed may have missed a
+// break in one window. Reason is a fixed code: verify_failed,
+// too_many_rows or too_many_breaks. It holds no case data.
+type BaselineNotice struct {
+	Feed        string    `json:"feed"`
+	WindowStart time.Time `json:"window_start"`
+	WindowEnd   time.Time `json:"window_end"`
+	Reason      string    `json:"reason"`
 }
 
 // Export is the case file of a resolved case for POST /v1/export. The

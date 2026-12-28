@@ -33,7 +33,13 @@
 // instead, and its cases hold those counts. Routes that a later pairing
 // added count from that pairing on, in a snapshot of their own. The window
 // and the move of the feed's cursor commit together, so a restart neither
-// repeats nor skips a window. A baseline case pages nobody and gets no job.
+// repeats nor skips a window. A new baseline case gets the job of its
+// severity, as a case of a built-in rule does: a critical case is
+// investigated under the triage hold, and a moderate case gets a triage. A
+// break that names no credential cannot be investigated, so its case pages
+// at once. A window that may hold a break that no checked case covers sends
+// one notice per window and reason, with the feed, the window and the
+// reason, and no case data.
 //
 // The dispatcher runs each job on the investigator Sprite. For each attempt
 // it registers the signal with the evidence service, mints a case grant,
@@ -47,13 +53,17 @@
 // The first page of a critical case waits under the triage hold, and its
 // job runs at once. Watchman checks the scheduler itself at detection and
 // at the decision: it sends the request refs of the case's reads, from its
-// own events, to the evidence service's request check. It drops the page
-// only when the checked report attributes the activity to an approved job
-// and its own check finds a response receipt and a signed job receipt for
-// every case request, in every window of the case. A drop resolves the case
+// own events, or the request IDs of a baseline case's members, to the
+// evidence service's request check. It drops the page only when the
+// checked report attributes the activity to an approved job and its own
+// check finds a response receipt and a signed job receipt for every case
+// request, in every window of the case. A drop resolves the case
 // as explained. Anything else releases the page at once, and the triage
 // deadline releases it in any case. In rules-only mode the check alone
-// decides, and no Expert runs.
+// decides the held page, and no Expert runs for it. A case about one read
+// is an exception: its page always goes out. The first attempt of a job
+// chooses its recipe and the request that its signal names, and every
+// later attempt reuses them.
 // Every attempt that reaches the investigator then goes to the Tracer,
 // which exports OpenTelemetry spans when tracing is on; see package
 // tracing.

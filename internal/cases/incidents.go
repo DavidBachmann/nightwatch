@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
@@ -14,8 +15,8 @@ import (
 type State string
 
 const (
-	// StateDetected is the state of a watch case and of a baseline case:
-	// detected and waiting for triage. No job runs for it.
+	// StateDetected is the state of a watch case: detected, with no job. A
+	// baseline case that an older Watchman opened stays in it too.
 	StateDetected      State = "detected"
 	StateTriaging      State = "triaging"
 	StateInvestigating State = "investigating"
@@ -97,8 +98,9 @@ func response(sev detect.Severity) (state State, step Step, page bool) {
 }
 
 // symptom is the fixed message text for a signal. It carries no event data.
+// A critical signal starts an investigation, and any other signal a triage.
 func symptom(s detect.Signal) string {
-	if s == detect.ReadSurge {
+	if s.Severity() == detect.Critical {
 		return signalText(s) + " Investigation is running."
 	}
 	return signalText(s) + " Triage is running."
@@ -106,8 +108,19 @@ func symptom(s detect.Signal) string {
 
 // signalText is the fixed sentence that says what a signal saw.
 func signalText(s detect.Signal) string {
-	if s == detect.ReadSurge {
+	switch s {
+	case detect.ReadSurge:
 		return "An integration exceeded its normal read volume."
+	case detect.BaselineVolumeSurge:
+		return "A paired feed exceeded the volume of its own history."
+	case detect.BaselineNewOperation:
+		return "A paired feed served an operation that its history does not show."
+	case detect.BaselineNewCaller, detect.BaselineCallerChange:
+		return "A paired feed served a caller that its history does not show on this operation."
+	}
+	// Another baseline signal gets the sentence that fits every break.
+	if strings.HasPrefix(string(s), "baseline_") {
+		return "A paired feed broke the baseline of its own history."
 	}
 	return "An integration showed unusual activity."
 }

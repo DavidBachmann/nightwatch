@@ -171,8 +171,10 @@ func (w *Watchman) recordRuleCheck(ctx context.Context, c cases.JobClaim) {
 // accounts for every request of the case. Until then it checks again at the
 // recheck interval, and at the deadline it releases the page. det is the
 // check that this attempt made at detection, or nil. A drop whose check saw
-// an older version of the case checks again at once.
-func (w *Watchman) decideByRule(ctx context.Context, c cases.JobClaim, det *cases.SchedulerCheck) {
+// an older version of the case checks again at once. A case about one read
+// (access) releases its page at once: receipts can show which job made the
+// read, never why, so the fixed rule never drops that page.
+func (w *Watchman) decideByRule(ctx context.Context, c cases.JobClaim, det *cases.SchedulerCheck, access bool) {
 	var check cases.SchedulerCheck
 	if det != nil {
 		check = *det
@@ -185,6 +187,11 @@ func (w *Watchman) decideByRule(ctx context.Context, c cases.JobClaim, det *case
 	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID}
 	var err error
 	switch {
+	case access:
+		d := cases.PageDecision{Reason: cases.TriageAccessCase}
+		if err = w.store.FinishRuleJob(ctx, c, d, check, cases.StateNeedsHuman, now); err == nil {
+			w.log.Warn("rules only: the case is about one read, so its page goes out", attrs...)
+		}
 	case check.Accounted() && check.EvidenceID != "":
 		d := cases.PageDecision{Drop: true, Reason: cases.TriageRuleExplained, Evidence: []string{check.EvidenceID},
 			Version: check.Version}

@@ -225,7 +225,7 @@ func jobRecords(ctx context.Context, q querier, incidentID int64) ([]JobRecord, 
 	rows, err := q.QueryContext(ctx, `
 		SELECT j.id, j.incident_id, j.step, j.status, j.created_at, j.attempts, j.last_error,
 			j.signal_reads, j.signal_regions, j.signal_expected_requests, j.signal_expected_regions, i.signal,
-			w.service, w.environment, w.integration_ref, w.credential_ref, w.minute_start,
+			`+jobSignalSQL+`,
 			r.attempt, r.status, r.report, r.triage, r.trace, r.usage, r.displayed_report, r.verification, r.problems,
 			r.confidence, r.confidence_reasons, r.received_at
 		FROM jobs j
@@ -245,6 +245,8 @@ func jobRecords(ctx context.Context, q querier, incidentID int64) ([]JobRecord, 
 			step, status, created, signal           string
 			service, env, integration, credential   sql.NullString
 			minute                                  sql.NullString
+			windowSeconds                           int64
+			operation                               string
 			attempt                                 sql.NullInt64
 			resStatus, rep, tri, trace, usage, disp sql.NullString
 			verification, problems, received        sql.NullString
@@ -253,8 +255,8 @@ func jobRecords(ctx context.Context, q querier, incidentID int64) ([]JobRecord, 
 		)
 		if err := rows.Scan(&j.ID, &j.IncidentID, &step, &status, &created, &j.Attempts, &j.LastError,
 			&reads, &regions, &expReqs, &expRegions, &signal, &service, &env, &integration, &credential, &minute,
-			&attempt, &resStatus, &rep, &tri, &trace, &usage, &disp, &verification, &problems, &confidence, &reasons,
-			&received); err != nil {
+			&windowSeconds, &operation, &attempt, &resStatus, &rep, &tri, &trace, &usage, &disp, &verification, &problems,
+			&confidence, &reasons, &received); err != nil {
 			return nil, fmt.Errorf("scan job: %w", err)
 		}
 		j.Step, j.Status = Step(step), JobStatus(status)
@@ -271,6 +273,8 @@ func jobRecords(ctx context.Context, q querier, incidentID int64) ([]JobRecord, 
 				Key: detect.CredentialKey{Service: service.String, Environment: env.String,
 					IntegrationRef: integration.String, CredentialRef: credential.String},
 				WindowStart:      start,
+				Window:           time.Duration(windowSeconds) * time.Second,
+				Operation:        operation,
 				Reads:            reads,
 				Regions:          regions,
 				ExpectedRequests: expReqs,

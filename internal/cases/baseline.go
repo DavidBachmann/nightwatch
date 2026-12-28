@@ -500,6 +500,11 @@ type BaselineBreak struct {
 	CaseJSON json.RawMessage
 	CaseText string
 	Counted  bool
+	// Observed and Expected are the counts that the job of a new case
+	// freezes, from the same case: the break's successful completions in
+	// the window, and the median of its ordinary prior windows, or 0 while
+	// that median is unknown.
+	Observed, Expected int
 }
 
 // BaselineSelect selects the members of a break in SQL, so a window too
@@ -561,14 +566,18 @@ type BaselineResult struct {
 	Opened   bool
 	// Added counts the members that the case did not hold yet.
 	Added int
+	// PageQueued says that a new case queued its first page, held for
+	// triage or not.
+	PageQueued bool
 }
 
 // RecordBaselineWindow records one evaluated window and moves the feed's
 // cursor past it, in one transaction, so a restart neither repeats nor
 // skips a window. Each break opens a baseline case or adds its members and
-// its case to the open case of the same break. A baseline case is detected
-// and waits for triage: it gets no job and no page. The results follow the
-// order of the breaks.
+// its case to the open case of the same break. A new case gets its job and
+// its first page as startBaselineCase says. A window with a Reason queues
+// one notice for the window and the reason. The results follow the order
+// of the breaks.
 func (s *Store) RecordBaselineWindow(ctx context.Context, w BaselineWindow, now time.Time) ([]BaselineResult, error) {
 	var results []BaselineResult
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -603,7 +612,10 @@ func (s *Store) RecordBaselineWindow(ctx context.Context, w BaselineWindow, now 
 			}
 			results = append(results, res)
 		}
-		return nil
+		if w.Reason == "" {
+			return nil
+		}
+		return s.queueBaselineNotice(ctx, tx, w, now)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("record the baseline window of %s: %w", w.Feed, err)
@@ -647,10 +659,14 @@ func (s *Store) recordBaselineBreak(ctx context.Context, tx *sql.Tx, w BaselineW
 			return res, fmt.Errorf("allocate incident number: %w", err)
 		}
 		inc.ID, res.Opened = max(next, s.opts.CaseIDStart), true
+		state, _, _ := response(b.Severity)
+		if b.CredentialRef == "" {
+			state = StateNeedsHuman
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO incidents (id, service, environment, integration_ref, credential_ref,
 			signal, severity, state, first_seen, last_seen, opened_at, updated_at, baseline_feed, operation, no_credential)
 			VALUES (?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			inc.ID, b.Service, b.Environment, b.CredentialRef, b.Signal, b.Severity, StateDetected,
+			inc.ID, b.Service, b.Environment, b.CredentialRef, b.Signal, b.Severity, state,
 			formatTime(b.First), formatTime(b.Last), formatTime(now), formatTime(now), w.Feed, b.Operation,
 			b.NoCredential); err != nil {
 			return res, fmt.Errorf("insert baseline case: %w", err)
@@ -708,14 +724,103 @@ func (s *Store) recordBaselineBreak(ctx context.Context, tx *sql.Tx, w BaselineW
 	if res.Incident, err = incidentByID(ctx, tx, inc.ID); err != nil {
 		return res, err
 	}
-	if !res.Opened {
-		if err := appendAudit(ctx, tx, now, AuditIncidentUpdated, res.Incident.CaseID(),
-			fmt.Sprintf("window from %s added %d members, %d in total, version %d", formatTime(w.Start), res.Added,
-				res.Incident.BaselineMembers, res.Incident.Version)); err != nil {
-			return res, err
-		}
+	if res.Opened {
+		res.PageQueued, err = s.startBaselineCase(ctx, tx, res.Incident, w, b, now)
+		return res, err
 	}
-	return res, nil
+	return res, appendAudit(ctx, tx, now, AuditIncidentUpdated, res.Incident.CaseID(),
+		fmt.Sprintf("window from %s added %d members, %d in total, version %d", formatTime(w.Start), res.Added,
+			res.Incident.BaselineMembers, res.Incident.Version))
+}
+
+// noCredentialSymptom follows the signal's sentence on the first page of a
+// baseline case whose break names no credential.
+const noCredentialSymptom = "No single credential made these requests, so no investigation runs. Human review needed."
+
+// startBaselineCase queues the work of a new baseline case, as recordFiring
+// does for a built-in rule. A critical case gets an investigation and its
+// first page under the triage hold, and a moderate case gets a triage. The
+// job freezes the window, the operation and the counts of the break. Every
+// evidence check is scoped to one credential, so a break that names none
+// cannot be investigated: its case needs a person, and its first page goes
+// out at once. It reports whether it queued a page.
+func (s *Store) startBaselineCase(ctx context.Context, tx *sql.Tx, inc Incident, w BaselineWindow, b BaselineBreak,
+	now time.Time) (bool, error) {
+	page := queuedDelivery{kind: KindPage, destination: s.opts.Destination, severity: inc.Severity, symptom: symptom(b.Signal),
+		observedAt: w.End}
+	if inc.Fingerprint.Key.CredentialRef == "" {
+		if err := appendAudit(ctx, tx, now, AuditIncidentState, inc.CaseID(),
+			"needs_human: the break names no credential, so no investigation runs"); err != nil {
+			return false, err
+		}
+		page.symptom = signalText(b.Signal) + " " + noCredentialSymptom
+		return true, s.queueDelivery(ctx, tx, inc, page, now)
+	}
+	_, step, critical := response(inc.Severity)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO jobs (incident_id, step, created_at, updated_at, signal_reads,
+		signal_expected_requests, signal_window_start, signal_window_seconds, signal_operation)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		inc.ID, step, formatTime(now), formatTime(now), b.Observed, b.Expected, formatTime(w.Start),
+		int64(w.End.Sub(w.Start)/time.Second), b.Operation); err != nil {
+		return false, fmt.Errorf("insert job: %w", err)
+	}
+	if err := appendAudit(ctx, tx, now, AuditJobQueued, inc.CaseID(), string(step)); err != nil {
+		return false, err
+	}
+	if !critical {
+		return false, nil
+	}
+	return true, s.queueTriagePage(ctx, tx, inc, page, now)
+}
+
+// BaselineNotice is the payload of a notice about a baseline window that
+// may hold a break that no checked case covers: the feed, the window and
+// the reason, which is BaselineVerifyFailed, BaselineTooManyRows or
+// BaselineTooManyBreaks. It holds no case data.
+type BaselineNotice struct {
+	Feed        string    `json:"feed"`
+	WindowStart time.Time `json:"window_start"`
+	WindowEnd   time.Time `json:"window_end"`
+	Reason      string    `json:"reason"`
+}
+
+// BaselineNotice returns the payload of a baseline notice. ok is false for
+// any other delivery, such as a notice whose payload lists watch IDs.
+func (d Delivery) BaselineNotice() (n BaselineNotice, ok bool) {
+	if d.Kind != KindNotice || json.Unmarshal(d.Payload, &n) != nil || n.Feed == "" {
+		return BaselineNotice{}, false
+	}
+	return n, true
+}
+
+// queueBaselineNotice queues the notice of a window with a reason, once per
+// feed, window and reason.
+func (s *Store) queueBaselineNotice(ctx context.Context, tx *sql.Tx, w BaselineWindow, now time.Time) error {
+	n := BaselineNotice{Feed: w.Feed, WindowStart: w.Start.UTC(), WindowEnd: w.End.UTC(), Reason: w.Reason}
+	payload, err := json.Marshal(n)
+	if err != nil {
+		return err
+	}
+	key := "baseline/" + w.Feed + "/" + formatTime(w.Start) + "/" + w.Reason
+	symptom := fmt.Sprintf("Notice: the baseline of feed %s could not check the window from %s: %s.", w.Feed,
+		formatTime(w.Start), w.Reason)
+	r, err := tx.ExecContext(ctx, `INSERT INTO deliveries (incident_id, update_no, kind, destination, severity, symptom,
+			observed_at, case_link, next_try, created_at, updated_at, payload, notice_key)
+		VALUES (NULL, 1, 'notice', ?, '', ?, ?, '', ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+		s.opts.Destination, symptom, formatTime(w.End), formatTime(now), formatTime(now), formatTime(now), payload, key)
+	if err != nil {
+		return fmt.Errorf("insert baseline notice: %w", err)
+	}
+	if added, err := r.RowsAffected(); err != nil || added == 0 {
+		return err
+	}
+	id, err := r.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("insert baseline notice: %w", err)
+	}
+	d := Delivery{ID: id, InstallationID: s.installationID, Kind: KindNotice, Destination: s.opts.Destination}
+	return appendAudit(ctx, tx, now, AuditNoticeQueued, d.Key(), fmt.Sprintf("pending: the baseline window of feed %s from %s, %s",
+		w.Feed, formatTime(w.Start), w.Reason))
 }
 
 // BaselineFinding is one window that a baseline case holds.

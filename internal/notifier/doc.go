@@ -33,7 +33,9 @@
 // the service at start.
 //
 // A notice is fixed text with the IDs of the watches that need a new test
-// page and the two commands that recover them. It holds no case data.
+// page and the two commands that recover them. A baseline notice is a
+// second fixed text with a feed name, a window and a fixed reason: the
+// baseline may have missed a break in that window. Neither holds case data.
 //
 // A repeated Idempotency-Key returns the first receipt for 24 hours, and a
 // request nonce passes once. The Sprite restarts the service on every wake,

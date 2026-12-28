@@ -19,7 +19,9 @@ type settled struct{ held, dropped bool }
 // settleHeldPage applies d to the page of the incident that waits under the
 // triage hold, if there is one. A drop ends the page: it never goes out. A
 // drop also needs the incident to keep the version that the check saw;
-// otherwise settleHeldPage returns ErrCaseChanged. A release lets the page
+// otherwise settleHeldPage returns ErrCaseChanged. A baseline case with a
+// window that Watchman counted in SQL is never dropped: its page is
+// released with TriageCounted instead. A release lets the page
 // go out at once. When symptom is not empty, the released page carries it
 // after the fixed sentence of the signal, so one email says what happened
 // and what Watchman found. A held page has never had an attempt, so the new
@@ -39,22 +41,33 @@ func (s *Store) settleHeldPage(ctx context.Context, tx *sql.Tx, incidentID int64
 		reason = TriageNotExplained
 	}
 	if d.Drop {
-		var version int
-		if err := tx.QueryRowContext(ctx, `SELECT version FROM incidents WHERE id = ?`, incidentID).Scan(&version); err != nil {
+		var (
+			version int
+			counted bool
+		)
+		if err := tx.QueryRowContext(ctx, `SELECT version, EXISTS (SELECT 1 FROM baseline_findings f
+			WHERE f.incident_id = incidents.id AND f.counted = 1) FROM incidents WHERE id = ?`, incidentID).
+			Scan(&version, &counted); err != nil {
 			return settled{}, fmt.Errorf("read the version of %s: %w", CaseID(incidentID), err)
 		}
 		if version != d.Version {
 			return settled{}, ErrCaseChanged
 		}
-		if reason != TriageRuleExplained {
-			reason = TriageExplained
-		}
-		for _, p := range held {
-			if err := dropHeldPage(ctx, tx, p, reason, DroppedPageError, d.Evidence, now); err != nil {
-				return settled{}, err
+		if counted {
+			// No checked case stands behind the members of a counted window,
+			// so nothing may explain the case away.
+			reason = TriageCounted
+		} else {
+			if reason != TriageRuleExplained {
+				reason = TriageExplained
 			}
+			for _, p := range held {
+				if err := dropHeldPage(ctx, tx, p, reason, DroppedPageError, d.Evidence, now); err != nil {
+					return settled{}, err
+				}
+			}
+			return settled{held: true, dropped: true}, nil
 		}
-		return settled{held: true, dropped: true}, nil
 	}
 	for _, p := range held {
 		text := p.Symptom
@@ -161,8 +174,11 @@ func (s *Store) FinishRuleJob(ctx context.Context, c JobClaim, d PageDecision, c
 }
 
 func ruleDecisionText(d PageDecision) string {
-	if d.Drop {
+	switch {
+	case d.Drop:
 		return "the fixed rule found every case request accounted for, and no model ran"
+	case d.Reason == TriageAccessCase:
+		return "the case is about one unexpected read, which the fixed rule never explains away, and no model ran"
 	}
 	return "the fixed rule could not account for every case request before the deadline, and no model ran"
 }

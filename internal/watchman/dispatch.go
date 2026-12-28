@@ -73,16 +73,49 @@ func grantTools(recipe string) []string {
 		report.ToolMatchJobs, report.ToolSummarizeExposure, report.ToolCheckAdvisory}
 }
 
-// jobRecipe picks the role and the recipe of a job. A case that names
-// exactly one request gets the access investigation, whatever its step.
-func jobRecipe(step cases.Step, sig client.Signal) (role, recipe string) {
+// jobRecipe picks the recipe of a job. A case that names exactly one
+// request gets the access investigation, whatever its step.
+func jobRecipe(step cases.Step, namesRequest bool) string {
 	switch {
-	case sig.RequestRef != "":
-		return investigator.RoleExpert, investigator.RecipeAccess
+	case namesRequest:
+		return investigator.RecipeAccess
 	case step == cases.StepTriage:
-		return investigator.RoleGuard, investigator.RecipeTriage
+		return investigator.RecipeTriage
 	}
-	return investigator.RoleExpert, investigator.RecipeActivity
+	return investigator.RecipeActivity
+}
+
+// recipeRole is the role that runs a recipe: the Guard runs the triage,
+// and the Expert every investigation.
+func recipeRole(recipe string) string {
+	if recipe == investigator.RecipeTriage {
+		return investigator.RoleGuard
+	}
+	return investigator.RoleExpert
+}
+
+// chooseRecipe returns the job's recipe and the request that its signal
+// names. The first attempt chooses them from the case as it is then and
+// freezes them on the job. Every later attempt reuses them, so a read that
+// joins the case between two attempts changes neither the recipe nor the
+// signal that Watchman registers, which the evidence service would refuse
+// for a window that it holds already.
+func (w *Watchman) chooseRecipe(ctx context.Context, c cases.JobClaim) (string, cases.CaseSubject, error) {
+	if c.Recipe != "" {
+		return c.Recipe, c.Subject, nil
+	}
+	subject, ok, err := w.store.CaseSubject(ctx, c.IncidentID)
+	if err != nil {
+		return "", cases.CaseSubject{}, fmt.Errorf("read the case's request: %w", err)
+	}
+	if !ok {
+		subject = cases.CaseSubject{}
+	}
+	recipe := jobRecipe(c.Step, subject.RequestRef != "")
+	if err := w.store.FreezeJobRecipe(ctx, c, recipe, subject, w.clock.Now()); err != nil {
+		return "", cases.CaseSubject{}, err
+	}
+	return recipe, subject, nil
 }
 
 // dispatchDue claims due jobs while a job slot is free and runs each in its
@@ -117,17 +150,16 @@ func (w *Watchman) dispatchDue(ctx context.Context) {
 // itself, and records the outcome.
 func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 	w.log.Info("job claimed", "case_id", c.CaseID(), "job_id", c.ID, "step", c.Step, "attempt", c.Attempt)
-	sig := jobSignal(c)
-	// A case with exactly one read that names its operation names that
-	// request in its signal, so the evidence service links only it.
-	subject, ok, err := w.store.CaseSubject(ctx, c.IncidentID)
-	if err != nil {
-		w.jobFailed(ctx, c, fmt.Errorf("read the case's request: %w", err))
+	recipe, subject, err := w.chooseRecipe(ctx, c)
+	switch {
+	case errors.Is(err, cases.ErrStaleFence):
+		w.log.Warn("job not sent: a later claim owns the job or it has finished", "case_id", c.CaseID(), "job_id", c.ID)
+		return
+	case err != nil:
+		w.jobFailed(ctx, c, err)
 		return
 	}
-	if ok {
-		sig.RequestRef, sig.Operation = subject.RequestRef, subject.Operation
-	}
+	sig := jobSignal(c, subject)
 
 	evidenceID, err := w.evidence.Signal(ctx, c.CaseID(), sig)
 	if err != nil {
@@ -136,10 +168,10 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 	}
 	det := w.checkAtDetection(ctx, c)
 	if w.rulesOnly && c.Step == cases.StepInvestigate {
-		w.decideByRule(ctx, c, det)
+		w.decideByRule(ctx, c, det, recipe == investigator.RecipeAccess)
 		return
 	}
-	job, err := w.newJob(c, sig, evidenceID)
+	job, err := w.newJob(c, sig, evidenceID, recipe)
 	if err != nil {
 		w.jobFailed(ctx, c, err)
 		return
@@ -250,10 +282,17 @@ func runFailure(ctx context.Context, err error) string {
 	return tracing.FailureNoResult
 }
 
-// jobSignal returns the signal that the job froze when it was queued, so
-// every attempt registers the same one.
-func jobSignal(c cases.JobClaim) client.Signal {
+// jobSignal returns the signal of a job: the window and the counts that the
+// job froze when it was queued, and the request that its first attempt
+// chose. So every attempt registers the same signal. A case about one
+// request names it, so the evidence service links only that request. A
+// baseline case names the operation of its break.
+func jobSignal(c cases.JobClaim, subject cases.CaseSubject) client.Signal {
 	s := c.Signal
+	operation := s.Operation
+	if subject.RequestRef != "" {
+		operation = subject.Operation
+	}
 	return client.Signal{
 		Code:             string(s.Signal),
 		Service:          s.Key.Service,
@@ -266,6 +305,8 @@ func jobSignal(c cases.JobClaim) client.Signal {
 		ExpectedRequests: s.ExpectedRequests,
 		RegionsObserved:  s.Regions,
 		RegionsExpected:  s.ExpectedRegions,
+		RequestRef:       subject.RequestRef,
+		Operation:        operation,
 	}
 }
 
@@ -284,12 +325,11 @@ func factsSignal(s client.Signal, evidenceID string) report.Signal {
 
 // newJob mints a fresh grant for this attempt and builds the request body.
 // The job ID stays the same across attempts.
-func (w *Watchman) newJob(c cases.JobClaim, sig client.Signal, evidenceID string) (investigator.Job, error) {
+func (w *Watchman) newJob(c cases.JobClaim, sig client.Signal, evidenceID, recipe string) (investigator.Job, error) {
 	jti, err := newJTI()
 	if err != nil {
 		return investigator.Job{}, err
 	}
-	role, recipe := jobRecipe(c.Step, sig)
 	token, err := grant.Mint(w.grantKey, grant.Claims{
 		CaseID:      c.CaseID(),
 		Role:        grantRole,
@@ -305,7 +345,7 @@ func (w *Watchman) newJob(c cases.JobClaim, sig client.Signal, evidenceID string
 	return investigator.Job{
 		JobID:  c.Key(),
 		CaseID: c.CaseID(),
-		Role:   role,
+		Role:   recipeRole(recipe),
 		Recipe: recipe,
 		Signal: investigator.Signal{
 			Code:             sig.Code,

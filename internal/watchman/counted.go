@@ -74,11 +74,13 @@ func countedBreak(f config.Feed, sc cases.BaselineScope, win inquiry.Interval, b
 		}
 		c.Windows = append(c.Windows, cw)
 	}
+	br.Observed = int(c.Windows[0].Successful)
 	if l.Kind == inquiry.HeadlineVolumeSurge {
 		ordinary, median, threshold, learning := inquiry.CountedSurge(g.windows, b.surge, l)
 		c.Surge = &countedSurgeRow{Ordinary: ordinary, Threshold: threshold, Factor: b.surge.Factor, Floor: b.surge.Floor}
 		if !learning {
 			c.Surge.Median = &median
+			br.Expected = int(median)
 		}
 	}
 	var err error

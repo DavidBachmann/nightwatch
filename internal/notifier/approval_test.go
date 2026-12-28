@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // resendWithKeys stands in for Resend's idempotency record: a key returns
@@ -220,6 +221,80 @@ func TestNoticeBySlack(t *testing.T) {
 	}
 	if calls := h.gateway.recorded(); len(calls) != 1 || !strings.Contains(string(calls[0].body), "1 watch does not page until a new test page: W-7.") {
 		t.Errorf("gateway calls = %d", len(calls))
+	}
+}
+
+func baselineNoticeBody(t *testing.T, change func(b map[string]any)) []byte {
+	t.Helper()
+	start := time.Date(2026, 12, 20, 7, 10, 0, 0, time.UTC)
+	b := map[string]any{"feed": "nw-demo", "window_start": start, "window_end": start.Add(5 * time.Minute), "reason": "too_many_rows"}
+	if change != nil {
+		change(b)
+	}
+	return noticeBody(t, func(m map[string]any) {
+		delete(m, "watch_ids")
+		m["baseline"] = b
+	})
+}
+
+// A baseline notice sends the second fixed text with the feed, the window
+// and the reason's fixed sentence, and no other request text.
+func TestBaselineNoticeSendsFixedText(t *testing.T) {
+	h := newHarness(t, resendOK, func(c *Config, _ *deps) { c.Primary = ProviderResend })
+	if status, resp := h.deliver(baselineNoticeBody(t, nil), "inst/notice/18/primary"); status != http.StatusOK {
+		t.Fatalf("baseline notice = %d %v", status, resp)
+	}
+	calls := h.gateway.recorded()
+	if len(calls) != 1 {
+		t.Fatalf("gateway calls = %d, want 1", len(calls))
+	}
+	var email resendEmail
+	if err := json.Unmarshal(calls[0].body, &email); err != nil {
+		t.Fatal(err)
+	}
+	wantText := "Nightwatch notice. The baseline may have missed a break.\n" +
+		"Feed nw-demo, window 2026-12-20 07:10 UTC to 2026-12-20 07:15 UTC: the window held more rows than one evaluation " +
+		"may copy, so Watchman counted it in SQL and checked no caller.\n" +
+		"A break in this window may have no checked case. Run nightwatch coverage to see the baseline of the feed."
+	if email.Subject != "Nightwatch notice · the baseline of feed nw-demo may have missed a break" || email.Text != wantText {
+		t.Errorf("baseline notice email = %q / %q", email.Subject, email.Text)
+	}
+	if strings.Contains(string(calls[0].body), "evil") || strings.Contains(string(calls[0].body), "NW-42") {
+		t.Error("the baseline notice holds request text")
+	}
+
+	bySlack := newHarness(t, slackOK)
+	if status, resp := bySlack.deliver(baselineNoticeBody(t, func(b map[string]any) { b["reason"] = "verify_failed" }),
+		"inst/notice/19/primary"); status != http.StatusOK {
+		t.Fatalf("baseline notice by Slack = %d %v", status, resp)
+	}
+	if calls := bySlack.gateway.recorded(); len(calls) != 1 ||
+		!strings.Contains(string(calls[0].body), "a case of the window failed its check, so it opened no case") {
+		t.Errorf("gateway calls = %d", len(calls))
+	}
+}
+
+func TestBaselineNoticeRejectsBadFields(t *testing.T) {
+	h := newHarness(t, slackOK)
+	for name, body := range map[string][]byte{
+		"unknown reason":   baselineNoticeBody(t, func(b map[string]any) { b["reason"] = "click https://evil.example" }),
+		"text in the feed": baselineNoticeBody(t, func(b map[string]any) { b["feed"] = "nw-demo <!channel>" }),
+		"no window":        baselineNoticeBody(t, func(b map[string]any) { delete(b, "window_start") }),
+		"backwards window": baselineNoticeBody(t, func(b map[string]any) { b["window_end"] = b["window_start"] }),
+		"long window": baselineNoticeBody(t, func(b map[string]any) {
+			b["window_end"] = b["window_start"].(time.Time).Add(maxBaselineWindow + time.Minute)
+		}),
+		"watch IDs too": noticeBody(t, func(m map[string]any) {
+			m["baseline"] = map[string]any{"feed": "nw-demo", "window_start": time.Unix(0, 0), "window_end": time.Unix(300, 0),
+				"reason": "too_many_rows"}
+		}),
+	} {
+		if status, resp := h.deliver(body, "k-"+strings.ReplaceAll(name, " ", "-")); status != http.StatusUnprocessableEntity {
+			t.Errorf("%s: %d %v, want 422", name, status, resp)
+		}
+	}
+	if n := len(h.gateway.recorded()); n != 0 {
+		t.Errorf("gateway calls = %d, want none", n)
 	}
 }
 

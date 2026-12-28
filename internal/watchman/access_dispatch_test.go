@@ -9,7 +9,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
-	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
@@ -18,20 +17,19 @@ import (
 // request gets the access recipe in either step, with the access tools in
 // its grant, and that every other case keeps its recipe.
 func TestJobRecipeFollowsTheCaseRequest(t *testing.T) {
-	named := client.Signal{RequestRef: "req-guest-2", Operation: "GET /v1/guests/{id}"}
 	for _, c := range []struct {
 		step         cases.Step
-		sig          client.Signal
+		named        bool
 		role, recipe string
 	}{
-		{cases.StepInvestigate, named, investigator.RoleExpert, investigator.RecipeAccess},
-		{cases.StepTriage, named, investigator.RoleExpert, investigator.RecipeAccess},
-		{cases.StepInvestigate, client.Signal{}, investigator.RoleExpert, investigator.RecipeActivity},
-		{cases.StepTriage, client.Signal{}, investigator.RoleGuard, investigator.RecipeTriage},
+		{cases.StepInvestigate, true, investigator.RoleExpert, investigator.RecipeAccess},
+		{cases.StepTriage, true, investigator.RoleExpert, investigator.RecipeAccess},
+		{cases.StepInvestigate, false, investigator.RoleExpert, investigator.RecipeActivity},
+		{cases.StepTriage, false, investigator.RoleGuard, investigator.RecipeTriage},
 	} {
-		role, recipe := jobRecipe(c.step, c.sig)
-		if role != c.role || recipe != c.recipe {
-			t.Errorf("jobRecipe(%s, request %q) = %s %s, want %s %s", c.step, c.sig.RequestRef, role, recipe, c.role, c.recipe)
+		recipe := jobRecipe(c.step, c.named)
+		if role := recipeRole(recipe); role != c.role || recipe != c.recipe {
+			t.Errorf("jobRecipe(%s, names a request %v) = %s %s, want %s %s", c.step, c.named, role, recipe, c.role, c.recipe)
 		}
 	}
 	if got := grantTools(investigator.RecipeAccess); !slices.Equal(got,

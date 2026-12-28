@@ -391,8 +391,8 @@ type signalJSON struct {
 	RegionsObserved  int       `json:"regions_observed"`
 	RegionsExpected  int       `json:"regions_expected"`
 	// RequestRef and Operation name the one request that the signal is
-	// about. They are optional and private: no strict projection holds
-	// them.
+	// about. Operation alone names the operation of a baseline break. Both
+	// are optional and private: no strict projection holds them.
 	RequestRef string `json:"request_ref"`
 	Operation  string `json:"operation"`
 }
@@ -419,9 +419,11 @@ type signalStrict struct {
 }
 
 type signalOperator struct {
-	Signal     json.RawMessage `json:"signal"`
-	Subject    *signalSubject  `json:"subject,omitempty"`
-	ReceivedAt time.Time       `json:"received_at"`
+	Signal  json.RawMessage `json:"signal"`
+	Subject *signalSubject  `json:"subject,omitempty"`
+	// Operation is the operation of a signal that names no request.
+	Operation  string    `json:"operation,omitempty"`
+	ReceivedAt time.Time `json:"received_at"`
 }
 
 func (sg signalJSON) validate(now time.Time) error {
@@ -439,8 +441,8 @@ func (sg signalJSON) validate(now time.Time) error {
 	if err := errors.Join(checkField("request_ref", sg.RequestRef, false), checkField("operation", sg.Operation, false)); err != nil {
 		return err
 	}
-	if (sg.RequestRef == "") != (sg.Operation == "") {
-		return errors.New("request_ref and operation must come together")
+	if sg.RequestRef != "" && sg.Operation == "" {
+		return errors.New("request_ref needs operation")
 	}
 	if sg.WindowStart.IsZero() {
 		return errors.New(`missing field "window_start"`)
@@ -503,6 +505,8 @@ func (s *service) handleSignal(w http.ResponseWriter, r *http.Request, caller st
 	op := signalOperator{Signal: strictJSON, ReceivedAt: now}
 	if sg.RequestRef != "" {
 		op.Subject = &signalSubject{RequestRef: sg.RequestRef, Operation: sg.Operation}
+	} else {
+		op.Operation = sg.Operation
 	}
 	operatorJSON, err := json.Marshal(op)
 	if err != nil {

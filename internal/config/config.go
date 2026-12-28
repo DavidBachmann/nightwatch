@@ -205,7 +205,10 @@ type Notifier struct {
 	// TriageMode says who decides a page under the triage hold: "agent",
 	// the default, where Watchman checks the investigator's answer, or
 	// "rules_only", where Watchman's own scheduler check alone decides and
-	// no Expert runs. Rules-only is the baseline that the agent is
+	// no Expert runs for a critical case. In rules-only mode the page of a
+	// case about one read always goes out, and a moderate case still gets
+	// its triage: the Guard, or the Expert with the access recipe when the
+	// case has one read. Rules-only is the baseline that the agent is
 	// compared with.
 	TriageMode string `json:"triage_mode"`
 }

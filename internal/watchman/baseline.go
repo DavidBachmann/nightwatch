@@ -156,7 +156,7 @@ func (w *Watchman) evaluateBaselineWindow(ctx context.Context, f config.Feed, p 
 		attrs := []any{
 			"case_id", res.Incident.CaseID(), "feed", f.Name, "signal", br.Signal, "severity", br.Severity,
 			"window_start", win.From, "members", res.Incident.BaselineMembers, "added", res.Added, "counted", br.Counted,
-			"page_queued", false,
+			"page_queued", res.PageQueued,
 		}
 		if res.Opened {
 			w.log.Warn("baseline case opened", attrs...)
@@ -557,7 +557,27 @@ func baselineBreak(ctx context.Context, store *inquiry.Store, c *inquiry.Case, l
 	if br.CaseText, err = c.Text(); err != nil {
 		return br, err
 	}
+	br.Observed, br.Expected = signalCounts(c)
 	return br, nil
+}
+
+// signalCounts reads the counts of a break's job from its checked case: the
+// headline subset's successful completions in the case window, and the
+// median of its ordinary prior windows. Only a surge has that median, and
+// only once its baseline stops learning; otherwise expected is 0.
+func signalCounts(c *inquiry.Case) (observed, expected int) {
+	for _, f := range c.Facts {
+		if f.Subset != c.Headline.Subset || f.Value == nil {
+			continue
+		}
+		switch {
+		case f.Metric == inquiry.MetricSuccessful && f.Window.From.Equal(c.Window.From) && f.Window.To.Equal(c.Window.To):
+			observed = int(*f.Value)
+		case f.Metric == inquiry.MetricPriorMedian:
+			expected = int(*f.Value)
+		}
+	}
+	return observed, expected
 }
 
 // newBreak is the key of a lead's break: its signal, severity and subset.

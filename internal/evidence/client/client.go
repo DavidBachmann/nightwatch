@@ -181,8 +181,9 @@ type Signal struct {
 	RegionsObserved  int       `json:"regions_observed"`
 	RegionsExpected  int       `json:"regions_expected"`
 	// RequestRef and Operation name the one request that the signal is
-	// about, such as an unexpected read. They are private: only the operator
-	// projection holds them, and link_request links only this request.
+	// about, such as an unexpected read. Operation alone names the operation
+	// of a baseline break. They are private: only the operator projection
+	// holds them, and link_request links only the request of RequestRef.
 	RequestRef string `json:"request_ref,omitempty"`
 	Operation  string `json:"operation,omitempty"`
 }

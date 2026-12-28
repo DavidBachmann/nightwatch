@@ -126,7 +126,7 @@ func writeBaselineCases(w io.Writer, list []watchman.IncidentSummary) error {
 			b.WindowStart.UTC().Format("2006-01-02 15:04"), b.WindowEnd.UTC().Format("15:04"), b.Period, b.Windows, b.Members)
 	}
 	if header {
-		fmt.Fprintln(tw, "\nnightwatch inspect CASE shows the checked facts of a baseline case. No baseline case pages anyone yet.")
+		fmt.Fprintln(tw, "\nnightwatch inspect CASE shows the checked facts of a baseline case.")
 	}
 	return tw.Flush()
 }
