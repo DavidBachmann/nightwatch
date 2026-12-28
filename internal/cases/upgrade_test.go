@@ -282,11 +282,13 @@ func TestUpgradeHoldsWatchEnabledWithoutVersion(t *testing.T) {
 
 // Pending deliveries from version 8 take their watch's approval. A watch
 // approved on route resend covers its case files, and a watch approved on
-// route slack does not, so its case file stays private.
+// route slack does not, so its case file stays private. The cases and
+// their deliveries come a minute after the approval, so version 14 keeps
+// the approval.
 func TestUpgradeFromVersion8StampsPendingDeliveries(t *testing.T) {
 	path, db := legacyDatabase(t, 8)
-	at := formatTime(minute)
-	for _, q := range []string{
+	enabled, at := formatTime(minute), formatTime(minute.Add(time.Minute))
+	for i, q := range []string{
 		`INSERT INTO deliveries (id, incident_id, update_no, destination, status, severity, symptom, observed_at, case_link,
 			attempts, next_try, provider, provider_ref, created_at, updated_at, kind, route, recipient_version)
 			VALUES (1, NULL, 1, 'primary', 'accepted', '', 'test', ?, '', 1, ?, 'resend', 're_1', ?, ?, 'test', 'resend',
@@ -311,8 +313,11 @@ func TestUpgradeFromVersion8StampsPendingDeliveries(t *testing.T) {
 			(5, 43, 1, 'email', 'pending', 'critical', 'Case file of NW-43', ?, 'https://x/NW-43', 0, ?, ?, ?, 'export')`,
 	} {
 		args := make([]any, strings.Count(q, "?"))
-		for i := range args {
-			args[i] = at
+		for j := range args {
+			args[j] = at
+			if i < 2 {
+				args[j] = enabled
+			}
 		}
 		if _, err := db.Exec(q, args...); err != nil {
 			t.Fatal(err)
@@ -356,10 +361,17 @@ func TestUpgradeFromVersion8StampsPendingDeliveries(t *testing.T) {
 // queued after the approval of B, and a case file that an operator
 // released under B, still go out. The test starts from version 8, where an
 // older build approved B, and from version 12, where version 9 already ran.
+// It queues the page and the case file an hour before the approval, and
+// in the same millisecond, where the stored times cannot tell the order.
 func TestUpgradeHoldsDeliveriesQueuedBeforeTheApproval(t *testing.T) {
-	queued, approved, after := minute, minute.Add(time.Hour), minute.Add(2*time.Hour)
-	for _, from := range []int{8, 12} {
-		t.Run(fmt.Sprintf("from version %d", from), func(t *testing.T) {
+	approved, after := minute.Add(time.Hour), minute.Add(2*time.Hour)
+	for _, tc := range []struct {
+		from   int
+		queued time.Time
+		when   string
+	}{{8, minute, "an hour before"}, {12, minute, "an hour before"}, {8, approved, "at"}, {12, approved, "at"}} {
+		from, queued := tc.from, tc.queued
+		t.Run(fmt.Sprintf("from version %d, queued %s the approval", from, tc.when), func(t *testing.T) {
 			path, db := legacyDatabase(t, from)
 			stamp, stampCols := "", ""
 			if from >= 9 {
