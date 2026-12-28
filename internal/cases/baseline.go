@@ -282,6 +282,35 @@ func (s *Store) BaselineCount(ctx context.Context, sc BaselineScope, from, to ti
 const inBaselineCaseSQL = `EXISTS (SELECT 1 FROM incident_observations io JOIN incidents i ON i.id = io.incident_id
 	WHERE io.observation_id = observations.id AND i.baseline_feed IS NOT NULL)`
 
+// BaselinePairCount is what a baseline counts of one operation and one
+// credential in a window. Observations counts the scope's observations of
+// any operation, which tell whether the feed observed the window at all.
+// Requests counts the pair's completions of any outcome, Successful those
+// with a 2xx status, and Exceptions the successful ones that a baseline
+// case holds.
+type BaselinePairCount struct {
+	Observations, Requests, Successful, Exceptions int64
+}
+
+// BaselinePairCount counts one operation and credential of the scope from
+// from up to to, in SQL, as BaselineGroupCounts counts them, without the
+// record refs.
+func (s *Store) BaselinePairCount(ctx context.Context, sc BaselineScope, operation, credential string, from, to time.Time,
+	liveOnly bool) (BaselinePairCount, error) {
+	cond, args := sc.where(from, to, liveOnly)
+	const pair = `operation = ? AND credential_ref = ?`
+	// CASE runs the EXISTS only for the pair's successful rows.
+	query := `SELECT COUNT(*), COALESCE(SUM(` + pair + `), 0), COALESCE(SUM(` + pair + ` AND outcome = 'success'), 0),
+		COALESCE(SUM(CASE WHEN ` + pair + ` AND outcome = 'success' THEN ` + inBaselineCaseSQL + ` ELSE 0 END), 0)
+		FROM observations WHERE ` + cond
+	args = append([]any{operation, credential, operation, credential, operation, credential}, args...)
+	var c BaselinePairCount
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&c.Observations, &c.Requests, &c.Successful, &c.Exceptions); err != nil {
+		return BaselinePairCount{}, fmt.Errorf("count a baseline pair: %w", err)
+	}
+	return c, nil
+}
+
 // BaselineGroupCount is the successful completions of one operation and
 // credential in a window, how many of them a baseline case holds, how many
 // carry no record refs, and the distinct record refs of those that carry

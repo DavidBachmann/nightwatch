@@ -106,6 +106,8 @@ type Store interface {
 	StartBaseline(ctx context.Context, feed string, next, now time.Time) (cases.BaselineCursor, error)
 	BaselineCursors(ctx context.Context) ([]cases.BaselineCursor, error)
 	BaselineCount(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool) (int, error)
+	BaselinePairCount(ctx context.Context, sc cases.BaselineScope, operation, credential string, from, to time.Time,
+		liveOnly bool) (cases.BaselinePairCount, error)
 	BaselineObservations(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool, limit int) ([]cases.BaselineObservation, error)
 	BaselineCoverage(ctx context.Context, sc cases.BaselineScope, from, to time.Time) (cases.BaselineCoverage, error)
 	BaselineGroupCounts(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool) ([]cases.BaselineGroupCount, int64, error)
@@ -210,6 +212,10 @@ type Watchman struct {
 	uncertain func(context.Context, BaselineUncertainty)
 	// health holds the thresholds of the evidence monitor.
 	health cases.HealthSettings
+	// live names the credential that the live view follows, and liveEv
+	// holds the view's last evidence read.
+	live   config.Live
+	liveEv liveEvidence
 
 	// uncoveredLogged holds the credentials whose missing baseline this
 	// process has logged. Only the evaluation loop touches it.
@@ -266,6 +272,7 @@ func New(cfg config.Config, d Deps) *Watchman {
 		feeds:           cfg.Feeds,
 		baseline:        newBaselineSettings(cfg.Baseline),
 		health:          newHealthSettings(cfg.WatchHealth),
+		live:            cfg.Live,
 		uncertain:       d.BaselineUncertain,
 		uncoveredLogged: map[detect.CredentialKey]bool{},
 		jobSlots:        make(chan struct{}, maxRunningJobs),

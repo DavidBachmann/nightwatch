@@ -407,6 +407,53 @@ func TestBaselineGroupCountsRecords(t *testing.T) {
 	}
 }
 
+// The count of one pair takes only its operation and credential, counts
+// every outcome as a request and only a 2xx status as a success, and counts
+// as exceptions the successful completions that a baseline case holds. Its
+// observation count spans the whole scope, as the grouped counts do.
+func TestBaselinePairCount(t *testing.T) {
+	s := openStore(t, demo)
+	ctx := context.Background()
+	const window = 5 * time.Minute
+	start := observedAt.Truncate(window)
+	paired := observedAt.Add(-time.Hour)
+	if _, err := s.StartFeed(ctx, "api-feed", "api", "production", "b", paired); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartBaseline(ctx, "api-feed", start, observedAt); err != nil {
+		t.Fatal(err)
+	}
+	read := func(id, op, cred string) observe.Observation {
+		o := liveRead(id, op, start.Add(time.Second))
+		o.CredentialRef = cred
+		return o
+	}
+	denied := read("d-1", "GET /v1/items", "key_1")
+	denied.Status, denied.Outcome = 403, observe.OutcomeDenied
+	obs := []observe.Observation{read("a-1", "GET /v1/items", "key_1"), read("a-2", "GET /v1/items", "key_1"),
+		read("a-3", "GET /v1/items", "key_1"), denied, read("o-1", "GET /v1/items", "key_2"), read("o-2", "GET /v1/export", "key_1"),
+		read("o-3", "GET /v1/items", "")}
+	if _, err := s.RecordObservations(ctx, "api-feed", obs, observedAt); err != nil {
+		t.Fatal(err)
+	}
+	// A baseline case holds a-1 and the denied completion.
+	w := BaselineWindow{Feed: "api-feed", Start: start, End: start.Add(window), Period: time.Hour, JoinAfter: start.Add(-3 * window),
+		Kind: "volume_surge", Breaks: []BaselineBreak{{Signal: detect.BaselineVolumeSurge, Severity: detect.Critical,
+			Kind: "volume_surge", Service: "api", Environment: "production", Operation: "GET /v1/items", CredentialRef: "key_1",
+			Event: true, Members: []int64{1, 4}, First: start, Last: start, CaseJSON: []byte(`{}`), CaseText: "text"}}}
+	if _, err := s.RecordBaselineWindow(ctx, w, observedAt); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.BaselinePairCount(ctx, apiScope("b", paired), "GET /v1/items", "key_1", start, start.Add(window), true)
+	if want := (BaselinePairCount{Observations: 7, Requests: 4, Successful: 3, Exceptions: 1}); err != nil || got != want {
+		t.Errorf("pair count = %+v, %v; want %+v", got, err, want)
+	}
+	got, err = s.BaselinePairCount(ctx, apiScope("b", paired), "GET /v1/items", "key_1", start.Add(window), start.Add(2*window), true)
+	if err != nil || got != (BaselinePairCount{}) {
+		t.Errorf("pair count of an empty window = %+v, %v; want zero", got, err)
+	}
+}
+
 // Only a JSON array lists record refs. A stored scalar, object or JSON
 // null means missing refs, in the grouped SQL counts and in the rows that
 // a snapshot copies alike.

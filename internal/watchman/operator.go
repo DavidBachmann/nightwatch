@@ -53,6 +53,9 @@ var (
 //	POST /v1/feeds/{name}/history
 //	GET  /cases
 //	GET  /cases/{id}
+//	GET  /live
+//	GET  /live.json
+//	GET  /live.js
 //
 // The patterns carry no method, so authentication runs before the method
 // check: a caller without the token learns nothing about the routes.
@@ -78,6 +81,9 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux.HandleFunc("/v1/feeds/{name}/history", w.requireBearer(http.MethodPost, w.handleImportHistory))
 	mux.HandleFunc("/cases", w.requireBasic(w.handleCasesPage))
 	mux.HandleFunc("/cases/{id}", w.requireBasic(w.handleCasePage))
+	mux.HandleFunc("/live", w.requireBasicPolicy(livePolicy, w.handleLivePage))
+	mux.HandleFunc("/live.json", w.requireBasic(w.handleLiveJSON))
+	mux.HandleFunc("/live.js", w.requireBasic(w.handleLiveScript))
 	return mux
 }
 
@@ -119,6 +125,12 @@ func (w *Watchman) requireBearerMethods(handlers map[string]http.HandlerFunc) ht
 // cross-site request passes only as a navigation, such as the case link in
 // a page; an image, a fetch or a form from another site does not.
 func (w *Watchman) requireBasic(next http.HandlerFunc) http.HandlerFunc {
+	return w.requireBasicPolicy(caseSecurityPolicy, next)
+}
+
+// requireBasicPolicy is requireBasic with the page's own
+// Content-Security-Policy.
+func (w *Watchman) requireBasicPolicy(policy string, next http.HandlerFunc) http.HandlerFunc {
 	return func(rw http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Sec-Fetch-Site") == "cross-site" && r.Header.Get("Sec-Fetch-Mode") != "navigate" {
 			w.log.Info("operator request rejected", "path", r.URL.Path, "status", http.StatusForbidden)
@@ -137,7 +149,7 @@ func (w *Watchman) requireBasic(next http.HandlerFunc) http.HandlerFunc {
 		}
 		h := rw.Header()
 		h.Set("Cache-Control", "no-store")
-		h.Set("Content-Security-Policy", caseSecurityPolicy)
+		h.Set("Content-Security-Policy", policy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		next(rw, r)

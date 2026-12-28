@@ -1,0 +1,102 @@
+{{define "live"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Live - Nightwatch</title>
+<style>
+html, body { margin: 0; height: 100%; background: #101317; color: #f1f3f5; }
+body { font: 22px/1.25 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+main { box-sizing: border-box; height: 100vh; padding: 14px 22px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+header { display: flex; align-items: baseline; gap: 16px; min-width: 0; }
+h1 { font-size: 26px; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+.op { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 20px; color: #aeb6bf; font-weight: 400; }
+.updated { margin: 0; font-size: 18px; color: #aeb6bf; white-space: nowrap; }
+.stale .updated { color: #101317; background: #ffd166; padding: 2px 8px; border-radius: 4px; font-weight: 600; }
+.stale .data { opacity: 0.3; }
+.data[hidden], [hidden] { display: none !important; }
+.data { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; }
+.pinned { display: flex; align-items: baseline; gap: 14px; background: #3b1114; border-left: 8px solid #ff5c5c; padding: 6px 14px; border-radius: 4px; }
+.pin-count { font-size: 56px; font-weight: 700; color: #ff7a7a; line-height: 1; }
+.pin-text { font-size: 24px; flex: 1; }
+a { color: #8ec5ff; }
+.window { display: flex; gap: 22px; flex: 1 1 0; min-height: 0; overflow: hidden; }
+.count { flex: 0 0 38%; display: flex; flex-direction: column; justify-content: center; gap: 4px; min-width: 0; }
+.big { font-size: 112px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.has-case .big { font-size: 60px; }
+.has-case .count { gap: 2px; font-size: 19px; }
+.label { font-size: 20px; color: #aeb6bf; }
+.has-case .label { font-size: 18px; }
+.closed { font-size: 20px; color: #ffd166; }
+.chart { flex: 1; min-width: 0; min-height: 0; }
+.chart svg { width: 100%; height: 100%; display: block; }
+.bar { fill: #5b6672; }
+.bar.now { fill: #4ea1ff; }
+.bar.case { fill: #ff5c5c; }
+.bar.other { fill: none; stroke: #5b6672; stroke-width: 3; }
+.bar.missing { fill: none; stroke: #5b6672; stroke-width: 2; stroke-dasharray: 6 6; }
+.line { stroke: #f1f3f5; stroke-width: 2; stroke-dasharray: 8 6; }
+.line.threshold { stroke: #ffd166; }
+.chart text { fill: #d5dade; font-size: 18px; }
+.chart text.small { font-size: 15px; fill: #aeb6bf; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 3px 16px; margin: 0; font-size: 21px; flex: 0 0 auto; }
+.facts dt { color: #aeb6bf; }
+.facts dd { margin: 0; min-width: 0; }
+.queries { display: flex; flex-wrap: wrap; gap: 2px 18px; margin: 0; padding: 0; list-style: none; font-size: 19px; }
+.queries li { white-space: nowrap; }
+.queries .at { color: #aeb6bf; font-variant-numeric: tabular-nums; }
+.check { font-weight: 600; }
+footer { font-size: 18px; color: #aeb6bf; display: flex; gap: 6px 22px; flex-wrap: wrap; flex: 0 0 auto; }
+.has-case #baseline, #now:empty { display: none; }
+.setup { font-size: 24px; max-width: 40em; }
+@media (max-height: 400px), (max-width: 720px) {
+  body { font-size: 18px; }
+  main { padding: 8px 16px; gap: 6px; }
+  h1 { font-size: 20px; }
+  .op, .updated, .label, .closed, footer { font-size: 15px; }
+  .data { gap: 5px; }
+  .pinned { padding: 2px 12px; }
+  .pin-count { font-size: 36px; }
+  .pin-text { font-size: 18px; }
+  .big { font-size: 64px; }
+  .facts { font-size: 16px; gap: 1px 12px; }
+  .queries { flex-wrap: nowrap; overflow: hidden; font-size: 15px; gap: 12px; }
+  .has-case .chart, .has-case footer, .has-case #success { display: none; }
+  .has-case .window { flex: 0 0 auto; }
+  .has-case .count { flex: 1 1 auto; flex-direction: row; justify-content: flex-start; align-items: baseline; gap: 12px;
+    white-space: nowrap; overflow: hidden; }
+  .has-case .big { font-size: 30px; }
+  .has-case .label { font-size: 15px; }
+}
+</style>
+</head>
+<body>
+<main>
+<header><h1><span id="name">Nightwatch live</span> <span id="operation" class="op"></span></h1><p id="updated" class="updated">Waiting for the first update.</p></header>
+<p id="setup" class="setup" hidden></p>
+<div id="data" class="data" hidden>
+<section id="pinned" class="pinned" hidden><span id="pin-count" class="pin-count"></span><span id="pin-text" class="pin-text"></span><a id="pin-link" href="/cases">Open the case</a></section>
+<section class="window">
+<div class="count">
+<div id="count" class="big"></div>
+<div id="count-label" class="label"></div>
+<div id="success"></div>
+<div id="usual" class="label"></div>
+<div id="closed" class="closed" hidden></div>
+</div>
+<div class="chart"><svg id="bars" role="img" aria-label="Successful requests in this window and in the same window of earlier periods"></svg></div>
+</section>
+<dl id="case" class="facts" hidden>
+<dt>Page</dt><dd id="page"></dd>
+<dt>Investigator</dt><dd id="investigator"></dd>
+<dt>Queries</dt><dd><ol id="queries" class="queries"></ol></dd>
+<dt>Scheduler</dt><dd id="coverage"></dd>
+<dt>Watchman</dt><dd id="check" class="check"></dd>
+</dl>
+<footer><span id="feed"></span><span id="baseline"></span><span id="now"></span></footer>
+</div>
+</main>
+<script src="/live.js"></script>
+</body>
+</html>
+{{end}}

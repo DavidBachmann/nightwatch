@@ -199,6 +199,38 @@ The `nightwatch` CLI reads the same token. Set it without printing it:
 export NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/nightwatch.operator-token")"
 ```
 
+## Follow one credential live
+
+Watchman has a live page for one credential on one operation of a paired feed. It fits a screen of about 960 by 540 pixels, and a strip of 960 by 270. Name the credential in the `live` section of `deploy/watchman.json`, and restart Watchman:
+
+```json
+"live": {"feed": "nw-demo", "operation": "GET /v1/records", "credential_ref": "cred_sync", "display_name": "Report sync key"}
+```
+
+- `feed` is the name of a paired feed.
+- `operation` is the method and the route template, as the feed stores them.
+- `credential_ref` is the credential as the mapping's trusted field logs it.
+- `display_name` is optional. The page shows it in place of the credential ref.
+
+Start the operator proxy, as for the case page, and open `http://localhost:18081/live` with the same login. Without a `live` section, the page says how to add one. The page asks Watchman for `/live.json` every two seconds and changes in place.
+
+Before a case, the page shows the current baseline window:
+
+- The large number counts the credential's requests on the operation in the window so far, from the feed's stored lines. The line below says how many got a 2xx status.
+- The bars show the 2xx requests of the same window in the seven earlier periods, oldest first, and of the current window last. The white dashed line is the usual count: the median of the ordinary earlier windows. The yellow dashed line is the surge threshold. A hollow bar does not set the usual count, because the feed observed only part of that window or a baseline case holds its requests. A dashed outline is a window without data.
+- A window that closed at or above the threshold stays in front until the baseline compares it. The page says when that happens.
+- The footer shows the feed's state from coverage. "Verified by read-back" appears only while the feed receives requests, after Watchman stored one and read it back. The footer also shows an open gap, or a closed gap in the shown windows. The baseline is learning until three earlier windows are ordinary. Then it is ready.
+
+When a baseline case opens for the credential on the operation, the page shows it without a reload. A resolved case stays for one hour.
+
+- The red band pins the number of unexplained requests once Watchman's own scheduler check has answered: the case's requests without a signed job receipt. The link opens the case page.
+- The count is the case window's checked count, and the usual count that the case's job froze.
+- Page: held under the triage hold, sending, accepted by the notifier's provider, failed, or not sent after a drop.
+- Investigator: queued, running, waiting for its next attempt, done with Watchman's check of the answer, failed, or cancelled. Queries lists the evidence calls with their time and evidence ID, in the order the evidence service recorded them. Watchman reads them from the evidence service at most every two seconds while the job runs, and once more after it ends. The evidence service audits each read.
+- Scheduler and Watchman: the scheduler coverage and the counts of Watchman's latest check by request ID, at detection or at the decision. The page never shows the investigator's own counts.
+
+When Watchman stops answering, the page dims its data and says "Not current" with the time of the last update. The page shows counts, the operation, the credential ref, the display name and evidence IDs. It shows no log line, token, IP address, request ID or record ID. Its Content-Security-Policy allows only Watchman's own script and requests.
+
 ## Watch for this again
 
 A watch pages you when one exact operation happens again: one app, one environment, one operation, a successful outcome and, when the logs name it, one credential. `nightwatch investigate` proposes the rule from a case. Save it with `-save-watch watch.json`, or with the watch action at the end of the case.

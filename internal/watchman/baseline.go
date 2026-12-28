@@ -182,6 +182,12 @@ func (w *Watchman) evaluateBaselineWindow(ctx context.Context, f config.Feed, p 
 // record of the feed's current binding. It records the current pairing, so
 // a later pairing that only adds routes can extend it.
 func (w *Watchman) baselinePairing(ctx context.Context, f config.Feed) (baselinePairing, error) {
+	return w.readPairing(ctx, f, true)
+}
+
+// readPairing is baselinePairing. Without record, it writes nothing, and a
+// current pairing that the store has not recorded yet extends none.
+func (w *Watchman) readPairing(ctx context.Context, f config.Feed, record bool) (baselinePairing, error) {
 	var p baselinePairing
 	binding := observe.Binding{FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes}
 	bound, err := observe.Bind(f.Mapping, binding)
@@ -208,8 +214,10 @@ func (w *Watchman) baselinePairing(ctx context.Context, f config.Feed) (baseline
 	}
 	chain := []cases.BaselinePairing{cur}
 	if !cur.PairedAt.IsZero() {
-		if err := w.store.RecordBaselinePairing(ctx, f.Name, cur); err != nil {
-			return p, err
+		if record {
+			if err := w.store.RecordBaselinePairing(ctx, f.Name, cur); err != nil {
+				return p, err
+			}
 		}
 		pairings, err := w.store.BaselinePairings(ctx, f.Name)
 		if err != nil {

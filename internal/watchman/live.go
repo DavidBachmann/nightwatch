@@ -1,0 +1,708 @@
+package watchman
+
+import (
+	"bytes"
+	"context"
+	_ "embed"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
+	"github.com/DavidBachmann/nightwatch/internal/feed"
+	"github.com/DavidBachmann/nightwatch/internal/inquiry"
+)
+
+// liveScript refreshes the live page from GET /live.json.
+//
+//go:embed live.js
+var liveScript []byte
+
+const (
+	// livePolicy is caseSecurityPolicy with the page's own script and its
+	// JSON requests allowed.
+	livePolicy = "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; " +
+		"frame-ancestors 'none'; form-action 'none'; base-uri 'none'"
+	liveSetup = `Watchman follows no credential yet. Add a "live" section with feed, operation and credential_ref ` +
+		`to the Watchman config, and restart Watchman.`
+	// liveResolvedHold is how long the view keeps showing a case after it
+	// was resolved, so a drop stays on screen.
+	liveResolvedHold = time.Hour
+	// liveEvidenceEvery is how often the view reads the evidence of a
+	// case whose job runs. The evidence service audits each read.
+	liveEvidenceEvery   = 2 * time.Second
+	liveEvidenceTimeout = 3 * time.Second
+)
+
+// The states of a LiveWindow.
+const (
+	LiveWindowOpen   = "open"
+	LiveWindowClosed = "closed"
+	LiveWindowCase   = "case"
+)
+
+// LiveView answers GET /live.json: the one credential that the live
+// section of the config names, its current baseline window against the
+// same window in the earlier periods, and its latest baseline case. Every
+// count is Watchman's own, from its store or its own checks. No text of
+// the investigator appears.
+type LiveView struct {
+	Configured bool `json:"configured"`
+	// Setup says how to name a credential while none is configured.
+	Setup         string `json:"setup,omitempty"`
+	Name          string `json:"name"`
+	Feed          string `json:"feed"`
+	Operation     string `json:"operation"`
+	CredentialRef string `json:"credential_ref"`
+	// UpdatedAt is Watchman's time when it built the view.
+	UpdatedAt   time.Time `json:"updated_at"`
+	UpdatedText string    `json:"updated_text"`
+	FeedState   *LiveFeed `json:"feed_state"`
+	// Window is the window that holds the current time. Closed is the
+	// last window that has closed and still waits for the baseline, or
+	// nil.
+	Window *LiveWindow `json:"window"`
+	Closed *LiveWindow `json:"closed"`
+	// Case is the newest baseline case of the credential on the
+	// operation, open or resolved within the last hour, or nil.
+	Case *LiveCase `json:"case"`
+}
+
+// LiveFeed is the paired feed as coverage shows it. Verified is true only
+// while the feed receives requests, after Watchman stored one of them and
+// read it back. Gap is the newest open gap, or else the newest closed gap
+// that overlaps the shown windows, or nil.
+type LiveFeed struct {
+	State      string     `json:"state"`
+	StateLabel string     `json:"state_label"`
+	Reason     string     `json:"reason"`
+	Verified   bool       `json:"verified"`
+	Gap        *GapReport `json:"gap"`
+	Text       string     `json:"text"`
+}
+
+// LiveBaseline is the surge baseline of the credential on the operation for
+// one window, as the baseline rule sees it now. State is learning
+// while fewer than Needed prior windows are ordinary, and ready after.
+// Usual is the median successful count of the ordinary prior windows, and
+// nil while learning. Threshold is the successful count at which the
+// window surges. Impaired is the reason why the feed's last evaluated
+// window is impaired, or empty. Text says the state, and UsualText the
+// usual count.
+type LiveBaseline struct {
+	State     string `json:"state"`
+	Ordinary  int64  `json:"ordinary_priors"`
+	Needed    int    `json:"needed_priors"`
+	Priors    int    `json:"prior_windows"`
+	Usual     *int64 `json:"usual"`
+	Threshold int64  `json:"surge_threshold"`
+	Impaired  string `json:"impaired,omitempty"`
+	Text      string `json:"text"`
+	UsualText string `json:"usual_text"`
+}
+
+// The states of a LiveBaseline.
+const (
+	LiveBaselineLearning = "learning"
+	LiveBaselineReady    = "ready"
+)
+
+// LiveWindow is one baseline window of the credential on the operation,
+// with the same window in each earlier period. Requests counts every
+// outcome, and Successful the 2xx answers, as the store holds them.
+type LiveWindow struct {
+	State      string    `json:"state"`
+	Start      time.Time `json:"start"`
+	End        time.Time `json:"end"`
+	Requests   int64     `json:"requests"`
+	Successful int64     `json:"successful"`
+	// EvaluatesAt is when the baseline compares a closed window.
+	EvaluatesAt *time.Time `json:"evaluates_at,omitempty"`
+	// Bars hold the successful count of each earlier period, oldest
+	// first, and of the window itself last.
+	Bars          []LiveBar     `json:"bars"`
+	Baseline      *LiveBaseline `json:"baseline"`
+	Label         string        `json:"label"`
+	SuccessText   string        `json:"success_text"`
+	EvaluatesText string        `json:"evaluates_text,omitempty"`
+}
+
+// LiveBar is one window of a LiveWindow. PeriodsBack is 0 for the window
+// itself. A prior window is ordinary when the feed observed all of it and
+// no baseline case holds its successful completions: only ordinary
+// windows set the usual count.
+type LiveBar struct {
+	Start       time.Time `json:"start"`
+	End         time.Time `json:"end"`
+	PeriodsBack int       `json:"periods_back"`
+	Observed    bool      `json:"observed"`
+	Partial     bool      `json:"partly_observed"`
+	Ordinary    bool      `json:"ordinary"`
+	Requests    int64     `json:"requests"`
+	Successful  int64     `json:"successful"`
+	Label       string    `json:"label"`
+}
+
+// LiveCase is the case of the live view. Observed and Usual are the counts
+// that the case's job froze from the checked case: the successful
+// completions of the case window and the median of its ordinary prior
+// windows. Usual is nil while that baseline was learning. Window counts
+// the case window again from the store, with its earlier periods.
+// Unexplained is Watchman's own count of the case's requests without a
+// signed scheduler receipt, once its check answered.
+type LiveCase struct {
+	CaseID       string           `json:"case_id"`
+	Link         string           `json:"link"`
+	Title        string           `json:"title"`
+	State        string           `json:"state"`
+	StatusLabel  string           `json:"status_label"`
+	OpenedAt     time.Time        `json:"opened_at"`
+	Observed     int              `json:"observed"`
+	Usual        *int             `json:"usual"`
+	CountText    string           `json:"count_text"`
+	Window       *LiveWindow      `json:"window"`
+	Page         LivePage         `json:"page"`
+	Investigator LiveInvestigator `json:"investigator"`
+	Check        *LiveCheck       `json:"check"`
+	Unexplained  *int             `json:"unexplained"`
+}
+
+// LivePage is the first page of the case. State is held, sending,
+// accepted, failed, not_sent after a drop, or none.
+type LivePage struct {
+	State    string     `json:"state"`
+	Deadline *time.Time `json:"deadline,omitempty"`
+	Text     string     `json:"text"`
+}
+
+// LiveInvestigator is the job of the case. State is none, queued,
+// running, waiting for the next attempt, done, failed or cancelled.
+// Queries are the evidence tool calls in the order the evidence service
+// recorded them. QueriesFrom is evidence_service, or investigator_trace
+// when the evidence service did not answer and the job's trace stands in.
+type LiveInvestigator struct {
+	State        string      `json:"state"`
+	Since        *time.Time  `json:"since,omitempty"`
+	Verification string      `json:"verification,omitempty"`
+	Text         string      `json:"text"`
+	Queries      []LiveQuery `json:"queries"`
+	QueriesFrom  string      `json:"queries_from,omitempty"`
+	// EvidenceAt is when Watchman last read the case's evidence.
+	EvidenceAt    *time.Time `json:"evidence_at,omitempty"`
+	EvidenceError string     `json:"evidence_error,omitempty"`
+}
+
+// The states of a LiveInvestigator.
+const (
+	LiveJobNone      = "none"
+	LiveJobQueued    = "queued"
+	LiveJobRunning   = "running"
+	LiveJobWaiting   = "waiting"
+	LiveJobDone      = "done"
+	LiveJobFailed    = "failed"
+	LiveJobCancelled = "cancelled"
+)
+
+// LiveQuery is one evidence tool call, without its arguments or data.
+type LiveQuery struct {
+	At         time.Time `json:"at"`
+	Tool       string    `json:"tool"`
+	Label      string    `json:"label"`
+	Status     string    `json:"status"`
+	EvidenceID string    `json:"evidence_id"`
+}
+
+// LiveCheck is Watchman's own scheduler check of the case: the one at the
+// decision once it ran, else the one at detection. Requests counts the
+// case's members, Matched those with a signed scheduler receipt, and
+// Unexplained the others. Unchecked counts the members that Watchman
+// could not check by request ID.
+type LiveCheck struct {
+	Stage       string    `json:"stage"`
+	CheckedAt   time.Time `json:"checked_at"`
+	Answered    bool      `json:"answered"`
+	EvidenceID  string    `json:"evidence_id,omitempty"`
+	Coverage    string    `json:"coverage,omitempty"`
+	Requests    int       `json:"requests"`
+	Matched     int       `json:"matched"`
+	Unexplained int       `json:"unexplained"`
+	Unchecked   int       `json:"unchecked"`
+	Text        string    `json:"text"`
+}
+
+// liveEvidence holds the last evidence read of the live view's case, so
+// polls of the page do not each ask the evidence service. final marks a
+// read after the case's job ended: the tool calls cannot change then.
+type liveEvidence struct {
+	mu     sync.Mutex
+	caseID string
+	at     time.Time
+	rows   []client.OperatorEvidence
+	down   bool
+	final  bool
+}
+
+func (w *Watchman) handleLivePage(rw http.ResponseWriter, _ *http.Request) {
+	w.writePage(rw, func(b *bytes.Buffer) error { return pageTemplates.ExecuteTemplate(b, "live", nil) })
+}
+
+func (w *Watchman) handleLiveScript(rw http.ResponseWriter, _ *http.Request) {
+	rw.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	rw.Write(liveScript)
+}
+
+func (w *Watchman) handleLiveJSON(rw http.ResponseWriter, r *http.Request) {
+	v, err := w.liveView(r.Context())
+	if err != nil {
+		w.log.Error("read the live view", "err", err)
+		writeError(rw, http.StatusServiceUnavailable, "the live view could not be read")
+		return
+	}
+	writeJSON(rw, http.StatusOK, v)
+}
+
+// liveView builds the live view at the current time.
+func (w *Watchman) liveView(ctx context.Context) (LiveView, error) {
+	now := w.clock.Now().UTC()
+	l := w.live
+	v := LiveView{UpdatedAt: now, UpdatedText: "Updated " + now.Format("15:04:05") + " UTC"}
+	if !l.Enabled() {
+		v.Setup = liveSetup
+		return v, nil
+	}
+	v.Name, v.Feed, v.Operation, v.CredentialRef = l.Name(), l.Feed, l.Operation, l.CredentialRef
+	i := slices.IndexFunc(w.feeds, func(f config.Feed) bool { return f.Name == l.Feed })
+	if i < 0 {
+		v.Setup = "The live section names a feed that Watchman does not pair. " + liveSetup
+		return v, nil
+	}
+	v.Configured = true
+	f := w.feeds[i]
+	p, err := w.readPairing(ctx, f, false)
+	if err != nil {
+		return v, err
+	}
+	b := w.baseline
+	cur := inquiry.Interval{From: now.Truncate(b.window)}
+	cur.To = cur.From.Add(b.window)
+	if v.Window, err = w.liveWindow(ctx, p, cur, now); err != nil {
+		return v, err
+	}
+	v.Window.State = LiveWindowOpen
+	v.Window.Label = fmt.Sprintf("requests %s to %s UTC, so far", clockMinute(cur.From), clockMinute(cur.To))
+
+	cursor, found, err := w.baselineCursor(ctx, f.Name)
+	if err != nil {
+		return v, err
+	}
+	if found {
+		v.Window.Baseline.Impaired = w.baselineReport(cursor, true, now).Reason
+	}
+	if v.FeedState, err = w.liveFeed(ctx, f, cursor, found, cur.Prior(inquiry.PriorDays, b.period).From, now); err != nil {
+		return v, err
+	}
+	if v.Closed, err = w.liveClosed(ctx, p, cursor, found, now); err != nil {
+		return v, err
+	}
+	if v.Case, err = w.liveCase(ctx, p, now); err != nil {
+		return v, err
+	}
+	return v, nil
+}
+
+// baselineCursor returns the baseline cursor of the feed.
+func (w *Watchman) baselineCursor(ctx context.Context, name string) (cases.BaselineCursor, bool, error) {
+	cursors, err := w.store.BaselineCursors(ctx)
+	if err != nil {
+		return cases.BaselineCursor{}, false, err
+	}
+	for _, c := range cursors {
+		if c.Feed == name {
+			return c, true, nil
+		}
+	}
+	return cases.BaselineCursor{}, false, nil
+}
+
+// liveScope is the group of routes in which the baseline counts the
+// operation: the group that approved its route, or the last group, which
+// also takes the unapproved routes.
+func liveScope(p baselinePairing, operation string) cases.BaselineScope {
+	_, route, _ := strings.Cut(operation, " ")
+	for _, g := range p.groups {
+		if slices.Contains(g.Routes, route) {
+			return g
+		}
+	}
+	return p.groups[len(p.groups)-1]
+}
+
+// liveWindow counts the credential on the operation in win and in the same
+// window of each earlier period, with the scope, the coverage and the
+// surge rule of the baseline. The part of an open window that lies ahead
+// does not make it partly observed.
+func (w *Watchman) liveWindow(ctx context.Context, p baselinePairing, win inquiry.Interval, now time.Time) (*LiveWindow, error) {
+	l, b := w.live, w.baseline
+	sc := liveScope(p, l.Operation)
+	cov, err := w.store.BaselineCoverage(ctx, sc, win.Prior(inquiry.PriorDays, b.period).From, win.To)
+	if err != nil {
+		return nil, err
+	}
+	fc := feedCoverage(cov, staleSince(p.pairedAt, p.status, now), now)
+	lw := &LiveWindow{Start: win.From, End: win.To, Bars: make([]LiveBar, inquiry.PriorDays+1)}
+	var windows [inquiry.PriorDays + 1]inquiry.CountedWindow
+	for k := 0; k <= inquiry.PriorDays; k++ {
+		pw := win.Prior(k, b.period)
+		c, err := w.store.BaselinePairCount(ctx, sc, l.Operation, l.CredentialRef, pw.From, pw.To, k == 0)
+		if err != nil {
+			return nil, err
+		}
+		seen := pw
+		if seen.To.After(now) {
+			seen.To = now
+		}
+		exceptions := c.Exceptions
+		if k == 0 {
+			exceptions = 0
+		}
+		cw := inquiry.CountedWindow{Observed: c.Observations > 0, Partial: c.Observations > 0 && fc.Partial(seen),
+			Counts: []inquiry.Count{{Operation: l.Operation, Credential: l.CredentialRef, Successful: c.Successful,
+				Exceptions: exceptions}}}
+		windows[k] = cw
+		lw.Bars[inquiry.PriorDays-k] = LiveBar{Start: pw.From, End: pw.To, PeriodsBack: k, Observed: cw.Observed,
+			Partial: cw.Partial, Ordinary: k > 0 && cw.Observed && !cw.Partial && exceptions == 0, Requests: c.Requests,
+			Successful: c.Successful, Label: w.barLabel(pw.From)}
+		if k == 0 {
+			lw.Requests, lw.Successful = c.Requests, c.Successful
+		}
+	}
+	lw.SuccessText = successText(lw.Requests, lw.Successful)
+	ordinary, median, threshold, learning := inquiry.CountedSurge(windows, b.surge,
+		inquiry.Lead{Operation: l.Operation, Credential: l.CredentialRef})
+	base := &LiveBaseline{State: LiveBaselineReady, Ordinary: ordinary, Needed: inquiry.MinPriorWindows,
+		Priors: inquiry.PriorDays, Threshold: threshold}
+	if learning {
+		base.State, base.UsualText = LiveBaselineLearning, "The usual count is not known yet."
+		base.Text = fmt.Sprintf("Baseline learning: %d of the %d ordinary earlier windows it needs. A surge needs %d.",
+			ordinary, inquiry.MinPriorWindows, threshold)
+	} else {
+		base.Usual = &median
+		base.UsualText = fmt.Sprintf("Usually %d in this window.", median)
+		base.Text = fmt.Sprintf("Baseline ready: %d of %d earlier windows are ordinary. A surge needs %d.", ordinary,
+			inquiry.PriorDays, threshold)
+	}
+	lw.Baseline = base
+	return lw, nil
+}
+
+// barLabel names a window by its start: the clock time, or the date for a
+// period of a day or more.
+func (w *Watchman) barLabel(t time.Time) string {
+	if w.baseline.period >= 24*time.Hour {
+		return t.UTC().Format("Jan 2")
+	}
+	return clockMinute(t)
+}
+
+func clockMinute(t time.Time) string { return t.UTC().Format("15:04") }
+
+// successText says how many of the requests got a 2xx answer.
+func successText(requests, successful int64) string {
+	switch {
+	case requests == 0:
+		return "No requests yet."
+	case requests == successful:
+		return fmt.Sprintf("All %d got a 2xx answer.", requests)
+	}
+	return fmt.Sprintf("%d of %d got a 2xx answer.", successful, requests)
+}
+
+// liveClosed counts the next window of the baseline when it has closed and
+// waits for its allowance, so its count stays on screen until the
+// baseline compares it.
+func (w *Watchman) liveClosed(ctx context.Context, p baselinePairing, cursor cases.BaselineCursor, found bool,
+	now time.Time) (*LiveWindow, error) {
+	b := w.baseline
+	win := inquiry.Interval{From: cursor.Next, To: cursor.Next.Add(b.window)}
+	due := win.To.Add(b.allowance)
+	if !found || win.To.After(now) || !due.After(now) {
+		return nil, nil
+	}
+	lw, err := w.liveWindow(ctx, p, win, now)
+	if err != nil {
+		return nil, err
+	}
+	lw.State, lw.EvaluatesAt = LiveWindowClosed, &due
+	lw.Label = fmt.Sprintf("requests %s to %s UTC, closed", clockMinute(win.From), clockMinute(win.To))
+	lw.EvaluatesText = fmt.Sprintf("Watchman compares this window at %s UTC.", due.UTC().Format("15:04:05"))
+	return lw, nil
+}
+
+// liveFeed is the feed's coverage for the view, with the gap that matters
+// for windows from since on.
+func (w *Watchman) liveFeed(ctx context.Context, f config.Feed, cursor cases.BaselineCursor, found bool, since,
+	now time.Time) (*LiveFeed, error) {
+	statuses, err := w.store.FeedStatuses(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byName := map[string]cases.FeedStatus{}
+	for _, st := range statuses {
+		byName[st.Name] = st
+	}
+	cursors := map[string]cases.BaselineCursor{}
+	if found {
+		cursors[f.Name] = cursor
+	}
+	fc, err := w.feedReport(ctx, f, byName, cursors, now)
+	if err != nil {
+		return nil, err
+	}
+	lf := &LiveFeed{State: fc.State, StateLabel: fc.StateLabel, Reason: fc.Reason,
+		Verified: fc.State == string(feed.StateReceiving) && fc.FirstVerifiedRequest != nil}
+	for _, g := range fc.Gaps {
+		if g.End == nil || g.End.After(since) {
+			lf.Gap = &g
+			break
+		}
+	}
+	lf.Text = "Feed: " + fc.StateLabel + "."
+	if lf.Verified {
+		lf.Text = "Feed: " + fc.StateLabel + ", verified by read-back."
+	}
+	switch g := lf.Gap; {
+	case g == nil:
+	case g.End == nil:
+		lf.Text += fmt.Sprintf(" Open gap since %s UTC.", g.Start.UTC().Format("15:04:05"))
+	default:
+		lf.Text += fmt.Sprintf(" Gap from %s to %s UTC.", g.Start.UTC().Format("15:04:05"), g.End.UTC().Format("15:04:05"))
+	}
+	return lf, nil
+}
+
+// liveCase shows the newest baseline case of the credential on the
+// operation, unless it was resolved more than liveResolvedHold ago.
+func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Time) (*LiveCase, error) {
+	l := w.live
+	incs, err := w.store.Incidents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var inc *cases.Incident
+	for _, c := range slices.Backward(incs) {
+		fp := c.Fingerprint
+		if !c.Baseline() || fp.BaselineFeed != l.Feed || fp.Operation != l.Operation || fp.Key.CredentialRef != l.CredentialRef ||
+			fp.NoCredential {
+			continue
+		}
+		if c.State == cases.StateResolved && now.Sub(c.ResolvedAt) > liveResolvedHold {
+			continue
+		}
+		inc = &c
+		break
+	}
+	if inc == nil {
+		return nil, nil
+	}
+	rec, err := w.store.CaseRecord(ctx, inc.ID)
+	if err != nil {
+		return nil, err
+	}
+	var rows []client.OperatorEvidence
+	var evidenceAt time.Time
+	down := false
+	if len(rec.Jobs) > 0 {
+		rows, evidenceAt, down = w.liveEvidenceRows(ctx, rec, now)
+	}
+	v := buildCaseView(rec, rows, down)
+	lc := &LiveCase{CaseID: v.CaseID, Link: "/cases/" + v.CaseID, Title: v.Title, State: v.State, StatusLabel: v.StatusLabel,
+		OpenedAt: inc.OpenedAt, Page: livePage(rec.Deliveries), Investigator: liveInvestigator(rec, v, evidenceAt)}
+
+	var win inquiry.Interval
+	var signal *cases.JobSignal
+	if len(rec.Jobs) > 0 {
+		signal = rec.Jobs[0].Signal
+	}
+	switch {
+	case signal != nil:
+		win = inquiry.Interval{From: signal.WindowStart, To: signal.WindowEnd()}
+	case len(rec.Findings) > 0:
+		last := rec.Findings[len(rec.Findings)-1]
+		win = inquiry.Interval{From: last.WindowStart, To: last.WindowEnd}
+	default:
+		return lc, nil
+	}
+	if lc.Window, err = w.liveWindow(ctx, p, win, now); err != nil {
+		return nil, err
+	}
+	lc.Window.State = LiveWindowCase
+	lc.Window.Label = fmt.Sprintf("successful, case window %s to %s UTC", clockMinute(win.From), clockMinute(win.To))
+	lc.Observed = int(lc.Window.Successful)
+	if signal != nil {
+		// The job froze the checked counts. A later line can change the
+		// store's count, never the case.
+		lc.Observed = signal.Reads
+		if lc.Window.Baseline.State == LiveBaselineReady {
+			lc.Usual = &signal.ExpectedRequests
+		}
+	}
+	lc.CountText = "Usually: not known, because the baseline was still learning."
+	if lc.Usual != nil {
+		lc.CountText = fmt.Sprintf("Usually %d in this window.", *lc.Usual)
+	}
+	if lc.Check = liveCheck(rec); lc.Check != nil && lc.Check.Answered {
+		n := lc.Check.Unexplained
+		lc.Unexplained = &n
+	}
+	return lc, nil
+}
+
+// liveEvidenceRows returns the case's evidence rows. It reads them again
+// at most every liveEvidenceEvery while the job is pending, and once more
+// after the job ends. down reports that the last read got no answer.
+func (w *Watchman) liveEvidenceRows(ctx context.Context, rec cases.CaseRecord, now time.Time) (rows []client.OperatorEvidence,
+	at time.Time, down bool) {
+	e := &w.liveEv
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	caseID := rec.Incident.CaseID()
+	pending := slices.ContainsFunc(rec.Jobs, func(j cases.JobRecord) bool { return j.Status == cases.JobPending })
+	if e.caseID == caseID && (e.final || now.Sub(e.at) < liveEvidenceEvery) {
+		return e.rows, e.at, e.down
+	}
+	rctx, cancel := context.WithTimeout(ctx, liveEvidenceTimeout)
+	defer cancel()
+	fetched, err := w.evidence.Evidence(rctx, caseID)
+	if err != nil {
+		w.log.Warn("evidence service did not answer for the live view", "case_id", caseID, "err", err)
+	}
+	e.caseID, e.at, e.rows, e.down = caseID, now, fetched, err != nil
+	e.final = !pending && err == nil
+	return e.rows, e.at, e.down
+}
+
+// livePage shows the first page of the case.
+func livePage(ds []cases.Delivery) LivePage {
+	i := slices.IndexFunc(ds, func(d cases.Delivery) bool { return d.Kind == cases.KindPage })
+	if i < 0 {
+		return LivePage{State: "none", Text: "No page is queued."}
+	}
+	d := ds[i]
+	switch {
+	case d.TriageHold == cases.TriageHeld:
+		return LivePage{State: "held", Deadline: optionalTime(d.TriageUntil),
+			Text: fmt.Sprintf("Held while Watchman checks the investigation, until %s UTC at the latest.",
+				d.TriageUntil.UTC().Format("15:04:05"))}
+	case d.TriageHold == cases.TriageDropped:
+		return LivePage{State: "not_sent", Text: "Not sent. Watchman's check found approved, signed work for every request."}
+	case d.Status == cases.DeliveryAccepted:
+		return LivePage{State: "accepted", Text: "Sent. The notifier's provider accepted the page."}
+	case d.Status == cases.DeliveryFailed:
+		return LivePage{State: "failed", Text: fmt.Sprintf("Failed after %d attempts.", d.Attempts)}
+	}
+	return LivePage{State: "sending", Text: "Released. The notifier is sending the page."}
+}
+
+// liveInvestigator shows the job of the case. A pending job runs while
+// its latest audit row is a claim; after an attempt that ended without an
+// answer, it waits for the next attempt.
+func liveInvestigator(rec cases.CaseRecord, v CaseView, evidenceAt time.Time) LiveInvestigator {
+	li := LiveInvestigator{Queries: []LiveQuery{}, EvidenceAt: optionalTime(evidenceAt)}
+	if len(rec.Jobs) == 0 {
+		li.State, li.Text = LiveJobNone, "No investigation runs for this case."
+		return li
+	}
+	j := rec.Jobs[len(rec.Jobs)-1]
+	switch j.Status {
+	case cases.JobDone:
+		li.State, li.Text = LiveJobDone, "Done without an answer from the investigator."
+		if r := j.Result; r != nil {
+			li.Since, li.Verification = optionalTime(r.ReceivedAt), string(r.Verification)
+			li.Text = fmt.Sprintf("Answered at %s UTC. Watchman's check of the answer: %s.", r.ReceivedAt.UTC().Format("15:04:05"),
+				r.Verification)
+		}
+	case cases.JobFailed:
+		li.State, li.Text = LiveJobFailed, "Failed. The investigation could not finish."
+	case cases.JobCancelled:
+		li.State, li.Text = LiveJobCancelled, "Cancelled, because the case was resolved."
+	default:
+		var last *cases.AuditEntry
+		for i, a := range rec.Audit {
+			if (a.Action == cases.AuditJobClaimed || a.Action == cases.AuditJobResult) && !a.At.Before(j.CreatedAt) {
+				last = &rec.Audit[i]
+			}
+		}
+		switch {
+		case last == nil:
+			li.State, li.Text = LiveJobQueued, "Queued. The investigator has not started."
+		case last.Action == cases.AuditJobClaimed:
+			li.State, li.Since = LiveJobRunning, optionalTime(last.At)
+			li.Text = fmt.Sprintf("Running since %s UTC.", last.At.UTC().Format("15:04:05"))
+		default:
+			li.State, li.Since = LiveJobWaiting, optionalTime(last.At)
+			li.Text = "No answer yet. Watchman runs the next attempt when it is due."
+		}
+	}
+	if v.EvidenceError != "" {
+		li.EvidenceError = "The evidence service did not answer, so the queries are not known."
+		if j.Result != nil {
+			li.EvidenceError = "The evidence service did not answer. The queries are as the investigator reports them."
+			li.QueriesFrom = "investigator_trace"
+			for _, t := range traceEntries(j.Result.Trace) {
+				li.Queries = append(li.Queries, LiveQuery{At: t.At, Label: t.Source, Status: t.Status, EvidenceID: t.EvidenceID})
+			}
+		}
+		return li
+	}
+	li.QueriesFrom = "evidence_service"
+	for _, e := range v.Evidence {
+		if e.Kind == evidenceKindTool {
+			li.Queries = append(li.Queries, LiveQuery{At: e.CollectedAt, Tool: e.Tool, Label: e.Label, Status: e.Status,
+				EvidenceID: e.EvidenceID})
+		}
+	}
+	return li
+}
+
+// liveCheck shows Watchman's latest scheduler check of the case.
+func liveCheck(rec cases.CaseRecord) *LiveCheck {
+	c, stage := rec.DecisionCheck, "At the decision"
+	if c == nil {
+		c, stage = rec.DetectionCheck, "At detection"
+	}
+	if c == nil {
+		return nil
+	}
+	lc := &LiveCheck{Stage: string(c.Stage), CheckedAt: c.CheckedAt}
+	if c.Status != statusOK {
+		lc.Text = stage + ", Watchman's check got no answer."
+		return lc
+	}
+	members := max(c.Requests, c.Reads)
+	lc.Answered, lc.EvidenceID, lc.Coverage = true, c.EvidenceID, c.Coverage
+	lc.Requests, lc.Matched, lc.Unexplained, lc.Unchecked = members, c.Signed, members-c.Signed, members-c.Requests
+	lc.Text = stage + ": " + matchedText(lc.Matched) + " " + unexplainedText(lc.Unexplained)
+	if lc.Unchecked > 0 {
+		lc.Text += fmt.Sprintf(" Watchman could not check %d of them by request ID.", lc.Unchecked)
+	}
+	return lc
+}
+
+func matchedText(n int) string {
+	if n == 1 {
+		return "1 matches a signed scheduler receipt."
+	}
+	return fmt.Sprintf("%d match signed scheduler receipts.", n)
+}
+
+func unexplainedText(n int) string {
+	if n == 1 {
+		return "1 is unexplained."
+	}
+	return fmt.Sprintf("%d are unexplained.", n)
+}

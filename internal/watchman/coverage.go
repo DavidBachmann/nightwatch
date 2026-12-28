@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/feed"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
@@ -266,47 +267,58 @@ func (w *Watchman) coverage(ctx context.Context) (CoverageResponse, error) {
 	}
 	now := w.clock.Now()
 	for _, f := range w.feeds {
-		binding, _ := feed.BindingDigest(f.Mapping, observe.Binding{FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes})
-		st, ok := byName[f.Name]
-		if !ok || binding == "" || st.FlyApp != f.FlyApp || st.Environment != f.Environment || st.Binding != binding {
-			st = cases.FeedStatus{Name: f.Name, FlyApp: f.FlyApp, Environment: f.Environment}
-		}
-		gaps, err := w.store.FeedGaps(ctx, f.Name, maxClosedGaps)
+		fc, err := w.feedReport(ctx, f, byName, baselines, now)
 		if err != nil {
 			return CoverageResponse{}, err
 		}
-		open := 0
-		reports := make([]GapReport, 0, len(gaps))
-		for _, g := range gaps {
-			if g.Open() {
-				open++
-			}
-			reports = append(reports, GapReport{Reason: g.Reason, Start: g.Start, End: optionalTime(g.End), Lost: g.Lost})
-		}
-		c := feed.Assess(st, open, now)
-		cursor, found := baselines[f.Name]
-		resp.Feeds = append(resp.Feeds, FeedCoverage{
-			Name: f.Name, FlyApp: f.FlyApp, Environment: f.Environment, Subject: feed.Subject(f.FlyApp),
-			State: string(c.State), StateLabel: c.State.Label(), Reason: c.Reason,
-			Connected: st.Connected, LastError: st.LastError,
-			PairedAt:              optionalTime(st.PairedAt),
-			LastSubscriptionCheck: optionalTime(st.LastCheckAt),
-			LastMessage:           optionalTime(st.LastMessageAt),
-			FirstVerifiedRequest:  optionalTime(st.FirstVerifiedAt),
-			FirstRequestCheck:     firstRequestCheck,
-			LastValidObservation:  optionalTime(st.LastObservationAt),
-			LastValidCompletion:   optionalTime(st.LatestCompletedAt),
-			LastFieldRejection:    optionalTime(st.LastFieldRejectAt),
-			LastEvidenceAck:       optionalTime(st.LastEvidenceAckAt),
-			EvidenceAck:           evidenceAckNote,
-			Counts: FeedCounts{
-				Messages: st.Messages, Stored: st.Stored, Duplicates: st.Duplicates, Conflicts: st.Conflicts, Ignored: st.Ignored,
-				Rejected: st.Rejected, FieldRejects: st.FieldRejects, OtherApps: st.OtherApps, Dropped: st.Dropped,
-				Excluded: st.Excluded,
-			},
-			Gaps:     reports,
-			Baseline: w.baselineReport(cursor, found, now),
-		})
+		resp.Feeds = append(resp.Feeds, fc)
 	}
 	return resp, nil
+}
+
+// feedReport is the coverage of one configured feed. statuses and cursors
+// are the store's feed records and baseline cursors by feed name.
+func (w *Watchman) feedReport(ctx context.Context, f config.Feed, statuses map[string]cases.FeedStatus,
+	cursors map[string]cases.BaselineCursor, now time.Time) (FeedCoverage, error) {
+	binding, _ := feed.BindingDigest(f.Mapping, observe.Binding{FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes})
+	st, ok := statuses[f.Name]
+	if !ok || binding == "" || st.FlyApp != f.FlyApp || st.Environment != f.Environment || st.Binding != binding {
+		st = cases.FeedStatus{Name: f.Name, FlyApp: f.FlyApp, Environment: f.Environment}
+	}
+	gaps, err := w.store.FeedGaps(ctx, f.Name, maxClosedGaps)
+	if err != nil {
+		return FeedCoverage{}, err
+	}
+	open := 0
+	reports := make([]GapReport, 0, len(gaps))
+	for _, g := range gaps {
+		if g.Open() {
+			open++
+		}
+		reports = append(reports, GapReport{Reason: g.Reason, Start: g.Start, End: optionalTime(g.End), Lost: g.Lost})
+	}
+	c := feed.Assess(st, open, now)
+	cursor, found := cursors[f.Name]
+	return FeedCoverage{
+		Name: f.Name, FlyApp: f.FlyApp, Environment: f.Environment, Subject: feed.Subject(f.FlyApp),
+		State: string(c.State), StateLabel: c.State.Label(), Reason: c.Reason,
+		Connected: st.Connected, LastError: st.LastError,
+		PairedAt:              optionalTime(st.PairedAt),
+		LastSubscriptionCheck: optionalTime(st.LastCheckAt),
+		LastMessage:           optionalTime(st.LastMessageAt),
+		FirstVerifiedRequest:  optionalTime(st.FirstVerifiedAt),
+		FirstRequestCheck:     firstRequestCheck,
+		LastValidObservation:  optionalTime(st.LastObservationAt),
+		LastValidCompletion:   optionalTime(st.LatestCompletedAt),
+		LastFieldRejection:    optionalTime(st.LastFieldRejectAt),
+		LastEvidenceAck:       optionalTime(st.LastEvidenceAckAt),
+		EvidenceAck:           evidenceAckNote,
+		Counts: FeedCounts{
+			Messages: st.Messages, Stored: st.Stored, Duplicates: st.Duplicates, Conflicts: st.Conflicts, Ignored: st.Ignored,
+			Rejected: st.Rejected, FieldRejects: st.FieldRejects, OtherApps: st.OtherApps, Dropped: st.Dropped,
+			Excluded: st.Excluded,
+		},
+		Gaps:     reports,
+		Baseline: w.baselineReport(cursor, found, now),
+	}, nil
 }
