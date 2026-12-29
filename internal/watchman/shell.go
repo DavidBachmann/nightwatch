@@ -3,6 +3,7 @@ package watchman
 import (
 	"bytes"
 	_ "embed"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -253,6 +254,8 @@ func caseLeadOf(v CaseView, rec cases.CaseRecord) caseLead {
 		}
 	}
 	switch {
+	case v.Baseline != nil && v.Baseline.SignIn:
+		return signInLead(rec)
 	case check != nil && check.Status == statusOK:
 		members := check.Requests
 		if v.Baseline != nil {
@@ -288,6 +291,27 @@ func caseLeadOf(v CaseView, rec cases.CaseRecord) caseLead {
 			Counts: []leadCount{{ID: "count-requests", Value: fmt.Sprint(v.Baseline.Members), Label: "requests in the case", Tone: "plain"}}}
 	}
 	return caseLead{}
+}
+
+// signInLead leads a sign-in failure case with Watchman's own counts of
+// its first window: the failed sign-ins, the usual count, the successful
+// sign-ins and the attempts. A receipt check says nothing about failed
+// sign-ins, so its counts do not lead.
+func signInLead(rec cases.CaseRecord) caseLead {
+	l := caseLead{Source: "Watchman's own count of the case's first window, taken in SQL."}
+	var c signInCase
+	if len(rec.Findings) == 0 || json.Unmarshal(rec.Findings[0].CaseJSON, &c) != nil || len(c.Windows) == 0 {
+		return l
+	}
+	cur := c.Windows[0]
+	span := spanText(cur.To.Sub(cur.From))
+	l.Counts = []leadCount{
+		{ID: "count-failed", Value: fmt.Sprint(cur.Failed), Label: "failed sign-ins in " + span, Tone: "plain"},
+		{ID: "count-usual", Value: fmt.Sprint(c.Median), Label: "usual for " + span, Tone: "plain"},
+		{ID: "count-succeeded", Value: fmt.Sprint(cur.Successful), Label: "successful sign-ins", Tone: "plain"},
+		{ID: "count-attempts", Value: fmt.Sprint(cur.Attempts), Label: "sign-in attempts", Tone: "plain"},
+	}
+	return l
 }
 
 // noJobSourceLead leads a case without job history with Watchman's own

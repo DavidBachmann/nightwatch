@@ -106,6 +106,17 @@ func surgeStep(inc cases.Incident, lc *LiveCase) LiveStep {
 	}
 	win := fmt.Sprintf("%s to %s UTC", clockMinute(lc.Window.Start), clockMinute(lc.Window.End))
 	threshold := lc.Window.Baseline.Threshold
+	if inc.Fingerprint.Signal == detect.BaselineSignInFailures {
+		s.Label = "Sign-in failures"
+		usual := "the usual count was not known"
+		short := fmt.Sprintf("%d failed", lc.Observed)
+		if lc.Usual != nil {
+			usual, short = fmt.Sprintf("usually %d", *lc.Usual), fmt.Sprintf("%d, usual %d", lc.Observed, *lc.Usual)
+		}
+		s.Text = fmt.Sprintf("%d failed sign-ins in %s, %s. A case needs %d.", lc.Observed, win, usual, threshold)
+		s.Short = short
+		return s
+	}
 	if lc.Usual == nil {
 		s.Text = fmt.Sprintf("%d successful in %s. The baseline was still learning, so a surge needs %d.", lc.Observed, win, threshold)
 		s.Short = fmt.Sprintf("%d successful", lc.Observed)

@@ -529,7 +529,7 @@ func (w *Watchman) containmentEffect(ctx context.Context, rec cases.CaseRecord, 
 		v.Effect.Text = fmt.Sprintf("Watchman counts the requests with this key from %s UTC on.", clockSecond(since))
 		return nil
 	}
-	e, err := w.store.CountContainmentEffect(ctx, feed, c.CredentialRef, since, now)
+	e, err := w.store.CountContainmentEffect(ctx, feed, c.CredentialRef, w.sessionPrefix(feed), since, now)
 	if err != nil {
 		return err
 	}

@@ -363,7 +363,7 @@ Before a case, the page shows the current baseline window:
 - The footer shows the feed's state from coverage. "Verified by read-back" appears only while the feed receives requests, after Watchman stored one and read it back. The footer also shows an open gap, or a closed gap in the shown windows. The baseline is learning until three earlier windows are ordinary. Then it is ready.
 - When requests of the credential on the operation got no 2xx answer in the current window, the chart says how many and which status the store kept, such as "2 requests got 401". The line stays for one more window. This is how you see that a revoked key is now refused.
 
-When a baseline case opens for the credential on the operation, the page shows it without a reload. A resolved case stays for five minutes.
+When a baseline case opens for the credential on the operation, the page shows it without a reload. So does a case of [failed sign-ins](#failed-sign-ins) on the same feed: its count, bars and usual count are about failed sign-ins, and its page is never held. The newest case shows. A resolved case stays for five minutes.
 
 - The band above the window says when no case is open. When a case opens, it pins the number of unexplained requests in coral once Watchman's own scheduler check has answered: the case's requests without a signed job receipt. The link opens the case page.
 - The count is the case window's checked count, and the usual count that the case's job froze.
@@ -507,7 +507,8 @@ Watchman compares every paired feed with its own history. When a window closes a
 - a new operation is critical, on an approved route or, with `-detect-new-routes`, on an unapproved one;
 - a volume surge is critical;
 - a breadth change is moderate;
-- a new caller or a caller change on a familiar operation is moderate.
+- a new caller or a caller change on a familiar operation is moderate;
+- a surge of failed sign-ins on the feed's sign-in operation is critical. [Failed sign-ins](#failed-sign-ins) explains it.
 
 Each break in a window opens or updates its own case, with its own members. One window can open a surge case and a new-operation case at the same time. One window opens at most 10 cases. A window with more breaks keeps its surges first, then its new operations, then its breadth changes, then its caller breaks. Coverage then shows the baseline as impaired, with the number of dropped breaks.
 
@@ -519,7 +520,7 @@ A later window with the same break adds its completions to the open case. A volu
 
 A baseline case gets the work of its severity, as a case of the built-in rules does. A critical case holds its first page until `notifier.triage_deadline`, and the Expert investigates the window during the hold. A moderate case gets the Guard's triage, and it pages when the triage needs a person. A case with one member gets the access investigation and always pages. Watchman's fixed rule drops a page only when its own check finds a response receipt and a signed job receipt for every member of the case, by request ID, before the rule's final check; the investigator's report never drops a page. The members are the feed's own lines, never audit events. So the sync's ordinary reads in the window of a backfill need signed receipts of their own, and a crawl beside them pages.
 
-For a drop, the evidence service must know the feed's credential: list it under `credentials` in the evidence config, with its dataset scope. The evidence case names the feed as its integration. The request IDs must be unique: a line without one, or two lines with one ID, make the page go out. Three kinds of case always page. A break that names no single credential, such as a new operation, gets no investigation and pages at once, because every evidence check is scoped to one credential. A case with a window over `max_rows` pages with the reason `counted_window`, because no checked case stands behind its members. A case about one read pages whatever the access investigation finds.
+For a drop, the evidence service must know the feed's credential: list it under `credentials` in the evidence config, with its dataset scope. The evidence case names the feed as its integration. The request IDs must be unique: a line without one, or two lines with one ID, make the page go out. Three kinds of case always page. A break that names no single credential, such as a new operation, gets no investigation and pages at once, because every evidence check is scoped to one credential. A case with a window over `max_rows` pages with the reason `counted_window`, because no checked case stands behind its members. A case about one read pages whatever the access investigation finds. A case of [failed sign-ins](#failed-sign-ins) pages at once too, and it still gets an investigation.
 
 A window that may hold a break that no checked case covers sends one notice per window and reason through the primary route: a case of the window failed its check, the window held more rows than `max_rows`, or it held more breaks than one window opens cases for. The notice holds the feed, the window and the reason, and no case data.
 
@@ -566,6 +567,22 @@ Watchman stores only the completions before the pairing's first live observation
 One edge remains. When request IDs are not confirmed unique, a live line that completes before the cutoff but arrives after the import counts twice in its window. Only a line that the stream delays across the import can do that.
 
 `nightwatch incidents` lists each baseline case with its break, its latest window, the period and its members. `nightwatch inspect NW-42` shows the checked case of the latest window, with the raw count of every prior window.
+
+### Failed sign-ins
+
+A feed can name the app's sign-in operation and the session refs that the app logs after a sign-in, in its `sign_in` section in `deploy/watchman.json`:
+
+```json
+"sign_in": {"operation": "POST /auth/login", "session_prefix": "sess-"}
+```
+
+`operation` is a method, one space and a route template. Its route must be one of the feed's `allowed_routes`, or one of the mapping's when the feed lists none. Every completion of the operation is a sign-in attempt. An attempt with status 401 or 403 is a failed sign-in, and a 2xx answer is a successful sign-in.
+
+For each window, Watchman counts the attempts, the failed sign-ins and the successful sign-ins in SQL, in the window and in its seven prior windows. `max_rows` does not limit these counts. The window breaks when its failed sign-ins reach `surge_factor` times the median failed sign-ins of the ordinary prior windows, and at least `surge_floor`. A prior window is ordinary when the feed observed all of it and no sign-in failure case holds its attempts. While fewer than three prior windows are ordinary, the rule is learning and opens no case, so a burst of failed sign-ins in a feed's first minutes opens none. Refused requests on other operations, such as the requests of a revoked key, never count.
+
+A break opens a critical case for the operation. The case names no credential, because a failed sign-in has none. Its members are every attempt of the window. A surge that goes on in the next window joins the case, as a volume surge does. The case shows the attempts, failed sign-ins and successful sign-ins of each window, the median and the threshold. Its first page goes out at once, with the counts, such as "Failed sign-ins on POST /auth/login rose to 2,844 in one minute. Usually 1. 3 sign-ins succeeded. An investigation runs." No signed job receipt can explain a failed sign-in, so the page never waits under the triage hold. The case still gets an investigation, although it names no credential.
+
+`session_prefix` is the start of the session refs that the app logs as `credential_ref` on the requests after a sign-in, such as `sess-`. It is 2 to 16 lowercase letters and digits that start with a letter and end with `-`. Every sign-in issues a new session ref, so the baseline leaves out every completion whose credential ref starts with the prefix. A new session therefore never opens a new-caller or caller-change case. Watchman still stores those completions. Each part of the section is optional.
 
 ## Tracing
 

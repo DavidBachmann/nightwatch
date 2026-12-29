@@ -11,4 +11,7 @@ const (
 	BaselineBreadth      Signal = "baseline_breadth"
 	BaselineNewCaller    Signal = "baseline_new_caller"
 	BaselineCallerChange Signal = "baseline_caller_change"
+	// BaselineSignInFailures is a surge of failed sign-ins on a feed's
+	// sign-in operation. It names no credential: a failed sign-in has none.
+	BaselineSignInFailures Signal = "baseline_sign_in_failures"
 )

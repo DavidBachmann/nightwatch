@@ -25,8 +25,9 @@
 {{with .Watch}}<li>{{icon "eye"}}<span class="data">watch {{.WatchID}}</span></li>
 <li>{{icon "route"}}<span class="data">{{.Operation}}</span></li>
 {{else}}{{with .Baseline}}<li>{{icon "feed"}}<span class="data">{{.Feed}}</span></li>
-<li>{{icon "key"}}<span class="data">{{if .NoCredential}}no credential{{else if .CredentialRef}}{{.CredentialRef}}{{else}}any credential{{end}}</span></li>
-<li>{{icon "route"}}<span class="data">{{.Operation}}</span></li>
+{{if .SignIn}}<li>{{icon "shield"}}<span class="data">sign-in attempts</span></li>
+{{else}}<li>{{icon "key"}}<span class="data">{{if .NoCredential}}no credential{{else if .CredentialRef}}{{.CredentialRef}}{{else}}any credential{{end}}</span></li>
+{{end}}<li>{{icon "route"}}<span class="data">{{.Operation}}</span></li>
 {{else}}<li>{{icon "feed"}}<span class="data">{{.IntegrationRef}}</span></li>
 <li>{{icon "key"}}<span class="data">{{.CredentialRef}}</span></li>
 {{end}}{{end}}<li>{{icon "calendar"}}<span>First seen <span class="data">{{shortTime .FirstSeen}}</span></span></li>

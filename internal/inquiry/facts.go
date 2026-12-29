@@ -454,12 +454,23 @@ func surgeBaseline(rule SurgeRule, priors []window) (ordinary, median, threshold
 			counts = append(counts, w.successful)
 		}
 	}
-	if len(counts) < MinPriorWindows {
-		return int64(len(counts)), 0, rule.Floor, true
+	median, threshold, learning = SurgeThreshold(rule, counts)
+	return int64(len(counts)), median, threshold, learning
+}
+
+// SurgeThreshold applies rule to the counts of the ordinary prior windows,
+// as the surge rule does: the median of the counts and the threshold.
+// learning is true with fewer than MinPriorWindows counts; the median is
+// then zero and the threshold is the floor alone. A caller that counts
+// something other than successful completions, such as failed sign-ins,
+// uses it to keep the same rule.
+func SurgeThreshold(rule SurgeRule, ordinary []int64) (median, threshold int64, learning bool) {
+	if len(ordinary) < MinPriorWindows {
+		return 0, rule.Floor, true
 	}
-	slices.Sort(counts)
+	counts := slices.Sorted(slices.Values(ordinary))
 	median = counts[(len(counts)-1)/2]
-	return int64(len(counts)), median, max(rule.Floor, rule.Factor*median), false
+	return median, max(rule.Floor, rule.Factor*median), false
 }
 
 // surgeMetric derives a surge baseline metric from the prior windows.

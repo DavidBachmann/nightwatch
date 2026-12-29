@@ -482,7 +482,8 @@ func (s *Store) ReleaseContainments(ctx context.Context, now time.Time) (int, er
 
 // ContainmentEffect is what the paired feed shows after a revoke: the live
 // requests of the credential that got 401 or 403 (Refused) or a 2xx
-// (Succeeded), and the 2xx requests of every other credential (OthersOK).
+// (Succeeded), and the 2xx requests of every other credential that is not
+// a session (OthersOK).
 // FirstRefused and FirstSucceeded are zero without such a request.
 type ContainmentEffect struct {
 	Refused        int64
@@ -494,8 +495,11 @@ type ContainmentEffect struct {
 
 // CountContainmentEffect counts the live observations of the feed that
 // completed from since up to until. History and conflicted observations do
-// not count, and neither do requests without a credential.
-func (s *Store) CountContainmentEffect(ctx context.Context, feed, credential string, since, until time.Time) (ContainmentEffect, error) {
+// not count, and neither do requests without a credential. With a
+// non-empty sessionPrefix, a request whose credential ref starts with it
+// is a session's, so it is not another credential's.
+func (s *Store) CountContainmentEffect(ctx context.Context, feed, credential, sessionPrefix string, since,
+	until time.Time) (ContainmentEffect, error) {
 	var (
 		e                  ContainmentEffect
 		refused, succeeded sql.NullString
@@ -503,11 +507,13 @@ func (s *Store) CountContainmentEffect(ctx context.Context, feed, credential str
 	err := s.db.QueryRowContext(ctx, `SELECT
 			COALESCE(SUM(credential_ref = ? AND status IN (401, 403)), 0),
 			COALESCE(SUM(credential_ref = ? AND outcome = 'success'), 0),
-			COALESCE(SUM(credential_ref <> ? AND credential_ref <> '' AND outcome = 'success'), 0),
+			COALESCE(SUM(credential_ref <> ? AND credential_ref <> '' AND (? = '' OR substr(credential_ref, 1, length(?)) <> ?)
+				AND outcome = 'success'), 0),
 			MIN(CASE WHEN credential_ref = ? AND status IN (401, 403) THEN completed_at END),
 			MIN(CASE WHEN credential_ref = ? AND outcome = 'success' THEN completed_at END)
 		FROM observations WHERE feed = ? AND completed_at >= ? AND completed_at <= ? AND conflict = 0 AND history_id IS NULL`,
-		credential, credential, credential, credential, credential, feed, formatTime(since), formatTime(until)).Scan(
+		credential, credential, credential, sessionPrefix, sessionPrefix, sessionPrefix, credential, credential, feed,
+		formatTime(since), formatTime(until)).Scan(
 		&e.Refused, &e.Succeeded, &e.OthersOK, &refused, &succeeded)
 	if err != nil {
 		return ContainmentEffect{}, fmt.Errorf("count the effect of a revoke: %w", err)

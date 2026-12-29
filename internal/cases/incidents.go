@@ -117,6 +117,8 @@ func signalText(s detect.Signal) string {
 		return "A paired feed served an operation that its history does not show."
 	case detect.BaselineNewCaller, detect.BaselineCallerChange:
 		return "A paired feed served a caller that its history does not show on this operation."
+	case detect.BaselineSignInFailures:
+		return "A paired feed saw far more failed sign-ins than its history shows."
 	}
 	// Another baseline signal gets the sentence that fits every break.
 	if strings.HasPrefix(string(s), "baseline_") {

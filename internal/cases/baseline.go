@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
 )
@@ -226,7 +228,10 @@ func (s *Store) BaselinePairings(ctx context.Context, feed string) ([]BaselinePa
 // A nil Routes takes every route. Otherwise an approved observation counts
 // only on one of Routes, and an unapproved one only with Unapproved.
 // Repaired lists when later pairings that the scope spans started: the
-// feed may have missed the time before each of them.
+// feed may have missed the time before each of them. A non-empty
+// SessionPrefix leaves out every observation whose credential ref starts
+// with it: each sign-in issues a new session ref, so a session would
+// count as a new caller.
 type BaselineScope struct {
 	Feed, Source, Environment string
 	PairedAt                  time.Time
@@ -234,6 +239,7 @@ type BaselineScope struct {
 	Routes                    []string
 	Unapproved                bool
 	Repaired                  []time.Time
+	SessionPrefix             string
 }
 
 // routeSQL is the route template of an observation's operation.
@@ -255,6 +261,12 @@ func (sc BaselineScope) where(from, to time.Time, liveOnly bool) (string, []any)
 		cond += ` AND ((unapproved = 0 AND ` + routeSQL + ` IN (SELECT value FROM json_each(?))) OR (? AND unapproved = 1))`
 		routes, _ := json.Marshal(sc.Routes)
 		args = append(args, string(routes), sc.Unapproved)
+	}
+	if sc.SessionPrefix != "" {
+		// substr compares the prefix exactly, where LIKE would ignore case
+		// and read '_' and '%' as wildcards.
+		cond += ` AND substr(credential_ref, 1, length(?)) <> ?`
+		args = append(args, sc.SessionPrefix, sc.SessionPrefix)
 	}
 	cond += ` AND ((history_id IS NULL AND received_at >= ?)`
 	args = append(args, paired)
@@ -307,6 +319,40 @@ func (s *Store) BaselinePairCount(ctx context.Context, sc BaselineScope, operati
 	var c BaselinePairCount
 	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&c.Observations, &c.Requests, &c.Successful, &c.Exceptions); err != nil {
 		return BaselinePairCount{}, fmt.Errorf("count a baseline pair: %w", err)
+	}
+	return c, nil
+}
+
+// SignInCount is what the sign-in failure rule counts of a scope in one
+// window. Observations counts the scope's observations of any operation,
+// which tell whether the feed observed the window at all. Attempts counts
+// every completion of the sign-in operation, Failed those with outcome
+// denied, and Successful those with a 2xx status. InCase counts the
+// attempts that a sign-in failure case holds.
+type SignInCount struct {
+	Observations, Attempts, Failed, Successful, InCase int64
+}
+
+// inSignInCaseSQL is true for an observation that a sign-in failure case
+// holds. It takes the signal as its one argument.
+const inSignInCaseSQL = `EXISTS (SELECT 1 FROM incident_observations io JOIN incidents i ON i.id = io.incident_id
+	WHERE io.observation_id = observations.id AND i.signal = ?)`
+
+// SignInCounts counts the sign-in operation of the scope from from up to
+// to, in SQL, with no row cap.
+func (s *Store) SignInCounts(ctx context.Context, sc BaselineScope, operation string, from, to time.Time,
+	liveOnly bool) (SignInCount, error) {
+	cond, args := sc.where(from, to, liveOnly)
+	// CASE runs the EXISTS only for the operation's rows.
+	query := `SELECT COUNT(*), COALESCE(SUM(operation = ?), 0), COALESCE(SUM(operation = ? AND outcome = 'denied'), 0),
+		COALESCE(SUM(operation = ? AND outcome = 'success'), 0),
+		COALESCE(SUM(CASE WHEN operation = ? THEN ` + inSignInCaseSQL + ` ELSE 0 END), 0)
+		FROM observations WHERE ` + cond
+	args = append([]any{operation, operation, operation, operation, string(detect.BaselineSignInFailures)}, args...)
+	var c SignInCount
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&c.Observations, &c.Attempts, &c.Failed, &c.Successful,
+		&c.InCase); err != nil {
+		return SignInCount{}, fmt.Errorf("count the sign-ins of a window: %w", err)
 	}
 	return c, nil
 }
@@ -658,8 +704,12 @@ type BaselineBreak struct {
 	// Observed and Expected are the counts that the job of a new case
 	// freezes, from the same case: the break's successful completions in
 	// the window, and the median of its ordinary prior windows, or 0 while
-	// that median is unknown.
+	// that median is unknown. A sign-in failure break counts failed
+	// sign-ins instead.
 	Observed, Expected int
+	// SignIns is the window's count of a sign-in failure break, for its
+	// first page, and nil for any other break.
+	SignIns *SignInCount
 }
 
 // BaselineSelect selects the members of a break in SQL, so a window too
@@ -827,7 +877,7 @@ func (s *Store) recordBaselineBreak(ctx context.Context, tx *sql.Tx, w BaselineW
 		}
 		inc.ID, res.Opened = max(next, s.opts.CaseIDStart), true
 		state, _, _ := response(b.Severity)
-		if b.CredentialRef == "" {
+		if b.CredentialRef == "" && b.Signal != detect.BaselineSignInFailures {
 			state = StateNeedsHuman
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO incidents (id, service, environment, integration_ref, credential_ref,
@@ -910,12 +960,17 @@ const noCredentialSymptom = "No single credential made these requests, so no inv
 // job freezes the window, the operation and the counts of the break. Every
 // evidence check is scoped to one credential, so a break that names none
 // cannot be investigated: its case needs a person, and its first page goes
-// out at once. It reports whether it queued a page.
+// out at once. A sign-in failure case names no credential either, but it
+// gets an investigation, which follows the sign-ins of the window. Its
+// first page says what the counts show and goes out at once: no receipt
+// can explain failed sign-ins, so the triage hold has nothing to wait for.
+// It reports whether it queued a page.
 func (s *Store) startBaselineCase(ctx context.Context, tx *sql.Tx, inc Incident, w BaselineWindow, b BaselineBreak,
 	now time.Time) (bool, error) {
 	page := queuedDelivery{kind: KindPage, destination: s.opts.Destination, severity: inc.Severity, symptom: symptom(b.Signal),
 		observedAt: w.End}
-	if inc.Fingerprint.Key.CredentialRef == "" {
+	signIn := b.Signal == detect.BaselineSignInFailures
+	if inc.Fingerprint.Key.CredentialRef == "" && !signIn {
 		if err := appendAudit(ctx, tx, now, AuditIncidentState, inc.CaseID(),
 			"needs_human: the break names no credential, so no investigation runs"); err != nil {
 			return false, err
@@ -934,10 +989,63 @@ func (s *Store) startBaselineCase(ctx context.Context, tx *sql.Tx, inc Incident,
 	if err := appendAudit(ctx, tx, now, AuditJobQueued, inc.CaseID(), string(step)); err != nil {
 		return false, err
 	}
+	if signIn {
+		page.symptom = signInSymptom(b, w.End.Sub(w.Start))
+		return true, s.queueDelivery(ctx, tx, inc, page, now)
+	}
 	if !critical {
 		return false, nil
 	}
 	return true, s.queueTriagePage(ctx, tx, inc, page, now)
+}
+
+// signInSymptom is the first page of a sign-in failure case: the failed
+// sign-ins of the window, the usual count and the successful sign-ins.
+// When the text would pass the notifier's limit, it drops the operation.
+func signInSymptom(b BaselineBreak, window time.Duration) string {
+	var succeeded int64
+	if b.SignIns != nil {
+		succeeded = b.SignIns.Successful
+	}
+	sentence := fmt.Sprintf("%s sign-ins succeeded.", thousands(succeeded))
+	switch succeeded {
+	case 0:
+		sentence = "No sign-in succeeded."
+	case 1:
+		sentence = "1 sign-in succeeded."
+	}
+	rest := fmt.Sprintf(" rose to %s in %s. Usually %s. %s An investigation runs.", thousands(int64(b.Observed)),
+		spanWords(window), thousands(int64(b.Expected)), sentence)
+	if text := "Failed sign-ins on " + b.Operation + rest; utf8.RuneCountInString(text) <= maxSymptomRunes {
+		return text
+	}
+	return "Failed sign-ins" + rest
+}
+
+// thousands writes a count with a comma between groups of three digits,
+// such as 2,844.
+func thousands(n int64) string {
+	s := strconv.FormatInt(n, 10)
+	for i := len(s) - 3; i > 0 && s[i-1] != '-'; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+// spanWords names the length of a window, such as "one minute" or
+// "10 minutes".
+func spanWords(d time.Duration) string {
+	switch {
+	case d == time.Minute:
+		return "one minute"
+	case d == time.Hour:
+		return "one hour"
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%d hours", d/time.Hour)
+	case d%time.Minute == 0:
+		return fmt.Sprintf("%d minutes", d/time.Minute)
+	}
+	return fmt.Sprintf("%d seconds", d/time.Second)
 }
 
 // BaselineNotice is the payload of a notice about a baseline window that

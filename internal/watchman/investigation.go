@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
@@ -114,8 +115,8 @@ const (
 )
 
 // InvestigationHead is the count that opened the case: the successful
-// requests in its window, and the usual count, or nil while the baseline
-// did not know it.
+// requests in its window, or the failed sign-ins of a sign-in failure
+// case, and the usual count, or nil while the baseline did not know it.
 type InvestigationHead struct {
 	Observed  int    `json:"observed"`
 	Text      string `json:"text"`
@@ -426,10 +427,27 @@ func caseHead(rec cases.CaseRecord) InvestigationHead {
 				n := s.ExpectedRequests
 				usual = &n
 			}
-			return investigationHead(s.Reads, usual, s.Window)
+			return countHead(rec, s.Reads, usual, s.Window)
 		}
 	}
 	return investigationHead(rec.Incident.BaselineMembers, nil, 0)
+}
+
+// countHead is the head of a case's count: failed sign-ins for a sign-in
+// failure case, and successful requests for any other case.
+func countHead(rec cases.CaseRecord, observed int, usual *int, window time.Duration) InvestigationHead {
+	h := investigationHead(observed, usual, window)
+	if rec.Incident.Fingerprint.Signal != detect.BaselineSignInFailures {
+		return h
+	}
+	h.Text = "failed sign-ins"
+	if observed == 1 {
+		h.Text = "failed sign-in"
+	}
+	if span := windowWords(window); span != "" {
+		h.Text += " in " + span
+	}
+	return h
 }
 
 func investigationHead(observed int, usual *int, window time.Duration) InvestigationHead {
@@ -555,6 +573,8 @@ func caseQuestion(rec cases.CaseRecord, access bool) string {
 	switch {
 	case access:
 		return "Can a scheduled job account for this request?"
+	case rec.Incident.Fingerprint.Signal == detect.BaselineSignInFailures:
+		return "What did the successful sign-ins during the surge do next?"
 	case rec.Incident.Baseline():
 		return "Could a scheduled backfill explain the surge?"
 	}

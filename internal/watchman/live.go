@@ -12,6 +12,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/feed"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
@@ -134,13 +135,18 @@ const (
 
 // LiveWindow is one baseline window of the credential on the operation,
 // with the same window in each earlier period. Requests counts every
-// outcome, and Successful the 2xx answers, as the store holds them.
+// outcome, and Successful the 2xx answers, as the store holds them. A
+// window of a sign-in failure case has SignIn set: it counts the sign-in
+// attempts, Failed counts those with outcome denied, and its bars and
+// baseline are about the failed ones.
 type LiveWindow struct {
 	State      string    `json:"state"`
 	Start      time.Time `json:"start"`
 	End        time.Time `json:"end"`
 	Requests   int64     `json:"requests"`
 	Successful int64     `json:"successful"`
+	SignIn     bool      `json:"sign_in,omitempty"`
+	Failed     int64     `json:"failed,omitempty"`
 	// EvaluatesAt is when the baseline compares a closed window.
 	EvaluatesAt *time.Time `json:"evaluates_at,omitempty"`
 	// Bars hold the successful count of each earlier period, oldest
@@ -165,13 +171,15 @@ type LiveBar struct {
 	Ordinary    bool      `json:"ordinary"`
 	Requests    int64     `json:"requests"`
 	Successful  int64     `json:"successful"`
+	Failed      int64     `json:"failed,omitempty"`
 	Label       string    `json:"label"`
 }
 
 // LiveCase is the case of the live view. Observed and Usual are the counts
 // that the case's job froze from the checked case: the successful
 // completions of the case window and the median of its ordinary prior
-// windows. Usual is nil while that baseline was learning. Window counts
+// windows, or the failed sign-ins of a sign-in failure case. Usual is nil
+// while that baseline was learning. Window counts
 // the case window again from the store, with its earlier periods.
 // Unexplained is Watchman's own count of the case's requests without a
 // signed scheduler receipt, once its check answered.
@@ -364,7 +372,7 @@ func feedNote(f *LiveFeed) InvestigationNote {
 // before it, so a refusal stays on screen for one more window.
 func (w *Watchman) liveRefused(ctx context.Context, p baselinePairing, cur inquiry.Interval) (*LiveRefused, error) {
 	l := w.live
-	sc := liveScope(p, l.Operation)
+	sc := operationScope(p, l.Operation)
 	last := inquiry.Interval{From: cur.From.Add(-w.baseline.window), To: cur.From}
 	for i, win := range []inquiry.Interval{cur, last} {
 		counts, err := w.store.BaselinePairStatuses(ctx, sc, l.Operation, l.CredentialRef, win.From, win.To, true)
@@ -446,10 +454,10 @@ func (w *Watchman) baselineCursor(ctx context.Context, name string) (cases.Basel
 	return cases.BaselineCursor{}, false, nil
 }
 
-// liveScope is the group of routes in which the baseline counts the
+// operationScope is the group of routes in which the baseline counts the
 // operation: the group that approved its route, or the last group, which
 // also takes the unapproved routes.
-func liveScope(p baselinePairing, operation string) cases.BaselineScope {
+func operationScope(p baselinePairing, operation string) cases.BaselineScope {
 	_, route, _ := strings.Cut(operation, " ")
 	for _, g := range p.groups {
 		if slices.Contains(g.Routes, route) {
@@ -465,7 +473,7 @@ func liveScope(p baselinePairing, operation string) cases.BaselineScope {
 // does not make it partly observed.
 func (w *Watchman) liveWindow(ctx context.Context, p baselinePairing, win inquiry.Interval, now time.Time) (*LiveWindow, error) {
 	l, b := w.live, w.baseline
-	sc := liveScope(p, l.Operation)
+	sc := operationScope(p, l.Operation)
 	cov, err := w.store.BaselineCoverage(ctx, sc, win.Prior(inquiry.PriorDays, b.period).From, win.To)
 	if err != nil {
 		return nil, err
@@ -603,7 +611,8 @@ func (w *Watchman) liveFeed(ctx context.Context, f config.Feed, cursor cases.Bas
 }
 
 // liveCase shows the newest baseline case of the credential on the
-// operation, unless it was resolved more than liveResolvedHold ago.
+// operation, or of failed sign-ins on the feed, unless it was resolved
+// more than liveResolvedHold ago.
 func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Time) (*LiveCase, error) {
 	l := w.live
 	incs, err := w.store.Incidents(ctx)
@@ -613,8 +622,8 @@ func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Tim
 	var inc *cases.Incident
 	for _, c := range slices.Backward(incs) {
 		fp := c.Fingerprint
-		if !c.Baseline() || fp.BaselineFeed != l.Feed || fp.Operation != l.Operation || fp.Key.CredentialRef != l.CredentialRef ||
-			fp.NoCredential {
+		followed := fp.Operation == l.Operation && fp.Key.CredentialRef == l.CredentialRef && !fp.NoCredential
+		if !c.Baseline() || fp.BaselineFeed != l.Feed || (!followed && fp.Signal != detect.BaselineSignInFailures) {
 			continue
 		}
 		if c.State == cases.StateResolved && now.Sub(c.ResolvedAt) > liveResolvedHold {
@@ -650,7 +659,7 @@ func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Tim
 	lc.Steps = liveSteps(rec, lc)
 	head := caseHead(rec)
 	if lc.Window != nil {
-		head = investigationHead(lc.Observed, lc.Usual, lc.Window.End.Sub(lc.Window.Start))
+		head = countHead(rec, lc.Observed, lc.Usual, lc.Window.End.Sub(lc.Window.Start))
 	}
 	// The live view follows the latest attempt only. The case page keeps
 	// the earlier ones.
@@ -678,13 +687,24 @@ func (w *Watchman) liveCaseCounts(ctx context.Context, p baselinePairing, rec ca
 	default:
 		return nil
 	}
+	fp := rec.Incident.Fingerprint
+	signIn := fp.Signal == detect.BaselineSignInFailures
 	var err error
-	if lc.Window, err = w.liveWindow(ctx, p, win, now); err != nil {
+	if signIn {
+		lc.Window, err = w.signInLiveWindow(ctx, p, fp.Operation, win, now)
+	} else {
+		lc.Window, err = w.liveWindow(ctx, p, win, now)
+	}
+	if err != nil {
 		return err
 	}
 	lc.Window.State = LiveWindowCase
 	lc.Window.Label = fmt.Sprintf("successful, case window %s to %s UTC", clockMinute(win.From), clockMinute(win.To))
 	lc.Observed = int(lc.Window.Successful)
+	if signIn {
+		lc.Window.Label = fmt.Sprintf("failed sign-ins, case window %s to %s UTC", clockMinute(win.From), clockMinute(win.To))
+		lc.Observed = int(lc.Window.Failed)
+	}
 	if signal != nil {
 		// The job froze the checked counts. A later line can change the
 		// store's count, never the case.

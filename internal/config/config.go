@@ -91,6 +91,9 @@ type Feed struct {
 	// off by default: such a completion is then counted as excluded and
 	// never stored.
 	DetectNewRoutes bool `json:"detect_new_routes,omitempty"`
+	// SignIn names the app's sign-in operation and its session refs. It
+	// is empty for an app without one.
+	SignIn FeedSignIn `json:"sign_in,omitzero"`
 	// ServerURL is the stream's NATS server. It defaults to
 	// feed.DefaultServer.
 	ServerURL string `json:"server_url,omitempty"`
@@ -98,6 +101,26 @@ type Feed struct {
 	// Mapping is the mapping file as the owner approved it, before the
 	// binding.
 	Mapping observe.Mapping `json:"-"`
+}
+
+// FeedSignIn is a feed's "sign_in" section. Operation is the app's sign-in
+// operation, such as "POST /auth/login", on one of the feed's routes. The
+// baseline opens a case when the failed sign-ins of a window reach the
+// surge rule of the baseline section: surge_factor times the median of the
+// ordinary prior windows, and at least surge_floor. SessionPrefix is the
+// start of the session refs that the app logs as credential_ref after a
+// sign-in, such as "sess-". Every sign-in issues a new one, so the
+// baseline leaves those requests out: a session never counts as a new
+// caller. Each part is optional.
+type FeedSignIn struct {
+	Operation     string `json:"operation,omitempty"`
+	SessionPrefix string `json:"session_prefix,omitempty"`
+}
+
+// signInRoute is the route template of the sign-in operation.
+func (s FeedSignIn) signInRoute() string {
+	_, route, _ := strings.Cut(s.Operation, " ")
+	return route
 }
 
 // FeedBaseline is how Watchman compares each paired feed with its own
@@ -786,6 +809,8 @@ var (
 	// feedNamePattern keeps a feed name safe to store and to show.
 	feedNamePattern    = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	environmentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+	// sessionPrefixPattern keeps a session prefix short and plain.
+	sessionPrefixPattern = regexp.MustCompile(`^[a-z][a-z0-9]{0,14}-$`)
 	// spriteNamePattern keeps a Sprite name safe to show.
 	spriteNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )
@@ -812,8 +837,15 @@ func loadFeedMapping(f Feed) (observe.Mapping, error) {
 		return observe.Mapping{}, errors.New("detect_new_routes needs a mapping with a route template field; raw paths never become templates")
 	}
 	if feed.ValidFlyApp(f.FlyApp) && environmentPattern.MatchString(f.Environment) {
-		if _, err := observe.Bind(m, observe.Binding{FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes}); err != nil {
+		bound, err := observe.Bind(m, observe.Binding{FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes})
+		if err != nil {
 			return observe.Mapping{}, err
+		}
+		// feedEntryProblems checks the route against the feed's own
+		// allowed_routes.
+		if op := f.SignIn.Operation; len(f.AllowedRoutes) == 0 && observe.ValidOperation(op) &&
+			!slices.Contains(bound.AllowedRoutes, f.SignIn.signInRoute()) {
+			return observe.Mapping{}, errors.New("sign_in.operation must use one of the mapping's allowed_routes")
 		}
 	}
 	return m, nil
@@ -857,6 +889,16 @@ func feedEntryProblems(feeds []Feed) []error {
 		}
 		if f.MappingPath == "" {
 			add("feeds[%d].mapping_path is required", i)
+		}
+		switch op := f.SignIn.Operation; {
+		case op == "":
+		case !observe.ValidOperation(op):
+			add("feeds[%d].sign_in.operation must be an upper-case method, one space and a route template, such as \"POST /auth/login\"", i)
+		case len(f.AllowedRoutes) > 0 && !slices.Contains(f.AllowedRoutes, f.SignIn.signInRoute()):
+			add("feeds[%d].sign_in.operation must use one of the feed's allowed_routes", i)
+		}
+		if p := f.SignIn.SessionPrefix; p != "" && !sessionPrefixPattern.MatchString(p) {
+			add("feeds[%d].sign_in.session_prefix must be 2 to 16 lowercase letters and digits that start with a letter and end with '-', such as \"sess-\"", i)
 		}
 		server := f.ServerURL
 		if server == "" {

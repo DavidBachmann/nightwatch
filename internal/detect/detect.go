@@ -68,7 +68,7 @@ const (
 // Severity returns the severity of the rule that produces s.
 func (s Signal) Severity() Severity {
 	switch s {
-	case ReadSurge, BaselineNewOperation, BaselineVolumeSurge:
+	case ReadSurge, BaselineNewOperation, BaselineVolumeSurge, BaselineSignInFailures:
 		return Critical
 	}
 	return Moderate

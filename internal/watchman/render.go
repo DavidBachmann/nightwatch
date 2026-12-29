@@ -219,6 +219,9 @@ func watchMatchesText(v WatchCaseView) string {
 // baselineBreakText says what broke the baseline, such as "volume_surge of
 // credential cred_vendor on GET /v1/records, feed nw-demo".
 func baselineBreakText(b *BaselineCaseView) string {
+	if b.SignIn {
+		return fmt.Sprintf("failed sign-ins on %s, feed %s", b.Operation, b.Feed)
+	}
 	who := "any credential"
 	switch {
 	case b.CredentialRef != "":
@@ -231,6 +234,9 @@ func baselineBreakText(b *BaselineCaseView) string {
 
 // baselineCaseLabel heads the case of the latest window.
 func baselineCaseLabel(b *BaselineCaseView) string {
+	if b.SignIn {
+		return "Sign-in counts of the latest window, taken in SQL; no checked case stands behind them"
+	}
 	if b.Counted {
 		return "Counts of the latest window, taken in SQL because it held too many rows; no checked case stands behind them"
 	}

@@ -225,7 +225,7 @@ func (w *Watchman) readPairing(ctx context.Context, f config.Feed, record bool) 
 		}
 		chain = baselineChain(pairings, cur)
 	}
-	base := cases.BaselineScope{Feed: f.Name, Source: f.FlyApp, Environment: f.Environment}
+	base := cases.BaselineScope{Feed: f.Name, Source: f.FlyApp, Environment: f.Environment, SessionPrefix: f.SignIn.SessionPrefix}
 	p.whole, p.groups = base, baselineGroups(base, chain)
 	p.whole.PairedAt = chain[0].PairedAt
 	for i := len(chain) - 1; i >= 0; i-- {
@@ -338,7 +338,9 @@ var headlineRank = map[inquiry.HeadlineKind]int{
 // is assessed from grouped SQL counts, and its breaks open counted cases
 // whose members the store selects. A novelty break needs MinPriorWindows
 // fully observed prior windows; a surge needs only its threshold, and a
-// breadth change needs MinPriorWindows ordinary prior windows.
+// breadth change needs MinPriorWindows ordinary prior windows. Beside
+// them, a feed with a sign-in operation gets the sign-in failure rule,
+// which counts in SQL and never counts against the cap of breaks.
 func (w *Watchman) baselineWindow(ctx context.Context, f config.Feed, p baselinePairing, win inquiry.Interval,
 	now time.Time) (cases.BaselineWindow, error) {
 	b := w.baseline
@@ -435,6 +437,16 @@ func (w *Watchman) baselineWindow(ctx context.Context, f config.Feed, p baseline
 			return bw, err
 		}
 		bw.Breaks = append(bw.Breaks, br)
+	}
+	br, err := w.signInBreak(ctx, f, p, win, now)
+	if err != nil {
+		return bw, err
+	}
+	if br != nil {
+		bw.Breaks = append(bw.Breaks, *br)
+		if bw.Kind == string(inquiry.HeadlineObservedCounts) {
+			bw.Kind = signInKind
+		}
 	}
 	switch {
 	case failed:

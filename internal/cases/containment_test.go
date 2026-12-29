@@ -273,22 +273,28 @@ func TestCountContainmentEffect(t *testing.T) {
 		obs("other-1", "cred-23", 200, since.Add(2*time.Second)),
 		obs("other-2", "cred-23", 200, since.Add(3*time.Second)),
 		obs("anonymous", "", 200, since.Add(3*time.Second)),
+		obs("session", "sess-0123456789abcdef", 200, since.Add(3*time.Second)),
 	)
 	if _, err := s.RecordObservations(ctx, "nw-demo", batch, since.Add(10*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	e, err := s.CountContainmentEffect(ctx, "nw-demo", "cred-17", since, since.Add(time.Hour))
+	e, err := s.CountContainmentEffect(ctx, "nw-demo", "cred-17", "sess-", since, since.Add(time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if e.Refused != 4 || e.Succeeded != 0 || e.OthersOK != 2 || !e.FirstRefused.Equal(since.Add(time.Second)) || !e.FirstSucceeded.IsZero() {
 		t.Errorf("effect = %+v", e)
 	}
+	// Without a session prefix, the session's request is another
+	// credential's.
+	if e, err := s.CountContainmentEffect(ctx, "nw-demo", "cred-17", "", since, since.Add(time.Hour)); err != nil || e.OthersOK != 3 {
+		t.Errorf("effect without a session prefix = %+v, %v", e, err)
+	}
 	if _, err := s.RecordObservations(ctx, "nw-demo", []observe.Observation{obs("late-ok", "cred-17", 200, since.Add(20*time.Second))},
 		since.Add(30*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if e, _ := s.CountContainmentEffect(ctx, "nw-demo", "cred-17", since, since.Add(time.Hour)); e.Succeeded != 1 || !e.FirstSucceeded.Equal(since.Add(20*time.Second)) {
+	if e, _ := s.CountContainmentEffect(ctx, "nw-demo", "cred-17", "sess-", since, since.Add(time.Hour)); e.Succeeded != 1 || !e.FirstSucceeded.Equal(since.Add(20*time.Second)) {
 		t.Errorf("effect after a success = %+v", e)
 	}
 }

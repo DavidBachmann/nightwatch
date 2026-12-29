@@ -58,11 +58,13 @@
   // when a bar passes it. A boxed number above each bar gives its count.
   // A dashed outline is a window without data, and a hollow bar a window
   // that does not set the usual count. Only the window itself takes the
-  // color of its meaning.
+  // color of its meaning. The window of a sign-in failure case draws its
+  // failed sign-ins.
   function drawBars(node, win, kind) {
     while (node.firstChild) node.removeChild(node.firstChild);
     if (!win || !win.bars || !win.baseline) return;
     var rule = win.baseline;
+    function count(b) { return win.sign_in ? b.failed || 0 : b.successful; }
     text("legend-usual", rule.usual == null ? "not known" : rule.usual);
     text("legend-surge", rule.surge_threshold);
     var w = node.clientWidth, h = node.clientHeight;
@@ -70,7 +72,7 @@
     node.setAttribute("viewBox", "0 0 " + w + " " + h);
     var right = 48, top = 40, base = h - 22, plot = w - right, missing = false;
     var max = Math.max(rule.surge_threshold, 1);
-    win.bars.forEach(function (b) { max = Math.max(max, b.successful); });
+    win.bars.forEach(function (b) { max = Math.max(max, count(b)); });
     var step = niceStep(max * 1.1 / 4);
     max = Math.ceil(max * 1.1 / step) * step;
     function y(v) { return Math.round(base - (base - top) * v / max) + 0.5; }
@@ -88,10 +90,10 @@
       if (last) cls += " " + kind;
       else if (!b.observed) cls += " missing";
       else if (!b.ordinary) cls += " other";
-      var known = b.observed || last, yy = known ? y(b.successful) : top + (base - top) / 2;
+      var known = b.observed || last, yy = known ? y(count(b)) : top + (base - top) / 2;
       missing = missing || !known;
       node.appendChild(svg("line", { "class": "guide", x1: cx, x2: cx, y1: 30, y2: base }));
-      var value = known ? String(b.successful) : "-", mw = 14 + value.length * 7.5;
+      var value = known ? String(count(b)) : "-", mw = 14 + value.length * 7.5;
       node.appendChild(svg("rect", { "class": last ? "marker now" : "marker", x: cx - mw / 2, y: 6.5, width: mw, height: 20 }));
       node.appendChild(svg("text", { "class": "marker-text", x: cx, y: 20.5, "text-anchor": "middle" }, value));
       node.appendChild(svg("rect", { "class": cls, x: x, y: yy, width: bw, height: Math.max(base - yy, 1) }));

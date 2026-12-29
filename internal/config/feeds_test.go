@@ -183,3 +183,78 @@ func TestFeedConfigRejects(t *testing.T) {
 		})
 	}
 }
+
+// signInEntry is one paired feed for the saved mapping at path, with the
+// sign-in routes approved and the given sign_in section.
+func signInEntry(path, signIn string) string {
+	return fmt.Sprintf(`{"name": "api", "fly_app": "fictionalco-api", "environment": "production", "org_slug": "acme",
+		"token_env": "FLY_LOGS_TOKEN", "mapping_path": %q, "allowed_routes": ["/auth/login", "/v1/account"],
+		"sign_in": %s}`, path, signIn)
+}
+
+func TestFeedSignIn(t *testing.T) {
+	path := writeMapping(t, nil)
+	cfg, err := parse([]byte(feedConfig(`[`+signInEntry(path, `{"operation": "POST /auth/login", "session_prefix": "sess-"}`)+`]`)),
+		feedEnv(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := cfg.Feeds[0].SignIn; s.Operation != "POST /auth/login" || s.SessionPrefix != "sess-" {
+		t.Errorf("sign_in = %+v", s)
+	}
+	// Pairing writes no sign_in key for a feed without the section.
+	f := cfg.Feeds[0]
+	f.SignIn = FeedSignIn{}
+	if strings.Contains(f.String(), "sign_in") {
+		t.Errorf("an empty section is written: %s", f)
+	}
+	// A feed without allowed_routes takes the mapping's, and so does the
+	// sign-in operation.
+	withRoutes := writeMapping(t, func(s string) string {
+		return strings.Replace(s, `"allowed_routes": []`, `"allowed_routes": ["/auth/login"]`, 1)
+	})
+	entry := fmt.Sprintf(`{"name": "api", "fly_app": "fictionalco-api", "environment": "production", "org_slug": "acme",
+		"token_env": "FLY_LOGS_TOKEN", "mapping_path": %q, "sign_in": {"operation": "POST /auth/login"}}`, withRoutes)
+	if _, err := parse([]byte(feedConfig(`[`+entry+`]`)), feedEnv(nil)); err != nil {
+		t.Errorf("a sign-in operation on a route of the mapping: %v", err)
+	}
+}
+
+func TestFeedSignInRejects(t *testing.T) {
+	path := writeMapping(t, nil)
+	withRoutes := writeMapping(t, func(s string) string {
+		return strings.Replace(s, `"allowed_routes": []`, `"allowed_routes": ["/auth/login"]`, 1)
+	})
+	mappingRoutes := fmt.Sprintf(`{"name": "api", "fly_app": "fictionalco-api", "environment": "production", "org_slug": "acme",
+		"token_env": "FLY_LOGS_TOKEN", "mapping_path": %q, "sign_in": {"operation": "POST /auth/signin"}}`, withRoutes)
+	operation := "feeds[0].sign_in.operation must be an upper-case method, one space and a route template"
+	prefix := "feeds[0].sign_in.session_prefix must be 2 to 16 lowercase letters and digits"
+	for _, tc := range []struct {
+		name, feed, want string
+	}{
+		{"lower-case method", signInEntry(path, `{"operation": "post /auth/login"}`), operation},
+		{"no method", signInEntry(path, `{"operation": "/auth/login"}`), operation},
+		{"raw path", signInEntry(path, `{"operation": "POST /auth/login/42"}`), operation},
+		{"route outside the feed", signInEntry(path, `{"operation": "POST /auth/logout"}`),
+			"feeds[0].sign_in.operation must use one of the feed's allowed_routes"},
+		{"route outside the mapping", mappingRoutes, "feeds[0]: sign_in.operation must use one of the mapping's allowed_routes"},
+		{"upper-case prefix", signInEntry(path, `{"operation": "POST /auth/login", "session_prefix": "Sess-"}`), prefix},
+		{"prefix without a hyphen", signInEntry(path, `{"session_prefix": "sess"}`), prefix},
+		{"prefix of a hyphen", signInEntry(path, `{"session_prefix": "-"}`), prefix},
+		{"prefix with wildcards", signInEntry(path, `{"session_prefix": "s_%-"}`), prefix},
+		{"long prefix", signInEntry(path, `{"session_prefix": "sessionsessionses-"}`), prefix},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := parse([]byte(feedConfig(`[`+tc.feed+`]`)), feedEnv(nil))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("parse() = %v, want an error with %q", err, tc.want)
+			}
+		})
+	}
+	// pair-feed checks the entry without the mapping file.
+	if err := CheckFeeds([]Feed{{Name: "api", FlyApp: "fictionalco-api", Environment: "production", OrgSlug: "acme",
+		TokenEnv: "FLY_LOGS_TOKEN", MappingPath: path, AllowedRoutes: []string{"/auth/login"},
+		SignIn: FeedSignIn{Operation: "POST /auth/logout"}}}); err == nil {
+		t.Error("CheckFeeds accepts a sign-in operation outside the feed's routes")
+	}
+}

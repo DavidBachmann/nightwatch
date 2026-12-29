@@ -333,6 +333,9 @@ func investigatingText(name string, s *cases.JobSignal, noun string) string {
 		name += " key"
 	}
 	text := "I'm investigating the " + name + "."
+	if s != nil && s.Signal == detect.BaselineSignInFailures {
+		text = "I'm investigating the failed sign-ins on " + s.Operation + "."
+	}
 	if s == nil {
 		return text
 	}
@@ -340,10 +343,15 @@ func investigatingText(name string, s *cases.JobSignal, noun string) string {
 }
 
 // signalCount says the count that a job froze and the usual count, such as
-// "512 successful reads in one minute. Usually 12." A signal without a
-// window length has the one-minute window of WindowEnd.
+// "512 successful reads in one minute. Usually 12." A sign-in failure case
+// counts failed sign-ins. A signal without a window length has the
+// one-minute window of WindowEnd.
 func signalCount(s *cases.JobSignal, noun string) string {
-	return fmt.Sprintf("%s in %s. Usually %d.", countOf(s.Reads, "successful "+noun), spanText(s.WindowEnd().Sub(s.WindowStart)),
+	counted := "successful " + noun
+	if s.Signal == detect.BaselineSignInFailures {
+		counted = "failed sign-in"
+	}
+	return fmt.Sprintf("%s in %s. Usually %d.", countOf(s.Reads, counted), spanText(s.WindowEnd().Sub(s.WindowStart)),
 		s.ExpectedRequests)
 }
 

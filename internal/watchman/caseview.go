@@ -276,8 +276,10 @@ type BaselineCaseView struct {
 	Operation     string `json:"operation"`
 	CredentialRef string `json:"credential_ref"`
 	// NoCredential marks a break of the operation's completions that name
-	// no credential.
+	// no credential. SignIn marks a break of failed sign-ins, which never
+	// name one.
 	NoCredential bool   `json:"no_credential,omitempty"`
+	SignIn       bool   `json:"sign_in,omitempty"`
 	Period       string `json:"period"`
 	// Members counts the case's observations over all its windows.
 	Members int                  `json:"members"`
@@ -453,6 +455,7 @@ type BaselineSummary struct {
 	Operation     string    `json:"operation"`
 	CredentialRef string    `json:"credential_ref"`
 	NoCredential  bool      `json:"no_credential,omitempty"`
+	SignIn        bool      `json:"sign_in,omitempty"`
 	WindowStart   time.Time `json:"window_start"`
 	WindowEnd     time.Time `json:"window_end"`
 	Period        string    `json:"period"`
@@ -491,7 +494,8 @@ func summarize(inc cases.Incident) IncidentSummary {
 func summarizeBaseline(s *IncidentSummary, inc cases.Incident, sum cases.BaselineSummary) {
 	f := sum.Latest
 	s.Baseline = &BaselineSummary{Feed: inc.Fingerprint.BaselineFeed, Kind: f.Kind, Operation: inc.Fingerprint.Operation,
-		CredentialRef: inc.Fingerprint.Key.CredentialRef, NoCredential: inc.Fingerprint.NoCredential, WindowStart: f.WindowStart,
+		CredentialRef: inc.Fingerprint.Key.CredentialRef, NoCredential: inc.Fingerprint.NoCredential,
+		SignIn: inc.Fingerprint.Signal == detect.BaselineSignInFailures, WindowStart: f.WindowStart,
 		WindowEnd: f.WindowEnd, Period: f.Period.String(), Windows: sum.Windows, Members: inc.BaselineMembers}
 }
 
@@ -684,7 +688,7 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 func baselineCaseView(inc cases.Incident, findings []cases.BaselineFinding) *BaselineCaseView {
 	b := &BaselineCaseView{Feed: inc.Fingerprint.BaselineFeed, Operation: inc.Fingerprint.Operation,
 		CredentialRef: inc.Fingerprint.Key.CredentialRef, NoCredential: inc.Fingerprint.NoCredential, Members: inc.BaselineMembers,
-		Windows: []BaselineWindowView{}}
+		SignIn: inc.Fingerprint.Signal == detect.BaselineSignInFailures, Windows: []BaselineWindowView{}}
 	for _, f := range findings {
 		b.Windows = append(b.Windows, BaselineWindowView{Start: f.WindowStart, End: f.WindowEnd, Kind: f.Kind,
 			Partial: f.Partial, Counted: f.Counted, Members: f.Members, RecordedAt: f.RecordedAt})
@@ -1058,6 +1062,8 @@ func title(assessment string, signal detect.Signal) string {
 		return "New caller against the baseline"
 	case detect.BaselineCallerChange:
 		return "Caller change against the baseline"
+	case detect.BaselineSignInFailures:
+		return "Unusual sign-in failures"
 	}
 	return "Unusual integration activity"
 }

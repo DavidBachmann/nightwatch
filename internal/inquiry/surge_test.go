@@ -308,6 +308,35 @@ func TestSurgeWhileLearningUsesTheFloor(t *testing.T) {
 	}
 }
 
+// SurgeThreshold applies the surge rule to counts that a caller took
+// itself: the lower median of the ordinary windows, the factor and the
+// floor, and the floor alone while fewer than three windows are ordinary.
+// It leaves the caller's counts in their order.
+func TestSurgeThreshold(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		counts            []int64
+		median, threshold int64
+		learning          bool
+	}{
+		{nil, 0, 500, true},
+		{[]int64{90, 90}, 0, 500, true},
+		{[]int64{1, 2, 1}, 1, 500, false},
+		{[]int64{90, 60, 70, 80}, 70, 700, false},
+		{[]int64{3, 1, 2, 2844, 1, 1, 2}, 2, 500, false},
+	} {
+		in := slices.Clone(tc.counts)
+		median, threshold, learning := SurgeThreshold(surgeRule, in)
+		if median != tc.median || threshold != tc.threshold || learning != tc.learning {
+			t.Errorf("SurgeThreshold(%v) = %d, %d, %t, want %d, %d, %t", tc.counts, median, threshold, learning, tc.median,
+				tc.threshold, tc.learning)
+		}
+		if !slices.Equal(in, tc.counts) {
+			t.Errorf("SurgeThreshold changed its input to %v", in)
+		}
+	}
+}
+
 // callerWindows builds windows of the records route: per window k, the
 // count of each credential, where an empty credential names none.
 func callerWindows(windows ...map[string]int) []observe.Observation {
