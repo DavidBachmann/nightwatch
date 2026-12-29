@@ -202,7 +202,9 @@ type LiveCase struct {
 }
 
 // LivePage is the first page of the case. State is held, sending,
-// accepted, failed, not_sent after a drop, or none.
+// accepted, failed, not_sent after a drop, or none. Deadline is the triage
+// deadline of a held page, and nil before Watchman's first scheduler check
+// of the case.
 type LivePage struct {
 	State    string     `json:"state"`
 	Deadline *time.Time `json:"deadline,omitempty"`
@@ -636,7 +638,7 @@ func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Tim
 	}
 	v := w.withContainment(ctx, rec, buildCaseView(rec, rows, down))
 	lc := &LiveCase{CaseID: v.CaseID, Link: "/cases/" + v.CaseID, Title: v.Title, State: v.State, StatusLabel: v.StatusLabel,
-		OpenedAt: inc.OpenedAt, Page: livePage(rec.Deliveries), Investigator: liveInvestigator(rec, v, evidenceAt)}
+		OpenedAt: inc.OpenedAt, Page: livePage(rec), Investigator: liveInvestigator(rec, v, evidenceAt)}
 
 	if err := w.liveCaseCounts(ctx, p, rec, lc, now); err != nil {
 		return nil, err
@@ -723,13 +725,14 @@ func (w *Watchman) liveEvidenceRows(ctx context.Context, rec cases.CaseRecord, n
 }
 
 // livePage shows the first page of the case.
-func livePage(ds []cases.Delivery) LivePage {
-	i := slices.IndexFunc(ds, func(d cases.Delivery) bool { return d.Kind == cases.KindPage })
-	if i < 0 {
+func livePage(rec cases.CaseRecord) LivePage {
+	d, ok := firstPage(rec.Deliveries)
+	if !ok {
 		return LivePage{State: "none", Text: "No page is queued."}
 	}
-	d := ds[i]
 	switch {
+	case checkingJobSource(rec, d):
+		return LivePage{State: "held", Text: "Held while Watchman checks whether job history is connected."}
 	case d.TriageHold == cases.TriageHeld:
 		return LivePage{State: "held", Deadline: optionalTime(d.TriageUntil),
 			Text: fmt.Sprintf("Held until %s UTC, so a late receipt can still explain the requests.",

@@ -125,10 +125,12 @@ type InvestigationHead struct {
 }
 
 // InvestigationHold is the triage hold of the case's first page. State is
-// none, held, released, dropped or not_held. Until is the deadline while
-// the page is held, and At the time the hold ended. Text is the value
-// beside the label; while the page is held, the page's script replaces it
-// with the time left.
+// none, checking, held, released, dropped or not_held. Checking is a held
+// page before Watchman's first scheduler check of the case: it has no
+// Until, because without a job source the page goes out at once. Until is
+// the deadline while the page is held, and At the time the hold ended.
+// Text is the value beside the label; while the page is held, the page's
+// script replaces it with the time left.
 type InvestigationHold struct {
 	State string     `json:"state"`
 	Label string     `json:"label"`
@@ -140,7 +142,8 @@ type InvestigationHold struct {
 // InvestigationRule is what Watchman's fixed rule does with the case's
 // first page under the triage hold, in fixed text. The rule alone decides
 // the page: the investigator's answer never takes part. State is held while
-// the page waits for a late receipt, released once the page goes out,
+// the page waits for a late receipt, checking while the page waits for
+// Watchman's first scheduler check, released once the page goes out,
 // dropped when a later check of the rule explained every request,
 // detection when the rule dropped the page at detection, so no
 // investigation ran, or no_job_source when no job history is connected, so
@@ -155,6 +158,7 @@ type InvestigationRule struct {
 // The states of an InvestigationRule.
 const (
 	RuleHeld        = "held"
+	RuleChecking    = "checking"
 	RuleReleased    = "released"
 	RuleDropped     = "dropped"
 	RuleDetection   = "detection"
@@ -164,7 +168,7 @@ const (
 // Icon names the symbol of the rule's state.
 func (r InvestigationRule) Icon() string {
 	switch r.State {
-	case RuleHeld:
+	case RuleHeld, RuleChecking:
 		return "clock"
 	case RuleReleased, RuleNoJobSource:
 		return "send"
@@ -764,6 +768,9 @@ func investigationRule(rec cases.CaseRecord) *InvestigationRule {
 	}
 	switch d.TriageHold {
 	case cases.TriageHeld:
+		if checkingJobSource(rec, d) {
+			return &InvestigationRule{State: RuleChecking, Text: checkingText}
+		}
 		return &InvestigationRule{State: RuleHeld, Until: optionalTime(d.TriageUntil),
 			Text: "Watchman holds the page until " + clockSecond(d.TriageUntil) +
 				" UTC, so a late receipt can still explain the requests."}
@@ -800,6 +807,8 @@ func investigationHold(rec cases.CaseRecord) InvestigationHold {
 	switch {
 	case !ok:
 		return InvestigationHold{State: "none", Label: "No page is queued"}
+	case checkingJobSource(rec, d):
+		return InvestigationHold{State: "checking", Label: "Watchman checks for job history", Text: "in progress"}
 	case d.TriageHold == cases.TriageHeld:
 		return InvestigationHold{State: "held", Label: "Watchman holds the page", Until: optionalTime(d.TriageUntil),
 			Text: "until " + clockSecond(d.TriageUntil) + " UTC"}

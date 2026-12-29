@@ -220,10 +220,23 @@ func TestCreditedModel(t *testing.T) {
 	}
 }
 
+// afterCheck is invRecord with a claimed job and Watchman's check at
+// detection, with status. An answered check found 60 of 660 requests
+// signed.
+func afterCheck(status string) cases.CaseRecord {
+	rec := invRecord(cases.JobPending, claimed(invAt.Add(time.Second)))
+	rec.DetectionCheck = &cases.SchedulerCheck{Stage: cases.StageDetection, CheckedAt: invAt.Add(2 * time.Second), Status: status,
+		Requests: 660, Reads: 660}
+	if status == statusOK {
+		rec.DetectionCheck.Coverage, rec.DetectionCheck.WithReceipt, rec.DetectionCheck.Signed = "complete", 660, 60
+	}
+	return rec
+}
+
 // While the page is held, the hold carries its deadline for the page's
 // countdown. After the hold, it carries the release time instead.
 func TestInvestigationHold(t *testing.T) {
-	held := investigationHold(invRecord(cases.JobPending))
+	held := investigationHold(afterCheck(statusOK))
 	if held.State != "held" || held.Until == nil || !held.Until.Equal(invAt.Add(2*time.Minute)) || held.At != nil ||
 		held.Label != "Watchman holds the page" || held.Text != "until 21:34:00 UTC" {
 		t.Errorf("held = %+v", held)
@@ -234,6 +247,104 @@ func TestInvestigationHold(t *testing.T) {
 	}
 	if none := investigationHold(cases.CaseRecord{}); none.State != "none" {
 		t.Errorf("no page = %+v", none)
+	}
+}
+
+// Before Watchman's first scheduler check of a case, no view shows the
+// deadline of the held page or a countdown to it, because without a job
+// source the page goes out at once. After a check that finds no job
+// source, the views show the release at detection. After a check that
+// finds a connected job source, or a check without an answer, they show the
+// hold with its deadline.
+func TestHoldViewsWaitForTheFirstCheck(t *testing.T) {
+	deadline := invAt.Add(2 * time.Minute)
+
+	t.Run("before the first check", func(t *testing.T) {
+		rec := invRecord(cases.JobPending, claimed(invAt.Add(time.Second)))
+		d, ok := firstPage(rec.Deliveries)
+		if h := investigationHold(rec); h.State != "checking" || h.Until != nil || h.At != nil ||
+			h.Label != "Watchman checks for job history" || h.Text != "in progress" {
+			t.Errorf("hold = %+v, want checking without a deadline", h)
+		}
+		if r := investigationRule(rec); r == nil || r.State != RuleChecking || r.Until != nil || r.Icon() != "clock" ||
+			r.Text != "Watchman checks whether job history is connected. Without it, the page goes out at once." {
+			t.Errorf("rule = %+v, want checking without a deadline", r)
+		}
+		if s := holdStep(rec, d, ok); s.State != LiveStepActive || s.Until != nil || s.Short != "checking" || s.Text != checkingText ||
+			s.Label != "Page held" {
+			t.Errorf("hold step = %+v, want it checking without a deadline", s)
+		}
+		if s := pageStep(rec, d, ok); s.State != LiveStepPending || s.Short != "held" ||
+			s.Text != "Waits until Watchman knows whether job history is connected." {
+			t.Errorf("page step = %+v, want it held without a deadline", s)
+		}
+		if p := livePage(rec); p.State != "held" || p.Deadline != nil ||
+			p.Text != "Held while Watchman checks whether job history is connected." {
+			t.Errorf("live page = %+v, want it held without a deadline", p)
+		}
+		if p := pageHoldView(rec); p == nil || p.State != "held" || p.Outcome != "" ||
+			p.Text != "The page waits while Watchman checks whether job history is connected." {
+			t.Errorf("page hold = %+v, want it held without a deadline in its text", p)
+		}
+	})
+
+	t.Run("no job source", func(t *testing.T) {
+		rec := afterCheck(cases.CheckNotConnected)
+		decision := *rec.DetectionCheck
+		decision.Stage = cases.StageDecision
+		rec.DecisionCheck = &decision
+		page := &rec.Deliveries[0]
+		page.TriageHold, page.TriageReason, page.TriageDecidedAt = cases.TriageReleased, cases.TriageNoJobSource, invAt.Add(2*time.Second)
+		d, ok := firstPage(rec.Deliveries)
+		if h := investigationHold(rec); h.State != "released" || h.Until != nil || h.Label != "Watchman released the page" ||
+			h.Text != "at 21:32:02 UTC" {
+			t.Errorf("hold = %+v, want it released at the check", h)
+		}
+		if r := investigationRule(rec); r == nil || r.State != RuleNoJobSource || r.Until != nil ||
+			r.Text != "No job history is connected. Watchman paged at detection." {
+			t.Errorf("rule = %+v, want no_job_source at detection", r)
+		}
+		if s := holdStep(rec, d, ok); s.State != LiveStepDone || s.Until != nil || s.Short != "released" {
+			t.Errorf("hold step = %+v, want it released", s)
+		}
+		if s := pageStep(rec, d, ok); s.State != LiveStepActive || s.Short != "sending" {
+			t.Errorf("page step = %+v, want the page sending", s)
+		}
+		if p := livePage(rec); p.State != "sending" || p.Deadline != nil {
+			t.Errorf("live page = %+v, want it sending", p)
+		}
+		if p := pageHoldView(rec); p == nil || p.State != "released" || p.Outcome != OutcomePage || p.Reason != cases.TriageNoJobSource {
+			t.Errorf("page hold = %+v, want it released because no job source is connected", p)
+		}
+	})
+
+	for name, status := range map[string]string{"connected job source": statusOK, "check without an answer": cases.CheckNoAnswer} {
+		t.Run(name, func(t *testing.T) {
+			rec := afterCheck(status)
+			d, ok := firstPage(rec.Deliveries)
+			if h := investigationHold(rec); h.State != "held" || h.Until == nil || !h.Until.Equal(deadline) ||
+				h.Label != "Watchman holds the page" || h.Text != "until 21:34:00 UTC" {
+				t.Errorf("hold = %+v, want held with the deadline", h)
+			}
+			if r := investigationRule(rec); r == nil || r.State != RuleHeld || r.Until == nil || !r.Until.Equal(deadline) ||
+				r.Text != "Watchman holds the page until 21:34:00 UTC, so a late receipt can still explain the requests." {
+				t.Errorf("rule = %+v, want held with the deadline", r)
+			}
+			if s := holdStep(rec, d, ok); s.State != LiveStepActive || s.Until == nil || !s.Until.Equal(deadline) ||
+				s.Short != "until 21:34:00" {
+				t.Errorf("hold step = %+v, want the deadline", s)
+			}
+			if s := pageStep(rec, d, ok); s.Text != "Goes out at the deadline, unless a late receipt explains every request." {
+				t.Errorf("page step = %+v, want it held until the deadline", s)
+			}
+			if p := livePage(rec); p.State != "held" || p.Deadline == nil || !p.Deadline.Equal(deadline) {
+				t.Errorf("live page = %+v, want it held with the deadline", p)
+			}
+			if p := pageHoldView(rec); p == nil || p.State != "held" ||
+				p.Text != "The page waits so that a late receipt can still explain the requests, until 2026-12-28 21:34:00 UTC at the latest." {
+				t.Errorf("page hold = %+v, want the deadline in its text", p)
+			}
+		})
 	}
 }
 
@@ -323,10 +434,17 @@ func TestLiveViewShowsTheInvestigation(t *testing.T) {
 		p.evaluateAt(afterWindow(hourAt(7)))
 		v, body := p.liveJSON()
 		inv := v.Case.Investigation
-		if inv == nil || inv.State != InvestigationDispatched || inv.Hold.State != "held" || inv.Hold.Until == nil ||
+		// No scheduler check is on record yet, so the view shows no deadline.
+		if inv == nil || inv.State != InvestigationDispatched || inv.Hold.State != "checking" || inv.Hold.Until != nil ||
+			inv.Rule == nil || inv.Rule.State != RuleChecking ||
 			inv.Head.Observed != 660 || inv.Head.Usual == nil || *inv.Head.Usual != 60 || inv.Head.Text != "successful requests in 5 minutes" ||
 			inv.Sprite != "nw-investigator" || !strings.Contains(body, `"investigation":{"state":"dispatched"`) {
 			t.Fatalf("investigation before the job = %+v", inv)
+		}
+		_, _, checking := p.operatorCall(http.MethodGet, "/cases/"+v.Case.CaseID, "basic "+operatorToken, "")
+		if !strings.Contains(checking, `id="inv-hold" class="inv-row" data-hold="checking"`) ||
+			!strings.Contains(checking, `data-rule="checking"`) || strings.Contains(checking, "data-until=") {
+			t.Errorf("served %q: the case page before the job lacks the checking hold, or shows a countdown", served)
 		}
 		if n := inv.Notes; len(n) == 0 || n[0].Tone != toneHealthy || !strings.HasPrefix(n[0].Text, "Feed: ") {
 			t.Errorf("notes = %+v, want the feed first", n)

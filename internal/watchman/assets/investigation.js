@@ -119,7 +119,8 @@ var nwInvestigation = (function () {
   function rule(r) {
     var p = withID(make("p", "inv-rule"), "inv-rule");
     p.setAttribute("data-rule", r.state);
-    p.appendChild(icon(r.state === "held" ? "clock" : r.state === "released" || r.state === "no_job_source" ? "send" : "check-circle"));
+    p.appendChild(icon(r.state === "held" || r.state === "checking" ? "clock"
+      : r.state === "released" || r.state === "no_job_source" ? "send" : "check-circle"));
     p.appendChild(make("span", null, r.text));
     return p;
   }

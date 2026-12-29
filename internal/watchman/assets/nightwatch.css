@@ -699,7 +699,8 @@ body.page-live { height: 100vh; overflow: hidden; }
 .inv-sprite { color: var(--text-muted); white-space: nowrap; }
 .inv-value { flex: none; font-size: 15px; white-space: nowrap; text-align: right; }
 #inv-hold[data-hold="held"] .inv-icon { color: var(--text); }
-#inv-hold[data-hold="held"] .inv-value { font-size: 22px; font-weight: 500; letter-spacing: -0.01em; }
+#inv-hold[data-hold="held"] .inv-value, #inv-hold[data-hold="checking"] .inv-value { font-size: 22px; font-weight: 500; letter-spacing: -0.01em; }
+#inv-hold[data-hold="checking"] .inv-value { color: var(--text-muted); }
 #inv-hold[data-hold="none"] { display: none; }
 .inv-row[data-tone="healthy"] .inv-icon { color: var(--healthy); }
 .inv-row[data-tone="healthy"] .inv-label { color: var(--healthy-text); }
@@ -848,7 +849,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .inv-state { flex-direction: row; align-items: center; gap: 16px; }
   .page-live .inv-usual { display: none; }
   .inv-chosen { margin-left: 4px; padding: 0 4px; font-size: 11px; line-height: 16px; }
-  #inv-hold[data-hold="held"] .inv-value { font-size: 18px; }
+  #inv-hold[data-hold="held"] .inv-value, #inv-hold[data-hold="checking"] .inv-value { font-size: 18px; }
   .page-live #investigation:has(.handoff) .inv-topics { display: none; }
   .topic { grid-template-columns: minmax(0, 1fr); }
   .page-live .inv-head { padding: 12px 20px 10px; }
@@ -876,7 +877,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .inv-main { padding: 0 18px 6px; }
   .page-live .inv-row { min-height: 30px; padding: 2px 0; }
   .page-live .inv-label, .page-live .inv-value { font-size: 14px; }
-  .page-live #inv-hold[data-hold="held"] .inv-value { font-size: 17px; }
+  .page-live #inv-hold[data-hold="held"] .inv-value, .page-live #inv-hold[data-hold="checking"] .inv-value { font-size: 17px; }
   .page-live .inv-calls { padding-top: 6px; }
   .page-live .inv-batch:not(:last-child) { display: none; }
   .page-live .inv-call { padding: 3px 0 2px; }
@@ -956,7 +957,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .inv-row { min-height: 44px; gap: 14px; }
   .page-live .inv-icon .icon { width: 22px; height: 22px; }
   .page-live .inv-label, .page-live .inv-value { font-size: 18px; }
-  .page-live #inv-hold[data-hold="held"] .inv-value { font-size: 28px; }
+  .page-live #inv-hold[data-hold="held"] .inv-value, .page-live #inv-hold[data-hold="checking"] .inv-value { font-size: 28px; }
   .page-live .inv-source { font-size: 17px; }
   .page-live .inv-calls { padding-top: 12px; }
   .page-live .inv-sub, .page-live .handoff-label, .page-live .inv-batch-title { font-size: 14px; }

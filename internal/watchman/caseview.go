@@ -596,7 +596,7 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 	for _, d := range rec.Deliveries {
 		v.Deliveries = append(v.Deliveries, deliveryView(d, rec.Watch))
 	}
-	v.PageHold = pageHoldView(rec.Deliveries)
+	v.PageHold = pageHoldView(rec)
 	v.RuleComparison = ruleComparison(rec)
 
 	var facts *report.Facts
@@ -797,8 +797,8 @@ func deliveryView(d cases.Delivery, wa *cases.Watch) DeliveryView {
 }
 
 // pageHoldView shows the triage hold of the first page that entered it.
-func pageHoldView(ds []cases.Delivery) *PageHoldView {
-	for _, d := range ds {
+func pageHoldView(rec cases.CaseRecord) *PageHoldView {
+	for _, d := range rec.Deliveries {
 		if d.TriageHold == "" {
 			continue
 		}
@@ -808,6 +808,9 @@ func pageHoldView(ds []cases.Delivery) *PageHoldView {
 		case cases.TriageHeld:
 			p.Text = "The page waits so that a late receipt can still explain the requests, until " + stamp(d.TriageUntil) +
 				" at the latest."
+			if checkingJobSource(rec, d) {
+				p.Text = "The page waits while Watchman checks whether job history is connected."
+			}
 		case cases.TriageReleased:
 			p.Outcome = OutcomePage
 		case cases.TriageDropped:

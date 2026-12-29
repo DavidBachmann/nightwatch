@@ -132,6 +132,9 @@ func holdStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 		s.Text = fmt.Sprintf("Watchman holds the page until %s UTC, so a late receipt can still explain the requests.",
 			clockSecond(d.TriageUntil))
 		s.Short = "until " + clockSecond(d.TriageUntil)
+		if checkingJobSource(rec, d) {
+			s.Until, s.Text, s.Short = nil, checkingText, "checking"
+		}
 	case cases.TriageReleased:
 		s.State = LiveStepDone
 		s.Text = fmt.Sprintf("%s to %s UTC, then released. %s", held, clockSecond(d.TriageDecidedAt), cases.TriageText(d.TriageReason))
@@ -156,6 +159,19 @@ func explainedDrop(d cases.Delivery) bool {
 	}
 	return false
 }
+
+// checkingJobSource reports a page under the triage hold before any
+// scheduler check of the case is on record. Until then Watchman does not
+// know whether a job source is connected. Without one, the page leaves the
+// hold at once, so the views show no deadline yet. A check without an
+// answer ends this state too, because the page then waits for later checks.
+func checkingJobSource(rec cases.CaseRecord, d cases.Delivery) bool {
+	return d.TriageHold == cases.TriageHeld && rec.DetectionCheck == nil && rec.DecisionCheck == nil
+}
+
+// checkingText says what Watchman does with a page while checkingJobSource
+// holds.
+const checkingText = "Watchman checks whether job history is connected. Without it, the page goes out at once."
 
 func investigatorStep(rec cases.CaseRecord, li LiveInvestigator) LiveStep {
 	s := liveStep("investigator", li.Text, "")
@@ -289,6 +305,8 @@ func pageStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 	}
 	key := d.Key()
 	switch {
+	case checkingJobSource(rec, d):
+		s.Text, s.Short = "Waits until Watchman knows whether job history is connected.", "held"
 	case d.TriageHold == cases.TriageHeld:
 		s.Text, s.Short = "Goes out at the deadline, unless a late receipt explains every request.", "held"
 	case d.TriageHold == cases.TriageDropped:

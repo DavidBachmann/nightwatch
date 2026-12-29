@@ -63,8 +63,9 @@ func TestLiveStepsFollowTheUnexplainedCase(t *testing.T) {
 		surge.Text != "660 successful in 07:10 to 07:15 UTC, usually 60. A surge needs 600." {
 		t.Errorf("surge step = %+v", surge)
 	}
-	if hold.Until == nil || !hold.Until.Equal(afterWindow(hourAt(7)).Add(2*time.Minute)) || !strings.Contains(hold.Text, "until 07:18:00 UTC") {
-		t.Errorf("hold step = %+v, want the deadline of the held page", hold)
+	// No scheduler check is on record yet, so the step shows no deadline.
+	if hold.Until != nil || hold.Short != "checking" || strings.Contains(hold.Text, "until") {
+		t.Errorf("hold step = %+v, want it checking for job history", hold)
 	}
 
 	var running LiveView
@@ -88,6 +89,11 @@ func TestLiveStepsFollowTheUnexplainedCase(t *testing.T) {
 	}
 	if c := stepOf(running.Case, "check"); !strings.HasPrefix(c.Text, "At detection: 60 match signed scheduler receipts. 600 are unexplained.") {
 		t.Errorf("check step while running = %+v", c)
+	}
+	// The check at detection found a job source, so the hold shows its deadline.
+	if hold := stepOf(running.Case, "hold"); hold.Until == nil || !hold.Until.Equal(afterWindow(hourAt(7)).Add(2*time.Minute)) ||
+		!strings.Contains(hold.Text, "until 07:18:00 UTC") {
+		t.Errorf("hold step while running = %+v, want the deadline of the held page", hold)
 	}
 
 	// The answer is in, and the page waits for the fixed rule until the
