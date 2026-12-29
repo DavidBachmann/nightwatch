@@ -38,6 +38,7 @@ var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"fields":         fields,
 	"confidenceNote": func() string { return confidenceNote },
 	"mappingNote":    func() string { return mappingNote },
+	"approvalText":   func() string { return report.ApprovalUnknown },
 	"watchStatus":    WatchStatusText,
 	"watchRule":      watchRuleText,
 	"watchMatches":   watchMatchesText,
@@ -369,6 +370,9 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 		p("\n## Report\n\nSummary: %s\n\n", mdClip(r.Summary))
 		if a := v.Access; a != nil {
 			p("Assessment %s. %s Written by: %s.\n\n", md(string(r.Assessment)), md(a.LinkText()), md(string(r.Source)))
+		} else if v.JobSourceMissing {
+			p("Assessment %s%s. Attribution: %s Written by: %s.\n\n", md(string(r.Assessment)), confidenceClause(v.Confidence),
+				report.ApprovalUnknown, md(string(r.Source)))
 		} else {
 			p("Assessment %s%s. Attribution: %d requests matched approved jobs, %d did not, scheduler coverage %s. Written by: %s.\n\n",
 				md(string(r.Assessment)), confidenceClause(v.Confidence), r.Attribution.MatchedRequests, r.Attribution.UnmatchedRequests,

@@ -13,6 +13,14 @@ var nwInvestigation = (function () {
   var clock = null;
   // drawn holds the JSON that each region shows, by the region's ID.
   var drawn = {};
+  // revealed holds the reveal state of each response pattern that the page
+  // has shown, by case and evidence ID: dots while the bars wait, then
+  // full. A rebuilt region takes its state from here, so a refresh never
+  // plays the reveal again.
+  var revealed = {}, revealDelay = 1500;
+  // chart is the pattern that the page draws now and its SVG. sizer draws
+  // it again when the size of its box changes.
+  var chart = null, sizer = null;
   var outcomes = { ok: "Answered", partial: "Partial answer", missing: "No evidence", failed: "Failed", other: "Another window" };
 
   function make(tag, cls, text) {
@@ -211,6 +219,7 @@ var nwInvestigation = (function () {
     top.appendChild(withID(make("span", "pill tone-" + h.tone, h.assessment_label), "handoff-assessment"));
     box.appendChild(top);
     if (h.sentence) box.appendChild(withID(make("p", "handoff-sentence", h.sentence), "handoff-sentence"));
+    if (h.pattern) box.appendChild(withID(make("p", "handoff-pattern", h.pattern), "handoff-pattern"));
     var dl = withID(make("dl", "handoff-counts"), "handoff-counts");
     h.counts.forEach(function (c) {
       var d = withID(make("div", "hc tone-" + c.tone), c.id);
@@ -276,6 +285,250 @@ var nwInvestigation = (function () {
     return ul;
   }
 
+  function svgNode(name, attrs, text) {
+    var n = document.createElementNS(svgNS, name);
+    Object.keys(attrs).forEach(function (k) { n.setAttribute(k, attrs[k]); });
+    if (text != null) n.textContent = String(text);
+    return n;
+  }
+
+  function recordsPer(rows) { return rows + (rows === 1 ? " record" : " records") + " per response"; }
+
+  // tickLabel writes an offset as :15 in a window of a minute or less, and
+  // as 2:30 in a longer one.
+  function tickLabel(s, interval) {
+    s = Math.round(s);
+    if (interval <= 60) return ":" + String(s).padStart(2, "0");
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  // reveal shows the dots of a new pattern first and adds its bars after
+  // revealDelay, on whichever region shows the pattern by then.
+  function reveal(key, id) {
+    revealed[key] = "dots";
+    setTimeout(function () {
+      revealed[key] = "full";
+      var n = document.getElementById("inv-pattern");
+      if (n && n.getAttribute("data-evidence") === id) n.setAttribute("data-pattern", "full");
+    }, revealDelay);
+  }
+
+  // patternBlock builds the response pattern of the case: a header, the
+  // chart, which draw fills once the region is in the page, and the
+  // pattern's fixed text. Without a pattern it is an empty, hidden node
+  // whose data-pattern says none.
+  function patternBlock(inv, base) {
+    var p = inv.pattern;
+    if (!p) {
+      var none = withID(make("div"), "inv-pattern");
+      none.setAttribute("data-pattern", "none");
+      none.hidden = true;
+      return none;
+    }
+    var key = base + "|" + p.evidence_id;
+    if (!revealed[key]) reveal(key, p.evidence_id);
+    var box = withID(make("section", "inv-pattern"), "inv-pattern");
+    box.setAttribute("aria-label", "Response pattern");
+    box.setAttribute("data-pattern", revealed[key]);
+    box.setAttribute("data-evidence", p.evidence_id);
+    box.setAttribute("data-verified", p.verified ? "true" : "false");
+    box.setAttribute("data-partial", p.partial ? "true" : "false");
+
+    var top = make("header", "pat-head"), title = make("p", "pat-title", "Response pattern"), meta = make("ul", "pat-meta");
+    var chosen = inv.batches.some(function (b) {
+      return b.calls.some(function (c) { return c.evidence_id === p.evidence_id && c.origin === "chosen"; });
+    });
+    if (chosen) {
+      title.appendChild(document.createTextNode(" "));
+      title.appendChild(make("span", "inv-chosen", "Chosen by the investigator"));
+    }
+    function item(iconName, text) {
+      var li = make("li");
+      li.appendChild(icon(iconName));
+      li.appendChild(make("span", "data", text));
+      meta.appendChild(li);
+    }
+    if (p.credential) item("key", p.credential);
+    if (p.operation) item("route", p.operation);
+    var at = Date.parse(p.window_start);
+    if (at > 0) item("clock", new Date(at).toISOString().slice(11, 16) + " UTC");
+    top.appendChild(title);
+    top.appendChild(meta);
+    box.appendChild(top);
+
+    var plot = make("div", "pat-plot"), svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("class", "pat-svg");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", p.text);
+    plot.appendChild(svg);
+    box.appendChild(plot);
+    box.appendChild(withID(make("p", "pat-summary", p.text), "inv-pattern-summary"));
+    if (p.partial) {
+      var gap = make("p", "pat-partial");
+      gap.appendChild(icon("gap"));
+      gap.appendChild(make("span", null, p.partial_text));
+      box.appendChild(gap);
+    }
+    var bucket = p.bucket_seconds === 1 ? "one second" : p.bucket_seconds + " seconds";
+    box.appendChild(make("p", "pat-key", "Each dot is one response. Each bar counts responses in " + bucket + "."));
+    return box;
+  }
+
+  // drawChart draws the pattern p in svg at the size of its box. Two rows
+  // share one time axis: the earlier window's regular responses as dots,
+  // and this window's regular responses as dots above its new responses,
+  // which stand as bars per bucket. Dots inside the span of the new
+  // responses get a ring. A wide box names each lane in a column on the
+  // left; a narrow one names it above the lane. Every number comes from
+  // the pattern. The new responses, their span and the rings carry the
+  // class pat-new, which the reveal shows last.
+  function drawChart(svg, p) {
+    while (svg.firstChild) svg.removeChild(svg.firstChild);
+    var w = svg.clientWidth, h = svg.clientHeight;
+    if (w < 160 || h < 80) return;
+    svg.setAttribute("viewBox", "0 0 " + w + " " + h);
+    var interval = p.interval_seconds, bucket = p.bucket_seconds, minute = interval === 60;
+    var fs = Math.round(Math.max(12, Math.min(22, h / 22, w / 64))), cap = Math.max(11, Math.round(fs * 0.86));
+    var r = Math.max(3.5, Math.min(8, fs * 0.36)), ring = r + Math.max(3, r * 0.6);
+    var rows = [minute ? "Earlier comparable minute" : "Earlier comparable window", minute ? "This minute" : "This window"];
+    var regular = p.regular_rows == null ? "No response with a row count" : recordsPer(p.regular_rows);
+    var fresh = p.new_rows == null ? "No new response size" : recordsPer(p.new_rows);
+    // The marks join the page before they are placed, so their labels can
+    // be measured.
+    var g = svg.appendChild(svgNode("g", {})), news = svgNode("g", { "class": "pat-new" });
+
+    function text(cls, x, y, size, s, anchor) {
+      var t = svgNode("text", { "class": cls, x: x, y: y, "font-size": size }, s);
+      if (anchor) t.setAttribute("text-anchor", anchor);
+      return t;
+    }
+    // label puts a lane's name and its rows per response in one line.
+    function label(x, y, name, rows) {
+      var t = text("pat-label", x, y, fs, null);
+      t.appendChild(svgNode("tspan", { "class": "pat-row" }, name));
+      t.appendChild(svgNode("tspan", { "class": "pat-cap", dx: Math.round(fs * 0.6), "font-size": cap }, rows));
+      return t;
+    }
+
+    // A wide box names its lanes in a column on the left, as wide as the
+    // longest name. When the names take more than a third of the box, they
+    // go above the lanes instead.
+    var names = [], column = 0;
+    if (w >= 560) {
+      [[rows[0], fs, "pat-row"], [regular, cap, "pat-cap"], [rows[1], fs, "pat-row"], [regular, cap, "pat-cap"],
+        [fresh, cap, "pat-cap"]].forEach(function (n) {
+        names.push(g.appendChild(text(n[2], 0, 0, n[1], n[0])));
+      });
+      names.forEach(function (t) { column = Math.max(column, t.getComputedTextLength() + fs * 2); });
+      if (column > w * 0.36) {
+        names.forEach(function (t) { g.removeChild(t); });
+        names = [];
+        column = 0;
+      }
+    }
+    var wide = column > 0;
+    var x0 = wide ? column : Math.round(fs * 1.3), x1 = w - Math.round(Math.max(fs * 1.3, ring + 2));
+    function X(s) { return x0 + (x1 - x0) * s / interval; }
+
+    var capH = wide ? 0 : Math.round(fs * 1.5), lane = Math.round(Math.max(ring * 2 + 6, wide ? fs * 2.6 : fs * 1.2, h * 0.14));
+    var sep = Math.round(fs * 0.9), above = Math.round(fs * 1.6), axisH = Math.round(fs * 1.9), axisY = h - axisH;
+    // A short box gives up the room around the lanes before the bars lose
+    // theirs.
+    if (axisY - 2 - 2 * (capH + lane) - sep - above < fs * 3) {
+      capH = wide ? 0 : Math.round(fs * 1.3);
+      lane = Math.round(ring * 2 + 4);
+      sep = Math.round(fs * 0.5);
+      above = Math.round(fs * 1.2);
+    }
+    // A box too short for both rows keeps this window's row only.
+    var both = axisY - 2 - 2 * (capH + lane) - sep - above >= fs * 2;
+    var y1 = 2 + capH + lane / 2, ys = y1 + lane / 2 + sep / 2, y2 = both ? ys + sep / 2 + capH + lane / 2 : y1;
+    var barTop = y2 + lane / 2 + above;
+    if (!both && wide) {
+      g.removeChild(names[0]);
+      g.removeChild(names[1]);
+    }
+
+    for (var k = 0; k <= 4; k++) {
+      var tx = X(interval * k / 4);
+      g.appendChild(svgNode("line", { "class": "pat-guide", x1: tx, x2: tx, y1: y1 - lane / 2, y2: axisY }));
+      g.appendChild(svgNode("line", { "class": "pat-tick", x1: tx, x2: tx, y1: axisY, y2: axisY + Math.round(fs * 0.35) }));
+      g.appendChild(text("pat-axis", tx, axisY + Math.round(fs * 1.4), cap, tickLabel(interval * k / 4, interval), "middle"));
+    }
+    if (both) g.appendChild(svgNode("line", { "class": "pat-sep", x1: 0, x2: w, y1: ys, y2: ys }));
+    g.appendChild(svgNode("line", { "class": "pat-base", x1: x0, x2: x1, y1: axisY, y2: axisY }));
+
+    var first = p.counts.new_first_offset, last = p.counts.new_last_offset;
+    if (first != null && last != null) {
+      news.appendChild(svgNode("rect", { "class": "pat-span", x: X(first), y: y2 - lane / 2, width: X(last + bucket) - X(first),
+        height: axisY - (y2 - lane / 2) }));
+    }
+    g.appendChild(news);
+
+    // dots draws one dot per offset on the lane at y. Dots of the same
+    // second stack, so each response stays countable. ringed lists the
+    // offsets whose dots get a ring.
+    function dots(list, y, ringed) {
+      g.appendChild(svgNode("line", { "class": list.length ? "pat-lane" : "pat-lane empty", x1: x0, x2: x1, y1: y, y2: y }));
+      var per = {}, seen = {};
+      list.forEach(function (s) { per[s] = (per[s] || 0) + 1; });
+      list.forEach(function (s) {
+        var i = seen[s] = (seen[s] || 0) + 1, cx = X(s + 0.5), cy = y + (i - 1 - (per[s] - 1) / 2) * (r * 2 + 1.5);
+        if (ringed.indexOf(s) >= 0) news.appendChild(svgNode("circle", { "class": "pat-ring", cx: cx, cy: cy, r: ring }));
+        g.appendChild(svgNode("circle", { "class": "pat-dot", cx: cx, cy: cy, r: r }));
+      });
+    }
+    if (both) dots(p.earlier_regular || [], y1, []);
+    dots(p.current_regular || [], y2, p.counts.regular_in_new_span_offsets || []);
+
+    // Bars scale to the busiest bucket. Its count stands above the bars
+    // that reach it.
+    var bars = p.new_per_second || [], most = 0, peak = [], bw = Math.max(1, (X(bucket) - X(0)) * 0.72);
+    bars.forEach(function (b) { most = Math.max(most, b[1]); });
+    bars.forEach(function (b) {
+      var cx = (X(b[0]) + X(b[0] + bucket)) / 2, bh = Math.max(1, (axisY - barTop) * b[1] / most);
+      news.appendChild(svgNode("rect", { "class": "pat-bar", x: cx - bw / 2, y: axisY - bh, width: bw, height: bh }));
+      if (b[1] === most) peak.push(cx);
+    });
+    if (peak.length) {
+      var unit = bucket === 1 ? " per second" : " per " + bucket + " seconds";
+      news.appendChild(text("pat-max", (peak[0] + peak[peak.length - 1]) / 2, barTop - Math.round(fs * 0.45), cap,
+        wide ? most + unit : most, "middle"));
+    }
+
+    if (wide) {
+      // Two lines for each dot lane, centered on it, and one level with
+      // the top of the bars.
+      [y1 - fs * 0.15, y1 + cap * 1.05, y2 - fs * 0.15, y2 + cap * 1.05, barTop + cap * 0.8].forEach(function (y, i) {
+        names[i].setAttribute("y", Math.round(y));
+      });
+      news.appendChild(names[4]);
+      return;
+    }
+    if (both) g.appendChild(label(0, Math.round(y1 - lane / 2 - fs * 0.45), rows[0], regular));
+    g.appendChild(label(0, Math.round(y2 - lane / 2 - fs * 0.45), rows[1], regular));
+    // The bars' name goes beside them where it fits, and else at the left.
+    var b = news.appendChild(text("pat-cap", 0, Math.round((barTop + axisY) / 2 + cap * 0.35), cap, fresh));
+    var bl = b.getComputedTextLength(), room = fs * 0.6;
+    var from = X(first == null ? 0 : first), to = X(last == null ? 0 : last + bucket);
+    if (to + room + bl <= w) b.setAttribute("x", Math.round(to + room));
+    else if (from - room - bl >= 0) b.setAttribute("x", Math.round(from - room - bl));
+  }
+
+  // draw fills the chart of the region's pattern, and draws it again
+  // whenever the size of its box changes.
+  function draw(p) {
+    var svg = document.querySelector("#inv-pattern .pat-svg");
+    if (sizer) sizer.disconnect();
+    chart = svg && p ? { svg: svg, p: p } : null;
+    if (!chart) return;
+    drawChart(svg, p);
+    if (window.ResizeObserver) {
+      sizer = sizer || new ResizeObserver(function () { if (chart) drawChart(chart.svg, chart.p); });
+      sizer.observe(svg);
+    }
+  }
+
   // record lists every call for the case page, with its origin and its
   // outcome.
   function record(inv, base) {
@@ -309,8 +562,9 @@ var nwInvestigation = (function () {
   }
 
   // build returns the nodes of the region, in the order of the case page's
-  // template. withRecord adds the record of the calls, which only the case
-  // page shows.
+  // template. Only this script draws the response pattern, because its
+  // chart needs the size of its box. withRecord adds the record of the
+  // calls, which only the case page shows.
   function build(inv, base, withRecord) {
     var body = make("div", "inv-body"), main = make("div", "inv-main");
     main.appendChild(rows(inv));
@@ -323,6 +577,7 @@ var nwInvestigation = (function () {
     }
     main.appendChild(calls(inv, base));
     body.appendChild(main);
+    body.appendChild(patternBlock(inv, base));
     if (inv.pending) body.appendChild(pending(inv));
     if (inv.findings) body.appendChild(topics(inv));
     if (inv.handoff) body.appendChild(handoff(inv, base));
@@ -335,7 +590,9 @@ var nwInvestigation = (function () {
   // test scripts. data-handoff is none, waiting while the page still waits
   // under the triage hold, report, ready or paged. data-model is present
   // only while a model is credited, and data-awaiting only while a running
-  // job waits. The rule line carries its own data-rule.
+  // job waits. The rule line carries its own data-rule. #inv-pattern
+  // carries data-pattern: none, dots while the bars of a new pattern wait,
+  // or full; and data-verified and data-partial from the pattern.
   function attrs(node, inv) {
     node.setAttribute("data-investigation", inv ? inv.state : "none");
     node.setAttribute("data-calls", inv ? inv.calls : 0);
@@ -359,6 +616,7 @@ var nwInvestigation = (function () {
       while (root.firstChild) root.removeChild(root.firstChild);
       if (inv) build(inv, base, withRecord).forEach(function (n) { root.appendChild(n); });
       drawn[root.id] = s;
+      draw(inv && inv.pattern);
     }
     tick();
   }

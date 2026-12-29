@@ -158,6 +158,11 @@ func (r *RunResult) fillJobSource(ctx context.Context, st *stack) error {
 	reported := true
 	if rep := v.Report; rep != nil {
 		lines := reportTexts(*rep)
+		// Watchman words the report's attribution line itself: approval
+		// unknown when no job source is connected, whoever wrote the report.
+		if v.JobSourceMissing {
+			lines = append(lines, report.ApprovalUnknown)
+		}
 		texts = append(texts, lines...)
 		reported = strings.Contains(strings.Join(lines, "\n"), report.ApprovalUnknown)
 	}

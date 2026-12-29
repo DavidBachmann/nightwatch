@@ -217,7 +217,7 @@ func TestInvestigationPatternForTheChart(t *testing.T) {
 			if inv.Pattern == nil || inv.Pattern.Verified != tt.verified {
 				t.Fatalf("pattern = %+v, want verified %v", inv.Pattern, tt.verified)
 			}
-			says := inv.Handoff != nil && strings.Contains(inv.Handoff.Checked, "Watchman verified the request counts.")
+			says := inv.Handoff != nil && strings.Contains(inv.Handoff.Checked, "Watchman verified the request counts")
 			if says != tt.verified {
 				t.Errorf("handoff = %+v; it must say that Watchman verified the request counts only after the check passed", inv.Handoff)
 			}

@@ -19,7 +19,10 @@ import (
 // gives the same messages in the same order, with the same IDs. Only the
 // count of a follow-up changes, as more refused requests arrive. Every
 // text is fixed text with counts and times from Watchman's own records.
-// A model's choice appears only as the fixed label of its enum.
+// A model's choice appears only as the fixed label of its enum. The one
+// exception is the pattern follow-up: its counts come from the evidence
+// service, as on the case page, so it shows only while that service
+// answers.
 //
 // A chat adapter posts a decision to the channel. Progress messages and
 // the follow-up stay in the thread.
@@ -57,7 +60,7 @@ const threadAuthor = "Nightwatch"
 
 // threadSlots name the messages that a thread can hold, in the order of
 // messages with the same time. A slot is the last part of a message ID.
-var threadSlots = []string{"investigating", "receipts", "no-page", "decision", "refused"}
+var threadSlots = []string{"investigating", "receipts", "no-page", "decision", "pattern", "refused"}
 
 // recommendations are the fixed labels of the recommended actions.
 var recommendations = map[report.ActionType]string{
@@ -108,7 +111,25 @@ func (w *Watchman) thread(ctx context.Context, id int64) (Thread, error) {
 			return Thread{}, err
 		}
 	}
-	return buildThread(rec, refused, threadOptions{progress: w.threadProgress, keyName: w.keyName(rec.Incident)}), nil
+	return buildThread(rec, refused, threadOptions{progress: w.threadProgress, keyName: w.keyName(rec.Incident),
+		pattern: w.threadPattern(ctx, rec)}), nil
+}
+
+// threadPattern is the case's response pattern, as the case page shows
+// it, or nil. It needs the case's evidence, so while the evidence service
+// does not answer, the thread has no pattern message.
+func (w *Watchman) threadPattern(ctx context.Context, rec cases.CaseRecord) *InvestigationPattern {
+	if !readsEvidence(rec) || len(rec.Jobs) == 0 {
+		return nil
+	}
+	rows, down := w.refreshEvidence(ctx, rec, w.clock.Now())
+	if down {
+		return nil
+	}
+	if inv := investigationOf(rec, buildCaseView(rec, rows, false), rows, caseHead(rec), w.sprites); inv != nil {
+		return inv.Pattern
+	}
+	return nil
 }
 
 // keyName names the case's credential: the live view's display name when
@@ -125,6 +146,8 @@ type threadOptions struct {
 	// progress adds the progress messages.
 	progress bool
 	keyName  string
+	// pattern is the case's response pattern from its evidence, or nil.
+	pattern *InvestigationPattern
 }
 
 // buildThread builds the thread of a case from its record and the refused
@@ -170,6 +193,9 @@ func buildThread(rec cases.CaseRecord, refused cases.Refusals, opts threadOption
 			text += " " + checkText
 		}
 		add("decision", ThreadDecision, decidedAt, text, &ThreadLink{Text: "View investigation " + caseID, Path: "/cases/" + caseID})
+		if at, ok := patternCheckedAt(rec, opts.pattern); ok && !at.Before(decidedAt) {
+			add("pattern", ThreadFollowUp, at, patternThreadText(*opts.pattern), nil)
+		}
 		if refused.Requests > 0 {
 			add("refused", ThreadFollowUp, refused.First, refusedThreadText(refused), nil)
 		}
@@ -293,8 +319,41 @@ func investigatingText(name string, s *cases.JobSignal, noun string) string {
 	if s == nil {
 		return text
 	}
-	return fmt.Sprintf("%s %s in %s. Usually %d.", text, countOf(s.Reads, "successful "+noun), spanText(s.Window),
+	return text + " " + signalCount(s, noun)
+}
+
+// signalCount says the count that a job froze and the usual count, such as
+// "512 successful reads in one minute. Usually 12." A signal without a
+// window length has the one-minute window of WindowEnd.
+func signalCount(s *cases.JobSignal, noun string) string {
+	return fmt.Sprintf("%s in %s. Usually %d.", countOf(s.Reads, "successful "+noun), spanText(s.WindowEnd().Sub(s.WindowStart)),
 		s.ExpectedRequests)
+}
+
+// patternCheckedAt returns when Watchman's check passed the model report
+// that rests on the pattern p: the time of the latest answer. It reports
+// false without a pattern, or for one that no checked report rests on.
+func patternCheckedAt(rec cases.CaseRecord, p *InvestigationPattern) (time.Time, bool) {
+	if p == nil || !p.Verified {
+		return time.Time{}, false
+	}
+	var at time.Time
+	for _, j := range rec.Jobs {
+		if j.Result != nil && j.Result.ReceivedAt.After(at) {
+			at = j.Result.ReceivedAt
+		}
+	}
+	return at, !at.IsZero()
+}
+
+// patternThreadText words a checked response pattern. Its fixed text holds
+// only measured counts.
+func patternThreadText(p InvestigationPattern) string {
+	before := "the window before"
+	if p.IntervalSeconds == 60 {
+		before = "the minute before"
+	}
+	return "I compared the responses with " + before + ". " + p.Text
 }
 
 // receiptCheck returns the first of Watchman's own scheduler checks that

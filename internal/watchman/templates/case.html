@@ -89,7 +89,7 @@
 <h2 id="report-title">Report</h2>
 <p class="byline" id="report-source" data-source="{{.Source}}">{{icon (sourceIcon "Investigator")}}<span>{{writtenBy .Source}}</span></p>
 <p class="summary">{{clip .Summary}}</p>
-{{if $.Access}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.Access.LinkText}}</p>{{else}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. The report counts <span class="data">{{.Attribution.MatchedRequests}}</span> requests that matched approved jobs and <span class="data">{{.Attribution.UnmatchedRequests}}</span> that did not, with scheduler coverage <span class="data">{{.Attribution.Coverage}}</span>.</p>{{end}}
+{{if $.Access}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.Access.LinkText}}</p>{{else}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. {{if $.JobSourceMissing}}{{approvalText}}{{else}}The report counts <span class="data">{{.Attribution.MatchedRequests}}</span> requests that matched approved jobs and <span class="data">{{.Attribution.UnmatchedRequests}}</span> that did not, with scheduler coverage <span class="data">{{.Attribution.Coverage}}</span>.{{end}}</p>{{end}}
 {{if $.Confidence}}<p class="muted">Confidence: {{confidenceNote}} {{join $.ConfidenceReasons " "}}</p>
 {{end}}<h3>Observations</h3>
 <ul class="observations">

@@ -130,6 +130,11 @@ type CaseView struct {
 	// passes the check, else the deterministic one. It is nil while no
 	// checked report exists.
 	Report *report.Report `json:"report"`
+	// JobSourceMissing marks a case without job history: the evidence or
+	// Watchman's own scheduler check says that no job source is
+	// connected. The views then word the report's attribution as approval
+	// unknown, because its zero counts would read as a scheduler's.
+	JobSourceMissing bool `json:"job_source_missing,omitempty"`
 	// Access holds the link of an access report. Report then holds the
 	// report's text, and its attribution stays empty.
 	Access        *AccessView     `json:"access,omitempty"`
@@ -586,6 +591,7 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		}
 		facts = viewFacts(rows, signal)
 	}
+	v.JobSourceMissing = facts != nil && facts.JobSourceMissing || noJobSource(rec)
 
 	var shown shownAnswer
 	if answered != nil {

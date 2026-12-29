@@ -123,12 +123,41 @@ func TestNoJobSourcePagesAtDetection(t *testing.T) {
 	if jobsCall == nil || jobsCall.Finding != "No job history is connected." || jobsCall.Result != "missing" || jobsCall.Icon() == "x-circle" {
 		t.Errorf("match_jobs row = %+v, want one quiet not-connected row", jobsCall)
 	}
-	if h := inv.Handoff; h == nil || h.Sentence != report.ApprovalUnknown || len(h.Counts) != 1 {
-		t.Errorf("handoff = %+v, want the requests count alone and approval unknown", h)
+	counts := "859 successful reads in one minute. Usually 12."
+	if h := inv.Handoff; h == nil || h.Title != noSourceTitle || h.Sentence != counts+" "+report.ApprovalUnknown || len(h.Counts) != 1 {
+		t.Errorf("handoff = %+v, want the neutral title, the counts, approval unknown and no receipt count", h)
 	}
 	page := h.mustOperatorPage("/cases/NW-42")
 	if !strings.Contains(page, `id="inv-rule" class="inv-rule" data-rule="no_job_source"`) {
 		t.Error(`case page lacks the rule line with data-rule="no_job_source"`)
+	}
+	// The case header leads with Watchman's count and the usual count, and
+	// the report's attribution says that approval is unknown.
+	for _, want := range []string{
+		`<div id="count-requests" class="count tone-plain"><dt>successful reads in one minute</dt><dd class="data">859</dd>`,
+		`<div id="count-usual" class="count tone-plain"><dt>usual for one minute</dt><dd class="data">12</dd>`,
+		`<div id="count-approval" class="count tone-gap"><dt>approval</dt><dd class="data">unknown</dd>`,
+		"Watchman&#39;s own count of the case window. " + report.ApprovalUnknown,
+		". " + report.ApprovalUnknown + "</p>",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("case page lacks %s", want)
+		}
+	}
+	for _, unwanted := range []string{"count-matched", "count-unexplained", "matched approved jobs", "got no answer"} {
+		if strings.Contains(page, unwanted) {
+			t.Errorf("case page shows %q without a job source", unwanted)
+		}
+	}
+	v, err := h.w.caseView(ctx, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var md strings.Builder
+	RenderMarkdown(&md, v)
+	if !v.JobSourceMissing || !strings.Contains(md.String(), "Attribution: "+report.ApprovalUnknown+" Written by: model.") ||
+		strings.Contains(md.String(), "matched approved jobs") {
+		t.Errorf("case file attribution without a job source:\n%s", md.String())
 	}
 
 	th, raw := h.threadJSON("NW-42")

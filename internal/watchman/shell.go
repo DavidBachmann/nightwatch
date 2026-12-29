@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
@@ -240,8 +241,9 @@ type caseLead struct {
 // caseLeadOf picks the counts that lead a case page from the view.
 // Watchman's scheduler check comes first, because only its counts are
 // Watchman's own by request ID. A baseline member that the check could not
-// match by request ID counts as unexplained, as on the live page.
-func caseLeadOf(v CaseView) caseLead {
+// match by request ID counts as unexplained, as on the live page. Without
+// job history, the counts that the case's job froze in rec lead instead.
+func caseLeadOf(v CaseView, rec cases.CaseRecord) caseLead {
 	var check *RuleCheck
 	stage := ""
 	if rc := v.RuleComparison; rc != nil {
@@ -273,6 +275,8 @@ func caseLeadOf(v CaseView) caseLead {
 			l.Note = fmt.Sprintf("Watchman could not check %d of them by request ID.", n)
 		}
 		return l
+	case check != nil && check.Status == cases.CheckNotConnected:
+		return noJobSourceLead(check, rec)
 	case check != nil:
 		return caseLead{EvidenceID: check.EvidenceID, Note: "Watchman's scheduler check got no answer, so no count is checked yet."}
 	case v.Watch != nil:
@@ -283,6 +287,31 @@ func caseLeadOf(v CaseView) caseLead {
 			Counts: []leadCount{{ID: "count-requests", Value: fmt.Sprint(v.Baseline.Members), Label: "requests in the case", Tone: "plain"}}}
 	}
 	return caseLead{}
+}
+
+// noJobSourceLead leads a case without job history with Watchman's own
+// count of the case window and the usual count. No receipt can exist, so
+// it gives no matched or unexplained count.
+func noJobSourceLead(check *RuleCheck, rec cases.CaseRecord) caseLead {
+	l := caseLead{EvidenceID: check.EvidenceID, Source: "Watchman's own count of the case window. " + report.ApprovalUnknown}
+	approval := leadCount{ID: "count-approval", Value: "unknown", Label: "approval", Tone: toneGap}
+	s := caseSignal(rec)
+	if s == nil {
+		l.Counts = []leadCount{{ID: "count-requests", Value: fmt.Sprint(check.Requests), Label: "requests in the case", Tone: "plain"}, approval}
+		return l
+	}
+	n, span := noun(rec), spanText(s.WindowEnd().Sub(s.WindowStart))
+	label := "successful " + n + "s in " + span
+	if s.Reads == 1 {
+		label = "successful " + n + " in " + span
+	}
+	l.Counts = []leadCount{{ID: "count-requests", Value: fmt.Sprint(s.Reads), Label: label, Tone: "plain"}}
+	if s.ExpectedRequests > 0 {
+		l.Counts = append(l.Counts, leadCount{ID: "count-usual", Value: fmt.Sprint(s.ExpectedRequests), Label: "usual for " + span,
+			Tone: "plain"})
+	}
+	l.Counts = append(l.Counts, approval)
+	return l
 }
 
 func toneOf(cond bool, yes, no string) string {

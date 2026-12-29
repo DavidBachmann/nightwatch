@@ -29,6 +29,7 @@
 {{end}}{{with .Handoff}}<div id="handoff" class="handoff" data-handoff="{{.State}}" data-tone="{{.Tone}}">
 <div class="handoff-top"><p class="handoff-title">{{.Title}}</p><span id="handoff-assessment" class="pill tone-{{.Tone}}">{{.AssessmentLabel}}</span></div>
 {{with .Sentence}}<p id="handoff-sentence" class="handoff-sentence">{{.}}</p>
+{{end}}{{with .Pattern}}<p id="handoff-pattern" class="handoff-pattern">{{.}}</p>
 {{end}}<dl id="handoff-counts" class="handoff-counts">
 {{range .Counts}}<div id="{{.ID}}" class="hc tone-{{.Tone}}"><dt>{{.Label}}</dt><dd class="data">{{.Value}}</dd></div>
 {{end}}</dl>

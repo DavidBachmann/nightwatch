@@ -243,6 +243,96 @@ func TestThreadHoldsNoModelText(t *testing.T) {
 	}
 }
 
+// threadPatternText is the fixed text of a response pattern in which the
+// usual reads went on beside the burst.
+const threadPatternText = "12 reads of 20 records continued, 2 of them during the new reads. 500 reads of 1 record arrived in 10 seconds."
+
+// A checked response pattern that arrives after the paging decision adds
+// one follow-up from its fixed text. It comes after the decision, and every
+// earlier message stays as it was.
+func TestThreadAddsTheCheckedPattern(t *testing.T) {
+	rec := misuseRecord(t)
+	detected := threadOpened.Add(4 * time.Second)
+	rec.Deliveries[0].TriageReason, rec.Deliveries[0].TriageDecidedAt = cases.TriageNoJobSource, detected
+	rec.DetectionCheck = &cases.SchedulerCheck{Stage: cases.StageDetection, CheckedAt: detected, EvidenceID: "E2",
+		Status: cases.CheckNotConnected, Requests: 512, Reads: 512}
+	rec.DecisionCheck = nil
+	rec.Jobs[0].Result.ReceivedAt = threadOpened.Add(30 * time.Second)
+	pattern := &InvestigationPattern{IntervalSeconds: 60, Text: threadPatternText, Verified: true}
+
+	before := buildThread(rec, cases.Refusals{}, withProgress)
+	opts := withProgress
+	opts.pattern = pattern
+	after := buildThread(rec, cases.Refusals{}, opts)
+	requireThread(t, after, append(threadLines(before),
+		"NW-44/pattern follow_up 21:31:30 Nightwatch: I compared the responses with the minute before. "+threadPatternText)...)
+	if len(before.Messages) != 2 || !reflect.DeepEqual(after.Messages[:2], before.Messages) {
+		t.Errorf("the earlier messages changed: %q, then %q", threadLines(before), threadLines(after))
+	}
+
+	// A later refusal joins after the pattern, and the pattern stays.
+	refused := cases.Refusals{Requests: 1, First: threadOpened.Add(time.Minute)}
+	ids := []string{}
+	for _, m := range buildThread(rec, refused, opts).Messages {
+		ids = append(ids, slotOf(m.ID))
+	}
+	if want := []string{"investigating", "decision", "pattern", "refused"}; !reflect.DeepEqual(ids, want) {
+		t.Errorf("slots = %q, want %q", ids, want)
+	}
+
+	// A pattern that Watchman's check did not pass, or no pattern, adds
+	// nothing.
+	pattern.Verified = false
+	requireThread(t, buildThread(rec, cases.Refusals{}, opts), threadLines(before)...)
+
+	// An answer that Watchman held when it decided gives no follow-up: the
+	// pattern did not arrive after the decision.
+	pattern.Verified = true
+	rec.Jobs[0].Result.ReceivedAt = detected.Add(-time.Second)
+	th := buildThread(rec, cases.Refusals{}, opts)
+	for _, m := range th.Messages {
+		if slotOf(m.ID) == "pattern" {
+			t.Errorf("thread = %q, want no pattern message for an answer before the decision", threadLines(th))
+		}
+	}
+}
+
+// Through the whole path: the page goes out at detection, the
+// investigator's checked report rests on a compare_response_shape result,
+// and the thread ends with the pattern. No message counts the reads above
+// the usual as unexplained.
+func TestThreadOfAPatternWithoutJobSource(t *testing.T) {
+	h := noJobSourceHarness(t, func(t *testing.T) *harness { return heldHarness(t, false) })
+	shape := row(20, report.ToolCompareResponseShape, "ok", "complete", windowRequest(minute, signalEnd), continuing,
+		map[string]any{"credential_ref": cred.CredentialRef, "scope": "credential"})
+	rows := append(noJobSourceRows(), shape)
+	h.evidence.setRows(rows)
+	sig := report.Signal{EvidenceID: "E1", IntegrationRef: cred.IntegrationRef, WindowStart: minute, WindowEnd: signalEnd,
+		ObservedRequests: spikeReads, ExpectedRequests: 12, RegionsObserved: 3, RegionsExpected: 1}
+	rep := report.Deterministic(report.BuildFacts(sig, evidenceItems(rows)))
+	rep.Source = report.SourceModel
+	var m map[string]any
+	if err := json.Unmarshal(rawJSON(rep), &m); err != nil {
+		t.Fatal(err)
+	}
+	h.investigator.setRespond(answer(modelAnswer("needs_human", m)))
+	h.dispatch()
+	h.w.deliverDue(ctx)
+
+	if r := h.record(42).Jobs[0].Result; r == nil || r.Verification != cases.Verified {
+		t.Fatalf("result = %+v, want the report verified", r)
+	}
+	th, raw := h.threadJSON("NW-42")
+	n := len(th.Messages)
+	if n < 2 || th.Messages[n-2].Kind != ThreadDecision || th.Messages[n-1].ID != "NW-42/pattern" ||
+		th.Messages[n-1].Kind != ThreadFollowUp || th.Messages[n-1].Text != "I compared the responses with the minute before. "+threadPatternText {
+		t.Errorf("thread = %q, want the decision and then the pattern", threadLines(th))
+	}
+	if strings.Contains(raw, "unexplained") {
+		t.Errorf("thread = %s, want no unexplained count", raw)
+	}
+}
+
 // threadJSON reads the thread of a case through the operator API.
 func (h *harness) threadJSON(caseID string) (Thread, string) {
 	h.t.Helper()

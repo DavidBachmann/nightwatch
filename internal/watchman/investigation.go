@@ -232,7 +232,8 @@ type InvestigationNote struct {
 // case. Hypotheses are the report's first ones, Unknown its first unknown,
 // and Words says whose words they are. Differs is set when Watchman's rule
 // dropped the page while the shown report asks for a person: the case
-// shows the disagreement, and no page goes out.
+// shows the disagreement, and no page goes out. Pattern is the fixed text
+// of the case's response pattern, when the evidence holds one.
 type InvestigationHandoff struct {
 	State           string                    `json:"state"`
 	Title           string                    `json:"title"`
@@ -241,6 +242,7 @@ type InvestigationHandoff struct {
 	Tone            string                    `json:"tone"`
 	Counts          []InvestigationCount      `json:"counts"`
 	Sentence        string                    `json:"sentence,omitempty"`
+	Pattern         string                    `json:"pattern,omitempty"`
 	Action          string                    `json:"action,omitempty"`
 	ActionLabel     string                    `json:"action_label,omitempty"`
 	Checked         string                    `json:"checked"`
@@ -268,6 +270,10 @@ type InvestigationCount struct {
 	Label string `json:"label"`
 	Tone  string `json:"tone"`
 }
+
+// noSourceTitle is the handoff's title on a case without job history. It
+// names what Watchman saw and claims nothing about approval.
+const noSourceTitle = "Unusual use of an integration key"
 
 // The states of an InvestigationHandoff.
 const (
@@ -486,9 +492,11 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	}
 	setInvestigationState(inv, rec, j, v, answered)
 	var missing []string
+	noSource := check != nil && check.NotConnected
 	if b.known {
 		f := report.BuildFacts(b.signal, evidenceItems(current))
 		missing = f.Missing
+		noSource = noSource || f.JobSourceMissing
 		if inv.Findings = !access && v.EvidenceError == ""; inv.Findings {
 			calls := make([]InvestigationCall, 0, len(current))
 			for _, r := range current {
@@ -508,9 +516,12 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	inv.StatusLabel, inv.StatusTone = s.label, s.tone
 	inv.Notes = investigationNotes(v, check, head, inv.Batches)
 	if v.Report != nil && answered != nil {
-		inv.Handoff = investigationHandoff(rec, v, check, head, inv.Page)
-		if inv.Pattern != nil && inv.Pattern.Verified {
-			inv.Handoff.Checked += " " + patternChecked
+		inv.Handoff = investigationHandoff(rec, v, check, head, inv.Page, noSource)
+		if p := inv.Pattern; p != nil {
+			inv.Handoff.Pattern = p.Text
+			if p.Verified {
+				inv.Handoff.Checked = patternChecked
+			}
 		}
 	}
 	if r := inv.Rule; r != nil && r.State == RuleReleased && inv.Handoff == nil {
@@ -568,6 +579,26 @@ func watchmanCount(head InvestigationHead, check *LiveCheck) string {
 		remain = "1 remains unexplained."
 	}
 	return s + " " + matched + " " + remain
+}
+
+// caseSignal is the signal that the case's first job froze, or nil.
+func caseSignal(rec cases.CaseRecord) *cases.JobSignal {
+	for _, j := range rec.Jobs {
+		if j.Signal != nil {
+			return j.Signal
+		}
+	}
+	return nil
+}
+
+// noJobSource reports whether Watchman's latest scheduler check of the
+// case, as liveCheck picks it, found no job source connected.
+func noJobSource(rec cases.CaseRecord) bool {
+	c := rec.DecisionCheck
+	if c == nil {
+		c = rec.DetectionCheck
+	}
+	return c != nil && c.Status == cases.CheckNotConnected
 }
 
 // findingBasisOf is what the findings of the case rest on. The signal is
@@ -835,9 +866,12 @@ func requestCount(n int, one, many string) string {
 }
 
 // investigationHandoff is the outcome of the shown report, with
-// Watchman's own counts of the case and its first page.
+// Watchman's own counts of the case and its first page. noSource marks a
+// case without job history: no receipt can explain a request, so the
+// handoff gives the case's count and the usual count, says that approval
+// is unknown, and keeps a neutral title.
 func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, head InvestigationHead,
-	page *InvestigationPage) *InvestigationHandoff {
+	page *InvestigationPage, noSource bool) *InvestigationHandoff {
 	r := v.Report
 	h := &InvestigationHandoff{State: HandoffReport, Title: "Investigator assessment", Assessment: string(r.Assessment),
 		AssessmentLabel: "Needs review", Tone: toneGap, Hypotheses: []InvestigationHypothesis{},
@@ -881,8 +915,11 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 		h.Sentence = accountSentence(check)
 	default:
 		h.Counts = []InvestigationCount{{ID: "handoff-requests", Value: head.Observed, Label: "requests", Tone: "plain"}}
-		if check != nil && check.NotConnected {
-			h.Sentence = report.ApprovalUnknown
+		if noSource {
+			h.Title, h.Sentence = noSourceTitle, report.ApprovalUnknown
+			if s := caseSignal(rec); s != nil {
+				h.Sentence = signalCount(s, noun(rec)) + " " + report.ApprovalUnknown
+			}
 		}
 	}
 	switch cases.Verification(v.Verification) {

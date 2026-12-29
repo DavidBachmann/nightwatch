@@ -49,7 +49,7 @@ type casePage struct {
 // casePageOf is the case page of a case, its view and its evidence rows,
 // with the investigation of its job.
 func casePageOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvidence, sprites spriteNames) casePage {
-	p := newCasePage(v)
+	p := newCasePage(v, rec)
 	p.Investigation = investigationOf(rec, v, rows, caseHead(rec), sprites)
 	return p
 }
@@ -72,8 +72,8 @@ const investigatorDispatched = "Investigator dispatched"
 // MaxReason is the limit of the resolution reason, for the form.
 func (casePage) MaxReason() int { return maxReasonRunes }
 
-func newCasePage(v CaseView) casePage {
-	p := casePage{CaseView: v, Lead: caseLeadOf(v), Page: casePageState(v), Check: caseCheckOf(v), Events: caseEventsOf(v.Timeline)}
+func newCasePage(v CaseView, rec cases.CaseRecord) casePage {
+	p := casePage{CaseView: v, Lead: caseLeadOf(v, rec), Page: casePageState(v), Check: caseCheckOf(v), Events: caseEventsOf(v.Timeline)}
 	p.Counts = p.Lead.Counts
 	if len(p.Counts) == 0 {
 		p.Counts = []leadCount{{ID: "count-none", Value: "-", Label: "no count yet", Tone: "plain"}}
