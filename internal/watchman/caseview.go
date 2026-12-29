@@ -64,8 +64,9 @@ var traceNames = map[string]bool{
 	report.ToolIdentityHistory: true, report.ToolCompareActivity: true, report.ToolGetDeployment: true,
 	report.ToolMatchJobs: true, report.ToolSummarizeExposure: true, report.ToolCheckAdvisory: true,
 	report.ToolLinkRequest: true, report.ToolJobActivity: true, report.ToolOwnershipHistory: true, report.ToolCompareResponseShape: true,
-	investigator.RecipeActivity: true, investigator.RecipeTriage: true, investigator.RecipeAccess: true,
-	"submit_report": true, "submit_triage": true, "submit_access_report": true, "rejected_calls": true,
+	report.ToolSessionsStarted: true, report.ToolSessionActivity: true,
+	investigator.RecipeActivity: true, investigator.RecipeTriage: true, investigator.RecipeAccess: true, investigator.RecipeSignIn: true,
+	"submit_report": true, "submit_triage": true, "submit_access_report": true, "submit_sign_in_report": true, "rejected_calls": true,
 	"deterministic": true, "insufficient_evidence": true,
 }
 
@@ -85,6 +86,8 @@ var toolLabels = map[string]string{
 	report.ToolOwnershipHistory:  "Change source",
 
 	report.ToolCompareResponseShape: "Response pattern",
+	report.ToolSessionsStarted:      "Session records",
+	report.ToolSessionActivity:      "Session records",
 }
 
 // CaseView is one incident as operators see it. GET /v1/incidents/{id}
@@ -135,6 +138,9 @@ type CaseView struct {
 	// connected. The views then word the report's attribution as approval
 	// unknown, because its zero counts would read as a scheduler's.
 	JobSourceMissing bool `json:"job_source_missing,omitempty"`
+	// SignIn holds the sessions of a sign-in report. Report then holds the
+	// report's text, and its attribution stays empty.
+	SignIn *SignInView `json:"sign_in,omitempty"`
 	// Access holds the link of an access report. Report then holds the
 	// report's text, and its attribution stays empty.
 	Access        *AccessView     `json:"access,omitempty"`
@@ -619,10 +625,12 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		shown = answerToShow(*answered, facts)
 		v.Verification = string(shown.verification)
 		v.Problems = append(v.Problems, shown.problems...)
-		v.Report, v.Triage, v.Access = shown.report, shown.triage, shown.access
+		v.Report, v.Triage, v.Access, v.SignIn = shown.report, shown.triage, shown.access, shown.signIn
 		switch {
 		case slices.Contains(shown.problems, problemLinkChanged):
 			v.Notice = linkChangedNotice
+		case shown.uncheckedSignIn:
+			v.Notice = signInUnchecked
 		case shown.uncheckedAccess:
 			v.Notice = accessUnchecked
 		case shown.verification == cases.Unverified:
@@ -701,17 +709,20 @@ func baselineCaseView(inc cases.Incident, findings []cases.BaselineFinding) *Bas
 }
 
 // shownAnswer is the part of the investigator's answer that a view may show.
-// confidence and reasons belong to report. uncheckedAccess marks an access
-// answer that Watchman could not check.
+// confidence and reasons belong to report. uncheckedAccess and
+// uncheckedSignIn mark an access or sign-in answer that Watchman could not
+// check.
 type shownAnswer struct {
 	report          *report.Report
 	triage          *report.Triage
 	access          *AccessView
+	signIn          *SignInView
 	verification    cases.Verification
 	problems        []string
 	confidence      report.Level
 	reasons         []string
 	uncheckedAccess bool
+	uncheckedSignIn bool
 }
 
 // answerToShow returns what a view may show of the stored answer. An answer
@@ -723,9 +734,17 @@ type shownAnswer struct {
 // Guard job never shows a report, and an Expert job never shows a triage.
 // An access answer shows the report that Watchman stored when it checked
 // the answer, and nothing when it stored none: Watchman never checks an
-// access answer again.
+// access answer again. Neither does it check a sign-in answer again.
 func answerToShow(j cases.JobRecord, facts *report.Facts) shownAnswer {
 	r := j.Result
+	if signInRecord(j) {
+		d := decodeSignInDisplay(r.DisplayedReport)
+		if d == nil {
+			return shownAnswer{verification: r.Verification, problems: r.Problems, uncheckedSignIn: true}
+		}
+		v := signInSessions(*d)
+		return shownAnswer{report: signInText(*d, v), signIn: v, verification: r.Verification, problems: r.Problems}
+	}
 	// Only Watchman's own output tells an access answer apart. The
 	// investigator can give any report an access assessment. The activity
 	// check refuses that assessment, so only an access check displays it.
@@ -958,7 +977,19 @@ func viewFacts(rows []client.OperatorEvidence, signal *cases.JobSignal) *report.
 		return nil
 	}
 	f := report.BuildFacts(s, evidenceItems(rows))
+	if signal.Signal == detect.BaselineSignInFailures {
+		f.Missing = signInMissing(f)
+	}
 	return &f
+}
+
+// signInMissing names the required tool of a sign-in case that has no
+// fact. The tools of an activity case never answer for one.
+func signInMissing(f report.Facts) []string {
+	if f.Sessions == nil {
+		return []string{report.ToolSessionsStarted}
+	}
+	return nil
 }
 
 // factsSignalOf is the signal that facts rest on: the job's frozen signal,
@@ -1046,6 +1077,12 @@ func title(assessment string, signal detect.Signal) string {
 		return "Unexpected access linked to a job"
 	case report.AssessmentUnlinkedAccess:
 		return "Unexpected access without a verified link"
+	case report.AssessmentPossibleTakeover:
+		return "Possible account takeover after a sign-in surge"
+	case report.AssessmentNoUnusualSessions:
+		return "No unusual session activity after a sign-in surge"
+	case report.AssessmentSessionsUnknown:
+		return "Session activity after a sign-in surge unknown"
 	}
 	switch signal {
 	case detect.ReadSurge:
@@ -1082,6 +1119,9 @@ var nextSteps = map[report.ActionType]string{
 	report.ActionObserve:                  "Keep observing. Nothing needs to change now.",
 	report.ActionReviewJobAccess:          "Review the worker's permissions and the job's other accesses. The cause of the access is unknown.",
 	report.ActionInvestigateCredentialUse: "Investigate the other uses of the credential, and get the missing evidence.",
+	report.ActionReviewSessionInvalidation: "Review invalidating the session to review, and contact the owner of its account. " +
+		"Nightwatch cannot tell who started the session.",
+	report.ActionReviewSignIns: "Review the sign-ins of the case window and the sessions that the investigator did not follow.",
 }
 
 var triageSteps = map[report.Decision]string{
@@ -1115,6 +1155,8 @@ func leadText(state cases.State, a shownAnswer, answered bool) (impact, next, ra
 		return "", next, t.Hypothesis
 	case a.uncheckedAccess:
 		return "", accessUncheckedStep, ""
+	case a.uncheckedSignIn:
+		return "", signInUncheckedStep, ""
 	case a.verification == cases.Unverified:
 		return "", "Reload this page once the evidence service responds. Until then, review the evidence by hand.", ""
 	case state == cases.StateNeedsHuman && !answered:
@@ -1163,7 +1205,7 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 	flush()
 
 	observed := map[string]string{}
-	if facts != nil {
+	if facts != nil && !signInCaseRecord(rec) {
 		for _, o := range report.Deterministic(*facts).Observations {
 			if len(o.Evidence) == 1 {
 				observed[o.Evidence[0]] = o.Text
@@ -1177,6 +1219,9 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 			continue
 		}
 		text := observed[e.EvidenceID]
+		if text == "" && e.Kind == evidenceKindTool && e.Status == statusOK && sessionTool(e.Tool) {
+			text = sessionFinding(e.Tool, e.Strict, e.Operator)
+		}
 		switch {
 		case text != "":
 		case e.Label == linkCheckLabel:

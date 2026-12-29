@@ -11,6 +11,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/model"
+	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
 // evidenceTool is one evidence query that a recipe may offer the model.
@@ -105,6 +106,23 @@ func lookupEvidenceTool(name string) (evidenceTool, bool) {
 }`,
 			parseArgs: parseJobRefArgs,
 		}, true
+	case toolSessionsStarted:
+		return evidenceTool{
+			description: "The sessions that started inside the signal window, at most 20 in order of start, each with its session_ref, its account_ref and earlier_sessions: how many sessions of the same account started before it. sessions counts every session that started in the window. Takes no arguments.",
+			schema:      `{"type": "object", "properties": {}, "additionalProperties": false}`,
+			parseArgs:   parseNoArgs,
+		}, true
+	case toolSessionActivity:
+		return evidenceTool{
+			description: "What one session that started inside the signal window did up to now: its requests grouped by operation, as opaque refs such as O1, with requests, outcome counts, rows and distinct_records, which is null when some requests did not list their records. earlier_operations groups the requests of the account's earlier sessions the same way. Takes a session_ref from sessions_started.",
+			schema: `{
+  "type": "object",
+  "properties": {"session_ref": {"type": "string", "pattern": "^sess-[0-9a-f]{16}$", "description": "A session_ref from sessions_started."}},
+  "required": ["session_ref"],
+  "additionalProperties": false
+}`,
+			parseArgs: parseSessionRefArgs,
+		}, true
 	}
 	return evidenceTool{}, false
 }
@@ -146,6 +164,24 @@ func parseJobRefArgs(raw json.RawMessage) (json.RawMessage, error) {
 		return nil, errInvalidArgs
 	}
 	return json.Marshal(a)
+}
+
+type sessionRefArgs struct {
+	SessionRef string `json:"session_ref"`
+}
+
+func parseSessionRefArgs(raw json.RawMessage) (json.RawMessage, error) {
+	var a sessionRefArgs
+	if err := decodeStrict(raw, &a); err != nil || !report.ValidSessionRef(a.SessionRef) {
+		return nil, errInvalidArgs
+	}
+	return json.Marshal(a)
+}
+
+// windowed reports a tool that takes the signal window as its arguments.
+func windowed(tool string) bool {
+	t, _ := lookupEvidenceTool(tool)
+	return t.schema == windowSchema
 }
 
 func parseNoArgs(raw json.RawMessage) (json.RawMessage, error) {
@@ -367,8 +403,57 @@ func dataView(tool string, data json.RawMessage) (any, bool) {
 		}
 		v.ByOperation = ops
 		return v, true
+	case toolSessionsStarted:
+		var v sessionsStartedView
+		if json.Unmarshal(data, &v) != nil {
+			return nil, false
+		}
+		entries := []startedSessionView{}
+		for _, e := range v.Entries {
+			if len(entries) == maxListedRefs {
+				break
+			}
+			if !report.ValidSessionRef(e.SessionRef) {
+				continue
+			}
+			e.AccountRef = accountRefOrEmpty(e.AccountRef)
+			entries = append(entries, e)
+		}
+		v.Entries, v.Listed = entries, len(entries)
+		return v, true
+	case toolSessionActivity:
+		var v sessionActivityView
+		if json.Unmarshal(data, &v) != nil || !report.ValidSessionRef(v.SessionRef) {
+			return nil, false
+		}
+		v.AccountRef = accountRefOrEmpty(v.AccountRef)
+		ops := []sessionOperationView{}
+		for _, op := range v.Operations {
+			if len(ops) == maxListedRefs {
+				break
+			}
+			op.OperationRef = matchOrEmpty(operationRef, op.OperationRef)
+			ops = append(ops, op)
+		}
+		earlier := []earlierOperationView{}
+		for _, op := range v.EarlierOperations {
+			if len(earlier) == maxListedRefs {
+				break
+			}
+			op.OperationRef = matchOrEmpty(operationRef, op.OperationRef)
+			earlier = append(earlier, op)
+		}
+		v.Operations, v.EarlierOperations = ops, earlier
+		return v, true
 	}
 	return nil, false
+}
+
+func accountRefOrEmpty(ref string) string {
+	if report.ValidAccountRef(ref) {
+		return ref
+	}
+	return ""
 }
 
 // The allowlists: the fields of each tool's strict projection that may reach
@@ -450,6 +535,41 @@ type (
 		OperationRef    string `json:"operation_ref"`
 		Requests        int    `json:"requests"`
 		DistinctRecords *int   `json:"distinct_records"`
+	}
+	sessionsStartedView struct {
+		Sessions int                  `json:"sessions"`
+		Listed   int                  `json:"listed"`
+		Entries  []startedSessionView `json:"entries"`
+	}
+	startedSessionView struct {
+		SessionRef      string    `json:"session_ref"`
+		AccountRef      string    `json:"account_ref"`
+		StartedAt       time.Time `json:"started_at"`
+		EarlierSessions int       `json:"earlier_sessions"`
+	}
+	sessionActivityView struct {
+		SessionRef        string                 `json:"session_ref"`
+		AccountRef        string                 `json:"account_ref"`
+		StartedAt         time.Time              `json:"started_at"`
+		Requests          int                    `json:"requests"`
+		Operations        []sessionOperationView `json:"operations"`
+		EarlierSessions   int                    `json:"earlier_sessions"`
+		EarlierOperations []earlierOperationView `json:"earlier_operations"`
+	}
+	sessionOperationView struct {
+		OperationRef    string `json:"operation_ref"`
+		Requests        int    `json:"requests"`
+		Success         int    `json:"success"`
+		Denied          int    `json:"denied"`
+		Invalid         int    `json:"invalid"`
+		Other           int    `json:"other"`
+		Rows            int    `json:"rows"`
+		DistinctRecords *int   `json:"distinct_records"`
+	}
+	earlierOperationView struct {
+		OperationRef string `json:"operation_ref"`
+		Sessions     int    `json:"sessions"`
+		Requests     int    `json:"requests"`
 	}
 	shapeView struct {
 		IntervalSeconds int              `json:"interval_seconds"`

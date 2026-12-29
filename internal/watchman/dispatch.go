@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/grant"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
@@ -68,6 +69,8 @@ func grantTools(recipe string) []string {
 		return []string{report.ToolCompareActivity, report.ToolMatchJobs}
 	case investigator.RecipeAccess:
 		return []string{report.ToolLinkRequest, report.ToolJobActivity, report.ToolCompareActivity, report.ToolOwnershipHistory}
+	case investigator.RecipeSignIn:
+		return []string{report.ToolSessionsStarted, report.ToolSessionActivity}
 	}
 	return []string{report.ToolIdentityHistory, report.ToolCompareActivity, report.ToolGetDeployment,
 		report.ToolMatchJobs, report.ToolSummarizeExposure, report.ToolCheckAdvisory, report.ToolCompareResponseShape}
@@ -94,24 +97,33 @@ func recipeRole(recipe string) string {
 	return investigator.RoleExpert
 }
 
+// signInJob reports a job of a sign-in failure case. Such a case names no
+// credential, and no receipt can explain its failed sign-ins.
+func signInJob(c cases.JobClaim) bool { return c.Signal.Signal == detect.BaselineSignInFailures }
+
 // chooseRecipe returns the job's recipe and the request that its signal
 // names. The first attempt chooses them from the case as it is then and
 // freezes them on the job. Every later attempt reuses them, so a read that
 // joins the case between two attempts changes neither the recipe nor the
 // signal that Watchman registers, which the evidence service would refuse
-// for a window that it holds already.
+// for a window that it holds already. A sign-in failure case gets the
+// sign-in recipe, and its signal names no request.
 func (w *Watchman) chooseRecipe(ctx context.Context, c cases.JobClaim) (string, cases.CaseSubject, error) {
 	if c.Recipe != "" {
 		return c.Recipe, c.Subject, nil
 	}
-	subject, ok, err := w.store.CaseSubject(ctx, c.IncidentID)
-	if err != nil {
-		return "", cases.CaseSubject{}, fmt.Errorf("read the case's request: %w", err)
+	var subject cases.CaseSubject
+	recipe := investigator.RecipeSignIn
+	if !signInJob(c) {
+		s, ok, err := w.store.CaseSubject(ctx, c.IncidentID)
+		if err != nil {
+			return "", cases.CaseSubject{}, fmt.Errorf("read the case's request: %w", err)
+		}
+		if ok {
+			subject = s
+		}
+		recipe = jobRecipe(c.Step, subject.RequestRef != "")
 	}
-	if !ok {
-		subject = cases.CaseSubject{}
-	}
-	recipe := jobRecipe(c.Step, subject.RequestRef != "")
 	if err := w.store.FreezeJobRecipe(ctx, c, recipe, subject, w.clock.Now()); err != nil {
 		return "", cases.CaseSubject{}, err
 	}
@@ -245,9 +257,12 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 		return
 	}
 	var outcome cases.JobOutcome
-	if access {
+	switch {
+	case access:
 		outcome, err = w.checkAccess(ctx, c, sig, evidenceID, res)
-	} else {
+	case recipe == investigator.RecipeSignIn:
+		outcome, err = w.checkSignIn(ctx, c, sig, evidenceID, res)
+	default:
 		outcome, _, err = w.checkResult(ctx, c, factsSignal(sig, evidenceID), res)
 	}
 	if err != nil {
@@ -255,7 +270,7 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 		w.jobFailed(ctx, c, err)
 		return
 	}
-	if !held && c.Step == cases.StepInvestigate && !c.CheckedAtDecision {
+	if !held && c.Step == cases.StepInvestigate && !c.CheckedAtDecision && !signInJob(c) {
 		// The case shows what a fixed rule would do at the time of the
 		// answer.
 		check := w.checkScheduler(ctx, c, cases.StageDecision)
@@ -411,13 +426,14 @@ func (w *Watchman) newJob(c cases.JobClaim, sig client.Signal, evidenceID, recip
 	if err != nil {
 		return investigator.Job{}, err
 	}
+	expires := w.clock.Now().Add(w.dispatch.deadline + grantSlack)
 	token, err := grant.Mint(w.grantKey, grant.Claims{
 		CaseID:      c.CaseID(),
 		Role:        grantRole,
 		Tools:       grantTools(recipe),
 		WindowStart: sig.WindowStart.Add(-grantLookback),
-		WindowEnd:   sig.WindowEnd.Add(grantLookahead),
-		ExpiresAt:   w.clock.Now().Add(w.dispatch.deadline + grantSlack),
+		WindowEnd:   grantWindowEnd(recipe, sig, expires),
+		ExpiresAt:   expires,
 		JTI:         jti,
 	})
 	if err != nil {
@@ -447,6 +463,19 @@ func (w *Watchman) newJob(c cases.JobClaim, sig client.Signal, evidenceID, recip
 	}, nil
 }
 
+// grantWindowEnd is the end of a grant's window. The session tools take
+// the case's signal window, clamped to the grant window, and session_activity
+// counts a session's requests up to the time of the call, such as an export
+// a minute after the window. So the window of a sign-in grant runs at least
+// to the grant's expiry, and the signal window is never clamped.
+func grantWindowEnd(recipe string, sig client.Signal, expires time.Time) time.Time {
+	end := sig.WindowEnd.Add(grantLookahead)
+	if recipe == investigator.RecipeSignIn && expires.After(end) {
+		return expires
+	}
+	return end
+}
+
 func newJTI() (string, error) {
 	var b [16]byte
 	if _, err := crand.Read(b[:]); err != nil {
@@ -472,6 +501,8 @@ func checkAnswer(job investigator.Job, res investigator.Result) error {
 		return errors.New("the result has no report")
 	case job.Recipe == investigator.RecipeTriage && res.Triage == nil:
 		return errors.New("the result has no triage")
+	case job.Recipe == investigator.RecipeSignIn && res.SignInReport == nil:
+		return errors.New("the result has no sign-in report")
 	}
 	return nil
 }
@@ -522,7 +553,7 @@ func (w *Watchman) jobFailed(ctx context.Context, c cases.JobClaim, cause error)
 		w.log.Error("record job failure", append(attrs, "err", err)...)
 	case counted:
 		w.logPageDecision(c, cases.PageDecision{Reason: cases.TriageJobFailed})
-		if c.Step == cases.StepInvestigate && !c.CheckedAtDecision {
+		if c.Step == cases.StepInvestigate && !c.CheckedAtDecision && !signInJob(c) {
 			w.recordRuleCheck(ctx, c)
 		}
 	}
@@ -590,6 +621,12 @@ func assessmentPhrase(a report.Assessment) string {
 		return "the read is linked to a job, but the access is still unexpected and its cause is unknown"
 	case report.AssessmentUnlinkedAccess:
 		return "no verified link ties the read to a job, so the credential's other uses need a review"
+	case report.AssessmentPossibleTakeover:
+		return "a session that started during the sign-in surge used an operation that its account never used before, and the app returned records to it"
+	case report.AssessmentNoUnusualSessions:
+		return "no followed session used an operation that is new for its account"
+	case report.AssessmentSessionsUnknown:
+		return "what the sessions that started during the sign-in surge did is unknown"
 	}
 	return "the case needs review"
 }

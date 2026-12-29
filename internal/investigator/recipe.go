@@ -21,6 +21,9 @@ const (
 	toolOwnershipHistory  = report.ToolOwnershipHistory
 
 	toolCompareResponseShape = report.ToolCompareResponseShape
+
+	toolSessionsStarted = report.ToolSessionsStarted
+	toolSessionActivity = report.ToolSessionActivity
 )
 
 // The terminal tools, which end a job instead of calling the evidence
@@ -29,6 +32,7 @@ const (
 	toolSubmitReport       = "submit_report"
 	toolSubmitTriage       = "submit_triage"
 	toolSubmitAccessReport = "submit_access_report"
+	toolSubmitSignInReport = "submit_sign_in_report"
 )
 
 // Output bounds per model call.
@@ -60,6 +64,8 @@ type recipe struct {
 	// maxFailures is how many rejected submissions end the job. One less
 	// is the number of repair rounds.
 	maxFailures int
+	// toolLimits bounds the model's calls of a tool, below maxToolCalls.
+	toolLimits map[string]int
 }
 
 // activityRecipe investigates a surge with the prompt version that the

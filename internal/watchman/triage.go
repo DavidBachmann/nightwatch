@@ -81,10 +81,12 @@ func knownCoverage(c report.Coverage) bool {
 }
 
 // checkAtDetection records what a fixed rule would do at detection, before
-// the investigator wakes, unless an earlier attempt did. It returns the
-// check, or nil when it did not run.
+// the investigator wakes, unless an earlier attempt did. A sign-in failure
+// case gets no check: no receipt can explain a failed sign-in, and the
+// evidence service refuses a request check for a case without a
+// credential. It returns the check, or nil when it did not run.
 func (w *Watchman) checkAtDetection(ctx context.Context, c cases.JobClaim) *cases.SchedulerCheck {
-	if c.Step != cases.StepInvestigate || c.CheckedAtDetection {
+	if c.Step != cases.StepInvestigate || c.CheckedAtDetection || signInJob(c) {
 		return nil
 	}
 	check := w.checkScheduler(ctx, c, cases.StageDetection)

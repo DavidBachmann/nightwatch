@@ -32,10 +32,7 @@ func (j *jobRun) modelLoop(ctx context.Context) string {
 	if j.s.provider == nil {
 		return reasonNotConnected
 	}
-	signal, err := json.Marshal(struct {
-		CaseID string `json:"case_id"`
-		Signal Signal `json:"signal"`
-	}{j.job.CaseID, j.job.Signal})
+	signal, err := j.signalMessage()
 	if err != nil {
 		return reasonModelError
 	}
@@ -155,6 +152,13 @@ func (j *jobRun) runTurn(ctx context.Context, turn int, calls []model.ToolCall) 
 				"The arguments do not match the tool's schema. Times are RFC 3339, and window_end must be after window_start.")
 			continue
 		}
+		if limit, ok := j.recipe.toolLimits[c.Name]; ok && j.toolUses[c.Name] >= limit {
+			rejected["tool_limit"]++
+			parts[i] = errorResult(c.ID, "tool_limit",
+				fmt.Sprintf("This job allows at most %d %s calls. Call %s now.", limit, c.Name, j.recipe.terminal.Name))
+			continue
+		}
+		j.toolUses[c.Name]++
 		pending = append(pending, pendingCall{index: i, callID: c.ID, tool: c.Name, args: args, origin: j.modelOrigin(turn, c.Name)})
 	}
 	if len(rejected) > 0 {
@@ -182,6 +186,8 @@ func (j *jobRun) runTurn(ctx context.Context, turn int, calls []model.ToolCall) 
 			res = j.submitReport(calls[i])
 		case toolSubmitAccessReport:
 			res = j.submitAccessReport(calls[i])
+		case toolSubmitSignInReport:
+			res = j.submitSignInReport(calls[i])
 		default:
 			res = j.submitTriage(calls[i])
 		}
@@ -346,6 +352,61 @@ func (j *jobRun) submitAccessReport(c model.ToolCall) model.ToolResult {
 		}
 	}
 	return j.reject(c.ID, toolSubmitAccessReport, problems)
+}
+
+// signInSubmission is the argument object of submit_sign_in_report.
+type signInSubmission struct {
+	Assessment        report.Assessment        `json:"assessment"`
+	Summary           string                   `json:"summary"`
+	SessionsStarted   report.SessionsClaim     `json:"sessions_started"`
+	FollowedSessions  []report.FollowedSession `json:"followed_sessions"`
+	ReviewSession     string                   `json:"review_session"`
+	Unknowns          []string                 `json:"unknowns"`
+	RecommendedAction report.Action            `json:"recommended_action"`
+}
+
+// report returns the submission as a model report, with empty lists in place
+// of missing ones so that the JSON never holds null lists.
+func (s signInSubmission) report() report.SignInReport {
+	r := report.SignInReport{
+		Assessment:        s.Assessment,
+		Summary:           s.Summary,
+		SessionsStarted:   s.SessionsStarted,
+		FollowedSessions:  nonNil(s.FollowedSessions),
+		ReviewSession:     s.ReviewSession,
+		Unknowns:          nonNil(s.Unknowns),
+		RecommendedAction: s.RecommendedAction,
+		Source:            report.SourceModel,
+	}
+	r.SessionsStarted.Evidence = nonNil(r.SessionsStarted.Evidence)
+	r.RecommendedAction.Evidence = nonNil(r.RecommendedAction.Evidence)
+	for i := range r.FollowedSessions {
+		r.FollowedSessions[i].Operations = nonNil(r.FollowedSessions[i].Operations)
+		r.FollowedSessions[i].Evidence = nonNil(r.FollowedSessions[i].Evidence)
+	}
+	return r
+}
+
+// submitSignInReport checks a submit_sign_in_report call. It accepts the
+// report only after sessions_started has answered and the report passes
+// report.ValidateSignIn.
+func (j *jobRun) submitSignInReport(c model.ToolCall) model.ToolResult {
+	if missing := j.missingRequired(); len(missing) > 0 {
+		return j.requiredMissing(c.ID, toolSubmitSignInReport, missing)
+	}
+	var problems []report.Problem
+	var sub signInSubmission
+	if err := decodeStrict(c.Arguments, &sub); err != nil {
+		problems = []report.Problem{{Field: "arguments", Message: "must be one JSON object that matches the submit_sign_in_report schema, with no other fields"}}
+	} else {
+		r := sub.report()
+		if problems = report.ValidateSignIn(r, j.facts()); problems == nil {
+			j.signIn = &r
+			j.addTrace(TraceEntry{Kind: TraceValidation, Name: toolSubmitSignInReport, Status: "accepted"})
+			return model.ToolResult{CallID: c.ID, Content: json.RawMessage(`{"status":"accepted"}`)}
+		}
+	}
+	return j.reject(c.ID, toolSubmitSignInReport, problems)
 }
 
 // submitTriage checks a submit_triage call against report.ValidateTriage.

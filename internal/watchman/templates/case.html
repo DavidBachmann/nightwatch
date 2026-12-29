@@ -91,13 +91,13 @@
 <h2 id="report-title">Report</h2>
 <p class="byline" id="report-source" data-source="{{.Source}}">{{icon (sourceIcon "Investigator")}}<span>{{writtenBy .Source}}</span></p>
 <p class="summary">{{clip .Summary}}</p>
-{{if $.Access}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.Access.LinkText}}</p>{{else}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. {{if $.JobSourceMissing}}{{approvalText}}{{else}}The report counts <span class="data">{{.Attribution.MatchedRequests}}</span> requests that matched approved jobs and <span class="data">{{.Attribution.UnmatchedRequests}}</span> that did not, with scheduler coverage <span class="data">{{.Attribution.Coverage}}</span>.{{end}}</p>{{end}}
+{{if $.Access}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.Access.LinkText}}</p>{{else if $.SignIn}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.SignIn.Text}}</p>{{else}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. {{if $.JobSourceMissing}}{{approvalText}}{{else}}The report counts <span class="data">{{.Attribution.MatchedRequests}}</span> requests that matched approved jobs and <span class="data">{{.Attribution.UnmatchedRequests}}</span> that did not, with scheduler coverage <span class="data">{{.Attribution.Coverage}}</span>.{{end}}</p>{{end}}
 {{if $.Confidence}}<p class="muted">Confidence: {{confidenceNote}} {{join $.ConfidenceReasons " "}}</p>
 {{end}}<h3>Observations</h3>
 <ul class="observations">
 {{range .Observations}}<li><span>{{clip .Text}}</span> <span class="cites">{{template "refs" .Evidence}}</span></li>
 {{end}}</ul>
-<h3>Hypotheses</h3>
+{{if .Hypotheses}}<h3>Hypotheses</h3>
 <div class="table-wrap">
 <table class="grid-table">
 <thead><tr><th scope="col">Hypothesis</th><th scope="col">Status</th><th scope="col">Evidence</th><th scope="col">What would tell it apart</th></tr></thead>
@@ -106,7 +106,7 @@
 {{end}}</tbody>
 </table>
 </div>
-</section>
+{{end}}</section>
 {{end}}{{with .Triage}}
 <section class="block" aria-labelledby="triage-title">
 <h2 id="triage-title">Triage</h2>

@@ -212,6 +212,8 @@ type checker struct {
 	facts    Facts
 	known    map[string]bool
 	problems []Problem
+	// numbers turns on the number rule of measured.
+	numbers bool
 }
 
 func newChecker(f Facts) *checker {
@@ -219,7 +221,7 @@ func newChecker(f Facts) *checker {
 	for _, id := range f.EvidenceIDs {
 		known[id] = true
 	}
-	return &checker{facts: f, known: known}
+	return &checker{facts: f, known: known, numbers: f.Shape != nil}
 }
 
 func (c *checker) add(field, format string, args ...any) {

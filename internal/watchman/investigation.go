@@ -359,6 +359,8 @@ var callLabels = map[string]callWords{
 	report.ToolOwnershipHistory:  {"Checked who changed the code", "No change history available"},
 
 	report.ToolCompareResponseShape: {"Compared the timing and size of responses", "No responses to compare"},
+	report.ToolSessionsStarted:      {"Listed the sessions that started", "No session records available"},
+	report.ToolSessionActivity:      {"Followed one session", "No session records available"},
 }
 
 // callLabel names one finished call by its tool and status. A tool that
@@ -407,14 +409,19 @@ var assessmentLabels = map[report.Assessment]struct{ label, tone string }{
 	report.AssessmentNoIssueObserved:      {"No issue observed", toneExplained},
 	report.AssessmentLinkedAccess:         {"Linked to a job, cause unknown", toneGap},
 	report.AssessmentUnlinkedAccess:       {"No verified link to a job", toneUnexplained},
+	report.AssessmentPossibleTakeover:     {"Possible account takeover", toneUnexplained},
+	report.AssessmentNoUnusualSessions:    {"No unusual session activity", toneGap},
+	report.AssessmentSessionsUnknown:      {"Session activity unknown", toneGap},
 }
 
 // actionLabels name each recommended action.
 var actionLabels = map[report.ActionType]string{
-	report.ActionReviewSuspension:       "Review suspending and rotating the credential.",
-	report.ActionReviewProviderGuidance: "Review the provider's guidance for the credential.",
-	report.ActionPreserveAndEscalate:    "Preserve the evidence and escalate the case.",
-	report.ActionObserve:                "Keep watching the credential. No action is needed now.",
+	report.ActionReviewSuspension:          "Review suspending and rotating the credential.",
+	report.ActionReviewProviderGuidance:    "Review the provider's guidance for the credential.",
+	report.ActionPreserveAndEscalate:       "Preserve the evidence and escalate the case.",
+	report.ActionObserve:                   "Keep watching the credential. No action is needed now.",
+	report.ActionReviewSessionInvalidation: "Review invalidating the session, and contact the owner of its account.",
+	report.ActionReviewSignIns:             "Review the sign-ins of the case window.",
 }
 
 // caseHead is the head of an investigation from the case's job: the
@@ -491,6 +498,7 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	access := v.Access != nil || slices.ContainsFunc(rows, func(r client.OperatorEvidence) bool {
 		return r.Kind == evidenceKindTool && slices.Contains(accessTools, r.Tool)
 	})
+	signIn := signInCaseRecord(rec)
 	check := liveCheck(rec)
 	inv := &Investigation{Question: caseQuestion(rec, access), Watchman: watchmanCount(head, check), Head: head,
 		Hold: investigationHold(rec), Rule: investigationRule(rec), Runner: investigatorRunner, Sprite: sprites.investigator, Batches: []InvestigationBatch{},
@@ -518,8 +526,11 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	if b.known {
 		f := report.BuildFacts(b.signal, evidenceItems(current))
 		missing = f.Missing
+		if signIn {
+			missing = signInMissing(f)
+		}
 		noSource = noSource || f.JobSourceMissing
-		if inv.Findings = !access && v.EvidenceError == ""; inv.Findings {
+		if inv.Findings = !access && !signIn && v.EvidenceError == ""; inv.Findings {
 			calls := make([]InvestigationCall, 0, len(current))
 			for _, r := range current {
 				calls = append(calls, investigationCall(r, b, head.Observed))
@@ -537,6 +548,9 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	s := statusLabels[inv.State]
 	inv.StatusLabel, inv.StatusTone = s.label, s.tone
 	inv.Notes = investigationNotes(v, check, head, inv.Batches)
+	if signIn {
+		inv.Notes = append(inv.Notes, InvestigationNote{Tone: toneGap, Text: report.SignInLimit})
+	}
 	if v.Report != nil && answered != nil {
 		inv.Handoff = investigationHandoff(rec, v, check, head, inv.Page, noSource)
 		if p := inv.Pattern; p != nil {
@@ -934,6 +948,9 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 		h.Action, h.ActionLabel = string(r.RecommendedAction.Type), label
 	}
 	switch {
+	case v.SignIn != nil:
+		h.Counts = signInCounts(head, *v.SignIn)
+		h.Sentence = v.SignIn.Text()
 	case check != nil && check.Answered:
 		h.Counts = []InvestigationCount{
 			{ID: "handoff-requests", Value: check.Requests, Label: "requests", Tone: "plain"},
@@ -973,6 +990,22 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 		h.Differs = "The investigator's assessment differs. Watchman's receipt check explained every request, so no page went out."
 	}
 	return h
+}
+
+// signInCounts are the counts of a sign-in handoff: the failed sign-ins of
+// the case window, the sessions that started in it and the sessions that
+// the investigator followed.
+func signInCounts(head InvestigationHead, s SignInView) []InvestigationCount {
+	review := 0
+	if s.ReviewSession != "" {
+		review = 1
+	}
+	return []InvestigationCount{
+		{ID: "handoff-failed", Value: head.Observed, Label: "failed sign-ins", Tone: "plain"},
+		{ID: "handoff-sessions", Value: s.SessionsStarted, Label: "sessions started", Tone: "plain"},
+		{ID: "handoff-followed", Value: len(s.Followed), Label: "followed", Tone: "plain"},
+		{ID: "handoff-review", Value: review, Label: "to review", Tone: toneOf(review > 0, toneUnexplained, toneExplained)},
+	}
 }
 
 // accountSentence says how many of the case's requests signed jobs account

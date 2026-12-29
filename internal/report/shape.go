@@ -267,15 +267,15 @@ func (f Facts) measuredNumbers() []int {
 	if s := f.Shape; s != nil {
 		out = append(out, s.numbers()...)
 	}
-	return out
+	return append(out, f.signInNumbers()...)
 }
 
 // measured checks that every number in a text is one that the facts state,
-// once a compare_response_shape result exists. A count that the evidence
-// does not hold, such as the usual count subtracted from the observed one,
-// is not a count of any requests.
+// once a compare_response_shape result exists, and always in a sign-in
+// report. A count that the evidence does not hold, such as the usual count
+// subtracted from the observed one, is not a count of any requests.
 func (c *checker) measured(field, s string) {
-	if c.facts.Shape == nil {
+	if !c.numbers {
 		return
 	}
 	known := c.facts.measuredNumbers()

@@ -42,11 +42,21 @@ type signInHarness struct {
 // steady key.
 func newSignInHarness(t *testing.T) *signInHarness {
 	t.Helper()
+	return newSignInHarnessWith(t, nil)
+}
+
+// newSignInHarnessWith is newSignInHarness with a last change to the
+// config.
+func newSignInHarnessWith(t *testing.T, adjust func(*config.Config)) *signInHarness {
+	t.Helper()
 	b := newBaselineHarnessWith(t, []string{recordsRoute, signInRoute, accountRoute, customersExport}, func(c *config.Config) {
 		c.Baseline = config.FeedBaseline{Window: config.Duration(time.Minute), Period: config.Duration(10 * time.Minute),
 			Allowance: config.Duration(time.Minute), SurgeFactor: 10, SurgeFloor: 500}
 		c.Feeds[0].SignIn = config.FeedSignIn{Operation: signInOp, SessionPrefix: "sess-"}
 		withLive(c)
+		if adjust != nil {
+			adjust(c)
+		}
 	})
 	return &signInHarness{baselineHarness: b}
 }

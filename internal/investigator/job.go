@@ -16,7 +16,11 @@ const (
 	RecipeActivity = "integration-activity.v1"
 	RecipeTriage   = "integration-triage.v1"
 	RecipeAccess   = "access.v1"
+	RecipeSignIn   = "sign-in.v1"
 )
+
+// signInSignal is the code of the signal that a sign-in.v1 job follows.
+const signInSignal = "baseline_sign_in_failures"
 
 // The job statuses.
 const (
@@ -85,6 +89,8 @@ type Result struct {
 	Triage *report.Triage `json:"triage"`
 	// AccessReport is set for an access.v1 job unless the status is failed.
 	AccessReport *report.AccessReport `json:"access_report,omitempty"`
+	// SignInReport is set for a sign-in.v1 job unless the status is failed.
+	SignInReport *report.SignInReport `json:"sign_in_report,omitempty"`
 	Trace        []TraceEntry         `json:"trace"`
 	Usage        Usage                `json:"usage"`
 	// ResponseModel is the model that the provider named in the response
@@ -149,12 +155,12 @@ func (j Job) validate() error {
 		add("case_id must be 1 to 64 letters, digits, '-' or '_'")
 	}
 	switch {
-	case j.Role == RoleExpert && (j.Recipe == RecipeActivity || j.Recipe == RecipeAccess):
+	case j.Role == RoleExpert && (j.Recipe == RecipeActivity || j.Recipe == RecipeAccess || j.Recipe == RecipeSignIn):
 	case j.Role == RoleGuard && j.Recipe == RecipeTriage:
 	case j.Role != RoleExpert && j.Role != RoleGuard:
 		add("role must be expert or guard")
 	default:
-		add("recipe must be %s or %s for the expert and %s for the guard", RecipeActivity, RecipeAccess, RecipeTriage)
+		add("recipe must be %s, %s or %s for the expert and %s for the guard", RecipeActivity, RecipeAccess, RecipeSignIn, RecipeTriage)
 	}
 	switch {
 	case j.Grant == "":
@@ -175,12 +181,19 @@ func (j Job) validate() error {
 	if !evidenceIDPattern.MatchString(s.EvidenceID) {
 		add("signal.evidence_id must be an evidence ID such as E1")
 	}
-	for _, f := range []struct{ name, value string }{
-		{"service", s.Service},
-		{"environment", s.Environment},
-		{"integration_ref", s.IntegrationRef},
-		{"credential_ref", s.CredentialRef},
-	} {
+	refs := []struct{ name, value string }{{"service", s.Service}, {"environment", s.Environment}}
+	// A case about failed sign-ins names no credential and no integration.
+	signIn := j.Recipe == RecipeSignIn
+	switch {
+	case signIn && s.Code != signInSignal:
+		add("signal.code must be %s for %s", signInSignal, RecipeSignIn)
+	case signIn && (s.IntegrationRef != "" || s.CredentialRef != ""):
+		add("signal.integration_ref and signal.credential_ref must be empty for %s", RecipeSignIn)
+	case !signIn:
+		refs = append(refs, struct{ name, value string }{"integration_ref", s.IntegrationRef},
+			struct{ name, value string }{"credential_ref", s.CredentialRef})
+	}
+	for _, f := range refs {
 		if !refPattern.MatchString(f.value) {
 			add("signal.%s must be 1 to 128 letters, digits, '.', ':', '/', '-' or '_'", f.name)
 		}

@@ -28,6 +28,13 @@
 //     uses with compare_activity. The report must pass report.ValidateAccess,
 //     with one repair round. Watchman sends it for a case that names exactly
 //     one request.
+//   - sign-in.v1 (the Expert) follows the sessions that started during a
+//     surge of failed sign-ins, within five model calls and six tool calls.
+//     sessions_started must answer before session_activity. The model
+//     chooses which sessions to follow, at most four, and the report must
+//     pass report.ValidateSignIn, with one repair round. The case names no
+//     credential, so the signal names none either. Watchman sends it for a
+//     case of baseline_sign_in_failures.
 //
 // Facts come from report.BuildFacts, the same function Watchman uses. A
 // result for a window other than the signal window stays citable, but it is
@@ -40,7 +47,10 @@
 // time, or submits two invalid reports, the Expert gathers the missing
 // signal-window evidence itself and returns report.Deterministic with status
 // needs_human. For access.v1 it takes the recipe's branch itself and returns
-// report.DeterministicAccess. When the model connector is not connected,
+// report.DeterministicAccess. For sign-in.v1 it follows the listed sessions
+// whose accounts have the fewest earlier sessions, with the session calls
+// that the job has left, and returns report.DeterministicSignIn. When the
+// model connector is not connected,
 // every job runs that way.
 //
 // The cost cap applies per job. It reserves each call's highest possible

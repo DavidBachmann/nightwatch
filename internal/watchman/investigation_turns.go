@@ -1,6 +1,7 @@
 package watchman
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -42,7 +43,7 @@ const (
 // originPrompts are the prompt versions that an origin may name.
 var originPrompts = map[string]bool{
 	investigator.PromptExpertV5: true, investigator.PromptExpertV6: true, investigator.PromptExpertV7: true,
-	"guard.v4": true, "access.v4": true,
+	"guard.v4": true, "access.v4": true, investigator.PromptSignIn: true,
 }
 
 // callOrigin is an origin that passed checkedOrigin.
@@ -87,6 +88,8 @@ var callQuestions = map[string]string{
 	report.ToolOwnershipHistory:  "Who changed the job's code?",
 
 	report.ToolCompareResponseShape: "Did the usual reads stop, or did a second pattern appear beside them?",
+	report.ToolSessionsStarted:      "Which sessions started during the surge?",
+	report.ToolSessionActivity:      "What did this session do, and is it new for its account?",
 }
 
 // accessTools are the tools of the access recipe.
@@ -168,6 +171,12 @@ func rowFinding(r client.OperatorEvidence, b findingBasis) (finding, result stri
 		return finding, result
 	}
 	_, result = callLabel(r.Tool, r.Status, r.Coverage)
+	if sessionTool(r.Tool) {
+		if finding = sessionFinding(r.Tool, r.Strict, r.Operator); finding == "" {
+			return "The answer could not be read.", "failed"
+		}
+		return finding, result
+	}
 	if !b.known || !factTool(r.Tool) {
 		return "", result
 	}
@@ -359,7 +368,8 @@ func lastAttemptAudit(rec cases.CaseRecord, j cases.JobRecord) *cases.AuditEntry
 // attemptBatches groups the calls of one attempt by the model turn that
 // asked for them. Calls without an origin keep the grouping by time, and
 // never count as a choice. Only the current attempt credits choices, and
-// only the first call of a tool in it, so a retry is never a choice.
+// only the first call of a tool in it, so a retry is never a choice. Each
+// session that session_activity follows is a choice of its own.
 func attemptBatches(rows []client.OperatorEvidence, b findingBasis, current bool, observed int) ([]InvestigationBatch, int) {
 	var batches []InvestigationBatch
 	byKey := map[string]int{}
@@ -391,12 +401,12 @@ func attemptBatches(rows []client.OperatorEvidence, b findingBasis, current bool
 				k = len(batches) - 1
 				byKey[key] = k
 			}
-			c.Origin = callOriginOf(o, current && !called[r.Tool] && chosenByModel(o, r.Tool))
+			c.Origin = callOriginOf(o, current && !called[choiceKey(r)] && chosenByModel(o, r.Tool))
 		}
 		if c.Origin == originChosen {
 			chosen++
 		}
-		called[r.Tool] = true
+		called[choiceKey(r)] = true
 		batches[k].Calls = append(batches[k].Calls, c)
 	}
 	for i := range batches {
@@ -407,6 +417,21 @@ func attemptBatches(rows []client.OperatorEvidence, b findingBasis, current bool
 		}
 	}
 	return batches, chosen
+}
+
+// choiceKey names what a call chose: its tool, and for session_activity
+// also the session that it followed.
+func choiceKey(r client.OperatorEvidence) string {
+	if r.Tool != report.ToolSessionActivity {
+		return r.Tool
+	}
+	var req struct {
+		Args struct {
+			SessionRef string `json:"session_ref"`
+		} `json:"args"`
+	}
+	_ = json.Unmarshal(r.Request, &req)
+	return r.Tool + " " + req.Args.SessionRef
 }
 
 // investigationCall is one call of the ledger as the views show it.

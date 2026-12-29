@@ -79,9 +79,13 @@ func (s JobSignal) WindowEnd() time.Time {
 // jobSignalSQL selects the key and the window of a job's signal, from the
 // job j, its incident i and its window row w. A job of a baseline case has
 // no window row: its key comes from the incident, with the feed as its
-// integration, and its window from the job.
+// integration, and its window from the job. A sign-in failure case names
+// no integration, because the evidence service refuses its signal with
+// one.
 const jobSignalSQL = `COALESCE(w.service, i.service), COALESCE(w.environment, i.environment),
-	COALESCE(w.integration_ref, i.baseline_feed, i.integration_ref), COALESCE(w.credential_ref, i.credential_ref),
+	CASE WHEN i.signal = '` + string(detect.BaselineSignInFailures) + `' THEN ''
+		ELSE COALESCE(w.integration_ref, i.baseline_feed, i.integration_ref) END,
+	COALESCE(w.credential_ref, i.credential_ref),
 	COALESCE(w.minute_start, NULLIF(j.signal_window_start, '')), j.signal_window_seconds, j.signal_operation`
 
 // JobClaim is one claimed attempt of a job. Only the claim with the job's

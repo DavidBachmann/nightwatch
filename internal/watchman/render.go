@@ -379,6 +379,8 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 		p("\n## Report\n\nSummary: %s\n\n", mdClip(r.Summary))
 		if a := v.Access; a != nil {
 			p("Assessment %s. %s Written by: %s.\n\n", md(string(r.Assessment)), md(a.LinkText()), md(string(r.Source)))
+		} else if si := v.SignIn; si != nil {
+			p("Assessment %s. %s Written by: %s.\n\n", md(string(r.Assessment)), md(si.Text()), md(string(r.Source)))
 		} else if v.JobSourceMissing {
 			p("Assessment %s%s. Attribution: %s Written by: %s.\n\n", md(string(r.Assessment)), confidenceClause(v.Confidence),
 				report.ApprovalUnknown, md(string(r.Source)))
@@ -394,7 +396,9 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 		for _, o := range r.Observations {
 			p("- Observation (%s): %s\n", md(strings.Join(o.Evidence, ", ")), mdClip(o.Text))
 		}
-		p("\n### Hypotheses\n\n")
+		if len(r.Hypotheses) > 0 {
+			p("\n### Hypotheses\n\n")
+		}
 		for _, h := range r.Hypotheses {
 			p("- Hypothesis, %s (%s): %s What would tell it apart: %s\n", md(string(h.Status)),
 				md(strings.Join(h.Evidence, ", ")), mdClip(h.Text), mdClip(h.WouldDistinguish))
@@ -571,6 +575,9 @@ func RenderTerminal(w io.Writer, v CaseView) {
 	}
 	if a := v.Access; a != nil {
 		block("Link", a.LinkText())
+	}
+	if si := v.SignIn; si != nil {
+		block("Sessions", si.Text())
 	}
 	if v.Confidence != "" {
 		block("Confidence", confidenceNote+" "+strings.Join(v.ConfidenceReasons, " "))

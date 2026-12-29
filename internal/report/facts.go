@@ -38,6 +38,11 @@ type Facts struct {
 	Deployment *Deployment
 	Activity   *Activity
 	Shape      *Shape
+	// Sessions is the latest usable sessions_started result, and
+	// SessionActivity holds the latest usable session_activity result of
+	// each session. Only a case about failed sign-ins has them.
+	Sessions        *SessionsStarted
+	SessionActivity map[string]SessionActivity
 	// Missing names the required tools that have no fact.
 	Missing []string
 	// JobSourceMissing reports a match_jobs result with the code
@@ -121,6 +126,8 @@ type EvidenceItem struct {
 	// Status is ok, missing, denied, ambiguous, timeout or invalid.
 	Status   string
 	Coverage string
+	// Truncated reports a result that lists only part of its entries.
+	Truncated bool
 	// ErrorCode is the result's error code. BuildAccessFacts reads it to
 	// see that job_activity withheld a job because its link changed.
 	ErrorCode string
@@ -136,7 +143,8 @@ type EvidenceItem struct {
 // empty window cannot stand in for the window the signal is about. When
 // several items qualify for one tool, the one with the highest evidence
 // number wins, whatever the order of items, so every caller picks the same
-// fact.
+// fact. A session_activity result is a fact for its session, so each
+// session keeps its own.
 func BuildFacts(signal Signal, items []EvidenceItem) Facts {
 	f := Facts{Signal: signal}
 	seen := map[string]bool{}
@@ -149,6 +157,7 @@ func BuildFacts(signal Signal, items []EvidenceItem) Facts {
 	cite(signal.EvidenceID)
 
 	best := map[string]int{}
+	bestSession := map[string]int{}
 	for _, it := range items {
 		cite(it.EvidenceID)
 		if !evidenceIDPattern.MatchString(it.EvidenceID) {
@@ -164,6 +173,15 @@ func BuildFacts(signal Signal, items []EvidenceItem) Facts {
 			continue
 		}
 		n := evidenceNumber(it.EvidenceID)
+		if it.Tool == ToolSessionActivity {
+			if a, ok := parseSessionActivity(it); ok && n > bestSession[a.SessionRef] {
+				if f.SessionActivity == nil {
+					f.SessionActivity = map[string]SessionActivity{}
+				}
+				f.SessionActivity[a.SessionRef], bestSession[a.SessionRef] = a, n
+			}
+			continue
+		}
 		if n <= best[it.Tool] {
 			continue
 		}
@@ -267,6 +285,12 @@ func (f *Facts) add(it EvidenceItem) bool {
 		s, ok := parseShape(id, it.Data)
 		if ok {
 			f.Shape = s
+		}
+		return ok
+	case ToolSessionsStarted:
+		s, ok := parseSessionsStarted(it)
+		if ok {
+			f.Sessions = s
 		}
 		return ok
 	}

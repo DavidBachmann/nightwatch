@@ -111,10 +111,20 @@ func (w *Watchman) untilClock(ctx context.Context, at time.Time) (context.Contex
 // connected releases the page at once, in both modes. In rules-only mode,
 // a case about one read (access) releases its page at once. In agent mode,
 // a page without a recorded answer carries Watchman's counts from the
-// latest check.
+// latest check. A sign-in failure case never holds its page, so the rule
+// only ends its job, without a check.
 func (w *Watchman) decideByRule(ctx context.Context, c cases.JobClaim, det *cases.SchedulerCheck, access bool) {
 	now := w.clock.Now()
 	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID}
+	if signInJob(c) {
+		d := cases.PageDecision{Reason: cases.TriageSignInCase}
+		err := w.store.FinishRuleJob(context.WithoutCancel(ctx), c, d, nil, cases.StateNeedsHuman, now)
+		if err == nil {
+			w.log.Info("rules only: the case is about failed sign-ins, so its page went out at detection and no investigation runs", attrs...)
+		}
+		w.logRuleError(err, attrs)
+		return
+	}
 	if access {
 		check := w.ruleCheck(ctx, c, det)
 		d := cases.PageDecision{Reason: cases.TriageAccessCase}

@@ -81,6 +81,19 @@
 // expected, benign, harmless, legitimate, routine or authorized.
 // DeterministicAccess builds the same structure from the facts alone.
 //
+// A SignInReport covers a surge of failed sign-ins. BuildFacts takes the
+// sessions_started result and the session_activity result of each followed
+// session. ValidateSignIn requires the report to repeat each of them, with
+// every operation's counts and whether it is new for the account. An
+// operation counts as new only when the result lists every operation of
+// the account's earlier sessions. A followed session that used a new
+// operation and got records back through it makes the assessment
+// possible_account_takeover, and the report must name such a session for
+// review. Every number in its text must be a measured one, and no text may
+// speak about the same actor: SignInLimit, Watchman's fixed statement,
+// covers that question. DeterministicSignIn builds the same structure from
+// the facts alone.
+//
 // Confidence rates how far the facts carry a report's assessment: high,
 // medium or low, with fixed reasons. High needs complete coverage, counts
 // that match the signal exactly, a full result from every other tool, and

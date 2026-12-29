@@ -43,11 +43,15 @@ type jobRun struct {
 	gathered []gatheredEvidence
 	// modelToolCalls counts the model's tool calls against the recipe limit.
 	modelToolCalls int
+	// toolUses counts the calls of each tool that went to the evidence
+	// service, against the recipe's tool limits.
+	toolUses map[string]int
 	// failures counts rejected submissions.
 	failures int
 	report   *report.Report
 	triage   *report.Triage
 	access   *report.AccessReport
+	signIn   *report.SignInReport
 	// responseModel is the served model of the turn whose submission was
 	// accepted.
 	responseModel string
@@ -68,6 +72,8 @@ func (s *service) newJobRun(job Job) *jobRun {
 		rec, modelID = triageRecipe(), s.cfg.Model.GuardModel
 	case job.Recipe == RecipeAccess:
 		rec = accessRecipe()
+	case job.Recipe == RecipeSignIn:
+		rec = signInRecipe()
 	}
 	// Config validation has checked that every model and every fallback
 	// model has a price.
@@ -81,6 +87,7 @@ func (s *service) newJobRun(job Job) *jobRun {
 		costCap:  s.cfg.CostCapUSD,
 		evidence: s.evidence.WithToken(job.Grant),
 		trace:    []TraceEntry{},
+		toolUses: map[string]int{},
 	}
 	if fallback, ok := s.cfg.Model.Fallbacks[modelID]; ok {
 		p, _ := s.cfg.Model.Prices.Lookup(fallback)
@@ -107,12 +114,14 @@ func (j *jobRun) addTrace(e TraceEntry) {
 	j.trace = append(j.trace, e)
 }
 
-func (j *jobRun) accepted() bool { return j.report != nil || j.triage != nil || j.access != nil }
+func (j *jobRun) accepted() bool {
+	return j.report != nil || j.triage != nil || j.access != nil || j.signIn != nil
+}
 
 func (j *jobRun) result(status string) Result {
 	r := Result{JobID: j.job.JobID, Status: status, Trace: j.trace, Usage: j.usage}
 	if status != StatusFailed {
-		r.Report, r.Triage, r.AccessReport = j.report, j.triage, j.access
+		r.Report, r.Triage, r.AccessReport, r.SignInReport = j.report, j.triage, j.access, j.signIn
 		r.ResponseModel = j.responseModel
 	}
 	return r
@@ -226,6 +235,7 @@ func (j *jobRun) factsInput() (report.Signal, []report.EvidenceItem) {
 			WindowEnd:   g.window.WindowEnd,
 			Status:      g.env.Status,
 			Coverage:    g.env.Coverage,
+			Truncated:   g.env.Truncated,
 			ErrorCode:   g.env.ErrorCode,
 			Data:        g.env.Data,
 		}
@@ -234,14 +244,17 @@ func (j *jobRun) factsInput() (report.Signal, []report.EvidenceItem) {
 }
 
 // answeredForSignal reports whether a tool has answered for the signal
-// window. A missing status counts as an answer: it records a gap, and
-// asking again gives the same gap. A missing status with the code
-// evidence_unavailable does not, because the store failed and asking again
-// may work. A denied or failed call does not count either.
+// window. A tool without a window of its own, such as sessions_started,
+// answers for the signal window whenever it answers. A missing status
+// counts as an answer: it records a gap, and asking again gives the same
+// gap. A missing status with the code evidence_unavailable does not,
+// because the store failed and asking again may work. A denied or failed
+// call does not count either.
 func (j *jobRun) answeredForSignal(tool string) bool {
 	s := j.job.Signal
+	window := windowed(tool)
 	for _, g := range j.gathered {
-		if g.tool != tool || !g.window.WindowStart.Equal(s.WindowStart) || !g.window.WindowEnd.Equal(s.WindowEnd) {
+		if g.tool != tool || (window && (!g.window.WindowStart.Equal(s.WindowStart) || !g.window.WindowEnd.Equal(s.WindowEnd))) {
 			continue
 		}
 		if answered(g.env.Status) || (g.env.Status == envMissing && g.env.ErrorCode != "evidence_unavailable") {

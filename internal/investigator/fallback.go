@@ -97,6 +97,66 @@ func (j *jobRun) fallbackAccessReport(ctx context.Context, reason string) Result
 	return j.result(StatusNeedsHuman)
 }
 
+// fallbackSignInReport ends a sign-in job without the model. It calls
+// sessions_started unless it has answered, then follows the listed
+// sessions whose accounts have the fewest earlier sessions, with the
+// session calls that the job has left. Without a single answer from the
+// evidence service, the job fails.
+func (j *jobRun) fallbackSignInReport(ctx context.Context, reason string) Result {
+	j.addTrace(TraceEntry{Kind: TraceFallback, Name: "deterministic", Status: reason})
+	j.s.log.Info("job falls back to the deterministic report", "job_id", j.job.JobID, "case_id", j.job.CaseID, "reason", reason)
+
+	gather := func(calls []pendingCall) {
+		if len(calls) > 0 && ctx.Err() == nil {
+			for _, f := range j.fetchAll(ctx, calls) {
+				j.record(f)
+			}
+		}
+	}
+	if !j.answeredForSignal(toolSessionsStarted) {
+		gather([]pendingCall{{tool: toolSessionsStarted, args: json.RawMessage(`{}`), origin: j.fallbackOrigin()}})
+	}
+	if f := j.facts(); f.Sessions != nil {
+		var calls []pendingCall
+		left := report.MaxFollowedSessions - j.toolUses[toolSessionActivity]
+		for _, e := range fewestEarlierFirst(f.Sessions.Entries) {
+			if len(calls) >= left {
+				break
+			}
+			if _, followed := f.SessionActivity[e.SessionRef]; followed {
+				continue
+			}
+			// Errors are impossible: sessionRefArgs has one string.
+			args, _ := json.Marshal(sessionRefArgs{SessionRef: e.SessionRef})
+			calls = append(calls, pendingCall{tool: toolSessionActivity, args: args, origin: j.fallbackOrigin()})
+		}
+		j.toolUses[toolSessionActivity] += len(calls)
+		gather(calls)
+	}
+	if len(j.gathered) == 0 {
+		j.s.log.Error("job failed: the evidence service did not answer", "job_id", j.job.JobID, "case_id", j.job.CaseID)
+		return j.result(StatusFailed)
+	}
+
+	f := j.facts()
+	r := report.DeterministicSignIn(f)
+	if ps := report.ValidateSignIn(r, f); ps != nil {
+		// The templates cite only gathered evidence, so this is a bug.
+		j.s.log.Error("deterministic sign-in report breaks a rule", "job_id", j.job.JobID, "problems", problemSummary(ps))
+	}
+	j.signIn = &r
+	return j.result(StatusNeedsHuman)
+}
+
+// fewestEarlierFirst orders the sessions by the earlier sessions of their
+// accounts, fewest first. Sessions with equal counts keep their order of
+// start.
+func fewestEarlierFirst(entries []report.StartedSession) []report.StartedSession {
+	out := slices.Clone(entries)
+	slices.SortStableFunc(out, func(a, b report.StartedSession) int { return a.EarlierSessions - b.EarlierSessions })
+	return out
+}
+
 // fallbackTriage ends a Guard job without the model's triage.
 func (j *jobRun) fallbackTriage(reason string) Result {
 	j.addTrace(TraceEntry{Kind: TraceFallback, Name: "insufficient_evidence", Status: reason})

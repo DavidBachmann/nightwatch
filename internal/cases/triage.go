@@ -46,6 +46,7 @@ const (
 	TriageAccessCase         = "access_case"
 	TriageCounted            = "counted_window"
 	TriageNoJobSource        = "no_job_source"
+	TriageSignInCase         = "sign_in_case"
 )
 
 var triageTexts = map[string]string{
@@ -72,6 +73,8 @@ var triageTexts = map[string]string{
 		"case stands behind its members, so nothing explains the case away.",
 	TriageNoJobSource: "No job history is connected, so no signed job receipt can explain the requests. The fixed rule " +
 		"paged without waiting for the deadline.",
+	TriageSignInCase: "The case is about failed sign-ins. No receipt can explain them, so the page went out at detection " +
+		"without a hold.",
 }
 
 // TriageText returns the fixed text of a triage reason, or "" for an

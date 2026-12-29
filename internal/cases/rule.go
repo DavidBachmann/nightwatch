@@ -144,6 +144,8 @@ func ruleDecisionText(d PageDecision) string {
 		return "the case is about one unexpected read, which the fixed rule never explains away"
 	case d.Reason == TriageNoJobSource:
 		return "no job history is connected, so the fixed rule pages without waiting for the deadline"
+	case d.Reason == TriageSignInCase:
+		return "the case is about failed sign-ins, which no receipt can explain, so its page went out at detection"
 	}
 	return "the fixed rule could not account for every case request before the deadline"
 }

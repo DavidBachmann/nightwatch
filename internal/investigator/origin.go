@@ -11,6 +11,7 @@ const (
 	PromptExpertV5 = "expert.v5"
 	PromptExpertV6 = "expert.v6"
 	PromptExpertV7 = "expert.v7"
+	PromptSignIn   = "signin.v1"
 	promptAccess   = "access.v4"
 	promptGuard    = "guard.v4"
 )
@@ -75,6 +76,10 @@ var toolNeeds = map[string][]toolNeed{
 	promptGuard: {
 		{toolCompareActivity, needOptional},
 		{toolMatchJobs, needOptional},
+	},
+	PromptSignIn: {
+		{toolSessionsStarted, needRequired},
+		{toolSessionActivity, needOptional},
 	},
 }
 
