@@ -126,6 +126,9 @@ type emitter[T any] struct {
 	// rejected, when set, gets the items of every batch that the emitter
 	// drops after it took them from the queue.
 	rejected func([]T)
+	// final, when set, sends one more request after a final flush that
+	// sent every item, within the flush timeout.
+	final func(context.Context) error
 }
 
 func newEmitter[T any](name string, opts emitterOptions, send func(context.Context, []T) error, log *slog.Logger) *emitter[T] {
@@ -178,7 +181,7 @@ func (e *emitter[T]) Run(ctx context.Context) {
 				continue
 			}
 		}
-		if !e.deliver(ctx, batch) {
+		if _, stopped := e.deliver(ctx, batch); stopped {
 			// ctx ended during a retry. The batch is still unsent.
 			e.flush(batch)
 			return
@@ -187,10 +190,11 @@ func (e *emitter[T]) Run(ctx context.Context) {
 	}
 }
 
-// deliver sends one batch with retries. It returns false when ctx ends
-// before the batch is sent. A batch that the service rejects for good is
-// logged and counted as dropped.
-func (e *emitter[T]) deliver(ctx context.Context, batch []T) bool {
+// deliver sends one batch with retries. It returns sent when the service
+// took the batch, and stopped when ctx ended before that. A batch that the
+// service rejects for good is logged and counted as dropped, and then both
+// are false.
+func (e *emitter[T]) deliver(ctx context.Context, batch []T) (sent, stopped bool) {
 	err := retry(ctx, e.opts.Backoff,
 		func(ctx context.Context) error { return e.send(ctx, batch) },
 		func(attempt int, err error) {
@@ -201,21 +205,22 @@ func (e *emitter[T]) deliver(ctx context.Context, batch []T) bool {
 		})
 	switch {
 	case err == nil:
-		return true
+		return true, false
 	case ctx.Err() != nil:
-		return false
+		return false, true
 	default:
 		e.dropped.Add(int64(len(batch)))
 		e.log.Error("batch rejected, items dropped", "emitter", e.name, "items", len(batch), "err", err)
 		if e.rejected != nil {
 			e.rejected(batch)
 		}
-		return true
+		return false, false
 	}
 }
 
 // flush sends pending and everything still queued, within the flush
-// timeout. Items it cannot send count as dropped.
+// timeout. Items it cannot send count as dropped. When it sent every item,
+// it calls final.
 func (e *emitter[T]) flush(pending []T) {
 	ctx, cancel := context.WithTimeout(context.Background(), e.opts.FlushTimeout)
 	defer cancel()
@@ -227,18 +232,27 @@ func (e *emitter[T]) flush(pending []T) {
 			drained = true
 		}
 	}
+	complete := true
 	for len(pending) > 0 {
 		n := min(len(pending), e.opts.BatchSize)
-		if !e.deliver(ctx, pending[:n]) {
+		sent, stopped := e.deliver(ctx, pending[:n])
+		if stopped {
 			e.dropped.Add(int64(len(pending)))
 			if e.rejected != nil {
 				e.rejected(pending)
 			}
+			complete = false
 			break
 		}
+		complete = complete && sent
 		pending = pending[n:]
 	}
 	e.reportDrops()
+	if complete && e.final != nil {
+		if err := retry(ctx, e.opts.Backoff, e.final, nil); err != nil {
+			e.log.Warn("final request failed", "emitter", e.name, "err", err)
+		}
+	}
 }
 
 func (e *emitter[T]) reportDrops() {

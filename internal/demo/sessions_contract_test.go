@@ -13,6 +13,53 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/grant"
 )
 
+// TestCleanRestartAgainstTheRealEvidenceService stops the app gracefully
+// and starts a new one, as a deploy does. The real evidence service must
+// accept the clean end and treat both runs as one: the newest run starts
+// where the first app's run did, with no interruption.
+func TestCleanRestartAgainstTheRealEvidenceService(t *testing.T) {
+	evURL := startEvidence(t)
+	c := &collector{t: t, serverNow: time.Now}
+	cfg := testAppConfig(c.watchman().URL, evURL)
+	cfg.Accounts = testAccounts()
+	var first time.Time
+	for i := range 2 {
+		a := newApp(cfg, testAppOptions(), clock.System{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+		if i == 0 {
+			first = a.delivery.from
+		}
+		base, stop := startApp(t, a)
+		signInAs(t, base, "demo-user-07", passwordSeven)
+		if err := stop(); err != nil {
+			t.Fatal(err)
+		}
+		if n := a.sessionRecords.Dropped(); n != 0 {
+			t.Fatalf("app %d dropped %d session records", i+1, n)
+		}
+	}
+
+	req, err := http.NewRequest(http.MethodGet, evURL+"/v1/session-source?service=analytics&environment=demo", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+contractWatchmanToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var health struct {
+		RunFrom       *time.Time `json:"run_from"`
+		InterruptedAt *time.Time `json:"interrupted_at"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("session source = %d, %v", resp.StatusCode, err)
+	}
+	if health.RunFrom == nil || !health.RunFrom.Equal(first) || health.InterruptedAt != nil {
+		t.Errorf("session source runs from %v, interrupted at %v; want one run from %s", health.RunFrom, health.InterruptedAt, first)
+	}
+}
+
 // TestSessionsAgainstTheRealEvidenceService sends the app's session records
 // to the real evidence service. Its decoder must accept them, and its
 // session tools must count them for a sign-in case.

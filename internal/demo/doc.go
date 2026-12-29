@@ -23,7 +23,9 @@
 // up to delivered_through. A mark never passes the start of a request that
 // may still queue a record. The app sends a batch at least every 30
 // seconds, also without records, and starts a new delivered_from when it
-// starts or loses a record. The session routes send
+// starts or loses a record. On a graceful stop, after every request has
+// finished and the flush has sent every record, a last batch with
+// clean_end ends the run cleanly. The session routes send
 // no access event and no response receipt. With sign-in accounts in its
 // config, the sync job also signs in about 14 times a minute, once a
 // minute with a wrong password, and reads the account after each sign-in.

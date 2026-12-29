@@ -377,9 +377,10 @@ func (c *Client) Evidence(ctx context.Context, caseID string) ([]OperatorEvidenc
 // false when no source is bound. Delivery is current, behind or silent:
 // whether the newest delivery mark is recent, old, or missing.
 // InterruptedAt is the start of the newest delivery run when the source
-// sent an earlier one. Requests counts the newest session requests of the
-// source, up to 1,000, and WithRecordRefs those that listed their
-// records. It names no session, account or record.
+// sent an earlier run that a clean restart does not join to it. Requests
+// counts the newest session requests of the source, up to 1,000, and
+// WithRecordRefs those that listed their records. It names no session,
+// account or record.
 type SessionSource struct {
 	Service          string     `json:"service"`
 	Environment      string     `json:"environment"`

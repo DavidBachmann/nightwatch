@@ -211,13 +211,24 @@ func newApp(cfg AppConfig, opts appOptions, clk clockReader, log *slog.Logger) *
 	}, log)
 	a.sessionRecords.heartbeatDue = a.delivery.heartbeatDue
 	a.sessionRecords.rejected = a.delivery.rejected
+	a.sessionRecords.final = func(ctx context.Context) error {
+		from, through, ok := a.delivery.end()
+		if !ok {
+			return nil
+		}
+		body := sessionBatch(nil)
+		body.DeliveredFrom, body.DeliveredThrough, body.CleanEnd = &from, &through, true
+		return postJSON(ctx, client, sessionsURL, cfg.Evidence.Token, body, nil)
+	}
 	return a
 }
 
 // RunApp serves the analytics API on cfg.ListenAddr until ctx ends. Then it
-// stops taking requests, waits for open ones and flushes the queued events
-// and receipts. Each of the last two steps takes up to 5 seconds, so the Fly
-// kill_timeout must be at least 15 seconds.
+// stops taking requests, waits for open ones and flushes the queued events,
+// receipts and session records. After a stop without errors, the last
+// session batch ends the delivery run cleanly. Each of the last two steps
+// takes up to 5 seconds, so the Fly kill_timeout must be at least 15
+// seconds.
 func RunApp(ctx context.Context, cfg AppConfig, logger *slog.Logger) error {
 	ln, err := net.Listen("tcp", cfg.ListenAddr)
 	if err != nil {
@@ -281,8 +292,13 @@ func (a *app) serve(ctx context.Context, ln, adminLn net.Listener) error {
 	}
 	shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), a.opts.ShutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	switch err := srv.Shutdown(shutdownCtx); {
+	case err != nil:
 		a.log.Error("http shutdown", "err", err)
+	case runErr == nil:
+		// Every request has finished and no new one can start, so the
+		// final session flush may end the run cleanly.
+		a.delivery.stop()
 	}
 	stopEmitters()
 	wg.Wait()

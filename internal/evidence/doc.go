@@ -59,7 +59,12 @@
 // a delivery mark: the source has sent every session record from
 // delivered_from up to delivered_through. A batch with a mark and no
 // records is a heartbeat. A source starts a new delivered_from when it
-// starts or loses records, so one stored run is one unbroken stretch.
+// starts or loses records, so one stored run is one unbroken stretch. The
+// last batch of a graceful stop sets clean_end: the run ended at its
+// delivered_through, and the source took no request after it. The session
+// tools join such a run to the next run of the source when that run
+// starts at most 10 minutes after the clean end, so a planned restart does
+// not break the history. A crash still does.
 //
 // A case about failed sign-ins (code baseline_sign_in_failures) names no
 // credential and no integration. Every tool that scopes by the case
@@ -73,7 +78,8 @@
 // argument. sessions_started lists the sessions that started in it, with
 // each account's count of earlier sessions, the session's requests so far,
 // and whether it has used an operation that no earlier session of its
-// account used. Its filter new_operation lists only the sessions that have.
+// account used. Its filter new_operation lists only the sessions that have,
+// and new_or_unknown also the sessions for which that is unknown.
 // session_activity takes one session ref of such a session and groups
 // every request of the session so far by operation. It counts distinct
 // records only for a group whose requests all listed their records, and it

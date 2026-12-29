@@ -277,12 +277,17 @@ func (r sessionRecord) at() time.Time {
 
 // sessionBatchJSON is the body of POST /v1/sessions. The delivery mark
 // says that the app has sent every session record from DeliveredFrom up
-// to DeliveredThrough, in this batch or an earlier one.
+// to DeliveredThrough, in this batch or an earlier one. CleanEnd says that
+// the run ended at DeliveredThrough and the app took no request after it.
+// Only the last batch of a graceful stop sets it. Every other batch leaves
+// the field out, so an evidence service without the field refuses only
+// that last batch.
 type sessionBatchJSON struct {
 	Sessions         []sessionStartedJSON `json:"sessions"`
 	Requests         []sessionRequestJSON `json:"requests"`
 	DeliveredFrom    *time.Time           `json:"delivered_from"`
 	DeliveredThrough *time.Time           `json:"delivered_through"`
+	CleanEnd         bool                 `json:"clean_end,omitempty"`
 }
 
 // sessionHeartbeat is the longest time between two session batches. The
@@ -296,7 +301,8 @@ const sessionHeartbeat = 30 * time.Second
 // done when it makes none. A mark never reaches past an open time, so
 // every record before the mark is in the batch that carries it or in an
 // earlier one. When the app loses a record, the run starts again after the
-// record's time, and later marks never cover it.
+// record's time, and later marks never cover it. After a graceful stop,
+// the run ends cleanly.
 type sessionDelivery struct {
 	mu    sync.Mutex
 	clock clockReader
@@ -306,6 +312,9 @@ type sessionDelivery struct {
 	open map[uint64]time.Time
 	// lastMark is when the emitter last took a mark.
 	lastMark time.Time
+	// stopped is set when the app has stopped taking requests and every
+	// request has finished.
+	stopped bool
 }
 
 func newSessionDelivery(clk clockReader) *sessionDelivery {
@@ -383,6 +392,31 @@ func (d *sessionDelivery) mark(batch []sessionRecord) (from, through time.Time) 
 		through = d.from
 	}
 	return d.from, through
+}
+
+// stop records that the app has stopped taking requests and that every
+// request has finished.
+func (d *sessionDelivery) stop() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.stopped = true
+}
+
+// end returns the mark of the batch that ends the run cleanly: every record
+// of the run from from up to through has gone out in an earlier batch, and
+// the app takes no request after through. ok is false before stop, and
+// while a request still holds its time open.
+func (d *sessionDelivery) end() (from, through time.Time, ok bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if !d.stopped || len(d.open) > 0 {
+		return time.Time{}, time.Time{}, false
+	}
+	through = d.clock.Now()
+	if through.Before(d.from) {
+		through = d.from
+	}
+	return d.from, through, true
 }
 
 // heartbeatDue reports whether no mark went out for sessionHeartbeat.

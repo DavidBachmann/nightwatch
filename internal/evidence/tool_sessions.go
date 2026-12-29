@@ -40,6 +40,7 @@ const (
 const (
 	filterAll          = "all"
 	filterNewOperation = "new_operation"
+	filterNewOrUnknown = "new_or_unknown"
 )
 
 // earlierThan matches the sessions e of the same source and account that
@@ -153,15 +154,28 @@ func sessionSourceOf(src ReceiptSource) sessionSourceJSON {
 	return sessionSourceJSON{Name: src.Name, Service: src.Sessions.Service, Environment: src.Sessions.Environment}
 }
 
+// maxJoinGap is the longest time from the clean end of a delivery run to
+// the start of the next run that still joins the two. The source took no
+// request in between. The evidence service cannot see whether another
+// process served requests then without sending records. The bound keeps
+// that blind time to the length of a routine deploy: the demo API stops
+// within 20 seconds, and a new Machine starts within a minute or two. A
+// longer gap breaks the history, as an outage should.
+const maxJoinGap = 10 * time.Minute
+
 // deliveryRun is one unbroken run of a session source's delivery marks:
 // the source has sent every session record from from up to through.
+// cleanEnd says that the run ended cleanly at through.
 type deliveryRun struct {
 	from, through time.Time
+	cleanEnd      bool
 }
 
-// deliveryRuns returns the delivery runs of a session source.
+// deliveryRuns returns the delivery runs of a session source in order of
+// start, with the runs that joinRuns joins as one.
 func deliveryRuns(ctx context.Context, tx *sql.Tx, source string) ([]deliveryRun, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT delivered_from, delivered_through FROM session_deliveries WHERE source = ?`, source)
+	rows, err := tx.QueryContext(ctx, `SELECT delivered_from, delivered_through, COALESCE(clean_end = delivered_through, 0)
+		FROM session_deliveries WHERE source = ? ORDER BY delivered_from`, source)
 	if err != nil {
 		return nil, err
 	}
@@ -169,10 +183,10 @@ func deliveryRuns(ctx context.Context, tx *sql.Tx, source string) ([]deliveryRun
 	var out []deliveryRun
 	for rows.Next() {
 		var from, through string
-		if err := rows.Scan(&from, &through); err != nil {
+		var r deliveryRun
+		if err := rows.Scan(&from, &through, &r.cleanEnd); err != nil {
 			return nil, err
 		}
-		var r deliveryRun
 		if r.from, err = parseDBTime(from); err != nil {
 			return nil, err
 		}
@@ -181,7 +195,31 @@ func deliveryRuns(ctx context.Context, tx *sql.Tx, source string) ([]deliveryRun
 		}
 		out = append(out, r)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return joinRuns(out), nil
+}
+
+// joinRuns joins a run that ended cleanly with the next run when that run
+// starts at or after the clean end and at most maxJoinGap later. The source
+// took no request in between, so no record was in flight, and the joined
+// run holds every record from the first run's start through the last
+// run's end. A run that ended any other way breaks the history. runs must
+// be in order of start.
+func joinRuns(runs []deliveryRun) []deliveryRun {
+	var out []deliveryRun
+	for _, r := range runs {
+		if n := len(out); n > 0 {
+			prev := &out[n-1]
+			if prev.cleanEnd && !r.from.Before(prev.through) && !r.from.After(prev.through.Add(maxJoinGap)) {
+				prev.through, prev.cleanEnd = r.through, r.cleanEnd
+				continue
+			}
+		}
+		out = append(out, r)
+	}
+	return out
 }
 
 // latestDelivery returns the newest delivery mark of the runs, or nil
@@ -198,15 +236,16 @@ func latestDelivery(runs []deliveryRun) *time.Time {
 }
 
 // deliveryCoverage says how much of the time range from start through end
-// the runs cover. Only one run that covers all of it makes it complete,
-// because a new run starts after a restart or a loss. Otherwise it returns
-// the gap that says why:
+// the runs of deliveryRuns cover. Only one run that covers all of it makes
+// it complete, because a new run starts after a restart or a loss, and
+// only a clean restart joins two runs. Otherwise it returns the gap that
+// says why:
 //   - session_source_silent: no mark reaches start, so missing records
 //     cannot be told from zero sessions.
 //   - session_records_behind: the run that holds start is the newest run,
 //     and it ends inside the range.
 //   - session_delivery_interrupted: the source started a new run after
-//     start.
+//     start, and the runs do not join.
 func deliveryCoverage(runs []deliveryRun, start, end time.Time) (string, string) {
 	latest := latestDelivery(runs)
 	if latest == nil || latest.Before(start) {
@@ -246,11 +285,12 @@ func covered(runs []deliveryRun, start, end time.Time) bool {
 }
 
 // newOperationSoFar says whether a session has used an operation that no
-// earlier session of its account used. Yes needs the account's whole
-// earlier history: one run from the account's first session through end.
-// No needs every request of the session so far: one run from its start
-// through end. A missing earlier record can only turn a yes into a no, and
-// a missing request of the session only a no into a yes.
+// earlier session of its account used. runs come from deliveryRuns, so a
+// run may span clean restarts. Yes needs the account's whole earlier
+// history: one run from the account's first session through end. No needs
+// every request of the session so far: one run from its start through end.
+// A missing earlier record can only turn a yes into a no, and a missing
+// request of the session only a no into a yes.
 func newOperationSoFar(runs []deliveryRun, started, accountFirst, end time.Time, usesNew bool) string {
 	switch {
 	case usesNew && covered(runs, accountFirst, end):
@@ -262,24 +302,39 @@ func newOperationSoFar(runs []deliveryRun, started, accountFirst, end time.Time,
 }
 
 // sessionsStartedArgs takes an optional filter: all, the default, lists
-// every session, and new_operation lists only the sessions whose
-// new_operation_so_far is yes.
+// every session, new_operation lists only the sessions whose
+// new_operation_so_far is yes, and new_or_unknown those whose
+// new_operation_so_far is yes or unknown.
 type sessionsStartedArgs struct {
 	Filter string `json:"filter"`
 }
 
+// keeps reports whether the filter lists a session with the
+// new_operation_so_far answer.
+func (a sessionsStartedArgs) keeps(answer string) bool {
+	switch a.Filter {
+	case filterNewOperation:
+		return answer == answerYes
+	case filterNewOrUnknown:
+		return answer == answerYes || answer == answerUnknown
+	}
+	return true
+}
+
 // sessionsStartedStrict is the investigator's allowlist for
 // sessions_started. Sessions counts every session that started in the
-// windows, and NewOperationSessions those whose new_operation_so_far is
-// yes. Entries lists the first of the sessions that the filter keeps, in
-// order of start, at most maxStrictRefs.
+// windows, NewOperationSessions those whose new_operation_so_far is yes,
+// and NewOperationUnknownSessions those whose new_operation_so_far is
+// unknown. Entries lists the first of the sessions that the filter keeps,
+// in order of start, at most maxStrictRefs.
 type sessionsStartedStrict struct {
-	Windows              []window              `json:"windows"`
-	Filter               string                `json:"filter"`
-	Sessions             int                   `json:"sessions"`
-	NewOperationSessions int                   `json:"new_operation_sessions"`
-	Listed               int                   `json:"listed"`
-	Entries              []startedSessionEntry `json:"entries"`
+	Windows                     []window              `json:"windows"`
+	Filter                      string                `json:"filter"`
+	Sessions                    int                   `json:"sessions"`
+	NewOperationSessions        int                   `json:"new_operation_sessions"`
+	NewOperationUnknownSessions int                   `json:"new_operation_unknown_sessions"`
+	Listed                      int                   `json:"listed"`
+	Entries                     []startedSessionEntry `json:"entries"`
 }
 
 // startedSessionEntry is one session that started in the windows.
@@ -298,14 +353,15 @@ type startedSessionEntry struct {
 // sessionsStartedOperator adds the session source of the case and its
 // newest delivery mark for the operator.
 type sessionsStartedOperator struct {
-	SessionSource        sessionSourceJSON       `json:"session_source"`
-	DeliveredThrough     *time.Time              `json:"delivered_through"`
-	Windows              []window                `json:"windows"`
-	Filter               string                  `json:"filter"`
-	Sessions             int                     `json:"sessions"`
-	NewOperationSessions int                     `json:"new_operation_sessions"`
-	Listed               int                     `json:"listed"`
-	Entries              []startedSessionPrivate `json:"entries"`
+	SessionSource               sessionSourceJSON       `json:"session_source"`
+	DeliveredThrough            *time.Time              `json:"delivered_through"`
+	Windows                     []window                `json:"windows"`
+	Filter                      string                  `json:"filter"`
+	Sessions                    int                     `json:"sessions"`
+	NewOperationSessions        int                     `json:"new_operation_sessions"`
+	NewOperationUnknownSessions int                     `json:"new_operation_unknown_sessions"`
+	Listed                      int                     `json:"listed"`
+	Entries                     []startedSessionPrivate `json:"entries"`
 }
 
 // startedSessionPrivate adds the source, the sign-in request and the
@@ -332,17 +388,16 @@ func runSessionsStarted(ctx context.Context, s *service, c toolCall, cs caseScop
 	switch a.Filter {
 	case "":
 		a.Filter = filterAll
-	case filterAll, filterNewOperation:
+	case filterAll, filterNewOperation, filterNewOrUnknown:
 	default:
 		return invalid(codeInvalidArgs)
 	}
 	src, bound := s.cfg.sessionSource(cs.Service, cs.Environment)
 	var (
-		sc            signInScope
-		runs          []deliveryRun
-		total, newOps int
-		unknown       bool
-		entries       []startedSessionPrivate
+		sc                      signInScope
+		runs                    []deliveryRun
+		total, newOps, unknowns int
+		entries                 []startedSessionPrivate
 	)
 	err := s.store.inRead(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -361,9 +416,9 @@ func runSessionsStarted(ctx context.Context, s *service, c toolCall, cs caseScop
 				case answerYes:
 					newOps++
 				case answerUnknown:
-					unknown = true
+					unknowns++
 				}
-				if len(entries) < maxStrictRefs && (a.Filter == filterAll || e.NewOperationSoFar == answerYes) {
+				if len(entries) < maxStrictRefs && a.keeps(e.NewOperationSoFar) {
 					entries = append(entries, e)
 				}
 			})
@@ -393,24 +448,27 @@ func runSessionsStarted(ctx context.Context, s *service, c toolCall, cs caseScop
 			gaps = append(gaps, gapFor(code))
 		}
 	}
-	if unknown {
+	if unknowns > 0 {
 		gaps = append(gaps, gapFor(codeNewOperationUnknown))
 	}
 	kept := total
-	if a.Filter == filterNewOperation {
+	switch a.Filter {
+	case filterNewOperation:
 		kept = newOps
+	case filterNewOrUnknown:
+		kept = newOps + unknowns
 	}
 	res := answered(coverage, gaps, map[string]any{"windows": sc.windows, "filter": a.Filter}, nil)
 	res.truncated = kept > len(entries)
 	res.project = func(context.Context, *refMinter) (any, any, error) {
 		strict := sessionsStartedStrict{Windows: sc.windows, Filter: a.Filter, Sessions: total, NewOperationSessions: newOps,
-			Listed: len(entries), Entries: make([]startedSessionEntry, 0, len(entries))}
+			NewOperationUnknownSessions: unknowns, Listed: len(entries), Entries: make([]startedSessionEntry, 0, len(entries))}
 		for _, e := range entries {
 			strict.Entries = append(strict.Entries, e.startedSessionEntry)
 		}
 		operator := sessionsStartedOperator{SessionSource: sessionSourceOf(src), DeliveredThrough: latestDelivery(runs),
 			Windows: sc.windows, Filter: a.Filter, Sessions: total, NewOperationSessions: newOps,
-			Listed: len(entries), Entries: nonNil(entries)}
+			NewOperationUnknownSessions: unknowns, Listed: len(entries), Entries: nonNil(entries)}
 		return strict, operator, nil
 	}
 	return res

@@ -105,8 +105,8 @@ func TestNewOperationWithCompleteHistory(t *testing.T) {
 	res := h.tool(token, signInCase, toolSessionsStarted, nil)
 	var got sessionsStartedStrict
 	res.data(t, &got)
-	if got.Filter != filterAll || got.Sessions != 3 || got.NewOperationSessions != 1 || got.Listed != 3 || res.Truncated ||
-		res.Coverage != coverageComplete || len(res.Gaps) != 0 {
+	if got.Filter != filterAll || got.Sessions != 3 || got.NewOperationSessions != 1 || got.NewOperationUnknownSessions != 0 ||
+		got.Listed != 3 || res.Truncated || res.Coverage != coverageComplete || len(res.Gaps) != 0 {
 		t.Fatalf("sessions_started = %s", res.Raw)
 	}
 	for i, want := range []struct {
@@ -193,7 +193,8 @@ func TestNewOperationWithIncompleteHistory(t *testing.T) {
 	res := h.tool(token, signInCase, toolSessionsStarted, nil)
 	var got sessionsStartedStrict
 	res.data(t, &got)
-	if got.NewOperationSessions != 0 || res.Coverage != coverageComplete || !res.hasGap(codeNewOperationUnknown) {
+	if got.NewOperationSessions != 0 || got.NewOperationUnknownSessions != 1 || res.Coverage != coverageComplete ||
+		!res.hasGap(codeNewOperationUnknown) {
 		t.Fatalf("sessions_started = %s", res.Raw)
 	}
 	for i, want := range []string{answerUnknown, answerNo, answerNo} {

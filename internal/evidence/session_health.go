@@ -36,10 +36,11 @@ type sessionSourceHealthJSON struct {
 	Delivery         string     `json:"delivery"`
 	DeliveredThrough *time.Time `json:"delivered_through"`
 	MarkReceivedAt   *time.Time `json:"mark_received_at"`
-	// RunFrom is where the newest delivery run starts. InterruptedAt is the
-	// same time when the source sent an earlier run: the source restarted
-	// or lost records then, so a time range across it has no complete
-	// coverage.
+	// RunFrom is where the newest delivery run starts, with the runs that
+	// a clean restart joins counted as one. InterruptedAt is the same time
+	// when the source sent an earlier run that does not join it: the source
+	// restarted without a clean end or lost records then, so a time range
+	// across it has no complete coverage.
 	RunFrom       *time.Time `json:"run_from"`
 	InterruptedAt *time.Time `json:"interrupted_at"`
 	// Requests counts the newest session requests of the source, at most
@@ -71,27 +72,25 @@ func (s *service) handleSessionSource(w http.ResponseWriter, r *http.Request, _ 
 	}
 	h.Bound, h.Source, h.Delivery = true, src.Name, deliverySilent
 	err := s.store.inRead(r.Context(), func(tx *sql.Tx) error {
-		var runs int
-		var from, through, received sql.NullString
-		if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(*),
-				(SELECT delivered_from FROM session_deliveries WHERE source = ? ORDER BY delivered_from DESC LIMIT 1),
-				(SELECT MAX(delivered_through) FROM session_deliveries WHERE source = ?),
-				(SELECT received_at FROM session_deliveries WHERE source = ? ORDER BY delivered_through DESC LIMIT 1)
-			FROM session_deliveries WHERE source = ?`, src.Name, src.Name, src.Name, src.Name).Scan(&runs, &from, &through, &received); err != nil {
+		runs, err := deliveryRuns(r.Context(), tx, src.Name)
+		if err != nil {
 			return err
 		}
-		var err error
-		if h.RunFrom, err = nullTime(from); err != nil {
-			return err
+		if n := len(runs); n > 0 {
+			from := runs[n-1].from
+			h.RunFrom = &from
+			if n > 1 {
+				h.InterruptedAt = &from
+			}
 		}
-		if h.DeliveredThrough, err = nullTime(through); err != nil {
+		h.DeliveredThrough = latestDelivery(runs)
+		var received sql.NullString
+		if err := tx.QueryRowContext(r.Context(), `SELECT (SELECT received_at FROM session_deliveries WHERE source = ?
+			ORDER BY delivered_through DESC LIMIT 1)`, src.Name).Scan(&received); err != nil {
 			return err
 		}
 		if h.MarkReceivedAt, err = nullTime(received); err != nil {
 			return err
-		}
-		if runs > 1 {
-			h.InterruptedAt = h.RunFrom
 		}
 		var latest sql.NullString
 		if err := tx.QueryRowContext(r.Context(), `SELECT COUNT(*), COALESCE(SUM(records_listed), 0), MAX(observed_at)

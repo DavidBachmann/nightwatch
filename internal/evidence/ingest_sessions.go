@@ -29,11 +29,17 @@ type sessionBatchJSON struct {
 	// when it starts or loses records. Both are set, or neither.
 	DeliveredFrom    *time.Time `json:"delivered_from"`
 	DeliveredThrough *time.Time `json:"delivered_through"`
+	// CleanEnd says that the run ended cleanly at DeliveredThrough: the
+	// source took no request after it. A source sets it on the last batch
+	// of a planned stop. It needs a delivery mark.
+	CleanEnd bool `json:"clean_end"`
 }
 
 // checkMark checks the delivery mark of a batch.
 func (b sessionBatchJSON) checkMark(now time.Time) error {
 	switch {
+	case b.DeliveredFrom == nil && b.DeliveredThrough == nil && b.CleanEnd:
+		return errors.New("clean_end needs delivered_from and delivered_through")
 	case b.DeliveredFrom == nil && b.DeliveredThrough == nil:
 		return nil
 	case b.DeliveredFrom == nil || b.DeliveredThrough == nil:
@@ -134,8 +140,9 @@ func (q sessionRequestJSON) validate(now time.Time) error {
 }
 
 // handleSessions stores an application's session records and its delivery
-// mark, in one transaction. Only a source that the config binds to the
-// sessions of an application may post them. A record whose source already
+// mark, with the clean end of the run when the batch says so, in one
+// transaction. Only a source that the config binds to the sessions of an
+// application may post them. A record whose source already
 // sent the same request ref is a duplicate, and so is a started session
 // whose ref is already stored. A source must send its batches one at a
 // time, so a stored mark never runs ahead of a batch still on its way.
@@ -240,11 +247,20 @@ func (s *service) handleSessions(w http.ResponseWriter, r *http.Request, source 
 			"requests_received": len(batch.Requests), "requests_accepted": requests.accepted, "requests_duplicates": requests.duplicates,
 		}
 		if batch.DeliveredThrough != nil {
-			if _, err := tx.ExecContext(r.Context(), `INSERT INTO session_deliveries (source, delivered_from, delivered_through, received_at)
-				VALUES (?, ?, ?, ?)
+			var cleanEnd any
+			if batch.CleanEnd {
+				cleanEnd = dbTime(*batch.DeliveredThrough)
+			}
+			// SQLite's MAX of two values is NULL when one is NULL, so the
+			// COALESCE keeps whichever clean end exists.
+			if _, err := tx.ExecContext(r.Context(), `INSERT INTO session_deliveries
+					(source, delivered_from, delivered_through, clean_end, received_at)
+				VALUES (?, ?, ?, ?, ?)
 				ON CONFLICT (source, delivered_from) DO UPDATE SET
-					delivered_through = MAX(delivered_through, excluded.delivered_through), received_at = excluded.received_at`,
-				source, dbTime(*batch.DeliveredFrom), dbTime(*batch.DeliveredThrough), dbTime(now)); err != nil {
+					delivered_through = MAX(delivered_through, excluded.delivered_through),
+					clean_end = COALESCE(MAX(clean_end, excluded.clean_end), clean_end, excluded.clean_end),
+					received_at = excluded.received_at`,
+				source, dbTime(*batch.DeliveredFrom), dbTime(*batch.DeliveredThrough), cleanEnd, dbTime(now)); err != nil {
 				return err
 			}
 			detail["delivered_through"] = dbTime(*batch.DeliveredThrough)
@@ -265,10 +281,10 @@ func (s *service) handleSessions(w http.ResponseWriter, r *http.Request, source 
 	}
 	accepted, duplicates := started.accepted+requests.accepted, started.duplicates+requests.duplicates
 	level := s.log.Info
-	if len(batch.Sessions)+len(batch.Requests) == 0 {
+	if len(batch.Sessions)+len(batch.Requests) == 0 && !batch.CleanEnd {
 		level = s.log.Debug
 	}
-	level("session records stored", "source", source, "accepted", accepted, "duplicates", duplicates)
+	level("session records stored", "source", source, "accepted", accepted, "duplicates", duplicates, "clean_end", batch.CleanEnd)
 	writeJSON(w, http.StatusOK, map[string]int{"accepted": accepted, "duplicates": duplicates})
 }
 

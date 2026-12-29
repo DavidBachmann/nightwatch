@@ -170,7 +170,7 @@ func gapDetail(code string) string {
 	case codeSessionRecordsBehind:
 		return "The session source has delivered its records only up to a time inside this range. Sessions and requests after that time may be missing."
 	case codeSessionDeliveryInterrupted:
-		return "The session source restarted or lost records during this time range, so some session records may be missing."
+		return "The session source restarted without a clean stop or lost records during this time range, so some session records may be missing."
 	case codeNewOperationUnknown:
 		return "Whether some operations are new for their account is unknown. One delivery run must cover the account's sessions from its first session, and none does."
 	case codeRequestNotFound:

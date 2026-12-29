@@ -44,6 +44,9 @@ type collector struct {
 	batches []sessionBatchJSON
 	// hang makes both stand-ins wait until the client gives up.
 	hang bool
+	// sessionStatus, when set, sees each well-formed session batch first.
+	// A status other than 0 refuses the batch with that status.
+	sessionStatus func(sessionBatchJSON) int
 	// serverNow is the stand-in's clock for timestamp checks. Tests that run
 	// the app on the system clock must set it, or events drift out of range.
 	serverNow func() time.Time
@@ -134,6 +137,12 @@ func (c *collector) storeSessions(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		return
 	}
+	if c.sessionStatus != nil {
+		if status := c.sessionStatus(batch); status != 0 {
+			w.WriteHeader(status)
+			return
+		}
+	}
 	c.mu.Lock()
 	c.sessions.Sessions = append(c.sessions.Sessions, batch.Sessions...)
 	c.sessions.Requests = append(c.sessions.Requests, batch.Requests...)
@@ -189,6 +198,12 @@ func startApp(t *testing.T, a *app) (baseURL string, stop func() error) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return startAppOn(t, a, ln)
+}
+
+// startAppOn is startApp on the listener ln.
+func startAppOn(t *testing.T, a *app, ln net.Listener) (baseURL string, stop func() error) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- a.serve(ctx, ln, nil) }()
