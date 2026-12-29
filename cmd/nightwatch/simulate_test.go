@@ -21,6 +21,7 @@ func TestSimulateFlagErrors(t *testing.T) {
 		{"no runs", []string{"-repeat", "0"}, "-repeat must be at least 1"},
 		{"negative triage deadline", []string{"-triage-deadline", "-1s"}, "-triage-deadline must not be negative"},
 		{"unknown activity prompt", []string{"-activity-prompt", "expert.v4"}, `unknown activity prompt "expert.v4"`},
+		{"sign-in without a model", []string{"-scenario", "sign-in-variants", "-model", "off"}, "runs the rule-based investigator beside a model"},
 		{"stray argument", []string{"attack"}, `unexpected argument "attack"`},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -109,5 +110,65 @@ func TestSimulateJSON(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "page sent by email (update 1)") || !strings.Contains(stderr.String(), "SCENARIO") {
 		t.Errorf("stderr lacks the story or the table:\n%s", stderr.String())
+	}
+}
+
+// A real model in the sign-in experiment runs one job per variant and
+// repeat; the rule-based runs cost nothing.
+func TestSimulateSignInSpendNotice(t *testing.T) {
+	prices := filepath.Join(t.TempDir(), "investigator.json")
+	if err := os.WriteFile(prices, []byte(`{"model": {"provider": "anthropic", "expert_model": "x-expert", "guard_model": "x-guard",
+		"prices": {"x-expert": {"input_per_mtok": 1, "output_per_mtok": 2}, "x-guard": {"input_per_mtok": 0.1, "output_per_mtok": 0.2}}},
+		"cost_cap_usd": 0.25}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	getenv := func(name string) string {
+		if name == "ANTHROPIC_API_KEY" {
+			return "test-key"
+		}
+		return ""
+	}
+	var stdout, stderr bytes.Buffer
+	err := simulateCommand(context.Background(), []string{"-scenario", "sign-in-variants", "-model", "anthropic", "-investigator-config", prices, "-repeat", "3"},
+		strings.NewReader("no\n"), &stdout, &stderr, getenv)
+	if err == nil || !strings.Contains(err.Error(), "the answer was not yes") {
+		t.Errorf("err = %v", err)
+	}
+	if !strings.Contains(stderr.String(), "costs money: up to $0.25 for each of 15 jobs") || strings.Contains(stderr.String(), "test-key") {
+		t.Errorf("notice = %q", stderr.String())
+	}
+}
+
+// The sign-in experiment prints the run lines and the tables on stderr and
+// the scorecard as JSON on stdout. Every expected outcome holds with the
+// scripted model, so the command exits without an error.
+func TestSimulateSignInJSON(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	err := simulateCommand(context.Background(), []string{"-scenario", "sign-in-variants", "-json"}, strings.NewReader(""), &stdout, &stderr, os.Getenv)
+	if err != nil {
+		t.Fatalf("err = %v\n%s", err, stderr.String())
+	}
+	var sc struct {
+		Model    string `json:"model"`
+		Variants []struct {
+			Variant string         `json:"variant"`
+			Credit  map[string]int `json:"credit"`
+		} `json:"variants"`
+		Runs []struct {
+			Investigator string `json:"investigator"`
+			Source       string `json:"source"`
+			Right        bool   `json:"right"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &sc); err != nil {
+		t.Fatalf("stdout is not JSON: %v\n%s", err, stdout.String())
+	}
+	if sc.Model != "scripted" || len(sc.Variants) != 5 || len(sc.Runs) != 10 || sc.Runs[0].Investigator != "rule" || sc.Runs[1].Source != "model" {
+		t.Errorf("scorecard = %+v", sc)
+	}
+	for _, want := range []string{"V1 rule run 1: rule E2 list 16/16", "VARIANT  INVESTIGATOR", "Credit, with a tie to the rule"} {
+		if !strings.Contains(stderr.String(), want) {
+			t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
+		}
 	}
 }

@@ -153,9 +153,10 @@ type stack struct {
 	operator *watchman.OperatorClient
 	client   *http.Client
 
-	evidenceURL string
-	intakeURL   string
-	operatorURL string
+	evidenceURL     string
+	intakeURL       string
+	operatorURL     string
+	investigatorURL string
 
 	cancel     context.CancelFunc
 	exits      chan roleExit
@@ -205,6 +206,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		listeners[0], listeners[1], listeners[2], listeners[3], listeners[4], listeners[5]
 	url := func(ln net.Listener) string { return "http://" + ln.Addr().String() }
 	st.evidenceURL, st.intakeURL, st.operatorURL = url(evidenceLn), url(intakeLn), url(operatorLn)
+	st.investigatorURL = url(investigatorLn)
 	caseLinkBase := st.operatorURL + "/cases"
 	wakePublic := base64.StdEncoding.EncodeToString(sec.wakeKey.Public().(ed25519.PublicKey))
 
@@ -212,6 +214,10 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 	if err := writeFixtures(fixtures, deploymentsFixture(o)); err != nil {
 		return nil, err
 	}
+	// The demo app also posts the session records of the sign-in
+	// experiment's service.
+	receipts := evidence.ReceiptSource{Name: receiptSource, TokenEnv: envReceipts, Token: sec.receipts,
+		Sessions: &evidence.SessionScope{Service: signInService, Environment: environment}}
 	evidenceCfg := evidence.Config{
 		ListenAddr:   evidenceLn.Addr().String(),
 		DatabasePath: filepath.Join(dir, "evidence.db"),
@@ -224,7 +230,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		}},
 		Installation:   installationName,
 		Gateway:        evidence.Gateway{TokenEnv: envGateway, Token: sec.gateway},
-		ReceiptSources: []evidence.ReceiptSource{{Name: receiptSource, TokenEnv: envReceipts, Token: sec.receipts}},
+		ReceiptSources: []evidence.ReceiptSource{receipts},
 		Scheduler: evidence.Scheduler{
 			TokenEnv: envScheduler, PublicKeyEnv: envSchedulerPublic, Token: sec.scheduler,
 			PublicKey: base64.StdEncoding.EncodeToString(sec.schedulerKey.Public().(ed25519.PublicKey)),

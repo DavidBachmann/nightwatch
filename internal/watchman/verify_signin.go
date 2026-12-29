@@ -98,17 +98,11 @@ func (w *Watchman) signInBasisOf(ctx context.Context, c cases.JobClaim) signInBa
 }
 
 // checkSignIn checks a sign-in.v1 answer against the case's evidence rows,
-// which Watchman fetches itself, with report.BuildFacts and
-// report.ValidateSignIn. The facts carry Watchman's own count of the
-// successful sign-ins. A session row whose strict projection disagrees
-// with its operator projection keeps its evidence ID but is never a fact.
-// So is a session row of another session source than the one bound to the
-// case's service and environment, and then Watchman rejects the answer. A
-// report that fails the check stays on record, and operators see the
-// rule-based report built from the same facts. The case always needs a
-// person: a page went out at detection, and the report tells that person
-// what the sessions of the surge did. An error means the check was cut
-// short by shutdown.
+// which Watchman fetches itself, with CheckSignInAnswer. A report that
+// fails the check stays on record, and operators see the rule-based report
+// built from the same facts. The case always needs a person: a page went
+// out at detection, and the report tells that person what the sessions of
+// the surge did. An error means the check was cut short by shutdown.
 func (w *Watchman) checkSignIn(ctx context.Context, c cases.JobClaim, sig client.Signal, evidenceID string, basis signInBasis,
 	res investigator.Result) (cases.JobOutcome, error) {
 	o := cases.JobOutcome{
@@ -131,47 +125,79 @@ func (w *Watchman) checkSignIn(ctx context.Context, c cases.JobClaim, sig client
 		o.Symptom = reportSymptom("", "", o.State, o.Verification)
 		return o, nil
 	}
-	scope := sessionScope{service: sig.Service, environment: sig.Environment}
-	items, ev := signInItems(c.CaseID(), rows, scope)
-	signal := factsSignal(sig, evidenceID)
-	signal.SuccessfulSignIns = basis.successes
-	facts := report.BuildFacts(signal, items)
-
-	shown := report.DeterministicSignIn(facts)
-	o.Verification, o.Problems = cases.Rejected, []string{"sign_in_report"}
-	if res.SignInReport != nil {
-		switch problems := report.ValidateSignIn(*res.SignInReport, facts); {
-		case problems != nil || len(ev.foreign) > 0:
-			o.Problems = problemFields(problems)
-		default:
-			shown, o.Verification, o.Problems = *res.SignInReport, cases.Verified, nil
-		}
-	}
-	if len(ev.foreign) > 0 {
-		o.Problems = append([]string{problemSessionSource}, o.Problems...)
-	}
-	d := signInDisplay{SignInReport: shown, OperationNames: map[string]string{}, SuccessfulSignIns: basis.successes,
-		WatchmanUnknowns: signInUnknowns(facts, ev, scope)}
-	if facts.Sessions != nil {
-		d.SessionCoverage = facts.Sessions.Coverage
-	}
-	for _, s := range shown.FollowedSessions {
-		for _, op := range s.Operations {
-			if name, ok := ev.names[op.OperationRef]; ok {
-				d.OperationNames[op.OperationRef] = name
-			}
-		}
-	}
-	if o.Verification == cases.Verified {
-		d.Review = reviewOf(shown, facts, ev)
-	}
+	check := CheckSignInAnswer(c.CaseID(), sig, evidenceID, basis.successes, rows, res.SignInReport)
+	o.Verification, o.Problems = check.Verification, check.Problems
+	d := signInDisplay{SignInReport: check.Shown, OperationNames: check.OperationNames, Review: check.Review,
+		SuccessfulSignIns: basis.successes, SessionCoverage: check.SessionCoverage, WatchmanUnknowns: check.Unknowns}
 	if u, ok := w.sessionAppUnknown(d.Review, basis); ok {
 		d.WatchmanUnknowns = append(d.WatchmanUnknowns, u)
 	}
 	o.DisplayedReport = marshalPresent(&d)
-	o.Assessment = string(shown.Assessment)
-	o.Symptom = reportSymptom(shown.Assessment, "", o.State, o.Verification)
+	o.Assessment = string(d.Assessment)
+	o.Symptom = reportSymptom(d.Assessment, "", o.State, o.Verification)
 	return o, nil
+}
+
+// SignInAnswerCheck is the outcome of Watchman's check of a sign-in answer:
+// verified or rejected, the fields of the problems, and the report that
+// operators see with what Watchman adds to it. Unknowns are Watchman's own
+// findings about the evidence, and SessionCoverage the coverage of the
+// sessions_started result that the facts rest on.
+type SignInAnswerCheck struct {
+	Verification    cases.Verification
+	Problems        []string
+	Shown           report.SignInReport
+	OperationNames  map[string]string
+	Review          *SignInReview
+	Unknowns        []SignInUnknown
+	SessionCoverage string
+}
+
+// CheckSignInAnswer checks a sign-in report against the case's evidence
+// rows with report.BuildFacts and report.ValidateSignIn. It is the check of
+// checkSignIn without Watchman's store, so nightwatch simulate can score an
+// investigator that it woke itself. successes is Watchman's count of the
+// successful sign-ins of the window, or nil when it could not count them;
+// the facts carry it. A session row whose strict projection disagrees with
+// its operator projection keeps its evidence ID but is never a fact. So is
+// a session row of another session source than the one bound to the case's
+// service and environment, and then the check rejects the answer. A nil
+// report is rejected.
+func CheckSignInAnswer(caseID string, sig client.Signal, evidenceID string, successes *int, rows []client.OperatorEvidence,
+	r *report.SignInReport) SignInAnswerCheck {
+	scope := sessionScope{service: sig.Service, environment: sig.Environment}
+	items, ev := signInItems(caseID, rows, scope)
+	signal := factsSignal(sig, evidenceID)
+	signal.SuccessfulSignIns = successes
+	facts := report.BuildFacts(signal, items)
+
+	out := SignInAnswerCheck{Verification: cases.Rejected, Problems: []string{"sign_in_report"}, Shown: report.DeterministicSignIn(facts),
+		OperationNames: map[string]string{}, Unknowns: signInUnknowns(facts, ev, scope)}
+	if r != nil {
+		switch problems := report.ValidateSignIn(*r, facts); {
+		case problems != nil || len(ev.foreign) > 0:
+			out.Problems = problemFields(problems)
+		default:
+			out.Shown, out.Verification, out.Problems = *r, cases.Verified, nil
+		}
+	}
+	if len(ev.foreign) > 0 {
+		out.Problems = append([]string{problemSessionSource}, out.Problems...)
+	}
+	if facts.Sessions != nil {
+		out.SessionCoverage = facts.Sessions.Coverage
+	}
+	for _, s := range out.Shown.FollowedSessions {
+		for _, op := range s.Operations {
+			if name, ok := ev.names[op.OperationRef]; ok {
+				out.OperationNames[op.OperationRef] = name
+			}
+		}
+	}
+	if out.Verification == cases.Verified {
+		out.Review = reviewOf(out.Shown, facts, ev)
+	}
+	return out
 }
 
 // sessionAppUnknown is the unknown of a verified report whose session to

@@ -85,16 +85,22 @@ func (s scripted) Complete(ctx context.Context, req model.Request) (model.Respon
 	refuse := func(msg string) (model.Response, error) {
 		return model.Response{}, &model.Error{Kind: model.ErrRejected, Provider: scriptedModelID, Message: msg}
 	}
-	access := slices.ContainsFunc(req.Tools, func(t model.Tool) bool { return t.Name == toolSubmitAccessReport })
-	if !access && !slices.ContainsFunc(req.Tools, func(t model.Tool) bool { return t.Name == toolSubmitReport }) {
+	offers := func(name string) bool {
+		return slices.ContainsFunc(req.Tools, func(t model.Tool) bool { return t.Name == name })
+	}
+	access, signIn := offers(toolSubmitAccessReport), offers(toolSubmitSignInReport)
+	if !access && !signIn && !offers(toolSubmitReport) {
 		return refuse("the scripted investigator plays only the expert recipes")
 	}
 	c, err := readConversation(req.Messages)
 	if err != nil {
 		return refuse(err.Error())
 	}
-	if access {
+	switch {
+	case access:
 		return c.nextAccessStep()
+	case signIn:
+		return c.nextSignInStep()
 	}
 	window := windowArgs{Start: c.signal.WindowStart.UTC(), End: c.signal.WindowEnd.UTC()}
 	switch {
@@ -175,7 +181,7 @@ func readConversation(msgs []model.Message) (conversation, error) {
 			case model.ToolResult:
 				tc := pending[p.CallID]
 				c.calls = append(c.calls, answered{tool: tc.Name, args: tc.Arguments, content: p.Content, isError: p.IsError})
-				if (tc.Name == toolSubmitReport || tc.Name == toolSubmitAccessReport) && p.IsError {
+				if (tc.Name == toolSubmitReport || tc.Name == toolSubmitAccessReport || tc.Name == toolSubmitSignInReport) && p.IsError {
 					c.rejected = true
 				}
 			}

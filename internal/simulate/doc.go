@@ -36,6 +36,12 @@
 // prompt, and under expert.v6 the scripted model chooses its optional calls
 // from what the first calls showed. A real provider can take its place.
 //
+// RunSignIn runs the sign-in experiment. Each variant seeds the evidence
+// service with session records. The rule-based investigator and the model
+// then follow the same sign-in signal, each on its own installation, with
+// the same session call limit and job deadline. Watchman's own check
+// verifies each answer, and the scorecard credits a tie to the rule.
+//
 // The package makes no network call outside loopback, except to a real
 // model provider that the caller names.
 package simulate

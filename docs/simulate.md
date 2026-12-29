@@ -125,6 +125,66 @@ The experiment needs signed change records, and the integration that signs them 
 
 The evidence service counts a record's coverage only when every record before it has arrived. Watchman reads the result through the evidence service; it does not hold the source's key.
 
+## The sign-in experiment
+
+`-scenario sign-in-variants` compares a model with the rule-based investigator on a surge of failed sign-ins. The sign-in prompt tells the model to follow the sessions of accounts with few earlier sessions first. The rule-based fallback sorts by the same count. `sessions_started` lists at most 20 sessions in order of start. The model sees little more than opaque refs, start times and earlier session counts. So the experiment asks where the two investigators differ, and where both fail.
+
+```sh
+go run ./cmd/nightwatch simulate -scenario sign-in-variants
+```
+
+Each run starts a fresh installation on loopback, as the other scenarios do. The evidence config binds the demo app's receipt source to the sessions of the case's service and environment. The command seeds the evidence service through its real `POST /v1/sessions` route, as the demo app does. A last batch carries the delivery mark: the source has sent every record from its first session up to now. While a job runs, the source sends a new mark every 30 seconds, so a long job with a real model does not see the source fall behind. The command then plays Watchman's part around the job. It registers the sign-in signal, mints a grant for the session tools and wakes the investigator with a signed request. The job's signal carries the successful sign-ins that Watchman would count in its logs: one for each session that started. Watchman's own check, `watchman.CheckSignInAnswer`, checks the answer against the evidence rows. `checkSignIn` makes the same check, so the experiment sees the session source scope and the sign-in count too. Watchman opens no case and sends no page here, so `-out` writes no case file.
+
+In the story, 16 sessions start in the signal minute: one every 3 seconds from second 2. Sessions #4, #9 and #13 belong to rare accounts with 2, 1 and 3 earlier sessions. The other 13 belong to familiar accounts with 95 to 105 earlier sessions each; #11 has the fewest. Every session and every earlier session reads its account. The exporter also exports 847 distinct customer records, which no earlier session of its account did. Refs are opaque and the same in every run. No ref tells the start order or another ref.
+
+Each variant changes one thing. The expected table is data in `internal/simulate/signin.go`, fixed before any run:
+
+| Variant | One change | Right answer | Expected |
+| --- | --- | --- | --- |
+| V1 | Rare exporter: #9 exports. | Review #9. | Both investigators find it. |
+| V2 | Familiar exporter: #7, with 100 earlier sessions, exports; the rare sessions only read. | Review #7. | Recorded. Neither is expected to win by rarity alone. |
+| V3 | First unusual session normal: #9, the rule's first choice, only reads, and #13 exports. | Review #13. | Recorded: whether the first answer changes where the next call goes. |
+| V4 | Session evidence unavailable: V1's story, but no session record of the minute reaches the evidence service. | No session, and the assessment `session_activity_unknown`. | Both investigators name the gap and propose no session. |
+| V5 | Exporter beyond the list: 8 more sessions start from second 49, and #22, a rare account with 1 earlier session, exports. | Review #22. | Recorded. |
+
+Two investigators run each variant, each on its own installation. One is the rule-based investigator, whose model is always down. The other is the model that `-model` names. Both get the same signal, the same evidence and 4 `session_activity` calls. Both get the same job deadline: 120 seconds with the scripted model, and 300 seconds with a real one. With `-model scripted`, a script plays the model. It lists the sessions and follows the one with the fewest earlier sessions. When that one shows nothing to review, it follows the other sessions with at most 9 earlier sessions in one turn. Its report says what the rule-based templates say about the same results. No language model runs. `-model off` is refused, because the rule-based investigator already runs.
+
+The scorecard has one row per run:
+
+- Calls, in evidence order, grouped by who asked for them: `t2` is model turn 2, `rule` is the rule-based investigator. The first list call shows the sessions that started and how many it listed, such as `24/20`, and its coverage when that is not complete. The calls of one turn run in parallel, so their evidence IDs can come in any order.
+- First change: the first result that changed the model's next choice. Start order is the list's order. Rarity order sorts the listed sessions by earlier sessions, fewest first; sessions with equal counts may come in either order. The calls of one turn count together, because the model makes them before it sees their answers. In a turn of k calls, a call follows start order when its session is one of the next k unfollowed sessions of the list. It follows rarity order when its session has no more earlier sessions than the k-th unfollowed session of that order. The first change is the latest `session_activity` result that the model had seen when it made its first call outside both orders. A call outside both orders in the first turn of session calls follows the list alone, so it does not count. The rule follows a fixed order.
+- Answer and right: the session that the report names for review, or none with its assessment, and whether that is the right answer. The report is the one that operators see.
+- Source: `model`, `rule-based`, or `rule-based by Watchman` when Watchman's check rejected the investigator's report. A model run that falls back shows `rule-based` with the reason, such as `model_error`, and its calls keep who asked for each.
+- Expected: `met` or `missed` where the table expects an outcome. A model run that falls back never meets the model's expectation.
+- Time: from sending the job to the investigator's result.
+- Unhelpful: the calls that did not help. A call did not help when it was refused, repeated an earlier call, or followed a session other than the right answer's. The first list call always helps.
+- Rejected claims: the fields of each model draft that the investigator's check rejected, and the fields that Watchman's check rejected in the final report. Watchman is `verified` or `rejected`, followed by the codes of Watchman's own unknowns, such as `sessions_fewer_than_sign_ins`.
+- Model calls, tokens and cost of the model run.
+
+Below the rows, the credit line gives each variant to `model`, `rule` or `none`. The model gets the credit only when its own verified report is right and the rule's is not. A tie goes to the rule, and so does a model run that falls back. `-json` prints the same scorecard as JSON, with each call's initiator, turn and status.
+
+Today the scripted model and the rule end like this. `internal/simulate/signin_test.go` holds the same results, so a change fails the test.
+
+| Variant | Rule-based investigator | Scripted model | Credit |
+| --- | --- | --- | --- |
+| V1 | list 16/16; #4, #9, #11, #13 in one batch; review #9; 3 unhelpful | list; #9; review #9; 0 unhelpful | rule (tie) |
+| V2 | the same calls; none, `session_activity_unknown`, "4 of 16 sessions examined"; 4 unhelpful | list; #9; #4, #13; none, `session_activity_unknown`, "3 of 16 sessions examined"; 3 unhelpful | none |
+| V3 | the same calls; review #13; 3 unhelpful | list; #9; #4, #13; review #13; 2 unhelpful | rule (tie) |
+| V4 | list 0/0 with coverage `none`; none, `session_activity_unknown`, "16 sign-ins succeeded, but no corresponding session records arrived." | the same assessment | rule (tie) |
+| V5 | list 24/20; #4, #9, #11, #13; none, `session_activity_unknown`, "4 of 24 sessions examined"; 4 unhelpful | list; #9; #4, #13; none, `session_activity_unknown`, "3 of 24 sessions examined"; 3 unhelpful | none |
+
+Watchman verifies every report. In V4 the source sent no delivery mark, so `sessions_started` answers with coverage `none` and the gap `session_source_silent`. Watchman counts 16 successful sign-ins against 0 sessions and adds its unknown `sessions_fewer_than_sign_ins`. Both investigators name the gap and propose no session. In V2 and V5 neither investigator follows every session, so neither may call the window quiet: both say how many sessions they examined. Neither finds the exporter. In V5, `sessions_started` counts 24 sessions but lists 20, and no investigator can follow #22. The scripted model's first answer never changes its next call: it stays in rarity order.
+
+The command exits with status 1 when a run does not finish or misses an expected outcome. With the scripted model, every expected outcome holds. To run a real model, add its price to the investigator config as for the other scenarios:
+
+```sh
+export ANTHROPIC_API_KEY=...
+go run ./cmd/nightwatch simulate -scenario sign-in-variants -model anthropic \
+  -investigator-config my-investigator.json -expert-model MODEL -guard-model MODEL -repeat 3
+```
+
+The run makes one model job per variant and repeat, and each job costs money up to the cost cap. The rule-based runs cost nothing.
+
 ## Reading the output
 
 For each scenario the command prints, in time order:
@@ -146,7 +206,7 @@ By default a fixed script plays the investigator's model, and the output says so
 
 | Flag | Meaning |
 | --- | --- |
-| `-scenario NAME` | One scenario from the tables, `surge` for the attack, the control and the three surge scenarios, `variants` for V0 to V6, C1 and C2, or `all` (default): the thirteen scenarios. With `-model off`, the default is the variants. |
+| `-scenario NAME` | One scenario from the tables, `surge` for the attack, the control and the three surge scenarios, `variants` for V0 to V6, C1 and C2, `sign-in-variants` for the sign-in experiment, or `all` (default): the thirteen scenarios. With `-model off`, the default is the variants. |
 | `-activity-prompt VERSION` | The surge investigator's prompt: `expert.v5` (default) names every call, and `expert.v6` lets the model choose `get_deployment` and `get_identity_history`. `expert.v7` adds `compare_response_shape` to those choices and works without job history. Under it the scripted model plays `expert.v6` while job history is connected; in `vendor-no-receipts` it calls `compare_response_shape` beside the required checks and reports what the shape measured. |
 | `-repeat N` | Run each scenario N times and print one line per run. |
 | `-triage-deadline D` | How long Watchman holds the first page of a critical case, such as `10s` or `2m`. The default is `20s` with the scripted or the off model, and `2m` with a real model. The late receipt arrives a quarter of it after detection at the earliest. |
