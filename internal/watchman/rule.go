@@ -107,9 +107,11 @@ func (w *Watchman) untilClock(ctx context.Context, at time.Time) (context.Contex
 // page too; otherwise the page waits for the deadline, where the rule
 // releases it without another drop. det is the check that this attempt
 // made at detection, or nil. A drop whose check saw an older version of
-// the case checks again at once. In rules-only mode, a case about one read
-// (access) releases its page at once. In agent mode, a page without a
-// recorded answer carries Watchman's counts from the latest check.
+// the case checks again at once. A check that finds no job source
+// connected releases the page at once, in both modes. In rules-only mode,
+// a case about one read (access) releases its page at once. In agent mode,
+// a page without a recorded answer carries Watchman's counts from the
+// latest check.
 func (w *Watchman) decideByRule(ctx context.Context, c cases.JobClaim, det *cases.SchedulerCheck, access bool) {
 	now := w.clock.Now()
 	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID}
@@ -145,6 +147,15 @@ func (w *Watchman) decideByRule(ctx context.Context, c cases.JobClaim, det *case
 	ctx = context.WithoutCancel(ctx)
 	now = w.clock.Now()
 	var err error
+	if check.Status == cases.CheckNotConnected {
+		// No receipt can ever arrive, so a wait for one has no use.
+		d := cases.PageDecision{Reason: cases.TriageNoJobSource}
+		if err = w.store.FinishRuleJob(ctx, c, d, &check, cases.StateNeedsHuman, now); err == nil {
+			w.log.Warn("no job history is connected, so the fixed rule pages without waiting for the deadline", attrs...)
+		}
+		w.logRuleError(err, attrs)
+		return
+	}
 	if check.Accounted() && check.EvidenceID != "" {
 		explained := cases.TriageRecheckExplained
 		if w.rulesOnly {

@@ -65,6 +65,11 @@ type Options struct {
 	GuardModel         string
 	// Demo is nil when the flag was not given.
 	Demo *bool
+	// JobReceipts connects the evidence service to a scheduler that signs
+	// job receipts: in the demo, its sync job. It is nil when the flag was
+	// not given; then setup keeps the choice of the last run, or follows
+	// Demo, because without the demo nothing signs a receipt.
+	JobReceipts *bool
 
 	RotateKeys         bool
 	RotateSpritesToken bool

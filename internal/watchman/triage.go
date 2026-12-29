@@ -11,7 +11,8 @@ import (
 )
 
 const (
-	statusOK = "ok"
+	statusOK      = "ok"
+	statusMissing = "missing"
 	// evidenceKindCheck marks the evidence row of Watchman's own scheduler
 	// check. The investigator never saw it, so no report rests on it.
 	evidenceKindCheck = "check"
@@ -46,6 +47,15 @@ func (w *Watchman) checkScheduler(ctx context.Context, c cases.JobClaim, stage c
 			"case_id", c.CaseID(), "stage", stage, "err", err)
 		return check
 	}
+	if notConnected(res) {
+		// A definite answer: the evidence service has no job source, so no
+		// receipt can ever account for a request.
+		if evidenceIDPattern.MatchString(res.EvidenceID) {
+			check.EvidenceID = res.EvidenceID
+		}
+		check.Status = cases.CheckNotConnected
+		return check
+	}
 	d := res.Data
 	if res.Status != statusOK || d.Requests != len(m.Refs) || d.Coverage != res.Coverage || !knownCoverage(report.Coverage(d.Coverage)) ||
 		d.WithReceipt < 0 || d.WithReceipt > d.Requests || d.Signed < 0 || d.Signed > d.Requests {
@@ -56,6 +66,14 @@ func (w *Watchman) checkScheduler(ctx context.Context, c cases.JobClaim, stage c
 	}
 	check.Status, check.Coverage, check.WithReceipt, check.Signed = statusOK, d.Coverage, d.WithReceipt, d.Signed
 	return check
+}
+
+// notConnected reports the evidence service's answer that no job source is
+// connected. Every field must match, so a malformed answer counts as no
+// answer. The answer can only make a page go out sooner, never drop one.
+func notConnected(res client.RequestCheckResult) bool {
+	return res.Status == statusMissing && res.ErrorCode == report.CodeJobSourceNotConnected &&
+		res.Coverage == string(report.CoverageNone) && res.Data == (client.RequestCheckCounts{})
 }
 
 func knownCoverage(c report.Coverage) bool {
@@ -85,13 +103,21 @@ func (w *Watchman) checkAtDetection(ctx context.Context, c cases.JobClaim) *case
 // the rule drops the page, as in rules-only mode, and no investigator runs.
 // A case about one read releases its page at once: receipts can show which
 // job made the read, never why, so the fixed rule never drops that page.
-// Its investigation follows and updates the case. So does the
+// When the check finds no job source connected, no receipt can ever
+// arrive, so the page leaves the hold at once too. Each investigation
+// follows and updates the case. So does the
 // investigation of a counted baseline window, whose page the store
 // releases at once instead of a drop. It reports whether the attempt is
 // over, and whether the page left the hold. det is the check that this
 // attempt made at detection, or nil.
 func (w *Watchman) settleAtDetection(ctx context.Context, c cases.JobClaim, det *cases.SchedulerCheck, access bool) (done, left bool) {
 	var d cases.PageDecision
+	if det == nil && c.NoJobSource {
+		// An earlier attempt found no job source at detection but ended
+		// before it released the page, so this attempt asks again.
+		check := w.checkScheduler(ctx, c, cases.StageDecision)
+		det = &check
+	}
 	switch {
 	case access:
 		d = cases.PageDecision{Reason: cases.TriageAccessCase}
@@ -99,6 +125,8 @@ func (w *Watchman) settleAtDetection(ctx context.Context, c cases.JobClaim, det 
 			check := w.checkScheduler(ctx, c, cases.StageDecision)
 			det = &check
 		}
+	case det != nil && det.Status == cases.CheckNotConnected:
+		d = cases.PageDecision{Reason: cases.TriageNoJobSource}
 	case det != nil && det.Accounted() && det.EvidenceID != "":
 		d = cases.PageDecision{Drop: true, Reason: cases.TriageRuleExplained, Evidence: []string{det.EvidenceID},
 			Version: det.Version}

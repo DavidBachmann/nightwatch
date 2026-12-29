@@ -114,7 +114,7 @@ func TestCallFindings(t *testing.T) {
 		{"jobs partial coverage", with(match, jobs(12, 500, "partial")),
 			"Only 12 matched. The scheduler reported only part of the minute.", "partial"},
 		{"jobs no coverage", with(match, jobs(0, 512, "none")), "None matched. The scheduler reported nothing for the minute.", "partial"},
-		{"jobs missing", with(match, statusOf("missing")), "No scheduler receipts available.", "missing"},
+		{"jobs missing", with(match, statusOf("missing")), "No job history is connected.", "missing"},
 		{"jobs denied", with(match, statusOf("denied")), "The evidence service refused the query.", "failed"},
 		{"jobs timeout", with(match, statusOf("timeout")), "The query timed out.", "failed"},
 		{"jobs invalid", with(match, statusOf("invalid")), "The query got no usable answer.", "failed"},

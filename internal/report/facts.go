@@ -40,6 +40,9 @@ type Facts struct {
 	Shape      *Shape
 	// Missing names the required tools that have no fact.
 	Missing []string
+	// JobSourceMissing reports a match_jobs result with the code
+	// CodeJobSourceNotConnected: no job history exists to check approval.
+	JobSourceMissing bool
 }
 
 // Signal is the window that opened the case. The first signal of a case is
@@ -150,6 +153,9 @@ func BuildFacts(signal Signal, items []EvidenceItem) Facts {
 		cite(it.EvidenceID)
 		if !evidenceIDPattern.MatchString(it.EvidenceID) {
 			continue
+		}
+		if it.Tool == ToolMatchJobs && it.Status == "missing" && it.ErrorCode == CodeJobSourceNotConnected {
+			f.JobSourceMissing = true
 		}
 		if it.Status != "ok" && !(it.Status == "ambiguous" && it.Tool == ToolCheckAdvisory) {
 			continue

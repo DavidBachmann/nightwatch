@@ -267,9 +267,13 @@ type RequestCheckCounts struct {
 
 // RequestCheckResult is the service's answer to a request check. It holds
 // counts and the evidence ID of the stored check, never a request ref.
+// Status is ok with the counts, or missing with ErrorCode
+// job_source_not_connected and no counts when the service has no
+// scheduler.
 type RequestCheckResult struct {
 	EvidenceID string             `json:"evidence_id"`
 	Status     string             `json:"status"`
+	ErrorCode  string             `json:"error_code,omitempty"`
 	Coverage   string             `json:"coverage"`
 	Data       RequestCheckCounts `json:"data"`
 }

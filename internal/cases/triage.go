@@ -13,7 +13,7 @@ import (
 // Watchman's fixed rule checks the receipts again and again, and in agent
 // mode the investigator works on the case. The hold ends when the rule
 // drops the page, at the deadline, or at once when the rule cannot decide,
-// as for a case about one read.
+// as for a case about one read or when no job history is connected.
 type TriageHold string
 
 const (
@@ -45,6 +45,7 @@ const (
 	TriageCaseChanging       = "case_kept_changing"
 	TriageAccessCase         = "access_case"
 	TriageCounted            = "counted_window"
+	TriageNoJobSource        = "no_job_source"
 )
 
 var triageTexts = map[string]string{
@@ -69,6 +70,8 @@ var triageTexts = map[string]string{
 		"so the fixed rule never explains it away.",
 	TriageCounted: "A window of this case held more rows than baseline.max_rows, so Watchman counted it in SQL. No checked " +
 		"case stands behind its members, so nothing explains the case away.",
+	TriageNoJobSource: "No job history is connected, so no signed job receipt can explain the requests. The fixed rule " +
+		"paged without waiting for the deadline.",
 }
 
 // TriageText returns the fixed text of a triage reason, or "" for an

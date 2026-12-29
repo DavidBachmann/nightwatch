@@ -10,6 +10,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/demo"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
+	"github.com/DavidBachmann/nightwatch/internal/report"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
@@ -40,6 +41,10 @@ func scenarioTitle(s Scenario) string {
 		return "the approved backfill, with its receipt late"
 	case LateReceiptRulesOnly:
 		return "the late backfill receipt, with the fixed rule alone"
+	case VendorNoReceipts:
+		return "a surge on a vendor key, while no job history is connected"
+	case VendorNoReceiptsRulesOnly:
+		return "a surge on a vendor key, while no job history is connected, with the fixed rule alone"
 	}
 	return "a crawl that no approved job explains"
 }
@@ -52,7 +57,7 @@ func modelLine(cfg Config, s Scenario) string {
 		return "Model: offline. Every model call fails, as in a provider outage."
 	case s == InvestigatorDown:
 		return "Model: not reached. The investigator Sprite does not wake."
-	case s == LateReceiptRulesOnly:
+	case rulesOnly(s):
 		return "Model: none. Watchman runs in rules-only mode: its own scheduler check alone decides the page."
 	case cfg.Model == Off:
 		return "Model: off. Every model call fails, so the shipped rule-based fallback gathers the evidence and writes the report."
@@ -96,6 +101,8 @@ func writeStory(w io.Writer, cfg Config, r RunResult) {
 	case r.minute.IsZero():
 	case accessScenario(r.Scenario):
 		writeAccessTraffic(w, cfg, r)
+	case vendorScenario(r.Scenario):
+		writeVendorTraffic(w, r)
 	default:
 		writeTraffic(w, cfg, r)
 	}
@@ -177,6 +184,9 @@ func holdLines(ph watchman.PageHoldView) []string {
 // pageLine says how long the run took to page, or to explain the activity
 // without a page, against the triage deadline.
 func pageLine(r RunResult) string {
+	if line := vendorPageLine(r); line != "" {
+		return line
+	}
 	switch {
 	case r.Explained && !r.Paged:
 		return fmt.Sprintf("Page: none. Watchman explained the activity %s after the events.",
@@ -318,6 +328,8 @@ func reportLines(cfg Config, r RunResult, verification string) []string {
 		if r.LinkCheck != "" {
 			field("Link check", "Watchman's own link check found the request "+r.LinkCheck+" to the same job.")
 		}
+	} else if vendorScenario(r.Scenario) {
+		field("Attribution", report.ApprovalUnknown)
 	} else {
 		field("Attribution", fmt.Sprintf("%s requests matched approved jobs, %s did not, scheduler coverage %s",
 			count(rep.Attribution.MatchedRequests), count(rep.Attribution.UnmatchedRequests), rep.Attribution.Coverage))

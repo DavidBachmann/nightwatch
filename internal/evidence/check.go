@@ -107,6 +107,10 @@ func (s *service) handleRequestCheck(w http.ResponseWriter, r *http.Request, cal
 		return
 	}
 	win := window{Start: req.WindowStart.UTC(), End: req.WindowEnd.UTC()}
+	if !s.cfg.Scheduler.configured() {
+		s.answerNotConnected(w, r, caller, caseID, win, now)
+		return
+	}
 	op, err := s.checkRequests(r.Context(), cs.CredentialRef, cred.DatasetScope, win, req.RequestRefs)
 	if err != nil {
 		s.log.Error("check requests", "case_id", caseID, "err", err)
@@ -152,6 +156,51 @@ func (s *service) handleRequestCheck(w http.ResponseWriter, r *http.Request, cal
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"evidence_id": evidenceID(seq), "status": statusOK, "coverage": op.Coverage, "data": json.RawMessage(strictJSON),
+	})
+}
+
+// answerNotConnected answers a request check when the config has no
+// scheduler. The answer is definite: status missing with the code
+// job_source_not_connected, coverage none and empty data. Watchman can tell
+// it from no answer, and it can only make a page go out sooner, never drop
+// one. The case keeps the answer as an evidence row of kind check.
+func (s *service) answerNotConnected(w http.ResponseWriter, r *http.Request, caller, caseID string, win window, now time.Time) {
+	requestJSON, err := json.Marshal(map[string]any{"window": win})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "encode check")
+		return
+	}
+	operatorJSON, err := json.Marshal(map[string]string{"reason": gapDetail(codeJobSourceNotConnected)})
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "internal", "encode check")
+		return
+	}
+	var seq int
+	err = s.store.inWrite(r.Context(), func(tx *sql.Tx) error {
+		if seq, err = nextSeq(r.Context(), tx, caseID); err != nil {
+			return err
+		}
+		if err := insertEvidence(r.Context(), tx, evidenceRow{
+			CaseID: caseID, Seq: seq, Kind: kindCheck, Tool: checkTool, Status: statusMissing, Coverage: coverageNone,
+			ErrorCode: codeJobSourceNotConnected, Gaps: []gap{gapFor(codeJobSourceNotConnected)},
+			Request: requestJSON, Strict: json.RawMessage(`{}`), Operator: operatorJSON, CollectedAt: now,
+		}); err != nil {
+			return err
+		}
+		return insertAudit(r.Context(), tx, auditEntry{
+			At: now, Action: actionRequestCheck, Actor: caller, CaseID: caseID, Tool: checkTool, Role: "operator",
+			Status: statusMissing, EvidenceID: evidenceID(seq), Fields: []string{},
+			Detail: map[string]any{"error_code": codeJobSourceNotConnected},
+		})
+	})
+	if err != nil {
+		s.log.Error("store request check", "case_id", caseID, "err", err)
+		writeError(w, http.StatusServiceUnavailable, codeStorageUnavailable, "storage unavailable")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"evidence_id": evidenceID(seq), "status": statusMissing, "error_code": codeJobSourceNotConnected,
+		"coverage": coverageNone, "data": json.RawMessage(`{}`),
 	})
 }
 

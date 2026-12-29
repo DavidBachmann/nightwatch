@@ -16,6 +16,7 @@ type State struct {
 	Email              string `json:"email,omitempty"`
 	From               string `json:"from,omitempty"`
 	Demo               *bool  `json:"demo,omitempty"`
+	JobReceipts        *bool  `json:"job_receipts,omitempty"`
 	InvestigatorSprite string `json:"investigator_sprite,omitempty"`
 	NotifierSprite     string `json:"notifier_sprite,omitempty"`
 	ExpertModel        string `json:"expert_model,omitempty"`

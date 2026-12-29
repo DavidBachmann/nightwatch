@@ -31,7 +31,9 @@ const (
 // RunSync runs the approved sync job until ctx ends. Every minute it sends
 // 12 requests to the analytics API, one every 5 seconds. Two seconds after
 // the minute ends, it signs a scheduler receipt for them and posts it to the
-// evidence service. When it stops, it signs the minute it was in.
+// evidence service. When it stops, it signs the minute it was in. Without
+// a scheduler key in its config, no job history is connected, and the job
+// only sends its requests.
 func RunSync(ctx context.Context, cfg SyncConfig, logger *slog.Logger) error {
 	return newSyncJob(cfg, systemWaiter{}, logger).run(ctx)
 }
@@ -130,6 +132,9 @@ func (j *syncJob) fetch(ctx context.Context, page int, id string) {
 
 // sendReceipt signs the receipt for m now and posts it in the background.
 func (j *syncJob) sendReceipt(ctx context.Context, m *syncMinute, timeout time.Duration) error {
+	if j.cfg.SchedulerKey == nil {
+		return nil
+	}
 	now := j.wait.Now().UTC()
 	r := receipt.Receipt{
 		JobID:           "sync-" + m.start.Format("20060102T1504Z"),

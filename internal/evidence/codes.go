@@ -48,6 +48,9 @@ const (
 	codeEarlierWindowEmpty = "earlier_window_empty"
 	codeEarlierWindowShort = "earlier_window_short"
 	codeReceiptsBehind     = "receipts_behind"
+	// The config has no scheduler, so no signed job history exists to
+	// match requests against.
+	codeJobSourceNotConnected = "job_source_not_connected"
 )
 
 func gapFor(code string) gap { return gap{Code: code, Detail: gapDetail(code)} }
@@ -90,6 +93,8 @@ func gapDetail(code string) string {
 		return "No deployment history exists for the case service."
 	case codeSourceNotConfigured:
 		return "The evidence service has no source for this evidence. Connect one to answer this question."
+	case codeJobSourceNotConnected:
+		return "No job history is connected."
 	case codeToolTimeout:
 		return "The evidence query did not finish in time."
 	case codeEvidenceUnavailable:

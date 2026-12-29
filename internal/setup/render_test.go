@@ -11,7 +11,8 @@ import (
 func testRenderValues(demo bool) renderValues {
 	return renderValues{names: names{prefix: "acme", investigator: "acme-investigator", notifier: "acme-notifier"},
 		notifierURL: "https://n.sprites.app", investigatorURL: "https://i.sprites.app",
-		wake: wakeKey{ID: "watchman-1", PublicKey: "k"}, email: "ops@nightwatch.test", from: DefaultFrom, demo: demo}
+		wake: wakeKey{ID: "watchman-1", PublicKey: "k"}, email: "ops@nightwatch.test", from: DefaultFrom, demo: demo,
+		jobReceipts: demo}
 }
 
 func TestRenderKeepsOperatorRegions(t *testing.T) {

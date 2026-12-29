@@ -27,7 +27,7 @@ import (
 // check depends on how fast the run is.
 func TestRun(t *testing.T) {
 	if testing.Short() {
-		t.Skip("starts the whole system 22 times")
+		t.Skip("starts the whole system twice for every scenario")
 	}
 	var out bytes.Buffer
 	dir := t.TempDir()
@@ -36,9 +36,11 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("22 runs took %s", time.Since(start).Round(time.Millisecond))
-	if len(sc.Runs) != 22 {
-		t.Fatalf("runs = %d, want 22", len(sc.Runs))
+	scenarios := len(Scenarios())
+	runs := 2 * scenarios
+	t.Logf("%d runs took %s", runs, time.Since(start).Round(time.Millisecond))
+	if len(sc.Runs) != runs {
+		t.Fatalf("runs = %d, want %d", len(sc.Runs), runs)
 	}
 
 	for _, r := range sc.Runs {
@@ -115,9 +117,17 @@ func TestRun(t *testing.T) {
 			// expert.v5 names every call, so its model chooses none.
 			switch {
 			case accessScenario(r.Scenario):
-			case r.Scenario == InvestigatorDown || r.Scenario == LateReceiptRulesOnly || r.Scenario == Control:
+			case r.Scenario == InvestigatorDown || rulesOnly(r.Scenario) || r.Scenario == Control:
 				if r.EvidenceCalls != 0 || r.ReportSeconds != 0 {
 					t.Errorf("calls %d, report after %.3fs; want neither without an investigator", r.EvidenceCalls, r.ReportSeconds)
+				}
+			case r.Scenario == VendorNoReceipts:
+				// The page goes out at detection, so the report follows it.
+				if r.PromptVersion != "expert.v5" || r.EvidenceCalls != 6 || r.ReportSource != "model" || r.ReportBeforePage ||
+					!r.PagedAtDetection || !r.ApprovalUnknown || r.ExcessClaims != 0 {
+					t.Errorf("vendor: prompt %s, calls %d, report %s before the page %v, at detection %v, approval unknown %v, "+
+						"excess claims %d", r.PromptVersion, r.EvidenceCalls, r.ReportSource, r.ReportBeforePage, r.PagedAtDetection,
+						r.ApprovalUnknown, r.ExcessClaims)
 				}
 			case r.Scenario == ModelOff:
 				if r.EvidenceCalls != 3 || r.FallbackCalls != 3 || r.Fallbacks != 1 || len(r.OptionalCalls) != 0 {
@@ -182,7 +192,7 @@ func TestRun(t *testing.T) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		t.Fatalf("scorecard JSON does not parse: %v", err)
 	}
-	if parsed.Model != "scripted" || len(parsed.Scenarios) != 11 || len(parsed.Runs) != 22 {
+	if parsed.Model != "scripted" || len(parsed.Scenarios) != scenarios || len(parsed.Runs) != runs {
 		t.Errorf("scorecard JSON = model %q, %d scenarios, %d runs", parsed.Model, len(parsed.Scenarios), len(parsed.Runs))
 	}
 	if s := parsed.Scenarios[1]; s.Scenario != "control" || s.FalseAlarms == nil || *s.FalseAlarms != 0 {
@@ -198,16 +208,16 @@ func TestRun(t *testing.T) {
 	if err := sc.WriteTable(&table); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(table.String(), "no language model ran") || strings.Count(table.String(), "2 (100%)") != 11 {
+	if !strings.Contains(table.String(), "no language model ran") || strings.Count(table.String(), "2 (100%)") != scenarios {
 		t.Errorf("table:\n%s", table.String())
 	}
-	if got := strings.Count(out.String(), " correct\n"); got != 22 {
-		t.Errorf("run lines say correct %d times, want 22:\n%s", got, out.String())
+	if got := strings.Count(out.String(), " correct\n"); got != runs {
+		t.Errorf("run lines say correct %d times, want %d:\n%s", got, runs, out.String())
 	}
 
 	files, err := filepath.Glob(filepath.Join(dir, "NW-42-*-run*.md"))
-	if err != nil || len(files) != 22 {
-		t.Fatalf("case files = %v, %v; want 22", files, err)
+	if err != nil || len(files) != runs {
+		t.Fatalf("case files = %v, %v; want %d", files, err, runs)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "NW-42-control-run1.md"))
 	if err != nil || !bytes.HasPrefix(b, []byte("# NW-42 ")) {
@@ -414,7 +424,7 @@ func TestConfigChecks(t *testing.T) {
 		{"real model without a key", Config{Model: OpenRouter, ExpertModel: "a", GuardModel: "b", Prices: priced}, "needs an API key"},
 		{"real model without a guard", Config{Model: Anthropic, APIKey: "k", ExpertModel: "a", Prices: priced}, "needs an expert and a guard model"},
 		{"unpriced model", Config{Model: OpenRouter, APIKey: "k", ExpertModel: "a", GuardModel: "c", Prices: priced}, `no pinned price for model "c"`},
-		{"off model on the crawl", Config{Model: Off, Scenarios: []Scenario{Attack}}, "runs only the access scenarios"},
+		{"off model on the crawl", Config{Model: Off, Scenarios: []Scenario{Attack}}, "runs only the access and vendor scenarios"},
 		{"unknown activity prompt", Config{ActivityPrompt: "expert.v4"}, `unknown activity prompt "expert.v4"`},
 		{"triage deadline too long", Config{TriageDeadline: 11 * time.Minute}, "the triage deadline must be between 1s and 10m"},
 		{"triage deadline too short", Config{TriageDeadline: time.Millisecond}, "the triage deadline must be between 1s and 10m"},

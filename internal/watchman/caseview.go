@@ -821,6 +821,8 @@ func ruleCheck(c *cases.SchedulerCheck, when string) *RuleCheck {
 		r.Outcome = OutcomeNoPage
 		r.Text = fmt.Sprintf("%s, a fixed rule would not page: all %d case requests have a response receipt and a signed job receipt, "+
 			"with complete scheduler coverage.", when, c.Requests)
+	case c.Status == cases.CheckNotConnected:
+		r.Text = page + "no job history is connected, so approval of the case requests is unknown."
 	case c.Status != statusOK:
 		r.Text = page + "Watchman's check got no answer."
 	case c.Coverage != string(report.CoverageComplete):

@@ -105,6 +105,9 @@ type JobClaim struct {
 	HeldUntil          time.Time
 	CheckedAtDetection bool
 	CheckedAtDecision  bool
+	// NoJobSource reports that the check at detection found no job source
+	// connected, so an attempt after a crash can still page at once.
+	NoJobSource bool
 	// Recipe is the recipe that the job's first attempt chose, and Subject
 	// the request that its signal names, if any. Recipe is "" until an
 	// attempt chose: that attempt freezes both with FreezeJobRecipe.
@@ -222,6 +225,8 @@ func (s *Store) ClaimJob(ctx context.Context, now time.Time, lease time.Duration
 					AND d.triage_hold = 'held'),
 				EXISTS (SELECT 1 FROM scheduler_checks k WHERE k.incident_id = j.incident_id AND k.stage = 'detection'),
 				EXISTS (SELECT 1 FROM scheduler_checks k WHERE k.incident_id = j.incident_id AND k.stage = 'decision'),
+				EXISTS (SELECT 1 FROM scheduler_checks k WHERE k.incident_id = j.incident_id AND k.stage = 'detection'
+					AND k.status = ?),
 				j.recipe, j.subject_request_ref, j.subject_operation, j.rule_decides,
 				EXISTS (SELECT 1 FROM job_results r WHERE r.job_id = j.id)
 			FROM jobs j
@@ -229,11 +234,11 @@ func (s *Store) ClaimJob(ctx context.Context, now time.Time, lease time.Duration
 			LEFT JOIN windows w ON w.id = j.window_id
 			WHERE j.status = 'pending' AND j.lease_until <= ?
 			ORDER BY j.lease_until, j.id
-			LIMIT 1`, formatTime(now)).Scan(&c.ID, &c.IncidentID, &step, &created, &c.Attempt, &c.Fence, &lastSent,
+			LIMIT 1`, CheckNotConnected, formatTime(now)).Scan(&c.ID, &c.IncidentID, &step, &created, &c.Attempt, &c.Fence, &lastSent,
 			&c.Signal.Reads, &c.Signal.Regions, &c.Signal.ExpectedRequests, &c.Signal.ExpectedRegions,
 			&signal, &severity, &c.Signal.Key.Service, &c.Signal.Key.Environment,
 			&c.Signal.Key.IntegrationRef, &c.Signal.Key.CredentialRef, &minute, &windowSeconds, &c.Signal.Operation,
-			&heldUntil, &c.CheckedAtDetection, &c.CheckedAtDecision, &c.Recipe, &c.Subject.RequestRef, &c.Subject.Operation, &c.RuleClaim, &c.Answered)
+			&heldUntil, &c.CheckedAtDetection, &c.CheckedAtDecision, &c.NoJobSource, &c.Recipe, &c.Subject.RequestRef, &c.Subject.Operation, &c.RuleClaim, &c.Answered)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

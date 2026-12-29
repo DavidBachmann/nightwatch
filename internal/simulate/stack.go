@@ -124,6 +124,9 @@ type stackOptions struct {
 	investigatorDown bool
 	// rulesOnly puts Watchman in rules-only mode.
 	rulesOnly bool
+	// noScheduler leaves the scheduler out of the evidence config, so no
+	// job history is connected.
+	noScheduler bool
 	// workerRegions is the worker credential's baseline on the evidence
 	// service. Nil means the home region.
 	workerRegions []string
@@ -233,6 +236,9 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		GrantKeyEnv:      envGrantKey,
 		WatchmanToken:    sec.evidenceWatchman,
 		GrantKey:         sec.grantKey,
+	}
+	if o.noScheduler {
+		evidenceCfg.Scheduler = evidence.Scheduler{}
 	}
 	if o.changes {
 		evidenceCfg.Changes = evidence.Changes{TokenEnv: envChanges, PublicKeyEnv: envChangesPublic, Token: sec.changes,

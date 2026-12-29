@@ -141,10 +141,11 @@ type InvestigationHold struct {
 // first page under the triage hold, in fixed text. The rule alone decides
 // the page: the investigator's answer never takes part. State is held while
 // the page waits for a late receipt, released once the page goes out,
-// dropped when a later check of the rule explained every request, or
+// dropped when a later check of the rule explained every request,
 // detection when the rule dropped the page at detection, so no
-// investigation ran. Until is the deadline while the page is held. The
-// pages show it as #inv-rule with a data-rule attribute.
+// investigation ran, or no_job_source when no job history is connected, so
+// the rule paged without a wait. Until is the deadline while the page is
+// held. The pages show it as #inv-rule with a data-rule attribute.
 type InvestigationRule struct {
 	State string     `json:"state"`
 	Text  string     `json:"text"`
@@ -153,10 +154,11 @@ type InvestigationRule struct {
 
 // The states of an InvestigationRule.
 const (
-	RuleHeld      = "held"
-	RuleReleased  = "released"
-	RuleDropped   = "dropped"
-	RuleDetection = "detection"
+	RuleHeld        = "held"
+	RuleReleased    = "released"
+	RuleDropped     = "dropped"
+	RuleDetection   = "detection"
+	RuleNoJobSource = "no_job_source"
 )
 
 // Icon names the symbol of the rule's state.
@@ -164,7 +166,7 @@ func (r InvestigationRule) Icon() string {
 	switch r.State {
 	case RuleHeld:
 		return "clock"
-	case RuleReleased:
+	case RuleReleased, RuleNoJobSource:
 		return "send"
 	}
 	return "check-circle"
@@ -338,7 +340,7 @@ var callLabels = map[string]callWords{
 	report.ToolIdentityHistory:   {"Checked credential history", "No credential history available"},
 	report.ToolCompareActivity:   {"Compared recent activity", "No earlier activity to compare"},
 	report.ToolGetDeployment:     {"Checked deployment history", "No deployment history available"},
-	report.ToolMatchJobs:         {"Matched requests to scheduled jobs", "No scheduler receipts available"},
+	report.ToolMatchJobs:         {"Matched requests to scheduled jobs", "No job history is connected"},
 	report.ToolSummarizeExposure: {"Checked what the requests returned", "No access ledger available"},
 	report.ToolCheckAdvisory:     {"Checked provider notices", "No provider notice available"},
 	report.ToolLinkRequest:       {"Linked the request to a job", "No gateway or scheduler record available"},
@@ -548,6 +550,9 @@ func caseQuestion(rec cases.CaseRecord, access bool) string {
 // case, and its scheduler check once that answered.
 func watchmanCount(head InvestigationHead, check *LiveCheck) string {
 	s := fmt.Sprintf("Watchman found %d %s.", head.Observed, head.Text)
+	if check != nil && check.NotConnected {
+		return s + " " + report.ApprovalUnknown
+	}
 	if check == nil || !check.Answered {
 		return s
 	}
@@ -732,8 +737,15 @@ func investigationRule(rec cases.CaseRecord) *InvestigationRule {
 			Text: "Watchman holds the page until " + clockSecond(d.TriageUntil) +
 				" UTC, so a late receipt can still explain the requests."}
 	case cases.TriageReleased:
-		if d.TriageReason == cases.TriageDeadline {
+		switch d.TriageReason {
+		case cases.TriageDeadline:
 			return &InvestigationRule{State: RuleReleased, Text: "The page went out at the deadline with these findings."}
+		case cases.TriageNoJobSource:
+			text := "No job history is connected. Watchman paged without waiting for the deadline."
+			if k := rec.DetectionCheck; k != nil && k.Status == cases.CheckNotConnected {
+				text = "No job history is connected. Watchman paged at detection."
+			}
+			return &InvestigationRule{State: RuleNoJobSource, Text: text}
 		}
 		return &InvestigationRule{State: RuleReleased, Text: "The page went out at once. " + cases.TriageText(d.TriageReason)}
 	case cases.TriageDropped:
@@ -804,6 +816,8 @@ func investigationNotes(v CaseView, check *LiveCheck, head InvestigationHead, ba
 	}
 	switch {
 	case check == nil:
+	case check.NotConnected:
+		gap("No job history is connected, so no request can be checked against approved jobs. Approval is unknown.")
 	case !check.Answered:
 		gap("Watchman's scheduler check got no answer, so no request is checked yet.")
 	case check.Unchecked > 0:
@@ -867,6 +881,9 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 		h.Sentence = accountSentence(check)
 	default:
 		h.Counts = []InvestigationCount{{ID: "handoff-requests", Value: head.Observed, Label: "requests", Tone: "plain"}}
+		if check != nil && check.NotConnected {
+			h.Sentence = report.ApprovalUnknown
+		}
 	}
 	switch cases.Verification(v.Verification) {
 	case cases.Verified:

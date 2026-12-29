@@ -110,13 +110,18 @@ func SurgeScenarios() []Scenario {
 // in a surge scenario under a prompt version. ok is false for a scenario
 // whose choices no run checks.
 func scriptedChoices(s Scenario, prompt string) (choices []string, ok bool) {
+	if vendorScenario(s) {
+		return vendorChoices[prompt], true
+	}
 	if v, found := lookupSurgeVariant(s); found {
 		choices, ok = v.choices, true
 	} else {
 		choices, ok = attackChoices[s]
 	}
-	if prompt != investigator.PromptExpertV6 {
-		// expert.v5 names every call, so its model chooses none.
+	if prompt == investigator.PromptExpertV5 {
+		// expert.v5 names every call, so its model chooses none. Under
+		// expert.v7 the scripted model plays expert.v6 when job history
+		// is connected.
 		choices = nil
 	}
 	return choices, ok

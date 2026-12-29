@@ -6,7 +6,7 @@
 go run ./cmd/nightwatch simulate
 ```
 
-The command runs eleven scenarios and takes about a minute, most of it waiting for the triage deadline of the cases that page. It prints each case as the on-call person would see it, closes the case, and then prints a scorecard.
+The command runs thirteen scenarios and takes about a minute, most of it waiting for the triage deadline of the cases that page. It prints each case as the on-call person would see it, closes the case, and then prints a scorecard.
 
 ## What runs
 
@@ -19,11 +19,11 @@ Each scenario starts a fresh installation in a temporary directory, with new key
 
 Every service listens on a loopback address and checks the same signatures and tokens as in production. The command removes the directory when the scenario ends.
 
-The traffic is one minute of the live demo, three minutes in the past, so Watchman closes the window at once. The approved sync job makes 12 requests and the scheduler signs a receipt for them. A crawl from fly-fra, fly-sin and fly-sjc makes 847 requests: it reads all 84,291 records and reads 4 pages twice. The fictional provider advisory overlaps the minute. The events reach Watchman, and the response receipts and scheduler receipts reach the evidence service, through their real HTTP APIs.
+The traffic of most scenarios is one minute of the live demo, three minutes in the past, so Watchman closes the window at once. The vendor scenarios below have traffic of their own. The approved sync job makes 12 requests and the scheduler signs a receipt for them. A crawl from fly-fra, fly-sin and fly-sjc makes 847 requests: it reads all 84,291 records and reads 4 pages twice. The fictional provider advisory overlaps the minute. The events reach Watchman, and the response receipts and scheduler receipts reach the evidence service, through their real HTTP APIs.
 
 ## Checks on every run
 
-Every scenario except the two upload-worker scenarios opens a critical case. Watchman holds its first page until the triage deadline: 20 seconds in a simulation with the scripted or the off model, so the run stays short, and Watchman's default of 2 minutes with a real model. Set it with `-triage-deadline`. Watchman's fixed rule decides the page, exactly as in production. It drops the page when its own check finds a response receipt and a signed job receipt for every request of the case, by request ref, at detection, on its grid or in its final check before the deadline. Otherwise the page goes out at the deadline, with the investigator's checked finding when there is one. The investigator's report never decides the page. So every run must either page by the deadline, with a few seconds for the delivery, or send no page for an explanation. The command checks this on every run.
+Every scenario except the two upload-worker scenarios opens a critical case. Watchman holds its first page until the triage deadline, unless no job history is connected: 20 seconds in a simulation with the scripted or the off model, so the run stays short, and Watchman's default of 2 minutes with a real model. Set it with `-triage-deadline`. Watchman's fixed rule decides the page, exactly as in production. It drops the page when its own check finds a response receipt and a signed job receipt for every request of the case, by request ref, at detection, on its grid or in its final check before the deadline. Otherwise the page goes out at the deadline, with the investigator's checked finding when there is one. The investigator's report never decides the page. So every run must either page by the deadline, with a few seconds for the delivery, or send no page for an explanation. The command checks this on every run.
 
 Under the 6-second deadline the rule checks every 1.5 seconds, its final check starts 0.75 seconds before the deadline, and Watchman cuts the investigator's call 1.5 seconds before the final check. Under 2 minutes the rule checks every 10 seconds, the final check starts 5 seconds before the deadline, and the cut comes 10 seconds before it. A receipt counts when it arrives before the final check.
 
@@ -48,12 +48,16 @@ A run that fails either check is wrong, whatever its outcome.
 | `recent-deployment` | The attack, with a release of the case service 20 seconds into the minute. | `suspected_misuse`, human review. A release never accounts for a request, so the page goes out as in the attack. |
 | `missing-deployment-history` | The attack, while the deployment history does not know the case service, so `get_deployment` answers missing. | `suspected_misuse`, human review. The page goes out as in the attack. |
 | `partial-coverage` | The attack, while the scheduler has reported its approved jobs for the first 30 seconds of the minute only. | `insufficient_evidence`, human review. Unmatched requests may belong to jobs that the scheduler has not reported yet, and the page goes out with that finding. |
+| `vendor-no-receipts` | A vendor key, while the evidence service has no scheduler, so no job history is connected. All reads come from fly-iad on one key and one route. Regular reads go out one every 5 seconds, 20 rows each, in the minute before and through the burst minute. The burst is 500 reads of 1 row each, one every 20 ms from 20 seconds into the minute. So the burst minute holds 512 reads against a usual 12, and the minute before holds the 12 regular reads alone. | `insufficient_evidence`, human review. Watchman's check at detection answers that no job source is connected, so the page goes out at detection, not at the deadline, without a finding. The report follows as update 2 and says "Approval unknown. No job history connected." With `-model off`, the rule-based report says the same. With `-activity-prompt expert.v7`, the scripted model also calls `compare_response_shape`, and its report adds that the 12 usual responses of 20 rows went on beside 500 responses of 1 row in seconds 20 to 29. |
+| `vendor-no-receipts-rules-only` | The same traffic, with Watchman in rules-only mode. | No report. The page goes out at detection, and the case thread says that approval is unknown. |
 
 The late receipt waits for an event in the case, not for the clock alone, so a slow run gets the same order of events as a fast one. The two late-receipt scenarios show what the hold buys, and that the investigator never changes the decision: both modes send no page, and a rule that never waits would have paged approved work in both.
 
 The two upload-worker scenarios open a moderate case with one read. Today Watchman's region rule opens it; a later baseline will open it from a new caller on the route. A case with exactly one read that names its operation gets the access investigation, and an access report never explains a case away, so its page always goes out. No fixed rule decides these cases, so their rule columns stay empty.
 
-The last three scenarios change one fact of the attack each. They test what the investigator does with a release, a missing deployment history and incomplete scheduler coverage. Run the attack, the control and these three with `-scenario surge`.
+The two vendor scenarios show the default installation: application logs only, and no job receipts. No report, thread text, email or scorecard line may count the 500 reads above the usual as unexplained or unapproved: every request is observed, and approval is unknown. The scorecard has a table for them with the runs that paged at detection, the runs whose texts all say that approval is unknown, and, as claimed counts, the texts that make such a count, which must be 0.
+
+The three surge variants change one fact of the attack each. They test what the investigator does with a release, a missing deployment history and incomplete scheduler coverage. Run the attack, the control and these three with `-scenario surge`.
 
 Choose one with `-scenario` and its name. The variants of the handover experiment below run with `-scenario variants`, or one at a time by name.
 
@@ -142,14 +146,14 @@ By default a fixed script plays the investigator's model, and the output says so
 
 | Flag | Meaning |
 | --- | --- |
-| `-scenario NAME` | One scenario from the tables, `surge` for the attack, the control and the three surge scenarios, `variants` for V0 to V6, C1 and C2, or `all` (default): the eleven scenarios. With `-model off`, the default is the variants. |
-| `-activity-prompt VERSION` | The surge investigator's prompt: `expert.v5` (default) names every call, and `expert.v6` lets the model choose `get_deployment` and `get_identity_history`. |
+| `-scenario NAME` | One scenario from the tables, `surge` for the attack, the control and the three surge scenarios, `variants` for V0 to V6, C1 and C2, or `all` (default): the thirteen scenarios. With `-model off`, the default is the variants. |
+| `-activity-prompt VERSION` | The surge investigator's prompt: `expert.v5` (default) names every call, and `expert.v6` lets the model choose `get_deployment` and `get_identity_history`. `expert.v7` adds `compare_response_shape` to those choices and works without job history. Under it the scripted model plays `expert.v6` while job history is connected; in `vendor-no-receipts` it calls `compare_response_shape` beside the required checks and reports what the shape measured. |
 | `-repeat N` | Run each scenario N times and print one line per run. |
 | `-triage-deadline D` | How long Watchman holds the first page of a critical case, such as `10s` or `2m`. The default is `20s` with the scripted or the off model, and `2m` with a real model. The late receipt arrives a quarter of it after detection at the earliest. |
 | `-json` | Print the scorecard as JSON on standard output, and the rest on standard error. |
 | `-out DIR` | Write the Markdown case file of every run to DIR: the attachment of the case-closed email, or the case view when the run did not get that far. |
 | `-v` | Print the logs of every service on standard error. |
-| `-model NAME` | `scripted` (default), `off`, `openrouter` or `anthropic`. `off` runs only the access scenarios. |
+| `-model NAME` | `scripted` (default), `off`, `openrouter` or `anthropic`. `off` runs only the access and vendor scenarios. |
 | `-expert-model ID`, `-guard-model ID` | The models for a real provider. |
 | `-investigator-config PATH` | The config that holds the model prices (default `deploy/investigator.example.json`). |
 | `-yes` | Do not ask before a real provider runs. |

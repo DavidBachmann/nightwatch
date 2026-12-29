@@ -18,6 +18,7 @@ const (
 	reasonUnsettled         = "The report says that the evidence cannot settle the case."
 	reasonUnfit             = "The assessment does not fit the evidence."
 	reasonNoJobs            = "The scheduler gave no usable result for the signal window."
+	reasonNoJobSource       = "No job history is connected, so approval is unknown."
 	reasonCoveragePartial   = "The scheduler covers only part of the signal window."
 	reasonCoverageNone      = "The scheduler has not reported coverage for the signal window."
 	reasonShortfall         = "The evidence holds fewer requests than the signal counted."
@@ -67,6 +68,8 @@ func Confidence(f Facts, a Assessment) (Level, []string) {
 		low = append(low, reasonUnfit)
 	}
 	switch {
+	case f.Jobs == nil && f.JobSourceMissing:
+		low = append(low, reasonNoJobSource)
 	case f.Jobs == nil:
 		low = append(low, reasonNoJobs)
 	case f.Jobs.Coverage == CoveragePartial:

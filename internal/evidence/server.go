@@ -50,7 +50,8 @@ type service struct {
 	tokens       []tokenEntry
 	grantKey     []byte
 	schedulerKey ed25519.PublicKey
-	// changesKey is nil without a change source.
+	// schedulerKey is nil without a scheduler, and changesKey without a
+	// change source.
 	changesKey ed25519.PublicKey
 	fixtures   fixtures
 	refusals   *refusalCounter
@@ -66,11 +67,13 @@ func newService(ctx context.Context, cfg Config, logger *slog.Logger, clk wallCl
 	if err := cfg.validate(); err != nil {
 		return nil, err
 	}
-	pub, err := receipt.ParsePublicKey(cfg.Scheduler.PublicKey)
-	if err != nil {
-		return nil, err
+	var pub, changesKey ed25519.PublicKey
+	var err error
+	if cfg.Scheduler.configured() {
+		if pub, err = receipt.ParsePublicKey(cfg.Scheduler.PublicKey); err != nil {
+			return nil, err
+		}
 	}
-	var changesKey ed25519.PublicKey
 	if cfg.Changes.configured() {
 		if changesKey, err = receipt.ParsePublicKey(cfg.Changes.PublicKey); err != nil {
 			return nil, err
@@ -103,10 +106,10 @@ func newService(ctx context.Context, cfg Config, logger *slog.Logger, clk wallCl
 	for _, src := range cfg.ReceiptSources {
 		s.tokens = append(s.tokens, newTokenEntry(src.Token, callerReceipts, src.Name))
 	}
-	s.tokens = append(s.tokens,
-		newTokenEntry(cfg.Scheduler.Token, callerScheduler, "scheduler"),
-		newTokenEntry(cfg.WatchmanToken, callerWatchman, "watchman"),
-	)
+	s.tokens = append(s.tokens, newTokenEntry(cfg.WatchmanToken, callerWatchman, "watchman"))
+	if cfg.Scheduler.configured() {
+		s.tokens = append(s.tokens, newTokenEntry(cfg.Scheduler.Token, callerScheduler, "scheduler"))
+	}
 	if cfg.Gateway.configured() {
 		s.tokens = append(s.tokens, newTokenEntry(cfg.Gateway.Token, callerGateway, "gateway"))
 	}
@@ -123,8 +126,8 @@ func (s *service) handler() http.Handler {
 	mux.HandleFunc("GET /healthz", s.handleLiveness)
 	mux.HandleFunc("GET /v1/health", s.requireToken(callerWatchman, s.handleHealth))
 	mux.HandleFunc("POST /v1/receipts", s.requireToken(callerReceipts, s.handleReceipts))
-	mux.HandleFunc("POST /v1/scheduler/receipts", s.requireToken(callerScheduler, s.handleJobReceipt))
-	mux.HandleFunc("POST /v1/scheduler/jobs", s.requireToken(callerScheduler, s.handleJobRecord))
+	mux.HandleFunc("POST /v1/scheduler/receipts", s.schedulerRoute(s.handleJobReceipt))
+	mux.HandleFunc("POST /v1/scheduler/jobs", s.schedulerRoute(s.handleJobRecord))
 	mux.HandleFunc("POST /v1/gateway/records", s.requireToken(callerGateway, s.handleGatewayRecords))
 	mux.HandleFunc("POST /v1/changes", s.requireToken(callerChanges, s.handleChangeRecord))
 	mux.HandleFunc("POST /v1/cases/{case_id}/signals", s.requireToken(callerWatchman, s.handleSignal))
@@ -205,6 +208,21 @@ func (s *service) requireToken(kind callerKind, next tokenHandler) http.HandlerF
 			return
 		}
 		next(w, r, e.name)
+	}
+}
+
+// schedulerRoute guards a route of the scheduler. Without a scheduler in
+// the config, no token can be the scheduler's, so the route tells every
+// caller that no job source is connected instead of a bare 401. The answer
+// reveals only that the config has no scheduler.
+func (s *service) schedulerRoute(next tokenHandler) http.HandlerFunc {
+	if s.cfg.Scheduler.configured() {
+		return s.requireToken(callerScheduler, next)
+	}
+	return func(w http.ResponseWriter, r *http.Request) {
+		s.refusals.add(refusalKey{route: r.Pattern, code: codeJobSourceNotConnected})
+		writeError(w, http.StatusNotFound, codeJobSourceNotConnected,
+			"no job source is connected: the evidence config has no scheduler block")
 	}
 }
 

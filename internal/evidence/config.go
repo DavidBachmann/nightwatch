@@ -26,7 +26,11 @@ type Config struct {
 	FixturesDir    string          `json:"fixtures_dir"`
 	Credentials    []Credential    `json:"credentials"`
 	ReceiptSources []ReceiptSource `json:"receipt_sources"`
-	Scheduler      Scheduler       `json:"scheduler"`
+	// Scheduler is the job source: the scheduler that signs job receipts.
+	// Without it, no job history is connected. match_jobs and Watchman's
+	// request check then answer job_source_not_connected, and the
+	// scheduler routes refuse every post.
+	Scheduler Scheduler `json:"scheduler"`
 	// Installation names the Nightwatch installation that this service
 	// serves. A gateway record or a job record links a request only when it
 	// names this installation.
@@ -99,6 +103,9 @@ type Scheduler struct {
 	// PublicKey is the base64 Ed25519 public key.
 	PublicKey string `json:"-"`
 }
+
+// configured reports whether the config names a scheduler.
+func (s Scheduler) configured() bool { return s.TokenEnv != "" || s.PublicKeyEnv != "" }
 
 // Gateway is the API gateway that posts request records. It is independent
 // of the workers whose requests it records.
@@ -265,7 +272,9 @@ func (c Config) validate() error {
 		sourceNames[s.Name] = true
 		checkToken(fmt.Sprintf("receipt_sources[%d].token_env", i), s.TokenEnv, s.Token, fmt.Sprintf("receipt source %q", s.Name))
 	}
-	checkToken("scheduler.token_env", c.Scheduler.TokenEnv, c.Scheduler.Token, "the scheduler")
+	if c.Scheduler.configured() {
+		checkToken("scheduler.token_env", c.Scheduler.TokenEnv, c.Scheduler.Token, "the scheduler")
+	}
 	checkToken("watchman_token_env", c.WatchmanTokenEnv, c.WatchmanToken, "Watchman")
 	if c.Gateway.configured() {
 		checkToken("gateway.token_env", c.Gateway.TokenEnv, c.Gateway.Token, "the gateway")
@@ -299,6 +308,7 @@ func (c Config) validate() error {
 	}
 
 	switch {
+	case !c.Scheduler.configured():
 	case c.Scheduler.PublicKeyEnv == "":
 		add("scheduler.public_key_env is required")
 	case c.Scheduler.PublicKey == "":

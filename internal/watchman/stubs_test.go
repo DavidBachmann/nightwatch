@@ -18,6 +18,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
+	"github.com/DavidBachmann/nightwatch/internal/report"
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
@@ -48,6 +49,9 @@ type evidenceStub struct {
 	// checkHook runs at the start of each request check, with the number of
 	// earlier checks.
 	checkHook func(earlier int)
+	// notConnected answers each request check that no job source is
+	// connected, as an evidence service without a scheduler does.
+	notConnected bool
 }
 
 func newEvidenceStub(t *testing.T) *evidenceStub {
@@ -101,6 +105,14 @@ func newEvidenceStub(t *testing.T) *evidenceStub {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		e.checks = append(e.checks, rc.RequestRefs)
+		if e.notConnected && !e.down {
+			added := row(e.freeID(), "match_requests", "missing", "none", rawJSON(map[string]any{}), map[string]any{}, map[string]any{})
+			added.Kind, added.ErrorCode = "check", report.CodeJobSourceNotConnected
+			e.rows = append(e.rows, added)
+			json.NewEncoder(w).Encode(client.RequestCheckResult{EvidenceID: added.EvidenceID, Status: "missing",
+				ErrorCode: report.CodeJobSourceNotConnected, Coverage: "none"})
+			return
+		}
 		i := slices.IndexFunc(e.rows, func(r client.OperatorEvidence) bool { return r.Tool == "match_jobs" })
 		if e.down || r.Header.Get("Authorization") != "Bearer "+evidenceToken || i < 0 {
 			w.WriteHeader(http.StatusServiceUnavailable)

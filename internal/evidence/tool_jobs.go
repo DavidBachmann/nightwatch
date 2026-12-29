@@ -68,6 +68,9 @@ func runMatchJobs(ctx context.Context, s *service, c toolCall, cs caseScope) too
 	if r != nil {
 		return *r
 	}
+	if !s.cfg.Scheduler.configured() {
+		return missing(codeJobSourceNotConnected)
+	}
 	cred, found := s.cfg.credential(cs.CredentialRef)
 	if !found {
 		return missing(codeCredentialNotConfig)

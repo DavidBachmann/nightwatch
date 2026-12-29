@@ -59,6 +59,29 @@ func Deterministic(f Facts) Report {
 	signalID := f.Signal.EvidenceID
 
 	switch {
+	case f.Jobs == nil && f.JobSourceMissing:
+		// Every request is observed, and none is shown to be approved or
+		// unapproved. A count above the baseline is not a count of
+		// unapproved requests, so the text gives none.
+		r.Assessment = AssessmentInsufficientEvidence
+		r.Summary = fmt.Sprintf("%s The requests through %s cannot be checked against approved jobs. A person must review the case.",
+			ApprovalUnknown, b.integration)
+		r.Hypotheses = []Hypothesis{
+			{
+				Text:             "Approved work that no connected job history records made the requests.",
+				Status:           HypothesisOpen,
+				Evidence:         cites(signalID),
+				WouldDistinguish: "A job history from the scheduler, connected to the evidence service, that lists the requests.",
+			},
+			{Text: outsiderText, Status: HypothesisOpen, Evidence: cites(signalID), WouldDistinguish: outsiderCheck},
+		}
+		r.RecommendedAction = Action{
+			Type:      ActionPreserveAndEscalate,
+			Rationale: "No job history is connected, so approval of the requests is unknown.",
+			Impact:    escalateImpact,
+			Evidence:  cites(signalID),
+		}
+
 	case f.Jobs == nil:
 		r.Assessment = AssessmentInsufficientEvidence
 		r.Summary = fmt.Sprintf("The investigator could not check the requests through %s against approved jobs for the signal window. A person must review the case.", b.integration)
@@ -319,7 +342,11 @@ func (b builder) unknowns() []string {
 	for _, tool := range b.f.Missing {
 		switch tool {
 		case ToolMatchJobs:
-			out = append(out, "match_jobs gave no usable result for the signal window, so attribution to approved jobs is unknown.")
+			text := "match_jobs gave no usable result for the signal window, so attribution to approved jobs is unknown."
+			if b.f.JobSourceMissing {
+				text = ApprovalUnknown
+			}
+			out = append(out, text)
 		case ToolSummarizeExposure:
 			out = append(out, "summarize_exposure gave no usable result for the signal window, so the number of records returned is unknown.")
 		case ToolCheckAdvisory:

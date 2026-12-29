@@ -8,6 +8,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
 // LiveStep is one step of a case as the live view shows it, from the
@@ -254,6 +255,11 @@ func checkStep(c *LiveCheck, li LiveInvestigator) LiveStep {
 		return s
 	}
 	s.At = optionalTime(c.CheckedAt)
+	if c.NotConnected {
+		s.State, s.Tone, s.Short = LiveStepDone, toneGap, "not connected"
+		s.Text = "No job history is connected, so no request can be checked against approved jobs. " + report.ApprovalUnknown
+		return s
+	}
 	if !c.Answered {
 		s.State, s.Tone, s.Text, s.Short = LiveStepFailed, toneGap, c.Text, "no answer"
 		return s

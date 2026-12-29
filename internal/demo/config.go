@@ -230,6 +230,8 @@ func (c AppConfig) validate() error {
 
 // validate checks the config. calls says whether the caller sends requests
 // to the analytics API, which needs target_url and the integration token.
+// The sync job may leave out scheduler_key_env and evidence together: it
+// then signs and posts no receipt. A command that only signs needs both.
 func (c SyncConfig) validate(calls bool, keyErr error) error {
 	var p problems
 	if calls {
@@ -240,6 +242,12 @@ func (c SyncConfig) validate(calls bool, keyErr error) error {
 	}
 	p.ref("credential_ref", c.CredentialRef)
 	p.ref("dataset_scope", c.DatasetScope)
+	if calls && c.SchedulerKeyEnv == "" {
+		if c.Evidence != (Endpoint{}) {
+			p.add("evidence is set, but scheduler_key_env is not: without a key the sync job posts no receipt")
+		}
+		return p.err("config")
+	}
 	p.endpoint("evidence", c.Evidence)
 	switch {
 	case c.SchedulerKeyEnv == "":

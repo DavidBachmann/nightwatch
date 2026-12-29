@@ -20,8 +20,14 @@ const (
 )
 
 // CheckNoAnswer is the status of a scheduler check that got no usable
-// answer from the evidence service.
-const CheckNoAnswer = "no_answer"
+// answer from the evidence service. CheckNotConnected is the status of a
+// check whose definite answer was that no job source is connected: the
+// evidence service has no scheduler, so no signed job receipt can ever
+// account for a request.
+const (
+	CheckNoAnswer     = "no_answer"
+	CheckNotConnected = "not_connected"
+)
 
 // SchedulerCheck is Watchman's own check of a case: it sent the request refs
 // of the case's reads, as its own events list them, and the evidence
@@ -31,7 +37,7 @@ type SchedulerCheck struct {
 	Stage      CheckStage
 	CheckedAt  time.Time
 	EvidenceID string
-	// Status is ok, or CheckNoAnswer.
+	// Status is ok, CheckNoAnswer or CheckNotConnected.
 	Status   string
 	Coverage string
 	// Requests counts the case's distinct request refs, and Reads the reads
@@ -253,7 +259,12 @@ func checkSummary(c SchedulerCheck) string {
 	if !c.RuleWouldPage() {
 		rule = "a fixed rule would not page"
 	}
-	if c.Status != "ok" {
+	switch c.Status {
+	case "ok":
+	case CheckNotConnected:
+		return fmt.Sprintf("at %s, %s: no job history is connected, so approval of the %d case requests is unknown; %s",
+			c.Stage, c.EvidenceID, c.Requests, rule)
+	default:
 		return fmt.Sprintf("at %s, the check got no answer; %s", c.Stage, rule)
 	}
 	return fmt.Sprintf("at %s, %s: of %d case requests, %d have a response receipt and %d a signed job receipt, coverage %s; %s",

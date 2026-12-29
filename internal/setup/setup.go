@@ -84,6 +84,7 @@ type run struct {
 	org         string
 	orgs        []string
 	demo        bool
+	jobReceipts bool
 	email       string
 	from        string
 	expertModel string
@@ -308,6 +309,16 @@ func (r *run) answer(ctx context.Context) error {
 		if r.demo, err = r.p.Confirm(ctx, q, r.demo); err != nil {
 			return err
 		}
+	}
+	// Job receipts need a scheduler that signs them. Without the demo,
+	// nothing signs one, so the evidence service gets no scheduler unless
+	// the operator asks for it.
+	r.jobReceipts = r.demo
+	switch {
+	case o.JobReceipts != nil:
+		r.jobReceipts = *o.JobReceipts
+	case s.JobReceipts != nil:
+		r.jobReceipts = *s.JobReceipts
 	}
 
 	r.email = cmp.Or(o.Email, s.Email)
@@ -587,6 +598,10 @@ func (r *run) apply(ctx context.Context) error {
 	s.Org, s.Prefix, s.Email, s.From = r.org, r.n.prefix, r.email, r.from
 	demo := r.demo
 	s.Demo = &demo
+	if r.opts.JobReceipts != nil {
+		receipts := *r.opts.JobReceipts
+		s.JobReceipts = &receipts
+	}
 	s.InvestigatorSprite, s.NotifierSprite = r.n.investigator, r.n.notifier
 	s.ExpertModel, s.GuardModel = r.expertModel, r.guardModel
 	s.DoctorPassed, s.TestEmailReceipt = false, ""
@@ -658,10 +673,16 @@ func (r *run) nextSteps() {
 	r.say("    The token is in %s.", r.tokenPath)
 	r.say("  Use the nightwatch CLI with the same token, without printing it:")
 	r.say("    export NIGHTWATCH_TOKEN=\"$(cat %s)\"", shellQuote(r.tokenPath))
-	if r.demo {
+	switch {
+	case r.demo && r.jobReceipts:
 		r.say("  Run the demo, an attack and then an approved backfill:")
 		r.say("    NIGHTWATCH_APP_PREFIX=%s scripts/demo-attack.sh", r.n.prefix)
 		r.say("    NIGHTWATCH_APP_PREFIX=%s scripts/demo-control.sh", r.n.prefix)
+	case r.demo:
+		// The approved backfill needs a signed receipt, so it needs job
+		// receipts.
+		r.say("  Run the demo attack. No job history is connected, so Watchman pages at detection:")
+		r.say("    NIGHTWATCH_APP_PREFIX=%s scripts/demo-attack.sh", r.n.prefix)
 	}
 }
 

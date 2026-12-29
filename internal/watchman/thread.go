@@ -163,7 +163,10 @@ func buildThread(rec cases.CaseRecord, refused cases.Refusals, opts threadOption
 	}
 	if decided {
 		text := decisionText(rec, page, decidedAt)
-		if joined && opts.progress {
+		// The channel gets only the decision, so without a job source the
+		// decision itself says that approval is unknown.
+		noSource := check != nil && check.Status == cases.CheckNotConnected
+		if (joined && opts.progress || noSource) && !strings.Contains(text, checkText) {
 			text += " " + checkText
 		}
 		add("decision", ThreadDecision, decidedAt, text, &ThreadLink{Text: "View investigation " + caseID, Path: "/cases/" + caseID})
@@ -296,16 +299,21 @@ func investigatingText(name string, s *cases.JobSignal, noun string) string {
 
 // receiptCheck returns the first of Watchman's own scheduler checks that
 // got an answer, and what it found. The check is nil when none answered.
+// Without a job source, every request is observed and approval is
+// unknown, so the text gives no count of unexplained requests.
 func receiptCheck(rec cases.CaseRecord, noun string) (*cases.SchedulerCheck, string) {
 	var c *cases.SchedulerCheck
 	for _, k := range []*cases.SchedulerCheck{rec.DetectionCheck, rec.DecisionCheck} {
-		if k != nil && k.Status == statusOK {
+		if k != nil && (k.Status == statusOK || k.Status == cases.CheckNotConnected) {
 			c = k
 			break
 		}
 	}
 	if c == nil {
 		return nil, ""
+	}
+	if c.Status == cases.CheckNotConnected {
+		return c, report.ApprovalUnknown
 	}
 	members := max(c.Requests, c.Reads)
 	unexplained := members - c.Signed
@@ -365,6 +373,8 @@ func decisionText(rec cases.CaseRecord, page cases.Delivery, decidedAt time.Time
 		return text + " I recommend " + recommendations[shown.report.RecommendedAction.Type] + "."
 	case shown.triage != nil && triageLabels[shown.triage.Decision] != "":
 		return text + " " + triageLabels[shown.triage.Decision]
+	case page.TriageHold == cases.TriageReleased && page.TriageReason == cases.TriageNoJobSource:
+		return text + " " + report.ApprovalUnknown + " I paged at once, because no signed job receipt can arrive."
 	case page.TriageHold == cases.TriageReleased && cases.TriageText(page.TriageReason) != "":
 		return text + " " + cases.TriageText(page.TriageReason)
 	}

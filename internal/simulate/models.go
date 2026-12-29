@@ -104,6 +104,8 @@ func (s scripted) Complete(ctx context.Context, req model.Request) (model.Respon
 		return refuse("the investigator rejected the scripted report")
 	case s.activityPrompt == investigator.PromptExpertV6:
 		return c.nextV6Step(window)
+	case s.activityPrompt == investigator.PromptExpertV7:
+		return c.nextV7Step(window)
 	case len(c.calls) == 0:
 		return c.toolUse(
 			call{report.ToolIdentityHistory, struct{}{}},
@@ -229,7 +231,8 @@ func (c conversation) facts() report.Facts {
 		if a.tool == toolSubmitReport || json.Unmarshal(a.content, &r) != nil || r.EvidenceID == "" {
 			continue
 		}
-		it := report.EvidenceItem{EvidenceID: r.EvidenceID, Tool: a.tool, Status: r.Status, Coverage: r.Coverage, Data: r.Data}
+		it := report.EvidenceItem{EvidenceID: r.EvidenceID, Tool: a.tool, Status: r.Status, Coverage: r.Coverage,
+			ErrorCode: r.ErrorCode, Data: r.Data}
 		var w windowArgs
 		// A clamped window is not the window the tool used.
 		if json.Unmarshal(a.args, &w) == nil && !slices.Contains(r.Gaps, "window_clamped") {

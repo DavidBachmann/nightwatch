@@ -29,6 +29,8 @@ func runSetup(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&o.Email, "email", "", "address that receives the pages")
 	fs.StringVar(&o.From, "from", "", "sender of the pages, on a domain you own (default: "+setup.DefaultFrom+")")
 	demo := fs.Bool("demo", false, "deploy the demo app to try Nightwatch (default: the choice of the last run, or no)")
+	jobReceipts := fs.Bool("job-receipts", false, "connect the evidence service to a scheduler that signs job receipts; "+
+		"-job-receipts=false deploys without them (default: the choice of the last run, else yes with the demo and no without it)")
 	fs.StringVar(&o.InvestigatorSprite, "investigator-sprite", "", "investigator Sprite (default: <prefix>-investigator)")
 	fs.StringVar(&o.NotifierSprite, "notifier-sprite", "", "notifier Sprite (default: <prefix>-notifier)")
 	fs.StringVar(&o.ExpertModel, "expert-model", "", "OpenRouter model of the Expert (default: from deploy/investigator.example.json)")
@@ -51,6 +53,8 @@ func runSetup(args []string, stdout, stderr io.Writer) error {
 		switch f.Name {
 		case "demo":
 			o.Demo = demo
+		case "job-receipts":
+			o.JobReceipts = jobReceipts
 		case "sprites-token-actions":
 			o.TokenActions, err = setup.ParseTokenActions(*actions)
 		}

@@ -6,8 +6,11 @@
 // advisories from Watchman, and, in the demo only, synthetic identity and
 // deployment fixtures. Without fixtures_dir the identity and deployment
 // tools answer with the source_not_configured gap, and without a gateway the
-// link tools do. It answers bounded tool calls from the investigator, who
-// presents a case grant, and it serves a fuller operator projection to
+// link tools do. The scheduler is optional too. Without it, no job history
+// is connected: the scheduler routes refuse every post, and match_jobs and
+// the request check answer missing with job_source_not_connected. The
+// service answers bounded tool calls from the investigator, who presents a
+// case grant, and it serves a fuller operator projection to
 // Watchman. Before Watchman drops a page, it sends the request refs of the
 // case's reads to the request check, and the service counts which of exactly
 // those requests have a response receipt and a signed job receipt. The

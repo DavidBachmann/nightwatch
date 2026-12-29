@@ -49,6 +49,10 @@ type renderValues struct {
 	// demo points the evidence service at the synthetic identity and
 	// deployment fixtures. Without the demo it has no such source.
 	demo bool
+	// jobReceipts keeps the scheduler in the evidence config and the
+	// signing key in the sync job's config. Without it, no job history is
+	// connected and the sync job signs nothing.
+	jobReceipts bool
 }
 
 func (v renderValues) complete() bool {
@@ -117,12 +121,19 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 			} else {
 				delete(doc, "fixtures_dir")
 			}
+			if !v.jobReceipts {
+				delete(doc, "scheduler")
+			}
 		case "demo-app":
 			set(doc, n.watchmanURL(), "watchman", "url")
 			set(doc, n.evidenceURL(), "evidence", "url")
 		case "demo-sync":
 			set(doc, n.demoURL(), "target_url")
 			set(doc, n.evidenceURL(), "evidence", "url")
+			if !v.jobReceipts {
+				delete(doc, "evidence")
+				delete(doc, "scheduler_key_env")
+			}
 		case "investigator":
 			set(doc, n.evidenceURL(), "evidence_base_url")
 			set(doc, v.wake.ID, "wake_signing", "key_id")

@@ -471,7 +471,7 @@ func (r *run) configsStep() *step {
 
 func (r *run) renderValues() renderValues {
 	v := renderValues{names: r.n, wake: r.wake, email: r.email, from: r.from,
-		expertModel: r.expertModel, guardModel: r.guardModel, prices: r.prices, demo: r.demo}
+		expertModel: r.expertModel, guardModel: r.guardModel, prices: r.prices, demo: r.demo, jobReceipts: r.jobReceipts}
 	v.notifierURL = r.spriteInfo[r.n.notifier].URL
 	v.investigatorURL = r.spriteInfo[r.n.investigator].URL
 	return v

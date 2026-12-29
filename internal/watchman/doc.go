@@ -83,7 +83,12 @@
 // response receipt and a signed job receipt for every case request, in
 // every window of the case, and a drop resolves the case as explained. A
 // receipt counts when it arrives before the final check starts. At the
-// deadline the page goes out.
+// deadline the page goes out. When the request check answers that no job
+// source is connected, because the evidence service has no scheduler, no
+// receipt can ever arrive: the rule releases the page at once, the case
+// says that approval is unknown, and in agent mode the investigation
+// follows. A check without an answer keeps the hold, because Watchman
+// cannot know.
 //
 // In agent mode the investigator uses the hold. When the check at
 // detection explains every request, the rule drops the page and no

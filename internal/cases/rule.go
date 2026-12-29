@@ -89,11 +89,11 @@ func (s *Store) FinishRuleJob(ctx context.Context, c JobClaim, d PageDecision, c
 // SettleAtDetection applies the fixed rule's decision at detection in agent
 // mode, before the investigator wakes: a drop when Watchman's own check
 // accounts for every request, or a release at once for a case about one
-// read. A drop finishes the job, stores the check as the decision check and
-// resolves the incident as explained, so no investigator runs. A release,
-// and a drop that the store turns into a release for a counted baseline
-// window, keep the job pending for the investigation, which then updates
-// the case. It reports whether the page left the hold, and whether it was
+// read or when no job history is connected. A drop finishes the job,
+// stores the check as the decision check and resolves the incident as
+// explained, so no investigator runs. A release, and a drop that the store
+// turns into a release for a counted baseline window, keep the job pending
+// for the investigation, which then updates the case. It reports whether the page left the hold, and whether it was
 // dropped. A drop whose check saw an older incident version returns
 // ErrCaseChanged, and nothing is stored.
 func (s *Store) SettleAtDetection(ctx context.Context, c JobClaim, d PageDecision, check SchedulerCheck,
@@ -142,6 +142,8 @@ func ruleDecisionText(d PageDecision) string {
 		return "the fixed rule found every case request accounted for"
 	case d.Reason == TriageAccessCase:
 		return "the case is about one unexpected read, which the fixed rule never explains away"
+	case d.Reason == TriageNoJobSource:
+		return "no job history is connected, so the fixed rule pages without waiting for the deadline"
 	}
 	return "the fixed rule could not account for every case request before the deadline"
 }

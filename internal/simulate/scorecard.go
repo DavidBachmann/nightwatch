@@ -76,6 +76,13 @@ type ScenarioScore struct {
 	OptionalCalls     map[string]int `json:"optional_calls,omitempty"`
 	Fallbacks         int            `json:"fallbacks"`
 	ReportMeanSeconds float64        `json:"report_mean_seconds"`
+	// For a scenario without a job source: the runs whose first page left
+	// the hold at detection, the runs whose texts all say that approval is
+	// unknown, and the texts that call the reads above the usual
+	// unexplained or unapproved.
+	PagedAtDetection int `json:"paged_at_detection"`
+	ApprovalUnknown  int `json:"approval_unknown"`
+	ExcessClaims     int `json:"excess_claims"`
 }
 
 func newScorecard(cfg Config, runs []RunResult) Scorecard {
@@ -113,6 +120,9 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 			row.Paged += count01(r.Paged)
 			row.RulePagedAtDetection += count01(r.RuleAtDetection == watchmanPage)
 			row.ReportsBeforePage += count01(r.ReportBeforePage)
+			row.PagedAtDetection += count01(r.PagedAtDetection)
+			row.ApprovalUnknown += count01(r.ApprovalUnknown)
+			row.ExcessClaims += r.ExcessClaims
 			elapsed := r.PageSeconds
 			if r.Explained {
 				elapsed = r.ExplainedSeconds
@@ -201,6 +211,9 @@ func (s Scorecard) WriteTable(w io.Writer) error {
 		return err
 	}
 	if err := s.writeInvestigationTable(w); err != nil {
+		return err
+	}
+	if err := s.writeJobSourceTable(w); err != nil {
 		return err
 	}
 	if err := s.writeAccessTable(w); err != nil {

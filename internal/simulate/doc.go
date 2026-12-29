@@ -26,7 +26,10 @@
 // investigator, once to Watchman in rules-only mode. Three surge variants
 // change one fact of the attack: a release inside the minute, a deployment
 // history without the case service, and a scheduler that covers only half
-// the minute. In the attack, the control, late-receipt and the surge
+// the minute. The vendor scenarios run without a scheduler, so no job
+// history is connected: a burst of single-row reads on one key pages at
+// detection, with the investigator and in rules-only mode. In the attack,
+// the control, late-receipt and the surge
 // variants, a scripted provider plays the investigator's model by default:
 // it follows the expert recipe and writes its report from the tool results,
 // and no language model runs. Config.ActivityPrompt selects the recipe's

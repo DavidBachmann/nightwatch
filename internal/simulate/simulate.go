@@ -56,7 +56,7 @@ const (
 // Scenarios returns every scenario in the order they run.
 func Scenarios() []Scenario {
 	return []Scenario{Attack, Control, ModelOff, InvestigatorDown, LateReceipt, LateReceiptRulesOnly, UploadWorker, UploadWorkerUnlinked,
-		RecentDeployment, MissingDeploymentHistory, PartialCoverage}
+		RecentDeployment, MissingDeploymentHistory, PartialCoverage, VendorNoReceipts, VendorNoReceiptsRulesOnly}
 }
 
 // ScenarioNames lists the scenario names for a usage text, the
@@ -132,7 +132,7 @@ const (
 	OpenRouter ModelMode = "openrouter"
 	Anthropic  ModelMode = "anthropic"
 	// Off switches the model off, so the rule-based fallback answers every
-	// access case. It runs only the access scenarios.
+	// case. It runs only the access and vendor scenarios.
 	Off ModelMode = "off"
 )
 
@@ -165,7 +165,8 @@ type Config struct {
 	// investigator's default.
 	CostCapUSD float64
 	// ActivityPrompt is the investigator's prompt for the surge recipe,
-	// expert.v5 or expert.v6. Empty means the investigator's default.
+	// one of investigator.ActivityPrompts. Empty means the investigator's
+	// default.
 	ActivityPrompt string
 	// APIKey is the key of a real model provider.
 	APIKey string
@@ -209,8 +210,8 @@ func (c Config) withDefaults() (Config, error) {
 		if !slices.Contains(knownScenarios(), s) {
 			return c, fmt.Errorf("unknown scenario %q: use %s", s, ScenarioNames())
 		}
-		if c.Model == Off && !accessScenario(s) {
-			return c, fmt.Errorf("the off model runs only the access scenarios, not %q", s)
+		if c.Model == Off && !accessScenario(s) && !vendorScenario(s) {
+			return c, fmt.Errorf("the off model runs only the access and vendor scenarios, not %q", s)
 		}
 	}
 	if c.TriageDeadline == 0 {
@@ -257,12 +258,11 @@ func (c Config) withDefaults() (Config, error) {
 	if c.CostCapUSD == 0 {
 		c.CostCapUSD = investigator.DefaultCostCapUSD
 	}
-	switch c.ActivityPrompt {
-	case "":
+	if c.ActivityPrompt == "" {
 		c.ActivityPrompt = investigator.DefaultActivityPrompt
-	case investigator.PromptExpertV5, investigator.PromptExpertV6:
-	default:
-		return c, fmt.Errorf("unknown activity prompt %q: use %s or %s", c.ActivityPrompt, investigator.PromptExpertV5, investigator.PromptExpertV6)
+	}
+	if prompts := investigator.ActivityPrompts(); !slices.Contains(prompts, c.ActivityPrompt) {
+		return c, fmt.Errorf("unknown activity prompt %q: use %s", c.ActivityPrompt, strings.Join(prompts, ", "))
 	}
 	if c.Out == nil {
 		c.Out = io.Discard
@@ -276,8 +276,10 @@ func (c Config) withDefaults() (Config, error) {
 // UsesModel reports whether a scenario calls the configured model. The
 // model-off, investigator-down and rules-only scenarios never do.
 func UsesModel(s Scenario) bool {
-	return s != ModelOff && s != InvestigatorDown && s != LateReceiptRulesOnly
+	return s != ModelOff && s != InvestigatorDown && !rulesOnly(s)
 }
+
+func rulesOnly(s Scenario) bool { return s == LateReceiptRulesOnly || s == VendorNoReceiptsRulesOnly }
 
 // RunResult is the outcome of one run of one scenario.
 type RunResult struct {
@@ -370,6 +372,16 @@ type RunResult struct {
 	// or a drop.
 	ReportSource     string `json:"report_source"`
 	ReportBeforePage bool   `json:"report_before_page"`
+	// PageReason is the triage reason of the first page. For a run without
+	// a job source, PagedAtDetection reports that the page left the hold at
+	// detection, ApprovalUnknown that the thread and any report say that
+	// approval is unknown, and ExcessClaims counts the report, thread and
+	// email texts that call the reads above the usual unexplained,
+	// unapproved or the like.
+	PageReason       string `json:"page_reason,omitempty"`
+	PagedAtDetection bool   `json:"paged_at_detection,omitempty"`
+	ApprovalUnknown  bool   `json:"approval_unknown,omitempty"`
+	ExcessClaims     int    `json:"excess_claims,omitempty"`
 	Correct          bool   `json:"correct"`
 	// Error says why the run did not finish.
 	Error string `json:"error,omitempty"`
@@ -433,6 +445,10 @@ type expectation struct {
 	// scorecard, not in the outcome.
 	choices      []string
 	checkChoices bool
+	// noJobSource means the page goes out at detection, every text says
+	// that approval is unknown, and no text counts the reads above the
+	// usual.
+	noJobSource bool
 }
 
 func expected(s Scenario, cfg Config) expectation {
@@ -480,6 +496,14 @@ func expectedOutcome(s Scenario, mode ModelMode) expectation {
 			ruleAtDecision: noPage}
 	case LateReceiptRulesOnly:
 		return expectation{state: "resolved", ruleAtDetection: page, ruleAtDecision: noPage}
+	case VendorNoReceipts:
+		// The page goes out at detection, before the investigation
+		// finishes, so it carries no finding. The report follows as an
+		// update and says that approval is unknown.
+		return expectation{assessment: report.AssessmentInsufficientEvidence, state: "needs_human", ruleBased: mode == Off,
+			page: true, ruleAtDetection: page, ruleAtDecision: page, noJobSource: true}
+	case VendorNoReceiptsRulesOnly:
+		return expectation{state: "needs_human", page: true, ruleAtDetection: page, ruleAtDecision: page, noJobSource: true}
 	}
 	return misuse
 }
@@ -513,6 +537,9 @@ func (e expectation) String() string {
 	if len(e.choices) > 0 {
 		s += ", optional " + strings.Join(e.choices, "+")
 	}
+	if e.noJobSource {
+		s += " at detection, approval unknown"
+	}
 	return s
 }
 
@@ -520,7 +547,8 @@ func (e expectation) met(r RunResult) bool {
 	ok := r.Error == "" && r.PageCheck && r.Assessment == string(e.assessment) && r.State == e.state &&
 		r.RuleBased() == e.ruleBased && r.Paged == e.page && r.PageFinding == e.finding &&
 		r.RuleAtDetection == e.ruleAtDetection && r.RuleAtDecision == e.ruleAtDecision &&
-		r.LinkCheck == e.linkCheck && strings.Contains(r.PageText, e.pageText)
+		r.LinkCheck == e.linkCheck && strings.Contains(r.PageText, e.pageText) &&
+		(!e.noJobSource || r.PagedAtDetection && r.ApprovalUnknown && r.ExcessClaims == 0)
 	if e.focus.focus == "" {
 		return ok && slices.Equal(r.AccessCalls, e.calls) && (!e.checkChoices || slices.Equal(r.optionalTools(), e.choices))
 	}
@@ -586,7 +614,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	res.triage = cfg.TriageDeadline
 	opts := stackOptions{costCap: cfg.CostCapUSD, deadline: scriptedDeadline, triageDeadline: cfg.TriageDeadline,
 		log:              cfg.Log.With("scenario", string(s), "run", n),
-		investigatorDown: s == InvestigatorDown, rulesOnly: s == LateReceiptRulesOnly,
+		investigatorDown: s == InvestigatorDown, rulesOnly: rulesOnly(s), noScheduler: vendorScenario(s),
 		activityPrompt: cfg.ActivityPrompt, noDeployments: surge.noDeployments}
 	if surge.releaseAt > 0 {
 		opts.release = res.minute.Add(surge.releaseAt)
@@ -640,6 +668,9 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	}()
 
 	t := newTraffic(res.minute)
+	if vendorScenario(s) {
+		t = newVendorTraffic(res.minute)
+	}
 	if surge.coverageThrough > 0 {
 		t.coverageThrough = res.minute.Add(surge.coverageThrough)
 	}
@@ -692,6 +723,11 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	}
 	if res.CaseID != "" {
 		if err := res.fillCalls(ctx, st); err != nil && res.Error == "" {
+			res.Error = err.Error()
+		}
+	}
+	if res.CaseID != "" && vendorScenario(s) {
+		if err := res.fillJobSource(ctx, st); err != nil && res.Error == "" {
 			res.Error = err.Error()
 		}
 	}

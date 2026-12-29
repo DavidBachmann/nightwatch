@@ -71,6 +71,8 @@ type traffic struct {
 	// coverageThrough is how far the sync receipt says the scheduler has
 	// reported every approved job. Zero means up to the time of sending.
 	coverageThrough time.Time
+	// noJobSource sends no job receipt: the installation has no scheduler.
+	noJobSource bool
 }
 
 func newTraffic(minute time.Time) traffic {
@@ -138,13 +140,16 @@ type receiptJSON struct {
 	ObservedAt     time.Time `json:"observed_at"`
 	Outcome        string    `json:"outcome"`
 	RecordRefs     []string  `json:"record_refs"`
+	// RowCount must equal the length of RecordRefs when both are set.
+	RowCount *int `json:"row_count,omitempty"`
 }
 
 // send delivers the minute through the real HTTP APIs with the real tokens,
 // in the order that lets the case close at once: the advisory, the response
 // receipts and the scheduler receipts reach the evidence service before
 // the events reach Watchman. backfill adds a signed backfill receipt for
-// every crawl request, signed before the crawl began.
+// every crawl request, signed before the crawl began. Traffic without a
+// job source sends no scheduler receipt.
 func (st *stack) send(ctx context.Context, t traffic, backfill bool) error {
 	if _, err := demo.PostAdvisory(ctx, demo.AdvisoryOptions{EvidenceURL: st.evidenceURL, Token: st.secrets.evidenceWatchman}); err != nil {
 		return fmt.Errorf("load the advisory: %w", err)
@@ -163,7 +168,7 @@ func (st *stack) send(ctx context.Context, t traffic, backfill bool) error {
 			}
 			body.Receipts[i] = receiptJSON{
 				RequestRef: r.ref, CredentialRef: credentialRef, IntegrationRef: integrationRef,
-				RegionRef: r.region, ObservedAt: r.at, Outcome: ingest.OutcomeSuccess, RecordRefs: refs,
+				RegionRef: r.region, ObservedAt: r.at, Outcome: ingest.OutcomeSuccess, RecordRefs: refs, RowCount: &r.records,
 			}
 		}
 		if err := st.post(ctx, st.evidenceURL+"/v1/receipts", st.secrets.receipts, body); err != nil {
@@ -171,6 +176,32 @@ func (st *stack) send(ctx context.Context, t traffic, backfill bool) error {
 		}
 	}
 
+	if !t.noJobSource {
+		if err := st.sendJobReceipts(ctx, t, backfill); err != nil {
+			return err
+		}
+	}
+
+	events := struct {
+		Events []eventJSON `json:"events"`
+	}{make([]eventJSON, 0, len(all))}
+	for _, r := range all {
+		events.Events = append(events.Events, eventJSON{
+			Schema: ingest.SchemaVersion, Source: eventSource, EventID: "evt-" + rand.Text(),
+			ObservedAt: r.at.Format(time.RFC3339Nano), Service: service, Environment: environment,
+			Kind: ingest.KindReadCompleted, IntegrationRef: integrationRef, CredentialRef: credentialRef,
+			RequestRef: r.ref, RegionRef: r.region, Outcome: ingest.OutcomeSuccess,
+		})
+	}
+	if err := st.post(ctx, st.intakeURL+"/v1/events", st.secrets.accessAudit, events); err != nil {
+		return fmt.Errorf("send access events: %w", err)
+	}
+	return nil
+}
+
+// sendJobReceipts posts the sync job's signed receipt and, with backfill,
+// the backfill's receipt, signed before the crawl began.
+func (st *stack) sendJobReceipts(ctx context.Context, t traffic, backfill bool) error {
 	now := time.Now().UTC()
 	if backfill {
 		if err := st.postBackfill(ctx, t, t.minute.Add(-time.Minute)); err != nil {
@@ -187,21 +218,6 @@ func (st *stack) send(ctx context.Context, t traffic, backfill bool) error {
 		RequestRefs: refsOf(t.sync), CoverageThrough: through, SignedAt: now,
 	}, t.minute); err != nil {
 		return fmt.Errorf("send the sync receipt: %w", err)
-	}
-
-	events := struct {
-		Events []eventJSON `json:"events"`
-	}{make([]eventJSON, 0, len(all))}
-	for _, r := range all {
-		events.Events = append(events.Events, eventJSON{
-			Schema: ingest.SchemaVersion, Source: eventSource, EventID: "evt-" + rand.Text(),
-			ObservedAt: r.at.Format(time.RFC3339Nano), Service: service, Environment: environment,
-			Kind: ingest.KindReadCompleted, IntegrationRef: integrationRef, CredentialRef: credentialRef,
-			RequestRef: r.ref, RegionRef: r.region, Outcome: ingest.OutcomeSuccess,
-		})
-	}
-	if err := st.post(ctx, st.intakeURL+"/v1/events", st.secrets.accessAudit, events); err != nil {
-		return fmt.Errorf("send access events: %w", err)
 	}
 	return nil
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/feed"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
+	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
 // liveScript refreshes the live page from GET /live.json.
@@ -258,6 +259,9 @@ type LiveCheck struct {
 	Unexplained int       `json:"unexplained"`
 	Unchecked   int       `json:"unchecked"`
 	Text        string    `json:"text"`
+	// NotConnected marks a check whose answer was that no job source is
+	// connected. It holds no counts, because approval is unknown.
+	NotConnected bool `json:"not_connected,omitempty"`
 }
 
 // liveEvidence holds the last evidence read of the live view's case, so
@@ -812,6 +816,11 @@ func liveCheck(rec cases.CaseRecord) *LiveCheck {
 		return nil
 	}
 	lc := &LiveCheck{Stage: string(c.Stage), CheckedAt: c.CheckedAt}
+	if c.Status == cases.CheckNotConnected {
+		lc.NotConnected, lc.EvidenceID = true, c.EvidenceID
+		lc.Text = stage + ": " + report.ApprovalUnknown
+		return lc
+	}
 	if c.Status != statusOK {
 		lc.Text = stage + ", Watchman's check got no answer."
 		return lc

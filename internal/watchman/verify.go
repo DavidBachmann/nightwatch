@@ -97,7 +97,8 @@ func evidenceItems(rows []client.OperatorEvidence) []report.EvidenceItem {
 		if ownCheckRow(r) {
 			continue
 		}
-		it := report.EvidenceItem{EvidenceID: r.EvidenceID, Status: r.Status, Coverage: r.Coverage, Data: r.Strict}
+		it := report.EvidenceItem{EvidenceID: r.EvidenceID, Status: r.Status, Coverage: r.Coverage, ErrorCode: r.ErrorCode,
+			Data: r.Strict}
 		if r.Kind == evidenceKindTool {
 			it.Tool = r.Tool
 			it.WindowStart, it.WindowEnd = effectiveWindow(r.Request)
