@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -43,7 +44,8 @@ const (
 // app: it sends one booking a minute with that credential. A revoke of the
 // sync job's credential does not stop the bookings, and no receipt lists
 // them. With sign-in accounts, it also signs in about 14 times a minute as
-// those accounts and reads the account after each sign-in.
+// those accounts and reads the account after each sign-in. It signs in as
+// each rare sign-in account about once per rare_sign_in_interval.
 func RunSync(ctx context.Context, cfg SyncConfig, logger *slog.Logger) error {
 	return newSyncJob(cfg, systemWaiter{}, logger).run(ctx)
 }
@@ -88,21 +90,23 @@ func (j *syncJob) run(ctx context.Context) error {
 	case j.cfg.BookingToken == "":
 		j.log.Warn("sync job sends no bookings", "reason", "environment variable "+j.cfg.BookingTokenEnv+" is unset or empty")
 	}
-	for _, a := range j.cfg.SignInAccounts {
+	all := slices.Concat(j.cfg.SignInAccounts, j.cfg.RareSignInAccounts)
+	for _, a := range all {
 		if a.Password == "" {
 			j.log.Warn("sign-in account skipped", "reason", "environment variable "+a.PasswordEnv+" is unset or empty")
 		}
 	}
-	switch accounts := j.signInAccounts(); {
-	case len(j.cfg.SignInAccounts) == 0:
+	familiar, rare := usableAccounts(j.cfg.SignInAccounts), usableAccounts(j.cfg.RareSignInAccounts)
+	switch {
+	case len(all) == 0:
 		j.log.Info("sync job sends no sign-ins", "reason", "sign_in_accounts is not set")
-	case len(accounts) == 0:
+	case len(familiar)+len(rare) == 0:
 		j.log.Warn("sync job sends no sign-ins", "reason", "no sign-in account has a password")
 	default:
 		// The sign-in client stops when run returns, also on an error.
 		signInCtx, stopSignIns := context.WithCancel(ctx)
 		defer stopSignIns()
-		j.wg.Go(func() { j.signIns(signInCtx, accounts) })
+		j.wg.Go(func() { j.signIns(signInCtx, familiar, rare) })
 	}
 	var prev *syncMinute
 	for {

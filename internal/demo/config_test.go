@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func exampleEnv() map[string]string {
@@ -82,6 +83,19 @@ func TestExampleConfigsLoad(t *testing.T) {
 		if usernames[a.Username] != a.PasswordEnv || a.Password == "" {
 			t.Errorf("sign-in account %s does not match an app account", a.Username)
 		}
+	}
+	// The rare accounts are every other account, so each account has
+	// earlier sessions that only read it.
+	for _, a := range sync.RareSignInAccounts {
+		if usernames[a.Username] != a.PasswordEnv || a.Password == "" {
+			t.Errorf("rare sign-in account %s does not match an app account", a.Username)
+		}
+	}
+	if n := len(sync.SignInAccounts) + len(sync.RareSignInAccounts); n != len(app.Accounts) {
+		t.Errorf("the sign-in client knows %d accounts, want all %d", n, len(app.Accounts))
+	}
+	if time.Duration(sync.RareSignInInterval) != defaultRareSignInInterval {
+		t.Errorf("rare_sign_in_interval = %s, want %s", time.Duration(sync.RareSignInInterval), defaultRareSignInInterval)
 	}
 }
 
@@ -175,6 +189,28 @@ func TestAccountConfigProblems(t *testing.T) {
 	for _, want := range []string{"sign_in_accounts[1].username is also the username of sign_in_accounts[0]", "sign_in_accounts[1].password_env is required"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("sync error does not mention %q:\n%v", want, err)
+		}
+	}
+
+	// An account is familiar or rare, and the interval stays within its
+	// bounds.
+	for _, tt := range []struct{ interval, want string }{
+		{`"30s"`, "rare_sign_in_interval must be between 1m0s and 24h0m0s"},
+		{`"25h"`, "rare_sign_in_interval must be between 1m0s and 24h0m0s"},
+		{`25`, "duration must be a string"},
+	} {
+		if err := os.WriteFile(syncPath, []byte(`{"target_url": "https://demo.fly.dev", "token_env": "T", "credential_ref": "cred-17",
+			"dataset_scope": "analytics.records", "sign_in_accounts": [{"username": "demo-user-01", "password_env": "P1"}],
+			"rare_sign_in_accounts": [{"username": "demo-user-02", "password_env": "P2"}, {"username": "demo-user-01", "password_env": "P1"}],
+			"rare_sign_in_interval": `+tt.interval+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err = loadSyncConfig(syncPath, getenv(map[string]string{"T": "t", "P1": "secret-one"}), true)
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("interval %s: sync error does not mention %q:\n%v", tt.interval, tt.want, err)
+		}
+		if tt.interval != `25` && err != nil && !strings.Contains(err.Error(), "rare_sign_in_accounts[1].username is also the username of sign_in_accounts[0]") {
+			t.Errorf("sync error does not name the account that is familiar and rare:\n%v", err)
 		}
 	}
 }

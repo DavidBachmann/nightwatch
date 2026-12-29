@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/DavidBachmann/nightwatch/internal/model"
 )
@@ -27,6 +28,16 @@ var configRoles = []struct {
 	{"investigator", "deploy/investigator.example.json"},
 	{"notifier", "deploy/notifier.example.json"},
 	{"responder", "deploy/responder.example.json"},
+}
+
+// exampleOf returns the example config of a role.
+func exampleOf(role string) string {
+	for _, c := range configRoles {
+		if c.role == role {
+			return c.example
+		}
+	}
+	return ""
 }
 
 // imageRoles are the configs that the Dockerfile copies into the image.
@@ -101,99 +112,10 @@ var examplePattern = regexp.MustCompile(`\.example([^A-Za-z0-9]|$)`)
 // lacks it; every other key of the copy stays as written.
 func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 	out := map[string][]byte{}
-	n := v.names
 	for _, c := range configRoles {
-		doc, path, err := baseConfig(repo, c.role, c.example)
+		doc, path, err := renderDoc(repo, c.role, c.example, v)
 		if err != nil {
 			return nil, err
-		}
-		example, err := readConfig(filepath.Join(repo, c.example))
-		if err != nil {
-			return nil, err
-		}
-		switch c.role {
-		case "watchman":
-			set(doc, "/data/nightwatch.db", "database_path")
-			set(doc, v.notifierURL, "notifier", "url")
-			set(doc, caseLinkBase, "notifier", "case_link_base")
-			set(doc, v.investigatorURL, "investigator", "url")
-			set(doc, n.notifier, "notifier", "sprite")
-			set(doc, n.investigator, "investigator", "sprite")
-			set(doc, n.evidenceURL(), "evidence", "url")
-			set(doc, v.wake.ID, "wake_signing", "key_id")
-			renderContainment(doc, example, v)
-			// The demo app runs in the setup region. An operator's explicit
-			// regions, even an empty list, stay as written.
-			if baselines, ok := doc["baselines"].([]any); ok {
-				for _, b := range baselines {
-					if m, ok := b.(map[string]any); ok {
-						if _, has := m["expected_regions"]; !has {
-							m["expected_regions"] = []any{"fly-" + region}
-						}
-					}
-				}
-			}
-		case "evidence":
-			set(doc, "/data/evidence.db", "database_path")
-			if v.demo {
-				set(doc, "/etc/nightwatch/fixtures/evidence", "fixtures_dir")
-			} else {
-				delete(doc, "fixtures_dir")
-			}
-			if !v.jobReceipts {
-				delete(doc, "scheduler")
-			}
-		case "demo-app":
-			set(doc, n.watchmanURL(), "watchman", "url")
-			set(doc, n.evidenceURL(), "evidence", "url")
-			addBookingCredential(doc, example)
-			if n.containment {
-				addMissing(doc, example, "admin")
-				set(doc, n.app("demo"), "admin", "app")
-				set(doc, v.wake.ID, "admin", "wake_signing", "key_id")
-				set(doc, v.wake.PublicKey, "admin", "wake_signing", "public_key")
-			} else {
-				delete(doc, "admin")
-			}
-		case "demo-sync":
-			set(doc, n.demoURL(), "target_url")
-			set(doc, n.evidenceURL(), "evidence", "url")
-			addMissing(doc, example, "booking_token_env")
-			if !v.jobReceipts {
-				delete(doc, "evidence")
-				delete(doc, "scheduler_key_env")
-			}
-		case "investigator":
-			set(doc, n.evidenceURL(), "evidence_base_url")
-			set(doc, v.wake.ID, "wake_signing", "key_id")
-			set(doc, v.wake.PublicKey, "wake_signing", "public_key")
-			set(doc, v.expertModel, "model", "expert_model")
-			set(doc, v.guardModel, "model", "guard_model")
-			if v.prices != nil {
-				prices := map[string]any{}
-				for id, p := range v.prices {
-					prices[id] = map[string]any{"input_per_mtok": p.InputPerMTok, "output_per_mtok": p.OutputPerMTok}
-				}
-				set(doc, prices, "model", "prices")
-			}
-		case "notifier":
-			set(doc, caseLinkBase, "case_link_base")
-			set(doc, v.wake.ID, "wake_signing", "key_id")
-			set(doc, v.wake.PublicKey, "wake_signing", "public_key")
-			if _, ok := doc["resend"].(map[string]any); !ok {
-				return nil, fmt.Errorf("%s has no resend section, but Nightwatch pages by email through Resend", path)
-			}
-			set(doc, v.from, "resend", "from")
-			set(doc, []any{v.email}, "resend", "to")
-		case "responder":
-			set(doc, v.wake.ID, "wake_signing", "key_id")
-			set(doc, v.wake.PublicKey, "wake_signing", "public_key")
-			if apps, ok := doc["apps"].([]any); ok && len(apps) > 0 {
-				if a, ok := apps[0].(map[string]any); ok {
-					set(a, n.app("demo"), "app")
-					set(a, n.adminURL(), "admin_url")
-				}
-			}
 		}
 		var b bytes.Buffer
 		enc := json.NewEncoder(&b)
@@ -212,6 +134,112 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 		out[c.role] = b.Bytes()
 	}
 	return out, nil
+}
+
+// renderDoc renders the config of one role in memory and returns it with
+// the path of its base.
+func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, string, error) {
+	n := v.names
+	doc, path, err := baseConfig(repo, role, examplePath)
+	if err != nil {
+		return nil, "", err
+	}
+	example, err := readConfig(filepath.Join(repo, examplePath))
+	if err != nil {
+		return nil, "", err
+	}
+	switch role {
+	case "watchman":
+		set(doc, "/data/nightwatch.db", "database_path")
+		set(doc, v.notifierURL, "notifier", "url")
+		set(doc, caseLinkBase, "notifier", "case_link_base")
+		set(doc, v.investigatorURL, "investigator", "url")
+		set(doc, n.notifier, "notifier", "sprite")
+		set(doc, n.investigator, "investigator", "sprite")
+		set(doc, n.evidenceURL(), "evidence", "url")
+		set(doc, v.wake.ID, "wake_signing", "key_id")
+		renderContainment(doc, example, v)
+		if v.demo {
+			if err := addDemoSignIn(doc, n.app("demo")); err != nil {
+				return nil, "", err
+			}
+		}
+		// The demo app runs in the setup region. An operator's explicit
+		// regions, even an empty list, stay as written.
+		if baselines, ok := doc["baselines"].([]any); ok {
+			for _, b := range baselines {
+				if m, ok := b.(map[string]any); ok {
+					if _, has := m["expected_regions"]; !has {
+						m["expected_regions"] = []any{"fly-" + region}
+					}
+				}
+			}
+		}
+	case "evidence":
+		set(doc, "/data/evidence.db", "database_path")
+		if v.demo {
+			set(doc, "/etc/nightwatch/fixtures/evidence", "fixtures_dir")
+		} else {
+			delete(doc, "fixtures_dir")
+		}
+		if !v.jobReceipts {
+			delete(doc, "scheduler")
+		}
+	case "demo-app":
+		set(doc, n.watchmanURL(), "watchman", "url")
+		set(doc, n.evidenceURL(), "evidence", "url")
+		addBookingCredential(doc, example)
+		addMissing(doc, example, "accounts")
+		if n.containment {
+			addMissing(doc, example, "admin")
+			set(doc, n.app("demo"), "admin", "app")
+			set(doc, v.wake.ID, "admin", "wake_signing", "key_id")
+			set(doc, v.wake.PublicKey, "admin", "wake_signing", "public_key")
+		} else {
+			delete(doc, "admin")
+		}
+	case "demo-sync":
+		set(doc, n.demoURL(), "target_url")
+		set(doc, n.evidenceURL(), "evidence", "url")
+		addMissing(doc, example, "booking_token_env")
+		addSignInClient(doc, example)
+		if !v.jobReceipts {
+			delete(doc, "evidence")
+			delete(doc, "scheduler_key_env")
+		}
+	case "investigator":
+		set(doc, n.evidenceURL(), "evidence_base_url")
+		set(doc, v.wake.ID, "wake_signing", "key_id")
+		set(doc, v.wake.PublicKey, "wake_signing", "public_key")
+		set(doc, v.expertModel, "model", "expert_model")
+		set(doc, v.guardModel, "model", "guard_model")
+		if v.prices != nil {
+			prices := map[string]any{}
+			for id, p := range v.prices {
+				prices[id] = map[string]any{"input_per_mtok": p.InputPerMTok, "output_per_mtok": p.OutputPerMTok}
+			}
+			set(doc, prices, "model", "prices")
+		}
+	case "notifier":
+		set(doc, caseLinkBase, "case_link_base")
+		set(doc, v.wake.ID, "wake_signing", "key_id")
+		set(doc, v.wake.PublicKey, "wake_signing", "public_key")
+		if _, ok := doc["resend"].(map[string]any); !ok {
+			return nil, "", fmt.Errorf("%s has no resend section, but Nightwatch pages by email through Resend", path)
+		}
+		set(doc, v.from, "resend", "from")
+		set(doc, []any{v.email}, "resend", "to")
+	case "responder":
+		set(doc, v.wake.ID, "wake_signing", "key_id")
+		set(doc, v.wake.PublicKey, "wake_signing", "public_key")
+		if apps, ok := doc["apps"].([]any); ok && len(apps) > 0 {
+			if a, ok := apps[0].(map[string]any); ok {
+				set(a, n.app("demo"), "app")
+				set(a, n.adminURL(), "admin_url")
+			}
+		}
+	}
+	return doc, path, nil
 }
 
 // renderContainment fills Watchman's containment section for the demo app,
@@ -284,6 +312,126 @@ func addBookingCredential(doc, example map[string]any) {
 		return
 	}
 	doc["credentials"] = append(creds, booking)
+}
+
+// signInClientKeys are the sync config's keys of the sign-in client.
+var signInClientKeys = []string{"sign_in_accounts", "rare_sign_in_accounts", "rare_sign_in_interval"}
+
+// addSignInClient adds the example's sign-in client to an operator's copy
+// of the sync config that has none of its keys. A copy with one of them
+// keeps the client as written.
+func addSignInClient(doc, example map[string]any) {
+	for _, k := range signInClientKeys {
+		if _, ok := doc[k]; ok {
+			return
+		}
+	}
+	for _, k := range signInClientKeys {
+		addMissing(doc, example, k)
+	}
+}
+
+// The demo app's sign-in operation, the start of its session refs, and
+// the routes of a sign-in and of the session after it.
+const (
+	demoSignInOperation = "POST /auth/login"
+	demoSessionPrefix   = "sess-"
+)
+
+var demoSignInRoutes = []string{"/auth/login", "/v1/account", "/v1/customers/export"}
+
+// addDemoSignIn lets the paired feed of the demo app see sign-ins. A feed
+// without a sign_in section gets the demo's, and its allowed_routes gain
+// the sign-in routes that they lack. The feed keeps its mapping, so
+// Watchman extends the pairing, and the routes that it had keep their
+// earlier windows. A feed without allowed_routes takes the routes of its
+// mapping, which lives on the Watchman Machine. Setup cannot add routes
+// to it, so it stops, unless the operator gave the feed a sign_in section.
+func addDemoSignIn(doc map[string]any, app string) error {
+	feeds, _ := doc["feeds"].([]any)
+	for _, f := range feeds {
+		feed, ok := f.(map[string]any)
+		if !ok || feed["fly_app"] != app {
+			continue
+		}
+		_, hasSignIn := feed["sign_in"]
+		routes, _ := feed["allowed_routes"].([]any)
+		if len(routes) == 0 {
+			if hasSignIn {
+				return nil
+			}
+			return fmt.Errorf("the feed %v of %s takes the routes of its mapping, so setup cannot add the sign-in routes %s.\n"+
+				"Add them to the mapping with nightwatch investigate, copy the new mapping to the Watchman Machine, and pair the\n"+
+				"feed again with -routes that name every route (see \"Pair a live feed\" in docs/deploy.md). Then run setup again.\n"+
+				"To keep the feed as it is, give it a sign_in section in deploy/watchman.json",
+				feed["name"], app, strings.Join(demoSignInRoutes, ", "))
+		}
+		for _, r := range demoSignInRoutes {
+			if !slices.Contains(routes, any(r)) {
+				routes = append(routes, r)
+			}
+		}
+		feed["allowed_routes"] = routes
+		if !hasSignIn {
+			feed["sign_in"] = map[string]any{"operation": demoSignInOperation, "session_prefix": demoSessionPrefix}
+		}
+		return nil
+	}
+	return nil
+}
+
+// feedEntry is the part of a Watchman feed that setup reads back.
+type feedEntry struct {
+	Name          string          `json:"name"`
+	FlyApp        string          `json:"fly_app"`
+	AllowedRoutes []string        `json:"allowed_routes"`
+	SignIn        json.RawMessage `json:"sign_in"`
+}
+
+// feedOf returns the feed of app in a rendered Watchman config.
+func feedOf(watchman []byte, app string) (feedEntry, bool) {
+	var doc struct {
+		Feeds []feedEntry `json:"feeds"`
+	}
+	if json.Unmarshal(watchman, &doc) != nil {
+		return feedEntry{}, false
+	}
+	i := slices.IndexFunc(doc.Feeds, func(f feedEntry) bool { return f.FlyApp == app })
+	if i < 0 {
+		return feedEntry{}, false
+	}
+	return doc.Feeds[i], true
+}
+
+// demoFeedNote says what a render adds to the feed of the demo app, by
+// comparing the rendered Watchman config with the one on disk. It returns
+// "" when the render adds nothing.
+func demoFeedNote(disk, rendered []byte, app string) string {
+	f, ok := feedOf(rendered, app)
+	if !ok {
+		return ""
+	}
+	old, _ := feedOf(disk, app)
+	var routes, adds []string
+	for _, r := range demoSignInRoutes {
+		if slices.Contains(f.AllowedRoutes, r) && !slices.Contains(old.AllowedRoutes, r) {
+			routes = append(routes, r)
+		}
+	}
+	if len(routes) > 0 {
+		adds = append(adds, "the routes "+strings.Join(routes, ", "))
+	}
+	if len(f.SignIn) > 0 && len(old.SignIn) == 0 {
+		adds = append(adds, "a sign_in section")
+	}
+	if len(adds) == 0 {
+		return ""
+	}
+	note := fmt.Sprintf("the feed %s gets %s", f.Name, strings.Join(adds, " and "))
+	if len(routes) > 0 {
+		note += "; if its mapping lists allowed_routes, they must hold these routes, or Watchman refuses its config"
+	}
+	return note
 }
 
 // set replaces the value at path, but only where the document has that

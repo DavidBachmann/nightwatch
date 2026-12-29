@@ -272,7 +272,7 @@ func TestRenderWithoutContainment(t *testing.T) {
 	v.names.containment, v.names.responder, v.responderURL = true, "acme-responder", "https://acme-responder-x.sprites.app"
 	repo := testRepo(t)
 	base := readExample(t, repo)
-	base["feeds"] = []any{map[string]any{"name": "nw-demo", "fly_app": "acme-demo"}}
+	base["feeds"] = []any{map[string]any{"name": "nw-demo", "fly_app": "acme-demo", "allowed_routes": []any{"/v1/records"}}}
 	b, _ := json.Marshal(base)
 	writeFile(t, repo+"/deploy/watchman.json", b)
 	if out, err = renderConfigs(repo, v); err != nil {

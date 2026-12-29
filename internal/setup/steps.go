@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"slices"
@@ -157,11 +158,18 @@ func (r *run) volumeStep(app, volume string) *step {
 }
 
 // secretsPlan says what the secrets step does: stage a whole new set, add
-// only the operator token or the booking token, or nothing.
+// only the operator token, the booking token or the account passwords that
+// an app lacks, or nothing.
 type secretsPlan struct {
-	all      bool
-	operator bool
-	booking  bool
+	all       bool
+	operator  bool
+	booking   bool
+	passwords []demoPassword
+}
+
+// stagesPasswordTo reports whether the plan stages a password for app.
+func (p secretsPlan) stagesPasswordTo(app string) bool {
+	return slices.ContainsFunc(p.passwords, func(d demoPassword) bool { return slices.Contains(d.apps, app) })
 }
 
 func (r *run) secretsStep() *step {
@@ -177,6 +185,17 @@ func (r *run) checkSecrets(ctx context.Context) (Status, string) {
 	if r.fresh, err = newSecretSet(r.n.prefix); err != nil {
 		return Stop, err.Error()
 	}
+	// The account passwords come from the demo configs, not from the
+	// generator, so the demo app and the sync job read the same ones.
+	r.passwords = nil
+	if r.demo {
+		if r.passwords, err = demoPasswords(r.opts.Repo, r.renderValues(), r.fresh); err != nil {
+			return Stop, err.Error()
+		}
+		for _, p := range r.passwords {
+			r.fresh.add(p.name, rand.Text(), p.apps...)
+		}
+	}
 	present, missing := 0, map[string][]string{}
 	for _, role := range appRoles(r.demo) {
 		app := r.n.app(role)
@@ -189,7 +208,8 @@ func (r *run) checkSecrets(ctx context.Context) (Status, string) {
 		r.secretNames[app] = have
 		for _, name := range r.fresh.names[app] {
 			switch {
-			case name == envOperatorToken, name == envBookingToken:
+			case name == envOperatorToken, name == envBookingToken,
+				slices.ContainsFunc(r.passwords, func(p demoPassword) bool { return p.name == name }):
 			case slices.Contains(have, name):
 				present++
 			default:
@@ -247,6 +267,9 @@ func (r *run) checkSecrets(ctx context.Context) (Status, string) {
 		r.secrets.booking = true
 		changes = append(changes, change)
 	}
+	if change := r.checkPasswords(); change != "" {
+		changes = append(changes, change)
+	}
 	if len(changes) == 0 {
 		return Exists, ""
 	}
@@ -279,6 +302,34 @@ func (r *run) checkBookingToken() string {
 // bookingApps are the apps that hold the booking token: the demo app, which
 // accepts it, and the sync job, which books with it.
 func (r *run) bookingApps() []string { return []string{r.n.app("demo"), r.n.app("demo-sync")} }
+
+// checkPasswords plans the demo account passwords that an app lacks, and
+// says how setup adds them, or returns "" when every app has the passwords
+// that it reads. Fly shows no secret values, so a password that one app
+// lacks gets a new value on every app that reads it.
+func (r *run) checkPasswords() string {
+	r.secrets.passwords = nil
+	names := map[string][]string{}
+	for _, p := range r.passwords {
+		if slices.ContainsFunc(p.apps, func(app string) bool { return !slices.Contains(r.secretNames[app], p.name) }) {
+			r.secrets.passwords = append(r.secrets.passwords, p)
+			for _, app := range p.apps {
+				names[app] = append(names[app], p.name)
+			}
+		}
+	}
+	demo, sync := r.n.app("demo"), r.n.app("demo-sync")
+	switch {
+	case len(r.secrets.passwords) == 0:
+		return ""
+	case slices.Equal(names[demo], names[sync]):
+		return fmt.Sprintf("add new account passwords %s to %s and %s", strings.Join(names[demo], ", "), demo, sync)
+	case len(names[sync]) == 0:
+		return fmt.Sprintf("add new account passwords %s to %s", strings.Join(names[demo], ", "), demo)
+	}
+	return fmt.Sprintf("add new account passwords %s to %s, and %s to %s",
+		strings.Join(names[demo], ", "), demo, strings.Join(names[sync], ", "), sync)
+}
 
 func plural(n int, word string) string {
 	if n == 1 {
@@ -330,6 +381,11 @@ func (r *run) applySecrets(ctx context.Context) error {
 	}
 	if r.secrets.booking {
 		if err := r.stageBookingToken(ctx); err != nil {
+			return err
+		}
+	}
+	if len(r.secrets.passwords) > 0 {
+		if err := r.stagePasswords(ctx); err != nil {
 			return err
 		}
 	}
@@ -396,6 +452,46 @@ func (r *run) stageBookingToken(ctx context.Context) error {
 			return err
 		}
 		r.say("staged %s for %s", envBookingToken, app)
+	}
+	return nil
+}
+
+// stagePasswords stages the planned passwords with one import for each
+// app that reads one of them. A run that stops between the two imports
+// leaves an app without a password, and the next run gives that password
+// a new value on both apps.
+func (r *run) stagePasswords(ctx context.Context) error {
+	blocks, counts := map[string][]byte{}, map[string]int{}
+	defer func() {
+		for _, b := range blocks {
+			clear(b)
+		}
+	}()
+	for _, p := range r.secrets.passwords {
+		value := r.fresh.value(p.apps[0], p.name)
+		if value == "" {
+			return fmt.Errorf("the generated secrets hold no %s", p.name)
+		}
+		for _, app := range p.apps {
+			blocks[app] = fmt.Appendf(blocks[app], "%s=%s\n", p.name, value)
+			counts[app]++
+		}
+	}
+	var apps []string
+	for _, app := range []string{r.n.app("demo"), r.n.app("demo-sync")} {
+		if counts[app] > 0 {
+			apps = append(apps, app)
+			delete(r.state.Deployed, app)
+		}
+	}
+	if err := r.saveState(); err != nil {
+		return err
+	}
+	for _, app := range apps {
+		if err := r.deps.Fly.ImportSecrets(ctx, app, blocks[app]); err != nil {
+			return err
+		}
+		r.say("staged %s for %s", plural(counts[app], "account password"), app)
 	}
 	return nil
 }
@@ -545,6 +641,7 @@ func (r *run) configsStep() *step {
 			}
 			r.rendered = rendered
 			var created, changed []string
+			var note string
 			for _, c := range configRoles {
 				disk, err := readOptional(configPath(r.opts.Repo, c.role))
 				if err != nil {
@@ -556,12 +653,15 @@ func (r *run) configsStep() *step {
 				case string(disk) != string(rendered[c.role]):
 					changed = append(changed, c.role+".json")
 				}
+				if c.role == "watchman" && r.demo {
+					note = demoFeedNote(disk, rendered[c.role], r.n.app("demo"))
+				}
 			}
 			switch {
 			case len(created) == len(configRoles):
-				return Create, fmt.Sprintf("render all %d from the examples, with no secrets in them", len(configRoles))
+				return Create, joinLines(fmt.Sprintf("render all %d from the examples, with no secrets in them", len(configRoles)), note)
 			case len(created)+len(changed) > 0:
-				return Change, "render " + strings.Join(append(created, changed...), ", ")
+				return Change, joinLines("render "+strings.Join(append(created, changed...), ", "), note)
 			case !v.complete():
 				return Change, "render again with the values that the steps above create"
 			}
@@ -569,6 +669,11 @@ func (r *run) configsStep() *step {
 		},
 		apply: r.applyConfigs,
 	}
+}
+
+// joinLines joins the lines that are not empty.
+func joinLines(lines ...string) string {
+	return strings.Join(slices.DeleteFunc(lines, func(l string) bool { return l == "" }), "\n")
 }
 
 func (r *run) renderValues() renderValues {

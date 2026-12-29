@@ -99,7 +99,8 @@ func (r *run) stagesSecretsTo(app string) bool {
 		switch {
 		case r.secrets.all,
 			r.secrets.operator && app == r.n.watchman(),
-			r.secrets.booking && slices.Contains(r.bookingApps(), app):
+			r.secrets.booking && slices.Contains(r.bookingApps(), app),
+			r.secrets.stagesPasswordTo(app):
 			return true
 		}
 	}

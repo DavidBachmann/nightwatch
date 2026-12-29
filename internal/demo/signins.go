@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 )
@@ -20,12 +21,23 @@ const (
 	signInSlot       = time.Minute / signInsPerMinute
 )
 
-// signInAttempt is one planned sign-in. account indexes the accounts that
-// have a password. reads is the number of account reads after a successful
-// sign-in.
+// The rare sign-ins. Each rare account signs in once per interval, at its
+// own place in the interval, moved by up to a tenth of the interval either
+// way. So two sign-ins of one account are 80 to 120 percent of the interval
+// apart: 20 to 30 minutes by default.
+const (
+	defaultRareSignInInterval = 25 * time.Minute
+	minRareSignInInterval     = time.Minute
+	maxRareSignInInterval     = 24 * time.Hour
+)
+
+// signInAttempt is one planned sign-in. account indexes the familiar or,
+// with rare, the rare accounts that have a password. reads is the number
+// of account reads after a successful sign-in.
 type signInAttempt struct {
 	at            time.Time
 	account       int
+	rare          bool
 	wrongPassword bool
 	reads         int
 }
@@ -34,6 +46,9 @@ type signInAttempt struct {
 // for accounts accounts in turn. It spreads the attempts with mix, as
 // recordAt spreads record times, so the plan needs no random source.
 func signInPlan(minute time.Time, accounts int) []signInAttempt {
+	if accounts == 0 {
+		return nil
+	}
 	m := uint64(minute.Unix() / 60)
 	wrong := int(mix(^m) % signInsPerMinute)
 	out := make([]signInAttempt, signInsPerMinute)
@@ -50,10 +65,37 @@ func signInPlan(minute time.Time, accounts int) []signInAttempt {
 	return out
 }
 
-// signInAccounts returns the sign-in accounts that have a password.
-func (j *syncJob) signInAccounts() []SignInAccount {
+// rareSignInPlan returns the rare attempts in the minute that starts at
+// minute, for accounts rare accounts, in time order. Rare account k signs
+// in once in each interval n, near the Unix time n*interval plus k
+// intervals divided by accounts, so the accounts take turns. Like
+// signInPlan, it needs no state and no random source.
+func rareSignInPlan(minute time.Time, accounts int, interval time.Duration) []signInAttempt {
+	iv, start := int64(interval), minute.UnixNano()
+	end := start + int64(time.Minute)
+	var out []signInAttempt
+	for k := range accounts {
+		base := int64(k) * iv / int64(accounts)
+		// The attempt of interval n lies within a tenth of an interval of
+		// n*iv + base, and an interval is at least a minute long, so only
+		// the intervals from n0 to n0+2 can place one in this minute.
+		n0 := (start - base) / iv
+		for n := n0; n <= n0+2; n++ {
+			shift := int64(mix(mix(uint64(n))^uint64(k))%uint64(iv/5)) - iv/10
+			at := n*iv + base + shift
+			if at >= start && at < end {
+				out = append(out, signInAttempt{at: time.Unix(0, at).UTC(), account: k, rare: true, reads: 1})
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b signInAttempt) int { return a.at.Compare(b.at) })
+	return out
+}
+
+// usableAccounts returns the accounts that have a password.
+func usableAccounts(accounts []SignInAccount) []SignInAccount {
 	var out []SignInAccount
-	for _, a := range j.cfg.SignInAccounts {
+	for _, a := range accounts {
 		if a.Password != "" {
 			out = append(out, a)
 		}
@@ -61,15 +103,32 @@ func (j *syncJob) signInAccounts() []SignInAccount {
 	return out
 }
 
-// signIns runs the sign-in client until ctx ends.
-func (j *syncJob) signIns(ctx context.Context, accounts []SignInAccount) {
+func (j *syncJob) rareInterval() time.Duration {
+	if j.cfg.RareSignInInterval == 0 {
+		return defaultRareSignInInterval
+	}
+	return time.Duration(j.cfg.RareSignInInterval)
+}
+
+// signIns runs the sign-in client until ctx ends. Each minute holds the
+// familiar plan and the rare attempts that fall into it.
+func (j *syncJob) signIns(ctx context.Context, familiar, rare []SignInAccount) {
 	minute := j.wait.Now().UTC().Truncate(time.Minute).Add(time.Minute)
 	for {
-		for _, at := range signInPlan(minute, len(accounts)) {
+		plan := signInPlan(minute, len(familiar))
+		if len(rare) > 0 {
+			plan = append(plan, rareSignInPlan(minute, len(rare), j.rareInterval())...)
+			slices.SortStableFunc(plan, func(a, b signInAttempt) int { return a.at.Compare(b.at) })
+		}
+		for _, at := range plan {
 			if err := j.wait.SleepUntil(ctx, at.at); err != nil {
 				return
 			}
-			j.wg.Go(func() { j.signIn(ctx, accounts[at.account], at) })
+			acct := familiar
+			if at.rare {
+				acct = rare
+			}
+			j.wg.Go(func() { j.signIn(ctx, acct[at.account], at) })
 		}
 		minute = minute.Add(time.Minute)
 	}
@@ -92,7 +151,7 @@ func (j *syncJob) signIn(ctx context.Context, acct SignInAccount, at signInAttem
 		return
 	}
 	if status != http.StatusOK {
-		j.log.Info("sign-in", "status", status, "wrong_password", at.wrongPassword)
+		j.log.Info("sign-in", "status", status, "wrong_password", at.wrongPassword, "rare", at.rare)
 		return
 	}
 	reads := 0
@@ -104,7 +163,7 @@ func (j *syncJob) signIn(ctx context.Context, acct SignInAccount, at signInAttem
 		}
 		reads++
 	}
-	j.log.Info("sign-in", "status", status, "wrong_password", at.wrongPassword, "session_ref", sess.SessionRef, "account_reads", reads)
+	j.log.Info("sign-in", "status", status, "wrong_password", at.wrongPassword, "rare", at.rare, "session_ref", sess.SessionRef, "account_reads", reads)
 }
 
 // postLogin signs in and returns the status and, on success, the session.

@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/actionsig"
 	"github.com/DavidBachmann/nightwatch/internal/receipt"
@@ -112,6 +113,13 @@ type SyncConfig struct {
 	// SignInAccounts are the familiar accounts of the sign-in client. With
 	// at least one password, the job also signs in about 14 times a minute.
 	SignInAccounts []SignInAccount `json:"sign_in_accounts,omitempty"`
+	// RareSignInAccounts are the other accounts of the sign-in client. It
+	// signs in as each of them about once per RareSignInInterval and reads
+	// the account once, so every account has earlier sessions that only
+	// read it.
+	RareSignInAccounts []SignInAccount `json:"rare_sign_in_accounts,omitempty"`
+	// RareSignInInterval is 25 minutes when it is zero.
+	RareSignInInterval Duration `json:"rare_sign_in_interval,omitempty"`
 
 	Token        string             `json:"-"`
 	SchedulerKey ed25519.PrivateKey `json:"-"`
@@ -125,6 +133,26 @@ type SignInAccount struct {
 	PasswordEnv string `json:"password_env"`
 	Password    string `json:"-"`
 }
+
+// Duration is a time.Duration written in JSON as a string such as "25m".
+type Duration time.Duration
+
+// UnmarshalJSON parses a Go duration string.
+func (d *Duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return fmt.Errorf("duration must be a string such as \"25m\": %w", err)
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil {
+		return fmt.Errorf("duration %q: %w", s, err)
+	}
+	*d = Duration(v)
+	return nil
+}
+
+// MarshalJSON writes the duration as a string such as "25m0s".
+func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(time.Duration(d).String()) }
 
 // LoadAppConfig reads the config file at path, reads secrets from the
 // environment and validates the result. The error lists every problem found.
@@ -176,6 +204,9 @@ func loadSyncConfig(path string, getenv func(string) string, calls bool) (SyncCo
 		cfg.BookingToken = readEnv(getenv, cfg.BookingTokenEnv)
 		for i := range cfg.SignInAccounts {
 			cfg.SignInAccounts[i].Password = readEnv(getenv, cfg.SignInAccounts[i].PasswordEnv)
+		}
+		for i := range cfg.RareSignInAccounts {
+			cfg.RareSignInAccounts[i].Password = readEnv(getenv, cfg.RareSignInAccounts[i].PasswordEnv)
 		}
 	}
 	cfg.Evidence.Token = readEnv(getenv, cfg.Evidence.TokenEnv)
@@ -384,7 +415,8 @@ func portOf(addr string) string {
 // The sync job may leave out scheduler_key_env and evidence together: it
 // then signs and posts no receipt. A command that only signs needs both.
 // A missing booking token is no error: the job then sends no bookings. Nor
-// is a missing password of a sign-in account: the job then skips it.
+// is a missing password of a sign-in account: the job then skips it. An
+// account is familiar or rare, never both.
 func (c SyncConfig) validate(calls bool, keyErr error) error {
 	var p problems
 	if calls {
@@ -401,13 +433,21 @@ func (c SyncConfig) validate(calls bool, keyErr error) error {
 	p.ref("credential_ref", c.CredentialRef)
 	p.ref("dataset_scope", c.DatasetScope)
 	usernames := map[string]string{}
-	for i, a := range c.SignInAccounts {
-		field := fmt.Sprintf("sign_in_accounts[%d]", i)
-		p.login(field, a.Username, a.PasswordEnv, a.Password)
-		if other, ok := usernames[a.Username]; ok && a.Username != "" {
-			p.add("%s.username is also the username of %s", field, other)
+	for _, list := range []struct {
+		key      string
+		accounts []SignInAccount
+	}{{"sign_in_accounts", c.SignInAccounts}, {"rare_sign_in_accounts", c.RareSignInAccounts}} {
+		for i, a := range list.accounts {
+			field := fmt.Sprintf("%s[%d]", list.key, i)
+			p.login(field, a.Username, a.PasswordEnv, a.Password)
+			if other, ok := usernames[a.Username]; ok && a.Username != "" {
+				p.add("%s.username is also the username of %s", field, other)
+			}
+			usernames[a.Username] = field
 		}
-		usernames[a.Username] = field
+	}
+	if iv := time.Duration(c.RareSignInInterval); iv != 0 && (iv < minRareSignInInterval || iv > maxRareSignInInterval) {
+		p.add("rare_sign_in_interval must be between %s and %s", minRareSignInInterval, maxRareSignInInterval)
 	}
 	if calls && c.SchedulerKeyEnv == "" {
 		if c.Evidence != (Endpoint{}) {

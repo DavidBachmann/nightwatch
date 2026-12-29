@@ -102,6 +102,7 @@ type run struct {
 	spriteInfo  map[string]Sprite
 	conns       ConnectionList
 	fresh       secretSet
+	passwords   []demoPassword
 	secrets     secretsPlan
 	wake        wakeKey
 	rendered    map[string][]byte
@@ -716,6 +717,12 @@ func (r *run) nextSteps() {
 		// receipts.
 		r.say("  Run the demo attack. No job history is connected, so Watchman pages at detection:")
 		r.say("    NIGHTWATCH_APP_PREFIX=%s scripts/demo-attack.sh", r.n.prefix)
+	}
+	if _, ok := feedOf(r.rendered["watchman"], r.n.app("demo")); r.demo && !ok {
+		r.say("  Watchman sees the demo's sign-ins only through a paired log feed of %s. Pair the feed as", r.n.app("demo"))
+		r.say("  \"Pair a live feed\" in docs/deploy.md explains, with these routes:")
+		r.say("    -routes %s", strings.Join(slices.Concat([]string{"/v1/records", "/v1/bookings"}, demoSignInRoutes), ","))
+		r.say("  Then run setup again. It gives the feed its sign_in section.")
 	}
 }
 

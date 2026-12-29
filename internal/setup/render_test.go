@@ -131,9 +131,10 @@ func sameJSON(t *testing.T, a, b any) bool {
 
 // An operator's copy of the demo app config lists one credential and has
 // no watchman section, so the app sends no access events. The render adds
-// the booking credential, and with containment the example's admin section
-// with the wake key. Every other key stays as the copy has it, and the
-// watchman section stays missing. A second render changes nothing.
+// the booking credential, the example's accounts, and with containment the
+// example's admin section with the wake key. Every other key stays as the
+// copy has it, and the watchman section stays missing. A second render
+// changes nothing.
 func TestRenderAddsTheBookingAppToAnOperatorCopy(t *testing.T) {
 	const copyJSON = `{
   "listen_addr": "0.0.0.0:8080",
@@ -157,6 +158,7 @@ func TestRenderAddsTheBookingAppToAnOperatorCopy(t *testing.T) {
 			t.Fatal(err)
 		}
 		want["credentials"] = append(want["credentials"].([]any), booking)
+		want["accounts"] = readJSON(t, filepath.Join(repo, "deploy", "demo-app.example.json"))["accounts"]
 		want["evidence"].(map[string]any)["url"] = "http://acme-evidence.internal:8080"
 		if on {
 			want["admin"] = map[string]any{"listen_addr": ":8081", "app": "acme-demo",
@@ -209,7 +211,10 @@ func TestRenderAddsContainmentToAnOperatorCopy(t *testing.T) {
 	example := readExample(t, repo)
 	base := readExample(t, repo)
 	delete(base, "containment")
-	base["feeds"] = []any{map[string]any{"name": "acme-demo-feed", "fly_app": "acme-demo", "environment": "demo"}}
+	// The feed takes its mapping's routes, and its sign_in section is the
+	// operator's, so setup keeps the feed as it is.
+	base["feeds"] = []any{map[string]any{"name": "acme-demo-feed", "fly_app": "acme-demo", "environment": "demo",
+		"sign_in": map[string]any{"operation": "POST /auth/login"}}}
 	base["live"] = map[string]any{"feed": "acme-demo-feed", "operation": "GET /v1/records", "credential_ref": "cred-17"}
 	b, err := json.Marshal(base)
 	if err != nil {

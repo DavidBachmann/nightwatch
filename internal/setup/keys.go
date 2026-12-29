@@ -3,10 +3,13 @@ package setup
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/DavidBachmann/nightwatch/internal/demo"
@@ -98,10 +101,87 @@ func (s secretSet) withValue(app, name, value string) []byte {
 	return out
 }
 
+// add gives the apps one more secret with one value.
+func (s secretSet) add(name, value string, apps ...string) {
+	for _, app := range apps {
+		s.blocks[app] = fmt.Appendf(s.blocks[app], "%s=%s\n", name, value)
+		s.names[app] = append(s.names[app], name)
+	}
+}
+
 func (s secretSet) wipe() {
 	for _, b := range s.blocks {
 		clear(b)
 	}
+}
+
+// demoPassword is the password variable of a demo account and the apps
+// that read it.
+type demoPassword struct {
+	name string
+	apps []string
+}
+
+// envNamePattern is a variable name that fly secrets import takes.
+var envNamePattern = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+
+// demoPasswords returns the password variables of the demo accounts, in
+// the order of the demo app's accounts. The demo app reads each of them.
+// The sync job reads the password of each of its sign-in accounts, but
+// gets it only when the demo app has the same username with the same
+// variable, so the client never signs in with a password that the app
+// refuses. A variable may not name a secret that setup generates for
+// another use.
+func demoPasswords(repo string, v renderValues, generated secretSet) ([]demoPassword, error) {
+	type account struct {
+		Username    string `json:"username"`
+		PasswordEnv string `json:"password_env"`
+	}
+	var app struct {
+		Accounts []account `json:"accounts"`
+	}
+	var sync struct {
+		Familiar []account `json:"sign_in_accounts"`
+		Rare     []account `json:"rare_sign_in_accounts"`
+	}
+	for _, c := range []struct {
+		role string
+		dst  any
+	}{{"demo-app", &app}, {"demo-sync", &sync}} {
+		doc, path, err := renderDoc(repo, c.role, exampleOf(c.role), v)
+		if err != nil {
+			return nil, err
+		}
+		b, err := json.Marshal(doc)
+		if err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal(b, c.dst); err != nil {
+			return nil, fmt.Errorf("read the demo accounts of %s: %w", path, err)
+		}
+	}
+	demoApp, syncApp := v.names.app("demo"), v.names.app("demo-sync")
+	signIns := slices.Concat(sync.Familiar, sync.Rare)
+	var out []demoPassword
+	for i, a := range app.Accounts {
+		name := a.PasswordEnv
+		switch {
+		case name == "" || slices.ContainsFunc(out, func(p demoPassword) bool { return p.name == name }):
+			continue
+		case !envNamePattern.MatchString(name):
+			return nil, fmt.Errorf("the demo app's accounts[%d].password_env must be upper-case letters, digits and '_'", i)
+		case slices.Contains(generated.names[demoApp], name) || slices.Contains(generated.names[syncApp], name):
+			return nil, fmt.Errorf("the demo app's accounts[%d].password_env names %s, which setup generates for another use", i, name)
+		}
+		p := demoPassword{name: name, apps: []string{demoApp}}
+		if slices.ContainsFunc(signIns, func(s account) bool {
+			return s.PasswordEnv == name && slices.Contains(app.Accounts, s)
+		}) {
+			p.apps = append(p.apps, syncApp)
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 func wakeKeyPath(repo string) string { return filepath.Join(generatedDir(repo), "wake-key.env") }
