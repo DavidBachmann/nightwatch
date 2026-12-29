@@ -38,8 +38,8 @@ const (
 // Output bounds per model call. The model's reasoning counts against them.
 const (
 	expertMaxOutputTokens = 4096
-	// signInMaxOutputTokens is larger, because the sign-in report is the
-	// largest report that a recipe submits.
+	// signInMaxOutputTokens is larger, because the model's hidden reasoning
+	// counts against it, and sign-in turns were cut off at 4096.
 	signInMaxOutputTokens = 8192
 	guardMaxOutputTokens  = 1024
 )

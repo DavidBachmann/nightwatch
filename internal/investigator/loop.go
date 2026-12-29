@@ -247,8 +247,7 @@ func (j *jobRun) runTurn(ctx context.Context, turn int, calls []model.ToolCall) 
 		args, err := t.parseArgs(c.Arguments)
 		if err != nil {
 			rejected["invalid_args"]++
-			parts[i] = errorResult(c.ID, "invalid_args",
-				"The arguments do not match the tool's schema. Times are RFC 3339, and window_end must be after window_start.")
+			parts[i] = errorResult(c.ID, "invalid_args", invalidArgsMessage(c.Name, err))
 			continue
 		}
 		if limit, ok := j.recipe.toolLimits[c.Name]; ok && j.toolUses[c.Name] >= limit {
@@ -453,53 +452,23 @@ func (j *jobRun) submitAccessReport(c model.ToolCall) model.ToolResult {
 	return j.reject(c.ID, toolSubmitAccessReport, problems)
 }
 
-// signInSubmission is the argument object of submit_sign_in_report.
-type signInSubmission struct {
-	Assessment        report.Assessment        `json:"assessment"`
-	Summary           string                   `json:"summary"`
-	SessionsStarted   report.SessionsClaim     `json:"sessions_started"`
-	FollowedSessions  []report.FollowedSession `json:"followed_sessions"`
-	ReviewSession     string                   `json:"review_session"`
-	Unknowns          []string                 `json:"unknowns"`
-	RecommendedAction report.Action            `json:"recommended_action"`
-}
-
-// report returns the submission as a model report, with empty lists in place
-// of missing ones so that the JSON never holds null lists.
-func (s signInSubmission) report() report.SignInReport {
-	r := report.SignInReport{
-		Assessment:        s.Assessment,
-		Summary:           s.Summary,
-		SessionsStarted:   s.SessionsStarted,
-		FollowedSessions:  nonNil(s.FollowedSessions),
-		ReviewSession:     s.ReviewSession,
-		Unknowns:          nonNil(s.Unknowns),
-		RecommendedAction: s.RecommendedAction,
-		Source:            report.SourceModel,
-	}
-	r.SessionsStarted.Evidence = nonNil(r.SessionsStarted.Evidence)
-	r.RecommendedAction.Evidence = nonNil(r.RecommendedAction.Evidence)
-	for i := range r.FollowedSessions {
-		r.FollowedSessions[i].Operations = nonNil(r.FollowedSessions[i].Operations)
-		r.FollowedSessions[i].Evidence = nonNil(r.FollowedSessions[i].Evidence)
-	}
-	return r
-}
-
-// submitSignInReport checks a submit_sign_in_report call. It accepts the
-// report only after sessions_started has answered and the report passes
+// submitSignInReport checks a submit_sign_in_report call, whose arguments
+// are a report.SignInJudgment. It builds the report from the judgment and
+// the gathered evidence with report.BuildSignIn, and accepts it only after
+// sessions_started has answered and the report passes
 // report.ValidateSignIn.
 func (j *jobRun) submitSignInReport(c model.ToolCall) model.ToolResult {
 	if missing := j.missingRequired(); len(missing) > 0 {
 		return j.requiredMissing(c.ID, toolSubmitSignInReport, missing)
 	}
 	var problems []report.Problem
-	var sub signInSubmission
-	if err := decodeStrict(c.Arguments, &sub); err != nil {
+	var judgment report.SignInJudgment
+	if err := decodeStrict(c.Arguments, &judgment); err != nil {
 		problems = []report.Problem{{Field: "arguments", Message: "must be one JSON object that matches the submit_sign_in_report schema, with no other fields"}}
 	} else {
-		r := sub.report()
-		if problems = report.ValidateSignIn(r, j.facts()); problems == nil {
+		f := j.facts()
+		r := report.BuildSignIn(judgment, f, report.SourceModel)
+		if problems = report.ValidateSignIn(r, f); problems == nil {
 			j.signIn = &r
 			j.addTrace(TraceEntry{Kind: TraceValidation, Name: toolSubmitSignInReport, Status: "accepted"})
 			return model.ToolResult{CallID: c.ID, Content: json.RawMessage(`{"status":"accepted"}`)}

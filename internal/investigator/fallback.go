@@ -1,6 +1,7 @@
 package investigator
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"slices"
@@ -98,10 +99,12 @@ func (j *jobRun) fallbackAccessReport(ctx context.Context, reason string) Result
 }
 
 // fallbackSignInReport ends a sign-in job without the model. It calls
-// sessions_started unless it has answered, then follows the listed
-// sessions whose accounts have the fewest earlier sessions, with the
-// session calls that the job has left. Without a single answer from the
-// evidence service, the job fails.
+// sessions_started unless it has answered. When that list shows fewer
+// sessions with a new operation than the window counts, it lists those
+// sessions with the filter new_operation, so it can reach one past the
+// first 20. Then it follows the listed sessions in ruleOrder, with the
+// session calls that the job has left, and writes the rule's judgment.
+// Without a single answer from the evidence service, the job fails.
 func (j *jobRun) fallbackSignInReport(ctx context.Context, reason string) Result {
 	j.addTrace(TraceEntry{Kind: TraceFallback, Name: "deterministic", Status: reason})
 	j.s.log.Info("job falls back to the deterministic report", "job_id", j.job.JobID, "case_id", j.job.CaseID, "reason", reason)
@@ -116,10 +119,15 @@ func (j *jobRun) fallbackSignInReport(ctx context.Context, reason string) Result
 	if !j.answeredForSignal(toolSessionsStarted) {
 		gather([]pendingCall{{tool: toolSessionsStarted, args: json.RawMessage(`{}`), origin: j.fallbackOrigin()}})
 	}
+	if newOperationsUnlisted(j.facts()) {
+		// Errors are impossible: sessionsStartedArgs has one string.
+		args, _ := json.Marshal(sessionsStartedArgs{Filter: report.FilterNewOperation})
+		gather([]pendingCall{{tool: toolSessionsStarted, args: args, origin: j.fallbackOrigin()}})
+	}
 	if f := j.facts(); f.Sessions != nil {
 		var calls []pendingCall
 		left := report.MaxFollowedSessions - j.toolUses[toolSessionActivity]
-		for _, e := range fewestEarlierFirst(f.Sessions.Entries) {
+		for _, e := range ruleOrder(f.SessionLists) {
 			if len(calls) >= left {
 				break
 			}
@@ -139,7 +147,7 @@ func (j *jobRun) fallbackSignInReport(ctx context.Context, reason string) Result
 	}
 
 	f := j.facts()
-	r := report.DeterministicSignIn(f)
+	r := report.BuildSignIn(report.RuleSignInJudgment(f), f, report.SourceDeterministic)
 	if ps := report.ValidateSignIn(r, f); ps != nil {
 		// The templates cite only gathered evidence, so this is a bug.
 		j.s.log.Error("deterministic sign-in report breaks a rule", "job_id", j.job.JobID, "problems", problemSummary(ps))
@@ -148,12 +156,48 @@ func (j *jobRun) fallbackSignInReport(ctx context.Context, reason string) Result
 	return j.result(StatusNeedsHuman)
 }
 
-// fewestEarlierFirst orders the sessions by the earlier sessions of their
-// accounts, fewest first. Sessions with equal counts keep their order of
-// start.
-func fewestEarlierFirst(entries []report.StartedSession) []report.StartedSession {
-	out := slices.Clone(entries)
-	slices.SortStableFunc(out, func(a, b report.StartedSession) int { return a.EarlierSessions - b.EarlierSessions })
+// newOperationsUnlisted reports a list of every session that counts more
+// sessions with a new operation than it lists, while no filtered list has
+// answered.
+func newOperationsUnlisted(f report.Facts) bool {
+	s := f.Sessions
+	if s == nil || s.Filter != report.FilterAll ||
+		slices.ContainsFunc(f.SessionLists, func(l report.SessionsStarted) bool { return l.Filter != report.FilterAll }) {
+		return false
+	}
+	listed := 0
+	for _, e := range s.Entries {
+		if e.NewOperationSoFar == report.AnswerYes {
+			listed++
+		}
+	}
+	return s.NewOperationSessions > listed
+}
+
+// ruleOrder is the order in which the rule follows the listed sessions of
+// every list: new_operation_so_far yes first, then unknown, then no, and
+// within each the accounts with the fewest earlier sessions first, then
+// the order of start. A session in several lists counts once, with its
+// latest snapshot.
+func ruleOrder(lists []report.SessionsStarted) []report.StartedSession {
+	latest := map[string]report.StartedSession{}
+	var out []report.StartedSession
+	for _, l := range lists {
+		for _, e := range l.Entries {
+			if _, seen := latest[e.SessionRef]; !seen {
+				out = append(out, e)
+			}
+			latest[e.SessionRef] = e
+		}
+	}
+	for i, e := range out {
+		out[i] = latest[e.SessionRef]
+	}
+	rank := map[string]int{report.AnswerYes: 0, report.AnswerUnknown: 1, report.AnswerNo: 2}
+	slices.SortStableFunc(out, func(a, b report.StartedSession) int {
+		return cmp.Or(cmp.Compare(rank[a.NewOperationSoFar], rank[b.NewOperationSoFar]),
+			cmp.Compare(a.EarlierSessions, b.EarlierSessions), a.StartedAt.Compare(b.StartedAt))
+	})
 	return out
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -36,9 +37,10 @@ const (
 
 func signInRef(n int) string { return fmt.Sprintf("sess-%016x", n) }
 
-// signInAccount is the account of session n of the signal minute.
+// signInAccount is the account of session n of the signal minute. Sessions
+// after the first 16 belong to the familiar accounts too.
 func signInAccount(n int) string {
-	if n <= familiarSessions {
+	if n <= familiarSessions || n > startedSessions {
 		return fmt.Sprintf("acct-%04d", n%3+1)
 	}
 	return fmt.Sprintf("acct-%04d", n)
@@ -78,6 +80,21 @@ func (e *env) seedSignIn() {
 // minute only.
 func (e *env) seedSessions(started int) {
 	e.t.Helper()
+	e.seedStory(started, min(exportSession, started))
+}
+
+// seedStory is seedSignIn with started sessions in the minute, of which
+// session exporter exports.
+func (e *env) seedStory(started, exporter int) {
+	e.t.Helper()
+	e.seedStoryFrom(started, exporter, e.minute.Add(-49*time.Hour))
+}
+
+// seedStoryFrom is seedStory with a delivery run that starts at from. A run
+// that starts after the accounts' earlier sessions leaves their history
+// incomplete.
+func (e *env) seedStoryFrom(started, exporter int, from time.Time) {
+	e.t.Helper()
 	var starts []sessionStart
 	var requests []sessionRequest
 	n := 1000
@@ -103,7 +120,9 @@ func (e *env) seedSessions(started int) {
 	earlier(signInAccount(15), 2)
 	earlier(signInAccount(16), 1)
 	for i := 1; i <= started; i++ {
-		at := e.minute.Add(time.Duration(i) * 3 * time.Second)
+		// Sessions after the first 16 start a second apart, so all start
+		// inside the minute.
+		at := e.minute.Add(time.Duration(min(i, startedSessions)*3+max(i-startedSessions, 0)) * time.Second)
 		starts = append(starts, sessionStart{SessionRef: signInRef(i), AccountRef: signInAccount(i), RequestRef: fmt.Sprintf("s-%d", i),
 			RegionRef: "fly-iad", StartedAt: at})
 		read(signInRef(i), at.Add(time.Second))
@@ -112,16 +131,12 @@ func (e *env) seedSessions(started int) {
 	for i := range records {
 		records[i] = fmt.Sprintf("rec-%05d", i)
 	}
-	exporter := exportSession
-	if started < exportSession {
-		exporter = started
-	}
 	for k, at := range []time.Time{e.minute.Add(55 * time.Second), e.minute.Add(130 * time.Second)} {
 		requests = append(requests, sessionRequest{SessionRef: signInRef(exporter), RequestRef: fmt.Sprintf("export-%d", k),
 			Operation: exportOp, Status: http.StatusOK, Outcome: "success", ObservedAt: at, RowCount: exportRecords, RecordRefs: records})
 	}
 	e.postEvidence("/v1/sessions", receiptToken, map[string]any{"sessions": starts, "requests": requests,
-		"delivered_from": e.minute.Add(-49 * time.Hour), "delivered_through": time.Now()})
+		"delivered_from": from, "delivered_through": time.Now()})
 	e.registerSignIn()
 }
 
@@ -229,15 +244,12 @@ func resultsIn(req model.Request) []report.EvidenceItem {
 	return items
 }
 
-// submitFrom writes the model's report from the results that it has seen,
-// with edit applied.
-func submitFrom(id string, edit func(*signInSubmission)) func(model.Request) fake.Step {
+// submitFrom writes the model's judgment from the results that it has
+// seen, with edit applied.
+func submitFrom(id string, edit func(*report.SignInJudgment)) func(model.Request) fake.Step {
 	return func(req model.Request) fake.Step {
-		f := report.BuildFacts(report.Signal{EvidenceID: "E1"}, resultsIn(req))
-		d := report.DeterministicSignIn(f)
-		s := signInSubmission{Assessment: d.Assessment, Summary: d.Summary, SessionsStarted: d.SessionsStarted,
-			FollowedSessions: d.FollowedSessions, ReviewSession: d.ReviewSession,
-			Unknowns: []string{"Who started the sessions.", "What the sessions that were not followed did."}, RecommendedAction: d.RecommendedAction}
+		s := report.RuleSignInJudgment(report.BuildFacts(report.Signal{EvidenceID: "E1"}, resultsIn(req)))
+		s.Unknowns = []string{"Who started the sessions.", "What the sessions that were not followed did."}
 		if edit != nil {
 			edit(&s)
 		}
@@ -335,6 +347,210 @@ func TestSignInModelFollowsUnusualSessions(t *testing.T) {
 	if !slices.ContainsFunc(seen[0].Tools, func(t model.Tool) bool { return t.Name == toolSubmitSignInReport }) || len(seen[0].Tools) != 3 {
 		t.Errorf("tools = %+v", seen[0].Tools)
 	}
+	// The model saw the signals of the list and the flag of each
+	// operation, which the allowlist passes.
+	last, _ := json.Marshal(seen[len(seen)-1].Messages)
+	for _, want := range []string{`"new_operation_sessions":1`, `"new_operation_so_far":"yes"`, `"requests_so_far":3`,
+		`"filter":"all"`, `"new_for_account":"yes"`, `"earlier_sessions_using":1`} {
+		if !strings.Contains(string(last), want) {
+			t.Errorf("the model did not see %s", want)
+		}
+	}
+	// The report keeps the model's judgment beside the counts that code
+	// took from the evidence.
+	if j := r.Judgment; j == nil || j.ReviewSession != signInRef(exportSession) || len(j.Followed) != 3 ||
+		r.RecommendedAction.Type != report.ActionReviewSessionInvalidation || len(r.RecommendedAction.Evidence) != 1 {
+		t.Errorf("judgment %+v, action %+v", r.Judgment, r.RecommendedAction)
+	}
+}
+
+// Every field of the slim terminal tool has a description, and the tool
+// asks for no count: the investigator adds every count itself.
+func TestSignInTerminalSchema(t *testing.T) {
+	var schema map[string]any
+	if err := json.Unmarshal([]byte(submitSignInReportSchema), &schema); err != nil {
+		t.Fatal(err)
+	}
+	var walk func(path string, s map[string]any)
+	walk = func(path string, s map[string]any) {
+		props, _ := s["properties"].(map[string]any)
+		for name, p := range props {
+			field := p.(map[string]any)
+			if d, _ := field["description"].(string); d == "" {
+				t.Errorf("%s%s has no description", path, name)
+			}
+			walk(path+name+".", field)
+			if items, ok := field["items"].(map[string]any); ok {
+				walk(path+name+"[].", items)
+			}
+		}
+	}
+	walk("", schema)
+	props := schema["properties"].(map[string]any)
+	got := slices.Sorted(maps.Keys(props))
+	if want := []string{"assessment", "followed", "review_session", "summary", "unknowns"}; !slices.Equal(got, want) {
+		t.Errorf("fields = %v, want %v", got, want)
+	}
+	for _, copied := range []string{"sessions_started", "followed_sessions", "recommended_action", "requests", "rows", "new_for_account"} {
+		if strings.Contains(submitSignInReportSchema, `"`+copied+`"`) {
+			t.Errorf("the schema asks for %s", copied)
+		}
+	}
+	if !slices.ContainsFunc(signInRecipe().modelTools(), func(tl model.Tool) bool {
+		return tl.Name == toolSessionsStarted && strings.Contains(string(tl.Schema), `"new_or_unknown"`)
+	}) {
+		t.Error("sessions_started offers no filter")
+	}
+}
+
+// An invalid argument gets invalid_args with a message that names the
+// field and its rule for the tool that got it, and never quotes the
+// argument.
+func TestSignInInvalidArgsNamesTheField(t *testing.T) {
+	p := &reactive{}
+	e := newEnv(t, setup{provider: p})
+	e.seedSignIn()
+	p.steps = []func(model.Request) fake.Step{
+		fixed(toolTurn(call("c1", toolSessionsStarted, map[string]any{"filter": "rare_first"}))),
+		fixed(toolTurn(call("c2", toolSessionsStarted, map[string]any{}))),
+		fixed(toolTurn(call("c3", toolSessionActivity, map[string]any{"session_ref": "session sixteen"}), follow("c4", exportSession))),
+		submitFrom("c5", nil),
+	}
+	res, _ := e.run(e.signInJob("job-args"))
+	if res.Status != StatusReported {
+		t.Fatalf("result = %+v", res)
+	}
+	seen := p.seen()
+	for i, want := range map[int]string{
+		1: "The arguments of sessions_started do not match its schema: filter must be all, new_operation or new_or_unknown",
+		3: "The arguments of session_activity do not match its schema: session_ref must be a session_ref from a sessions_started list",
+	} {
+		answer := seen[i].Messages[len(seen[i].Messages)-1]
+		raw, _ := json.Marshal(answer.Parts)
+		if !strings.Contains(string(raw), `"error":"invalid_args"`) || !strings.Contains(string(raw), want) {
+			t.Errorf("answer %d = %s, want %q", i, raw, want)
+		}
+		for _, quoted := range []string{"rare_first", "session sixteen"} {
+			if strings.Contains(string(raw), quoted) {
+				t.Errorf("answer %d quotes %q", i, quoted)
+			}
+		}
+	}
+	for _, tt := range []struct {
+		tool, raw, want string
+	}{
+		{toolCompareActivity, `{"window_start":"2026-12-29T03:01:00Z","window_end":"2026-12-29T03:00:00Z"}`, "window_end must be after window_start."},
+		{toolCompareActivity, `{"window_start":"yesterday"}`, "window_start and window_end must both be RFC 3339 times"},
+		{toolGetDeployment, `{}`, "at must be an RFC 3339 time"},
+		{toolJobActivity, `{"job_ref":"J1"}`, "job_ref must be the job_ref of a linked request"},
+		{toolIdentityHistory, `{"credential_ref":"cred-1"}`, "this tool takes no arguments"},
+	} {
+		tl, _ := lookupEvidenceTool(tt.tool)
+		_, err := tl.parseArgs(json.RawMessage(tt.raw))
+		if got := invalidArgsMessage(tt.tool, err); !strings.Contains(got, tt.want) || !strings.HasPrefix(got, "The arguments of "+tt.tool) {
+			t.Errorf("%s %s: %q, want %q", tt.tool, tt.raw, got, tt.want)
+		}
+	}
+}
+
+// The exporter starts 22nd, after the 20 sessions that the list shows. The
+// list counts one session with a new operation and shows none, so the
+// fallback lists those sessions with the filter, follows the exporter
+// first and then the accounts with the fewest earlier sessions, and names
+// the exporter for review.
+func TestSignInFallbackListsNewOperations(t *testing.T) {
+	e := newEnv(t, setup{})
+	e.seedStory(24, 22)
+	res, _ := e.run(e.signInJob("job-filter"))
+	if res.Status != StatusNeedsHuman || res.SignInReport == nil || res.SignInReport.Source != report.SourceDeterministic {
+		t.Fatalf("result = %+v", res)
+	}
+	r := res.SignInReport
+	if r.Assessment != report.AssessmentPossibleTakeover || r.ReviewSession != signInRef(22) || r.SessionsStarted.Sessions != 24 ||
+		r.Judgment == nil || len(r.Judgment.Followed) != report.MaxFollowedSessions {
+		t.Errorf("report = %+v", r)
+	}
+	rows := e.ledger(signInCaseID)
+	var lists []string
+	for _, row := range rows {
+		if row.Tool != toolSessionsStarted {
+			continue
+		}
+		var req struct {
+			Args json.RawMessage `json:"args"`
+		}
+		_ = json.Unmarshal(row.Request, &req)
+		lists = append(lists, string(req.Args))
+		if row.Origin == nil || *row.Origin != fallbackCall(PromptSignIn) {
+			t.Errorf("list origin = %+v", row.Origin)
+		}
+	}
+	if !slices.Equal(lists, []string{`{}`, `{"filter":"new_operation"}`}) {
+		t.Errorf("lists = %v", lists)
+	}
+	got := followed(t, rows)
+	for _, n := range []int{22, 14, 16, 15} {
+		if _, ok := got[signInRef(n)]; !ok {
+			t.Errorf("session %d was not followed: %v", n, got)
+		}
+	}
+	if len(got) != report.MaxFollowedSessions {
+		t.Errorf("followed = %v", got)
+	}
+}
+
+// The model lists the sessions, sees that the list shows no session with
+// a new operation while the window counts one, lists them with the filter
+// and follows the exporter. Both lists carry the model's required call.
+func TestSignInModelFiltersTheList(t *testing.T) {
+	p := &reactive{}
+	e := newEnv(t, setup{provider: p})
+	e.seedStory(24, 22)
+	p.steps = []func(model.Request) fake.Step{
+		fixed(toolTurn(call("c1", toolSessionsStarted, map[string]any{}))),
+		fixed(toolTurn(call("c2", toolSessionsStarted, map[string]any{"filter": "new_operation"}))),
+		fixed(toolTurn(follow("c3", 22))),
+		submitFrom("c4", nil),
+	}
+	res, _ := e.run(e.signInJob("job-model-filter"))
+	if res.Status != StatusReported || res.SignInReport == nil || res.SignInReport.ReviewSession != signInRef(22) {
+		t.Fatalf("result = %+v", res)
+	}
+	for _, row := range e.ledger(signInCaseID) {
+		if row.Tool == toolSessionsStarted && (row.Origin == nil || row.Origin.Need != needRequired || row.Origin.Initiator != initiatorModel) {
+			t.Errorf("list origin = %+v", row.Origin)
+		}
+	}
+	third := p.seen()[2].Messages
+	raw, _ := json.Marshal(third[len(third)-1].Parts)
+	if !strings.Contains(string(raw), `"filter":"new_operation"`) || !strings.Contains(string(raw), signInRef(22)) {
+		t.Errorf("filtered list = %s", raw)
+	}
+}
+
+// The rule follows sessions with a new operation first, then unknown, then
+// no; within each, the fewest earlier sessions and then the order of
+// start. A session in two lists counts once, with its latest snapshot.
+func TestRuleOrder(t *testing.T) {
+	at := func(s int) time.Time { return time.Date(2026, 12, 29, 3, 0, s, 0, time.UTC) }
+	all := report.SessionsStarted{EvidenceID: "E2", Filter: report.FilterAll, Entries: []report.StartedSession{
+		{SessionRef: "a", StartedAt: at(1), EarlierSessions: 1, NewOperationSoFar: report.AnswerNo},
+		{SessionRef: "b", StartedAt: at(2), EarlierSessions: 100, NewOperationSoFar: report.AnswerYes},
+		{SessionRef: "c", StartedAt: at(3), EarlierSessions: 50, NewOperationSoFar: report.AnswerUnknown},
+		{SessionRef: "d", StartedAt: at(4), EarlierSessions: 1, NewOperationSoFar: report.AnswerNo},
+		{SessionRef: "e", StartedAt: at(5), EarlierSessions: 2, NewOperationSoFar: report.AnswerUnknown},
+	}}
+	filtered := report.SessionsStarted{EvidenceID: "E3", Filter: report.FilterNewOperation, Entries: []report.StartedSession{
+		{SessionRef: "e", StartedAt: at(5), EarlierSessions: 2, NewOperationSoFar: report.AnswerYes},
+		{SessionRef: "f", StartedAt: at(6), EarlierSessions: 7, NewOperationSoFar: report.AnswerYes},
+	}}
+	var got []string
+	for _, s := range ruleOrder([]report.SessionsStarted{all, filtered}) {
+		got = append(got, s.SessionRef)
+	}
+	if want := []string{"e", "f", "b", "c", "a", "d"}; !slices.Equal(got, want) {
+		t.Errorf("order = %v, want %v", got, want)
+	}
 }
 
 // A fifth session call gets tool_limit and never reaches the evidence
@@ -392,32 +608,38 @@ func TestSignInListsSessionsFirst(t *testing.T) {
 	}
 }
 
-// A report that miscounts the sessions fails the investigator's check
-// twice, and the job ends with the rule-based report.
-func TestSignInMiscountedReportFallsBack(t *testing.T) {
+// A judgment that names a session to review without a new operation that
+// returned records fails the investigator's check twice, and the job ends
+// with the rule-based report. The first refusal names the field.
+func TestSignInWrongReviewSessionFallsBack(t *testing.T) {
 	p := &reactive{}
 	e := newEnv(t, setup{provider: p})
 	e.seedSignIn()
-	miscount := func(s *signInSubmission) { s.SessionsStarted.Sessions = startedSessions - 1 }
+	wrong := func(s *report.SignInJudgment) { s.ReviewSession = signInRef(14) }
 	p.steps = []func(model.Request) fake.Step{
 		fixed(toolTurn(call("c1", toolSessionsStarted, map[string]any{}))),
-		fixed(toolTurn(follow("c2", exportSession))),
-		submitFrom("c3", miscount),
-		submitFrom("c4", miscount),
+		fixed(toolTurn(follow("c2", 14), follow("c3", exportSession))),
+		submitFrom("c4", wrong),
+		submitFrom("c5", wrong),
 	}
-	res, _ := e.run(e.signInJob("job-miscount"))
+	res, _ := e.run(e.signInJob("job-wrong-review"))
 	if res.Status != StatusNeedsHuman || res.SignInReport == nil || res.SignInReport.Source != report.SourceDeterministic ||
-		res.SignInReport.SessionsStarted.Sessions != startedSessions {
+		res.SignInReport.ReviewSession != signInRef(exportSession) || res.SignInReport.SessionsStarted.Sessions != startedSessions {
 		t.Fatalf("result = %+v", res)
 	}
 	rejected := 0
 	for _, tr := range res.Trace {
-		if tr.Kind == TraceValidation && tr.Status == "rejected" && strings.Contains(tr.Detail, "sessions_started.sessions") {
+		if tr.Kind == TraceValidation && tr.Status == "rejected" && strings.Contains(tr.Detail, "review_session") {
 			rejected++
 		}
 	}
 	if rejected != 2 {
 		t.Errorf("rejected submissions = %d, want 2: %+v", rejected, res.Trace)
+	}
+	answer := p.seen()[3].Messages
+	refusal, _ := json.Marshal(answer[len(answer)-1].Parts)
+	if !strings.Contains(string(refusal), `"field":"review_session"`) {
+		t.Errorf("refusal = %s", refusal)
 	}
 }
 
@@ -519,10 +741,7 @@ func TestSignInScopesTheReportToTheSessionsFollowed(t *testing.T) {
 	signal := report.Signal{EvidenceID: "E1", SuccessfulSignIns: &succeeded}
 	submit := func(id string, quiet bool) func(model.Request) fake.Step {
 		return func(req model.Request) fake.Step {
-			d := report.DeterministicSignIn(report.BuildFacts(signal, resultsIn(req)))
-			s := signInSubmission{Assessment: d.Assessment, Summary: d.Summary, SessionsStarted: d.SessionsStarted,
-				FollowedSessions: d.FollowedSessions, ReviewSession: d.ReviewSession, Unknowns: d.Unknowns,
-				RecommendedAction: d.RecommendedAction}
+			s := report.RuleSignInJudgment(report.BuildFacts(signal, resultsIn(req)))
 			if quiet {
 				s.Assessment, s.Summary = report.AssessmentNoUnusualSessions, "No followed session used an operation new for its account."
 			}
@@ -581,5 +800,46 @@ func TestSignInWithoutSessionRecords(t *testing.T) {
 	i := slices.IndexFunc(rows, func(r client.OperatorEvidence) bool { return r.Tool == toolSessionsStarted })
 	if i < 0 || rows[i].Coverage != "none" || !slices.ContainsFunc(rows[i].Gaps, func(g client.Gap) bool { return g.Code == "session_source_silent" }) {
 		t.Errorf("sessions_started rows = %+v", rows)
+	}
+}
+
+// The delivery run starts two hours before the minute, after every earlier
+// session, so no account's history is complete. The exporter's export is
+// then unknown for its account, not new. The model lists the sessions with
+// the filter new_or_unknown, follows the exporter, and its judgment names
+// no session to review, because an unknown answer is not a new operation.
+func TestSignInModelListsUnknownSessions(t *testing.T) {
+	p := &reactive{}
+	e := newEnv(t, setup{provider: p})
+	e.seedStoryFrom(startedSessions, exportSession, e.minute.Add(-2*time.Hour))
+	p.steps = []func(model.Request) fake.Step{
+		fixed(toolTurn(call("c1", toolSessionsStarted, map[string]any{}))),
+		fixed(toolTurn(call("c2", toolSessionsStarted, map[string]any{"filter": "new_or_unknown"}))),
+		fixed(toolTurn(follow("c3", exportSession))),
+		submitFrom("c4", nil),
+	}
+	res, _ := e.run(e.signInJob("job-unknown"))
+	if res.Status != StatusReported || res.SignInReport == nil {
+		t.Fatalf("result = %+v", res)
+	}
+	r := res.SignInReport
+	if r.Assessment != report.AssessmentSessionsUnknown || r.ReviewSession != "" || len(r.FollowedSessions) != 1 ||
+		r.FollowedSessions[0].Operations[1].NewForAccount {
+		t.Errorf("report = %+v", r)
+	}
+	if obs := r.Judgment.Followed[0].Observation; obs != "Made 3 requests; whether O2 is new for its account is unknown." {
+		t.Errorf("observation = %q", obs)
+	}
+	seen := p.seen()
+	first, _ := json.Marshal(seen[1].Messages[len(seen[1].Messages)-1].Parts)
+	second, _ := json.Marshal(seen[2].Messages[len(seen[2].Messages)-1].Parts)
+	for _, want := range []string{`"new_operation_sessions":0`, `"new_operation_unknown_sessions":1`, `"new_operation_unknown"`} {
+		if !strings.Contains(string(first), want) {
+			t.Errorf("first list lacks %s: %s", want, first)
+		}
+	}
+	if !strings.Contains(string(second), `"filter":"new_or_unknown"`) || !strings.Contains(string(second), `"listed":1`) ||
+		!strings.Contains(string(second), signInRef(exportSession)) || !strings.Contains(string(second), `"new_operation_so_far":"unknown"`) {
+		t.Errorf("filtered list = %s", second)
 	}
 }

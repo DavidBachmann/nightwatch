@@ -43,7 +43,7 @@ const (
 // originPrompts are the prompt versions that an origin may name.
 var originPrompts = map[string]bool{
 	investigator.PromptExpertV5: true, investigator.PromptExpertV6: true, investigator.PromptExpertV7: true,
-	"guard.v4": true, "access.v4": true, investigator.PromptSignIn: true,
+	"guard.v4": true, "access.v4": true, investigator.PromptSignIn: true, "signin.v1": true,
 }
 
 // callOrigin is an origin that passed checkedOrigin.

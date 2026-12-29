@@ -44,6 +44,41 @@ const SignInLimit = "Nightwatch links a session to its requests only through the
 // session_activity.
 const MaxFollowedSessions = 4
 
+// The answers of new_for_account and new_operation_so_far, as the evidence
+// service writes them.
+const (
+	AnswerYes     = "yes"
+	AnswerNo      = "no"
+	AnswerUnknown = "unknown"
+)
+
+// The filters of sessions_started. FilterAll lists every session;
+// FilterNewOperation only those whose new_operation_so_far is yes, and
+// FilterNewOrUnknown those whose new_operation_so_far is yes or unknown.
+const (
+	FilterAll          = "all"
+	FilterNewOperation = "new_operation"
+	FilterNewOrUnknown = "new_or_unknown"
+)
+
+// ValidFilter reports a filter that sessions_started takes.
+func ValidFilter(filter string) bool {
+	return filter == FilterAll || filter == FilterNewOperation || filter == FilterNewOrUnknown
+}
+
+func validAnswer(answer string) bool {
+	return answer == AnswerYes || answer == AnswerNo || answer == AnswerUnknown
+}
+
+// answerOrUnknown reads an answer of the evidence service. A result from
+// before the answer existed holds none, and that counts as unknown.
+func answerOrUnknown(answer string) string {
+	if answer == "" {
+		return AnswerUnknown
+	}
+	return answer
+}
+
 // maxListedEntries matches the evidence service's bound on the entries of
 // a list in a strict projection.
 const maxListedEntries = 20
@@ -64,6 +99,8 @@ func ValidAccountRef(ref string) bool { return accountRefPattern.MatchString(ref
 // SignInReport is the investigator's report on a surge of failed sign-ins:
 // the sessions that started in the signal window, the sessions it followed
 // and what each did, and the session that a person should review.
+// BuildSignIn makes it from a judgment and the facts, so every count comes
+// from the evidence.
 type SignInReport struct {
 	Assessment       Assessment        `json:"assessment"`
 	Summary          string            `json:"summary"`
@@ -74,6 +111,9 @@ type SignInReport struct {
 	Unknowns          []string `json:"unknowns"`
 	RecommendedAction Action   `json:"recommended_action"`
 	Source            Source   `json:"source"`
+	// Judgment is what the investigator decided, as it submitted it. A
+	// report from before judgments existed has none.
+	Judgment *SignInJudgment `json:"judgment,omitempty"`
 }
 
 // SessionsClaim repeats the sessions_started result: how many sessions
@@ -94,7 +134,8 @@ type FollowedSession struct {
 }
 
 // OperationClaim repeats one operation of a session_activity result.
-// NewForAccount says that no earlier session of the account used it.
+// NewForAccount says that the result's new_for_account is yes: no earlier
+// session of the account used it.
 type OperationClaim struct {
 	OperationRef    string `json:"operation_ref"`
 	Requests        int    `json:"requests"`
@@ -104,22 +145,30 @@ type OperationClaim struct {
 }
 
 // SessionsStarted is a sessions_started result. Sessions counts every
-// session that started in the signal window, and Entries lists the first
-// of them. Coverage is complete only when the session source had delivered
-// every record of the window.
+// session that started in the signal window, NewOperationSessions those
+// whose new_operation_so_far is yes, and NewOperationUnknownSessions those
+// whose new_operation_so_far is unknown. Entries lists the first of the
+// sessions that Filter keeps. Coverage is complete only when the session
+// source had delivered every record of the window.
 type SessionsStarted struct {
-	EvidenceID string
-	Sessions   int
-	Entries    []StartedSession
-	Coverage   string
+	EvidenceID                  string
+	Filter                      string
+	Sessions                    int
+	NewOperationSessions        int
+	NewOperationUnknownSessions int
+	Entries                     []StartedSession
+	Coverage                    string
 }
 
-// StartedSession is one listed session of sessions_started.
+// StartedSession is one listed session of sessions_started. RequestsSoFar
+// and NewOperationSoFar describe the session at the time of the call.
 type StartedSession struct {
-	SessionRef      string
-	AccountRef      string
-	StartedAt       time.Time
-	EarlierSessions int
+	SessionRef        string
+	AccountRef        string
+	StartedAt         time.Time
+	EarlierSessions   int
+	RequestsSoFar     int
+	NewOperationSoFar string
 }
 
 // SessionActivity is a session_activity result: what one session that
@@ -135,26 +184,27 @@ type SessionActivity struct {
 	// sessions, with their counts in EarlierCounts.
 	EarlierOperations []string
 	EarlierCounts     []int
-	// EarlierComplete reports that the result lists every operation of the
-	// earlier sessions, so an operation outside the list is new.
-	EarlierComplete bool
 	// Coverage is complete only when the session source had delivered
 	// every record of the session up to the time of the call.
 	Coverage string
 }
 
-// SessionOperation is one operation of a session. New is set only when the
-// result shows that no earlier session of the account used it.
+// SessionOperation is one operation of a session. NewForAccount is the
+// evidence service's answer, which reads the account's whole history, and
+// New is set when it is yes. EarlierSessionsUsing counts the account's
+// earlier sessions that used the operation.
 type SessionOperation struct {
-	OperationRef    string
-	Requests        int
-	Success         int
-	Denied          int
-	Invalid         int
-	Other           int
-	Rows            int
-	DistinctRecords *int
-	New             bool
+	OperationRef         string
+	Requests             int
+	Success              int
+	Denied               int
+	Invalid              int
+	Other                int
+	Rows                 int
+	DistinctRecords      *int
+	NewForAccount        string
+	EarlierSessionsUsing int
+	New                  bool
 }
 
 // Records reports that the app returned records through the operation: a
@@ -177,46 +227,76 @@ func (a SessionActivity) ReviewOperation() (SessionOperation, bool) {
 	return SessionOperation{}, false
 }
 
+// parseSessionsStarted reads a sessions_started result. A result from
+// before the filter existed lists every session.
 func parseSessionsStarted(it EvidenceItem) (*SessionsStarted, bool) {
 	var d struct {
-		Sessions int `json:"sessions"`
-		Listed   int `json:"listed"`
-		Entries  []struct {
-			SessionRef      string    `json:"session_ref"`
-			AccountRef      string    `json:"account_ref"`
-			StartedAt       time.Time `json:"started_at"`
-			EarlierSessions int       `json:"earlier_sessions"`
+		Filter                      string `json:"filter"`
+		Sessions                    int    `json:"sessions"`
+		NewOperationSessions        int    `json:"new_operation_sessions"`
+		NewOperationUnknownSessions int    `json:"new_operation_unknown_sessions"`
+		Listed                      int    `json:"listed"`
+		Entries                     []struct {
+			SessionRef        string    `json:"session_ref"`
+			AccountRef        string    `json:"account_ref"`
+			StartedAt         time.Time `json:"started_at"`
+			EarlierSessions   int       `json:"earlier_sessions"`
+			RequestsSoFar     int       `json:"requests_so_far"`
+			NewOperationSoFar string    `json:"new_operation_so_far"`
 		} `json:"entries"`
 	}
-	if json.Unmarshal(it.Data, &d) != nil || d.Listed != len(d.Entries) || d.Listed > maxListedEntries || d.Sessions < d.Listed {
+	if json.Unmarshal(it.Data, &d) != nil || d.Listed != len(d.Entries) || d.Listed > maxListedEntries || d.Sessions < d.Listed ||
+		d.NewOperationSessions < 0 || d.NewOperationUnknownSessions < 0 || d.NewOperationSessions+d.NewOperationUnknownSessions > d.Sessions {
 		return nil, false
 	}
-	s := &SessionsStarted{EvidenceID: it.EvidenceID, Sessions: d.Sessions, Entries: make([]StartedSession, 0, len(d.Entries)),
-		Coverage: it.Coverage}
+	if d.Filter == "" {
+		d.Filter = FilterAll
+	}
+	if !ValidFilter(d.Filter) {
+		return nil, false
+	}
+	s := &SessionsStarted{EvidenceID: it.EvidenceID, Filter: d.Filter, Sessions: d.Sessions, NewOperationSessions: d.NewOperationSessions,
+		NewOperationUnknownSessions: d.NewOperationUnknownSessions, Entries: make([]StartedSession, 0, len(d.Entries)), Coverage: it.Coverage}
+	yes := 0
 	for _, e := range d.Entries {
-		if !ValidSessionRef(e.SessionRef) || e.EarlierSessions < 0 {
+		answer := answerOrUnknown(e.NewOperationSoFar)
+		switch {
+		case !ValidSessionRef(e.SessionRef) || e.EarlierSessions < 0 || e.RequestsSoFar < 0 || !validAnswer(answer):
 			return nil, false
+		case d.Filter == FilterNewOperation && answer != AnswerYes, d.Filter == FilterNewOrUnknown && answer == AnswerNo:
+			return nil, false
+		case answer == AnswerYes:
+			yes++
 		}
 		s.Entries = append(s.Entries, StartedSession{SessionRef: e.SessionRef, AccountRef: accountRefOrEmpty(e.AccountRef),
-			StartedAt: e.StartedAt, EarlierSessions: e.EarlierSessions})
+			StartedAt: e.StartedAt, EarlierSessions: e.EarlierSessions, RequestsSoFar: e.RequestsSoFar, NewOperationSoFar: answer})
+	}
+	if yes > d.NewOperationSessions {
+		return nil, false
 	}
 	return s, true
 }
 
+// parseSessionActivity reads a session_activity result. new_for_account
+// comes from the result, never from the earlier operations that it lists:
+// the evidence service reads the account's whole history, and the list
+// stops at 20.
 func parseSessionActivity(it EvidenceItem) (SessionActivity, bool) {
 	var d struct {
 		SessionRef string `json:"session_ref"`
 		AccountRef string `json:"account_ref"`
 		Requests   int    `json:"requests"`
 		Operations []struct {
-			OperationRef    string `json:"operation_ref"`
-			Requests        int    `json:"requests"`
-			Success         int    `json:"success"`
-			Denied          int    `json:"denied"`
-			Invalid         int    `json:"invalid"`
-			Other           int    `json:"other"`
-			Rows            int    `json:"rows"`
-			DistinctRecords *int   `json:"distinct_records"`
+			OperationRef         string `json:"operation_ref"`
+			Requests             int    `json:"requests"`
+			Success              int    `json:"success"`
+			Denied               int    `json:"denied"`
+			Invalid              int    `json:"invalid"`
+			Other                int    `json:"other"`
+			Rows                 int    `json:"rows"`
+			DistinctRecords      *int   `json:"distinct_records"`
+			NewForAccount        string `json:"new_for_account"`
+			EarlierSessionsUsing int    `json:"earlier_sessions_using"`
 		} `json:"operations"`
 		EarlierSessions   int `json:"earlier_sessions"`
 		EarlierOperations []struct {
@@ -231,8 +311,7 @@ func parseSessionActivity(it EvidenceItem) (SessionActivity, bool) {
 	}
 	a := SessionActivity{EvidenceID: it.EvidenceID, SessionRef: d.SessionRef, AccountRef: accountRefOrEmpty(d.AccountRef),
 		Requests: d.Requests, EarlierSessions: d.EarlierSessions, Operations: make([]SessionOperation, 0, len(d.Operations)),
-		EarlierOperations: []string{}, EarlierCounts: []int{},
-		EarlierComplete: !it.Truncated || len(d.EarlierOperations) < maxListedEntries, Coverage: it.Coverage}
+		EarlierOperations: []string{}, EarlierCounts: []int{}, Coverage: it.Coverage}
 	for _, e := range d.EarlierOperations {
 		if !operationRefPattern.MatchString(e.OperationRef) || slices.Contains(a.EarlierOperations, e.OperationRef) ||
 			e.Sessions < 0 || e.Requests < 0 {
@@ -244,6 +323,7 @@ func parseSessionActivity(it EvidenceItem) (SessionActivity, bool) {
 	listed := 0
 	seen := map[string]bool{}
 	for _, o := range d.Operations {
+		answer := answerOrUnknown(o.NewForAccount)
 		switch {
 		case !operationRefPattern.MatchString(o.OperationRef) || seen[o.OperationRef]:
 			return SessionActivity{}, false
@@ -253,13 +333,20 @@ func parseSessionActivity(it EvidenceItem) (SessionActivity, bool) {
 			return SessionActivity{}, false
 		case o.DistinctRecords != nil && (*o.DistinctRecords < 0 || *o.DistinctRecords > o.Rows):
 			return SessionActivity{}, false
+		// The answer is no exactly when an earlier session used the
+		// operation, and an operation that the earlier list names is not
+		// new.
+		case !validAnswer(answer) || o.EarlierSessionsUsing < 0 || o.EarlierSessionsUsing > d.EarlierSessions,
+			(answer == AnswerNo) != (o.EarlierSessionsUsing > 0),
+			answer == AnswerYes && slices.Contains(a.EarlierOperations, o.OperationRef):
+			return SessionActivity{}, false
 		}
 		seen[o.OperationRef] = true
 		listed += o.Requests
 		a.Operations = append(a.Operations, SessionOperation{OperationRef: o.OperationRef, Requests: o.Requests,
 			Success: o.Success, Denied: o.Denied, Invalid: o.Invalid, Other: o.Other, Rows: o.Rows,
-			DistinctRecords: o.DistinctRecords,
-			New:             a.EarlierComplete && !slices.Contains(a.EarlierOperations, o.OperationRef)})
+			DistinctRecords: o.DistinctRecords, NewForAccount: answer, EarlierSessionsUsing: o.EarlierSessionsUsing,
+			New: answer == AnswerYes})
 	}
 	// A result that lists fewer operations than the bound lists all of the
 	// session's requests.
@@ -282,10 +369,14 @@ func (f Facts) signInNumbers() []int {
 	if n := f.Signal.SuccessfulSignIns; n != nil {
 		out = append(out, *n)
 	}
-	if s := f.Sessions; s != nil {
-		out = append(out, s.Sessions, len(s.Entries))
+	lists := slices.Clone(f.SessionLists)
+	if f.Sessions != nil {
+		lists = append(lists, *f.Sessions)
+	}
+	for _, s := range lists {
+		out = append(out, s.Sessions, s.NewOperationSessions, s.NewOperationUnknownSessions, len(s.Entries))
 		for _, e := range s.Entries {
-			out = append(out, e.EarlierSessions)
+			out = append(out, e.EarlierSessions, e.RequestsSoFar)
 		}
 	}
 	// The count of followed sessions, also 0, is what "1 of 2 sessions
@@ -297,7 +388,7 @@ func (f Facts) signInNumbers() []int {
 		out = append(out, a.Requests, a.EarlierSessions, len(a.Operations))
 		out = append(out, a.EarlierCounts...)
 		for _, op := range a.Operations {
-			out = append(out, op.Requests, op.Success, op.Denied, op.Invalid, op.Other, op.Rows)
+			out = append(out, op.Requests, op.Success, op.Denied, op.Invalid, op.Other, op.Rows, op.EarlierSessionsUsing)
 			if op.DistinctRecords != nil {
 				out = append(out, *op.DistinctRecords)
 			}
@@ -457,21 +548,27 @@ func (c *checker) noSameActor(field, s string) {
 }
 
 // ValidateSignIn checks a sign-in report against the facts of its case and
-// returns every problem it finds. A valid report returns nil.
+// returns every problem it finds. A valid report returns nil. The report
+// is usually the one that BuildSignIn made from a judgment and the same
+// facts, so its counts hold by construction, and the problems name the
+// judgment's fields.
 //
 // The report must repeat the sessions_started result and every
 // session_activity result exactly, and each claim cites only the result it
-// repeats. An operation is new for its account only when the result lists
-// every operation of the account's earlier sessions and none of them is
-// that operation. A followed session that used a new operation and got
+// repeats. An operation is new for its account only when the result says
+// new_for_account yes. A followed session that used a new operation and got
 // records back through it makes the assessment possible_account_takeover,
-// and the report must name such a session for review. Every number in the
-// free text must be one that the facts or the signal state, and no text may
-// speak about the same actor.
+// and the report must name such a session for review. The judgment must
+// name each followed session once, with the evidence ID of its result.
+// Every number in the free text must be one that the facts or the signal
+// state, and no text may speak about the same actor.
 func ValidateSignIn(r SignInReport, f Facts) []Problem {
 	c := newChecker(f)
 	c.numbers = true
 
+	if r.Judgment != nil {
+		c.followedJudgments(r.Judgment.Followed, f)
+	}
 	c.prose("summary", r.Summary, MaxSummaryChars)
 	c.measured("summary", r.Summary)
 	c.noSameActor("summary", r.Summary)
@@ -520,6 +617,45 @@ func ValidateSignIn(r SignInReport, f Facts) []Problem {
 	}
 	c.reviewSession(r, f)
 	return c.problems
+}
+
+// followedJudgments checks the judgment's followed sessions: one entry for
+// each session_activity fact, with that fact's evidence ID, and a one-line
+// observation with only measured numbers.
+func (c *checker) followedJudgments(got []FollowedJudgment, f Facts) {
+	if len(got) > maxListedEntries {
+		c.add("followed", "has %d entries; the limit is %d", len(got), maxListedEntries)
+		return
+	}
+	seen := map[string]bool{}
+	for i, fj := range got {
+		field := fmt.Sprintf("followed[%d]", i)
+		c.prose(field+".observation", fj.Observation, MaxTextChars)
+		c.measured(field+".observation", fj.Observation)
+		c.noSameActor(field+".observation", fj.Observation)
+		name := "this session ref"
+		if ValidSessionRef(fj.SessionRef) {
+			name = fj.SessionRef
+		}
+		a, ok := f.SessionActivity[fj.SessionRef]
+		switch {
+		case seen[fj.SessionRef]:
+			c.add(field+".session_ref", "repeats %s", name)
+			continue
+		case !ok:
+			c.add(field+".session_ref", "no session_activity result with status ok exists for %s, so it was not followed", name)
+			continue
+		}
+		seen[fj.SessionRef] = true
+		if fj.EvidenceID != a.EvidenceID {
+			c.add(field+".evidence_id", "must be %s, the latest session_activity result of %s", a.EvidenceID, a.SessionRef)
+		}
+	}
+	for _, a := range f.followed() {
+		if !seen[a.SessionRef] {
+			c.add("followed", "must have an entry for %s, with the evidence ID %s", a.SessionRef, a.EvidenceID)
+		}
+	}
 }
 
 func (c *checker) sessionsClaim(got SessionsClaim, f Facts) {
@@ -581,6 +717,10 @@ func (c *checker) followedClaims(got []FollowedSession, f Facts) {
 
 func (c *checker) operationClaims(field string, got []OperationClaim, a SessionActivity) {
 	want := map[string]OperationClaim{}
+	answers := map[string]string{}
+	for _, op := range a.Operations {
+		answers[op.OperationRef] = op.NewForAccount
+	}
 	for _, op := range followedClaim(a).Operations {
 		want[op.OperationRef] = op
 	}
@@ -602,14 +742,8 @@ func (c *checker) operationClaims(field string, got []OperationClaim, a SessionA
 				w.OperationRef, a.EvidenceID, w.Requests, w.Rows, countText(w.DistinctRecords))
 		}
 		if op.NewForAccount != w.NewForAccount {
-			reason := "no earlier session of the account used it"
-			switch {
-			case !w.NewForAccount && !a.EarlierComplete:
-				reason = "the result does not list every operation of the earlier sessions, so no operation is known to be new"
-			case !w.NewForAccount:
-				reason = "an earlier session of the account used it"
-			}
-			c.add(f+".new_for_account", "must be %t for %s, because %s", w.NewForAccount, w.OperationRef, reason)
+			c.add(f+".new_for_account", "must be %t for %s, because the session_activity result %s says new_for_account %s",
+				w.NewForAccount, w.OperationRef, a.EvidenceID, answers[w.OperationRef])
 		}
 	}
 	for _, op := range followedClaim(a).Operations {
@@ -647,63 +781,6 @@ func sessionRefs(as []SessionActivity) []string {
 		out[i] = a.SessionRef
 	}
 	return out
-}
-
-// DeterministicSignIn builds a sign-in report from the facts alone, with
-// fixed templates. With f.Signal, it passes ValidateSignIn. It names the
-// first session in evidence order that the rules call for review.
-func DeterministicSignIn(f Facts) SignInReport {
-	allowed, action, _ := signInAssessments(f)
-	r := SignInReport{
-		Assessment:       allowed[0],
-		SessionsStarted:  f.sessionsClaim(),
-		FollowedSessions: []FollowedSession{},
-		Unknowns:         f.signInUnknowns(),
-		Source:           SourceDeterministic,
-	}
-	for _, a := range f.followed() {
-		r.FollowedSessions = append(r.FollowedSessions, followedClaim(a))
-	}
-	evidence := cites(f.Signal.EvidenceID)
-	if f.Sessions != nil {
-		evidence = append(evidence, f.Sessions.EvidenceID)
-	}
-	switch r.Assessment {
-	case AssessmentPossibleTakeover:
-		a := f.reviewSessions()[0]
-		r.ReviewSession = a.SessionRef
-		r.Summary = fmt.Sprintf("Session %s started during the sign-in surge and used an operation that no earlier session of its account used. %s",
-			a.SessionRef, recordsSentence(a))
-		r.RecommendedAction = Action{
-			Type:      action,
-			Rationale: "The session used an operation new for its account, and the app returned records to it.",
-			Impact:    "Invalidating the session signs its holder out. The account owner must sign in again.",
-			Evidence:  []string{a.EvidenceID},
-		}
-		return r
-	case AssessmentNoUnusualSessions:
-		r.Summary = "Every session that started in the signal window was followed, and none used an operation that no earlier session " +
-			"of its account used and got records back through it."
-		if f.Sessions.Sessions == 0 {
-			r.Summary = "No session started in the signal window."
-		}
-	default:
-		r.Summary = f.unknownSummary()
-	}
-	for _, a := range f.followed() {
-		evidence = append(evidence, a.EvidenceID)
-	}
-	rationale := "The failed sign-ins surged, and no followed session shows an operation new for its account with records."
-	if r.Assessment == AssessmentSessionsUnknown {
-		rationale = "The failed sign-ins surged, and the evidence does not show what the sessions did."
-	}
-	r.RecommendedAction = Action{
-		Type:      action,
-		Rationale: rationale,
-		Impact:    "A review changes nothing in the app until a person acts.",
-		Evidence:  evidence[:min(len(evidence), MaxCitations)],
-	}
-	return r
 }
 
 // unknownSummary says why the evidence does not show what the sessions of
@@ -805,4 +882,28 @@ func recordsSentence(a SessionActivity) string {
 		return fmt.Sprintf("The app returned %d distinct records to it through %s.", *op.DistinctRecords, op.OperationRef)
 	}
 	return fmt.Sprintf("The app returned %d rows to it through %s; the distinct count is unknown.", op.Rows, op.OperationRef)
+}
+
+// observationOf says in one line what a followed session did: the
+// operation that was new for its account and what the app returned
+// through it, or that it used none.
+func observationOf(a SessionActivity) string {
+	if op, ok := a.ReviewOperation(); ok {
+		if op.DistinctRecords != nil {
+			return fmt.Sprintf("Used %s, which no earlier session of its account used, and got %s back through it.",
+				op.OperationRef, countWords(*op.DistinctRecords, "distinct record"))
+		}
+		return fmt.Sprintf("Used %s, which no earlier session of its account used, and got %s back through it; the distinct count is unknown.",
+			op.OperationRef, countWords(op.Rows, "row"))
+	}
+	if i := slices.IndexFunc(a.Operations, func(op SessionOperation) bool { return op.New }); i >= 0 {
+		return fmt.Sprintf("Used %s, which no earlier session of its account used, but got no records back through it.", a.Operations[i].OperationRef)
+	}
+	if i := slices.IndexFunc(a.Operations, func(op SessionOperation) bool { return op.NewForAccount == AnswerUnknown }); i >= 0 {
+		return fmt.Sprintf("Made %s; whether %s is new for its account is unknown.", countWords(a.Requests, "request"), a.Operations[i].OperationRef)
+	}
+	if a.Requests == 0 {
+		return "Made no request."
+	}
+	return fmt.Sprintf("Made %s, only through operations that earlier sessions of its account used.", countWords(a.Requests, "request"))
 }

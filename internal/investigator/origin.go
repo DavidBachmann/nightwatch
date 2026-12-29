@@ -11,9 +11,12 @@ const (
 	PromptExpertV5 = "expert.v5"
 	PromptExpertV6 = "expert.v6"
 	PromptExpertV7 = "expert.v7"
-	PromptSignIn   = "signin.v1"
+	PromptSignIn   = "signin.v2"
 	promptAccess   = "access.v4"
 	promptGuard    = "guard.v4"
+	// promptSignInV1 is the sign-in prompt whose model copied every count.
+	// Evidence rows of earlier jobs still name it.
+	promptSignInV1 = "signin.v1"
 )
 
 // The needs of an evidence tool in a recipe, as an evidence call's origin
@@ -78,6 +81,10 @@ var toolNeeds = map[string][]toolNeed{
 		{toolMatchJobs, needOptional},
 	},
 	PromptSignIn: {
+		{toolSessionsStarted, needRequired},
+		{toolSessionActivity, needOptional},
+	},
+	promptSignInV1: {
 		{toolSessionsStarted, needRequired},
 		{toolSessionActivity, needOptional},
 	},

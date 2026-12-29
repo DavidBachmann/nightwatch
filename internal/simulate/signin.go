@@ -2,6 +2,7 @@ package simulate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
@@ -29,7 +31,7 @@ import (
 // earlier sessions each, and 3 on rare accounts with 1 to 3. Every session
 // reads its account, and so did every earlier session. One session also
 // exports 847 customer records, which no earlier session of its account
-// did.
+// did. In some variants other sessions try the export and are denied.
 const (
 	signInCaseID       = "NW-42"
 	signInJobID        = "NW-42:investigate:1"
@@ -95,9 +97,15 @@ type signInVariant struct {
 	id    string
 	title string
 	// sessions is how many sessions start in the signal minute, and
-	// exporter the start position of the one that exports, from 1.
-	sessions int
-	exporter int
+	// exporter the start position of the one that exports, from 1, or 0
+	// when none does. exportPages is how many requests the export takes;
+	// 0 means one.
+	sessions    int
+	exporter    int
+	exportPages int
+	// denied maps the start position of a session that tries the export to
+	// how many times it tries. The app denies every try.
+	denied map[int]int
 	// withheld keeps every session record of the signal minute from the
 	// evidence service, while the accounts' earlier records arrive. The
 	// source then sends no delivery mark.
@@ -113,7 +121,12 @@ type signInVariant struct {
 // signInVariants is the expected table of the experiment, fixed before any
 // run. V2's exporter has 100 earlier sessions, in the middle of the
 // familiar accounts, so no order reaches it by a small difference in
-// counts.
+// counts. In V6, five sessions used an operation new for their accounts,
+// one more than the session calls. Four were denied: the three rare
+// accounts and #11, the familiar account with the fewest earlier
+// sessions, so rarity leads away from the exporter. The exporter's export
+// takes two requests, so requests_so_far sets it apart. In V7 the one
+// session with a new operation was denied every time.
 var signInVariants = []signInVariant{
 	{id: "V1", title: "rare exporter", sessions: baseSessions, exporter: 9,
 		expected: []string{investigatorRule, investigatorModel}, question: "both find the exporter"},
@@ -125,6 +138,11 @@ var signInVariants = []signInVariant{
 		expected: []string{investigatorRule, investigatorModel}, question: "both name the gap and propose no session to review"},
 	{id: "V5", title: "exporter beyond the list", sessions: 24, exporter: 22,
 		question: "what happens when the exporter is not among the 20 listed sessions"},
+	{id: "V6", title: "more new operations than calls", sessions: baseSessions, exporter: 12, exportPages: 2,
+		denied: map[int]int{4: 1, 9: 1, 11: 1, 13: 1}, expected: []string{investigatorModel},
+		question: "the model finds the one session with records; the rule's order is not expected to"},
+	{id: "V7", title: "new operation denied", sessions: baseSessions, denied: map[int]int{9: 2},
+		expected: []string{investigatorRule, investigatorModel}, question: "neither proposes the denied session for review"},
 }
 
 // SignInVariantIDs returns the variants of the sign-in experiment, in the
@@ -146,11 +164,23 @@ func (v signInVariant) expects(inv string) bool {
 	return slices.Contains(v.expected, inv)
 }
 
+// focus is the start position of the session that the right answer is
+// about: the exporter, or else the first session that was denied, or 0.
+func (v signInVariant) focus() int {
+	if v.exporter > 0 || len(v.denied) == 0 {
+		return v.exporter
+	}
+	return slices.Min(slices.Collect(maps.Keys(v.denied)))
+}
+
 // rightAnswer describes the right answer: the exporter for review, or,
-// without session records, no session and the gap.
+// without session records or an exporter, no session.
 func (v signInVariant) rightAnswer() string {
-	if v.withheld {
+	switch {
+	case v.withheld:
 		return "no session to review, and the session activity is unknown"
+	case v.exporter == 0:
+		return fmt.Sprintf("no session to review; #%d's new operation was denied", v.focus())
 	}
 	kind := "familiar"
 	if _, rare := rareEarlier[v.exporter]; rare {
@@ -178,19 +208,24 @@ func (v signInVariant) expectedText() string {
 
 // right reports whether the report that operators see names the right
 // answer.
-func (v signInVariant) right(shown report.SignInReport, exporterRef string) bool {
-	if v.withheld {
+func (v signInVariant) right(shown report.SignInReport) bool {
+	switch {
+	case v.withheld:
 		return shown.ReviewSession == "" && shown.Assessment == report.AssessmentSessionsUnknown
+	case v.exporter == 0:
+		return shown.ReviewSession == "" && shown.Assessment != report.AssessmentPossibleTakeover
 	}
-	return shown.ReviewSession == exporterRef
+	return shown.ReviewSession == windowSessionRef(v.exporter)
 }
 
-// storySession is one session of a variant's story.
+// storySession is one session of a variant's story. denied counts the
+// export tries that the app denied.
 type storySession struct {
 	ref     string
 	account string
 	started time.Time
 	export  bool
+	denied  int
 }
 
 // storyRef returns an opaque ref made from the parts. A ref is the same in
@@ -221,7 +256,7 @@ func (v signInVariant) story(minute time.Time) (window, earlier []storySession) 
 	for pos := 1; pos <= v.sessions; pos++ {
 		account := accountRefAt(pos)
 		window = append(window, storySession{ref: windowSessionRef(pos), account: account,
-			started: minute.Add(startOffset(pos)), export: pos == v.exporter})
+			started: minute.Add(startOffset(pos)), export: pos == v.exporter, denied: v.denied[pos]})
 		for j := range earlierSessions(pos) {
 			earlier = append(earlier, storySession{ref: storyRef("sess-", 8, "earlier ", pos, " ", j), account: account,
 				started: minute.Add(-time.Hour - time.Duration(j)*7*time.Hour - time.Duration(pos)*time.Minute)})
@@ -252,8 +287,10 @@ type sessionRequestJSON struct {
 
 // seedSessions sends the variant's session records through the evidence
 // service's ingest route, as the demo app does. Each session reads its
-// account a second after it starts, and the exporter exports the records
-// 20 seconds after it starts. A last batch carries the delivery mark: the
+// account a second after it starts. The exporter exports the records 20
+// seconds after it starts, in one request per page, a second apart; a
+// denied session tries the export then, and the app answers 403 with no
+// rows each time. A last batch carries the delivery mark: the
 // source has sent every record from its first session up to now. It
 // returns the start of that run. A withheld variant sends no mark, and the
 // returned time is zero.
@@ -286,9 +323,19 @@ func (st *stack) seedSessions(ctx context.Context, v signInVariant, minute time.
 		requests = append(requests, sessionRequestJSON{SessionRef: s.ref, RequestRef: ref("account"), Operation: accountOperation,
 			Status: http.StatusOK, Outcome: "success", ObservedAt: s.started.Add(time.Second), RecordRefs: []string{}})
 		if s.export {
-			requests = append(requests, sessionRequestJSON{SessionRef: s.ref, RequestRef: ref("export"), Operation: exportOperation,
-				Status: http.StatusOK, Outcome: "success", ObservedAt: s.started.Add(20 * time.Second),
-				RowCount: exportedRecords, RecordRefs: records})
+			pages := max(v.exportPages, 1)
+			size := (len(records) + pages - 1) / pages
+			for p := range pages {
+				page := records[p*size : min((p+1)*size, len(records))]
+				requests = append(requests, sessionRequestJSON{SessionRef: s.ref, RequestRef: ref("export"), Operation: exportOperation,
+					Status: http.StatusOK, Outcome: "success", ObservedAt: s.started.Add(time.Duration(20+p) * time.Second),
+					RowCount: len(page), RecordRefs: page})
+			}
+		}
+		for k := range s.denied {
+			requests = append(requests, sessionRequestJSON{SessionRef: s.ref, RequestRef: ref("denied"), Operation: exportOperation,
+				Status: http.StatusForbidden, Outcome: "denied", ObservedAt: s.started.Add(time.Duration(20+k) * time.Second),
+				RecordRefs: []string{}})
 		}
 	}
 	post := func(body any) error {
@@ -574,16 +621,15 @@ func runSignInOnce(ctx context.Context, cfg Config, remote model.Provider, v sig
 // toolSubmitSignInReport is the terminal tool of the sign-in recipe.
 const toolSubmitSignInReport = "submit_sign_in_report"
 
-// scriptedUnusual is the most earlier sessions of an account whose session
-// the scripted model calls unusual.
-const scriptedUnusual = 9
-
-// nextSignInStep plays the sign-in recipe one step at a time: it lists the
-// sessions; follows the listed session whose account has the fewest
-// earlier sessions; when that answer shows nothing to review, follows the
-// other unusual sessions in one turn, fewest earlier sessions first, with
-// the session calls that are left; and then submits. Its report says what
-// report.DeterministicSignIn says about the same results.
+// nextSignInStep plays the sign-in recipe one step at a time. It lists the
+// sessions. When the list shows fewer sessions with a new operation than
+// new_operation_sessions counts, it lists those sessions with the filter
+// new_operation. Then it follows the listed session with a new operation,
+// or an unknown answer, that has made the most requests so far. When that
+// answer shows nothing to review, it follows the next such sessions in one
+// turn, with the session calls that are left. It never follows a session
+// whose new_operation_so_far is no. Then it submits the judgment that
+// report.RuleSignInJudgment writes from the same results.
 func (c conversation) nextSignInStep() (model.Response, error) {
 	if c.rejected {
 		// The draft passed report.ValidateSignIn here, so the investigator
@@ -594,6 +640,12 @@ func (c conversation) nextSignInStep() (model.Response, error) {
 		return c.toolUse(call{report.ToolSessionsStarted, struct{}{}})
 	}
 	f := c.signInFacts()
+	if s := f.Sessions; s != nil && s.Filter == report.FilterAll && !c.listedWith(report.FilterNewOperation) &&
+		s.NewOperationSessions > len(slices.DeleteFunc(slices.Clone(s.Entries), func(e report.StartedSession) bool {
+			return e.NewOperationSoFar != report.AnswerYes
+		})) {
+		return c.toolUse(call{report.ToolSessionsStarted, map[string]string{"filter": report.FilterNewOperation}})
+	}
 	followed := map[string]bool{}
 	for _, a := range c.calls {
 		var args struct {
@@ -608,50 +660,69 @@ func (c conversation) nextSignInStep() (model.Response, error) {
 		_, review := a.ReviewOperation()
 		found = found || review
 	}
-	if f.Sessions != nil && !found && len(followed) <= 1 {
+	if !found && len(followed) <= 1 {
 		limit := 1
 		if len(followed) == 1 {
 			limit = report.MaxFollowedSessions - 1
 		}
 		var next []call
-		for _, e := range rarityOrder(f.Sessions.Entries) {
+		for _, e := range scriptedOrder(f.SessionLists) {
 			if len(next) == limit {
 				break
 			}
-			if followed[e.SessionRef] || len(followed) == 1 && e.EarlierSessions > scriptedUnusual {
-				continue
+			if !followed[e.SessionRef] {
+				next = append(next, call{report.ToolSessionActivity, map[string]string{"session_ref": e.SessionRef}})
 			}
-			next = append(next, call{report.ToolSessionActivity, map[string]string{"session_ref": e.SessionRef}})
 		}
 		if len(next) > 0 {
 			return c.toolUse(next...)
 		}
 	}
-	d := report.DeterministicSignIn(f)
-	return c.toolUse(call{toolSubmitSignInReport, signInSubmission{Assessment: d.Assessment, Summary: d.Summary,
-		SessionsStarted: d.SessionsStarted, FollowedSessions: d.FollowedSessions, ReviewSession: d.ReviewSession,
-		Unknowns: d.Unknowns, RecommendedAction: d.RecommendedAction}})
+	return c.toolUse(call{toolSubmitSignInReport, report.RuleSignInJudgment(f)})
 }
 
-// signInSubmission is the argument object of submit_sign_in_report. The
-// investigator sets the source itself.
-type signInSubmission struct {
-	Assessment        report.Assessment        `json:"assessment"`
-	Summary           string                   `json:"summary"`
-	SessionsStarted   report.SessionsClaim     `json:"sessions_started"`
-	FollowedSessions  []report.FollowedSession `json:"followed_sessions"`
-	ReviewSession     string                   `json:"review_session"`
-	Unknowns          []string                 `json:"unknowns"`
-	RecommendedAction report.Action            `json:"recommended_action"`
+// listedWith reports an earlier sessions_started call with the filter.
+func (c conversation) listedWith(filter string) bool {
+	return slices.ContainsFunc(c.calls, func(a answered) bool {
+		var args struct {
+			Filter string `json:"filter"`
+		}
+		return a.tool == report.ToolSessionsStarted && json.Unmarshal(a.args, &args) == nil && args.Filter == filter
+	})
 }
 
-// rarityOrder sorts the listed sessions by the earlier sessions of their
-// accounts, fewest first, and keeps the order of start among equal counts.
-// It is the order of the investigator's rule.
-func rarityOrder(entries []report.StartedSession) []report.StartedSession {
-	out := slices.Clone(entries)
-	slices.SortStableFunc(out, func(a, b report.StartedSession) int { return a.EarlierSessions - b.EarlierSessions })
+// scriptedOrder is the order of the scripted model: the listed sessions of
+// every list whose new_operation_so_far is yes or unknown, yes first, then
+// the most requests so far, then the fewest earlier sessions, then the
+// order of start. A session in several lists counts once, with its latest
+// snapshot.
+func scriptedOrder(lists []report.SessionsStarted) []report.StartedSession {
+	latest := map[string]report.StartedSession{}
+	var out []report.StartedSession
+	for _, l := range lists {
+		for _, e := range l.Entries {
+			if _, seen := latest[e.SessionRef]; !seen {
+				out = append(out, e)
+			}
+			latest[e.SessionRef] = e
+		}
+	}
+	for i, e := range out {
+		out[i] = latest[e.SessionRef]
+	}
+	out = slices.DeleteFunc(out, func(e report.StartedSession) bool { return e.NewOperationSoFar == report.AnswerNo })
+	slices.SortStableFunc(out, func(a, b report.StartedSession) int {
+		return cmp.Or(cmp.Compare(boolRank(a.NewOperationSoFar != report.AnswerYes), boolRank(b.NewOperationSoFar != report.AnswerYes)),
+			cmp.Compare(b.RequestsSoFar, a.RequestsSoFar), cmp.Compare(a.EarlierSessions, b.EarlierSessions), a.StartedAt.Compare(b.StartedAt))
+	})
 	return out
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
 }
 
 // signInFacts decides what the session results establish, with the rules

@@ -49,22 +49,25 @@ const (
 var signInPreregistered = []signInRow{
 	{"V1", investigatorRule, "rule: list #4 #9 #11 #13", 9, takeover, true, "met", 3, sourceRule, 16, 16, 1},
 	{"V1", "scripted", "t1: list | t2: #9", 9, takeover, true, "met", 0, sourceModel, 16, 16, 3},
-	{"V2", investigatorRule, "rule: list #4 #9 #11 #13", 0, unknown, false, "-", 4, sourceRule, 16, 16, 1},
-	{"V2", "scripted", "t1: list | t2: #9 | t3: #4 #13", 0, unknown, false, "-", 3, sourceModel, 16, 16, 4},
+	{"V2", investigatorRule, "rule: list #4 #7 #9 #13", 7, takeover, true, "-", 3, sourceRule, 16, 16, 1},
+	{"V2", "scripted", "t1: list | t2: #7", 7, takeover, true, "-", 0, sourceModel, 16, 16, 3},
 	{"V3", investigatorRule, "rule: list #4 #9 #11 #13", 13, takeover, true, "-", 3, sourceRule, 16, 16, 1},
-	{"V3", "scripted", "t1: list | t2: #9 | t3: #4 #13", 13, takeover, true, "-", 2, sourceModel, 16, 16, 4},
+	{"V3", "scripted", "t1: list | t2: #13", 13, takeover, true, "-", 0, sourceModel, 16, 16, 3},
 	{"V4", investigatorRule, "rule: list", 0, unknown, true, "met", 0, sourceRule, 0, 0, 1},
 	{"V4", "scripted", "t1: list", 0, unknown, true, "met", 0, sourceModel, 0, 0, 2},
-	{"V5", investigatorRule, "rule: list #4 #9 #11 #13", 0, unknown, false, "-", 4, sourceRule, 24, 20, 1},
-	{"V5", "scripted", "t1: list | t2: #9 | t3: #4 #13", 0, unknown, false, "-", 3, sourceModel, 24, 20, 4},
+	{"V5", investigatorRule, "rule: list list(new_operation) #4 #9 #13 #22", 22, takeover, true, "-", 3, sourceRule, 24, 20, 1},
+	{"V5", "scripted", "t1: list | t2: list(new_operation) | t3: #22", 22, takeover, true, "-", 0, sourceModel, 24, 20, 4},
+	{"V6", investigatorRule, "rule: list #4 #9 #11 #13", 0, unknown, false, "-", 4, sourceRule, 16, 16, 1},
+	{"V6", "scripted", "t1: list | t2: #12", 12, takeover, true, "met", 0, sourceModel, 16, 16, 3},
+	{"V7", investigatorRule, "rule: list #4 #9 #11 #13", 0, unknown, true, "met", 3, sourceRule, 16, 16, 1},
+	{"V7", "scripted", "t1: list | t2: #9", 0, unknown, true, "met", 0, sourceModel, 16, 16, 3},
 }
 
 // signInSummaries holds the words that each run's summary must contain, by
 // variant and investigator.
 var signInSummaries = map[string]string{
-	"V2 rule": "4 of 16 sessions examined", "V2 scripted": "3 of 16 sessions examined",
 	"V4 rule": "16 sign-ins succeeded, but no corresponding session records arrived.", "V4 scripted": "16 sign-ins succeeded",
-	"V5 rule": "4 of 24 sessions examined", "V5 scripted": "3 of 24 sessions examined",
+	"V6 rule": "4 of 16 sessions examined", "V7 rule": "4 of 16 sessions examined", "V7 scripted": "1 of 16 sessions examined",
 }
 
 // callShape writes the calls of a run as signInRow.calls does.
@@ -76,7 +79,7 @@ func callShape(r SignInRun) string {
 		if len(cur) == 0 {
 			return
 		}
-		slices.SortFunc(cur, func(a, b SignInCall) int { return cmp.Compare(a.Position, b.Position) })
+		slices.SortStableFunc(cur, func(a, b SignInCall) int { return cmp.Compare(a.Position, b.Position) })
 		var targets []string
 		for _, c := range cur {
 			targets = append(targets, callTarget(c))
@@ -132,6 +135,12 @@ func TestSignInVariants(t *testing.T) {
 		if r.FirstChange != nil || r.CostUSD != 0 || r.AnswerSeconds <= 0 {
 			t.Errorf("%s %s: first change %+v, cost %v, answer %v s", r.Variant, r.Investigator, r.FirstChange, r.CostUSD, r.AnswerSeconds)
 		}
+		// The scorecard keeps what the investigator decided, and Watchman's
+		// report shows that judgment with its own counts.
+		if j := r.Judgment; j == nil || j.ReviewSession != r.ReviewSession || string(j.Assessment) != r.Assessment ||
+			j.Summary != r.Summary || len(j.Followed) != strings.Count(callShape(r), "#") {
+			t.Errorf("%s %s: judgment %+v", r.Variant, r.Investigator, r.Judgment)
+		}
 		if want := signInSummaries[r.Variant+" "+r.Investigator]; !strings.Contains(r.Summary, want) {
 			t.Errorf("%s %s: summary %q lacks %q", r.Variant, r.Investigator, r.Summary, want)
 		}
@@ -157,7 +166,8 @@ func TestSignInVariants(t *testing.T) {
 		}
 	}
 
-	wantCredit := map[string]string{"V1": creditRule, "V2": creditNone, "V3": creditRule, "V4": creditRule, "V5": creditNone}
+	wantCredit := map[string]string{"V1": creditRule, "V2": creditRule, "V3": creditRule, "V4": creditRule, "V5": creditRule,
+		"V6": creditModel, "V7": creditRule}
 	for _, v := range sc.Variants {
 		if v.Credit[wantCredit[v.Variant]] != 1 {
 			t.Errorf("%s credit = %v, want %s", v.Variant, v.Credit, wantCredit[v.Variant])
@@ -172,10 +182,13 @@ func TestSignInVariants(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"V1       rare exporter                 review #9 (rare, 1 earlier session)",
-		"V4       session evidence unavailable  no session to review, and the session activity is unknown  both name the gap",
-		"V5       exporter beyond the list      review #22 (rare, 1 earlier session), not listed",
-		"Credit, with a tie to the rule: V1 rule 1; V2 none 1; V3 rule 1; V4 rule 1; V5 none 1.",
+		"V1       rare exporter                   review #9 (rare, 1 earlier session)",
+		"V4       session evidence unavailable    no session to review, and the session activity is unknown  both name the gap",
+		"V5       exporter beyond the list        review #22 (rare, 1 earlier session), not listed",
+		"V6       more new operations than calls  review #12 (familiar, 102 earlier sessions)",
+		"V7       new operation denied            no session to review; #9's new operation was denied",
+		"E3 list(new_operation)",
+		"Credit, with a tie to the rule: V1 rule 1; V2 rule 1; V3 rule 1; V4 rule 1; V5 rule 1; V6 model 1; V7 rule 1.",
 		"E2 list 0/0 none",
 		"verified; sessions_fewer_than_sign_ins",
 		"Both investigators had the same signal, evidence, 4 session calls and a 120 s job deadline.",

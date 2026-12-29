@@ -67,6 +67,9 @@ type SignInRun struct {
 	Summary        string `json:"summary"`
 	ReviewSession  string `json:"review_session"`
 	ReviewPosition int    `json:"review_position"`
+	// Judgment is what the investigator decided, as it sent it: the model's
+	// judgment, or the rule's after a fallback.
+	Judgment *report.SignInJudgment `json:"judgment,omitempty"`
 	// Right reports that the report names the variant's right answer.
 	// Expected reports that the run reached the right answer that the
 	// expected table fixed for this investigator; a model run that fell
@@ -98,12 +101,14 @@ type SignInRun struct {
 
 // SignInCall is one evidence call of a run. Position is the start position
 // of the followed session in the signal minute, from 1, and 0 when the call
-// names no session of the story. Turn is the model turn that asked for the
-// call, and 0 for a call of the rule. AnsweredSeconds runs from sending the
-// job to the evidence service's record of the call.
+// names no session of the story. Filter is the filter of a sessions_started
+// call, when it named one. Turn is the model turn that asked for the call,
+// and 0 for a call of the rule. AnsweredSeconds runs from sending the job
+// to the evidence service's record of the call.
 type SignInCall struct {
 	EvidenceID      string  `json:"evidence_id"`
 	Tool            string  `json:"tool"`
+	Filter          string  `json:"filter,omitempty"`
 	SessionRef      string  `json:"session_ref,omitempty"`
 	Position        int     `json:"position,omitempty"`
 	Initiator       string  `json:"initiator"`
@@ -132,7 +137,7 @@ func (r *SignInRun) fill(v signInVariant, res investigator.Result, check watchma
 	for pos := 1; pos <= v.sessions; pos++ {
 		positions[windowSessionRef(pos)] = pos
 	}
-	exporterRef := windowSessionRef(v.exporter)
+	focusRef := windowSessionRef(v.focus())
 
 	r.Verification, r.WatchmanProblems = string(check.Verification), nonNilStrings(check.Problems)
 	r.SessionCoverage, r.WatchmanUnknowns = check.SessionCoverage, []string{}
@@ -142,7 +147,7 @@ func (r *SignInRun) fill(v signInVariant, res investigator.Result, check watchma
 	shown := check.Shown
 	r.Assessment, r.Summary = string(shown.Assessment), shown.Summary
 	r.ReviewSession, r.ReviewPosition = shown.ReviewSession, positions[shown.ReviewSession]
-	r.Right = v.right(shown, exporterRef)
+	r.Right = v.right(shown)
 	switch {
 	case check.Verification != cases.Verified:
 		r.Source = sourceWatchman
@@ -161,8 +166,12 @@ func (r *SignInRun) fill(v signInVariant, res investigator.Result, check watchma
 		}
 	}
 	r.ModelCalls, r.InputTokens, r.OutputTokens, r.CostUSD = res.Usage.ModelCalls, res.Usage.InputTokens, res.Usage.OutputTokens, res.Usage.CostUSD
+	if res.SignInReport != nil {
+		r.Judgment = res.SignInReport.Judgment
+	}
 
 	var listed []report.StartedSession
+	lists := map[string][]string{}
 	answered := false
 	for _, row := range rows {
 		if row.Kind != "tool" || row.CaseID != signInCaseID {
@@ -176,19 +185,29 @@ func (r *SignInRun) fill(v signInVariant, res investigator.Result, check watchma
 		var req struct {
 			Args struct {
 				SessionRef string `json:"session_ref"`
+				Filter     string `json:"filter"`
 			} `json:"args"`
 		}
-		if row.Tool == report.ToolSessionActivity && json.Unmarshal(row.Request, &req) == nil {
+		ok := json.Unmarshal(row.Request, &req) == nil
+		switch {
+		case row.Tool == report.ToolSessionActivity && ok:
 			c.SessionRef, c.Position = req.Args.SessionRef, positions[req.Args.SessionRef]
+		case row.Tool == report.ToolSessionsStarted && ok && req.Args.Filter != report.FilterAll:
+			c.Filter = req.Args.Filter
 		}
-		if row.Tool == report.ToolSessionsStarted && row.Status == "ok" && !answered {
-			answered = true
-			r.Sessions, listed = startedList(row.Strict)
-			r.Listed = len(listed)
+		if row.Tool == report.ToolSessionsStarted && row.Status == "ok" {
+			n, entries := startedList(row.Strict)
+			for _, e := range entries {
+				lists[row.EvidenceID] = append(lists[row.EvidenceID], e.SessionRef)
+			}
+			if !answered {
+				answered = true
+				r.Sessions, listed, r.Listed = n, entries, len(entries)
+			}
 		}
 		r.Calls = append(r.Calls, c)
 	}
-	helped(r.Calls, exporterRef, v.withheld)
+	helped(r.Calls, focusRef, v.withheld, lists)
 	for _, c := range r.Calls {
 		if !c.Helped {
 			r.UnhelpfulCalls++
@@ -222,11 +241,14 @@ func startedList(strict json.RawMessage) (int, []report.StartedSession) {
 
 // helped marks the calls that helped. A call did not help when it was
 // refused, repeated an earlier call, or followed a session other than the
-// one that the right answer names for review. The first sessions_started
-// answer always helps, because every report rests on it. So without
-// session records, no session call can help.
-func helped(calls []SignInCall, exporterRef string, withheld bool) {
-	listedOnce, followedRight := false, false
+// one that the right answer is about: the exporter, or the denied session
+// of a variant without one. The first sessions_started answer always
+// helps, because every report rests on it. A later one helps when it is
+// the first to list that session. So without session records, no session
+// call can help. lists holds the session refs that each sessions_started
+// answer listed, by evidence ID.
+func helped(calls []SignInCall, focusRef string, withheld bool, lists map[string][]string) {
+	listedOnce, focusListed, followedRight := false, false, false
 	for i, c := range calls {
 		if c.Status != "ok" {
 			continue
@@ -234,7 +256,10 @@ func helped(calls []SignInCall, exporterRef string, withheld bool) {
 		switch {
 		case c.Tool == report.ToolSessionsStarted && !listedOnce:
 			listedOnce, calls[i].Helped = true, true
-		case c.Tool == report.ToolSessionActivity && !withheld && c.SessionRef == exporterRef && !followedRight:
+			focusListed = slices.Contains(lists[c.EvidenceID], focusRef)
+		case c.Tool == report.ToolSessionsStarted && !focusListed && slices.Contains(lists[c.EvidenceID], focusRef):
+			focusListed, calls[i].Helped = true, true
+		case c.Tool == report.ToolSessionActivity && !withheld && c.SessionRef == focusRef && !followedRight:
 			followedRight, calls[i].Helped = true, true
 		}
 	}
@@ -421,7 +446,8 @@ func (s SignInScorecard) WriteTable(w io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(w, "\nSessions by start position: #4, #9 and #13 (and #22 in V5) are rare accounts with %d, %d, %d (and %d) earlier sessions; "+
-		"every other session is a familiar account with 95 to 105. sessions_started lists the first %d.\n",
+		"every other session is a familiar account with 95 to 105. In V6, #4, #9, #11 and #13 try the export once and are denied, "+
+		"and #12 exports in two requests. In V7, #9 tries the export twice and is denied. sessions_started lists the first %d.\n",
 		rareEarlier[4], rareEarlier[9], rareEarlier[13], rareEarlier[22], listedSessions)
 	tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "\nVARIANT\tINVESTIGATOR\tRUN\tCALLS\tFIRST CHANGE\tANSWER\tSOURCE\tRIGHT\tEXPECTED\tTIME\tUNHELPFUL\t"+
@@ -524,6 +550,8 @@ func callTarget(c SignInCall) string {
 		t = "?" + strings.TrimPrefix(c.SessionRef, "sess-")
 	case c.Tool != report.ToolSessionsStarted:
 		t = c.Tool
+	case c.Filter != "":
+		t = "list(" + c.Filter + ")"
 	}
 	if c.Status != "ok" {
 		t += " " + cmp.Or(c.ErrorCode, c.Status)

@@ -216,7 +216,7 @@ func sessionTool(tool string) bool {
 // the operations that its operator projection names. It is fixed text
 // with refs and counts, and "" for data that does not parse. An operation
 // is new for the account only as report.BuildFacts decides it: the row
-// lists every earlier operation, and not this one.
+// says new_for_account yes.
 func sessionFinding(r client.OperatorEvidence) string {
 	switch r.Tool {
 	case report.ToolSessionsStarted:

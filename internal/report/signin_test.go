@@ -3,6 +3,7 @@ package report
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -20,34 +21,41 @@ func testSessionRef(n int) string { return fmt.Sprintf("sess-%016x", n) }
 // earlier sessions, and sessions 14 to 16 of accounts with one or two.
 func startedData() string {
 	type entry struct {
-		SessionRef      string    `json:"session_ref"`
-		AccountRef      string    `json:"account_ref"`
-		StartedAt       time.Time `json:"started_at"`
-		EarlierSessions int       `json:"earlier_sessions"`
+		SessionRef        string    `json:"session_ref"`
+		AccountRef        string    `json:"account_ref"`
+		StartedAt         time.Time `json:"started_at"`
+		EarlierSessions   int       `json:"earlier_sessions"`
+		RequestsSoFar     int       `json:"requests_so_far"`
+		NewOperationSoFar string    `json:"new_operation_so_far"`
 	}
 	var entries []entry
 	for i := range 16 {
 		n := i + 1
 		e := entry{SessionRef: testSessionRef(n), AccountRef: fmt.Sprintf("acct-%04d", n%3+1), StartedAt: signalStart.Add(time.Duration(i) * 3 * time.Second),
-			EarlierSessions: 300 + i}
+			EarlierSessions: 300 + i, RequestsSoFar: 1, NewOperationSoFar: AnswerNo}
 		if n > 13 {
 			e.AccountRef, e.EarlierSessions = fmt.Sprintf("acct-%04d", n), n-13
 		}
+		if n == 16 {
+			e.RequestsSoFar, e.NewOperationSoFar = 3, AnswerYes
+		}
 		entries = append(entries, e)
 	}
-	b, _ := json.Marshal(map[string]any{"windows": []any{}, "sessions": 16, "listed": 16, "entries": entries})
+	b, _ := json.Marshal(map[string]any{"windows": []any{}, "filter": FilterAll, "sessions": 16, "new_operation_sessions": 1,
+		"listed": 16, "entries": entries})
 	return string(b)
 }
 
 // activityData is the session_activity answer for session n: one account
 // read, as the earlier sessions made, and for an export session two exports
-// of 847 records.
+// of 847 records through an operation new for its account.
 func activityData(n int, export bool) string {
-	ops := []map[string]any{{"operation_ref": "O1", "requests": 1, "success": 1, "denied": 0, "invalid": 0, "other": 0, "rows": 0, "distinct_records": 0}}
+	ops := []map[string]any{{"operation_ref": "O1", "requests": 1, "success": 1, "denied": 0, "invalid": 0, "other": 0, "rows": 0, "distinct_records": 0,
+		"new_for_account": AnswerNo, "earlier_sessions_using": n - 13}}
 	requests := 1
 	if export {
 		ops = append(ops, map[string]any{"operation_ref": "O2", "requests": 2, "success": 2, "denied": 0, "invalid": 0, "other": 0,
-			"rows": 1694, "distinct_records": 847})
+			"rows": 1694, "distinct_records": 847, "new_for_account": AnswerYes, "earlier_sessions_using": 0})
 		requests = 3
 	}
 	b, _ := json.Marshal(map[string]any{"session_ref": testSessionRef(n), "account_ref": fmt.Sprintf("acct-%04d", n),
@@ -72,12 +80,24 @@ func takeoverFacts() Facts {
 	})
 }
 
+// takeoverJudgment is a model's judgment that fits takeoverFacts.
+func takeoverJudgment() SignInJudgment {
+	return SignInJudgment{
+		Assessment:    AssessmentPossibleTakeover,
+		ReviewSession: testSessionRef(16),
+		Followed: []FollowedJudgment{
+			{SessionRef: testSessionRef(14), EvidenceID: "E3", Observation: "Only read its account, as its earlier session did."},
+			{SessionRef: testSessionRef(15), EvidenceID: "E4", Observation: "Only read its account, as its 2 earlier sessions did."},
+			{SessionRef: testSessionRef(16), EvidenceID: "E5", Observation: "Exported 847 distinct records through O2, new for its account."},
+		},
+		Summary: "Session sess-0000000000000010 used an operation that no earlier session of its account used. " +
+			"The app returned 847 distinct records to it.",
+		Unknowns: []string{"Who started session sess-0000000000000010.", "What the sessions that were not followed did."},
+	}
+}
+
 func takeoverReport() SignInReport {
-	r := DeterministicSignIn(takeoverFacts())
-	r.Source = SourceModel
-	r.Summary = "Session sess-0000000000000010 used an operation that no earlier session of its account used. The app returned 847 distinct records to it."
-	r.Unknowns = []string{"Who started session sess-0000000000000010.", "What the sessions that were not followed did."}
-	return r
+	return BuildSignIn(takeoverJudgment(), takeoverFacts(), SourceModel)
 }
 
 func problemFieldsOf(ps []Problem) []string {
@@ -110,25 +130,93 @@ func TestSignInFacts(t *testing.T) {
 	if a := later.SessionActivity[testSessionRef(16)]; a.EvidenceID != "E4" || len(later.SessionActivity) != 1 {
 		t.Errorf("later facts = %+v", later.SessionActivity)
 	}
-	// A truncated result that lists 20 earlier operations cannot show that
-	// an operation is new.
+	// new_for_account comes from the evidence, which reads the account's
+	// whole history, also past the 20 earlier operations that a truncated
+	// result lists. unknown is not new.
 	var earlier []map[string]any
 	for i := range 20 {
 		earlier = append(earlier, map[string]any{"operation_ref": fmt.Sprintf("O%d", i+3), "sessions": 1, "requests": 1})
 	}
-	data, _ := json.Marshal(map[string]any{"session_ref": testSessionRef(16), "account_ref": "acct-0016", "requests": 2,
-		"operations":         []map[string]any{{"operation_ref": "O2", "requests": 2, "success": 2, "rows": 10, "distinct_records": 5}},
-		"earlier_sessions":   30,
-		"earlier_operations": earlier})
-	item := sessionItem("E3", ToolSessionActivity, string(data))
-	item.Truncated = true
-	if a := BuildFacts(signInSignal(), []EvidenceItem{item}).SessionActivity[testSessionRef(16)]; a.EarlierComplete || a.Operations[0].New {
-		t.Errorf("truncated result = %+v, want no new operation", a)
+	truncated := func(answer string) SessionActivity {
+		data, _ := json.Marshal(map[string]any{"session_ref": testSessionRef(16), "account_ref": "acct-0016", "requests": 2,
+			"operations": []map[string]any{{"operation_ref": "O2", "requests": 2, "success": 2, "rows": 10, "distinct_records": 5,
+				"new_for_account": answer, "earlier_sessions_using": 0}},
+			"earlier_sessions":   30,
+			"earlier_operations": earlier})
+		item := sessionItem("E3", ToolSessionActivity, string(data))
+		item.Truncated = true
+		return BuildFacts(signInSignal(), []EvidenceItem{item}).SessionActivity[testSessionRef(16)]
 	}
-	// Data that contradicts itself is no fact.
-	bad := strings.Replace(activityData(16, true), `"requests":3,"session_ref"`, `"requests":4,"session_ref"`, 1)
-	if f := BuildFacts(signInSignal(), []EvidenceItem{sessionItem("E3", ToolSessionActivity, bad)}); len(f.SessionActivity) != 0 {
-		t.Errorf("a result whose operations do not add up became a fact: %+v", f.SessionActivity)
+	if a := truncated(AnswerYes); len(a.Operations) != 1 || !a.Operations[0].New {
+		t.Errorf("truncated result with new_for_account yes = %+v, want a new operation", a)
+	}
+	if a := truncated(AnswerUnknown); len(a.Operations) != 1 || a.Operations[0].New || a.Operations[0].NewForAccount != AnswerUnknown {
+		t.Errorf("new_for_account unknown = %+v, want an operation that is not new", a)
+	}
+	// Data that contradicts itself is no fact: operations that do not add
+	// up, yes with an earlier use, no without one, yes for an operation that
+	// the earlier list names, and an answer that does not exist.
+	noAsYes := strings.Replace(activityData(16, false), `"new_for_account":"no"`, `"new_for_account":"yes"`, 1)
+	for name, bad := range map[string]string{
+		"operations that do not add up": strings.Replace(activityData(16, true), `"requests":3,"session_ref"`, `"requests":4,"session_ref"`, 1),
+		"yes with an earlier use":       noAsYes,
+		"no without an earlier use":     strings.Replace(activityData(16, true), `"new_for_account":"yes"`, `"new_for_account":"no"`, 1),
+		"yes for a listed operation":    strings.Replace(noAsYes, `"earlier_sessions_using":3`, `"earlier_sessions_using":0`, 1),
+		"an answer that does not exist": strings.Replace(activityData(16, true), `"new_for_account":"yes"`, `"new_for_account":"maybe"`, 1),
+	} {
+		if f := BuildFacts(signInSignal(), []EvidenceItem{sessionItem("E3", ToolSessionActivity, bad)}); len(f.SessionActivity) != 0 {
+			t.Errorf("%s: the result became a fact: %+v", name, f.SessionActivity)
+		}
+	}
+}
+
+// Every usable sessions_started result is a fact, and the list of every
+// session wins over a filtered one, whatever their order. A filtered list
+// may list only the sessions that it keeps.
+func TestSessionListFacts(t *testing.T) {
+	filtered := func(id string, positions ...int) EvidenceItem {
+		list := []map[string]any{}
+		for _, n := range positions {
+			list = append(list, map[string]any{"session_ref": testSessionRef(n), "account_ref": fmt.Sprintf("acct-%04d", n),
+				"started_at": signalStart, "earlier_sessions": 1, "requests_so_far": 2, "new_operation_so_far": AnswerYes})
+		}
+		b, _ := json.Marshal(map[string]any{"filter": FilterNewOperation, "sessions": 24, "new_operation_sessions": 1,
+			"listed": len(list), "entries": list})
+		return sessionItem(id, ToolSessionsStarted, string(b))
+	}
+	f := BuildFacts(signInSignal(), []EvidenceItem{filtered("E3", 22), sessionItem("E2", ToolSessionsStarted, startedData())})
+	if len(f.SessionLists) != 2 || f.SessionLists[0].EvidenceID != "E2" || f.Sessions == nil || f.Sessions.EvidenceID != "E2" ||
+		f.Sessions.Filter != FilterAll || f.SessionLists[1].Filter != FilterNewOperation {
+		t.Fatalf("facts = %+v, %+v", f.Sessions, f.SessionLists)
+	}
+	if e := f.Sessions.Entries[15]; e.NewOperationSoFar != AnswerYes || e.RequestsSoFar != 3 || f.Sessions.NewOperationSessions != 1 {
+		t.Errorf("session 16 = %+v", e)
+	}
+	if only := BuildFacts(signInSignal(), []EvidenceItem{filtered("E2", 22)}); only.Sessions == nil || only.Sessions.Filter != FilterNewOperation {
+		t.Errorf("a filtered list alone = %+v", only.Sessions)
+	}
+	if !slices.Contains(f.measuredNumbers(), 24) {
+		t.Errorf("measured numbers lack the 24 sessions of the filtered list")
+	}
+	unknownList := strings.NewReplacer(`"filter":"new_operation"`, `"filter":"new_or_unknown"`, `"new_operation_so_far":"yes"`,
+		`"new_operation_so_far":"unknown"`, `"new_operation_sessions":1`, `"new_operation_sessions":0,"new_operation_unknown_sessions":3`).
+		Replace(string(filtered("E2", 22).Data))
+	if u := BuildFacts(signInSignal(), []EvidenceItem{sessionItem("E2", ToolSessionsStarted, unknownList)}); u.Sessions == nil ||
+		u.Sessions.Filter != FilterNewOrUnknown || u.Sessions.NewOperationUnknownSessions != 3 || u.Sessions.Entries[0].NewOperationSoFar != AnswerUnknown {
+		t.Errorf("a list of unknown sessions = %+v", u.Sessions)
+	}
+	notNew := strings.Replace(string(filtered("E2", 22).Data), `"new_operation_so_far":"yes"`, `"new_operation_so_far":"no"`, 1)
+	for name, data := range map[string]string{
+		"a session without a new operation": notNew,
+		"more new operations than counted":  string(filtered("E2", 22, 23).Data),
+		"a session with no in a list of new or unknown": strings.Replace(unknownList, `"new_operation_so_far":"unknown"`,
+			`"new_operation_so_far":"no"`, 1),
+		"more classified sessions than sessions": strings.Replace(unknownList, `"new_operation_unknown_sessions":3`,
+			`"new_operation_unknown_sessions":25`, 1),
+	} {
+		if f := BuildFacts(signInSignal(), []EvidenceItem{sessionItem("E2", ToolSessionsStarted, data)}); len(f.SessionLists) != 0 {
+			t.Errorf("%s: the list became a fact: %+v", name, f.SessionLists)
+		}
 	}
 }
 
@@ -173,7 +261,7 @@ func quietData(n int) string {
 	entries := []map[string]any{}
 	for i := range n {
 		entries = append(entries, map[string]any{"session_ref": testSessionRef(i + 14), "account_ref": fmt.Sprintf("acct-%04d", i+14),
-			"started_at": signalStart, "earlier_sessions": i + 1})
+			"started_at": signalStart, "earlier_sessions": i + 1, "requests_so_far": 1, "new_operation_so_far": AnswerNo})
 	}
 	b, _ := json.Marshal(map[string]any{"windows": []any{}, "sessions": n, "listed": n, "entries": entries})
 	return string(b)
@@ -271,11 +359,80 @@ func TestQuietNeedsEveryCheck(t *testing.T) {
 	}
 }
 
+// The builder takes every count from the facts and writes the action, so
+// the built report repeats each result, cites what it repeats and names
+// the export session's result for the review.
+func TestBuildSignIn(t *testing.T) {
+	f := takeoverFacts()
+	r := takeoverReport()
+	if ps := ValidateSignIn(r, f); ps != nil {
+		t.Fatalf("built report: %v", ps)
+	}
+	want := DeterministicSignIn(f)
+	if r.Source != SourceModel || r.SessionsStarted.Sessions != 16 || !slices.Equal(r.SessionsStarted.Evidence, []string{"E2"}) ||
+		!reflect.DeepEqual(r.FollowedSessions, want.FollowedSessions) || r.RecommendedAction.Type != ActionReviewSessionInvalidation ||
+		!slices.Equal(r.RecommendedAction.Evidence, []string{"E5"}) || r.RecommendedAction.Rationale == "" || r.RecommendedAction.Impact == "" {
+		t.Errorf("report = %+v", r)
+	}
+	if export := r.FollowedSessions[2].Operations[1]; !export.NewForAccount || *export.DistinctRecords != 847 || export.Rows != 1694 ||
+		r.FollowedSessions[2].Operations[0].NewForAccount {
+		t.Errorf("export session = %+v", r.FollowedSessions[2])
+	}
+	if r.Judgment == nil || !reflect.DeepEqual(*r.Judgment, takeoverJudgment()) {
+		t.Errorf("judgment = %+v", r.Judgment)
+	}
+	// A judgment without lists builds a report with empty lists, and the
+	// actions of the other assessments cite the signal, the list and every
+	// followed session.
+	quiet := BuildSignIn(SignInJudgment{Assessment: AssessmentSessionsUnknown}, f, SourceModel)
+	if quiet.Unknowns == nil || quiet.Judgment.Followed == nil || quiet.RecommendedAction.Type != ActionReviewSignIns ||
+		!slices.Equal(quiet.RecommendedAction.Evidence, []string{"E1", "E2", "E3", "E4", "E5"}) {
+		t.Errorf("unknown report = %+v", quiet)
+	}
+}
+
 func TestValidateSignIn(t *testing.T) {
 	f := takeoverFacts()
 	if ps := ValidateSignIn(takeoverReport(), f); ps != nil {
 		t.Fatalf("valid report: %v", ps)
 	}
+	// What a model decides: each problem names the judgment's field.
+	for _, tt := range []struct {
+		name  string
+		edit  func(*SignInJudgment)
+		field string
+	}{
+		{"no session to review", func(j *SignInJudgment) { j.ReviewSession = "" }, "review_session"},
+		{"a quiet session to review", func(j *SignInJudgment) { j.ReviewSession = testSessionRef(14) }, "review_session"},
+		{"an unfollowed session to review", func(j *SignInJudgment) { j.ReviewSession = testSessionRef(3) }, "review_session"},
+		{"the wrong assessment", func(j *SignInJudgment) { j.Assessment = AssessmentNoUnusualSessions }, "assessment"},
+		{"an assessment that does not exist", func(j *SignInJudgment) { j.Assessment = "suspicious" }, "assessment"},
+		{"a computed number", func(j *SignInJudgment) { j.Summary = "The app returned 1693 more rows than before." }, "summary"},
+		{"the same actor", func(j *SignInJudgment) {
+			j.Unknowns = append(j.Unknowns, "The same attacker likely made the failed sign-ins.")
+		}, "unknowns[2]"},
+		{"no unknowns", func(j *SignInJudgment) { j.Unknowns = nil }, "unknowns"},
+		{"a left-out session", func(j *SignInJudgment) { j.Followed = j.Followed[:2] }, "followed"},
+		{"a session nobody followed", func(j *SignInJudgment) { j.Followed[0].SessionRef = testSessionRef(3) }, "followed[0].session_ref"},
+		{"a repeated session", func(j *SignInJudgment) { j.Followed[1] = j.Followed[0] }, "followed[1].session_ref"},
+		{"the evidence of another session", func(j *SignInJudgment) { j.Followed[2].EvidenceID = "E3" }, "followed[2].evidence_id"},
+		{"an unmeasured number in an observation", func(j *SignInJudgment) {
+			j.Followed[2].Observation = "Exported 900 records."
+		}, "followed[2].observation"},
+		{"the same actor in an observation", func(j *SignInJudgment) {
+			j.Followed[0].Observation = "The same user signed in again."
+		}, "followed[0].observation"},
+		{"an empty observation", func(j *SignInJudgment) { j.Followed[1].Observation = " " }, "followed[1].observation"},
+	} {
+		j := takeoverJudgment()
+		tt.edit(&j)
+		ps := ValidateSignIn(BuildSignIn(j, f, SourceModel), f)
+		if !slices.Contains(problemFieldsOf(ps), tt.field) {
+			t.Errorf("%s: problems %v, want one for %s", tt.name, problemFieldsOf(ps), tt.field)
+		}
+	}
+	// A report that someone changed after the build still fails on every
+	// count and citation.
 	for _, tt := range []struct {
 		name  string
 		edit  func(*SignInReport)
@@ -287,20 +444,11 @@ func TestValidateSignIn(t *testing.T) {
 		{"an old operation called new", func(r *SignInReport) { r.FollowedSessions[0].Operations[0].NewForAccount = true },
 			"followed_sessions[0].operations[0].new_for_account"},
 		{"a left-out session", func(r *SignInReport) { r.FollowedSessions = r.FollowedSessions[:2] }, "followed_sessions"},
-		{"a session nobody followed", func(r *SignInReport) { r.FollowedSessions[0].SessionRef = testSessionRef(3) }, "followed_sessions[0].session_ref"},
-		{"no session to review", func(r *SignInReport) { r.ReviewSession = "" }, "review_session"},
-		{"a quiet session to review", func(r *SignInReport) { r.ReviewSession = testSessionRef(14) }, "review_session"},
-		{"the wrong assessment", func(r *SignInReport) { r.Assessment = AssessmentNoUnusualSessions }, "assessment"},
 		{"the wrong action", func(r *SignInReport) { r.RecommendedAction.Type = ActionReviewSignIns }, "recommended_action.type"},
-		{"a computed number", func(r *SignInReport) { r.Summary = "The app returned 1693 more rows than before." }, "summary"},
-		{"the same actor", func(r *SignInReport) {
-			r.Unknowns = append(r.Unknowns, "The same attacker likely made the failed sign-ins.")
-		}, "unknowns[2]"},
 		{"an uncited action", func(r *SignInReport) { r.RecommendedAction.Evidence = []string{"E2"} }, "recommended_action.evidence"},
 		{"a citation of another result", func(r *SignInReport) { r.SessionsStarted.Evidence = []string{"E3"} }, "sessions_started.evidence"},
 	} {
 		r := takeoverReport()
-		r.FollowedSessions = slices.Clone(r.FollowedSessions)
 		for i := range r.FollowedSessions {
 			r.FollowedSessions[i].Operations = slices.Clone(r.FollowedSessions[i].Operations)
 		}
@@ -312,14 +460,41 @@ func TestValidateSignIn(t *testing.T) {
 	}
 	// Counts that a result states pass the number rule, the window length
 	// too. A difference of two counts does not.
-	r := takeoverReport()
-	r.Unknowns = []string{"What the 13 sessions that were not followed did."}
-	if ps := ValidateSignIn(r, f); !slices.Contains(problemFieldsOf(ps), "unknowns[0]") {
+	j := takeoverJudgment()
+	j.Unknowns = []string{"What the 13 sessions that were not followed did."}
+	if ps := ValidateSignIn(BuildSignIn(j, f, SourceModel), f); !slices.Contains(problemFieldsOf(ps), "unknowns[0]") {
 		t.Errorf("a difference of counts: %v", ps)
 	}
-	r = takeoverReport()
-	r.Summary = "16 sessions started in the 1 minute window, and 3 were followed. One got 847 distinct records in 1694 rows."
-	if ps := ValidateSignIn(r, f); ps != nil {
+	j = takeoverJudgment()
+	j.Summary = "16 sessions started in the 1 minute window, and 3 were followed. One got 847 distinct records in 1694 rows."
+	j.Followed[0].Observation = "Read its account once; 1 earlier session did the same."
+	if ps := ValidateSignIn(BuildSignIn(j, f, SourceModel), f); ps != nil {
 		t.Errorf("measured numbers: %v", ps)
+	}
+}
+
+// The rule-based report's observations hold only measured numbers and
+// name what each session did.
+func TestRuleSignInJudgment(t *testing.T) {
+	j := RuleSignInJudgment(takeoverFacts())
+	if len(j.Followed) != 3 || j.ReviewSession != testSessionRef(16) {
+		t.Fatalf("judgment = %+v", j)
+	}
+	for i, want := range []string{
+		"Made 1 request, only through operations that earlier sessions of its account used.",
+		"Made 1 request, only through operations that earlier sessions of its account used.",
+		"Used O2, which no earlier session of its account used, and got 847 distinct records back through it.",
+	} {
+		if got := j.Followed[i].Observation; got != want {
+			t.Errorf("observation %d = %q, want %q", i, got, want)
+		}
+	}
+	denied := strings.Replace(strings.Replace(activityData(16, true), `"denied":0,"distinct_records":847`, `"denied":2,"distinct_records":0`, 1),
+		`"rows":1694,"success":2`, `"rows":0,"success":0`, 1)
+	f := BuildFacts(signInSignal(), []EvidenceItem{sessionItem("E2", ToolSessionsStarted, startedData()), sessionItem("E3", ToolSessionActivity, denied)})
+	r := DeterministicSignIn(f)
+	if ps := ValidateSignIn(r, f); ps != nil || r.ReviewSession != "" || r.Assessment != AssessmentSessionsUnknown ||
+		r.Judgment.Followed[0].Observation != "Used O2, which no earlier session of its account used, but got no records back through it." {
+		t.Errorf("denied export = %+v, %v", r.Judgment, ps)
 	}
 }

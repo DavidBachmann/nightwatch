@@ -158,11 +158,14 @@ type SignInAnswerCheck struct {
 // checkSignIn without Watchman's store, so nightwatch simulate can score an
 // investigator that it woke itself. successes is Watchman's count of the
 // successful sign-ins of the window, or nil when it could not count them;
-// the facts carry it. A session row whose strict projection disagrees with
-// its operator projection keeps its evidence ID but is never a fact. So is
-// a session row of another session source than the one bound to the case's
-// service and environment, and then the check rejects the answer. A nil
-// report is rejected.
+// the facts carry it. A report that carries the investigator's judgment is
+// built again with report.BuildSignIn from Watchman's own facts, so every
+// count that operators see comes from Watchman's fetch; a report without a
+// judgment is checked as it came. A session row whose strict projection
+// disagrees with its operator projection keeps its evidence ID but is never
+// a fact. So is a session row of another session source than the one bound
+// to the case's service and environment, and then the check rejects the
+// answer. A nil report is rejected.
 func CheckSignInAnswer(caseID string, sig client.Signal, evidenceID string, successes *int, rows []client.OperatorEvidence,
 	r *report.SignInReport) SignInAnswerCheck {
 	scope := sessionScope{service: sig.Service, environment: sig.Environment}
@@ -174,11 +177,15 @@ func CheckSignInAnswer(caseID string, sig client.Signal, evidenceID string, succ
 	out := SignInAnswerCheck{Verification: cases.Rejected, Problems: []string{"sign_in_report"}, Shown: report.DeterministicSignIn(facts),
 		OperationNames: map[string]string{}, Unknowns: signInUnknowns(facts, ev, scope)}
 	if r != nil {
-		switch problems := report.ValidateSignIn(*r, facts); {
+		built := *r
+		if r.Judgment != nil {
+			built = report.BuildSignIn(*r.Judgment, facts, r.Source)
+		}
+		switch problems := report.ValidateSignIn(built, facts); {
 		case problems != nil || len(ev.foreign) > 0:
 			out.Problems = problemFields(problems)
 		default:
-			out.Shown, out.Verification, out.Problems = *r, cases.Verified, nil
+			out.Shown, out.Verification, out.Problems = built, cases.Verified, nil
 		}
 	}
 	if len(ev.foreign) > 0 {
@@ -343,34 +350,46 @@ func signInItems(caseID string, rows []client.OperatorEvidence, scope sessionSco
 	return items, ev
 }
 
-// startedProjectionsAgree compares the counts and the listed sessions of a
-// sessions_started row with its operator projection.
+// startedProjectionsAgree compares the filter, the counts and the listed
+// sessions of a sessions_started row with its operator projection.
 func startedProjectionsAgree(strictJSON, operatorJSON json.RawMessage) bool {
 	type entry struct {
-		SessionRef      string `json:"session_ref"`
-		AccountRef      string `json:"account_ref"`
-		EarlierSessions int    `json:"earlier_sessions"`
+		SessionRef        string `json:"session_ref"`
+		AccountRef        string `json:"account_ref"`
+		EarlierSessions   int    `json:"earlier_sessions"`
+		RequestsSoFar     int    `json:"requests_so_far"`
+		NewOperationSoFar string `json:"new_operation_so_far"`
 	}
-	var strict, operator struct {
-		Sessions int     `json:"sessions"`
-		Listed   int     `json:"listed"`
-		Entries  []entry `json:"entries"`
+	type list struct {
+		Filter                      string  `json:"filter"`
+		Sessions                    int     `json:"sessions"`
+		NewOperationSessions        int     `json:"new_operation_sessions"`
+		NewOperationUnknownSessions int     `json:"new_operation_unknown_sessions"`
+		Listed                      int     `json:"listed"`
+		Entries                     []entry `json:"entries"`
 	}
+	var strict, operator list
 	if json.Unmarshal(strictJSON, &strict) != nil || json.Unmarshal(operatorJSON, &operator) != nil {
 		return false
 	}
-	return strict.Sessions == operator.Sessions && strict.Listed == operator.Listed && slices.Equal(strict.Entries, operator.Entries)
+	return strict.Filter == operator.Filter && strict.Sessions == operator.Sessions &&
+		strict.NewOperationSessions == operator.NewOperationSessions &&
+		strict.NewOperationUnknownSessions == operator.NewOperationUnknownSessions &&
+		strict.Listed == operator.Listed && slices.Equal(strict.Entries, operator.Entries)
 }
 
 // sessionProjectionsAgree compares a session_activity row with its
 // operator projection: the session, its account, its requests and each
-// listed operation's counts. It returns the operation behind each ref.
+// listed operation's counts, new_for_account and earlier_sessions_using.
+// It returns the operation behind each ref.
 func sessionProjectionsAgree(strictJSON, operatorJSON json.RawMessage) (map[string]string, bool) {
 	type counts struct {
-		OperationRef    string `json:"operation_ref"`
-		Requests        int    `json:"requests"`
-		Rows            int    `json:"rows"`
-		DistinctRecords *int   `json:"distinct_records"`
+		OperationRef         string `json:"operation_ref"`
+		Requests             int    `json:"requests"`
+		Rows                 int    `json:"rows"`
+		DistinctRecords      *int   `json:"distinct_records"`
+		NewForAccount        string `json:"new_for_account"`
+		EarlierSessionsUsing int    `json:"earlier_sessions_using"`
 	}
 	var strict struct {
 		SessionRef        string   `json:"session_ref"`
@@ -406,7 +425,8 @@ func sessionProjectionsAgree(strictJSON, operatorJSON json.RawMessage) (map[stri
 	for i, op := range strict.Operations {
 		o := operator.Operations[i]
 		if op.OperationRef != o.OperationRef || op.Requests != o.Requests || op.Rows != o.Rows ||
-			!sameCount(op.DistinctRecords, o.DistinctRecords) || o.Operation == "" {
+			!sameCount(op.DistinctRecords, o.DistinctRecords) || op.NewForAccount != o.NewForAccount ||
+			op.EarlierSessionsUsing != o.EarlierSessionsUsing || o.Operation == "" {
 			return nil, false
 		}
 		names[op.OperationRef] = o.Operation

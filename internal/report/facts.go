@@ -2,6 +2,7 @@ package report
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -38,9 +39,13 @@ type Facts struct {
 	Deployment *Deployment
 	Activity   *Activity
 	Shape      *Shape
-	// Sessions is the latest usable sessions_started result, and
-	// SessionActivity holds the latest usable session_activity result of
-	// each session. Only a case about failed sign-ins has them.
+	// SessionLists holds every usable sessions_started result, in evidence
+	// order. Sessions is the latest of them that lists every session, or
+	// the latest filtered one when none does: a filtered list counts every
+	// session but lists only some. SessionActivity holds the latest usable
+	// session_activity result of each session. Only a case about failed
+	// sign-ins has them.
+	SessionLists    []SessionsStarted
 	Sessions        *SessionsStarted
 	SessionActivity map[string]SessionActivity
 	// Missing names the required tools that have no fact.
@@ -148,7 +153,8 @@ type EvidenceItem struct {
 // several items qualify for one tool, the one with the highest evidence
 // number wins, whatever the order of items, so every caller picks the same
 // fact. A session_activity result is a fact for its session, so each
-// session keeps its own.
+// session keeps its own. Every usable sessions_started result is a fact,
+// and a list of every session wins over a filtered one.
 func BuildFacts(signal Signal, items []EvidenceItem) Facts {
 	f := Facts{Signal: signal}
 	seen := map[string]bool{}
@@ -177,12 +183,18 @@ func BuildFacts(signal Signal, items []EvidenceItem) Facts {
 			continue
 		}
 		n := evidenceNumber(it.EvidenceID)
-		if it.Tool == ToolSessionActivity {
+		switch it.Tool {
+		case ToolSessionActivity:
 			if a, ok := parseSessionActivity(it); ok && n > bestSession[a.SessionRef] {
 				if f.SessionActivity == nil {
 					f.SessionActivity = map[string]SessionActivity{}
 				}
 				f.SessionActivity[a.SessionRef], bestSession[a.SessionRef] = a, n
+			}
+			continue
+		case ToolSessionsStarted:
+			if s, ok := parseSessionsStarted(it); ok {
+				f.SessionLists = append(f.SessionLists, *s)
 			}
 			continue
 		}
@@ -196,6 +208,14 @@ func BuildFacts(signal Signal, items []EvidenceItem) Facts {
 	for _, tool := range RequiredTools() {
 		if !f.has(tool) {
 			f.Missing = append(f.Missing, tool)
+		}
+	}
+	slices.SortStableFunc(f.SessionLists, func(a, b SessionsStarted) int {
+		return evidenceNumber(a.EvidenceID) - evidenceNumber(b.EvidenceID)
+	})
+	for _, s := range f.SessionLists {
+		if f.Sessions == nil || s.Filter == FilterAll || f.Sessions.Filter != FilterAll {
+			f.Sessions = &s
 		}
 	}
 	return f
@@ -289,12 +309,6 @@ func (f *Facts) add(it EvidenceItem) bool {
 		s, ok := parseShape(id, it.Data)
 		if ok {
 			f.Shape = s
-		}
-		return ok
-	case ToolSessionsStarted:
-		s, ok := parseSessionsStarted(it)
-		if ok {
-			f.Sessions = s
 		}
 		return ok
 	}

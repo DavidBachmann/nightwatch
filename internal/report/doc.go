@@ -81,13 +81,16 @@
 // expected, benign, harmless, legitimate, routine or authorized.
 // DeterministicAccess builds the same structure from the facts alone.
 //
-// A SignInReport covers a surge of failed sign-ins. BuildFacts takes the
+// A SignInReport covers a surge of failed sign-ins. BuildFacts takes every
 // sessions_started result and the session_activity result of each followed
-// session. ValidateSignIn requires the report to repeat each of them, with
-// every operation's counts and whether it is new for the account. An
-// operation counts as new only when the result lists every operation of
-// the account's earlier sessions. A followed session that used a new
-// operation and got records back through it makes the assessment
+// session. An investigator submits a SignInJudgment: the assessment, the
+// session to review, one line for each followed session, the summary and
+// the unknowns. BuildSignIn turns the judgment and the facts into the
+// report, so the report repeats each result, with every operation's counts
+// and whether it is new for the account, and code writes the action. An
+// operation counts as new only when the result says new_for_account yes.
+// ValidateSignIn then checks the choices. A followed session that used a
+// new operation and got records back through it makes the assessment
 // possible_account_takeover, and the report must name such a session for
 // review, also when the session coverage is partial. Without such a
 // finding, no_unusual_session_activity needs all of these: the
@@ -99,7 +102,8 @@
 // must say so, such as "1 of 2 sessions examined". Every number in its
 // text must be a measured one, and no text may speak about the same actor:
 // SignInLimit, Watchman's fixed statement, covers that question.
-// DeterministicSignIn builds the same structure from the facts alone.
+// RuleSignInJudgment writes a judgment from the facts alone, and
+// DeterministicSignIn builds the report from it.
 //
 // Confidence rates how far the facts carry a report's assessment: high,
 // medium or low, with fixed reasons. High needs complete coverage, counts

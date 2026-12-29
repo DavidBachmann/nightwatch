@@ -69,7 +69,11 @@ func signInRowsOf(src map[string]any) []client.OperatorEvidence {
 	var entries, private []map[string]any
 	for n := 1; n <= signInStarted; n++ {
 		e := map[string]any{"session_ref": signInSessionRef(n), "account_ref": signInAccountOf(n),
-			"started_at": atMinute(70).Add(time.Duration(n) * 3 * time.Second), "earlier_sessions": signInEarlier(n)}
+			"started_at": atMinute(70).Add(time.Duration(n) * 3 * time.Second), "earlier_sessions": signInEarlier(n),
+			"requests_so_far": 1, "new_operation_so_far": "no"}
+		if n == signInExport {
+			e["requests_so_far"], e["new_operation_so_far"] = 3, "yes"
+		}
 		entries = append(entries, e)
 		p := map[string]any{"source": demoApp, "request_ref": fmt.Sprintf("signin-%d", n), "region_ref": "fly-iad"}
 		for k, v := range e {
@@ -79,17 +83,20 @@ func signInRowsOf(src map[string]any) []client.OperatorEvidence {
 	}
 	started := row(2, report.ToolSessionsStarted, "ok", "complete",
 		rawJSON(map[string]any{"args": map[string]any{}, "effective": map[string]any{"windows": win}}),
-		map[string]any{"windows": win, "sessions": signInStarted, "listed": signInStarted, "entries": entries},
-		map[string]any{"session_source": src, "windows": win, "sessions": signInStarted, "listed": signInStarted, "entries": private})
+		map[string]any{"windows": win, "filter": "all", "sessions": signInStarted, "new_operation_sessions": 1, "listed": signInStarted,
+			"entries": entries},
+		map[string]any{"session_source": src, "windows": win, "filter": "all", "sessions": signInStarted, "new_operation_sessions": 1,
+			"listed": signInStarted, "entries": private})
 	started.Origin = &client.Origin{Turn: 1, Initiator: "model", Need: "required", Prompt: investigator.PromptSignIn}
 	rows = append(rows, started)
 
 	for i, n := range []int{14, 15, signInExport} {
-		read := map[string]any{"operation_ref": "O1", "requests": 1, "success": 1, "denied": 0, "invalid": 0, "other": 0, "rows": 0, "distinct_records": 0}
+		read := map[string]any{"operation_ref": "O1", "requests": 1, "success": 1, "denied": 0, "invalid": 0, "other": 0, "rows": 0, "distinct_records": 0,
+			"new_for_account": "no", "earlier_sessions_using": signInEarlier(n)}
 		ops, names, requests := []map[string]any{read}, []string{"GET " + accountRoute}, 1
 		if n == signInExport {
 			ops = append(ops, map[string]any{"operation_ref": "O2", "requests": 2, "success": 2, "denied": 0, "invalid": 0, "other": 0,
-				"rows": 2 * signInExported, "distinct_records": signInExported})
+				"rows": 2 * signInExported, "distinct_records": signInExported, "new_for_account": "yes", "earlier_sessions_using": 0})
 			names, requests = append(names, "GET "+customersExport), 3
 		}
 		e := signInEarlier(n)
@@ -121,14 +128,13 @@ func signInRowsOf(src map[string]any) []client.OperatorEvidence {
 func signInModelReport(t *testing.T) report.SignInReport {
 	t.Helper()
 	f := report.BuildFacts(report.Signal{EvidenceID: "E1"}, evidenceItems(signInRows()))
-	r := report.DeterministicSignIn(f)
-	if r.Assessment != report.AssessmentPossibleTakeover {
-		t.Fatalf("story report = %+v", r)
+	j := report.RuleSignInJudgment(f)
+	if j.Assessment != report.AssessmentPossibleTakeover {
+		t.Fatalf("story judgment = %+v", j)
 	}
-	r.Source = report.SourceModel
-	r.Summary = "Session " + signInSessionRef(signInExport) + " used an operation that no earlier session of its account used. " +
+	j.Summary = "Session " + signInSessionRef(signInExport) + " used an operation that no earlier session of its account used. " +
 		"The app returned 847 distinct records to it."
-	return r
+	return report.BuildSignIn(j, f, report.SourceModel)
 }
 
 func signInAnswer(status string, r report.SignInReport) map[string]any {
@@ -335,23 +341,29 @@ func TestSignInInvestigationEndToEnd(t *testing.T) {
 	}
 }
 
-// A report that miscounts the sessions fails Watchman's check. The case
-// shows the rule-based report, which still names the export session, but
-// signInReviewTarget offers no target, because no verified report names
-// one.
-func TestSignInMiscountedReportIsRejected(t *testing.T) {
+// unmeasured makes the model's judgment state a record count that no
+// evidence states.
+func unmeasured(r *report.SignInReport) {
+	r.Judgment.Summary = "Session " + signInSessionRef(signInExport) + " got 848 distinct records."
+}
+
+// A judgment whose summary states a number that no evidence states fails
+// Watchman's check. The case shows the rule-based report, which still
+// names the export session, but signInReviewTarget offers no target,
+// because no verified report names one.
+func TestSignInUnmeasuredJudgmentIsRejected(t *testing.T) {
 	s := newSignInHarness(t)
 	inc := openSignInCase(t, s)
 	h := s.harness
 	h.evidence.setRows(signInRows())
 	bad := signInModelReport(t)
-	bad.SessionsStarted.Sessions = signInStarted - 1
+	unmeasured(&bad)
 	h.investigator.setRespond(answer(signInAnswer(investigator.StatusReported, bad)))
 	h.dispatch()
 
 	rec := h.record(inc.ID)
 	r := rec.Jobs[0].Result
-	if r == nil || r.Verification != cases.Rejected || !slices.Contains(r.Problems, "sessions_started.sessions") {
+	if r == nil || r.Verification != cases.Rejected || !slices.Contains(r.Problems, "summary") {
 		t.Fatalf("result = %+v", r)
 	}
 	if _, ok := signInReviewTarget(rec); ok {
@@ -366,7 +378,7 @@ func TestSignInMiscountedReportIsRejected(t *testing.T) {
 	if v.Verification != "rejected" || v.SignIn == nil || v.SignIn.Review != nil || v.Report.Source != report.SourceDeterministic {
 		t.Errorf("case view = %+v", v.SignIn)
 	}
-	if audit := strings.Join(actionResults(rec), "\n"); !strings.Contains(audit, "sessions_started.sessions") {
+	if audit := strings.Join(actionResults(rec), "\n"); !strings.Contains(audit, "summary") {
 		t.Errorf("audit lacks the failed field:\n%s", audit)
 	}
 }

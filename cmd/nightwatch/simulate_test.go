@@ -134,7 +134,7 @@ func TestSimulateSignInSpendNotice(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "the answer was not yes") {
 		t.Errorf("err = %v", err)
 	}
-	if !strings.Contains(stderr.String(), "costs money: up to $0.25 for each of 15 jobs") || strings.Contains(stderr.String(), "test-key") {
+	if !strings.Contains(stderr.String(), "costs money: up to $0.25 for each of 21 jobs") || strings.Contains(stderr.String(), "test-key") {
 		t.Errorf("notice = %q", stderr.String())
 	}
 }
@@ -163,7 +163,7 @@ func TestSimulateSignInJSON(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &sc); err != nil {
 		t.Fatalf("stdout is not JSON: %v\n%s", err, stdout.String())
 	}
-	if sc.Model != "scripted" || len(sc.Variants) != 5 || len(sc.Runs) != 10 || sc.Runs[0].Investigator != "rule" || sc.Runs[1].Source != "model" {
+	if sc.Model != "scripted" || len(sc.Variants) != 7 || len(sc.Runs) != 14 || sc.Runs[0].Investigator != "rule" || sc.Runs[1].Source != "model" {
 		t.Errorf("scorecard = %+v", sc)
 	}
 	for _, want := range []string{"V1 rule run 1: rule E2 list 16/16", "VARIANT  INVESTIGATOR", "Credit, with a tie to the rule"} {

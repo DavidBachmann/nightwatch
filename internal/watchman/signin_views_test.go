@@ -27,8 +27,8 @@ const (
 // demo app's sessions, and brings it to state. Pending: the investigator
 // listed the sessions and has not answered. Verified: Watchman verified
 // the model's report and offers to invalidate the export session.
-// Rejected: the model miscounted the sessions, so the case shows the
-// rule-based report and offers nothing. Invalidated: a person approved the
+// Rejected: the model's judgment states a number that no evidence states,
+// so the case shows the rule-based report and offers nothing. Invalidated: a person approved the
 // invalidation, the application accepted it, and Watchman's own count
 // verified the effect.
 func signInViewCase(t *testing.T, state string) *signInHarness {
@@ -55,7 +55,7 @@ func signInViewCase(t *testing.T, state string) *signInHarness {
 	h.evidence.setRows(rows)
 	rep := signInModelReport(t)
 	if state == signInRejected {
-		rep.SessionsStarted.Sessions = signInStarted - 1
+		unmeasured(&rep)
 	}
 	respond := answer(signInAnswer(investigator.StatusReported, rep))
 	h.investigator.setRespond(func(n int, job investigator.Job, w http.ResponseWriter, r *http.Request) {

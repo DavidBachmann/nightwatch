@@ -108,16 +108,16 @@ func lookupEvidenceTool(name string) (evidenceTool, bool) {
 		}, true
 	case toolSessionsStarted:
 		return evidenceTool{
-			description: "The sessions that started inside the signal window, at most 20 in order of start, each with its session_ref, its account_ref and earlier_sessions: how many sessions of the same account started before it. sessions counts every session that started in the window. Takes no arguments.",
-			schema:      `{"type": "object", "properties": {}, "additionalProperties": false}`,
-			parseArgs:   parseNoArgs,
+			description: sessionsStartedDescription,
+			schema:      sessionsStartedSchema,
+			parseArgs:   parseSessionsStartedArgs,
 		}, true
 	case toolSessionActivity:
 		return evidenceTool{
-			description: "What one session that started inside the signal window did up to now: its requests grouped by operation, as opaque refs such as O1, with requests, outcome counts, rows and distinct_records, which is null when some requests did not list their records. earlier_operations groups the requests of the account's earlier sessions the same way. Takes a session_ref from sessions_started.",
+			description: sessionActivityDescription,
 			schema: `{
   "type": "object",
-  "properties": {"session_ref": {"type": "string", "pattern": "^sess-[0-9a-f]{16}$", "description": "A session_ref from sessions_started."}},
+  "properties": {"session_ref": {"type": "string", "pattern": "^sess-[0-9a-f]{16}$", "description": "A session_ref from a sessions_started list."}},
   "required": ["session_ref"],
   "additionalProperties": false
 }`,
@@ -127,7 +127,33 @@ func lookupEvidenceTool(name string) (evidenceTool, bool) {
 	return evidenceTool{}, false
 }
 
-var errInvalidArgs = errors.New("invalid tool arguments")
+// argsError names the argument of a tool call that is wrong and the rule
+// that it breaks. Its text is fixed and never quotes the arguments.
+type argsError string
+
+func (e argsError) Error() string { return string(e) }
+
+// The rules of the tool arguments, as invalid_args states them.
+const (
+	errWindowArgs  argsError = "window_start and window_end must both be RFC 3339 times, such as 2026-12-29T03:00:00Z, and no other field is allowed."
+	errWindowOrder argsError = "window_end must be after window_start."
+	errAtArg       argsError = "at must be an RFC 3339 time, such as 2026-12-29T03:00:00Z, and no other field is allowed."
+	errJobRefArg   argsError = "job_ref must be the job_ref of a linked request from link_request, such as W1, and no other field is allowed."
+	errSessionArg  argsError = "session_ref must be a session_ref from a sessions_started list, such as sess-0123456789abcdef, and no other field is allowed."
+	errFilterArg   argsError = "filter must be all, new_operation or new_or_unknown, or left out, and no other field is allowed."
+	errNoArgs      argsError = "this tool takes no arguments, so send {}."
+)
+
+// invalidArgsMessage tells the model which argument of a tool is wrong and
+// the rule that it breaks. The tool is one that the recipe offers, so its
+// name is not model text.
+func invalidArgsMessage(tool string, err error) string {
+	var ae argsError
+	if !errors.As(err, &ae) {
+		return "The arguments of " + tool + " do not match its schema."
+	}
+	return "The arguments of " + tool + " do not match its schema: " + string(ae)
+}
 
 type windowArgs struct {
 	WindowStart time.Time `json:"window_start"`
@@ -136,8 +162,11 @@ type windowArgs struct {
 
 func parseWindowArgs(raw json.RawMessage) (json.RawMessage, error) {
 	var a windowArgs
-	if err := decodeStrict(raw, &a); err != nil || a.WindowStart.IsZero() || !a.WindowEnd.After(a.WindowStart) {
-		return nil, errInvalidArgs
+	switch err := decodeStrict(raw, &a); {
+	case err != nil || a.WindowStart.IsZero() || a.WindowEnd.IsZero():
+		return nil, errWindowArgs
+	case !a.WindowEnd.After(a.WindowStart):
+		return nil, errWindowOrder
 	}
 	return json.Marshal(windowArgs{WindowStart: a.WindowStart.UTC(), WindowEnd: a.WindowEnd.UTC()})
 }
@@ -149,7 +178,7 @@ type deploymentArgs struct {
 func parseDeploymentArgs(raw json.RawMessage) (json.RawMessage, error) {
 	var a deploymentArgs
 	if err := decodeStrict(raw, &a); err != nil || a.At.IsZero() {
-		return nil, errInvalidArgs
+		return nil, errAtArg
 	}
 	return json.Marshal(deploymentArgs{At: a.At.UTC()})
 }
@@ -161,7 +190,7 @@ type jobRefArgs struct {
 func parseJobRefArgs(raw json.RawMessage) (json.RawMessage, error) {
 	var a jobRefArgs
 	if err := decodeStrict(raw, &a); err != nil || !workerJobRef.MatchString(a.JobRef) {
-		return nil, errInvalidArgs
+		return nil, errJobRefArg
 	}
 	return json.Marshal(a)
 }
@@ -173,7 +202,22 @@ type sessionRefArgs struct {
 func parseSessionRefArgs(raw json.RawMessage) (json.RawMessage, error) {
 	var a sessionRefArgs
 	if err := decodeStrict(raw, &a); err != nil || !report.ValidSessionRef(a.SessionRef) {
-		return nil, errInvalidArgs
+		return nil, errSessionArg
+	}
+	return json.Marshal(a)
+}
+
+// sessionsStartedArgs takes the optional filter of sessions_started.
+type sessionsStartedArgs struct {
+	Filter string `json:"filter,omitempty"`
+}
+
+// parseSessionsStartedArgs sends {} without a filter, as the fallback
+// does, and the filter as the model chose it otherwise.
+func parseSessionsStartedArgs(raw json.RawMessage) (json.RawMessage, error) {
+	var a sessionsStartedArgs
+	if err := decodeStrict(raw, &a); err != nil || (a.Filter != "" && !report.ValidFilter(a.Filter)) {
+		return nil, errFilterArg
 	}
 	return json.Marshal(a)
 }
@@ -186,10 +230,40 @@ func windowed(tool string) bool {
 
 func parseNoArgs(raw json.RawMessage) (json.RawMessage, error) {
 	if err := decodeStrict(raw, &struct{}{}); err != nil {
-		return nil, errInvalidArgs
+		return nil, errNoArgs
 	}
 	return json.RawMessage(`{}`), nil
 }
+
+const sessionsStartedDescription = "Lists the sessions that started inside the signal window, at most 20, in order of start. " +
+	"sessions counts every session that started, also those that the list leaves out; new_operation_sessions counts those " +
+	"whose new_operation_so_far is yes, and new_operation_unknown_sessions those whose new_operation_so_far is unknown. " +
+	"Each entry has session_ref, account_ref, started_at, earlier_sessions (how many sessions of the same account started " +
+	"before it), requests_so_far and new_operation_so_far: yes when the session has used an operation " +
+	"that no earlier session of its account used, no when it has not, and unknown when the session records cannot tell. Both " +
+	"so-far values are a snapshot at the time of the call. truncated is true when the filter keeps more sessions than the list " +
+	"shows. The optional filter lists only some sessions: new_operation those with new_operation_so_far yes, and new_or_unknown " +
+	"those with yes or unknown. No records or rows. Next: follow sessions with session_activity, or call again with a filter to " +
+	"reach sessions past the first 20."
+
+const sessionsStartedSchema = `{
+  "type": "object",
+  "properties": {
+    "filter": {
+      "type": "string", "enum": ["all", "new_operation", "new_or_unknown"],
+      "description": "Which sessions the list keeps: all, the default; new_operation, only those whose new_operation_so_far is yes; or new_or_unknown, those whose new_operation_so_far is yes or unknown. Counts stay over the whole window."
+    }
+  },
+  "additionalProperties": false
+}`
+
+var sessionActivityDescription = "What one session that started inside the signal window did up to now, by operation, as " +
+	"opaque refs such as O1. Each operation has requests, outcome counts (success, denied, invalid, other), rows, distinct_records " +
+	"(null when some requests did not list their records), new_for_account (yes when no earlier session of the account used the " +
+	"operation, no when one did, unknown when the session records cannot tell) and earlier_sessions_using (how many earlier " +
+	"sessions of the account used it, over the account's whole history). earlier_operations lists up to 20 operations of the " +
+	"account's earlier sessions. Takes a session_ref from a sessions_started list; a job may make at most " + maxFollowedText +
+	" calls. Next: follow another session, or call the submit tool."
 
 // decodeStrict decodes one JSON object into dst. It rejects unknown fields
 // and trailing data. Empty input decodes as {}.
@@ -417,9 +491,11 @@ func dataView(tool string, data json.RawMessage) (any, bool) {
 				continue
 			}
 			e.AccountRef = accountRefOrEmpty(e.AccountRef)
+			e.NewOperationSoFar = oneOf(e.NewOperationSoFar, report.AnswerYes, report.AnswerNo, report.AnswerUnknown)
 			entries = append(entries, e)
 		}
 		v.Entries, v.Listed = entries, len(entries)
+		v.Filter = oneOf(v.Filter, report.FilterAll, report.FilterNewOperation, report.FilterNewOrUnknown)
 		return v, true
 	case toolSessionActivity:
 		var v sessionActivityView
@@ -433,6 +509,7 @@ func dataView(tool string, data json.RawMessage) (any, bool) {
 				break
 			}
 			op.OperationRef = matchOrEmpty(operationRef, op.OperationRef)
+			op.NewForAccount = oneOf(op.NewForAccount, report.AnswerYes, report.AnswerNo, report.AnswerUnknown)
 			ops = append(ops, op)
 		}
 		earlier := []earlierOperationView{}
@@ -537,15 +614,20 @@ type (
 		DistinctRecords *int   `json:"distinct_records"`
 	}
 	sessionsStartedView struct {
-		Sessions int                  `json:"sessions"`
-		Listed   int                  `json:"listed"`
-		Entries  []startedSessionView `json:"entries"`
+		Filter                      string               `json:"filter"`
+		Sessions                    int                  `json:"sessions"`
+		NewOperationSessions        int                  `json:"new_operation_sessions"`
+		NewOperationUnknownSessions int                  `json:"new_operation_unknown_sessions"`
+		Listed                      int                  `json:"listed"`
+		Entries                     []startedSessionView `json:"entries"`
 	}
 	startedSessionView struct {
-		SessionRef      string    `json:"session_ref"`
-		AccountRef      string    `json:"account_ref"`
-		StartedAt       time.Time `json:"started_at"`
-		EarlierSessions int       `json:"earlier_sessions"`
+		SessionRef        string    `json:"session_ref"`
+		AccountRef        string    `json:"account_ref"`
+		StartedAt         time.Time `json:"started_at"`
+		EarlierSessions   int       `json:"earlier_sessions"`
+		RequestsSoFar     int       `json:"requests_so_far"`
+		NewOperationSoFar string    `json:"new_operation_so_far"`
 	}
 	sessionActivityView struct {
 		SessionRef        string                 `json:"session_ref"`
@@ -557,14 +639,16 @@ type (
 		EarlierOperations []earlierOperationView `json:"earlier_operations"`
 	}
 	sessionOperationView struct {
-		OperationRef    string `json:"operation_ref"`
-		Requests        int    `json:"requests"`
-		Success         int    `json:"success"`
-		Denied          int    `json:"denied"`
-		Invalid         int    `json:"invalid"`
-		Other           int    `json:"other"`
-		Rows            int    `json:"rows"`
-		DistinctRecords *int   `json:"distinct_records"`
+		OperationRef         string `json:"operation_ref"`
+		Requests             int    `json:"requests"`
+		Success              int    `json:"success"`
+		Denied               int    `json:"denied"`
+		Invalid              int    `json:"invalid"`
+		Other                int    `json:"other"`
+		Rows                 int    `json:"rows"`
+		DistinctRecords      *int   `json:"distinct_records"`
+		NewForAccount        string `json:"new_for_account"`
+		EarlierSessionsUsing int    `json:"earlier_sessions_using"`
 	}
 	earlierOperationView struct {
 		OperationRef string `json:"operation_ref"`
