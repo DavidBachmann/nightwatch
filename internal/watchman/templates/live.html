@@ -17,6 +17,7 @@
 <span id="pin-text" class="pin-text">No baseline case is open for this credential.</span>
 <a id="pin-link" class="button secondary pin-link" href="/cases" hidden>Open the case</a>
 </section>
+{{template "containment-card" (liveContainment .Shell.FormToken)}}
 <div class="live-grid">
 <section id="investigation" class="card inv" aria-label="Investigation" data-investigation="none" data-chosen="0" hidden></section>
 <section class="card chart-card" aria-label="Window">

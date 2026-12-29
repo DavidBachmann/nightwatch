@@ -5,7 +5,14 @@
 // The analytics API serves a fixed synthetic dataset. For every records
 // request it queues one access event for Watchman and one response receipt
 // for the evidence service. The queues never block a request: when a queue
-// is full, the item is dropped and counted.
+// is full, the item is dropped and counted. It also takes synthetic
+// bookings from any configured credential.
+//
+// An optional admin port revokes one credential in memory, but only on an
+// action that Watchman signed for this app (package actionsig), and only
+// once per approval ID. It serves a revoke and a state read and nothing
+// else. A revoked credential gets 401 from the next request on, and its
+// log line still names it. A restart restores every credential.
 //
 // The crawler sends the same traffic for the attack and for the approved
 // backfill. Only the backfill sends request IDs.

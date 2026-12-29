@@ -31,6 +31,8 @@ func runSetup(args []string, stdout, stderr io.Writer) error {
 	demo := fs.Bool("demo", false, "deploy the demo app to try Nightwatch (default: the choice of the last run, or no)")
 	jobReceipts := fs.Bool("job-receipts", false, "connect the evidence service to a scheduler that signs job receipts; "+
 		"-job-receipts=false deploys without them (default: the choice of the last run, else yes with the demo and no without it)")
+	containment := fs.Bool("containment", false, "turn on assisted containment for the demo app: a person approves a revoke from a case, and the responder Sprite carries it out (default: the choice of the last run, or no)")
+	fs.StringVar(&o.ResponderSprite, "responder-sprite", "", "responder Sprite, with containment (default: <prefix>-responder)")
 	fs.StringVar(&o.InvestigatorSprite, "investigator-sprite", "", "investigator Sprite (default: <prefix>-investigator)")
 	fs.StringVar(&o.NotifierSprite, "notifier-sprite", "", "notifier Sprite (default: <prefix>-notifier)")
 	fs.StringVar(&o.ExpertModel, "expert-model", "", "OpenRouter model of the Expert (default: from deploy/investigator.example.json)")
@@ -55,6 +57,8 @@ func runSetup(args []string, stdout, stderr io.Writer) error {
 			o.Demo = demo
 		case "job-receipts":
 			o.JobReceipts = jobReceipts
+		case "containment":
+			o.Containment = containment
 		case "sprites-token-actions":
 			o.TokenActions, err = setup.ParseTokenActions(*actions)
 		}

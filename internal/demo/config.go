@@ -6,10 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 
+	"github.com/DavidBachmann/nightwatch/internal/actionsig"
 	"github.com/DavidBachmann/nightwatch/internal/receipt"
+	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
 // maxRefBytes matches the field limit of Watchman and the evidence service.
@@ -29,6 +32,26 @@ type AppConfig struct {
 	Watchman Endpoint `json:"watchman"`
 	// Evidence receives response receipts at POST /v1/receipts.
 	Evidence Endpoint `json:"evidence"`
+	// Admin serves the admin port, which revokes a credential on an action
+	// that Watchman signed. Nil serves no admin port.
+	Admin *AdminConfig `json:"admin,omitempty"`
+}
+
+// AdminConfig is the admin port. ListenAddr must be a port that no Fly
+// service exposes, so only the private network reaches it. App is the name
+// that a signed action must carry, and WakeSigning holds Watchman's public
+// key, which checks the signature. The port holds no secret.
+type AdminConfig struct {
+	ListenAddr  string           `json:"listen_addr"`
+	App         string           `json:"app"`
+	WakeSigning AdminWakeSigning `json:"wake_signing"`
+}
+
+// AdminWakeSigning is Watchman's public wake key.
+type AdminWakeSigning struct {
+	KeyID string `json:"key_id"`
+	// PublicKey is the standard base64 Ed25519 public key.
+	PublicKey string `json:"public_key"`
 }
 
 // AppCredential is an integration credential that the API accepts, and the
@@ -225,7 +248,33 @@ func (c AppConfig) validate() error {
 	}
 	p.endpoint("watchman", c.Watchman)
 	p.endpoint("evidence", c.Evidence)
+	if a := c.Admin; a != nil {
+		switch {
+		case a.ListenAddr == "":
+			p.add("admin.listen_addr is required")
+		case portOf(a.ListenAddr) == portOf(c.ListenAddr):
+			p.add("admin.listen_addr must use another port than listen_addr, which is public")
+		}
+		if !actionsig.ValidApp(a.App) {
+			p.add("admin.app must be the app's Fly name: lower-case letters, digits and dashes")
+		}
+		if err := wakesig.CheckKeyID(a.WakeSigning.KeyID); err != nil {
+			p.add("admin.wake_signing.key_id: %v", err)
+		}
+		if _, err := wakesig.ParsePublicKey(a.WakeSigning.PublicKey); err != nil {
+			p.add("admin.wake_signing.public_key: %v", err)
+		}
+	}
 	return p.err("config")
+}
+
+// portOf returns the port of a listen address such as ":8081" or
+// "0.0.0.0:8080", or the whole address when it has none.
+func portOf(addr string) string {
+	if _, port, err := net.SplitHostPort(addr); err == nil {
+		return port
+	}
+	return addr
 }
 
 // validate checks the config. calls says whether the caller sends requests

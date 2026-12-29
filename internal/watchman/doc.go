@@ -6,7 +6,14 @@
 // Intake, evaluation, delivery and dispatch run in separate goroutines and
 // do bounded work per tick, so a slow notifier or investigator never blocks
 // intake. The package defines the interfaces it depends on (Clock, Store,
-// Notifier, Investigator, Evidence, Tracer).
+// Notifier, Investigator, Evidence, Responder, Tracer).
+//
+// With a containment section, a containment loop offers the revoke of a
+// case's one credential once a checked report recommends it, and carries
+// out each action that a person approved: it checks the case, the target
+// and the approval again, signs the action with the wake key and wakes the
+// responder. The effect of a revoke comes from Watchman's own count of the
+// paired feed, never from the application's answer.
 //
 // The watch loop reads the observations that live feeds stored, in ID
 // order, and applies each exact-operation watch that an operator added.

@@ -196,6 +196,9 @@ type LiveCase struct {
 	// Investigation is the investigator's work on the case, or nil for a
 	// case without a job.
 	Investigation *Investigation `json:"investigation"`
+	// Containment is the case's containment card, or nil when the case
+	// offers no action.
+	Containment *ContainmentView `json:"containment"`
 }
 
 // LivePage is the first page of the case. State is held, sending,
@@ -283,6 +286,7 @@ func (w *Watchman) handleLivePage(rw http.ResponseWriter, _ *http.Request, s *se
 func (w *Watchman) handleLiveScript(rw http.ResponseWriter, _ *http.Request, _ *session) {
 	rw.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	rw.Write(investigationScript)
+	rw.Write(containmentScript)
 	rw.Write(liveScript)
 }
 
@@ -630,7 +634,7 @@ func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Tim
 	if len(rec.Jobs) > 0 {
 		rows, evidenceAt, down = w.liveEvidenceRows(ctx, rec, now)
 	}
-	v := buildCaseView(rec, rows, down)
+	v := w.withContainment(ctx, rec, buildCaseView(rec, rows, down))
 	lc := &LiveCase{CaseID: v.CaseID, Link: "/cases/" + v.CaseID, Title: v.Title, State: v.State, StatusLabel: v.StatusLabel,
 		OpenedAt: inc.OpenedAt, Page: livePage(rec.Deliveries), Investigator: liveInvestigator(rec, v, evidenceAt)}
 
@@ -651,6 +655,7 @@ func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Tim
 	if lc.Investigation = investigationOf(rec, v, rows, head, w.sprites); lc.Investigation != nil {
 		lc.Investigation.dropEarlierAttempts()
 	}
+	lc.Containment = v.Containment
 	return lc, nil
 }
 

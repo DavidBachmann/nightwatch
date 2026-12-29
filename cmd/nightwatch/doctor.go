@@ -22,13 +22,15 @@ func runVersion(args []string, stdout, stderr io.Writer) error {
 
 func runDoctor(args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("doctor", stderr)
-	role := fs.String("role", "", "investigator, notifier, watchman or org")
+	role := fs.String("role", "", "investigator, notifier, responder, watchman or org")
 	configPath := fs.String("config", "", "path to the role's JSON config file (default: where the role's host keeps it)")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	notifierSprite := fs.String("notifier-sprite", doctor.DefaultNotifierSprite, "watchman and org roles: the notifier Sprite's name")
 	investigatorSprite := fs.String("investigator-sprite", doctor.DefaultInvestigatorSprite, "watchman and org roles: the investigator Sprite's name")
 	evidenceAddr := fs.String("evidence-addr", doctor.DefaultEvidenceAddr, "notifier role: the evidence host:port that must not answer; org role: the host that the investigator's egress policy allows")
 	afterSleep := fs.Bool("after-sleep", false, "watchman role: the Sprites had no traffic for 45 seconds, so the wake checks meet cold Sprites")
+	responderSprite := fs.String("responder-sprite", "", "watchman and org roles: the responder Sprite's name, when containment is on")
+	adminAddr := fs.String("admin-addr", "", "investigator role: the admin host:port that must refuse an unsigned action; notifier role: the admin host:port that must not answer; org role: the host that the responder's egress policy allows")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -51,6 +53,8 @@ func runDoctor(args []string, stdout, stderr io.Writer) error {
 		InvestigatorSprite: *investigatorSprite,
 		EvidenceAddr:       *evidenceAddr,
 		AfterSleep:         *afterSleep,
+		ResponderSprite:    *responderSprite,
+		AdminAddr:          *adminAddr,
 	}, doctor.SystemDeps())
 
 	write := report.WriteText

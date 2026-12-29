@@ -9,6 +9,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
+	"github.com/DavidBachmann/nightwatch/internal/responder"
 )
 
 // Status is the outcome of one step's check.
@@ -333,6 +334,7 @@ func (r *run) applySecrets(ctx context.Context) error {
 }
 
 func (r *run) spriteStep(sp spriteRole) *step {
+	want := r.n.labels(sp)
 	return &step{
 		name: "sprite " + sp.name,
 		check: func(ctx context.Context) (Status, string) {
@@ -341,7 +343,7 @@ func (r *run) spriteStep(sp spriteRole) *step {
 				return Stop, fmt.Sprintf("cannot read the Sprite %s: %v", sp.name, err)
 			}
 			if !ok {
-				return Create, "with the label " + sp.label
+				return Create, "with the " + labelText(want)
 			}
 			r.spriteInfo[sp.name] = s
 			switch {
@@ -352,24 +354,25 @@ func (r *run) spriteStep(sp spriteRole) *step {
 				return Stop, fmt.Sprintf("the URL of the Sprite %s is public, so anyone could wake it.\n"+
 					"Make it private with: fly sprites config update %s --url-auth sprite, then run setup again.", sp.name, sp.name)
 			}
-			if !slices.Contains(s.Labels, sp.label) {
-				return Change, "add the label " + sp.label
+			if missing := missingLabels(s.Labels, want); len(missing) > 0 {
+				return Change, "add the " + labelText(missing)
 			}
-			return Exists, "label " + sp.label
+			return Exists, labelText(want)
 		},
 		apply: func(ctx context.Context) error {
 			if s, ok := r.spriteInfo[sp.name]; ok {
-				if err := r.sprites.AddLabels(ctx, sp.name, []string{sp.label}); err != nil {
+				missing := missingLabels(s.Labels, want)
+				if err := r.sprites.AddLabels(ctx, sp.name, missing); err != nil {
 					return err
 				}
-				s.Labels = append(s.Labels, sp.label)
+				s.Labels = append(s.Labels, missing...)
 				r.spriteInfo[sp.name] = s
-				r.say("labelled %s %s", sp.name, sp.label)
+				r.say("labelled %s %s", sp.name, strings.Join(missing, " and "))
 				return nil
 			}
-			s, err := r.sprites.CreateSprite(ctx, sp.name, []string{sp.label})
+			s, err := r.sprites.CreateSprite(ctx, sp.name, want)
 			if err != nil {
-				return fmt.Errorf("%w; if your plan allows no more Sprites, pass existing ones with -investigator-sprite and -notifier-sprite", err)
+				return fmt.Errorf("%w; if your plan allows no more Sprites, pass existing ones with -investigator-sprite, -notifier-sprite and -responder-sprite", err)
 			}
 			if s.URL == "" {
 				var ok bool
@@ -378,10 +381,38 @@ func (r *run) spriteStep(sp spriteRole) *step {
 				}
 			}
 			r.spriteInfo[sp.name] = s
-			r.say("created the Sprite %s with the label %s", sp.name, sp.label)
+			r.say("created the Sprite %s with the %s", sp.name, labelText(want))
 			return nil
 		},
 	}
+}
+
+// labelText names labels, such as "label a" or "labels a and b".
+func labelText(labels []string) string {
+	if len(labels) == 1 {
+		return "label " + labels[0]
+	}
+	return "labels " + strings.Join(labels, " and ")
+}
+
+// missingLabels returns the labels of want that are not in have.
+func missingLabels(have, want []string) []string {
+	var out []string
+	for _, l := range want {
+		if !slices.Contains(have, l) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// tokenSprites names the Sprites that Watchman's Sprites token must cover.
+func (r *run) tokenSprites() []string {
+	var out []string
+	for _, sp := range r.n.sprites() {
+		out = append(out, sp.name)
+	}
+	return out
 }
 
 func (r *run) spritesTokenStep() *step {
@@ -389,12 +420,15 @@ func (r *run) spritesTokenStep() *step {
 	return &step{
 		name: "Sprites token for " + watchman,
 		check: func(context.Context) (Status, string) {
-			detail := fmt.Sprintf("actions [%s] on %s and %s, service port %d only, valid one year; stored as the %s secret %s",
-				strings.Join(r.actions, ", "), r.n.investigator, r.n.notifier, servicePort, watchman, envSpritesToken)
+			names := r.tokenSprites()
+			detail := fmt.Sprintf("actions [%s] on %s, service port %d only, valid one year; stored as the %s secret %s",
+				strings.Join(r.actions, ", "), strings.Join(names, " and "), servicePort, watchman, envSpritesToken)
 			has := slices.Contains(r.secretNames[watchman], envSpritesToken)
 			switch {
 			case has && r.opts.RotateSpritesToken:
 				return Change, "mint a new token (-rotate-sprites-token): " + detail
+			case has && r.containment && !slices.Contains(r.state.TokenSprites, r.n.responder):
+				return Change, fmt.Sprintf("mint a new token that also covers the responder %s: %s; revoke the old one afterwards", r.n.responder, detail)
 			case has && len(r.opts.TokenActions) > 0:
 				return Exists, "warning: the token keeps its actions; -sprites-token-actions takes effect only with -rotate-sprites-token"
 			case has:
@@ -404,8 +438,8 @@ func (r *run) spritesTokenStep() *step {
 		},
 		apply: func(ctx context.Context) error {
 			sprites := map[string][]string{}
-			for _, sp := range r.n.sprites() {
-				sprites[sp.name] = r.actions
+			for _, name := range r.tokenSprites() {
+				sprites[name] = r.actions
 			}
 			tok, err := r.sprites.CreateToken(ctx, TokenRequest{
 				Description: watchman,
@@ -424,10 +458,11 @@ func (r *run) spritesTokenStep() *step {
 				return fmt.Errorf("%w; the Sprites token %s exists but is not stored, so revoke it in the Sprites dashboard", err, tok.ID)
 			}
 			r.say("stored the Sprites token %s, valid until %s, as the %s secret %s", printable(tok.ID, false), printable(tok.ExpiresAt, false), watchman, envSpritesToken)
-			if r.opts.RotateSpritesToken {
+			if r.statusOf("Sprites token for "+watchman) == Change {
 				r.say("revoke the old %s token in the Sprites dashboard", watchman)
 			}
-			return nil
+			r.state.TokenSprites = r.tokenSprites()
+			return r.saveState()
 		},
 	}
 }
@@ -457,7 +492,7 @@ func (r *run) configsStep() *step {
 			}
 			switch {
 			case len(created) == len(configRoles):
-				return Create, "render all six from the examples, with no secrets in them"
+				return Create, fmt.Sprintf("render all %d from the examples, with no secrets in them", len(configRoles))
 			case len(created)+len(changed) > 0:
 				return Change, "render " + strings.Join(append(created, changed...), ", ")
 			case !v.complete():
@@ -474,6 +509,9 @@ func (r *run) renderValues() renderValues {
 		expertModel: r.expertModel, guardModel: r.guardModel, prices: r.prices, demo: r.demo, jobReceipts: r.jobReceipts}
 	v.notifierURL = r.spriteInfo[r.n.notifier].URL
 	v.investigatorURL = r.spriteInfo[r.n.investigator].URL
+	if r.containment {
+		v.responderURL = r.spriteInfo[r.n.responder].URL
+	}
 	return v
 }
 
@@ -511,8 +549,13 @@ func (r *run) applyConfigs(context.Context) error {
 	if _, err := notifier.LoadConfig(configPath(r.opts.Repo, "notifier")); err != nil {
 		return err
 	}
+	if r.containment {
+		if _, err := responder.LoadConfig(configPath(r.opts.Repo, "responder")); err != nil {
+			return err
+		}
+	}
 	r.rendered = rendered
-	r.say("the investigator and notifier configs are valid")
+	r.say("the Sprite configs are valid")
 	return nil
 }
 
@@ -522,13 +565,13 @@ func (r *run) doctorStep() *step {
 		check: func(context.Context) (Status, string) {
 			for _, s := range r.steps {
 				if s.name != "doctor" && s.status != Exists {
-					return CheckStatus, "run every role after the changes above: org, a 45-second wait, watchman, investigator, notifier"
+					return CheckStatus, "run every role after the changes above: " + r.doctorRoles()
 				}
 			}
 			if r.state.DoctorPassed {
 				return Exists, "passed on the last run"
 			}
-			return CheckStatus, "run every role: org, a 45-second wait, watchman, investigator, notifier"
+			return CheckStatus, "run every role: " + r.doctorRoles()
 		},
 		apply: r.runDoctor,
 	}

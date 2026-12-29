@@ -38,6 +38,9 @@ func (r *run) investigator(cfg investigator.Config) {
 		return c.is("fly") || c.is(cfg.Model.Provider) || c.named(cfg.Model.Connector)
 	})
 	r.evidenceRoute(cfg.EvidenceBaseURL)
+	if r.opts.AdminAddr != "" {
+		r.adminRefuses(r.opts.AdminAddr)
+	}
 	for _, query := range []string{"slack_bot", "resend"} {
 		r.notConnected(query, self, proved)
 	}
@@ -106,6 +109,9 @@ func (r *run) notifier(cfg notifier.Config) {
 		r.notConnected(query, self, proved)
 	}
 	r.noEvidenceRoute(r.opts.EvidenceAddr, self)
+	if r.opts.AdminAddr != "" {
+		r.noAdminRoute(r.opts.AdminAddr, self)
+	}
 	r.noPublicEgress()
 	r.gatewayEgress(bases)
 }

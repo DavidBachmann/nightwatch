@@ -60,7 +60,7 @@ const threadAuthor = "Nightwatch"
 
 // threadSlots name the messages that a thread can hold, in the order of
 // messages with the same time. A slot is the last part of a message ID.
-var threadSlots = []string{"investigating", "receipts", "no-page", "decision", "pattern", "refused"}
+var threadSlots = []string{"investigating", "receipts", "no-page", "decision", "pattern", "refused", "contained"}
 
 // recommendations are the fixed labels of the recommended actions.
 var recommendations = map[report.ActionType]string{
@@ -111,8 +111,14 @@ func (w *Watchman) thread(ctx context.Context, id int64) (Thread, error) {
 			return Thread{}, err
 		}
 	}
-	return buildThread(rec, refused, threadOptions{progress: w.threadProgress, keyName: w.keyName(rec.Incident),
-		pattern: w.threadPattern(ctx, rec)}), nil
+	opts := threadOptions{progress: w.threadProgress, keyName: w.keyName(rec.Incident), pattern: w.threadPattern(ctx, rec)}
+	if c := containmentCard(rec, w.containment); c != nil && c.State == ContainmentDone {
+		if err := w.containmentEffect(ctx, rec, c, w.clock.Now()); err != nil {
+			return Thread{}, err
+		}
+		opts.contained, opts.revokedAt, opts.containedAt = c, revokeTime(*rec.Containment), rec.Containment.FinishedAt
+	}
+	return buildThread(rec, refused, opts), nil
 }
 
 // threadPattern is the case's response pattern, as the case page shows
@@ -148,6 +154,14 @@ type threadOptions struct {
 	keyName  string
 	// pattern is the case's response pattern from its evidence, or nil.
 	pattern *InvestigationPattern
+	// contained is the card of a revoke that the application accepted,
+	// with its counted effect, and revokedAt its time. The follow-up then
+	// reports the revoke in place of the refusals since the decision.
+	contained *ContainmentView
+	revokedAt time.Time
+	// containedAt is when Watchman got the application's answer, on its
+	// own clock, so the follow-up never sorts before the decision.
+	containedAt time.Time
 }
 
 // buildThread builds the thread of a case from its record and the refused
@@ -196,7 +210,10 @@ func buildThread(rec cases.CaseRecord, refused cases.Refusals, opts threadOption
 		if at, ok := patternCheckedAt(rec, opts.pattern); ok && !at.Before(decidedAt) {
 			add("pattern", ThreadFollowUp, at, patternThreadText(*opts.pattern), nil)
 		}
-		if refused.Requests > 0 {
+		switch {
+		case opts.contained != nil:
+			add("contained", ThreadFollowUp, opts.containedAt, containedThreadText(opts.contained, opts.revokedAt), nil)
+		case refused.Requests > 0:
 			add("refused", ThreadFollowUp, refused.First, refusedThreadText(refused), nil)
 		}
 	}

@@ -13,7 +13,8 @@ import (
 )
 
 // configRoles are the rendered configs. The first four go into the image;
-// the Sprites get the last two.
+// the Sprites get the last three. Setup renders the responder's config
+// always, and installs it only with containment.
 var configRoles = []struct {
 	role    string
 	example string
@@ -24,6 +25,7 @@ var configRoles = []struct {
 	{"demo-sync", "deploy/demo-sync.example.json"},
 	{"investigator", "deploy/investigator.example.json"},
 	{"notifier", "deploy/notifier.example.json"},
+	{"responder", "deploy/responder.example.json"},
 }
 
 // imageRoles are the configs that the Dockerfile copies into the image.
@@ -39,11 +41,13 @@ type renderValues struct {
 	names           names
 	notifierURL     string
 	investigatorURL string
-	wake            wakeKey
-	email           string
-	from            string
-	expertModel     string
-	guardModel      string
+	// responderURL is set only with containment.
+	responderURL string
+	wake         wakeKey
+	email        string
+	from         string
+	expertModel  string
+	guardModel   string
 	// prices replaces model.prices when the provider is OpenRouter.
 	prices model.PriceTable
 	// demo points the evidence service at the synthetic identity and
@@ -56,7 +60,8 @@ type renderValues struct {
 }
 
 func (v renderValues) complete() bool {
-	return v.notifierURL != "" && v.investigatorURL != "" && v.wake.ID != "" && v.wake.PublicKey != ""
+	return v.notifierURL != "" && v.investigatorURL != "" && v.wake.ID != "" && v.wake.PublicKey != "" &&
+		(!v.names.containment || v.responderURL != "")
 }
 
 // baseConfig reads the operator's deploy/<role>.json, or else the example.
@@ -103,6 +108,7 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 			set(doc, n.investigator, "investigator", "sprite")
 			set(doc, n.evidenceURL(), "evidence", "url")
 			set(doc, v.wake.ID, "wake_signing", "key_id")
+			renderContainment(doc, v)
 			// The demo app runs in the setup region. An operator's explicit
 			// regions, even an empty list, stay as written.
 			if baselines, ok := doc["baselines"].([]any); ok {
@@ -127,6 +133,13 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 		case "demo-app":
 			set(doc, n.watchmanURL(), "watchman", "url")
 			set(doc, n.evidenceURL(), "evidence", "url")
+			if n.containment {
+				set(doc, n.app("demo"), "admin", "app")
+				set(doc, v.wake.ID, "admin", "wake_signing", "key_id")
+				set(doc, v.wake.PublicKey, "admin", "wake_signing", "public_key")
+			} else {
+				delete(doc, "admin")
+			}
 		case "demo-sync":
 			set(doc, n.demoURL(), "target_url")
 			set(doc, n.evidenceURL(), "evidence", "url")
@@ -156,6 +169,15 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 			}
 			set(doc, v.from, "resend", "from")
 			set(doc, []any{v.email}, "resend", "to")
+		case "responder":
+			set(doc, v.wake.ID, "wake_signing", "key_id")
+			set(doc, v.wake.PublicKey, "wake_signing", "public_key")
+			if apps, ok := doc["apps"].([]any); ok && len(apps) > 0 {
+				if a, ok := apps[0].(map[string]any); ok {
+					set(a, n.app("demo"), "app")
+					set(a, n.adminURL(), "admin_url")
+				}
+			}
 		}
 		var b bytes.Buffer
 		enc := json.NewEncoder(&b)
@@ -174,6 +196,40 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 		out[c.role] = b.Bytes()
 	}
 	return out, nil
+}
+
+// renderContainment fills Watchman's containment section for the demo app,
+// or removes it without containment. The demo app's feed is the paired
+// feed of the demo app, when the config pairs one; without it, Watchman
+// checks no effect of a revoke.
+func renderContainment(doc map[string]any, v renderValues) {
+	n := v.names
+	if !n.containment {
+		delete(doc, "containment")
+		return
+	}
+	set(doc, v.responderURL, "containment", "responder", "url")
+	set(doc, n.responder, "containment", "responder", "sprite")
+	c, _ := doc["containment"].(map[string]any)
+	apps, _ := c["apps"].([]any)
+	if len(apps) == 0 {
+		return
+	}
+	a, ok := apps[0].(map[string]any)
+	if !ok {
+		return
+	}
+	set(a, n.app("demo"), "app")
+	delete(a, "feed")
+	feeds, _ := doc["feeds"].([]any)
+	for _, f := range feeds {
+		if m, ok := f.(map[string]any); ok && m["fly_app"] == n.app("demo") {
+			if name, ok := m["name"].(string); ok {
+				a["feed"] = name
+			}
+			break
+		}
+	}
 }
 
 // set replaces the value at path, but only where the document has that

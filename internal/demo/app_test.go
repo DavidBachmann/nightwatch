@@ -163,7 +163,7 @@ func startApp(t *testing.T, a *app) (baseURL string, stop func() error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- a.serve(ctx, ln) }()
+	go func() { done <- a.serve(ctx, ln, nil) }()
 	var once sync.Once
 	var serveErr error
 	stop = func() error {

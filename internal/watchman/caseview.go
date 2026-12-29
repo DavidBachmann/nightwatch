@@ -163,6 +163,9 @@ type CaseView struct {
 	// Baseline is set for a case that a feed's baseline opened. It is null
 	// for any other case.
 	Baseline *BaselineCaseView `json:"baseline"`
+	// Containment is the case's containment card, or null when the case
+	// offers no action.
+	Containment *ContainmentView `json:"containment"`
 }
 
 // AccessView is the link part of an access report: the opaque refs that
@@ -502,13 +505,27 @@ func (w *Watchman) caseView(ctx context.Context, id int64) (CaseView, error) {
 		return CaseView{}, err
 	}
 	if !readsEvidence(rec) {
-		return buildCaseView(rec, nil, false), nil
+		return w.withContainment(ctx, rec, buildCaseView(rec, nil, false)), nil
 	}
 	rows, err := w.evidence.Evidence(ctx, rec.Incident.CaseID())
 	if err != nil {
 		w.log.Warn("evidence service did not answer for the case view", "case_id", rec.Incident.CaseID(), "err", err)
 	}
-	return buildCaseView(rec, rows, err != nil), nil
+	return w.withContainment(ctx, rec, buildCaseView(rec, rows, err != nil)), nil
+}
+
+// withContainment adds the case's containment card, its effect and the
+// effect's timeline entry to a view.
+func (w *Watchman) withContainment(ctx context.Context, rec cases.CaseRecord, v CaseView) CaseView {
+	v.Containment = containmentCard(rec, w.containment)
+	if err := w.containmentEffect(ctx, rec, v.Containment, w.clock.Now()); err != nil {
+		w.log.Warn("count the effect of a revoke", "case_id", v.CaseID, "err", err)
+	}
+	if extra := containmentTimeline(v.Containment); len(extra) > 0 {
+		v.Timeline = append(v.Timeline, extra...)
+		slices.SortStableFunc(v.Timeline, func(a, b TimelineEntry) int { return a.At.Compare(b.At) })
+	}
+	return v
 }
 
 // caseFile renders the Markdown case file of an incident. evidenceDown
@@ -1245,6 +1262,16 @@ func auditEntry(a cases.AuditEntry, deliveries map[string]cases.Delivery) (Timel
 		e.Source, e.Text = "Watchman's rule", "Rule check "+a.Result+"."
 	case cases.AuditRuleDecision:
 		e.Source, e.Text = "Watchman's rule", "Decided: "+a.Result+"."
+	case cases.AuditContainmentProposed:
+		e.Text = "Proposed containment: " + a.Result + "."
+	case cases.AuditContainmentApproved:
+		e.Source, e.Text = a.Actor, "Approved containment: "+a.Result+"."
+	case cases.AuditContainmentCancelled:
+		e.Source, e.Text = a.Actor, "Cancelled containment: "+a.Result+"."
+	case cases.AuditContainmentExecuted:
+		e.Source, e.Text = "Responder", "Containment accepted by the application: "+a.Result+"."
+	case cases.AuditContainmentFailed:
+		e.Text = "Containment failed: " + a.Result + "."
 	default:
 		return TimelineEntry{}, false
 	}

@@ -252,6 +252,7 @@
       state("window", "none");
       state("refused", 0);
       renderInvestigation(null, v.updated_at);
+      nwContainment.render(null, null);
       return;
     }
     show("setup", false);
@@ -270,6 +271,7 @@
     state("investigator", c ? c.investigator.state : "none");
     renderSteps(c, v.updated_at);
     renderInvestigation(c, v.updated_at);
+    nwContainment.render(c ? c.containment : null, c ? c.case_id : null);
     var refused = v.refused;
     text("refused", refused ? refused.text : "");
     state("refused", refused ? refused.requests : 0);

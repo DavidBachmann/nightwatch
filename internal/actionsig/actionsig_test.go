@@ -1,0 +1,160 @@
+package actionsig
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+var (
+	now     = time.Date(2026, 12, 29, 14, 3, 0, 0, time.UTC)
+	private = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
+	keys    = map[string]ed25519.PublicKey{"watchman-1": private.Public().(ed25519.PublicKey)}
+)
+
+func action() Action {
+	return Action{Version: 1, Kind: KindRevokeCredential, App: "nightwatch-demo", CredentialRef: "cred-17",
+		CaseID: "NW-42", ApprovalID: "ap-0123456789abcdef0123456789abcdef", IssuedAt: now, ExpiresAt: now.Add(2 * time.Minute)}
+}
+
+func sign(t *testing.T, a Action) Envelope {
+	t.Helper()
+	env, err := Sign("watchman-1", private, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return env
+}
+
+func TestOpenAcceptsASignedAction(t *testing.T) {
+	env := sign(t, action())
+	a, err := Open(env, keys, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a != action() {
+		t.Errorf("opened %+v, want %+v", a, action())
+	}
+	if err := a.For("nightwatch-demo"); err != nil {
+		t.Error(err)
+	}
+	if err := a.For("acme-demo"); !errors.Is(err, ErrWrongApp) {
+		t.Errorf("For another app = %v, want ErrWrongApp", err)
+	}
+}
+
+func TestOpenRefuses(t *testing.T) {
+	other := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{8}, ed25519.SeedSize))
+	forged, err := Sign("watchman-1", other, action())
+	if err != nil {
+		t.Fatal(err)
+	}
+	good := sign(t, action())
+	tampered := good
+	a := action()
+	a.CredentialRef = "cred-18"
+	b, _ := json.Marshal(a)
+	tampered.Payload = rawURL.EncodeToString(b)
+
+	long := action()
+	long.ExpiresAt = long.IssuedAt.Add(MaxLifetime + time.Second)
+	b, _ = json.Marshal(long)
+	longEnv := Envelope{KeyID: "watchman-1", Payload: rawURL.EncodeToString(b)}
+	longEnv.Signature = rawURL.EncodeToString(ed25519.Sign(private, message(longEnv.Payload)))
+
+	extra := Envelope{KeyID: "watchman-1", Payload: rawURL.EncodeToString([]byte(`{"v":1,"kind":"revoke_credential","app":"nightwatch-demo",` +
+		`"credential_ref":"cred-17","case_id":"NW-42","approval_id":"ap-0123456789abcdef0123456789abcdef",` +
+		`"issued_at":"2026-12-29T14:03:00Z","expires_at":"2026-12-29T14:05:00Z","restore":true}`))}
+	extra.Signature = rawURL.EncodeToString(ed25519.Sign(private, message(extra.Payload)))
+
+	// A wake signature over the same text must not pass.
+	wake := good
+	wake.Signature = rawURL.EncodeToString(ed25519.Sign(private, []byte("nightwatch-wake-v1\n"+good.Payload)))
+
+	cases := []struct {
+		name string
+		env  Envelope
+		at   time.Time
+		want error
+	}{
+		{"wrong key", forged, now, ErrBadSignature},
+		{"unknown key ID", Envelope{KeyID: "watchman-2", Payload: good.Payload, Signature: good.Signature}, now, ErrUnknownKey},
+		{"tampered target", tampered, now, ErrBadSignature},
+		{"wake signature", wake, now, ErrBadSignature},
+		{"expired", good, now.Add(2 * time.Minute), ErrExpired},
+		{"issued in the future", good, now.Add(-2 * time.Minute), ErrNotYetValid},
+		{"lifetime too long", longEnv, now, ErrMalformed},
+		{"unknown field", extra, now, ErrMalformed},
+		{"empty signature", Envelope{KeyID: "watchman-1", Payload: good.Payload}, now, ErrBadSignature},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if _, err := Open(c.env, keys, c.at); !errors.Is(err, c.want) {
+				t.Errorf("Open = %v, want %v", err, c.want)
+			}
+		})
+	}
+}
+
+func TestSignRefusesABadAction(t *testing.T) {
+	for name, change := range map[string]func(*Action){
+		"kind":        func(a *Action) { a.Kind = "restore_credential" },
+		"app":         func(a *Action) { a.App = "Demo App" },
+		"credential":  func(a *Action) { a.CredentialRef = "" },
+		"case":        func(a *Action) { a.CaseID = "42" },
+		"approval":    func(a *Action) { a.ApprovalID = "approval-1" },
+		"no lifetime": func(a *Action) { a.ExpiresAt = a.IssuedAt },
+	} {
+		a := action()
+		change(&a)
+		if _, err := Sign("watchman-1", private, a); !errors.Is(err, ErrMalformed) {
+			t.Errorf("%s: Sign = %v, want ErrMalformed", name, err)
+		}
+	}
+	if _, err := Sign("watchman 1", private, action()); err == nil {
+		t.Error("Sign accepted a key ID with a space")
+	}
+}
+
+func TestDecodeEnvelope(t *testing.T) {
+	env := sign(t, action())
+	b, _ := json.Marshal(env)
+	got, err := DecodeEnvelope(b)
+	if err != nil || got != env {
+		t.Fatalf("DecodeEnvelope = %+v, %v", got, err)
+	}
+	if _, err := DecodeEnvelope([]byte(`{"key_id":"watchman-1","payload":"x","signature":"y","extra":1}`)); !errors.Is(err, ErrMalformed) {
+		t.Errorf("unknown field: %v", err)
+	}
+	if _, err := DecodeEnvelope([]byte(`{"payload":"` + strings.Repeat("a", MaxEnvelopeBytes) + `"}`)); !errors.Is(err, ErrMalformed) {
+		t.Errorf("long envelope: %v", err)
+	}
+}
+
+func TestNewApprovalID(t *testing.T) {
+	a, b := NewApprovalID(), NewApprovalID()
+	if !ValidApprovalID(a) || a == b {
+		t.Errorf("approval IDs %q and %q", a, b)
+	}
+}
+
+func TestResultValid(t *testing.T) {
+	ok := Result{Result: ResultAccepted, AppStatus: 200, Outcome: OutcomeRevoked, Attempts: 1}
+	if !ok.Valid() {
+		t.Error("a plain acceptance is not valid")
+	}
+	for _, bad := range []Result{
+		{Result: "success"},
+		{Result: ResultAccepted, Outcome: "restored"},
+		{Result: ResultRefused, ErrorCode: "<b>no</b>"},
+		{Result: ResultUnknown, AppStatus: 999},
+	} {
+		if bad.Valid() {
+			t.Errorf("%+v is valid", bad)
+		}
+	}
+}

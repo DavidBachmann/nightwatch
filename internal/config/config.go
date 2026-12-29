@@ -52,6 +52,7 @@ type Config struct {
 	Operator         Operator     `json:"operator"`
 	WakeSigning      WakeSigning  `json:"wake_signing"`
 	Tracing          Tracing      `json:"tracing"`
+	Containment      Containment  `json:"containment,omitzero"`
 }
 
 // Source is an approved collector.
@@ -501,6 +502,7 @@ func defaults() Config {
 		Grant:        Grant{KeyEnv: DefaultGrantKeyEnv},
 		Operator:     Operator{ListenAddr: DefaultOperatorAddr, TokenEnv: DefaultOperatorTokenEnv},
 		Tracing:      Tracing{ServiceName: DefaultTracingServiceName, ModelProvider: DefaultTracingModelProvider},
+		Containment:  Containment{Responder: Responder{Timeout: DefaultResponderTimeout}},
 	}
 }
 
@@ -558,6 +560,7 @@ func parse(data []byte, getenv func(string) string) (Config, error) {
 		{cfg.Investigator.TokenEnv, &cfg.Investigator.Token},
 		{cfg.Evidence.TokenEnv, &cfg.Evidence.Token},
 		{cfg.Operator.TokenEnv, &cfg.Operator.Token},
+		{cfg.Containment.Responder.TokenEnv, &cfg.Containment.Responder.Token},
 	} {
 		if secret.env != "" {
 			*secret.dst = getenv(secret.env)
@@ -654,6 +657,7 @@ func (c Config) validate() []error {
 	problems = append(problems, c.Baseline.problems()...)
 	problems = append(problems, c.WatchHealth.problems()...)
 	problems = append(problems, c.liveProblems()...)
+	problems = append(problems, c.containmentProblems()...)
 
 	baselineKeys := map[detect.CredentialKey]bool{}
 	for i, b := range c.Baselines {

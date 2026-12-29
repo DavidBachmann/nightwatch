@@ -157,7 +157,7 @@ func (w *Watchman) casePageView(ctx context.Context, id int64) (casePage, error)
 		return casePage{}, err
 	}
 	if !readsEvidence(rec) {
-		return casePageOf(rec, buildCaseView(rec, nil, false), nil, w.sprites), nil
+		return casePageOf(rec, w.withContainment(ctx, rec, buildCaseView(rec, nil, false)), nil, w.sprites), nil
 	}
 	rows, err := w.evidence.Evidence(ctx, rec.Incident.CaseID())
 	if err != nil {
@@ -168,7 +168,7 @@ func (w *Watchman) casePageView(ctx context.Context, id int64) (casePage, error)
 	e.mu.Lock()
 	e.read, e.at, e.rows, e.down, e.final = true, now, rows, err != nil, err == nil && !jobRuns(rec)
 	e.mu.Unlock()
-	return casePageOf(rec, buildCaseView(rec, rows, err != nil), rows, w.sprites), nil
+	return casePageOf(rec, w.withContainment(ctx, rec, buildCaseView(rec, rows, err != nil)), rows, w.sprites), nil
 }
 
 // refreshEvidence returns the case's evidence for a refresh of its page.
@@ -230,6 +230,8 @@ type CaseLive struct {
 	// Investigation is the investigator's work on the case, as on the
 	// live view, or nil for a case without a job.
 	Investigation *Investigation `json:"investigation"`
+	// Containment is the case's containment card, or nil.
+	Containment *ContainmentView `json:"containment"`
 }
 
 type liveLeadCount struct {
@@ -278,6 +280,7 @@ func liveFields(fs []field) []liveField {
 func (w *Watchman) handleCaseScript(rw http.ResponseWriter, _ *http.Request, _ *session) {
 	rw.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 	rw.Write(investigationScript)
+	rw.Write(containmentScript)
 	rw.Write(caseScript)
 }
 
@@ -303,7 +306,8 @@ func (w *Watchman) handleCaseJSON(rw http.ResponseWriter, r *http.Request, _ *se
 	if readsEvidence(rec) {
 		rows, down = w.refreshEvidence(r.Context(), rec, now)
 	}
-	writeJSON(rw, http.StatusOK, caseLiveOf(casePageOf(rec, buildCaseView(rec, rows, down), rows, w.sprites), now))
+	v := w.withContainment(r.Context(), rec, buildCaseView(rec, rows, down))
+	writeJSON(rw, http.StatusOK, caseLiveOf(casePageOf(rec, v, rows, w.sprites), now))
 }
 
 func caseLiveOf(p casePage, now time.Time) CaseLive {
@@ -316,6 +320,7 @@ func caseLiveOf(p casePage, now time.Time) CaseLive {
 		Check: p.Check, Timeline: p.Events, EvidenceError: p.EvidenceError, Evidence: []liveEvidenceItem{}, UpdatedAt: now.UTC()}
 	l.HasReport = p.Report != nil
 	l.Investigation = p.Investigation
+	l.Containment = p.Containment
 	l.Gaps = p.Gaps
 	for _, u := range p.Unknowns {
 		l.Unknowns = append(l.Unknowns, clip(u, maxShownRunes))

@@ -30,7 +30,8 @@ func TestExampleConfigsLoad(t *testing.T) {
 	}
 	if app.Source != "access-audit" || app.Credentials[0].CredentialRef != "cred-17" ||
 		app.Credentials[0].IntegrationRef != "analytics-sync" || app.Credentials[0].Token != integrationToken ||
-		app.Watchman.Token != watchmanToken || app.Evidence.Token != evidenceToken {
+		app.Watchman.Token != watchmanToken || app.Evidence.Token != evidenceToken ||
+		app.Admin == nil || app.Admin.ListenAddr != ":8081" || app.Admin.App != "nightwatch-demo" {
 		t.Errorf("app config = %+v", app)
 	}
 

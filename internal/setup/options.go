@@ -21,9 +21,13 @@ const (
 )
 
 // The labels that connector access policies name. They match the doctor's.
+// With containment on, the investigator and the responder share the Fly
+// private network connection, whose policy names LabelNetwork.
 const (
 	LabelInvestigator = "nightwatch-investigator"
 	LabelNotifier     = "nightwatch-notifier"
+	LabelResponder    = "nightwatch-responder"
+	LabelNetwork      = "nightwatch-network"
 )
 
 const (
@@ -36,11 +40,14 @@ const (
 	localOperatorPort = 18081
 	operatorPort      = 8081
 	servicePort       = 8080
-	spriteHome        = "/home/sprite/nightwatch"
-	watchmanBin       = "/usr/local/bin/nightwatch"
-	volumeSizeGB      = 1
-	tokenTTL          = 365 * 24 * 60 * 60
-	maxPrefixSize     = 40
+	// adminPort is the demo app's admin port, which only the Fly private
+	// network reaches.
+	adminPort     = 8081
+	spriteHome    = "/home/sprite/nightwatch"
+	watchmanBin   = "/usr/local/bin/nightwatch"
+	volumeSizeGB  = 1
+	tokenTTL      = 365 * 24 * 60 * 60
+	maxPrefixSize = 40
 )
 
 var (
@@ -70,6 +77,10 @@ type Options struct {
 	// not given; then setup keeps the choice of the last run, or follows
 	// Demo, because without the demo nothing signs a receipt.
 	JobReceipts *bool
+	// Containment turns on assisted containment for the demo app. Nil
+	// when the flag was not given.
+	Containment     *bool
+	ResponderSprite string
 
 	RotateKeys         bool
 	RotateSpritesToken bool
@@ -137,7 +148,8 @@ func (o Options) validate() error {
 			add("-from: %v", err)
 		}
 	}
-	for flag, name := range map[string]string{"-investigator-sprite": o.InvestigatorSprite, "-notifier-sprite": o.NotifierSprite} {
+	for flag, name := range map[string]string{"-investigator-sprite": o.InvestigatorSprite, "-notifier-sprite": o.NotifierSprite,
+		"-responder-sprite": o.ResponderSprite} {
 		if name != "" {
 			if err := checkSpriteName(name); err != nil {
 				add("%s: %v", flag, err)
@@ -192,11 +204,14 @@ func checkFrom(s string) error {
 
 var modelIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$`)
 
-// names derives every name from the app prefix and the Sprite names.
+// names derives every name from the app prefix and the Sprite names. The
+// responder exists only with containment.
 type names struct {
 	prefix       string
 	investigator string
 	notifier     string
+	responder    string
+	containment  bool
 }
 
 func (n names) app(role string) string { return n.prefix + "-" + role }
@@ -209,7 +224,11 @@ func (n names) evidenceURL() string {
 func (n names) watchmanURL() string {
 	return fmt.Sprintf("http://%s.internal:%d", n.watchman(), servicePort)
 }
-func (n names) demoURL() string { return "https://" + n.app("demo") + ".fly.dev" }
+func (n names) demoURL() string  { return "https://" + n.app("demo") + ".fly.dev" }
+func (n names) demoHost() string { return n.app("demo") + ".internal" }
+func (n names) adminURL() string {
+	return fmt.Sprintf("http://%s:%d", n.demoHost(), adminPort)
+}
 
 // appRoles lists the Fly apps in creation order. The demo apps come only
 // with the demo.
@@ -241,8 +260,22 @@ type spriteRole struct {
 }
 
 func (n names) sprites() []spriteRole {
-	return []spriteRole{
+	out := []spriteRole{
 		{"investigator", n.investigator, LabelInvestigator},
 		{"notifier", n.notifier, LabelNotifier},
 	}
+	if n.containment {
+		out = append(out, spriteRole{"responder", n.responder, LabelResponder})
+	}
+	return out
+}
+
+// labels are every label that a Sprite carries. With containment, the
+// investigator and the responder carry the network label too, which the
+// shared Fly private network connection names.
+func (n names) labels(sp spriteRole) []string {
+	if n.containment && (sp.role == "investigator" || sp.role == "responder") {
+		return []string{sp.label, LabelNetwork}
+	}
+	return []string{sp.label}
 }

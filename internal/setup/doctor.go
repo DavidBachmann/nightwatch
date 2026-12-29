@@ -17,12 +17,29 @@ const coldWait = 45 * time.Second
 
 var doctorSummary = regexp.MustCompile(`(?m)^[0-9]+ passed, [0-9]+ warned, [0-9]+ failed$`)
 
+// doctorRoles names the doctor roles in the order that runDoctor runs them.
+func (r *run) doctorRoles() string {
+	if r.containment {
+		return "org, a 45-second wait, watchman, investigator, notifier, responder"
+	}
+	return "org, a 45-second wait, watchman, investigator, notifier"
+}
+
 // runDoctor runs the doctor roles in this order: org on this computer, a
 // wait so that the Sprites sleep, watchman on its Machine, then each
-// Sprite.
+// Sprite. With containment, the investigator must still reach the evidence
+// service and get no action from the admin port, the notifier must reach
+// neither, and the responder must reach the admin port and get nothing
+// from the evidence service.
 func (r *run) runDoctor(ctx context.Context) error {
 	var failed []string
 	sprites := []string{"-investigator-sprite", r.n.investigator, "-notifier-sprite", r.n.notifier}
+	evidenceAddr := fmt.Sprintf("%s:%d", r.n.evidenceHost(), servicePort)
+	adminAddr, responderSprite := "", ""
+	if r.containment {
+		adminAddr, responderSprite = fmt.Sprintf("%s:%d", r.n.demoHost(), adminPort), r.n.responder
+		sprites = append(sprites, "-responder-sprite", r.n.responder)
+	}
 
 	r.say("\n-- org")
 	report := doctor.Run(ctx, doctor.Options{
@@ -30,7 +47,9 @@ func (r *run) runDoctor(ctx context.Context) error {
 		ConfigPath:         configPath(r.opts.Repo, "notifier"),
 		NotifierSprite:     r.n.notifier,
 		InvestigatorSprite: r.n.investigator,
-		EvidenceAddr:       fmt.Sprintf("%s:%d", r.n.evidenceHost(), servicePort),
+		EvidenceAddr:       evidenceAddr,
+		ResponderSprite:    responderSprite,
+		AdminAddr:          adminAddr,
 	}, doctor.Deps{
 		HTTP: r.deps.HTTP,
 		// The org checks read the Sprites token from here, and setup may
@@ -54,7 +73,7 @@ func (r *run) runDoctor(ctx context.Context) error {
 	if r.deps.Getenv("NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT") == "1" {
 		r.say("\nskipping the 45-second wait; the wake checks will not test a cold wake")
 	} else {
-		r.say("\nwaiting 45 seconds so both Sprites go to sleep; the wake check needs a cold Sprite")
+		r.say("\nwaiting 45 seconds so the Sprites go to sleep; the wake check needs a cold Sprite")
 		if err := r.deps.Sleep(ctx, coldWait); err != nil {
 			return err
 		}
@@ -75,11 +94,23 @@ func (r *run) runDoctor(ctx context.Context) error {
 	out, err := r.deps.Fly.SSH(ctx, r.n.watchman(), watchmanBin+" doctor -role watchman "+strings.Join(sprites, " ")+afterSleep)
 	remote("watchman", out, err)
 	remoteBin := spriteHome + "/current/nightwatch"
-	out, err = r.deps.Fly.SpriteExec(ctx, r.org, r.n.investigator, remoteBin, "doctor", "-role", "investigator")
+	args := []string{remoteBin, "doctor", "-role", "investigator"}
+	if adminAddr != "" {
+		args = append(args, "-admin-addr", adminAddr)
+	}
+	out, err = r.deps.Fly.SpriteExec(ctx, r.org, r.n.investigator, args...)
 	remote("investigator", out, err)
-	out, err = r.deps.Fly.SpriteExec(ctx, r.org, r.n.notifier, remoteBin, "doctor", "-role", "notifier",
-		"-evidence-addr", fmt.Sprintf("%s:%d", r.n.evidenceHost(), servicePort))
+	args = []string{remoteBin, "doctor", "-role", "notifier", "-evidence-addr", evidenceAddr}
+	if adminAddr != "" {
+		args = append(args, "-admin-addr", adminAddr)
+	}
+	out, err = r.deps.Fly.SpriteExec(ctx, r.org, r.n.notifier, args...)
 	remote("notifier", out, err)
+	if r.containment {
+		out, err = r.deps.Fly.SpriteExec(ctx, r.org, r.n.responder, remoteBin, "doctor", "-role", "responder",
+			"-responder-sprite", r.n.responder, "-evidence-addr", evidenceAddr)
+		remote("responder", out, err)
+	}
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

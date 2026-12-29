@@ -130,11 +130,14 @@ type credentialEntry struct {
 }
 
 type app struct {
-	cfg      AppConfig
-	opts     appOptions
-	clock    clockReader
-	log      *slog.Logger
-	creds    []credentialEntry
+	cfg   AppConfig
+	opts  appOptions
+	clock clockReader
+	log   *slog.Logger
+	creds []credentialEntry
+	// revoked holds the credentials that the admin port revoked. It lives
+	// in memory only, so a restart restores every credential.
+	revoked  *revocations
 	events   *emitter[eventJSON]
 	receipts *emitter[responseReceipt]
 	newID    func() string
@@ -144,7 +147,8 @@ type app struct {
 }
 
 func newApp(cfg AppConfig, opts appOptions, clk clockReader, log *slog.Logger) *app {
-	a := &app{cfg: cfg, opts: opts, clock: clk, log: log, newID: newRequestID, refs: newRecentRefs(maxRefsPerMinute)}
+	a := &app{cfg: cfg, opts: opts, clock: clk, log: log, newID: newRequestID, refs: newRecentRefs(maxRefsPerMinute),
+		revoked: newRevocations()}
 	for _, c := range cfg.Credentials {
 		a.creds = append(a.creds, credentialEntry{
 			digest:         sha256.Sum256([]byte(c.Token)),
@@ -186,10 +190,32 @@ func RunApp(ctx context.Context, cfg AppConfig, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	return newApp(cfg, defaultAppOptions(), clock.System{}, logger).serve(ctx, ln)
+	var adminLn net.Listener
+	if cfg.Admin != nil {
+		if adminLn, err = net.Listen("tcp", cfg.Admin.ListenAddr); err != nil {
+			ln.Close()
+			return fmt.Errorf("listen for the admin port: %w", err)
+		}
+	}
+	return newApp(cfg, defaultAppOptions(), clock.System{}, logger).serve(ctx, ln, adminLn)
 }
 
-func (a *app) serve(ctx context.Context, ln net.Listener) error {
+// serve serves the API on ln and, when adminLn is not nil, the admin port
+// on adminLn.
+func (a *app) serve(ctx context.Context, ln, adminLn net.Listener) error {
+	if adminLn != nil {
+		admin := &http.Server{
+			Handler:           a.adminHandler(),
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       10 * time.Second,
+			WriteTimeout:      10 * time.Second,
+			MaxHeaderBytes:    16 << 10,
+			ErrorLog:          slog.NewLogLogger(a.log.Handler(), slog.LevelWarn),
+		}
+		go admin.Serve(adminLn)
+		defer admin.Close()
+		a.log.Info("demo admin port listening", "addr", adminLn.Addr().String(), "app", a.cfg.Admin.App)
+	}
 	// The emitters stop after the server, so the last requests reach the
 	// queues before the final flush.
 	emitCtx, stopEmitters := context.WithCancel(context.WithoutCancel(ctx))
@@ -232,6 +258,7 @@ func (a *app) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", a.handleHealth)
 	mux.HandleFunc("GET /v1/records", a.handleRecords)
+	mux.HandleFunc("POST /v1/bookings", a.handleBooking)
 	return mux
 }
 
@@ -261,12 +288,15 @@ func (a *app) handleRecords(w http.ResponseWriter, r *http.Request) {
 		ObservedAt: start,
 	}
 
-	cred, ok := a.authenticate(r)
+	cred, ok, revoked := a.authenticate(r)
 	var status int
 	switch {
 	case !ok:
 		status = http.StatusUnauthorized
 		rc.CredentialRef, rc.IntegrationRef, rc.Outcome = unknownRef, unknownRef, outcomeDenied
+		if revoked {
+			rc.CredentialRef, rc.IntegrationRef = cred.credentialRef, cred.integrationRef
+		}
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		writeError(w, status, "missing or invalid bearer token")
 	default:
@@ -350,23 +380,30 @@ func (a *app) record(rc responseReceipt) {
 
 // authenticate finds the credential for the request's bearer token. It
 // compares fixed-size digests in constant time and checks every entry, so
-// timing does not reveal which token matched.
-func (a *app) authenticate(r *http.Request) (credentialEntry, bool) {
-	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	if !ok || !strings.EqualFold(scheme, "Bearer") || token == "" {
-		return credentialEntry{}, false
+// timing does not reveal which token matched. A revoked credential gets
+// the answer of an unknown token, but authenticate still returns it with
+// revoked set, so the log line and the receipt name the refused key.
+func (a *app) authenticate(r *http.Request) (cred credentialEntry, ok, revoked bool) {
+	scheme, token, found := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !found || !strings.EqualFold(scheme, "Bearer") || token == "" {
+		return credentialEntry{}, false, false
 	}
 	digest := sha256.Sum256([]byte(token))
-	var found credentialEntry
 	matched := 0
 	for _, c := range a.creds {
 		eq := subtle.ConstantTimeCompare(digest[:], c.digest[:])
 		if eq == 1 {
-			found = c
+			cred = c
 		}
 		matched |= eq
 	}
-	return found, matched == 1
+	switch {
+	case matched != 1:
+		return credentialEntry{}, false, false
+	case a.revoked.has(cred.credentialRef):
+		return cred, false, true
+	}
+	return cred, true, false
 }
 
 // regionRef maps the Fly-Region header, which Fly's proxy sets to the region

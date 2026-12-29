@@ -24,8 +24,11 @@ const (
 
 // egressRules returns the rules that setup gives the Sprite.
 func (r *run) egressRules(sp spriteRole) []doctor.EgressRule {
-	if sp.role == "investigator" {
+	switch sp.role {
+	case "investigator":
 		return doctor.EgressRules(r.n.evidenceHost())
+	case "responder":
+		return doctor.ResponderEgressRules(r.n.demoHost())
 	}
 	return doctor.EgressRules("")
 }

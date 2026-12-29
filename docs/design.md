@@ -454,7 +454,15 @@ The Expert recommends one action from a fixed list: `review_suspension_and_rotat
 | Incomplete receipts | Preserve available evidence and escalate uncertain attribution. | Record coverage intervals and request missing audit records. |
 | Evidence of ongoing harm | Follow the owner's emergency plan, including isolation if warranted. | Document impact, decision authority and recovery checks. |
 
-The operator records the decision with `nightwatch resolve` and a reason. Watchman stores the actor and the time, and queues the case file email when Resend is configured. Planned: attaching later trusted audit receipts, and telling proposed, operator-reported and independently observed actions apart. Production recovery requires separate human confirmation. Incident response planning follows the general risk management guidance in [11].
+The operator records the decision with `nightwatch resolve` and a reason. Watchman stores the actor and the time, and queues the case file email when Resend is configured. Planned: attaching later trusted audit receipts. Production recovery requires separate human confirmation. Incident response planning follows the general risk management guidance in [11].
+
+### Assisted containment
+
+Assisted containment is opt-in. A case may offer one narrow action: the revoke of the integration credential that it names, on an application whose admin port accepts it. The offer needs an open case, exactly one named credential that the `containment` config lists, and a checked report that recommends `review_suspension_and_rotation` or `preserve_evidence_and_escalate`. Watchman builds the action from the case and its config; the model never names a target.
+
+A person reviews the card and approves it with the session and the form token. Watchman records the operator, the time, the case version and the target, and the approval lives 5 minutes. At execution, Watchman checks the case, the target and the approval again, signs the action with its wake key under a version line of its own, and wakes the responder Sprite. The responder forwards the signed action to the admin port, which checks the signature, the application, the 2-minute lifetime and the approval ID. On an answer that does not settle the outcome, the responder reads the key's state before it sends anything more. No model takes part in this path.
+
+The case keeps three things apart: proposed (the card), accepted (the application's answer, which is not proof), and observed (Watchman's own count on the paired feed after a 5-second grace: refusals of the key, successes of the key, successes of other keys). Only the observed count can make the effect verified, and a success of the key after the grace makes it failed. The first application is the demo API. [The deploy guide](deploy.md#contain-a-case) describes the hooks and the routes.
 
 ### Optional release comparison (planned)
 
@@ -497,10 +505,11 @@ The first integration test must confirm these restrictions on the target Fly org
 | Send a page with a fixed text and a private case link | Automatic |
 | Email the case file when a person resolves the case | Automatic, to the configured recipients |
 | Suggest suspension, rotation or escalation | Human review with supporting observations and potential impact |
-| Block traffic, revoke credentials, shut down a service or deploy code | Operator acts through their existing administrative tools |
+| Revoke the one integration credential that a case names, on an application with an admin port | Opt-in. A person approves each revoke; the responder carries it out; Watchman checks the effect |
+| Block traffic, revoke other credentials, shut down a service or deploy code | Operator acts through their existing administrative tools |
 | Draft a fix and open a pull request | Not built. ROADMAP.md lists an opt-in fix mode under Next, on a separate Sprite, with a person's approval before anything merges. |
 
-A later action broker would require an authenticated operator, exact target, action digest, short expiry and a recorded rollback procedure. It would recheck current state before execution. A chat reply alone would grant no authority.
+Assisted containment follows these rules: an authenticated operator, an exact target, a signed action with a short expiry, a recorded reversal and a recheck of the current state before execution. A chat reply alone grants no authority.
 
 ## 9. Connectors and credentials
 
@@ -510,13 +519,13 @@ Nightwatch uses built-in Fly integrations [5, 8, 10]. The Fly private network co
 
 | Connector | Authorized caller | Purpose | Failure behavior |
 |---|---|---|---|
-| Fly private network | Investigator only | Reach the private evidence service on one host and port | The job fails, and Watchman retries it. Never try a public endpoint. |
+| Fly private network | Investigator; with containment, also the responder | Reach the private evidence service on one host and port; with containment, also the demo API's admin port | The job fails, and Watchman retries it. Never try a public endpoint. A revoke whose outcome is unknown shows as unknown. |
 | OpenRouter | Investigator only | Select the Guard or Expert model from an operator-approved list | Preserve deterministic alerts and request human review. |
 | Anthropic (alternative) | Investigator only | Same role as OpenRouter, behind the same model interface | Same as OpenRouter. |
 | Resend | Notifier only | Send templated pages and the case-closed email, with the case file attached, to approved recipients | Retry eligible failures. Report uncertain delivery explicitly. Record provider acceptance separately from acknowledgement. A failed case file email never changes the case outcome. |
 | Slack (Bot), optional | Notifier only | Post a templated case update in one configured channel | Same as Resend. |
 
-Each connector's access policy names one Sprite label: `nightwatch-investigator` or `nightwatch-notifier`. A connector with no access policy denies every Sprite. The investigator finds its model connector by a configured lookup name. An organization may connect OpenRouter as a first-class connector or as a Custom API connector. Outside an explicit development mode, inference only goes through the gateway.
+Each connector's access policy names one Sprite label: `nightwatch-investigator` or `nightwatch-notifier`. With containment, the Fly private network connection names `nightwatch-network`, which the investigator and the responder carry, because Fly allows one such connection per organization. A connector with no access policy denies every Sprite. The investigator finds its model connector by a configured lookup name. An organization may connect OpenRouter as a first-class connector or as a Custom API connector. Outside an explicit development mode, inference only goes through the gateway.
 
 `nightwatch setup` uses OpenRouter, private evidence access and Resend email. Email is the default page channel because every operator has an inbox. A Slack workspace with a bot is optional. Planned replay workers would receive no connector grant.
 
@@ -731,6 +740,8 @@ Every service authenticates every route except its health check. A bearer token 
 | `GET /v1/incidents/{id}/thread` | Operator, bearer token | 200 with the case's chat thread: the paging decision, the follow-up about the key's refused requests and, with `notifier.thread_progress`, the progress messages |
 | `POST /v1/incidents/{id}/acknowledgements` | Operator, bearer token | 201 for the first acknowledgement, 200 for a repeat |
 | `POST /v1/incidents/{id}/resolution` | Operator, bearer token, with a reason of at most 500 characters | 200, and the case file email is queued when Watchman's `notifier.export` is `email` |
+| `POST /v1/incidents/{id}/containment/approval` | Operator, bearer token, with the `credential_ref` that the case proposes to revoke | 200 with the approval ID and its expiry; 409 when the case is resolved, nothing waits for approval, or the target differs |
+| `POST /v1/incidents/{id}/containment/cancellation` | Operator, bearer token | 200; the case offers the action no more |
 | `POST /v1/test-page` | Operator, bearer token | 202 with the delivery ID and status. A second request returns the pending page. |
 | `GET /v1/test-page/{id}` | Operator, bearer token | 200 with the delivery status and provider receipt |
 | `POST /v1/watches/{id}/test-page` | Operator, bearer token, with an optional `route` of `resend` or `slack` | 202 with the queued test page |
@@ -739,6 +750,7 @@ Every service authenticates every route except its health check. A bearer token 
 | `POST /v1/watches/{id}/release` | Operator, bearer token | 200 with the count of held pages and case files that go out under the current approvals |
 | `GET /sign-in`, `POST /sign-in` and `POST /sign-out` | Operator. A POST must come from Watchman's own origin, and sign-out needs the session's form token | 303 to the page, with a session cookie for 12 hours |
 | `GET /cases`, `GET /cases/{id}`, `GET /live` and `GET /live.json` | Operator, the session cookie or HTTP Basic with the token as password | 200 with an HTML page or JSON. A navigation without either goes to `/sign-in`. |
+| `POST /cases/{id}/containment/approval` and `POST /cases/{id}/containment/cancellation` | Operator, the session, Watchman's own origin and the form token | 303 to the case page, or to `/live` from the live view |
 
 **Investigator** (`internal/investigator/service.go`, port 8080 on its Sprite, reached through the Sprite's service URL)
 
@@ -746,6 +758,20 @@ Every service authenticates every route except its health check. A bearer token 
 |---|---|---|
 | `POST /v1/jobs/run` | Watchman, with the Sprites token and a wake signature for the investigator | 200 with the report or triage, after the job ends |
 | `GET /healthz` | Anyone with Sprite access | 200 with the model state and the job store |
+
+**Responder** (`internal/responder/service.go`, port 8080 on its Sprite, only with containment)
+
+| Method and path | Caller and authentication | Success |
+|---|---|---|
+| `POST /v1/actions/run` | Watchman, with the Sprites token, a wake signature for the responder and an action that Watchman signed | 200 with the result: accepted, refused or unknown, and the application's status |
+| `GET /healthz` | Anyone with Sprite access | 200 with the applications it knows |
+
+**Demo API admin port** (`internal/demo/admin.go`, port 8081 on the private network, only with containment)
+
+| Method and path | Caller and authentication | Success |
+|---|---|---|
+| `POST /v1/actions/revoke` | Anyone on the path, with an action that Watchman signed for this app, within its lifetime and with an unused approval ID | 200 with `revoked` or `already_revoked`; 409 for a used approval |
+| `POST /v1/actions/state` | The same signed action; the read does not use the approval | 200 with the key's state and whether the approval was applied |
 
 **Notifier** (`internal/notifier/service.go`, port 8080 on its Sprite)
 

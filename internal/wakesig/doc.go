@@ -21,9 +21,9 @@
 //	<hex SHA-256 of the body>
 //
 // The audience names the receiving service, so a request signed for the
-// notifier fails at the investigator. A Verifier accepts a timestamp within
-// 300 seconds of its clock and accepts each nonce once. The nonce makes two
-// identical requests in the same second differ.
+// notifier fails at the investigator and at the responder. A Verifier
+// accepts a timestamp within 300 seconds of its clock and accepts each nonce
+// once. The nonce makes two identical requests in the same second differ.
 //
 // A Verifier keeps its nonces in memory. A Sprite service restarts on every
 // wake, so a service gives its Verifier a ReplayStore, such as a FileStore on

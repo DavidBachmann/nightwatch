@@ -16,7 +16,7 @@ Nightwatch pages you at detection. No job history is connected, so approval is u
 
 It compares how many records each response returned, second by second, with the minute before. The 12 usual 20-record reads went on through the minute. Beside them, 500 single-record reads arrived within ten seconds, and 2 of the usual reads fell inside that burst. Watchman checks every number in the report against the stored evidence. A report that subtracts 12 from 512 to claim 500 unauthorized reads fails that check: the logs show what happened, not who approved it.
 
-The vendor may have started a second job. Someone else may be using the same key. You decide whether to suspend it. Nightwatch never changes access on your behalf.
+The vendor may have started a second job. Someone else may be using the same key. You decide whether to suspend it. With [containment](docs/deploy.md#contain-a-case) turned on, the case offers to revoke the key. You approve it, a responder on a third Fly Sprite carries it out, and Watchman checks the logs until the key gets refused. Nightwatch never changes access without your approval.
 
 ### Run it locally
 
@@ -124,6 +124,6 @@ Setup shows a plan and its monthly cost before creating resources, runs `nightwa
 
 Watchman compares each paired app with its own history after every window. A new operation or a volume surge is critical and enters the same held page and investigation as a built-in rule. A jump in distinct records or a new caller is moderate: it pages after a triage, unless Watchman's check of that triage finds approved work. A watch for one credential also warns you when 10 of its last 20 successful requests lack caller identity (the default counts), so a quiet night does not hide a blind watch. Before that, `nightwatch coverage` shows a gap from the first request without caller identity, and the gap sends no email. For [Fly.io Hack-mas](https://fly.io/hackmas/), we're testing whether a real model chooses a better next check than a fixed rule, with the expected results fixed before the runs.
 
-Next for Hack-mas: a chart of the second pattern in the live view, containment that a person approves in the case and a third Sprite carries out, and a Protection page that shows what each check needs. The [roadmap](ROADMAP.md) also covers access after file uploads, the scraping check and sensitive data in logs.
+Next for Hack-mas: a Protection page that shows what each check needs, and the first live run of containment. The [roadmap](ROADMAP.md) also covers access after file uploads, the scraping check and sensitive data in logs.
 
 Read more in the [architecture](docs/design.md), the [threat model](docs/threat-model.md), the [security policy](SECURITY.md) and the [contributing guide](CONTRIBUTING.md). Nightwatch is licensed under [Apache 2.0](LICENSE).

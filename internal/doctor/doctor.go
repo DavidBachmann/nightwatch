@@ -16,6 +16,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/connector"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
+	"github.com/DavidBachmann/nightwatch/internal/responder"
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
@@ -44,6 +45,7 @@ type Role string
 const (
 	RoleInvestigator Role = "investigator"
 	RoleNotifier     Role = "notifier"
+	RoleResponder    Role = "responder"
 	RoleWatchman     Role = "watchman"
 	RoleOrg          Role = "org"
 )
@@ -51,17 +53,21 @@ const (
 // ParseRole accepts the name of a role.
 func ParseRole(s string) (Role, error) {
 	switch r := Role(s); r {
-	case RoleInvestigator, RoleNotifier, RoleWatchman, RoleOrg:
+	case RoleInvestigator, RoleNotifier, RoleResponder, RoleWatchman, RoleOrg:
 		return r, nil
 	default:
-		return "", fmt.Errorf("unknown role %q, want investigator, notifier, watchman or org", s)
+		return "", fmt.Errorf("unknown role %q, want investigator, notifier, responder, watchman or org", s)
 	}
 }
 
-// The labels that connector access policies name.
+// The labels that connector access policies name. With containment on,
+// the investigator and the responder share the Fly private network
+// connection, whose policy names LabelNetwork, which both carry.
 const (
 	LabelInvestigator = "nightwatch-investigator"
 	LabelNotifier     = "nightwatch-notifier"
+	LabelResponder    = "nightwatch-responder"
+	LabelNetwork      = "nightwatch-network"
 )
 
 // Defaults for Options. They follow the default app prefix, nightwatch, as
@@ -88,7 +94,7 @@ var spriteNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 // notifier config in the repo, to learn which delivery connectors it uses.
 func DefaultConfigPath(r Role) string {
 	switch r {
-	case RoleInvestigator, RoleNotifier:
+	case RoleInvestigator, RoleNotifier, RoleResponder:
 		return "/home/sprite/nightwatch/current/" + string(r) + ".json"
 	case RoleWatchman:
 		return "/etc/nightwatch/watchman.json"
@@ -115,6 +121,13 @@ type Options struct {
 	// AfterSleep says that the Sprites had no traffic long enough to sleep
 	// before this run, so the watchman role's wake checks meet cold Sprites.
 	AfterSleep bool
+	// ResponderSprite names the responder Sprite when containment is on.
+	// Empty checks a deployment without one.
+	ResponderSprite string
+	// AdminAddr is the host:port of an application's admin port. The
+	// investigator must not get it to act, and the notifier must not reach
+	// it. The org role expects its host in the responder's egress policy.
+	AdminAddr string
 }
 
 func (o Options) withDefaults() Options {
@@ -262,6 +275,13 @@ func Run(ctx context.Context, opts Options, deps Deps) Report {
 			break
 		}
 		r.notifier(cfg)
+	case RoleResponder:
+		cfg, err := responder.LoadConfig(opts.ConfigPath)
+		if err != nil {
+			r.configFailed(err)
+			break
+		}
+		r.responder(cfg)
 	case RoleWatchman:
 		cfg, err := loadWatchmanConfig(opts.ConfigPath)
 		if err != nil {
@@ -277,7 +297,7 @@ func Run(ctx context.Context, opts Options, deps Deps) Report {
 		}
 		r.org(cfg)
 	default:
-		r.fail("role", fmt.Sprintf("unknown role %q", opts.Role), "pass -role investigator, notifier, watchman or org")
+		r.fail("role", fmt.Sprintf("unknown role %q", opts.Role), "pass -role investigator, notifier, responder, watchman or org")
 	}
 	return Report{Role: opts.Role, Checks: r.checks}
 }

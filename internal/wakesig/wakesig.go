@@ -27,6 +27,7 @@ const (
 const (
 	AudienceNotifier     = "notifier"
 	AudienceInvestigator = "investigator"
+	AudienceResponder    = "responder"
 )
 
 // MaxSkew is the largest difference between a request's timestamp and the
@@ -79,7 +80,7 @@ func CheckKeyID(id string) error {
 }
 
 func checkAudience(audience string) error {
-	if audience != AudienceNotifier && audience != AudienceInvestigator {
+	if audience != AudienceNotifier && audience != AudienceInvestigator && audience != AudienceResponder {
 		return fmt.Errorf("wakesig: unknown audience %q", audience)
 	}
 	return nil

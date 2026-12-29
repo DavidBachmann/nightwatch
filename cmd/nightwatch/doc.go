@@ -14,10 +14,13 @@
 //	nightwatch evidence -config evidence.json [-check]
 //	nightwatch investigator -config investigator.json [-check]
 //	nightwatch notifier -config notifier.json [-check]
+//	nightwatch responder -config responder.json [-check]
 //
 // Watchman is the always-on rule engine on a Fly Machine. The evidence
-// service runs on the private network. The investigator and the notifier run
-// on Sprites, and Watchman wakes them with signed requests.
+// service runs on the private network. The investigator, the notifier and,
+// with containment, the responder run on Sprites, and Watchman wakes them
+// with signed requests. The responder carries out a revoke that a person
+// approved, and only that.
 //
 // The operator commands talk to Watchman's operator API, at NIGHTWATCH_URL
 // (default http://localhost:18081) with the token in NIGHTWATCH_TOKEN:
@@ -60,7 +63,7 @@
 // The tools:
 //
 //	nightwatch simulate [-scenario NAME|variants|all] [-model scripted|off|openrouter|anthropic] [-repeat N] [-json]
-//	nightwatch doctor -role investigator|notifier|watchman|org
+//	nightwatch doctor -role investigator|notifier|responder|watchman|org
 //	nightwatch keys generate [-app NAME]
 //	nightwatch version
 //

@@ -1087,3 +1087,58 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .pat-partial .icon { width: 18px; height: 18px; }
   .page-live .pat-key { display: block; margin-top: 6px; font-size: 15px; }
 }
+
+/* Containment card: one narrow action that a person reviews. The action
+   button is the only red control on a page, because it changes
+   production. The effect line takes the color of Watchman's own count:
+   green when the key is refused, red when it still works, amber while
+   nothing proves the effect. */
+
+.containment { margin-top: 48px; background: var(--surface); border: 1px solid var(--rule); border-left: 3px solid var(--unexplained); }
+.containment-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 16px 20px 0; }
+.containment-head h2 { margin: 0; font-size: 18px; }
+.containment-source { margin: 0; color: var(--text-muted); font-size: 14px; }
+.containment-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 10px 24px; margin: 0; padding: 14px 20px 0; }
+.cfact { min-width: 0; }
+.cfact dt { color: var(--text-muted); font-size: 13px; }
+.cfact dd { margin: 2px 0 0; font-size: 15px; }
+.cfact-action dd { font-weight: 600; }
+.containment-note { display: flex; gap: 8px; align-items: flex-start; margin: 12px 20px 0; color: var(--text-muted); font-size: 14px; }
+.containment-note .icon { flex: none; margin-top: 2px; color: var(--gap); }
+.containment-status { margin: 10px 20px 0; font-size: 14px; }
+.containment-outcome { margin: 10px 20px 0; padding: 8px 12px; font-size: 14px; background: var(--gap-tint); border-left: 2px solid var(--gap); }
+.containment-outcome[data-effect="verified"] { color: var(--healthy-text); background: var(--healthy-tint); border-left-color: var(--healthy); }
+.containment-outcome[data-effect="failed"] { color: var(--unexplained-text); background: var(--unexplained-tint); border-left-color: var(--unexplained); }
+.containment-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 14px 20px 16px; }
+.containment-actions form { margin: 0; }
+.containment-actions:not(:has(form:not([hidden]))) { display: none; }
+.containment > .act-hint { margin: 12px 20px 16px; }
+.containment > p:last-child { margin-bottom: 16px; }
+.button.danger { color: var(--surface); background: var(--unexplained-text); border-color: var(--unexplained-text); }
+.button.danger:hover { background: #9c2a23; }
+.containment[data-containment="done"] { border-left-color: var(--healthy); }
+.containment[data-containment="failed"] { border-left-color: var(--gap); }
+
+/* On the live view the card sits between the band and the grid as one
+   compact block, so the investigation keeps its space. */
+
+.page-live .containment { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; margin-top: 0; padding-bottom: 12px; }
+.page-live .containment > * { grid-column: 1; }
+.page-live .containment > .containment-actions { grid-column: 2; grid-row: 1 / span 6; align-self: center; padding: 12px 20px; }
+.page-live .containment-facts { grid-template-columns: repeat(5, minmax(0, 1fr)); padding-top: 10px; }
+
+@media (max-width: 1100px), (max-height: 640px) {
+  .has-containment .data-area { gap: 8px; }
+  .page-live .containment-head { padding: 8px 14px 0; }
+  .page-live .containment-head h2 { font-size: 15px; }
+  .page-live .containment-source { font-size: 12px; }
+  .page-live .containment-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 14px; padding: 6px 14px 0; }
+  .page-live .cfact dt { font-size: 11px; }
+  .page-live .cfact dd { font-size: 13px; }
+  .page-live .containment-note { margin: 6px 14px 0; font-size: 12px; }
+  .page-live .containment-status, .page-live .containment-outcome { margin: 6px 14px 0; font-size: 12px; }
+  .page-live .containment-outcome { padding: 4px 8px; }
+  .page-live .containment > .containment-actions { padding: 6px 14px; }
+  .page-live .containment { padding-bottom: 8px; }
+  .page-live .containment-actions .button { height: 30px; font-size: 13px; }
+}

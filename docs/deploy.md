@@ -24,6 +24,7 @@ One checkout holds one deployment. Setup refuses a prefix other than the one it 
 | Crawl shards | Fly app `nightwatch-demo-crawl`, short-lived Machines only | The demo API |
 | Investigator | Sprite `nightwatch-investigator`, label `nightwatch-investigator` | The OpenRouter connector and the evidence service |
 | Notifier | Sprite `nightwatch-notifier`, label `nightwatch-notifier` | The Resend connector |
+| Responder, only with containment | Sprite `nightwatch-responder`, labels `nightwatch-responder` and `nightwatch-network` | The demo API's admin port, `nightwatch-demo.internal:8081` |
 
 Watchman and the evidence service have no public address. Each Sprite's egress policy denies every public domain and allows the connector gateway; see [the connectors guide](connectors.md#egress-policy). Every name starts with the app prefix, `nightwatch` by default. With the prefix `acme`, the apps are `acme-watchman` and so on, the evidence service is `acme-evidence.internal`, and the Sprites are `acme-investigator` and `acme-notifier`. The three demo apps exist only with the demo.
 
@@ -42,6 +43,7 @@ Watchman and the evidence service have no public address. Each Sprite's egress p
 | Fly organization | `-org` | your only organization, or `personal` |
 | App prefix | `-prefix` | `$NIGHTWATCH_APP_PREFIX`, or `nightwatch` |
 | Deploy the demo app | `-demo` | no |
+| Turn on assisted containment for the demo app (asked only with the demo) | `-containment` | no |
 | Alert email address | `-email` | none |
 | Sender address | `-from` | `Nightwatch <onboarding@resend.dev>` |
 
@@ -55,7 +57,7 @@ These flags have no question:
 
 | Flag | Effect |
 | --- | --- |
-| `-investigator-sprite`, `-notifier-sprite` | Sprite names (default `<prefix>-investigator` and `<prefix>-notifier`). Pass existing Sprites if your plan allows no more. |
+| `-investigator-sprite`, `-notifier-sprite`, `-responder-sprite` | Sprite names (default `<prefix>-investigator`, `<prefix>-notifier` and `<prefix>-responder`). Pass existing Sprites if your plan allows no more. Setup creates the responder only with containment. |
 | `-expert-model`, `-guard-model` | OpenRouter models (default Claude Opus 5.5 and Claude Haiku 5.5). Setup refuses a model that OpenRouter does not list, that cannot call tools, or that has no fixed price, and writes each model's price into the investigator config. |
 | `-rotate-keys` | Replace every generated secret, then deploy and install again. |
 | `-rotate-sprites-token` | Mint a new Sprites token for Watchman. Revoke the old one in the Sprites dashboard afterwards. |
@@ -70,9 +72,9 @@ These flags have no question:
 2. **Plan.** It checks every step below and prints one line for each: `exists`, `create`, `change`, `manual` for a connector that you add, `check` for the doctor, or `stop`. It names secrets, never their values. It shows the expected monthly cost and asks once.
 3. **Fly apps and volumes.** It creates the apps and the volumes `watchman_data` and `evidence_data` (1 GB each in iad). If an app name is taken, setup says so; choose another prefix with `-prefix`.
 4. **Secrets.** It generates every secret in memory and stages each app's set with `fly secrets import --stage` on standard input. No private key or token goes to disk in the repository or into a command line. It keeps existing secrets unless you pass `-rotate-keys`. It keeps the operator token in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`, mode 0600 in a directory with mode 0700, and stages it only into the Watchman app. If only the operator token is missing, setup adds it and keeps every other secret.
-5. **Sprites.** It creates each Sprite with its label, or adds the label to an existing Sprite. It refuses a Sprite whose URL is public.
-6. **Egress policies.** It gives each Sprite an egress policy that allows the connector gateway, `sprite.internal`, and denies every other domain. The investigator's policy also allows `<prefix>-evidence.internal`. The first rules restart the Sprite, so setup waits until the Sprite runs again. Setup stops instead when a Sprite already has rules that setup did not write; see [the connectors guide](connectors.md#egress-policy).
-7. **Watchman's Sprites token.** It mints a token with only the `proxy` action (and `start` if you pass it), only on the two Sprites, and only for service port 8080. It stores the token as the Watchman secret `NIGHTWATCH_SPRITES_TOKEN`.
+5. **Sprites.** It creates each Sprite with its labels, or adds a missing label to an existing Sprite. It refuses a Sprite whose URL is public. With containment, it also creates the responder, and the investigator and the responder both get the label `nightwatch-network`.
+6. **Egress policies.** It gives each Sprite an egress policy that allows the connector gateway, `sprite.internal`, and denies every other domain. The investigator's policy also allows `<prefix>-evidence.internal`. The responder holds no connector, so its policy allows only `<prefix>-demo.internal`. The first rules restart the Sprite, so setup waits until the Sprite runs again. Setup stops instead when a Sprite already has rules that setup did not write; see [the connectors guide](connectors.md#egress-policy).
+7. **Watchman's Sprites token.** It mints a token with only the `proxy` action (and `start` if you pass it), only on the Nightwatch Sprites, and only for service port 8080. It stores the token as the Watchman secret `NIGHTWATCH_SPRITES_TOKEN`. When you turn containment on later, the token does not cover the responder yet, so setup mints a new one and asks you to revoke the old one.
 8. **Fly private network connection.** See the next section.
 9. **Configs.** It renders `deploy/generated/*.json` from the examples, with your values in place. They hold no secrets, and setup makes sure that everyone may read them.
 10. **Evidence service.** It builds the image once and deploys it to the evidence app with `fly deploy --app <prefix>-evidence --ha=false`. The evidence service goes first because it refuses fields that it does not know. An older evidence service would refuse what a new investigator or Watchman sends.
@@ -97,7 +99,15 @@ Setup stops before it changes anything when:
 - the connection that setup created now has another access policy;
 - the connection that setup created leads to another host, for example that of another prefix.
 
-Each stop message says why and what to do. On a later run, setup accepts the connection only if its ID and destination host match `deploy/generated/fly-connection.id` and its access policy names only the label `nightwatch-investigator`.
+Each stop message says why and what to do. On a later run, setup accepts the connection only if its ID and destination host match `deploy/generated/fly-connection.id` and its access policy names only the label `nightwatch-investigator`, or `nightwatch-network` with containment.
+
+With containment, the responder needs a route to the demo API's admin port, and Fly allows no second connection. So the investigator and the responder share the one connection: its policy names the label `nightwatch-network`, which both Sprites carry, and its destinations are `<prefix>-evidence.internal` port 8080 and `<prefix>-demo.internal` port 8081. A first run with containment creates it that way. On an installation without containment, setup changes its own connection, and the plan shows that change as its own line first. The order keeps the investigator's evidence route at every step:
+
+1. The Sprite steps add the label `nightwatch-network` to the investigator and the responder.
+2. Setup mints a Fly organization token and replaces the destinations, always with the evidence destination, through `PUT /v1/oauth/connections/<id>/fly`. The connection keeps its WireGuard peer and its policy. Setup then writes the admin host as the third line of `fly-connection.id`.
+3. Last, setup changes the policy to the label `nightwatch-network` only.
+
+When a step fails, setup stops and says what state the connection is in, and the next run continues from there. A run with `-containment=false` goes back: first the policy names only `nightwatch-investigator`, then the admin destination goes. The shared path means that the investigator can reach the admin port and the responder can reach the evidence port. Neither can act there; see [the threat model](threat-model.md).
 
 ### Connectors
 
@@ -122,6 +132,8 @@ Setup runs the doctor in this order:
 4. In the investigator Sprite: the model connector is connected, the model list answers, the evidence service answers over the private network, a public name and a public address are out of reach, and the model connector still answers through the gateway.
 5. In the notifier Sprite: the Resend connector is connected, the evidence service does not answer, a public name and a public address are out of reach, and the Resend connector still answers through the gateway.
 
+With containment, the checks grow, in this order of importance: the investigator still reaches the evidence service; the admin port refuses the investigator's unsigned action with 401 (`admin port refuses this Sprite`); in the responder Sprite, the evidence service refuses a tool call without a case grant (`evidence refuses this Sprite`), the admin port answers and refuses an unsigned action (`admin route to <app>`), no connector but the Fly private network admits it, and a public host is out of reach; the notifier reaches neither port (`no admin route`). The org role expects the connection's label `nightwatch-network` with two Sprites and the responder's egress policy, and the watchman role checks that its token wakes the responder.
+
 `NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT=1` skips the wait; the wake checks then warn that they did not test a cold wake. To run the doctor again later, run `scripts/doctor.sh` in the same checkout. It reads the prefix, the Sprite names and the organization from `deploy/generated/setup-state.json`. `NIGHTWATCH_APP_PREFIX`, `NIGHTWATCH_INVESTIGATOR_SPRITE`, `NIGHTWATCH_NOTIFIER_SPRITE` and `NIGHTWATCH_FLY_ORG` override them.
 
 These results need a follow-up:
@@ -140,7 +152,11 @@ Each config starts from your `deploy/<role>.json`, or else from the example. Git
 | --- | --- |
 | The Sprite URLs, from the Sprites API | Watchman `notifier.url` and `investigator.url` |
 | The Sprite names | Watchman `notifier.sprite` and `investigator.sprite` |
-| The wake key ID and public key | `wake_signing` in Watchman, the investigator and the notifier |
+| The wake key ID and public key | `wake_signing` in Watchman, the investigator, the notifier and the responder; `admin.wake_signing` of the demo API |
+| The responder's URL and name, only with containment | Watchman `containment.responder.url` and `containment.responder.sprite` |
+| `<prefix>-demo` | Watchman `containment.apps[0].app`, demo API `admin.app`, responder `apps[0].app` |
+| The paired feed whose `fly_app` is `<prefix>-demo`, if any | Watchman `containment.apps[0].feed`; without one, setup removes the key |
+| `http://<prefix>-demo.internal:8081` | Responder `apps[0].admin_url` |
 | `http://localhost:18081/cases` | Watchman `notifier.case_link_base`, notifier `case_link_base` |
 | `http://<prefix>-evidence.internal:8080` | Investigator `evidence_base_url`; `evidence.url` of Watchman, the demo API and the sync job |
 | `http://<prefix>-watchman.internal:8080` | Demo API `watchman.url` |
@@ -150,6 +166,8 @@ Each config starts from your `deploy/<role>.json`, or else from the example. Git
 | `/etc/nightwatch/fixtures/evidence` | Evidence `fixtures_dir`, only with the demo. Without the demo, setup removes the key. |
 | Your sender and alert address | Notifier `resend.from` and `resend.to` |
 | Your models and their OpenRouter prices | Investigator `model.expert_model`, `model.guard_model` and `model.prices` |
+
+Without containment, setup removes Watchman's `containment` section and the demo API's `admin` section, so no app listens for actions.
 
 Every other key stays as your copy or the example has it. For example, the investigator's `activity_prompt` selects the prompt for a surge investigation: `expert.v5`, the default, or `expert.v6`, which lets the model choose some of its evidence calls. See [the design notes](design.md#security-recipe).
 
@@ -249,6 +267,7 @@ curl -H "Authorization: Bearer $NIGHTWATCH_TOKEN" http://localhost:18081/v1/inci
 
 - `decision` is the paging decision. It names the finding and the recommended action of the checked report that Watchman held when it decided, with a link such as "View investigation NW-44". A chat adapter posts it to the channel. A page that the receipts explain, such as an approved backfill, has no decision, so nothing reaches the channel.
 - `follow_up` counts the requests of a baseline case's credential that got 401 after the page, on any operation of the feed. It gives the time of the first refusal, because Watchman does not know when a person revoked the key. Later refusals change its count and never add a message. It stays in the thread. A case of the built-in rules has no follow-up: its events carry no HTTP status.
+- After a revoke through [containment](#contain-a-case) that the application accepted, the follow-up has the ID `NW-44/contained` in place of the one above. It names the revoke time, who approved it, and Watchman's own counts after the grace: the refused requests with the key, the ones that still succeeded, and the successful requests of other keys. Without a request by another key, it says that it cannot tell yet whether other clients still succeed.
 - `progress` says which key Watchman investigates, with the counts of the window, and what the signed job receipts explain. Progress messages stay in the thread, and only `notifier.thread_progress` adds them: it is `false` by default, so nothing comes before the decision. When the receipt result arrives with the decision, the decision holds it.
 
 The texts are fixed, with counts and times from Watchman's own records. A model's choice of finding or action appears only as a fixed label.
@@ -256,6 +275,42 @@ The texts are fixed, with counts and times from Watchman's own records. A model'
 ### Coverage
 
 `http://localhost:18081/coverage` shows what `nightwatch coverage` and `GET /v1/coverage` report. Four counts lead the page: the feeds that receive requests, the open feed gaps, the healthy watches and the last page. The feed table shows each feed's state, when Watchman first verified a request by reading it back, the last gap with the lines it lost, and the stored lines and the lines that lacked mapped fields. The watch table shows each watch in observe-only or enabled mode: its mode, its evidence health, how many of its last requests lack caller identity, its last gap and its last degraded interval. Green marks a healthy feed or watch, amber one that Nightwatch cannot fully see, and coral one that needs a person. Each state also has a label and an icon.
+
+## Contain a case
+
+With containment on, a case can offer one narrow action: the revoke of the integration credential that the case names, on the demo API. A person reviews it and approves it. The responder Sprite carries it out, and Watchman then checks the effect on the paired feed. A person approves every production change, and no model takes part in the path from the approval to the revoke.
+
+Turn it on with `nightwatch setup -demo -containment`, or answer yes when setup asks. A later run keeps the choice. Setup creates the responder Sprite, its egress policy, its share of the private network connection and its config, and renders the demo API's `admin` section, which listens on port 8081. No Fly service names that port, so it has no public address.
+
+A case offers the action only when all of these hold:
+
+- The case is open and names exactly one integration credential.
+- The `containment` section of the Watchman config lists that credential under an application. Setup writes the demo API there, with the demo's credential.
+- A checked report recommends `review_suspension_and_rotation`, or `preserve_evidence_and_escalate`. The model's report counts only after it passed Watchman's check; otherwise the rule-based report counts. The report only decides that an offer is due. Watchman builds the target, the application and the reversal from the case and its config, and the model never names a target.
+
+The case page and the live view then show the card `#containment`. It names the action, "Revoke key <name>", the application, what it affects ("One integration key. Every client that uses it."), the other keys ("No change"), the reversal ("Issue a new key" for the demo), and the line "This does not undo the reads that already happened." It says who proposed it: "Proposed by the AI investigator" with the model's name, or "Proposed by the rule-based report". It has two buttons, Cancel (`#containment-cancel`) and Revoke this key (`#containment-approve`).
+
+Revoke this key goes through the session, the origin check and the form token, like Acknowledge and Resolve. Watchman records the approval with the operator, the time, the case version and the target, in the audit log and on the case. The approval expires after 5 minutes. Within a second, Watchman checks again that the case is open, that the target is still the case's credential and is still listed, and that the approval has not expired and was not used. Then it signs the action with its wake key, for 2 minutes, and wakes the responder. The responder forwards the signed action to the admin port. When the answer does not settle the outcome, it reads the key's state before anything else and never repeats a write blindly; see [the connectors guide](connectors.md#responder). Watchman records the application's answer. A refusal or an unknown outcome shows as a failure, never as success, and a person may approve again under a new approval.
+
+Watchman treats the application's acceptance as acceptance of the command, not as proof. From the time of its answer plus a grace of 5 seconds, it counts the paired feed of the application: the requests with the key that got 401 or 403, the requests with the key that still succeeded, and the successful requests of other keys. The effect is `pending` until the grace is over, `verified` with at least one refusal and no success, `unverified` while no request used the key ("Effect unverified: no request with this key since the revoke"), and `failed` when a request with the key succeeded after the grace. Without a paired feed of the application, the effect stays unverified. The card, the live view and the case timeline show the state and the counts.
+
+Cancel withdraws the proposal, and the case offers it no more. The audit log has a row for each proposal, approval, cancellation, execution and failure.
+
+The API has the same checks, for scripts and tests. The approval names the target that you reviewed:
+
+```sh
+curl -H "Authorization: Bearer $NIGHTWATCH_TOKEN" -d '{"credential_ref": "cred-17"}' \
+  http://localhost:18081/v1/incidents/NW-44/containment/approval
+curl -H "Authorization: Bearer $NIGHTWATCH_TOKEN" -X POST http://localhost:18081/v1/incidents/NW-44/containment/cancellation
+```
+
+Test scripts can wait for these states:
+
+- `data-containment` on `#containment`: `none`, `proposed`, `approved`, `running`, `done` or `failed`; `data-proposed-by`: `model` or `rule`.
+- `data-effect` on `#containment-outcome`: `pending`, `verified`, `unverified` or `failed`, with the effect's text.
+- `case.containment` in `/live.json`, and `containment` in the case page's `live.json`: `null`, or an object with `state`, `action` (`revoke_credential`), `target_name`, `approved_by`, `approved_at`, `executed_at`, `app_status`, `proposed_by`, `model`, and `effect` with `state`, `refused`, `succeeded_after`, `others_ok` and `since`.
+
+The demo API keeps its revocations in memory, so a restart of its Machine restores every key. Its booking route, `POST /v1/bookings`, takes any configured credential; with a second credential in `deploy/demo-app.json`, a client keeps booking while the revoked key gets 401. Include `POST /v1/bookings` in the paired feed's routes, so the effect counts those requests as other keys.
 
 ## Follow one credential live
 
@@ -542,6 +597,6 @@ Destroying an app also deletes its Machines, volumes and secrets. Then do these 
 1. Revoke the `nightwatch-watchman` token.
 2. Delete the Fly private network connection with the ID that you noted, but only if setup created it.
 3. Remove the Nightwatch labels from the connector access policies.
-4. Delete the two Sprites if you no longer need them. If you keep them, remove their egress policies with `fly sprites network-policy reset -o <org> <sprite>`. That restarts each Sprite from its files, ends its sessions, and asks before it acts.
+4. Delete the Sprites, the responder too if you turned containment on, if you no longer need them. If you keep them, remove their egress policies with `fly sprites network-policy reset -o <org> <sprite>`. That restarts each Sprite from its files, ends its sessions, and asks before it acts.
 
 Delete the operator token file last: `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`.

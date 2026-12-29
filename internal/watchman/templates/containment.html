@@ -1,0 +1,29 @@
+{{define "containment-card"}}{{$c := .View}}<section id="containment" class="containment" aria-labelledby="containment-title" data-containment="{{if $c}}{{$c.State}}{{else}}none{{end}}" data-proposed-by="{{with $c}}{{.ProposedBy}}{{end}}"{{if not $c}} hidden{{end}}>
+<div class="containment-head">
+<h2 id="containment-title">{{if $c}}{{$c.Title}}{{else}}Review containment{{end}}</h2>
+<p id="containment-source" class="containment-source">{{with $c}}{{.ProposedText}}{{end}}</p>
+</div>
+<dl class="containment-facts">
+<div class="cfact cfact-action"><dt>Proposed action</dt><dd id="containment-action">{{with $c}}{{.ActionText}}{{end}}</dd></div>
+<div class="cfact"><dt>Application</dt><dd id="containment-app">{{with $c}}{{.Application}}{{end}}</dd></div>
+<div class="cfact"><dt>Affects</dt><dd id="containment-affects">{{with $c}}{{.Affects}}{{end}}</dd></div>
+<div class="cfact"><dt>Other keys</dt><dd id="containment-others">{{with $c}}{{.OtherKeys}}{{end}}</dd></div>
+<div class="cfact"><dt>Reversal</dt><dd id="containment-reversal">{{with $c}}{{.Reversal}}{{end}}</dd></div>
+</dl>
+<p id="containment-note" class="containment-note">{{icon "alert"}}<span>This does not undo the reads that already happened.</span></p>
+<p id="containment-status" class="containment-status" role="status"{{if not (and $c $c.StatusText)}} hidden{{end}}>{{with $c}}{{.StatusText}}{{end}}</p>
+<p id="containment-outcome" class="containment-outcome" data-effect="{{if $c}}{{$c.Effect.State}}{{else}}pending{{end}}"{{if not (and $c $c.Effect.Text)}} hidden{{end}}>{{with $c}}{{.Effect.Text}}{{end}}</p>
+{{if .FormToken}}<div id="containment-actions" class="containment-actions">
+<form id="containment-cancel-form" method="post" action="{{with .CaseID}}/cases/{{.}}/containment/cancellation{{end}}"{{if not (and $c $c.CanCancel)}} hidden{{end}}>
+<input type="hidden" name="{{formTokenField}}" value="{{.FormToken}}">{{with .Return}}<input type="hidden" name="return" value="{{.}}">{{end}}
+<button id="containment-cancel" class="button secondary" type="submit">Cancel</button>
+</form>
+<form id="containment-approve-form" method="post" action="{{with .CaseID}}/cases/{{.}}/containment/approval{{end}}"{{if not (and $c $c.CanApprove)}} hidden{{end}}>
+<input type="hidden" name="{{formTokenField}}" value="{{.FormToken}}">{{with .Return}}<input type="hidden" name="return" value="{{.}}">{{end}}
+<input id="containment-target" type="hidden" name="credential_ref" value="{{with $c}}{{.CredentialRef}}{{end}}">
+<button id="containment-approve" class="button danger" type="submit">{{icon "key"}}<span>Revoke this key</span></button>
+</form>
+</div>
+{{else}}<p id="containment-sign-in" class="act-hint">Sign in to review this action.</p>
+{{end}}</section>
+{{end}}

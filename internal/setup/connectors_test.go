@@ -138,7 +138,7 @@ func TestWrongPolicyInThePlan(t *testing.T) {
 	defer cancel()
 	p := &fakePrompter{t: t,
 		answers: map[string]string{"App prefix": "", "Alert email address": "ops@nightwatch.test", "Sender address": ""},
-		confirm: map[string]bool{"Deploy the demo app": true, "Apply this plan?": false},
+		confirm: map[string]bool{"Deploy the demo app": true, "Turn on assisted containment": false, "Apply this plan?": false},
 	}
 	out, _ := h.run(ctx, Options{}, p)
 	want := `manual  connector Resend for nightwatch-notifier: rejected: the Resend connection conn_resend uses the name prefix "nightwatch-", which must be exactly "nightwatch-notifier"`

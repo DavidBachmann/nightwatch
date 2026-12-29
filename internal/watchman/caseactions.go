@@ -18,8 +18,10 @@ const webActor = "web-ui"
 // The outcomes that the case page confirms after an action. The redirect
 // names one of them, so the page never shows text from the request.
 var caseDone = map[string]string{
-	"acknowledged": "You acknowledged the case.",
-	"resolved":     "You resolved the case.",
+	"acknowledged":           "You acknowledged the case.",
+	"resolved":               "You resolved the case.",
+	doneContainmentApproved:  "You approved the revoke. The responder carries it out now.",
+	doneContainmentCancelled: "You cancelled the containment review.",
 }
 
 // casePage is the data of the case page: the case, and the state of its

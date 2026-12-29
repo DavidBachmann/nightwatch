@@ -2,6 +2,7 @@ package watchman
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"log/slog"
 	"sync"
@@ -100,6 +101,15 @@ type Store interface {
 	QueueTestPage(ctx context.Context, now time.Time) (cases.Delivery, error)
 	TestPage(ctx context.Context, id int64) (cases.Delivery, bool, error)
 
+	// Containment.
+	ContainmentCandidates(ctx context.Context, limit int) ([]cases.ContainmentCandidate, error)
+	OfferContainment(ctx context.Context, id, resultID int64, p *cases.ContainmentProposal, now time.Time) (bool, error)
+	ApproveContainment(ctx context.Context, id int64, a cases.ContainmentApproval, now time.Time) (cases.Containment, error)
+	CancelContainment(ctx context.Context, id int64, actor string, now time.Time) (cases.Containment, error)
+	ClaimContainment(ctx context.Context, now time.Time) (cases.Containment, bool, error)
+	FinishContainment(ctx context.Context, id int64, approvalID string, r cases.ContainmentResult, now time.Time) (cases.Containment, error)
+	ReleaseContainments(ctx context.Context, now time.Time) (int, error)
+
 	// Coverage of the paired feeds.
 	FeedStatuses(ctx context.Context) ([]cases.FeedStatus, error)
 	FeedGaps(ctx context.Context, feed string, limit int) ([]cases.FeedGap, error)
@@ -116,6 +126,7 @@ type Store interface {
 	BaselinePairStatuses(ctx context.Context, sc cases.BaselineScope, operation, credential string, from, to time.Time,
 		liveOnly bool) ([]cases.StatusCount, error)
 	CredentialRefusals(ctx context.Context, feed, credential string, after time.Time) (cases.Refusals, error)
+	CountContainmentEffect(ctx context.Context, feed, credential string, since, until time.Time) (cases.ContainmentEffect, error)
 	BaselineObservations(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool, limit int) ([]cases.BaselineObservation, error)
 	BaselineCoverage(ctx context.Context, sc cases.BaselineScope, from, to time.Time) (cases.BaselineCoverage, error)
 	BaselineGroupCounts(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool) ([]cases.BaselineGroupCount, int64, error)
@@ -173,9 +184,12 @@ type Deps struct {
 	Notifier     Notifier
 	Investigator Investigator
 	Evidence     Evidence
-	Tracer       Tracer
-	Clock        Clock
-	Log          *slog.Logger
+	// Responder carries out approved containment actions. It may be nil
+	// while the config's containment section is empty.
+	Responder Responder
+	Tracer    Tracer
+	Clock     Clock
+	Log       *slog.Logger
 	// BaselineUncertain hears of each baseline window that may hold a
 	// break that no checked case covers. Nil hears nothing. The store keeps
 	// the window and the count of such windows, and queues the window's
@@ -237,6 +251,13 @@ type Watchman struct {
 	caseEv caseEvidenceCache
 	// sessions holds the browsers that signed in on the sign-in page.
 	sessions sessions
+	// containment lists the applications whose credentials a case may
+	// offer to revoke. The wake key signs each approved action, and the
+	// responder carries it out.
+	containment config.Containment
+	responder   Responder
+	wakeKeyID   string
+	wakeKey     ed25519.PrivateKey
 	// version is the release that the page footer shows, or "".
 	version string
 
@@ -303,6 +324,10 @@ func New(cfg config.Config, d Deps) *Watchman {
 		live:            cfg.Live,
 		sprites:         spriteNames{investigator: cfg.Investigator.Sprite, notifier: cfg.Notifier.Sprite},
 		uncertain:       d.BaselineUncertain,
+		containment:     cfg.Containment,
+		responder:       d.Responder,
+		wakeKeyID:       cfg.WakeSigning.KeyID,
+		wakeKey:         cfg.WakeSigning.PrivateKey,
 		version:         version,
 		uncoveredLogged: map[detect.CredentialKey]bool{},
 		jobSlots:        make(chan struct{}, maxRunningJobs),
@@ -318,6 +343,10 @@ func (w *Watchman) Run(ctx context.Context) {
 	w.releaseLeases(ctx)
 	w.releaseHolds(ctx)
 	var wg sync.WaitGroup
+	if w.containment.Enabled() && w.responder != nil {
+		w.releaseContainments(ctx)
+		wg.Go(func() { runEvery(ctx, w.dispatchInterval, w.runContainment) })
+	}
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateWindows) })
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateWatches) })
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.monitorWatches) })

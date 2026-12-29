@@ -17,5 +17,13 @@
   "evidence": {
     "url": "http://nightwatch-evidence.internal:8080",
     "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"
+  },
+  "admin": {
+    "listen_addr": ":8081",
+    "app": "nightwatch-demo",
+    "wake_signing": {
+      "key_id": "watchman-1",
+      "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="
+    }
   }
 }

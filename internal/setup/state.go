@@ -21,6 +21,12 @@ type State struct {
 	NotifierSprite     string `json:"notifier_sprite,omitempty"`
 	ExpertModel        string `json:"expert_model,omitempty"`
 	GuardModel         string `json:"guard_model,omitempty"`
+	Containment        *bool  `json:"containment,omitempty"`
+	ResponderSprite    string `json:"responder_sprite,omitempty"`
+	// TokenSprites are the Sprites that Watchman's Sprites token covers,
+	// as setup minted it. A token from before this field may cover only
+	// the investigator and the notifier.
+	TokenSprites []string `json:"token_sprites,omitempty"`
 
 	// SecretsPending is set while setup stages a new secret set. A run
 	// that dies halfway leaves apps with values that do not match, so the

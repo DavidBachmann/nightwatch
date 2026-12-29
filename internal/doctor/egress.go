@@ -36,6 +36,15 @@ func EgressRules(evidenceHost string) []EgressRule {
 	return append(rules, EgressRule{"domain": "*", "action": "deny"})
 }
 
+// ResponderEgressRules returns the egress policy that nightwatch setup
+// gives the responder Sprite. The responder holds no connector, so it has
+// no gateway rule. adminHost is the application's admin host on the
+// private network; like the investigator's evidence rule, it is there in
+// case the policy's DNS proxy handles .internal names.
+func ResponderEgressRules(adminHost string) []EgressRule {
+	return []EgressRule{{"domain": adminHost, "action": "allow"}, {"domain": "*", "action": "deny"}}
+}
+
 // AllowedDomains lists the domains that a policy allows, in its order.
 func AllowedDomains(rules []EgressRule) []string {
 	var out []string
@@ -250,6 +259,15 @@ func (r *run) egressPolicies(token string) {
 		r.egressPolicy(sprites[0], token, EgressRules(host))
 	}
 	r.egressPolicy(sprites[1], token, EgressRules(""))
+	if len(sprites) < 3 {
+		return
+	}
+	if host, _, err := net.SplitHostPort(r.opts.AdminAddr); err != nil {
+		r.fail("egress policy of "+sprites[2].name, fmt.Sprintf("-admin-addr %q is not host:port", r.opts.AdminAddr),
+			"pass the admin port as -admin-addr <prefix>-demo.internal:8081")
+	} else {
+		r.egressPolicy(sprites[2], token, ResponderEgressRules(host))
+	}
 }
 
 func (r *run) egressPolicy(s nightwatchSprite, token string, want []EgressRule) {

@@ -1,0 +1,15 @@
+{
+  "listen_addr": "0.0.0.0:8080",
+  "state_dir": "/home/sprite/nightwatch/state",
+  "request_timeout": "10s",
+  "wake_signing": {
+    "key_id": "watchman-1",
+    "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="
+  },
+  "apps": [
+    {
+      "app": "nightwatch-demo",
+      "admin_url": "http://nightwatch-demo.internal:8081"
+    }
+  ]
+}

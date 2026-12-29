@@ -19,7 +19,7 @@ import (
 func firstRunPrompter(t *testing.T) *fakePrompter {
 	return &fakePrompter{t: t,
 		answers: map[string]string{"App prefix": "", "Alert email address": "ops@nightwatch.test", "Sender address": ""},
-		confirm: map[string]bool{"Deploy the demo app": true, "Apply this plan?": true, "Switch it to the label": true, "Send the test email?": true},
+		confirm: map[string]bool{"Deploy the demo app": true, "Turn on assisted containment": false, "Apply this plan?": true, "Switch it to the label": true, "Send the test email?": true},
 	}
 }
 
@@ -144,7 +144,7 @@ func TestFullRunThenNoOp(t *testing.T) {
 	before := len(h.fly.mutations())
 	second := &fakePrompter{t: t,
 		answers: map[string]string{"App prefix": "", "Alert email address": "", "Sender address": ""},
-		confirm: map[string]bool{"Deploy the demo app": true},
+		confirm: map[string]bool{"Deploy the demo app": true, "Turn on assisted containment": false},
 	}
 	out2, err := h.run(context.Background(), Options{}, second)
 	if err != nil {
@@ -634,7 +634,7 @@ func TestTestEmailNeedsAnExplicitYes(t *testing.T) {
 	// a no sends nothing.
 	p := &fakePrompter{t: t,
 		answers: map[string]string{"App prefix": "", "Alert email address": "", "Sender address": ""},
-		confirm: map[string]bool{"Deploy the demo app": true, "Send the test email?": false},
+		confirm: map[string]bool{"Deploy the demo app": true, "Turn on assisted containment": false, "Send the test email?": false},
 	}
 	out, err := h.run(context.Background(), Options{}, p)
 	if err != nil {

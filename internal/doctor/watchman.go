@@ -40,7 +40,10 @@ type watchmanConfig struct {
 	Notifier     endpoint  `json:"notifier"`
 	Investigator *endpoint `json:"investigator"`
 	Evidence     *endpoint `json:"evidence"`
-	WakeSigning  struct {
+	Containment  *struct {
+		Responder endpoint `json:"responder"`
+	} `json:"containment"`
+	WakeSigning struct {
 		KeyID         string `json:"key_id"`
 		PrivateKeyEnv string `json:"private_key_env"`
 	} `json:"wake_signing"`
@@ -95,6 +98,12 @@ func (r *run) watchman(cfg watchmanConfig) {
 		r.sprite(spriteTarget{
 			role: "investigator", sprite: r.opts.InvestigatorSprite, url: cfg.Investigator.URL, tokenEnv: cfg.Investigator.TokenEnv,
 			path: "/v1/jobs/run", audience: wakesig.AudienceInvestigator, wrong: wakesig.AudienceNotifier,
+		}, key)
+	}
+	if c := cfg.Containment; c != nil && c.Responder.URL != "" {
+		r.sprite(spriteTarget{
+			role: "responder", sprite: r.opts.ResponderSprite, url: c.Responder.URL, tokenEnv: c.Responder.TokenEnv,
+			path: "/v1/actions/run", audience: wakesig.AudienceResponder, wrong: wakesig.AudienceNotifier,
 		}, key)
 	}
 	r.watchmanEvidence(cfg.Evidence)

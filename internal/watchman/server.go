@@ -144,6 +144,17 @@ func newInvestigator(cfg config.Config, clk Clock) (*investigatorClient, error) 
 		newDispatchPolicy(time.Duration(cfg.Investigator.Deadline)).timeout)
 }
 
+// newResponder returns the client for the responder Sprite. It signs every
+// request for the responder audience.
+func newResponder(cfg config.Config, clk Clock) (*responderClient, error) {
+	signer, err := wakesig.NewSigner(cfg.WakeSigning.KeyID, cfg.WakeSigning.PrivateKey, wakesig.AudienceResponder, clk)
+	if err != nil {
+		return nil, err
+	}
+	r := cfg.Containment.Responder
+	return newResponderClient(r.URL, r.Token, signer, time.Duration(r.Timeout))
+}
+
 // newEvidence returns the evidence client with Watchman's token.
 func newEvidence(cfg config.Config) (*client.Client, error) {
 	c, err := client.New(client.Config{BaseURL: cfg.Evidence.URL})
@@ -227,6 +238,12 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, version str
 	}
 	deps := Deps{Store: store, Notifier: notifier, Investigator: inv, Evidence: ev, Clock: clock.System{}, Log: log,
 		Version: version}
+	if cfg.Containment.Enabled() {
+		if deps.Responder, err = newResponder(cfg, clock.System{}); err != nil {
+			return err
+		}
+		log.Info("containment on", "apps", len(cfg.Containment.Apps), "responder", cfg.Containment.Responder.Sprite)
+	}
 	if cfg.Tracing.Enabled() {
 		tp, err := tracing.New(cfg.Tracing, log)
 		if err != nil {

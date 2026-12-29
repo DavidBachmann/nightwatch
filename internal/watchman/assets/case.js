@@ -306,6 +306,7 @@
       place(byId("events"), v.timeline, function (e) { return e.key; }, eventNode);
     }
     byId("report-ready").hidden = !(v.has_report && !byId("report"));
+    nwContainment.render(v.containment, null);
     var inv = byId("investigation");
     if (inv && v.investigation) {
       nwInvestigation.render(inv, v.investigation, "", v.updated_at, true);

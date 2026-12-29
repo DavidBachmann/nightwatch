@@ -39,6 +39,10 @@ type Sprites interface {
 	// SetConnectionLabels replaces a connection's access policy with one
 	// that names only labels.
 	SetConnectionLabels(ctx context.Context, id string, labels []string) error
+	// SetFlyDestinations replaces the destinations of the Fly private
+	// network connection, with a new Fly token. It keeps the connection's
+	// WireGuard peer and its access policy.
+	SetFlyDestinations(ctx context.Context, id, token string, dests []Destination) error
 	// EgressPolicy returns the rules of a Sprite's egress policy. No rules
 	// means that the Sprite may reach any public host.
 	EgressPolicy(ctx context.Context, sprite string) ([]doctor.EgressRule, error)
@@ -99,16 +103,40 @@ func (t Token) String() string   { return "Sprites token " + t.ID }
 func (t Token) GoString() string { return t.String() }
 
 // FlyConnectionRequest creates the Fly private network connection. Token is
-// a Fly organization token, a secret.
+// a Fly organization token, a secret. Admin is a second destination, the
+// demo app's admin port, with containment.
 type FlyConnectionRequest struct {
 	Token  string
 	Labels []string
 	Host   string
 	Port   int
+	Admin  *Destination
+}
+
+// Destination is one host and port that the Fly connection reaches.
+type Destination struct {
+	Host string
+	Port int
+}
+
+func (r FlyConnectionRequest) destinations() []Destination {
+	out := []Destination{{r.Host, r.Port}}
+	if r.Admin != nil {
+		out = append(out, *r.Admin)
+	}
+	return out
+}
+
+func destinationsJSON(dests []Destination) []map[string]any {
+	out := make([]map[string]any, 0, len(dests))
+	for _, d := range dests {
+		out = append(out, map[string]any{"host": d.Host, "ports": []int{d.Port}})
+	}
+	return out
 }
 
 func (r FlyConnectionRequest) String() string {
-	return fmt.Sprintf("Fly private network connection for labels %v to %s:%d", r.Labels, r.Host, r.Port)
+	return fmt.Sprintf("Fly private network connection for labels %v to %v", r.Labels, r.destinations())
 }
 func (r FlyConnectionRequest) GoString() string { return r.String() }
 
@@ -402,7 +430,7 @@ func (c *SpritesClient) CreateFlyConnection(ctx context.Context, r FlyConnection
 	body := map[string]any{
 		"token":         r.Token,
 		"access_policy": map[string]any{"sprite_labels": r.Labels},
-		"destinations":  []map[string]any{{"host": r.Host, "ports": []int{r.Port}}},
+		"destinations":  destinationsJSON(r.destinations()),
 	}
 	var out struct {
 		ID         string `json:"id"`
@@ -426,6 +454,13 @@ func (c *SpritesClient) CreateFlyConnection(ctx context.Context, r FlyConnection
 func (c *SpritesClient) SetConnectionLabels(ctx context.Context, id string, labels []string) error {
 	body := map[string]any{"access_policy": map[string]any{"sprite_labels": labels}}
 	return c.do(ctx, http.MethodPatch, "/oauth/connections/"+url.PathEscape(id), body, true, nil)
+}
+
+// SetFlyDestinations sends no version header: like the create, the Fly
+// route of a connection rejects it.
+func (c *SpritesClient) SetFlyDestinations(ctx context.Context, id, token string, dests []Destination) error {
+	body := map[string]any{"token": token, "destinations": destinationsJSON(dests)}
+	return c.do(ctx, http.MethodPut, "/oauth/connections/"+url.PathEscape(id)+"/fly", body, false, nil)
 }
 
 func egressPath(sprite string) string {

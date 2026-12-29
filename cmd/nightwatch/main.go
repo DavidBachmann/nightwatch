@@ -14,6 +14,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
+	"github.com/DavidBachmann/nightwatch/internal/responder"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
@@ -27,6 +28,7 @@ commands:
   evidence      run the private evidence service
   notifier      run the notifier service on its Sprite
   investigator  run the investigator service on its Sprite
+  responder     run the responder service on its Sprite
   demo-app      run the demo analytics API
   demo          run a demo job: sync, crawl, backfill-plan, backfill-receipt or advisory
   simulate      run the whole system on this machine, with no Fly account
@@ -78,6 +80,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runNotifier(args[1:], stdout, stderr)
 	case "investigator":
 		return runInvestigator(args[1:], stdout, stderr)
+	case "responder":
+		return runResponder(args[1:], stdout, stderr)
 	case "demo-app":
 		return runDemoApp(args[1:], stdout, stderr)
 	case "demo":
@@ -178,6 +182,36 @@ func runNotifier(args []string, stdout, stderr io.Writer) error {
 		stop()
 	}()
 	return notifier.Run(ctx, cfg, log)
+}
+
+func runResponder(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("responder", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	configPath := fs.String("config", "", "path to the JSON config file")
+	check := fs.Bool("check", false, "validate the config file and exit")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if *configPath == "" {
+		fs.Usage()
+		return errors.New("responder: -config is required")
+	}
+	cfg, err := responder.LoadConfig(*configPath)
+	if err != nil {
+		return err
+	}
+	if *check {
+		fmt.Fprintf(stdout, "responder: config %s is valid\n", *configPath)
+		return nil
+	}
+	log := slog.New(slog.NewJSONHandler(stdout, nil))
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		stop()
+	}()
+	return responder.Run(ctx, cfg, log)
 }
 
 func runInvestigator(args []string, stdout, stderr io.Writer) error {

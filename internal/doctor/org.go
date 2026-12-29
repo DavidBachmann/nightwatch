@@ -26,23 +26,33 @@ type accessPolicy struct {
 	SpriteLabels []string `json:"sprite_labels"`
 }
 
-// nightwatchSprite is a Nightwatch Sprite and the label it carries.
+// nightwatchSprite is a Nightwatch Sprite, its own label and every label
+// it carries.
 type nightwatchSprite struct {
-	name  string
-	label string
+	name   string
+	label  string
+	labels []string
 }
 
+// nightwatchSprites lists the investigator, the notifier and, with
+// containment on, the responder. The investigator and the responder then
+// carry the network label too.
 func (r *run) nightwatchSprites() []nightwatchSprite {
-	return []nightwatchSprite{
-		{r.opts.InvestigatorSprite, LabelInvestigator},
-		{r.opts.NotifierSprite, LabelNotifier},
+	inv := nightwatchSprite{r.opts.InvestigatorSprite, LabelInvestigator, []string{LabelInvestigator}}
+	out := []nightwatchSprite{inv, {r.opts.NotifierSprite, LabelNotifier, []string{LabelNotifier}}}
+	if r.opts.ResponderSprite != "" {
+		out[0].labels = append(out[0].labels, LabelNetwork)
+		out = append(out, nightwatchSprite{r.opts.ResponderSprite, LabelResponder, []string{LabelResponder, LabelNetwork}})
 	}
+	return out
 }
 
-// reaches returns the Nightwatch Sprites that a policy admits. Allow all
-// admits both. A Nightwatch label admits its Sprite. A name prefix admits
-// each Sprite whose name starts with it, but only without labels, because a
-// policy needs its labels and its prefix to match together.
+// reaches returns the Nightwatch Sprites that a policy may admit. Allow
+// all admits every one. A label that a Nightwatch Sprite carries counts as
+// admitting it, so a policy with an extra label still shows up and fails
+// its check. A name prefix admits each Sprite whose name starts with it,
+// but only without labels, because a policy needs its labels and its
+// prefix to match together.
 func reaches(p *accessPolicy, sprites []nightwatchSprite) []nightwatchSprite {
 	if p == nil {
 		return nil
@@ -50,7 +60,7 @@ func reaches(p *accessPolicy, sprites []nightwatchSprite) []nightwatchSprite {
 	var out []nightwatchSprite
 	for _, s := range sprites {
 		switch {
-		case p.AllowAll, slices.Contains(p.SpriteLabels, s.label):
+		case p.AllowAll, slices.ContainsFunc(p.SpriteLabels, func(l string) bool { return slices.Contains(s.labels, l) }):
 			out = append(out, s)
 		case p.NamePrefix != "" && len(p.SpriteLabels) == 0 && strings.HasPrefix(s.name, p.NamePrefix):
 			out = append(out, s)
@@ -78,6 +88,11 @@ type orgRole struct {
 	// labelOnly is for the Fly private network connector. Setup creates it
 	// through the API with a label, so any name prefix on it is wrong.
 	labelOnly bool
+	// label is the one label that the connector's policy must name, and
+	// count how many Sprites it must admit. Empty and 0 mean the Sprite's
+	// own label and one Sprite.
+	label string
+	count int
 }
 
 // orgRoles returns the connector kinds that the design needs: the Fly
@@ -86,9 +101,13 @@ type orgRole struct {
 func (r *run) orgRoles(cfg notifier.Config) []orgRole {
 	sprites := r.nightwatchSprites()
 	inv, ntf := sprites[0], sprites[1]
+	network := orgRole{check: "fly private network", sprite: inv, providers: []string{"fly"},
+		missing: "no Fly private network connector exists", setUp: "run nightwatch setup, which creates it", labelOnly: true}
+	if r.opts.ResponderSprite != "" {
+		network.label, network.count = LabelNetwork, 2
+	}
 	roles := []orgRole{
-		{check: "fly private network", sprite: inv, providers: []string{"fly"},
-			missing: "no Fly private network connector exists", setUp: "run nightwatch setup, which creates it", labelOnly: true},
+		network,
 		{check: "model connector", sprite: inv, providers: []string{"openrouter", "anthropic", "custom_api"},
 			missing: "no OpenRouter, Anthropic or Custom API connector admits " + inv.name,
 			setUp:   "connect OpenRouter in the Sprites dashboard with access for the name prefix " + inv.name},
@@ -234,6 +253,10 @@ func withManage(c orgConnection, next string) string {
 func (r *run) ownPolicy(c orgConnection, role orgRole) {
 	name := connectionName(c)
 	s := role.sprite
+	if role.label != "" {
+		s.label = role.label
+	}
+	count := max(role.count, 1)
 	fix := withManage(c, accessFix(s))
 	if role.labelOnly {
 		fix = "run nightwatch setup, which gives the Fly private network connection the label " + s.label + " and nothing else"
@@ -259,18 +282,24 @@ func (r *run) ownPolicy(c orgConnection, role orgRole) {
 		return
 	}
 
+	who := s.name
+	if count == 2 {
+		who = s.name + " and " + r.opts.ResponderSprite
+	}
 	switch {
 	case c.SpriteCount == nil:
 		r.fail(name, "the Sprites API did not say how many Sprites may use it", "run the doctor again; if this stays, check the connector in the Sprites dashboard")
-	case *c.SpriteCount == 0:
+	case *c.SpriteCount == 0 && count == 1:
 		r.fail(name, "0 Sprites may use it, want 1", fmt.Sprintf("check that the Sprite %s exists; nightwatch setup gives it the label %s", s.name, s.label))
-	case *c.SpriteCount != 1:
-		r.fail(name, fmt.Sprintf("%d Sprites may use it, want 1", *c.SpriteCount),
-			fmt.Sprintf("make sure that only %s has the label %s, and that no other Sprite name starts with the connector's name prefix", s.name, s.label))
+	case *c.SpriteCount == 0:
+		r.fail(name, fmt.Sprintf("0 Sprites may use it, want %d", count), fmt.Sprintf("check that %s exist; nightwatch setup gives them the label %s", who, s.label))
+	case *c.SpriteCount != count:
+		r.fail(name, fmt.Sprintf("%d Sprites may use it, want %d", *c.SpriteCount, count),
+			fmt.Sprintf("make sure that only %s have the label %s, and that no other Sprite name starts with the connector's name prefix", who, s.label))
 	case warning != "":
 		r.warn(name, warning, withManage(c, "run nightwatch setup to switch the policy to the label "+s.label))
 	default:
-		r.pass(name, fmt.Sprintf("only %s may use it", s.name))
+		r.pass(name, fmt.Sprintf("only %s may use it", who))
 	}
 }
 

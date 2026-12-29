@@ -11,6 +11,11 @@
 //     names are connected, the gateway lists no other connector, the
 //     evidence service does not answer, a public host does not resolve, and
 //     its connectors still answer through the gateway.
+//   - responder, inside the responder Sprite with containment: the gateway
+//     lists no connector but the Fly private network, each admin port in
+//     its config answers and refuses an unsigned action, the evidence
+//     service refuses a call without a case grant, and a public host does
+//     not resolve.
 //   - watchman, on the Watchman Machine: the Sprites token wakes each Sprite
 //     through its URL but cannot run commands, each Sprite refuses a request
 //     signed for the other one, and the evidence service accepts Watchman's
@@ -20,6 +25,11 @@
 //     Sprite alone. Connectors that admit no Nightwatch Sprite stay out of
 //     the report. Each Nightwatch Sprite has the egress policy that
 //     nightwatch setup writes.
+//
+// With containment, the investigator and the responder share one network
+// path, so the investigator role also checks that the admin port refuses
+// its unsigned action, and the notifier role that it does not reach the
+// admin port.
 //
 // Every check ends as PASS, WARN or FAIL, and WARN and FAIL carry a one-line
 // next step. A report with any FAIL has failed.

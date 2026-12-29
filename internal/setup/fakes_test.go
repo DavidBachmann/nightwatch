@@ -72,8 +72,9 @@ func newFakeFly(ev *events) *fakeFly {
 		ev: ev, version: "0.5.42", loggedIn: true, orgs: []string{"personal"},
 		apps: map[string]bool{}, taken: map[string]bool{}, volumes: map[string][]string{},
 		secrets: map[string]map[string]string{}, machines: map[string]int{},
-		find:      map[string]string{},
-		doctor:    map[string]string{"watchman": pass("watchman"), "investigator": pass("investigator"), "notifier": pass("notifier")},
+		find: map[string]string{},
+		doctor: map[string]string{"watchman": pass("watchman"), "investigator": pass("investigator"), "notifier": pass("notifier"),
+			"responder": pass("responder")},
 		proxyBase: "http://watchman.test",
 	}
 }
@@ -301,6 +302,9 @@ type fakeSprites struct {
 	// until the next read of the Sprite finds it running again.
 	restartOnFirstRules bool
 	restarting          map[string]bool
+	// failPut and failPatch fail the writes of a connection's destinations
+	// and policy.
+	failPut, failPatch bool
 }
 
 func newFakeSprites(t *testing.T, ev *events, token string) *fakeSprites {
@@ -452,7 +456,23 @@ func (s *fakeSprites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.addConn(id, "fly", body["access_policy"].(map[string]any))
 		reply(http.StatusCreated, map[string]any{"connection": map[string]any{"id": id, "provider": "fly"}})
+	case r.Method == http.MethodPut && strings.HasPrefix(path, "/oauth/connections/") && strings.HasSuffix(path, "/fly"):
+		id := strings.TrimSuffix(strings.TrimPrefix(path, "/oauth/connections/"), "/fly")
+		dest, _ := json.Marshal(body["destinations"])
+		if tok, _ := body["token"].(string); !strings.HasPrefix(tok, "FlyV1 ") {
+			s.t.Errorf("fly connection token = %q, want a FlyV1 token", tok)
+		}
+		if s.failPut {
+			reply(http.StatusBadGateway, map[string]any{"error": "fly_unavailable"})
+			return
+		}
+		s.ev.add("api set fly destinations %s %s", id, dest)
+		reply(http.StatusOK, map[string]any{})
 	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/oauth/connections/"):
+		if s.failPatch {
+			reply(http.StatusBadGateway, map[string]any{"error": "unavailable"})
+			return
+		}
 		id := strings.TrimPrefix(path, "/oauth/connections/")
 		for _, c := range s.conns {
 			if c["id"] == id {
@@ -631,7 +651,7 @@ func testRepo(t *testing.T) string {
 	}
 	for _, f := range []string{
 		"Dockerfile", "deploy/watchman.example.json", "deploy/demo-app.example.json", "deploy/demo-sync.example.json",
-		"deploy/investigator.example.json", "deploy/notifier.example.json", "fixtures/evidence/evidence.example.json",
+		"deploy/investigator.example.json", "deploy/notifier.example.json", "deploy/responder.example.json", "fixtures/evidence/evidence.example.json",
 		"deploy/fly/watchman.toml", "deploy/fly/evidence.toml", "deploy/fly/demo.toml", "deploy/fly/demo-sync.toml",
 	} {
 		copyFile(f, f)

@@ -41,6 +41,8 @@ var (
 //	GET  /v1/incidents/{id}/thread
 //	POST /v1/incidents/{id}/acknowledgements
 //	POST /v1/incidents/{id}/resolution
+//	POST /v1/incidents/{id}/containment/approval
+//	POST /v1/incidents/{id}/containment/cancellation
 //	POST /v1/test-page
 //	GET  /v1/test-page/{id}
 //	GET  /v1/watches
@@ -64,6 +66,8 @@ var (
 //	GET  /cases/{id}/live.json
 //	POST /cases/{id}/acknowledgement
 //	POST /cases/{id}/resolution
+//	POST /cases/{id}/containment/approval
+//	POST /cases/{id}/containment/cancellation
 //	GET  /assets/case.js
 //	GET  /coverage
 //	GET  /live
@@ -80,6 +84,8 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux.HandleFunc("/v1/incidents/{id}/thread", w.requireBearer(http.MethodGet, w.handleGetThread))
 	mux.HandleFunc("/v1/incidents/{id}/acknowledgements", w.requireBearer(http.MethodPost, w.handleAcknowledge))
 	mux.HandleFunc("/v1/incidents/{id}/resolution", w.requireBearer(http.MethodPost, w.handleResolve))
+	mux.HandleFunc("/v1/incidents/{id}/containment/approval", w.requireBearer(http.MethodPost, w.handleContainmentAPI(true)))
+	mux.HandleFunc("/v1/incidents/{id}/containment/cancellation", w.requireBearer(http.MethodPost, w.handleContainmentAPI(false)))
 	mux.HandleFunc("/v1/test-page", w.requireBearer(http.MethodPost, w.handleTestPage))
 	mux.HandleFunc("/v1/test-page/{id}", w.requireBearer(http.MethodGet, w.handleGetTestPage))
 	mux.HandleFunc("/v1/watches", w.requireBearerMethods(map[string]http.HandlerFunc{
@@ -110,6 +116,8 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux.HandleFunc("/cases/{id}/live.json", w.requirePage(w.handleCaseJSON))
 	mux.HandleFunc("/cases/{id}/acknowledgement", w.requireForm(w.handleAcknowledgeForm))
 	mux.HandleFunc("/cases/{id}/resolution", w.requireForm(w.handleResolveForm))
+	mux.HandleFunc("/cases/{id}/containment/approval", w.requireForm(w.handleContainmentForm(true)))
+	mux.HandleFunc("/cases/{id}/containment/cancellation", w.requireForm(w.handleContainmentForm(false)))
 	mux.HandleFunc("/assets/case.js", w.requirePage(w.handleCaseScript))
 	mux.HandleFunc("/coverage", w.requirePage(w.handleCoveragePage))
 	// The overview matches "/" alone, so any other path still gets 404.

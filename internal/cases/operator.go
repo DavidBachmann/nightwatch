@@ -111,6 +111,9 @@ type CaseRecord struct {
 	// Audit holds the rows whose target is the case or one of its
 	// deliveries, in order.
 	Audit []AuditEntry
+	// Containment is the case's containment action, or nil before
+	// Watchman evaluated the case.
+	Containment *Containment
 }
 
 // Incident returns the incident with the given number.
@@ -251,6 +254,9 @@ func (s *Store) CaseRecord(ctx context.Context, id int64) (CaseRecord, error) {
 	}
 	rec.DetectionCheck, rec.DecisionCheck = checks[StageDetection], checks[StageDecision]
 	if rec.Audit, err = caseAudit(ctx, tx, CaseID(id)); err != nil {
+		return CaseRecord{}, err
+	}
+	if rec.Containment, err = containmentOf(ctx, tx, id); err != nil {
 		return CaseRecord{}, err
 	}
 	return rec, nil

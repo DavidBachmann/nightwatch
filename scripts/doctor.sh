@@ -5,7 +5,8 @@
 #   2. A 45-second wait with no Sprite traffic, so both Sprites sleep.
 #   3. watchman, on the Watchman Machine: its first request to each Sprite
 #      must wake a cold Sprite, or the wake check proves nothing.
-#   4. investigator and notifier, inside their Sprites.
+#   4. investigator and notifier, inside their Sprites, and the responder
+#      when setup turned containment on.
 # It prints each report and a summary, and exits 1 when any role failed.
 #
 # usage: scripts/doctor.sh
@@ -16,6 +17,8 @@
 #   NIGHTWATCH_APP_PREFIX             prefix of every Fly app name (default nightwatch)
 #   NIGHTWATCH_INVESTIGATOR_SPRITE    investigator Sprite (default <prefix>-investigator)
 #   NIGHTWATCH_NOTIFIER_SPRITE        notifier Sprite (default <prefix>-notifier)
+#   NIGHTWATCH_RESPONDER_SPRITE       responder Sprite, checked only when setup
+#                                     turned containment on (default <prefix>-responder)
 #   NIGHTWATCH_FLY_ORG                Fly organization of the Sprites (default:
 #                                     fly's own default)
 #   NIGHTWATCH_NOTIFIER_CONFIG        notifier config for the org role
@@ -39,6 +42,12 @@ investigator_sprite=${investigator_sprite:-$prefix-investigator}
 notifier_sprite=${NIGHTWATCH_NOTIFIER_SPRITE:-$(saved notifier_sprite)}
 notifier_sprite=${notifier_sprite:-$prefix-notifier}
 org=${NIGHTWATCH_FLY_ORG:-$(saved org)}
+responder_sprite=""
+if [[ -f $state ]] && grep -q '"containment": true' "$state"; then
+	responder_sprite=${NIGHTWATCH_RESPONDER_SPRITE:-$(saved responder_sprite)}
+	responder_sprite=${responder_sprite:-$prefix-responder}
+fi
+admin_addr="$prefix-demo.internal:8081"
 notifier_config=${NIGHTWATCH_NOTIFIER_CONFIG:-$repo/deploy/generated/notifier.json}
 remote=/home/sprite/nightwatch/current/nightwatch
 
@@ -76,15 +85,23 @@ check() {
 }
 
 sprites="-investigator-sprite $investigator_sprite -notifier-sprite $notifier_sprite"
-# Word splitting of $sprites is wanted: it holds two flags and their values.
+# With containment, the investigator must get no action from the admin
+# port, and the notifier must not reach it.
+admin_args=()
+if [[ -n $responder_sprite ]]; then
+	sprites="$sprites -responder-sprite $responder_sprite"
+	admin_args=(-admin-addr "$admin_addr")
+fi
+# Word splitting of $sprites is wanted: it holds flags and their values.
 # shellcheck disable=SC2086
-check org "$tmp/nightwatch" doctor -role org -config "$notifier_config" $sprites -evidence-addr "$prefix-evidence.internal:8080"
+check org "$tmp/nightwatch" doctor -role org -config "$notifier_config" $sprites -evidence-addr "$prefix-evidence.internal:8080" \
+	${admin_args[@]+"${admin_args[@]}"}
 
 after_sleep=""
 if [[ ${NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT:-} == 1 ]]; then
 	printf '\nskipping the 45-second wait; the wake checks will not test a cold wake\n'
 else
-	printf '\nwaiting 45 s so both Sprites go to sleep; the wake check needs a cold Sprite\n'
+	printf '\nwaiting 45 s so the Sprites go to sleep; the wake check needs a cold Sprite\n'
 	sleep 45
 	after_sleep=" -after-sleep"
 fi
@@ -93,9 +110,13 @@ check watchman fly ssh console --app "$prefix-watchman" --command \
 	"/usr/local/bin/nightwatch doctor -role watchman $sprites$after_sleep"
 # The ${a[@]+...} form keeps an empty array legal under set -u in bash 3.2.
 check investigator fly sprites exec --sprite "$investigator_sprite" ${org_args[@]+"${org_args[@]}"} --no-stdin -- \
-	"$remote" doctor -role investigator
+	"$remote" doctor -role investigator ${admin_args[@]+"${admin_args[@]}"}
 check notifier fly sprites exec --sprite "$notifier_sprite" ${org_args[@]+"${org_args[@]}"} --no-stdin -- \
-	"$remote" doctor -role notifier -evidence-addr "$prefix-evidence.internal:8080"
+	"$remote" doctor -role notifier -evidence-addr "$prefix-evidence.internal:8080" ${admin_args[@]+"${admin_args[@]}"}
+if [[ -n $responder_sprite ]]; then
+	check responder fly sprites exec --sprite "$responder_sprite" ${org_args[@]+"${org_args[@]}"} --no-stdin -- \
+		"$remote" doctor -role responder -responder-sprite "$responder_sprite" -evidence-addr "$prefix-evidence.internal:8080"
+fi
 
 printf '\n== summary\n'
 if [[ -z $failed ]]; then

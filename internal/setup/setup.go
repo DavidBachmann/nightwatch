@@ -85,6 +85,7 @@ type run struct {
 	orgs        []string
 	demo        bool
 	jobReceipts bool
+	containment bool
 	email       string
 	from        string
 	expertModel string
@@ -321,6 +322,29 @@ func (r *run) answer(ctx context.Context) error {
 		r.jobReceipts = *s.JobReceipts
 	}
 
+	// Containment is opt-in too, and only the demo app has an admin port
+	// for it. An installation keeps the choice of its last run.
+	switch {
+	case o.Containment != nil:
+		r.containment = *o.Containment
+	case s.Containment != nil:
+		r.containment = *s.Containment
+	}
+	if r.containment && !r.demo {
+		if o.Containment != nil {
+			return errors.New("setup: -containment needs the demo app, whose admin port is the only one Nightwatch can act on; add -demo")
+		}
+		r.containment = false
+	}
+	if o.Containment == nil && r.demo && r.p.Interactive() {
+		r.say("\nAssisted containment lets a person approve, from a case, the revoke of the demo key that the case names.")
+		r.say("A third Sprite, the responder, carries it out, and Watchman checks the effect. No model takes part.")
+		var err error
+		if r.containment, err = r.p.Confirm(ctx, "Turn on assisted containment for the demo app?", r.containment); err != nil {
+			return err
+		}
+	}
+
 	r.email = cmp.Or(o.Email, s.Email)
 	if o.Email == "" && r.p.Interactive() {
 		r.say("\nNightwatch sends each page by email through your Resend connector. Without a verified")
@@ -362,6 +386,8 @@ func (r *run) answer(ctx context.Context) error {
 		prefix:       prefix,
 		investigator: cmp.Or(o.InvestigatorSprite, s.InvestigatorSprite, prefix+"-investigator"),
 		notifier:     cmp.Or(o.NotifierSprite, s.NotifierSprite, prefix+"-notifier"),
+		responder:    cmp.Or(o.ResponderSprite, s.ResponderSprite, prefix+"-responder"),
+		containment:  r.containment,
 	}
 	for _, sp := range r.n.sprites() {
 		if err := checkSpriteName(sp.name); err != nil {
@@ -370,6 +396,9 @@ func (r *run) answer(ctx context.Context) error {
 	}
 	if r.n.investigator == r.n.notifier {
 		return errors.New("setup: the investigator and the notifier need two different Sprites")
+	}
+	if r.containment && (r.n.responder == r.n.investigator || r.n.responder == r.n.notifier) {
+		return errors.New("setup: the responder needs a Sprite of its own")
 	}
 	if r.tokenPath, err = OperatorTokenPath(r.deps.Getenv, prefix); err != nil {
 		return fmt.Errorf("setup: %w", err)
@@ -534,10 +563,11 @@ func (r *run) printCost() {
 	v := 2 * volumeSizeGB * volumeGBMonth
 	sp := spriteHour * awakeMinutes / 60
 	total := m + v + sp
+	sprites := len(r.n.sprites())
 	r.say("\nExpected monthly cost at December 2026 prices, for 30 days:")
 	r.say("  %d always-on Fly Machines, shared-cpu-1x with 256 MB in %s   $%.2f", machines, region, m)
 	r.say("  2 volumes of %d GB                                          $%.2f", volumeSizeGB, v)
-	r.say("  2 Sprites, about %d awake minutes at $%.2f an hour          $%.2f", awakeMinutes, spriteHour, sp)
+	r.say("  %d Sprites, about %d awake minutes at $%.2f an hour          $%.2f", sprites, awakeMinutes, spriteHour, sp)
 	r.say("  Total before model calls and other usage                   $%.2f", total)
 	r.say("  Other usage is Sprite storage, transfer and delivery.")
 	// Machines and volumes bill for every day; the Sprite minutes follow
@@ -596,13 +626,16 @@ func (r *run) priceOf(id string) (model.Price, bool) {
 func (r *run) apply(ctx context.Context) error {
 	s := r.state
 	s.Org, s.Prefix, s.Email, s.From = r.org, r.n.prefix, r.email, r.from
-	demo := r.demo
-	s.Demo = &demo
+	demo, containment := r.demo, r.containment
+	s.Demo, s.Containment = &demo, &containment
 	if r.opts.JobReceipts != nil {
 		receipts := *r.opts.JobReceipts
 		s.JobReceipts = &receipts
 	}
 	s.InvestigatorSprite, s.NotifierSprite = r.n.investigator, r.n.notifier
+	if r.containment {
+		s.ResponderSprite = r.n.responder
+	}
 	s.ExpertModel, s.GuardModel = r.expertModel, r.guardModel
 	s.DoctorPassed, s.TestEmailReceipt = false, ""
 	if err := r.saveState(); err != nil {
