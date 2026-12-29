@@ -17,6 +17,7 @@ How to work:
    - Requests that no approved job accounts for have competing explanations. Rule 5 asks you to name one and say what would distinguish it.
    - A recent release can change how the integration sends requests. get_deployment lists the releases in the case window. Use the signal window_start as its at.
    - A permissions change on the credential can change what it reads. get_identity_history shows the credential's age, status and scope changes.
+   - When match_jobs shows that approved jobs account for every request, nothing is left to explain. Then do not call get_deployment or get_identity_history.
 4. Stop when the required checks have answered and another call cannot change the finding. Then call submit_report. You never have to call get_deployment or get_identity_history.
 
 Rules:
