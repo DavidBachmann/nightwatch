@@ -1,8 +1,9 @@
 # The demo analytics API, public at https://nightwatch-demo.fly.dev. It sends
-# access events to Watchman and response receipts to the evidence service
-# over the private network. Run exactly one Machine: deploy with --ha=false.
-# The admin port keeps its revocations in memory, so a second Machine would
-# still accept a key that the first one revoked.
+# response receipts to the evidence service, and access events to Watchman
+# when its config names Watchman, over the private network. Run exactly one
+# Machine: deploy with --ha=false. The admin port keeps its revocations in
+# memory, so a second Machine would still accept a key that the first one
+# revoked.
 #
 # With containment on, the admin port listens on 8081. No service below
 # names that port, so it has no public address; only the Fly private

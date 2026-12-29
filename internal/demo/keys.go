@@ -24,6 +24,7 @@ const (
 	envSchedulerPrivateKey    = "NIGHTWATCH_SCHEDULER_PRIVATE_KEY"
 	envWakeSigningKey         = "NIGHTWATCH_WAKE_SIGNING_KEY"
 	envDemoIntegrationToken   = "NIGHTWATCH_DEMO_INTEGRATION_TOKEN"
+	envDemoBookingToken       = "NIGHTWATCH_DEMO_BOOKING_TOKEN"
 	envOperatorToken          = "NIGHTWATCH_OPERATOR_TOKEN"
 )
 
@@ -37,8 +38,8 @@ type appBlock struct {
 var appSecrets = []appBlock{
 	{"nightwatch-watchman", []string{envAccessAuditToken, envEvidenceWatchmanToken, envGrantKey, envWakeSigningKey, envOperatorToken}},
 	{"nightwatch-evidence", []string{envEvidenceDemoAppToken, envEvidenceSchedulerToken, envEvidenceWatchmanToken, envGrantKey, envSchedulerPublicKey}},
-	{"nightwatch-demo", []string{envDemoIntegrationToken, envAccessAuditToken, envEvidenceDemoAppToken}},
-	{"nightwatch-demo-sync", []string{envDemoIntegrationToken, envEvidenceSchedulerToken, envSchedulerPrivateKey}},
+	{"nightwatch-demo", []string{envDemoIntegrationToken, envDemoBookingToken, envAccessAuditToken, envEvidenceDemoAppToken}},
+	{"nightwatch-demo-sync", []string{envDemoIntegrationToken, envDemoBookingToken, envEvidenceSchedulerToken, envSchedulerPrivateKey}},
 	{"nightwatch-demo-crawl", []string{envDemoIntegrationToken}},
 }
 
@@ -69,6 +70,7 @@ func GenerateKeys(w io.Writer, app string) error {
 		envEvidenceSchedulerToken: newToken(),
 		envEvidenceWatchmanToken:  newToken(),
 		envDemoIntegrationToken:   newToken(),
+		envDemoBookingToken:       newToken(),
 		envOperatorToken:          newToken(),
 		envGrantKey:               std(randomBytes(32)),
 		envSchedulerPublicKey:     std(schedulerPub),

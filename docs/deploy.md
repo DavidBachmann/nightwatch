@@ -71,7 +71,7 @@ These flags have no question:
 1. **Preflight.** It checks that `fly` is installed, new enough and logged in, and that the Sprites API accepts your token. It reads OpenRouter's public model list for the model prices.
 2. **Plan.** It checks every step below and prints one line for each: `exists`, `create`, `change`, `manual` for a connector that you add, `check` for the doctor, or `stop`. It names secrets, never their values. It shows the expected monthly cost and asks once.
 3. **Fly apps and volumes.** It creates the apps and the volumes `watchman_data` and `evidence_data` (1 GB each in iad). If an app name is taken, setup says so; choose another prefix with `-prefix`.
-4. **Secrets.** It generates every secret in memory and stages each app's set with `fly secrets import --stage` on standard input. No private key or token goes to disk in the repository or into a command line. It keeps existing secrets unless you pass `-rotate-keys`. It keeps the operator token in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`, mode 0600 in a directory with mode 0700, and stages it only into the Watchman app. If only the operator token is missing, setup adds it and keeps every other secret.
+4. **Secrets.** It generates every secret in memory and stages each app's set with `fly secrets import --stage` on standard input. No private key or token goes to disk in the repository or into a command line. It keeps existing secrets unless you pass `-rotate-keys`. It keeps the operator token in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`, mode 0600 in a directory with mode 0700, and stages it only into the Watchman app. If only the operator token is missing, setup adds it and keeps every other secret. The same holds for the demo's booking token, `NIGHTWATCH_DEMO_BOOKING_TOKEN`, which only the demo app and the sync job hold.
 5. **Sprites.** It creates each Sprite with its labels, or adds a missing label to an existing Sprite. It refuses a Sprite whose URL is public. With containment, it also creates the responder, and the investigator and the responder both get the label `nightwatch-network`.
 6. **Egress policies.** It gives each Sprite an egress policy that allows the connector gateway, `sprite.internal`, and denies every other domain. The investigator's policy also allows `<prefix>-evidence.internal`. The responder holds no connector, so its policy allows only `<prefix>-demo.internal`. The first rules restart the Sprite, so setup waits until the Sprite runs again. Setup stops instead when a Sprite already has rules that setup did not write; see [the connectors guide](connectors.md#egress-policy).
 7. **Watchman's Sprites token.** It mints a token with only the `proxy` action (and `start` if you pass it), only on the Nightwatch Sprites, and only for service port 8080. It stores the token as the Watchman secret `NIGHTWATCH_SPRITES_TOKEN`. When you turn containment on later, the token does not cover the responder yet, so setup mints a new one and asks you to revoke the old one.
@@ -146,7 +146,7 @@ These results need a follow-up:
 
 ### Values that setup supplies
 
-Each config starts from your `deploy/<role>.json`, or else from the example. Git ignores these copies. Setup changes only the keys below, and only where the file has them. It stops if a rendered file still holds a placeholder host such as `nightwatch.example`.
+Each config starts from your `deploy/<role>.json`, or else from the example. Git ignores these copies. Setup changes only the keys below, and only where the file has them, except for the few sections that it adds after the table. It stops if a rendered file still holds a placeholder host such as `nightwatch.example`.
 
 | Value | Config keys |
 | --- | --- |
@@ -167,7 +167,7 @@ Each config starts from your `deploy/<role>.json`, or else from the example. Git
 | Your sender and alert address | Notifier `resend.from` and `resend.to` |
 | Your models and their OpenRouter prices | Investigator `model.expert_model`, `model.guard_model` and `model.prices` |
 
-Without containment, setup removes Watchman's `containment` section and the demo API's `admin` section, so no app listens for actions.
+Without containment, setup removes Watchman's `containment` section and the demo API's `admin` section, so no app listens for actions. With containment, a copy that lacks one of these sections gets the example's, and setup fills it as above. The demo API's copy gets the example's booking credential when no credential in it names `NIGHTWATCH_DEMO_BOOKING_TOKEN` or `cred-23`. The sync job's copy gets `booking_token_env` when it has none.
 
 Every other key stays as your copy or the example has it. For example, the investigator's `activity_prompt` selects the prompt for a surge investigation: `expert.v5`, the default, or `expert.v6`, which lets the model choose some of its evidence calls. See [the design notes](design.md#security-recipe).
 
@@ -201,6 +201,8 @@ nightwatch test-page
 `nightwatch test-page` prints the sender and recipients from `deploy/generated/notifier.json` (or the file in `-notifier-config`). Then it asks Watchman for one test page through the notifier's primary route and waits for the delivery receipt. It reads `NIGHTWATCH_URL` (default `http://localhost:18081`) and `NIGHTWATCH_TOKEN`. While one test page is pending, a second request returns that page instead of sending another.
 
 ## Run the demo
+
+Two clients call the demo API all the time, and both run in the sync job's Machine. The sync job reads 12 times a minute with the analytics key, `cred-17`. The booking app books once a minute, at 30 seconds into the minute, with a key of its own, `cred-23`. Its token is `NIGHTWATCH_DEMO_BOOKING_TOKEN`. Setup generates it and sets it on `<prefix>-demo` and `<prefix>-demo-sync`. On an installation from before the booking app, run `nightwatch setup` again: it adds the token to both apps and keeps every other secret. The demo API refuses to start without the token, because its config lists the booking app's key. Without the token, the sync job sends no bookings and logs that once.
 
 ```sh
 scripts/demo-attack.sh
@@ -336,7 +338,7 @@ Test scripts can wait for these states:
 - `data-effect` on `#containment-outcome`: `pending`, `verified`, `unverified` or `failed`, with the effect's text.
 - `case.containment` in `/live.json`, and `containment` in the case page's `live.json`: `null`, or an object with `state`, `action` (`revoke_credential`), `target_name`, `approved_by`, `approved_at`, `executed_at`, `app_status`, `proposed_by`, `model`, and `effect` with `state`, `refused`, `succeeded_after`, `others_ok` and `since`.
 
-The demo API keeps its revocations in memory, so a restart of its Machine restores every key. Its booking route, `POST /v1/bookings`, takes any configured credential; with a second credential in `deploy/demo-app.json`, a client keeps booking while the revoked key gets 401. Include `POST /v1/bookings` in the paired feed's routes, so the effect counts those requests as other keys.
+The demo API keeps its revocations in memory, so a restart of its Machine restores every key. Its booking route, `POST /v1/bookings`, takes any configured credential. After a revoke of the analytics key, the sync job's reads get 401, and the booking app keeps booking with `cred-23` once a minute. The effect counts those bookings as other keys that still succeed (`others_ok`), so the card can show "Other keys: 2 requests succeeded." beside the refusals. For that, the paired feed must accept `POST /v1/bookings` and trust `credential_ref`. To add the route, pair the feed again with `-routes /v1/records,/v1/bookings` before you run setup. A pairing that only adds a route keeps the earlier windows of the routes it had. Setup deploys Watchman before the demo apps, so a feed with `-detect-new-routes` never takes the first bookings for a new operation.
 
 ## Follow one credential live
 

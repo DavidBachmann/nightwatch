@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 
 	"github.com/DavidBachmann/nightwatch/internal/model"
 )
@@ -70,17 +71,23 @@ func baseConfig(repo, role, example string) (map[string]any, string, error) {
 	if _, err := os.Stat(path); err != nil {
 		path = filepath.Join(repo, example)
 	}
+	doc, err := readConfig(path)
+	return doc, path, err
+}
+
+// readConfig parses a JSON config and keeps its numbers as written.
+func readConfig(path string) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, "", fmt.Errorf("read config base: %w", err)
+		return nil, fmt.Errorf("read config base: %w", err)
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var doc map[string]any
 	if err := dec.Decode(&doc); err != nil {
-		return nil, "", fmt.Errorf("parse %s: %w", path, err)
+		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	return doc, path, nil
+	return doc, nil
 }
 
 // examplePattern finds a placeholder host such as nightwatch.example that a
@@ -89,12 +96,18 @@ var examplePattern = regexp.MustCompile(`\.example([^A-Za-z0-9]|$)`)
 
 // renderConfigs renders every config in memory. Each config starts from
 // its base and changes only the keys below, and only where the base has
-// them, so the configs can grow without changes here.
+// them, so the configs can grow without changes here. A section that a
+// chosen feature needs comes from the example when an operator's copy
+// lacks it; every other key of the copy stays as written.
 func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 	out := map[string][]byte{}
 	n := v.names
 	for _, c := range configRoles {
 		doc, path, err := baseConfig(repo, c.role, c.example)
+		if err != nil {
+			return nil, err
+		}
+		example, err := readConfig(filepath.Join(repo, c.example))
 		if err != nil {
 			return nil, err
 		}
@@ -108,7 +121,7 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 			set(doc, n.investigator, "investigator", "sprite")
 			set(doc, n.evidenceURL(), "evidence", "url")
 			set(doc, v.wake.ID, "wake_signing", "key_id")
-			renderContainment(doc, v)
+			renderContainment(doc, example, v)
 			// The demo app runs in the setup region. An operator's explicit
 			// regions, even an empty list, stay as written.
 			if baselines, ok := doc["baselines"].([]any); ok {
@@ -133,7 +146,9 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 		case "demo-app":
 			set(doc, n.watchmanURL(), "watchman", "url")
 			set(doc, n.evidenceURL(), "evidence", "url")
+			addBookingCredential(doc, example)
 			if n.containment {
+				addMissing(doc, example, "admin")
 				set(doc, n.app("demo"), "admin", "app")
 				set(doc, v.wake.ID, "admin", "wake_signing", "key_id")
 				set(doc, v.wake.PublicKey, "admin", "wake_signing", "public_key")
@@ -143,6 +158,7 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 		case "demo-sync":
 			set(doc, n.demoURL(), "target_url")
 			set(doc, n.evidenceURL(), "evidence", "url")
+			addMissing(doc, example, "booking_token_env")
 			if !v.jobReceipts {
 				delete(doc, "evidence")
 				delete(doc, "scheduler_key_env")
@@ -199,15 +215,16 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 }
 
 // renderContainment fills Watchman's containment section for the demo app,
-// or removes it without containment. The demo app's feed is the paired
-// feed of the demo app, when the config pairs one; without it, Watchman
-// checks no effect of a revoke.
-func renderContainment(doc map[string]any, v renderValues) {
+// or removes it without containment. A copy without the section gets the
+// example's. The demo app's feed is the paired feed of the demo app, when
+// the config pairs one; without it, Watchman checks no effect of a revoke.
+func renderContainment(doc, example map[string]any, v renderValues) {
 	n := v.names
 	if !n.containment {
 		delete(doc, "containment")
 		return
 	}
+	addMissing(doc, example, "containment")
 	set(doc, v.responderURL, "containment", "responder", "url")
 	set(doc, n.responder, "containment", "responder", "sprite")
 	c, _ := doc["containment"].(map[string]any)
@@ -230,6 +247,43 @@ func renderContainment(doc map[string]any, v renderValues) {
 			break
 		}
 	}
+}
+
+// addMissing copies the top-level key from the example into doc when doc
+// has no such key, so that set can fill it. A key that doc has stays as
+// written.
+func addMissing(doc, example map[string]any, key string) {
+	if _, ok := doc[key]; ok {
+		return
+	}
+	if v, ok := example[key]; ok {
+		doc[key] = v
+	}
+}
+
+// addBookingCredential adds the example's booking credential to an
+// operator's copy that lists neither its token variable nor its credential
+// ref. Setup sets the booking token on the demo app, and the sync job books
+// with it, so the app must accept it. Every other credential stays as the
+// copy has it.
+func addBookingCredential(doc, example map[string]any) {
+	field := func(v any, key string) any {
+		m, _ := v.(map[string]any)
+		return m[key]
+	}
+	examples, _ := example["credentials"].([]any)
+	i := slices.IndexFunc(examples, func(c any) bool { return field(c, "token_env") == envBookingToken })
+	creds, ok := doc["credentials"].([]any)
+	if i < 0 || !ok {
+		return
+	}
+	booking := examples[i]
+	if slices.ContainsFunc(creds, func(c any) bool {
+		return field(c, "token_env") == envBookingToken || field(c, "credential_ref") == field(booking, "credential_ref")
+	}) {
+		return
+	}
+	doc["credentials"] = append(creds, booking)
 }
 
 // set replaces the value at path, but only where the document has that

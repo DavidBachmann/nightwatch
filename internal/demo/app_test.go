@@ -136,7 +136,7 @@ func testAppConfig(watchmanURL, evidenceURL string) AppConfig {
 		Credentials: []AppCredential{{
 			TokenEnv: "TEST_INTEGRATION_TOKEN", CredentialRef: "cred-17", IntegrationRef: "analytics-sync", Token: integrationToken,
 		}},
-		Watchman: Endpoint{URL: watchmanURL, TokenEnv: "TEST_WATCHMAN", Token: watchmanToken},
+		Watchman: &Endpoint{URL: watchmanURL, TokenEnv: "TEST_WATCHMAN", Token: watchmanToken},
 		Evidence: Endpoint{URL: evidenceURL, TokenEnv: "TEST_EVIDENCE", Token: evidenceToken},
 	}
 }

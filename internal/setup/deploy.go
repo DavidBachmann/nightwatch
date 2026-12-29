@@ -95,8 +95,13 @@ func (r *run) deployDigest(role string) (string, error) {
 // stagesSecretsTo reports whether this run stages a secret for app, which
 // only a deploy brings to the running Machine.
 func (r *run) stagesSecretsTo(app string) bool {
-	if r.statusOf("secrets") != Exists && (r.secrets.all || app == r.n.watchman()) {
-		return true
+	if r.statusOf("secrets") != Exists {
+		switch {
+		case r.secrets.all,
+			r.secrets.operator && app == r.n.watchman(),
+			r.secrets.booking && slices.Contains(r.bookingApps(), app):
+			return true
+		}
 	}
 	return app == r.n.watchman() && r.statusOf("Sprites token for "+app) != Exists
 }

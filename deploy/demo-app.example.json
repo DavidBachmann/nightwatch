@@ -7,7 +7,14 @@
     {
       "token_env": "NIGHTWATCH_DEMO_INTEGRATION_TOKEN",
       "credential_ref": "cred-17",
-      "integration_ref": "analytics-sync"
+      "integration_ref": "analytics-sync",
+      "display_name": "Analytics sync"
+    },
+    {
+      "token_env": "NIGHTWATCH_DEMO_BOOKING_TOKEN",
+      "credential_ref": "cred-23",
+      "integration_ref": "booking-app",
+      "display_name": "Booking app"
     }
   ],
   "watchman": {

@@ -7,5 +7,6 @@
     "url": "http://nightwatch-evidence.internal:8080",
     "token_env": "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN"
   },
-  "scheduler_key_env": "NIGHTWATCH_SCHEDULER_PRIVATE_KEY"
+  "scheduler_key_env": "NIGHTWATCH_SCHEDULER_PRIVATE_KEY",
+  "booking_token_env": "NIGHTWATCH_DEMO_BOOKING_TOKEN"
 }

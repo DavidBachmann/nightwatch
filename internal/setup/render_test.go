@@ -89,3 +89,153 @@ func TestRenderPointsAtFixturesOnlyForTheDemo(t *testing.T) {
 		}
 	}
 }
+
+// containmentValues are the render values of an installation with
+// containment and a wake key that differs from the examples' placeholder.
+func containmentValues(on bool) renderValues {
+	v := testRenderValues(true)
+	v.wake = wakeKey{ID: "watchman-abcd1234", PublicKey: "wake-public-key"}
+	if on {
+		v.names.containment, v.names.responder, v.responderURL = true, "acme-responder", "https://acme-responder-x.sprites.app"
+	}
+	return v
+}
+
+// renderRole renders every config and returns the one of role, decoded.
+func renderRole(t *testing.T, repo string, v renderValues, role string) (map[string]any, []byte) {
+	t.Helper()
+	out, err := renderConfigs(repo, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(out[role], &doc); err != nil {
+		t.Fatal(err)
+	}
+	return doc, out[role]
+}
+
+// sameJSON reports whether two decoded documents hold the same values.
+func sameJSON(t *testing.T, a, b any) bool {
+	t.Helper()
+	ja, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jb, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(ja) == string(jb)
+}
+
+// An operator's copy of the demo app config lists one credential and has
+// no watchman section, so the app sends no access events. The render adds
+// the booking credential, and with containment the example's admin section
+// with the wake key. Every other key stays as the copy has it, and the
+// watchman section stays missing. A second render changes nothing.
+func TestRenderAddsTheBookingAppToAnOperatorCopy(t *testing.T) {
+	const copyJSON = `{
+  "listen_addr": "0.0.0.0:8080",
+  "service": "analytics",
+  "environment": "demo",
+  "source": "access-audit",
+  "credentials": [
+    {"token_env": "NIGHTWATCH_DEMO_INTEGRATION_TOKEN", "credential_ref": "cred-17", "integration_ref": "analytics-sync", "display_name": "Report sync"}
+  ],
+  "evidence": {"url": "http://nightwatch-evidence.internal:8080", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"}
+}`
+	booking := map[string]any{"token_env": "NIGHTWATCH_DEMO_BOOKING_TOKEN", "credential_ref": "cred-23", "integration_ref": "booking-app",
+		"display_name": "Booking app"}
+	for _, on := range []bool{false, true} {
+		repo := testRepo(t)
+		writeFile(t, filepath.Join(repo, "deploy", "demo-app.json"), []byte(copyJSON))
+		got, rendered := renderRole(t, repo, containmentValues(on), "demo-app")
+
+		var want map[string]any
+		if err := json.Unmarshal([]byte(copyJSON), &want); err != nil {
+			t.Fatal(err)
+		}
+		want["credentials"] = append(want["credentials"].([]any), booking)
+		want["evidence"].(map[string]any)["url"] = "http://acme-evidence.internal:8080"
+		if on {
+			want["admin"] = map[string]any{"listen_addr": ":8081", "app": "acme-demo",
+				"wake_signing": map[string]any{"key_id": "watchman-abcd1234", "public_key": "wake-public-key"}}
+		}
+		if !sameJSON(t, got, want) {
+			t.Errorf("containment %v: rendered demo-app.json =\n%s\nwant\n%v", on, rendered, want)
+		}
+
+		writeFile(t, filepath.Join(repo, "deploy", "demo-app.json"), rendered)
+		if _, again := renderRole(t, repo, containmentValues(on), "demo-app"); string(again) != string(rendered) {
+			t.Errorf("containment %v: a second render changed demo-app.json:\n%s", on, again)
+		}
+	}
+}
+
+// A copy that lists the booking credential already, under its own name,
+// keeps it as written and gets no second one.
+func TestRenderKeepsAnOperatorsBookingCredential(t *testing.T) {
+	repo := testRepo(t)
+	writeFile(t, filepath.Join(repo, "deploy", "demo-app.json"), []byte(`{"credentials": [
+		{"token_env": "NIGHTWATCH_DEMO_BOOKING_TOKEN", "credential_ref": "cred-99", "integration_ref": "bookings-web"}]}`))
+	got, rendered := renderRole(t, repo, containmentValues(false), "demo-app")
+	if creds := got["credentials"].([]any); len(creds) != 1 || creds[0].(map[string]any)["credential_ref"] != "cred-99" {
+		t.Errorf("rendered demo-app.json = %s", rendered)
+	}
+}
+
+// An operator's copy of the sync config without booking_token_env gets it,
+// with job receipts on and off, so the sync job books.
+func TestRenderAddsTheBookingTokenToASyncCopy(t *testing.T) {
+	for _, receipts := range []bool{true, false} {
+		repo := testRepo(t)
+		writeFile(t, filepath.Join(repo, "deploy", "demo-sync.json"), []byte(`{"target_url": "https://nightwatch-demo.fly.dev",
+			"token_env": "NIGHTWATCH_DEMO_INTEGRATION_TOKEN", "credential_ref": "cred-17", "dataset_scope": "analytics.records"}`))
+		v := containmentValues(false)
+		v.jobReceipts = receipts
+		got, rendered := renderRole(t, repo, v, "demo-sync")
+		if got["booking_token_env"] != "NIGHTWATCH_DEMO_BOOKING_TOKEN" || got["target_url"] != "https://acme-demo.fly.dev" {
+			t.Errorf("job receipts %v: rendered demo-sync.json = %s", receipts, rendered)
+		}
+	}
+}
+
+// An operator's Watchman copy without a containment section gets the
+// example's with containment on, filled for the demo app and its paired
+// feed. With containment off, it has none. Every other key stays.
+func TestRenderAddsContainmentToAnOperatorCopy(t *testing.T) {
+	repo := testRepo(t)
+	example := readExample(t, repo)
+	base := readExample(t, repo)
+	delete(base, "containment")
+	base["feeds"] = []any{map[string]any{"name": "acme-demo-feed", "fly_app": "acme-demo", "environment": "demo"}}
+	base["live"] = map[string]any{"feed": "acme-demo-feed", "operation": "GET /v1/records", "credential_ref": "cred-17"}
+	b, err := json.Marshal(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(repo, "deploy", "watchman.json"), b)
+
+	got, rendered := renderRole(t, repo, containmentValues(true), "watchman")
+	c, _ := got["containment"].(map[string]any)
+	r, _ := c["responder"].(map[string]any)
+	apps, _ := c["apps"].([]any)
+	if r["url"] != "https://acme-responder-x.sprites.app" || r["sprite"] != "acme-responder" || r["token_env"] != "NIGHTWATCH_SPRITES_TOKEN" ||
+		len(apps) != 1 {
+		t.Fatalf("containment = %v", c)
+	}
+	app := apps[0].(map[string]any)
+	wantCreds := example["containment"].(map[string]any)["apps"].([]any)[0].(map[string]any)["credentials"]
+	if app["app"] != "acme-demo" || app["feed"] != "acme-demo-feed" || app["name"] != "Demo analytics API" || !sameJSON(t, app["credentials"], wantCreds) {
+		t.Errorf("containment app = %v, want the demo app with its paired feed and the example's credentials", app)
+	}
+	if !sameJSON(t, got["live"], base["live"]) || !sameJSON(t, got["feeds"], base["feeds"]) {
+		t.Errorf("the render changed the copy's own keys:\n%s", rendered)
+	}
+
+	got, rendered = renderRole(t, repo, containmentValues(false), "watchman")
+	if _, ok := got["containment"]; ok || !sameJSON(t, got["live"], base["live"]) {
+		t.Errorf("without containment, rendered watchman.json =\n%s", rendered)
+	}
+}

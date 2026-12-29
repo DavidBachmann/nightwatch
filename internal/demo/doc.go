@@ -3,10 +3,12 @@
 // plan and sign a backfill, load the provider advisory and generate secrets.
 //
 // The analytics API serves a fixed synthetic dataset. For every records
-// request it queues one access event for Watchman and one response receipt
-// for the evidence service. The queues never block a request: when a queue
-// is full, the item is dropped and counted. It also takes synthetic
-// bookings from any configured credential.
+// request it queues one response receipt for the evidence service and,
+// when its config names Watchman, one access event. The queues never block
+// a request: when a queue is full, the item is dropped and counted. It also
+// takes synthetic bookings from any configured credential. With a booking
+// token, the sync job books once a minute as a second client with its own
+// credential.
 //
 // An optional admin port revokes one credential in memory, but only on an
 // action that Watchman signed for this app (package actionsig), and only

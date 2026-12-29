@@ -157,10 +157,11 @@ func (r *run) volumeStep(app, volume string) *step {
 }
 
 // secretsPlan says what the secrets step does: stage a whole new set, add
-// only the operator token, or nothing.
+// only the operator token or the booking token, or nothing.
 type secretsPlan struct {
 	all      bool
 	operator bool
+	booking  bool
 }
 
 func (r *run) secretsStep() *step {
@@ -188,7 +189,7 @@ func (r *run) checkSecrets(ctx context.Context) (Status, string) {
 		r.secretNames[app] = have
 		for _, name := range r.fresh.names[app] {
 			switch {
-			case name == envOperatorToken:
+			case name == envOperatorToken, name == envBookingToken:
 			case slices.Contains(have, name):
 				present++
 			default:
@@ -231,20 +232,53 @@ func (r *run) checkSecrets(ctx context.Context) (Status, string) {
 		return Stop, fmt.Sprintf("every app has its secrets, but %s with the public wake key is gone.\nRun setup again with -rotate-keys to replace every secret.", wakeKeyPath(r.opts.Repo))
 	}
 	r.wake = k
+	var changes []string
 	hasOperator := slices.Contains(r.secretNames[r.n.watchman()], envOperatorToken)
 	switch {
 	case !hasOperator && token != "":
-		r.secrets = secretsPlan{operator: true}
-		return Change, fmt.Sprintf("add %s to %s from %s; keep every other secret", envOperatorToken, r.n.watchman(), r.tokenPath)
+		changes = append(changes, fmt.Sprintf("add %s to %s from %s", envOperatorToken, r.n.watchman(), r.tokenPath))
 	case !hasOperator:
-		r.secrets = secretsPlan{operator: true}
-		return Change, fmt.Sprintf("add a new %s to %s and keep it in %s; keep every other secret", envOperatorToken, r.n.watchman(), r.tokenPath)
+		changes = append(changes, fmt.Sprintf("add a new %s to %s and keep it in %s", envOperatorToken, r.n.watchman(), r.tokenPath))
 	case token == "":
-		r.secrets = secretsPlan{operator: true}
-		return Change, fmt.Sprintf("%s is gone, so a new %s replaces the one on %s", r.tokenPath, envOperatorToken, r.n.watchman())
+		changes = append(changes, fmt.Sprintf("%s is gone, so a new %s replaces the one on %s", r.tokenPath, envOperatorToken, r.n.watchman()))
 	}
-	return Exists, ""
+	r.secrets = secretsPlan{operator: len(changes) > 0}
+	if change := r.checkBookingToken(); change != "" {
+		r.secrets.booking = true
+		changes = append(changes, change)
+	}
+	if len(changes) == 0 {
+		return Exists, ""
+	}
+	return Change, strings.Join(changes, "; ") + "; keep every other secret"
 }
+
+// checkBookingToken says how setup adds the booking token, or returns ""
+// when both demo apps have it. Fly shows no secret values, so when only one
+// app has it, a new token replaces it on both.
+func (r *run) checkBookingToken() string {
+	if !r.demo {
+		return ""
+	}
+	apps := r.bookingApps()
+	var lack []string
+	for _, app := range apps {
+		if !slices.Contains(r.secretNames[app], envBookingToken) {
+			lack = append(lack, app)
+		}
+	}
+	switch len(lack) {
+	case 0:
+		return ""
+	case len(apps):
+		return fmt.Sprintf("add a new %s to %s and %s", envBookingToken, apps[0], apps[1])
+	}
+	return fmt.Sprintf("%s lacks %s, so a new one goes to %s and %s", lack[0], envBookingToken, apps[0], apps[1])
+}
+
+// bookingApps are the apps that hold the booking token: the demo app, which
+// accepts it, and the sync job, which books with it.
+func (r *run) bookingApps() []string { return []string{r.n.app("demo"), r.n.app("demo-sync")} }
 
 func plural(n int, word string) string {
 	if n == 1 {
@@ -293,6 +327,13 @@ func (r *run) applySecrets(ctx context.Context) error {
 			return err
 		}
 		r.say("staged %s for %s", envOperatorToken, watchman)
+	}
+	if r.secrets.booking {
+		if err := r.stageBookingToken(ctx); err != nil {
+			return err
+		}
+	}
+	if !r.secrets.all {
 		return nil
 	}
 
@@ -331,6 +372,32 @@ func (r *run) applySecrets(ctx context.Context) error {
 	}
 	r.state.SecretsPending = false
 	return r.saveState()
+}
+
+// stageBookingToken stages one new booking token on both apps that hold
+// it. A run that stops between the two imports leaves one app without it,
+// and the next run replaces it on both.
+func (r *run) stageBookingToken(ctx context.Context) error {
+	apps := r.bookingApps()
+	value := r.fresh.value(apps[0], envBookingToken)
+	if value == "" {
+		return fmt.Errorf("the generated secrets hold no %s", envBookingToken)
+	}
+	for _, app := range apps {
+		delete(r.state.Deployed, app)
+	}
+	if err := r.saveState(); err != nil {
+		return err
+	}
+	line := []byte(envBookingToken + "=" + value + "\n")
+	defer clear(line)
+	for _, app := range apps {
+		if err := r.deps.Fly.ImportSecrets(ctx, app, line); err != nil {
+			return err
+		}
+		r.say("staged %s for %s", envBookingToken, app)
+	}
+	return nil
 }
 
 func (r *run) spriteStep(sp spriteRole) *step {

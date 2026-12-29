@@ -28,8 +28,10 @@ type AppConfig struct {
 	// Source is the collector name that Watchman knows this app by.
 	Source      string          `json:"source"`
 	Credentials []AppCredential `json:"credentials"`
-	// Watchman receives access events at POST /v1/events.
-	Watchman Endpoint `json:"watchman"`
+	// Watchman receives access events at POST /v1/events. Nil sends none.
+	// Leave it out when Watchman reads this app's logs as a paired feed:
+	// otherwise each input opens its own case for the same burst.
+	Watchman *Endpoint `json:"watchman,omitempty"`
 	// Evidence receives response receipts at POST /v1/receipts.
 	Evidence Endpoint `json:"evidence"`
 	// Admin serves the admin port, which revokes a credential on an action
@@ -60,7 +62,10 @@ type AppCredential struct {
 	TokenEnv       string `json:"token_env"`
 	CredentialRef  string `json:"credential_ref"`
 	IntegrationRef string `json:"integration_ref"`
-	Token          string `json:"-"`
+	// DisplayName is the client's name for people who read the config. The
+	// app never logs it.
+	DisplayName string `json:"display_name,omitempty"`
+	Token       string `json:"-"`
 }
 
 // Endpoint is a service that the demo calls with a bearer token.
@@ -84,9 +89,13 @@ type SyncConfig struct {
 	Evidence Endpoint `json:"evidence"`
 	// SchedulerKeyEnv names the variable with the base64 Ed25519 key.
 	SchedulerKeyEnv string `json:"scheduler_key_env"`
+	// BookingTokenEnv names the variable with the booking app's credential.
+	// With a token, the job also books once a minute as a second client.
+	BookingTokenEnv string `json:"booking_token_env,omitempty"`
 
 	Token        string             `json:"-"`
 	SchedulerKey ed25519.PrivateKey `json:"-"`
+	BookingToken string             `json:"-"`
 }
 
 // LoadAppConfig reads the config file at path, reads secrets from the
@@ -103,7 +112,9 @@ func loadAppConfig(path string, getenv func(string) string) (AppConfig, error) {
 	for i := range cfg.Credentials {
 		cfg.Credentials[i].Token = readEnv(getenv, cfg.Credentials[i].TokenEnv)
 	}
-	cfg.Watchman.Token = readEnv(getenv, cfg.Watchman.TokenEnv)
+	if cfg.Watchman != nil {
+		cfg.Watchman.Token = readEnv(getenv, cfg.Watchman.TokenEnv)
+	}
 	cfg.Evidence.Token = readEnv(getenv, cfg.Evidence.TokenEnv)
 	if err := cfg.validate(); err != nil {
 		return AppConfig{}, fmt.Errorf("config %s: %w", path, err)
@@ -131,6 +142,7 @@ func loadSyncConfig(path string, getenv func(string) string, calls bool) (SyncCo
 	}
 	if calls {
 		cfg.Token = readEnv(getenv, cfg.TokenEnv)
+		cfg.BookingToken = readEnv(getenv, cfg.BookingTokenEnv)
 	}
 	cfg.Evidence.Token = readEnv(getenv, cfg.Evidence.TokenEnv)
 	var keyErr error
@@ -246,7 +258,14 @@ func (c AppConfig) validate() error {
 		}
 		owners[cr.Token] = field
 	}
-	p.endpoint("watchman", c.Watchman)
+	for i, cr := range c.Credentials {
+		if len(cr.DisplayName) > maxRefBytes {
+			p.add("credentials[%d].display_name exceeds %d bytes", i, maxRefBytes)
+		}
+	}
+	if c.Watchman != nil {
+		p.endpoint("watchman", *c.Watchman)
+	}
 	p.endpoint("evidence", c.Evidence)
 	if a := c.Admin; a != nil {
 		switch {
@@ -281,6 +300,7 @@ func portOf(addr string) string {
 // to the analytics API, which needs target_url and the integration token.
 // The sync job may leave out scheduler_key_env and evidence together: it
 // then signs and posts no receipt. A command that only signs needs both.
+// A missing booking token is no error: the job then sends no bookings.
 func (c SyncConfig) validate(calls bool, keyErr error) error {
 	var p problems
 	if calls {
@@ -288,6 +308,11 @@ func (c SyncConfig) validate(calls bool, keyErr error) error {
 			p.add("target_url: %v", err)
 		}
 		p.secret("token_env", c.TokenEnv, c.Token)
+		// A revoke of the sync job's key must leave the bookings working.
+		if c.BookingToken != "" && c.BookingToken == c.Token {
+			p.add("booking_token_env: the token in %s is also the sync job's token in %s; the booking app needs a credential of its own",
+				c.BookingTokenEnv, c.TokenEnv)
+		}
 	}
 	p.ref("credential_ref", c.CredentialRef)
 	p.ref("dataset_scope", c.DatasetScope)

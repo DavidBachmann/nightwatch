@@ -12,10 +12,13 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/demo"
 )
 
-// The secrets that setup handles outside the generated set.
+// The secrets that setup handles outside the generated set. Only the demo
+// app and the demo sync job share the booking token, so setup can add it to
+// both without a change to any other secret.
 const (
 	envOperatorToken = "NIGHTWATCH_OPERATOR_TOKEN"
 	envSpritesToken  = "NIGHTWATCH_SPRITES_TOKEN"
+	envBookingToken  = "NIGHTWATCH_DEMO_BOOKING_TOKEN"
 )
 
 // secretSet is one fresh set of secrets, held only in memory. Each block

@@ -137,7 +137,8 @@ type app struct {
 	creds []credentialEntry
 	// revoked holds the credentials that the admin port revoked. It lives
 	// in memory only, so a restart restores every credential.
-	revoked  *revocations
+	revoked *revocations
+	// events is nil when the app sends no access events.
 	events   *emitter[eventJSON]
 	receipts *emitter[responseReceipt]
 	newID    func() string
@@ -158,13 +159,15 @@ func newApp(cfg AppConfig, opts appOptions, clk clockReader, log *slog.Logger) *
 	}
 
 	client := &http.Client{Timeout: opts.PostTimeout}
-	eventsURL := strings.TrimSuffix(cfg.Watchman.URL, "/") + "/v1/events"
-	a.events = newEmitter("events", opts.Emitter, func(ctx context.Context, batch []eventJSON) error {
-		body := struct {
-			Events []eventJSON `json:"events"`
-		}{batch}
-		return postJSON(ctx, client, eventsURL, cfg.Watchman.Token, body, nil)
-	}, log)
+	if w := cfg.Watchman; w != nil {
+		eventsURL := strings.TrimSuffix(w.URL, "/") + "/v1/events"
+		a.events = newEmitter("events", opts.Emitter, func(ctx context.Context, batch []eventJSON) error {
+			body := struct {
+				Events []eventJSON `json:"events"`
+			}{batch}
+			return postJSON(ctx, client, eventsURL, w.Token, body, nil)
+		}, log)
+	}
 
 	receiptsURL := strings.TrimSuffix(cfg.Evidence.URL, "/") + "/v1/receipts"
 	receiptOpts := opts.Emitter
@@ -221,7 +224,9 @@ func (a *app) serve(ctx context.Context, ln, adminLn net.Listener) error {
 	emitCtx, stopEmitters := context.WithCancel(context.WithoutCancel(ctx))
 	defer stopEmitters()
 	var wg sync.WaitGroup
-	wg.Go(func() { a.events.Run(emitCtx) })
+	if a.events != nil {
+		wg.Go(func() { a.events.Run(emitCtx) })
+	}
 	wg.Go(func() { a.receipts.Run(emitCtx) })
 
 	srv := &http.Server{
@@ -250,8 +255,18 @@ func (a *app) serve(ctx context.Context, ln, adminLn net.Listener) error {
 	}
 	stopEmitters()
 	wg.Wait()
-	a.log.Info("demo app stopped", "events_dropped", a.events.Dropped(), "receipts_dropped", a.receipts.Dropped())
+	_, eventsDropped := a.eventCounts()
+	a.log.Info("demo app stopped", "events_dropped", eventsDropped, "receipts_dropped", a.receipts.Dropped())
 	return runErr
+}
+
+// eventCounts returns the queued and dropped access events, or zeros when
+// the app sends none.
+func (a *app) eventCounts() (queued int, dropped int64) {
+	if a.events == nil {
+		return 0, 0
+	}
+	return a.events.Queued(), a.events.Dropped()
 }
 
 func (a *app) handler() http.Handler {
@@ -361,20 +376,22 @@ func (a *app) requestRef(clientID string, now time.Time) string {
 
 // record queues the access event and the response receipt of one request.
 func (a *app) record(rc responseReceipt) {
-	a.events.Enqueue(eventJSON{
-		Schema:         ingest.SchemaVersion,
-		Source:         a.cfg.Source,
-		EventID:        "evt-" + a.newID(),
-		ObservedAt:     rc.ObservedAt,
-		Service:        a.cfg.Service,
-		Environment:    a.cfg.Environment,
-		Kind:           ingest.KindReadCompleted,
-		IntegrationRef: rc.IntegrationRef,
-		CredentialRef:  rc.CredentialRef,
-		RequestRef:     rc.RequestRef,
-		RegionRef:      rc.RegionRef,
-		Outcome:        rc.Outcome,
-	})
+	if a.events != nil {
+		a.events.Enqueue(eventJSON{
+			Schema:         ingest.SchemaVersion,
+			Source:         a.cfg.Source,
+			EventID:        "evt-" + a.newID(),
+			ObservedAt:     rc.ObservedAt,
+			Service:        a.cfg.Service,
+			Environment:    a.cfg.Environment,
+			Kind:           ingest.KindReadCompleted,
+			IntegrationRef: rc.IntegrationRef,
+			CredentialRef:  rc.CredentialRef,
+			RequestRef:     rc.RequestRef,
+			RegionRef:      rc.RegionRef,
+			Outcome:        rc.Outcome,
+		})
+	}
 	a.receipts.Enqueue(rc)
 }
 
@@ -433,6 +450,7 @@ func parsePaging(q url.Values) (page, limit int, err error) {
 }
 
 func (a *app) handleHealth(w http.ResponseWriter, r *http.Request) {
+	eventsQueued, eventsDropped := a.eventCounts()
 	writeJSON(w, http.StatusOK, struct {
 		Status             string `json:"status"`
 		Records            int    `json:"records"`
@@ -441,7 +459,7 @@ func (a *app) handleHealth(w http.ResponseWriter, r *http.Request) {
 		ReceiptsQueued     int    `json:"receipts_queued"`
 		ReceiptsDropped    int64  `json:"receipts_dropped"`
 		RequestIDsReplaced int64  `json:"request_ids_replaced"`
-	}{"ok", DatasetSize, a.events.Queued(), a.events.Dropped(), a.receipts.Queued(), a.receipts.Dropped(), a.replacedIDs.Load()})
+	}{"ok", DatasetSize, eventsQueued, eventsDropped, a.receipts.Queued(), a.receipts.Dropped(), a.replacedIDs.Load()})
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

@@ -3,6 +3,7 @@ package demo
 import (
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -14,11 +15,14 @@ import (
 
 // The sync schedule. A minute's requests go out at 2.5 s, 7.5 s and so on
 // to 57.5 s, clear of both minute boundaries. Its receipt goes out 2 s after
-// the minute ends, before the first request of the next minute.
+// the minute ends, before the first request of the next minute. The booking
+// goes out at 30 s, after the sixth request and before the seventh.
 const (
 	syncRequestsPerMinute = 12
 	syncFirstRequest      = 2500 * time.Millisecond
 	syncInterval          = 5 * time.Second
+	syncReadsBeforeBook   = 6
+	syncBookingAt         = 30 * time.Second
 	syncPageLimit         = 20
 	syncReceiptDelay      = 2 * time.Second
 	syncRequestTimeout    = 4 * time.Second
@@ -34,6 +38,11 @@ const (
 // evidence service. When it stops, it signs the minute it was in. Without
 // a scheduler key in its config, no job history is connected, and the job
 // only sends its requests.
+//
+// With a booking token, the job also acts as a second client, the booking
+// app: it sends one booking a minute with that credential. A revoke of the
+// sync job's credential does not stop the bookings, and no receipt lists
+// them.
 func RunSync(ctx context.Context, cfg SyncConfig, logger *slog.Logger) error {
 	return newSyncJob(cfg, systemWaiter{}, logger).run(ctx)
 }
@@ -72,6 +81,12 @@ func (j *syncJob) run(ctx context.Context) error {
 	defer j.wg.Wait()
 	minute := j.wait.Now().UTC().Truncate(time.Minute).Add(time.Minute)
 	j.log.Info("sync job started", "first_minute", minute, "target", j.cfg.TargetURL)
+	switch {
+	case j.cfg.BookingTokenEnv == "":
+		j.log.Info("sync job sends no bookings", "reason", "booking_token_env is not set")
+	case j.cfg.BookingToken == "":
+		j.log.Warn("sync job sends no bookings", "reason", "environment variable "+j.cfg.BookingTokenEnv+" is unset or empty")
+	}
 	var prev *syncMinute
 	for {
 		if prev != nil {
@@ -84,6 +99,12 @@ func (j *syncJob) run(ctx context.Context) error {
 		}
 		cur := &syncMinute{start: minute}
 		for i := range syncRequestsPerMinute {
+			if i == syncReadsBeforeBook && j.cfg.BookingToken != "" {
+				if err := j.wait.SleepUntil(ctx, minute.Add(syncBookingAt)); err != nil {
+					return j.stop(ctx, cur)
+				}
+				j.wg.Go(func() { j.book(ctx) })
+			}
 			if err := j.wait.SleepUntil(ctx, minute.Add(syncFirstRequest+time.Duration(i)*syncInterval)); err != nil {
 				return j.stop(ctx, cur)
 			}
@@ -128,6 +149,40 @@ func (j *syncJob) fetch(ctx context.Context, page int, id string) {
 		return
 	}
 	j.log.Info("sync request", "page", page, "request_id", id, "status", status)
+}
+
+// book sends one booking with the booking app's credential. Like fetch, it
+// outlives ctx for up to the request timeout.
+func (j *syncJob) book(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), syncRequestTimeout)
+	defer cancel()
+	status, id, err := postBooking(ctx, j.client, strings.TrimSuffix(j.cfg.TargetURL, "/"), j.cfg.BookingToken)
+	if err != nil {
+		j.log.Warn("booking failed", "err", err)
+		return
+	}
+	j.log.Info("booking", "request_id", id, "status", status)
+}
+
+// postBooking sends one synthetic booking and returns the status and the
+// request ID in the answer. It sends no X-Request-Id, so the app assigns
+// the ID.
+func postBooking(ctx context.Context, client *http.Client, base, token string) (int, string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/v1/bookings", strings.NewReader("{}"))
+	if err != nil {
+		return 0, "", fmt.Errorf("build booking request: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return 0, "", err
+	}
+	defer resp.Body.Close()
+	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		return 0, "", fmt.Errorf("read the booking answer: %w", err)
+	}
+	return resp.StatusCode, resp.Header.Get("X-Request-Id"), nil
 }
 
 // sendReceipt signs the receipt for m now and posts it in the background.

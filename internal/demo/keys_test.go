@@ -102,6 +102,12 @@ func TestGenerateKeys(t *testing.T) {
 			t.Errorf("%s goes to %v, want only %s", name, owners[name], app)
 		}
 	}
+	// The booking app's credential goes to the app that accepts it and to
+	// the sync job that books with it.
+	slices.Sort(owners[envDemoBookingToken])
+	if want := []string{"nightwatch-demo", "nightwatch-demo-sync"}; !slices.Equal(owners[envDemoBookingToken], want) {
+		t.Errorf("%s goes to %v, want %v", envDemoBookingToken, owners[envDemoBookingToken], want)
+	}
 
 	schedulerKey, err := receipt.ParsePrivateKey(byName[envSchedulerPrivateKey])
 	if err != nil {
@@ -137,7 +143,8 @@ func TestGenerateKeys(t *testing.T) {
 	if err != nil || len(grant) != 32 {
 		t.Errorf("grant key is not base64 of 32 bytes: %v", err)
 	}
-	for _, name := range []string{envAccessAuditToken, envEvidenceDemoAppToken, envEvidenceSchedulerToken, envEvidenceWatchmanToken, envDemoIntegrationToken, envOperatorToken} {
+	for _, name := range []string{envAccessAuditToken, envEvidenceDemoAppToken, envEvidenceSchedulerToken, envEvidenceWatchmanToken, envDemoIntegrationToken,
+		envDemoBookingToken, envOperatorToken} {
 		if b, err := base64.RawURLEncoding.DecodeString(byName[name]); err != nil || len(b) != 32 {
 			t.Errorf("%s is not a 256-bit token: %v", name, err)
 		}
@@ -163,8 +170,8 @@ func TestGenerateKeysForOneApp(t *testing.T) {
 		t.Error("the output has no warning against importing it into one app")
 	}
 	k := parseKeys(t, out)
-	if len(k.apps) != 1 || len(k.apps["nightwatch-demo"]) != 3 {
-		t.Errorf("blocks = %v, want only nightwatch-demo with 3 secrets", k.apps)
+	if len(k.apps) != 1 || len(k.apps["nightwatch-demo"]) != 4 {
+		t.Errorf("blocks = %v, want only nightwatch-demo with 4 secrets", k.apps)
 	}
 	if len(k.config) != 0 {
 		t.Errorf("config values %v printed for an app that does not use them", k.config)

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,6 +20,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/actionsig"
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/feed/natstest"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
@@ -57,10 +59,12 @@ func (f *fakeResponder) calls() []actionsig.Envelope {
 }
 
 // containmentHarness opens the demo spike with containment on and a fake
-// responder that accepts every revoke.
-func containmentHarness(t *testing.T) (*harness, *fakeResponder) {
+// responder that accepts every revoke. adjust changes the config after
+// that.
+func containmentHarness(t *testing.T, adjust ...func(*config.Config)) (*harness, *fakeResponder) {
 	t.Helper()
-	h := newHarness(t, alwaysAccept, func(c *config.Config) { c.Containment = containmentConfig(containmentFeed) })
+	h := newHarness(t, alwaysAccept, append([]func(*config.Config){func(c *config.Config) { c.Containment = containmentConfig(containmentFeed) }},
+		adjust...)...)
 	f := &fakeResponder{}
 	h.w.responder = f
 	h.openSpike()
@@ -282,6 +286,102 @@ func TestContainmentEndToEnd(t *testing.T) {
 	if got := containmentRows(h.record(42)); !slices.Equal(got, []string{"watchman containment.proposed", "sara containment.approved",
 		"watchman containment.executed"}) {
 		t.Errorf("audit = %v", got)
+	}
+}
+
+// demoLine returns base, a line of the demo app's log, with the fields of
+// set replaced and its completion time at at.
+func demoLine(t *testing.T, base []byte, at time.Time, set map[string]any) []byte {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal(base, &m); err != nil {
+		t.Fatal(err)
+	}
+	maps.Copy(m, set)
+	m["time"] = at.Format(time.RFC3339Nano)
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// The booking app keeps booking after the revoke of the analytics key. Its
+// lines reach Watchman through the paired feed, so the effect counts them
+// as another key that still succeeds, beside the refused read. A pairing
+// without the booking route leaves them out, and the effect sees no other
+// key.
+func TestContainmentEffectCountsTheBookings(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		routes []string
+		// stored counts the stored bookings, and othersOK those after the
+		// grace.
+		stored, othersOK int64
+		others           string
+	}{
+		{"booking route paired", []string{"/v1/records", "/v1/bookings"}, 3, 2, "Other keys: 2 requests succeeded."},
+		{"booking route left out", []string{"/v1/records"}, 0, 0, "No request by another key since then."},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			m, lines := demoMapping(t)
+			if m.Fields.CredentialRef != "credential_ref" {
+				t.Fatalf("the demo mapping reads the credential from %q", m.Fields.CredentialRef)
+			}
+			// Containment needs the owner to trust the credential field.
+			m.TrustedFields = []string{m.Fields.CredentialRef}
+			srv := natstest.NewServer(t, flyOrg, feedPassword)
+			paired := pairedFeed(demoApp, srv.URL(), m, tt.routes)
+			h, _ := containmentHarness(t, withFeed(paired), func(c *config.Config) { c.Containment = containmentConfig(demoApp) })
+			f := startLiveFeed(t, srv, h.store, paired)
+			h.reportCase(*modelReport(), cases.Verified, "")
+			h.w.runContainment(ctx)
+			if status, body := h.approve("cred-17"); status != http.StatusOK {
+				t.Fatalf("approve = %d %s", status, body)
+			}
+			h.clock.Advance(time.Second)
+			h.w.runContainment(ctx)
+			c := h.containmentCard()
+			if c.State != ContainmentDone || c.Effect.Since == nil {
+				t.Fatalf("card after the revoke = %+v", c)
+			}
+			since := *c.Effect.Since
+
+			read := demoSuccess(t, lines)
+			booking := func(at time.Time, ref string) []byte {
+				return demoLine(t, read, at, map[string]any{"method": "POST", "route": "/v1/bookings", "credential_ref": "cred-23",
+					"records": 0, "request_ref": ref})
+			}
+			for _, line := range [][]byte{
+				booking(since.Add(-time.Second), "booking-before-grace"),
+				demoLine(t, read, since.Add(time.Second), map[string]any{"status": 401, "outcome": "denied", "records": 0,
+					"request_ref": "sync-after-revoke-01"}),
+				booking(since.Add(30*time.Second), "booking-after-grace-1"),
+				booking(since.Add(90*time.Second), "booking-after-grace-2"),
+			} {
+				f.send(t, line)
+			}
+			eventuallyTrue(t, "the feed reads every line", func() bool {
+				st := liveStatus(t, h.store, demoApp)
+				return st.Stored+st.Excluded == 4
+			})
+			var stored int64
+			for _, o := range storedObservations(t, h.store) {
+				if o.Operation == "POST /v1/bookings" && o.CredentialRef == "cred-23" && o.Outcome == observe.OutcomeSuccess {
+					stored++
+				}
+			}
+			if stored != tt.stored {
+				t.Errorf("the feed stored %d bookings, want %d", stored, tt.stored)
+			}
+
+			h.clock.Set(since.Add(2 * time.Minute))
+			e := h.containmentCard().Effect
+			if e.State != EffectVerified || e.Refused != 1 || e.SucceededAfter != 0 || e.OthersOK != tt.othersOK ||
+				!strings.HasSuffix(e.Text, tt.others) {
+				t.Errorf("effect = %+v, want verified with 1 refused request and %d of other keys", e, tt.othersOK)
+			}
+		})
 	}
 }
 
