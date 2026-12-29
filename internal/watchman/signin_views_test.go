@@ -10,8 +10,6 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/actionsig"
-	"github.com/DavidBachmann/nightwatch/internal/config"
-	"github.com/DavidBachmann/nightwatch/internal/feed"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
 	"github.com/DavidBachmann/nightwatch/internal/report"
@@ -333,7 +331,7 @@ func TestSignInLiveStates(t *testing.T) {
 // what the report found once it arrives, and with the effect of the
 // invalidation.
 func TestSignInListAndThread(t *testing.T) {
-	decision := "NW-42/decision decision Unusual sign-in failures. 2844 failed sign-ins in one minute. Usually 1. " +
+	decision := "NW-42/decision decision Unusual sign-in failures. 2,844 failed sign-ins in one minute. Usually 1. " +
 		"I paged at once, because no signed job receipt can explain a failed sign-in."
 	recommend := " I recommend reviewing the invalidation of the session and contacting the owner of its account."
 	for _, tc := range []struct {
@@ -368,86 +366,5 @@ func TestSignInListAndThread(t *testing.T) {
 			}
 			requireNoCredentialWords(t, "case list row", row)
 		})
-	}
-}
-
-// With a feed that names a sign-in operation, the protection page has a
-// row for failed sign-ins: what it watches, how its baseline stands and
-// its last case. With containment that lists sessions, a response row
-// for invalidating a session follows the revoke.
-func TestSignInProtectionRows(t *testing.T) {
-	s := signInViewCase(t, signInVerified)
-	r, _ := s.protectionJSON()
-	p := findProtection(t, r, "sign_in_failures")
-	if p.Intent != IntentPage || p.Evidence != EvidenceSufficient || !p.CanPage || p.LastCase == nil || p.LastCase.CaseID != "NW-42" ||
-		p.LastCase.Title != "Possible account takeover after a sign-in surge" ||
-		p.Question != "Do failed sign-ins on POST /auth/login surge?" ||
-		!strings.Contains(p.Reason, "compares the failed sign-ins of each window with 7 ordinary earlier windows") || p.LastEvaluated == nil {
-		t.Errorf("sign-in row = %+v", p)
-	}
-	inv := findProtection(t, r, "invalidate_session")
-	if inv.Intent != IntentObserve || inv.Evidence != EvidenceSufficient || inv.CanPage ||
-		!strings.Contains(inv.Reason, "paired feed of Demo analytics API") {
-		t.Errorf("invalidate row = %+v", inv)
-	}
-	var ids []string
-	for _, sec := range r.Sections {
-		for _, p := range sec.Protections {
-			ids = append(ids, sec.ID+" "+p.ID)
-		}
-	}
-	requireInOrder(t, "rows", strings.Join(ids, "\n"), "access worker_access", "access sign_in_failures", "response revoke_key",
-		"response invalidate_session")
-	_, cookie := s.signIn("")
-	_, page := s.sessionPage("/protection", cookie)
-	for _, want := range []string{`id="protection-sign_in_failures"`, `id="protection-invalidate_session"`,
-		`id="protection-sign_in_failures-last-case"><a class="ref" href="/cases/NW-42">NW-42</a>`} {
-		if !strings.Contains(page, want) {
-			t.Errorf("protection page lacks %s", want)
-		}
-	}
-	requireNoCredentialWords(t, "sign-in row", p.Name, p.Question, p.Reason, inv.Name, inv.Question, inv.Reason)
-}
-
-// Without a sign-in section the page has neither row. A rule that still
-// learns, an impaired feed and an application whose feed names no session
-// prefix need evidence.
-func TestSignInProtectionStates(t *testing.T) {
-	if _, ok := signInProtection(protectionFacts{}); ok {
-		t.Error("a sign-in row without a sign-in feed")
-	}
-	if _, ok := invalidateSessionProtection(protectionFacts{containment: config.Containment{Apps: []config.ContainmentApp{{App: "a"}}}}); ok {
-		t.Error("an invalidate row without sessions")
-	}
-	receiving := FeedCoverage{Name: "api", State: string(feed.StateReceiving)}
-	for name, tc := range map[string]struct {
-		si       protectionSignIn
-		evidence string
-		reason   string
-	}{
-		"never":    {protectionSignIn{feed: "api", operation: signInOp, coverage: receiving}, EvidenceLearning, "evaluated no window"},
-		"learning": {protectionSignIn{feed: "api", operation: signInOp, coverage: receiving, evaluated: true, learning: true, ordinary: 2}, EvidenceLearning, "2 of the 3"},
-		"impaired": {protectionSignIn{feed: "api", operation: signInOp, coverage: FeedCoverage{Name: "api", State: string(feed.StateImpaired)},
-			evaluated: true}, EvidenceDegraded, "impaired"},
-		"ready": {protectionSignIn{feed: "api", operation: signInOp, coverage: receiving, evaluated: true, ordinary: 7, median: 1, threshold: 500},
-			EvidenceSufficient, "Usually 1 failed sign-in; a case needs 500."},
-	} {
-		p, ok := signInProtection(protectionFacts{signIns: []protectionSignIn{tc.si}, route: "primary"})
-		if !ok || p.Evidence != tc.evidence || !strings.Contains(p.Reason, tc.reason) {
-			t.Errorf("%s: row = %+v", name, p)
-		}
-	}
-	apps := config.Containment{Apps: []config.ContainmentApp{{App: "demo", Name: "Demo", Feed: "api", Sessions: true}}}
-	for name, tc := range map[string]struct {
-		facts    protectionFacts
-		evidence string
-	}{
-		"no responder": {protectionFacts{containment: apps, prefixes: map[string]string{"api": "sess-"}}, EvidenceUnavailable},
-		"no prefix":    {protectionFacts{containment: apps, responder: true}, EvidenceDegraded},
-		"ready":        {protectionFacts{containment: apps, responder: true, prefixes: map[string]string{"api": "sess-"}}, EvidenceSufficient},
-	} {
-		if p, ok := invalidateSessionProtection(tc.facts); !ok || p.Evidence != tc.evidence {
-			t.Errorf("%s: row = %+v", name, p)
-		}
 	}
 }

@@ -251,6 +251,6 @@ func countsSymptom(check cases.SchedulerCheck) string {
 	if check.Status != statusOK {
 		return failed + " Watchman's receipt check got no answer. Human review needed."
 	}
-	return fmt.Sprintf("%s Watchman's receipt check: signed job receipts account for %d of %d case requests. Human review needed.",
-		failed, check.Signed, check.Requests)
+	return fmt.Sprintf("%s Watchman's receipt check: signed job receipts account for %s of %s case requests. Human review needed.",
+		failed, thousands(check.Signed), thousands(check.Requests))
 }

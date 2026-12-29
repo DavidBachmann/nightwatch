@@ -740,7 +740,7 @@ func containmentSteps(c cases.Containment, v *ContainmentView) []ContainmentStep
 	case noFeed:
 		step("others", StepPending, words.others, "Not counted: Watchman reads no paired feed of this application.", nil)
 	case e.OthersOK > 0:
-		step("others", StepDone, fmt.Sprintf("%s: %d succeeded", words.others, e.OthersOK),
+		step("others", StepDone, fmt.Sprintf("%s: %s succeeded", words.others, cases.Thousands(e.OthersOK)),
 			fmt.Sprintf("Requests of %s still succeed: %s since %s UTC.", strings.ToLower(words.others), countOf(int(e.OthersOK), "request"),
 				clockSecond(*e.Since)), nil)
 	default:

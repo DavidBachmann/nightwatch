@@ -336,10 +336,20 @@ func TestSessionContainmentLifecycle(t *testing.T) {
 	if err != nil || !found || claimed.Kind != actionsig.KindInvalidateSession || claimed.CredentialRef != sessionRef {
 		t.Fatalf("claim = %+v, %v, %v", claimed, found, err)
 	}
+	if _, found, err := s.LastContainment(ctx, actionsig.KindInvalidateSession); err != nil || found {
+		t.Errorf("LastContainment while it runs = %v, %v; want none", found, err)
+	}
 	invalidated := at.Add(3 * time.Second)
 	if _, err := s.FinishContainment(ctx, id, approvalID, ContainmentResult{Result: ContainmentAccepted, AppStatus: 200,
 		Outcome: actionsig.OutcomeInvalidated, RevokedAt: invalidated, Attempts: 1}, at.Add(4*time.Second)); err != nil {
 		t.Fatal(err)
+	}
+	if last, found, err := s.LastContainment(ctx, actionsig.KindInvalidateSession); err != nil || !found || last.IncidentID != id ||
+		last.State != ContainmentDone || !last.FinishedAt.Equal(at.Add(4*time.Second)) {
+		t.Errorf("LastContainment = %+v, %v, %v; want the finished invalidation", last, found, err)
+	}
+	if _, found, err := s.LastContainment(ctx, actionsig.KindRevokeCredential); err != nil || found {
+		t.Errorf("LastContainment of a revoke = %v, %v; want none", found, err)
 	}
 	rec, err = s.CaseRecord(ctx, id)
 	if err != nil {

@@ -6,8 +6,8 @@
 <p class="page-sub">What Nightwatch does for this app, and what it could miss. <span class="prot-legend">Intent is what each protection is set to do. Evidence is whether its inputs support it.</span></p>
 </div>
 </header>
-<p id="protection-summary" class="prot-summary" data-active="{{.Summary.Active}}" data-observing="{{.Summary.Observing}}" data-needs-evidence="{{.Summary.NeedsEvidence}}">{{range $i, $c := .Counts}}{{if $i}} <span class="prot-sep">-</span> {{end}}<span id="{{.ID}}" class="prot-count"><span class="prot-count-n">{{.Value}}</span> {{.Label}}</span>{{end}}</p>
-<div class="prot-columns">
+<p id="protection-summary" class="prot-summary" data-active="{{.Summary.Active}}" data-observing="{{.Summary.Observing}}" data-needs-evidence="{{.Summary.NeedsEvidence}}">{{range $i, $c := .Counts}}{{if $i}} <span class="prot-sep">-</span> {{end}}<span id="{{.ID}}" class="prot-count"><span class="prot-count-n">{{count .Value}}</span> {{.Label}}</span>{{end}}</p>
+{{with .Stages}}{{template "protection-stages" .}}{{end}}<div class="prot-columns">
 {{range .Columns}}<div class="prot-column">
 {{range .}}{{template "protection-section" .}}{{end}}</div>
 {{end}}</div>
@@ -23,6 +23,17 @@
 {{end}}</section>
 {{end}}
 
+{{define "protection-stages"}}<section id="section-{{.ID}}" class="prot-section prot-stages" aria-labelledby="section-{{.ID}}-title">
+<div class="stages-head">
+<h2 id="section-{{.ID}}-title" class="prot-title">{{.Title}} <span class="count-badge data">{{len .Rows}}</span></h2>
+<p id="stages-summary" class="stages-summary">{{.Summary}} Each stage needs the ones before it.</p>
+</div>
+<div class="prot-list">
+<div class="stage-cols" aria-hidden="true"><span>Stage and what you connect</span><span>State</span><span>Missing</span><span>Next step</span><span>Last checked</span></div>
+{{range .Rows}}{{template "protection-stage" .}}{{end}}</div>
+</section>
+{{end}}
+
 {{define "protection-row"}}<details id="protection-{{.ID}}" class="prot" data-protection-id="{{.ID}}" data-intent="{{.Intent}}" data-evidence="{{.Evidence}}">
 <summary class="prot-row">
 <span class="prot-main"><span class="row-icon tone-{{.EvidencePill.Tone}}">{{icon .Icon}}</span><span class="prot-text"><span class="prot-name">{{.Name}}</span><span class="prot-question">{{.Question}}</span></span></span>
@@ -31,23 +42,39 @@
 <span class="prot-cell prot-time data">{{.Evaluated}}</span>
 <span class="prot-chevron">{{icon "chevron"}}</span>
 </summary>
-<div class="prot-body">
+{{template "protection-body" .}}</details>
+{{end}}
+
+{{define "protection-stage"}}<details id="protection-{{.ID}}" class="prot prot-stage" data-protection-id="{{.ID}}" data-intent="{{.Intent}}" data-evidence="{{.Evidence}}" data-stage="{{.Stage.Step}}" data-stage-state="{{.Stage.State}}" data-next="{{.Next}}">
+<summary class="stage-row">
+<span class="stage-main"><span class="stage-step data" aria-hidden="true">{{.Stage.Step}}</span><span class="prot-text"><span class="prot-name">{{.Name}}{{if .Next}}<span class="stage-next-tag">Next</span>{{end}}</span><span class="stage-connects">{{.Stage.Connects}}</span></span></span>
+<span class="stage-cell"><span id="protection-{{.ID}}-state" class="pill tone-{{.StagePill.Tone}}">{{icon .StagePill.Icon}}<span><span class="visually-hidden">State: </span>{{.StagePill.Label}}</span></span></span>
+<span class="stage-cell stage-text"><span class="stage-label">Missing</span><span id="protection-{{.ID}}-missing">{{.MissingText}}</span></span>
+<span class="stage-cell stage-text"><span class="stage-label">Next step</span><span id="protection-{{.ID}}-next" class="stage-next">{{.NextText}}</span></span>
+<span class="stage-cell stage-time"><span class="stage-label">Last checked</span><span id="protection-{{.ID}}-checked" class="data">{{.Evaluated}}</span></span>
+<span class="prot-chevron">{{icon "chevron"}}</span>
+</summary>
+{{template "protection-body" .}}</details>
+{{end}}
+
+{{define "protection-body"}}<div class="prot-body">
 <div class="prot-detail">
 <p class="prot-reason">{{.Reason}}</p>
 <h3 class="prot-label">Evidence it uses</h3>
-<ul class="prot-inputs">
+{{if .InputViews}}<ul class="prot-inputs">
 {{range .InputViews}}<li class="prot-input" data-state="{{.State}}">{{icon .Icon}}<span><span class="prot-input-name">{{.Name}}</span><span class="visually-hidden">: {{.State}}.</span> {{.Text}}</span></li>
 {{end}}</ul>
-{{with .StillWorks}}<h3 class="prot-label">Without the missing part</h3>
+{{else}}<p class="prot-still">None is connected yet.</p>
+{{end}}{{with .StillWorks}}<h3 class="prot-label">Without the missing part</h3>
 <p class="prot-still">{{.}}</p>
 {{end}}</div>
 <dl class="prot-facts">
 <div class="prot-fact"><dt>Question</dt><dd>{{.Question}}</dd></div>
 <div class="prot-fact"><dt>Can page</dt><dd>{{.Pages}}</dd></div>
-<div class="prot-fact"><dt>Last evaluated</dt><dd class="data">{{.Evaluated}}</dd></div>
+<div class="prot-fact"><dt>{{.TimeLabel}}</dt><dd class="data">{{.Evaluated}}</dd></div>
 {{with .LastCase}}<div class="prot-fact"><dt>Last case</dt><dd id="protection-{{$.ID}}-last-case"><a class="ref" href="/cases/{{.CaseID}}">{{.CaseID}}</a>, opened <span class="data">{{shortTime .OpenedAt}}</span>: {{.Title}}</dd></div>
+{{end}}{{with .LastAction}}<div class="prot-fact"><dt>Last invalidation</dt><dd id="protection-{{$.ID}}-last-action" data-state="{{.State}}"><a class="ref" href="/cases/{{.CaseID}}">{{.CaseID}}</a>, ended <span class="data">{{shortTime .FinishedAt}}</span>. {{.Text}}</dd></div>
 {{end}}<div class="prot-fact"><dt>Improves with</dt><dd>{{range .ImprovesWith}}<p>{{.}}</p>{{else}}<p>Nothing it needs is missing.</p>{{end}}</dd></div>
 </dl>
 </div>
-</details>
 {{end}}

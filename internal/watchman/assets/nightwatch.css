@@ -304,6 +304,17 @@ pre {
 .story-assessment { margin: 0; }
 .story-assessment .pill { height: 30px; padding: 0 12px; font-size: 16px; font-weight: 500; }
 .story-limit { margin: 10px 0 22px; font-size: 14px; color: var(--text-muted); }
+.story-watchman { margin: 0 0 22px; }
+
+/* Watchman found: its own unknowns and the session coverage of a sign-in
+   case, beside the assessment. Each line carries the gap icon, and a
+   small line says that no model wrote them. */
+
+.watchman-found { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--rule); }
+.watchman-found li { display: flex; gap: 8px; padding: 7px 0; font-size: 14px; line-height: 1.45; border-bottom: 1px solid var(--rule); }
+.watchman-found .icon { flex: none; margin-top: 3px; color: var(--gap); }
+.watchman-words { margin: 6px 0 0; font-size: 12px; color: var(--text-muted); }
+.handoff-watchman { margin-top: 14px; }
 .story-next { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.45; }
 
 @media (max-width: 1100px) {
@@ -1465,6 +1476,63 @@ body.page-live { height: 100vh; overflow: hidden; }
 
 @media (max-width: 720px) {
   .prot-body { grid-template-columns: minmax(0, 1fr); gap: 8px; padding-left: 12px; }
+}
+
+/* Sign-in stages: one row per stage, across the page above the other
+   sections, in the order that an operator connects them. Every row keeps
+   the same columns in every state. The number of a working stage turns
+   green, and the next stage to enable carries a tag. */
+
+.prot-stages { margin-bottom: 40px; }
+.stages-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; margin-bottom: 10px; }
+.stages-head .prot-title { margin: 0; }
+.stages-summary { margin: 0; font-size: 14px; color: var(--text-muted); }
+.stage-cols, .stage-row {
+  display: grid; grid-template-columns: minmax(0, 1.2fr) 172px minmax(0, 1.4fr) minmax(0, 1.4fr) 128px 20px; gap: 24px; padding: 0 12px;
+}
+.stage-cols {
+  height: 38px; align-items: center; border-bottom: 1px solid var(--rule);
+  font-family: var(--font-data); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text);
+}
+.stage-row { align-items: start; min-height: 84px; padding-top: 16px; padding-bottom: 16px; cursor: pointer; list-style: none; }
+.stage-row::-webkit-details-marker { display: none; }
+.stage-row:hover, .prot-stage[open] > .stage-row { background: var(--surface-side); }
+.stage-main { display: flex; align-items: flex-start; gap: 14px; min-width: 0; }
+.stage-step {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin-top: -2px;
+  font-size: 13px; color: var(--text-muted); background: var(--surface); border: 1px solid var(--rule-strong); border-radius: 50%;
+}
+.prot-stage[data-stage-state="works"] .stage-step { color: var(--healthy-text); background: var(--healthy-tint); border-color: var(--healthy); }
+.prot-stage[data-next="true"] .stage-step { color: var(--text); border-color: var(--text); }
+.stage-row .prot-name { white-space: normal; }
+.stage-connects { margin-top: 3px; font-size: 14px; line-height: 1.45; color: var(--text-muted); }
+.stage-next-tag {
+  margin-left: 8px; padding: 0 6px; font-family: var(--font-data); font-size: 11px; font-weight: 400; line-height: 18px;
+  letter-spacing: 0.06em; text-transform: uppercase; color: var(--text); background: var(--surface-chip); vertical-align: 1px;
+}
+.stage-cell { min-width: 0; }
+.stage-text { font-size: 14px; line-height: 1.45; }
+.prot-stage[data-stage-state="works"] .stage-text { color: var(--text-muted); }
+.stage-next { font-weight: 500; }
+.prot-stage[data-stage-state="works"] .stage-next { font-weight: 400; }
+.stage-time { padding-top: 1px; font-size: 13px; color: var(--text-muted); white-space: nowrap; }
+.stage-row .prot-chevron { padding-top: 3px; }
+.stage-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.prot-stage .prot-body { padding-left: 54px; }
+
+@media (min-width: 1500px) {
+  .prot-stage .prot-body { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: 32px; }
+}
+
+@media (max-width: 1100px) {
+  .stage-cols { display: none; }
+  .stage-row { grid-template-columns: minmax(0, 1fr) auto 20px; gap: 10px 16px; }
+  .stage-row .prot-chevron { grid-column: 3; grid-row: 1; }
+  .stage-text, .stage-time { grid-column: 1 / -1; padding-left: 42px; }
+  .stage-label {
+    position: static; display: block; width: auto; height: auto; overflow: visible; clip-path: none;
+    font-family: var(--font-data); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted);
+  }
 }
 
 /* A short window, such as a quarter of a 1080p screen, keeps the header

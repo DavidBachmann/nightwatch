@@ -122,21 +122,23 @@ func surgeStep(inc cases.Incident, lc *LiveCase) LiveStep {
 	if inc.Fingerprint.Signal == detect.BaselineSignInFailures {
 		s.Label = "Sign-in failures"
 		usual := "the usual count was not known"
-		short := fmt.Sprintf("%d failed", lc.Observed)
+		short := thousands(lc.Observed) + " failed"
 		if lc.Usual != nil {
-			usual, short = fmt.Sprintf("usually %d", *lc.Usual), fmt.Sprintf("%d, usual %d", lc.Observed, *lc.Usual)
+			usual, short = "usually "+thousands(*lc.Usual), thousands(lc.Observed)+", usual "+thousands(*lc.Usual)
 		}
-		s.Text = fmt.Sprintf("%d failed sign-ins in %s, %s. A case needs %d.", lc.Observed, win, usual, threshold)
+		s.Text = fmt.Sprintf("%s failed sign-ins in %s, %s. A case needs %s.", thousands(lc.Observed), win, usual, cases.Thousands(threshold))
 		s.Short = short
 		return s
 	}
 	if lc.Usual == nil {
-		s.Text = fmt.Sprintf("%d successful in %s. The baseline was still learning, so a surge needs %d.", lc.Observed, win, threshold)
-		s.Short = fmt.Sprintf("%d successful", lc.Observed)
+		s.Text = fmt.Sprintf("%s successful in %s. The baseline was still learning, so a surge needs %s.", thousands(lc.Observed), win,
+			cases.Thousands(threshold))
+		s.Short = thousands(lc.Observed) + " successful"
 		return s
 	}
-	s.Text = fmt.Sprintf("%d successful in %s, usually %d. A surge needs %d.", lc.Observed, win, *lc.Usual, threshold)
-	s.Short = fmt.Sprintf("%d, usual %d", lc.Observed, *lc.Usual)
+	s.Text = fmt.Sprintf("%s successful in %s, usually %s. A surge needs %s.", thousands(lc.Observed), win, thousands(*lc.Usual),
+		cases.Thousands(threshold))
+	s.Short = thousands(lc.Observed) + ", usual " + thousands(*lc.Usual)
 	return s
 }
 
@@ -307,11 +309,11 @@ func checkStep(c *LiveCheck, li LiveInvestigator) LiveStep {
 	s.State, s.Tone = LiveStepDone, toneExplained
 	s.Short = "all explained"
 	if c.Unexplained > 0 {
-		s.Tone, s.Short = toneUnexplained, fmt.Sprintf("%d unexplained", c.Unexplained)
+		s.Tone, s.Short = toneUnexplained, thousands(c.Unexplained)+" unexplained"
 	}
 	s.Text = matchedText(c.Matched) + " " + unexplainedText(c.Unexplained)
 	if c.Unchecked > 0 {
-		s.Text += fmt.Sprintf(" Watchman could not check %d of them by request ID.", c.Unchecked)
+		s.Text += fmt.Sprintf(" Watchman could not check %s of them by request ID.", thousands(c.Unchecked))
 	}
 	// The check at detection runs first. The fixed rule checks again once
 	// the investigation ends, until the deadline.

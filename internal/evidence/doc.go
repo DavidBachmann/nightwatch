@@ -99,6 +99,9 @@
 // token or grant, a rejected batch or signature, a call for a case with no
 // signal) are counted in memory and written as one summary row per route,
 // code and caller each minute, so a caller cannot flood the audit table.
+// The health reads, GET /v1/health and GET /v1/session-source, hold no
+// case data and write no audit row. The second one names no session,
+// account or record of the source.
 //
 // The audit and evidence tables are append-only; triggers reject updates and
 // deletes. Retention therefore means exporting the database file and

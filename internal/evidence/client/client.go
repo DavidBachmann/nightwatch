@@ -372,6 +372,41 @@ func (c *Client) Evidence(ctx context.Context, caseID string) ([]OperatorEvidenc
 	return out.Evidence, nil
 }
 
+// SessionSource is the health of the session source that the evidence
+// config binds to the sessions of a service in an environment. Bound is
+// false when no source is bound. Delivery is current, behind or silent:
+// whether the newest delivery mark is recent, old, or missing.
+// InterruptedAt is the start of the newest delivery run when the source
+// sent an earlier one. Requests counts the newest session requests of the
+// source, up to 1,000, and WithRecordRefs those that listed their
+// records. It names no session, account or record.
+type SessionSource struct {
+	Service          string     `json:"service"`
+	Environment      string     `json:"environment"`
+	Bound            bool       `json:"bound"`
+	Source           string     `json:"source"`
+	Delivery         string     `json:"delivery"`
+	DeliveredThrough *time.Time `json:"delivered_through"`
+	MarkReceivedAt   *time.Time `json:"mark_received_at"`
+	RunFrom          *time.Time `json:"run_from"`
+	InterruptedAt    *time.Time `json:"interrupted_at"`
+	Requests         int        `json:"requests"`
+	WithRecordRefs   int        `json:"requests_with_record_refs"`
+	LatestRequestAt  *time.Time `json:"latest_request_at"`
+	CheckedAt        time.Time  `json:"checked_at"`
+}
+
+// SessionSource returns the health of the session source of a service in
+// an environment.
+func (c *Client) SessionSource(ctx context.Context, service, environment string) (SessionSource, error) {
+	q := url.Values{"service": {service}, "environment": {environment}}
+	var out SessionSource
+	if err := c.call(ctx, http.MethodGet, "/v1/session-source?"+q.Encode(), nil, &out); err != nil {
+		return SessionSource{}, err
+	}
+	return out, nil
+}
+
 // call sends a request to an ingest or operator route and decodes a 200
 // answer into dst. Other statuses become a *StatusError with the service's
 // error code; its message is dropped, because it may quote the request.

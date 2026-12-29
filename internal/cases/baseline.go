@@ -1007,24 +1007,24 @@ func signInSymptom(b BaselineBreak, window time.Duration) string {
 	if b.SignIns != nil {
 		succeeded = b.SignIns.Successful
 	}
-	sentence := fmt.Sprintf("%s sign-ins succeeded.", thousands(succeeded))
+	sentence := fmt.Sprintf("%s sign-ins succeeded.", Thousands(succeeded))
 	switch succeeded {
 	case 0:
 		sentence = "No sign-in succeeded."
 	case 1:
 		sentence = "1 sign-in succeeded."
 	}
-	rest := fmt.Sprintf(" rose to %s in %s. Usually %s. %s An investigation runs.", thousands(int64(b.Observed)),
-		spanWords(window), thousands(int64(b.Expected)), sentence)
+	rest := fmt.Sprintf(" rose to %s in %s. Usually %s. %s An investigation runs.", Thousands(int64(b.Observed)),
+		spanWords(window), Thousands(int64(b.Expected)), sentence)
 	if text := "Failed sign-ins on " + b.Operation + rest; utf8.RuneCountInString(text) <= maxSymptomRunes {
 		return text
 	}
 	return "Failed sign-ins" + rest
 }
 
-// thousands writes a count with a comma between groups of three digits,
-// such as 2,844.
-func thousands(n int64) string {
+// Thousands writes a count with a comma between groups of three digits,
+// such as 2,844. Every page and message text uses it for counts.
+func Thousands(n int64) string {
 	s := strconv.FormatInt(n, 10)
 	for i := len(s) - 3; i > 0 && s[i-1] != '-'; i -= 3 {
 		s = s[:i] + "," + s[i:]

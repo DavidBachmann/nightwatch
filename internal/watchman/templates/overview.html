@@ -35,7 +35,7 @@
 <p class="followed-op data">{{.Operation}}</p></div>
 <a id="open-live" class="button" href="/live">{{icon "live"}}<span>Live view</span></a>
 </div>
-<div class="followed-count"><span class="followed-big data">{{.Window.Requests}}</span><span class="followed-text"><span>{{.Window.Label}}</span><span>{{.Window.SuccessText}}</span></span></div>
+<div class="followed-count"><span class="followed-big data">{{count .Window.Requests}}</span><span class="followed-text"><span>{{.Window.Label}}</span><span>{{.Window.SuccessText}}</span></span></div>
 {{with .Chart}}<div class="chart mini"><svg id="followed-chart" viewBox="0 0 {{.Width}} {{.Height}}" role="img" aria-label="{{.Label}}">
 <line class="grid" x1="0" x2="{{.Width}}" y1="{{.Base}}.5" y2="{{.Base}}.5"/>
 {{range .Bars}}<text class="marker-text" x="{{.Center}}" y="14" text-anchor="middle">{{.Value}}</text>

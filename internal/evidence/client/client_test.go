@@ -229,6 +229,43 @@ func TestDefaultTransportUsesNoProxy(t *testing.T) {
 	}
 }
 
+// SessionSource escapes the service and the environment into the query,
+// sends Watchman's token and decodes the health. An error status keeps
+// only the service's error code.
+func TestSessionSourceAsksWithTheQuery(t *testing.T) {
+	var query, auth string
+	srv := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		query, auth = r.URL.RawQuery, r.Header.Get("Authorization")
+		if r.URL.Path != "/v1/session-source" || r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		io.WriteString(w, `{"service":"nw demo","environment":"prod&x","bound":true,"source":"demo-app","delivery":"current",
+			"delivered_through":"2026-12-29T20:00:00Z","requests":3,"requests_with_record_refs":2,"checked_at":"2026-12-29T20:00:30Z"}`)
+	})
+	got, err := newClient(t, srv.URL).WithToken("watchman-token").SessionSource(context.Background(), "nw demo", "prod&x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if query != "environment=prod%26x&service=nw+demo" || auth != "Bearer watchman-token" {
+		t.Errorf("query %q, auth %q", query, auth)
+	}
+	if !got.Bound || got.Source != "demo-app" || got.Delivery != "current" || got.DeliveredThrough == nil || got.Requests != 3 ||
+		got.WithRecordRefs != 2 || got.RunFrom != nil {
+		t.Errorf("health = %+v", got)
+	}
+
+	down := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		io.WriteString(w, `{"error":"storage unavailable","code":"storage_unavailable"}`)
+	})
+	var se *StatusError
+	if _, err := newClient(t, down.URL).SessionSource(context.Background(), "a", "b"); !errors.As(err, &se) ||
+		se.StatusCode != http.StatusServiceUnavailable || se.Code != "storage_unavailable" {
+		t.Errorf("error = %v, want a 503 status error", err)
+	}
+}
+
 func TestSignalPostsAndReturnsEvidenceID(t *testing.T) {
 	var got Signal
 	var path, auth string

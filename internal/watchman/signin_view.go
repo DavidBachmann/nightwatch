@@ -25,7 +25,8 @@ const (
 // started in the case window, the sessions that the investigator followed,
 // with the operations that the operator projection names, and the session
 // to review. Review is set only for a report that Watchman verified. Limit
-// is Watchman's fixed statement, never model text.
+// is Watchman's fixed statement, never model text. So are the unknowns
+// and the coverage that Watchman found itself when it checked the answer.
 type SignInView struct {
 	SessionsStarted int `json:"sessions_started"`
 	// SessionsEvidence cites the sessions_started result.
@@ -34,6 +35,50 @@ type SignInView struct {
 	ReviewSession    string              `json:"review_session"`
 	Review           *SignInReview       `json:"review,omitempty"`
 	Limit            string              `json:"limit"`
+	// SuccessfulSignIns is Watchman's count of the successful sign-ins of
+	// the case window, or nil when it could not count them.
+	SuccessfulSignIns *int `json:"successful_sign_ins"`
+	// SessionCoverage is the coverage of the sessions_started result that
+	// the report rests on, or "" without one.
+	SessionCoverage  string          `json:"session_coverage"`
+	WatchmanUnknowns []SignInUnknown `json:"watchman_unknowns"`
+}
+
+// GroupedUnknowns keeps the first of Watchman's unknowns of each code, so
+// the views stay short. Each session row of another source has its own
+// unknown, so the first one counts the others. The JSON keeps every
+// unknown.
+func (s SignInView) GroupedUnknowns() []SignInUnknown {
+	out := []SignInUnknown{}
+	more := 0
+	for _, u := range s.WatchmanUnknowns {
+		switch {
+		case !slices.ContainsFunc(out, func(o SignInUnknown) bool { return o.Code == u.Code }):
+			out = append(out, u)
+		case u.Code == unknownSessionSource:
+			more++
+		}
+	}
+	if more > 0 {
+		i := slices.IndexFunc(out, func(o SignInUnknown) bool { return o.Code == unknownSessionSource })
+		out[i].Text += fmt.Sprintf(" For the same reason, Watchman did not use %s.", countOf(more, "more evidence row"))
+	}
+	return out
+}
+
+// CoverageText says what a session coverage other than complete means, or
+// is "" for complete coverage and for a report without a sessions_started
+// result, whose gap already says so.
+func (s SignInView) CoverageText() string {
+	switch s.SessionCoverage {
+	case "", string(report.CoverageComplete):
+		return ""
+	case string(report.CoveragePartial):
+		return "Session coverage is partial: the app has not delivered every session record of the case window, " +
+			"so sessions may be missing."
+	}
+	return "Session coverage is " + s.SessionCoverage + ": no delivery mark of the app shows that it sent the session records " +
+		"of the case window."
 }
 
 // SignInSessionView is one followed session.
@@ -93,7 +138,8 @@ func orUnknown(s string) string {
 // signInSessions builds the view of a stored sign-in report.
 func signInSessions(d signInDisplay) *SignInView {
 	v := &SignInView{SessionsStarted: d.SessionsStarted.Sessions, SessionsEvidence: []string{}, Followed: []SignInSessionView{},
-		ReviewSession: d.ReviewSession, Review: d.Review, Limit: report.SignInLimit}
+		ReviewSession: d.ReviewSession, Review: d.Review, Limit: report.SignInLimit, SuccessfulSignIns: d.SuccessfulSignIns,
+		SessionCoverage: d.SessionCoverage, WatchmanUnknowns: append([]SignInUnknown{}, d.WatchmanUnknowns...)}
 	for _, id := range d.SessionsStarted.Evidence {
 		if evidenceIDPattern.MatchString(id) {
 			v.SessionsEvidence = append(v.SessionsEvidence, id)

@@ -164,8 +164,8 @@ func countedBreadth(windows [inquiry.PriorDays + 1]inquiry.CountedWindow, rule i
 // count of each window and how the surge and breadth rules saw them.
 func (c countedCase) text() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Watchman counted this window in SQL: it and its seven prior windows hold %d rows, more than "+
-		"baseline.max_rows (%d). No checked case stands behind these counts, and no caller check ran.\n\n", c.Rows, c.MaxRows)
+	fmt.Fprintf(&b, "Watchman counted this window in SQL: it and its seven prior windows hold %s rows, more than "+
+		"baseline.max_rows (%s). No checked case stands behind these counts, and no caller check ran.\n\n", thousands(c.Rows), thousands(c.MaxRows))
 	who := ""
 	switch {
 	case c.Credential != "":
@@ -173,18 +173,18 @@ func (c countedCase) text() string {
 	case c.NoCredential:
 		who = " without a credential"
 	}
-	now := c.Windows[0].Successful
+	now := cases.Thousands(c.Windows[0].Successful)
 	switch inquiry.HeadlineKind(c.Kind) {
 	case inquiry.HeadlineNewOperation:
-		fmt.Fprintf(&b, "%d successful requests for %s, which no observed prior window shows.\n", now, c.Operation)
+		fmt.Fprintf(&b, "%s successful requests for %s, which no observed prior window shows.\n", now, c.Operation)
 	case inquiry.HeadlineVolumeSurge:
-		fmt.Fprintf(&b, "%d successful requests for %s%s, at or above the surge threshold of %d.\n", now, c.Operation, who,
-			c.Surge.Threshold)
+		fmt.Fprintf(&b, "%s successful requests for %s%s, at or above the surge threshold of %s.\n", now, c.Operation, who,
+			cases.Thousands(c.Surge.Threshold))
 	case inquiry.HeadlineBreadthChange:
-		fmt.Fprintf(&b, "%d successful requests for %s%s read %d distinct records, at or above the breadth threshold of %d.\n",
-			now, c.Operation, who, *c.Breadth[0].Windows[0].Records, *c.Breadth[0].Threshold)
+		fmt.Fprintf(&b, "%s successful requests for %s%s read %s distinct records, at or above the breadth threshold of %s.\n",
+			now, c.Operation, who, cases.Thousands(*c.Breadth[0].Windows[0].Records), cases.Thousands(*c.Breadth[0].Threshold))
 	default:
-		fmt.Fprintf(&b, "%d successful requests for %s%s, which the observed prior windows do not show on this operation.\n",
+		fmt.Fprintf(&b, "%s successful requests for %s%s, which the observed prior windows do not show on this operation.\n",
 			now, c.Operation, who)
 	}
 	b.WriteString("\n")
@@ -195,22 +195,23 @@ func (c countedCase) text() string {
 			fmt.Fprintf(&b, "  %s  %-7s  not observed\n", w.From.UTC().Format("2006-01-02 15:04"), label)
 			continue
 		case w.Partial:
-			fmt.Fprintf(&b, "  %s  %-7s  %d, partly observed", w.From.UTC().Format("2006-01-02 15:04"), label, w.Successful)
+			fmt.Fprintf(&b, "  %s  %-7s  %s, partly observed", w.From.UTC().Format("2006-01-02 15:04"), label, cases.Thousands(w.Successful))
 		default:
-			fmt.Fprintf(&b, "  %s  %-7s  %d", w.From.UTC().Format("2006-01-02 15:04"), label, w.Successful)
+			fmt.Fprintf(&b, "  %s  %-7s  %s", w.From.UTC().Format("2006-01-02 15:04"), label, cases.Thousands(w.Successful))
 		}
 		if w.Exceptions > 0 {
-			fmt.Fprintf(&b, ", %d exception", w.Exceptions)
+			fmt.Fprintf(&b, ", %s exception", cases.Thousands(w.Exceptions))
 		}
 		b.WriteString("\n")
 	}
 	if s := c.Surge; s != nil {
 		if s.Median != nil {
-			fmt.Fprintf(&b, "\n%d prior windows are ordinary, and their median is %d. The surge threshold is %d times the median "+
-				"and at least %d, so it is %d.\n", s.Ordinary, *s.Median, s.Factor, s.Floor, s.Threshold)
+			fmt.Fprintf(&b, "\n%d prior windows are ordinary, and their median is %s. The surge threshold is %d times the median "+
+				"and at least %s, so it is %s.\n", s.Ordinary, cases.Thousands(*s.Median), s.Factor, cases.Thousands(s.Floor),
+				cases.Thousands(s.Threshold))
 		} else {
 			fmt.Fprintf(&b, "\nOnly %d prior windows are ordinary, so the baseline is still learning, and the surge threshold is "+
-				"the floor alone, %d.\n", s.Ordinary, s.Threshold)
+				"the floor alone, %s.\n", s.Ordinary, cases.Thousands(s.Threshold))
 		}
 	}
 	for _, r := range c.Breadth {
@@ -238,17 +239,17 @@ func (c countedCase) breadthText(b *strings.Builder, r *countedBreadthRow) {
 			fmt.Fprintf(b, "  %s  %-7s  not observed\n", at, windowLabel(w.K))
 			continue
 		case w.Records == nil:
-			fmt.Fprintf(b, "  %s  %-7s  unknown: %d without record refs", at, windowLabel(w.K), w.WithoutRefs)
+			fmt.Fprintf(b, "  %s  %-7s  unknown: %s without record refs", at, windowLabel(w.K), cases.Thousands(w.WithoutRefs))
 		default:
-			fmt.Fprintf(b, "  %s  %-7s  %d distinct records", at, windowLabel(w.K), *w.Records)
+			fmt.Fprintf(b, "  %s  %-7s  %s distinct records", at, windowLabel(w.K), cases.Thousands(*w.Records))
 		}
 		if w.Exceptions > 0 && w.K > 0 {
-			fmt.Fprintf(b, ", %d exception", w.Exceptions)
+			fmt.Fprintf(b, ", %s exception", cases.Thousands(w.Exceptions))
 		}
 		b.WriteString("\n")
 	}
 	if r.Median == nil {
-		lack := fmt.Sprintf("%d successful requests in the window and the ordinary prior windows carry", r.WithoutRefs)
+		lack := fmt.Sprintf("%s successful requests in the window and the ordinary prior windows carry", cases.Thousands(r.WithoutRefs))
 		if r.WithoutRefs == 1 {
 			lack = "1 successful request in the window and the ordinary prior windows carries"
 		}
@@ -256,9 +257,9 @@ func (c countedCase) breadthText(b *strings.Builder, r *countedBreadthRow) {
 			"make no breadth claim.\n", lack)
 		return
 	}
-	fmt.Fprintf(b, "\n%d prior windows are ordinary, and their median is %d distinct records. The breadth threshold is %d times "+
-		"the median and at least %d, so it is %d. Every successful request in these windows carries record refs.\n",
-		r.Ordinary, *r.Median, r.Factor, r.Floor, *r.Threshold)
+	fmt.Fprintf(b, "\n%d prior windows are ordinary, and their median is %s distinct records. The breadth threshold is %d times "+
+		"the median and at least %s, so it is %s. Every successful request in these windows carries record refs.\n",
+		r.Ordinary, cases.Thousands(*r.Median), r.Factor, cases.Thousands(r.Floor), cases.Thousands(*r.Threshold))
 	if inquiry.HeadlineKind(c.Kind) == inquiry.HeadlineVolumeSurge {
 		b.WriteString("The surge already covers these requests, so the breadth change opens no case of its own.\n")
 	}

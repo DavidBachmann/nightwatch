@@ -409,17 +409,18 @@ func TestProtectionSummary(t *testing.T) {
 			}
 		}
 	}
-	// Two rows are off: one watch, and the revoke row without containment.
-	if r.Summary != want || r.Summary.Active+r.Summary.Observing+r.Summary.NeedsEvidence != len(ids)-2 {
-		t.Errorf("summary = %+v, want %+v over %d rows with two off", r.Summary, want, len(ids))
+	// Six rows are off: the four sign-in stages that nobody set up, one
+	// watch, and the revoke row without containment.
+	if r.Summary != want || r.Summary.Active+r.Summary.Observing+r.Summary.NeedsEvidence != len(ids)-6 {
+		t.Errorf("summary = %+v, want %+v over %d rows with six off", r.Summary, want, len(ids))
 	}
-	wantIDs := []string{"credential_surge", "new_operation", "new_caller", "new_region", "worker_access", "scraping",
+	wantIDs := []string{"sign_in_failures", "sign_in_sessions", "sign_in_impact", "invalidate_session", "credential_surge", "new_operation", "new_caller", "new_region", "worker_access", "scraping",
 		"second_pattern", "caller_identity", "feed_coverage", "approved_jobs", "revoke_key", "watch_W-1", "watch_W-2"}
 	if !slices.Equal(ids, wantIDs) {
 		t.Errorf("rows = %q, want %q", ids, wantIDs)
 	}
 	// The learning baseline counts as needing evidence, never as active.
-	if p := r.Sections[0].Protections[1]; p.ID != "new_operation" || p.Evidence != EvidenceLearning {
+	if p := r.Sections[1].Protections[1]; p.ID != "new_operation" || p.Evidence != EvidenceLearning {
 		t.Errorf("new operation = %+v, want it learning", p)
 	}
 }
@@ -501,7 +502,7 @@ func TestProtectionJSON(t *testing.T) {
 			}
 		}
 	}
-	if want := []string{"access", "data", "evidence_health", "approved_work", "response", "watches"}; !slices.Equal(sectionIDs, want) {
+	if want := []string{"sign_in", "access", "data", "evidence_health", "approved_work", "response", "watches"}; !slices.Equal(sectionIDs, want) {
 		t.Errorf("sections = %q, want %q", sectionIDs, want)
 	}
 
@@ -605,8 +606,8 @@ func TestProtectionWatchBeforeAndAfterEnable(t *testing.T) {
 }
 
 var (
-	protectionRowPattern = regexp.MustCompile(`<details id="protection-[^"]+" class="prot" data-protection-id="([^"]+)" ` +
-		`data-intent="([a-z]+)" data-evidence="([a-z]+)">`)
+	protectionRowPattern = regexp.MustCompile(`<details id="protection-[^"]+" class="prot[^"]*" data-protection-id="([^"]+)" ` +
+		`data-intent="([a-z]+)" data-evidence="([a-z]+)"[^>]*>`)
 	protectionSummaryPattern = regexp.MustCompile(`<p id="protection-summary" class="prot-summary" data-active="(\d+)" ` +
 		`data-observing="(\d+)" data-needs-evidence="(\d+)">(.*?)</p>`)
 	tagPattern = regexp.MustCompile(`<[^>]+>`)

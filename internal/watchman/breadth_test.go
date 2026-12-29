@@ -576,7 +576,7 @@ func TestBaselineSurgeKeepsEveryBroadCaller(t *testing.T) {
 			"For credential cred_d on GET /v1/records, 1 successful request in the case window and the 7 ordinary prior windows carries no record refs.",
 		}},
 		{"grouped counts", 400, false, []string{
-			"1260 successful requests for GET /v1/records, at or above the surge threshold of 1240.",
+			"1,260 successful requests for GET /v1/records, at or above the surge threshold of 1,240.",
 			"The breadth rule compares the distinct records that credential cred_a on GET /v1/records read:",
 			"The breadth rule compares the distinct records that credential cred_d on GET /v1/records read:",
 			"2026-12-20 07:10  window   55 distinct records",

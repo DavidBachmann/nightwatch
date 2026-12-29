@@ -415,7 +415,7 @@ func refusedText(r *LiveRefused) string {
 	}
 	parts := make([]string, len(r.Statuses))
 	for i, s := range r.Statuses {
-		parts[i] = fmt.Sprintf("%d got %d", s.Requests, s.Status)
+		parts[i] = fmt.Sprintf("%s got %d", cases.Thousands(s.Requests), s.Status)
 	}
 	return fmt.Sprintf("%s got no 2xx answer %s: %s.", requestsText(r.Requests), where, strings.Join(parts, ", "))
 }
@@ -424,7 +424,7 @@ func requestsText(n int64) string {
 	if n == 1 {
 		return "1 request"
 	}
-	return fmt.Sprintf("%d requests", n)
+	return cases.Thousands(n) + " requests"
 }
 
 // liveOpenWindow counts the followed credential in the window that holds
@@ -519,13 +519,13 @@ func (w *Watchman) liveWindow(ctx context.Context, p baselinePairing, win inquir
 		Priors: inquiry.PriorDays, Threshold: threshold}
 	if learning {
 		base.State, base.UsualText = LiveBaselineLearning, "The usual count is not known yet."
-		base.Text = fmt.Sprintf("Baseline learning: %d of the %d ordinary earlier windows it needs. A surge needs %d.",
-			ordinary, inquiry.MinPriorWindows, threshold)
+		base.Text = fmt.Sprintf("Baseline learning: %d of the %d ordinary earlier windows it needs. A surge needs %s.",
+			ordinary, inquiry.MinPriorWindows, cases.Thousands(threshold))
 	} else {
 		base.Usual = &median
-		base.UsualText = fmt.Sprintf("Usually %d in this window.", median)
-		base.Text = fmt.Sprintf("Baseline ready: %d of %d earlier windows are ordinary. A surge needs %d.", ordinary,
-			inquiry.PriorDays, threshold)
+		base.UsualText = "Usually " + cases.Thousands(median) + " in this window."
+		base.Text = fmt.Sprintf("Baseline ready: %d of %d earlier windows are ordinary. A surge needs %s.", ordinary,
+			inquiry.PriorDays, cases.Thousands(threshold))
 	}
 	lw.Baseline = base
 	return lw, nil
@@ -548,9 +548,9 @@ func successText(requests, successful int64) string {
 	case requests == 0:
 		return "No requests yet."
 	case requests == successful:
-		return fmt.Sprintf("All %d got a 2xx answer.", requests)
+		return "All " + cases.Thousands(requests) + " got a 2xx answer."
 	}
-	return fmt.Sprintf("%d of %d got a 2xx answer.", successful, requests)
+	return fmt.Sprintf("%s of %s got a 2xx answer.", cases.Thousands(successful), cases.Thousands(requests))
 }
 
 // liveClosed counts the next window of the baseline when it has closed and
@@ -728,7 +728,7 @@ func (w *Watchman) liveCaseCounts(ctx context.Context, p baselinePairing, rec ca
 	}
 	lc.CountText = "Usually: not known, because the baseline was still learning."
 	if lc.Usual != nil {
-		lc.CountText = fmt.Sprintf("Usually %d in this window.", *lc.Usual)
+		lc.CountText = "Usually " + thousands(*lc.Usual) + " in this window."
 	}
 	return nil
 }
@@ -871,7 +871,7 @@ func liveCheck(rec cases.CaseRecord) *LiveCheck {
 	lc.Requests, lc.Matched, lc.Unexplained, lc.Unchecked = members, c.Signed, members-c.Signed, members-c.Requests
 	lc.Text = stage + ": " + matchedText(lc.Matched) + " " + unexplainedText(lc.Unexplained)
 	if lc.Unchecked > 0 {
-		lc.Text += fmt.Sprintf(" Watchman could not check %d of them by request ID.", lc.Unchecked)
+		lc.Text += fmt.Sprintf(" Watchman could not check %s of them by request ID.", thousands(lc.Unchecked))
 	}
 	return lc
 }
@@ -880,12 +880,12 @@ func matchedText(n int) string {
 	if n == 1 {
 		return "1 matches a signed scheduler receipt."
 	}
-	return fmt.Sprintf("%d match signed scheduler receipts.", n)
+	return thousands(n) + " match signed scheduler receipts."
 }
 
 func unexplainedText(n int) string {
 	if n == 1 {
 		return "1 is unexplained."
 	}
-	return fmt.Sprintf("%d are unexplained.", n)
+	return thousands(n) + " are unexplained."
 }

@@ -91,7 +91,7 @@
 <h2 id="report-title">Report</h2>
 <p class="byline" id="report-source" data-source="{{.Source}}">{{icon (sourceIcon "Investigator")}}<span>{{writtenBy .Source}}</span></p>
 <p class="summary">{{clip .Summary}}</p>
-{{if $.Access}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.Access.LinkText}}</p>{{else if $.SignIn}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.SignIn.Text}}</p>{{else}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. {{if $.JobSourceMissing}}{{approvalText}}{{else}}The report counts <span class="data">{{.Attribution.MatchedRequests}}</span> requests that matched approved jobs and <span class="data">{{.Attribution.UnmatchedRequests}}</span> that did not, with scheduler coverage <span class="data">{{.Attribution.Coverage}}</span>.{{end}}</p>{{end}}
+{{if $.Access}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.Access.LinkText}}</p>{{else if $.SignIn}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.SignIn.Text}}</p>{{else}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. {{if $.JobSourceMissing}}{{approvalText}}{{else}}The report counts <span class="data">{{count .Attribution.MatchedRequests}}</span> requests that matched approved jobs and <span class="data">{{count .Attribution.UnmatchedRequests}}</span> that did not, with scheduler coverage <span class="data">{{.Attribution.Coverage}}</span>.{{end}}</p>{{end}}
 {{if $.Confidence}}<p class="muted">Confidence: {{confidenceNote}} {{join $.ConfidenceReasons " "}}</p>
 {{end}}<h3>Observations</h3>
 <ul class="observations">
@@ -118,7 +118,7 @@
 <dl class="facts">
 <div class="fact"><dt>Break</dt><dd>{{breakText .}}</dd></div>
 <div class="fact"><dt>Windows</dt><dd>{{breakWindows .}}</dd></div>
-<div class="fact"><dt>Members</dt><dd class="data">{{.Members}}</dd></div>
+<div class="fact"><dt>Members</dt><dd class="data">{{count .Members}}</dd></div>
 </dl>
 <details class="case-text">
 <summary>{{icon "chevron"}}<span>{{caseLabel .}}</span></summary>
@@ -204,7 +204,17 @@
 {{end}}{{else}}<p id="sign-in-to-act" class="act-hint"><a href="/sign-in?next=/cases/{{.CaseID}}">Sign in</a> to acknowledge or resolve this case.</p>
 {{end}}{{end}}
 
-{{define "sign-in-story"}}<section id="sign-in-story" class="block story" aria-labelledby="story-title" data-report="{{.Report}}" data-assessment="{{.AssessmentState}}">
+{{define "story-watchman"}}<div id="story-watchman" class="story-watchman" data-unknowns="{{len .Unknowns}}" data-coverage="{{with .CoverageState}}{{.}}{{else}}complete{{end}}">
+<p class="story-label">Watchman found</p>
+<ul class="watchman-found">
+{{with .Coverage}}<li id="story-coverage" data-code="session_coverage">{{icon "gap"}}<span>{{.}}</span></li>
+{{end}}{{range $i, $u := .Unknowns}}<li id="story-unknown-{{next $i}}" data-code="{{.Code}}">{{icon "gap"}}<span>{{.Text}}</span></li>
+{{end}}</ul>
+<p class="watchman-words">{{watchmanWords}}</p>
+</div>
+{{end}}
+
+{{define "sign-in-story"}}<section id="sign-in-story" class="block story" aria-labelledby="story-title" data-report="{{.Report}}" data-assessment="{{.AssessmentState}}" data-unknowns="{{len .Unknowns}}">
 <div class="story-head">
 <h2 id="story-title">Findings</h2>
 <p id="story-byline" class="story-byline" data-tone="{{.BylineTone}}">{{icon .BylineIcon}}<span>{{.Byline}}</span></p>
@@ -225,7 +235,7 @@
 <p class="story-label">Assessment</p>
 <p id="story-assessment" class="story-assessment"><span class="pill tone-{{.AssessmentTone}}">{{.AssessmentLabel}}</span></p>
 <p id="story-limit" class="story-limit">{{.Limit}}</p>
-<p class="story-label">Recommended next step</p>
+{{if or .Unknowns .Coverage}}{{template "story-watchman" .}}{{end}}<p class="story-label">Recommended next step</p>
 <p id="story-next-step" class="story-next">{{.NextStep}}</p>
 </div>
 </div>

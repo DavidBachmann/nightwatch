@@ -40,6 +40,9 @@ var nwInvestigation = (function () {
     return svg;
   }
   function hhmmss(iso) { return new Date(iso).toISOString().slice(11, 19); }
+  // count writes a count for a person, with a comma between groups of
+  // three digits, such as 2,844, as Watchman writes counts in its texts.
+  function count(n) { return typeof n === "number" ? n.toLocaleString("en-US") : n; }
   function callIcon(result) { return result === "ok" ? "check" : result === "failed" ? "x-circle" : "gap"; }
 
   // label puts a text and an optional Sprite name, set as data, in node.
@@ -211,6 +214,27 @@ var nwInvestigation = (function () {
     return d;
   }
 
+  // watchmanFound lists what Watchman found itself when it checked a
+  // sign-in answer: the session coverage when it is not complete, and its
+  // own unknowns. No model wrote them.
+  function watchmanFound(h, found) {
+    var box = withID(make("div", "handoff-watchman"), "handoff-watchman"), ul = make("ul", "watchman-found");
+    box.setAttribute("data-unknowns", found.length);
+    function item(id, code, text) {
+      var li = withID(make("li"), id);
+      li.setAttribute("data-code", code);
+      li.appendChild(icon("gap"));
+      li.appendChild(make("span", null, text));
+      ul.appendChild(li);
+    }
+    if (h.coverage) item("handoff-coverage", "session_coverage", h.coverage);
+    found.forEach(function (u, i) { item("handoff-watchman-" + (i + 1), u.code, u.text); });
+    box.appendChild(make("p", "handoff-label", "Watchman found"));
+    box.appendChild(ul);
+    box.appendChild(make("p", "watchman-words", h.watchman_words));
+    return box;
+  }
+
   function handoff(inv, base) {
     var h = inv.handoff, box = withID(make("div", "handoff"), "handoff");
     box.setAttribute("data-handoff", h.state);
@@ -221,12 +245,14 @@ var nwInvestigation = (function () {
     box.appendChild(top);
     if (h.sentence) box.appendChild(withID(make("p", "handoff-sentence", h.sentence), "handoff-sentence"));
     if (h.limit) box.appendChild(withID(make("p", "handoff-limit", h.limit), "handoff-limit"));
+    var found = h.watchman_unknowns || [];
+    if (found.length || h.coverage) box.appendChild(watchmanFound(h, found));
     if (h.pattern) box.appendChild(withID(make("p", "handoff-pattern", h.pattern), "handoff-pattern"));
     var dl = withID(make("dl", "handoff-counts"), "handoff-counts");
     h.counts.forEach(function (c) {
       var d = withID(make("div", "hc tone-" + c.tone), c.id);
       d.appendChild(make("dt", null, c.label));
-      d.appendChild(make("dd", "data", c.value));
+      d.appendChild(make("dd", "data", count(c.value)));
       dl.appendChild(d);
     });
     box.appendChild(dl);
@@ -294,7 +320,7 @@ var nwInvestigation = (function () {
     return n;
   }
 
-  function recordsPer(rows) { return rows + (rows === 1 ? " record" : " records") + " per response"; }
+  function recordsPer(rows) { return count(rows) + (rows === 1 ? " record" : " records") + " per response"; }
 
   // tickLabel writes an offset as :15 in a window of a minute or less, and
   // as 2:30 in a longer one.
@@ -495,7 +521,7 @@ var nwInvestigation = (function () {
     if (peak.length) {
       var unit = bucket === 1 ? " per second" : " per " + bucket + " seconds";
       news.appendChild(text("pat-max", (peak[0] + peak[peak.length - 1]) / 2, barTop - Math.round(fs * 0.45), cap,
-        wide ? most + unit : most, "middle"));
+        wide ? count(most) + unit : count(most), "middle"));
     }
 
     if (wide) {
@@ -760,5 +786,5 @@ var nwInvestigation = (function () {
     if (node.textContent !== text) node.textContent = text;
   }
 
-  return { render: render, attrs: attrs, tick: tick };
+  return { render: render, attrs: attrs, tick: tick, count: count };
 })();

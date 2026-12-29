@@ -140,25 +140,27 @@ func (c signInCase) text() string {
 	var b strings.Builder
 	cur := c.Windows[0]
 	fmt.Fprintf(&b, "Watchman counted the sign-ins on %s in SQL. No checked case stands behind these counts.\n\n", c.Operation)
-	fmt.Fprintf(&b, "%d of %d sign-in attempts failed in the window, at or above the threshold of %d. %s\n\n", cur.Failed,
-		cur.Attempts, c.Threshold, signInsSucceeded(cur.Successful))
+	fmt.Fprintf(&b, "%s of %s sign-in attempts failed in the window, at or above the threshold of %s. %s\n\n", cases.Thousands(cur.Failed),
+		cases.Thousands(cur.Attempts), cases.Thousands(c.Threshold), signInsSucceeded(cur.Successful))
 	for _, w := range c.Windows {
 		at, label := w.From.UTC().Format("2006-01-02 15:04"), windowLabel(w.K)
 		if !w.Observed {
 			fmt.Fprintf(&b, "  %s  %-7s  not observed\n", at, label)
 			continue
 		}
-		fmt.Fprintf(&b, "  %s  %-7s  %d attempts, %d failed, %d successful", at, label, w.Attempts, w.Failed, w.Successful)
+		fmt.Fprintf(&b, "  %s  %-7s  %s attempts, %s failed, %s successful", at, label, cases.Thousands(w.Attempts),
+			cases.Thousands(w.Failed), cases.Thousands(w.Successful))
 		if w.Partial {
 			b.WriteString(", partly observed")
 		}
 		if w.InCase > 0 {
-			fmt.Fprintf(&b, ", %d in an earlier case", w.InCase)
+			fmt.Fprintf(&b, ", %s in an earlier case", cases.Thousands(w.InCase))
 		}
 		b.WriteString("\n")
 	}
 	fmt.Fprintf(&b, "\n%d prior windows are ordinary, and their median is %s. The threshold is %d times the median and at "+
-		"least %d, so it is %d.\n", c.Ordinary, countOf(int(c.Median), "failed sign-in"), c.Factor, c.Floor, c.Threshold)
+		"least %s, so it is %s.\n", c.Ordinary, countOf(int(c.Median), "failed sign-in"), c.Factor, cases.Thousands(c.Floor),
+		cases.Thousands(c.Threshold))
 	return b.String()
 }
 
@@ -181,7 +183,7 @@ func signInsSucceeded(n int64) string {
 	case 1:
 		return "1 sign-in succeeded."
 	}
-	return fmt.Sprintf("%d sign-ins succeeded.", n)
+	return cases.Thousands(n) + " sign-ins succeeded."
 }
 
 // signInSuccesses returns the successful sign-ins that Watchman counted in
@@ -227,7 +229,7 @@ func (w *Watchman) signInLiveWindow(ctx context.Context, p baselinePairing, oper
 	lw.Requests, lw.Successful, lw.Failed = cur.Attempts, cur.Successful, cur.Failed
 	lw.SuccessText = "No sign-in attempts yet."
 	if cur.Attempts > 0 {
-		lw.SuccessText = fmt.Sprintf("%d of %d sign-in attempts succeeded.", cur.Successful, cur.Attempts)
+		lw.SuccessText = fmt.Sprintf("%s of %s sign-in attempts succeeded.", cases.Thousands(cur.Successful), cases.Thousands(cur.Attempts))
 	}
 	base := &LiveBaseline{State: LiveBaselineReady, Ordinary: c.Ordinary, Needed: inquiry.MinPriorWindows,
 		Priors: inquiry.PriorDays, Threshold: c.Threshold}
@@ -239,8 +241,8 @@ func (w *Watchman) signInLiveWindow(ctx context.Context, p baselinePairing, oper
 		median := c.Median
 		base.Usual = &median
 		base.UsualText = fmt.Sprintf("Usually %s in this window.", countOf(int(median), "failed sign-in"))
-		base.Text = fmt.Sprintf("Baseline ready: %d of %d earlier windows are ordinary. A case needs %d failed sign-ins.",
-			c.Ordinary, inquiry.PriorDays, c.Threshold)
+		base.Text = fmt.Sprintf("Baseline ready: %d of %d earlier windows are ordinary. A case needs %s failed sign-ins.",
+			c.Ordinary, inquiry.PriorDays, cases.Thousands(c.Threshold))
 	}
 	lw.Baseline = base
 	return lw, nil

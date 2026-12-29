@@ -113,7 +113,7 @@ func newCoveragePage(c CoverageResponse) coveragePage {
 			case *g.Lost == 1:
 				r.GapLost = "1 line lost"
 			default:
-				r.GapLost = fmt.Sprintf("%d lines lost", *g.Lost)
+				r.GapLost = cases.Thousands(*g.Lost) + " lines lost"
 			}
 		}
 		for _, g := range f.Gaps {
@@ -133,7 +133,7 @@ func newCoveragePage(c CoverageResponse) coveragePage {
 		if len(w.Checks) > 0 {
 			ch := w.Checks[0]
 			if ch.Window > 0 {
-				r.Missing = fmt.Sprintf("%d of %d", ch.Missing, ch.Window)
+				r.Missing = fmt.Sprintf("%s of %s", thousands(ch.Missing), thousands(ch.Window))
 			}
 			if ch.MissingStart != nil {
 				r.LastGap = interval(*ch.MissingStart, ch.MissingEnd)

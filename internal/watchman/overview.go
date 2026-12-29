@@ -114,9 +114,9 @@ func openCasesText(open, needsHuman int) string {
 	case open == 1:
 		return "1 open case."
 	case needsHuman == 0:
-		return fmt.Sprintf("%d open cases.", open)
+		return thousands(open) + " open cases."
 	}
-	return fmt.Sprintf("%d open cases, %d need a person.", open, needsHuman)
+	return fmt.Sprintf("%s open cases, %s need a person.", thousands(open), thousands(needsHuman))
 }
 
 // overview builds the overview without the cases.
@@ -405,7 +405,7 @@ func newMiniChart(win *LiveWindow) miniChart {
 			bar.Class = "other"
 		}
 		if b.Observed || last {
-			bar.Y, bar.Value = y(b.Successful), fmt.Sprint(b.Successful)
+			bar.Y, bar.Value = y(b.Successful), cases.Thousands(b.Successful)
 		} else {
 			bar.Y, bar.Value = (miniTop+miniBase)/2, "-"
 		}

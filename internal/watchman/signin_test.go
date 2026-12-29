@@ -232,7 +232,8 @@ func TestSignInFailuresOpenOneCase(t *testing.T) {
 	}
 	for _, want := range []string{
 		"Watchman counted the sign-ins on POST /auth/login in SQL. No checked case stands behind these counts.",
-		"2844 of 2847 sign-in attempts failed in the window, at or above the threshold of 500. 3 sign-ins succeeded.",
+		"2,844 of 2,847 sign-in attempts failed in the window, at or above the threshold of 500. 3 sign-ins succeeded.",
+		"  window   2,847 attempts, 2,844 failed, 3 successful\n",
 		"7 prior windows are ordinary, and their median is 1 failed sign-in. The threshold is 10 times the median and at " +
 			"least 500, so it is 500.",
 	} {
@@ -261,7 +262,9 @@ func TestSignInFailuresOpenOneCase(t *testing.T) {
 	html := s.get("/cases/" + inc.CaseID())
 	for _, want := range []string{"Unusual sign-in failures", "sign-in attempts", "failed sign-ins in one minute",
 		"What did the successful sign-ins during the surge do next?", `id="count-failed"`, "failed sign-ins on POST /auth/login, feed nw-demo",
-		"Sign-in counts of the latest window, taken in SQL"} {
+		"Sign-in counts of the latest window, taken in SQL",
+		`<dt>failed sign-ins in one minute</dt><dd class="data">2,844</dd>`, `<dt>sign-in attempts</dt><dd class="data">2,847</dd>`,
+		`<dt>Members</dt><dd class="data">2,847</dd>`} {
 		if !strings.Contains(html, want) {
 			t.Errorf("case page lacks %q", want)
 		}
@@ -275,7 +278,13 @@ func TestSignInFailuresOpenOneCase(t *testing.T) {
 		t.Errorf("the case list does not name the sign-in attempts:\n%s", list)
 	}
 
-	live, _ := s.liveJSON()
+	live, body := s.liveJSON()
+	// JSON fields keep their numbers. Only the texts for a person carry commas.
+	for _, want := range []string{`"observed":2844`, `"requests":2847`, `"failed":2844`, `Watchman found 2,844 failed sign-ins`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("live JSON lacks %s", want)
+		}
+	}
 	lc := live.Case
 	if lc == nil || lc.CaseID != inc.CaseID() || lc.Title != "Unusual sign-in failures" || lc.Observed != 2844 || lc.Usual == nil ||
 		*lc.Usual != 1 || lc.CountText != "Usually 1 in this window." {
@@ -291,13 +300,13 @@ func TestSignInFailuresOpenOneCase(t *testing.T) {
 		t.Errorf("live page = %+v, want no hold", lc.Page)
 	}
 	if st := lc.Steps; st[0].Label != "Sign-in failures" ||
-		st[0].Text != "2844 failed sign-ins in 01:20 to 01:21 UTC, usually 1. A case needs 500." || st[1].Until != nil ||
+		st[0].Text != "2,844 failed sign-ins in 01:20 to 01:21 UTC, usually 1. A case needs 500." || st[0].Short != "2,844, usual 1" || st[1].Until != nil ||
 		st[1].Text != "Not held. The page went to the notifier at once." {
 		t.Errorf("live steps = %+v", st[:2])
 	}
 	if inv := lc.Investigation; inv == nil || inv.Head.Text != "failed sign-ins in one minute" || inv.Head.Observed != 2844 ||
 		inv.Hold.State != "not_held" || inv.Hold.Until != nil || inv.Rule != nil ||
-		inv.Watchman != "Watchman found 2844 failed sign-ins in one minute." {
+		inv.Watchman != "Watchman found 2,844 failed sign-ins in one minute." {
 		t.Errorf("live investigation = %+v", inv)
 	}
 }

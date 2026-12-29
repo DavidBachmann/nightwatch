@@ -100,7 +100,7 @@ func callQuestion(tool string, observed int) string {
 	case tool == report.ToolMatchJobs && observed == 1:
 		return "Could an approved job explain the request?"
 	case tool == report.ToolMatchJobs && observed > 1:
-		return fmt.Sprintf("Could approved jobs explain all %d requests?", observed)
+		return fmt.Sprintf("Could approved jobs explain all %s requests?", thousands(observed))
 	case tool == report.ToolMatchJobs:
 		return "Could approved jobs explain the requests?"
 	}
@@ -226,7 +226,7 @@ func factFinding(r client.OperatorEvidence, f report.Facts, b findingBasis) (str
 		case 1:
 			return "1 release " + near + ".", "ok", true
 		}
-		return fmt.Sprintf("%d releases %s.", n, near), "ok", true
+		return fmt.Sprintf("%s releases %s.", thousands(n), near), "ok", true
 	case report.ToolIdentityHistory:
 		if f.Identity == nil {
 			return "", "", false
@@ -237,7 +237,7 @@ func factFinding(r client.OperatorEvidence, f report.Facts, b findingBasis) (str
 		case 1:
 			return "1 scope change " + grantSpan(r) + ".", "ok", true
 		default:
-			return fmt.Sprintf("%d scope changes %s.", n, grantSpan(r)), "ok", true
+			return fmt.Sprintf("%s scope changes %s.", thousands(n), grantSpan(r)), "ok", true
 		}
 	case report.ToolSummarizeExposure:
 		if f.Exposure == nil {
@@ -251,7 +251,7 @@ func factFinding(r client.OperatorEvidence, f report.Facts, b findingBasis) (str
 		if n == 1 {
 			records = "distinct record"
 		}
-		return fmt.Sprintf("%d %s in the %s, approved requests included.", n, records, b.span()), "ok", true
+		return fmt.Sprintf("%s %s in the %s, approved requests included.", thousands(n), records, b.span()), "ok", true
 	case report.ToolCompareResponseShape:
 		if f.Shape == nil {
 			return "", "", false
@@ -285,9 +285,9 @@ func jobsFinding(j report.Jobs, b findingBasis) (string, string) {
 	case j.Matched == 0:
 		text = "None matched."
 	case j.Unmatched == 0:
-		text = fmt.Sprintf("All %d matched.", total)
+		text = fmt.Sprintf("All %s matched.", thousands(total))
 	default:
-		text = fmt.Sprintf("Only %d matched.", j.Matched)
+		text = fmt.Sprintf("Only %s matched.", thousands(j.Matched))
 	}
 	switch j.Coverage {
 	case report.CoverageComplete:
@@ -312,7 +312,7 @@ func requestWord(n int) string {
 	if n == 1 {
 		return "1 request"
 	}
-	return fmt.Sprintf("%d requests", n)
+	return thousands(n) + " requests"
 }
 
 // investigatorAttempts groups the investigator's calls by the grant that
@@ -559,10 +559,10 @@ func topicVerdict(t *InvestigationTopic, tool string, f report.Facts, b findingB
 		switch a := f.Activity; {
 		case a == nil:
 		case a.Observed > a.Expected:
-			plain("Above the usual", fmt.Sprintf("%s against a usual %d.", requestWord(a.Observed), a.Expected))
+			plain("Above the usual", fmt.Sprintf("%s against a usual %s.", requestWord(a.Observed), thousands(a.Expected)))
 			t.Tone = toneUnexplained
 		default:
-			plain("Within the usual", fmt.Sprintf("%s against a usual %d.", requestWord(a.Observed), a.Expected))
+			plain("Within the usual", fmt.Sprintf("%s against a usual %s.", requestWord(a.Observed), thousands(a.Expected)))
 		}
 	case report.ToolGetDeployment:
 		switch d := f.Deployment; {
@@ -591,7 +591,7 @@ func topicVerdict(t *InvestigationTopic, tool string, f report.Facts, b findingB
 		case *e.DistinctRecords == 1:
 			plain("1 distinct record", "Approved requests included.")
 		default:
-			plain(fmt.Sprintf("%d distinct records", *e.DistinctRecords), "Approved requests included.")
+			plain(thousands(*e.DistinctRecords)+" distinct records", "Approved requests included.")
 		}
 	case report.ToolCompareResponseShape:
 		if s := f.Shape; s != nil {
@@ -626,7 +626,7 @@ func jobsVerdict(t *InvestigationTopic, j report.Jobs, b findingBasis) {
 	case total == 0:
 		t.Verdict, t.Text, t.Tone = "No requests to explain", fmt.Sprintf("The scheduler ledger holds no request in the %s.", b.span()), "plain"
 	case j.Unmatched == 0:
-		t.Verdict, t.Text, t.Tone = "Explains every request", fmt.Sprintf("All %d match signed receipts.", total), toneExplained
+		t.Verdict, t.Text, t.Tone = "Explains every request", fmt.Sprintf("All %s match signed receipts.", thousands(total)), toneExplained
 	case j.Coverage != report.CoverageComplete:
 		t.Verdict, t.Tone = "Not settled", toneGap
 		t.Text = fmt.Sprintf("%s no receipt yet. The scheduler reported only part of the %s.", haveWord(j.Unmatched), b.span())
@@ -645,7 +645,7 @@ func haveWord(n int) string {
 	if n == 1 {
 		return "1 request has"
 	}
-	return fmt.Sprintf("%d requests have", n)
+	return thousands(n) + " requests have"
 }
 
 // shapeFinding words a compare_response_shape fact with its measured
@@ -657,14 +657,14 @@ func shapeFinding(s report.Shape) (text string, partial bool) {
 	case s.RegularRows == nil && s.NewRows == nil:
 		return "No response with a row count to compare.", true
 	case s.NewRows == nil:
-		return fmt.Sprintf("No new response size. %s of %s, against %d in the earlier window.",
-			readWord(s.RegularCurrent), recordWord(*s.RegularRows), s.RegularEarlier), false
+		return fmt.Sprintf("No new response size. %s of %s, against %s in the earlier window.",
+			readWord(s.RegularCurrent), recordWord(*s.RegularRows), thousands(s.RegularEarlier)), false
 	case s.RegularRows == nil:
 		return fmt.Sprintf("%s of %s arrived in %s. The earlier window holds no response to compare.",
 			readWord(s.NewResponses), recordWord(*s.NewRows), secondWord(s.NewSpanSeconds)), true
 	case *s.RegularInNewSpan > 0:
-		return fmt.Sprintf("%s of %s continued, %d of them during the new reads. %s of %s arrived in %s.",
-			readWord(s.RegularCurrent), recordWord(*s.RegularRows), *s.RegularInNewSpan,
+		return fmt.Sprintf("%s of %s continued, %s of them during the new reads. %s of %s arrived in %s.",
+			readWord(s.RegularCurrent), recordWord(*s.RegularRows), thousands(*s.RegularInNewSpan),
 			readWord(s.NewResponses), recordWord(*s.NewRows), secondWord(s.NewSpanSeconds)), false
 	}
 	return fmt.Sprintf("%s of %s arrived in %s. No read of %s came in that time.",
@@ -688,14 +688,14 @@ func readWord(n int) string {
 	if n == 1 {
 		return "1 read"
 	}
-	return fmt.Sprintf("%d reads", n)
+	return thousands(n) + " reads"
 }
 
 func recordWord(n int) string {
 	if n == 1 {
 		return "1 record"
 	}
-	return fmt.Sprintf("%d records", n)
+	return thousands(n) + " records"
 }
 
 func secondWord(n int) string {

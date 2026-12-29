@@ -84,6 +84,21 @@ func (s *Store) LastToolCall(ctx context.Context, tool string) (c ToolCall, foun
 	return c, true, nil
 }
 
+// LastContainment returns the newest containment action of kind that
+// ended: done, or failed. found is false before the first one.
+func (s *Store) LastContainment(ctx context.Context, kind string) (c Containment, found bool, err error) {
+	c, err = scanContainment(s.db.QueryRowContext(ctx, `SELECT `+containmentColumns+` FROM containment
+		WHERE kind = ? AND state IN (?, ?) AND finished_at IS NOT NULL
+		ORDER BY finished_at DESC, incident_id DESC LIMIT 1`, kind, ContainmentDone, ContainmentFailed))
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return Containment{}, false, nil
+	case err != nil:
+		return Containment{}, false, fmt.Errorf("read the last %s action: %w", kind, err)
+	}
+	return c, true, nil
+}
+
 // LastEvaluatedWindow returns the end of the newest one-minute window that
 // the built-in rules evaluated, or the zero time before the first one.
 func (s *Store) LastEvaluatedWindow(ctx context.Context) (time.Time, error) {

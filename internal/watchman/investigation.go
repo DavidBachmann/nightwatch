@@ -245,6 +245,9 @@ type InvestigationNote struct {
 // shows the disagreement, and no page goes out. Pattern is the fixed text
 // of the case's response pattern, when the evidence holds one. Limit is
 // Watchman's fixed statement of a sign-in report, report.SignInLimit.
+// Watchman, Coverage and WatchmanWords are Watchman's own unknowns of a
+// sign-in case, the session coverage when it is not complete, and whose
+// words they are.
 type InvestigationHandoff struct {
 	State           string                    `json:"state"`
 	Title           string                    `json:"title"`
@@ -254,6 +257,9 @@ type InvestigationHandoff struct {
 	Counts          []InvestigationCount      `json:"counts"`
 	Sentence        string                    `json:"sentence,omitempty"`
 	Limit           string                    `json:"limit,omitempty"`
+	Watchman        []SignInUnknown           `json:"watchman_unknowns,omitempty"`
+	Coverage        string                    `json:"coverage,omitempty"`
+	WatchmanWords   string                    `json:"watchman_words,omitempty"`
 	Pattern         string                    `json:"pattern,omitempty"`
 	Action          string                    `json:"action,omitempty"`
 	ActionLabel     string                    `json:"action_label,omitempty"`
@@ -473,7 +479,7 @@ func investigationHead(observed int, usual *int, window time.Duration) Investiga
 		h.Text += " in " + span
 	}
 	if usual != nil {
-		h.UsualText = fmt.Sprintf("Usual %d", *usual)
+		h.UsualText = "Usual " + thousands(*usual)
 	}
 	return h
 }
@@ -531,7 +537,7 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	var missing []string
 	noSource := check != nil && check.NotConnected
 	if b.known {
-		f := report.BuildFacts(b.signal, evidenceItems(current))
+		f := report.BuildFacts(b.signal, caseItems(rec.Incident.CaseID(), current, caseSignal(rec)))
 		missing = f.Missing
 		if signIn {
 			missing = signInMissing(f)
@@ -612,18 +618,18 @@ func caseQuestion(rec cases.CaseRecord, access bool) string {
 // watchmanCount says what Watchman's own counts found: the head of the
 // case, and its scheduler check once that answered.
 func watchmanCount(head InvestigationHead, check *LiveCheck) string {
-	s := fmt.Sprintf("Watchman found %d %s.", head.Observed, head.Text)
+	s := fmt.Sprintf("Watchman found %s %s.", thousands(head.Observed), head.Text)
 	if check != nil && check.NotConnected {
 		return s + " " + report.ApprovalUnknown
 	}
 	if check == nil || !check.Answered {
 		return s
 	}
-	matched := fmt.Sprintf("%d matched signed receipts.", check.Matched)
+	matched := thousands(check.Matched) + " matched signed receipts."
 	if check.Matched == 1 {
 		matched = "1 matched a signed receipt."
 	}
-	remain := fmt.Sprintf("%d remain unexplained.", check.Unexplained)
+	remain := thousands(check.Unexplained) + " remain unexplained."
 	switch check.Unexplained {
 	case 0:
 		remain = "None remain unexplained."
@@ -919,7 +925,7 @@ func requestCount(n int, one, many string) string {
 	if n == 1 {
 		return "1 request " + one
 	}
-	return fmt.Sprintf("%d requests %s", n, many)
+	return thousands(n) + " requests " + many
 }
 
 // investigationHandoff is the outcome of the shown report, with
@@ -965,6 +971,19 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 	case v.SignIn != nil:
 		h.Counts = signInCounts(head, *v.SignIn)
 		h.Sentence, h.Limit = v.SignIn.Finding(), v.SignIn.Limit
+		h.Watchman, h.Coverage = v.SignIn.GroupedUnknowns(), v.SignIn.CoverageText()
+		if len(h.Watchman) > 0 || h.Coverage != "" {
+			h.WatchmanWords = watchmanWords
+		}
+		// A report's unknown that repeats one of Watchman's own shows once,
+		// as Watchman's.
+		h.Unknown = ""
+		for _, u := range r.Unknowns {
+			if !slices.ContainsFunc(v.SignIn.WatchmanUnknowns, func(w SignInUnknown) bool { return w.Text == u }) {
+				h.Unknown = clip(u, report.MaxTextChars)
+				break
+			}
+		}
 	case check != nil && check.Answered:
 		h.Counts = []InvestigationCount{
 			{ID: "handoff-requests", Value: check.Requests, Label: "requests", Tone: "plain"},
@@ -1029,11 +1048,11 @@ func accountSentence(check *LiveCheck) string {
 	case 0:
 		return fmt.Sprintf("Signed jobs account for all %s.", requestWord(check.Requests))
 	case 1:
-		return fmt.Sprintf("Signed jobs account for %d of %s. The remaining 1 needs investigation.", check.Matched,
+		return fmt.Sprintf("Signed jobs account for %s of %s. The remaining 1 needs investigation.", thousands(check.Matched),
 			requestWord(check.Requests))
 	}
-	return fmt.Sprintf("Signed jobs account for %d of %s. The remaining %d need investigation.", check.Matched,
-		requestWord(check.Requests), check.Unexplained)
+	return fmt.Sprintf("Signed jobs account for %s of %s. The remaining %s need investigation.", thousands(check.Matched),
+		requestWord(check.Requests), thousands(check.Unexplained))
 }
 
 // investigationPage says what happened to the case's first page. Watchman

@@ -616,6 +616,10 @@ func (t tamperedEvidence) CheckLink(c context.Context, caseID string, lc client.
 	return t.inner.CheckLink(c, caseID, lc)
 }
 
+func (t tamperedEvidence) SessionSource(c context.Context, service, environment string) (client.SessionSource, error) {
+	return t.inner.SessionSource(c, service, environment)
+}
+
 func (t tamperedEvidence) Evidence(c context.Context, caseID string) ([]client.OperatorEvidence, error) {
 	rows, err := t.inner.Evidence(c, caseID)
 	if err != nil {
@@ -699,6 +703,10 @@ func (downEvidence) CheckRequests(context.Context, string, client.RequestCheck) 
 
 func (downEvidence) CheckLink(context.Context, string, client.LinkCheck) (client.LinkCheckResult, error) {
 	return client.LinkCheckResult{}, errors.New("connection refused")
+}
+
+func (downEvidence) SessionSource(context.Context, string, string) (client.SessionSource, error) {
+	return client.SessionSource{}, errors.New("connection refused")
 }
 
 // Watchman's own scheduler check rows sit between the investigator's rows.

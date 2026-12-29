@@ -619,7 +619,7 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		for _, r := range rows {
 			v.Evidence = append(v.Evidence, evidenceView(r))
 		}
-		facts = viewFacts(rows, signal)
+		facts = viewFacts(inc.CaseID(), rows, signal)
 	}
 	v.JobSourceMissing = facts != nil && facts.JobSourceMissing || noJobSource(rec)
 
@@ -876,8 +876,8 @@ func ruleCheck(c *cases.SchedulerCheck, when string) *RuleCheck {
 	switch {
 	case c.Accounted():
 		r.Outcome = OutcomeNoPage
-		r.Text = fmt.Sprintf("%s, a fixed rule would not page: all %d case requests have a response receipt and a signed job receipt, "+
-			"with complete scheduler coverage.", when, c.Requests)
+		r.Text = fmt.Sprintf("%s, a fixed rule would not page: all %s case requests have a response receipt and a signed job receipt, "+
+			"with complete scheduler coverage.", when, thousands(c.Requests))
 	case c.Status == cases.CheckNotConnected:
 		r.Text = page + "no job history is connected, so approval of the case requests is unknown."
 	case c.Status != statusOK:
@@ -885,9 +885,9 @@ func ruleCheck(c *cases.SchedulerCheck, when string) *RuleCheck {
 	case c.Coverage != string(report.CoverageComplete):
 		r.Text = page + fmt.Sprintf("scheduler coverage is %s.", c.Coverage)
 	case c.WithReceipt < c.Requests:
-		r.Text = page + fmt.Sprintf("%d of %d case requests have no response receipt.", c.Requests-c.WithReceipt, c.Requests)
+		r.Text = page + fmt.Sprintf("%s of %s case requests have no response receipt.", thousands(c.Requests-c.WithReceipt), thousands(c.Requests))
 	default:
-		r.Text = page + fmt.Sprintf("%d of %d case requests have no signed job receipt.", c.Requests-c.Signed, c.Requests)
+		r.Text = page + fmt.Sprintf("%s of %s case requests have no signed job receipt.", thousands(c.Requests-c.Signed), thousands(c.Requests))
 	}
 	return r
 }
@@ -979,16 +979,29 @@ func evidenceView(r client.OperatorEvidence) EvidenceView {
 // viewFacts builds the facts of the case from the live evidence and the
 // job's frozen signal, the same way the dispatcher does. It returns nil
 // without a signal row.
-func viewFacts(rows []client.OperatorEvidence, signal *cases.JobSignal) *report.Facts {
+func viewFacts(caseID string, rows []client.OperatorEvidence, signal *cases.JobSignal) *report.Facts {
 	s, ok := factsSignalOf(rows, signal)
 	if !ok {
 		return nil
 	}
-	f := report.BuildFacts(s, evidenceItems(rows))
+	f := report.BuildFacts(s, caseItems(caseID, rows, signal))
 	if signal.Signal == detect.BaselineSignInFailures {
 		f.Missing = signInMissing(f)
 	}
 	return &f
+}
+
+// caseItems turns the case's rows into report items as Watchman's check of
+// the case's answer does. For a sign-in case, that check keeps only the
+// session rows of the session source of the case's service and
+// environment, so a view never counts the sessions of another
+// application either.
+func caseItems(caseID string, rows []client.OperatorEvidence, signal *cases.JobSignal) []report.EvidenceItem {
+	if signal == nil || signal.Signal != detect.BaselineSignInFailures {
+		return evidenceItems(rows)
+	}
+	items, _ := signInItems(caseID, rows, sessionScope{service: signal.Key.Service, environment: signal.Key.Environment})
+	return items
 }
 
 // signInMissing names the required tool of a sign-in case that has no

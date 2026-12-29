@@ -18,6 +18,8 @@
   // not change it.
   var hold = null;
 
+  var thousands = nwInvestigation.count;
+
   function el(id) { return document.getElementById(id); }
   function text(id, s) { el(id).textContent = s == null ? "" : String(s); }
   function show(id, on) { el(id).hidden = !on; }
@@ -65,8 +67,8 @@
     if (!win || !win.bars || !win.baseline) return;
     var rule = win.baseline;
     function count(b) { return win.sign_in ? b.failed || 0 : b.successful; }
-    text("legend-usual", rule.usual == null ? "not known" : rule.usual);
-    text("legend-surge", rule.surge_threshold);
+    text("legend-usual", rule.usual == null ? "not known" : thousands(rule.usual));
+    text("legend-surge", thousands(rule.surge_threshold));
     var w = node.clientWidth, h = node.clientHeight;
     if (w < 120 || h < 70) return;
     node.setAttribute("viewBox", "0 0 " + w + " " + h);
@@ -82,7 +84,7 @@
     for (var v = 0; v <= max; v += step) {
       if (!tall && v > 0) break;
       node.appendChild(svg("line", { "class": "grid", x1: 0, x2: plot, y1: y(v), y2: y(v) }));
-      if (tall) node.appendChild(svg("text", { "class": "axis", x: plot + 8, y: y(v) + 4 }, v));
+      if (tall) node.appendChild(svg("text", { "class": "axis", x: plot + 8, y: y(v) + 4 }, thousands(v)));
     }
     var n = win.bars.length, slot = plot / n, bw = Math.min(slot * 0.5, 56);
     // Axis labels that would touch keep every k-th one, counted back from
@@ -98,7 +100,7 @@
       var known = b.observed || last, yy = known ? y(count(b)) : top + (base - top) / 2;
       missing = missing || !known;
       node.appendChild(svg("line", { "class": "guide", x1: cx, x2: cx, y1: 30, y2: base }));
-      var value = known ? String(count(b)) : "-", mw = 14 + value.length * 7.5;
+      var value = known ? thousands(count(b)) : "-", mw = 14 + value.length * 7.5;
       node.appendChild(svg("rect", { "class": last ? "marker now" : "marker", x: cx - mw / 2, y: 6.5, width: mw, height: 20 }));
       node.appendChild(svg("text", { "class": "marker-text", x: cx, y: 20.5, "text-anchor": "middle" }, value));
       node.appendChild(svg("rect", { "class": cls, x: x, y: yy, width: bw, height: Math.max(base - yy, 1) }));
@@ -204,7 +206,7 @@
 
   // renderCount fills the count block from a window, or from the case.
   function renderCount(count, win, usual) {
-    text("count", count);
+    text("count", thousands(count));
     text("count-label", win.label);
     text("success", win.success_text);
     text("usual", usual);
@@ -226,7 +228,7 @@
     link.textContent = "Open " + c.case_id;
     if (c.unexplained != null) {
       band.setAttribute("data-tone", c.unexplained > 0 ? "unexplained" : "explained");
-      text("pin-count", c.unexplained);
+      text("pin-count", thousands(c.unexplained));
       text("pin-text", c.unexplained === 1 ? "unexplained request" : "unexplained requests");
     } else {
       band.setAttribute("data-tone", "open");
@@ -293,15 +295,15 @@
     state("refused", refused ? refused.requests : 0);
     if (c) {
       renderCount(c.observed, c.window || {}, c.count_text);
-      if (!signIn) text("now", "Now: " + win.requests + " " + win.label + ".");
+      if (!signIn) text("now", "Now: " + thousands(win.requests) + " " + win.label + ".");
       front = c.window;
     } else {
       renderCount(front.requests, front, front.baseline.usual_text);
       if (front === closed) {
         text("closed", closed.evaluates_text);
-        text("now", "Now: " + win.requests + " " + win.label + ".");
+        text("now", "Now: " + thousands(win.requests) + " " + win.label + ".");
       } else if (closed) {
-        text("closed", closed.requests + " " + closed.label + ". " + closed.evaluates_text);
+        text("closed", thousands(closed.requests) + " " + closed.label + ". " + closed.evaluates_text);
       }
     }
     state("window", (front || win).state);

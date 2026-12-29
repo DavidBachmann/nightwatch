@@ -66,10 +66,24 @@ var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"stepLabel":      func(name string) string { return liveStepLabels[name] },
 	"pillIcon":       pillIcon,
 	"next":           func(i int) int { return i + 1 },
+	"count":          templateCount,
+	"watchmanWords":  func() string { return watchmanWords },
 	"liveContainment": func(token string) containmentCardData {
 		return containmentCardData{FormToken: token, Return: "live"}
 	},
 }).ParseFS(templateFiles, "templates/*.html"))
+
+// templateCount writes a count of the page data for a person, as
+// thousands does.
+func templateCount(n any) (string, error) {
+	switch n := n.(type) {
+	case int:
+		return thousands(n), nil
+	case int64:
+		return cases.Thousands(n), nil
+	}
+	return "", fmt.Errorf("count: %T is not an int", n)
+}
 
 func stamp(t time.Time) string {
 	if t.IsZero() {
@@ -207,14 +221,14 @@ func ruleText(source, service, environment, operation, credential string) string
 // of the first and last match, and the matches that later conflicted. The
 // times keep the conflicted matches, and the text says so.
 func watchMatchesText(v WatchCaseView) string {
-	text := fmt.Sprintf("%d, first %s, last %s, by completion time", v.Matches, stamp(v.FirstMatchAt), stamp(v.LastMatchAt))
+	text := fmt.Sprintf("%s, first %s, last %s, by completion time", thousands(v.Matches), stamp(v.FirstMatchAt), stamp(v.LastMatchAt))
 	switch v.LaterConflicted {
 	case 0:
 		return text
 	case 1:
 		return text + ". 1 match later conflicted: the count leaves it out, and the times include it"
 	}
-	return text + fmt.Sprintf(". %d matches later conflicted: the count leaves them out, and the times include them", v.LaterConflicted)
+	return text + fmt.Sprintf(". %s matches later conflicted: the count leaves them out, and the times include them", thousands(v.LaterConflicted))
 }
 
 // baselineBreakText says what broke the baseline, such as "volume_surge of
@@ -248,7 +262,7 @@ func baselineCaseLabel(b *BaselineCaseView) string {
 func baselineWindowsText(b *BaselineCaseView) string {
 	parts := make([]string, 0, len(b.Windows))
 	for _, w := range b.Windows {
-		text := fmt.Sprintf("%s to %s UTC, %d members", w.Start.UTC().Format("2006-01-02 15:04"), w.End.UTC().Format("15:04"), w.Members)
+		text := fmt.Sprintf("%s to %s UTC, %s members", w.Start.UTC().Format("2006-01-02 15:04"), w.End.UTC().Format("15:04"), thousands(w.Members))
 		if w.Partial {
 			text += ", partly observed"
 		}
@@ -367,7 +381,7 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 		p("\n## Baseline\n\n")
 		p("- **Break:** %s\n", md(baselineBreakText(b)))
 		p("- **Windows:** %s\n", md(baselineWindowsText(b)))
-		p("- **Members:** %d\n", b.Members)
+		p("- **Members:** %s\n", thousands(b.Members))
 		// Indented lines are a code block, so the case text can never
 		// open a heading or a list.
 		p("\n%s:\n\n", baselineCaseLabel(b))
@@ -386,8 +400,8 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 			p("Assessment %s%s. Attribution: %s Written by: %s.\n\n", md(string(r.Assessment)), confidenceClause(v.Confidence),
 				report.ApprovalUnknown, md(string(r.Source)))
 		} else {
-			p("Assessment %s%s. Attribution: %d requests matched approved jobs, %d did not, scheduler coverage %s. Written by: %s.\n\n",
-				md(string(r.Assessment)), confidenceClause(v.Confidence), r.Attribution.MatchedRequests, r.Attribution.UnmatchedRequests,
+			p("Assessment %s%s. Attribution: %s requests matched approved jobs, %s did not, scheduler coverage %s. Written by: %s.\n\n",
+				md(string(r.Assessment)), confidenceClause(v.Confidence), thousands(r.Attribution.MatchedRequests), thousands(r.Attribution.UnmatchedRequests),
 				md(string(r.Attribution.Coverage)), md(string(r.Source)))
 		}
 		if v.Confidence != "" {
@@ -593,7 +607,7 @@ func RenderTerminal(w io.Writer, v CaseView) {
 	if b := v.Baseline; b != nil {
 		block("Break", baselineBreakText(b))
 		block("Windows", baselineWindowsText(b))
-		block("Members", fmt.Sprint(b.Members))
+		block("Members", thousands(b.Members))
 	}
 	block("Decision", v.NextStep)
 	if v.Impact != "" {

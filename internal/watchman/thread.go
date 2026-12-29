@@ -304,8 +304,12 @@ func countOf(n int, noun string) string {
 	if n == 1 {
 		return "1 " + noun
 	}
-	return fmt.Sprintf("%d %ss", n, noun)
+	return thousands(n) + " " + noun + "s"
 }
+
+// thousands writes a count for a person, with a comma between groups of
+// three digits, such as 2,844. JSON fields keep their numbers.
+func thousands(n int) string { return cases.Thousands(int64(n)) }
 
 // spanText says how long a window is, such as "one minute" or
 // "5 minutes".
@@ -357,8 +361,8 @@ func signalCount(s *cases.JobSignal, noun string) string {
 	if s.Signal == detect.BaselineSignInFailures {
 		counted = "failed sign-in"
 	}
-	return fmt.Sprintf("%s in %s. Usually %d.", countOf(s.Reads, counted), spanText(s.WindowEnd().Sub(s.WindowStart)),
-		s.ExpectedRequests)
+	return fmt.Sprintf("%s in %s. Usually %s.", countOf(s.Reads, counted), spanText(s.WindowEnd().Sub(s.WindowStart)),
+		thousands(s.ExpectedRequests))
 }
 
 // patternCheckedAt returns when Watchman's check passed the model report
@@ -421,7 +425,7 @@ func receiptCheck(rec cases.CaseRecord, noun string) (*cases.SchedulerCheck, str
 		case unexplained == 1:
 			text += " 1 remains unexplained."
 		default:
-			text += fmt.Sprintf(" %d remain unexplained.", unexplained)
+			text += fmt.Sprintf(" %s remain unexplained.", thousands(unexplained))
 		}
 	}
 	// With partial coverage, the requests without a receipt are not known
@@ -430,7 +434,7 @@ func receiptCheck(rec cases.CaseRecord, noun string) (*cases.SchedulerCheck, str
 		text += " The scheduler hasn't reported " + wholeSpan(checkWindow(rec)) + " yet."
 	}
 	if n := members - c.Requests; n > 0 {
-		text += fmt.Sprintf(" I couldn't check %d of them by request ID.", n)
+		text += fmt.Sprintf(" I couldn't check %s of them by request ID.", thousands(n))
 	}
 	return c, text
 }

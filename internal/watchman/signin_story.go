@@ -122,7 +122,7 @@ func signInChoice(inv *Investigation, current []client.OperatorEvidence) *Invest
 		pos[e.SessionRef] = len(c.Marks)
 	}
 	if n := d.Sessions - len(c.Marks); n > 0 {
-		c.Unlisted, c.UnlistedText = n, fmt.Sprintf("%d more started. The list shows the first %d.", n, len(c.Marks))
+		c.Unlisted, c.UnlistedText = n, fmt.Sprintf("%s more started. The list shows the first %d.", thousands(n), len(c.Marks))
 	}
 
 	rows := map[string]client.OperatorEvidence{}
@@ -257,7 +257,7 @@ func accountsWith(earlier []int) string {
 	case low == high:
 		return "accounts with " + countOf(low, "earlier session") + " each"
 	}
-	return fmt.Sprintf("accounts with %d to %d earlier sessions", low, high)
+	return fmt.Sprintf("accounts with %s to %s earlier sessions", thousands(low), thousands(high))
 }
 
 // sessionCall reads one session_activity row as report.BuildFacts reads
@@ -447,7 +447,10 @@ func earlierUses(rows []client.OperatorEvidence, f SignInSessionView) map[string
 // Watchman's fixed statement and the next step. Report is model,
 // deterministic or none, and Byline says who wrote the shown report.
 // While no checked report shows, Pending says why, and each finding keeps
-// its row with PendingLabel in place of a value.
+// its row with PendingLabel in place of a value. Unknowns and Coverage are
+// what Watchman found itself when it checked the answer, beside the
+// assessment; CoverageState is the session coverage when it is not
+// complete.
 type signInStory struct {
 	Report          string
 	Byline          string
@@ -464,8 +467,15 @@ type signInStory struct {
 	AssessmentLabel string
 	AssessmentTone  string
 	Limit           string
+	Unknowns        []SignInUnknown
+	Coverage        string
+	CoverageState   string
 	NextStep        string
 }
+
+// watchmanWords says whose words the unknowns and the coverage beside an
+// assessment are.
+const watchmanWords = "Watchman's own text, from its counts and checks. No model wrote it."
 
 // storyPendingLabel stands in for a finding while the investigation runs.
 const storyPendingLabel = "Pending"
@@ -525,6 +535,10 @@ func signInStoryOf(v CaseView, inv *Investigation) *signInStory {
 	st.AssessmentState, st.AssessmentLabel, st.AssessmentTone = string(r.Assessment), string(r.Assessment), toneGap
 	if a, ok := assessmentLabels[r.Assessment]; ok {
 		st.AssessmentLabel, st.AssessmentTone = a.label, a.tone
+	}
+	st.Unknowns, st.Coverage = s.GroupedUnknowns(), s.CoverageText()
+	if st.Coverage != "" {
+		st.CoverageState = s.SessionCoverage
 	}
 	return st
 }

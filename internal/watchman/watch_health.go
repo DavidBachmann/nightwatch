@@ -171,7 +171,7 @@ func evidenceText(w cases.Watch, c EvidenceCheckReport) string {
 	text := fmt.Sprintf("%s A gap shows at the first request without caller identity. The watch is degraded at %d of the last %d.",
 		windowText(op, c), c.DegradedMissing, c.WindowSize)
 	if c.MissingStart != nil && c.MissingEnd != nil && c.GapMissing > 0 {
-		held := fmt.Sprintf("%d requests without caller identity. They stay", c.GapMissing)
+		held := thousands(c.GapMissing) + " requests without caller identity. They stay"
 		if c.GapMissing == 1 {
 			held = "1 request without caller identity. It stays"
 		}

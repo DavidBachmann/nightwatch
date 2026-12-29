@@ -269,14 +269,14 @@ func caseLeadOf(v CaseView, rec cases.CaseRecord) caseLead {
 			matched = "matches a signed scheduler receipt"
 		}
 		l.Counts = []leadCount{
-			{ID: "count-requests", Value: fmt.Sprint(members), Label: "requests in the case", Tone: "plain"},
-			{ID: "count-matched", Value: fmt.Sprint(check.Signed), Label: matched, Tone: "explained"},
-			{ID: "count-unexplained", Value: fmt.Sprint(unexplained), Label: "unexplained", Tone: toneOf(unexplained > 0, toneUnexplained, toneExplained)},
+			{ID: "count-requests", Value: thousands(members), Label: "requests in the case", Tone: "plain"},
+			{ID: "count-matched", Value: thousands(check.Signed), Label: matched, Tone: "explained"},
+			{ID: "count-unexplained", Value: thousands(unexplained), Label: "unexplained", Tone: toneOf(unexplained > 0, toneUnexplained, toneExplained)},
 			{ID: "count-coverage", Value: check.Coverage, Label: "scheduler coverage",
 				Tone: toneOf(check.Coverage == string(report.CoverageComplete), toneHealthy, toneGap)},
 		}
 		if n := members - check.Requests; n > 0 {
-			l.Note = fmt.Sprintf("Watchman could not check %d of them by request ID.", n)
+			l.Note = fmt.Sprintf("Watchman could not check %s of them by request ID.", thousands(n))
 		}
 		return l
 	case check != nil && check.Status == cases.CheckNotConnected:
@@ -285,10 +285,10 @@ func caseLeadOf(v CaseView, rec cases.CaseRecord) caseLead {
 		return caseLead{EvidenceID: check.EvidenceID, Note: "Watchman's scheduler check got no answer, so no count is checked yet."}
 	case v.Watch != nil:
 		return caseLead{Source: "The store's count of the watch's matches.",
-			Counts: []leadCount{{ID: "count-matches", Value: fmt.Sprint(v.Watch.Matches), Label: "matches", Tone: "plain"}}}
+			Counts: []leadCount{{ID: "count-matches", Value: thousands(v.Watch.Matches), Label: "matches", Tone: "plain"}}}
 	case v.Baseline != nil:
 		return caseLead{Source: "The baseline's count of the case's requests. Watchman has not checked them yet.",
-			Counts: []leadCount{{ID: "count-requests", Value: fmt.Sprint(v.Baseline.Members), Label: "requests in the case", Tone: "plain"}}}
+			Counts: []leadCount{{ID: "count-requests", Value: thousands(v.Baseline.Members), Label: "requests in the case", Tone: "plain"}}}
 	}
 	return caseLead{}
 }
@@ -306,10 +306,10 @@ func signInLead(rec cases.CaseRecord) caseLead {
 	cur := c.Windows[0]
 	span := spanText(cur.To.Sub(cur.From))
 	l.Counts = []leadCount{
-		{ID: "count-failed", Value: fmt.Sprint(cur.Failed), Label: "failed sign-ins in " + span, Tone: "plain"},
-		{ID: "count-usual", Value: fmt.Sprint(c.Median), Label: "usual for " + span, Tone: "plain"},
-		{ID: "count-succeeded", Value: fmt.Sprint(cur.Successful), Label: "successful sign-ins", Tone: "plain"},
-		{ID: "count-attempts", Value: fmt.Sprint(cur.Attempts), Label: "sign-in attempts", Tone: "plain"},
+		{ID: "count-failed", Value: cases.Thousands(cur.Failed), Label: "failed sign-ins in " + span, Tone: "plain"},
+		{ID: "count-usual", Value: cases.Thousands(c.Median), Label: "usual for " + span, Tone: "plain"},
+		{ID: "count-succeeded", Value: cases.Thousands(cur.Successful), Label: "successful sign-ins", Tone: "plain"},
+		{ID: "count-attempts", Value: cases.Thousands(cur.Attempts), Label: "sign-in attempts", Tone: "plain"},
 	}
 	return l
 }
@@ -322,7 +322,7 @@ func noJobSourceLead(check *RuleCheck, rec cases.CaseRecord) caseLead {
 	approval := leadCount{ID: "count-approval", Value: "unknown", Label: "approval", Tone: toneGap}
 	s := caseSignal(rec)
 	if s == nil {
-		l.Counts = []leadCount{{ID: "count-requests", Value: fmt.Sprint(check.Requests), Label: "requests in the case", Tone: "plain"}, approval}
+		l.Counts = []leadCount{{ID: "count-requests", Value: thousands(check.Requests), Label: "requests in the case", Tone: "plain"}, approval}
 		return l
 	}
 	n, span := noun(rec), spanText(s.WindowEnd().Sub(s.WindowStart))
@@ -330,9 +330,9 @@ func noJobSourceLead(check *RuleCheck, rec cases.CaseRecord) caseLead {
 	if s.Reads == 1 {
 		label = "successful " + n + " in " + span
 	}
-	l.Counts = []leadCount{{ID: "count-requests", Value: fmt.Sprint(s.Reads), Label: label, Tone: "plain"}}
+	l.Counts = []leadCount{{ID: "count-requests", Value: thousands(s.Reads), Label: label, Tone: "plain"}}
 	if s.ExpectedRequests > 0 {
-		l.Counts = append(l.Counts, leadCount{ID: "count-usual", Value: fmt.Sprint(s.ExpectedRequests), Label: "usual for " + span,
+		l.Counts = append(l.Counts, leadCount{ID: "count-usual", Value: thousands(s.ExpectedRequests), Label: "usual for " + span,
 			Tone: "plain"})
 	}
 	l.Counts = append(l.Counts, approval)

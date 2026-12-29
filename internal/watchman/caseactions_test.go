@@ -474,7 +474,7 @@ func TestCoveragePage(t *testing.T) {
 		`<span class="pill tone-gap"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-gap"></use></svg><span>Waiting for first verified request</span></span>`,
 		`<tr id="feed-web" data-state="coverage_impaired" data-reason="collector_not_started">`,
 		`<span class="pill tone-unexplained"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-alert"></use></svg><span>Coverage impaired</span></span>`,
-		`<td class="data num">1234</td>`, `<td class="data num">7</td>`, "12 lines lost",
+		`<td class="data num">1,234</td>`, `<td class="data num">7</td>`, "12 lines lost",
 		`id="coverage-feeds"`, `id="coverage-gaps"`, `id="coverage-watches"`, `id="coverage-last-page"`,
 		"No watch is running"} {
 		if !strings.Contains(page, want) {

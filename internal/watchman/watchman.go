@@ -120,6 +120,7 @@ type Store interface {
 	// The protection view.
 	LastSchedulerCheck(ctx context.Context) (cases.LastCheck, bool, error)
 	LastToolCall(ctx context.Context, tool string) (cases.ToolCall, bool, error)
+	LastContainment(ctx context.Context, kind string) (cases.Containment, bool, error)
 	LastEvaluatedWindow(ctx context.Context) (time.Time, error)
 
 	// Baselines of the paired feeds.
@@ -171,6 +172,7 @@ type Evidence interface {
 	Evidence(ctx context.Context, caseID string) ([]client.OperatorEvidence, error)
 	CheckRequests(ctx context.Context, caseID string, rc client.RequestCheck) (client.RequestCheckResult, error)
 	CheckLink(ctx context.Context, caseID string, lc client.LinkCheck) (client.LinkCheckResult, error)
+	SessionSource(ctx context.Context, service, environment string) (client.SessionSource, error)
 }
 
 // Tracer exports the spans of a job attempt whose result Watchman recorded.

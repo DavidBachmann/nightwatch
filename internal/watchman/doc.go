@@ -127,9 +127,11 @@
 // own checks. Its
 // script refreshes the page from JSON every two seconds. Its protection
 // page lists what Watchman checks for the app: each protection's intent
-// and whether its evidence supports it, from the config and the store.
-// Only the response-shape row reads the evidence service, through the case
-// pages' cache. The first export attempt renders
+// and whether its evidence supports it, from the config and the store, and
+// the stages of sign-in protection. The response-shape row reads one
+// evidence row, through the case pages' cache, and the sign-in stages ask
+// the evidence service for the health of each sign-in feed's session
+// source. The first export attempt renders
 // the case file and stores it, and every retry sends the stored bytes.
 //
 // The package must never call a model, and it must never log tokens, grants,

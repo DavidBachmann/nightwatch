@@ -125,6 +125,7 @@ func (s *service) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleLiveness)
 	mux.HandleFunc("GET /v1/health", s.requireToken(callerWatchman, s.handleHealth))
+	mux.HandleFunc("GET /v1/session-source", s.requireToken(callerWatchman, s.handleSessionSource))
 	mux.HandleFunc("POST /v1/receipts", s.requireToken(callerReceipts, s.handleReceipts))
 	mux.HandleFunc("POST /v1/sessions", s.requireToken(callerReceipts, s.handleSessions))
 	mux.HandleFunc("POST /v1/scheduler/receipts", s.schedulerRoute(s.handleJobReceipt))

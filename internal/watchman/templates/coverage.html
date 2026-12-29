@@ -24,8 +24,8 @@
 <td><span class="pill tone-{{.Pill.Tone}}">{{icon .Pill.Icon}}<span>{{.Pill.Label}}</span></span></td>
 <td class="data muted">{{.Verified}}</td>
 <td class="data{{if .GapOpen}} gap-open{{else}} muted{{end}}">{{.LastGap}}{{with .GapLost}}<span class="sub-line">{{.}}</span>{{end}}</td>
-<td class="data num">{{.Stored}}</td>
-<td class="data num">{{.Missing}}</td>
+<td class="data num">{{count .Stored}}</td>
+<td class="data num">{{count .Missing}}</td>
 </tr>
 {{end}}</tbody>
 </table>

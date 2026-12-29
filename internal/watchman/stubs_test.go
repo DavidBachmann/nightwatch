@@ -52,6 +52,9 @@ type evidenceStub struct {
 	// notConnected answers each request check that no job source is
 	// connected, as an evidence service without a scheduler does.
 	notConnected bool
+	// sessionSource answers GET /v1/session-source. Without it, no session
+	// source is bound.
+	sessionSource *client.SessionSource
 }
 
 func newEvidenceStub(t *testing.T) *evidenceStub {
@@ -137,9 +140,28 @@ func newEvidenceStub(t *testing.T) *evidenceStub {
 		json.NewEncoder(w).Encode(client.RequestCheckResult{EvidenceID: added.EvidenceID, Status: "ok", Coverage: counts.Coverage,
 			Data: counts})
 	})
+	mux.HandleFunc("GET /v1/session-source", func(w http.ResponseWriter, r *http.Request) {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if e.down || r.Header.Get("Authorization") != "Bearer "+evidenceToken {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		s := client.SessionSource{Service: r.URL.Query().Get("service"), Environment: r.URL.Query().Get("environment")}
+		if e.sessionSource != nil {
+			s = *e.sessionSource
+		}
+		json.NewEncoder(w).Encode(s)
+	})
 	e.srv = httptest.NewServer(mux)
 	t.Cleanup(e.srv.Close)
 	return e
+}
+
+func (e *evidenceStub) setSessionSource(s *client.SessionSource) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.sessionSource = s
 }
 
 // freeID returns the lowest free evidence number from 2. The demo rows

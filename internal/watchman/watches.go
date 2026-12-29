@@ -231,7 +231,7 @@ func countText(n int, one, many string) string {
 	if n == 1 {
 		return "1 " + one
 	}
-	return fmt.Sprintf("%d %s", n, many)
+	return thousands(n) + " " + many
 }
 
 // WatchCaseRef is one case of a watch. Matches leaves out the matches that
