@@ -159,8 +159,9 @@ func TestJobOutlivesACallerThatHangsUp(t *testing.T) {
 	if res.Status != StatusNeedsHuman || res.Report == nil || res.Usage.ToolCalls != 3 {
 		t.Errorf("stored result = %+v", res)
 	}
-	if n := gate.calls.Load(); n != 1 {
-		t.Errorf("the model was called %d times; the retry must get the stored result", n)
+	// One job sends the outage call and its retries.
+	if n := gate.calls.Load(); n != 1+maxModelRetries {
+		t.Errorf("the model was called %d times, want %d; the retry must get the stored result", n, 1+maxModelRetries)
 	}
 }
 

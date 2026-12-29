@@ -487,7 +487,7 @@ func runSignInOnce(ctx context.Context, cfg Config, remote model.Provider, v sig
 	case inv == investigatorRule:
 		opts.provider, opts.models = offline{}, standInModels(offlineModelID)
 	case cfg.realModel():
-		opts.provider = remote
+		opts.provider, opts.modelRetry = remote, true
 		opts.models = investigator.ModelConfig{Provider: string(cfg.Model), ExpertModel: cfg.ExpertModel, GuardModel: cfg.GuardModel, Prices: cfg.Prices}
 	default:
 		opts.provider, opts.models = scripted{activityPrompt: cfg.ActivityPrompt}, standInModels(scriptedModelID)

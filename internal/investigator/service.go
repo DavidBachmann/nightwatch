@@ -54,6 +54,10 @@ type deps struct {
 	evidenceHTTP *http.Client
 	// listener, when set, replaces the listener on cfg.ListenAddr.
 	listener net.Listener
+	// sleep, when set, replaces the wait before a model call is retried.
+	sleep func(context.Context, time.Duration) error
+	// noModelRetry makes the first failure of a model call final.
+	noModelRetry bool
 }
 
 type service struct {
@@ -66,6 +70,10 @@ type service struct {
 	jobs     *jobStore
 	clock    Clock
 	log      *slog.Logger
+	// modelRetries is how many times one model call may be retried, and
+	// sleep waits before each retry.
+	modelRetries int
+	sleep        func(context.Context, time.Duration) error
 }
 
 // Run serves the investigator with cfg until ctx ends. It looks up the model
@@ -164,6 +172,13 @@ func newService(ctx context.Context, cfg Config, d deps) (_ *service, err error)
 		jobs:     jobs,
 		clock:    d.clock,
 		log:      d.log,
+	}
+	s.modelRetries, s.sleep = maxModelRetries, sleepContext
+	if d.noModelRetry {
+		s.modelRetries = 0
+	}
+	if d.sleep != nil {
+		s.sleep = d.sleep
 	}
 	s.provider = d.provider
 	if s.provider == nil {

@@ -27,14 +27,16 @@ func TestNoOperatorOnlyValueReachesTheModel(t *testing.T) {
 			return []fake.Step{e.gatherAll(), submit("s1", attackSubmission())}
 		},
 		"fallback after outage": func(e *env) []fake.Step {
-			return []fake.Step{e.gatherAll(), {Err: &model.Error{Kind: model.ErrUnavailable}}}
+			outage := fake.Step{Err: &model.Error{Kind: model.ErrUnavailable}}
+			return []fake.Step{e.gatherAll(), outage, outage, outage}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			p := fake.New()
 			e := newEnv(t, setup{provider: p, tag: leakMarker})
 			e.seedAttack()
-			p.Push(script(e)...)
+			steps := script(e)
+			p.Push(steps...)
 
 			res, raw := e.run(e.job("job-leak", "expert"))
 
@@ -51,8 +53,8 @@ func TestNoOperatorOnlyValueReachesTheModel(t *testing.T) {
 				}
 			}
 			reqs := p.Requests()
-			if len(reqs) != 2 {
-				t.Fatalf("model got %d requests, want 2", len(reqs))
+			if len(reqs) != len(steps) {
+				t.Fatalf("model got %d requests, want %d", len(reqs), len(steps))
 			}
 			for i, req := range reqs {
 				b, err := json.Marshal(req)

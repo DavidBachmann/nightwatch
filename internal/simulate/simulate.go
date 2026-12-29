@@ -639,7 +639,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		opts.provider = offline{}
 		opts.models = standInModels(offlineModelID)
 	case cfg.realModel():
-		opts.provider = remote
+		opts.provider, opts.modelRetry = remote, true
 		opts.models = investigator.ModelConfig{
 			Provider: string(cfg.Model), ExpertModel: cfg.ExpertModel, GuardModel: cfg.GuardModel, Prices: cfg.Prices,
 		}

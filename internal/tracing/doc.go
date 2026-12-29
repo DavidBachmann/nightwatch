@@ -29,6 +29,10 @@
 //     and nightwatch.evidence.id.
 //   - nightwatch.fallback: an event on the root when the job falls back
 //     to the rule-based answer, with its kind and reason.
+//   - nightwatch.model_retry: an event on the root when the investigator
+//     retries a model call that the provider rate-limited or found
+//     unavailable. Its time is the end of the wait, so the next chat span
+//     covers only the retried call.
 //
 // The trace carries no call IDs, so no span has gen_ai.tool.call.id. Job
 // totals sit on the root as nightwatch.job.* attributes and not as

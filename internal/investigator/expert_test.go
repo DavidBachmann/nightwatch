@@ -327,15 +327,20 @@ func TestSubmitBeforeEvidenceIsToldWhatIsMissing(t *testing.T) {
 }
 
 func TestModelOutageGathersEvidenceDeterministically(t *testing.T) {
-	p := fake.New(fake.Step{Err: &model.Error{Kind: model.ErrUnavailable, Provider: "openrouter", StatusCode: 503}})
+	outage := fake.Step{Err: &model.Error{Kind: model.ErrUnavailable, Provider: "openrouter", StatusCode: 503}}
+	p := fake.New(outage, outage, outage)
 	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
 
 	res, _ := e.run(e.job("job-outage", RoleExpert))
 
 	wantFallback(t, res, reasonModelError)
-	if got := entries(res, TraceModel); len(got) != 1 || got[0].Status != "unavailable" {
-		t.Errorf("model trace = %+v", got)
+	want := []string{"unavailable", "retry", "unavailable", "retry", "unavailable"}
+	if got := statuses(entries(res, TraceModel)); !slices.Equal(got, want) {
+		t.Errorf("model trace = %v, want %v", got, want)
+	}
+	if got := e.waits.all(); !slices.Equal(got, []time.Duration{2 * time.Second, 5 * time.Second}) || res.Usage.ModelCalls != 1 {
+		t.Errorf("waits %v, model calls %d; want 2s and 5s for one call", got, res.Usage.ModelCalls)
 	}
 	var called []string
 	for _, te := range entries(res, TraceTool) {

@@ -412,6 +412,35 @@ func TestModelSpanReasonsAndModels(t *testing.T) {
 	}
 }
 
+// A retried model call makes one chat span per attempt and an event at the
+// end of the wait, and the retried attempt's span starts there.
+func TestModelRetryIsAnEvent(t *testing.T) {
+	spans := exportAttempt(t, attempt(
+		entry(0, investigator.TraceRecipe, investigator.RecipeActivity, "started", "",
+			"prompt_version=expert.v4 model=anthropic/claude-opus-5.5"),
+		entry(time.Second, investigator.TraceModel, "anthropic/claude-opus-5.5", "rate_limited", "",
+			"input_tokens=0 output_tokens=0"),
+		entry(3*time.Second, investigator.TraceModel, "anthropic/claude-opus-5.5", "retry", "", "wait_ms=2000"),
+		entry(7*time.Second, investigator.TraceModel, "anthropic/claude-opus-5.5", "tool_use", "",
+			"input_tokens=1000 output_tokens=200"),
+	))
+	if len(spans) != 3 {
+		t.Fatalf("got %v, want the root and two chat spans", spanNames(spans))
+	}
+	failed, retried := spans[0], spans[1]
+	if attrMap(failed.Attributes)["error.type"] != "rate_limited" || !failed.EndTime.Equal(at(time.Second)) {
+		t.Errorf("failed attempt = %v..%v %v", failed.StartTime.Sub(t0), failed.EndTime.Sub(t0), failed.Attributes)
+	}
+	if !retried.StartTime.Equal(at(3*time.Second)) || !retried.EndTime.Equal(at(7*time.Second)) {
+		t.Errorf("retried attempt = %v..%v, want 3s..7s", retried.StartTime.Sub(t0), retried.EndTime.Sub(t0))
+	}
+	root := findRoot(t, spans)
+	if len(root.Events) != 1 || root.Events[0].Name != "nightwatch.model_retry" || !root.Events[0].Time.Equal(at(3*time.Second)) ||
+		len(root.Events[0].Attributes) != 0 {
+		t.Errorf("root events = %+v, want the retry at the end of its wait", root.Events)
+	}
+}
+
 func TestRecordAttemptTimingEdges(t *testing.T) {
 	t.Run("no earlier entry", func(t *testing.T) {
 		spans := exportAttempt(t, attempt(

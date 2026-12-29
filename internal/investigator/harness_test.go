@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -95,6 +96,30 @@ type setup struct {
 	editConfig func(*Config)
 	// evidenceHTTP, when set, sends the investigator's evidence calls.
 	evidenceHTTP *http.Client
+	// sleep, when set, replaces the env's waitLog as the wait before a
+	// model retry.
+	sleep        func(context.Context, time.Duration) error
+	noModelRetry bool
+}
+
+// waitLog records the waits before model retries and returns at once, so
+// that a test does not wait for real.
+type waitLog struct {
+	mu    sync.Mutex
+	waits []time.Duration
+}
+
+func (w *waitLog) sleep(ctx context.Context, d time.Duration) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.waits = append(w.waits, d)
+	return ctx.Err()
+}
+
+func (w *waitLog) all() []time.Duration {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Clone(w.waits)
 }
 
 // env is a real evidence service with seeded data and an investigator in
@@ -112,6 +137,10 @@ type env struct {
 	inv       *httptest.Server
 	logs      *syncBuffer
 	signer    *wakesig.Signer
+	waits     waitLog
+	// sleep and noModelRetry are the setup's.
+	sleep        func(context.Context, time.Duration) error
+	noModelRetry bool
 }
 
 func newEnv(t *testing.T, st setup) *env {
@@ -138,6 +167,7 @@ func newEnv(t *testing.T, st setup) *env {
 		st.editConfig(&cfg)
 	}
 	e.cfg, e.http = cfg, st.evidenceHTTP
+	e.sleep, e.noModelRetry = st.sleep, st.noModelRetry
 	e.start(st.provider)
 	var err error
 	e.signer, err = wakesig.NewSigner(wakeKeyID, wakeKey, wakesig.AudienceInvestigator, clock.System{})
@@ -157,12 +187,18 @@ func (e *env) start(provider model.Provider) {
 		e.svc.close()
 	}
 	logger := slog.New(slog.NewTextHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	sleep := e.sleep
+	if sleep == nil {
+		sleep = e.waits.sleep
+	}
 	svc, err := newService(context.Background(), e.cfg, deps{
 		resolver:     noConnector{},
 		clock:        clock.System{},
 		log:          logger,
 		provider:     provider,
 		evidenceHTTP: e.http,
+		sleep:        sleep,
+		noModelRetry: e.noModelRetry,
 	})
 	if err != nil {
 		e.t.Fatalf("newService: %v", err)

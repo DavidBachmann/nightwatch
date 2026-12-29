@@ -68,6 +68,7 @@ const (
 	attrFallbackKind   = "nightwatch.fallback.kind"
 	attrFallbackReason = "nightwatch.fallback.reason"
 	eventFallback      = "nightwatch.fallback"
+	eventModelRetry    = "nightwatch.model_retry"
 
 	timingUpperBound = "upper_bound"
 	timingEndOnly    = "end_only"
@@ -103,6 +104,10 @@ const maxChildSpans = 128
 // rejectedCalls is the name of the trace entry that counts the tool calls
 // that never reached a tool.
 const rejectedCalls = "rejected_calls"
+
+// modelRetry is the status of the model entry that the investigator writes
+// when it retries a failed call, after the wait.
+const modelRetry = "retry"
 
 var (
 	// modelIDPattern and evidenceIDPattern match the investigator's own
@@ -325,6 +330,8 @@ func (p *planner) add(e investigator.TraceEntry) {
 	switch {
 	case e.Kind == investigator.TraceRecipe && p.requestModel == "":
 		p.requestModel = recipeModel(e.Detail)
+	case e.Kind == investigator.TraceModel && e.Status == modelRetry:
+		p.events = append(p.events, rootEvent{name: eventModelRetry, at: e.At})
 	case e.Kind == investigator.TraceModel:
 		p.child(p.lastAt, e.At, p.modelSpan(e))
 	case evidenceCall:

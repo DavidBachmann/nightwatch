@@ -119,6 +119,10 @@ type stackOptions struct {
 	// critical case.
 	triageDeadline time.Duration
 	log            *slog.Logger
+	// modelRetry lets the investigator retry a model call that the provider
+	// rate-limited or found unavailable. Only a real provider recovers, so
+	// the stand-ins leave it off.
+	modelRetry bool
 	// investigatorDown replaces the investigator with a listener that
 	// answers 503, as the Sprite proxy does when the Sprite cannot wake.
 	investigatorDown bool
@@ -328,7 +332,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 	} else {
 		st.start("investigator", func() error {
 			return investigator.RunLocal(roleCtx, investigatorCfg, logFor("investigator"),
-				investigator.Local{Listener: investigatorLn, Provider: o.provider})
+				investigator.Local{Listener: investigatorLn, Provider: o.provider, NoModelRetry: !o.modelRetry})
 		})
 	}
 	st.start("notifier", func() error {

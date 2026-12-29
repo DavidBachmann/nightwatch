@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"regexp"
 	"strings"
 	"sync"
@@ -292,8 +293,11 @@ func (j *jobRun) missingRequired() []string {
 // wins over a cost from token counts, which uses the higher price when a
 // fallback model may have answered. A failed call without usage keeps its
 // whole reservation, because the provider may still bill it, unless the
-// request never left the process.
+// request never left the process or the reply was HTTP 429: a rate limit
+// means that the provider did not run the request.
 func (j *jobRun) settle(resp model.Response, err error, reserved float64) {
+	var me *model.Error
+	rateLimited := errors.As(err, &me) && me.StatusCode == http.StatusTooManyRequests
 	u := resp.Usage
 	j.usage.InputTokens += u.InputTokens
 	j.usage.OutputTokens += u.OutputTokens
@@ -311,7 +315,7 @@ func (j *jobRun) settle(resp model.Response, err error, reserved float64) {
 		if j.fallbackPrice != nil {
 			cost = max(cost, j.fallbackPrice.Cost(u.InputTokens, u.OutputTokens))
 		}
-	case err != nil && !errors.Is(err, model.ErrInvalidRequest):
+	case err != nil && !errors.Is(err, model.ErrInvalidRequest) && !rateLimited:
 		cost = reserved
 	}
 	j.spent += cost

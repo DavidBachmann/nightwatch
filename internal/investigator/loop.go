@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/model"
 	"github.com/DavidBachmann/nightwatch/internal/report"
@@ -24,6 +25,18 @@ const (
 	reasonDeadline       = "deadline"
 	reasonValidation     = "validation_failed"
 )
+
+const (
+	// maxModelRetries bounds the retries of one model call that the
+	// provider rate-limited or found unavailable.
+	maxModelRetries = 2
+	// maxRetryWait caps a wait that the provider asked for.
+	maxRetryWait = 20 * time.Second
+)
+
+// retryBackoff is the wait before each retry when the provider did not say
+// how long to wait.
+var retryBackoff = [maxModelRetries]time.Duration{2 * time.Second, 5 * time.Second}
 
 // modelLoop lets the model gather evidence and submit its answer within the
 // recipe's limits. It returns "" when a submission was accepted, and
@@ -58,21 +71,12 @@ func (j *jobRun) modelLoop(ctx context.Context) string {
 			return reasonBudget
 		}
 		j.usage.ModelCalls++
-		resp, err := j.s.provider.Complete(ctx, req)
-		j.settle(resp, err, reserved)
-		j.traceModel(resp, err)
+		resp, err := j.complete(ctx, req, reserved)
 		if err != nil {
 			if ctx.Err() != nil {
 				return reasonDeadline
 			}
-			// Only the kind and the status reach the log: a provider message
-			// can quote a refusal or the prompt.
-			attrs := []any{"job_id", j.job.JobID, "model", j.modelID, "error_kind", errorKind(err)}
-			var me *model.Error
-			if errors.As(err, &me) && me.StatusCode != 0 {
-				attrs = append(attrs, "status_code", me.StatusCode)
-			}
-			j.s.log.Warn("model call failed", attrs...)
+			j.s.log.Warn("model call failed", j.failureAttrs(err)...)
 			return reasonModelError
 		}
 		// Replay goes back unchanged inside this turn, so a provider can
@@ -105,6 +109,75 @@ func (j *jobRun) modelLoop(ctx context.Context) string {
 		}
 		msgs = append(msgs, model.Message{Role: model.RoleUser, Parts: parts})
 	}
+}
+
+// complete sends one model call and settles each attempt. It retries a call
+// that the provider rate-limited or found unavailable, while the budget
+// covers another attempt and the wait ends before ctx's deadline, which
+// keeps the time for the fallback. A retry is not another model call of the
+// recipe.
+func (j *jobRun) complete(ctx context.Context, req model.Request, reserved float64) (model.Response, error) {
+	for retry := 0; ; retry++ {
+		resp, err := j.s.provider.Complete(ctx, req)
+		j.settle(resp, err, reserved)
+		j.traceModel(resp, err)
+		if err == nil || ctx.Err() != nil || retry >= j.s.modelRetries {
+			return resp, err
+		}
+		wait, ok := retryWait(err, retry)
+		if !ok || !endsBefore(ctx, wait) || j.spent+reserved > j.costCap {
+			return resp, err
+		}
+		j.s.log.Warn("retrying model call", append(j.failureAttrs(err), "wait_ms", wait.Milliseconds())...)
+		if j.s.sleep(ctx, wait) != nil {
+			return resp, err
+		}
+		j.addTrace(TraceEntry{Kind: TraceModel, Name: j.modelID, Status: "retry",
+			Detail: fmt.Sprintf("wait_ms=%d", wait.Milliseconds())})
+	}
+}
+
+// retryWait returns how long to wait before retry n of a model call, from
+// 0. It returns false for a failure that a retry cannot fix.
+func retryWait(err error, n int) (time.Duration, bool) {
+	if !errors.Is(err, model.ErrRateLimited) && !errors.Is(err, model.ErrUnavailable) {
+		return 0, false
+	}
+	var me *model.Error
+	if errors.As(err, &me) && me.RetryAfter > 0 {
+		return min(me.RetryAfter, maxRetryWait), true
+	}
+	return retryBackoff[n], true
+}
+
+// endsBefore reports whether a wait of d ends before ctx's deadline.
+func endsBefore(ctx context.Context, d time.Duration) bool {
+	deadline, ok := ctx.Deadline()
+	return !ok || time.Until(deadline) > d
+}
+
+// sleepContext waits for d, or until ctx ends.
+func sleepContext(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+// failureAttrs returns the log attributes of a failed model call. Only the
+// kind and the status reach the log: a provider message can quote a refusal
+// or the prompt.
+func (j *jobRun) failureAttrs(err error) []any {
+	attrs := []any{"job_id", j.job.JobID, "model", j.modelID, "error_kind", errorKind(err)}
+	var me *model.Error
+	if errors.As(err, &me) && me.StatusCode != 0 {
+		attrs = append(attrs, "status_code", me.StatusCode)
+	}
+	return attrs
 }
 
 // runTurn answers every tool call of one model turn, in call order. Evidence
