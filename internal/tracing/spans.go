@@ -69,6 +69,7 @@ const (
 	attrFallbackReason = "nightwatch.fallback.reason"
 	eventFallback      = "nightwatch.fallback"
 	eventModelRetry    = "nightwatch.model_retry"
+	eventModelCutOff   = "nightwatch.model_cut_off"
 
 	timingUpperBound = "upper_bound"
 	timingEndOnly    = "end_only"
@@ -108,6 +109,10 @@ const rejectedCalls = "rejected_calls"
 // modelRetry is the status of the model entry that the investigator writes
 // when it retries a failed call, after the wait.
 const modelRetry = "retry"
+
+// modelCutOff is the status of the model entry that the investigator writes
+// when a reply stops at the output limit and the model gets one more call.
+const modelCutOff = "cut_off"
 
 var (
 	// modelIDPattern and evidenceIDPattern match the investigator's own
@@ -332,6 +337,8 @@ func (p *planner) add(e investigator.TraceEntry) {
 		p.requestModel = recipeModel(e.Detail)
 	case e.Kind == investigator.TraceModel && e.Status == modelRetry:
 		p.events = append(p.events, rootEvent{name: eventModelRetry, at: e.At})
+	case e.Kind == investigator.TraceModel && e.Status == modelCutOff:
+		p.events = append(p.events, rootEvent{name: eventModelCutOff, at: e.At})
 	case e.Kind == investigator.TraceModel:
 		p.child(p.lastAt, e.At, p.modelSpan(e))
 	case evidenceCall:

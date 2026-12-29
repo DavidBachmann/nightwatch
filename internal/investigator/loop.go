@@ -51,6 +51,7 @@ func (j *jobRun) modelLoop(ctx context.Context) string {
 	}
 	msgs := []model.Message{{Role: model.RoleUser, Parts: []model.Part{model.Text{Text: string(signal)}}}}
 	tools := j.recipe.modelTools()
+	cutOff := false
 
 	for {
 		if ctx.Err() != nil {
@@ -78,6 +79,21 @@ func (j *jobRun) modelLoop(ctx context.Context) string {
 			}
 			j.s.log.Warn("model call failed", j.failureAttrs(err)...)
 			return reasonModelError
+		}
+		// A reply cut off at the output limit has no tool call that can run,
+		// and its reasoning can end part-way. The loop leaves the reply out
+		// and adds a note to the last user turn, so the provider gets a
+		// request that it accepted before, plus the note.
+		if resp.StopReason == model.StopMaxTokens {
+			if cutOff {
+				return reasonModelStopped
+			}
+			cutOff = true
+			j.addTrace(TraceEntry{Kind: TraceModel, Name: j.modelID, Status: "cut_off",
+				Detail: fmt.Sprintf("max_output_tokens=%d", req.MaxOutputTokens)})
+			msgs = withNote(msgs, fmt.Sprintf("Your last answer was cut off at the output limit. Call %s now, and keep every text short.",
+				j.recipe.terminal.Name))
+			continue
 		}
 		// Replay goes back unchanged inside this turn, so a provider can
 		// check its signed reasoning blocks.
@@ -109,6 +125,16 @@ func (j *jobRun) modelLoop(ctx context.Context) string {
 		}
 		msgs = append(msgs, model.Message{Role: model.RoleUser, Parts: parts})
 	}
+}
+
+// withNote returns msgs with text added to the last message, which is a
+// user turn. It copies what it changes, so a request that already went out
+// keeps its messages.
+func withNote(msgs []model.Message, text string) []model.Message {
+	out := slices.Clone(msgs)
+	last := &out[len(out)-1]
+	last.Parts = append(slices.Clone(last.Parts), model.Text{Text: text})
+	return out
 }
 
 // complete sends one model call and settles each attempt. It retries a call

@@ -33,6 +33,10 @@
 //     retries a model call that the provider rate-limited or found
 //     unavailable. Its time is the end of the wait, so the next chat span
 //     covers only the retried call.
+//   - nightwatch.model_cut_off: an event on the root when a reply stops
+//     at the output limit and the investigator gives the model one more
+//     call. The chat span of the cut-off reply has the finish reason
+//     max_tokens.
 //
 // The trace carries no call IDs, so no span has gen_ai.tool.call.id. Job
 // totals sit on the root as nightwatch.job.* attributes and not as

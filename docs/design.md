@@ -553,6 +553,8 @@ The gateway closes a request after 120 seconds. Every model call is therefore no
 
 The investigator retries a rate-limited model call (HTTP 429) at most twice. A call that fails because the provider is unavailable, such as with HTTP 503, gets the same retries. Before each retry it waits as long as the provider's `Retry-After` header asks, up to 20 seconds. Without that header it waits 2 seconds before the first retry and 5 seconds before the second. It does not retry when the wait would reach into the time that the job keeps for the rule-based report. It also does not retry when the budget cannot reserve another attempt. The call then counts as a model failure, and the job ends with the rule-based report. Each retry appears in the job trace with its wait. A retried call counts once against the recipe's model call limit. A 429 reply costs nothing against the job budget, because the provider did not run the request.
 
+When a reply stops at the output limit, the investigator drops it and asks the model once for a shorter submission. A second cut-off ends the job with the rule-based report.
+
 ### Fly private network setup
 
 The evidence endpoint is `nightwatch-evidence.internal:8080`. The Fly private network runs over WireGuard, and every evidence request carries a signed case grant. So the build uses plain HTTP on that route. TLS remains an option for operators who need it. The connection request looks like this. It is sent to `POST https://api.sprites.dev/v1/oauth/connections/fly` with a short-lived Fly organization token, and without the API version header [10].

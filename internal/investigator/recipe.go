@@ -35,9 +35,12 @@ const (
 	toolSubmitSignInReport = "submit_sign_in_report"
 )
 
-// Output bounds per model call.
+// Output bounds per model call. The model's reasoning counts against them.
 const (
 	expertMaxOutputTokens = 4096
+	// signInMaxOutputTokens is larger, because the sign-in report is the
+	// largest report that a recipe submits.
+	signInMaxOutputTokens = 8192
 	guardMaxOutputTokens  = 1024
 )
 

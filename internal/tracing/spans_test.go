@@ -441,6 +441,31 @@ func TestModelRetryIsAnEvent(t *testing.T) {
 	}
 }
 
+// A cut-off reply makes a chat span with the finish reason max_tokens and an
+// event, and the next call gets its own chat span.
+func TestModelCutOffIsAnEvent(t *testing.T) {
+	spans := exportAttempt(t, attempt(
+		entry(0, investigator.TraceRecipe, investigator.RecipeSignIn, "started", "",
+			"prompt_version=sign-in.v1 model=anthropic/claude-opus-5.5"),
+		entry(time.Second, investigator.TraceModel, "anthropic/claude-opus-5.5", "max_tokens", "",
+			"input_tokens=1000 output_tokens=8192"),
+		entry(time.Second, investigator.TraceModel, "anthropic/claude-opus-5.5", "cut_off", "", "max_output_tokens=8192"),
+		entry(4*time.Second, investigator.TraceModel, "anthropic/claude-opus-5.5", "tool_use", "",
+			"input_tokens=1000 output_tokens=900"),
+	))
+	if len(spans) != 3 {
+		t.Fatalf("got %v, want the root and two chat spans", spanNames(spans))
+	}
+	if reasons := attrMap(spans[0].Attributes)["gen_ai.response.finish_reasons"]; reasons != `["max_tokens"]` {
+		t.Errorf("cut-off span finish reasons = %v, want max_tokens", reasons)
+	}
+	root := findRoot(t, spans)
+	if len(root.Events) != 1 || root.Events[0].Name != "nightwatch.model_cut_off" || !root.Events[0].Time.Equal(at(time.Second)) ||
+		len(root.Events[0].Attributes) != 0 {
+		t.Errorf("root events = %+v, want the cut-off", root.Events)
+	}
+}
+
 func TestRecordAttemptTimingEdges(t *testing.T) {
 	t.Run("no earlier entry", func(t *testing.T) {
 		spans := exportAttempt(t, attempt(

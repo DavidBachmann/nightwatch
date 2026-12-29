@@ -24,7 +24,7 @@ func signInRecipe() recipe {
 		required:        toolsWithNeed(PromptSignIn, needRequired),
 		toolLimits:      map[string]int{toolSessionActivity: report.MaxFollowedSessions},
 		terminal:        model.Tool{Name: toolSubmitSignInReport, Description: submitSignInReportDescription, Schema: json.RawMessage(submitSignInReportSchema)},
-		maxOutputTokens: expertMaxOutputTokens,
+		maxOutputTokens: signInMaxOutputTokens,
 		maxModelCalls:   5,
 		maxToolCalls:    signInMaxToolCalls,
 		maxFailures:     2,
