@@ -157,7 +157,7 @@ func (w *Watchman) casePageView(ctx context.Context, id int64) (casePage, error)
 		return casePage{}, err
 	}
 	if !readsEvidence(rec) {
-		return casePageOf(rec, buildCaseView(rec, nil, false), w.sprites), nil
+		return casePageOf(rec, buildCaseView(rec, nil, false), nil, w.sprites), nil
 	}
 	rows, err := w.evidence.Evidence(ctx, rec.Incident.CaseID())
 	if err != nil {
@@ -168,7 +168,7 @@ func (w *Watchman) casePageView(ctx context.Context, id int64) (casePage, error)
 	e.mu.Lock()
 	e.read, e.at, e.rows, e.down, e.final = true, now, rows, err != nil, err == nil && !jobRuns(rec)
 	e.mu.Unlock()
-	return casePageOf(rec, buildCaseView(rec, rows, err != nil), w.sprites), nil
+	return casePageOf(rec, buildCaseView(rec, rows, err != nil), rows, w.sprites), nil
 }
 
 // refreshEvidence returns the case's evidence for a refresh of its page.
@@ -303,11 +303,11 @@ func (w *Watchman) handleCaseJSON(rw http.ResponseWriter, r *http.Request, _ *se
 	if readsEvidence(rec) {
 		rows, down = w.refreshEvidence(r.Context(), rec, now)
 	}
-	writeJSON(rw, http.StatusOK, caseLiveOf(casePageOf(rec, buildCaseView(rec, rows, down), w.sprites), now))
+	writeJSON(rw, http.StatusOK, caseLiveOf(casePageOf(rec, buildCaseView(rec, rows, down), rows, w.sprites), now))
 }
 
 func caseLiveOf(p casePage, now time.Time) CaseLive {
-	st := caseStateOf(p.State)
+	st := p.Badge()
 	l := CaseLive{CaseID: p.CaseID, State: p.State, StateLabel: st.Label, StateTone: st.Tone, StateIcon: st.Icon,
 		Acknowledged: p.Acknowledged, Resolved: p.Resolved, Counts: []liveLeadCount{}, CountSource: p.Lead.Source,
 		CountEvidenceID: p.Lead.EvidenceID, CountNote: p.Lead.Note,

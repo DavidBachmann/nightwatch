@@ -1,5 +1,5 @@
 {{define "live"}}{{template "top" .}}
-<section id="live" class="live" aria-labelledby="name" data-fresh="waiting" data-window="none" data-case="none" data-page="none" data-investigator="none" data-updated="" data-refused="0" data-investigation="none" data-calls="0" data-handoff="none" data-assessment="none" data-hold="none"{{range .Data}} data-step-{{.}}="pending"{{end}}>
+<section id="live" class="live" aria-labelledby="name" data-fresh="waiting" data-window="none" data-case="none" data-page="none" data-investigator="none" data-updated="" data-refused="0" data-investigation="none" data-calls="0" data-handoff="none" data-assessment="none" data-hold="none" data-chosen="0"{{range .Data}} data-step-{{.}}="pending"{{end}}>
 <header class="page-head live-head">
 <div class="page-head-main">
 <p class="type-label">{{icon "live"}}<span>Live view</span></p>
@@ -18,7 +18,7 @@
 <a id="pin-link" class="button secondary pin-link" href="/cases" hidden>Open the case</a>
 </section>
 <div class="live-grid">
-<section id="investigation" class="card inv" aria-label="Investigation" data-investigation="none" hidden></section>
+<section id="investigation" class="card inv" aria-label="Investigation" data-investigation="none" data-chosen="0" hidden></section>
 <section class="card chart-card" aria-label="Window">
 <div class="card-head">
 <div class="live-count">

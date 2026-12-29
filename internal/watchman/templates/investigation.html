@@ -1,39 +1,58 @@
 {{define "investigation"}}<header id="inv-head" class="inv-head">
-<p id="inv-title" class="inv-title"><span class="inv-big data">{{.Head.Observed}}</span> <span class="inv-what">{{.Head.Text}}</span></p>
-<p id="inv-usual" class="inv-usual">{{.Head.UsualText}}</p>
+<div class="inv-ask">
+<p id="inv-question" class="inv-question">{{.Question}}</p>
+<p id="inv-title" class="inv-title">{{.Watchman}}</p>
+</div>
+<div class="inv-state"><span id="inv-status" class="pill tone-{{.StatusTone}}" data-status="{{.State}}">{{.StatusLabel}}</span><p id="inv-usual" class="inv-usual">{{.Head.UsualText}}</p></div>
 </header>
 <div class="inv-body">
 <div class="inv-main">
 <ul class="inv-rows">
 <li id="inv-hold" class="inv-row" data-hold="{{.Hold.State}}"><span class="inv-icon">{{icon "clock"}}</span><span class="inv-label">{{.Hold.Label}}</span><span id="inv-countdown" class="inv-value data"{{with .Hold.Until}} data-until="{{iso .}}"{{end}}>{{.Hold.Text}}</span></li>
-<li id="inv-runner" class="inv-row"><span class="inv-icon">{{icon "search"}}</span><span class="inv-label">{{.Runner}}{{with .Sprite}} <span class="data inv-sprite">{{.}}</span>{{end}}</span>{{if .Model}}<span id="inv-model" class="inv-value data">{{.Model}}</span>{{else}}<span id="inv-model" class="inv-value">{{.RunnerText}}</span>{{end}}</li>
+<li id="inv-runner" class="inv-row"><span class="inv-icon">{{icon "search"}}</span><span class="inv-label">{{.Runner}}{{with .Sprite}} <span class="data inv-sprite">{{.}}</span>{{end}}</span>{{if .Model}}<span id="inv-model" class="inv-value" title="{{.Model}}">{{.ModelName}}</span>{{else}}<span id="inv-model" class="inv-value">{{.RunnerText}}</span>{{end}}</li>
 {{if and .Page (not .Handoff)}}{{if and (ne .Page.State "none") (ne .Page.State "held")}}<li id="inv-page" class="inv-row" data-page="{{.Page.State}}" data-tone="{{.Page.Tone}}"><span class="inv-icon">{{icon "send"}}</span><span class="inv-label">{{.Page.Text}}{{with .Page.Sprite}} <span class="data inv-sprite">{{.}}</span>{{end}}</span></li>
 {{end}}{{end}}</ul>
 {{with .SourceText}}<p id="inv-source" class="inv-source">{{icon "gap"}}<span>{{.}}</span></p>
 {{end}}<div id="inv-calls" class="inv-calls">
-<p class="inv-sub">Evidence calls <span class="data">{{.Calls}}</span></p>
 <ol class="inv-batches">
-{{range .Batches}}<li class="inv-batch"><time class="inv-batch-at" datetime="{{iso .At}}">{{clock .At}}</time><ul class="inv-batch-calls">
-{{range .Calls}}<li class="inv-call" data-result="{{.Result}}"><span class="inv-call-icon">{{icon .Icon}}</span><span class="inv-call-label">{{.Label}}</span>{{with .EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a>{{end}}</li>
-{{end}}</ul></li>
+{{range .Batches}}<li class="inv-batch" data-kind="{{.Kind}}"{{with .Turn}} data-turn="{{.}}"{{end}}{{if .Earlier}} data-earlier="true"{{end}}><p class="inv-batch-head"><span class="inv-batch-title">{{.Heading}}</span><time class="inv-batch-at" datetime="{{iso .At}}">{{clock .At}}</time></p><ul class="inv-batch-calls">
+{{range .Calls}}{{template "investigation-call" .}}{{end}}</ul></li>
 {{end}}</ol>
-{{with .Pending}}<p id="inv-pending" class="inv-pending">{{icon "progress"}}<span>{{.}}</span></p>
-{{end}}</div>
 </div>
-{{with .Handoff}}<div id="handoff" class="handoff" data-handoff="{{.State}}" data-tone="{{.Tone}}">
+</div>
+{{with .Pending}}<p id="inv-pending" class="inv-pending">{{icon "progress"}}<span>{{.}}</span></p>
+{{end}}{{if .Findings}}<div id="inv-topics" class="inv-topics"><p class="inv-sub">Findings</p>
+{{if .Topics}}<dl class="topics">
+{{range .Topics}}<div id="{{.ID}}" class="topic" data-tone="{{.Tone}}"><dt>{{.Topic}}</dt><dd><span class="topic-verdict">{{.Verdict}}</span>{{with .Text}} <span class="topic-detail">{{.}}</span>{{end}}</dd></div>
+{{end}}</dl>{{else}}<p class="inv-none">No finding yet.</p>{{end}}</div>
+{{end}}{{with .Handoff}}<div id="handoff" class="handoff" data-handoff="{{.State}}" data-tone="{{.Tone}}">
 <div class="handoff-top"><p class="handoff-title">{{.Title}}</p><span id="handoff-assessment" class="pill tone-{{.Tone}}">{{.AssessmentLabel}}</span></div>
-<dl id="handoff-counts" class="handoff-counts">
+{{with .Sentence}}<p id="handoff-sentence" class="handoff-sentence">{{.}}</p>
+{{end}}<dl id="handoff-counts" class="handoff-counts">
 {{range .Counts}}<div id="{{.ID}}" class="hc tone-{{.Tone}}"><dt>{{.Label}}</dt><dd class="data">{{.Value}}</dd></div>
 {{end}}</dl>
 {{with .ActionLabel}}<div class="handoff-rec"><p class="handoff-label">Recommendation</p><p id="handoff-action" class="handoff-action">{{.}}</p></div>
 {{end}}{{if .Hypotheses}}<div id="handoff-hypotheses" class="handoff-hyps"><p class="handoff-label">Competing explanations</p>
 <ol>
 {{range .Hypotheses}}<li class="hyp"><span class="hyp-status" data-status="{{.Status}}" data-tone="{{.Tone}}">{{.StatusLabel}}</span><span class="hyp-text">{{.Text}}</span><span class="cites">{{template "refs" .Evidence}}</span></li>
-{{end}}</ol>
-<p class="handoff-words">{{.Words}}</p></div>
+{{end}}</ol></div>
+{{end}}{{with .Unknown}}<div id="handoff-unknown" class="handoff-unknown"><p class="handoff-label">What we still don't know</p><p class="handoff-unknown-text">{{.}}</p></div>
+{{end}}{{if or .Hypotheses .Unknown}}<p class="handoff-words">{{.Words}}</p>
 {{end}}<p id="handoff-checked" class="handoff-line" data-tone="{{.CheckedTone}}">{{icon "check-circle"}}<span>{{.Checked}}</span></p>
 {{with $.Page}}<p id="handoff-page" class="handoff-line" data-page="{{.State}}" data-tone="{{.Tone}}">{{icon "send"}}<span>{{.Text}}{{with .Sprite}} <span class="data">{{.}}</span>{{end}}</span></p>
 {{end}}</div>
 {{end}}</div>
 <ul id="inv-notes" class="inv-notes">{{range .Notes}}<li data-tone="{{.Tone}}">{{icon .Icon}}<span>{{.Text}}</span></li>{{end}}</ul>
+{{if .Batches}}<div id="inv-record" class="inv-record table-wrap">
+<table class="grid-table">
+<caption>Record of the evidence calls</caption>
+<thead><tr><th scope="col">Evidence</th><th scope="col">Check</th><th scope="col">Turn</th><th scope="col">Need</th><th scope="col">Asked by</th><th scope="col">Outcome</th></tr></thead>
+<tbody>
+{{range .Batches}}{{$earlier := .Earlier}}{{range .Calls}}<tr data-tool="{{.Tool}}" data-origin="{{.Origin}}"><td>{{with .EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a>{{else}}-{{end}}</td><td>{{.Question}}</td><td class="data">{{if .Turn}}{{.Turn}}{{else}}-{{end}}{{if $earlier}} <span class="muted">earlier attempt</span>{{end}}</td><td>{{.Need}}</td><td>{{.Initiator}}</td><td>{{.Outcome}}</td></tr>
+{{end}}{{end}}</tbody>
+</table>
+</div>
+{{end}}{{end}}
+
+{{define "investigation-call"}}<li class="inv-call" data-tool="{{.Tool}}" data-origin="{{.Origin}}" data-result="{{.Result}}"{{if .Finding}} data-finding="true"{{end}}><span class="inv-call-icon">{{icon .Icon}}</span><div class="inv-call-body"><p class="inv-call-q">{{.Question}}{{if eq .Origin "chosen"}} <span class="inv-chosen">Chosen</span>{{end}}</p>{{with .Finding}}<p class="inv-call-finding">{{.}}</p>{{end}}</div>{{with .EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a>{{end}}</li>
 {{end}}

@@ -918,14 +918,26 @@ func evidenceView(r client.OperatorEvidence) EvidenceView {
 // job's frozen signal, the same way the dispatcher does. It returns nil
 // without a signal row.
 func viewFacts(rows []client.OperatorEvidence, signal *cases.JobSignal) *report.Facts {
-	if signal == nil {
+	s, ok := factsSignalOf(rows, signal)
+	if !ok {
 		return nil
+	}
+	f := report.BuildFacts(s, evidenceItems(rows))
+	return &f
+}
+
+// factsSignalOf is the signal that facts rest on: the job's frozen signal,
+// with the evidence ID of the case's signal row. It reports false without
+// either.
+func factsSignalOf(rows []client.OperatorEvidence, signal *cases.JobSignal) (report.Signal, bool) {
+	if signal == nil {
+		return report.Signal{}, false
 	}
 	i := slices.IndexFunc(rows, func(r client.OperatorEvidence) bool { return r.Kind != evidenceKindTool && !ownCheckRow(r) })
 	if i < 0 {
-		return nil
+		return report.Signal{}, false
 	}
-	s := report.Signal{
+	return report.Signal{
 		EvidenceID:       rows[i].EvidenceID,
 		IntegrationRef:   signal.Key.IntegrationRef,
 		WindowStart:      signal.WindowStart,
@@ -934,9 +946,7 @@ func viewFacts(rows []client.OperatorEvidence, signal *cases.JobSignal) *report.
 		ExpectedRequests: signal.ExpectedRequests,
 		RegionsObserved:  signal.Regions,
 		RegionsExpected:  signal.ExpectedRegions,
-	}
-	f := report.BuildFacts(s, evidenceItems(rows))
-	return &f
+	}, true
 }
 
 func decodeReport(raw json.RawMessage) *report.Report {

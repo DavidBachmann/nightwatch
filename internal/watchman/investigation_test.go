@@ -10,6 +10,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
@@ -32,9 +33,10 @@ func claimed(at time.Time) cases.AuditEntry {
 	return cases.AuditEntry{At: at, Action: cases.AuditJobClaimed, Target: "NW-42"}
 }
 
-func toolRow(id int, tool, status string, at time.Time) EvidenceView {
-	return EvidenceView{EvidenceID: fmt.Sprintf("E%d", id), Kind: evidenceKindTool, Tool: tool, Status: status,
-		Coverage: "complete", CollectedAt: at}
+// toolRow is a ledger row of the first attempt's grant, without an origin.
+func toolRow(id int, tool, status string, at time.Time) client.OperatorEvidence {
+	return client.OperatorEvidence{EvidenceID: fmt.Sprintf("E%d", id), Kind: evidenceKindTool, Tool: tool, Status: status,
+		Coverage: "complete", CollectedAt: at, GrantJTI: "jti-1"}
 }
 
 // The labels come from a fixed table keyed by the tool. A call that
@@ -59,11 +61,12 @@ func TestCallLabels(t *testing.T) {
 	}
 }
 
-// Calls that reached the evidence service together form one batch.
-// Watchman's own check and the signal are not calls of the investigator.
+// Calls without an origin that reached the evidence service together form
+// one batch. Watchman's own check and the signal are not calls of the
+// investigator.
 func TestInvestigationGroupsCallsIntoBatches(t *testing.T) {
 	first, second := invAt.Add(5*time.Second), invAt.Add(12*time.Second)
-	v := CaseView{Evidence: []EvidenceView{
+	rows := []client.OperatorEvidence{
 		{EvidenceID: "E1", Kind: "signal", CollectedAt: invAt},
 		{EvidenceID: "E2", Kind: evidenceKindCheck, Tool: "match_requests", Status: "ok", CollectedAt: invAt},
 		toolRow(3, report.ToolIdentityHistory, "ok", first),
@@ -71,8 +74,9 @@ func TestInvestigationGroupsCallsIntoBatches(t *testing.T) {
 		toolRow(5, report.ToolGetDeployment, "missing", first.Add(900*time.Millisecond)),
 		toolRow(6, report.ToolMatchJobs, "ok", second),
 		toolRow(7, report.ToolSummarizeExposure, "ok", second.Add(30*time.Millisecond)),
-	}}
-	inv := investigationOf(invRecord(cases.JobPending, claimed(invAt.Add(time.Second))), v, InvestigationHead{}, spriteNames{})
+	}
+	inv := investigationOf(invRecord(cases.JobPending, claimed(invAt.Add(time.Second))), CaseView{}, rows, InvestigationHead{},
+		spriteNames{})
 	if inv.State != InvestigationRunning || inv.Calls != 5 || len(inv.Batches) != 2 {
 		t.Fatalf("investigation = %s with %d calls in %d batches", inv.State, inv.Calls, len(inv.Batches))
 	}
@@ -80,27 +84,31 @@ func TestInvestigationGroupsCallsIntoBatches(t *testing.T) {
 	if !b[0].At.Equal(first) || len(b[0].Calls) != 3 || !b[1].At.Equal(second) || len(b[1].Calls) != 2 {
 		t.Errorf("batches = %+v", b)
 	}
-	if c := b[0].Calls[2]; c.Label != "No deployment history available" || c.Result != "missing" || c.EvidenceID != "E5" {
+	if c := b[0].Calls[2]; c.Label != "No deployment history available" || c.Result != "missing" || c.EvidenceID != "E5" ||
+		c.Finding != "No deployment history available." || c.Origin != originUnknown {
 		t.Errorf("missing call = %+v", c)
 	}
-	if inv.Pending != "Waiting for the next result." {
-		t.Errorf("pending = %q", inv.Pending)
+	if b[0].Heading != "Checks" || b[1].Heading != "Checks" || inv.Chosen != 0 {
+		t.Errorf("headings %q and %q, %d chosen", b[0].Heading, b[1].Heading, inv.Chosen)
+	}
+	if inv.Pending != "5 checks completed - Waiting for the investigator's next step" || inv.Awaiting != awaitingNext {
+		t.Errorf("pending = %q, awaiting %q", inv.Pending, inv.Awaiting)
 	}
 }
 
 // A job runs only after its first evidence call. Before it, the job is
 // dispatched, whether queued or claimed.
 func TestInvestigationStatesWhileTheJobRuns(t *testing.T) {
-	calls := CaseView{Evidence: []EvidenceView{toolRow(2, report.ToolIdentityHistory, "ok", invAt.Add(5*time.Second))}}
+	calls := []client.OperatorEvidence{toolRow(2, report.ToolIdentityHistory, "ok", invAt.Add(5*time.Second))}
 	for _, tt := range []struct {
 		name          string
 		rec           cases.CaseRecord
-		v             CaseView
+		rows          []client.OperatorEvidence
 		state, runner string
 	}{
-		{"queued", invRecord(cases.JobPending), CaseView{}, InvestigationDispatched, "Queued"},
-		{"claimed", invRecord(cases.JobPending, claimed(invAt.Add(time.Second))), CaseView{}, InvestigationDispatched,
-			"Started at 21:32:01 UTC"},
+		{"queued", invRecord(cases.JobPending), nil, InvestigationDispatched, "Queued"},
+		{"claimed", invRecord(cases.JobPending, claimed(invAt.Add(time.Second))), nil, InvestigationDispatched,
+			"Dispatched at 21:32:01 UTC"},
 		{"first call", invRecord(cases.JobPending, claimed(invAt.Add(time.Second))), calls, InvestigationRunning,
 			"Working since 21:32:01 UTC"},
 		{"next attempt", invRecord(cases.JobPending, claimed(invAt.Add(time.Second)),
@@ -108,7 +116,7 @@ func TestInvestigationStatesWhileTheJobRuns(t *testing.T) {
 		{"failed", invRecord(cases.JobFailed), calls, InvestigationFailed, "Could not finish"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			inv := investigationOf(tt.rec, tt.v, InvestigationHead{}, spriteNames{investigator: "nw-investigator"})
+			inv := investigationOf(tt.rec, CaseView{}, tt.rows, InvestigationHead{}, spriteNames{investigator: "nw-investigator"})
 			if inv.State != tt.state || inv.RunnerText != tt.runner || inv.Model != "" || inv.Handoff != nil {
 				t.Errorf("investigation = %+v, want %s and %q without a model", inv, tt.state, tt.runner)
 			}
@@ -117,7 +125,7 @@ func TestInvestigationStatesWhileTheJobRuns(t *testing.T) {
 			}
 		})
 	}
-	if inv := investigationOf(cases.CaseRecord{}, CaseView{}, InvestigationHead{}, spriteNames{}); inv != nil {
+	if inv := investigationOf(cases.CaseRecord{}, CaseView{}, nil, InvestigationHead{}, spriteNames{}); inv != nil {
 		t.Errorf("a case without a job has investigation %+v", inv)
 	}
 }
@@ -178,7 +186,7 @@ func TestInvestigationCreditsTheModelOnlyForAVerifiedModelReport(t *testing.T) {
 			"Watchman could not check the answer, so this view shows no report."},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			inv := investigationOf(doneRecord(cases.StateNeedsHuman, tt.res), tt.v, InvestigationHead{}, spriteNames{})
+			inv := investigationOf(doneRecord(cases.StateNeedsHuman, tt.res), tt.v, nil, InvestigationHead{}, spriteNames{})
 			if inv.State != tt.state || inv.Model != tt.model || inv.SourceText != tt.sourceText {
 				t.Errorf("investigation = %s, model %q, source %q; want %s, %q, %q", inv.State, inv.Model, inv.SourceText,
 					tt.state, tt.model, tt.sourceText)
@@ -187,7 +195,7 @@ func TestInvestigationCreditsTheModelOnlyForAVerifiedModelReport(t *testing.T) {
 	}
 	// Rules-only mode decides without an answer, so no model ran.
 	rec := invRecord(cases.JobDone)
-	if inv := investigationOf(rec, CaseView{}, InvestigationHead{}, spriteNames{}); inv.State != InvestigationFallback || inv.Model != "" ||
+	if inv := investigationOf(rec, CaseView{}, nil, InvestigationHead{}, spriteNames{}); inv.State != InvestigationFallback || inv.Model != "" ||
 		!strings.HasPrefix(inv.SourceText, "Rules-only mode") {
 		t.Errorf("rules-only investigation = %+v", inv)
 	}
@@ -239,7 +247,7 @@ func TestInvestigationHandoffAfterThePage(t *testing.T) {
 	v := CaseView{Report: modelReport(), Verification: "verified"}
 	sprites := spriteNames{investigator: "nw-investigator", notifier: "nw-notifier"}
 
-	inv := investigationOf(rec, v, investigationHead(512, nil, time.Minute), sprites)
+	inv := investigationOf(rec, v, nil, investigationHead(512, nil, time.Minute), sprites)
 	h := inv.Handoff
 	if h == nil || h.State != HandoffReady || h.AssessmentLabel != "Suspected misuse" || h.Tone != toneUnexplained ||
 		h.ActionLabel != "Review suspending and rotating the credential." || h.Checked != "Watchman independently verified the findings." {
@@ -263,13 +271,13 @@ func TestInvestigationHandoffAfterThePage(t *testing.T) {
 	rec.Deliveries[0].Status = cases.DeliveryAccepted
 	rec.Audit = append(rec.Audit, cases.AuditEntry{At: invAt.Add(37 * time.Second), Action: cases.AuditDeliveryResult,
 		Target: rec.Deliveries[0].Key(), Result: "accepted by slack"})
-	inv = investigationOf(rec, v, InvestigationHead{}, sprites)
+	inv = investigationOf(rec, v, nil, InvestigationHead{}, sprites)
 	if inv.Handoff.State != HandoffPaged || inv.Page.Text != "Page accepted 21:32:37 UTC" || inv.Page.At == nil ||
 		inv.Page.Sprite != "" {
 		t.Errorf("after the page: handoff %s, page %+v", inv.Handoff.State, inv.Page)
 	}
 	rec.Incident.State = cases.StateResolved
-	if inv = investigationOf(rec, v, InvestigationHead{}, sprites); inv.Handoff.State != HandoffReport {
+	if inv = investigationOf(rec, v, nil, InvestigationHead{}, sprites); inv.Handoff.State != HandoffReport {
 		t.Errorf("after the resolution: handoff %s, want report", inv.Handoff.State)
 	}
 }
@@ -279,12 +287,12 @@ func TestInvestigationHandoffAfterThePage(t *testing.T) {
 // and nothing of a report that Watchman rejected.
 func TestInvestigationShowsOnlyHypothesesOfACheckedReport(t *testing.T) {
 	rec := doneRecord(cases.StateNeedsHuman, cases.JobResult{})
-	inv := investigationOf(rec, CaseView{Report: modelReport(), Verification: "verified"}, InvestigationHead{}, spriteNames{})
+	inv := investigationOf(rec, CaseView{Report: modelReport(), Verification: "verified"}, nil, InvestigationHead{}, spriteNames{})
 	body, err := json.Marshal(inv)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, mark := range []string{"SUMMARYMARK", "OBSERVATIONMARK", "UNKNOWNMARK", "RATIONALEMARK", "IMPACTMARK",
+	for _, mark := range []string{"SUMMARYMARK", "OBSERVATIONMARK", "RATIONALEMARK", "IMPACTMARK",
 		"DISTINGUISHMARK", "FOURTHMARK", "javascript"} {
 		if strings.Contains(string(body), mark) {
 			t.Errorf("the investigation shows %s: %s", mark, body)
@@ -295,8 +303,8 @@ func TestInvestigationShowsOnlyHypothesesOfACheckedReport(t *testing.T) {
 		len([]rune(hs[1].Text)) > maxHypothesisRunes+2 || !strings.HasSuffix(hs[1].Text, "...") || hs[1].Tone != toneGap {
 		t.Errorf("hypotheses = %+v", hs)
 	}
-	if inv.Handoff.Words != "The investigator's words, checked by Watchman." {
-		t.Errorf("words = %q", inv.Handoff.Words)
+	if inv.Handoff.Words != "The investigator's words, checked by Watchman." || inv.Handoff.Unknown != "UNKNOWNMARK" {
+		t.Errorf("words = %q, unknown %q", inv.Handoff.Words, inv.Handoff.Unknown)
 	}
 }
 

@@ -97,10 +97,13 @@
 
 <section id="investigation-block" class="block inv-block" aria-labelledby="investigation-title">
 <h2 id="investigation-title">Investigation</h2>
-<div id="investigation" class="inv" data-investigation="reported" data-calls="6" data-handoff="paged" data-assessment="suspected_misuse" data-hold="released">
+<div id="investigation" class="inv" data-investigation="reported" data-calls="6" data-handoff="paged" data-assessment="suspected_misuse" data-hold="released" data-chosen="0">
 <header id="inv-head" class="inv-head">
-<p id="inv-title" class="inv-title"><span class="inv-big data">859</span> <span class="inv-what">successful requests</span></p>
-<p id="inv-usual" class="inv-usual">Usual 12</p>
+<div class="inv-ask">
+<p id="inv-question" class="inv-question">Could approved work explain this activity?</p>
+<p id="inv-title" class="inv-title">Watchman found 859 successful requests. 12 matched signed receipts. 847 remain unexplained.</p>
+</div>
+<div class="inv-state"><span id="inv-status" class="pill tone-healthy" data-status="reported">Reported</span><p id="inv-usual" class="inv-usual">Usual 12</p></div>
 </header>
 <div class="inv-body">
 <div class="inv-main">
@@ -109,31 +112,40 @@
 <li id="inv-runner" class="inv-row"><span class="inv-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-search"></use></svg></span><span class="inv-label">LLM investigator on Fly Sprite</span><span id="inv-model" class="inv-value">Model report</span></li>
 </ul>
 <div id="inv-calls" class="inv-calls">
-<p class="inv-sub">Evidence calls <span class="data">6</span></p>
 <ol class="inv-batches">
-<li class="inv-batch"><time class="inv-batch-at" datetime="2026-12-27T03:43:08Z">03:43:08</time><ul class="inv-batch-calls">
-<li class="inv-call" data-result="ok"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><span class="inv-call-label">Checked credential history</span><a class="ref" href="#E3">E3</a></li>
+<li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:08Z">03:43:08</time></p><ul class="inv-batch-calls">
+<li class="inv-call" data-tool="get_identity_history" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">Did the credential&#39;s permissions change?</p><p class="inv-call-finding">No scope changes recorded.</p></div><a class="ref" href="#E3">E3</a></li>
 </ul></li>
-<li class="inv-batch"><time class="inv-batch-at" datetime="2026-12-27T03:43:09Z">03:43:09</time><ul class="inv-batch-calls">
-<li class="inv-call" data-result="ok"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><span class="inv-call-label">Compared recent activity</span><a class="ref" href="#E4">E4</a></li>
+<li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:09Z">03:43:09</time></p><ul class="inv-batch-calls">
+<li class="inv-call" data-tool="compare_activity" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">How unusual is this?</p><p class="inv-call-finding">The credential usually makes 12 requests a minute.</p></div><a class="ref" href="#E4">E4</a></li>
 </ul></li>
-<li class="inv-batch"><time class="inv-batch-at" datetime="2026-12-27T03:43:10Z">03:43:10</time><ul class="inv-batch-calls">
-<li class="inv-call" data-result="ok"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><span class="inv-call-label">Checked deployment history</span><a class="ref" href="#E5">E5</a></li>
+<li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:10Z">03:43:10</time></p><ul class="inv-batch-calls">
+<li class="inv-call" data-tool="get_deployment" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">Could a deployment explain the change?</p><p class="inv-call-finding">No release from 02:41 to 03:52 UTC.</p></div><a class="ref" href="#E5">E5</a></li>
 </ul></li>
-<li class="inv-batch"><time class="inv-batch-at" datetime="2026-12-27T03:43:11Z">03:43:11</time><ul class="inv-batch-calls">
-<li class="inv-call" data-result="ok"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><span class="inv-call-label">Matched requests to scheduled jobs</span><a class="ref" href="#E6">E6</a></li>
+<li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:11Z">03:43:11</time></p><ul class="inv-batch-calls">
+<li class="inv-call" data-tool="match_jobs" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">Could approved jobs explain all 859 requests?</p><p class="inv-call-finding">Only 12 matched. The scheduler covered the whole minute.</p></div><a class="ref" href="#E6">E6</a></li>
 </ul></li>
-<li class="inv-batch"><time class="inv-batch-at" datetime="2026-12-27T03:43:12Z">03:43:12</time><ul class="inv-batch-calls">
-<li class="inv-call" data-result="ok"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><span class="inv-call-label">Checked what the requests returned</span><a class="ref" href="#E7">E7</a></li>
+<li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:12Z">03:43:12</time></p><ul class="inv-batch-calls">
+<li class="inv-call" data-tool="summarize_exposure" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">What did the responses return?</p><p class="inv-call-finding">84291 distinct records in the minute, approved requests included.</p></div><a class="ref" href="#E7">E7</a></li>
 </ul></li>
-<li class="inv-batch"><time class="inv-batch-at" datetime="2026-12-27T03:43:13Z">03:43:13</time><ul class="inv-batch-calls">
-<li class="inv-call" data-result="ok"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><span class="inv-call-label">Checked provider notices</span><a class="ref" href="#E8">E8</a></li>
+<li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:13Z">03:43:13</time></p><ul class="inv-batch-calls">
+<li class="inv-call" data-tool="check_advisory" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">Does a provider notice apply?</p><p class="inv-call-finding">A provider notice applies.</p></div><a class="ref" href="#E8">E8</a></li>
 </ul></li>
 </ol>
 </div>
 </div>
+<div id="inv-topics" class="inv-topics"><p class="inv-sub">Findings</p>
+<dl class="topics">
+<div id="topic-backfill" class="topic" data-tone="unexplained"><dt>Scheduled backfill</dt><dd><span class="topic-verdict">Only partly explains the activity</span> <span class="topic-detail">847 requests have no matching receipt.</span></dd></div>
+<div id="topic-activity" class="topic" data-tone="unexplained"><dt>Usual activity</dt><dd><span class="topic-verdict">Above the usual</span> <span class="topic-detail">859 requests against a usual 12.</span></dd></div>
+<div id="topic-deployment" class="topic" data-tone="plain"><dt>Recent deployment</dt><dd><span class="topic-verdict">No release near the window</span> <span class="topic-detail">No release from 02:41 to 03:52 UTC.</span></dd></div>
+<div id="topic-permissions" class="topic" data-tone="plain"><dt>Credential permissions</dt><dd><span class="topic-verdict">No change recorded</span> <span class="topic-detail">No scope changes recorded.</span></dd></div>
+<div id="topic-records" class="topic" data-tone="plain"><dt>Data returned</dt><dd><span class="topic-verdict">84291 distinct records</span> <span class="topic-detail">Approved requests included.</span></dd></div>
+<div id="topic-notice" class="topic" data-tone="gap"><dt>Provider notice</dt><dd><span class="topic-verdict">A notice applies</span> <span class="topic-detail">A provider notice covers the minute.</span></dd></div>
+</dl></div>
 <div id="handoff" class="handoff" data-handoff="paged" data-tone="unexplained">
 <div class="handoff-top"><p class="handoff-title">Investigator assessment</p><span id="handoff-assessment" class="pill tone-unexplained">Suspected misuse</span></div>
+<p id="handoff-sentence" class="handoff-sentence">Signed jobs account for 12 of 859 requests. The remaining 847 need investigation.</p>
 <dl id="handoff-counts" class="handoff-counts">
 <div id="handoff-requests" class="hc tone-plain"><dt>requests</dt><dd class="data">859</dd></div>
 <div id="handoff-matched" class="hc tone-explained"><dt>matched</dt><dd class="data">12</dd></div>
@@ -144,13 +156,28 @@
 <ol>
 <li class="hyp"><span class="hyp-status" data-status="supported" data-tone="plain">Supported</span><span class="hyp-text">Someone outside the approved jobs used the credential.</span><span class="cites"><a class="ref" href="#E6">E6</a> </span></li>
 <li class="hyp"><span class="hyp-status" data-status="contradicted" data-tone="plain">Contradicted</span><span class="hyp-text">An approved job ran without a signed receipt.</span><span class="cites"><a class="ref" href="#E6">E6</a> </span></li>
-</ol>
-<p class="handoff-words">The investigator&#39;s words, checked by Watchman.</p></div>
+</ol></div>
+<div id="handoff-unknown" class="handoff-unknown"><p class="handoff-label">What we still don't know</p><p class="handoff-unknown-text">Who sent the requests.</p></div>
+<p class="handoff-words">The investigator&#39;s words, checked by Watchman.</p>
 <p id="handoff-checked" class="handoff-line" data-tone="healthy"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check-circle"></use></svg><span>Watchman independently verified the findings.</span></p>
 <p id="handoff-page" class="handoff-line" data-page="accepted" data-tone="healthy"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-send"></use></svg><span>Page accepted 03:43:25 UTC</span></p>
 </div>
 </div>
 <ul id="inv-notes" class="inv-notes"></ul>
+<div id="inv-record" class="inv-record table-wrap">
+<table class="grid-table">
+<caption>Record of the evidence calls</caption>
+<thead><tr><th scope="col">Evidence</th><th scope="col">Check</th><th scope="col">Turn</th><th scope="col">Need</th><th scope="col">Asked by</th><th scope="col">Outcome</th></tr></thead>
+<tbody>
+<tr data-tool="get_identity_history" data-origin="unknown"><td><a class="ref" href="#E3">E3</a></td><td>Did the credential&#39;s permissions change?</td><td class="data">-</td><td>not recorded</td><td>not recorded</td><td>Answered</td></tr>
+<tr data-tool="compare_activity" data-origin="unknown"><td><a class="ref" href="#E4">E4</a></td><td>How unusual is this?</td><td class="data">-</td><td>not recorded</td><td>not recorded</td><td>Answered</td></tr>
+<tr data-tool="get_deployment" data-origin="unknown"><td><a class="ref" href="#E5">E5</a></td><td>Could a deployment explain the change?</td><td class="data">-</td><td>not recorded</td><td>not recorded</td><td>Answered</td></tr>
+<tr data-tool="match_jobs" data-origin="unknown"><td><a class="ref" href="#E6">E6</a></td><td>Could approved jobs explain all 859 requests?</td><td class="data">-</td><td>not recorded</td><td>not recorded</td><td>Answered</td></tr>
+<tr data-tool="summarize_exposure" data-origin="unknown"><td><a class="ref" href="#E7">E7</a></td><td>What did the responses return?</td><td class="data">-</td><td>not recorded</td><td>not recorded</td><td>Answered</td></tr>
+<tr data-tool="check_advisory" data-origin="unknown"><td><a class="ref" href="#E8">E8</a></td><td>Does a provider notice apply?</td><td class="data">-</td><td>not recorded</td><td>not recorded</td><td>Answered</td></tr>
+</tbody>
+</table>
+</div>
 </div>
 </section>
 

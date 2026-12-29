@@ -3,9 +3,11 @@ package watchman
 import (
 	_ "embed"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
@@ -20,15 +22,22 @@ var investigationScript []byte
 // Investigation is the investigator's work on one case, as the live view
 // and the case page show it. Every text in it is fixed text, a count, a
 // time, an evidence ID or a Sprite name from the config, except the
-// hypotheses of a shown report. Those are the investigator's words only
-// when Watchman's check verified its report, and they are clipped. The
-// model's other choices show only through fixed labels of the checked
-// enums.
+// hypotheses and the first unknown of a shown report. Those are the
+// investigator's words only when Watchman's check verified its report.
+// The model's other choices show only through fixed labels of the checked
+// enums and of the checked origins of its calls.
 type Investigation struct {
 	// State is none, dispatched, running, waiting, reported, fallback,
-	// unchecked or failed. A job runs only after its first evidence call:
-	// until then it is dispatched.
-	State string `json:"state"`
+	// unchecked or failed. A job runs only after the first evidence call
+	// of its current attempt: until then it is dispatched. StatusLabel
+	// names the state, and StatusTone gives its tone.
+	State       string `json:"state"`
+	StatusLabel string `json:"status_label"`
+	StatusTone  string `json:"status_tone"`
+	// Question is the fixed question of the case, and Watchman says what
+	// Watchman's own counts found.
+	Question string `json:"question"`
+	Watchman string `json:"watchman"`
 	// Head is the case's count, frozen by its job.
 	Head InvestigationHead `json:"head"`
 	Hold InvestigationHold `json:"hold"`
@@ -38,19 +47,31 @@ type Investigation struct {
 	Sprite     string `json:"sprite,omitempty"`
 	RunnerText string `json:"runner_text"`
 	// Model is the model that wrote the shown report. It is set only for
-	// a report from the model that passed Watchman's check.
-	Model string `json:"model,omitempty"`
+	// a report from the model that passed Watchman's check. ModelName is
+	// its short name when Watchman knows one, and else the ID.
+	Model     string `json:"model,omitempty"`
+	ModelName string `json:"model_name,omitempty"`
 	// Source is model or deterministic once a report shows, and
 	// SourceText labels a rule-based report.
 	Source     string `json:"source,omitempty"`
 	SourceText string `json:"source_text,omitempty"`
-	// Batches are the finished evidence calls, grouped by the calls that
-	// reached the evidence service together, oldest first. Calls counts
-	// them.
+	// Batches are the finished evidence calls, grouped by attempt and then
+	// by the model turn that asked for them, oldest first. Calls counts the
+	// calls of the current attempt, and Chosen those of them that the
+	// investigator chose itself.
 	Batches []InvestigationBatch `json:"batches"`
 	Calls   int                  `json:"calls"`
+	Chosen  int                  `json:"chosen"`
 	// Pending says what the job waits for while it runs, or is empty.
-	Pending string `json:"pending,omitempty"`
+	// While the job runs, Awaiting is next until every required check has
+	// answered for the signal window, and assessment after that.
+	Pending  string `json:"pending,omitempty"`
+	Awaiting string `json:"awaiting,omitempty"`
+	// Topics are the findings of the current attempt by topic. Findings is
+	// true for a case whose calls make findings by topic: an activity case
+	// with a known signal.
+	Topics   []InvestigationTopic `json:"topics"`
+	Findings bool                 `json:"findings"`
 	// Notes say what the evidence cannot see.
 	Notes []InvestigationNote `json:"notes"`
 	// Page is the case's first page.
@@ -110,21 +131,49 @@ type InvestigationHold struct {
 	Text  string     `json:"text"`
 }
 
-// InvestigationBatch is the evidence calls that reached the evidence
-// service together.
+// InvestigationBatch is the evidence calls of one model turn, the calls
+// of the fixed rule, or calls without an origin that reached the evidence
+// service together. Kind is turn, fallback or checks. Earlier marks a
+// batch of an earlier attempt.
 type InvestigationBatch struct {
-	At    time.Time           `json:"at"`
-	Calls []InvestigationCall `json:"calls"`
+	At      time.Time           `json:"at"`
+	Kind    string              `json:"kind"`
+	Turn    int                 `json:"turn,omitempty"`
+	Heading string              `json:"heading"`
+	Earlier bool                `json:"earlier,omitempty"`
+	Calls   []InvestigationCall `json:"calls"`
+	prompt  string
 }
 
 // InvestigationCall is one finished evidence call, without its arguments
-// or data. Result is ok, partial, missing or failed.
+// or data. Question is the fixed question of its tool, and Finding the
+// fixed answer that its result gives. Result is ok, partial, missing,
+// failed, or other for an answer about another window. Origin is first,
+// required, chosen, further, fallback or unknown. Turn, Need and Initiator
+// word the call's origin for the record on the case page.
 type InvestigationCall struct {
 	Tool       string    `json:"tool"`
 	Label      string    `json:"label"`
+	Question   string    `json:"question"`
+	Finding    string    `json:"finding,omitempty"`
 	Result     string    `json:"result"`
 	EvidenceID string    `json:"evidence_id,omitempty"`
 	At         time.Time `json:"at"`
+	Origin     string    `json:"origin"`
+	Turn       int       `json:"turn"`
+	Need       string    `json:"need"`
+	Initiator  string    `json:"initiator"`
+}
+
+// InvestigationTopic is one finding by topic, such as whether a scheduled
+// backfill explains the surge. Tone is plain, explained, unexplained or
+// gap.
+type InvestigationTopic struct {
+	ID      string `json:"id"`
+	Topic   string `json:"topic"`
+	Verdict string `json:"verdict"`
+	Text    string `json:"text"`
+	Tone    string `json:"tone"`
 }
 
 // InvestigationNote is one limit of the evidence. Tone is gap, or healthy
@@ -136,9 +185,10 @@ type InvestigationNote struct {
 
 // InvestigationHandoff is the outcome of a shown report. State is ready
 // while a person must review the case, paged once the notifier's provider
-// accepted its page, and report when no person must act. Counts are
-// Watchman's own, from its scheduler check of this case. Hypotheses are
-// the report's first ones, and Words says whose words they are.
+// accepted its page, and report when no person must act. Counts and
+// Sentence are Watchman's own, from its scheduler check of this case.
+// Hypotheses are the report's first ones, Unknown its first unknown, and
+// Words says whose words they are.
 type InvestigationHandoff struct {
 	State           string                    `json:"state"`
 	Title           string                    `json:"title"`
@@ -146,11 +196,13 @@ type InvestigationHandoff struct {
 	AssessmentLabel string                    `json:"assessment_label"`
 	Tone            string                    `json:"tone"`
 	Counts          []InvestigationCount      `json:"counts"`
+	Sentence        string                    `json:"sentence,omitempty"`
 	Action          string                    `json:"action,omitempty"`
 	ActionLabel     string                    `json:"action_label,omitempty"`
 	Checked         string                    `json:"checked"`
 	CheckedTone     string                    `json:"checked_tone"`
 	Hypotheses      []InvestigationHypothesis `json:"hypotheses"`
+	Unknown         string                    `json:"unknown,omitempty"`
 	Words           string                    `json:"words,omitempty"`
 }
 
@@ -188,10 +240,31 @@ const (
 	// maxModelNameBytes bounds a model name that a view credits.
 	maxModelNameBytes = 64
 	// maxHypotheses and maxHypothesisRunes keep the competing
-	// explanations short enough for the live view.
+	// explanations after the first short enough for the live view. The
+	// first one and the first unknown show in full, because Watchman's
+	// check bounds a verified report's texts by report.MaxTextChars.
 	maxHypotheses      = 3
 	maxHypothesisRunes = 180
 )
+
+// modelNames are the short names of the models that Watchman knows.
+var modelNames = map[string]string{
+	"deepseek/deepseek-v4.1-flash-1214": "DeepSeek V4.1 Flash",
+	"anthropic/claude-opus-5.5":         "Claude Opus 5.5",
+	"claude-opus-5-5":                   "Claude Opus 5.5",
+}
+
+// statusLabels name each state of an investigation at the head of the
+// region, with its tone.
+var statusLabels = map[string]struct{ label, tone string }{
+	InvestigationDispatched: {"Dispatched", "neutral"},
+	InvestigationRunning:    {"Investigating", "neutral"},
+	InvestigationWaiting:    {"Next attempt due", toneGap},
+	InvestigationReported:   {"Reported", toneHealthy},
+	InvestigationFallback:   {"Rule-based", toneGap},
+	InvestigationUnchecked:  {"Not checked", toneGap},
+	InvestigationFailed:     {"Failed", toneUnexplained},
+}
 
 // hypothesisLabels name each hypothesis status, with the tone of its
 // meaning for the case.
@@ -332,14 +405,20 @@ func windowWords(d time.Duration) string {
 	return fmt.Sprintf("%d seconds", d/time.Second)
 }
 
-// investigationOf builds the investigation of a case from its record and
-// its view, or returns nil for a case without a job.
-func investigationOf(rec cases.CaseRecord, v CaseView, head InvestigationHead, sprites spriteNames) *Investigation {
+// investigationOf builds the investigation of a case from its record, its
+// view and its evidence rows, or returns nil for a case without a job.
+func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvidence, head InvestigationHead,
+	sprites spriteNames) *Investigation {
 	if len(rec.Jobs) == 0 {
 		return nil
 	}
-	inv := &Investigation{Head: head, Hold: investigationHold(rec), Runner: investigatorRunner, Sprite: sprites.investigator,
-		Batches: []InvestigationBatch{}, Notes: []InvestigationNote{}, Page: investigationPage(rec, sprites.notifier)}
+	access := v.Access != nil || slices.ContainsFunc(rows, func(r client.OperatorEvidence) bool {
+		return r.Kind == evidenceKindTool && slices.Contains(accessTools, r.Tool)
+	})
+	check := liveCheck(rec)
+	inv := &Investigation{Question: caseQuestion(rec, access), Watchman: watchmanCount(head, check), Head: head,
+		Hold: investigationHold(rec), Runner: investigatorRunner, Sprite: sprites.investigator, Batches: []InvestigationBatch{},
+		Topics: []InvestigationTopic{}, Notes: []InvestigationNote{}, Page: investigationPage(rec, sprites.notifier)}
 	j := rec.Jobs[len(rec.Jobs)-1]
 	var answered *cases.JobResult
 	for _, job := range rec.Jobs {
@@ -347,9 +426,37 @@ func investigationOf(rec cases.CaseRecord, v CaseView, head InvestigationHead, s
 			answered = job.Result
 		}
 	}
-	inv.Batches, inv.Calls = investigationCalls(v, answered)
+	b := findingBasisOf(rec, rows, head)
+	var current []client.OperatorEvidence
+	inv.Batches, inv.Chosen, current = investigationCalls(rec, v, rows, answered, b, head.Observed)
+	inv.Calls = len(current)
+	if v.EvidenceError != "" {
+		inv.Calls = 0
+		for _, batch := range inv.Batches {
+			inv.Calls += len(batch.Calls)
+		}
+	}
 	setInvestigationState(inv, rec, j, v, answered)
-	check := liveCheck(rec)
+	var missing []string
+	if b.known {
+		f := report.BuildFacts(b.signal, evidenceItems(current))
+		missing = f.Missing
+		if inv.Findings = !access && v.EvidenceError == ""; inv.Findings {
+			calls := make([]InvestigationCall, 0, len(current))
+			for _, r := range current {
+				calls = append(calls, investigationCall(r, b, head.Observed))
+			}
+			inv.Topics = investigationTopics(f, calls, b)
+		}
+	}
+	if inv.State == InvestigationRunning {
+		inv.Awaiting, inv.Pending = awaitingNext, checksCompleted(inv.Calls)+" - Waiting for the investigator's next step"
+		if b.known && len(missing) == 0 {
+			inv.Awaiting, inv.Pending = awaitingAssessment, checksCompleted(inv.Calls)+" - Awaiting investigator assessment"
+		}
+	}
+	s := statusLabels[inv.State]
+	inv.StatusLabel, inv.StatusTone = s.label, s.tone
 	inv.Notes = investigationNotes(v, check, head, inv.Batches)
 	if v.Report != nil && answered != nil {
 		inv.Handoff = investigationHandoff(rec, v, check, head, inv.Page)
@@ -357,18 +464,80 @@ func investigationOf(rec cases.CaseRecord, v CaseView, head InvestigationHead, s
 	return inv
 }
 
+// The values of Investigation.Awaiting.
+const (
+	awaitingNext       = "next"
+	awaitingAssessment = "assessment"
+)
+
+func checksCompleted(n int) string {
+	if n == 1 {
+		return "1 check completed"
+	}
+	return fmt.Sprintf("%d checks completed", n)
+}
+
+// caseQuestion is the fixed question that the investigation of a case
+// tries to answer.
+func caseQuestion(rec cases.CaseRecord, access bool) string {
+	switch {
+	case access:
+		return "Can a scheduled job account for this request?"
+	case rec.Incident.Baseline():
+		return "Could a scheduled backfill explain the surge?"
+	}
+	return "Could approved work explain this activity?"
+}
+
+// watchmanCount says what Watchman's own counts found: the head of the
+// case, and its scheduler check once that answered.
+func watchmanCount(head InvestigationHead, check *LiveCheck) string {
+	s := fmt.Sprintf("Watchman found %d %s.", head.Observed, head.Text)
+	if check == nil || !check.Answered {
+		return s
+	}
+	matched := fmt.Sprintf("%d matched signed receipts.", check.Matched)
+	if check.Matched == 1 {
+		matched = "1 matched a signed receipt."
+	}
+	remain := fmt.Sprintf("%d remain unexplained.", check.Unexplained)
+	switch check.Unexplained {
+	case 0:
+		remain = "None remain unexplained."
+	case 1:
+		remain = "1 remains unexplained."
+	}
+	return s + " " + matched + " " + remain
+}
+
+// findingBasisOf is what the findings of the case rest on. The signal is
+// the job's frozen signal, as the check uses it.
+func findingBasisOf(rec cases.CaseRecord, rows []client.OperatorEvidence, head InvestigationHead) findingBasis {
+	var signal *cases.JobSignal
+	for _, j := range rec.Jobs {
+		if signal == nil {
+			signal = j.Signal
+		}
+	}
+	b := findingBasis{window: head.window, noun: "activity"}
+	if rec.Incident.Baseline() {
+		b.noun = "surge"
+	}
+	b.signal, b.known = factsSignalOf(rows, signal)
+	if b.known && b.window == 0 {
+		b.window = b.signal.WindowEnd.Sub(b.signal.WindowStart)
+	}
+	return b
+}
+
 // setInvestigationState sets the state of the job j, the runner's text and
-// the source of a shown report. A job runs once it has made an evidence
-// call, because only that call shows that the investigator works.
+// the source of a shown report. A job runs once its current attempt has
+// made an evidence call, because only that call shows that the
+// investigator works. investigationOf words what a running job waits for.
 func setInvestigationState(inv *Investigation, rec cases.CaseRecord, j cases.JobRecord, v CaseView, answered *cases.JobResult) {
 	switch j.Status {
 	case cases.JobPending:
-		var last *cases.AuditEntry
-		for i, a := range rec.Audit {
-			if (a.Action == cases.AuditJobClaimed || a.Action == cases.AuditJobResult) && !a.At.Before(j.CreatedAt) {
-				last = &rec.Audit[i]
-			}
-		}
+		last := lastAttemptAudit(rec, j)
 		switch {
 		case last == nil:
 			inv.State, inv.RunnerText, inv.Pending = InvestigationDispatched, "Queued", "Queued. The investigator has not started."
@@ -376,11 +545,10 @@ func setInvestigationState(inv *Investigation, rec cases.CaseRecord, j cases.Job
 			inv.State, inv.RunnerText = InvestigationWaiting, "Next attempt due"
 			inv.Pending = "No answer yet. Watchman runs the next attempt when it is due."
 		case inv.Calls == 0:
-			inv.State, inv.RunnerText = InvestigationDispatched, "Started at "+clockSecond(last.At)+" UTC"
+			inv.State, inv.RunnerText = InvestigationDispatched, "Dispatched at "+clockSecond(last.At)+" UTC"
 			inv.Pending = "Waiting for the first evidence call."
 		default:
 			inv.State, inv.RunnerText = InvestigationRunning, "Working since "+clockSecond(last.At)+" UTC"
-			inv.Pending = "Waiting for the next result."
 		}
 	case cases.JobFailed:
 		inv.State, inv.RunnerText = InvestigationFailed, "Could not finish"
@@ -402,6 +570,10 @@ func setAnsweredState(inv *Investigation, v CaseView, answered *cases.JobResult)
 	case v.Report != nil && v.Report.Source == report.SourceModel && v.Verification == string(cases.Verified):
 		inv.State, inv.Source, inv.RunnerText = InvestigationReported, string(report.SourceModel), "Model report"
 		inv.Model = creditedModel(answered.ResponseModel)
+		inv.ModelName = inv.Model
+		if name, ok := modelNames[inv.Model]; ok {
+			inv.ModelName = name
+		}
 	case v.Report != nil:
 		inv.State, inv.Source, inv.RunnerText = InvestigationFallback, string(report.SourceDeterministic), "No model report"
 		inv.SourceText = "Rule-based report: " + fallbackReason(v, answered) + "."
@@ -440,34 +612,29 @@ func fallbackReason(v CaseView, r *cases.JobResult) string {
 	return "the model gave no accepted answer"
 }
 
-// investigationCalls groups the investigator's evidence calls. They come
-// from the evidence service, or from the answer's trace while the service
-// does not answer. A trace marks each model turn, so its batches are the
-// turns.
-func investigationCalls(v CaseView, answered *cases.JobResult) ([]InvestigationBatch, int) {
-	batches := []InvestigationBatch{}
-	n := 0
-	add := func(c InvestigationCall, split bool) {
-		if k := len(batches); k == 0 || split {
-			batches = append(batches, InvestigationBatch{At: c.At})
-		}
-		k := len(batches) - 1
-		batches[k].Calls = append(batches[k].Calls, c)
-		n++
-	}
+// investigationCalls groups the investigator's evidence calls by attempt,
+// and each attempt by turn. It returns the batches, the choices of the
+// current attempt and its calls. The calls come from the evidence
+// service's ledger, or from the answer's trace while the service does not
+// answer. A trace marks each model turn, so its batches are the turns,
+// but a trace carries no origin, so it credits no choice.
+func investigationCalls(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvidence, answered *cases.JobResult,
+	b findingBasis, observed int) (batches []InvestigationBatch, chosen int, current []client.OperatorEvidence) {
+	batches = []InvestigationBatch{}
 	if v.EvidenceError == "" {
-		for _, e := range v.Evidence {
-			if e.Kind != evidenceKindTool {
-				continue
-			}
-			label, result := callLabel(e.Tool, e.Status, e.Coverage)
-			split := len(batches) > 0 && e.CollectedAt.Sub(batches[len(batches)-1].At) >= batchSpread
-			add(InvestigationCall{Tool: e.Tool, Label: label, Result: result, EvidenceID: e.EvidenceID, At: e.CollectedAt}, split)
+		attempts := investigatorAttempts(rows)
+		if n := len(attempts); n > 0 && !newAttemptStarted(rec, attempts[n-1]) {
+			current, attempts = attempts[n-1], attempts[:n-1]
 		}
-		return batches, n
+		for _, a := range attempts {
+			earlier, _ := attemptBatches(a, b, false, observed)
+			batches = append(batches, earlier...)
+		}
+		latest, chosen := attemptBatches(current, b, true, observed)
+		return append(batches, latest...), chosen, current
 	}
 	if answered == nil {
-		return batches, n
+		return batches, 0, nil
 	}
 	turn := true
 	for _, t := range traceViews(answered.Trace) {
@@ -475,12 +642,22 @@ func investigationCalls(v CaseView, answered *cases.JobResult) ([]InvestigationB
 		case t.Kind == investigator.TraceModel:
 			turn = true
 		case t.Kind == investigator.TraceTool && t.Name != "" && t.Name != "rejected_calls":
-			label, result := callLabel(t.Name, t.Status, "")
-			add(InvestigationCall{Tool: t.Name, Label: label, Result: result, EvidenceID: t.EvidenceID, At: t.At}, turn)
+			if turn || len(batches) == 0 {
+				batches = append(batches, InvestigationBatch{At: t.At, Kind: batchChecks, Heading: "Checks"})
+			}
 			turn = false
+			label, result := callLabel(t.Name, t.Status, "")
+			finding, failed := statusFinding(t.Name, t.Status)
+			if failed != "" {
+				result = failed
+			}
+			k := len(batches) - 1
+			batches[k].Calls = append(batches[k].Calls, InvestigationCall{Tool: t.Name, Label: label,
+				Question: callQuestion(t.Name, observed), Finding: finding, Result: result, EvidenceID: t.EvidenceID, At: t.At,
+				Origin: originUnknown, Need: "not recorded", Initiator: "not recorded"})
 		}
 	}
-	return batches, n
+	return batches, 0, nil
 }
 
 // investigationHold shows the triage hold of the case's first page.
@@ -563,9 +740,12 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 	if r.Source == report.SourceDeterministic {
 		h.Title, h.Words = "Rule-based assessment", "Watchman's rule-based text, built from the evidence."
 	}
-	for _, hy := range r.Hypotheses[:min(len(r.Hypotheses), maxHypotheses)] {
-		x := InvestigationHypothesis{Text: clip(hy.Text, maxHypothesisRunes), Status: string(hy.Status), Tone: "plain",
-			Evidence: []string{}}
+	for i, hy := range r.Hypotheses[:min(len(r.Hypotheses), maxHypotheses)] {
+		limit := maxHypothesisRunes
+		if i == 0 {
+			limit = report.MaxTextChars
+		}
+		x := InvestigationHypothesis{Text: clip(hy.Text, limit), Status: string(hy.Status), Tone: "plain", Evidence: []string{}}
 		if l, ok := hypothesisLabels[hy.Status]; ok {
 			x.StatusLabel, x.Tone = l.label, l.tone
 		}
@@ -575,6 +755,9 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 			}
 		}
 		h.Hypotheses = append(h.Hypotheses, x)
+	}
+	if len(r.Unknowns) > 0 {
+		h.Unknown = clip(r.Unknowns[0], report.MaxTextChars)
 	}
 	if a, ok := assessmentLabels[r.Assessment]; ok {
 		h.AssessmentLabel, h.Tone = a.label, a.tone
@@ -590,6 +773,7 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 			{ID: "handoff-unexplained", Value: check.Unexplained, Label: "unexplained",
 				Tone: toneOf(check.Unexplained > 0, toneUnexplained, toneExplained)},
 		}
+		h.Sentence = accountSentence(check)
 	default:
 		h.Counts = []InvestigationCount{{ID: "handoff-requests", Value: head.Observed, Label: "requests", Tone: "plain"}}
 	}
@@ -608,6 +792,20 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 		}
 	}
 	return h
+}
+
+// accountSentence says how many of the case's requests signed jobs account
+// for, by Watchman's own check.
+func accountSentence(check *LiveCheck) string {
+	switch check.Unexplained {
+	case 0:
+		return fmt.Sprintf("Signed jobs account for all %s.", requestWord(check.Requests))
+	case 1:
+		return fmt.Sprintf("Signed jobs account for %d of %s. The remaining 1 needs investigation.", check.Matched,
+			requestWord(check.Requests))
+	}
+	return fmt.Sprintf("Signed jobs account for %d of %s. The remaining %d need investigation.", check.Matched,
+		requestWord(check.Requests), check.Unexplained)
 }
 
 // investigationPage says what happened to the case's first page. Watchman
@@ -640,6 +838,11 @@ func investigationPage(rec cases.CaseRecord, notifier string) *InvestigationPage
 	return p
 }
 
+// dropEarlierAttempts keeps the batches of the current attempt only.
+func (inv *Investigation) dropEarlierAttempts() {
+	inv.Batches = slices.DeleteFunc(inv.Batches, func(b InvestigationBatch) bool { return b.Earlier })
+}
+
 // HandoffState is the state of the handoff, or none.
 func (inv *Investigation) HandoffState() string {
 	if inv.Handoff == nil {
@@ -666,6 +869,14 @@ func (c InvestigationCall) Icon() string {
 	}
 	return "gap"
 }
+
+// callOutcomes word each result of a call for the record on the case page.
+var callOutcomes = map[string]string{
+	"ok": "Answered", "partial": "Partial answer", "missing": "No evidence", "failed": "Failed", "other": "Another window",
+}
+
+// Outcome words the call's result.
+func (c InvestigationCall) Outcome() string { return callOutcomes[c.Result] }
 
 // Icon names the symbol of a note's tone.
 func (n InvestigationNote) Icon() string {

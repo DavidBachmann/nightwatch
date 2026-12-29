@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 )
 
 // webActor is the actor that the audit log records for an action on the
@@ -45,13 +46,28 @@ type casePage struct {
 	Investigation *Investigation
 }
 
-// casePageOf is the case page of a case and its view, with the
-// investigation of its job.
-func casePageOf(rec cases.CaseRecord, v CaseView, sprites spriteNames) casePage {
+// casePageOf is the case page of a case, its view and its evidence rows,
+// with the investigation of its job.
+func casePageOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvidence, sprites spriteNames) casePage {
 	p := newCasePage(v)
-	p.Investigation = investigationOf(rec, v, caseHead(rec), sprites)
+	p.Investigation = investigationOf(rec, v, rows, caseHead(rec), sprites)
 	return p
 }
+
+// Badge is the state badge of the case page. An investigating case whose
+// job has made no call in its current attempt reads as dispatched, so the
+// badge never says more than the investigation shows.
+func (p casePage) Badge() caseState {
+	s := caseStateOf(p.State)
+	if p.State == string(cases.StateInvestigating) && p.Investigation != nil && p.Investigation.State == InvestigationDispatched {
+		s.Label = investigatorDispatched
+	}
+	return s
+}
+
+// investigatorDispatched labels an investigating case before the first
+// evidence call of its current attempt.
+const investigatorDispatched = "Investigator dispatched"
 
 // MaxReason is the limit of the resolution reason, for the form.
 func (casePage) MaxReason() int { return maxReasonRunes }

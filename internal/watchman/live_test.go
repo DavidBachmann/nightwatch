@@ -256,8 +256,11 @@ func TestLiveViewFollowsTheBaselineCase(t *testing.T) {
 	if !premise {
 		t.Error("the investigator's match_jobs does not count 660 matched requests")
 	}
-	if strings.Contains(body, "1260") || strings.Contains(body, `"matched":660`) {
-		t.Error("the live view shows the investigator's counts")
+	// Watchman's own lines keep Watchman's counts. Only the findings of the
+	// investigator's calls word the evidence service's answers.
+	if inv := c.Investigation; inv == nil || inv.Watchman != "Watchman found 660 successful requests in 5 minutes. "+
+		"60 matched signed receipts. 600 remain unexplained." || strings.Contains(body, `"matched":660`) {
+		t.Error("the live view shows the investigator's counts as Watchman's")
 	}
 
 	// A resolved case stays for the hold, then the view lets it go. Another

@@ -13,7 +13,7 @@
 </header>
 {{template "bottom" .}}{{end}}
 
-{{define "case-body"}}{{$lead := .Lead}}{{$page := .Page}}{{$s := caseState .State}}
+{{define "case-body"}}{{$lead := .Lead}}{{$page := .Page}}{{$s := .Badge}}
 <article id="case" class="case" data-state="{{.State}}" data-case-id="{{.CaseID}}" data-page="{{$page}}"{{with .Verification}} data-verification="{{.}}"{{end}} data-acknowledged="{{if .Acknowledged}}true{{else}}false{{end}}" data-refresh="{{if .Resolved}}off{{else}}on{{end}}"{{if not .Resolved}} data-fresh="current"{{end}}>
 <header class="page-head">
 <div class="page-head-main">
@@ -49,7 +49,7 @@
 {{with .Investigation}}
 <section id="investigation-block" class="block inv-block" aria-labelledby="investigation-title">
 <h2 id="investigation-title">Investigation</h2>
-<div id="investigation" class="inv" data-investigation="{{.State}}" data-calls="{{.Calls}}" data-handoff="{{.HandoffState}}" data-assessment="{{.AssessmentState}}" data-hold="{{.Hold.State}}"{{with .Model}} data-model="{{.}}"{{end}}>
+<div id="investigation" class="inv" data-investigation="{{.State}}" data-calls="{{.Calls}}" data-handoff="{{.HandoffState}}" data-assessment="{{.AssessmentState}}" data-hold="{{.Hold.State}}" data-chosen="{{.Chosen}}"{{with .Awaiting}} data-awaiting="{{.}}"{{end}}{{with .Model}} data-model="{{.}}"{{end}}>
 {{template "investigation" .}}</div>
 </section>
 {{end}}

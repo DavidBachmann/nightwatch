@@ -45,8 +45,10 @@ const (
 // LiveView answers GET /live.json: the one credential that the live
 // section of the config names, its current baseline window against the
 // same window in the earlier periods, and its latest baseline case. Every
-// count is Watchman's own, from its store or its own checks. No text of
-// the investigator appears.
+// count is Watchman's own, from its store or its own checks, except the
+// findings of the investigation: those word the evidence service's answers
+// to the investigator's calls. No text of the investigator appears, apart
+// from a report that Watchman's check verified.
 type LiveView struct {
 	Configured bool `json:"configured"`
 	// Setup says how to name a credential while none is configured.
@@ -640,7 +642,11 @@ func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Tim
 	if lc.Window != nil {
 		head = investigationHead(lc.Observed, lc.Usual, lc.Window.End.Sub(lc.Window.Start))
 	}
-	lc.Investigation = investigationOf(rec, v, head, w.sprites)
+	// The live view follows the latest attempt only. The case page keeps
+	// the earlier ones.
+	if lc.Investigation = investigationOf(rec, v, rows, head, w.sprites); lc.Investigation != nil {
+		lc.Investigation.dropEarlierAttempts()
+	}
 	return lc, nil
 }
 

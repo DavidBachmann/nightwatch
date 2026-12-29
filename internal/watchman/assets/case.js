@@ -308,7 +308,7 @@
     byId("report-ready").hidden = !(v.has_report && !byId("report"));
     var inv = byId("investigation");
     if (inv && v.investigation) {
-      nwInvestigation.render(inv, v.investigation, "", v.updated_at);
+      nwInvestigation.render(inv, v.investigation, "", v.updated_at, true);
       nwInvestigation.attrs(inv, v.investigation);
     }
   }

@@ -183,6 +183,11 @@
     if (c) {
       var label = c.state.replace(/_/g, " ");
       s = pillStates[c.state] || ["neutral", "progress", label.charAt(0).toUpperCase() + label.slice(1)];
+      // Before the first call of the current attempt, the investigator is
+      // only dispatched, as the case page says too.
+      if (c.state === "investigating" && c.investigation && c.investigation.state === "dispatched") {
+        s = ["neutral", "progress", "Investigator dispatched"];
+      }
     }
     pill.className = "pill tone-" + s[0];
     pill.setAttribute("data-tone", c ? s[0] : "none");
