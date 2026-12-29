@@ -29,11 +29,28 @@ const (
 	outcomeInvalid = "invalid"
 )
 
+// The answers of new_for_account and new_operation_so_far.
+const (
+	answerYes     = "yes"
+	answerNo      = "no"
+	answerUnknown = "unknown"
+)
+
+// The filters of sessions_started.
+const (
+	filterAll          = "all"
+	filterNewOperation = "new_operation"
+)
+
 // earlierThan matches the sessions e of the same source and account that
 // started before session s. Sessions with the same start time count in the
 // order that they arrived.
 const earlierThan = `e.source = s.source AND e.account_ref = s.account_ref
 	AND (e.started_at < s.started_at OR (e.started_at = s.started_at AND e.id < s.id))`
+
+// accountFirstStart is the start of the first session of session s's
+// account in the same source.
+const accountFirstStart = `(SELECT MIN(a.started_at) FROM sessions a WHERE a.source = s.source AND a.account_ref = s.account_ref)`
 
 // signInScope is the part of a case's sign-in signal windows inside the
 // grant window. refusal is set when the case may not use a session tool.
@@ -48,6 +65,17 @@ func (sc signInScope) gaps() []gap {
 		return nil
 	}
 	return []gap{gapFor(codeWindowClamped)}
+}
+
+// through is where the time range of a session tool's records ends: at the
+// end of the windows, or sessionDeliveryLag before now when that is later.
+// Both tools count a session's requests up to now.
+func (sc signInScope) through(now time.Time) time.Time {
+	end := sc.windows[len(sc.windows)-1].End
+	if fresh := now.Add(-sessionDeliveryLag); fresh.After(end) {
+		end = fresh
+	}
+	return end
 }
 
 func (sc signInScope) contains(t time.Time) bool {
@@ -210,38 +238,74 @@ func narrower(a, b string) string {
 	return a
 }
 
-type sessionsStartedArgs struct{}
+// covered reports whether one delivery run covers the time range from
+// start through end.
+func covered(runs []deliveryRun, start, end time.Time) bool {
+	cov, _ := deliveryCoverage(runs, start, end)
+	return cov == coverageComplete
+}
+
+// newOperationSoFar says whether a session has used an operation that no
+// earlier session of its account used. Yes needs the account's whole
+// earlier history: one run from the account's first session through end.
+// No needs every request of the session so far: one run from its start
+// through end. A missing earlier record can only turn a yes into a no, and
+// a missing request of the session only a no into a yes.
+func newOperationSoFar(runs []deliveryRun, started, accountFirst, end time.Time, usesNew bool) string {
+	switch {
+	case usesNew && covered(runs, accountFirst, end):
+		return answerYes
+	case !usesNew && covered(runs, started, end):
+		return answerNo
+	}
+	return answerUnknown
+}
+
+// sessionsStartedArgs takes an optional filter: all, the default, lists
+// every session, and new_operation lists only the sessions whose
+// new_operation_so_far is yes.
+type sessionsStartedArgs struct {
+	Filter string `json:"filter"`
+}
 
 // sessionsStartedStrict is the investigator's allowlist for
 // sessions_started. Sessions counts every session that started in the
-// windows, and Entries lists the first of them in order of start, at most
-// maxStrictRefs.
+// windows, and NewOperationSessions those whose new_operation_so_far is
+// yes. Entries lists the first of the sessions that the filter keeps, in
+// order of start, at most maxStrictRefs.
 type sessionsStartedStrict struct {
-	Windows  []window              `json:"windows"`
-	Sessions int                   `json:"sessions"`
-	Listed   int                   `json:"listed"`
-	Entries  []startedSessionEntry `json:"entries"`
+	Windows              []window              `json:"windows"`
+	Filter               string                `json:"filter"`
+	Sessions             int                   `json:"sessions"`
+	NewOperationSessions int                   `json:"new_operation_sessions"`
+	Listed               int                   `json:"listed"`
+	Entries              []startedSessionEntry `json:"entries"`
 }
 
 // startedSessionEntry is one session that started in the windows.
 // EarlierSessions counts the sessions of the same account that started
-// before it.
+// before it. RequestsSoFar and NewOperationSoFar describe the session at
+// the time of the call, and a later call may find more.
 type startedSessionEntry struct {
-	SessionRef      string    `json:"session_ref"`
-	AccountRef      string    `json:"account_ref"`
-	StartedAt       time.Time `json:"started_at"`
-	EarlierSessions int       `json:"earlier_sessions"`
+	SessionRef        string    `json:"session_ref"`
+	AccountRef        string    `json:"account_ref"`
+	StartedAt         time.Time `json:"started_at"`
+	EarlierSessions   int       `json:"earlier_sessions"`
+	RequestsSoFar     int       `json:"requests_so_far"`
+	NewOperationSoFar string    `json:"new_operation_so_far"`
 }
 
 // sessionsStartedOperator adds the session source of the case and its
 // newest delivery mark for the operator.
 type sessionsStartedOperator struct {
-	SessionSource    sessionSourceJSON       `json:"session_source"`
-	DeliveredThrough *time.Time              `json:"delivered_through"`
-	Windows          []window                `json:"windows"`
-	Sessions         int                     `json:"sessions"`
-	Listed           int                     `json:"listed"`
-	Entries          []startedSessionPrivate `json:"entries"`
+	SessionSource        sessionSourceJSON       `json:"session_source"`
+	DeliveredThrough     *time.Time              `json:"delivered_through"`
+	Windows              []window                `json:"windows"`
+	Filter               string                  `json:"filter"`
+	Sessions             int                     `json:"sessions"`
+	NewOperationSessions int                     `json:"new_operation_sessions"`
+	Listed               int                     `json:"listed"`
+	Entries              []startedSessionPrivate `json:"entries"`
 }
 
 // startedSessionPrivate adds the source, the sign-in request and the
@@ -251,6 +315,7 @@ type startedSessionPrivate struct {
 	Source     string `json:"source"`
 	RequestRef string `json:"request_ref"`
 	RegionRef  string `json:"region_ref"`
+	id         int64
 }
 
 // runSessionsStarted lists the sessions of the case's session source that
@@ -264,12 +329,20 @@ func runSessionsStarted(ctx context.Context, s *service, c toolCall, cs caseScop
 	if r := decodeArgs(c.args, &a); r != nil {
 		return *r
 	}
+	switch a.Filter {
+	case "":
+		a.Filter = filterAll
+	case filterAll, filterNewOperation:
+	default:
+		return invalid(codeInvalidArgs)
+	}
 	src, bound := s.cfg.sessionSource(cs.Service, cs.Environment)
 	var (
-		sc      signInScope
-		runs    []deliveryRun
-		total   int
-		entries []startedSessionPrivate
+		sc            signInScope
+		runs          []deliveryRun
+		total, newOps int
+		unknown       bool
+		entries       []startedSessionPrivate
 	)
 	err := s.store.inRead(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -279,23 +352,26 @@ func runSessionsStarted(ctx context.Context, s *service, c toolCall, cs caseScop
 		if runs, err = deliveryRuns(ctx, tx, src.Name); err != nil {
 			return err
 		}
+		end := sc.through(c.now)
 		for _, w := range sc.windows {
-			var n int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE source = ? AND started_at >= ? AND started_at < ?`,
-				src.Name, dbTime(w.Start), dbTime(w.End)).Scan(&n); err != nil {
-				return err
-			}
-			total += n
-			if len(entries) == maxStrictRefs {
-				continue
-			}
-			more, err := startedSessions(ctx, tx, src.Name, w, maxStrictRefs-len(entries))
+			err := scanStartedSessions(ctx, tx, src.Name, w, func(e startedSessionPrivate, accountFirst time.Time, usesNew bool) {
+				total++
+				e.NewOperationSoFar = newOperationSoFar(runs, e.StartedAt, accountFirst, end, usesNew)
+				switch e.NewOperationSoFar {
+				case answerYes:
+					newOps++
+				case answerUnknown:
+					unknown = true
+				}
+				if len(entries) < maxStrictRefs && (a.Filter == filterAll || e.NewOperationSoFar == answerYes) {
+					entries = append(entries, e)
+				}
+			})
 			if err != nil {
 				return err
 			}
-			entries = append(entries, more...)
 		}
-		return nil
+		return fillEntryCounts(ctx, tx, entries)
 	})
 	switch {
 	case err != nil:
@@ -317,48 +393,90 @@ func runSessionsStarted(ctx context.Context, s *service, c toolCall, cs caseScop
 			gaps = append(gaps, gapFor(code))
 		}
 	}
-	res := answered(coverage, gaps, map[string]any{"windows": sc.windows}, nil)
-	res.truncated = total > len(entries)
+	if unknown {
+		gaps = append(gaps, gapFor(codeNewOperationUnknown))
+	}
+	kept := total
+	if a.Filter == filterNewOperation {
+		kept = newOps
+	}
+	res := answered(coverage, gaps, map[string]any{"windows": sc.windows, "filter": a.Filter}, nil)
+	res.truncated = kept > len(entries)
 	res.project = func(context.Context, *refMinter) (any, any, error) {
-		strict := sessionsStartedStrict{Windows: sc.windows, Sessions: total, Listed: len(entries),
-			Entries: make([]startedSessionEntry, 0, len(entries))}
+		strict := sessionsStartedStrict{Windows: sc.windows, Filter: a.Filter, Sessions: total, NewOperationSessions: newOps,
+			Listed: len(entries), Entries: make([]startedSessionEntry, 0, len(entries))}
 		for _, e := range entries {
 			strict.Entries = append(strict.Entries, e.startedSessionEntry)
 		}
 		operator := sessionsStartedOperator{SessionSource: sessionSourceOf(src), DeliveredThrough: latestDelivery(runs),
-			Windows: sc.windows, Sessions: total, Listed: len(entries), Entries: nonNil(entries)}
+			Windows: sc.windows, Filter: a.Filter, Sessions: total, NewOperationSessions: newOps,
+			Listed: len(entries), Entries: nonNil(entries)}
 		return strict, operator, nil
 	}
 	return res
 }
 
-// startedSessions returns up to limit sessions of the source that started
-// in w, in order of start, each with the count of its account's earlier
-// sessions.
-func startedSessions(ctx context.Context, tx *sql.Tx, source string, w window, limit int) ([]startedSessionPrivate, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT s.session_ref, s.account_ref, s.started_at, s.source, s.request_ref, s.region_ref,
-			(SELECT COUNT(*) FROM sessions e WHERE `+earlierThan+`)
-		FROM sessions s
-		WHERE s.source = ? AND s.started_at >= ? AND s.started_at < ?
-		ORDER BY s.started_at, s.id
-		LIMIT ?`, source, dbTime(w.Start), dbTime(w.End), limit)
+// scanStartedSessions calls each for every session of the source that
+// started in w, in order of start, with the start of its account's first
+// session and whether it has used an operation that no earlier session of
+// its account used. A session has done so exactly when it is the first
+// session of its account, in the order of earlierThan, that used the
+// operation. The query looks for that first session once for each account
+// and operation of the window, so many sessions of one account do not each
+// read the account's whole history.
+func scanStartedSessions(ctx context.Context, tx *sql.Tx, source string, w window,
+	each func(e startedSessionPrivate, accountFirst time.Time, usesNew bool)) error {
+	rows, err := tx.QueryContext(ctx, `WITH started AS MATERIALIZED (
+			SELECT id, source, session_ref, account_ref, started_at, request_ref, region_ref FROM sessions
+			WHERE source = ? AND started_at >= ? AND started_at < ?),
+		first_use AS MATERIALIZED (
+			SELECT (SELECT e.id FROM sessions e
+				WHERE e.source = p.source AND e.account_ref = p.account_ref
+					AND EXISTS (SELECT 1 FROM session_requests er
+						WHERE er.source = e.source AND er.session_ref = e.session_ref AND er.operation = p.operation)
+				ORDER BY e.started_at, e.id LIMIT 1) AS id
+			FROM (SELECT DISTINCT s.source, s.account_ref, r.operation FROM started s
+				JOIN session_requests r ON r.source = s.source AND r.session_ref = s.session_ref) p)
+		SELECT s.id, s.session_ref, s.account_ref, s.started_at, s.source, s.request_ref, s.region_ref,
+			`+accountFirstStart+`, s.id IN (SELECT id FROM first_use)
+		FROM started s
+		ORDER BY s.started_at, s.id`, source, dbTime(w.Start), dbTime(w.End))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	var out []startedSessionPrivate
 	for rows.Next() {
 		var e startedSessionPrivate
-		var started string
-		if err := rows.Scan(&e.SessionRef, &e.AccountRef, &started, &e.Source, &e.RequestRef, &e.RegionRef, &e.EarlierSessions); err != nil {
-			return nil, err
+		var started, first string
+		var usesNew bool
+		if err := rows.Scan(&e.id, &e.SessionRef, &e.AccountRef, &started, &e.Source, &e.RequestRef, &e.RegionRef,
+			&first, &usesNew); err != nil {
+			return err
 		}
 		if e.StartedAt, err = parseDBTime(started); err != nil {
-			return nil, err
+			return err
 		}
-		out = append(out, e)
+		accountFirst, err := parseDBTime(first)
+		if err != nil {
+			return err
+		}
+		each(e, accountFirst, usesNew)
 	}
-	return out, rows.Err()
+	return rows.Err()
+}
+
+// fillEntryCounts fills in, for each listed session, the count of its
+// account's earlier sessions and of its own requests so far.
+func fillEntryCounts(ctx context.Context, tx *sql.Tx, entries []startedSessionPrivate) error {
+	for i := range entries {
+		e := &entries[i]
+		if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM sessions e WHERE `+earlierThan+`),
+				(SELECT COUNT(*) FROM session_requests r WHERE r.source = s.source AND r.session_ref = s.session_ref)
+			FROM sessions s WHERE s.id = ?`, e.id).Scan(&e.EarlierSessions, &e.RequestsSoFar); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type sessionActivityArgs struct {
@@ -383,15 +501,21 @@ type sessionActivityStrict struct {
 // sessionOperation counts the session's requests of one operation.
 // DistinctRecords is null when a request of the group did not list its
 // records; Rows then may count a record more than once.
+// EarlierSessionsUsing counts the account's earlier sessions that used the
+// operation, over all of them, not only the listed earlier operations.
+// NewForAccount is no when one of them did, yes when none did and the
+// account's earlier history is complete, and unknown otherwise.
 type sessionOperation struct {
-	OperationRef    string `json:"operation_ref"`
-	Requests        int    `json:"requests"`
-	Success         int    `json:"success"`
-	Denied          int    `json:"denied"`
-	Invalid         int    `json:"invalid"`
-	Other           int    `json:"other"`
-	Rows            int    `json:"rows"`
-	DistinctRecords *int   `json:"distinct_records"`
+	OperationRef         string `json:"operation_ref"`
+	Requests             int    `json:"requests"`
+	Success              int    `json:"success"`
+	Denied               int    `json:"denied"`
+	Invalid              int    `json:"invalid"`
+	Other                int    `json:"other"`
+	Rows                 int    `json:"rows"`
+	DistinctRecords      *int   `json:"distinct_records"`
+	NewForAccount        string `json:"new_for_account"`
+	EarlierSessionsUsing int    `json:"earlier_sessions_using"`
 }
 
 // earlierSessionOperation counts the requests of one operation in the
@@ -443,7 +567,9 @@ type startedSession struct {
 // requests after the windows, and compares them with the account's earlier
 // sessions of the same source. The coverage is complete only when one
 // delivery run of the source covers the session from its start through the
-// end of the windows and is less than sessionDeliveryLag old.
+// end of the windows and is less than sessionDeliveryLag old. The account's
+// earlier history is complete when that run also covers the account's
+// first session.
 func runSessionActivity(ctx context.Context, s *service, c toolCall, cs caseScope) toolResult {
 	var a sessionActivityArgs
 	if r := decodeArgs(c.args, &a); r != nil {
@@ -454,13 +580,14 @@ func runSessionActivity(ctx context.Context, s *service, c toolCall, cs caseScop
 	}
 	src, bound := s.cfg.sessionSource(cs.Service, cs.Environment)
 	var (
-		sc       signInScope
-		runs     []deliveryRun
-		sess     startedSession
-		inWindow bool
-		ops      []sessionOperationPrivate
-		earlier  int
-		prior    []earlierOperationPrivate
+		sc           signInScope
+		runs         []deliveryRun
+		sess         startedSession
+		inWindow     bool
+		ops          []sessionOperationPrivate
+		earlier      int
+		prior        []earlierOperationPrivate
+		accountFirst time.Time
 	)
 	err := s.store.inRead(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -480,8 +607,12 @@ func runSessionActivity(ctx context.Context, s *service, c toolCall, cs caseScop
 		if ops, err = sessionOperations(ctx, tx, sess); err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions s JOIN sessions e ON `+earlierThan+`
-			WHERE s.id = ?`, sess.id).Scan(&earlier); err != nil {
+		var first string
+		if err := tx.QueryRowContext(ctx, `SELECT (SELECT COUNT(*) FROM sessions e WHERE `+earlierThan+`), `+accountFirstStart+`
+			FROM sessions s WHERE s.id = ?`, sess.id).Scan(&earlier, &first); err != nil {
+			return err
+		}
+		if accountFirst, err = parseDBTime(first); err != nil {
 			return err
 		}
 		prior, err = earlierOperations(ctx, tx, sess)
@@ -508,13 +639,32 @@ func runSessionActivity(ctx context.Context, s *service, c toolCall, cs caseScop
 	if unlisted {
 		gaps = append(gaps, gapFor(codeSessionRecordsMissing))
 	}
-	end := sc.windows[len(sc.windows)-1].End
-	if fresh := c.now.Add(-sessionDeliveryLag); fresh.After(end) {
-		end = fresh
-	}
+	end := sc.through(c.now)
 	coverage, code := deliveryCoverage(runs, sess.startedAt, end)
 	if code != "" {
 		gaps = append(gaps, gapFor(code))
+	}
+	usedBy := make(map[string]int, len(prior))
+	for _, p := range prior {
+		usedBy[p.Operation] = p.Sessions
+	}
+	historyComplete := covered(runs, accountFirst, end)
+	unknown := false
+	for i := range ops {
+		op := &ops[i]
+		op.EarlierSessionsUsing = usedBy[op.Operation]
+		switch {
+		case op.EarlierSessionsUsing > 0:
+			op.NewForAccount = answerNo
+		case historyComplete:
+			op.NewForAccount = answerYes
+		default:
+			op.NewForAccount = answerUnknown
+			unknown = true
+		}
+	}
+	if unknown {
+		gaps = append(gaps, gapFor(codeNewOperationUnknown))
 	}
 	listedOps, listedPrior := min(len(ops), maxStrictRefs), min(len(prior), maxStrictRefs)
 	effective := map[string]any{"session_ref": sess.ref, "windows": sc.windows}
@@ -635,16 +785,17 @@ func distinctRecords(ctx context.Context, tx *sql.Tx, sess startedSession) (map[
 }
 
 // earlierOperations groups the requests of the account's earlier sessions
-// by operation, in order of first use.
+// by operation, in order of first use. The IN list makes SQLite read the
+// requests of those sessions only; a join let it read every request of the
+// source.
 func earlierOperations(ctx context.Context, tx *sql.Tx, sess startedSession) ([]earlierOperationPrivate, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT r.operation, COUNT(DISTINCT r.session_ref), COUNT(*),
 			MIN(r.observed_at) AS first, MIN(r.id) AS first_id
-		FROM sessions s
-		JOIN sessions e ON `+earlierThan+`
-		JOIN session_requests r ON r.source = e.source AND r.session_ref = e.session_ref
-		WHERE s.id = ?
+		FROM session_requests r
+		WHERE r.source = ? AND r.session_ref IN (SELECT e.session_ref FROM sessions s JOIN sessions e ON `+earlierThan+`
+			WHERE s.id = ?)
 		GROUP BY r.operation
-		ORDER BY first, first_id`, sess.id)
+		ORDER BY first, first_id`, sess.source, sess.id)
 	if err != nil {
 		return nil, err
 	}

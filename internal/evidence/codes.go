@@ -63,6 +63,8 @@ const (
 	codeSessionSourceSilent        = "session_source_silent"
 	codeSessionRecordsBehind       = "session_records_behind"
 	codeSessionDeliveryInterrupted = "session_delivery_interrupted"
+	// Whether a session used an operation that is new for its account.
+	codeNewOperationUnknown = "new_operation_unknown"
 )
 
 func gapFor(code string) gap { return gap{Code: code, Detail: gapDetail(code)} }
@@ -169,6 +171,8 @@ func gapDetail(code string) string {
 		return "The session source has delivered its records only up to a time inside this range. Sessions and requests after that time may be missing."
 	case codeSessionDeliveryInterrupted:
 		return "The session source restarted or lost records during this time range, so some session records may be missing."
+	case codeNewOperationUnknown:
+		return "Whether some operations are new for their account is unknown. One delivery run must cover the account's sessions from its first session, and none does."
 	case codeRequestNotFound:
 		return "No response receipt in the window names the case's request for the case credential, so the request has no link."
 	}

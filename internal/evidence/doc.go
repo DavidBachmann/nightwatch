@@ -71,16 +71,23 @@
 // such a source gets session_source_not_bound and no rows. Their window is
 // the case's sign-in signal window inside the grant window, never an
 // argument. sessions_started lists the sessions that started in it, with
-// each account's count of earlier sessions. session_activity takes one
-// session ref of such a session and groups every request of the session so
-// far by operation. It counts distinct records only for a group whose
-// requests all listed their records, and it compares the session with the
-// account's earlier sessions. Coverage is complete only when one delivery
-// run covers the time range: the window for sessions_started, and for
-// session_activity the session from its start to the end of the window and
-// to two minutes before the call. Otherwise the gap session_source_silent,
-// session_records_behind or session_delivery_interrupted says why, so zero
-// sessions never reads as a quiet window when the records may be missing.
+// each account's count of earlier sessions, the session's requests so far,
+// and whether it has used an operation that no earlier session of its
+// account used. Its filter new_operation lists only the sessions that have.
+// session_activity takes one session ref of such a session and groups
+// every request of the session so far by operation. It counts distinct
+// records only for a group whose requests all listed their records, and it
+// compares the session with the account's earlier sessions: for each
+// operation, how many earlier sessions used it and whether it is new for
+// the account. "Yes" needs one delivery run over the account's whole
+// earlier history. Without it the answer is "unknown", and the result
+// carries the gap new_operation_unknown. Coverage is complete only when
+// one delivery run covers the time range: the window for sessions_started,
+// and for session_activity the session from its start to the end of the
+// window and to two minutes before the call. Otherwise the gap
+// session_source_silent, session_records_behind or
+// session_delivery_interrupted says why, so zero sessions never reads as a
+// quiet window when the records may be missing.
 // A session ties to its requests only through the application's own
 // session record; no tool ties failed sign-ins to a session.
 //

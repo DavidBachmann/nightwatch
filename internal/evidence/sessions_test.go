@@ -339,11 +339,14 @@ func TestSessionsStarted(t *testing.T) {
 	var got sessionsStartedStrict
 	res.data(t, &got)
 	want := sessionsStartedStrict{
-		Windows: []window{minuteWindow(demoMinute)}, Sessions: 3, Listed: 3,
+		Windows: []window{minuteWindow(demoMinute)}, Filter: filterAll, Sessions: 3, NewOperationSessions: 1, Listed: 3,
 		Entries: []startedSessionEntry{
-			{SessionRef: sessionRef(1), AccountRef: "acct-0003", StartedAt: demoMinute.Add(10 * time.Second), EarlierSessions: 4},
-			{SessionRef: sessionRef(2), AccountRef: "acct-0007", StartedAt: demoMinute.Add(20 * time.Second), EarlierSessions: 2},
-			{SessionRef: sessionRef(3), AccountRef: "acct-0005", StartedAt: demoMinute.Add(30 * time.Second), EarlierSessions: 1},
+			{SessionRef: sessionRef(1), AccountRef: "acct-0003", StartedAt: demoMinute.Add(10 * time.Second), EarlierSessions: 4,
+				RequestsSoFar: 1, NewOperationSoFar: answerNo},
+			{SessionRef: sessionRef(2), AccountRef: "acct-0007", StartedAt: demoMinute.Add(20 * time.Second), EarlierSessions: 2,
+				RequestsSoFar: 1, NewOperationSoFar: answerNo},
+			{SessionRef: sessionRef(3), AccountRef: "acct-0005", StartedAt: demoMinute.Add(30 * time.Second), EarlierSessions: 1,
+				RequestsSoFar: 4, NewOperationSoFar: answerYes},
 		},
 	}
 	if !jsonEqual(t, got, want) || res.Truncated || res.Coverage != coverageComplete || len(res.Gaps) != 0 {
@@ -409,8 +412,9 @@ func TestSessionActivity(t *testing.T) {
 	want := sessionActivityStrict{
 		SessionRef: sessionRef(3), AccountRef: "acct-0005", StartedAt: demoMinute.Add(30 * time.Second), Requests: 4,
 		Operations: []sessionOperation{
-			{OperationRef: "O1", Requests: 1, Success: 1, DistinctRecords: &none},
-			{OperationRef: "O2", Requests: 3, Success: 2, Denied: 1, Rows: 2 * exportRecords, DistinctRecords: &distinct},
+			{OperationRef: "O1", Requests: 1, Success: 1, DistinctRecords: &none, NewForAccount: answerNo, EarlierSessionsUsing: 1},
+			{OperationRef: "O2", Requests: 3, Success: 2, Denied: 1, Rows: 2 * exportRecords, DistinctRecords: &distinct,
+				NewForAccount: answerYes},
 		},
 		EarlierSessions:   1,
 		EarlierOperations: []earlierSessionOperation{{OperationRef: "O1", Sessions: 1, Requests: 1}},
@@ -436,7 +440,8 @@ func TestSessionActivity(t *testing.T) {
 	res.data(t, &got)
 	want = sessionActivityStrict{
 		SessionRef: sessionRef(2), AccountRef: "acct-0007", StartedAt: demoMinute.Add(20 * time.Second), Requests: 1,
-		Operations:        []sessionOperation{{OperationRef: "O1", Requests: 1, Success: 1, DistinctRecords: &none}},
+		Operations: []sessionOperation{{OperationRef: "O1", Requests: 1, Success: 1, DistinctRecords: &none,
+			NewForAccount: answerNo, EarlierSessionsUsing: 2}},
 		EarlierSessions:   2,
 		EarlierOperations: []earlierSessionOperation{{OperationRef: "O1", Sessions: 2, Requests: 4}},
 	}
