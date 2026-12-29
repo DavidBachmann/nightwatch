@@ -52,13 +52,13 @@
       "username": "demo-user-06",
       "password_env": "NIGHTWATCH_DEMO_PASSWORD_06",
       "account_ref": "acct-0006",
-      "customer_records": 17
+      "customer_records": 847
     },
     {
       "username": "demo-user-07",
       "password_env": "NIGHTWATCH_DEMO_PASSWORD_07",
       "account_ref": "acct-0007",
-      "customer_records": 847
+      "customer_records": 17
     },
     {
       "username": "demo-user-08",

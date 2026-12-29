@@ -51,13 +51,13 @@ func TestExampleConfigsLoad(t *testing.T) {
 	if len(app.Accounts) != 8 {
 		t.Fatalf("the example lists %d accounts, want 8", len(app.Accounts))
 	}
-	exporter := app.Accounts[6]
-	if exporter.AccountRef != "acct-0007" || exporter.CustomerRecords != 847 || exporter.Username != "demo-user-07" ||
-		exporter.Password != "example-password-07" {
+	exporter := app.Accounts[5]
+	if exporter.AccountRef != "acct-0006" || exporter.CustomerRecords != 847 || exporter.Username != "demo-user-06" ||
+		exporter.Password != "example-password-06" {
 		t.Errorf("the exporting account = %+v", exporter)
 	}
 	for i, a := range app.Accounts {
-		if i != 6 && a.CustomerRecords > 50 {
+		if i != 5 && a.CustomerRecords > 50 {
 			t.Errorf("account %s owns %d records, want a small count", a.AccountRef, a.CustomerRecords)
 		}
 	}
@@ -70,14 +70,18 @@ func TestExampleConfigsLoad(t *testing.T) {
 		!sync.SchedulerKey.Equal(testSchedulerKey()) || sync.BookingTokenEnv != envDemoBookingToken || sync.BookingToken != otherToken {
 		t.Errorf("sync config = %+v", sync)
 	}
-	// The sign-in client knows the exporting account, so that account has
-	// earlier sessions when a later one exports.
+	// The exporting account is a rare account: it has a few earlier
+	// sessions that only read it, so a later export stands out, and a
+	// session on it looks unusual beside the familiar accounts.
 	usernames := map[string]string{}
 	for _, a := range app.Accounts {
 		usernames[a.Username] = a.PasswordEnv
 	}
-	if len(sync.SignInAccounts) == 0 || !slices.ContainsFunc(sync.SignInAccounts, func(a SignInAccount) bool { return a.Username == exporter.Username }) {
+	if len(sync.SignInAccounts) == 0 || slices.ContainsFunc(sync.SignInAccounts, func(a SignInAccount) bool { return a.Username == exporter.Username }) {
 		t.Errorf("sign-in accounts = %+v", sync.SignInAccounts)
+	}
+	if !slices.ContainsFunc(sync.RareSignInAccounts, func(a SignInAccount) bool { return a.Username == exporter.Username }) {
+		t.Errorf("rare sign-in accounts = %+v, want the exporting account", sync.RareSignInAccounts)
 	}
 	for _, a := range sync.SignInAccounts {
 		if usernames[a.Username] != a.PasswordEnv || a.Password == "" {
