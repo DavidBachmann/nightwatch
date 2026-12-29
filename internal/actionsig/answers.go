@@ -5,17 +5,47 @@ import (
 	"time"
 )
 
-// The states of a credential on the admin port.
+// The states of a target on the admin port: active, or revoked for a
+// credential and invalidated for a session.
 const (
-	StateActive  = "active"
-	StateRevoked = "revoked"
+	StateActive      = "active"
+	StateRevoked     = "revoked"
+	StateInvalidated = "invalidated"
 )
 
-// The outcomes of a revoke that the application applied.
+// The outcomes of an action that the application applied: revoked or
+// already_revoked for a revoke, and invalidated or already_invalidated for
+// an invalidation.
 const (
-	OutcomeRevoked        = "revoked"
-	OutcomeAlreadyRevoked = "already_revoked"
+	OutcomeRevoked            = "revoked"
+	OutcomeAlreadyRevoked     = "already_revoked"
+	OutcomeInvalidated        = "invalidated"
+	OutcomeAlreadyInvalidated = "already_invalidated"
 )
+
+// AppliedState returns the state of a target after an action of kind, or
+// "" for an unknown kind.
+func AppliedState(kind string) string {
+	switch kind {
+	case KindRevokeCredential:
+		return StateRevoked
+	case KindInvalidateSession:
+		return StateInvalidated
+	}
+	return ""
+}
+
+// ValidOutcome reports whether outcome may follow an action of kind. The
+// empty outcome fits either kind.
+func ValidOutcome(kind, outcome string) bool {
+	switch kind {
+	case KindRevokeCredential:
+		return outcome == "" || outcome == OutcomeRevoked || outcome == OutcomeAlreadyRevoked
+	case KindInvalidateSession:
+		return outcome == "" || outcome == OutcomeInvalidated || outcome == OutcomeAlreadyInvalidated
+	}
+	return false
+}
 
 // The error codes of the admin port.
 const (
@@ -24,26 +54,42 @@ const (
 	CodeWrongApp          = "wrong_app"
 	CodeMalformed         = "malformed"
 	CodeUnknownCredential = "unknown_credential"
+	CodeUnknownSession    = "unknown_session"
+	CodeWrongKind         = "wrong_kind"
 	CodeApprovalUsed      = "approval_used"
 )
 
-// Answer is the admin port's answer to a revoke or a state read. State,
-// RevokedAt and ApprovalUsed describe the credential and the action's
-// approval after the request. Outcome is set when the revoke applied the
-// approval. ErrorCode is set for a refusal.
+// Answer is the admin port's answer to an action or a state read. State,
+// RevokedAt or InvalidatedAt, and ApprovalUsed describe the target and the
+// action's approval after the request. RevokedAt belongs to a credential
+// and InvalidatedAt to a session. Outcome is set when the action applied
+// the approval. ErrorCode is set for a refusal.
 type Answer struct {
 	CredentialRef string     `json:"credential_ref,omitempty"`
 	State         string     `json:"state,omitempty"`
 	Outcome       string     `json:"outcome,omitempty"`
 	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
+	InvalidatedAt *time.Time `json:"invalidated_at,omitempty"`
 	ApprovalUsed  bool       `json:"approval_used"`
 	ErrorCode     string     `json:"error_code,omitempty"`
+}
+
+// AppliedAt returns the time at which the application changed the target
+// of an action of kind, or nil.
+func (a Answer) AppliedAt(kind string) *time.Time {
+	switch kind {
+	case KindRevokeCredential:
+		return a.RevokedAt
+	case KindInvalidateSession:
+		return a.InvalidatedAt
+	}
+	return nil
 }
 
 // The results that the responder returns to Watchman.
 const (
 	// ResultAccepted: the application applied the approval, or the
-	// responder read that the credential is revoked under it.
+	// responder read that the target changed under it.
 	ResultAccepted = "accepted"
 	// ResultRefused: the application refused the action. It changed
 	// nothing.
@@ -54,17 +100,36 @@ const (
 
 // Result is the responder's answer to Watchman for one action. AppStatus
 // is the HTTP status of the application's last answer, or 0 without one.
-// StateRead says that the responder read the credential's state after an
-// answer that did not settle the outcome. Attempts counts the revoke
-// requests that it sent.
+// RevokedAt or InvalidatedAt is the application's time of the change, as
+// in Answer. StateRead says that the responder read the target's state
+// after an answer that did not settle the outcome. Attempts counts the
+// action requests that it sent.
 type Result struct {
-	Result    string     `json:"result"`
-	AppStatus int        `json:"app_status"`
-	Outcome   string     `json:"outcome,omitempty"`
-	ErrorCode string     `json:"error_code,omitempty"`
-	RevokedAt *time.Time `json:"revoked_at,omitempty"`
-	StateRead bool       `json:"state_read"`
-	Attempts  int        `json:"attempts"`
+	Result        string     `json:"result"`
+	AppStatus     int        `json:"app_status"`
+	Outcome       string     `json:"outcome,omitempty"`
+	ErrorCode     string     `json:"error_code,omitempty"`
+	RevokedAt     *time.Time `json:"revoked_at,omitempty"`
+	InvalidatedAt *time.Time `json:"invalidated_at,omitempty"`
+	StateRead     bool       `json:"state_read"`
+	Attempts      int        `json:"attempts"`
+}
+
+// AppliedAt returns the application's time of the change for an action of
+// kind, or nil.
+func (r Result) AppliedAt(kind string) *time.Time {
+	return Answer{RevokedAt: r.RevokedAt, InvalidatedAt: r.InvalidatedAt}.AppliedAt(kind)
+}
+
+// SetAppliedAt sets the time of the change for an action of kind. It
+// ignores an unknown kind.
+func (r *Result) SetAppliedAt(kind string, at *time.Time) {
+	switch kind {
+	case KindRevokeCredential:
+		r.RevokedAt = at
+	case KindInvalidateSession:
+		r.InvalidatedAt = at
+	}
 }
 
 var codePattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
@@ -80,11 +145,24 @@ func (r Result) Valid() bool {
 	default:
 		return false
 	}
-	switch r.Outcome {
-	case "", OutcomeRevoked, OutcomeAlreadyRevoked:
-	default:
+	if !ValidOutcome(KindRevokeCredential, r.Outcome) && !ValidOutcome(KindInvalidateSession, r.Outcome) {
 		return false
 	}
 	return r.AppStatus >= 0 && r.AppStatus < 600 && (r.ErrorCode == "" || ValidCode(r.ErrorCode)) &&
-		r.Attempts >= 0 && r.Attempts <= 10
+		r.Attempts >= 0 && r.Attempts <= 10 && (r.RevokedAt == nil || r.InvalidatedAt == nil)
+}
+
+// ValidFor reports whether r is valid and fits an action of kind: its
+// outcome and its time belong to that kind.
+func (r Result) ValidFor(kind string) bool {
+	if !r.Valid() || !ValidOutcome(kind, r.Outcome) {
+		return false
+	}
+	switch kind {
+	case KindRevokeCredential:
+		return r.InvalidatedAt == nil
+	case KindInvalidateSession:
+		return r.RevokedAt == nil
+	}
+	return false
 }

@@ -89,6 +89,21 @@ func (h *harness) reportCase(rep report.Report, v cases.Verification, model stri
 	}
 }
 
+// reportSignInCase stores a checked answer whose shown report is the
+// sign-in report rep, as Watchman stores one for a sign-in case.
+func (h *harness) reportSignInCase(rep report.SignInReport, v cases.Verification, model string) {
+	h.t.Helper()
+	c, ok, err := h.store.ClaimJob(ctx, h.clock.Now(), h.w.dispatch.lease)
+	if err != nil || !ok {
+		h.t.Fatalf("ClaimJob = %v, %v", ok, err)
+	}
+	if err := h.store.RecordJobResult(ctx, c, cases.JobOutcome{Status: "reported", Report: rawJSON(rep), Trace: json.RawMessage(`[]`),
+		Usage: json.RawMessage(`{}`), DisplayedReport: rawJSON(rep), Verification: v, State: cases.StateNeedsHuman,
+		Assessment: string(rep.Assessment), Confidence: "medium", ResponseModel: model}, h.clock.Now()); err != nil {
+		h.t.Fatal(err)
+	}
+}
+
 func (h *harness) containmentCard() *ContainmentView {
 	h.t.Helper()
 	return h.caseJSON("/v1/incidents/NW-42").Containment
@@ -140,14 +155,14 @@ func TestProposalFor(t *testing.T) {
 	observeOnly := modelReport()
 	observeOnly.RecommendedAction.Type = report.ActionObserve
 
-	if p := proposalFor(answered(model, cases.Verified, "anthropic/claude-opus-5.5"), ct); p == nil || p.ProposedBy != ProposedByModel ||
+	if p := proposalFor(answered(model, cases.Verified, "anthropic/claude-opus-5.5"), ct, nil); p == nil || p.ProposedBy != ProposedByModel ||
 		p.Model != "anthropic/claude-opus-5.5" || p.App != "nightwatch-demo" || p.CredentialRef != "cred-17" || p.TargetName != "analytics-sync" {
 		t.Errorf("verified model report = %+v", p)
 	}
-	if p := proposalFor(answered(rule, cases.Rejected, "anthropic/claude-opus-5.5"), ct); p == nil || p.ProposedBy != ProposedByRule || p.Model != "" {
+	if p := proposalFor(answered(rule, cases.Rejected, "anthropic/claude-opus-5.5"), ct, nil); p == nil || p.ProposedBy != ProposedByRule || p.Model != "" {
 		t.Errorf("rejected answer with the rule-based report = %+v, want a rule proposal without a model", p)
 	}
-	if p := proposalFor(answered(escalate, cases.Verified, ""), ct); p == nil || p.ProposedBy != ProposedByModel || p.Model != "" {
+	if p := proposalFor(answered(escalate, cases.Verified, ""), ct, nil); p == nil || p.ProposedBy != ProposedByModel || p.Model != "" {
 		t.Errorf("escalation report = %+v", p)
 	}
 	for name, rec := range map[string]cases.CaseRecord{
@@ -155,7 +170,7 @@ func TestProposalFor(t *testing.T) {
 		"unchecked": answered(model, cases.Unverified, ""),
 		"no report": answered(nil, cases.Verified, ""),
 	} {
-		if p := proposalFor(rec, ct); p != nil {
+		if p := proposalFor(rec, ct, nil); p != nil {
 			t.Errorf("%s: proposal = %+v, want none", name, p)
 		}
 	}
@@ -168,14 +183,14 @@ func TestProposalFor(t *testing.T) {
 	elsewhere := answered(model, cases.Verified, "")
 	elsewhere.Incident.Fingerprint.BaselineFeed = "other-feed"
 	for name, rec := range map[string]cases.CaseRecord{"unlisted credential": other, "resolved": closed, "watch case": watch} {
-		if p := proposalFor(rec, ct); p != nil {
+		if p := proposalFor(rec, ct, nil); p != nil {
 			t.Errorf("%s: proposal = %+v, want none", name, p)
 		}
 	}
-	if p := proposalFor(elsewhere, containmentConfig("demo-feed")); p != nil {
+	if p := proposalFor(elsewhere, containmentConfig("demo-feed"), nil); p != nil {
 		t.Errorf("a case of another feed = %+v, want none", p)
 	}
-	if p := proposalFor(answered(model, cases.Verified, ""), config.Containment{}); p != nil {
+	if p := proposalFor(answered(model, cases.Verified, ""), config.Containment{}, nil); p != nil {
 		t.Errorf("containment off = %+v, want none", p)
 	}
 }

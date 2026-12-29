@@ -23,13 +23,14 @@
 // config, the sync job also signs in about 14 times a minute, once a
 // minute with a wrong password, and reads the account after each sign-in.
 //
-// An optional admin port revokes one credential in memory, but only on an
-// action that Watchman signed for this app (package actionsig), and only
-// once per approval ID. It serves a revoke and a state read and nothing
-// else. A revoked credential gets 401 from the next request on, and its
-// log line still names it. The same action can name a session ref, and it
-// then invalidates that one session. A restart restores every credential
-// and ends every session.
+// An optional admin port revokes one credential or invalidates one session
+// in memory, but only on an action that Watchman signed for this app
+// (package actionsig), and only once per approval ID. It serves a revoke
+// of a configured credential, an invalidation of a session that it still
+// knows, and a state read, and nothing else. A revoked credential or an
+// invalidated session gets 401 from the next request on, and its log line
+// still names it. A restart restores every credential and ends every
+// session.
 //
 // The crawler sends the same traffic for the attack and for the approved
 // backfill. Only the backfill sends request IDs.

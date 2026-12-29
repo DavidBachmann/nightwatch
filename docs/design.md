@@ -473,11 +473,11 @@ The operator records the decision with `nightwatch resolve` and a reason. Watchm
 
 ### Assisted containment
 
-Assisted containment is opt-in. A case may offer one narrow action: the revoke of the integration credential that it names, on an application whose admin port accepts it. The offer needs an open case, exactly one named credential that the `containment` config lists, and a checked report that recommends `review_suspension_and_rotation` or `preserve_evidence_and_escalate`. Watchman builds the action from the case and its config; the model never names a target.
+Assisted containment is opt-in. A case may offer one narrow action on an application whose admin port accepts it, in one of two kinds. `revoke_credential` revokes the integration credential that the case names. The offer needs an open case, exactly one named credential that the `containment` config lists, and a checked report that recommends `review_suspension_and_rotation` or `preserve_evidence_and_escalate`. `invalidate_session` invalidates one session of a sign-in failure case, which names no credential. The offer needs an open case whose report passed Watchman's check and names one session for review, and an application that lists the sessions of the case's feed. Sessions are dynamic, so the config matches them by the feed's session prefix. Watchman builds the action from the case and its config; the model never names a target that Watchman did not check.
 
-A person reviews the card and approves it with the session and the form token. Watchman records the operator, the time, the case version and the target, and the approval lives 5 minutes. At execution, Watchman checks the case, the target and the approval again, signs the action with its wake key under a version line of its own, and wakes the responder Sprite. The responder forwards the signed action to the admin port, which checks the signature, the application, the 2-minute lifetime and the approval ID. On an answer that does not settle the outcome, the responder reads the key's state before it sends anything more. No model takes part in this path.
+A person reviews the card and approves it with the session and the form token. Watchman records the operator, the time, the case version and the target, and the approval lives 5 minutes. At execution, Watchman checks the case, the target and the approval again, signs the action with its wake key under a version line of its own, and wakes the responder Sprite. The responder forwards the signed action to the admin route of its kind, and the admin port checks the signature, the kind, the application, the target, the 2-minute lifetime and the approval ID. On an answer that does not settle the outcome, the responder reads the target's state before it sends anything more. No model takes part in this path.
 
-The case keeps three things apart: proposed (the card), accepted (the application's answer, which is not proof), and observed (Watchman's own count on the paired feed after a 5-second grace: refusals of the key, successes of the key, successes of other keys). Only the observed count can make the effect verified, and a success of the key after the grace makes it failed. The first application is the demo API. [The deploy guide](deploy.md#contain-a-case) describes the hooks and the routes.
+The case keeps three things apart: proposed (the card), accepted (the application's answer, which is not proof), and observed (Watchman's own count on the paired feed after a 5-second grace: refusals of the target, successes of the target, and successes of other clients). After a revoke, the other clients are the other keys. After an invalidation, they are the other sessions and the keys. Only the observed count can make the effect verified, and a success of the target after the grace makes it failed. The first application is the demo API. [The deploy guide](deploy.md#contain-a-case) describes the hooks and the routes.
 
 ### Optional release comparison (planned)
 
@@ -521,7 +521,8 @@ The first integration test must confirm these restrictions on the target Fly org
 | Email the case file when a person resolves the case | Automatic, to the configured recipients |
 | Suggest suspension, rotation or escalation | Human review with supporting observations and potential impact |
 | Revoke the one integration credential that a case names, on an application with an admin port | Opt-in. A person approves each revoke; the responder carries it out; Watchman checks the effect |
-| Block traffic, revoke other credentials, shut down a service or deploy code | Operator acts through their existing administrative tools |
+| Invalidate the one session that a sign-in failure case's checked report names, on an application with an admin port | Opt-in. A person approves each invalidation; the responder carries it out; Watchman checks the effect |
+| Block traffic, revoke other credentials or sessions, shut down a service or deploy code | Operator acts through their existing administrative tools |
 | Draft a fix and open a pull request | Not built. ROADMAP.md lists an opt-in fix mode under Next, on a separate Sprite, with a person's approval before anything merges. |
 
 Assisted containment follows these rules: an authenticated operator, an exact target, a signed action with a short expiry, a recorded reversal and a recheck of the current state before execution. A chat reply alone grants no authority.
@@ -755,7 +756,7 @@ Every service authenticates every route except its health check. A bearer token 
 | `GET /v1/incidents/{id}/thread` | Operator, bearer token | 200 with the case's chat thread: the paging decision, the follow-up about the key's refused requests and, with `notifier.thread_progress`, the progress messages |
 | `POST /v1/incidents/{id}/acknowledgements` | Operator, bearer token | 201 for the first acknowledgement, 200 for a repeat |
 | `POST /v1/incidents/{id}/resolution` | Operator, bearer token, with a reason of at most 500 characters | 200, and the case file email is queued when Watchman's `notifier.export` is `email` |
-| `POST /v1/incidents/{id}/containment/approval` | Operator, bearer token, with the `credential_ref` that the case proposes to revoke | 200 with the approval ID and its expiry; 409 when the case is resolved, nothing waits for approval, or the target differs |
+| `POST /v1/incidents/{id}/containment/approval` | Operator, bearer token, with the target that the case proposes in `credential_ref`: the credential ref, or the session ref | 200 with the kind, the approval ID and its expiry; 409 when the case is resolved, nothing waits for approval, or the target differs |
 | `POST /v1/incidents/{id}/containment/cancellation` | Operator, bearer token | 200; the case offers the action no more |
 | `POST /v1/test-page` | Operator, bearer token | 202 with the delivery ID and status. A second request returns the pending page. |
 | `GET /v1/test-page/{id}` | Operator, bearer token | 200 with the delivery status and provider receipt |
@@ -785,8 +786,9 @@ Every service authenticates every route except its health check. A bearer token 
 
 | Method and path | Caller and authentication | Success |
 |---|---|---|
-| `POST /v1/actions/revoke` | Anyone on the path, with an action that Watchman signed for this app, within its lifetime and with an unused approval ID | 200 with `revoked` or `already_revoked`; 409 for a used approval |
-| `POST /v1/actions/state` | The same signed action; the read does not use the approval | 200 with the key's state and whether the approval was applied |
+| `POST /v1/actions/revoke` | Anyone on the path, with a `revoke_credential` action that Watchman signed for this app and a configured key, within its lifetime and with an unused approval ID | 200 with `revoked` or `already_revoked`; 409 for a used approval |
+| `POST /v1/actions/invalidate` | Anyone on the path, with an `invalidate_session` action that Watchman signed for this app and a session that the app still knows, within its lifetime and with an unused approval ID | 200 with `invalidated` or `already_invalidated`; 409 for a used approval |
+| `POST /v1/actions/state` | The same signed action of either kind; the read does not use the approval | 200 with the target's state and whether the approval was applied |
 
 **Notifier** (`internal/notifier/service.go`, port 8080 on its Sprite)
 

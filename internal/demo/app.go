@@ -136,8 +136,9 @@ type app struct {
 	clock clockReader
 	log   *slog.Logger
 	creds []credentialEntry
-	// revoked holds the credentials that the admin port revoked. It lives
-	// in memory only, so a restart restores every credential.
+	// revoked holds the credentials that the admin port revoked and the
+	// sessions that it invalidated. It lives in memory only, so a restart
+	// restores every credential.
 	revoked *revocations
 	// events is nil when the app sends no access events.
 	events   *emitter[eventJSON]

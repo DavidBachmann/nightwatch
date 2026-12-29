@@ -109,8 +109,8 @@ The responder runs only with containment. It holds no model key, no write creden
 Watchman wakes it through its Sprite URL with the Sprites token, and signs the request for the audience `responder`. The request carries the approved action, which Watchman signed with the same key under its own version line, so a wake signature never passes as an action. The responder checks both signatures, finds the application's admin URL in its own config, and forwards the action unchanged. It runs one action per wake:
 
 1. It records the approval ID in a journal on the Sprite's disk before the first request.
-2. It posts the action to the admin port's revoke route.
-3. When the answer is a timeout, a broken connection or HTTP 500 and above, it posts the same action to the state route, which never uses the approval. When the state shows the approval applied, the result is accepted. Only when it shows the approval unused does the responder send the revoke once more. When the state read fails, the result is unknown, and nothing more goes out.
+2. It posts the action to the admin route of its kind: `/v1/actions/revoke` for `revoke_credential`, and `/v1/actions/invalidate` for `invalidate_session`. It refuses any other kind, and it never sends an action to the route of the other kind.
+3. When the answer is a timeout, a broken connection or HTTP 500 and above, it posts the same action to the state route, which never uses the approval. When the state shows the approval applied, the result is accepted. Only when it shows the approval unused does the responder send the action once more. When the state read fails, the result is unknown, and nothing more goes out. An answer in the words of the other kind, such as `revoked` for a session, never counts as applied.
 4. It records the result and answers Watchman with the application's status.
 
 A wake for an approval that the journal holds as done gets the stored result. A wake for one that a lost run started reads the state first. The admin port refuses a second use of an approval ID, so even a repeated request cannot act twice.

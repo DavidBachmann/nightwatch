@@ -122,6 +122,12 @@ func (h *harness) run(audience string, key ed25519.PrivateKey, a actionsig.Actio
 	if err != nil {
 		h.t.Fatal(err)
 	}
+	return h.runEnvelope(audience, env)
+}
+
+// runEnvelope sends one wake with env as it is.
+func (h *harness) runEnvelope(audience string, env actionsig.Envelope) (int, actionsig.Result, string) {
+	h.t.Helper()
 	body, _ := json.Marshal(env)
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, h.url+"/v1/actions/run", bytes.NewReader(body))
 	signer, err := wakesig.NewSigner("watchman-1", watchmanSK, audience, h.clock)
@@ -160,6 +166,86 @@ func TestRunForwardsTheSignedAction(t *testing.T) {
 	}
 	if strings.Contains(h.logs.String(), env.Signature) {
 		t.Error("the log holds the action signature")
+	}
+}
+
+const sessionRef = "sess-0123456789abcdef"
+
+func sessionAction(approvalID string) actionsig.Action {
+	a := action(approvalID)
+	a.Kind, a.CredentialRef = actionsig.KindInvalidateSession, sessionRef
+	return a
+}
+
+var sessionApplied = actionsig.Answer{CredentialRef: sessionRef, State: actionsig.StateInvalidated, Outcome: actionsig.OutcomeInvalidated,
+	InvalidatedAt: &revokedAt, ApprovalUsed: true}
+
+// Each kind goes to its own admin route, and its result carries the time
+// field of its kind.
+func TestEachKindReachesItsOwnRoute(t *testing.T) {
+	h := newHarness(t, func(path string, n int, w http.ResponseWriter, r *http.Request) {
+		switch path {
+		case actionsig.PathRevoke:
+			answer(w, http.StatusOK, applied)
+		case actionsig.PathInvalidate:
+			answer(w, http.StatusOK, sessionApplied)
+		default:
+			answer(w, http.StatusNotFound, actionsig.Answer{})
+		}
+	})
+	_, res, _ := h.run(wakesig.AudienceResponder, watchmanSK, sessionAction(approval))
+	if res.Result != actionsig.ResultAccepted || res.Outcome != actionsig.OutcomeInvalidated || res.InvalidatedAt == nil ||
+		!res.InvalidatedAt.Equal(revokedAt) || res.RevokedAt != nil || res.Attempts != 1 || !res.ValidFor(actionsig.KindInvalidateSession) {
+		t.Errorf("session result = %+v", res)
+	}
+	if h.admin.count(actionsig.PathInvalidate) != 1 || h.admin.count(actionsig.PathRevoke) != 0 {
+		t.Errorf("calls after the session action = %v", h.admin.calls)
+	}
+	_, res, _ = h.run(wakesig.AudienceResponder, watchmanSK, action("ap-11111111111111111111111111111111"))
+	if res.Result != actionsig.ResultAccepted || res.Outcome != actionsig.OutcomeRevoked || res.RevokedAt == nil || res.InvalidatedAt != nil {
+		t.Errorf("revoke result = %+v", res)
+	}
+	if h.admin.count(actionsig.PathInvalidate) != 1 || h.admin.count(actionsig.PathRevoke) != 1 {
+		t.Errorf("calls after the revoke = %v", h.admin.calls)
+	}
+}
+
+// An answer in the words of the other kind never settles an action: a
+// session action that the admin port answers as a revoke ends unknown,
+// with no time of either kind.
+func TestAnAnswerOfTheOtherKindNeverSettles(t *testing.T) {
+	h := newHarness(t, func(path string, n int, w http.ResponseWriter, r *http.Request) {
+		if path == actionsig.PathState {
+			answer(w, http.StatusOK, stateUsed)
+			return
+		}
+		answer(w, http.StatusOK, applied)
+	})
+	_, res, _ := h.run(wakesig.AudienceResponder, watchmanSK, sessionAction(approval))
+	if res.Result != actionsig.ResultUnknown || !res.StateRead || res.Attempts != 1 || res.Outcome != "" || res.RevokedAt != nil ||
+		res.InvalidatedAt != nil {
+		t.Errorf("result = %+v, want unknown", res)
+	}
+	if h.admin.count(actionsig.PathRevoke) != 0 {
+		t.Errorf("the session action reached the revoke route: %v", h.admin.calls)
+	}
+}
+
+// An action of an unknown kind never reaches the admin port, even with
+// Watchman's signature on it.
+func TestRunRefusesAnUnknownKind(t *testing.T) {
+	h := newHarness(t, func(path string, n int, w http.ResponseWriter, r *http.Request) { answer(w, http.StatusOK, applied) })
+	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"kind":"restore_credential","app":"nightwatch-demo",` +
+		`"credential_ref":"cred-17","case_id":"NW-42","approval_id":"` + approval + `",` +
+		`"issued_at":"2026-12-29T14:03:00Z","expires_at":"2026-12-29T14:05:00Z"}`))
+	env := actionsig.Envelope{KeyID: "watchman-1", Payload: payload,
+		Signature: base64.RawURLEncoding.EncodeToString(ed25519.Sign(watchmanSK, []byte("nightwatch-action-v1\n"+payload)))}
+	if status, _, body := h.runEnvelope(wakesig.AudienceResponder, env); status != http.StatusUnprocessableEntity ||
+		!strings.Contains(body, "bad_action") {
+		t.Errorf("an unknown kind = %d %s", status, body)
+	}
+	if len(h.admin.calls) != 0 {
+		t.Errorf("the admin port got calls: %v", h.admin.calls)
 	}
 }
 

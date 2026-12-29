@@ -259,8 +259,9 @@ type Watchman struct {
 	// sessions holds the browsers that signed in on the sign-in page.
 	sessions sessions
 	// containment lists the applications whose credentials a case may
-	// offer to revoke. The wake key signs each approved action, and the
-	// responder carries it out.
+	// offer to revoke, or whose sessions it may offer to invalidate. The
+	// wake key signs each approved action, and the responder carries it
+	// out.
 	containment config.Containment
 	responder   Responder
 	wakeKeyID   string

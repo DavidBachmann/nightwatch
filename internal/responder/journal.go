@@ -36,8 +36,8 @@ type journalLine struct {
 	Result     *actionsig.Result `json:"result,omitempty"`
 }
 
-// journal records each approval before the first revoke and after the
-// last answer. Each record syncs the file before it returns. Without a
+// journal records each approval before the first action request and after
+// the last answer. Each record syncs the file before it returns. Without a
 // path, as in tests, it lives in memory only.
 type journal struct {
 	mu   sync.Mutex

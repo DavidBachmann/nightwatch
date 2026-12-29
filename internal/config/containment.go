@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -12,10 +13,11 @@ import (
 )
 
 // Containment turns on assisted containment, in the "containment" section.
-// A case may then offer one narrow action, the revoke of the integration
-// credential that it names, on an application listed here. A person
-// approves the action on the case page, and the responder Sprite carries it
-// out. An empty section offers no action.
+// A case may then offer one narrow action on an application listed here:
+// the revoke of the integration credential that it names, or, for a
+// sign-in failure case, the invalidation of the session that its checked
+// report names. A person approves the action on the case page, and the
+// responder Sprite carries it out. An empty section offers no action.
 type Containment struct {
 	Responder Responder        `json:"responder"`
 	Apps      []ContainmentApp `json:"apps"`
@@ -39,7 +41,7 @@ type Responder struct {
 }
 
 // ContainmentApp is one application with an admin port that revokes a
-// credential on a signed action.
+// credential or invalidates a session on a signed action.
 type ContainmentApp struct {
 	// App is the application's Fly name. A signed action names it, and the
 	// responder's config maps it to the admin URL.
@@ -55,6 +57,11 @@ type ContainmentApp struct {
 	// Credentials are the credentials that a case may offer to revoke. A
 	// credential outside this list is never a target.
 	Credentials []ContainmentCredential `json:"credentials"`
+	// Sessions lets a sign-in failure case of Feed offer to invalidate one
+	// session of the application. A session ref matches when it starts
+	// with the session_prefix of the feed's sign_in section. Sessions are
+	// dynamic, so the config lists none of them.
+	Sessions bool `json:"sessions,omitempty"`
 }
 
 // ContainmentCredential is one credential that a revoke may target, with
@@ -87,6 +94,41 @@ func (c Containment) App(credential string) (ContainmentApp, ContainmentCredenti
 	return ContainmentApp{}, ContainmentCredential{}, false
 }
 
+// AppNamed returns the application with the Fly name app, and false when
+// the section lists none.
+func (c Containment) AppNamed(app string) (ContainmentApp, bool) {
+	for _, a := range c.Apps {
+		if a.App == app {
+			return a, true
+		}
+	}
+	return ContainmentApp{}, false
+}
+
+// SessionApp returns the application whose sessions a case of feed may
+// offer to invalidate, when sessionRef is one of them: the application
+// lists sessions and names feed, and the ref starts with the session
+// prefix of feed. feeds are the paired feeds of the config.
+func (c Containment) SessionApp(feeds []Feed, feed, sessionRef string) (ContainmentApp, bool) {
+	prefix := ""
+	for _, f := range feeds {
+		if f.Name == feed {
+			prefix = f.SignIn.SessionPrefix
+			break
+		}
+	}
+	if feed == "" || prefix == "" || len(sessionRef) <= len(prefix) || !strings.HasPrefix(sessionRef, prefix) ||
+		!observe.ValidRef(sessionRef) || !actionsig.ValidRef(sessionRef) {
+		return ContainmentApp{}, false
+	}
+	for _, a := range c.Apps {
+		if a.Sessions && a.Feed == feed {
+			return a, true
+		}
+	}
+	return ContainmentApp{}, false
+}
+
 func (c Config) containmentProblems() []error {
 	ct := c.Containment
 	if !ct.Enabled() {
@@ -111,10 +153,12 @@ func (c Config) containmentProblems() []error {
 		add("containment.apps may list at most %d applications", maxContainmentApps)
 	}
 	feeds := map[string]bool{}
+	prefixes := map[string]string{}
 	for _, f := range c.Feeds {
 		feeds[f.Name] = true
+		prefixes[f.Name] = f.SignIn.SessionPrefix
 	}
-	apps, creds := map[string]bool{}, map[string]string{}
+	apps, creds, sessionFeeds := map[string]bool{}, map[string]string{}, map[string]string{}
 	for i, a := range ct.Apps {
 		field := fmt.Sprintf("containment.apps[%d]", i)
 		if !actionsig.ValidApp(a.App) {
@@ -132,16 +176,35 @@ func (c Config) containmentProblems() []error {
 		if !plainText(a.Reversal, maxReversalRunes) {
 			add("%s.reversal must be 1 to %d characters, without control or format characters", field, maxReversalRunes)
 		}
-		if len(a.Credentials) == 0 || len(a.Credentials) > maxContainmentCreds {
+		prefix := ""
+		if a.Sessions {
+			prefix = prefixes[a.Feed]
+			switch other, dup := sessionFeeds[a.Feed]; {
+			case a.Feed == "" || prefix == "":
+				add("%s.sessions needs a feed whose sign_in section names a session_prefix", field)
+			case dup:
+				add("%s.sessions: the sessions of feed %q already belong to %s", field, a.Feed, other)
+			default:
+				sessionFeeds[a.Feed] = field
+			}
+		}
+		// An application with sessions may list no credential.
+		switch n := len(a.Credentials); {
+		case a.Sessions && n > maxContainmentCreds:
+			add("%s.credentials may list at most %d credentials", field, maxContainmentCreds)
+		case !a.Sessions && (n == 0 || n > maxContainmentCreds):
 			add("%s.credentials must list 1 to %d credentials", field, maxContainmentCreds)
 		}
 		for j, cr := range a.Credentials {
 			cf := fmt.Sprintf("%s.credentials[%d]", field, j)
-			if !observe.ValidRef(cr.CredentialRef) || !actionsig.ValidRef(cr.CredentialRef) {
+			switch other, dup := creds[cr.CredentialRef]; {
+			case !observe.ValidRef(cr.CredentialRef) || !actionsig.ValidRef(cr.CredentialRef):
 				add("%s.credential_ref must be 1 to 128 letters, digits, '.', ':', '/', '-' or '_'", cf)
-			} else if other, dup := creds[cr.CredentialRef]; dup {
+			case dup:
 				add("%s.credential_ref %q is also listed in %s; one credential belongs to one application", cf, cr.CredentialRef, other)
-			} else {
+			case prefix != "" && strings.HasPrefix(cr.CredentialRef, prefix):
+				add("%s.credential_ref %q starts with the session prefix %q of the application's sessions", cf, cr.CredentialRef, prefix)
+			default:
 				creds[cr.CredentialRef] = cf
 			}
 			if cr.Name == "" || !displayName(cr.Name) {

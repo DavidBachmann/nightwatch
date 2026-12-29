@@ -73,7 +73,7 @@ const (
 	maxApps               = 16
 )
 
-// MaxRunTime bounds one run: two revoke requests and two state reads at the
+// MaxRunTime bounds one run: two action requests and two state reads at the
 // longest request timeout. Watchman's timeout for the responder must exceed
 // it.
 const MaxRunTime = 4 * time.Duration(maxRequestTimeout)

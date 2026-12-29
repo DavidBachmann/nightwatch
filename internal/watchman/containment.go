@@ -16,6 +16,8 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/actionsig"
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/observe"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
@@ -70,7 +72,42 @@ const (
 	containmentOtherKeys = "No change"
 	containmentNote      = "This does not undo the reads that already happened."
 	effectNoRequest      = "Effect unverified: no request with this key since the revoke"
+	sessionAffects       = "Every request with this session's token."
+	sessionReversal      = "The account can sign in again."
 )
+
+// actionWords are the words of the card, the effect and the thread for one
+// kind of action. target is what the action changes, noun names the action
+// and applied is its past participle. others names the other clients that
+// must keep working, another one of them, and approve is the approve
+// button. noRequest is the effect while no request used the target.
+type actionWords struct {
+	target, noun, applied, others, another, approve, noRequest string
+}
+
+var (
+	revokeWords = actionWords{target: "key", noun: "revoke", applied: "revoked", others: "Other keys", another: "another key",
+		approve: "Revoke this key", noRequest: effectNoRequest}
+	sessionWords = actionWords{target: "session", noun: "invalidation", applied: "invalidated", others: "Other sessions and keys",
+		another: "another session or key", approve: "Invalidate this session",
+		noRequest: "Effect unverified: no request with this session since the invalidation"}
+)
+
+// wordsOf returns the words of an action of kind.
+func wordsOf(kind string) actionWords {
+	if kind == actionsig.KindInvalidateSession {
+		return sessionWords
+	}
+	return revokeWords
+}
+
+// sessionReviewTarget finds the session that a sign-in failure case offers
+// to invalidate. Tests replace it.
+var sessionReviewTarget = signInReviewTarget
+
+// codeCheckFailed: Watchman could not read the case to check the target
+// again, so nothing went out.
+const codeCheckFailed = "check_failed"
 
 // Responder runs one approved action on the responder Sprite. Any error
 // means that Watchman has no usable answer, so the outcome is unknown.
@@ -172,30 +209,38 @@ func (w *Watchman) proposeContainment(ctx context.Context) {
 			w.log.Error("read case for containment", "case_id", cases.CaseID(c.IncidentID), "err", err)
 			continue
 		}
-		p := proposalFor(rec, w.containment)
+		p := proposalFor(rec, w.containment, w.feeds)
 		offered, err := w.store.OfferContainment(ctx, c.IncidentID, c.ResultID, p, w.clock.Now())
 		if err != nil {
 			w.log.Error("offer containment", "case_id", cases.CaseID(c.IncidentID), "err", err)
 			continue
 		}
 		if offered {
-			w.log.Warn("containment proposed", "case_id", cases.CaseID(c.IncidentID), "app", p.App,
+			w.log.Warn("containment proposed", "case_id", cases.CaseID(c.IncidentID), "kind", p.Kind, "app", p.App,
 				"credential_ref", p.CredentialRef, "proposed_by", p.ProposedBy, "model", p.Model)
 		}
 	}
 }
 
-// proposalFor decides whether a case offers its containment action. It
-// offers one only when the case is open and names exactly one credential,
-// an application of the containment section lists that credential, and the
-// checked report that a view shows recommends a review of suspension and
-// rotation, or to preserve the evidence and escalate. Watchman builds the
-// target, the application and the reversal from the case and its config;
-// the report decides only that an offer is due, and never names a target.
-func proposalFor(rec cases.CaseRecord, ct config.Containment) *cases.ContainmentProposal {
+// proposalFor decides whether a case offers its containment action. A
+// sign-in failure case offers the invalidation of one session; see
+// sessionProposal. Any other case offers the revoke of its credential only
+// when the case is open and names exactly one credential, an application
+// of the containment section lists that credential, and the checked
+// report that a view shows recommends a review of suspension and rotation,
+// or to preserve the evidence and escalate. Watchman builds the target,
+// the application and the reversal from the case and its config; the
+// report decides only that an offer is due, and never names a target.
+func proposalFor(rec cases.CaseRecord, ct config.Containment, feeds []config.Feed) *cases.ContainmentProposal {
 	inc := rec.Incident
 	fp := inc.Fingerprint
-	if !ct.Enabled() || inc.State == cases.StateResolved || fp.Key.CredentialRef == "" || fp.NoCredential || fp.WatchID != 0 {
+	if !ct.Enabled() || inc.State == cases.StateResolved || fp.WatchID != 0 {
+		return nil
+	}
+	if fp.Signal == detect.BaselineSignInFailures {
+		return sessionProposal(rec, ct, feeds)
+	}
+	if fp.Key.CredentialRef == "" || fp.NoCredential {
 		return nil
 	}
 	app, cred, ok := ct.App(fp.Key.CredentialRef)
@@ -213,16 +258,45 @@ func proposalFor(rec cases.CaseRecord, ct config.Containment) *cases.Containment
 	default:
 		return nil
 	}
-	p := &cases.ContainmentProposal{App: app.App, CredentialRef: cred.CredentialRef, TargetName: cred.Name, ProposedBy: ProposedByRule}
-	if v.Report.Source == report.SourceModel && v.Verification == string(cases.Verified) {
-		p.ProposedBy = ProposedByModel
-		for _, j := range rec.Jobs {
-			if j.Result != nil {
-				p.Model = creditedModel(j.Result.ResponseModel)
-			}
+	p := &cases.ContainmentProposal{Kind: actionsig.KindRevokeCredential, App: app.App, CredentialRef: cred.CredentialRef,
+		TargetName: cred.Name, ProposedBy: ProposedByRule}
+	credit(p, rec, v)
+	return p
+}
+
+// sessionProposal offers the invalidation of the session that the sign-in
+// case's verified report names for review, on the application that lists
+// the sessions of the case's feed. The proposal names the session, its
+// account and the operation that was new for that account. A case without
+// such a session offers nothing.
+func sessionProposal(rec cases.CaseRecord, ct config.Containment, feeds []config.Feed) *cases.ContainmentProposal {
+	ref, account, operation, ok := sessionReviewTarget(rec)
+	if !ok || !observe.ValidRef(account) || !observe.ValidOperation(operation) {
+		return nil
+	}
+	app, ok := ct.SessionApp(feeds, rec.Incident.Fingerprint.BaselineFeed, ref)
+	if !ok {
+		return nil
+	}
+	p := &cases.ContainmentProposal{Kind: actionsig.KindInvalidateSession, App: app.App, CredentialRef: ref, TargetName: ref,
+		AccountRef: account, Operation: operation, ProposedBy: ProposedByRule}
+	credit(p, rec, buildCaseView(rec, nil, true))
+	return p
+}
+
+// credit names who proposed the action: the model, with its name, when the
+// view shows the model's report and Watchman verified it, and else the
+// rule-based report.
+func credit(p *cases.ContainmentProposal, rec cases.CaseRecord, v CaseView) {
+	if v.Report == nil || v.Report.Source != report.SourceModel || v.Verification != string(cases.Verified) {
+		return
+	}
+	p.ProposedBy = ProposedByModel
+	for _, j := range rec.Jobs {
+		if j.Result != nil {
+			p.Model = creditedModel(j.Result.ResponseModel)
 		}
 	}
-	return p
 }
 
 // executeContainment claims one approved action, signs it and wakes the
@@ -237,7 +311,8 @@ func (w *Watchman) executeContainment(ctx context.Context) {
 	if !found {
 		return
 	}
-	attrs := []any{"case_id", cases.CaseID(c.IncidentID), "app", c.App, "credential_ref", c.CredentialRef, "approval_id", c.ApprovalID}
+	attrs := []any{"case_id", cases.CaseID(c.IncidentID), "kind", c.Kind, "app", c.App, "credential_ref", c.CredentialRef,
+		"approval_id", c.ApprovalID}
 	finish := func(r cases.ContainmentResult) {
 		done, err := w.store.FinishContainment(context.WithoutCancel(ctx), c.IncidentID, c.ApprovalID, r, w.clock.Now())
 		if err != nil {
@@ -251,13 +326,19 @@ func (w *Watchman) executeContainment(ctx context.Context) {
 		level("containment finished", append(attrs, "state", done.State, "result", r.Result, "app_status", r.AppStatus,
 			"error_code", r.ErrorCode)...)
 	}
-	// The config may have changed since the approval.
-	if app, _, ok := w.containment.App(c.CredentialRef); !ok || app.App != c.App {
+	// The config, and for a session the case's checked report, may have
+	// changed since the approval.
+	switch listed, err := w.targetListed(ctx, c); {
+	case err != nil:
+		w.log.Error("check the containment target", append(attrs, "err", err)...)
+		finish(cases.ContainmentResult{Result: cases.ContainmentNotRun, ErrorCode: codeCheckFailed})
+		return
+	case !listed:
 		finish(cases.ContainmentResult{Result: cases.ContainmentNotRun, ErrorCode: cases.CodeTargetChanged})
 		return
 	}
 	now := w.clock.Now()
-	env, err := actionsig.Sign(w.wakeKeyID, w.wakeKey, actionsig.Action{Version: 1, Kind: actionsig.KindRevokeCredential,
+	env, err := actionsig.Sign(w.wakeKeyID, w.wakeKey, actionsig.Action{Version: 1, Kind: c.Kind,
 		App: c.App, CredentialRef: c.CredentialRef, CaseID: cases.CaseID(c.IncidentID), ApprovalID: c.ApprovalID,
 		IssuedAt: now, ExpiresAt: now.Add(actionLifetime)})
 	if err != nil {
@@ -288,12 +369,39 @@ func (w *Watchman) executeContainment(ctx context.Context) {
 		finish(r)
 		return
 	}
+	if !res.ValidFor(c.Kind) {
+		// An outcome of the other kind never reads as this action's.
+		w.log.Warn("the responder's result does not fit the action", append(attrs, "outcome", res.Outcome)...)
+		finish(cases.ContainmentResult{Result: cases.ContainmentNoAnswer, ErrorCode: "wrong_kind"})
+		return
+	}
 	r := cases.ContainmentResult{Result: res.Result, AppStatus: res.AppStatus, Outcome: res.Outcome, ErrorCode: res.ErrorCode,
 		StateRead: res.StateRead, Attempts: res.Attempts}
-	if res.RevokedAt != nil {
-		r.RevokedAt = *res.RevokedAt
+	if at := res.AppliedAt(c.Kind); at != nil {
+		r.RevokedAt = *at
 	}
 	finish(r)
+}
+
+// targetListed checks the target of an approved action again before it
+// goes out. A key must still be listed under the action's application. A
+// session must still be the one that the case's checked report names, and
+// the application must still list the sessions of the case's feed.
+func (w *Watchman) targetListed(ctx context.Context, c cases.Containment) (bool, error) {
+	if c.Kind != actionsig.KindInvalidateSession {
+		app, _, ok := w.containment.App(c.CredentialRef)
+		return ok && app.App == c.App, nil
+	}
+	rec, err := w.store.CaseRecord(ctx, c.IncidentID)
+	if err != nil {
+		return false, err
+	}
+	ref, _, _, ok := sessionReviewTarget(rec)
+	if !ok || ref != c.CredentialRef {
+		return false, nil
+	}
+	app, ok := w.containment.SessionApp(w.feeds, rec.Incident.Fingerprint.BaselineFeed, ref)
+	return ok && app.App == c.App, nil
 }
 
 // releaseContainments ends the actions that a previous process left
@@ -322,7 +430,7 @@ func (w *Watchman) approveContainment(ctx context.Context, id int64, actor, cred
 	c, err := w.store.ApproveContainment(ctx, id, cases.ContainmentApproval{ApprovalID: actionsig.NewApprovalID(), Actor: actor,
 		CredentialRef: credential, ExpiresAt: now.Add(approvalLifetime)}, now)
 	if err == nil {
-		w.log.Warn("containment approved", "case_id", cases.CaseID(id), "actor", actor, "credential_ref", c.CredentialRef,
+		w.log.Warn("containment approved", "case_id", cases.CaseID(id), "actor", actor, "kind", c.Kind, "credential_ref", c.CredentialRef,
 			"approval_id", c.ApprovalID, "case_version", c.CaseVersion)
 	}
 	return c, err
@@ -339,9 +447,14 @@ func (w *Watchman) cancelContainment(ctx context.Context, id int64, actor string
 
 // ContainmentView is the containment card of a case, and case.containment
 // in /live.json. State is proposed, approved, running, done or failed; a
-// case without a card has no view. Action is revoke_credential. AppStatus
-// is the HTTP status of the application's last answer, once the responder
-// reported one. Model is the credited model, or nil.
+// case without a card has no view. Action is revoke_credential or
+// invalidate_session. CredentialRef is the target that an approval names:
+// the credential ref, or the session ref. SessionRef, AccountRef and
+// Operation are set for a session: the session, its account and the
+// operation that was new for that account. OthersLabel names the fact of
+// OtherKeys, and ApproveText is the approve button. AppStatus is the HTTP
+// status of the application's last answer, once the responder reported
+// one. Model is the credited model, or nil.
 type ContainmentView struct {
 	State         string            `json:"state"`
 	Action        string            `json:"action"`
@@ -349,10 +462,15 @@ type ContainmentView struct {
 	Title         string            `json:"title"`
 	TargetName    string            `json:"target_name"`
 	CredentialRef string            `json:"credential_ref"`
+	SessionRef    string            `json:"session_ref"`
+	AccountRef    string            `json:"account_ref"`
+	Operation     string            `json:"operation"`
 	Application   string            `json:"application"`
 	Affects       string            `json:"affects"`
+	OthersLabel   string            `json:"others_label"`
 	OtherKeys     string            `json:"other_keys"`
 	Reversal      string            `json:"reversal"`
+	ApproveText   string            `json:"approve_text"`
 	Note          string            `json:"note"`
 	ProposedBy    string            `json:"proposed_by"`
 	Model         *string           `json:"model"`
@@ -370,11 +488,12 @@ type ContainmentView struct {
 	Effect        ContainmentEffect `json:"effect"`
 }
 
-// ContainmentEffect is Watchman's own count of the paired feed after a
-// revoke, from Since on: the requests with the key that got 401 or 403
-// (Refused), those that still succeeded (SucceededAfter), and the
-// successful requests of other keys (OthersOK). State is pending until the
-// grace after the application's answer is over.
+// ContainmentEffect is Watchman's own count of the paired feed after an
+// action, from Since on: the requests with the key or the session that got
+// 401 or 403 (Refused), those that still succeeded (SucceededAfter), and
+// the successful requests of other keys, and after an invalidation also of
+// other sessions (OthersOK). State is pending until the grace after the
+// application's answer is over.
 type ContainmentEffect struct {
 	State          string     `json:"state"`
 	Refused        int64      `json:"refused"`
@@ -383,7 +502,7 @@ type ContainmentEffect struct {
 	Since          *time.Time `json:"since"`
 	Text           string     `json:"text"`
 	// At is when the effect showed: the first refusal or the first
-	// success after the revoke.
+	// success after the action.
 	At *time.Time `json:"at,omitempty"`
 }
 
@@ -406,11 +525,18 @@ func containmentCard(rec cases.CaseRecord, ct config.Containment) *ContainmentVi
 	default:
 		return nil
 	}
+	words := wordsOf(c.Kind)
 	v := &ContainmentView{State: string(c.State), Action: actionsig.KindRevokeCredential, ActionText: "Revoke key " + c.TargetName,
 		TargetName: c.TargetName, CredentialRef: c.CredentialRef, Application: c.App, Affects: containmentAffects,
-		OtherKeys: containmentOtherKeys, Note: containmentNote, ProposedBy: c.ProposedBy, Result: c.Result, ErrorCode: c.ErrorCode,
-		Effect: ContainmentEffect{State: EffectPending}}
-	if app, _, ok := ct.App(c.CredentialRef); ok && app.App == c.App {
+		OthersLabel: words.others, OtherKeys: containmentOtherKeys, ApproveText: words.approve, Note: containmentNote,
+		ProposedBy: c.ProposedBy, Result: c.Result, ErrorCode: c.ErrorCode, Effect: ContainmentEffect{State: EffectPending}}
+	if c.Kind == actionsig.KindInvalidateSession {
+		v.Action, v.ActionText, v.Affects, v.Reversal = c.Kind, "Invalidate one session", sessionAffects, sessionReversal
+		v.SessionRef, v.AccountRef, v.Operation = c.CredentialRef, c.AccountRef, c.Operation
+		if app, ok := ct.AppNamed(c.App); ok && app.Sessions {
+			v.Application = app.Name
+		}
+	} else if app, _, ok := ct.App(c.CredentialRef); ok && app.App == c.App {
 		v.Application, v.Reversal = app.Name, app.Reversal
 	}
 	switch {
@@ -453,6 +579,7 @@ func containmentCard(rec cases.CaseRecord, ct config.Containment) *ContainmentVi
 // containmentStatus is the card's title and its line about the action's
 // progress. A failed or uncertain result never reads as success.
 func containmentStatus(c cases.Containment) (title, text string) {
+	words := wordsOf(c.Kind)
 	approved := ""
 	if c.ApprovedBy != "" {
 		approved = fmt.Sprintf("Approved by %s at %s UTC. ", c.ApprovedBy, clockSecond(c.ApprovedAt))
@@ -467,19 +594,20 @@ func containmentStatus(c cases.Containment) (title, text string) {
 	case cases.ContainmentApproved:
 		return "Review containment", approved + "Waiting for the responder."
 	case cases.ContainmentRunning:
-		return "Containment running", approved + "The responder is carrying out the revoke."
+		return "Containment running", approved + "The responder is carrying out the " + words.noun + "."
 	case cases.ContainmentDone:
 		text = approved
 		switch {
-		case c.Outcome == actionsig.OutcomeAlreadyRevoked:
-			text += "The application accepted the revoke: the key was already revoked" + status + "."
+		case c.Outcome == actionsig.OutcomeAlreadyRevoked || c.Outcome == actionsig.OutcomeAlreadyInvalidated:
+			text += fmt.Sprintf("The application accepted the %s: the %s was already %s%s.", words.noun, words.target, words.applied,
+				status)
 		case !c.RevokedAt.IsZero():
-			text += fmt.Sprintf("The application accepted the revoke at %s UTC%s.", clockSecond(c.RevokedAt), status)
+			text += fmt.Sprintf("The application accepted the %s at %s UTC%s.", words.noun, clockSecond(c.RevokedAt), status)
 		default:
-			text += "The application accepted the revoke" + status + "."
+			text += "The application accepted the " + words.noun + status + "."
 		}
 		if c.StateRead {
-			text += " The responder read the key's state because the first answer did not settle it."
+			text += " The responder read the " + words.target + "'s state because the first answer did not settle it."
 		}
 		return "Containment accepted", text + " Acceptance does not prove the effect. Watchman counts the effect below."
 	}
@@ -487,76 +615,95 @@ func containmentStatus(c cases.Containment) (title, text string) {
 	switch {
 	case c.Result == cases.ContainmentNotRun && c.ErrorCode == cases.CodeCaseClosed:
 		text += "Not carried out: the case closed before the action ran. Nothing went out."
+	case c.Result == cases.ContainmentNotRun && c.ErrorCode == cases.CodeTargetChanged && c.Kind == actionsig.KindInvalidateSession:
+		text += "Not carried out: the target is no longer the session that the case's checked report names on this application. " +
+			"Nothing went out."
 	case c.Result == cases.ContainmentNotRun && c.ErrorCode == cases.CodeTargetChanged:
 		text += "Not carried out: the target is no longer the case's key on this application. Nothing went out."
 	case c.Result == cases.ContainmentNotRun && c.ErrorCode == cases.CodeApprovalExpired:
 		text += "Not carried out: the approval expired before the action ran. Nothing went out."
+	case c.Result == cases.ContainmentNotRun && c.ErrorCode == codeCheckFailed:
+		text += "Not carried out: Watchman could not read the case to check the target. Nothing went out."
 	case c.Result == cases.ContainmentNotRun:
 		text += "Not carried out: Watchman could not sign the action. Nothing went out."
 	case c.Result == cases.ContainmentRefused:
-		text += fmt.Sprintf("Failed: the revoke was refused%s with %s. The key is unchanged.", status, c.ErrorCode)
+		text += fmt.Sprintf("Failed: the %s was refused%s with %s. The %s is unchanged.", words.noun, status, c.ErrorCode,
+			words.target)
 	case c.ErrorCode == cases.CodeInterrupted:
-		text += "Outcome unknown: Watchman restarted while the action ran. Check the key before you approve again."
+		text += "Outcome unknown: Watchman restarted while the action ran. Check the " + words.target + " before you approve again."
 	case c.Result == cases.ContainmentNoAnswer:
-		text += fmt.Sprintf("Outcome unknown: the responder gave Watchman no usable answer (%s). Check the key before you approve again.",
-			c.ErrorCode)
+		text += fmt.Sprintf("Outcome unknown: the responder gave Watchman no usable answer (%s). Check the %s before you approve again.",
+			c.ErrorCode, words.target)
 	default:
-		text += "Outcome unknown: the responder could not learn whether the application revoked the key" + status +
-			". Check the key before you approve again."
+		text += fmt.Sprintf("Outcome unknown: the responder could not learn whether the application %s the %s%s. "+
+			"Check the %s before you approve again.", words.applied, words.target, status, words.target)
 	}
 	return "Containment failed", text
 }
 
-// containmentEffect counts the effect of a done revoke on the paired feed:
-// the application's own feed, or else the case's.
+// containmentEffect counts the effect of a done action on the paired feed:
+// the application's own feed, or else the case's. After a revoke, the
+// session requests of the feed are no other key's. After an invalidation,
+// the other sessions count beside the keys.
 func (w *Watchman) containmentEffect(ctx context.Context, rec cases.CaseRecord, v *ContainmentView, now time.Time) error {
 	c := rec.Containment
 	if v == nil || c == nil || c.State != cases.ContainmentDone {
 		return nil
 	}
+	words := wordsOf(c.Kind)
 	since := c.FinishedAt.Add(effectGrace)
 	v.Effect.Since = &since
 	feed := rec.Incident.Fingerprint.BaselineFeed
-	if app, _, ok := w.containment.App(c.CredentialRef); ok && app.Feed != "" {
+	session := c.Kind == actionsig.KindInvalidateSession
+	if session {
+		if app, ok := w.containment.AppNamed(c.App); ok && app.Feed != "" {
+			feed = app.Feed
+		}
+	} else if app, _, ok := w.containment.App(c.CredentialRef); ok && app.Feed != "" {
 		feed = app.Feed
 	}
 	if feed == "" {
 		v.Effect.State = EffectUnverified
-		v.Effect.Text = "Effect unverified: Watchman reads no paired feed of this application, so it cannot count requests after the revoke."
+		v.Effect.Text = "Effect unverified: Watchman reads no paired feed of this application, so it cannot count requests after the " +
+			words.noun + "."
 		return nil
 	}
 	if now.Before(since) {
-		v.Effect.Text = fmt.Sprintf("Watchman counts the requests with this key from %s UTC on.", clockSecond(since))
+		v.Effect.Text = fmt.Sprintf("Watchman counts the requests with this %s from %s UTC on.", words.target, clockSecond(since))
 		return nil
 	}
-	e, err := w.store.CountContainmentEffect(ctx, feed, c.CredentialRef, w.sessionPrefix(feed), since, now)
+	prefix := w.sessionPrefix(feed)
+	if session {
+		prefix = ""
+	}
+	e, err := w.store.CountContainmentEffect(ctx, feed, c.CredentialRef, prefix, since, now)
 	if err != nil {
 		return err
 	}
-	v.Effect = effectOf(e, since)
+	v.Effect = effectOf(e, since, words)
 	return nil
 }
 
 // effectOf words the counts of the paired feed.
-func effectOf(e cases.ContainmentEffect, since time.Time) ContainmentEffect {
+func effectOf(e cases.ContainmentEffect, since time.Time, words actionWords) ContainmentEffect {
 	out := ContainmentEffect{Refused: e.Refused, SucceededAfter: e.Succeeded, OthersOK: e.OthersOK, Since: &since}
-	others := " No request by another key since then."
+	others := " No request by " + words.another + " since then."
 	if e.OthersOK > 0 {
-		others = fmt.Sprintf(" Other keys: %s succeeded.", countOf(int(e.OthersOK), "request"))
+		others = fmt.Sprintf(" %s: %s succeeded.", words.others, countOf(int(e.OthersOK), "request"))
 	}
 	switch {
 	case e.Succeeded > 0:
 		at := e.FirstSucceeded
 		out.State, out.At = EffectFailed, &at
-		out.Text = fmt.Sprintf("Effect failed: %s with this key still succeeded after %s UTC.", countOf(int(e.Succeeded), "request"),
-			clockSecond(since))
+		out.Text = fmt.Sprintf("Effect failed: %s with this %s still succeeded after %s UTC.", countOf(int(e.Succeeded), "request"),
+			words.target, clockSecond(since))
 	case e.Refused > 0:
 		at := e.FirstRefused
 		out.State, out.At = EffectVerified, &at
-		out.Text = fmt.Sprintf("Effect verified: %s with this key refused since %s UTC, and none succeeded.%s",
-			countOf(int(e.Refused), "request"), clockSecond(since), others)
+		out.Text = fmt.Sprintf("Effect verified: %s with this %s refused since %s UTC, and none succeeded.%s",
+			countOf(int(e.Refused), "request"), words.target, clockSecond(since), others)
 	default:
-		out.State, out.Text = EffectUnverified, effectNoRequest+"."+others
+		out.State, out.Text = EffectUnverified, words.noRequest+"."+others
 	}
 	return out
 }
@@ -582,21 +729,25 @@ func (p casePage) ContainmentCard() containmentCardData {
 	return d
 }
 
-// revokeTime is when the revoke took effect: the application's time when
+// appliedTime is when the action took effect: the application's time when
 // it reported one, else when Watchman got the answer.
-func revokeTime(c cases.Containment) time.Time {
+func appliedTime(c cases.Containment) time.Time {
 	if !c.RevokedAt.IsZero() {
 		return c.RevokedAt
 	}
 	return c.FinishedAt
 }
 
-// containedThreadText is the case thread's follow-up after a revoke that
-// the application accepted. It names the revoke time and words Watchman's
-// own counts of the paired feed as the effect, never the application's
-// answer.
-func containedThreadText(c *ContainmentView, revokedAt time.Time) string {
-	text := fmt.Sprintf("The %s key was revoked at %s UTC", c.TargetName, clockSecond(revokedAt))
+// containedThreadText is the case thread's follow-up after an action that
+// the application accepted. It names the time of the action and words
+// Watchman's own counts of the paired feed as the effect, never the
+// application's answer.
+func containedThreadText(c *ContainmentView, appliedAt time.Time) string {
+	words := wordsOf(c.Action)
+	text := fmt.Sprintf("The %s key was revoked at %s UTC", c.TargetName, clockSecond(appliedAt))
+	if c.Action == actionsig.KindInvalidateSession {
+		text = fmt.Sprintf("The application invalidated session %s of %s at %s UTC", c.SessionRef, c.AccountRef, clockSecond(appliedAt))
+	}
 	if c.ApprovedBy != nil {
 		text += ", on the approval of " + *c.ApprovedBy
 	}
@@ -608,23 +759,25 @@ func containedThreadText(c *ContainmentView, revokedAt time.Time) string {
 	from := clockSecond(*e.Since)
 	switch e.State {
 	case EffectPending:
-		return text + fmt.Sprintf(" I count the requests with that key from %s UTC on.", from)
+		return text + fmt.Sprintf(" I count the requests with that %s from %s UTC on.", words.target, from)
 	case EffectFailed:
-		return text + fmt.Sprintf(" But %s using that key still succeeded after %s UTC, so the revoke did not take effect.",
-			countOf(int(e.SucceededAfter), "request"), from)
+		return text + fmt.Sprintf(" But %s using that %s still succeeded after %s UTC, so the %s did not take effect.",
+			countOf(int(e.SucceededAfter), "request"), words.target, from, words.noun)
 	case EffectVerified:
-		text += fmt.Sprintf(" From %s UTC, %s using that key got refused, and none succeeded.", from, countOf(int(e.Refused), "request"))
+		text += fmt.Sprintf(" From %s UTC, %s using that %s got refused, and none succeeded.", from, countOf(int(e.Refused), "request"),
+			words.target)
 	case EffectUnverified:
-		if e.Refused == 0 && e.OthersOK == 0 && !strings.HasPrefix(e.Text, effectNoRequest) {
+		if e.Refused == 0 && e.OthersOK == 0 && !strings.HasPrefix(e.Text, words.noRequest) {
 			// No paired feed: nothing was counted.
 			return text + " " + e.Text
 		}
-		text += fmt.Sprintf(" No request has used that key since %s UTC, so the effect is not verified yet.", from)
+		text += fmt.Sprintf(" No request has used that %s since %s UTC, so the effect is not verified yet.", words.target, from)
 	}
 	if e.OthersOK > 0 {
-		return text + fmt.Sprintf(" Requests with other keys still succeed: %s since then.", countOf(int(e.OthersOK), "request"))
+		return text + fmt.Sprintf(" Requests with %s still succeed: %s since then.", strings.ToLower(words.others),
+			countOf(int(e.OthersOK), "request"))
 	}
-	return text + " No request with another key since then, so I cannot say yet whether other clients still succeed."
+	return text + " No request with " + words.another + " since then, so I cannot say yet whether other clients still succeed."
 }
 
 // containmentTimeline is the timeline entry of the effect, once it shows.

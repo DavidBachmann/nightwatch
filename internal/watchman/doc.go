@@ -9,11 +9,13 @@
 // Notifier, Investigator, Evidence, Responder, Tracer).
 //
 // With a containment section, a containment loop offers the revoke of a
-// case's one credential once a checked report recommends it, and carries
-// out each action that a person approved: it checks the case, the target
-// and the approval again, signs the action with the wake key and wakes the
-// responder. The effect of a revoke comes from Watchman's own count of the
-// paired feed, never from the application's answer.
+// case's one credential once a checked report recommends it, or, for a
+// sign-in failure case, the invalidation of the session that its verified
+// report names. It carries out each action that a person approved: it
+// checks the case, the target and the approval again, signs the action
+// with the wake key and wakes the responder. The effect of an action comes
+// from Watchman's own count of the paired feed, never from the
+// application's answer.
 //
 // The watch loop reads the observations that live feeds stored, in ID
 // order, and applies each exact-operation watch that an operator added.

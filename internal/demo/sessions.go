@@ -421,7 +421,7 @@ func (a *app) serveSession(w http.ResponseWriter, r *http.Request, serve func(se
 	switch {
 	case !known:
 		writeError(w, status, "sign in first")
-	case !start.Before(sess.expiresAt) || a.revoked.has(sess.ref):
+	case !start.Before(sess.expiresAt) || a.revoked.sessionInvalidated(sess.ref):
 		credentialRef = sess.ref
 		writeError(w, status, "the session has ended; sign in again")
 	default:

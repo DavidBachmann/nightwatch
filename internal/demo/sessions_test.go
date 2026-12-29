@@ -356,21 +356,25 @@ func TestSessionStoreForgetsTheOldest(t *testing.T) {
 
 func sessionAction(approval, ref string) actionsig.Action {
 	a := revokeAction(approval)
-	a.CredentialRef = ref
+	a.Kind, a.CredentialRef = actionsig.KindInvalidateSession, ref
 	return a
 }
 
-// A signed revoke that names a session ref invalidates that session alone.
-// Its next request gets 401, logs its ref and gets a session record.
+// A signed invalidation that names a session ref invalidates that session
+// alone. Its next request gets 401, logs its ref and gets a session
+// record. The other session of the same account and the API key keep
+// working.
 func TestAdminInvalidatesASession(t *testing.T) {
 	var logs syncBuffer
 	_, c, base, admin, _, stop := accountApp(t, &logs)
 	target := signInAs(t, base, "demo-user-07", passwordSeven)
 	other := signInAs(t, base, "demo-user-07", passwordSeven)
 
-	status, ans := adminCall(t, admin, actionsig.PathRevoke, signedBody(t, wakeKey, sessionAction(approvalA, target.SessionRef)))
-	if status != http.StatusOK || ans.Outcome != actionsig.OutcomeRevoked || ans.State != actionsig.StateRevoked || ans.CredentialRef != target.SessionRef {
-		t.Fatalf("revoke = %d %+v", status, ans)
+	status, ans := adminCall(t, admin, actionsig.PathInvalidate, signedBody(t, wakeKey, sessionAction(approvalA, target.SessionRef)))
+	if status != http.StatusOK || ans.Outcome != actionsig.OutcomeInvalidated || ans.State != actionsig.StateInvalidated ||
+		ans.CredentialRef != target.SessionRef || !ans.ApprovalUsed || ans.InvalidatedAt == nil || !ans.InvalidatedAt.Equal(appNow) ||
+		ans.RevokedAt != nil {
+		t.Fatalf("invalidate = %d %+v", status, ans)
 	}
 	if status, _ := sessionGet(t, base, "/v1/customers/export", target.SessionToken); status != http.StatusUnauthorized {
 		t.Errorf("invalidated session = %d, want 401", status)
@@ -378,13 +382,19 @@ func TestAdminInvalidatesASession(t *testing.T) {
 	if status, _ := sessionGet(t, base, "/v1/customers/export", other.SessionToken); status != http.StatusOK {
 		t.Errorf("the other session = %d, want 200", status)
 	}
+	if s := read(t, base, integrationToken, "key-after-session"); s != http.StatusOK {
+		t.Errorf("the API key got %d after the invalidation, want 200", s)
+	}
 	if status, ans := adminCall(t, admin, actionsig.PathState, signedBody(t, wakeKey, sessionAction(approvalB, target.SessionRef))); status != http.StatusOK ||
-		ans.State != actionsig.StateRevoked || ans.ApprovalUsed {
+		ans.State != actionsig.StateInvalidated || ans.InvalidatedAt == nil || ans.ApprovalUsed {
 		t.Errorf("state = %d %+v", status, ans)
 	}
-	if status, ans := adminCall(t, admin, actionsig.PathRevoke, signedBody(t, wakeKey, sessionAction(approvalB, "sess-0123456789abcdef"))); status != http.StatusNotFound ||
-		ans.ErrorCode != actionsig.CodeUnknownCredential {
-		t.Errorf("revoke of an unknown session = %d %+v", status, ans)
+	if status, ans := adminCall(t, admin, actionsig.PathInvalidate, signedBody(t, wakeKey, sessionAction(approvalB, target.SessionRef))); status != http.StatusOK ||
+		ans.Outcome != actionsig.OutcomeAlreadyInvalidated || !ans.InvalidatedAt.Equal(appNow) {
+		t.Errorf("invalidate under a new approval = %d %+v, want already_invalidated with the first time", status, ans)
+	}
+	if l := logLine(t, logs.String(), "admin.session_invalidated", "credential_ref", target.SessionRef); l == nil || l["approval_id"] != approvalA {
+		t.Errorf("invalidation line = %v", l)
 	}
 
 	l := logLine(t, logs.String(), "request.completed", "credential_ref", target.SessionRef)

@@ -13,16 +13,42 @@ import (
 	"time"
 )
 
-// KindRevokeCredential revokes one integration credential of the
-// application. It is the only kind.
-const KindRevokeCredential = "revoke_credential"
-
-// The routes of an application's admin port. Both take an Envelope as the
-// request body.
+// The kinds of action. An action's CredentialRef names its target: an
+// integration credential for KindRevokeCredential, and a session ref for
+// KindInvalidateSession.
 const (
-	PathRevoke = "/v1/actions/revoke"
-	PathState  = "/v1/actions/state"
+	// KindRevokeCredential revokes one integration credential of the
+	// application.
+	KindRevokeCredential = "revoke_credential"
+	// KindInvalidateSession invalidates one session of the application.
+	KindInvalidateSession = "invalidate_session"
 )
+
+// The routes of an application's admin port. Each takes an Envelope as
+// the request body. PathRevoke and PathInvalidate each carry out one kind,
+// and PathState reads the target of either kind.
+const (
+	PathRevoke     = "/v1/actions/revoke"
+	PathInvalidate = "/v1/actions/invalidate"
+	PathState      = "/v1/actions/state"
+)
+
+// ValidKind reports whether kind is one of the two kinds.
+func ValidKind(kind string) bool {
+	return kind == KindRevokeCredential || kind == KindInvalidateSession
+}
+
+// ActionPath returns the admin route that carries out an action of kind,
+// and false for an unknown kind.
+func ActionPath(kind string) (string, bool) {
+	switch kind {
+	case KindRevokeCredential:
+		return PathRevoke, true
+	case KindInvalidateSession:
+		return PathInvalidate, true
+	}
+	return "", false
+}
 
 const (
 	version = "nightwatch-action-v1"
@@ -62,7 +88,8 @@ var rawURL = base64.RawURLEncoding.Strict()
 // ValidApp reports whether s can name an application: a Fly app name.
 func ValidApp(s string) bool { return appPattern.MatchString(s) }
 
-// ValidRef reports whether s can be a credential ref in an action.
+// ValidRef reports whether s can be a credential ref or a session ref in an
+// action.
 func ValidRef(s string) bool { return refPattern.MatchString(s) }
 
 // ValidApprovalID reports whether s has the form of an approval ID.
@@ -93,7 +120,7 @@ func (a Action) check() error {
 	switch {
 	case a.Version != 1:
 		return fmt.Errorf("%w: version %d", ErrMalformed, a.Version)
-	case a.Kind != KindRevokeCredential:
+	case !ValidKind(a.Kind):
 		return fmt.Errorf("%w: unknown kind", ErrMalformed)
 	case !ValidApp(a.App):
 		return fmt.Errorf("%w: app", ErrMalformed)

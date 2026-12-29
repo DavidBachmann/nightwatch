@@ -286,6 +286,44 @@ func TestRenderWithoutContainment(t *testing.T) {
 	}
 }
 
+// With containment, the demo app offers its sessions when its feed has a
+// sign_in section with a session prefix. Setup adds the demo's section to
+// a feed without one, and then sets sessions. A feed whose sign_in section
+// names no prefix, or a config without a demo feed, leaves sessions out.
+func TestRenderContainmentSessions(t *testing.T) {
+	for _, tt := range []struct {
+		name     string
+		feed     map[string]any
+		sessions bool
+	}{
+		{"the demo's sign-in section", map[string]any{"name": "nw-demo", "fly_app": "acme-demo", "allowed_routes": []any{"/v1/records"}}, true},
+		{"a section without a prefix", map[string]any{"name": "nw-demo", "fly_app": "acme-demo", "allowed_routes": []any{"/v1/records", "/login"},
+			"sign_in": map[string]any{"operation": "POST /login"}}, false},
+		{"no demo feed", nil, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := testRepo(t)
+			base := readExample(t, repo)
+			if tt.feed != nil {
+				base["feeds"] = []any{tt.feed}
+			}
+			writeJSON(t, repo+"/deploy/watchman.json", base)
+			out, err := renderConfigs(repo, containmentValues(true))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var w map[string]any
+			if err := json.Unmarshal(out["watchman"], &w); err != nil {
+				t.Fatal(err)
+			}
+			app := w["containment"].(map[string]any)["apps"].([]any)[0].(map[string]any)
+			if got, has := app["sessions"]; has != tt.sessions || has && got != true {
+				t.Errorf("containment app = %v, want sessions %v", app, tt.sessions)
+			}
+		})
+	}
+}
+
 func readExample(t *testing.T, repo string) map[string]any {
 	t.Helper()
 	b, err := os.ReadFile(repo + "/deploy/watchman.example.json")

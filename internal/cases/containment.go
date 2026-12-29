@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/actionsig"
+	"github.com/DavidBachmann/nightwatch/internal/detect"
 )
 
 // ContainmentState is where the containment action of a case stands.
@@ -60,18 +63,25 @@ var (
 	// ErrContainmentState means the action is not possible in the
 	// containment's current state.
 	ErrContainmentState = errors.New("the containment action is not in a state that allows this")
-	// ErrTargetChanged means the request names another credential than the
+	// ErrTargetChanged means the request names another target than the
 	// case and its proposal.
-	ErrTargetChanged = errors.New("the target is not the credential that the case names")
+	ErrTargetChanged = errors.New("the target is not the one that the case names")
 )
 
-// Containment is the containment action of one case.
+// Containment is the containment action of one case. Kind is
+// actionsig.KindRevokeCredential or actionsig.KindInvalidateSession.
+// CredentialRef is the target: the credential ref, or the session ref.
+// AccountRef and Operation are set for a session: its account, and the
+// operation that was new for that account.
 type Containment struct {
 	IncidentID    int64
 	State         ContainmentState
+	Kind          string
 	App           string
 	CredentialRef string
 	TargetName    string
+	AccountRef    string
+	Operation     string
 	// ProposedBy is model or rule: who wrote the checked report that
 	// recommended the action. Model is the model's name, or empty.
 	ProposedBy  string
@@ -95,19 +105,23 @@ type Containment struct {
 	Attempts    int
 }
 
-// ContainmentProposal is an action that Watchman offers. The proposal
-// names the target that Watchman built from the case and its config; the
-// report only decides that an offer is due.
+// ContainmentProposal is an action that Watchman offers, with the fields
+// of Containment. The proposal names the target that Watchman built from
+// the case and its config; the report only decides that an offer is due.
 type ContainmentProposal struct {
+	Kind          string
 	App           string
 	CredentialRef string
 	TargetName    string
+	AccountRef    string
+	Operation     string
 	ProposedBy    string
 	Model         string
 }
 
 // ContainmentApproval is a person's approval of the proposed action.
-// CredentialRef is the target that the person saw.
+// CredentialRef is the target that the person saw: the credential ref, or
+// the session ref.
 type ContainmentApproval struct {
 	ApprovalID    string
 	Actor         string
@@ -133,9 +147,9 @@ type ContainmentCandidate struct {
 	ResultID   int64
 }
 
-const containmentColumns = `incident_id, state, app, credential_ref, target_name, proposed_by, model, proposed_at, approval_id,
-	approved_by, approved_at, case_version, expires_at, cancelled_by, cancelled_at, executed_at, finished_at, result,
-	app_status, outcome, error_code, revoked_at, state_read, attempts`
+const containmentColumns = `incident_id, state, kind, app, credential_ref, target_name, account_ref, operation, proposed_by, model,
+	proposed_at, approval_id, approved_by, approved_at, case_version, expires_at, cancelled_by, cancelled_at, executed_at,
+	finished_at, result, app_status, outcome, error_code, revoked_at, state_read, attempts`
 
 func scanContainment(row rowScanner) (Containment, error) {
 	var (
@@ -145,9 +159,10 @@ func scanContainment(row rowScanner) (Containment, error) {
 		proposed, approved, expires, cancelled, executed, done sql.NullString
 		revoked                                                sql.NullString
 	)
-	if err := row.Scan(&c.IncidentID, &state, &c.App, &c.CredentialRef, &c.TargetName, &c.ProposedBy, &c.Model, &proposed,
-		&approval, &c.ApprovedBy, &approved, &c.CaseVersion, &expires, &c.CancelledBy, &cancelled, &executed, &done,
-		&c.Result, &c.AppStatus, &c.Outcome, &c.ErrorCode, &revoked, &c.StateRead, &c.Attempts); err != nil {
+	if err := row.Scan(&c.IncidentID, &state, &c.Kind, &c.App, &c.CredentialRef, &c.TargetName, &c.AccountRef, &c.Operation,
+		&c.ProposedBy, &c.Model, &proposed, &approval, &c.ApprovedBy, &approved, &c.CaseVersion, &expires, &c.CancelledBy,
+		&cancelled, &executed, &done, &c.Result, &c.AppStatus, &c.Outcome, &c.ErrorCode, &revoked, &c.StateRead,
+		&c.Attempts); err != nil {
 		return Containment{}, err
 	}
 	c.State, c.ApprovalID = ContainmentState(state), approval.String
@@ -182,19 +197,20 @@ func containmentOf(ctx context.Context, q querier, id int64) (*Containment, erro
 	return &c, nil
 }
 
-// ContainmentCandidates returns the open cases that name a credential and
-// hold a job result newer than the one Watchman last evaluated for
-// containment, while their containment is still none.
+// ContainmentCandidates returns the open cases that name a credential, and
+// the open sign-in failure cases, that hold a job result newer than the
+// one Watchman last evaluated for containment, while their containment is
+// still none.
 func (s *Store) ContainmentCandidates(ctx context.Context, limit int) ([]ContainmentCandidate, error) {
 	rows, err := s.db.QueryContext(ctx, `
 		SELECT i.id, MAX(r.id) FROM incidents i
 		JOIN jobs j ON j.incident_id = i.id
 		JOIN job_results r ON r.job_id = j.id
 		LEFT JOIN containment c ON c.incident_id = i.id
-		WHERE i.state <> 'resolved' AND i.credential_ref <> '' AND (c.incident_id IS NULL OR c.state = 'none')
+		WHERE i.state <> 'resolved' AND (i.credential_ref <> '' OR i.signal = ?) AND (c.incident_id IS NULL OR c.state = 'none')
 		GROUP BY i.id
 		HAVING MAX(r.id) > COALESCE(MAX(c.basis_result), 0)
-		ORDER BY i.id LIMIT ?`, limit)
+		ORDER BY i.id LIMIT ?`, string(detect.BaselineSignInFailures), limit)
 	if err != nil {
 		return nil, fmt.Errorf("list containment candidates: %w", err)
 	}
@@ -239,12 +255,14 @@ func (s *Store) OfferContainment(ctx context.Context, id, resultID int64, p *Con
 			}
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO containment (incident_id, state, basis_result, app, credential_ref, target_name,
-				proposed_by, model, proposed_at) VALUES (?, 'proposed', ?, ?, ?, ?, ?, ?, ?)
-			ON CONFLICT (incident_id) DO UPDATE SET state = 'proposed', basis_result = excluded.basis_result, app = excluded.app,
-				credential_ref = excluded.credential_ref, target_name = excluded.target_name, proposed_by = excluded.proposed_by,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO containment (incident_id, state, basis_result, kind, app, credential_ref,
+				target_name, account_ref, operation, proposed_by, model, proposed_at) VALUES (?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT (incident_id) DO UPDATE SET state = 'proposed', basis_result = excluded.basis_result, kind = excluded.kind,
+				app = excluded.app, credential_ref = excluded.credential_ref, target_name = excluded.target_name,
+				account_ref = excluded.account_ref, operation = excluded.operation, proposed_by = excluded.proposed_by,
 				model = excluded.model, proposed_at = excluded.proposed_at`,
-			id, resultID, p.App, p.CredentialRef, p.TargetName, p.ProposedBy, p.Model, formatTime(now)); err != nil {
+			id, resultID, p.Kind, p.App, p.CredentialRef, p.TargetName, p.AccountRef, p.Operation, p.ProposedBy, p.Model,
+			formatTime(now)); err != nil {
 			return fmt.Errorf("propose containment for %s: %w", inc.CaseID(), err)
 		}
 		offered = true
@@ -252,16 +270,46 @@ func (s *Store) OfferContainment(ctx context.Context, id, resultID int64, p *Con
 		if p.Model != "" {
 			by += " " + p.Model
 		}
-		return appendAudit(ctx, tx, now, AuditContainmentProposed, inc.CaseID(),
-			fmt.Sprintf("revoke %s on %s, proposed by %s", p.CredentialRef, p.App, by))
+		text := actionText(p.Kind, p.CredentialRef, p.App, false)
+		if p.Kind == actionsig.KindInvalidateSession {
+			text += fmt.Sprintf(", account %s, new operation %s", p.AccountRef, p.Operation)
+		}
+		return appendAudit(ctx, tx, now, AuditContainmentProposed, inc.CaseID(), text+", proposed by "+by)
 	})
 	return offered, err
+}
+
+// actionText names an action for the audit log, such as "revoke cred-17
+// on nightwatch-demo" or "invalidate session sess-0123456789abcdef on
+// nightwatch-demo". applied words an invalidation that the application
+// accepted.
+func actionText(kind, target, app string, applied bool) string {
+	if kind != actionsig.KindInvalidateSession {
+		return fmt.Sprintf("revoke %s on %s", target, app)
+	}
+	verb := "invalidate"
+	if applied {
+		verb = "invalidated"
+	}
+	return fmt.Sprintf("%s session %s on %s", verb, target, app)
+}
+
+// targetHolds reports whether the case still allows the target of c: its
+// own credential for a revoke, and for a session a sign-in failure case,
+// which names no credential. Watchman checks the session itself against
+// the case's checked report.
+func targetHolds(inc Incident, c Containment) bool {
+	if c.Kind == actionsig.KindInvalidateSession {
+		return inc.Fingerprint.Signal == detect.BaselineSignInFailures && inc.Fingerprint.Key.CredentialRef == ""
+	}
+	return inc.Fingerprint.Key.CredentialRef == c.CredentialRef
 }
 
 // ApproveContainment records a person's approval of the proposed action,
 // with the case version at that time. The case must be open, the
 // containment proposed or failed, and the approval must name the target of
-// the proposal, which must still be the credential of the case.
+// the proposal. For a revoke, that target must still be the credential of
+// the case.
 func (s *Store) ApproveContainment(ctx context.Context, id int64, a ContainmentApproval, now time.Time) (Containment, error) {
 	var out Containment
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -279,7 +327,7 @@ func (s *Store) ApproveContainment(ctx context.Context, id int64, a ContainmentA
 		if cur == nil || (cur.State != ContainmentProposed && cur.State != ContainmentFailed) {
 			return ErrContainmentState
 		}
-		if a.CredentialRef != cur.CredentialRef || inc.Fingerprint.Key.CredentialRef != cur.CredentialRef {
+		if a.CredentialRef != cur.CredentialRef || !targetHolds(inc, *cur) {
 			return ErrTargetChanged
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE containment SET state = 'approved', approval_id = ?, approved_by = ?,
@@ -289,8 +337,8 @@ func (s *Store) ApproveContainment(ctx context.Context, id int64, a ContainmentA
 			return fmt.Errorf("approve containment for %s: %w", inc.CaseID(), err)
 		}
 		if err := appendAuditAs(ctx, tx, now, a.Actor, AuditContainmentApproved, inc.CaseID(),
-			fmt.Sprintf("revoke %s on %s, approval %s, case version %d, expires %s", cur.CredentialRef, cur.App, a.ApprovalID,
-				inc.Version, formatTime(a.ExpiresAt))); err != nil {
+			fmt.Sprintf("%s, approval %s, case version %d, expires %s", actionText(cur.Kind, cur.CredentialRef, cur.App, false),
+				a.ApprovalID, inc.Version, formatTime(a.ExpiresAt))); err != nil {
 			return err
 		}
 		c, err := containmentOf(ctx, tx, id)
@@ -324,6 +372,9 @@ func (s *Store) CancelContainment(ctx context.Context, id int64, actor string, n
 			return fmt.Errorf("cancel containment for %s: %w", inc.CaseID(), err)
 		}
 		result := "cancelled the revoke of " + cur.CredentialRef
+		if cur.Kind == actionsig.KindInvalidateSession {
+			result = "cancelled the invalidation of session " + cur.CredentialRef
+		}
 		if cur.ApprovalID != "" && cur.State == ContainmentApproved {
 			result += ", approval " + cur.ApprovalID
 		}
@@ -341,8 +392,8 @@ func (s *Store) CancelContainment(ctx context.Context, id int64, actor string, n
 }
 
 // ClaimContainment takes the oldest approved action and checks it again:
-// the case is open, its credential is still the target, and the approval
-// has not expired. An action that passes moves to running, which also
+// the case is open, still allows the target, and the approval has not
+// expired. An action that passes moves to running, which also
 // marks its approval as used. One that fails moves to failed, with the
 // reason and its audit row, and nothing goes out. found is false when no
 // action passed.
@@ -365,7 +416,7 @@ func (s *Store) ClaimContainment(ctx context.Context, now time.Time) (c Containm
 			switch {
 			case inc.State == StateResolved:
 				code = CodeCaseClosed
-			case inc.Fingerprint.Key.CredentialRef != cur.CredentialRef:
+			case !targetHolds(inc, cur):
 				code = CodeTargetChanged
 			case !now.Before(cur.ExpiresAt):
 				code = CodeApprovalExpired
@@ -428,7 +479,8 @@ func finishContainment(ctx context.Context, tx *sql.Tx, inc Incident, cur Contai
 		r.StateRead, r.Attempts, inc.ID); err != nil {
 		return fmt.Errorf("finish containment for %s: %w", inc.CaseID(), err)
 	}
-	result := fmt.Sprintf("revoke %s on %s, approval %s: %s", cur.CredentialRef, cur.App, cur.ApprovalID, r.Result)
+	result := fmt.Sprintf("%s, approval %s: %s", actionText(cur.Kind, cur.CredentialRef, cur.App, state == ContainmentDone),
+		cur.ApprovalID, r.Result)
 	if r.AppStatus != 0 {
 		result += fmt.Sprintf(", HTTP %d", r.AppStatus)
 	}
@@ -442,9 +494,10 @@ func finishContainment(ctx context.Context, tx *sql.Tx, inc Incident, cur Contai
 
 // ReleaseContainments ends the actions that a previous process left
 // running. Watchman is the only writer, so none of them still runs, and
-// nobody knows whether its revoke landed. Each one fails with the code
+// nobody knows whether its action landed. Each one fails with the code
 // interrupted, and a person may approve the action again: the application
-// treats a repeated revoke of a revoked credential as done.
+// treats a repeated revoke of a revoked credential, and a repeated
+// invalidation of an invalidated session, as done.
 func (s *Store) ReleaseContainments(ctx context.Context, now time.Time) (int, error) {
 	n := 0
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -480,10 +533,11 @@ func (s *Store) ReleaseContainments(ctx context.Context, now time.Time) (int, er
 	return n, err
 }
 
-// ContainmentEffect is what the paired feed shows after a revoke: the live
-// requests of the credential that got 401 or 403 (Refused) or a 2xx
-// (Succeeded), and the 2xx requests of every other credential that is not
-// a session (OthersOK).
+// ContainmentEffect is what the paired feed shows after an action: the
+// live requests of the target that got 401 or 403 (Refused) or a 2xx
+// (Succeeded), and the 2xx requests of every other credential (OthersOK).
+// After a revoke, the other credentials leave out the sessions; after an
+// invalidation, they include the other sessions and the keys.
 // FirstRefused and FirstSucceeded are zero without such a request.
 type ContainmentEffect struct {
 	Refused        int64
@@ -494,10 +548,13 @@ type ContainmentEffect struct {
 }
 
 // CountContainmentEffect counts the live observations of the feed that
-// completed from since up to until. History and conflicted observations do
-// not count, and neither do requests without a credential. With a
-// non-empty sessionPrefix, a request whose credential ref starts with it
-// is a session's, so it is not another credential's.
+// completed from since up to until. credential is the target: a credential
+// ref or a session ref. History and conflicted observations do not count,
+// and neither do requests without a credential. With a non-empty
+// sessionPrefix, a request whose credential ref starts with it is a
+// session's, so it is not another credential's. The effect of an
+// invalidation passes an empty sessionPrefix, so the other sessions count
+// beside the keys.
 func (s *Store) CountContainmentEffect(ctx context.Context, feed, credential, sessionPrefix string, since,
 	until time.Time) (ContainmentEffect, error) {
 	var (

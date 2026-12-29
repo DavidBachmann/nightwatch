@@ -20,13 +20,14 @@ type revocation struct {
 	approval string
 }
 
-// revocations holds the revoked credentials and the approval IDs that the
-// admin port used. Both live in memory only, so a restart of the app
-// restores every credential. One lock covers both, so a check and a use of
-// an approval ID happen together.
+// revocations holds the revoked credentials, the invalidated sessions and
+// the approval IDs that the admin port used. All live in memory only, so a
+// restart of the app restores every credential. One lock covers them, so a
+// check and a use of an approval ID happen together.
 type revocations struct {
-	mu      sync.Mutex
-	revoked map[string]revocation
+	mu          sync.Mutex
+	revoked     map[string]revocation
+	invalidated map[string]revocation
 	// used maps each used approval ID to the expiry of its action. An
 	// expired action fails the signature check anyway, so an entry can go
 	// after its expiry.
@@ -34,9 +35,10 @@ type revocations struct {
 }
 
 func newRevocations() *revocations {
-	return &revocations{revoked: map[string]revocation{}, used: map[string]time.Time{}}
+	return &revocations{revoked: map[string]revocation{}, invalidated: map[string]revocation{}, used: map[string]time.Time{}}
 }
 
+// has reports whether the admin port revoked the credential.
 func (r *revocations) has(credentialRef string) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -44,10 +46,28 @@ func (r *revocations) has(credentialRef string) bool {
 	return ok
 }
 
-// revoke applies an action once. A second use of its approval ID changes
-// nothing and answers 409. A credential that is already revoked stays as
-// it is, and the approval counts as used.
-func (r *revocations) revoke(a actionsig.Action, now time.Time) (actionsig.Answer, int) {
+// sessionInvalidated reports whether the admin port invalidated the
+// session.
+func (r *revocations) sessionInvalidated(sessionRef string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.invalidated[sessionRef]
+	return ok
+}
+
+// targetsLocked returns the map of the action's kind: the revoked
+// credentials or the invalidated sessions.
+func (r *revocations) targetsLocked(a actionsig.Action) map[string]revocation {
+	if a.Kind == actionsig.KindInvalidateSession {
+		return r.invalidated
+	}
+	return r.revoked
+}
+
+// apply applies an action once. A second use of its approval ID changes
+// nothing and answers 409. A target that is already revoked or invalidated
+// stays as it is, and the approval counts as used.
+func (r *revocations) apply(a actionsig.Action, now time.Time) (actionsig.Answer, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for id, exp := range r.used {
@@ -61,17 +81,22 @@ func (r *revocations) revoke(a actionsig.Action, now time.Time) (actionsig.Answe
 		return ans, http.StatusConflict
 	}
 	r.used[a.ApprovalID] = a.ExpiresAt
-	outcome := actionsig.OutcomeAlreadyRevoked
-	if _, was := r.revoked[a.CredentialRef]; !was {
-		r.revoked[a.CredentialRef] = revocation{at: now.UTC(), approval: a.ApprovalID}
-		outcome = actionsig.OutcomeRevoked
+	outcome, already := actionsig.OutcomeRevoked, actionsig.OutcomeAlreadyRevoked
+	if a.Kind == actionsig.KindInvalidateSession {
+		outcome, already = actionsig.OutcomeInvalidated, actionsig.OutcomeAlreadyInvalidated
+	}
+	targets := r.targetsLocked(a)
+	if _, was := targets[a.CredentialRef]; was {
+		outcome = already
+	} else {
+		targets[a.CredentialRef] = revocation{at: now.UTC(), approval: a.ApprovalID}
 	}
 	ans := r.answerLocked(a)
 	ans.Outcome = outcome
 	return ans, http.StatusOK
 }
 
-// state reads the credential and the action's approval without using it.
+// state reads the target and the action's approval without using it.
 func (r *revocations) state(a actionsig.Action) actionsig.Answer {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -81,20 +106,26 @@ func (r *revocations) state(a actionsig.Action) actionsig.Answer {
 func (r *revocations) answerLocked(a actionsig.Action) actionsig.Answer {
 	_, used := r.used[a.ApprovalID]
 	ans := actionsig.Answer{CredentialRef: a.CredentialRef, State: actionsig.StateActive, ApprovalUsed: used}
-	if rv, ok := r.revoked[a.CredentialRef]; ok {
+	if rv, ok := r.targetsLocked(a)[a.CredentialRef]; ok {
 		at := rv.at
-		ans.State, ans.RevokedAt = actionsig.StateRevoked, &at
+		ans.State = actionsig.AppliedState(a.Kind)
+		if a.Kind == actionsig.KindInvalidateSession {
+			ans.InvalidatedAt = &at
+		} else {
+			ans.RevokedAt = &at
+		}
 	}
 	return ans
 }
 
-// adminHandler serves the admin port: exactly POST /v1/actions/revoke and
-// POST /v1/actions/state. Each request must carry an action that Watchman
-// signed for this app, within its lifetime. The port takes no other input,
-// so the private network route alone authorizes nothing. An action's
-// credential ref may name a session ref that the app still knows: a
-// session's token is a credential too, and the revoke invalidates that one
-// session.
+// adminHandler serves the admin port: exactly POST /v1/actions/revoke,
+// POST /v1/actions/invalidate and POST /v1/actions/state. Each request
+// must carry an action that Watchman signed for this app, within its
+// lifetime. The port takes no other input, so the private network route
+// alone authorizes nothing. The revoke route takes only revoke_credential
+// for a configured credential, and the invalidate route only
+// invalidate_session for a session ref that the app still knows. The state
+// route reads the target of either kind.
 func (a *app) adminHandler() http.Handler {
 	keys := map[string]ed25519.PublicKey{}
 	if cfg := a.cfg.Admin; cfg != nil {
@@ -103,15 +134,20 @@ func (a *app) adminHandler() http.Handler {
 			keys[cfg.WakeSigning.KeyID] = key
 		}
 	}
+	route := func(kind string) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) { a.handleAdmin(w, r, keys, kind) }
+	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST "+actionsig.PathRevoke, func(w http.ResponseWriter, r *http.Request) { a.handleAdmin(w, r, keys, true) })
-	mux.HandleFunc("POST "+actionsig.PathState, func(w http.ResponseWriter, r *http.Request) { a.handleAdmin(w, r, keys, false) })
+	mux.HandleFunc("POST "+actionsig.PathRevoke, route(actionsig.KindRevokeCredential))
+	mux.HandleFunc("POST "+actionsig.PathInvalidate, route(actionsig.KindInvalidateSession))
+	mux.HandleFunc("POST "+actionsig.PathState, route(""))
 	return mux
 }
 
-// handleAdmin checks the signed action, then revokes or reads the state of
-// its credential or session.
-func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request, keys map[string]ed25519.PublicKey, revoke bool) {
+// handleAdmin checks the signed action, then applies it or reads the
+// state of its target. apply is the kind that the route carries out, or ""
+// for the state route.
+func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request, keys map[string]ed25519.PublicKey, apply string) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, actionsig.MaxEnvelopeBytes))
 	if err != nil {
 		writeJSON(w, http.StatusRequestEntityTooLarge, actionsig.Answer{ErrorCode: actionsig.CodeMalformed})
@@ -119,36 +155,47 @@ func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request, keys map[strin
 	}
 	now := a.clock.Now()
 	act, status, code := openAction(body, keys, now)
-	if code == "" && act.For(a.cfg.Admin.App) != nil {
+	switch {
+	case code != "":
+	case act.For(a.cfg.Admin.App) != nil:
 		status, code = http.StatusForbidden, actionsig.CodeWrongApp
-	}
-	if code == "" && !slices.ContainsFunc(a.creds, func(c credentialEntry) bool { return c.credentialRef == act.CredentialRef }) &&
-		!a.sessions.known(act.CredentialRef, now) {
+	case apply != "" && act.Kind != apply:
+		status, code = http.StatusBadRequest, actionsig.CodeWrongKind
+	case act.Kind == actionsig.KindInvalidateSession && !a.sessions.known(act.CredentialRef, now):
+		status, code = http.StatusNotFound, actionsig.CodeUnknownSession
+	case act.Kind == actionsig.KindRevokeCredential &&
+		!slices.ContainsFunc(a.creds, func(c credentialEntry) bool { return c.credentialRef == act.CredentialRef }):
 		status, code = http.StatusNotFound, actionsig.CodeUnknownCredential
 	}
 	route := "state"
-	if revoke {
+	switch apply {
+	case actionsig.KindRevokeCredential:
 		route = "revoke"
+	case actionsig.KindInvalidateSession:
+		route = "invalidate"
 	}
 	if code != "" {
-		// The codes are fixed words, and the refs come from a verified
-		// action or are empty.
-		a.log.Warn("admin.refused", "route", route, "status", status, "error_code", code,
+		// The codes are fixed words, and the kind and the refs come from a
+		// verified action or are empty.
+		a.log.Warn("admin.refused", "route", route, "status", status, "error_code", code, "kind", act.Kind,
 			"credential_ref", act.CredentialRef, "approval_id", act.ApprovalID)
 		writeJSON(w, status, actionsig.Answer{ErrorCode: code})
 		return
 	}
-	if !revoke {
+	if apply == "" {
 		writeJSON(w, http.StatusOK, a.revoked.state(act))
 		return
 	}
-	ans, status := a.revoked.revoke(act, now)
+	ans, status := a.revoked.apply(act, now)
 	attrs := []any{"credential_ref", act.CredentialRef, "case_id", act.CaseID, "approval_id", act.ApprovalID,
 		"status", status, "outcome", ans.Outcome, "error_code", ans.ErrorCode}
-	if ans.Outcome == actionsig.OutcomeRevoked {
+	switch ans.Outcome {
+	case actionsig.OutcomeRevoked:
 		a.log.Warn("admin.credential_revoked", attrs...)
-	} else {
-		a.log.Info("admin.revoke_answered", attrs...)
+	case actionsig.OutcomeInvalidated:
+		a.log.Warn("admin.session_invalidated", attrs...)
+	default:
+		a.log.Info("admin."+route+"_answered", attrs...)
 	}
 	writeJSON(w, status, ans)
 }

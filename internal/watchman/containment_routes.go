@@ -6,14 +6,17 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/actionsig"
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 )
 
 // ContainmentResponse answers an approval or a cancellation of a case's
-// containment action.
+// containment action. Kind is revoke_credential or invalidate_session, and
+// CredentialRef is the target: the credential ref, or the session ref.
 type ContainmentResponse struct {
 	CaseID        string     `json:"case_id"`
 	State         string     `json:"state"`
+	Kind          string     `json:"kind"`
 	CredentialRef string     `json:"credential_ref"`
 	App           string     `json:"app"`
 	ApprovalID    string     `json:"approval_id,omitempty"`
@@ -25,8 +28,8 @@ type ContainmentResponse struct {
 }
 
 func containmentResponse(c cases.Containment) ContainmentResponse {
-	r := ContainmentResponse{CaseID: cases.CaseID(c.IncidentID), State: string(c.State), CredentialRef: c.CredentialRef, App: c.App,
-		CancelledBy: c.CancelledBy}
+	r := ContainmentResponse{CaseID: cases.CaseID(c.IncidentID), State: string(c.State), Kind: c.Kind, CredentialRef: c.CredentialRef,
+		App: c.App, CancelledBy: c.CancelledBy}
 	if c.State == cases.ContainmentApproved {
 		r.ApprovalID, r.ApprovedBy, r.CaseVersion = c.ApprovalID, c.ApprovedBy, c.CaseVersion
 		approved, expires := c.ApprovedAt, c.ExpiresAt
@@ -37,8 +40,9 @@ func containmentResponse(c cases.Containment) ContainmentResponse {
 
 type containmentRequest struct {
 	Actor string `json:"actor"`
-	// CredentialRef is the target that the caller reviewed. The approval
-	// fails when the case's proposal names another one.
+	// CredentialRef is the target that the caller reviewed: the credential
+	// ref, or the session ref. The approval fails when the case's proposal
+	// names another one.
 	CredentialRef string `json:"credential_ref"`
 }
 
@@ -53,7 +57,7 @@ func containmentProblem(err error) (status int, text string, ok bool) {
 	case errors.Is(err, cases.ErrContainmentState):
 		return http.StatusConflict, "no containment action waits for this on the case", true
 	case errors.Is(err, cases.ErrTargetChanged):
-		return http.StatusConflict, "the target is not the credential that the case proposes to revoke", true
+		return http.StatusConflict, "the target is not the one that the case proposes", true
 	case errors.Is(err, errContainmentOff):
 		return http.StatusConflict, "containment is off in the Watchman config", true
 	}
@@ -102,6 +106,7 @@ func (w *Watchman) handleContainmentAPI(approve bool) http.HandlerFunc {
 // The outcomes that a page confirms after a containment form.
 const (
 	doneContainmentApproved  = "containment-approved"
+	doneSessionApproved      = "containment-session-approved"
 	doneContainmentCancelled = "containment-cancelled"
 )
 
@@ -118,8 +123,12 @@ func (w *Watchman) handleContainmentForm(approve bool) pageHandler {
 		var err error
 		done := doneContainmentCancelled
 		if approve {
+			var c cases.Containment
+			c, err = w.approveContainment(r.Context(), id, webActor, r.PostFormValue("credential_ref"))
 			done = doneContainmentApproved
-			_, err = w.approveContainment(r.Context(), id, webActor, r.PostFormValue("credential_ref"))
+			if c.Kind == actionsig.KindInvalidateSession {
+				done = doneSessionApproved
+			}
 		} else {
 			_, err = w.cancelContainment(r.Context(), id, webActor)
 		}
@@ -158,8 +167,8 @@ func containmentFormProblem(err error) string {
 	return "Nightwatch could not store the action. Try again."
 }
 
-// ApproveContainment approves the case's proposed revoke of credential,
-// the target that the caller reviewed.
+// ApproveContainment approves the case's proposed action on credential,
+// the target that the caller reviewed: a credential ref, or a session ref.
 func (c *OperatorClient) ApproveContainment(ctx context.Context, caseID, actor, credential string) (ContainmentResponse, error) {
 	var out ContainmentResponse
 	return out, c.containmentAction(ctx, caseID, "approval", containmentRequest{Actor: actor, CredentialRef: credential}, &out)

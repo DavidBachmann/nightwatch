@@ -118,7 +118,7 @@ func (w *Watchman) thread(ctx context.Context, id int64) (Thread, error) {
 		if err := w.containmentEffect(ctx, rec, c, w.clock.Now()); err != nil {
 			return Thread{}, err
 		}
-		opts.contained, opts.revokedAt, opts.containedAt = c, revokeTime(*rec.Containment), rec.Containment.FinishedAt
+		opts.contained, opts.appliedAt, opts.containedAt = c, appliedTime(*rec.Containment), rec.Containment.FinishedAt
 	}
 	return buildThread(rec, refused, opts), nil
 }
@@ -156,11 +156,12 @@ type threadOptions struct {
 	keyName  string
 	// pattern is the case's response pattern from its evidence, or nil.
 	pattern *InvestigationPattern
-	// contained is the card of a revoke that the application accepted,
-	// with its counted effect, and revokedAt its time. The follow-up then
-	// reports the revoke in place of the refusals since the decision.
+	// contained is the card of a revoke or an invalidation that the
+	// application accepted, with its counted effect, and appliedAt its
+	// time. The follow-up then reports the action in place of the refusals
+	// since the decision.
 	contained *ContainmentView
-	revokedAt time.Time
+	appliedAt time.Time
 	// containedAt is when Watchman got the application's answer, on its
 	// own clock, so the follow-up never sorts before the decision.
 	containedAt time.Time
@@ -214,7 +215,7 @@ func buildThread(rec cases.CaseRecord, refused cases.Refusals, opts threadOption
 		}
 		switch {
 		case opts.contained != nil:
-			add("contained", ThreadFollowUp, opts.containedAt, containedThreadText(opts.contained, opts.revokedAt), nil)
+			add("contained", ThreadFollowUp, opts.containedAt, containedThreadText(opts.contained, opts.appliedAt), nil)
 		case refused.Requests > 0:
 			add("refused", ThreadFollowUp, refused.First, refusedThreadText(refused), nil)
 		}

@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/actionsig"
+	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
 )
 
@@ -27,8 +29,56 @@ func reportedCase(t *testing.T) (*Store, time.Time) {
 }
 
 func proposal() *ContainmentProposal {
-	return &ContainmentProposal{App: "nightwatch-demo", CredentialRef: "cred-17", TargetName: "analytics-sync",
-		ProposedBy: "model", Model: "anthropic/claude-opus-5.5"}
+	return &ContainmentProposal{Kind: actionsig.KindRevokeCredential, App: "nightwatch-demo", CredentialRef: "cred-17",
+		TargetName: "analytics-sync", ProposedBy: "model", Model: "anthropic/claude-opus-5.5"}
+}
+
+const sessionRef = "sess-0123456789abcdef"
+
+func sessionProposal() *ContainmentProposal {
+	return &ContainmentProposal{Kind: actionsig.KindInvalidateSession, App: "nightwatch-demo", CredentialRef: sessionRef,
+		TargetName: sessionRef, AccountRef: "acct-0007", Operation: "GET /v1/customers/export", ProposedBy: "model",
+		Model: "anthropic/claude-opus-5.5"}
+}
+
+// signInCase opens a sign-in failure case, which names no credential, and
+// records the investigator's answer, so the case is a containment
+// candidate. It returns the case's ID.
+func signInCase(t *testing.T) (*Store, int64, time.Time) {
+	t.Helper()
+	s := openStore(t, demo)
+	const window = time.Minute
+	start := observedAt.Truncate(window)
+	paired := observedAt.Add(-time.Hour)
+	if _, err := s.StartFeed(ctx, "api-feed", "api", "production", "b", paired); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.StartBaseline(ctx, "api-feed", start, observedAt); err != nil {
+		t.Fatal(err)
+	}
+	var obs []observe.Observation
+	for i := range 3 {
+		obs = append(obs, signInAttempt(fmt.Sprintf("a-%d", i), 401, start.Add(time.Duration(i)*time.Second)))
+	}
+	if _, err := s.RecordObservations(ctx, "api-feed", obs, observedAt); err != nil {
+		t.Fatal(err)
+	}
+	sc := apiScope("b", paired)
+	sc.SessionPrefix = "sess-"
+	br := BaselineBreak{Signal: detect.BaselineSignInFailures, Severity: detect.BaselineSignInFailures.Severity(),
+		Kind: "sign_in_failures", Service: "api", Environment: "production", Operation: signInOp, NoCredential: true, Event: true,
+		Select:   &BaselineSelect{Scope: sc, From: start, To: start.Add(window), Operation: signInOp},
+		CaseJSON: []byte(`{}`), CaseText: "counts", Observed: 3, Expected: 1, SignIns: &SignInCount{Attempts: 3, Failed: 3}}
+	res, err := s.RecordBaselineWindow(ctx, BaselineWindow{Feed: "api-feed", Start: start, End: start.Add(window),
+		Period: 10 * time.Minute, JoinAfter: start.Add(-3 * window), Kind: "sign_in_failures", Breaks: []BaselineBreak{br}}, observedAt)
+	if err != nil || len(res) != 1 || !res[0].Opened {
+		t.Fatalf("results = %+v, %v", res, err)
+	}
+	at := observedAt.Add(time.Minute)
+	if err := s.RecordJobResult(ctx, claim(t, s, at), outcome(), at); err != nil {
+		t.Fatal(err)
+	}
+	return s, res[0].Incident.ID, at
 }
 
 func approval(at time.Time) ContainmentApproval {
@@ -249,6 +299,172 @@ func TestContainmentFailureAndRestart(t *testing.T) {
 	if c, err := s.ApproveContainment(ctx, 42, second, at.Add(2*time.Second)); err != nil || c.State != ContainmentApproved ||
 		c.Result != "" || c.ErrorCode != "" {
 		t.Errorf("a new approval after the failure = %+v, %v", c, err)
+	}
+}
+
+// A sign-in failure case names no credential, but it is a candidate, and
+// it can carry the invalidation of a session. The approval names the
+// session, the claim allows a case without a credential, and the audit
+// says "invalidate session" and "invalidated session", never "revoke".
+func TestSessionContainmentLifecycle(t *testing.T) {
+	s, id, at := signInCase(t)
+	cands := candidates(t, s)
+	if len(cands) != 1 || cands[0].IncidentID != id {
+		t.Fatalf("candidates = %+v, want the sign-in case %d", cands, id)
+	}
+	if offered, err := s.OfferContainment(ctx, id, cands[0].ResultID, sessionProposal(), at); err != nil || !offered {
+		t.Fatalf("OfferContainment = %v, %v", offered, err)
+	}
+	rec, err := s.CaseRecord(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := rec.Containment; c == nil || c.Kind != actionsig.KindInvalidateSession || c.CredentialRef != sessionRef ||
+		c.AccountRef != "acct-0007" || c.Operation != "GET /v1/customers/export" || c.TargetName != sessionRef {
+		t.Fatalf("containment = %+v", c)
+	}
+	wrong := approval(at)
+	if _, err := s.ApproveContainment(ctx, id, wrong, at); !errors.Is(err, ErrTargetChanged) {
+		t.Errorf("approval of a key on the sign-in case = %v, want ErrTargetChanged", err)
+	}
+	a := approval(at)
+	a.CredentialRef = sessionRef
+	if c, err := s.ApproveContainment(ctx, id, a, at.Add(time.Second)); err != nil || c.State != ContainmentApproved {
+		t.Fatalf("approve = %+v, %v", c, err)
+	}
+	claimed, found, err := s.ClaimContainment(ctx, at.Add(2*time.Second))
+	if err != nil || !found || claimed.Kind != actionsig.KindInvalidateSession || claimed.CredentialRef != sessionRef {
+		t.Fatalf("claim = %+v, %v, %v", claimed, found, err)
+	}
+	invalidated := at.Add(3 * time.Second)
+	if _, err := s.FinishContainment(ctx, id, approvalID, ContainmentResult{Result: ContainmentAccepted, AppStatus: 200,
+		Outcome: actionsig.OutcomeInvalidated, RevokedAt: invalidated, Attempts: 1}, at.Add(4*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	rec, err = s.CaseRecord(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range rec.Audit {
+		if strings.HasPrefix(a.Action, "containment.") {
+			got = append(got, a.Actor+" "+a.Action+": "+a.Result)
+		}
+	}
+	want := []string{
+		"watchman containment.proposed: invalidate session " + sessionRef + " on nightwatch-demo, account acct-0007, " +
+			"new operation GET /v1/customers/export, proposed by model anthropic/claude-opus-5.5",
+		"web-ui containment.approved: invalidate session " + sessionRef + " on nightwatch-demo, approval " + approvalID +
+			", case version " + fmt.Sprint(rec.Containment.CaseVersion) + ", expires " + formatTime(at.Add(5*time.Minute)),
+		"watchman containment.executed: invalidated session " + sessionRef + " on nightwatch-demo, approval " + approvalID +
+			": accepted, HTTP 200, invalidated",
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("audit =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if c := rec.Containment; c.State != ContainmentDone || !c.RevokedAt.Equal(invalidated) {
+		t.Errorf("done = %+v", c)
+	}
+}
+
+// A containment row from before the kinds reads as a revoke.
+func TestContainmentKindUpgrade(t *testing.T) {
+	s, at := reportedCase(t)
+	var path string
+	if err := s.db.QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.OfferContainment(ctx, 42, candidates(t, s)[0].ResultID, proposal(), at); err != nil {
+		t.Fatal(err)
+	}
+	// Back to the schema of version 23.
+	for _, column := range []string{"kind", "account_ref", "operation"} {
+		if _, err := s.db.Exec(`ALTER TABLE containment DROP COLUMN ` + column); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`PRAGMA user_version = 23`); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err := Open(ctx, path, demo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	c, err := containmentOf(ctx, s.db, 42)
+	if err != nil || c == nil || c.Kind != actionsig.KindRevokeCredential || c.CredentialRef != "cred-17" || c.AccountRef != "" ||
+		c.State != ContainmentProposed {
+		t.Errorf("containment after the upgrade = %+v, %v", c, err)
+	}
+}
+
+// A failed or cancelled invalidation keeps the words of a session too.
+func TestSessionContainmentFailureAndCancel(t *testing.T) {
+	s, id, at := signInCase(t)
+	if _, err := s.OfferContainment(ctx, id, candidates(t, s)[0].ResultID, sessionProposal(), at); err != nil {
+		t.Fatal(err)
+	}
+	a := approval(at)
+	a.CredentialRef = sessionRef
+	if _, err := s.ApproveContainment(ctx, id, a, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.ClaimContainment(ctx, at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.FinishContainment(ctx, id, approvalID, ContainmentResult{Result: ContainmentRefused, AppStatus: 404,
+		ErrorCode: actionsig.CodeUnknownSession, Attempts: 1}, at.Add(2*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CancelContainment(ctx, id, "web-ui", at.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := s.CaseRecord(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range rec.Audit {
+		if a.Action == AuditContainmentFailed || a.Action == AuditContainmentCancelled {
+			got = append(got, a.Result)
+		}
+	}
+	want := []string{"invalidate session " + sessionRef + " on nightwatch-demo, approval " + approvalID + ": refused, HTTP 404, unknown_session",
+		"cancelled the invalidation of session " + sessionRef}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("audit =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// The effect of an invalidation counts the session's own requests, and
+// takes the other sessions and the keys as others.
+func TestCountSessionEffect(t *testing.T) {
+	s := openStore(t, demo)
+	since := time.Date(2026, 12, 29, 14, 3, 5, 0, time.UTC)
+	obs := func(id, cred string, status int, at time.Time) observe.Observation {
+		outcome, _ := observe.OutcomeOf(status)
+		return observe.Observation{Source: "nw-demo", Service: "nw-demo", Environment: "production", Time: at, RequestID: id,
+			Operation: "GET /v1/customers/export", Status: status, Outcome: outcome, CredentialRef: cred}
+	}
+	batch := []observe.Observation{
+		obs("before", sessionRef, 200, since.Add(-time.Second)),
+		obs("refused-1", sessionRef, 401, since.Add(time.Second)),
+		obs("refused-2", sessionRef, 401, since.Add(2*time.Second)),
+		obs("other-session", "sess-00000000000000aa", 200, since.Add(2*time.Second)),
+		obs("key", "cred-17", 200, since.Add(3*time.Second)),
+		obs("sign-in", "", 200, since.Add(3*time.Second)),
+		obs("other-refused", "sess-00000000000000bb", 401, since.Add(3*time.Second)),
+	}
+	if _, err := s.RecordObservations(ctx, "nw-demo", batch, since.Add(10*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	e, err := s.CountContainmentEffect(ctx, "nw-demo", sessionRef, "", since, since.Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.Refused != 2 || e.Succeeded != 0 || e.OthersOK != 2 || !e.FirstRefused.Equal(since.Add(time.Second)) {
+		t.Errorf("effect = %+v, want 2 refused and 2 others", e)
 	}
 }
 

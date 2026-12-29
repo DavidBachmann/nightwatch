@@ -25,7 +25,7 @@ import (
 const (
 	shutdownTimeout = 15 * time.Second
 	readTimeout     = 10 * time.Second
-	// maxAttempts bounds the revoke requests of one run. A second one goes
+	// maxAttempts bounds the action requests of one run. A second one goes
 	// out only after a state read showed that the first did not land.
 	maxAttempts    = 2
 	maxAnswerBytes = 16 << 10
@@ -222,6 +222,13 @@ func (s *service) handleRun(w http.ResponseWriter, r *http.Request) {
 		s.reject(w, http.StatusUnprocessableEntity, "bad_action", err)
 		return
 	}
+	// Open accepts only the known kinds. This check keeps a new kind from
+	// reaching an admin route by default.
+	path, ok := actionsig.ActionPath(act.Kind)
+	if !ok {
+		s.reject(w, http.StatusUnprocessableEntity, "bad_action", nil)
+		return
+	}
 	base, ok := s.apps[act.App]
 	if !ok {
 		s.reject(w, http.StatusUnprocessableEntity, "unknown_app", nil)
@@ -233,13 +240,14 @@ func (s *service) handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer s.journal.release(act.ApprovalID)
-	attrs := []any{"app", act.App, "credential_ref", act.CredentialRef, "case_id", act.CaseID, "approval_id", act.ApprovalID}
+	attrs := []any{"app", act.App, "kind", act.Kind, "credential_ref", act.CredentialRef, "case_id", act.CaseID,
+		"approval_id", act.ApprovalID}
 	if found && last.Phase == phaseDone {
 		s.log.Info("action repeated; returning the stored result", attrs...)
 		writeJSON(w, http.StatusOK, last.Result)
 		return
 	}
-	res, err := s.execute(r.Context(), base, env, act, found)
+	res, err := s.execute(r.Context(), base+path, base, env, act, found)
 	if err != nil {
 		s.reject(w, http.StatusServiceUnavailable, "state_unavailable", err)
 		return
@@ -249,10 +257,12 @@ func (s *service) handleRun(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
-// execute runs one approved action. started says that an earlier run sent
-// a revoke and never recorded the answer, so the state comes first. An
-// error means the journal failed before any request went out.
-func (s *service) execute(ctx context.Context, base string, env actionsig.Envelope, act actionsig.Action, started bool) (actionsig.Result, error) {
+// execute runs one approved action: it posts the envelope to actionURL,
+// the admin route of the action's kind. started says that an earlier run
+// sent the action and never recorded the answer, so the state comes first.
+// An error means the journal failed before any request went out.
+func (s *service) execute(ctx context.Context, actionURL, base string, env actionsig.Envelope, act actionsig.Action,
+	started bool) (actionsig.Result, error) {
 	var res actionsig.Result
 	if !started {
 		if err := s.journal.record(journalLine{ApprovalID: act.ApprovalID, Phase: phaseStarted, At: s.clock.Now().UTC()}); err != nil {
@@ -261,28 +271,31 @@ func (s *service) execute(ctx context.Context, base string, env actionsig.Envelo
 	}
 	settled := false
 	if started {
-		res, settled = s.readState(ctx, base, env, res)
+		res, settled = s.readState(ctx, base, env, act.Kind, res)
 	}
+	applied := actionsig.AppliedState(act.Kind)
 	for !settled && res.Attempts < maxAttempts {
 		res.Attempts++
-		status, ans, err := s.call(ctx, base+actionsig.PathRevoke, env)
+		status, ans, err := s.call(ctx, actionURL, env)
 		res.AppStatus = status
 		switch {
-		case err == nil && status == http.StatusOK && ans.State == actionsig.StateRevoked && ans.ApprovalUsed:
-			res.Result, res.Outcome, res.ErrorCode, res.RevokedAt, settled = actionsig.ResultAccepted, ans.Outcome, "", ans.RevokedAt, true
-		case err == nil && status == http.StatusConflict && ans.ErrorCode == actionsig.CodeApprovalUsed && ans.State == actionsig.StateRevoked:
+		case err == nil && status == http.StatusOK && ans.State == applied && ans.ApprovalUsed && actionsig.ValidOutcome(act.Kind, ans.Outcome):
+			res.Result, res.Outcome, res.ErrorCode, settled = actionsig.ResultAccepted, ans.Outcome, "", true
+			res.SetAppliedAt(act.Kind, ans.AppliedAt(act.Kind))
+		case err == nil && status == http.StatusConflict && ans.ErrorCode == actionsig.CodeApprovalUsed && ans.State == applied:
 			// An earlier request under this approval landed.
-			res.Result, res.ErrorCode, res.RevokedAt, settled = actionsig.ResultAccepted, ans.ErrorCode, ans.RevokedAt, true
+			res.Result, res.ErrorCode, settled = actionsig.ResultAccepted, ans.ErrorCode, true
+			res.SetAppliedAt(act.Kind, ans.AppliedAt(act.Kind))
 		case err == nil && status >= 400 && status < 500:
 			res.Result, res.ErrorCode, settled = actionsig.ResultRefused, safeCode(ans.ErrorCode, status), true
 		default:
 			// A timeout, a broken connection, a 5xx or an answer that does
-			// not read as one: the revoke may or may not have landed.
-			res, settled = s.readState(ctx, base, env, res)
+			// not read as one: the action may or may not have landed.
+			res, settled = s.readState(ctx, base, env, act.Kind, res)
 		}
 	}
 	if !settled {
-		// The last state read showed that no revoke under this approval
+		// The last state read showed that no action under this approval
 		// landed, and the attempts are used up.
 		res.Result, res.ErrorCode = actionsig.ResultRefused, "not_applied"
 	}
@@ -297,13 +310,15 @@ func (s *service) execute(ctx context.Context, base string, env actionsig.Envelo
 // applied or refuses the action, and when no answer comes: then the result
 // is unknown, and the caller sends nothing more. Only an answer that shows
 // the approval not applied leaves the result open, so the caller may send
-// the revoke again.
-func (s *service) readState(ctx context.Context, base string, env actionsig.Envelope, res actionsig.Result) (actionsig.Result, bool) {
+// the action again.
+func (s *service) readState(ctx context.Context, base string, env actionsig.Envelope, kind string,
+	res actionsig.Result) (actionsig.Result, bool) {
 	res.StateRead = true
 	status, ans, err := s.call(ctx, base+actionsig.PathState, env)
 	switch {
-	case err == nil && status == http.StatusOK && ans.ApprovalUsed && ans.State == actionsig.StateRevoked:
-		res.Result, res.ErrorCode, res.RevokedAt = actionsig.ResultAccepted, "", ans.RevokedAt
+	case err == nil && status == http.StatusOK && ans.ApprovalUsed && ans.State == actionsig.AppliedState(kind):
+		res.Result, res.ErrorCode = actionsig.ResultAccepted, ""
+		res.SetAppliedAt(kind, ans.AppliedAt(kind))
 		return res, true
 	case err == nil && status == http.StatusOK && !ans.ApprovalUsed:
 		return res, false

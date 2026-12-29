@@ -228,8 +228,9 @@ func TestAdminRefusesUnsignedAndWrongActions(t *testing.T) {
 		t.Errorf("the key got %d after refused actions, want 200", s)
 	}
 
-	// The admin port serves exactly two routes.
-	for _, probe := range []struct{ method, path string }{{"GET", "/"}, {"GET", actionsig.PathState}, {"POST", "/v1/actions/restore"}, {"GET", "/v1/records"}} {
+	// The admin port serves exactly three routes, each for POST only.
+	for _, probe := range []struct{ method, path string }{{"GET", "/"}, {"GET", actionsig.PathState}, {"GET", actionsig.PathInvalidate},
+		{"POST", "/v1/actions/restore"}, {"GET", "/v1/records"}} {
 		req, _ := http.NewRequest(probe.method, admin+probe.path, nil)
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
@@ -239,6 +240,57 @@ func TestAdminRefusesUnsignedAndWrongActions(t *testing.T) {
 		if resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed {
 			t.Errorf("%s %s on the admin port = %d", probe.method, probe.path, resp.StatusCode)
 		}
+	}
+}
+
+// A key revoke and a session invalidation never mix. Each route takes only
+// its own kind, a revoke takes only a configured key, and an invalidation
+// only a session that the app knows. The state route checks the target of
+// the action's kind too. A refusal changes nothing.
+func TestAdminKeepsKeysAndSessionsApart(t *testing.T) {
+	_, _, base, admin, _, _ := accountApp(t, io.Discard)
+	sess := signInAs(t, base, "demo-user-07", passwordSeven)
+	keyAsSession := sessionAction(approvalA, "cred-17")
+	sessionAsKey := revokeAction(approvalA)
+	sessionAsKey.CredentialRef = sess.SessionRef
+
+	for _, c := range []struct {
+		name   string
+		path   string
+		action actionsig.Action
+		status int
+		code   string
+	}{
+		{"a key under invalidate_session", actionsig.PathInvalidate, keyAsSession, http.StatusNotFound, actionsig.CodeUnknownSession},
+		{"a session under revoke_credential", actionsig.PathRevoke, sessionAsKey, http.StatusNotFound, actionsig.CodeUnknownCredential},
+		{"an unknown session", actionsig.PathInvalidate, sessionAction(approvalA, "sess-0123456789abcdef"), http.StatusNotFound,
+			actionsig.CodeUnknownSession},
+		{"a session action on the revoke route", actionsig.PathRevoke, sessionAction(approvalA, sess.SessionRef), http.StatusBadRequest,
+			actionsig.CodeWrongKind},
+		{"a key action on the invalidate route", actionsig.PathInvalidate, revokeAction(approvalA), http.StatusBadRequest,
+			actionsig.CodeWrongKind},
+		{"a key under invalidate_session on the state route", actionsig.PathState, keyAsSession, http.StatusNotFound,
+			actionsig.CodeUnknownSession},
+		{"a session under revoke_credential on the state route", actionsig.PathState, sessionAsKey, http.StatusNotFound,
+			actionsig.CodeUnknownCredential},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			status, ans := adminCall(t, admin, c.path, signedBody(t, wakeKey, c.action))
+			if status != c.status || ans.ErrorCode != c.code || ans.State != "" || ans.ApprovalUsed {
+				t.Errorf("answer = %d %+v, want %d %s", status, ans, c.status, c.code)
+			}
+		})
+	}
+
+	if s := read(t, base, integrationToken, "key-after-refusals"); s != http.StatusOK {
+		t.Errorf("the key got %d after refused actions, want 200", s)
+	}
+	if status, _ := sessionGet(t, base, "/v1/account", sess.SessionToken); status != http.StatusOK {
+		t.Errorf("the session got %d after refused actions, want 200", status)
+	}
+	status, ans := adminCall(t, admin, actionsig.PathState, signedBody(t, wakeKey, sessionAction(approvalA, sess.SessionRef)))
+	if status != http.StatusOK || ans.State != actionsig.StateActive || ans.ApprovalUsed || ans.InvalidatedAt != nil {
+		t.Errorf("session state after refusals = %d %+v, want active with the approval unused", status, ans)
 	}
 }
 

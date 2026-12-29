@@ -1092,8 +1092,8 @@ body.page-live { height: 100vh; overflow: hidden; }
 /* Containment card: one narrow action that a person reviews. The action
    button is the only red control on a page, because it changes
    production. The effect line takes the color of Watchman's own count:
-   green when the key is refused, red when it still works, amber while
-   nothing proves the effect. */
+   green when the key or the session is refused, red when it still works,
+   amber while nothing proves the effect. */
 
 .containment { margin-top: 48px; background: var(--surface); border: 1px solid var(--rule); border-left: 3px solid var(--unexplained); }
 .containment-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 16px 20px 0; }
@@ -1104,6 +1104,10 @@ body.page-live { height: 100vh; overflow: hidden; }
 .cfact dt { color: var(--text-muted); font-size: 13px; }
 .cfact dd { margin: 2px 0 0; font-size: 15px; }
 .cfact-action dd { font-weight: 600; }
+/* The session facts belong to an invalidation only. A ref has no spaces,
+   so it may break anywhere. */
+.containment:not([data-action="invalidate_session"]) .cfact-session { display: none; }
+.cfact-session dd { overflow-wrap: anywhere; }
 .containment-note { display: flex; gap: 8px; align-items: flex-start; margin: 12px 20px 0; color: var(--text-muted); font-size: 14px; }
 .containment-note .icon { flex: none; margin-top: 2px; color: var(--gap); }
 .containment-status { margin: 10px 20px 0; font-size: 14px; }
@@ -1127,6 +1131,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 .page-live .containment > * { grid-column: 1; }
 .page-live .containment > .containment-actions { grid-column: 2; grid-row: 1 / span 6; align-self: center; padding: 12px 20px; }
 .page-live .containment-facts { grid-template-columns: repeat(5, minmax(0, 1fr)); padding-top: 10px; }
+.page-live .containment[data-action="invalidate_session"] .containment-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 @media (max-width: 1100px), (max-height: 640px) {
   .has-containment .data-area { gap: 8px; }
@@ -1134,6 +1139,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .containment-head h2 { font-size: 15px; }
   .page-live .containment-source { font-size: 12px; }
   .page-live .containment-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 14px; padding: 6px 14px 0; }
+  .page-live .containment[data-action="invalidate_session"] .containment-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .page-live .cfact dt { font-size: 11px; }
   .page-live .cfact dd { font-size: 13px; }
   .page-live .containment-note { margin: 6px 14px 0; font-size: 12px; }

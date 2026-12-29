@@ -158,12 +158,14 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 		set(doc, n.investigator, "investigator", "sprite")
 		set(doc, n.evidenceURL(), "evidence", "url")
 		set(doc, v.wake.ID, "wake_signing", "key_id")
-		renderContainment(doc, example, v)
 		if v.demo {
 			if err := addDemoSignIn(doc, n.app("demo")); err != nil {
 				return nil, "", err
 			}
 		}
+		// After the sign-in section, so containment sees the feed's
+		// session prefix.
+		renderContainment(doc, example, v)
 		// The demo app runs in the setup region. An operator's explicit
 		// regions, even an empty list, stay as written.
 		if baselines, ok := doc["baselines"].([]any); ok {
@@ -246,6 +248,8 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 // or removes it without containment. A copy without the section gets the
 // example's. The demo app's feed is the paired feed of the demo app, when
 // the config pairs one; without it, Watchman checks no effect of a revoke.
+// When that feed's sign_in section names a session_prefix, the demo app
+// offers its sessions too, so a sign-in failure case can invalidate one.
 func renderContainment(doc, example map[string]any, v renderValues) {
 	n := v.names
 	if !n.containment {
@@ -266,11 +270,16 @@ func renderContainment(doc, example map[string]any, v renderValues) {
 	}
 	set(a, n.app("demo"), "app")
 	delete(a, "feed")
+	delete(a, "sessions")
 	feeds, _ := doc["feeds"].([]any)
 	for _, f := range feeds {
 		if m, ok := f.(map[string]any); ok && m["fly_app"] == n.app("demo") {
 			if name, ok := m["name"].(string); ok {
 				a["feed"] = name
+				signIn, _ := m["sign_in"].(map[string]any)
+				if prefix, _ := signIn["session_prefix"].(string); prefix != "" {
+					a["sessions"] = true
+				}
 			}
 			break
 		}
