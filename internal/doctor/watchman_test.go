@@ -92,6 +92,21 @@ func (w *watchmanWorld) run(t *testing.T) Report {
 	return Run(context.Background(), opts, deps)
 }
 
+// Each service answers an empty body that passed the signature check with
+// its own code. The responder's codes count too.
+func TestAfterSignatureCodes(t *testing.T) {
+	for _, code := range []string{"invalid_idempotency_key", "invalid_json", "malformed_job", "invalid_job", "malformed", "bad_action"} {
+		if !afterSignature(code) {
+			t.Errorf("afterSignature(%q) = false, want true", code)
+		}
+	}
+	for _, code := range []string{"unauthenticated", "state_unavailable", "expired", ""} {
+		if afterSignature(code) {
+			t.Errorf("afterSignature(%q) = true, want false", code)
+		}
+	}
+}
+
 var allWatchmanChecks = []string{
 	"wake key",
 	"notifier wakes", "notifier checks signatures", "notifier knows Watchman's key", "token cannot exec on nightwatch-notifier",

@@ -257,10 +257,11 @@ func (r *run) acceptsWakeKey(t spriteTarget, token string, key *signingKey) {
 }
 
 // afterSignature reports whether a rejection code comes from a check that
-// the services run only after the signature check passed.
+// the services run only after the signature check passed. The responder
+// answers malformed or bad_action for a body that is no signed action.
 func afterSignature(code string) bool {
 	switch code {
-	case "invalid_idempotency_key", "invalid_json", "malformed_job", "invalid_job":
+	case "invalid_idempotency_key", "invalid_json", "malformed_job", "invalid_job", "malformed", "bad_action":
 		return true
 	}
 	return false
