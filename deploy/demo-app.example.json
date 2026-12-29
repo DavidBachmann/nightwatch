@@ -65,6 +65,18 @@
       "password_env": "NIGHTWATCH_DEMO_PASSWORD_08",
       "account_ref": "acct-0008",
       "customer_records": 9
+    },
+    {
+      "username": "demo-user-09",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_09",
+      "account_ref": "acct-0009",
+      "customer_records": 847
+    },
+    {
+      "username": "demo-user-10",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_10",
+      "account_ref": "acct-0010",
+      "customer_records": 120
     }
   ],
   "watchman": {

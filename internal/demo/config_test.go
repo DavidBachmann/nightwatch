@@ -22,7 +22,7 @@ func exampleEnv() map[string]string {
 		envEvidenceSchedulerToken: "scheduler-token",
 		envSchedulerPrivateKey:    base64.StdEncoding.EncodeToString(testSchedulerKey().Seed()),
 	}
-	for i := 1; i <= 8; i++ {
+	for i := 1; i <= 10; i++ {
 		env[fmt.Sprintf("NIGHTWATCH_DEMO_PASSWORD_%02d", i)] = fmt.Sprintf("example-password-%02d", i)
 	}
 	return env
@@ -48,16 +48,24 @@ func TestExampleConfigsLoad(t *testing.T) {
 		t.Errorf("booking credential = %+v", b)
 	}
 
-	if len(app.Accounts) != 8 {
-		t.Fatalf("the example lists %d accounts, want 8", len(app.Accounts))
+	if len(app.Accounts) != 10 {
+		t.Fatalf("the example lists %d accounts, want 10", len(app.Accounts))
 	}
-	exporter := app.Accounts[5]
-	if exporter.AccountRef != "acct-0006" || exporter.CustomerRecords != 847 || exporter.Username != "demo-user-06" ||
-		exporter.Password != "example-password-06" {
-		t.Errorf("the exporting account = %+v", exporter)
+	// Three accounts can export many records: one for a first run, one for a
+	// second run with a clean history, and a smaller one for rehearsals, so
+	// a rehearsal never gives the first two an earlier export.
+	exporters := map[int]struct {
+		ref     string
+		records int
+	}{5: {"acct-0006", 847}, 8: {"acct-0009", 847}, 9: {"acct-0010", 120}}
+	for i, want := range exporters {
+		if a := app.Accounts[i]; a.AccountRef != want.ref || a.CustomerRecords != want.records ||
+			a.Password != fmt.Sprintf("example-password-%02d", i+1) {
+			t.Errorf("exporting account %d = %+v", i, a)
+		}
 	}
 	for i, a := range app.Accounts {
-		if i != 5 && a.CustomerRecords > 50 {
+		if _, ok := exporters[i]; !ok && a.CustomerRecords > 50 {
 			t.Errorf("account %s owns %d records, want a small count", a.AccountRef, a.CustomerRecords)
 		}
 	}
@@ -70,18 +78,22 @@ func TestExampleConfigsLoad(t *testing.T) {
 		!sync.SchedulerKey.Equal(testSchedulerKey()) || sync.BookingTokenEnv != envDemoBookingToken || sync.BookingToken != otherToken {
 		t.Errorf("sync config = %+v", sync)
 	}
-	// The exporting account is a rare account: it has a few earlier
+	// Every exporting account is a rare account: it has a few earlier
 	// sessions that only read it, so a later export stands out, and a
 	// session on it looks unusual beside the familiar accounts.
 	usernames := map[string]string{}
 	for _, a := range app.Accounts {
 		usernames[a.Username] = a.PasswordEnv
 	}
-	if len(sync.SignInAccounts) == 0 || slices.ContainsFunc(sync.SignInAccounts, func(a SignInAccount) bool { return a.Username == exporter.Username }) {
+	if len(sync.SignInAccounts) == 0 {
 		t.Errorf("sign-in accounts = %+v", sync.SignInAccounts)
 	}
-	if !slices.ContainsFunc(sync.RareSignInAccounts, func(a SignInAccount) bool { return a.Username == exporter.Username }) {
-		t.Errorf("rare sign-in accounts = %+v, want the exporting account", sync.RareSignInAccounts)
+	for i := range exporters {
+		name := app.Accounts[i].Username
+		if slices.ContainsFunc(sync.SignInAccounts, func(a SignInAccount) bool { return a.Username == name }) ||
+			!slices.ContainsFunc(sync.RareSignInAccounts, func(a SignInAccount) bool { return a.Username == name }) {
+			t.Errorf("exporting account %s is not only a rare sign-in account", name)
+		}
 	}
 	for _, a := range sync.SignInAccounts {
 		if usernames[a.Username] != a.PasswordEnv || a.Password == "" {
@@ -115,7 +127,7 @@ func TestAccountsWithoutPasswordsLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(app.Accounts) != 8 || len(newAccounts(app.Accounts)) != 0 {
+	if len(app.Accounts) != 10 || len(newAccounts(app.Accounts)) != 0 {
 		t.Errorf("accounts = %d, of which %d can sign in", len(app.Accounts), len(newAccounts(app.Accounts)))
 	}
 	sync, err := loadSyncConfig("../../deploy/demo-sync.example.json", getenv(env), true)

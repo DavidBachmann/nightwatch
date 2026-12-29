@@ -39,10 +39,13 @@ func writeJSON(t *testing.T, path string, doc any) {
 	writeFile(t, path, b)
 }
 
+// exampleAccounts is the number of accounts in the example demo config.
+const exampleAccounts = 10
+
 // examplePasswords are the password variables of the example accounts.
 var examplePasswords = func() []string {
 	var out []string
-	for i := 1; i <= 8; i++ {
+	for i := 1; i <= exampleAccounts; i++ {
 		out = append(out, fmt.Sprintf("NIGHTWATCH_DEMO_PASSWORD_%02d", i))
 	}
 	return out
@@ -131,8 +134,8 @@ func checkSignInConfigs(t *testing.T, h *harness) {
 		passwords[a.Username] = a.Password
 	}
 	signIns := slices.Concat(sync.SignInAccounts, sync.RareSignInAccounts)
-	if len(app.Accounts) != 8 || len(signIns) != len(app.Accounts) || len(sync.RareSignInAccounts) == 0 {
-		t.Errorf("the demo app has %d accounts and the sync job signs in as %d, %d of them rare; want 8, 8 and some",
+	if len(app.Accounts) != exampleAccounts || len(signIns) != len(app.Accounts) || len(sync.RareSignInAccounts) == 0 {
+		t.Errorf("the demo app has %d accounts and the sync job signs in as %d, %d of them rare; want all of them, some rare",
 			len(app.Accounts), len(signIns), len(sync.RareSignInAccounts))
 	}
 	for _, a := range signIns {
@@ -164,7 +167,7 @@ func TestSignInOnAFreshInstall(t *testing.T) {
 			strings.Join(examplePasswords, ", ") + "\n",
 		"nightwatch-demo-sync: NIGHTWATCH_DEMO_INTEGRATION_TOKEN, NIGHTWATCH_DEMO_BOOKING_TOKEN, NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN, NIGHTWATCH_SCHEDULER_PRIVATE_KEY, " +
 			strings.Join(examplePasswords, ", ") + "\n",
-		"staged 12 secrets for nightwatch-demo",
+		fmt.Sprintf("staged %d secrets for nightwatch-demo", 4+exampleAccounts),
 		"Watchman sees the demo's sign-ins only through a paired log feed of nightwatch-demo.",
 		"-routes /v1/records,/v1/bookings,/auth/login,/v1/account,/v1/customers/export",
 	} {
@@ -316,8 +319,8 @@ func TestSignInOnAnExistingInstall(t *testing.T) {
 		"change  configs in deploy/generated: render watchman.json, demo-app.json, demo-sync.json\n",
 		"the feed nw-demo gets the routes /auth/login, /v1/account, /v1/customers/export and a sign_in section; " +
 			"if its mapping lists allowed_routes, they must hold these routes, or Watchman refuses its config\n",
-		"staged 8 account passwords for nightwatch-demo\n",
-		"staged 8 account passwords for nightwatch-demo-sync\n",
+		fmt.Sprintf("staged %d account passwords for nightwatch-demo\n", exampleAccounts),
+		fmt.Sprintf("staged %d account passwords for nightwatch-demo-sync\n", exampleAccounts),
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q", want)

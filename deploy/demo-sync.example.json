@@ -43,6 +43,14 @@
     {
       "username": "demo-user-08",
       "password_env": "NIGHTWATCH_DEMO_PASSWORD_08"
+    },
+    {
+      "username": "demo-user-09",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_09"
+    },
+    {
+      "username": "demo-user-10",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_10"
     }
   ],
   "rare_sign_in_interval": "25m"
