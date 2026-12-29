@@ -64,9 +64,13 @@
 // sends a signed POST /v1/jobs/run and waits for the result. Watchman is the
 // trust root: it checks every report again with report.BuildFacts and
 // report.Validate, against evidence it fetches itself. A report that fails
-// stays on record, and operators see report.Deterministic instead. Watchman
-// rates the report that operators see with report.Confidence. The result,
-// the incident's new state and the next page commit in one transaction.
+// stays on record, and operators see report.Deterministic instead. With a
+// compare_response_shape result, that check also holds every number of the
+// report's summary, observations and hypotheses to the measured counts, and
+// the investigation view shows those counts as Watchman's own, apart from
+// the model's words. Watchman rates the report that operators see with
+// report.Confidence. The result, the incident's new state and the next page
+// commit in one transaction.
 //
 // The first page of a critical case waits under the triage hold, so that a
 // late signed receipt can still explain the requests. Watchman's fixed rule

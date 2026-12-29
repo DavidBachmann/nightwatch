@@ -233,7 +233,8 @@ func TestDispatchSignsRequestAndGrant(t *testing.T) {
 	if err != nil {
 		t.Fatalf("grant.Verify: %v", err)
 	}
-	wantTools := []string{"get_identity_history", "compare_activity", "get_deployment", "match_jobs", "summarize_exposure", "check_advisory"}
+	wantTools := []string{"get_identity_history", "compare_activity", "get_deployment", "match_jobs", "summarize_exposure", "check_advisory",
+		"compare_response_shape"}
 	if claims.CaseID != "NW-42" || claims.Role != "investigator" || !slices.Equal(claims.Tools, wantTools) {
 		t.Errorf("claims = %+v", claims)
 	}

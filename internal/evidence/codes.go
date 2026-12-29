@@ -44,6 +44,10 @@ const (
 	// The change source's coverage of an ownership_history window.
 	codeHistoryCoveragePartial = "history_coverage_partial"
 	codeHistoryCoverageNone    = "history_coverage_none"
+	// The limits of a compare_response_shape comparison.
+	codeEarlierWindowEmpty = "earlier_window_empty"
+	codeEarlierWindowShort = "earlier_window_short"
+	codeReceiptsBehind     = "receipts_behind"
 )
 
 func gapFor(code string) gap { return gap{Code: code, Detail: gapDetail(code)} }
@@ -101,7 +105,7 @@ func gapDetail(code string) string {
 	case codeRecordRefsMissing:
 		return "Some successful responses did not list record refs. distinct_records is unknown, and rows_returned may count a record more than once."
 	case codeRowCountMissing:
-		return "Some successful responses reported neither record refs nor a row count. rows_returned leaves them out."
+		return "Some successful responses reported neither record refs nor a row count. rows_returned leaves them out, and compare_response_shape counts them in its unknown group."
 	case codeNoPriorRelease:
 		return "No recorded release precedes the requested time."
 	case codeNoAdvisory:
@@ -126,6 +130,12 @@ func gapDetail(code string) string {
 		return "The change source has signed the credential's changes for only part of the window. A handover after that point may be missing."
 	case codeHistoryCoverageNone:
 		return "The change source has not signed the credential's changes for any part of the window, so no handover list is complete."
+	case codeEarlierWindowEmpty:
+		return "No successful response of the case credential falls in the earlier window. The service cannot tell a quiet window from a gap in the receipt feed."
+	case codeEarlierWindowShort:
+		return "The earlier window reaches past the grant window, so the tool compared a shorter earlier window."
+	case codeReceiptsBehind:
+		return "The newest response receipt is older than the end of the window, so the receipt feed may not have delivered every response yet."
 	case codeRequestNotFound:
 		return "No response receipt in the window names the case's request for the case credential, so the request has no link."
 	}

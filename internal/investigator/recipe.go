@@ -19,6 +19,8 @@ const (
 	toolLinkRequest       = report.ToolLinkRequest
 	toolJobActivity       = report.ToolJobActivity
 	toolOwnershipHistory  = report.ToolOwnershipHistory
+
+	toolCompareResponseShape = report.ToolCompareResponseShape
 )
 
 // The terminal tools, which end a job instead of calling the evidence
@@ -63,7 +65,9 @@ type recipe struct {
 // activityRecipe investigates a surge with the prompt version that the
 // config selects. PromptExpertV5 names every call in a fixed order.
 // PromptExpertV6 enforces an opening pair and the required checks, and lets
-// the model choose the rest. Both share the limits and the report rules.
+// the model choose the rest. PromptExpertV7 does the same, works without
+// job history, and offers compare_response_shape as one more choice. All
+// share the limits and the report rules.
 func activityRecipe(promptVersion string) recipe {
 	r := recipe{
 		name:          RecipeActivity,
@@ -77,8 +81,14 @@ func activityRecipe(promptVersion string) recipe {
 		maxToolCalls:    12,
 		maxFailures:     2,
 	}
-	if promptVersion == PromptExpertV6 {
+	switch promptVersion {
+	case PromptExpertV6:
 		r.promptVersion, r.system = PromptExpertV6, expertPromptV6
+	case PromptExpertV7:
+		r.promptVersion, r.system = PromptExpertV7, expertPromptV7
+		r.tools = append(r.tools, toolCompareResponseShape)
+	}
+	if r.promptVersion != PromptExpertV5 {
 		r.terminal.Description = submitReportDescriptionV6
 		r.opening = []string{toolMatchJobs, toolCompareActivity}
 		r.openingRefusal = "Call match_jobs and compare_activity first, with the exact window of E1. " +

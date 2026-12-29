@@ -5,10 +5,12 @@ import (
 )
 
 // The prompt versions of the recipes. The activity recipe runs
-// PromptExpertV5 or PromptExpertV6, as Config.ActivityPrompt selects.
+// PromptExpertV5, PromptExpertV6 or PromptExpertV7, as Config.ActivityPrompt
+// selects.
 const (
 	PromptExpertV5 = "expert.v5"
 	PromptExpertV6 = "expert.v6"
+	PromptExpertV7 = "expert.v7"
 	promptAccess   = "access.v4"
 	promptGuard    = "guard.v4"
 )
@@ -54,6 +56,15 @@ var toolNeeds = map[string][]toolNeed{
 		{toolCheckAdvisory, needRequired},
 		{toolGetDeployment, needOptional},
 		{toolIdentityHistory, needOptional},
+	},
+	PromptExpertV7: {
+		{toolMatchJobs, needRequired},
+		{toolCompareActivity, needRequired},
+		{toolSummarizeExposure, needRequired},
+		{toolCheckAdvisory, needRequired},
+		{toolGetDeployment, needOptional},
+		{toolIdentityHistory, needOptional},
+		{toolCompareResponseShape, needOptional},
 	},
 	promptAccess: {
 		{toolLinkRequest, needRequired},

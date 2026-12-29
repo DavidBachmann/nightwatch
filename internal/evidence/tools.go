@@ -70,6 +70,8 @@ func lookupTool(name string) (toolFunc, bool) {
 		return runJobActivity, true
 	case toolOwnershipHistory:
 		return runOwnershipHistory, true
+	case toolCompareResponseShape:
+		return runCompareResponseShape, true
 	}
 	return nil, false
 }

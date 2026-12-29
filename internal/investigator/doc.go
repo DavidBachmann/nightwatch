@@ -13,7 +13,10 @@
 //     round is allowed. Config.ActivityPrompt selects the prompt: expert.v5
 //     names every call, and expert.v6 enforces match_jobs and
 //     compare_activity first and leaves get_deployment and
-//     get_identity_history to the model.
+//     get_identity_history to the model. expert.v7 is expert.v6 for an
+//     installation without job history: a missing match_jobs answer leaves
+//     approval unknown and the job goes on, and compare_response_shape is
+//     one more tool that the model may choose.
 //   - integration-triage.v1 (the Guard) lets a smaller model make one
 //     evidence query and submit a triage.
 //   - access.v1 (the Expert) investigates one unexpected access within five

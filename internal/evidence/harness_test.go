@@ -32,7 +32,7 @@ const (
 
 var allTools = []string{
 	"get_identity_history", "compare_activity", "get_deployment",
-	"match_jobs", "summarize_exposure", "check_advisory",
+	"match_jobs", "summarize_exposure", "check_advisory", toolCompareResponseShape,
 }
 
 // demoMinute is the attack minute of the demo story.

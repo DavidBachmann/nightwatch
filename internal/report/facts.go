@@ -37,6 +37,7 @@ type Facts struct {
 	Identity   *Identity
 	Deployment *Deployment
 	Activity   *Activity
+	Shape      *Shape
 	// Missing names the required tools that have no fact.
 	Missing []string
 }
@@ -174,7 +175,7 @@ func BuildFacts(signal Signal, items []EvidenceItem) Facts {
 
 func hasWindow(tool string) bool {
 	switch tool {
-	case ToolCompareActivity, ToolMatchJobs, ToolSummarizeExposure, ToolCheckAdvisory:
+	case ToolCompareActivity, ToolMatchJobs, ToolSummarizeExposure, ToolCheckAdvisory, ToolCompareResponseShape:
 		return true
 	}
 	return false
@@ -256,6 +257,12 @@ func (f *Facts) add(it EvidenceItem) bool {
 		f.Activity = &Activity{EvidenceID: id, Observed: d.Observed, Expected: d.Expected,
 			RegionsObserved: d.RegionsObserved, RegionsExpected: d.RegionsExpected}
 		return true
+	case ToolCompareResponseShape:
+		s, ok := parseShape(id, it.Data)
+		if ok {
+			f.Shape = s
+		}
+		return ok
 	}
 	return false
 }

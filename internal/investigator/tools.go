@@ -88,6 +88,12 @@ func lookupEvidenceTool(name string) (evidenceTool, bool) {
 			schema:      windowSchema,
 			parseArgs:   parseWindowArgs,
 		}, true
+	case toolCompareResponseShape:
+		return evidenceTool{
+			description: "Compares the successful responses of the case credential in a window with the window of the same length right before it, by how many rows each response returned and when. Response receipts do not name the route, so it covers every route of the credential. Each window lists up to four row counts by their responses, then an unknown group for responses without a row count and an other group for the rest, each with its first and last time and its responses per second as [offset, responses]. Offsets are whole seconds after the window start. In pattern, regular_rows is the row count that dominates the earlier window, new_rows the row count with the most responses in this window and none in the earlier one, and regular_in_new_span how many regular responses came from the first to the last new response. Every number is a count of measured responses.",
+			schema:      windowSchema,
+			parseArgs:   parseWindowArgs,
+		}, true
 	case toolJobActivity:
 		return evidenceTool{
 			description: "What a linked job accessed in the case window: its requests, the operations it used, the distinct records it received when every response listed them, and the time span. Takes the job_ref of the linked request from link_request, such as W1. It checks the link again and withholds the activity with a gap code when the link has changed.",
@@ -336,6 +342,14 @@ func dataView(tool string, data json.RawMessage) (any, bool) {
 		}
 		v.Links = links
 		return v, true
+	case toolCompareResponseShape:
+		var v shapeView
+		if json.Unmarshal(data, &v) != nil {
+			return nil, false
+		}
+		v.Earlier, v.Current = v.Earlier.bounded(), v.Current.bounded()
+		v.Pattern.RegularInNewSpanOffsets = boundedInts(v.Pattern.RegularInNewSpanOffsets, maxShapeOffsets)
+		return v, true
 	case toolJobActivity:
 		var v jobActivityView
 		if json.Unmarshal(data, &v) != nil {
@@ -437,7 +451,80 @@ type (
 		Requests        int    `json:"requests"`
 		DistinctRecords *int   `json:"distinct_records"`
 	}
+	shapeView struct {
+		IntervalSeconds int              `json:"interval_seconds"`
+		BucketSeconds   int              `json:"bucket_seconds"`
+		Earlier         shapeWindowView  `json:"earlier"`
+		Current         shapeWindowView  `json:"current"`
+		Pattern         shapePatternView `json:"pattern"`
+	}
+	shapeWindowView struct {
+		Start                   time.Time        `json:"start"`
+		End                     time.Time        `json:"end"`
+		Responses               int              `json:"responses"`
+		Groups                  []shapeGroupView `json:"groups"`
+		RegularOffsets          []int            `json:"regular_offsets"`
+		RegularOffsetsTruncated bool             `json:"regular_offsets_truncated"`
+	}
+	shapeGroupView struct {
+		Kind      string    `json:"kind"`
+		Rows      *int      `json:"rows"`
+		Responses int       `json:"responses"`
+		FirstAt   time.Time `json:"first_at"`
+		LastAt    time.Time `json:"last_at"`
+		PerSecond [][2]int  `json:"per_second"`
+	}
+	shapePatternView struct {
+		RegularRows             *int  `json:"regular_rows"`
+		RegularEarlier          int   `json:"regular_earlier"`
+		RegularCurrent          int   `json:"regular_current"`
+		NewRows                 *int  `json:"new_rows"`
+		NewResponses            int   `json:"new_responses"`
+		NewFirstOffset          *int  `json:"new_first_offset"`
+		NewLastOffset           *int  `json:"new_last_offset"`
+		NewSpanSeconds          int   `json:"new_span_seconds"`
+		RegularInNewSpan        *int  `json:"regular_in_new_span"`
+		RegularInNewSpanOffsets []int `json:"regular_in_new_span_offsets"`
+	}
 )
+
+// The bounds of a compare_response_shape result, as the evidence service
+// keeps them: four row counts per window besides the unknown and the other
+// group.
+const (
+	maxShapeGroups  = 6
+	maxShapeBuckets = 120
+	maxShapeOffsets = 120
+)
+
+// bounded keeps the window within the service's bounds and drops a group of
+// an unknown kind.
+func (w shapeWindowView) bounded() shapeWindowView {
+	groups := []shapeGroupView{}
+	for _, g := range w.Groups {
+		if len(groups) == maxShapeGroups {
+			break
+		}
+		if g.Kind = oneOf(g.Kind, "rows", "unknown", "other"); g.Kind == "" {
+			continue
+		}
+		if g.PerSecond == nil {
+			g.PerSecond = [][2]int{}
+		}
+		g.PerSecond = g.PerSecond[:min(len(g.PerSecond), maxShapeBuckets)]
+		groups = append(groups, g)
+	}
+	w.Groups = groups
+	w.RegularOffsets = boundedInts(w.RegularOffsets, maxShapeOffsets)
+	return w
+}
+
+func boundedInts(s []int, limit int) []int {
+	if s == nil {
+		return []int{}
+	}
+	return s[:min(len(s), limit)]
+}
 
 // errorResult is a tool result that reports a refusal by the investigator
 // itself. message is fixed text; it never quotes model or evidence text.

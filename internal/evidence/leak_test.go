@@ -142,6 +142,7 @@ func TestStrictProjectionDoesNotLeak(t *testing.T) {
 		{"summarize_exposure", windowArgs(w), statusOK},
 		{"check_advisory", map[string]any{"integration_ref": testIntegration, "window_start": w.Start, "window_end": w.End}, statusOK},
 		{"compare_activity", windowArgs(window{Start: w.Start.Add(-time.Hour), End: w.End}), statusOK},
+		{toolCompareResponseShape, windowArgs(w), statusOK},
 		{"match_jobs", map[string]any{"window_start": marker}, statusInvalid},
 		{"get_identity_history", map[string]any{"credential_ref": "cred-99"}, statusDenied},
 	}

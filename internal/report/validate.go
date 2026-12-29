@@ -44,6 +44,7 @@ func Validate(r Report, f Facts) []Problem {
 		c.add("assessment", "must be one of suspected_misuse, attributed_to_approved_job, insufficient_evidence, no_issue_observed")
 	}
 	c.prose("summary", r.Summary, MaxSummaryChars)
+	c.measured("summary", r.Summary)
 
 	switch n := len(r.Observations); {
 	case n == 0:
@@ -54,6 +55,7 @@ func Validate(r Report, f Facts) []Problem {
 	for i, o := range r.Observations {
 		field := fmt.Sprintf("observations[%d]", i)
 		c.prose(field+".text", o.Text, MaxTextChars)
+		c.measured(field+".text", o.Text)
 		c.cites(field+".evidence", o.Evidence, 1)
 	}
 
@@ -66,6 +68,7 @@ func Validate(r Report, f Facts) []Problem {
 	for i, h := range r.Hypotheses {
 		field := fmt.Sprintf("hypotheses[%d]", i)
 		c.prose(field+".text", h.Text, MaxTextChars)
+		c.measured(field+".text", h.Text)
 		minCites := 1
 		switch h.Status {
 		case HypothesisSupported, HypothesisContradicted:

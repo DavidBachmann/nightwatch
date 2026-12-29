@@ -75,6 +75,9 @@ type Investigation struct {
 	// with a known signal.
 	Topics   []InvestigationTopic `json:"topics"`
 	Findings bool                 `json:"findings"`
+	// Pattern is the checked response pattern of the case, or nil without
+	// a compare_response_shape fact for the signal window.
+	Pattern *InvestigationPattern `json:"pattern,omitempty"`
 	// Notes say what the evidence cannot see.
 	Notes []InvestigationNote `json:"notes"`
 	// Page is the case's first page.
@@ -341,6 +344,8 @@ var callLabels = map[string]callWords{
 	report.ToolLinkRequest:       {"Linked the request to a job", "No gateway or scheduler record available"},
 	report.ToolJobActivity:       {"Checked the job's activity", "No job activity available"},
 	report.ToolOwnershipHistory:  {"Checked who changed the code", "No change history available"},
+
+	report.ToolCompareResponseShape: {"Compared the timing and size of responses", "No responses to compare"},
 }
 
 // callLabel names one finished call by its tool and status. A tool that
@@ -488,6 +493,7 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 				calls = append(calls, investigationCall(r, b, head.Observed))
 			}
 			inv.Topics = investigationTopics(f, calls, b)
+			inv.Pattern = investigationPattern(f, current, v)
 		}
 	}
 	if inv.State == InvestigationRunning {
@@ -501,6 +507,9 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	inv.Notes = investigationNotes(v, check, head, inv.Batches)
 	if v.Report != nil && answered != nil {
 		inv.Handoff = investigationHandoff(rec, v, check, head, inv.Page)
+		if inv.Pattern != nil && inv.Pattern.Verified {
+			inv.Handoff.Checked += " " + patternChecked
+		}
 	}
 	if r := inv.Rule; r != nil && r.State == RuleReleased && inv.Handoff == nil {
 		if d, _ := firstPage(rec.Deliveries); d.TriageReason == cases.TriageDeadline {

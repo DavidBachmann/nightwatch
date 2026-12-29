@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
@@ -45,7 +46,7 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 	}
 	scenario := fs.String("scenario", "all", simulate.ScenarioNames()+", surge, variants or all")
 	activityPrompt := fs.String("activity-prompt", investigator.DefaultActivityPrompt,
-		"the investigator's prompt for a surge: "+investigator.PromptExpertV5+" or "+investigator.PromptExpertV6)
+		"the investigator's prompt for a surge: "+strings.Join(investigator.ActivityPrompts(), ", "))
 	modelMode := fs.String("model", string(simulate.Scripted), "who plays the investigator's model: scripted, off, openrouter or anthropic")
 	expert := fs.String("expert-model", "", "expert model ID for a real provider (default from -investigator-config)")
 	guard := fs.String("guard-model", "", "guard model ID for a real provider (default from -investigator-config)")
@@ -74,10 +75,8 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 	}
 	cfg := simulate.Config{Model: simulate.ModelMode(*modelMode), Repeat: *repeat, OutDir: *outDir, ActivityPrompt: *activityPrompt,
 		TriageDeadline: *triageDeadline}
-	switch *activityPrompt {
-	case investigator.PromptExpertV5, investigator.PromptExpertV6:
-	default:
-		return fmt.Errorf("simulate: unknown activity prompt %q: use %s or %s", *activityPrompt, investigator.PromptExpertV5, investigator.PromptExpertV6)
+	if !slices.Contains(investigator.ActivityPrompts(), *activityPrompt) {
+		return fmt.Errorf("simulate: unknown activity prompt %q: use %s", *activityPrompt, strings.Join(investigator.ActivityPrompts(), ", "))
 	}
 	switch {
 	case *scenario == "all":

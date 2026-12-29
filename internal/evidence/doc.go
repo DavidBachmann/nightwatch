@@ -33,6 +33,20 @@
 // the stored signal, writes an evidence row of kind check and an audit row,
 // and uses no grant.
 //
+// compare_response_shape groups the case credential's successful responses
+// in a window, and in the window of the same length before it, by the rows
+// that each response returned. Each window lists up to four row counts, an
+// unknown group for responses without a row count and an other group for
+// the rest, with counts, first and last times and responses per second in
+// at most 120 buckets. The pattern names the row count that dominates the
+// earlier window and the largest row count that the earlier window lacks,
+// and counts the first group's responses between the first and the last
+// response of the second, with their whole-second offsets. Response
+// receipts do not name the route, so the comparison covers every route of
+// the credential. The service learns of a response only from its receipt,
+// so the answer flags an empty earlier window and a receipt feed that has
+// not reached the end of the window.
+//
 // A case starts with its first signal, which is always evidence E1. Every
 // later tool call for the case produces one evidence row with two
 // projections. The strict projection goes to the investigator. It holds

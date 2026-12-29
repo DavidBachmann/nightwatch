@@ -70,7 +70,7 @@ func grantTools(recipe string) []string {
 		return []string{report.ToolLinkRequest, report.ToolJobActivity, report.ToolCompareActivity, report.ToolOwnershipHistory}
 	}
 	return []string{report.ToolIdentityHistory, report.ToolCompareActivity, report.ToolGetDeployment,
-		report.ToolMatchJobs, report.ToolSummarizeExposure, report.ToolCheckAdvisory}
+		report.ToolMatchJobs, report.ToolSummarizeExposure, report.ToolCheckAdvisory, report.ToolCompareResponseShape}
 }
 
 // jobRecipe picks the recipe of a job. A case that names exactly one

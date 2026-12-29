@@ -285,6 +285,7 @@ type responseReceipt struct {
 	ObservedAt     time.Time `json:"observed_at"`
 	Outcome        string    `json:"outcome"`
 	RecordRefs     []string  `json:"record_refs"`
+	RowCount       *int      `json:"row_count,omitempty"`
 }
 
 // seedAttack loads the attack minute: twelve sync requests that a signed

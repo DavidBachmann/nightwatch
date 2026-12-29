@@ -41,7 +41,8 @@ const (
 
 // originPrompts are the prompt versions that an origin may name.
 var originPrompts = map[string]bool{
-	investigator.PromptExpertV5: true, investigator.PromptExpertV6: true, "guard.v4": true, "access.v4": true,
+	investigator.PromptExpertV5: true, investigator.PromptExpertV6: true, investigator.PromptExpertV7: true,
+	"guard.v4": true, "access.v4": true,
 }
 
 // callOrigin is an origin that passed checkedOrigin.
@@ -84,6 +85,8 @@ var callQuestions = map[string]string{
 	report.ToolLinkRequest:       "Which job, if any, sent the request?",
 	report.ToolJobActivity:       "What else did the job do?",
 	report.ToolOwnershipHistory:  "Who changed the job's code?",
+
+	report.ToolCompareResponseShape: "Did the usual reads stop, or did a second pattern appear beside them?",
 }
 
 // accessTools are the tools of the access recipe.
@@ -240,6 +243,15 @@ func factFinding(r client.OperatorEvidence, f report.Facts, b findingBasis) (str
 			records = "distinct record"
 		}
 		return fmt.Sprintf("%d %s in the %s, approved requests included.", n, records, b.span()), "ok", true
+	case report.ToolCompareResponseShape:
+		if f.Shape == nil {
+			return "", "", false
+		}
+		text, partial := shapeFinding(*f.Shape)
+		if partial || r.Coverage != "complete" {
+			return text, "partial", true
+		}
+		return text, "ok", true
 	case report.ToolCheckAdvisory:
 		switch a := f.Advisory; {
 		case a == nil:
@@ -475,6 +487,7 @@ type topicRule struct {
 var topicRules = []topicRule{
 	{"topic-backfill", report.ToolMatchJobs, "Scheduled backfill"},
 	{"topic-activity", report.ToolCompareActivity, "Usual activity"},
+	{"topic-pattern", report.ToolCompareResponseShape, "Response pattern"},
 	{"topic-deployment", report.ToolGetDeployment, "Recent deployment"},
 	{"topic-permissions", report.ToolIdentityHistory, "Credential permissions"},
 	{"topic-records", report.ToolSummarizeExposure, "Data returned"},
@@ -555,6 +568,15 @@ func topicVerdict(t *InvestigationTopic, tool string, f report.Facts, b findingB
 		default:
 			plain(fmt.Sprintf("%d distinct records", *e.DistinctRecords), "Approved requests included.")
 		}
+	case report.ToolCompareResponseShape:
+		if s := f.Shape; s != nil {
+			plain(shapeVerdict(*s), last.Finding)
+			if s.NewRows != nil {
+				t.Tone = toneUnexplained
+			} else if s.RegularRows == nil {
+				t.Tone = toneGap
+			}
+		}
 	case report.ToolCheckAdvisory:
 		switch a := f.Advisory; {
 		case a == nil:
@@ -599,4 +621,61 @@ func haveWord(n int) string {
 		return "1 request has"
 	}
 	return fmt.Sprintf("%d requests have", n)
+}
+
+// shapeFinding words a compare_response_shape fact with its measured
+// counts. It says that the usual reads continued only when some of them
+// came during the new reads. partial reports a pattern without an earlier
+// group to compare.
+func shapeFinding(s report.Shape) (text string, partial bool) {
+	switch {
+	case s.RegularRows == nil && s.NewRows == nil:
+		return "No response with a row count to compare.", true
+	case s.NewRows == nil:
+		return fmt.Sprintf("No new response size. %s of %s, against %d in the earlier window.",
+			readWord(s.RegularCurrent), recordWord(*s.RegularRows), s.RegularEarlier), false
+	case s.RegularRows == nil:
+		return fmt.Sprintf("%s of %s arrived in %s. The earlier window holds no response to compare.",
+			readWord(s.NewResponses), recordWord(*s.NewRows), secondWord(s.NewSpanSeconds)), true
+	case *s.RegularInNewSpan > 0:
+		return fmt.Sprintf("%s of %s continued, %d of them during the new reads. %s of %s arrived in %s.",
+			readWord(s.RegularCurrent), recordWord(*s.RegularRows), *s.RegularInNewSpan,
+			readWord(s.NewResponses), recordWord(*s.NewRows), secondWord(s.NewSpanSeconds)), false
+	}
+	return fmt.Sprintf("%s of %s arrived in %s. No read of %s came in that time.",
+		readWord(s.NewResponses), recordWord(*s.NewRows), secondWord(s.NewSpanSeconds), recordWord(*s.RegularRows)), false
+}
+
+// shapeVerdict names a compare_response_shape fact in a few words.
+func shapeVerdict(s report.Shape) string {
+	switch {
+	case s.NewRows == nil && s.RegularRows != nil:
+		return "No new response size"
+	case s.RegularRows == nil:
+		return "Nothing earlier to compare"
+	case *s.RegularInNewSpan > 0:
+		return "A second pattern beside the usual reads"
+	}
+	return "New reads without the usual ones"
+}
+
+func readWord(n int) string {
+	if n == 1 {
+		return "1 read"
+	}
+	return fmt.Sprintf("%d reads", n)
+}
+
+func recordWord(n int) string {
+	if n == 1 {
+		return "1 record"
+	}
+	return fmt.Sprintf("%d records", n)
+}
+
+func secondWord(n int) string {
+	if n == 1 {
+		return "1 second"
+	}
+	return fmt.Sprintf("%d seconds", n)
 }

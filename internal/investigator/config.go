@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
@@ -33,6 +34,10 @@ const DefaultCostCapUSD = 1.00
 // none.
 const DefaultActivityPrompt = PromptExpertV5
 
+// ActivityPrompts lists the prompt versions that Config.ActivityPrompt may
+// select.
+func ActivityPrompts() []string { return []string{PromptExpertV5, PromptExpertV6, PromptExpertV7} }
+
 // Config is the investigator configuration. It holds no secrets: the
 // connector gateway adds the model credential, each job brings its own case
 // grant, and checking a wake signature needs only Watchman's public key.
@@ -45,7 +50,9 @@ type Config struct {
 	// ActivityPrompt selects the prompt of the surge recipe. "expert.v5"
 	// names every evidence call in a fixed order. "expert.v6" enforces the
 	// required calls and lets the model choose get_deployment and
-	// get_identity_history. Empty means DefaultActivityPrompt.
+	// get_identity_history. "expert.v7" is expert.v6 for an installation
+	// without job history, and adds compare_response_shape to the model's
+	// choices. Empty means DefaultActivityPrompt.
 	ActivityPrompt string `json:"activity_prompt"`
 	// CostCapUSD bounds the model spend of one job. It is not a monthly
 	// cap. Zero means DefaultCostCapUSD.
@@ -205,8 +212,8 @@ func (c Config) validate() error {
 		checkModel("fallbacks["+from+"]", to)
 	}
 
-	if c.ActivityPrompt != PromptExpertV5 && c.ActivityPrompt != PromptExpertV6 {
-		add("activity_prompt %q is unknown: use %s or %s", c.ActivityPrompt, PromptExpertV5, PromptExpertV6)
+	if !slices.Contains(ActivityPrompts(), c.ActivityPrompt) {
+		add("activity_prompt %q is unknown: use %s", c.ActivityPrompt, strings.Join(ActivityPrompts(), ", "))
 	}
 	if c.CostCapUSD < 0 || math.IsNaN(c.CostCapUSD) || math.IsInf(c.CostCapUSD, 0) {
 		add("cost_cap_usd must be a finite number of zero or more")

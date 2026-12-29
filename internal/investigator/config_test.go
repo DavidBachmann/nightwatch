@@ -58,7 +58,7 @@ func TestParseConfigListsEveryProblem(t *testing.T) {
 		"evidence_base_url", "wake_signing.key_id", "wake_signing.public_key", "model.provider",
 		"model.connector must not start", "model.path_prefix must not contain", "model.expert_model: no pinned price",
 		"model.guard_model is required", "model.fallbacks works only with the anthropic provider",
-		`activity_prompt "expert.v4" is unknown: use expert.v5 or expert.v6`, "cost_cap_usd",
+		`activity_prompt "expert.v4" is unknown: use expert.v5, expert.v6, expert.v7`, "cost_cap_usd",
 		"state_dir must be an absolute path",
 	} {
 		if !strings.Contains(err.Error(), want) {

@@ -63,7 +63,7 @@ var traceKinds = map[string]bool{
 var traceNames = map[string]bool{
 	report.ToolIdentityHistory: true, report.ToolCompareActivity: true, report.ToolGetDeployment: true,
 	report.ToolMatchJobs: true, report.ToolSummarizeExposure: true, report.ToolCheckAdvisory: true,
-	report.ToolLinkRequest: true, report.ToolJobActivity: true, report.ToolOwnershipHistory: true,
+	report.ToolLinkRequest: true, report.ToolJobActivity: true, report.ToolOwnershipHistory: true, report.ToolCompareResponseShape: true,
 	investigator.RecipeActivity: true, investigator.RecipeTriage: true, investigator.RecipeAccess: true,
 	"submit_report": true, "submit_triage": true, "submit_access_report": true, "rejected_calls": true,
 	"deterministic": true, "insufficient_evidence": true,
@@ -83,6 +83,8 @@ var toolLabels = map[string]string{
 	report.ToolLinkRequest:       "Gateway and scheduler",
 	report.ToolJobActivity:       "Job activity",
 	report.ToolOwnershipHistory:  "Change source",
+
+	report.ToolCompareResponseShape: "Response pattern",
 }
 
 // CaseView is one incident as operators see it. GET /v1/incidents/{id}

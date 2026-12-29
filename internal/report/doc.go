@@ -32,6 +32,14 @@
 // complete coverage, no unmatched requests and no fewer requests than the
 // signal counted.
 //
+// Once a compare_response_shape result for the signal window is a fact,
+// every number written in digits in the summary, an observation or a
+// hypothesis must be one that the facts or the signal state: a count, a
+// row count per response, the window length or an offset of the new
+// group. The rule skips digits inside a word, such as E5, and times,
+// dates, ratios and ranges. So the usual count subtracted from the
+// observed one fails, unless the evidence measured that very count.
+//
 // No text may claim proof. Every free-text field of a report and a triage
 // fails when it holds "confirmed", "proven", "proves" or "proof" as a whole
 // word in any letter case, unless the word right before it is "not" or "no"
