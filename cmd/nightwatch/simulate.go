@@ -52,6 +52,8 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 	investigatorConfig := fs.String("investigator-config", "deploy/investigator.example.json",
 		"investigator config with the model prices, for a real provider")
 	repeat := fs.Int("repeat", 1, "runs of each scenario; more than 1 prints one line per run")
+	triageDeadline := fs.Duration("triage-deadline", 0,
+		"how long Watchman holds the first page of a critical case (default 20s, or 2m with a real model)")
 	asJSON := fs.Bool("json", false, "print the scorecard as JSON on stdout, and the rest on stderr")
 	outDir := fs.String("out", "", "directory for the Markdown case file of every run")
 	verbose := fs.Bool("v", false, "print the logs of every role on stderr")
@@ -67,7 +69,11 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 		return errors.New("simulate: -repeat must be at least 1")
 	}
 
-	cfg := simulate.Config{Model: simulate.ModelMode(*modelMode), Repeat: *repeat, OutDir: *outDir, ActivityPrompt: *activityPrompt}
+	if *triageDeadline < 0 {
+		return errors.New("simulate: -triage-deadline must not be negative")
+	}
+	cfg := simulate.Config{Model: simulate.ModelMode(*modelMode), Repeat: *repeat, OutDir: *outDir, ActivityPrompt: *activityPrompt,
+		TriageDeadline: *triageDeadline}
 	switch *activityPrompt {
 	case investigator.PromptExpertV5, investigator.PromptExpertV6:
 	default:

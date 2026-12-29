@@ -723,7 +723,7 @@ func livePage(ds []cases.Delivery) LivePage {
 	switch {
 	case d.TriageHold == cases.TriageHeld:
 		return LivePage{State: "held", Deadline: optionalTime(d.TriageUntil),
-			Text: fmt.Sprintf("Held while Watchman checks the investigation, until %s UTC at the latest.",
+			Text: fmt.Sprintf("Held until %s UTC, so a late receipt can still explain the requests.",
 				d.TriageUntil.UTC().Format("15:04:05"))}
 	case explainedDrop(d):
 		return LivePage{State: "not_sent", Text: "Not sent. Watchman's check found approved, signed work for every request."}
@@ -739,7 +739,8 @@ func livePage(ds []cases.Delivery) LivePage {
 
 // liveInvestigator shows the job of the case. A pending job runs while
 // its latest audit row is a claim; after an attempt that ended without an
-// answer, it waits for the next attempt.
+// answer, it waits for the next attempt. A pending job with an answer is
+// done: Watchman's fixed rule decides the held page.
 func liveInvestigator(rec cases.CaseRecord, v CaseView, evidenceAt time.Time) LiveInvestigator {
 	li := LiveInvestigator{Queries: []LiveQuery{}, EvidenceAt: optionalTime(evidenceAt)}
 	if len(rec.Jobs) == 0 {
@@ -747,17 +748,20 @@ func liveInvestigator(rec cases.CaseRecord, v CaseView, evidenceAt time.Time) Li
 		return li
 	}
 	j := rec.Jobs[len(rec.Jobs)-1]
-	switch j.Status {
-	case cases.JobDone:
+	switch {
+	case j.Status == cases.JobDone || j.Status == cases.JobPending && j.Result != nil:
 		li.State, li.Text = LiveJobDone, "Done without an answer from the investigator."
+		if d, ok := firstPage(rec.Deliveries); ok && explainedDrop(d) && j.Result == nil {
+			li.Text = "Not woken. Watchman's receipt check explained every request."
+		}
 		if r := j.Result; r != nil {
 			li.Since, li.Verification = optionalTime(r.ReceivedAt), string(r.Verification)
 			li.Text = fmt.Sprintf("Answered at %s UTC. Watchman's check of the answer: %s.", r.ReceivedAt.UTC().Format("15:04:05"),
 				r.Verification)
 		}
-	case cases.JobFailed:
+	case j.Status == cases.JobFailed:
 		li.State, li.Text = LiveJobFailed, "Failed. The investigation could not finish."
-	case cases.JobCancelled:
+	case j.Status == cases.JobCancelled:
 		li.State, li.Text = LiveJobCancelled, "Cancelled, because the case was resolved."
 	default:
 		var last *cases.AuditEntry

@@ -58,7 +58,7 @@ func (s *Store) settleHeldPage(ctx context.Context, tx *sql.Tx, incidentID int64
 			// so nothing may explain the case away.
 			reason = TriageCounted
 		} else {
-			if reason != TriageRuleExplained {
+			if reason != TriageRuleExplained && reason != TriageRecheckExplained {
 				reason = TriageExplained
 			}
 			for _, p := range held {
@@ -84,6 +84,33 @@ func (s *Store) settleHeldPage(ctx context.Context, tx *sql.Tx, incidentID int64
 		}
 	}
 	return settled{held: true}, nil
+}
+
+// setHeldText gives the incident's page that waits under the triage hold
+// its new text: symptom after the fixed sentence of the signal. It first
+// releases every page whose deadline passed, with the text it had. It
+// reports whether a page still waits. An empty symptom changes no text.
+func (s *Store) setHeldText(ctx context.Context, tx *sql.Tx, incidentID int64, signal detect.Signal, symptom string,
+	now time.Time) (bool, error) {
+	if _, err := s.releaseDueHolds(ctx, tx, now); err != nil {
+		return false, err
+	}
+	var held bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM deliveries
+		WHERE incident_id = ? AND status = 'pending' AND triage_hold = 'held')`, incidentID).Scan(&held); err != nil {
+		return false, fmt.Errorf("read the held page of %s: %w", CaseID(incidentID), err)
+	}
+	if !held || symptom == "" {
+		return held, nil
+	}
+	// A held page has never had an attempt, so the new text reaches the
+	// notifier under the page's own key for the first time.
+	if _, err := tx.ExecContext(ctx, `UPDATE deliveries SET symptom = ?, updated_at = ?
+		WHERE incident_id = ? AND status = 'pending' AND triage_hold = 'held' AND attempts = 0`,
+		signalText(signal)+" "+symptom, formatTime(now), incidentID); err != nil {
+		return false, fmt.Errorf("set the text of the held page of %s: %w", CaseID(incidentID), err)
+	}
+	return true, nil
 }
 
 // dropHeldPage ends a page under the triage hold without a send.
@@ -125,9 +152,14 @@ func (s *Store) dropOperatorHeld(ctx context.Context, tx *sql.Tx, incidentID int
 // firing, a late event in the same window included, opens a new case that
 // goes through triage again.
 func resolveExplained(ctx context.Context, tx *sql.Tx, incidentID int64, reason string, evidence []string, now time.Time) error {
-	text := "Explained by approved, signed work: every case request has a response receipt and a signed job receipt"
-	if reason == TriageRuleExplained {
+	var text string
+	switch reason {
+	case TriageRuleExplained:
 		text = "Explained by the fixed rule: every case request has a response receipt and a signed job receipt, and no model ran"
+	case TriageRecheckExplained:
+		text = "Explained by the fixed rule before the deadline: every case request has a response receipt and a signed job receipt"
+	default:
+		text = "Explained by approved, signed work: every case request has a response receipt and a signed job receipt"
 	}
 	text += " (evidence " + strings.Join(evidence, ", ") + "). No page went out."
 	if _, err := tx.ExecContext(ctx, `UPDATE incidents SET state = 'resolved', resolved_at = ?, resolved_by = ?, resolution = ?,
@@ -136,68 +168,4 @@ func resolveExplained(ctx context.Context, tx *sql.Tx, incidentID int64, reason 
 		return fmt.Errorf("resolve %s: %w", CaseID(incidentID), err)
 	}
 	return appendAudit(ctx, tx, now, AuditIncidentResolved, CaseID(incidentID), text)
-}
-
-// FinishRuleJob ends a job that the fixed rule decided in rules-only mode,
-// where no investigator runs. In one transaction the job is done without a
-// result, the decision check is stored, the held page takes the decision
-// with its first text, and the incident moves to state. A drop resolves the
-// incident as explained. A drop whose check saw an older incident version
-// returns ErrCaseChanged, and nothing is stored.
-func (s *Store) FinishRuleJob(ctx context.Context, c JobClaim, d PageDecision, check SchedulerCheck, state State, now time.Time) error {
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		if err := finishJob(ctx, tx, c, JobDone, "", now); err != nil {
-			return err
-		}
-		if err := appendAudit(ctx, tx, now, AuditRuleDecision, c.CaseID(), ruleDecisionText(d)); err != nil {
-			return err
-		}
-		if err := recordSchedulerCheck(ctx, tx, c.IncidentID, check, now); err != nil {
-			return err
-		}
-		st, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal.Signal, d, "", now)
-		if err != nil {
-			return err
-		}
-		if err := s.reportIncident(ctx, tx, c, state, "", "", now); err != nil {
-			return err
-		}
-		if st.dropped {
-			return resolveExplained(ctx, tx, c.IncidentID, TriageRuleExplained, d.Evidence, now)
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("finish rule job %d attempt %d: %w", c.ID, c.Attempt, err)
-	}
-	return nil
-}
-
-func ruleDecisionText(d PageDecision) string {
-	switch {
-	case d.Drop:
-		return "the fixed rule found every case request accounted for, and no model ran"
-	case d.Reason == TriageAccessCase:
-		return "the case is about one unexpected read, which the fixed rule never explains away, and no model ran"
-	}
-	return "the fixed rule could not account for every case request before the deadline, and no model ran"
-}
-
-// RecheckRuleJob returns a job that the fixed rule must check again in
-// rules-only mode, without counting the attempt. The job is due again at
-// dueAt. The audit row says what the check found.
-func (s *Store) RecheckRuleJob(ctx context.Context, c JobClaim, check SchedulerCheck, dueAt, now time.Time) error {
-	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		if err := updateFenced(ctx, tx, c, `UPDATE jobs SET attempts = attempts - 1, leased = 0, lease_until = ?,
-			updated_at = ? WHERE id = ? AND status = 'pending' AND fence = ?`,
-			formatTime(dueAt), formatTime(now), c.ID, c.Fence); err != nil {
-			return err
-		}
-		return appendAudit(ctx, tx, now, AuditRuleRecheck, c.CaseID(),
-			fmt.Sprintf("%s; checks again at %s", checkSummary(check), formatTime(dueAt)))
-	})
-	if err != nil {
-		return fmt.Errorf("recheck rule job %d: %w", c.ID, err)
-	}
-	return nil
 }

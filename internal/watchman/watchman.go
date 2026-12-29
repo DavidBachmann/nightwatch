@@ -76,6 +76,8 @@ type Store interface {
 	// Dispatch.
 	ClaimJob(ctx context.Context, now time.Time, lease time.Duration) (cases.JobClaim, bool, error)
 	RecordJobResult(ctx context.Context, c cases.JobClaim, o cases.JobOutcome, now time.Time) error
+	RecordInvestigation(ctx context.Context, c cases.JobClaim, o cases.JobOutcome, now time.Time) error
+	HandJobToRule(ctx context.Context, c cases.JobClaim, reason string, counted bool, now time.Time) error
 	ScheduleJobRetry(ctx context.Context, c cases.JobClaim, reason string, nextTry, now time.Time) error
 	FailJob(ctx context.Context, c cases.JobClaim, reason, symptom string, now time.Time) error
 	MarkJobSent(ctx context.Context, c cases.JobClaim, now time.Time) error
@@ -86,8 +88,9 @@ type Store interface {
 	CaseRequests(ctx context.Context, incidentID int64) (cases.CaseMembership, error)
 	CaseSubject(ctx context.Context, incidentID int64) (cases.CaseSubject, bool, error)
 	FreezeJobRecipe(ctx context.Context, c cases.JobClaim, recipe string, subject cases.CaseSubject, now time.Time) error
-	FinishRuleJob(ctx context.Context, c cases.JobClaim, d cases.PageDecision, check cases.SchedulerCheck, state cases.State, now time.Time) error
-	RecheckRuleJob(ctx context.Context, c cases.JobClaim, check cases.SchedulerCheck, dueAt, now time.Time) error
+	FinishRuleJob(ctx context.Context, c cases.JobClaim, d cases.PageDecision, check *cases.SchedulerCheck, state cases.State, now time.Time) error
+	RecheckRuleJob(ctx context.Context, c cases.JobClaim, w cases.RuleWait, now time.Time) error
+	SettleAtDetection(ctx context.Context, c cases.JobClaim, d cases.PageDecision, check cases.SchedulerCheck, now time.Time) (bool, bool, error)
 
 	// Operator view.
 	Incidents(ctx context.Context) ([]cases.Incident, error)

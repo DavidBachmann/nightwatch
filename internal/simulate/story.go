@@ -186,17 +186,21 @@ func pageLine(r RunResult) string {
 		if r.PageFinding {
 			finding = ", with the checked finding"
 		}
-		return fmt.Sprintf("Page: the first page reached the email stand-in %s after the events, within the %s triage deadline%s.",
-			r.pageAt.Sub(r.trafficIn).Round(time.Millisecond), triageDeadline, finding)
+		hold := fmt.Sprintf(", when the %s triage hold ended", r.triage)
+		if r.view.PageHold == nil {
+			hold = ", without a triage hold"
+		}
+		return fmt.Sprintf("Page: the first page reached the email stand-in %s after the events%s%s.",
+			r.pageAt.Sub(r.trafficIn).Round(time.Millisecond), hold, finding)
 	case r.Paged:
 		return fmt.Sprintf("Page: late. The first page reached the email stand-in %s after the events, after the %s triage deadline.",
-			r.pageAt.Sub(r.trafficIn).Round(time.Millisecond), triageDeadline)
+			r.pageAt.Sub(r.trafficIn).Round(time.Millisecond), r.triage)
 	}
 	return "Page: none, and Watchman explained nothing. The run is wrong."
 }
 
-// ruleLine puts the fixed rule at detection and at the decision next to
-// what Watchman did, so a benefit from waiting alone counts for the rule.
+// ruleLine says what the fixed rule decided, beside a rule that never
+// waits, and when the investigator's report was ready.
 func ruleLine(r RunResult) string {
 	word := func(outcome string) string {
 		switch outcome {
@@ -207,8 +211,15 @@ func ruleLine(r RunResult) string {
 		}
 		return "unknown"
 	}
-	return fmt.Sprintf("Rule versus Watchman: a fixed rule at detection: %s; a fixed rule after the same wait: %s; Watchman: %s.",
-		word(r.RuleAtDetection), word(r.RuleAtDecision), word(r.Agent))
+	ready := "no report"
+	switch {
+	case r.ReportSource != reportNone && r.ReportBeforePage:
+		ready = r.ReportSource + " report, ready before the page decision"
+	case r.ReportSource != reportNone:
+		ready = r.ReportSource + " report, ready after the page decision"
+	}
+	return fmt.Sprintf("Rule: a fixed rule at detection: %s; Watchman's fixed rule after the hold: %s. Investigator: %s.",
+		word(r.RuleAtDetection), word(r.Agent), ready)
 }
 
 // caseFileLine says when the case-closed email arrived and what it carried.

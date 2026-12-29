@@ -110,6 +110,12 @@ type JobClaim struct {
 	// attempt chose: that attempt freezes both with FreezeJobRecipe.
 	Recipe  string
 	Subject CaseSubject
+	// RuleClaim reports that the claim runs only Watchman's fixed rule: in
+	// rules-only mode, or after the investigator's attempt for the held
+	// page ended (jobs.rule_decides). Such a claim does not count as an
+	// attempt. Answered reports that the job has a recorded answer.
+	RuleClaim bool
+	Answered  bool
 }
 
 // PageHeld reports that a page of the incident waited under the triage hold
@@ -151,11 +157,6 @@ type JobOutcome struct {
 	ConfidenceReasons []string
 	// Symptom is the text of the next page. Empty means no page.
 	Symptom string
-	// Page is Watchman's decision about the incident's page under the
-	// triage hold. The store applies it only while a page is held. That
-	// page then carries Symptom, or the drop ends it, and no separate
-	// update goes out.
-	Page PageDecision
 	// Check is Watchman's own scheduler check of this attempt, or nil.
 	Check *SchedulerCheck
 }
@@ -221,7 +222,8 @@ func (s *Store) ClaimJob(ctx context.Context, now time.Time, lease time.Duration
 					AND d.triage_hold = 'held'),
 				EXISTS (SELECT 1 FROM scheduler_checks k WHERE k.incident_id = j.incident_id AND k.stage = 'detection'),
 				EXISTS (SELECT 1 FROM scheduler_checks k WHERE k.incident_id = j.incident_id AND k.stage = 'decision'),
-				j.recipe, j.subject_request_ref, j.subject_operation
+				j.recipe, j.subject_request_ref, j.subject_operation, j.rule_decides,
+				EXISTS (SELECT 1 FROM job_results r WHERE r.job_id = j.id)
 			FROM jobs j
 			JOIN incidents i ON i.id = j.incident_id
 			LEFT JOIN windows w ON w.id = j.window_id
@@ -231,7 +233,7 @@ func (s *Store) ClaimJob(ctx context.Context, now time.Time, lease time.Duration
 			&c.Signal.Reads, &c.Signal.Regions, &c.Signal.ExpectedRequests, &c.Signal.ExpectedRegions,
 			&signal, &severity, &c.Signal.Key.Service, &c.Signal.Key.Environment,
 			&c.Signal.Key.IntegrationRef, &c.Signal.Key.CredentialRef, &minute, &windowSeconds, &c.Signal.Operation,
-			&heldUntil, &c.CheckedAtDetection, &c.CheckedAtDecision, &c.Recipe, &c.Subject.RequestRef, &c.Subject.Operation)
+			&heldUntil, &c.CheckedAtDetection, &c.CheckedAtDecision, &c.Recipe, &c.Subject.RequestRef, &c.Subject.Operation, &c.RuleClaim, &c.Answered)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -268,7 +270,8 @@ func (s *Store) ClaimJob(ctx context.Context, now time.Time, lease time.Duration
 			c.Attempt, c.Fence, formatTime(now.Add(lease)), formatTime(now), c.ID); err != nil {
 			return fmt.Errorf("claim job: %w", err)
 		}
-		if s.opts.RulesOnly && c.Step == StepInvestigate {
+		c.RuleClaim = c.RuleClaim || s.opts.RulesOnly && c.Step == StepInvestigate
+		if c.RuleClaim {
 			return nil
 		}
 		return appendAudit(ctx, tx, now, AuditJobClaimed, c.CaseID(), fmt.Sprintf("attempt %d of the %s job", c.Attempt, c.Step))
@@ -360,11 +363,96 @@ func (s *Store) ReleaseLeases(ctx context.Context, now time.Time) (int, error) {
 
 // RecordJobResult stores the investigator's answer in one transaction: the
 // fenced job update, the result, Watchman's scheduler check, the incident's
-// new state and assessment, the audit rows, the decision about a page under
-// the triage hold and the next page. A held page takes the decision, and
+// new state and assessment, the audit rows and the next page. A page that
+// still waits under the triage hold goes out at once with that text, and
 // then no separate update goes out. A resolved incident keeps its state and
-// gets no update.
+// gets no update. Watchman uses it for a job whose claim saw no held page,
+// and for a follow-up step.
 func (s *Store) RecordJobResult(ctx context.Context, c JobClaim, o JobOutcome, now time.Time) error {
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := finishJob(ctx, tx, c, JobDone, "", now); err != nil {
+			return err
+		}
+		if err := insertResult(ctx, tx, c, o, now); err != nil {
+			return err
+		}
+		symptom := o.Symptom
+		st, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal.Signal, PageDecision{}, symptom, now)
+		if err != nil {
+			return err
+		}
+		if st.held {
+			symptom = ""
+		}
+		return s.reportIncident(ctx, tx, c, o.State, o.Assessment, symptom, now)
+	})
+	if err != nil {
+		return fmt.Errorf("record result of job %d attempt %d: %w", c.ID, c.Attempt, err)
+	}
+	return nil
+}
+
+// RecordInvestigation stores the investigator's answer to a job whose first
+// page waited under the triage hold when the job was claimed. The answer
+// decides nothing about the page. The job stays pending at the claim's
+// fence, marked so that every later claim runs only Watchman's fixed rule,
+// which decides the page. A page that still waits carries Symptom from now
+// on, after the fixed sentence of the signal, so the page says what
+// Watchman found when it goes out. When the deadline released the page
+// already, Symptom goes out as the next page.
+func (s *Store) RecordInvestigation(ctx context.Context, c JobClaim, o JobOutcome, now time.Time) error {
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := updateFenced(ctx, tx, c, `UPDATE jobs SET rule_decides = 1, last_error = '', updated_at = ?
+			WHERE id = ? AND status = 'pending' AND fence = ?`, formatTime(now), c.ID, c.Fence); err != nil {
+			return err
+		}
+		if err := insertResult(ctx, tx, c, o, now); err != nil {
+			return err
+		}
+		symptom := o.Symptom
+		held, err := s.setHeldText(ctx, tx, c.IncidentID, c.Signal.Signal, symptom, now)
+		if err != nil {
+			return err
+		}
+		if held {
+			symptom = ""
+		}
+		return s.reportIncident(ctx, tx, c, o.State, o.Assessment, symptom, now)
+	})
+	if err != nil {
+		return fmt.Errorf("record investigation of job %d attempt %d: %w", c.ID, c.Attempt, err)
+	}
+	return nil
+}
+
+// HandJobToRule leaves the held page of a job to Watchman's fixed rule
+// without an answer: after a failed attempt, which counts, or when the
+// attempt cannot run during the hold, which does not count. The page stays
+// held. Every later claim runs only the fixed rule until the rule decides
+// the page, and then the investigation runs again.
+func (s *Store) HandJobToRule(ctx context.Context, c JobClaim, reason string, counted bool, now time.Time) error {
+	takeBack, result := 1, fmt.Sprintf("attempt %d not counted", c.Attempt)
+	if counted {
+		takeBack, result = 0, fmt.Sprintf("attempt %d failed", c.Attempt)
+	}
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		if err := updateFenced(ctx, tx, c, `UPDATE jobs SET rule_decides = 1, attempts = attempts - ?, last_error = ?,
+			updated_at = ? WHERE id = ? AND status = 'pending' AND fence = ?`,
+			takeBack, reason, formatTime(now), c.ID, c.Fence); err != nil {
+			return err
+		}
+		return appendAudit(ctx, tx, now, AuditJobResult, c.CaseID(), result+
+			"; the fixed rule decides the held page, and the investigation runs again after that: "+reason)
+	})
+	if err != nil {
+		return fmt.Errorf("record failure of job %d attempt %d: %w", c.ID, c.Attempt, err)
+	}
+	return nil
+}
+
+// insertResult stores the answer of the claim's attempt, its audit rows and
+// Watchman's scheduler check of the attempt, if there is one.
+func insertResult(ctx context.Context, tx *sql.Tx, c JobClaim, o JobOutcome, now time.Time) error {
 	problems, err := json.Marshal(append([]string{}, o.Problems...))
 	if err != nil {
 		return fmt.Errorf("encode problems: %w", err)
@@ -373,52 +461,27 @@ func (s *Store) RecordJobResult(ctx context.Context, c JobClaim, o JobOutcome, n
 	if err != nil {
 		return fmt.Errorf("encode confidence reasons: %w", err)
 	}
-	err = s.inTx(ctx, func(tx *sql.Tx) error {
-		if err := finishJob(ctx, tx, c, JobDone, "", now); err != nil {
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO job_results (job_id, attempt, status, report, triage, trace, usage, verification, problems,
+			displayed_report, confidence, confidence_reasons, received_at, response_model)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		c.ID, c.Attempt, o.Status, string(o.Report), string(o.Triage), string(o.Trace), string(o.Usage),
+		o.Verification, string(problems), string(o.DisplayedReport), o.Confidence, string(reasons),
+		formatTime(now), o.ResponseModel); err != nil {
+		return fmt.Errorf("insert job result: %w", err)
+	}
+	if err := appendAudit(ctx, tx, now, AuditJobResult, c.CaseID(),
+		fmt.Sprintf("attempt %d answered %s; Watchman's check: %s", c.Attempt, o.Status, o.Verification)); err != nil {
+		return err
+	}
+	if o.Verification == Rejected {
+		if err := appendAudit(ctx, tx, now, AuditReportRejected, c.CaseID(),
+			"problems: "+strings.Join(o.Problems, ", ")); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO job_results (job_id, attempt, status, report, triage, trace, usage, verification, problems,
-				displayed_report, confidence, confidence_reasons, received_at, response_model)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			c.ID, c.Attempt, o.Status, string(o.Report), string(o.Triage), string(o.Trace), string(o.Usage),
-			o.Verification, string(problems), string(o.DisplayedReport), o.Confidence, string(reasons),
-			formatTime(now), o.ResponseModel); err != nil {
-			return fmt.Errorf("insert job result: %w", err)
-		}
-		if err := appendAudit(ctx, tx, now, AuditJobResult, c.CaseID(),
-			fmt.Sprintf("attempt %d answered %s; Watchman's check: %s", c.Attempt, o.Status, o.Verification)); err != nil {
-			return err
-		}
-		if o.Verification == Rejected {
-			if err := appendAudit(ctx, tx, now, AuditReportRejected, c.CaseID(),
-				"problems: "+strings.Join(o.Problems, ", ")); err != nil {
-				return err
-			}
-		}
-		if o.Check != nil {
-			if err := recordSchedulerCheck(ctx, tx, c.IncidentID, *o.Check, now); err != nil {
-				return err
-			}
-		}
-		symptom := o.Symptom
-		st, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal.Signal, o.Page, symptom, now)
-		if err != nil {
-			return err
-		}
-		if st.held {
-			symptom = ""
-		}
-		if err := s.reportIncident(ctx, tx, c, o.State, o.Assessment, symptom, now); err != nil {
-			return err
-		}
-		if st.dropped {
-			return resolveExplained(ctx, tx, c.IncidentID, TriageExplained, o.Page.Evidence, now)
-		}
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("record result of job %d attempt %d: %w", c.ID, c.Attempt, err)
+	}
+	if o.Check != nil {
+		return recordSchedulerCheck(ctx, tx, c.IncidentID, *o.Check, now)
 	}
 	return nil
 }

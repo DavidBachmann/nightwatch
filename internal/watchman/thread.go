@@ -155,7 +155,7 @@ func buildThread(rec cases.CaseRecord, refused cases.Refusals, opts threadOption
 		}
 		if hasPage && page.TriageHold == cases.TriageDropped {
 			text := "No page went out. " + cases.TriageText(page.TriageReason)
-			if page.TriageReason == cases.TriageExplained || page.TriageReason == cases.TriageRuleExplained {
+			if explainedDrop(page) {
 				text = "Approved, signed work accounts for every request, so I did not page anyone."
 			}
 			add("no-page", ThreadProgress, page.TriageDecidedAt, text, nil)

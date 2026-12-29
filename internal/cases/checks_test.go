@@ -37,10 +37,13 @@ func TestDropRefusedWhenCaseChanged(t *testing.T) {
 	if _, err := s.EvaluateWindow(ctx, windowID(t, s, next), next.Add(70*time.Second), fire(detect.ReadSurge)); err != nil {
 		t.Fatal(err)
 	}
-	o := outcome()
-	o.Page = PageDecision{Drop: true, Evidence: []string{"E5", "E8"}, Version: 1}
-	if err := s.RecordJobResult(ctx, c, o, openedAt.Add(time.Second)); !errors.Is(err, ErrCaseChanged) {
-		t.Fatalf("RecordJobResult() with a stale check = %v, want ErrCaseChanged", err)
+	at := openedAt.Add(time.Second)
+	d := PageDecision{Drop: true, Reason: TriageRecheckExplained, Evidence: []string{"E8"}, Version: 1}
+	if err := s.FinishRuleJob(ctx, c, d, accountedCheck(at), StateReported, at); !errors.Is(err, ErrCaseChanged) {
+		t.Fatalf("FinishRuleJob() with a stale check = %v, want ErrCaseChanged", err)
+	}
+	if _, _, err := s.SettleAtDetection(ctx, c, d, *accountedCheck(at), at); !errors.Is(err, ErrCaseChanged) {
+		t.Fatalf("SettleAtDetection() with a stale check = %v, want ErrCaseChanged", err)
 	}
 	if p := firstPage(t, s); p.TriageHold != TriageHeld {
 		t.Errorf("first page = %+v, want it still held after the refused drop", p)
@@ -57,14 +60,13 @@ func TestDropResolvesCase(t *testing.T) {
 	s := openedCase(t, heldOpts)
 	c := claim(t, s, openedAt)
 	at := openedAt.Add(time.Second)
-	o := outcome()
-	o.Page, o.Check = PageDecision{Drop: true, Evidence: []string{"E5", "E8"}, Version: 1}, accountedCheck(at)
-	if err := s.RecordJobResult(ctx, c, o, at); err != nil {
+	d := PageDecision{Drop: true, Reason: TriageRecheckExplained, Evidence: []string{"E8"}, Version: 1}
+	if err := s.FinishRuleJob(ctx, c, d, accountedCheck(at), StateReported, at); err != nil {
 		t.Fatal(err)
 	}
 	inc, err := s.Incident(ctx, 42)
-	if err != nil || inc.State != StateResolved || inc.ResolvedBy != "watchman" ||
-		inc.Resolution != "Explained by approved, signed work: every case request has a response receipt and a signed job receipt (evidence E5, E8). No page went out." {
+	if err != nil || inc.State != StateResolved || inc.ResolvedBy != "watchman" || inc.Resolution != "Explained by the fixed rule "+
+		"before the deadline: every case request has a response receipt and a signed job receipt (evidence E8). No page went out." {
 		t.Fatalf("incident = %+v, %v; want it resolved as explained", inc, err)
 	}
 	ingestAll(t, s, reads("late", 1, minute.Add(50*time.Second), "region-1"), at.Add(time.Second))
@@ -115,7 +117,7 @@ func TestFinishRuleJob(t *testing.T) {
 		if !accounted {
 			check.Signed, d, state, hold, wantState = 3, PageDecision{Reason: TriageDeadline}, StateNeedsHuman, TriageReleased, StateNeedsHuman
 		}
-		if err := s.FinishRuleJob(ctx, c, d, check, state, openedAt.Add(time.Second)); err != nil {
+		if err := s.FinishRuleJob(ctx, c, d, &check, state, openedAt.Add(time.Second)); err != nil {
 			t.Fatal(err)
 		}
 		rec, err := s.CaseRecord(ctx, 42)
@@ -129,6 +131,83 @@ func TestFinishRuleJob(t *testing.T) {
 		if accounted && rec.Deliveries[0].TriageReason != TriageRuleExplained {
 			t.Errorf("rule drop reason = %q, want %q", rec.Deliveries[0].TriageReason, TriageRuleExplained)
 		}
+	}
+}
+
+// A failed attempt leaves the held page to the fixed rule. The attempt
+// counts, the rule's claims do not, and a recheck puts Watchman's counts on
+// the page. Once the rule releases the page, the job is due again at once
+// for the next attempt, which runs without a held page.
+func TestFailedAttemptHandsThePageToTheRule(t *testing.T) {
+	s := openedCase(t, heldOpts)
+	c := claim(t, s, openedAt)
+	at := openedAt.Add(5 * time.Second)
+	if err := s.HandJobToRule(ctx, c, "status 503", true, at); err != nil {
+		t.Fatal(err)
+	}
+	counts := "The investigation could not finish. Human review needed."
+	if err := s.RecheckRuleJob(ctx, c, RuleWait{Check: accountedCheck(at), Symptom: counts, DueAt: at.Add(10 * time.Second)}, at); err != nil {
+		t.Fatal(err)
+	}
+	if p := firstPage(t, s); p.TriageHold != TriageHeld || p.Symptom != "An integration exceeded its normal read volume. "+counts {
+		t.Fatalf("first page = %+v, want it held with the new text", p)
+	}
+	requireNoClaim(t, s, at.Add(10*time.Second), "while the rule decides")
+	rule := claim(t, s, at.Add(10*time.Second))
+	if !rule.RuleClaim || rule.Answered {
+		t.Fatalf("claim = %+v, want a rule claim without an answer", rule)
+	}
+	if err := s.FinishRuleJob(ctx, rule, PageDecision{Reason: TriageDeadline}, accountedCheck(triageEnd), StateNeedsHuman,
+		triageEnd); err != nil {
+		t.Fatal(err)
+	}
+	d, ok, err := s.ClaimDelivery(ctx, triageEnd, time.Minute)
+	if err != nil || !ok || d.TriageReason != TriageDeadline || d.Symptom != "An integration exceeded its normal read volume. "+counts {
+		t.Fatalf("claim = %+v, %v, %v; want the page with Watchman's counts at the deadline", d, ok, err)
+	}
+	next := claim(t, s, triageEnd)
+	if next.RuleClaim || next.PageHeld() || next.Attempt != 2 {
+		t.Fatalf("claim after the rule = %+v, want the second attempt of the investigation without a held page", next)
+	}
+	if err := s.RecordJobResult(ctx, next, outcome(), triageEnd.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if pages := casePages(t, s); len(pages) != 2 || pages[1].UpdateNo != 2 || pages[1].Symptom != outcome().Symptom {
+		t.Errorf("pages = %+v, want the finding as update 2", pages)
+	}
+}
+
+// At detection in agent mode, the fixed rule drops the page of an accounted
+// case and finishes the job. A case about one read releases its page at
+// once and keeps the job for the investigation.
+func TestSettleAtDetection(t *testing.T) {
+	s := openedCase(t, heldOpts)
+	c := claim(t, s, openedAt)
+	d := PageDecision{Drop: true, Reason: TriageRuleExplained, Evidence: []string{"E8"}, Version: 1}
+	left, dropped, err := s.SettleAtDetection(ctx, c, d, *accountedCheck(openedAt), openedAt)
+	if err != nil || !left || !dropped {
+		t.Fatalf("SettleAtDetection() = %v, %v, %v; want a drop", left, dropped, err)
+	}
+	rec, err := s.CaseRecord(ctx, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Incident.State != StateResolved || rec.Jobs[0].Status != JobDone || rec.DecisionCheck == nil ||
+		rec.Deliveries[0].TriageReason != TriageRuleExplained {
+		t.Errorf("record = %+v, want the case resolved by the rule", rec)
+	}
+
+	s = openedCase(t, heldOpts)
+	c = claim(t, s, openedAt)
+	left, dropped, err = s.SettleAtDetection(ctx, c, PageDecision{Reason: TriageAccessCase}, *accountedCheck(openedAt), openedAt)
+	if err != nil || !left || dropped {
+		t.Fatalf("SettleAtDetection() = %v, %v, %v; want a release", left, dropped, err)
+	}
+	if p := firstPage(t, s); p.TriageHold != TriageReleased || p.TriageReason != TriageAccessCase {
+		t.Errorf("first page = %+v, want it released at once", p)
+	}
+	if err := s.RecordJobResult(ctx, c, outcome(), openedAt.Add(time.Second)); err != nil {
+		t.Fatalf("the job must stay pending for the investigation: %v", err)
 	}
 }
 

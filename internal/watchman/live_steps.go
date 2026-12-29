@@ -128,7 +128,8 @@ func holdStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 		s.State, s.Text, s.Short = LiveStepDone, "Not held. The page went to the notifier at once.", "not held"
 	case cases.TriageHeld:
 		s.State, s.Until = LiveStepActive, optionalTime(d.TriageUntil)
-		s.Text = fmt.Sprintf("Watchman holds the page while it checks, until %s UTC at the latest.", clockSecond(d.TriageUntil))
+		s.Text = fmt.Sprintf("Watchman holds the page until %s UTC, so a late receipt can still explain the requests.",
+			clockSecond(d.TriageUntil))
 		s.Short = "until " + clockSecond(d.TriageUntil)
 	case cases.TriageReleased:
 		s.State = LiveStepDone
@@ -148,7 +149,11 @@ func holdStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 // explainedDrop reports a page that the triage hold dropped because
 // approved, signed work accounts for every request.
 func explainedDrop(d cases.Delivery) bool {
-	return d.TriageHold == cases.TriageDropped && (d.TriageReason == cases.TriageExplained || d.TriageReason == cases.TriageRuleExplained)
+	switch d.TriageReason {
+	case cases.TriageExplained, cases.TriageRuleExplained, cases.TriageRecheckExplained:
+		return d.TriageHold == cases.TriageDropped
+	}
+	return false
 }
 
 func investigatorStep(rec cases.CaseRecord, li LiveInvestigator) LiveStep {
@@ -192,6 +197,9 @@ func investigatorStep(rec cases.CaseRecord, li LiveInvestigator) LiveStep {
 			s.Text = dispatched + "Watchman could not check the answer against the evidence."
 		default:
 			s.State, s.Tone, s.Short = LiveStepFailed, toneGap, "no answer"
+			if d, ok := firstPage(rec.Deliveries); ok && explainedDrop(d) && j.Result == nil {
+				s.State, s.Tone, s.Short = LiveStepDone, "plain", "not needed"
+			}
 		}
 	case LiveJobFailed:
 		s.State, s.Tone, s.Short = LiveStepFailed, toneGap, "failed"
@@ -259,11 +267,11 @@ func checkStep(c *LiveCheck, li LiveInvestigator) LiveStep {
 	if c.Unchecked > 0 {
 		s.Text += fmt.Sprintf(" Watchman could not check %d of them by request ID.", c.Unchecked)
 	}
-	// The check at detection runs first. Watchman checks again at the
-	// decision, once the investigator answers.
+	// The check at detection runs first. The fixed rule checks again once
+	// the investigation ends, until the deadline.
 	if c.Stage == string(cases.StageDetection) && (li.State == LiveJobQueued || li.State == LiveJobRunning || li.State == LiveJobWaiting) {
 		s.State = LiveStepActive
-		s.Text = "At detection: " + s.Text + " Watchman checks again at the decision."
+		s.Text = "At detection: " + s.Text + " Watchman checks again after the investigation."
 	}
 	return s
 }
@@ -276,7 +284,7 @@ func pageStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 	key := d.Key()
 	switch {
 	case d.TriageHold == cases.TriageHeld:
-		s.Text, s.Short = "Waits for Watchman's check.", "held"
+		s.Text, s.Short = "Goes out at the deadline, unless a late receipt explains every request.", "held"
 	case d.TriageHold == cases.TriageDropped:
 		s.State, s.Label, s.At = LiveStepDone, "Page not sent", optionalTime(d.TriageDecidedAt)
 		s.Text, s.Short = "Not sent. "+cases.TriageText(d.TriageReason), "not sent"

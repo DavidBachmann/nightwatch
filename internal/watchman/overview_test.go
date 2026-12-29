@@ -120,7 +120,6 @@ func TestOverviewOpenCases(t *testing.T) {
 	if !strings.Contains(page, `id="no-open-cases"`) || strings.Contains(page, `data-case-id="NW-42"`) {
 		t.Errorf("the explained, resolved case shows as open:\n%s", page)
 	}
-	requireCard(t, healthCards(t, page), "investigator", toneHealthy, "Last answer verified", "On NW-42")
 
 	p.sync(8, signed)
 	p.reads(recordsRoute, vendorCred, 600, hourAt(8), time.Minute, unsigned)
@@ -136,6 +135,9 @@ func TestOverviewOpenCases(t *testing.T) {
 		t.Error("the overview lists the resolved case")
 	}
 	requireCard(t, healthCards(t, page), "delivery", toneHealthy, "Page accepted", "NW-43")
+	// Watchman's own check explained NW-42 at detection, so only NW-43 woke
+	// the investigator.
+	requireCard(t, healthCards(t, page), "investigator", toneHealthy, "Last answer verified", "On NW-43")
 }
 
 // The overview sits behind sign-in like every page, at "/" only.

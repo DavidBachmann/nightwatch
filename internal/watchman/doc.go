@@ -68,20 +68,32 @@
 // rates the report that operators see with report.Confidence. The result,
 // the incident's new state and the next page commit in one transaction.
 //
-// The first page of a critical case waits under the triage hold, and its
-// job runs at once. Watchman checks the scheduler itself at detection and
-// at the decision: it sends the request refs of the case's reads, from its
+// The first page of a critical case waits under the triage hold, so that a
+// late signed receipt can still explain the requests. Watchman's fixed rule
+// decides that page; the investigator never does. The rule checks the
+// scheduler itself: it sends the request refs of the case's reads, from its
 // own events, or the request IDs of a baseline case's members, to the
-// evidence service's request check. It drops the page only when the
-// checked report attributes the activity to an approved job and its own
-// check finds a response receipt and a signed job receipt for every case
-// request, in every window of the case. A drop resolves the case
-// as explained. Anything else releases the page at once, and the triage
-// deadline releases it in any case. In rules-only mode the check alone
-// decides the held page, and no Expert runs for it. A case about one read
-// is an exception: its page always goes out. The first attempt of a job
-// chooses its recipe and the request that its signal names, and every
-// later attempt reuses them.
+// evidence service's request check. It checks at detection, on a grid that
+// starts with the hold, and once more in a final check finalCheckLead
+// before the deadline. It drops the page as soon as a check finds a
+// response receipt and a signed job receipt for every case request, in
+// every window of the case, and a drop resolves the case as explained. A
+// receipt counts when it arrives before the final check starts. At the
+// deadline the page goes out.
+//
+// In agent mode the investigator uses the hold. When the check at
+// detection explains every request, the rule drops the page and no
+// investigator runs. Otherwise the job runs at once, and Watchman cuts the
+// investigator's call answerLead before the final check, so the
+// investigator's run time never moves a check. Watchman records the checked
+// answer without a page decision, and the held page carries its finding
+// from then on. A failed attempt leaves the page to the rule too, and the
+// investigation runs again after the rule decided the page. In rules-only
+// mode no Expert runs for the held page. A case about one read is an
+// exception in both modes: its page goes out at once, and in agent mode the
+// access investigation follows. The first attempt of a job chooses its
+// recipe and the request that its signal names, and every later attempt
+// reuses them.
 // Every attempt that reaches the investigator then goes to the Tracer,
 // which exports OpenTelemetry spans when tracing is on; see package
 // tracing.

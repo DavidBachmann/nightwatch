@@ -8,10 +8,12 @@ import (
 	"time"
 )
 
-// TriageHold is the state of a first page under the triage hold. While a
-// page is held, Watchman checks the investigator's answer. The hold ends
-// with that check, with a failed attempt or at its deadline, whichever
-// comes first.
+// TriageHold is the state of a first page under the triage hold. The hold
+// gives a late signed receipt time to arrive. While a page is held,
+// Watchman's fixed rule checks the receipts again and again, and in agent
+// mode the investigator works on the case. The hold ends when the rule
+// drops the page, at the deadline, or at once when the rule cannot decide,
+// as for a case about one read.
 type TriageHold string
 
 const (
@@ -30,6 +32,7 @@ const (
 const (
 	TriageExplained          = "explained"
 	TriageRuleExplained      = "rule_explained"
+	TriageRecheckExplained   = "recheck_explained"
 	TriageDeadline           = "deadline"
 	TriageNotExplained       = "not_explained"
 	TriageRuleBased          = "rule_based"
@@ -49,7 +52,9 @@ var triageTexts = map[string]string{
 		"that approved, signed work accounts for every request.",
 	TriageRuleExplained: "Explained, no page sent: the fixed rule found every case request accounted for by a response " +
 		"receipt and a signed job receipt. No model ran.",
-	TriageDeadline:           "No checked answer arrived before the deadline.",
+	TriageRecheckExplained: "Explained, no page sent: before the deadline, a later check of the fixed rule found every case " +
+		"request accounted for by a response receipt and a signed job receipt.",
+	TriageDeadline:           "The deadline passed before Watchman's receipt check accounted for every request.",
 	TriageNotExplained:       "The checked report does not attribute every request to an approved job.",
 	TriageRuleBased:          "The model gave no usable answer, so the rule-based report took over.",
 	TriageRejected:           "Watchman did not accept the investigator's report.",
@@ -83,11 +88,11 @@ const (
 var ErrCaseChanged = errors.New("the case changed after Watchman's scheduler check")
 
 // PageDecision is Watchman's decision about a page under the triage hold.
-// Drop is set only when Watchman's checks found that approved, signed work
-// accounts for every request, and Evidence then names the evidence IDs
-// behind it. Version is the incident version that the check saw. Every
-// other decision releases the page at once. Reason is the fixed code of
-// the decision.
+// Drop is set only when Watchman's own check found that approved, signed
+// work accounts for every request, and Evidence then names the evidence
+// IDs behind it. Version is the incident version that the check saw. Every
+// other decision releases the page. Reason is the fixed code of the
+// decision.
 type PageDecision struct {
 	Drop     bool
 	Reason   string

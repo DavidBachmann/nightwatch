@@ -12,7 +12,9 @@ An analytics integration normally makes 12 requests a minute. In one minute it m
 
 Both runs, on December 27, triggered a page before the investigation began. To find out what happened, Nightwatch compared the API's request IDs with signed receipts from the scheduler. The scheduler confirmed it had reported every approved job for the minute.
 
-Nightwatch now holds a critical page for up to two minutes while it checks. It drops the page only when its own check finds a signed receipt for every request in the case. Anything else pages you: unexplained requests, an unsure investigator, a model outage or the deadline. In the [simulation](docs/simulate.md), the approved backfill now pages nobody.
+Nightwatch uses signed receipts and fixed rules to decide whether to wake someone. The AI investigator examines the evidence, explores competing explanations and recommends what the operator should check next. Watchman independently checks the report's structured claims. We tested whether the model improved paging decisions and found no advantage, so we kept that responsibility in code. We measure the investigator by how much useful work it saves the person responding to an incident.
+
+Nightwatch now holds a critical page for up to two minutes, so that a late signed receipt can still explain the requests. The rule drops the page when a signed receipt arrives for every request before its final check, five seconds before the deadline. Otherwise the page goes out at the deadline, with the investigator's checked findings. In the [simulation](docs/simulate.md), the approved backfill now pages nobody.
 
 - **NW-42** - Only the 12 routine requests matched. Nightwatch recommended preserving the evidence and escalating the 847 unexplained requests to the integration owner.
 - **NW-43** - A scheduled backfill accounted for all 847 extra requests. The team could leave the key active and review the vendor’s advisory.
@@ -76,6 +78,8 @@ A live watch needs request logs. The investigation in the first example also nee
 
 Watchman counts successful read requests per credential each minute. A surge requires at least 500 reads and at least ten times the configured baseline. Without a baseline, only the 500-read threshold applies.
 
+Watchman holds the first page of a critical case until the triage deadline, two minutes by default. The rule waits for late receipts. The investigator uses the wait. Watchman's fixed rule checks the case's request IDs against signed job receipts at detection, every 10 seconds during the hold, and once more in a final check five seconds before the deadline. A receipt counts when it arrives before that final check. If a check finds a receipt for every request, Watchman drops the page and resolves the case. Otherwise the page goes out at the deadline. The investigator's answer never changes whether or when the page goes out.
+
 <details>
 <summary>Follow a critical case from the first alert to the checked report</summary>
 
@@ -85,8 +89,9 @@ sequenceDiagram
     participant N as Notifier
     participant I as Investigator
     participant E as Evidence service
-    W->>N: Page the on-call person
-    N-->>W: First delivery attempt recorded
+    W->>W: Hold the page until the deadline
+    W->>E: Do signed receipts cover every request?
+    E-->>W: Not yet
     W->>I: Investigate this case
     I->>E: Which requests match approved jobs?
     E-->>I: Match counts and coverage
@@ -95,11 +100,19 @@ sequenceDiagram
     I-->>W: Assessment with evidence IDs
     W->>E: Fetch the cited evidence
     E-->>W: Independent copy of the facts
-    W->>W: Verify claims and set confidence
-    W->>N: Send the checked report
+    W->>W: Verify claims, set confidence, put the finding on the held page
+    loop Until the final check
+        W->>E: Do signed receipts cover every request?
+        E-->>W: Receipt counts
+    end
+    alt A receipt covers every request before the final check
+        W->>W: Drop the page and resolve the case
+    else The deadline arrives
+        W->>N: Page the on-call person with the checked findings
+    end
 ```
 
-The investigator and notifier run on separate Fly Sprites. The investigator uses a model to query evidence and draft a report. Watchman checks the report against evidence it retrieves independently. Each investigation has a deadline, a spending cap and a limit of five model calls and twelve tool calls. If the model fails, a rule-based report takes over.
+The investigator and notifier run on separate Fly Sprites. The investigator uses a model to query evidence and draft a report. Watchman checks the report against evidence it retrieves independently. Each investigation has a deadline, a spending cap and a limit of five model calls and twelve tool calls. Watchman cuts the investigation before the rule's final check. If the model fails, a rule-based report takes over, and the page still waits for the rule. When the check at detection already finds a receipt for every request, Watchman drops the page at once and no investigation runs.
 
 </details>
 

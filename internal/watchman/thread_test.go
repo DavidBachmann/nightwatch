@@ -231,7 +231,7 @@ func TestThreadHoldsNoModelText(t *testing.T) {
 	rec.Deliveries[0].TriageReason = cases.TriageDeadline
 	rec.Jobs[0].Result.ReceivedAt = rec.Deliveries[0].TriageDecidedAt.Add(time.Second)
 	th := buildThread(rec, cases.Refusals{}, threadOptions{keyName: "cred_xa"})
-	if len(th.Messages) != 1 || th.Messages[0].Text != "Volume surge against the baseline. No checked answer arrived before the deadline." {
+	if len(th.Messages) != 1 || th.Messages[0].Text != "Volume surge against the baseline. "+cases.TriageText(cases.TriageDeadline) {
 		t.Errorf("thread = %q, want the decision without the later answer", threadLines(th))
 	}
 	// An answer that Watchman could not check shows nothing of it.
@@ -292,8 +292,8 @@ func refusedLine(cred, id string, at time.Time, status int) string {
 
 // The misuse rhythm through the whole path: the baseline opens the crawl's
 // case, Watchman checks the scheduler at detection, the investigator
-// answers 40 seconds later, the page goes out, and the key's 401s after
-// the page update one follow-up.
+// answers 40 seconds later, the page goes out at the triage deadline with
+// the decision, and the key's 401s after the page update one follow-up.
 func TestThreadOfABaselineCrawl(t *testing.T) {
 	p := newPagingHarness(t, []string{recordsRoute}, func(c *config.Config) {
 		withLive(c)
@@ -309,9 +309,9 @@ func TestThreadOfABaselineCrawl(t *testing.T) {
 	opened := afterWindow(hourAt(7))
 	p.decideAt(opened)
 	rec := p.caseAt(hourAt(7))
-	p.requirePaged(rec, cases.TriageNotExplained)
+	p.requirePaged(rec, cases.TriageDeadline)
 	caseID := rec.Incident.CaseID()
-	decided := opened.Add(40 * time.Second)
+	decided := opened.Add(time.Duration(p.cfg.Notifier.TriageDeadline))
 
 	progress := []string{
 		caseID + "/investigating progress " + opened.Format("15:04:05") +

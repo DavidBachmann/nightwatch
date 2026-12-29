@@ -54,17 +54,6 @@ func TestCheckAnswerNeedsTheRecipesAnswer(t *testing.T) {
 	}
 }
 
-// TestPageDecisionNeverDropsAnAccessCase gives the decision a verified
-// access outcome and a check that accounts for every request. The page
-// still goes out.
-func TestPageDecisionNeverDropsAnAccessCase(t *testing.T) {
-	o := cases.JobOutcome{Verification: cases.Verified, State: cases.StateNeedsHuman}
-	check := cases.SchedulerCheck{Status: "ok", Coverage: "complete", Requests: 1, Reads: 1, WithReceipt: 1, Signed: 1, EvidenceID: "E9"}
-	if d := pageDecision(o, nil, nil, check); d.Drop || d.Reason != cases.TriageNotExplained {
-		t.Errorf("decision = %+v, want a release because nothing explains the case", d)
-	}
-}
-
 func TestAccessSymptom(t *testing.T) {
 	linked := &report.AccessReport{Assessment: report.AssessmentLinkedAccess, MissingEvidence: []string{}}
 	unlinked := &report.AccessReport{Assessment: report.AssessmentUnlinkedAccess,

@@ -221,7 +221,9 @@ func TestLiveViewFollowsTheBaselineCase(t *testing.T) {
 	})
 	p.clock.Advance(3 * time.Second)
 	p.dispatch()
-	p.clock.Advance(3 * time.Second)
+	// The fixed rule releases the held page at the deadline.
+	p.clock.Set(afterWindow(hourAt(7)).Add(2 * time.Minute))
+	p.dispatch()
 	p.w.deliverDue(ctx)
 
 	// While the job runs, the queries that the evidence service recorded

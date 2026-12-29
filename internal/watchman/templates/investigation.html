@@ -12,7 +12,8 @@
 <li id="inv-runner" class="inv-row"><span class="inv-icon">{{icon "search"}}</span><span class="inv-label">{{.Runner}}{{with .Sprite}} <span class="data inv-sprite">{{.}}</span>{{end}}</span>{{if .Model}}<span id="inv-model" class="inv-value" title="{{.Model}}">{{.ModelName}}</span>{{else}}<span id="inv-model" class="inv-value">{{.RunnerText}}</span>{{end}}</li>
 {{if and .Page (not .Handoff)}}{{if and (ne .Page.State "none") (ne .Page.State "held")}}<li id="inv-page" class="inv-row" data-page="{{.Page.State}}" data-tone="{{.Page.Tone}}"><span class="inv-icon">{{icon "send"}}</span><span class="inv-label">{{.Page.Text}}{{with .Page.Sprite}} <span class="data inv-sprite">{{.}}</span>{{end}}</span></li>
 {{end}}{{end}}</ul>
-{{with .SourceText}}<p id="inv-source" class="inv-source">{{icon "gap"}}<span>{{.}}</span></p>
+{{with .Rule}}<p id="inv-rule" class="inv-rule" data-rule="{{.State}}">{{icon .Icon}}<span>{{.Text}}</span></p>
+{{end}}{{with .SourceText}}<p id="inv-source" class="inv-source">{{icon "gap"}}<span>{{.}}</span></p>
 {{end}}<div id="inv-calls" class="inv-calls">
 <ol class="inv-batches">
 {{range .Batches}}<li class="inv-batch" data-kind="{{.Kind}}"{{with .Turn}} data-turn="{{.}}"{{end}}{{if .Earlier}} data-earlier="true"{{end}}><p class="inv-batch-head"><span class="inv-batch-title">{{.Heading}}</span><time class="inv-batch-at" datetime="{{iso .At}}">{{clock .At}}</time></p><ul class="inv-batch-calls">
@@ -38,6 +39,7 @@
 {{end}}</ol></div>
 {{end}}{{with .Unknown}}<div id="handoff-unknown" class="handoff-unknown"><p class="handoff-label">What we still don't know</p><p class="handoff-unknown-text">{{.}}</p></div>
 {{end}}{{if or .Hypotheses .Unknown}}<p class="handoff-words">{{.Words}}</p>
+{{end}}{{with .Differs}}<p id="handoff-differs" class="handoff-line" data-tone="gap">{{icon "gap"}}<span>{{.}}</span></p>
 {{end}}<p id="handoff-checked" class="handoff-line" data-tone="{{.CheckedTone}}">{{icon "check-circle"}}<span>{{.Checked}}</span></p>
 {{with $.Page}}<p id="handoff-page" class="handoff-line" data-page="{{.State}}" data-tone="{{.Tone}}">{{icon "send"}}<span>{{.Text}}{{with .Sprite}} <span class="data">{{.}}</span>{{end}}</span></p>
 {{end}}</div>

@@ -148,7 +148,21 @@ func (w *Watchman) dispatchDue(ctx context.Context) {
 // runJob runs one attempt: it registers the signal, mints the grant, wakes
 // the investigator, checks the answer against evidence that Watchman fetches
 // itself, and records the outcome.
+//
+// While the first page of a critical case waits under the triage hold in
+// agent mode, Watchman's fixed rule decides the page and the investigator
+// uses the wait. The rule drops the page at detection when Watchman's own
+// check accounts for every request, and then no investigator runs.
+// Otherwise the investigator runs, Watchman records its checked answer
+// without a page decision, and the rule takes over the held page: it drops
+// the page once its check accounts for every request, and releases it at
+// the deadline. A failed attempt hands the page to the rule too. A claim
+// after that runs only the rule.
 func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
+	if c.RuleClaim && !w.rulesOnly {
+		w.decideByRule(ctx, c, nil, false)
+		return
+	}
 	w.log.Info("job claimed", "case_id", c.CaseID(), "job_id", c.ID, "step", c.Step, "attempt", c.Attempt)
 	recipe, subject, err := w.chooseRecipe(ctx, c)
 	switch {
@@ -167,13 +181,41 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 		return
 	}
 	det := w.checkAtDetection(ctx, c)
+	access := recipe == investigator.RecipeAccess
 	if w.rulesOnly && c.Step == cases.StepInvestigate {
-		w.decideByRule(ctx, c, det, recipe == investigator.RecipeAccess)
+		w.decideByRule(ctx, c, det, access)
 		return
 	}
-	job, err := w.newJob(c, sig, evidenceID, recipe)
+	held := c.Step == cases.StepInvestigate && c.PageHeld()
+	if held {
+		done, left := w.settleAtDetection(ctx, c, det, access)
+		if done {
+			return
+		}
+		if left {
+			// The page went out at once, so the investigation runs like a
+			// job without a held page and updates the case.
+			held, c.HeldUntil = false, time.Time{}
+		}
+	}
+	deadline, runCtx := w.dispatch.deadline, ctx
+	if held {
+		// The investigator's call ends before the rule's final check, so
+		// its run time can never delay that check.
+		h := w.holdTimes(c.HeldUntil)
+		left := (h.cutoff.Sub(w.clock.Now()) - callMargin).Truncate(time.Second)
+		if left < time.Second {
+			w.handToRule(ctx, c, errors.New("no time is left for an investigation before the rule's final check"), false)
+			return
+		}
+		deadline = min(deadline, left)
+		var cancel context.CancelFunc
+		runCtx, cancel = w.untilClock(ctx, h.cutoff)
+		defer cancel()
+	}
+	job, err := w.newJob(c, sig, evidenceID, recipe, deadline)
 	if err != nil {
-		w.jobFailed(ctx, c, err)
+		w.attemptFailed(ctx, c, held, err)
 		return
 	}
 	// The send time goes on record first: after a restart, it tells how
@@ -184,13 +226,13 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 		w.log.Warn("job not sent: a later claim owns the job or it has finished", "case_id", c.CaseID(), "job_id", c.ID)
 		return
 	case err != nil:
-		w.jobFailed(ctx, c, fmt.Errorf("record the send: %w", err))
+		w.attemptFailed(ctx, c, held, fmt.Errorf("record the send: %w", err))
 		return
 	}
-	res, err := w.investigator.Run(ctx, job)
+	res, err := w.investigator.Run(runCtx, job)
 	if err != nil {
 		w.traceAttempt(c, job, sentAt, nil, "", runFailure(ctx, err))
-		w.jobFailed(ctx, c, fmt.Errorf("run the job: %w", err))
+		w.attemptFailed(ctx, c, held, fmt.Errorf("run the job: %w", err))
 		return
 	}
 	if err := checkAnswer(job, res); err != nil {
@@ -199,35 +241,37 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 			failure = tracing.FailureInvestigator
 		}
 		w.traceAttempt(c, job, sentAt, &res, "", failure)
-		w.jobFailed(ctx, c, fmt.Errorf("run the job: %w", err))
+		w.attemptFailed(ctx, c, held, fmt.Errorf("run the job: %w", err))
 		return
 	}
-	var (
-		outcome cases.JobOutcome
-		rep     *report.Report
-		facts   *report.Facts
-	)
-	if job.Recipe == investigator.RecipeAccess {
+	var outcome cases.JobOutcome
+	if access {
 		outcome, err = w.checkAccess(ctx, c, sig, evidenceID, res)
 	} else {
-		rep = res.Report
-		outcome, facts, err = w.checkResult(ctx, c, factsSignal(sig, evidenceID), res)
+		outcome, _, err = w.checkResult(ctx, c, factsSignal(sig, evidenceID), res)
 	}
 	if err != nil {
 		w.traceAttempt(c, job, sentAt, &res, "", tracing.FailureCanceled)
 		w.jobFailed(ctx, c, err)
 		return
 	}
-	// An access report never explains a case away, so its page always goes
-	// out.
-	if c.Step == cases.StepInvestigate {
-		w.decidePage(ctx, c, rep, facts, &outcome)
+	if !held && c.Step == cases.StepInvestigate && !c.CheckedAtDecision {
+		// The case shows what a fixed rule would do at the time of the
+		// answer.
+		check := w.checkScheduler(ctx, c, cases.StageDecision)
+		if ctx.Err() == nil {
+			outcome.Check = &check
+		}
 	}
 
 	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID, "attempt", c.Attempt, "status", res.Status,
 		"verification", outcome.Verification, "state", outcome.State}
 	// The result is in hand, so it is recorded even during shutdown.
-	err = w.recordResult(context.WithoutCancel(ctx), c, rep, facts, &outcome)
+	if held {
+		err = w.store.RecordInvestigation(context.WithoutCancel(ctx), c, outcome, w.clock.Now())
+	} else {
+		err = w.store.RecordJobResult(context.WithoutCancel(ctx), c, outcome, w.clock.Now())
+	}
 	failure := ""
 	switch {
 	case errors.Is(err, cases.ErrStaleFence):
@@ -239,17 +283,53 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 	switch {
 	case errors.Is(err, cases.ErrStaleFence):
 		w.log.Warn("job result discarded: a later claim owns the job or it has finished", attrs...)
+		return
 	case err != nil:
 		// The lease runs out and a later attempt gets the stored result
 		// from the investigator.
 		w.log.Error("record job result", append(attrs, "err", err)...)
+		return
 	case outcome.Verification == cases.Rejected:
 		w.log.Warn("investigator report rejected by Watchman's check; the deterministic report replaces it",
 			append(attrs, "problems", len(outcome.Problems))...)
-		w.logPageDecision(c, outcome.Page)
 	default:
 		w.log.Info("job result recorded", attrs...)
-		w.logPageDecision(c, outcome.Page)
+	}
+	if held {
+		c.Answered = true
+		w.awaitRule(ctx, c)
+	}
+}
+
+// attemptFailed records a failed attempt after Watchman registered the
+// signal. An attempt whose page waits under the triage hold leaves the page
+// to the fixed rule: a failure counts, an investigator that still runs the
+// job of an earlier attempt does not, and the page stays held for the rule.
+// A shutdown and every failure without a held page go to jobFailed.
+func (w *Watchman) attemptFailed(ctx context.Context, c cases.JobClaim, held bool, cause error) {
+	if !held || ctx.Err() != nil {
+		w.jobFailed(ctx, c, cause)
+		return
+	}
+	_, running := runningUntil(c, cause, w.clock.Now(), w.dispatch.timeout)
+	w.handToRule(ctx, c, cause, !running)
+}
+
+// handToRule leaves the held page to the fixed rule without an answer, and
+// waits for the rule's next check. The investigation runs again after the
+// rule decided the page.
+func (w *Watchman) handToRule(ctx context.Context, c cases.JobClaim, cause error, counted bool) {
+	ctx = context.WithoutCancel(ctx)
+	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID, "attempt", c.Attempt, "counted", counted}
+	switch err := w.store.HandJobToRule(ctx, c, failureReason(cause), counted, w.clock.Now()); {
+	case errors.Is(err, cases.ErrStaleFence):
+		w.log.Warn("job failure discarded: a later claim owns the job or it has finished", attrs...)
+	case err != nil:
+		w.log.Error("record job failure", append(attrs, "err", err)...)
+	default:
+		w.log.Warn("no answer during the hold, so the fixed rule decides the held page; the investigation runs again after that",
+			append(attrs, "err", cause)...)
+		w.awaitRule(ctx, c)
 	}
 }
 
@@ -323,9 +403,10 @@ func factsSignal(s client.Signal, evidenceID string) report.Signal {
 	}
 }
 
-// newJob mints a fresh grant for this attempt and builds the request body.
-// The job ID stays the same across attempts.
-func (w *Watchman) newJob(c cases.JobClaim, sig client.Signal, evidenceID, recipe string) (investigator.Job, error) {
+// newJob mints a fresh grant for this attempt and builds the request body,
+// with the job deadline that the investigator enforces itself. The job ID
+// stays the same across attempts.
+func (w *Watchman) newJob(c cases.JobClaim, sig client.Signal, evidenceID, recipe string, deadline time.Duration) (investigator.Job, error) {
 	jti, err := newJTI()
 	if err != nil {
 		return investigator.Job{}, err
@@ -362,7 +443,7 @@ func (w *Watchman) newJob(c cases.JobClaim, sig client.Signal, evidenceID, recip
 			RegionsExpected:  sig.RegionsExpected,
 		},
 		Grant:           token,
-		DeadlineSeconds: int(w.dispatch.deadline / time.Second),
+		DeadlineSeconds: int(deadline / time.Second),
 	}, nil
 }
 
@@ -399,19 +480,16 @@ func checkAnswer(job investigator.Job, res investigator.Result) error {
 // counting the attempt. So does an investigator that still runs the job that
 // an earlier attempt sent, as after a Watchman restart: the next try waits
 // until that run must have ended. The last attempt moves the incident to
-// needs_human. A counted failure releases a page under the triage hold at
-// once, and then Watchman checks the scheduler itself for the rule
-// comparison, if the case has no decision check yet.
+// needs_human. A counted failure here releases a page under the triage hold
+// at once, as when the signal could not be registered, and then Watchman
+// checks the scheduler itself for the rule comparison, if the case has no
+// decision check yet.
 func (w *Watchman) jobFailed(ctx context.Context, c cases.JobClaim, cause error) {
 	interrupted := ctx.Err() != nil
 	ctx = context.WithoutCancel(ctx)
 	now := w.clock.Now()
-	runEnd := c.LastSentAt.Add(w.dispatch.timeout)
-	stillRunning := jobRunning(cause) && !c.LastSentAt.IsZero() && now.Before(runEnd)
-	reason := cause.Error()
-	if len(reason) > maxReasonBytes {
-		reason = reason[:maxReasonBytes]
-	}
+	runEnd, stillRunning := runningUntil(c, cause, now, w.dispatch.timeout)
+	reason := failureReason(cause)
 	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID, "attempt", c.Attempt}
 
 	var err error
@@ -447,6 +525,38 @@ func (w *Watchman) jobFailed(ctx context.Context, c cases.JobClaim, cause error)
 		if c.Step == cases.StepInvestigate && !c.CheckedAtDecision {
 			w.recordRuleCheck(ctx, c)
 		}
+	}
+}
+
+// runningUntil reports whether the investigator still runs the job that an
+// earlier attempt sent, as after a Watchman restart, and until when that
+// run may last.
+func runningUntil(c cases.JobClaim, cause error, now time.Time, timeout time.Duration) (time.Time, bool) {
+	runEnd := c.LastSentAt.Add(timeout)
+	return runEnd, jobRunning(cause) && !c.LastSentAt.IsZero() && now.Before(runEnd)
+}
+
+// failureReason bounds the text of a failure for the job row and the audit
+// log.
+func failureReason(cause error) string {
+	reason := cause.Error()
+	if len(reason) > maxReasonBytes {
+		reason = reason[:maxReasonBytes]
+	}
+	return reason
+}
+
+// recordRuleCheck runs and records the decision check of a case whose
+// attempt failed, so the case still shows what a fixed rule would have
+// done. The store has already released the page. A check without an
+// answer stays off the record while a later attempt can check again.
+func (w *Watchman) recordRuleCheck(ctx context.Context, c cases.JobClaim) {
+	check := w.checkScheduler(ctx, c, cases.StageDecision)
+	if check.Status == cases.CheckNoAnswer && c.Attempt < maxJobAttempts {
+		return
+	}
+	if err := w.store.RecordSchedulerCheck(ctx, c.IncidentID, check, w.clock.Now()); err != nil {
+		w.log.Error("record scheduler check", "case_id", c.CaseID(), "err", err)
 	}
 }
 

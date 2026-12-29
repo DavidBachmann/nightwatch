@@ -76,19 +76,35 @@ func reportedCase(t *testing.T, control bool, adjust ...func(*config.Config)) *h
 		rep = controlReport()
 	}
 	send := answer(modelAnswer("reported", rep))
+	if control {
+		// The backfill's signed receipt is late: Watchman's own check at
+		// detection finds only the sync job's requests signed.
+		h.evidence.setSigned(syncReads)
+	}
 	h.investigator.setRespond(func(call int, job investigator.Job, w http.ResponseWriter, r *http.Request) {
 		// The job takes 20 seconds, while the evidence service collects
-		// E1 to E7.
+		// E1 to E7, and the late receipt arrives.
 		h.clock.Advance(20 * time.Second)
+		h.evidence.setSigned(-1)
 		send(call, job, w, r)
 	})
-	// The first page waits for triage, and the checked finding releases it,
-	// so one page says what happened and what Watchman found.
+	// The first page waits under the triage hold. The checked finding goes
+	// on the page, and the fixed rule releases it at the deadline, so one
+	// page says what happened and what Watchman found. In the control run,
+	// the rule's check after the investigation finds the late receipt, so
+	// the rule drops the page.
 	h.clock.Set(complete.Add(2 * time.Second))
 	h.w.deliverDue(ctx)
 	h.clock.Set(minute.Add(2 * time.Minute))
 	h.dispatch()
-	h.clock.Set(minute.Add(2*time.Minute + 25*time.Second))
+	if d := time.Duration(h.cfg.Notifier.TriageDeadline); d > 0 {
+		hold := h.w.holdTimes(complete.Add(d))
+		h.clock.Set(hold.final)
+		h.dispatch()
+		h.clock.Set(hold.deadline)
+		h.dispatch()
+		h.clock.Set(hold.deadline.Add(5 * time.Second))
+	}
 	h.w.deliverDue(ctx)
 	return h
 }
@@ -157,15 +173,19 @@ func TestIncidentDetail(t *testing.T) {
 	}
 	if len(v.Evidence) != 9 || v.EvidenceError != "" || v.Evidence[1].Label != "Watchman's scheduler check" ||
 		v.Evidence[8].Label != "Watchman's scheduler check" {
-		t.Errorf("evidence = %d rows, error %q; want the investigator's 6 tool rows, the signal and Watchman's two checks", len(v.Evidence), v.EvidenceError)
+		t.Errorf("evidence = %d rows, error %q; want the investigator's 6 tool rows, the signal and Watchman's two checks: "+
+			"at detection and the rule's final check", len(v.Evidence), v.EvidenceError)
 	}
 	if r := v.RuleComparison; r == nil || r.AtDetection == nil || r.AtDecision == nil || r.AtDetection.EvidenceID != "E2" ||
 		r.AtDecision.EvidenceID != "E9" || r.AtDecision.Outcome != OutcomePage || r.AtDecision.Requests != spikeReads ||
 		r.AtDecision.Text != "At the decision, a fixed rule would page: 847 of 859 case requests have no signed job receipt." {
 		t.Errorf("rule comparison = %+v, want a page at detection and at the decision", r)
 	}
-	if v.PageHold == nil || v.PageHold.Reason != cases.TriageNotExplained {
-		t.Errorf("page hold = %+v, want the first page released with the finding", v.PageHold)
+	if v.PageHold == nil || v.PageHold.Reason != cases.TriageDeadline {
+		t.Errorf("page hold = %+v, want the first page released at the deadline", v.PageHold)
+	}
+	if d := v.Deliveries[0]; !strings.Contains(d.Symptom, "Investigation finished: suspected misuse") {
+		t.Errorf("first page = %+v, want it to carry the checked finding", d)
 	}
 	if r := v.Jobs[0].Result; r == nil || len(r.Trace) != len(demoTrace()) || r.Usage == nil || r.Usage.ToolCalls != 6 {
 		t.Errorf("job result = %+v, want the trace and the usage", r)

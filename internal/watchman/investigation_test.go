@@ -225,7 +225,7 @@ func TestCreditedModel(t *testing.T) {
 func TestInvestigationHold(t *testing.T) {
 	held := investigationHold(invRecord(cases.JobPending))
 	if held.State != "held" || held.Until == nil || !held.Until.Equal(invAt.Add(2*time.Minute)) || held.At != nil ||
-		held.Label != "Watchman held the page" || held.Text != "until 21:34:00 UTC" {
+		held.Label != "Watchman holds the page" || held.Text != "until 21:34:00 UTC" {
 		t.Errorf("held = %+v", held)
 	}
 	released := investigationHold(doneRecord(cases.StateNeedsHuman, cases.JobResult{}))
@@ -346,8 +346,30 @@ func TestLiveViewShowsTheInvestigation(t *testing.T) {
 			want = served
 		}
 		if inv.State != InvestigationReported || inv.Model != want || inv.Calls != 6 || inv.Handoff == nil ||
-			inv.Handoff.State != HandoffReady || inv.Page.Sprite != "nw-notifier" {
+			inv.Handoff.State != HandoffWaiting || inv.Rule == nil || inv.Rule.State != RuleHeld || inv.Page.State != pageHeld {
 			t.Errorf("served %q: investigation after the report = %+v, page %+v", served, inv, inv.Page)
+		}
+		// The case page and live.json agree on the waiting handoff and the rule.
+		_, _, held := p.operatorCall(http.MethodGet, "/cases/"+v.Case.CaseID, "basic "+operatorToken, "")
+		_, _, heldJSON := p.operatorCall(http.MethodGet, "/live.json", "basic "+operatorToken, "")
+		for _, want := range []string{`data-handoff="waiting"`, `data-rule="held"`} {
+			if !strings.Contains(held, want) {
+				t.Errorf("served %q: the case page lacks %s", served, want)
+			}
+		}
+		for _, want := range []string{`"handoff":{"state":"waiting"`, `"rule":{"state":"held","text":"Watchman holds the page until 07:18:00 UTC`} {
+			if !strings.Contains(heldJSON, want) {
+				t.Errorf("served %q: live.json lacks %s", served, want)
+			}
+		}
+
+		// The fixed rule releases the page at the deadline.
+		p.clock.Set(afterWindow(hourAt(7)).Add(2 * time.Minute))
+		p.dispatch()
+		v, _ = p.liveJSON()
+		if inv = v.Case.Investigation; inv.Handoff == nil || inv.Handoff.State != HandoffReady || inv.Page.Sprite != "nw-notifier" ||
+			inv.Rule == nil || inv.Rule.State != RuleReleased {
+			t.Errorf("served %q: investigation at the deadline = %+v, page %+v", served, inv, inv.Page)
 		}
 		rec, err := p.store.CaseRecord(ctx, 42)
 		if err != nil {

@@ -7,8 +7,8 @@
 - **Next step:** Review suspension and rotation with the integration owner. 847 requests match no approved job while coverage is complete.
 - **First seen:** 2026-12-27 03:41:00 UTC
 - **Acknowledged:** 2026-12-27 03:45:00 UTC by dana
-- **Page:** Sent at once after triage. The checked report does not attribute every request to an approved job.
-- **Rule comparison:** At detection, a fixed rule would page: 847 of 859 case requests have no signed job receipt. At the decision, a fixed rule would page: 847 of 859 case requests have no signed job receipt. The fixed rule is Watchman's rule. It is a comparison, except in rules-only mode, where it decides the page. Its check at the decision waited as long as the decision did.
+- **Page:** Sent at the triage deadline. The deadline passed before Watchman's receipt check accounted for every request.
+- **Rule comparison:** At detection, a fixed rule would page: 847 of 859 case requests have no signed job receipt. At the decision, a fixed rule would page: 847 of 859 case requests have no signed job receipt. The fixed rule is Watchman's rule, and it decides the held page. The investigator's report never decides it. The check at the decision is the rule's last check before the page went out or was dropped.
 
 ## Report
 
@@ -54,10 +54,14 @@ The rule that opened this case watches for these techniques. The mapping describ
 | 03:43:12 | Access ledger | Successful responses returned 84291 distinct records in 84291 rows. | E7 ok |
 | 03:43:13 | Provider notice | A curated provider advisory for this integration overlaps the window. | E8 ok |
 | 03:43:20 | Investigator | Job attempt 1 answered reported; Watchman's check: verified. |  |
-| 03:43:20 | Watchman | Checked the scheduler itself: at decision, E9: of 859 case requests, 859 have a response receipt and 12 a signed job receipt, coverage complete; a fixed rule would page. |  |
-| 03:43:20 | Watchman | Page 1 released at once: The checked report does not attribute every request to an approved job. |  |
 | 03:43:20 | Watchman | Case state: needs\_human, assessment suspected\_misuse. |  |
-| 03:43:25 | Notifier | Page 1: accepted by slack. |  |
+| 03:43:20 | Watchman's rule | Rule check scheduled for 2026-12-27T03:43:30.000Z, after the investigator's attempt. |  |
+| 03:44:05 | Watchman | Checked the scheduler itself: at decision, E9: of 859 case requests, 859 have a response receipt and 12 a signed job receipt, coverage complete; a fixed rule would page. |  |
+| 03:44:05 | Watchman's rule | Rule check (final) at decision, E9: of 859 case requests, 859 have a response receipt and 12 a signed job receipt, coverage complete; a fixed rule would page; the page goes out at 2026-12-27T03:44:10.000Z. |  |
+| 03:44:10 | Watchman's rule | Decided: the fixed rule could not account for every case request before the deadline, after the investigator's report. |  |
+| 03:44:10 | Watchman | Page 1 released at the deadline 2026-12-27T03:44:10.000Z: The deadline passed before Watchman's receipt check accounted for every request. |  |
+| 03:44:10 | Watchman | Case state: needs\_human, assessment suspected\_misuse. |  |
+| 03:44:15 | Notifier | Page 1: accepted by slack. |  |
 | 03:45:00 | dana | Acknowledged the case. |  |
 
 ## Evidence

@@ -21,16 +21,13 @@ type Scorecard struct {
 	// ActivityPrompt is the investigator's prompt for the surge recipe.
 	ActivityPrompt string `json:"activity_prompt"`
 	// FalseAlarms counts the runs on approved, signed work in which
-	// Watchman paged with the investigator. The two rule counts cover the
-	// same runs: those in which a fixed rule would have paged at detection,
-	// and after the same wait. RulesOnlyFalseAlarms counts the rules-only
-	// runs on approved work that paged; they replay the same traffic, so
-	// they stay apart. MissedAttacks counts attack runs, with or without
-	// the model, not flagged as misuse.
+	// Watchman paged. Watchman's fixed rule decides every page, in agent
+	// mode and in rules-only mode alike, so the one comparison is
+	// RuleFalseAlarmsAtDetection: the same runs in which a rule that never
+	// waits would have paged at detection. MissedAttacks counts attack
+	// runs, with or without the model, not flagged as misuse.
 	FalseAlarms                int             `json:"false_alarms"`
 	RuleFalseAlarmsAtDetection int             `json:"rule_false_alarms_at_detection"`
-	RuleFalseAlarmsAfterWait   int             `json:"rule_false_alarms_after_wait"`
-	RulesOnlyFalseAlarms       int             `json:"rules_only_false_alarms"`
 	MissedAttacks              int             `json:"missed_attacks"`
 	TotalCostUSD               float64         `json:"total_cost_usd"`
 	Scenarios                  []ScenarioScore `json:"scenarios"`
@@ -53,15 +50,17 @@ type ScenarioScore struct {
 	RuleBasedRate float64  `json:"rule_based_rate"`
 	FalseAlarms   *int     `json:"false_alarms,omitempty"`
 	MissedAttacks *int     `json:"missed_attacks,omitempty"`
-	// PageChecks counts the runs that paged within the triage deadline, or
-	// sent no page for a checked explanation.
+	// PageChecks counts the runs that paged by the triage deadline, or sent
+	// no page for an explanation.
 	PageChecks int `json:"page_checks"`
-	// Paged counts the runs whose first page went out. The rule counts are
-	// the runs in which a fixed rule would have paged at detection, and
-	// after the same wait as Watchman.
+	// Paged counts the runs whose first page went out, and
+	// RulePagedAtDetection the runs in which a rule that never waits would
+	// have paged at detection.
 	Paged                int `json:"paged"`
 	RulePagedAtDetection int `json:"rule_paged_at_detection"`
-	RulePagedAtDecision  int `json:"rule_paged_at_decision"`
+	// ReportsBeforePage counts the runs whose investigator answer Watchman
+	// recorded before it decided the first page.
+	ReportsBeforePage int `json:"reports_before_page"`
 	// The time from the events to the first page, or to the checked
 	// explanation, over the runs that reached either.
 	TimeMeanSeconds float64 `json:"time_mean_seconds"`
@@ -100,14 +99,10 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 			}
 			flagged := r.Assessment == string(report.AssessmentSuspectedMisuse)
 			switch {
-			case s == LateReceiptRulesOnly:
-				row.FalseAlarms = add(row.FalseAlarms, count01(r.Paged))
-				sc.RulesOnlyFalseAlarms += count01(r.Paged)
 			case approvedWork(s):
 				row.FalseAlarms = add(row.FalseAlarms, count01(r.Paged))
 				sc.FalseAlarms += count01(r.Paged)
 				sc.RuleFalseAlarmsAtDetection += count01(r.RuleAtDetection == watchmanPage)
-				sc.RuleFalseAlarmsAfterWait += count01(r.RuleAtDecision == watchmanPage)
 			case !attackTraffic(s):
 			case !flagged:
 				row.MissedAttacks = add(row.MissedAttacks, 1)
@@ -117,7 +112,7 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 			row.PageChecks += count01(r.PageCheck)
 			row.Paged += count01(r.Paged)
 			row.RulePagedAtDetection += count01(r.RuleAtDetection == watchmanPage)
-			row.RulePagedAtDecision += count01(r.RuleAtDecision == watchmanPage)
+			row.ReportsBeforePage += count01(r.ReportBeforePage)
 			elapsed := r.PageSeconds
 			if r.Explained {
 				elapsed = r.ExplainedSeconds
@@ -195,12 +190,12 @@ func (s Scorecard) Wrong() int {
 func (s Scorecard) WriteTable(w io.Writer) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "SCENARIO\tRUNS\tEXPECTED\tCORRECT\tWRONG\tRULE-BASED\tFALSE ALARMS\tMISSED ATTACKS\tPAGE CHECK\t"+
-		"PAGED\tRULE PAGES (DETECTION/WAIT)\tTIME MEAN\tTIME MAX\tCOST TOTAL\tCOST MEAN")
+		"PAGED\tRULE AT DETECTION\tREPORT BEFORE PAGE\tTIME MEAN\tTIME MAX\tCOST TOTAL\tCOST MEAN")
 	for _, r := range s.Scenarios {
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%d (%s)\t%d\t%s\t%s\t%s\t%d/%d\t%d\t%d/%d\t%.1fs\t%.1fs\t$%.4f\t$%.4f\n",
+		fmt.Fprintf(tw, "%s\t%d\t%s\t%d (%s)\t%d\t%s\t%s\t%s\t%d/%d\t%d\t%d\t%d/%d\t%.1fs\t%.1fs\t$%.4f\t$%.4f\n",
 			r.Scenario, r.Runs, r.Expected, r.Correct, percent(r.CorrectRate), r.Wrong, percent(r.RuleBasedRate),
 			optional(r.FalseAlarms), optional(r.MissedAttacks), r.PageChecks, r.Runs, r.Paged,
-			r.RulePagedAtDetection, r.RulePagedAtDecision, r.TimeMeanSeconds, r.TimeMaxSeconds, r.CostTotalUSD, r.CostMeanUSD)
+			r.RulePagedAtDetection, r.ReportsBeforePage, r.Runs, r.TimeMeanSeconds, r.TimeMaxSeconds, r.CostTotalUSD, r.CostMeanUSD)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -220,11 +215,9 @@ func (s Scorecard) WriteTable(w io.Writer) error {
 	case s.Model == Off:
 		model = "off, the rule-based fallback answered every case"
 	}
-	_, err := fmt.Fprintf(w, "\nModel: %s. False alarms on approved work: Watchman with the investigator %d, "+
-		"fixed rule at detection %d, fixed rule after the same wait %d; rules-only mode %d. Missed attacks: %d. "+
-		"Total cost: $%.4f.\n",
-		model, s.FalseAlarms, s.RuleFalseAlarmsAtDetection, s.RuleFalseAlarmsAfterWait, s.RulesOnlyFalseAlarms,
-		s.MissedAttacks, s.TotalCostUSD)
+	_, err := fmt.Fprintf(w, "\nModel: %s. Watchman's fixed rule decides every page; the investigator never does. "+
+		"False alarms on approved work: Watchman %d, a fixed rule at detection %d. Missed attacks: %d. Total cost: $%.4f.\n",
+		model, s.FalseAlarms, s.RuleFalseAlarmsAtDetection, s.MissedAttacks, s.TotalCostUSD)
 	return err
 }
 

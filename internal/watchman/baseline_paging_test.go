@@ -271,12 +271,18 @@ func (p *pagingHarness) sync(h int, k receiptKind) []string {
 	return p.reads(recordsRoute, vendorCred, 60, hourAt(h), 5*time.Minute, k)
 }
 
-// decideAt evaluates the windows due at at, runs the jobs and sends what
-// the outbox holds.
+// decideAt evaluates the windows due at at and runs the jobs. Then it runs
+// the fixed rule at the triage deadline of a case that opened at at, and
+// sends what the outbox holds.
 func (p *pagingHarness) decideAt(at time.Time) {
 	p.t.Helper()
 	p.evaluateAt(at)
 	p.dispatch()
+	held := slices.ContainsFunc(p.deliveries(), func(d cases.Delivery) bool { return d.TriageHold == cases.TriageHeld })
+	if deadline := at.Add(time.Duration(p.cfg.Notifier.TriageDeadline)); held && p.clock.Now().Before(deadline) {
+		p.clock.Set(deadline)
+		p.dispatch()
+	}
 	p.w.deliverDue(ctx)
 }
 
@@ -316,11 +322,11 @@ func firstPageOf(t *testing.T, rec cases.CaseRecord) cases.Delivery {
 	return cases.Delivery{}
 }
 
-// requireExplained checks that a case's page was dropped and the case
-// resolved as explained.
+// requireExplained checks that the fixed rule dropped a case's page and
+// resolved the case as explained.
 func requireExplained(t *testing.T, rec cases.CaseRecord) {
 	t.Helper()
-	if p := firstPageOf(t, rec); p.TriageHold != cases.TriageDropped || p.TriageReason != cases.TriageExplained {
+	if p := firstPageOf(t, rec); !explainedDrop(p) {
 		t.Errorf("%s first page = %+v, want it dropped as explained", rec.Incident.CaseID(), p)
 	}
 	if rec.Incident.State != cases.StateResolved || rec.Incident.ResolvedBy != "watchman" {
@@ -380,15 +386,17 @@ func TestBaselinePagesOnlyTheUnexplainedSpike(t *testing.T) {
 				}
 			}
 			requireExplained(t, backfill)
-			p.requirePaged(crawl, cases.TriageNotExplained)
+			p.requirePaged(crawl, cases.TriageDeadline)
 			if pages := p.sentPages(); len(pages) != 1 || !strings.Contains(pages[crawl.Incident.CaseID()][0].Symptom,
 				"A paired feed exceeded the volume of its own history. Investigation finished: suspected misuse") {
 				t.Errorf("pages = %+v, want only the crawl's page with the finding", pages)
 			}
 
+			// Watchman's own check explains the backfill at detection, so
+			// only the crawl wakes the investigator.
 			calls := p.investigator.received()
-			if len(calls) != 2 {
-				t.Fatalf("investigator calls = %d, want one for each spike", len(calls))
+			if len(calls) != 1 {
+				t.Fatalf("investigator calls = %d, want one for the crawl", len(calls))
 			}
 			for _, c := range calls {
 				s := c.job.Signal
@@ -469,7 +477,7 @@ func TestBaselineOrdinaryReadsNeedTheirOwnReceipts(t *testing.T) {
 	p.decideAt(afterWindow(hourAt(7)))
 
 	rec := p.caseAt(hourAt(7))
-	p.requirePaged(rec, cases.TriageNotExplained)
+	p.requirePaged(rec, cases.TriageDeadline)
 	if k := rec.DecisionCheck; k == nil || k.Requests != 919 || k.Signed != 859 || k.Accounted() {
 		t.Errorf("decision check = %+v, want 859 of 919 signed", k)
 	}
@@ -496,7 +504,7 @@ func TestBaselineEqualCountsNeverSilenceAPage(t *testing.T) {
 	p.decideAt(afterWindow(hourAt(7)))
 
 	rec := p.caseAt(hourAt(7))
-	p.requirePaged(rec, cases.TriageCheckShort)
+	p.requirePaged(rec, cases.TriageDeadline)
 	if rec.Incident.Assessment != string(report.AssessmentAttributed) {
 		t.Errorf("assessment = %q; the counts alone attribute every request", rec.Incident.Assessment)
 	}
@@ -552,7 +560,7 @@ func TestBaselinePagesWhenTheRefsCannotAccountForEveryMember(t *testing.T) {
 			p.ev.short = tc.short
 			p.decideAt(afterWindow(hourAt(7)))
 			rec := p.caseAt(hourAt(7))
-			p.requirePaged(rec, cases.TriageCheckShort)
+			p.requirePaged(rec, cases.TriageDeadline)
 			if rec.Incident.Assessment != string(report.AssessmentAttributed) {
 				t.Errorf("assessment = %q; the counts alone attribute every request", rec.Incident.Assessment)
 			}
@@ -588,7 +596,7 @@ func TestBaselineCheckIgnoresAuditEvents(t *testing.T) {
 	p.mustPost(events...)
 	p.decideAt(afterWindow(hourAt(7)))
 
-	p.requirePaged(p.caseAt(hourAt(7)), cases.TriageNotExplained)
+	p.requirePaged(p.caseAt(hourAt(7)), cases.TriageDeadline)
 	for _, refs := range p.ev.requestChecks() {
 		for _, ref := range refs {
 			if strings.HasPrefix(ref, "req-audit-") {
@@ -716,6 +724,10 @@ func TestBaselineCountedCaseAlwaysPages(t *testing.T) {
 			if !rec.Findings[0].Counted {
 				t.Errorf("finding = %+v, want it counted", rec.Findings[0])
 			}
+			// The page went out at once, and the investigation still ran.
+			if n := len(p.investigator.received()); n != 1 || rec.Jobs[0].Status != cases.JobDone || rec.Jobs[0].Result == nil {
+				t.Errorf("investigator calls = %d, job %+v; want one investigation after the release", n, rec.Jobs[0])
+			}
 			v := p.caseJSON("/v1/incidents/" + rec.Incident.CaseID())
 			if ph := v.PageHold; ph == nil || ph.Reason != cases.TriageCounted || !strings.Contains(ph.Text, "counted it in SQL") ||
 				v.Baseline == nil || !v.Baseline.Counted {
@@ -816,12 +828,18 @@ func TestBaselineRestartWithTheInvestigatorDown(t *testing.T) {
 				t.Fatalf("case = %+v, want an open case of %d members", rec.Incident, wantMembers)
 			}
 
+			openVersion := rec.Incident.Version
 			calls := len(p.investigator.received())
 			restarted.dispatchDue(ctx)
 			if tc.hang {
 				eventuallyTrue(t, "the investigator holds the job", func() bool { return len(p.investigator.received()) > calls })
 				p.clock.Set(firstPageOf(t, rec).TriageUntil)
 			} else {
+				// The failed attempt leaves the page to the fixed rule, which
+				// releases it at the deadline.
+				restarted.running.Wait()
+				p.clock.Set(firstPageOf(t, rec).TriageUntil)
+				restarted.dispatchDue(ctx)
 				restarted.running.Wait()
 			}
 			restarted.deliverDue(ctx)
@@ -830,7 +848,7 @@ func TestBaselineRestartWithTheInvestigatorDown(t *testing.T) {
 			if page.Status != cases.DeliveryAccepted || p.clock.Now().After(page.TriageUntil) {
 				t.Errorf("first page = %+v at %s, want it accepted by the deadline", page, p.clock.Now())
 			}
-			if k := rec.DetectionCheck; k == nil || k.Requests != wantMembers || k.Version != rec.Incident.Version || !k.RuleWouldPage() {
+			if k := rec.DetectionCheck; k == nil || k.Requests != wantMembers || k.Version != openVersion || !k.RuleWouldPage() {
 				t.Errorf("detection check = %+v, want a fresh check of all %d members", k, wantMembers)
 			}
 			if checks := p.ev.requestChecks(); !slices.Contains(checks[len(checks)-1], crawl[0]) {

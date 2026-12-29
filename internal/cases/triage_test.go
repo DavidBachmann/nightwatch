@@ -112,15 +112,13 @@ func TestTriageDeadlineReleasesPage(t *testing.T) {
 	}
 }
 
-// A result after the deadline still finds the page held when no delivery
+// An answer after the deadline still finds the page held when no delivery
 // tick ran in between. The deadline wins: the page goes out with its first
-// text, even for a drop, and the update follows.
-func TestResultAfterDeadlineReleasesAtDeadline(t *testing.T) {
+// text, and the finding follows as update 2.
+func TestInvestigationAfterDeadlineReleasesAtDeadline(t *testing.T) {
 	s := openedCase(t, heldOpts)
 	c := claim(t, s, openedAt)
-	o := outcome()
-	o.Page, o.Check = PageDecision{Drop: true, Evidence: []string{"E5", "E8"}}, accountedCheck(triageEnd)
-	if err := s.RecordJobResult(ctx, c, o, triageEnd.Add(time.Second)); err != nil {
+	if err := s.RecordInvestigation(ctx, c, outcome(), triageEnd.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	pages := casePages(t, s)
@@ -129,59 +127,88 @@ func TestResultAfterDeadlineReleasesAtDeadline(t *testing.T) {
 	}
 }
 
-// A checked result releases the held page at once. The page carries the
-// finding, and no separate update goes out.
-func TestResultReleasesHeldPageWithFinding(t *testing.T) {
+// A recorded investigation keeps the page held. The page carries the
+// finding from then on, the job waits for the fixed rule, and a later
+// claim runs only the rule. The rule's release at the deadline sends the
+// one page with the finding, and the case keeps the assessment.
+func TestInvestigationKeepsPageHeldWithFinding(t *testing.T) {
 	s := openedCase(t, heldOpts)
 	c := claim(t, s, openedAt)
 	at := openedAt.Add(20 * time.Second)
 	o := outcome()
-	o.Page = PageDecision{Reason: TriageNotExplained}
-	if err := s.RecordJobResult(ctx, c, o, at); err != nil {
+	if err := s.RecordInvestigation(ctx, c, o, at); err != nil {
 		t.Fatal(err)
 	}
 	pages := casePages(t, s)
 	want := "An integration exceeded its normal read volume. " + o.Symptom
-	if len(pages) != 1 || pages[0].Symptom != want || pages[0].TriageHold != TriageReleased ||
-		pages[0].TriageReason != TriageNotExplained || !pages[0].TriageDecidedAt.Equal(at) {
-		t.Fatalf("pages = %+v, want one released page with %q", pages, want)
+	if len(pages) != 1 || pages[0].Symptom != want || pages[0].TriageHold != TriageHeld {
+		t.Fatalf("pages = %+v, want one held page with %q", pages, want)
 	}
 	if n := len([]rune(want)); n > 300 {
 		t.Errorf("merged text has %d runes, more than the notifier takes", n)
 	}
-	d, ok, err := s.ClaimDelivery(ctx, at, time.Minute)
-	if err != nil || !ok || d.ID != pages[0].ID || d.Symptom != want {
-		t.Errorf("claim = %+v, %v, %v; want the released page", d, ok, err)
-	}
-	if got := triageAudit(t, s); len(got) != 2 || got[1] != "released at once: "+TriageText(TriageNotExplained) {
-		t.Errorf("triage audit = %q", got)
-	}
+	requireNoClaim(t, s, at, "while the rule decides")
 	if inc, err := s.Incident(ctx, 42); err != nil || inc.State != StateReported || inc.Assessment != "suspected_misuse" {
 		t.Errorf("incident = %+v, %v", inc, err)
 	}
+	if err := s.RecheckRuleJob(ctx, c, RuleWait{Check: accountedCheck(at), DueAt: at.Add(10 * time.Second)}, at); err != nil {
+		t.Fatal(err)
+	}
+	again := claim(t, s, at.Add(10*time.Second))
+	if !again.RuleClaim || !again.Answered || !again.PageHeld() {
+		t.Fatalf("claim after the answer = %+v, want a rule claim of the answered job", again)
+	}
+	if err := s.FinishRuleJob(ctx, again, PageDecision{Reason: TriageDeadline}, accountedCheck(triageEnd), StateNeedsHuman,
+		triageEnd); err != nil {
+		t.Fatal(err)
+	}
+	d, ok, err := s.ClaimDelivery(ctx, triageEnd, time.Minute)
+	if err != nil || !ok || d.UpdateNo != 1 || d.Symptom != want || d.TriageReason != TriageDeadline {
+		t.Errorf("claim = %+v, %v, %v; want the first page with the finding, released at the deadline", d, ok, err)
+	}
+	rec, err := s.CaseRecord(ctx, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Incident.State != StateNeedsHuman || rec.Incident.Assessment != "suspected_misuse" || rec.Jobs[0].Status != JobDone ||
+		rec.Jobs[0].Attempts != 1 || rec.Jobs[0].Result == nil {
+		t.Errorf("record = incident %+v, job %+v; want the assessment kept and the job done after one attempt", rec.Incident, rec.Jobs[0])
+	}
+	found := false
+	for _, a := range rec.Audit {
+		found = found || a.Action == AuditRuleDecision &&
+			a.Result == "the fixed rule could not account for every case request before the deadline, after the investigator's report"
+	}
+	if !found {
+		t.Errorf("audit = %+v, want the rule's decision after the report", rec.Audit)
+	}
 }
 
-// An explained result drops the held page: no page and no update go out,
-// and the case records the drop, its evidence and the scheduler check, and
-// is resolved.
-func TestExplainedResultDropsHeldPage(t *testing.T) {
+// The fixed rule's drop after a recorded investigation ends the held page:
+// no page and no update go out, and the case records the drop, its
+// evidence and the scheduler check, and is resolved. The case keeps the
+// investigator's assessment.
+func TestRuleDropAfterInvestigation(t *testing.T) {
 	s := openedCase(t, heldOpts)
 	c := claim(t, s, openedAt)
 	at := openedAt.Add(20 * time.Second)
 	o := outcome()
 	o.Assessment, o.State = "attributed_to_approved_job", StateReported
-	o.Page, o.Check = PageDecision{Drop: true, Reason: TriageExplained, Evidence: []string{"E5", "E8"}, Version: 1}, accountedCheck(at)
-	if err := s.RecordJobResult(ctx, c, o, at); err != nil {
+	if err := s.RecordInvestigation(ctx, c, o, at); err != nil {
+		t.Fatal(err)
+	}
+	d := PageDecision{Drop: true, Reason: TriageRecheckExplained, Evidence: []string{"E8"}, Version: 2}
+	if err := s.FinishRuleJob(ctx, c, d, accountedCheck(at), StateReported, at); err != nil {
 		t.Fatal(err)
 	}
 	pages := casePages(t, s)
 	if len(pages) != 1 || pages[0].Status != DeliveryFailed || pages[0].TriageHold != TriageDropped ||
-		pages[0].TriageReason != TriageExplained || pages[0].LastError != DroppedPageError ||
-		!slices.Equal(pages[0].TriageEvidence, []string{"E5", "E8"}) {
+		pages[0].TriageReason != TriageRecheckExplained || pages[0].LastError != DroppedPageError ||
+		!slices.Equal(pages[0].TriageEvidence, []string{"E8"}) {
 		t.Fatalf("pages = %+v, want the first page dropped and nothing else", pages)
 	}
 	requireNoClaim(t, s, triageEnd.Add(time.Hour), "after the drop")
-	if got := triageAudit(t, s); len(got) != 2 || got[1] != "dropped: "+TriageText(TriageExplained)+" Evidence: E5, E8." {
+	if got := triageAudit(t, s); len(got) != 2 || got[1] != "dropped: "+TriageText(TriageRecheckExplained)+" Evidence: E8." {
 		t.Errorf("triage audit = %q", got)
 	}
 	h, err := s.Health(ctx)

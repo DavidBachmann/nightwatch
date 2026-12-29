@@ -107,6 +107,15 @@ var nwInvestigation = (function () {
     return ul;
   }
 
+  // rule says what Watchman's fixed rule does with the held page.
+  function rule(r) {
+    var p = withID(make("p", "inv-rule"), "inv-rule");
+    p.setAttribute("data-rule", r.state);
+    p.appendChild(icon(r.state === "held" ? "clock" : r.state === "released" ? "send" : "check-circle"));
+    p.appendChild(make("span", null, r.text));
+    return p;
+  }
+
   function call(c, base) {
     var item = make("li", "inv-call"), mark = make("span", "inv-call-icon"), body = make("div", "inv-call-body");
     item.setAttribute("data-tool", c.tool);
@@ -237,6 +246,11 @@ var nwInvestigation = (function () {
       box.appendChild(part("handoff-unknown", "handoff-unknown", "What we still don't know", make("p", "handoff-unknown-text", h.unknown)));
     }
     if (h.hypotheses.length || h.unknown) box.appendChild(make("p", "handoff-words", h.words));
+    if (h.differs) {
+      var differs = line("handoff-differs", "gap", make("span", null, h.differs));
+      differs.setAttribute("data-tone", "gap");
+      box.appendChild(differs);
+    }
     var checked = line("handoff-checked", "check-circle", make("span", null, h.checked));
     checked.setAttribute("data-tone", h.checked_tone);
     box.appendChild(checked);
@@ -300,6 +314,7 @@ var nwInvestigation = (function () {
   function build(inv, base, withRecord) {
     var body = make("div", "inv-body"), main = make("div", "inv-main");
     main.appendChild(rows(inv));
+    if (inv.rule) main.appendChild(rule(inv.rule));
     if (inv.source_text) {
       var src = withID(make("p", "inv-source"), "inv-source");
       src.appendChild(icon("gap"));
@@ -317,8 +332,10 @@ var nwInvestigation = (function () {
   }
 
   // attrs names the states of the region on node, for assistive tools and
-  // test scripts. data-model is present only while a model is credited,
-  // and data-awaiting only while a running job waits.
+  // test scripts. data-handoff is none, waiting while the page still waits
+  // under the triage hold, report, ready or paged. data-model is present
+  // only while a model is credited, and data-awaiting only while a running
+  // job waits. The rule line carries its own data-rule.
   function attrs(node, inv) {
     node.setAttribute("data-investigation", inv ? inv.state : "none");
     node.setAttribute("data-calls", inv ? inv.calls : 0);

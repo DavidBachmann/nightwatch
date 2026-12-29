@@ -33,8 +33,10 @@ func TestSurgeScenariosUnderV6(t *testing.T) {
 		calls    int
 		optional map[string]int
 	}{
-		Attack:                   {5, map[string]int{deployment: 1}},
-		Control:                  {4, nil},
+		Attack: {5, map[string]int{deployment: 1}},
+		// Watchman's own check explains the control at detection, so no
+		// investigator runs.
+		Control:                  {0, nil},
 		RecentDeployment:         {6, map[string]int{deployment: 1, identity: 1}},
 		MissingDeploymentHistory: {6, map[string]int{deployment: 1, identity: 1}},
 		PartialCoverage:          {4, nil},
@@ -45,7 +47,7 @@ func TestSurgeScenariosUnderV6(t *testing.T) {
 			t.Errorf("%s run %d: error %q, correct %v, page check %v", r.Scenario, r.Run, r.Error, r.Correct, r.PageCheck)
 		}
 		if r.PromptVersion != investigator.PromptExpertV6 || r.EvidenceCalls != w.calls || !maps.Equal(r.OptionalCalls, w.optional) ||
-			r.Fallbacks != 0 || r.FallbackCalls != 0 || r.ReportSeconds <= 0 {
+			r.Fallbacks != 0 || r.FallbackCalls != 0 || (r.ReportSeconds <= 0) != (r.Scenario == Control) {
 			t.Errorf("%s run %d: prompt %s, calls %d, optional %v, fallbacks %d, report after %.3fs; want %d calls and %v",
 				r.Scenario, r.Run, r.PromptVersion, r.EvidenceCalls, r.OptionalCalls, r.Fallbacks, r.ReportSeconds, w.calls, w.optional)
 		}
@@ -63,7 +65,7 @@ func TestSurgeScenariosUnderV6(t *testing.T) {
 			doubled = nil
 		}
 		if row.EvidenceCallsMean != float64(w.calls) || !maps.Equal(row.OptionalCalls, doubled) || row.Fallbacks != 0 ||
-			row.ReportMeanSeconds <= 0 {
+			(row.ReportMeanSeconds <= 0) != (row.Scenario == Control) {
 			t.Errorf("%s row: calls %.1f, optional %v, fallbacks %d, report %.3fs", row.Scenario, row.EvidenceCallsMean,
 				row.OptionalCalls, row.Fallbacks, row.ReportMeanSeconds)
 		}

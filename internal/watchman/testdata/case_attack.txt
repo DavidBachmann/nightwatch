@@ -30,12 +30,26 @@ NW-42   Suspected integration credential misuse          HUMAN REVIEW
                              overlaps the window.
         Investigator         Job attempt 1 answered reported; Watchman's check:
                              verified.
-        Watchman             Checked the scheduler itself: at decision, E9: of
+        Watchman             Case state: needs_human, assessment
+                             suspected_misuse.
+        Watchman's rule      Rule check scheduled for 2026-12-27T03:43:30.000Z,
+                             after the investigator's attempt.
+03:44   Watchman             Checked the scheduler itself: at decision, E9: of
                              859 case requests, 859 have a response receipt and
                              12 a signed job receipt, coverage complete; a fixed
                              rule would page.
-        Watchman             Page 1 released at once: The checked report does
-                             not attribute every request to an approved job.
+        Watchman's rule      Rule check (final) at decision, E9: of 859 case
+                             requests, 859 have a response receipt and 12 a
+                             signed job receipt, coverage complete; a fixed rule
+                             would page; the page goes out at
+                             2026-12-27T03:44:10.000Z.
+        Watchman's rule      Decided: the fixed rule could not account for every
+                             case request before the deadline, after the
+                             investigator's report.
+        Watchman             Page 1 released at the deadline
+                             2026-12-27T03:44:10.000Z: The deadline passed
+                             before Watchman's receipt check accounted for every
+                             request.
         Watchman             Case state: needs_human, assessment
                              suspected_misuse.
         Notifier             Page 1: accepted by slack.
@@ -51,15 +65,15 @@ Unknown    Who sent the requests.
 Decision   Review suspension and rotation with the integration owner.
 Impact     Pausing the connection will delay analytics updates.
 Acked      2026-12-27 03:45:00 UTC by dana
-Page       Sent at once after triage. The checked report does not attribute
-           every request to an approved job.
+Page       Sent at the triage deadline. The deadline passed before Watchman's
+           receipt check accounted for every request.
 Rule       At detection, a fixed rule would page: 847 of 859 case requests have
            no signed job receipt.
            At the decision, a fixed rule would page: 847 of 859 case requests
            have no signed job receipt.
-           The fixed rule is Watchman's rule. It is a comparison, except in
-           rules-only mode, where it decides the page. Its check at the decision
-           waited as long as the decision did.
+           The fixed rule is Watchman's rule, and it decides the held page. The
+           investigator's report never decides it. The check at the decision is
+           the rule's last check before the page went out or was dropped.
 ATT&CK     The rule that opened this case watches for these techniques. The
            mapping describes what the rule looks for. It is not a finding about
            this case.

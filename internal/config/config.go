@@ -214,17 +214,21 @@ type Notifier struct {
 	// notifier config, even when pages go to Slack.
 	Export string `json:"export"`
 	// TriageDeadline is how long the first page of a critical case waits
-	// for Watchman's check of the investigator's answer. The page goes out
-	// at the deadline when no checked answer has arrived.
+	// under the triage hold: the time a late signed receipt may take.
+	// Watchman's fixed rule drops the page when its own scheduler check
+	// accounts for every request of the case before the final check, five
+	// seconds before the deadline (less for a deadline under 40 seconds).
+	// Otherwise the page goes out at the deadline.
 	TriageDeadline Duration `json:"triage_deadline"`
-	// TriageMode says who decides a page under the triage hold: "agent",
-	// the default, where Watchman checks the investigator's answer, or
-	// "rules_only", where Watchman's own scheduler check alone decides and
-	// no Expert runs for a critical case. In rules-only mode the page of a
-	// case about one read always goes out, and a moderate case still gets
-	// its triage: the Guard, or the Expert with the access recipe when the
-	// case has one read. Rules-only is the baseline that the agent is
-	// compared with.
+	// TriageMode says whether the investigator works during the hold. In
+	// both modes the fixed rule alone decides the held page, at the same
+	// times, so a mode never changes whether or when a page goes out.
+	// "agent", the default, runs the investigator during the hold, unless
+	// the check at detection explains every request; the page carries its
+	// checked finding. "rules_only" runs no Expert for a critical case. In
+	// both modes the page of a case about one read goes out at once, and a
+	// moderate case still gets its triage: the Guard, or the Expert with
+	// the access recipe when the case has one read.
 	TriageMode string `json:"triage_mode"`
 	// ThreadProgress adds the progress messages of a case to its chat
 	// thread: what Watchman investigates and what the job receipts

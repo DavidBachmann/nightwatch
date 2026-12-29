@@ -115,7 +115,10 @@ type stackOptions struct {
 	models   investigator.ModelConfig
 	costCap  float64
 	deadline time.Duration
-	log      *slog.Logger
+	// triageDeadline is how long Watchman holds the first page of a
+	// critical case.
+	triageDeadline time.Duration
+	log            *slog.Logger
 	// investigatorDown replaces the investigator with a listener that
 	// answers 503, as the Sprite proxy does when the Sprite cannot wake.
 	investigatorDown bool
@@ -255,7 +258,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 			URL: url(notifierLn), TokenEnv: envSprites, Destination: "primary", CaseLinkBase: caseLinkBase,
 			Timeout: config.Duration(10 * time.Second), RetryBase: config.Duration(time.Second),
 			RetryCap: config.Duration(5 * time.Second), MaxAttempts: 5, Export: config.ExportEmail,
-			TriageDeadline: config.Duration(triageDeadline), TriageMode: triageMode(o.rulesOnly),
+			TriageDeadline: config.Duration(o.triageDeadline), TriageMode: triageMode(o.rulesOnly),
 		},
 		Investigator: config.Investigator{URL: url(investigatorLn), TokenEnv: envSprites, Deadline: config.Duration(o.deadline)},
 		Evidence:     config.Evidence{URL: st.evidenceURL, TokenEnv: envEvidenceWatchman},

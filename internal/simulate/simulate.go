@@ -83,12 +83,23 @@ func knownScenarios() []Scenario {
 	return out
 }
 
-// The triage deadline of every run, and how long after detection the late
-// receipt arrives at the earliest. The event in lateReady decides the
-// order; the delay only paces the story for a person.
+// The triage deadline of a run with the scripted or the off model, and how
+// long after detection the late receipt arrives at the earliest. Every
+// unexplained case waits for the deadline, so a short one keeps the
+// default run within a few minutes. It must still leave the investigator a
+// job deadline of several seconds before Watchman cuts its call, also on a
+// slow machine or under the race detector. A real model gets Watchman's default
+// deadline. The late receipt arrives a quarter of the deadline after
+// detection at the earliest, and at most lateReceiptDelay: always before
+// the fixed rule's final check. The event in lateReady decides the order;
+// the delay only paces the story for a person.
 const (
-	triageDeadline   = time.Duration(config.DefaultTriageDeadline)
-	lateReceiptDelay = 30 * time.Second
+	scriptedTriageDeadline = 20 * time.Second
+	lateReceiptDelay       = 30 * time.Second
+	// pageSlack is how long after the triage deadline a page may reach the
+	// email stand-in and still pass the page check: a delivery tick and the
+	// notifier's call.
+	pageSlack = 5 * time.Second
 )
 
 // handoverReleaseDelay is how long after Watchman accepted the access event
@@ -99,7 +110,7 @@ func lateReceipt(s Scenario) bool { return s == LateReceipt || s == LateReceiptR
 
 // lateReady is the event after which the late receipt arrives: Watchman
 // recorded the investigator's answer, or, in rules-only mode, the fixed
-// rule's check at detection. So the agent always decides without the
+// rule's check at detection. So the investigator always works without the
 // receipt, and the rule always sees it at a later check.
 func lateReady(s Scenario) func(watchman.CaseView) bool {
 	if s == LateReceiptRulesOnly {
@@ -169,9 +180,13 @@ type Config struct {
 	Out io.Writer
 	// Log receives the logs of every role. Nil discards them.
 	Log *slog.Logger
-	// lateDelay replaces lateReceiptDelay in tests, releaseDelay replaces
-	// handoverReleaseDelay, and historyWait the evidence service's default
-	// history wait.
+	// TriageDeadline is how long Watchman holds the first page of a
+	// critical case. Zero means scriptedTriageDeadline, or Watchman's
+	// default for a real model.
+	TriageDeadline time.Duration
+	// lateDelay replaces the late receipt's delay in tests, releaseDelay
+	// replaces handoverReleaseDelay, and historyWait the evidence service's
+	// default history wait.
 	lateDelay    time.Duration
 	releaseDelay time.Duration
 	historyWait  time.Duration
@@ -198,8 +213,17 @@ func (c Config) withDefaults() (Config, error) {
 			return c, fmt.Errorf("the off model runs only the access scenarios, not %q", s)
 		}
 	}
+	if c.TriageDeadline == 0 {
+		c.TriageDeadline = scriptedTriageDeadline
+		if c.realModel() {
+			c.TriageDeadline = time.Duration(config.DefaultTriageDeadline)
+		}
+	}
+	if c.TriageDeadline < time.Second || c.TriageDeadline > 10*time.Minute {
+		return c, errors.New("the triage deadline must be between 1s and 10m")
+	}
 	if c.lateDelay == 0 {
-		c.lateDelay = lateReceiptDelay
+		c.lateDelay = min(lateReceiptDelay, c.TriageDeadline/4)
 	}
 	if c.releaseDelay == 0 {
 		c.releaseDelay = handoverReleaseDelay
@@ -287,13 +311,14 @@ type RunResult struct {
 	// ExplainedSeconds runs from the events to that decision.
 	Explained        bool    `json:"explained"`
 	ExplainedSeconds float64 `json:"explained_seconds"`
-	// PageCheck reports that the run paged within the triage deadline, or
-	// sent no page for a checked explanation. A run without it is wrong,
-	// whatever its outcome.
+	// PageCheck reports that the first page reached the email stand-in by
+	// the triage deadline and pageSlack, or that no page went out for an
+	// explanation. A run without it is wrong, whatever its outcome.
 	PageCheck bool `json:"page_check"`
-	// Agent is what Watchman did with the first page: page or no_page.
-	// RuleAtDetection and RuleAtDecision are what a fixed rule would have
-	// done at detection and after the same wait as Watchman.
+	// Agent is what Watchman did with the first page: page or no_page. The
+	// fixed rule decides it, in agent mode as in rules-only mode.
+	// RuleAtDetection is what a rule that never waits would have done, and
+	// RuleAtDecision what the fixed rule's deciding check found.
 	Agent           string `json:"agent"`
 	RuleAtDetection string `json:"rule_at_detection"`
 	RuleAtDecision  string `json:"rule_at_decision"`
@@ -339,7 +364,13 @@ type RunResult struct {
 	FallbackCalls int            `json:"fallback_calls"`
 	Fallbacks     int            `json:"fallbacks"`
 	ReportSeconds float64        `json:"report_seconds"`
-	Correct       bool           `json:"correct"`
+	// ReportSource is model, rule_based or none: who wrote the report that
+	// operators see. ReportBeforePage reports that Watchman recorded the
+	// investigator's answer before it decided the first page, by a release
+	// or a drop.
+	ReportSource     string `json:"report_source"`
+	ReportBeforePage bool   `json:"report_before_page"`
+	Correct          bool   `json:"correct"`
 	// Error says why the run did not finish.
 	Error string `json:"error,omitempty"`
 	// Timing holds each evidence call of an access case. ChangeSeconds is
@@ -353,8 +384,10 @@ type RunResult struct {
 	StoppedSeconds float64      `json:"stopped_seconds,omitempty"`
 	HeldSeconds    float64      `json:"held_seconds,omitempty"`
 
-	view        watchman.CaseView
-	emails      []email
+	view   watchman.CaseView
+	emails []email
+	// triage is the run's triage deadline.
+	triage      time.Duration
 	minute      time.Time
 	trafficIn   time.Time
 	pageAt      time.Time
@@ -430,17 +463,21 @@ func expectedOutcome(s Scenario, mode ModelMode) expectation {
 	}
 	switch s {
 	case Control:
-		return expectation{assessment: report.AssessmentAttributed, state: "resolved", ruleAtDetection: noPage, ruleAtDecision: noPage}
+		// Watchman's own check explains every request at detection, so the
+		// rule drops the page and no investigator runs.
+		return expectation{state: "resolved", ruleAtDetection: noPage, ruleAtDecision: noPage}
 	case ModelOff:
 		misuse.ruleBased = true
 	case InvestigatorDown:
-		return expectation{state: "investigating", page: true, ruleAtDetection: page, ruleAtDecision: page}
+		// The page goes out at the deadline with Watchman's counts.
+		return expectation{state: "needs_human", page: true, ruleAtDetection: page, ruleAtDecision: page}
 	case LateReceipt:
 		// The scripted investigator answers before the receipt arrives, so
-		// it flags approved work as misuse and pages: a false alarm that the
-		// rule, which waits, avoids.
-		return expectation{assessment: report.AssessmentSuspectedMisuse, state: "needs_human", page: true, finding: true,
-			ruleAtDetection: page, ruleAtDecision: page}
+		// its checked report says misuse. The rule's next check finds the
+		// receipt and drops the page: the case shows the report beside the
+		// drop, and no page goes out.
+		return expectation{assessment: report.AssessmentSuspectedMisuse, state: "resolved", ruleAtDetection: page,
+			ruleAtDecision: noPage}
 	case LateReceiptRulesOnly:
 		return expectation{state: "resolved", ruleAtDetection: page, ruleAtDecision: noPage}
 	}
@@ -546,7 +583,9 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	// the fixtures need it before the stack starts.
 	res.minute = time.Now().UTC().Add(-3 * time.Minute).Truncate(time.Minute)
 	surge, _ := lookupSurgeVariant(s)
-	opts := stackOptions{costCap: cfg.CostCapUSD, deadline: scriptedDeadline, log: cfg.Log.With("scenario", string(s), "run", n),
+	res.triage = cfg.TriageDeadline
+	opts := stackOptions{costCap: cfg.CostCapUSD, deadline: scriptedDeadline, triageDeadline: cfg.TriageDeadline,
+		log:              cfg.Log.With("scenario", string(s), "run", n),
 		investigatorDown: s == InvestigatorDown, rulesOnly: s == LateReceiptRulesOnly,
 		activityPrompt: cfg.ActivityPrompt, noDeployments: surge.noDeployments}
 	if surge.releaseAt > 0 {
@@ -577,6 +616,8 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		opts.provider = scripted{activityPrompt: cfg.ActivityPrompt}
 		opts.models = standInModels(scriptedModelID)
 	}
+	// Every unexplained case waits for the deadline.
+	timeout += cfg.TriageDeadline
 	if lateReceipt(s) {
 		timeout += cfg.lateDelay
 	}
@@ -748,17 +789,52 @@ func (r *RunResult) fill(v watchman.CaseView, emails []email) {
 			r.RuleAtDecision = rc.AtDecision.Outcome
 		}
 	}
-	if r.Explained {
-		r.PageCheck = !r.Paged
-	} else {
-		r.PageCheck = r.Paged && r.pageAt.Sub(r.trafficIn) <= triageDeadline
+	// A page that never entered the hold, as for a case about one read,
+	// must arrive within the deadline after the events.
+	deadline := r.trafficIn.Add(r.triage)
+	if ph := v.PageHold; ph != nil {
+		deadline = ph.Deadline
+	}
+	r.PageCheck = !r.Paged
+	if !r.Explained {
+		r.PageCheck = r.Paged && !r.pageAt.After(deadline.Add(pageSlack))
+	}
+	r.fillReportTiming(v)
+}
+
+// fillReportTiming fills the report's source and whether the report was
+// ready before Watchman's decision about the first page: the release or
+// the drop.
+func (r *RunResult) fillReportTiming(v watchman.CaseView) {
+	r.ReportSource = reportNone
+	var answered time.Time
+	for _, j := range v.Jobs {
+		if j.Result != nil && answered.IsZero() {
+			answered = j.Result.ReceivedAt
+		}
+	}
+	switch {
+	case v.Report != nil && v.Report.Source == report.SourceModel:
+		r.ReportSource = reportModel
+	case v.Report != nil:
+		r.ReportSource = reportRuleBased
+	}
+	if ph := v.PageHold; ph != nil && ph.DecidedAt != nil && !answered.IsZero() {
+		r.ReportBeforePage = !answered.After(*ph.DecidedAt)
 	}
 }
+
+// The sources of a run's report.
+const (
+	reportModel     = "model"
+	reportRuleBased = "rule_based"
+	reportNone      = "none"
+)
 
 // finished reports that the case reached the end that a run waits for:
 // Watchman decided the first page, the page reached the gateway when it
 // went out, both rule checks exist, and a report exists when one is
-// expected. After a release at the deadline, update 2 carries the finding.
+// expected.
 func finished(v watchman.CaseView, e expectation) bool {
 	ph, rc := v.PageHold, v.RuleComparison
 	if ph == nil || ph.Outcome == "" || rc == nil || rc.AtDetection == nil || rc.AtDecision == nil {
@@ -775,10 +851,7 @@ func finished(v watchman.CaseView, e expectation) bool {
 	if e.assessment == "" {
 		return true
 	}
-	if v.Report == nil || v.State != "reported" && v.State != "needs_human" && v.State != "resolved" {
-		return false
-	}
-	return ph.Reason != "deadline" || accepted(2)
+	return v.Report != nil && (v.State == "reported" || v.State == "needs_human" || v.State == "resolved")
 }
 
 func seconds(d time.Duration) float64 { return d.Round(time.Millisecond).Seconds() }

@@ -167,11 +167,10 @@ func TestClaimBaselineJobFreezesItsRecipe(t *testing.T) {
 // case with a window that Watchman counted in SQL is never dropped: its
 // page goes out with the reason.
 func TestBaselineDropNeedsTheCheckedMembership(t *testing.T) {
-	drop := func(c JobClaim, version int) JobOutcome {
-		o := outcome()
-		o.Assessment, o.State = "attributed_to_approved_job", StateReported
-		o.Page = PageDecision{Drop: true, Evidence: []string{"E6", "E9"}, Version: version}
-		return o
+	drop := func(s *Store, c JobClaim, version int) error {
+		d := PageDecision{Drop: true, Reason: TriageRecheckExplained, Evidence: []string{"E9"}, Version: version}
+		at := observedAt.Add(time.Second)
+		return s.FinishRuleJob(ctx, c, d, accountedCheck(at), StateReported, at)
 	}
 
 	s, ids := openBaselineCase(t, reads3("srv"))
@@ -183,7 +182,7 @@ func TestBaselineDropNeedsTheCheckedMembership(t *testing.T) {
 	if res := recordSurge(t, s, 1, []int64{ids[2] + 1}, false); res.Opened || res.Incident.Version != 2 {
 		t.Fatalf("joining window = %+v", res)
 	}
-	if err := s.RecordJobResult(ctx, c, drop(c, 1), observedAt.Add(time.Second)); !errors.Is(err, ErrCaseChanged) {
+	if err := drop(s, c, 1); !errors.Is(err, ErrCaseChanged) {
 		t.Fatalf("a drop on the check before the join = %v, want ErrCaseChanged", err)
 	}
 	if m, err := s.CaseRequests(ctx, 42); err != nil || m.Reads != 4 || m.Version != 2 {
@@ -195,7 +194,7 @@ func TestBaselineDropNeedsTheCheckedMembership(t *testing.T) {
 	if res := recordSurge(t, s, 1, nil, true); res.Opened {
 		t.Fatalf("counted window = %+v, want it to join", res)
 	}
-	if err := s.RecordJobResult(ctx, c, drop(c, 2), observedAt.Add(time.Second)); err != nil {
+	if err := drop(s, c, 2); err != nil {
 		t.Fatal(err)
 	}
 	inc, err := s.Incident(ctx, 42)

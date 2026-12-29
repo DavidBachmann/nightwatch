@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
@@ -16,13 +15,6 @@ const (
 	// evidenceKindCheck marks the evidence row of Watchman's own scheduler
 	// check. The investigator never saw it, so no report rests on it.
 	evidenceKindCheck = "check"
-	// The fixed rule in rules-only mode checks again at least
-	// minRuleRecheck apart, and about maxRuleChecks times per hold.
-	minRuleRecheck = 5 * time.Second
-	maxRuleChecks  = 12
-	// maxCheckRetries bounds the fresh checks after the case changed under
-	// a drop. Then the page goes out.
-	maxCheckRetries = 2
 )
 
 // ownCheckRow reports an evidence row that Watchman's own scheduler check
@@ -87,143 +79,54 @@ func (w *Watchman) checkAtDetection(ctx context.Context, c cases.JobClaim) *case
 	return &check
 }
 
-// pageDecision decides the first page that waits under the triage hold.
-// Watchman drops it only when all of these hold: the report passed
-// Watchman's check, the model wrote it, the case needs no person, the
-// report attributes the activity to an approved job, the facts show
-// complete scheduler coverage with no unmatched request, and Watchman's
-// own check finds a response receipt and a signed job receipt for every
-// request of the case. Anything else releases the page at once.
-func pageDecision(o cases.JobOutcome, rep *report.Report, facts *report.Facts, check cases.SchedulerCheck) cases.PageDecision {
-	release := func(reason string) cases.PageDecision { return cases.PageDecision{Reason: reason} }
-	switch {
-	case o.Verification == cases.Unverified:
-		return release(cases.TriageUnverified)
-	case o.Verification == cases.Rejected:
-		return release(cases.TriageRejected)
-	case rep == nil || facts == nil:
-		// An access report or a missing report never explains a case.
-		return release(cases.TriageNotExplained)
-	case rep.Source != report.SourceModel:
-		return release(cases.TriageRuleBased)
-	case o.State != cases.StateReported || rep.Assessment != report.AssessmentAttributed ||
-		facts.Jobs == nil || facts.Jobs.Coverage != report.CoverageComplete || facts.Jobs.Unmatched != 0:
-		return release(cases.TriageNotExplained)
-	case !check.Accounted() || check.EvidenceID == "":
-		return release(cases.TriageCheckShort)
-	}
-	return cases.PageDecision{Drop: true, Reason: cases.TriageExplained, Evidence: []string{facts.Jobs.EvidenceID, check.EvidenceID},
-		Version: check.Version}
-}
-
-// decidePage runs Watchman's own scheduler check at the decision, when the
-// case's first page waits under the triage hold or the case has no
-// decision check yet, and puts the check and the decision about the page
-// into the outcome. A check that a shutdown cut short decides nothing and
-// stays off the record.
-func (w *Watchman) decidePage(ctx context.Context, c cases.JobClaim, rep *report.Report, facts *report.Facts, o *cases.JobOutcome) {
-	if !c.PageHeld() && c.CheckedAtDecision {
-		return
-	}
-	check := w.checkScheduler(ctx, c, cases.StageDecision)
-	o.Page = pageDecision(*o, rep, facts, check)
-	if ctx.Err() == nil {
-		o.Check = &check
-	}
-}
-
-// recordResult records the job result. When a later window joined the case
-// after the decision check, the store refuses the drop, and Watchman checks
-// again with the case as it is now. After maxCheckRetries fresh checks the
-// page goes out.
-func (w *Watchman) recordResult(ctx context.Context, c cases.JobClaim, rep *report.Report, facts *report.Facts,
-	o *cases.JobOutcome) error {
-	for tries := 0; ; tries++ {
-		err := w.store.RecordJobResult(ctx, c, *o, w.clock.Now())
-		if !errors.Is(err, cases.ErrCaseChanged) {
-			return err
-		}
-		w.log.Warn("the case changed after the scheduler check, so Watchman checks again", "case_id", c.CaseID())
-		check := w.checkScheduler(ctx, c, cases.StageDecision)
-		o.Check, o.Page = &check, pageDecision(*o, rep, facts, check)
-		if tries+1 >= maxCheckRetries && o.Page.Drop {
-			o.Page = cases.PageDecision{Reason: cases.TriageCaseChanging}
-		}
-	}
-}
-
-// recordRuleCheck runs and records the decision check of a case whose
-// attempt failed, so the case still shows what a fixed rule would have
-// done. The store has already released the page. A check without an
-// answer stays off the record while a later attempt can check again.
-func (w *Watchman) recordRuleCheck(ctx context.Context, c cases.JobClaim) {
-	check := w.checkScheduler(ctx, c, cases.StageDecision)
-	if check.Status == cases.CheckNoAnswer && c.Attempt < maxJobAttempts {
-		return
-	}
-	if err := w.store.RecordSchedulerCheck(ctx, c.IncidentID, check, w.clock.Now()); err != nil {
-		w.log.Error("record scheduler check", "case_id", c.CaseID(), "err", err)
-	}
-}
-
-// decideByRule decides the held page in rules-only mode, where no Expert
-// runs. The fixed rule drops the page as soon as Watchman's own check
-// accounts for every request of the case. Until then it checks again at the
-// recheck interval, and at the deadline it releases the page. det is the
-// check that this attempt made at detection, or nil. A drop whose check saw
-// an older version of the case checks again at once. A case about one read
-// (access) releases its page at once: receipts can show which job made the
-// read, never why, so the fixed rule never drops that page.
-func (w *Watchman) decideByRule(ctx context.Context, c cases.JobClaim, det *cases.SchedulerCheck, access bool) {
-	var check cases.SchedulerCheck
-	if det != nil {
-		check = *det
-	} else {
-		check = w.checkScheduler(ctx, c, cases.StageDecision)
-	}
-	check.Stage = cases.StageDecision
-	ctx = context.WithoutCancel(ctx)
-	now := w.clock.Now()
-	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID}
-	var err error
+// settleAtDetection applies the fixed rule at detection in agent mode,
+// while the case's first page waits under the triage hold and before the
+// investigator wakes. When Watchman's own check accounts for every request,
+// the rule drops the page, as in rules-only mode, and no investigator runs.
+// A case about one read releases its page at once: receipts can show which
+// job made the read, never why, so the fixed rule never drops that page.
+// Its investigation follows and updates the case. So does the
+// investigation of a counted baseline window, whose page the store
+// releases at once instead of a drop. It reports whether the attempt is
+// over, and whether the page left the hold. det is the check that this
+// attempt made at detection, or nil.
+func (w *Watchman) settleAtDetection(ctx context.Context, c cases.JobClaim, det *cases.SchedulerCheck, access bool) (done, left bool) {
+	var d cases.PageDecision
 	switch {
 	case access:
-		d := cases.PageDecision{Reason: cases.TriageAccessCase}
-		if err = w.store.FinishRuleJob(ctx, c, d, check, cases.StateNeedsHuman, now); err == nil {
-			w.log.Warn("rules only: the case is about one read, so its page goes out", attrs...)
+		d = cases.PageDecision{Reason: cases.TriageAccessCase}
+		if det == nil {
+			check := w.checkScheduler(ctx, c, cases.StageDecision)
+			det = &check
 		}
-	case check.Accounted() && check.EvidenceID != "":
-		d := cases.PageDecision{Drop: true, Reason: cases.TriageRuleExplained, Evidence: []string{check.EvidenceID},
-			Version: check.Version}
-		err = w.store.FinishRuleJob(ctx, c, d, check, cases.StateReported, now)
-		switch {
-		case errors.Is(err, cases.ErrCaseChanged):
-			err = w.store.RecheckRuleJob(ctx, c, check, now, now)
-		case err == nil:
-			w.log.Info("rules only: the fixed rule accounts for every request, so no page goes out", attrs...)
-		}
-	case !c.PageHeld() || !now.Before(c.HeldUntil):
-		d := cases.PageDecision{Reason: cases.TriageDeadline}
-		if err = w.store.FinishRuleJob(ctx, c, d, check, cases.StateNeedsHuman, now); err == nil {
-			w.log.Warn("rules only: the deadline passed before the fixed rule could account for every request", attrs...)
-		}
+	case det != nil && det.Accounted() && det.EvidenceID != "":
+		d = cases.PageDecision{Drop: true, Reason: cases.TriageRuleExplained, Evidence: []string{det.EvidenceID},
+			Version: det.Version}
 	default:
-		next := now.Add(w.ruleRecheck())
-		if c.HeldUntil.Before(next) {
-			next = c.HeldUntil
-		}
-		err = w.store.RecheckRuleJob(ctx, c, check, next, now)
+		return false, false
 	}
-	if err != nil {
-		w.log.Error("record the fixed rule's decision", append(attrs, "err", err)...)
+	check := *det
+	check.Stage = cases.StageDecision
+	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID}
+	left, dropped, err := w.store.SettleAtDetection(context.WithoutCancel(ctx), c, d, check, w.clock.Now())
+	switch {
+	case errors.Is(err, cases.ErrCaseChanged):
+		w.log.Warn("the case changed after the check at detection, so the investigator runs", attrs...)
+		return false, false
+	case errors.Is(err, cases.ErrStaleFence):
+		w.log.Warn("job not sent: a later claim owns the job or it has finished", attrs...)
+		return true, false
+	case err != nil:
+		// The lease runs out, and a later attempt checks again.
+		w.log.Error("record the fixed rule's decision at detection", append(attrs, "err", err)...)
+		return true, false
+	case dropped:
+		w.log.Info("the fixed rule accounts for every request at detection, so no page goes out and no investigator runs", attrs...)
+		return true, true
+	case left:
+		w.log.Warn("the page left the hold at once; the investigation follows", append(attrs, "reason", d.Reason)...)
 	}
-}
-
-// ruleRecheck is how long the fixed rule waits between checks in
-// rules-only mode. It bounds one hold to about maxRuleChecks checks, and so
-// the evidence and audit rows that the checks write.
-func (w *Watchman) ruleRecheck() time.Duration {
-	return max(minRuleRecheck, w.triageDeadline/maxRuleChecks)
+	return false, left
 }
 
 // releaseHolds releases the pages whose triage deadline passed while

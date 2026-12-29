@@ -90,7 +90,17 @@ func TestLiveStepsFollowTheUnexplainedCase(t *testing.T) {
 		t.Errorf("check step while running = %+v", c)
 	}
 
+	// The answer is in, and the page waits for the fixed rule until the
+	// deadline.
 	p.clock.Advance(3 * time.Second)
+	p.w.deliverDue(ctx)
+	v, _ = p.liveJSON()
+	if got, want := stepStates(t, v.Case), "surge=done hold=active investigator=done evidence=done check=done page=pending "+
+		"resolution=pending"; got != want {
+		t.Errorf("after the answer: %s, want %s", got, want)
+	}
+	p.clock.Set(afterWindow(hourAt(7)).Add(2 * time.Minute))
+	p.dispatch()
 	p.w.deliverDue(ctx)
 	v, _ = p.liveJSON()
 	if got, want := stepStates(t, v.Case), "surge=done hold=done investigator=done evidence=done check=done page=done "+
@@ -142,7 +152,7 @@ func TestLiveStepsShowAnExplainedDrop(t *testing.T) {
 	if pg := stepOf(v.Case, "page"); pg.Label != "Page not sent" || v.Case.Page.State != "not_sent" {
 		t.Errorf("page step = %+v, page %+v", pg, v.Case.Page)
 	}
-	if r := stepOf(v.Case, "resolution"); !strings.HasPrefix(r.Text, "By watchman: Explained by approved, signed work") {
+	if r := stepOf(v.Case, "resolution"); !strings.HasPrefix(r.Text, "By watchman: Explained by the fixed rule") {
 		t.Errorf("resolution step = %+v", r)
 	}
 }

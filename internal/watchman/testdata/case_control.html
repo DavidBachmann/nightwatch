@@ -88,7 +88,7 @@
 <div id="count-unexplained" class="count tone-explained"><dt>unexplained</dt><dd class="data">0</dd></div>
 <div id="count-coverage" class="count tone-healthy"><dt>scheduler coverage</dt><dd class="data">complete</dd></div>
 </dl>
-<p id="count-source" class="count-source">Watchman&#39;s own scheduler check by request ID, at the decision, 2026-12-27 03:43:20 UTC. <a class="ref" href="#E9">E9</a> </p>
+<p id="count-source" class="count-source">Watchman&#39;s own scheduler check by request ID, at the decision, 2026-12-27 03:44:05 UTC. <a class="ref" href="#E9">E9</a> </p>
 </section>
 
 <section id="investigation-block" class="block inv-block" aria-labelledby="investigation-title">
@@ -104,9 +104,10 @@
 <div class="inv-body">
 <div class="inv-main">
 <ul class="inv-rows">
-<li id="inv-hold" class="inv-row" data-hold="dropped"><span class="inv-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"></use></svg></span><span class="inv-label">Watchman dropped the page</span><span id="inv-countdown" class="inv-value data">at 03:43:20 UTC</span></li>
+<li id="inv-hold" class="inv-row" data-hold="dropped"><span class="inv-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"></use></svg></span><span class="inv-label">Watchman dropped the page</span><span id="inv-countdown" class="inv-value data">at 03:44:05 UTC</span></li>
 <li id="inv-runner" class="inv-row"><span class="inv-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-search"></use></svg></span><span class="inv-label">LLM investigator on Fly Sprite</span><span id="inv-model" class="inv-value">Model report</span></li>
 </ul>
+<p id="inv-rule" class="inv-rule" data-rule="dropped"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check-circle"></use></svg><span>A signed receipt arrived, and Watchman&#39;s receipt check explained every request. No page went out.</span></p>
 <div id="inv-calls" class="inv-calls">
 <ol class="inv-batches">
 <li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:08Z">03:43:08</time></p><ul class="inv-batch-calls">
@@ -179,12 +180,12 @@
 <section class="block status" aria-labelledby="status-title">
 <h2 id="status-title">Page and next step</h2>
 <dl class="facts">
-<div class="fact"><dt>Page</dt><dd id="page-state" data-page="not_sent"><span id="page-pill" class="pill tone-explained">Not sent</span> <span id="page-hold" class="fact-text">Explained, no page sent: the checked report and Watchman&#39;s own scheduler check agree that approved, signed work accounts for every request. Evidence: E6, E9.</span></dd></div>
+<div class="fact"><dt>Page</dt><dd id="page-state" data-page="not_sent"><span id="page-pill" class="pill tone-explained">Not sent</span> <span id="page-hold" class="fact-text">Explained, no page sent: before the deadline, a later check of the fixed rule found every case request accounted for by a response receipt and a signed job receipt. Evidence: E9.</span></dd></div>
 <div class="fact"><dt>Next step</dt><dd id="next-step"><strong id="next-step-text">None. The case is resolved.</strong> <span id="rationale" class="rationale" hidden></span></dd></div>
 <div class="fact"><dt>Impact</dt><dd id="impact">A guidance review does not change the integration.</dd></div>
 <div class="fact"><dt>First seen</dt><dd class="data">2026-12-27 03:41:00 UTC</dd></div>
 <div id="fact-acknowledged" class="fact" hidden><dt>Acknowledged</dt><dd></dd></div>
-<div id="fact-resolved" class="fact"><dt>Resolved</dt><dd><span class="data">2026-12-27 03:43:20 UTC</span> by watchman: Explained by approved, signed work: every case request has a response receipt and a signed job receipt (evidence E6, E9). No page went out.</dd></div>
+<div id="fact-resolved" class="fact"><dt>Resolved</dt><dd><span class="data">2026-12-27 03:44:05 UTC</span> by watchman: Explained by the fixed rule before the deadline: every case request has a response receipt and a signed job receipt (evidence E9). No page went out.</dd></div>
 </dl>
 </section>
 
@@ -193,7 +194,7 @@
 <div id="check-body">
 <dl class="facts">
 <div class="fact"><dt>Report</dt><dd><span class="data">verified</span> by Watchman</dd></div>
-<div class="fact"><dt>Fixed rule</dt><dd><p>At detection, a fixed rule would not page: all 859 case requests have a response receipt and a signed job receipt, with complete scheduler coverage.</p><p>At the decision, a fixed rule would not page: all 859 case requests have a response receipt and a signed job receipt, with complete scheduler coverage.</p><p class="muted">The fixed rule is Watchman&#39;s rule. It is a comparison, except in rules-only mode, where it decides the page. Its check at the decision waited as long as the decision did.</p></dd></div>
+<div class="fact"><dt>Fixed rule</dt><dd><p>At detection, a fixed rule would page: 847 of 859 case requests have no signed job receipt.</p><p>At the decision, a fixed rule would not page: all 859 case requests have a response receipt and a signed job receipt, with complete scheduler coverage.</p><p class="muted">The fixed rule is Watchman&#39;s rule, and it decides the held page. The investigator&#39;s report never decides it. The check at the decision is the rule&#39;s last check before the page went out or was dropped.</p></dd></div>
 </dl>
 </div>
 </section>
@@ -268,7 +269,7 @@
 <td class="proj proj-strict"><table class="kv">
 <tr><th scope="row">coverage</th><td>complete</td></tr>
 <tr><th scope="row">requests</th><td>859</td></tr>
-<tr><th scope="row">signed</th><td>859</td></tr>
+<tr><th scope="row">signed</th><td>12</td></tr>
 <tr><th scope="row">with_receipt</th><td>859</td></tr>
 </table></td>
 <td class="proj proj-private"><span class="muted">none</span></td>
@@ -398,13 +399,13 @@
 </section>
 
 <section id="timeline" class="block" aria-labelledby="timeline-title">
-<h2 id="timeline-title">Timeline <span id="timeline-count" class="count-badge data">17</span></h2>
+<h2 id="timeline-title">Timeline <span id="timeline-count" class="count-badge data">20</span></h2>
 <ol id="events" class="events">
 <li class="event" data-key="4d09c9de93710469-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Opened the case: critical integration_read_surge.</p><p class="event-time data">27 Dec 2026, 03:42:10 UTC</p></div></li>
 <li class="event" data-key="4d7f64e1ded20a5c-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Queued the investigate job.</p><p class="event-time data">27 Dec 2026, 03:42:10 UTC</p></div></li>
 <li class="event" data-key="c6e2df363a50558c-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Page 1 held for triage until 2026-12-27T03:44:10.000Z.</p><p class="event-time data">27 Dec 2026, 03:42:10 UTC</p></div></li>
 <li class="event" data-key="18650cb4b2dff2fb-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Woke the investigator: attempt 1 of the investigate job.</p><p class="event-time data">27 Dec 2026, 03:43:00 UTC</p></div></li>
-<li class="event" data-key="c36279e85d593282-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Checked the scheduler itself: at detection, E2: of 859 case requests, 859 have a response receipt and 859 a signed job receipt, coverage complete; a fixed rule would not page.</p><p class="event-time data">27 Dec 2026, 03:43:00 UTC</p></div></li>
+<li class="event" data-key="55cb74f65b367e3e-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Checked the scheduler itself: at detection, E2: of 859 case requests, 859 have a response receipt and 12 a signed job receipt, coverage complete; a fixed rule would page.</p><p class="event-time data">27 Dec 2026, 03:43:00 UTC</p></div></li>
 <li class="event" data-key="13972dff1cea5b4e-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>analytics-sync</strong> analytics-sync made 859 requests in the signal window against a baseline of 12, from 3 regions against 1 expected. <a class="ref" href="#E1">E1</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:06 UTC</p></div></li>
 <li class="event" data-key="068df330cc808ea9-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Identity audit</strong> The credential is 183 days old, its status is active, and its scopes changed 0 times in the grant window. <a class="ref" href="#E3">E3</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:08 UTC</p></div></li>
 <li class="event" data-key="ccac6055ba530e15-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Activity</strong> The evidence service counted 859 requests on the credential against 12 expected, from 3 regions against 1 expected. <a class="ref" href="#E4">E4</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:09 UTC</p></div></li>
@@ -413,10 +414,13 @@
 <li class="event" data-key="38e4d7c2aa1df3e7-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Access ledger</strong> Successful responses returned 84291 distinct records in 84291 rows. <a class="ref" href="#E7">E7</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:12 UTC</p></div></li>
 <li class="event" data-key="1aa1fa864ade2ddd-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Provider notice</strong> A curated provider advisory for this integration overlaps the window. <a class="ref" href="#E8">E8</a> <span class="data muted">ok</span></p><p class="event-time data">27 Dec 2026, 03:43:13 UTC</p></div></li>
 <li class="event" data-key="f41b6d3460245232-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-search"></use></svg></span><div class="event-body"><p class="event-line"><strong>Investigator</strong> Job attempt 1 answered reported; Watchman&#39;s check: verified.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
-<li class="event" data-key="b4059484bf132cc4-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Checked the scheduler itself: at decision, E9: of 859 case requests, 859 have a response receipt and 859 a signed job receipt, coverage complete; a fixed rule would not page.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
-<li class="event" data-key="2ab88dfd4028f18e-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Page 1 dropped: Explained, no page sent: the checked report and Watchman&#39;s own scheduler check agree that approved, signed work accounts for every request. Evidence: E6, E9.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
 <li class="event" data-key="7fc905f35feb580d-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Case state: reported, assessment attributed_to_approved_job.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
-<li class="event" data-key="b32ae4a48670986b-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>watchman</strong> Resolved the case: Explained by approved, signed work: every case request has a response receipt and a signed job receipt (evidence E6, E9). No page went out.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
+<li class="event" data-key="a76d47f3402b1d99-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman&#39;s rule</strong> Rule check scheduled for 2026-12-27T03:43:30.000Z, after the investigator&#39;s attempt.</p><p class="event-time data">27 Dec 2026, 03:43:20 UTC</p></div></li>
+<li class="event" data-key="423fbb26b8e5f62a-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman&#39;s rule</strong> Decided: the fixed rule found every case request accounted for, after the investigator&#39;s report.</p><p class="event-time data">27 Dec 2026, 03:44:05 UTC</p></div></li>
+<li class="event" data-key="6d37eadf49337f59-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Checked the scheduler itself: at decision, E9: of 859 case requests, 859 have a response receipt and 859 a signed job receipt, coverage complete; a fixed rule would not page.</p><p class="event-time data">27 Dec 2026, 03:44:05 UTC</p></div></li>
+<li class="event" data-key="9abcae13a9147837-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Page 1 dropped: Explained, no page sent: before the deadline, a later check of the fixed rule found every case request accounted for by a response receipt and a signed job receipt. Evidence: E9.</p><p class="event-time data">27 Dec 2026, 03:44:05 UTC</p></div></li>
+<li class="event" data-key="e09d835a6b9bc3c0-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-eye"></use></svg></span><div class="event-body"><p class="event-line"><strong>Watchman</strong> Case state: reported, assessment attributed_to_approved_job.</p><p class="event-time data">27 Dec 2026, 03:44:05 UTC</p></div></li>
+<li class="event" data-key="7421238a884449d6-1"><span class="event-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-database"></use></svg></span><div class="event-body"><p class="event-line"><strong>watchman</strong> Resolved the case: Explained by the fixed rule before the deadline: every case request has a response receipt and a signed job receipt (evidence E9). No page went out.</p><p class="event-time data">27 Dec 2026, 03:44:05 UTC</p></div></li>
 </ol>
 </section>
 
@@ -435,7 +439,7 @@
 <table class="grid-table">
 <thead><tr><th scope="col" class="num">Update</th><th scope="col">Kind</th><th scope="col">Destination</th><th scope="col">Status</th><th scope="col">Message</th><th scope="col">Provider</th></tr></thead>
 <tbody>
-<tr data-kind="page" data-status="dropped"><td class="data num">1</td><td>page</td><td class="data">primary</td><td>dropped<br><span class="muted">dropped: approved, signed work accounts for every request, so no page went out</span></td><td>An integration exceeded its normal read volume. Investigation is running.</td><td class="data"></td></tr>
+<tr data-kind="page" data-status="dropped"><td class="data num">1</td><td>page</td><td class="data">primary</td><td>dropped<br><span class="muted">dropped: approved, signed work accounts for every request, so no page went out</span></td><td>An integration exceeded its normal read volume. Investigation finished: an approved job accounts for the activity, confidence high. Review the case when you can.</td><td class="data"></td></tr>
 </tbody>
 </table>
 </div>

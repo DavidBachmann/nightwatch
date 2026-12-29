@@ -217,12 +217,13 @@ type PageHoldView struct {
 	Evidence  []string   `json:"evidence"`
 }
 
-// RuleComparison is what a fixed rule would have done: page unless every
+// RuleComparison is what Watchman's fixed rule found: page unless every
 // request of the case has a response receipt and a signed job receipt,
-// with complete scheduler coverage. Watchman asks the rule twice: at
-// detection, as a rule that never waits, and at the decision, after the
-// same wait as the agent. So a receipt that arrived during the wait counts
-// for the rule, not for the investigator. Each check is nil before it ran.
+// with complete scheduler coverage. The rule checks at detection, as a rule
+// that never waits, and at the decision, its last check under the triage
+// hold. The rule decides the held page; the comparison with detection shows
+// what the wait for a late receipt changed. Each check is nil before it
+// ran.
 type RuleComparison struct {
 	AtDetection *RuleCheck `json:"at_detection"`
 	AtDecision  *RuleCheck `json:"at_decision"`
@@ -250,8 +251,8 @@ const (
 
 // Fixed notes about the rule comparison and Watchman's own check.
 const (
-	ruleNote = "The fixed rule is Watchman's rule. It is a comparison, except in rules-only mode, where it decides the page. " +
-		"Its check at the decision waited as long as the decision did."
+	ruleNote = "The fixed rule is Watchman's rule, and it decides the held page. The investigator's report never decides it. " +
+		"The check at the decision is the rule's last check before the page went out or was dropped."
 	ownCheckLabel = "Watchman's scheduler check"
 )
 
@@ -780,7 +781,7 @@ func pageHoldView(ds []cases.Delivery) *PageHoldView {
 			Reason: d.TriageReason, Text: cases.TriageText(d.TriageReason), Evidence: append([]string{}, d.TriageEvidence...)}
 		switch d.TriageHold {
 		case cases.TriageHeld:
-			p.Text = "The page waits while Watchman checks the investigator's answer, until " + stamp(d.TriageUntil) +
+			p.Text = "The page waits so that a late receipt can still explain the requests, until " + stamp(d.TriageUntil) +
 				" at the latest."
 		case cases.TriageReleased:
 			p.Outcome = OutcomePage

@@ -41,6 +41,9 @@ type Investigation struct {
 	// Head is the case's count, frozen by its job.
 	Head InvestigationHead `json:"head"`
 	Hold InvestigationHold `json:"hold"`
+	// Rule says what Watchman's fixed rule does with the first page under
+	// the triage hold, or is nil for a page that never entered the hold.
+	Rule *InvestigationRule `json:"rule"`
 	// Runner names where the investigator runs, Sprite the investigator
 	// Sprite's name from the config, and RunnerText the job's state.
 	Runner     string `json:"runner"`
@@ -131,6 +134,39 @@ type InvestigationHold struct {
 	Text  string     `json:"text"`
 }
 
+// InvestigationRule is what Watchman's fixed rule does with the case's
+// first page under the triage hold, in fixed text. The rule alone decides
+// the page: the investigator's answer never takes part. State is held while
+// the page waits for a late receipt, released once the page goes out,
+// dropped when a later check of the rule explained every request, or
+// detection when the rule dropped the page at detection, so no
+// investigation ran. Until is the deadline while the page is held. The
+// pages show it as #inv-rule with a data-rule attribute.
+type InvestigationRule struct {
+	State string     `json:"state"`
+	Text  string     `json:"text"`
+	Until *time.Time `json:"until,omitempty"`
+}
+
+// The states of an InvestigationRule.
+const (
+	RuleHeld      = "held"
+	RuleReleased  = "released"
+	RuleDropped   = "dropped"
+	RuleDetection = "detection"
+)
+
+// Icon names the symbol of the rule's state.
+func (r InvestigationRule) Icon() string {
+	switch r.State {
+	case RuleHeld:
+		return "clock"
+	case RuleReleased:
+		return "send"
+	}
+	return "check-circle"
+}
+
 // InvestigationBatch is the evidence calls of one model turn, the calls
 // of the fixed rule, or calls without an origin that reached the evidence
 // service together. Kind is turn, fallback or checks. Earlier marks a
@@ -183,12 +219,15 @@ type InvestigationNote struct {
 	Text string `json:"text"`
 }
 
-// InvestigationHandoff is the outcome of a shown report. State is ready
+// InvestigationHandoff is the outcome of a shown report. State is waiting
+// while the case's first page still waits under the triage hold, ready
 // while a person must review the case, paged once the notifier's provider
-// accepted its page, and report when no person must act. Counts and
-// Sentence are Watchman's own, from its scheduler check of this case.
-// Hypotheses are the report's first ones, Unknown its first unknown, and
-// Words says whose words they are.
+// accepted its page, and report when no person must act, as after a drop.
+// Counts and Sentence are Watchman's own, from its scheduler check of this
+// case. Hypotheses are the report's first ones, Unknown its first unknown,
+// and Words says whose words they are. Differs is set when Watchman's rule
+// dropped the page while the shown report asks for a person: the case
+// shows the disagreement, and no page goes out.
 type InvestigationHandoff struct {
 	State           string                    `json:"state"`
 	Title           string                    `json:"title"`
@@ -204,6 +243,7 @@ type InvestigationHandoff struct {
 	Hypotheses      []InvestigationHypothesis `json:"hypotheses"`
 	Unknown         string                    `json:"unknown,omitempty"`
 	Words           string                    `json:"words,omitempty"`
+	Differs         string                    `json:"differs,omitempty"`
 }
 
 // InvestigationHypothesis is one explanation of a shown report, with its
@@ -226,9 +266,10 @@ type InvestigationCount struct {
 
 // The states of an InvestigationHandoff.
 const (
-	HandoffReport = "report"
-	HandoffReady  = "ready"
-	HandoffPaged  = "paged"
+	HandoffWaiting = "waiting"
+	HandoffReport  = "report"
+	HandoffReady   = "ready"
+	HandoffPaged   = "paged"
 )
 
 const (
@@ -417,7 +458,7 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	})
 	check := liveCheck(rec)
 	inv := &Investigation{Question: caseQuestion(rec, access), Watchman: watchmanCount(head, check), Head: head,
-		Hold: investigationHold(rec), Runner: investigatorRunner, Sprite: sprites.investigator, Batches: []InvestigationBatch{},
+		Hold: investigationHold(rec), Rule: investigationRule(rec), Runner: investigatorRunner, Sprite: sprites.investigator, Batches: []InvestigationBatch{},
 		Topics: []InvestigationTopic{}, Notes: []InvestigationNote{}, Page: investigationPage(rec, sprites.notifier)}
 	j := rec.Jobs[len(rec.Jobs)-1]
 	var answered *cases.JobResult
@@ -460,6 +501,11 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	inv.Notes = investigationNotes(v, check, head, inv.Batches)
 	if v.Report != nil && answered != nil {
 		inv.Handoff = investigationHandoff(rec, v, check, head, inv.Page)
+	}
+	if r := inv.Rule; r != nil && r.State == RuleReleased && inv.Handoff == nil {
+		if d, _ := firstPage(rec.Deliveries); d.TriageReason == cases.TriageDeadline {
+			r.Text = "The page went out at the deadline with Watchman's counts."
+		}
 	}
 	return inv
 }
@@ -535,8 +581,11 @@ func findingBasisOf(rec cases.CaseRecord, rows []client.OperatorEvidence, head I
 // made an evidence call, because only that call shows that the
 // investigator works. investigationOf words what a running job waits for.
 func setInvestigationState(inv *Investigation, rec cases.CaseRecord, j cases.JobRecord, v CaseView, answered *cases.JobResult) {
-	switch j.Status {
-	case cases.JobPending:
+	switch {
+	case j.Status == cases.JobPending && j.Result != nil:
+		// The answer is in, and Watchman's fixed rule decides the held page.
+		setAnsweredState(inv, v, answered)
+	case j.Status == cases.JobPending:
 		last := lastAttemptAudit(rec, j)
 		switch {
 		case last == nil:
@@ -550,9 +599,9 @@ func setInvestigationState(inv *Investigation, rec cases.CaseRecord, j cases.Job
 		default:
 			inv.State, inv.RunnerText = InvestigationRunning, "Working since "+clockSecond(last.At)+" UTC"
 		}
-	case cases.JobFailed:
+	case j.Status == cases.JobFailed:
 		inv.State, inv.RunnerText = InvestigationFailed, "Could not finish"
-	case cases.JobCancelled:
+	case j.Status == cases.JobCancelled:
 		inv.State, inv.RunnerText = InvestigationFailed, "Cancelled when the case was resolved"
 	default:
 		setAnsweredState(inv, v, answered)
@@ -660,6 +709,39 @@ func investigationCalls(rec cases.CaseRecord, v CaseView, rows []client.Operator
 	return batches, 0, nil
 }
 
+// investigationRule says what Watchman's fixed rule does with the case's
+// first page under the triage hold. investigationOf words a release at the
+// deadline without a shown report.
+func investigationRule(rec cases.CaseRecord) *InvestigationRule {
+	d, ok := firstPage(rec.Deliveries)
+	if !ok {
+		return nil
+	}
+	switch d.TriageHold {
+	case cases.TriageHeld:
+		return &InvestigationRule{State: RuleHeld, Until: optionalTime(d.TriageUntil),
+			Text: "Watchman holds the page until " + clockSecond(d.TriageUntil) +
+				" UTC, so a late receipt can still explain the requests."}
+	case cases.TriageReleased:
+		if d.TriageReason == cases.TriageDeadline {
+			return &InvestigationRule{State: RuleReleased, Text: "The page went out at the deadline with these findings."}
+		}
+		return &InvestigationRule{State: RuleReleased, Text: "The page went out at once. " + cases.TriageText(d.TriageReason)}
+	case cases.TriageDropped:
+		k := rec.DetectionCheck
+		switch {
+		case d.TriageReason == cases.TriageRuleExplained && k != nil && k.Accounted():
+			return &InvestigationRule{State: RuleDetection,
+				Text: "Watchman's receipt check explains every request, so no investigation ran."}
+		case explainedDrop(d):
+			return &InvestigationRule{State: RuleDropped,
+				Text: "A signed receipt arrived, and Watchman's receipt check explained every request. No page went out."}
+		}
+		return &InvestigationRule{State: RuleDropped, Text: "No page went out. " + cases.TriageText(d.TriageReason)}
+	}
+	return nil
+}
+
 // investigationHold shows the triage hold of the case's first page.
 func investigationHold(rec cases.CaseRecord) InvestigationHold {
 	d, ok := firstPage(rec.Deliveries)
@@ -667,7 +749,7 @@ func investigationHold(rec cases.CaseRecord) InvestigationHold {
 	case !ok:
 		return InvestigationHold{State: "none", Label: "No page is queued"}
 	case d.TriageHold == cases.TriageHeld:
-		return InvestigationHold{State: "held", Label: "Watchman held the page", Until: optionalTime(d.TriageUntil),
+		return InvestigationHold{State: "held", Label: "Watchman holds the page", Until: optionalTime(d.TriageUntil),
 			Text: "until " + clockSecond(d.TriageUntil) + " UTC"}
 	case d.TriageHold == cases.TriageReleased:
 		return InvestigationHold{State: "released", Label: "Watchman released the page", At: optionalTime(d.TriageDecidedAt),
@@ -785,11 +867,18 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 	default:
 		h.Checked, h.CheckedTone = "Watchman could not check the findings.", toneGap
 	}
-	if rec.Incident.State == cases.StateNeedsHuman {
+	d, _ := firstPage(rec.Deliveries)
+	switch {
+	case page.State == pageHeld:
+		h.State = HandoffWaiting
+	case rec.Incident.State == cases.StateNeedsHuman:
 		h.State = HandoffReady
 		if page.State == pageAccepted {
 			h.State = HandoffPaged
 		}
+	}
+	if explainedDrop(d) && needsPerson(r.Assessment) {
+		h.Differs = "The investigator's assessment differs. Watchman's receipt check explained every request, so no page went out."
 	}
 	return h
 }

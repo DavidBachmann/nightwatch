@@ -19,6 +19,7 @@ func TestSimulateFlagErrors(t *testing.T) {
 		{"unknown scenario", []string{"-scenario", "drill"}, `unknown scenario "drill"`},
 		{"unknown model", []string{"-model", "local"}, `unknown model "local"`},
 		{"no runs", []string{"-repeat", "0"}, "-repeat must be at least 1"},
+		{"negative triage deadline", []string{"-triage-deadline", "-1s"}, "-triage-deadline must not be negative"},
 		{"unknown activity prompt", []string{"-activity-prompt", "expert.v4"}, `unknown activity prompt "expert.v4"`},
 		{"stray argument", []string{"attack"}, `unexpected argument "attack"`},
 	} {

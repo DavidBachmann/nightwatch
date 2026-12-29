@@ -40,8 +40,9 @@ type evidenceStub struct {
 	signals  []client.Signal
 	auth     []string
 	// signed replaces the signed count of a request check when it is not
-	// negative.
-	signed int
+	// negative. signedNow, when set, replaces it at the time of each check.
+	signed    int
+	signedNow func() int
 	// checks holds the request refs of each request check.
 	checks [][]string
 	// checkHook runs at the start of each request check, with the number of
@@ -112,6 +113,9 @@ func newEvidenceStub(t *testing.T) *evidenceStub {
 		signed := min(jobs.Matched, len(rc.RequestRefs))
 		if e.signed >= 0 {
 			signed = e.signed
+		}
+		if e.signedNow != nil {
+			signed = e.signedNow()
 		}
 		counts := client.RequestCheckCounts{Requests: len(rc.RequestRefs), WithReceipt: len(rc.RequestRefs), Signed: signed,
 			Coverage: e.rows[i].Coverage}

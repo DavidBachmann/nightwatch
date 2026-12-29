@@ -706,6 +706,9 @@ body.page-live { height: 100vh; overflow: hidden; }
 .inv-row[data-tone="unexplained"] .inv-icon { color: var(--unexplained); }
 .inv-row[data-tone="explained"] .inv-icon { color: var(--explained); }
 .inv-source { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 14px; color: var(--gap); }
+.inv-rule { display: flex; align-items: center; gap: 8px; margin: 10px 0 0; font-size: 14px; color: var(--text-muted); }
+.inv-rule .icon { flex: none; }
+.inv-rule[data-rule="dropped"] .icon, .inv-rule[data-rule="detection"] .icon { color: var(--explained); }
 
 .inv-calls { padding-top: 12px; }
 .inv-calls:has(.inv-batches:empty) { display: none; }

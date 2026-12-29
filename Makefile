@@ -11,8 +11,10 @@ vet:
 staticcheck:
 	go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
 
+# The simulate tests wait out real triage holds, so they need more than
+# the default 10 minutes under the race detector.
 test:
-	go test -race ./...
+	go test -race -timeout 30m ./...
 
 scripts:
 	@for f in scripts/*.sh; do bash -n "$$f" || exit 1; done

@@ -903,7 +903,12 @@ func TestStuckNotifierDoesNotBlockIntake(t *testing.T) {
 		received <- struct{}{}
 		<-release
 		accept(w)
-	}, func(c *config.Config) { c.Notifier.Timeout = config.Duration(time.Minute) })
+	}, func(c *config.Config) {
+		c.Notifier.Timeout = config.Duration(time.Minute)
+		// The page goes out at once, so the delivery loop reaches the
+		// notifier without a triage hold.
+		c.Notifier.TriageDeadline = 0
+	})
 	// Cleanups run last first, so the notifier is released before its
 	// server closes.
 	t.Cleanup(func() { close(release) })

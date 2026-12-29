@@ -9,8 +9,8 @@ NW-42   Activity attributed to an approved job           RESOLVED
                              job.
         Watchman             Checked the scheduler itself: at detection, E2: of
                              859 case requests, 859 have a response receipt and
-                             859 a signed job receipt, coverage complete; a
-                             fixed rule would not page.
+                             12 a signed job receipt, coverage complete; a fixed
+                             rule would page.
         analytics-sync       E1 analytics-sync made 859 requests in the signal
                              window against a baseline of 12, from 3 regions
                              against 1 expected.
@@ -30,20 +30,26 @@ NW-42   Activity attributed to an approved job           RESOLVED
                              overlaps the window.
         Investigator         Job attempt 1 answered reported; Watchman's check:
                              verified.
+        Watchman             Case state: reported, assessment
+                             attributed_to_approved_job.
+        Watchman's rule      Rule check scheduled for 2026-12-27T03:43:30.000Z,
+                             after the investigator's attempt.
+03:44   Watchman's rule      Decided: the fixed rule found every case request
+                             accounted for, after the investigator's report.
         Watchman             Checked the scheduler itself: at decision, E9: of
                              859 case requests, 859 have a response receipt and
                              859 a signed job receipt, coverage complete; a
                              fixed rule would not page.
-        Watchman             Page 1 dropped: Explained, no page sent: the
-                             checked report and Watchman's own scheduler check
-                             agree that approved, signed work accounts for every
-                             request. Evidence: E6, E9.
+        Watchman             Page 1 dropped: Explained, no page sent: before the
+                             deadline, a later check of the fixed rule found
+                             every case request accounted for by a response
+                             receipt and a signed job receipt. Evidence: E9.
         Watchman             Case state: reported, assessment
                              attributed_to_approved_job.
-        watchman             Resolved the case: Explained by approved, signed
-                             work: every case request has a response receipt and
-                             a signed job receipt (evidence E6, E9). No page
-                             went out.
+        watchman             Resolved the case: Explained by the fixed rule
+                             before the deadline: every case request has a
+                             response receipt and a signed job receipt (evidence
+                             E9). No page went out.
 
 Assessment attributed_to_approved_job, confidence high
 Confidence Watchman sets it from the evidence, not the model. Scheduler coverage
@@ -52,21 +58,20 @@ Confidence Watchman sets it from the evidence, not the model. Scheduler coverage
 Unknown    Whether the provider advisory affects this credential.
 Decision   None. The case is resolved.
 Impact     A guidance review does not change the integration.
-Resolved   2026-12-27 03:43:20 UTC by watchman: Explained by approved, signed
-           work: every case request has a response receipt and a signed job
-           receipt (evidence E6, E9). No page went out.
-Page       Explained, no page sent: the checked report and Watchman's own
-           scheduler check agree that approved, signed work accounts for every
-           request. Evidence: E6, E9.
-Rule       At detection, a fixed rule would not page: all 859 case requests have
-           a response receipt and a signed job receipt, with complete scheduler
-           coverage.
+Resolved   2026-12-27 03:44:05 UTC by watchman: Explained by the fixed rule
+           before the deadline: every case request has a response receipt and a
+           signed job receipt (evidence E9). No page went out.
+Page       Explained, no page sent: before the deadline, a later check of the
+           fixed rule found every case request accounted for by a response
+           receipt and a signed job receipt. Evidence: E9.
+Rule       At detection, a fixed rule would page: 847 of 859 case requests have
+           no signed job receipt.
            At the decision, a fixed rule would not page: all 859 case requests
            have a response receipt and a signed job receipt, with complete
            scheduler coverage.
-           The fixed rule is Watchman's rule. It is a comparison, except in
-           rules-only mode, where it decides the page. Its check at the decision
-           waited as long as the decision did.
+           The fixed rule is Watchman's rule, and it decides the held page. The
+           investigator's report never decides it. The check at the decision is
+           the rule's last check before the page went out or was dropped.
 ATT&CK     The rule that opened this case watches for these techniques. The
            mapping describes what the rule looks for. It is not a finding about
            this case.
