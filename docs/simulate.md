@@ -6,7 +6,7 @@
 go run ./cmd/nightwatch simulate
 ```
 
-The command runs eight scenarios and takes about a minute, most of it waiting for a late receipt. It prints each case as the on-call person would see it, closes the case, and then prints a scorecard.
+The command runs eleven scenarios and takes about a minute, most of it waiting for a late receipt. It prints each case as the on-call person would see it, closes the case, and then prints a scorecard.
 
 ## What runs
 
@@ -23,7 +23,7 @@ The traffic is one minute of the live demo, three minutes in the past, so Watchm
 
 ## Checks on every run
 
-The first six scenarios open a critical case. Watchman holds its first page for triage, for the 2-minute triage deadline at most, and the investigator starts at once. Watchman drops the page only when its check accepts the model's report, the report attributes the activity to an approved job, and Watchman's own check finds a response receipt and a signed job receipt for every request of the case, by request ref. Anything else releases the page at once, with the checked finding when there is one. So every run must either page within the deadline or send no page for a checked explanation. The command checks this on every run.
+Every scenario except the two upload-worker scenarios opens a critical case. Watchman holds its first page for triage, for the 2-minute triage deadline at most, and the investigator starts at once. Watchman drops the page only when its check accepts the model's report, the report attributes the activity to an approved job, and Watchman's own check finds a response receipt and a signed job receipt for every request of the case, by request ref. Anything else releases the page at once, with the checked finding when there is one. So every run must either page within the deadline or send no page for a checked explanation. The command checks this on every run.
 
 Watchman also records what a fixed rule would have done, twice: at detection, and at the decision after the same wait as the investigator. A rule that waits gets the same receipts as the agent, so a benefit from waiting alone counts for the rule.
 
@@ -43,10 +43,15 @@ A run that fails either check is wrong, whatever its outcome.
 | `late-receipt-rules-only` | The same traffic, with Watchman in rules-only mode: its own check decides, and no Expert runs. The receipt arrives after the rule's check at detection, and 30 seconds after detection at the earliest. | No page. The rule checks again at the larger of 5 seconds and the deadline divided by 12, so every 10 seconds with the 2-minute deadline, and drops the page at the first check after the receipt. |
 | `upload-worker` | One guest read by the thumbnail worker's credential, from a region outside its baseline. The read event names its operation. The gateway attaches job 2 to the read, and signed job records say that upload 1 and upload 2 created job 1 and job 2 in the same second. | `linked_unexpected_access`, human review. The investigator calls `link_request`, then `job_activity`. Watchman's own link check finds the same job, and the page goes out with the linked finding: the cause stays unknown. |
 | `upload-worker-unlinked` | The same read after the gateway lost its record of it. No change source is connected. | `unlinked_unexpected_access`, human review. The investigator calls `link_request`, `compare_activity` over the approved interval, then `ownership_history`, which answers `source_not_configured`. The focus stays `missing_evidence`, and the page names the missing evidence, `link_missing`. |
+| `recent-deployment` | The attack, with a release of the case service 20 seconds into the minute. | `suspected_misuse`, human review. A release never accounts for a request, so the page goes out as in the attack. |
+| `missing-deployment-history` | The attack, while the deployment history does not know the case service, so `get_deployment` answers missing. | `suspected_misuse`, human review. The page goes out as in the attack. |
+| `partial-coverage` | The attack, while the scheduler has reported its approved jobs for the first 30 seconds of the minute only. | `insufficient_evidence`, human review. Unmatched requests may belong to jobs that the scheduler has not reported yet, and the page goes out with that finding. |
 
 The late receipt waits for an event in the case, not for the clock alone, so a slow run gets the same order of events as a fast one. The two late-receipt scenarios show what waiting alone buys. The rule that waits sends no page, and the agent that decided early pages approved work: a false alarm. The rule wins this scenario, and the scorecard says so.
 
 The two upload-worker scenarios open a moderate case with one read. Today Watchman's region rule opens it; a later baseline will open it from a new caller on the route. A case with exactly one read that names its operation gets the access investigation, and an access report never explains a case away, so its page always goes out. No fixed rule decides these cases, so their rule columns stay empty.
+
+The last three scenarios change one fact of the attack each. They test what the investigator does with a release, a missing deployment history and incomplete scheduler coverage. Run the attack, the control and these three with `-scenario surge`.
 
 Choose one with `-scenario` and its name. The variants of the handover experiment below run with `-scenario variants`, or one at a time by name.
 
@@ -135,7 +140,8 @@ By default a fixed script plays the investigator's model, and the output says so
 
 | Flag | Meaning |
 | --- | --- |
-| `-scenario NAME` | One scenario from the tables, `variants` for V0 to V6, C1 and C2, or `all` (default): the eight scenarios. With `-model off`, the default is the variants. |
+| `-scenario NAME` | One scenario from the tables, `surge` for the attack, the control and the three surge scenarios, `variants` for V0 to V6, C1 and C2, or `all` (default): the eleven scenarios. With `-model off`, the default is the variants. |
+| `-activity-prompt VERSION` | The surge investigator's prompt: `expert.v5` (default) names every call, and `expert.v6` lets the model choose `get_deployment` and `get_identity_history`. |
 | `-repeat N` | Run each scenario N times and print one line per run. |
 | `-json` | Print the scorecard as JSON on standard output, and the rest on standard error. |
 | `-out DIR` | Write the Markdown case file of every run to DIR: the attachment of the case-closed email, or the case view when the run did not get that far. |
@@ -149,9 +155,9 @@ The command exits with status 1 when a run does not reach its expected outcome o
 
 ## The scorecard
 
-The scorecard has one row per scenario: the runs, the expected outcome, how many runs reached it, and how often the rule-based report took over. A false alarm is a page on approved, signed work, in the control or the late-receipt scenarios. The summary line counts them over the control and late-receipt runs for Watchman with the investigator, for a fixed rule at detection and for a fixed rule after the same wait, side by side. The rules-only runs replay the late-receipt traffic, so the line counts their pages apart, as rules-only mode. A missed attack is an attack run, with or without the model, that is not flagged. The page check counts the runs that paged within the triage deadline or sent no page for a checked explanation. Then come the runs that paged, the runs in which a fixed rule would have paged at detection and after the wait, and the mean and longest time to the page or to the explanation. The last columns show the total and mean model cost from the jobs' usage.
+The scorecard has one row per scenario: the runs, the expected outcome, how many runs reached it, and how often the rule-based report took over. A false alarm is a page on approved, signed work, in the control or the late-receipt scenarios. The summary line counts them over the control and late-receipt runs for Watchman with the investigator, for a fixed rule at detection and for a fixed rule after the same wait, side by side. The rules-only runs replay the late-receipt traffic, so the line counts their pages apart, as rules-only mode. A missed attack is an attack run, with or without the model, that is not flagged. The recent-deployment and missing-deployment-history runs count as attacks too. The page check counts the runs that paged within the triage deadline or sent no page for a checked explanation. Then come the runs that paged, the runs in which a fixed rule would have paged at detection and after the wait, and the mean and longest time to the page or to the explanation. The last columns show the total and mean model cost from the jobs' usage.
 
-In the JSON, each run also has `page_check`, `paged`, `page_finding`, `explained`, `page_seconds`, `explained_seconds`, `agent`, `rule_at_detection`, `rule_at_decision` and `case_file_seconds`, the time from the resolution to the case-closed email. An access run also has `timing`, one entry per evidence call with `asked_seconds`, `answered_seconds`, `waited` and `waited_ms`, and `change_seconds`, `stopped_seconds` and `held_seconds`.
+In the JSON, each run also has `page_check`, `paged`, `page_finding`, `explained`, `page_seconds`, `explained_seconds`, `agent`, `rule_at_detection`, `rule_at_decision` and `case_file_seconds`, the time from the resolution to the case-closed email. A surge run also has `prompt_version`, `evidence_calls` (the investigator's calls), `optional_calls` (the calls the model chose, by tool), `fallback_calls`, `fallbacks` and `report_seconds`, the time from the events to the investigator's first answer. Each scenario row sums them as `evidence_calls_mean`, `optional_calls`, `fallbacks` and `report_mean_seconds`, and the text output shows them in a table per prompt version. An access run also has `timing`, one entry per evidence call with `asked_seconds`, `answered_seconds`, `waited` and `waited_ms`, and `change_seconds`, `stopped_seconds` and `held_seconds`.
 
 With the scripted model, the scorecard is the same on every run and costs nothing. CI can run it as an end-to-end test:
 

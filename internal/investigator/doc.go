@@ -10,7 +10,10 @@
 //     job deadline and a cost cap. The model must gather match_jobs,
 //     summarize_exposure and check_advisory for the signal window before
 //     submit_report, and the report must pass report.Validate. One repair
-//     round is allowed.
+//     round is allowed. Config.ActivityPrompt selects the prompt: expert.v5
+//     names every call, and expert.v6 enforces match_jobs and
+//     compare_activity first and leaves get_deployment and
+//     get_identity_history to the model.
 //   - integration-triage.v1 (the Guard) lets a smaller model make one
 //     evidence query and submit a triage.
 //   - access.v1 (the Expert) investigates one unexpected access within five
@@ -27,6 +30,8 @@
 // result for a window other than the signal window stays citable, but it is
 // never a fact, so a narrow or empty window cannot decide the case.
 //
+// Every evidence call carries its origin: the model turn, the initiator,
+// the recipe's need for the tool from toolNeeds, and the prompt version.
 // Every evidence result is filtered again through a per-tool allowlist before
 // it reaches the model. When the model fails, runs out of budget, calls or
 // time, or submits two invalid reports, the Expert gathers the missing

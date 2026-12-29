@@ -55,11 +55,12 @@ const (
 
 // Scenarios returns every scenario in the order they run.
 func Scenarios() []Scenario {
-	return []Scenario{Attack, Control, ModelOff, InvestigatorDown, LateReceipt, LateReceiptRulesOnly, UploadWorker, UploadWorkerUnlinked}
+	return []Scenario{Attack, Control, ModelOff, InvestigatorDown, LateReceipt, LateReceiptRulesOnly, UploadWorker, UploadWorkerUnlinked,
+		RecentDeployment, MissingDeploymentHistory, PartialCoverage}
 }
 
 // ScenarioNames lists the scenario names for a usage text, the
-// experiment's variants last.
+// experiment's variants and the surge variants last.
 func ScenarioNames() string {
 	var names []string
 	for _, s := range knownScenarios() {
@@ -68,10 +69,13 @@ func ScenarioNames() string {
 	return strings.Join(names, ", ")
 }
 
+// KnownScenario reports whether a run accepts the scenario.
+func KnownScenario(s Scenario) bool { return slices.Contains(knownScenarios(), s) }
+
 // knownScenarios lists every scenario that a run accepts.
 func knownScenarios() []Scenario {
 	out := Scenarios()
-	for _, s := range Variants() {
+	for _, s := range append(Variants(), SurgeScenarios()...) {
 		if !slices.Contains(out, s) {
 			out = append(out, s)
 		}
@@ -149,6 +153,9 @@ type Config struct {
 	// CostCapUSD bounds the model spend of one job. Zero means the
 	// investigator's default.
 	CostCapUSD float64
+	// ActivityPrompt is the investigator's prompt for the surge recipe,
+	// expert.v5 or expert.v6. Empty means the investigator's default.
+	ActivityPrompt string
 	// APIKey is the key of a real model provider.
 	APIKey string
 	// ModelBaseURL replaces the provider's API base URL, and ModelHTTPClient
@@ -225,6 +232,13 @@ func (c Config) withDefaults() (Config, error) {
 	}
 	if c.CostCapUSD == 0 {
 		c.CostCapUSD = investigator.DefaultCostCapUSD
+	}
+	switch c.ActivityPrompt {
+	case "":
+		c.ActivityPrompt = investigator.DefaultActivityPrompt
+	case investigator.PromptExpertV5, investigator.PromptExpertV6:
+	default:
+		return c, fmt.Errorf("unknown activity prompt %q: use %s or %s", c.ActivityPrompt, investigator.PromptExpertV5, investigator.PromptExpertV6)
 	}
 	if c.Out == nil {
 		c.Out = io.Discard
@@ -312,7 +326,20 @@ type RunResult struct {
 	ModelCalls       int      `json:"model_calls"`
 	ToolCalls        int      `json:"tool_calls"`
 	CostUSD          float64  `json:"cost_usd"`
-	Correct          bool     `json:"correct"`
+	// PromptVersion is the surge recipe's prompt of a surge run, and empty
+	// for an access run. EvidenceCalls counts the evidence rows that carry
+	// the investigator's origin, OptionalCalls those that the model chose,
+	// by tool, and FallbackCalls those of the fallback report. Fallbacks
+	// counts the jobs that ended with the fallback report. ReportSeconds
+	// runs from the moment Watchman accepted the events to the moment it
+	// recorded the investigator's first answer; zero means no answer.
+	PromptVersion string         `json:"prompt_version,omitempty"`
+	EvidenceCalls int            `json:"evidence_calls"`
+	OptionalCalls map[string]int `json:"optional_calls,omitempty"`
+	FallbackCalls int            `json:"fallback_calls"`
+	Fallbacks     int            `json:"fallbacks"`
+	ReportSeconds float64        `json:"report_seconds"`
+	Correct       bool           `json:"correct"`
 	// Error says why the run did not finish.
 	Error string `json:"error,omitempty"`
 	// Timing holds each evidence call of an access case. ChangeSeconds is
@@ -368,9 +395,22 @@ type expectation struct {
 	pageText       string
 	recommendation report.ActionType
 	focus          accessOutcome
+	// For a surge case with the scripted model: the optional calls it
+	// makes, by the need table's order. A real model's choices count in the
+	// scorecard, not in the outcome.
+	choices      []string
+	checkChoices bool
 }
 
-func expected(s Scenario, mode ModelMode) expectation {
+func expected(s Scenario, cfg Config) expectation {
+	e := expectedOutcome(s, cfg.Model)
+	if choices, ok := scriptedChoices(s, cfg.ActivityPrompt); ok && cfg.Model == Scripted {
+		e.choices, e.checkChoices = choices, true
+	}
+	return e
+}
+
+func expectedOutcome(s Scenario, mode ModelMode) expectation {
 	if v, ok := lookupVariant(s); ok {
 		o := v.outcome(mode)
 		action := report.ActionInvestigateCredentialUse
@@ -384,6 +424,10 @@ func expected(s Scenario, mode ModelMode) expectation {
 	page, noPage := watchman.OutcomePage, watchman.OutcomeNoPage
 	misuse := expectation{assessment: report.AssessmentSuspectedMisuse, state: "needs_human", page: true, finding: true,
 		ruleAtDetection: page, ruleAtDecision: page}
+	if v, ok := lookupSurgeVariant(s); ok {
+		misuse.assessment = v.assessment
+		return misuse
+	}
 	switch s {
 	case Control:
 		return expectation{assessment: report.AssessmentAttributed, state: "resolved", ruleAtDetection: noPage, ruleAtDecision: noPage}
@@ -429,6 +473,9 @@ func (e expectation) String() string {
 	if f := e.focus; f.focus != "" {
 		s += fmt.Sprintf(", focus %s for %d minutes", f.focus, f.reviewMinutes)
 	}
+	if len(e.choices) > 0 {
+		s += ", optional " + strings.Join(e.choices, "+")
+	}
 	return s
 }
 
@@ -438,7 +485,7 @@ func (e expectation) met(r RunResult) bool {
 		r.RuleAtDetection == e.ruleAtDetection && r.RuleAtDecision == e.ruleAtDecision &&
 		r.LinkCheck == e.linkCheck && strings.Contains(r.PageText, e.pageText)
 	if e.focus.focus == "" {
-		return ok && slices.Equal(r.AccessCalls, e.calls)
+		return ok && slices.Equal(r.AccessCalls, e.calls) && (!e.checkChoices || slices.Equal(r.optionalTools(), e.choices))
 	}
 	f := e.focus
 	return ok && !r.firstHistoryWaited() && (!e.checkCalls || slices.Equal(r.AccessCalls, e.calls)) && r.Recommendation == string(e.recommendation) &&
@@ -492,12 +539,24 @@ func Run(ctx context.Context, cfg Config) (Scorecard, error) {
 // runOnce runs one scenario on a fresh installation.
 func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario, n int) (res RunResult) {
 	res = RunResult{Scenario: s, Run: n}
-	defer func() { res.Correct = expected(s, cfg.Model).met(res) }()
+	defer func() { res.Correct = expected(s, cfg).met(res) }()
 
+	// A minute that ended well before Watchman's lateness allowance, so its
+	// window closes at once. A surge variant's release falls inside it, so
+	// the fixtures need it before the stack starts.
+	res.minute = time.Now().UTC().Add(-3 * time.Minute).Truncate(time.Minute)
+	surge, _ := lookupSurgeVariant(s)
 	opts := stackOptions{costCap: cfg.CostCapUSD, deadline: scriptedDeadline, log: cfg.Log.With("scenario", string(s), "run", n),
-		investigatorDown: s == InvestigatorDown, rulesOnly: s == LateReceiptRulesOnly}
+		investigatorDown: s == InvestigatorDown, rulesOnly: s == LateReceiptRulesOnly,
+		activityPrompt: cfg.ActivityPrompt, noDeployments: surge.noDeployments}
+	if surge.releaseAt > 0 {
+		opts.release = res.minute.Add(surge.releaseAt)
+	}
 	variant, access := lookupVariant(s)
 	res.Variant = variant.id
+	if !access {
+		res.PromptVersion = cfg.ActivityPrompt
+	}
 	opts.workerRegions, opts.changes = variant.evidenceRegions, variant.history
 	opts.historyWait = cfg.historyWait
 	timeout := scriptedTimeout
@@ -515,7 +574,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		}
 		opts.deadline, timeout = realDeadline, realTimeout
 	default:
-		opts.provider = scripted{}
+		opts.provider = scripted{activityPrompt: cfg.ActivityPrompt}
 		opts.models = standInModels(scriptedModelID)
 	}
 	if lateReceipt(s) {
@@ -539,10 +598,10 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		}
 	}()
 
-	// A minute that ended well before Watchman's lateness allowance, so its
-	// window closes at once.
-	res.minute = time.Now().UTC().Add(-3 * time.Minute).Truncate(time.Minute)
 	t := newTraffic(res.minute)
+	if surge.coverageThrough > 0 {
+		t.coverageThrough = res.minute.Add(surge.coverageThrough)
+	}
 	var held heldChanges
 	send := func() error { return st.send(ctx, t, s == Control) }
 	if access {
@@ -575,7 +634,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		if access {
 			return accessFinished(v)
 		}
-		return finished(v, expected(s, cfg.Model))
+		return finished(v, expected(s, cfg))
 	})
 	if err != nil {
 		res.Error = err.Error()
@@ -589,6 +648,11 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	res.fill(v, st.gateway.emails())
 	if access {
 		res.fillAccess(v)
+	}
+	if res.CaseID != "" {
+		if err := res.fillCalls(ctx, st); err != nil && res.Error == "" {
+			res.Error = err.Error()
+		}
 	}
 	// Watchman resolves an explained case itself and sends no email, so
 	// there is nothing left to close.
@@ -639,7 +703,16 @@ func (r *RunResult) fill(v watchman.CaseView, emails []email) {
 		}
 	}
 	for _, j := range v.Jobs {
-		if j.Result != nil && j.Result.Usage != nil {
+		if j.Result == nil {
+			continue
+		}
+		if r.ReportSeconds == 0 {
+			r.ReportSeconds = seconds(j.Result.ReceivedAt.Sub(r.trafficIn))
+		}
+		if slices.ContainsFunc(j.Result.Trace, func(t watchman.TraceView) bool { return t.Kind == investigator.TraceFallback }) {
+			r.Fallbacks++
+		}
+		if j.Result.Usage != nil {
 			r.ModelCalls += j.Result.Usage.ModelCalls
 			r.ToolCalls += j.Result.Usage.ToolCalls
 			r.CostUSD += j.Result.Usage.CostUSD

@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
@@ -44,7 +43,9 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 		fmt.Fprint(stderr, simulateUsage)
 		fs.PrintDefaults()
 	}
-	scenario := fs.String("scenario", "all", simulate.ScenarioNames()+", variants or all")
+	scenario := fs.String("scenario", "all", simulate.ScenarioNames()+", surge, variants or all")
+	activityPrompt := fs.String("activity-prompt", investigator.DefaultActivityPrompt,
+		"the investigator's prompt for a surge: "+investigator.PromptExpertV5+" or "+investigator.PromptExpertV6)
 	modelMode := fs.String("model", string(simulate.Scripted), "who plays the investigator's model: scripted, off, openrouter or anthropic")
 	expert := fs.String("expert-model", "", "expert model ID for a real provider (default from -investigator-config)")
 	guard := fs.String("guard-model", "", "guard model ID for a real provider (default from -investigator-config)")
@@ -66,15 +67,22 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 		return errors.New("simulate: -repeat must be at least 1")
 	}
 
-	cfg := simulate.Config{Model: simulate.ModelMode(*modelMode), Repeat: *repeat, OutDir: *outDir}
+	cfg := simulate.Config{Model: simulate.ModelMode(*modelMode), Repeat: *repeat, OutDir: *outDir, ActivityPrompt: *activityPrompt}
+	switch *activityPrompt {
+	case investigator.PromptExpertV5, investigator.PromptExpertV6:
+	default:
+		return fmt.Errorf("simulate: unknown activity prompt %q: use %s or %s", *activityPrompt, investigator.PromptExpertV5, investigator.PromptExpertV6)
+	}
 	switch {
 	case *scenario == "all":
 	case *scenario == "variants":
 		cfg.Scenarios = simulate.Variants()
-	case slices.Contains(simulate.Scenarios(), simulate.Scenario(*scenario)) || slices.Contains(simulate.Variants(), simulate.Scenario(*scenario)):
+	case *scenario == "surge":
+		cfg.Scenarios = simulate.SurgeScenarios()
+	case simulate.KnownScenario(simulate.Scenario(*scenario)):
 		cfg.Scenarios = []simulate.Scenario{simulate.Scenario(*scenario)}
 	default:
-		return fmt.Errorf("simulate: unknown scenario %q: use %s, variants or all", *scenario, simulate.ScenarioNames())
+		return fmt.Errorf("simulate: unknown scenario %q: use %s, surge, variants or all", *scenario, simulate.ScenarioNames())
 	}
 	switch cfg.Model {
 	case simulate.Scripted, simulate.Off:

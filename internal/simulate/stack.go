@@ -128,6 +128,13 @@ type stackOptions struct {
 	changes bool
 	// historyWait is the evidence service's history wait.
 	historyWait time.Duration
+	// activityPrompt is the investigator's prompt for the surge recipe.
+	activityPrompt string
+	// release adds a release of the case service at this time to the
+	// deployment history, and noDeployments leaves the case service out of
+	// it.
+	release       time.Time
+	noDeployments bool
 }
 
 // stack is one installation on loopback: the evidence service, Watchman,
@@ -196,7 +203,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 	wakePublic := base64.StdEncoding.EncodeToString(sec.wakeKey.Public().(ed25519.PublicKey))
 
 	fixtures := filepath.Join(dir, "fixtures")
-	if err := writeFixtures(fixtures); err != nil {
+	if err := writeFixtures(fixtures, deploymentsFixture(o)); err != nil {
 		return nil, err
 	}
 	evidenceCfg := evidence.Config{
@@ -271,6 +278,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		EvidenceBaseURL: st.evidenceURL,
 		WakeSigning:     investigator.WakeSigning{KeyID: wakeKeyID, PublicKey: wakePublic},
 		Model:           o.models,
+		ActivityPrompt:  o.activityPrompt,
 		CostCapUSD:      o.costCap,
 		StateDir:        filepath.Join(dir, "investigator"),
 	}
@@ -547,16 +555,16 @@ func (st *stack) stop() error {
 }
 
 // writeFixtures writes the identity and deployment history that the
-// evidence service loads. They match fixtures/evidence in the repository:
-// a 183-day-old credential with unchanged scopes, and no release in the
-// last three days.
-func writeFixtures(dir string) error {
+// evidence service loads. By default they match fixtures/evidence in the
+// repository: a 183-day-old credential with unchanged scopes, and no release
+// in the last three days.
+func writeFixtures(dir, deployments string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create the fixtures directory: %w", err)
 	}
 	for name, content := range map[string]string{
 		"identities.json":  identitiesFixture,
-		"deployments.json": deploymentsFixture,
+		"deployments.json": deployments,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o600); err != nil {
 			return fmt.Errorf("write %s: %w", name, err)
@@ -579,7 +587,50 @@ const identitiesFixture = `{
 }
 `
 
-const deploymentsFixture = `{
+// deploymentsFixture returns the deployment history of a run: the
+// repository's, with the run's extra release, or one that names only
+// another service.
+func deploymentsFixture(o stackOptions) string {
+	switch {
+	case o.noDeployments:
+		return otherServiceDeployments
+	case !o.release.IsZero():
+		var doc struct {
+			Services []struct {
+				Service  string              `json:"service"`
+				Releases []map[string]string `json:"releases"`
+			} `json:"services"`
+		}
+		// The constant parses: TestFixturesMatchTheRepository decodes it.
+		_ = json.Unmarshal([]byte(repositoryDeployments), &doc)
+		doc.Services[0].Releases = append(doc.Services[0].Releases, map[string]string{
+			"release_ref":  "analytics-r43",
+			"deployed_at":  o.release.UTC().Format(time.RFC3339),
+			"image_digest": "sha256:2c4e6a8b0d1f3a5c7e9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f1a3c",
+		})
+		b, _ := json.Marshal(doc)
+		return string(b)
+	}
+	return repositoryDeployments
+}
+
+const otherServiceDeployments = `{
+  "services": [
+    {
+      "service": "billing",
+      "releases": [
+        {
+          "release_ref": "billing-r7",
+          "deployed_at": "-48h",
+          "image_digest": "sha256:7e9a1c3e5b7d9f1a3c5e7a9b1d3f5a7c9e1b3d5f7a9c1e3b5d7f9a1c3e5b7d9f"
+        }
+      ]
+    }
+  ]
+}
+`
+
+const repositoryDeployments = `{
   "services": [
     {
       "service": "analytics",

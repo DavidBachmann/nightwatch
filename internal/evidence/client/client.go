@@ -144,10 +144,32 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("evidence service answered HTTP %d", e.StatusCode)
 }
 
+// Origin says which step of an investigator job asked for an evidence call.
+type Origin struct {
+	// Turn is the model turn that asked for the call, from 1. It is 0 for a
+	// call that the model did not ask for.
+	Turn int `json:"turn"`
+	// Initiator is "model", or "fallback" for the deterministic report.
+	Initiator string `json:"initiator"`
+	// Need is "required" when the recipe enforces the tool, "prescribed" when
+	// the prompt names the call but nothing enforces it, and "optional" when
+	// the model chose it.
+	Need string `json:"need"`
+	// Prompt is the prompt version of the job, such as "expert.v6".
+	Prompt string `json:"prompt"`
+}
+
 // Tool calls one tool for a case. It returns the envelope whenever the
 // service sends one, whatever the HTTP status, because a denied or invalid
 // call is still an answer. An error means no envelope arrived.
 func (c *Client) Tool(ctx context.Context, name, caseID string, args json.RawMessage) (Envelope, error) {
+	return c.ToolWithOrigin(ctx, name, caseID, args, nil)
+}
+
+// ToolWithOrigin is Tool with the step of the job that asked for the call.
+// The evidence service keeps the origin on the evidence row, and refuses
+// the call when the origin breaks its rules. A nil origin sends none.
+func (c *Client) ToolWithOrigin(ctx context.Context, name, caseID string, args json.RawMessage, origin *Origin) (Envelope, error) {
 	if !toolNamePattern.MatchString(name) {
 		return Envelope{}, errors.New("evidence client: tool name must be 1 to 64 lowercase letters or '_'")
 	}
@@ -160,7 +182,8 @@ func (c *Client) Tool(ctx context.Context, name, caseID string, args json.RawMes
 	body, err := json.Marshal(struct {
 		CaseID string          `json:"case_id"`
 		Args   json.RawMessage `json:"args"`
-	}{caseID, args})
+		Origin *Origin         `json:"origin,omitempty"`
+	}{caseID, args, origin})
 	if err != nil {
 		return Envelope{}, fmt.Errorf("evidence client: encode %s args: %w", name, err)
 	}
@@ -312,7 +335,7 @@ func (c *Client) CheckLink(ctx context.Context, caseID string, lc LinkCheck) (Li
 
 // OperatorEvidence is one evidence row as Watchman sees it: the strict
 // projection that the investigator got and the operator projection beside
-// it.
+// it. Origin is nil for a signal row and for a call that carried no origin.
 type OperatorEvidence struct {
 	CaseID      string          `json:"case_id"`
 	EvidenceID  string          `json:"evidence_id"`
@@ -325,6 +348,7 @@ type OperatorEvidence struct {
 	Gaps        []Gap           `json:"gaps"`
 	CollectedAt time.Time       `json:"collected_at"`
 	GrantJTI    string          `json:"grant_jti"`
+	Origin      *Origin         `json:"origin,omitempty"`
 	Request     json.RawMessage `json:"request"`
 	Strict      json.RawMessage `json:"strict"`
 	Operator    json.RawMessage `json:"operator"`

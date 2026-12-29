@@ -19,6 +19,7 @@ func TestSimulateFlagErrors(t *testing.T) {
 		{"unknown scenario", []string{"-scenario", "drill"}, `unknown scenario "drill"`},
 		{"unknown model", []string{"-model", "local"}, `unknown model "local"`},
 		{"no runs", []string{"-repeat", "0"}, "-repeat must be at least 1"},
+		{"unknown activity prompt", []string{"-activity-prompt", "expert.v4"}, `unknown activity prompt "expert.v4"`},
 		{"stray argument", []string{"attack"}, `unexpected argument "attack"`},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -68,7 +69,7 @@ func TestSimulateRealModelChecks(t *testing.T) {
 		if strings.Contains(stderr.String()+stdout.String(), "test-key") {
 			t.Errorf("%s: output shows the API key", tt.name)
 		}
-		if tt.answer == "no\n" && !strings.Contains(stderr.String(), "costs money: up to $0.50 for each of 10 jobs") {
+		if tt.answer == "no\n" && !strings.Contains(stderr.String(), "costs money: up to $0.50 for each of 16 jobs") {
 			t.Errorf("%s: notice = %q", tt.name, stderr.String())
 		}
 	}

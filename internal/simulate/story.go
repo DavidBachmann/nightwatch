@@ -26,6 +26,9 @@ func scenarioTitle(s Scenario) string {
 		}
 		return v.title
 	}
+	if v, ok := lookupSurgeVariant(s); ok {
+		return v.title
+	}
 	switch s {
 	case Control:
 		return "the same crawl as an approved backfill"
@@ -242,6 +245,16 @@ func writeTraffic(w io.Writer, cfg Config, r RunResult) {
 		fmt.Fprintf(w, "  backfill   a signed receipt approves all %d crawl requests, after the fixed rule's check at detection\n"+
 			"             and %s after detection at the earliest\n", crawl, cmp.Or(cfg.lateDelay, lateReceiptDelay))
 	}
+	if v, ok := lookupSurgeVariant(r.Scenario); ok {
+		switch {
+		case v.releaseAt > 0:
+			fmt.Fprintf(w, "  release    a release of the %s service went out %s into the minute\n", service, v.releaseAt)
+		case v.noDeployments:
+			fmt.Fprintf(w, "  releases   the deployment history does not know the %s service\n", service)
+		case v.coverageThrough > 0:
+			fmt.Fprintf(w, "  scheduler  the sync receipt covers only the first %s of the minute\n", v.coverageThrough)
+		}
+	}
 	fmt.Fprintf(w, "  advisory   a fictional provider notice overlaps the minute\n\n")
 }
 
@@ -300,6 +313,9 @@ func reportLines(cfg Config, r RunResult, verification string) []string {
 	}
 	field("Recommendation", string(rep.RecommendedAction.Type))
 	field("Usage", fmt.Sprintf("%s, %s, $%.4f", plural(r.ModelCalls, "model call"), plural(r.ToolCalls, "tool call"), r.CostUSD))
+	if r.PromptVersion != "" {
+		field("Choices", fmt.Sprintf("prompt %s, optional calls: %s", r.PromptVersion, optionalText(r.OptionalCalls)))
+	}
 	return lines
 }
 
@@ -327,9 +343,9 @@ func writeRunLine(w io.Writer, r RunResult) {
 	if r.Explained {
 		timing = fmt.Sprintf("explained %5.1fs", r.ExplainedSeconds)
 	}
-	fmt.Fprintf(w, "%-23s run %-3d %-27s %-13s %-10s %s  rule %-7s/%-7s  case file %5.2fs  $%.4f  %s\n",
+	fmt.Fprintf(w, "%-26s run %-3d %-27s %-13s %-10s %s  rule %-7s/%-7s  case file %5.2fs  $%.4f  calls %2d, optional %s  %s\n",
 		r.Scenario, r.Run, r.Assessment, r.State, writer, timing, r.RuleAtDetection, r.RuleAtDecision, r.CaseFileSeconds,
-		r.CostUSD, outcome)
+		r.CostUSD, r.EvidenceCalls, optionalText(r.OptionalCalls), outcome)
 }
 
 // wrap breaks text into lines of at most width runes at spaces.

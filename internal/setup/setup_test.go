@@ -74,17 +74,18 @@ func TestFullRunThenNoOp(t *testing.T) {
 		"fly secrets import nightwatch-watchman NIGHTWATCH_SPRITES_TOKEN",
 		"fly tokens create org personal",
 		`api create fly connection policy={"sprite_labels":["nightwatch-investigator"]} destinations=[{"host":"nightwatch-evidence.internal","ports":[8080]}]`,
-		// The Sprites install before the apps deploy, so a new Watchman
+		// The evidence service deploys before the Sprites and Watchman, so
+		// it never refuses the fields that a new investigator or Watchman
+		// sends.
+		"fly deploy --build-only --app nightwatch-watchman",
+		"fly deploy --app nightwatch-evidence --image registry.fly.io/nightwatch-watchman:nightwatch-",
+		// The Sprites install before Watchman deploys, so a new Watchman
 		// never talks to an old notifier.
 		"sprites push nightwatch-investigator nightwatch",
 		"sprites push nightwatch-investigator investigator.json",
 		"sprites service nightwatch-investigator /home/sprite/nightwatch/current/nightwatch investigator -config /home/sprite/nightwatch/current/investigator.json",
 		"sprites push nightwatch-notifier notifier.json",
 		"sprites service nightwatch-notifier /home/sprite/nightwatch/current/nightwatch notifier -config /home/sprite/nightwatch/current/notifier.json",
-		"fly deploy --build-only --app nightwatch-watchman",
-		// The evidence service deploys before Watchman, so it never
-		// refuses the signal fields that a new Watchman sends.
-		"fly deploy --app nightwatch-evidence --image registry.fly.io/nightwatch-watchman:nightwatch-",
 		"fly deploy --app nightwatch-watchman --image registry.fly.io/nightwatch-watchman:nightwatch-",
 		"fly deploy --app nightwatch-demo --image registry.fly.io/nightwatch-watchman:nightwatch-",
 		"fly deploy --app nightwatch-demo-sync --image registry.fly.io/nightwatch-watchman:nightwatch-",

@@ -74,12 +74,13 @@ These flags have no question:
 7. **Watchman's Sprites token.** It mints a token with only the `proxy` action (and `start` if you pass it), only on the two Sprites, and only for service port 8080. It stores the token as the Watchman secret `NIGHTWATCH_SPRITES_TOKEN`.
 8. **Fly private network connection.** See the next section.
 9. **Configs.** It renders `deploy/generated/*.json` from the examples, with your values in place. They hold no secrets, and setup makes sure that everyone may read them.
-10. **Deploys.** It builds the image once and deploys it to each app with `fly deploy --app <prefix>-<role> --ha=false`. Each app must run exactly one Machine.
-11. **Sprite services.** It copies the Linux binary and the role's config into a new release directory on each Sprite, switches one symlink to it, and registers the Sprite's `http` service on port 8080. It keeps the three newest releases.
-12. **Connectors.** See below.
-13. **Doctor.** See below.
-14. **Test email.** It prints the exact sender and recipient and asks before it sends. Watchman queues one test page through its normal outbox, and setup waits for Resend's delivery receipt. The test page has a fixed text, opens no case and wakes no investigator.
-15. **Next steps.** It prints how to open the case page, how to use the CLI, and how to run the demo.
+10. **Evidence service.** It builds the image once and deploys it to the evidence app with `fly deploy --app <prefix>-evidence --ha=false`. The evidence service goes first because it refuses fields that it does not know. An older evidence service would refuse what a new investigator or Watchman sends.
+11. **Sprite services.** It copies the Linux binary and the role's config into a new release directory on each Sprite, switches one symlink to it, and registers the Sprite's `http` service on port 8080. It keeps the three newest releases. The Sprites update before Watchman, because a new Watchman can expect fields from the notifier.
+12. **Other deploys.** It deploys the same image to Watchman and the demo apps. Each app must run exactly one Machine.
+13. **Connectors.** See below.
+14. **Doctor.** See below.
+15. **Test email.** It prints the exact sender and recipient and asks before it sends. Watchman queues one test page through its normal outbox, and setup waits for Resend's delivery receipt. The test page has a fixed text, opens no case and wakes no investigator.
+16. **Next steps.** It prints how to open the case page, how to use the CLI, and how to run the demo.
 
 Setup remembers what it did in `deploy/generated/`: the configs, the public wake key in `wake-key.env`, the private network connection in `fly-connection.id` (its ID on the first line, its destination host on the second), and the answers, the fingerprints of the deploys and the egress rules that it wrote in `setup-state.json`. None of these files holds a secret. Git ignores the directory.
 
@@ -148,6 +149,8 @@ Each config starts from your `deploy/<role>.json`, or else from the example. Git
 | `/etc/nightwatch/fixtures/evidence` | Evidence `fixtures_dir`, only with the demo. Without the demo, setup removes the key. |
 | Your sender and alert address | Notifier `resend.from` and `resend.to` |
 | Your models and their OpenRouter prices | Investigator `model.expert_model`, `model.guard_model` and `model.prices` |
+
+Every other key stays as your copy or the example has it. For example, the investigator's `activity_prompt` selects the prompt for a surge investigation: `expert.v5`, the default, or `expert.v6`, which lets the model choose some of its evidence calls. See [the design notes](design.md#security-recipe).
 
 ## Send a test page later
 
@@ -358,7 +361,7 @@ Setup asks nothing about this check. The `watch_health` section of `deploy/watch
 
 A watch that you enabled before this version has no record of which recipients its test page reached, so after the upgrade it does not page. Before the cutover, run `nightwatch watch list` with the new CLI against the running Watchman. It lists the enabled watches without recorded recipients, and it counts the commands that recover them: two per watch.
 
-The notifier must update before Watchman, because a new Watchman cannot enable a watch through an older notifier. `nightwatch setup` installs both Sprites before it deploys the apps, so it keeps this order for you. After the cutover, each listed watch shows a delivery warning, and Watchman sends one notice. Send a new test page and enable each watch again:
+The notifier must update before Watchman, because a new Watchman cannot enable a watch through an older notifier. `nightwatch setup` installs both Sprites before it deploys Watchman, so it keeps this order for you. After the cutover, each listed watch shows a delivery warning, and Watchman sends one notice. Send a new test page and enable each watch again:
 
 ```sh
 nightwatch watch test W-1

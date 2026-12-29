@@ -27,7 +27,7 @@ import (
 // check depends on how fast the run is.
 func TestRun(t *testing.T) {
 	if testing.Short() {
-		t.Skip("starts the whole system sixteen times")
+		t.Skip("starts the whole system 22 times")
 	}
 	var out bytes.Buffer
 	dir := t.TempDir()
@@ -36,9 +36,9 @@ func TestRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("sixteen runs took %s", time.Since(start).Round(time.Millisecond))
-	if len(sc.Runs) != 16 {
-		t.Fatalf("runs = %d, want 16", len(sc.Runs))
+	t.Logf("22 runs took %s", time.Since(start).Round(time.Millisecond))
+	if len(sc.Runs) != 22 {
+		t.Fatalf("runs = %d, want 22", len(sc.Runs))
 	}
 
 	for _, r := range sc.Runs {
@@ -98,6 +98,32 @@ func TestRun(t *testing.T) {
 				if !slices.Equal(r.AccessCalls, []string{"link_request", "compare_activity", "ownership_history"}) || r.LinkCheck != "" ||
 					!slices.Equal(r.MissingEvidence, []string{"link_missing"}) || !strings.Contains(r.PageText, "Missing evidence: link_missing") {
 					t.Errorf("unlinked upload worker: calls %v, link check %q, missing %v, page %q", r.AccessCalls, r.LinkCheck, r.MissingEvidence, r.PageText)
+				}
+			case RecentDeployment, MissingDeploymentHistory:
+				checkOutcome(t, r, RunResult{Assessment: "suspected_misuse", State: "needs_human", Source: "model",
+					Recommendation: "review_suspension_and_rotation", Matched: 12, Unmatched: 847, Coverage: "complete"})
+			case PartialCoverage:
+				checkOutcome(t, r, RunResult{Assessment: "insufficient_evidence", State: "needs_human", Source: "model",
+					Recommendation: "preserve_evidence_and_escalate", Matched: 12, Unmatched: 847, Coverage: "partial"})
+			}
+			// expert.v5 names every call, so its model chooses none.
+			switch {
+			case accessScenario(r.Scenario):
+			case r.Scenario == InvestigatorDown || r.Scenario == LateReceiptRulesOnly:
+				if r.EvidenceCalls != 0 || r.ReportSeconds != 0 {
+					t.Errorf("calls %d, report after %.3fs; want neither without an investigator", r.EvidenceCalls, r.ReportSeconds)
+				}
+			case r.Scenario == ModelOff:
+				if r.EvidenceCalls != 3 || r.FallbackCalls != 3 || r.Fallbacks != 1 || len(r.OptionalCalls) != 0 {
+					t.Errorf("model off: calls %d, fallback calls %d, fallbacks %d, optional %v; want the fallback's 3 calls",
+						r.EvidenceCalls, r.FallbackCalls, r.Fallbacks, r.OptionalCalls)
+				}
+			default:
+				if r.PromptVersion != "expert.v5" || r.EvidenceCalls != 6 || r.FallbackCalls != 0 || r.Fallbacks != 0 ||
+					len(r.OptionalCalls) != 0 || r.ReportSeconds <= 0 {
+					t.Errorf("prompt %s: calls %d, fallback calls %d, fallbacks %d, optional %v, report after %.3fs; "+
+						"want expert.v5 with its 6 calls and no choice", r.PromptVersion, r.EvidenceCalls, r.FallbackCalls,
+						r.Fallbacks, r.OptionalCalls, r.ReportSeconds)
 				}
 			}
 			if r.Scenario == LateReceiptRulesOnly && (r.Paged || !r.explainedAt.After(r.lateAt) || r.RuleAtDetection != "page" ||
@@ -160,7 +186,7 @@ func TestRun(t *testing.T) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		t.Fatalf("scorecard JSON does not parse: %v", err)
 	}
-	if parsed.Model != "scripted" || len(parsed.Scenarios) != 8 || len(parsed.Runs) != 16 {
+	if parsed.Model != "scripted" || len(parsed.Scenarios) != 11 || len(parsed.Runs) != 22 {
 		t.Errorf("scorecard JSON = model %q, %d scenarios, %d runs", parsed.Model, len(parsed.Scenarios), len(parsed.Runs))
 	}
 	if s := parsed.Scenarios[1]; s.Scenario != "control" || s.FalseAlarms == nil || *s.FalseAlarms != 0 {
@@ -175,16 +201,16 @@ func TestRun(t *testing.T) {
 	if err := sc.WriteTable(&table); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(table.String(), "no language model ran") || strings.Count(table.String(), "2 (100%)") != 8 {
+	if !strings.Contains(table.String(), "no language model ran") || strings.Count(table.String(), "2 (100%)") != 11 {
 		t.Errorf("table:\n%s", table.String())
 	}
-	if got := strings.Count(out.String(), " correct\n"); got != 16 {
-		t.Errorf("run lines say correct %d times, want 16:\n%s", got, out.String())
+	if got := strings.Count(out.String(), " correct\n"); got != 22 {
+		t.Errorf("run lines say correct %d times, want 22:\n%s", got, out.String())
 	}
 
 	files, err := filepath.Glob(filepath.Join(dir, "NW-42-*-run*.md"))
-	if err != nil || len(files) != 16 {
-		t.Fatalf("case files = %v, %v; want 16", files, err)
+	if err != nil || len(files) != 22 {
+		t.Fatalf("case files = %v, %v; want 22", files, err)
 	}
 	b, err := os.ReadFile(filepath.Join(dir, "NW-42-control-run1.md"))
 	if err != nil || !bytes.HasPrefix(b, []byte("# NW-42 Activity attributed to an approved job")) {
@@ -389,6 +415,7 @@ func TestConfigChecks(t *testing.T) {
 		{"real model without a guard", Config{Model: Anthropic, APIKey: "k", ExpertModel: "a", Prices: priced}, "needs an expert and a guard model"},
 		{"unpriced model", Config{Model: OpenRouter, APIKey: "k", ExpertModel: "a", GuardModel: "c", Prices: priced}, `no pinned price for model "c"`},
 		{"off model on the crawl", Config{Model: Off, Scenarios: []Scenario{Attack}}, "runs only the access scenarios"},
+		{"unknown activity prompt", Config{ActivityPrompt: "expert.v4"}, `unknown activity prompt "expert.v4"`},
 	} {
 		_, err := Run(context.Background(), tt.cfg)
 		if err == nil || !strings.Contains(err.Error(), tt.want) {
@@ -511,7 +538,7 @@ func TestGatewayAnswersLikeResend(t *testing.T) {
 }
 
 func TestFixturesMatchTheRepository(t *testing.T) {
-	for name, content := range map[string]string{"identities.json": identitiesFixture, "deployments.json": deploymentsFixture} {
+	for name, content := range map[string]string{"identities.json": identitiesFixture, "deployments.json": repositoryDeployments} {
 		repo, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "evidence", name))
 		if err != nil {
 			t.Fatal(err)

@@ -62,7 +62,7 @@ type gatheredEvidence struct {
 }
 
 func (s *service) newJobRun(job Job) *jobRun {
-	rec, modelID := activityRecipe(), s.cfg.Model.ExpertModel
+	rec, modelID := activityRecipe(s.cfg.ActivityPrompt), s.cfg.Model.ExpertModel
 	switch {
 	case job.Role == RoleGuard:
 		rec, modelID = triageRecipe(), s.cfg.Model.GuardModel
@@ -128,8 +128,8 @@ type fetched struct {
 
 // fetch calls one evidence tool. It changes no job state, so calls of one
 // turn can run at once.
-func (j *jobRun) fetch(ctx context.Context, tool string, args json.RawMessage) fetched {
-	env, err := j.evidence.Tool(ctx, tool, j.job.CaseID, args)
+func (j *jobRun) fetch(ctx context.Context, tool string, args json.RawMessage, origin client.Origin) fetched {
+	env, err := j.evidence.ToolWithOrigin(ctx, tool, j.job.CaseID, args, &origin)
 	if err != nil {
 		j.s.log.Warn("evidence call failed", "job_id", j.job.JobID, "case_id", j.job.CaseID, "tool", tool, "err", err)
 	}
@@ -141,6 +141,7 @@ type pendingCall struct {
 	callID string
 	tool   string
 	args   json.RawMessage
+	origin client.Origin
 }
 
 // fetchAll runs the calls at once, at most maxConcurrentTools at a time, and
@@ -153,7 +154,7 @@ func (j *jobRun) fetchAll(ctx context.Context, calls []pendingCall) []fetched {
 		wg.Go(func() {
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			out[i] = j.fetch(ctx, c.tool, c.args)
+			out[i] = j.fetch(ctx, c.tool, c.args, c.origin)
 		})
 	}
 	wg.Wait()
@@ -248,6 +249,17 @@ func (j *jobRun) answeredForSignal(tool string) bool {
 		}
 	}
 	return false
+}
+
+// openingAnswered reports whether every opening tool of the recipe has
+// answered for the signal window. A recipe without an opening is open.
+func (j *jobRun) openingAnswered() bool {
+	for _, tool := range j.recipe.opening {
+		if !j.answeredForSignal(tool) {
+			return false
+		}
+	}
+	return true
 }
 
 // missingRequired lists the recipe's required tools that have not answered

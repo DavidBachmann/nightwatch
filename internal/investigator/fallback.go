@@ -22,7 +22,7 @@ func (j *jobRun) fallbackReport(ctx context.Context, reason string) Result {
 	var calls []pendingCall
 	for _, tool := range report.RequiredTools() {
 		if !j.answeredForSignal(tool) {
-			calls = append(calls, pendingCall{tool: tool, args: window})
+			calls = append(calls, pendingCall{tool: tool, args: window, origin: j.fallbackOrigin()})
 		}
 	}
 	if len(calls) > 0 && ctx.Err() == nil {
@@ -65,7 +65,7 @@ func (j *jobRun) fallbackAccessReport(ctx context.Context, reason string) Result
 		}
 	}
 	if !j.answeredForSignal(toolLinkRequest) {
-		gather([]pendingCall{{tool: toolLinkRequest, args: window}})
+		gather([]pendingCall{{tool: toolLinkRequest, args: window, origin: j.fallbackOrigin()}})
 	}
 	if f := j.accessFacts(); f.FullyLinked() {
 		var calls []pendingCall
@@ -73,14 +73,14 @@ func (j *jobRun) fallbackAccessReport(ctx context.Context, reason string) Result
 			if _, ok := f.Jobs[ref]; !ok {
 				// Errors are impossible: jobRefArgs has one string.
 				args, _ := json.Marshal(jobRefArgs{JobRef: ref})
-				calls = append(calls, pendingCall{tool: toolJobActivity, args: args})
+				calls = append(calls, pendingCall{tool: toolJobActivity, args: args, origin: j.fallbackOrigin()})
 			}
 		}
 		gather(calls)
 	}
 	// job_activity may have found that the link changed.
 	if !j.accessFacts().FullyLinked() && !j.answeredForSignal(toolCompareActivity) {
-		gather([]pendingCall{{tool: toolCompareActivity, args: window}})
+		gather([]pendingCall{{tool: toolCompareActivity, args: window, origin: j.fallbackOrigin()}})
 	}
 	if len(j.gathered) == 0 {
 		j.s.log.Error("job failed: the evidence service did not answer", "job_id", j.job.JobID, "case_id", j.job.CaseID)

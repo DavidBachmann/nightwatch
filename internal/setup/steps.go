@@ -62,12 +62,17 @@ func (r *run) buildSteps() []*step {
 		steps = append(steps, r.egressStep(sp))
 	}
 	steps = append(steps, r.spritesTokenStep(), r.connectionStep(), r.configsStep())
-	// The Sprites update first: a new Watchman can expect fields from the
+	// The evidence service updates first: it accepts what an older
+	// investigator or Watchman sends, and an older evidence service refuses
+	// the origin that a new investigator sends with each tool call. The
+	// Sprites update next: a new Watchman can expect fields from the
 	// notifier, and an old Watchman ignores what a new notifier adds.
+	roles := deployRoles(r.demo)
+	steps = append(steps, r.deployStep(roles[0]))
 	for _, sp := range r.n.sprites() {
 		steps = append(steps, r.installStep(sp))
 	}
-	for _, role := range deployRoles(r.demo) {
+	for _, role := range roles[1:] {
 		steps = append(steps, r.deployStep(role))
 	}
 	for _, c := range r.connectorRoles() {

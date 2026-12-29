@@ -14,7 +14,8 @@ func TestLoadConfigReadsTheExample(t *testing.T) {
 	}
 	if cfg.EvidenceBaseURL != "http://nightwatch-evidence.internal:8080" || cfg.Model.Provider != ProviderOpenRouter ||
 		cfg.Model.Connector != "openrouter" || cfg.Model.ExpertModel != "anthropic/claude-opus-5.5" ||
-		cfg.Model.GuardModel != "anthropic/claude-haiku-5.5" || cfg.CostCapUSD != 1.0 || cfg.StateDir != DefaultStateDir {
+		cfg.Model.GuardModel != "anthropic/claude-haiku-5.5" || cfg.CostCapUSD != 1.0 || cfg.StateDir != DefaultStateDir ||
+		cfg.ActivityPrompt != PromptExpertV5 {
 		t.Errorf("config = %+v", cfg)
 	}
 	for _, m := range []string{cfg.Model.ExpertModel, cfg.Model.GuardModel} {
@@ -35,7 +36,7 @@ func TestParseConfigFillsDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.ListenAddr != "0.0.0.0:8080" || cfg.Model.Provider != ProviderOpenRouter || cfg.Model.Connector != ProviderOpenRouter ||
-		cfg.CostCapUSD != DefaultCostCapUSD || cfg.StateDir != DefaultStateDir {
+		cfg.CostCapUSD != DefaultCostCapUSD || cfg.StateDir != DefaultStateDir || cfg.ActivityPrompt != PromptExpertV5 {
 		t.Errorf("defaults = %+v", cfg)
 	}
 }
@@ -46,6 +47,7 @@ func TestParseConfigListsEveryProblem(t *testing.T) {
 		"wake_signing": {"key_id": "watchman 1", "public_key": "not base64"},
 		"model": {"provider": "gemini", "connector": "-x", "path_prefix": "/api/../v1",
 			"expert_model": "e", "prices": {}, "fallbacks": {"e": "f"}},
+		"activity_prompt": "expert.v4",
 		"cost_cap_usd": -1,
 		"state_dir": "state"
 	}`))
@@ -55,7 +57,8 @@ func TestParseConfigListsEveryProblem(t *testing.T) {
 	for _, want := range []string{
 		"evidence_base_url", "wake_signing.key_id", "wake_signing.public_key", "model.provider",
 		"model.connector must not start", "model.path_prefix must not contain", "model.expert_model: no pinned price",
-		"model.guard_model is required", "model.fallbacks works only with the anthropic provider", "cost_cap_usd",
+		"model.guard_model is required", "model.fallbacks works only with the anthropic provider",
+		`activity_prompt "expert.v4" is unknown: use expert.v5 or expert.v6`, "cost_cap_usd",
 		"state_dir must be an absolute path",
 	} {
 		if !strings.Contains(err.Error(), want) {

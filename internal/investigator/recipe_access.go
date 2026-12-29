@@ -13,11 +13,12 @@ import (
 func accessRecipe() recipe {
 	return recipe{
 		name:            RecipeAccess,
-		promptVersion:   "access.v4",
+		promptVersion:   promptAccess,
 		system:          accessPrompt,
 		tools:           []string{toolLinkRequest, toolJobActivity, toolCompareActivity, toolOwnershipHistory},
-		first:           toolLinkRequest,
-		required:        []string{toolLinkRequest},
+		opening:         []string{toolLinkRequest},
+		openingRefusal:  "Call link_request alone for the signal window first. Its result decides the follow-up.",
+		required:        toolsWithNeed(promptAccess, needRequired),
 		terminal:        model.Tool{Name: toolSubmitAccessReport, Description: submitAccessReportDescription, Schema: json.RawMessage(submitAccessReportSchema)},
 		maxOutputTokens: expertMaxOutputTokens,
 		maxModelCalls:   5,

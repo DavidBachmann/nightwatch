@@ -43,11 +43,13 @@ type recipe struct {
 	promptVersion string
 	system        string
 	tools         []string
-	// first, when set, is the tool that must answer for the signal window
-	// before the recipe accepts a call to any other evidence tool.
-	first string
+	// opening, when set, lists the tools that must all answer for the
+	// signal window before the recipe accepts a call to any other evidence
+	// tool. openingRefusal tells the model why another call was refused.
+	opening        []string
+	openingRefusal string
 	// required lists the tools that must have answered before the terminal
-	// tool is accepted.
+	// tool is accepted. It comes from toolNeeds.
 	required        []string
 	terminal        model.Tool
 	maxOutputTokens int
@@ -58,28 +60,41 @@ type recipe struct {
 	maxFailures int
 }
 
-func activityRecipe() recipe {
-	return recipe{
+// activityRecipe investigates a surge with the prompt version that the
+// config selects. PromptExpertV5 names every call in a fixed order.
+// PromptExpertV6 enforces an opening pair and the required checks, and lets
+// the model choose the rest. Both share the limits and the report rules.
+func activityRecipe(promptVersion string) recipe {
+	r := recipe{
 		name:          RecipeActivity,
-		promptVersion: "expert.v5",
+		promptVersion: PromptExpertV5,
 		system:        expertPrompt,
 		tools: []string{toolIdentityHistory, toolCompareActivity, toolGetDeployment,
 			toolMatchJobs, toolSummarizeExposure, toolCheckAdvisory},
-		required:        report.RequiredTools(),
 		terminal:        model.Tool{Name: toolSubmitReport, Description: submitReportDescription, Schema: json.RawMessage(submitReportSchema)},
 		maxOutputTokens: expertMaxOutputTokens,
 		maxModelCalls:   5,
 		maxToolCalls:    12,
 		maxFailures:     2,
 	}
+	if promptVersion == PromptExpertV6 {
+		r.promptVersion, r.system = PromptExpertV6, expertPromptV6
+		r.terminal.Description = submitReportDescriptionV6
+		r.opening = []string{toolMatchJobs, toolCompareActivity}
+		r.openingRefusal = "Call match_jobs and compare_activity first, with the exact window of E1. " +
+			"The investigator refuses every other evidence call until both have answered for that window."
+	}
+	r.required = toolsWithNeed(r.promptVersion, needRequired)
+	return r
 }
 
 func triageRecipe() recipe {
 	return recipe{
 		name:            RecipeTriage,
-		promptVersion:   "guard.v4",
+		promptVersion:   promptGuard,
 		system:          guardPrompt,
 		tools:           []string{toolCompareActivity, toolMatchJobs},
+		required:        toolsWithNeed(promptGuard, needRequired),
 		terminal:        model.Tool{Name: toolSubmitTriage, Description: submitTriageDescription, Schema: json.RawMessage(submitTriageSchema)},
 		maxOutputTokens: guardMaxOutputTokens,
 		maxModelCalls:   2,

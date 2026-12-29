@@ -33,6 +33,7 @@ type evidenceRow struct {
 	Operator    json.RawMessage
 	GrantJTI    string
 	CollectedAt time.Time
+	Origin      *callOrigin
 }
 
 func evidenceID(seq int) string { return "E" + strconv.Itoa(seq) }
@@ -65,11 +66,15 @@ func insertEvidence(ctx context.Context, tx *sql.Tx, e evidenceRow) error {
 	if err != nil {
 		return fmt.Errorf("insert evidence: %w", err)
 	}
+	origin, err := originColumn(e.Origin)
+	if err != nil {
+		return fmt.Errorf("insert evidence: %w", err)
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO evidence
-		(case_id, seq, kind, tool, status, coverage, truncated, error_code, gaps, request, strict, operator, grant_jti, collected_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		(case_id, seq, kind, tool, status, coverage, truncated, error_code, gaps, request, strict, operator, grant_jti, collected_at, origin)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		e.CaseID, e.Seq, e.Kind, e.Tool, e.Status, e.Coverage, e.Truncated, e.ErrorCode, string(gapsJSON),
-		string(e.Request), string(e.Strict), string(e.Operator), e.GrantJTI, dbTime(e.CollectedAt))
+		string(e.Request), string(e.Strict), string(e.Operator), e.GrantJTI, dbTime(e.CollectedAt), origin)
 	if err != nil {
 		return fmt.Errorf("insert evidence: %w", err)
 	}
@@ -101,6 +106,7 @@ func (s *service) loadCase(ctx context.Context, caseID string) (caseScope, bool,
 
 // operatorEvidence is one evidence row as Watchman sees it: the strict
 // projection the investigator got and the operator projection beside it.
+// Origin is nil for a row without one.
 type operatorEvidence struct {
 	CaseID      string          `json:"case_id"`
 	EvidenceID  string          `json:"evidence_id"`
@@ -113,23 +119,28 @@ type operatorEvidence struct {
 	Gaps        json.RawMessage `json:"gaps"`
 	CollectedAt time.Time       `json:"collected_at"`
 	GrantJTI    string          `json:"grant_jti"`
+	Origin      *callOrigin     `json:"origin,omitempty"`
 	Request     json.RawMessage `json:"request"`
 	Strict      json.RawMessage `json:"strict"`
 	Operator    json.RawMessage `json:"operator"`
 }
 
-const evidenceColumns = `case_id, seq, kind, tool, status, coverage, truncated, error_code, gaps, collected_at, grant_jti, request, strict, operator`
+const evidenceColumns = `case_id, seq, kind, tool, status, coverage, truncated, error_code, gaps, collected_at, grant_jti, origin, request, strict, operator`
 
 func scanEvidence(row interface{ Scan(...any) error }) (operatorEvidence, error) {
 	var e operatorEvidence
 	var seq int
 	var collected, gaps, request, strict, operator string
+	var origin sql.NullString
 	if err := row.Scan(&e.CaseID, &seq, &e.Kind, &e.Tool, &e.Status, &e.Coverage, &e.Truncated, &e.ErrorCode,
-		&gaps, &collected, &e.GrantJTI, &request, &strict, &operator); err != nil {
+		&gaps, &collected, &e.GrantJTI, &origin, &request, &strict, &operator); err != nil {
 		return operatorEvidence{}, err
 	}
 	t, err := parseDBTime(collected)
 	if err != nil {
+		return operatorEvidence{}, err
+	}
+	if e.Origin, err = parseOrigin(origin); err != nil {
 		return operatorEvidence{}, err
 	}
 	e.EvidenceID = evidenceID(seq)

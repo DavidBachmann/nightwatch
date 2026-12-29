@@ -68,6 +68,9 @@ type traffic struct {
 	minute time.Time
 	sync   []request
 	crawl  []request
+	// coverageThrough is how far the sync receipt says the scheduler has
+	// reported every approved job. Zero means up to the time of sending.
+	coverageThrough time.Time
 }
 
 func newTraffic(minute time.Time) traffic {
@@ -174,10 +177,14 @@ func (st *stack) send(ctx context.Context, t traffic, backfill bool) error {
 			return err
 		}
 	}
+	through := now
+	if !t.coverageThrough.IsZero() {
+		through = t.coverageThrough
+	}
 	if err := st.postJobReceipt(ctx, receipt.Receipt{
 		JobID:   "sync-" + t.minute.Format("20060102T1504Z"),
 		JobKind: receipt.KindScheduledSync, ApprovedBy: syncApprover,
-		RequestRefs: refsOf(t.sync), CoverageThrough: now, SignedAt: now,
+		RequestRefs: refsOf(t.sync), CoverageThrough: through, SignedAt: now,
 	}, t.minute); err != nil {
 		return fmt.Errorf("send the sync receipt: %w", err)
 	}

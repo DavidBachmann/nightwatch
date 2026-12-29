@@ -96,6 +96,8 @@ type gap struct {
 type toolRequest struct {
 	CaseID string          `json:"case_id"`
 	Args   json.RawMessage `json:"args"`
+	// Origin is optional, so an older investigator still works.
+	Origin *callOrigin `json:"origin"`
 }
 
 type toolCall struct {
@@ -103,6 +105,7 @@ type toolCall struct {
 	tool   string
 	claims grant.Claims
 	args   json.RawMessage
+	origin *callOrigin
 	now    time.Time
 }
 
@@ -204,6 +207,10 @@ func (s *service) handleTool(w http.ResponseWriter, r *http.Request) {
 		s.refuse(w, r, now, &claims, refusal(e.Status, statusInvalid, codeInvalidBody))
 		return
 	}
+	if req.Origin != nil && !req.Origin.valid() {
+		s.refuse(w, r, now, &claims, refusal(http.StatusUnprocessableEntity, statusInvalid, codeInvalidBody))
+		return
+	}
 	// Until the case is known to exist, nothing is written under it: one
 	// grant must not add rows to another case, and a case's signal must be
 	// its E1.
@@ -228,7 +235,7 @@ func (s *service) handleTool(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	c := toolCall{caseID: req.CaseID, tool: tool, claims: claims, args: req.Args, now: now}
+	c := toolCall{caseID: req.CaseID, tool: tool, claims: claims, args: req.Args, origin: req.Origin, now: now}
 	res := s.decide(ctx, c, cs)
 	cancel()
 	s.record(r.Context(), w, c, res)
@@ -341,7 +348,7 @@ func (s *service) record(reqCtx context.Context, w http.ResponseWriter, c toolCa
 			CaseID: c.caseID, Seq: seq, Kind: kindTool, Tool: c.tool,
 			Status: res.status, Coverage: res.coverage, Truncated: res.truncated, ErrorCode: res.errorCode,
 			Gaps: gaps, Request: requestJSON, Strict: strictJSON, Operator: operatorJSON,
-			GrantJTI: c.claims.JTI, CollectedAt: c.now,
+			GrantJTI: c.claims.JTI, CollectedAt: c.now, Origin: c.origin,
 		}); err != nil {
 			return err
 		}

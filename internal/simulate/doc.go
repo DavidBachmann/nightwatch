@@ -23,11 +23,15 @@
 // that is always down, and investigator-down the attack with an
 // investigator that cannot be woken. The late-receipt scenarios send the
 // backfill receipt 30 seconds after detection: once to Watchman with the
-// investigator, once to Watchman in rules-only mode. In the attack, the
-// control and late-receipt, a scripted provider plays the investigator's
-// model by default: it follows the expert recipe and writes its report from
-// the tool results, and no language model runs. A real provider can take
-// its place.
+// investigator, once to Watchman in rules-only mode. Three surge variants
+// change one fact of the attack: a release inside the minute, a deployment
+// history without the case service, and a scheduler that covers only half
+// the minute. In the attack, the control, late-receipt and the surge
+// variants, a scripted provider plays the investigator's model by default:
+// it follows the expert recipe and writes its report from the tool results,
+// and no language model runs. Config.ActivityPrompt selects the recipe's
+// prompt, and under expert.v6 the scripted model chooses its optional calls
+// from what the first calls showed. A real provider can take its place.
 //
 // The package makes no network call outside loopback, except to a real
 // model provider that the caller names.

@@ -96,7 +96,7 @@ func (j *jobRun) modelLoop(ctx context.Context) string {
 			return reasonModelStopped
 		}
 
-		parts, stop := j.runTurn(ctx, resp.ToolCalls)
+		parts, stop := j.runTurn(ctx, j.usage.ModelCalls, resp.ToolCalls)
 		if j.accepted() {
 			if modelIDPattern.MatchString(resp.Model) {
 				j.responseModel = resp.Model
@@ -111,14 +111,18 @@ func (j *jobRun) modelLoop(ctx context.Context) string {
 }
 
 // runTurn answers every tool call of one model turn, in call order. Evidence
-// calls run at once; the terminal tool runs after them. It returns a reason
-// when the job must stop.
-func (j *jobRun) runTurn(ctx context.Context, calls []model.ToolCall) ([]model.Part, string) {
+// calls run at once; the terminal tool runs after them. turn counts the
+// model calls of the job, from 1. It returns a reason when the job must
+// stop.
+func (j *jobRun) runTurn(ctx context.Context, turn int, calls []model.ToolCall) ([]model.Part, string) {
 	parts := make([]model.Part, len(calls))
 	var pending []pendingCall
 	var terminals []int
 	attempted, overLimit := 0, 0
 	rejected := map[string]int{}
+	// The calls of this turn run after the checks, so only earlier turns can
+	// complete the opening.
+	opened := j.openingAnswered()
 	for i, c := range calls {
 		if c.Name == j.recipe.terminal.Name {
 			terminals = append(terminals, i)
@@ -138,10 +142,9 @@ func (j *jobRun) runTurn(ctx context.Context, calls []model.ToolCall) ([]model.P
 			parts[i] = errorResult(c.ID, "unknown_tool", "This recipe does not offer that tool. Use only the tools in the tool list.")
 			continue
 		}
-		if first := j.recipe.first; first != "" && c.Name != first && !j.answeredForSignal(first) {
+		if !opened && !slices.Contains(j.recipe.opening, c.Name) {
 			rejected["first_tool_required"]++
-			parts[i] = errorResult(c.ID, "first_tool_required",
-				fmt.Sprintf("Call %s alone for the signal window first. Its result decides the follow-up.", first))
+			parts[i] = errorResult(c.ID, "first_tool_required", j.recipe.openingRefusal)
 			continue
 		}
 		t, _ := lookupEvidenceTool(c.Name)
@@ -152,7 +155,7 @@ func (j *jobRun) runTurn(ctx context.Context, calls []model.ToolCall) ([]model.P
 				"The arguments do not match the tool's schema. Times are RFC 3339, and window_end must be after window_start.")
 			continue
 		}
-		pending = append(pending, pendingCall{index: i, callID: c.ID, tool: c.Name, args: args})
+		pending = append(pending, pendingCall{index: i, callID: c.ID, tool: c.Name, args: args, origin: j.modelOrigin(turn, c.Name)})
 	}
 	if len(rejected) > 0 {
 		j.traceRejected(rejected)

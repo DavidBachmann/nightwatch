@@ -3,6 +3,7 @@ package simulate
 import (
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -17,6 +18,8 @@ type Scorecard struct {
 	Model       ModelMode `json:"model"`
 	ExpertModel string    `json:"expert_model,omitempty"`
 	GuardModel  string    `json:"guard_model,omitempty"`
+	// ActivityPrompt is the investigator's prompt for the surge recipe.
+	ActivityPrompt string `json:"activity_prompt"`
 	// FalseAlarms counts the runs on approved, signed work in which
 	// Watchman paged with the investigator. The two rule counts cover the
 	// same runs: those in which a fixed rule would have paged at detection,
@@ -36,8 +39,9 @@ type Scorecard struct {
 
 // ScenarioScore is one row of the scorecard. Rates are fractions from 0 to
 // 1. FalseAlarms, the runs that paged, is set only for the scenarios with
-// approved work, and MissedAttacks only for the attack and model-off
-// scenarios.
+// approved work, and MissedAttacks only for the scenarios whose evidence
+// shows an attack: the attack, model-off, recent-deployment and
+// missing-deployment-history.
 type ScenarioScore struct {
 	Scenario      Scenario `json:"scenario"`
 	Expected      string   `json:"expected"`
@@ -64,16 +68,25 @@ type ScenarioScore struct {
 	TimeMaxSeconds  float64 `json:"time_max_seconds"`
 	CostTotalUSD    float64 `json:"cost_total_usd"`
 	CostMeanUSD     float64 `json:"cost_mean_usd"`
+	// EvidenceCallsMean is the mean of the investigator's evidence calls per
+	// case. OptionalCalls sums the calls that the model chose, by tool, over
+	// the runs. Fallbacks counts the jobs that ended with the fallback
+	// report. ReportMeanSeconds is the mean time from the events to the
+	// investigator's first answer, over the runs that got one.
+	EvidenceCallsMean float64        `json:"evidence_calls_mean"`
+	OptionalCalls     map[string]int `json:"optional_calls,omitempty"`
+	Fallbacks         int            `json:"fallbacks"`
+	ReportMeanSeconds float64        `json:"report_mean_seconds"`
 }
 
 func newScorecard(cfg Config, runs []RunResult) Scorecard {
-	sc := Scorecard{Model: cfg.Model, Runs: runs}
+	sc := Scorecard{Model: cfg.Model, ActivityPrompt: cfg.ActivityPrompt, Runs: runs}
 	if cfg.realModel() {
 		sc.ExpertModel, sc.GuardModel = cfg.ExpertModel, cfg.GuardModel
 	}
 	for _, s := range cfg.Scenarios {
-		row := ScenarioScore{Scenario: s, Expected: expected(s, cfg.Model).String()}
-		timed := 0
+		row := ScenarioScore{Scenario: s, Expected: expected(s, cfg).String()}
+		timed, reported := 0, 0
 		for _, r := range runs {
 			if r.Scenario != s {
 				continue
@@ -95,7 +108,7 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 				sc.FalseAlarms += count01(r.Paged)
 				sc.RuleFalseAlarmsAtDetection += count01(r.RuleAtDetection == watchmanPage)
 				sc.RuleFalseAlarmsAfterWait += count01(r.RuleAtDecision == watchmanPage)
-			case s != Attack && s != ModelOff:
+			case !attackTraffic(s):
 			case !flagged:
 				row.MissedAttacks = add(row.MissedAttacks, 1)
 			default:
@@ -115,6 +128,18 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 				row.TimeMaxSeconds = max(row.TimeMaxSeconds, elapsed)
 			}
 			row.CostTotalUSD += r.CostUSD
+			row.EvidenceCallsMean += float64(r.EvidenceCalls)
+			row.Fallbacks += r.Fallbacks
+			for tool, n := range r.OptionalCalls {
+				if row.OptionalCalls == nil {
+					row.OptionalCalls = map[string]int{}
+				}
+				row.OptionalCalls[tool] += n
+			}
+			if r.ReportSeconds > 0 {
+				reported++
+				row.ReportMeanSeconds += r.ReportSeconds
+			}
 		}
 		if row.Runs == 0 {
 			continue
@@ -123,8 +148,12 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 		row.CorrectRate = float64(row.Correct) / float64(row.Runs)
 		row.RuleBasedRate = float64(row.RuleBased) / float64(row.Runs)
 		row.CostMeanUSD = row.CostTotalUSD / float64(row.Runs)
+		row.EvidenceCallsMean /= float64(row.Runs)
 		if timed > 0 {
 			row.TimeMeanSeconds /= float64(timed)
+		}
+		if reported > 0 {
+			row.ReportMeanSeconds /= float64(reported)
 		}
 		if row.MissedAttacks != nil {
 			sc.MissedAttacks += *row.MissedAttacks
@@ -176,6 +205,9 @@ func (s Scorecard) WriteTable(w io.Writer) error {
 	if err := tw.Flush(); err != nil {
 		return err
 	}
+	if err := s.writeInvestigationTable(w); err != nil {
+		return err
+	}
 	if err := s.writeAccessTable(w); err != nil {
 		return err
 	}
@@ -194,6 +226,41 @@ func (s Scorecard) WriteTable(w io.Writer) error {
 		model, s.FalseAlarms, s.RuleFalseAlarmsAtDetection, s.RuleFalseAlarmsAfterWait, s.RulesOnlyFalseAlarms,
 		s.MissedAttacks, s.TotalCostUSD)
 	return err
+}
+
+// writeInvestigationTable writes one row per surge scenario that woke the
+// investigator: its evidence calls per case, the calls that the model
+// chose, the fallback reports, the time to the investigator's answer and
+// the cost.
+func (s Scorecard) writeInvestigationTable(w io.Writer) error {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	rows := 0
+	for _, row := range s.Scenarios {
+		if accessScenario(row.Scenario) || row.ReportMeanSeconds == 0 {
+			continue
+		}
+		if rows == 0 {
+			fmt.Fprintf(w, "\nInvestigations with the prompt %s:\n", s.ActivityPrompt)
+			fmt.Fprintln(tw, "SCENARIO\tCALLS PER CASE\tOPTIONAL CALLS\tFALLBACKS\tREPORT MEAN\tCOST MEAN")
+		}
+		rows++
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%.1fs\t$%.4f\n", row.Scenario, mean(row.EvidenceCallsMean, 1),
+			optionalText(row.OptionalCalls), row.Fallbacks, row.ReportMeanSeconds, row.CostMeanUSD)
+	}
+	return tw.Flush()
+}
+
+// optionalText writes the optional calls by tool, such as
+// "get_deployment 3, get_identity_history 1", in name order.
+func optionalText(calls map[string]int) string {
+	if len(calls) == 0 {
+		return "-"
+	}
+	var parts []string
+	for _, tool := range slices.Sorted(maps.Keys(calls)) {
+		parts = append(parts, fmt.Sprintf("%s %d", tool, calls[tool]))
+	}
+	return strings.Join(parts, ", ")
 }
 
 // writeAccessTable writes one row per access scenario: what the

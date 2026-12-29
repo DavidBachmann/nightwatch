@@ -382,13 +382,15 @@ Each recipe also has one terminal tool, `submit_report` or `submit_triage`, whic
 | `get_replay_result` | broker job ID | Exit status, normalized assertion result and artifact references |
 | `propose_action` | action type, evidence IDs, rationale | An operator-facing proposal with no execution authority |
 
+Each investigator call also carries its origin: the model turn that asked for it (0 for the fallback report), the initiator (`model` or `fallback`), the recipe's need for the tool and the prompt version. The need is `required` when the recipe enforces the tool, `prescribed` when the prompt names the call but nothing enforces it, and `optional` when the model chose it. The evidence service checks the origin strictly and refuses a bad one with `invalid_body`. It keeps the origin on the evidence row, and only the operator projection shows it. A call without an origin, as from an older investigator, still works.
+
 A tool returns one of `ok`, `missing`, `denied`, `ambiguous`, `timeout` or `invalid`. The investigator checks every argument against the tool's schema. It filters every result through a per-tool allowlist before the model sees it. It reserves the highest possible cost of each model call before the call. A refused or invalid tool call still uses one of the 12 calls. No model can expand its own access.
 
 Planned: an interpreter that intersects recipe permissions with an installation policy before it exposes tools. Strict mode would remove excerpt access even when a recipe requests it. A release broker would supply only approved replay assets, independently of the map resolver.
 
 ### Security recipe
 
-The YAML file below is a planned format. Today `internal/investigator/recipe.go` holds the same limits and tools in Go, and the report step uses `submit_report`, not `propose_action`. Fly does not interpret this file. Today the Expert prompt names the order of the tool calls: identity, activity and deployment first, then the scheduler, exposure and advisory, then the report. A planned recipe lets the Expert choose its next query from earlier results.
+The YAML file below is a planned format. Today `internal/investigator/recipe.go` holds the same limits and tools in Go, and the report step uses `submit_report`, not `propose_action`. Fly does not interpret this file. The investigator config's `activity_prompt` selects one of two prompts for this recipe. The default, `expert.v5`, names the order of the tool calls: identity, activity and deployment first, then the scheduler, exposure and advisory, then the report. With `expert.v6`, the Expert chooses part of its investigation. The recipe refuses every other evidence call until `match_jobs` and `compare_activity` have answered for the signal window. `submit_report` also needs `summarize_exposure` and `check_advisory`, even when approved jobs account for every request. `get_deployment` and `get_identity_history` are optional. The prompt says when each one helps: a recent release can change the traffic, and a permissions change on the credential can change what it reads. It tells the Expert to stop when another call cannot change the finding. Both prompts share the limits, the report rules, the fallback report and Watchman's checks.
 
 ```yaml
 schema: 1
@@ -754,7 +756,7 @@ Every service authenticates every route except its health check. A bearer token 
 
 | Method and path | Caller and authentication | Success |
 |---|---|---|
-| `POST /v1/tools/{tool}` | Investigator, with a case grant | 200 with the strict envelope |
+| `POST /v1/tools/{tool}` | Investigator, with a case grant. The body holds the case ID, the arguments and an optional origin. | 200 with the strict envelope |
 | `POST /v1/cases/{case_id}/signals` | Watchman's token | 200 with the evidence ID of the signal, E1 |
 | `POST /v1/cases/{case_id}/request-check` | Watchman's token, with the request refs of the case's reads | 200 with counts: requests, with a response receipt, with a signed job receipt, and the coverage. The refs that lack either stay in the operator projection. |
 | `POST /v1/cases/{case_id}/link-check` | Watchman's token, with the signal window only | 200 with the link status of the request that the stored signal names, its own evidence ID and, when linked, the job. It spends no grant budget. |

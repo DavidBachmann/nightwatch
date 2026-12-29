@@ -282,3 +282,44 @@ func TestEvidenceListsRows(t *testing.T) {
 		t.Errorf("rows = %+v", rows)
 	}
 }
+
+func TestToolWithOriginSendsTheOrigin(t *testing.T) {
+	var bodies []map[string]json.RawMessage
+	srv := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]json.RawMessage
+		json.NewDecoder(r.Body).Decode(&body)
+		bodies = append(bodies, body)
+		io.WriteString(w, envelopeOK)
+	})
+	c := newClient(t, srv.URL).WithToken("grant")
+	origin := &Origin{Turn: 2, Initiator: "model", Need: "optional", Prompt: "expert.v6"}
+	if _, err := c.ToolWithOrigin(context.Background(), "get_deployment", "NW-42", nil, origin); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Tool(context.Background(), "match_jobs", "NW-42", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(bodies[0]["origin"]); got != `{"turn":2,"initiator":"model","need":"optional","prompt":"expert.v6"}` {
+		t.Errorf("origin = %s", got)
+	}
+	if _, ok := bodies[1]["origin"]; ok {
+		t.Errorf("Tool sent an origin: %s", bodies[1]["origin"])
+	}
+}
+
+func TestEvidenceReadsTheOrigin(t *testing.T) {
+	srv := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"case_id":"NW-42","evidence":[
+			{"case_id":"NW-42","evidence_id":"E1","kind":"signal","status":"ok","gaps":[],"strict":{},"operator":{}},
+			{"case_id":"NW-42","evidence_id":"E2","kind":"tool","tool":"get_deployment","status":"ok","gaps":[],
+			 "origin":{"turn":0,"initiator":"fallback","need":"required","prompt":"expert.v5"},"strict":{},"operator":{}}]}`)
+	})
+	rows, err := newClient(t, srv.URL).WithToken("watchman-token").Evidence(context.Background(), "NW-42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Origin{Initiator: "fallback", Need: "required", Prompt: "expert.v5"}
+	if len(rows) != 2 || rows[0].Origin != nil || rows[1].Origin == nil || *rows[1].Origin != want {
+		t.Errorf("rows = %+v", rows)
+	}
+}
