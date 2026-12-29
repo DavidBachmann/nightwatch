@@ -369,6 +369,13 @@ These six tools are built (`internal/evidence`). The Expert may call all six, an
 | `check_advisory` | window | Whether a curated advisory overlaps the window and came before it, with an opaque ref. The text stays on the evidence host. |
 | `get_deployment` | a time | Releases in the grant window and the age of the release live at that time, with an opaque ref |
 
+A case about failed sign-ins (`baseline_sign_in_failures`) names no credential and no integration. Every tool that scopes by them refuses such a case with `case_without_credential` before it runs, so no query matches rows by an empty credential; `get_deployment` still answers. Two tools answer only for such a case. Their window is the case's sign-in signal window inside the grant window, and no argument can widen it. They show session refs and account refs, which the application made opaque, and never a username, a token, an operation, a request ID or a record ref. A session ties to its requests only through the application's own session record.
+
+| Tool | Inputs | Result and boundary |
+|---|---|---|
+| `sessions_started` | none | The sessions that started in the window, with the total count. For each of the first 20: the session ref, the account ref, the start and the count of the account's earlier sessions |
+| `session_activity` | a session ref of a session that started in the window | Every request of the session so far, also after the window, by opaque operation ref: requests, counts by outcome, rows, and distinct records only when every request of the operation listed its records. The account's earlier sessions: how many, and the operations they used, with sessions and requests for each |
+
 Each recipe also has one terminal tool, `submit_report` or `submit_triage`, which ends the job. The tools below are planned. None of them exists.
 
 | Tool (planned) | Inputs | Result and boundary |
@@ -788,12 +795,13 @@ Every service authenticates every route except its health check. A bearer token 
 |---|---|---|
 | `POST /v1/tools/{tool}` | Investigator, with a case grant. The body holds the case ID, the arguments and an optional origin. | 200 with the strict envelope |
 | `POST /v1/cases/{case_id}/signals` | Watchman's token | 200 with the evidence ID of the signal, E1 |
-| `POST /v1/cases/{case_id}/request-check` | Watchman's token, with the request refs of the case's reads | 200 with counts: requests, with a response receipt, with a signed job receipt, and the coverage. The refs that lack either stay in the operator projection. Without a scheduler: 200 with status `missing`, the code `job_source_not_connected`, coverage `none` and no counts. |
+| `POST /v1/cases/{case_id}/request-check` | Watchman's token, with the request refs of the case's reads | 200 with counts: requests, with a response receipt, with a signed job receipt, and the coverage. The refs that lack either stay in the operator projection. Without a scheduler: 200 with status `missing`, the code `job_source_not_connected`, coverage `none` and no counts. A case about failed sign-ins gets 422 with the code `case_without_credential`. |
 | `POST /v1/cases/{case_id}/link-check` | Watchman's token, with the signal window only | 200 with the link status of the request that the stored signal names, its own evidence ID and, when linked, the job. It spends no grant budget. |
 | `GET /v1/cases/{case_id}/evidence` | Watchman's token | 200 with every row in the operator projection |
 | `GET /v1/cases/{case_id}/evidence/{evidence_id}` | Watchman's token | 200 with one row in the operator projection |
 | `POST /v1/advisories` | Watchman's token | 200 after the curated advisory is stored |
 | `POST /v1/receipts` | A receipt source's token, such as the demo API's | 200 with accepted and duplicate counts |
+| `POST /v1/sessions` | A receipt source's token, such as the demo API's, with started sessions and the requests that named a session | 200 with accepted and duplicate counts. A record whose source already sent its request ref is a duplicate, and so is a started session whose ref is already stored. |
 | `POST /v1/scheduler/receipts` | The scheduler's token, with an Ed25519-signed receipt in a DSSE envelope. The older signed receipt JSON still works. | 200 after the signature checks out |
 | `POST /v1/scheduler/jobs` | The scheduler's token, with a job record in a DSSE envelope signed with the scheduler key | 200 with accepted or duplicate, after the signature checks out. Without a scheduler block, both scheduler routes answer 404 `job_source_not_connected`. |
 | `POST /v1/gateway/records` | The gateway's token, when the config names a gateway | 200 with accepted and duplicate counts |

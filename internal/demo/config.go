@@ -37,6 +37,23 @@ type AppConfig struct {
 	// Admin serves the admin port, which revokes a credential on an action
 	// that Watchman signed. Nil serves no admin port.
 	Admin *AdminConfig `json:"admin,omitempty"`
+	// Accounts can sign in at POST /auth/login. Without accounts, every
+	// sign-in fails.
+	Accounts []AppAccount `json:"accounts,omitempty"`
+}
+
+// AppAccount is a synthetic account of the analytics API. An account whose
+// password variable is unset or empty cannot sign in, and the app says so
+// when it starts.
+type AppAccount struct {
+	Username    string `json:"username"`
+	PasswordEnv string `json:"password_env"`
+	AccountRef  string `json:"account_ref"`
+	// CustomerRecords is the number of dataset records that the account
+	// owns. Each account owns the records after those of the accounts
+	// before it in the list, so an export lists the same refs every time.
+	CustomerRecords int    `json:"customer_records"`
+	Password        string `json:"-"`
 }
 
 // AdminConfig is the admin port. ListenAddr must be a port that no Fly
@@ -92,10 +109,21 @@ type SyncConfig struct {
 	// BookingTokenEnv names the variable with the booking app's credential.
 	// With a token, the job also books once a minute as a second client.
 	BookingTokenEnv string `json:"booking_token_env,omitempty"`
+	// SignInAccounts are the familiar accounts of the sign-in client. With
+	// at least one password, the job also signs in about 14 times a minute.
+	SignInAccounts []SignInAccount `json:"sign_in_accounts,omitempty"`
 
 	Token        string             `json:"-"`
 	SchedulerKey ed25519.PrivateKey `json:"-"`
 	BookingToken string             `json:"-"`
+}
+
+// SignInAccount is an account that the sign-in client signs in as. An
+// account whose password variable is unset or empty is skipped.
+type SignInAccount struct {
+	Username    string `json:"username"`
+	PasswordEnv string `json:"password_env"`
+	Password    string `json:"-"`
 }
 
 // LoadAppConfig reads the config file at path, reads secrets from the
@@ -116,6 +144,9 @@ func loadAppConfig(path string, getenv func(string) string) (AppConfig, error) {
 		cfg.Watchman.Token = readEnv(getenv, cfg.Watchman.TokenEnv)
 	}
 	cfg.Evidence.Token = readEnv(getenv, cfg.Evidence.TokenEnv)
+	for i := range cfg.Accounts {
+		cfg.Accounts[i].Password = readEnv(getenv, cfg.Accounts[i].PasswordEnv)
+	}
 	if err := cfg.validate(); err != nil {
 		return AppConfig{}, fmt.Errorf("config %s: %w", path, err)
 	}
@@ -143,6 +174,9 @@ func loadSyncConfig(path string, getenv func(string) string, calls bool) (SyncCo
 	if calls {
 		cfg.Token = readEnv(getenv, cfg.TokenEnv)
 		cfg.BookingToken = readEnv(getenv, cfg.BookingTokenEnv)
+		for i := range cfg.SignInAccounts {
+			cfg.SignInAccounts[i].Password = readEnv(getenv, cfg.SignInAccounts[i].PasswordEnv)
+		}
 	}
 	cfg.Evidence.Token = readEnv(getenv, cfg.Evidence.TokenEnv)
 	var keyErr error
@@ -262,7 +296,13 @@ func (c AppConfig) validate() error {
 		if len(cr.DisplayName) > maxRefBytes {
 			p.add("credentials[%d].display_name exceeds %d bytes", i, maxRefBytes)
 		}
+		// The admin port takes a session ref where it takes a credential
+		// ref, so the two must never look alike.
+		if sessionRefPattern.MatchString(cr.CredentialRef) {
+			p.add("credentials[%d].credential_ref has the form of a session ref", i)
+		}
 	}
+	p.accounts(c.Accounts)
 	if c.Watchman != nil {
 		p.endpoint("watchman", *c.Watchman)
 	}
@@ -287,6 +327,49 @@ func (c AppConfig) validate() error {
 	return p.err("config")
 }
 
+// accounts checks the accounts. A missing password is no error: the
+// account then cannot sign in.
+func (p *problems) accounts(accounts []AppAccount) {
+	usernames, refs := map[string]string{}, map[string]string{}
+	total := 0
+	for i, a := range accounts {
+		field := fmt.Sprintf("accounts[%d]", i)
+		p.login(field, a.Username, a.PasswordEnv, a.Password)
+		if other, ok := usernames[a.Username]; ok && a.Username != "" {
+			p.add("%s.username is also the username of %s", field, other)
+		}
+		usernames[a.Username] = field
+		p.ref(field+".account_ref", a.AccountRef)
+		if other, ok := refs[a.AccountRef]; ok && a.AccountRef != "" {
+			p.add("%s.account_ref is also the account_ref of %s", field, other)
+		}
+		refs[a.AccountRef] = field
+		if a.CustomerRecords < 0 || a.CustomerRecords > maxCustomerRecords {
+			p.add("%s.customer_records must be between 0 and %d", field, maxCustomerRecords)
+		}
+		total += a.CustomerRecords
+	}
+	if total > DatasetSize {
+		p.add("accounts own %d customer records together, but the dataset holds %d", total, DatasetSize)
+	}
+}
+
+// login checks a username and the variable that holds its password.
+func (p *problems) login(field, username, passwordEnv, password string) {
+	switch {
+	case username == "":
+		p.add("%s.username is required", field)
+	case len(username) > maxLoginField:
+		p.add("%s.username exceeds %d bytes", field, maxLoginField)
+	}
+	if passwordEnv == "" {
+		p.add("%s.password_env is required", field)
+	}
+	if len(password) > maxLoginField {
+		p.add("%s.password_env: the password in %s exceeds %d bytes", field, passwordEnv, maxLoginField)
+	}
+}
+
 // portOf returns the port of a listen address such as ":8081" or
 // "0.0.0.0:8080", or the whole address when it has none.
 func portOf(addr string) string {
@@ -300,7 +383,8 @@ func portOf(addr string) string {
 // to the analytics API, which needs target_url and the integration token.
 // The sync job may leave out scheduler_key_env and evidence together: it
 // then signs and posts no receipt. A command that only signs needs both.
-// A missing booking token is no error: the job then sends no bookings.
+// A missing booking token is no error: the job then sends no bookings. Nor
+// is a missing password of a sign-in account: the job then skips it.
 func (c SyncConfig) validate(calls bool, keyErr error) error {
 	var p problems
 	if calls {
@@ -316,6 +400,15 @@ func (c SyncConfig) validate(calls bool, keyErr error) error {
 	}
 	p.ref("credential_ref", c.CredentialRef)
 	p.ref("dataset_scope", c.DatasetScope)
+	usernames := map[string]string{}
+	for i, a := range c.SignInAccounts {
+		field := fmt.Sprintf("sign_in_accounts[%d]", i)
+		p.login(field, a.Username, a.PasswordEnv, a.Password)
+		if other, ok := usernames[a.Username]; ok && a.Username != "" {
+			p.add("%s.username is also the username of %s", field, other)
+		}
+		usernames[a.Username] = field
+	}
 	if calls && c.SchedulerKeyEnv == "" {
 		if c.Evidence != (Endpoint{}) {
 			p.add("evidence is set, but scheduler_key_env is not: without a key the sync job posts no receipt")

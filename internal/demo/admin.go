@@ -13,7 +13,8 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
-// revocation is one revoked credential: when, and under which approval.
+// revocation is one revoked credential or invalidated session: when, and
+// under which approval.
 type revocation struct {
 	at       time.Time
 	approval string
@@ -90,7 +91,10 @@ func (r *revocations) answerLocked(a actionsig.Action) actionsig.Answer {
 // adminHandler serves the admin port: exactly POST /v1/actions/revoke and
 // POST /v1/actions/state. Each request must carry an action that Watchman
 // signed for this app, within its lifetime. The port takes no other input,
-// so the private network route alone authorizes nothing.
+// so the private network route alone authorizes nothing. An action's
+// credential ref may name a session ref that the app still knows: a
+// session's token is a credential too, and the revoke invalidates that one
+// session.
 func (a *app) adminHandler() http.Handler {
 	keys := map[string]ed25519.PublicKey{}
 	if cfg := a.cfg.Admin; cfg != nil {
@@ -106,7 +110,7 @@ func (a *app) adminHandler() http.Handler {
 }
 
 // handleAdmin checks the signed action, then revokes or reads the state of
-// its credential.
+// its credential or session.
 func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request, keys map[string]ed25519.PublicKey, revoke bool) {
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, actionsig.MaxEnvelopeBytes))
 	if err != nil {
@@ -118,7 +122,8 @@ func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request, keys map[strin
 	if code == "" && act.For(a.cfg.Admin.App) != nil {
 		status, code = http.StatusForbidden, actionsig.CodeWrongApp
 	}
-	if code == "" && !slices.ContainsFunc(a.creds, func(c credentialEntry) bool { return c.credentialRef == act.CredentialRef }) {
+	if code == "" && !slices.ContainsFunc(a.creds, func(c credentialEntry) bool { return c.credentialRef == act.CredentialRef }) &&
+		!a.sessions.known(act.CredentialRef, now) {
 		status, code = http.StatusNotFound, actionsig.CodeUnknownCredential
 	}
 	route := "state"

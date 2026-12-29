@@ -50,13 +50,35 @@
 // so the answer flags an empty earlier window and a receipt feed that has
 // not reached the end of the window.
 //
+// An application also sends session records: the sessions that its
+// sign-ins started, and every request that named a session, also a refused
+// one. A session ref is opaque ("sess-" and 16 lowercase hex characters)
+// and is not the session's secret token, which never reaches this service.
+// A case about failed sign-ins (code baseline_sign_in_failures) names no
+// credential and no integration. Every tool that scopes by the case
+// credential or integration refuses such a case with
+// case_without_credential before it runs, and so does Watchman's request
+// check. Only such a case may call sessions_started and session_activity.
+// Their window is the case's sign-in signal window inside the grant
+// window, never an argument. sessions_started lists the sessions that
+// started in it, with each account's count of earlier sessions.
+// session_activity takes one session ref of such a session and groups every
+// request of the session so far by operation. It counts distinct records
+// only for a group whose requests all listed their records, and it compares
+// the session with the account's earlier sessions. The service does not
+// map a case to a source, so both tools see the sessions of every source.
+// A session ties to its requests only through the application's own
+// session record; no tool ties failed sign-ins to a session.
+//
 // A case starts with its first signal, which is always evidence E1. Every
 // later tool call for the case produces one evidence row with two
 // projections. The strict projection goes to the investigator. It holds
 // counts, flags, times and opaque per-case refs (R1, J1, A1, D1, Q1, W1, U1,
-// O1), and each tool builds it from its own allowlist struct. Each gap carries only a code
-// and the fixed text for that code. The operator projection adds the real
-// values behind the refs. Each grant may make a configured number of calls.
+// O1), and each tool builds it from its own allowlist struct. The session
+// tools also show session refs and account refs, which the application made
+// opaque. Each gap carries only a code and the fixed text for that code. The
+// operator projection adds the real values behind the refs. Each grant may
+// make a configured number of calls.
 //
 // Every tool call that reaches a case, every accepted ingest request
 // and every operator read appends an audit row. Refused requests (a bad
@@ -70,8 +92,9 @@
 //
 // The service must never return raw records, region names, job IDs,
 // approvers, advisory text, release digests, record refs, request IDs,
-// principals, job and upload references, operations or the installation
-// name to a grant holder. It must never log tokens, grants, request bodies
-// or any of those operator-only values. It must never accept a scheduler
-// receipt or job record that fails signature verification.
+// principals, job and upload references, operations or the installation name
+// to a grant holder. It never receives a username or a session token. It
+// must never log tokens, grants, request bodies or any of those
+// operator-only values. It must never accept a scheduler receipt or job
+// record that fails signature verification.
 package evidence

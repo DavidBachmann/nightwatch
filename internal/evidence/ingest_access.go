@@ -13,7 +13,8 @@ import (
 // maxGatewayRecordsPerBatch bounds one POST /v1/gateway/records.
 const maxGatewayRecordsPerBatch = 1000
 
-// codeInvalidRecord rejects a gateway or job record that breaks the schema.
+// codeInvalidRecord rejects a gateway, job or session record that breaks
+// the schema.
 const codeInvalidRecord = "invalid_record"
 
 type gatewayBatchJSON struct {

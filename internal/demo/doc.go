@@ -10,11 +10,26 @@
 // token, the sync job books once a minute as a second client with its own
 // credential.
 //
+// Synthetic accounts sign in at POST /auth/login. A sign-in starts a
+// session with a secret token, which the client sends in the session
+// cookie, and an opaque session ref, which the app logs and records. A
+// sign-in log line names no credential. A session route logs the session
+// ref, or no credential when the request names no known session. A session
+// lasts 30 minutes, and the app knows at most 10,000 sessions; when full,
+// it forgets the oldest. The app sends each started session, and each
+// request that names a known session, to the evidence service as session
+// records, through a queue like the receipt queue. The session routes send
+// no access event and no response receipt. With sign-in accounts in its
+// config, the sync job also signs in about 14 times a minute, once a
+// minute with a wrong password, and reads the account after each sign-in.
+//
 // An optional admin port revokes one credential in memory, but only on an
 // action that Watchman signed for this app (package actionsig), and only
 // once per approval ID. It serves a revoke and a state read and nothing
 // else. A revoked credential gets 401 from the next request on, and its
-// log line still names it. A restart restores every credential.
+// log line still names it. The same action can name a session ref, and it
+// then invalidates that one session. A restart restores every credential
+// and ends every session.
 //
 // The crawler sends the same traffic for the attack and for the approved
 // backfill. Only the backfill sends request IDs.
@@ -31,6 +46,7 @@
 // compute the IDs. The job ID alone reveals nothing, and the crawl shards
 // never need the scheduler key.
 //
-// This package must never log a token, a credential, a run key or a private
-// key. It must never serve data that looks like real personal data.
+// This package must never log a token, a credential, a password, a run key
+// or a private key. It must never serve data that looks like real personal
+// data.
 package demo

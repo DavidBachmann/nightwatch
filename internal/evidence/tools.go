@@ -72,8 +72,24 @@ func lookupTool(name string) (toolFunc, bool) {
 		return runOwnershipHistory, true
 	case toolCompareResponseShape:
 		return runCompareResponseShape, true
+	case toolSessionsStarted:
+		return runSessionsStarted, true
+	case toolSessionActivity:
+		return runSessionActivity, true
 	}
 	return nil, false
+}
+
+// needsCredential reports whether a tool scopes its queries by the case
+// credential or integration. A case without a credential refuses such a
+// tool before it runs, so no query can match rows by an empty credential.
+// A tool that is not listed here needs one.
+func needsCredential(tool string) bool {
+	switch tool {
+	case "get_deployment", toolSessionsStarted, toolSessionActivity:
+		return false
+	}
+	return true
 }
 
 // envelope is the response to every tool call.
@@ -257,6 +273,9 @@ func (s *service) decide(ctx context.Context, c toolCall, cs caseScope) toolResu
 		r := invalid(codeUnknownTool)
 		r.httpStatus = http.StatusNotFound
 		return r
+	}
+	if cs.CredentialRef == "" && needsCredential(c.tool) {
+		return denied(codeCaseWithoutCredential)
 	}
 	// record repeats this check in its write transaction. This early check
 	// only saves the work of running the tool.

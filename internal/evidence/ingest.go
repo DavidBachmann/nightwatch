@@ -426,22 +426,38 @@ type signalOperator struct {
 	ReceivedAt time.Time `json:"received_at"`
 }
 
+// signalSignInFailures is the code of a baseline break in failed sign-ins.
+// Failed sign-ins name no credential, so its signal names none, and its case
+// is the only kind of case without a credential.
+const signalSignInFailures = "baseline_sign_in_failures"
+
 func (sg signalJSON) validate(now time.Time) error {
-	for _, f := range []struct{ name, value string }{
-		{"code", sg.Code},
-		{"service", sg.Service},
-		{"environment", sg.Environment},
-		{"integration_ref", sg.IntegrationRef},
-		{"credential_ref", sg.CredentialRef},
+	signIn := sg.Code == signalSignInFailures
+	for _, f := range []struct {
+		name, value string
+		required    bool
+	}{
+		{"code", sg.Code, true},
+		{"service", sg.Service, true},
+		{"environment", sg.Environment, true},
+		{"integration_ref", sg.IntegrationRef, !signIn},
+		{"credential_ref", sg.CredentialRef, !signIn},
 	} {
-		if err := checkField(f.name, f.value, true); err != nil {
+		if err := checkField(f.name, f.value, f.required); err != nil {
 			return err
 		}
 	}
 	if err := errors.Join(checkField("request_ref", sg.RequestRef, false), checkField("operation", sg.Operation, false)); err != nil {
 		return err
 	}
-	if sg.RequestRef != "" && sg.Operation == "" {
+	switch {
+	case signIn && (sg.CredentialRef != "" || sg.IntegrationRef != ""):
+		return fmt.Errorf("a %s signal names no credential_ref and no integration_ref", signalSignInFailures)
+	case signIn && sg.Operation == "":
+		return fmt.Errorf("a %s signal needs operation", signalSignInFailures)
+	case signIn && sg.RequestRef != "":
+		return fmt.Errorf("a %s signal names no request_ref", signalSignInFailures)
+	case sg.RequestRef != "" && sg.Operation == "":
 		return errors.New("request_ref needs operation")
 	}
 	if sg.WindowStart.IsZero() {
@@ -480,7 +496,7 @@ func (s *service) handleSignal(w http.ResponseWriter, r *http.Request, caller st
 		s.rejectIngest(w, r, caller, http.StatusUnprocessableEntity, codeInvalidSignal, err.Error())
 		return
 	}
-	if _, ok := s.cfg.credential(sg.CredentialRef); !ok {
+	if _, ok := s.cfg.credential(sg.CredentialRef); !ok && sg.Code != signalSignInFailures {
 		s.rejectIngest(w, r, caller, http.StatusUnprocessableEntity, codeCredentialNotConfig, "credential_ref is not configured on the evidence service")
 		return
 	}

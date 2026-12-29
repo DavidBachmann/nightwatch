@@ -11,6 +11,7 @@ import (
 // Audit actions.
 const (
 	actionIngestReceipts       = "ingest_receipts"
+	actionIngestSessions       = "ingest_sessions"
 	actionIngestJobReceipt     = "ingest_job_receipt"
 	actionIngestSignal         = "ingest_signal"
 	actionIngestAdvisory       = "ingest_advisory"

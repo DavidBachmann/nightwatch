@@ -42,7 +42,8 @@ const (
 // With a booking token, the job also acts as a second client, the booking
 // app: it sends one booking a minute with that credential. A revoke of the
 // sync job's credential does not stop the bookings, and no receipt lists
-// them.
+// them. With sign-in accounts, it also signs in about 14 times a minute as
+// those accounts and reads the account after each sign-in.
 func RunSync(ctx context.Context, cfg SyncConfig, logger *slog.Logger) error {
 	return newSyncJob(cfg, systemWaiter{}, logger).run(ctx)
 }
@@ -86,6 +87,22 @@ func (j *syncJob) run(ctx context.Context) error {
 		j.log.Info("sync job sends no bookings", "reason", "booking_token_env is not set")
 	case j.cfg.BookingToken == "":
 		j.log.Warn("sync job sends no bookings", "reason", "environment variable "+j.cfg.BookingTokenEnv+" is unset or empty")
+	}
+	for _, a := range j.cfg.SignInAccounts {
+		if a.Password == "" {
+			j.log.Warn("sign-in account skipped", "reason", "environment variable "+a.PasswordEnv+" is unset or empty")
+		}
+	}
+	switch accounts := j.signInAccounts(); {
+	case len(j.cfg.SignInAccounts) == 0:
+		j.log.Info("sync job sends no sign-ins", "reason", "sign_in_accounts is not set")
+	case len(accounts) == 0:
+		j.log.Warn("sync job sends no sign-ins", "reason", "no sign-in account has a password")
+	default:
+		// The sign-in client stops when run returns, also on an error.
+		signInCtx, stopSignIns := context.WithCancel(ctx)
+		defer stopSignIns()
+		j.wg.Go(func() { j.signIns(signInCtx, accounts) })
 	}
 	var prev *syncMinute
 	for {

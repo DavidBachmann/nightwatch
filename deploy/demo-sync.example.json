@@ -8,5 +8,23 @@
     "token_env": "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN"
   },
   "scheduler_key_env": "NIGHTWATCH_SCHEDULER_PRIVATE_KEY",
-  "booking_token_env": "NIGHTWATCH_DEMO_BOOKING_TOKEN"
+  "booking_token_env": "NIGHTWATCH_DEMO_BOOKING_TOKEN",
+  "sign_in_accounts": [
+    {
+      "username": "demo-user-01",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_01"
+    },
+    {
+      "username": "demo-user-03",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_03"
+    },
+    {
+      "username": "demo-user-05",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_05"
+    },
+    {
+      "username": "demo-user-07",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_07"
+    }
+  ]
 }

@@ -17,6 +17,56 @@
       "display_name": "Booking app"
     }
   ],
+  "accounts": [
+    {
+      "username": "demo-user-01",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_01",
+      "account_ref": "acct-0001",
+      "customer_records": 12
+    },
+    {
+      "username": "demo-user-02",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_02",
+      "account_ref": "acct-0002",
+      "customer_records": 31
+    },
+    {
+      "username": "demo-user-03",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_03",
+      "account_ref": "acct-0003",
+      "customer_records": 8
+    },
+    {
+      "username": "demo-user-04",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_04",
+      "account_ref": "acct-0004",
+      "customer_records": 23
+    },
+    {
+      "username": "demo-user-05",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_05",
+      "account_ref": "acct-0005",
+      "customer_records": 5
+    },
+    {
+      "username": "demo-user-06",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_06",
+      "account_ref": "acct-0006",
+      "customer_records": 17
+    },
+    {
+      "username": "demo-user-07",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_07",
+      "account_ref": "acct-0007",
+      "customer_records": 847
+    },
+    {
+      "username": "demo-user-08",
+      "password_env": "NIGHTWATCH_DEMO_PASSWORD_08",
+      "account_ref": "acct-0008",
+      "customer_records": 9
+    }
+  ],
   "watchman": {
     "url": "http://nightwatch-watchman.internal:8080",
     "token_env": "NIGHTWATCH_ACCESS_AUDIT_TOKEN"

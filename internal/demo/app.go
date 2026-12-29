@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -145,11 +146,25 @@ type app struct {
 	refs     *recentRefs
 	// replacedIDs counts client request IDs that the app did not accept.
 	replacedIDs atomic.Int64
+
+	// accounts are the accounts that can sign in.
+	accounts       []account
+	sessions       *sessionStore
+	sessionRecords *emitter[sessionRecord]
 }
 
 func newApp(cfg AppConfig, opts appOptions, clk clockReader, log *slog.Logger) *app {
 	a := &app{cfg: cfg, opts: opts, clock: clk, log: log, newID: newRequestID, refs: newRecentRefs(maxRefsPerMinute),
-		revoked: newRevocations()}
+		revoked: newRevocations(), accounts: newAccounts(cfg.Accounts), sessions: newSessionStore(maxSessions)}
+	// The app keeps password digests only.
+	a.cfg.Accounts = slices.Clone(cfg.Accounts)
+	for i, acct := range a.cfg.Accounts {
+		a.cfg.Accounts[i].Password = ""
+		if acct.Password == "" {
+			log.Warn("account cannot sign in", "account_ref", acct.AccountRef,
+				"reason", "environment variable "+acct.PasswordEnv+" is unset or empty")
+		}
+	}
 	for _, c := range cfg.Credentials {
 		a.creds = append(a.creds, credentialEntry{
 			digest:         sha256.Sum256([]byte(c.Token)),
@@ -180,6 +195,13 @@ func newApp(cfg AppConfig, opts appOptions, clk clockReader, log *slog.Logger) *
 			body.Receipts[i] = r.wire()
 		}
 		return postJSON(ctx, client, receiptsURL, cfg.Evidence.Token, body, nil)
+	}, log)
+
+	sessionsURL := strings.TrimSuffix(cfg.Evidence.URL, "/") + "/v1/sessions"
+	sessionOpts := opts.Emitter
+	sessionOpts.BatchSize = min(sessionOpts.BatchSize, maxSessionBatch)
+	a.sessionRecords = newEmitter("sessions", sessionOpts, func(ctx context.Context, batch []sessionRecord) error {
+		return postJSON(ctx, client, sessionsURL, cfg.Evidence.Token, sessionBatch(batch), nil)
 	}, log)
 	return a
 }
@@ -228,6 +250,7 @@ func (a *app) serve(ctx context.Context, ln, adminLn net.Listener) error {
 		wg.Go(func() { a.events.Run(emitCtx) })
 	}
 	wg.Go(func() { a.receipts.Run(emitCtx) })
+	wg.Go(func() { a.sessionRecords.Run(emitCtx) })
 
 	srv := &http.Server{
 		Handler:           a.handler(),
@@ -274,6 +297,9 @@ func (a *app) handler() http.Handler {
 	mux.HandleFunc("GET /healthz", a.handleHealth)
 	mux.HandleFunc("GET /v1/records", a.handleRecords)
 	mux.HandleFunc("POST /v1/bookings", a.handleBooking)
+	mux.HandleFunc("POST /auth/login", a.handleLogin)
+	mux.HandleFunc("GET /v1/account", a.handleAccount)
+	mux.HandleFunc("GET /v1/customers/export", a.handleExport)
 	return mux
 }
 
@@ -339,20 +365,24 @@ func (a *app) handleRecords(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.record(rc)
-	// One line per completed request, with an explicit completion marker, so
-	// a log mapping can tell it from other lines. The method and the route
-	// template are separate fields, as in common request logs. r.Pattern
-	// holds both, such as "GET /v1/records".
+	a.logCompleted(r, start, status, rc.Outcome, rc.CredentialRef, rc.RegionRef, rc.RequestRef, rc.RecordCount)
+}
+
+// logCompleted writes one line per completed request, with an explicit
+// completion marker, so a log mapping can tell it from other lines. The
+// method and the route template are separate fields, as in common request
+// logs. r.Pattern holds both, such as "GET /v1/records".
+func (a *app) logCompleted(r *http.Request, start time.Time, status int, outcome, credentialRef, region, requestRef string, records int) {
 	_, route, _ := strings.Cut(r.Pattern, " ")
 	a.log.Info("request.completed",
 		"method", r.Method,
 		"route", route,
 		"status", status,
-		"outcome", rc.Outcome,
-		"credential_ref", rc.CredentialRef,
-		"region_ref", rc.RegionRef,
-		"request_ref", rc.RequestRef,
-		"records", rc.RecordCount,
+		"outcome", outcome,
+		"credential_ref", credentialRef,
+		"region_ref", region,
+		"request_ref", requestRef,
+		"records", records,
 		"duration_ms", a.clock.Now().Sub(start).Milliseconds(),
 	)
 }
@@ -451,15 +481,21 @@ func parsePaging(q url.Values) (page, limit int, err error) {
 
 func (a *app) handleHealth(w http.ResponseWriter, r *http.Request) {
 	eventsQueued, eventsDropped := a.eventCounts()
+	sessions, evicted := a.sessions.counts()
 	writeJSON(w, http.StatusOK, struct {
-		Status             string `json:"status"`
-		Records            int    `json:"records"`
-		EventsQueued       int    `json:"events_queued"`
-		EventsDropped      int64  `json:"events_dropped"`
-		ReceiptsQueued     int    `json:"receipts_queued"`
-		ReceiptsDropped    int64  `json:"receipts_dropped"`
-		RequestIDsReplaced int64  `json:"request_ids_replaced"`
-	}{"ok", DatasetSize, eventsQueued, eventsDropped, a.receipts.Queued(), a.receipts.Dropped(), a.replacedIDs.Load()})
+		Status                string `json:"status"`
+		Records               int    `json:"records"`
+		EventsQueued          int    `json:"events_queued"`
+		EventsDropped         int64  `json:"events_dropped"`
+		ReceiptsQueued        int    `json:"receipts_queued"`
+		ReceiptsDropped       int64  `json:"receipts_dropped"`
+		RequestIDsReplaced    int64  `json:"request_ids_replaced"`
+		Sessions              int    `json:"sessions"`
+		SessionsEvicted       int64  `json:"sessions_evicted"`
+		SessionRecordsQueued  int    `json:"session_records_queued"`
+		SessionRecordsDropped int64  `json:"session_records_dropped"`
+	}{"ok", DatasetSize, eventsQueued, eventsDropped, a.receipts.Queued(), a.receipts.Dropped(), a.replacedIDs.Load(),
+		sessions, evicted, a.sessionRecords.Queued(), a.sessionRecords.Dropped()})
 }
 
 func writeError(w http.ResponseWriter, status int, msg string) {

@@ -39,6 +39,7 @@ type collector struct {
 	mu       sync.Mutex
 	events   []ingest.Event
 	receipts []receiptJSON
+	sessions sessionBatchJSON
 	// hang makes both stand-ins wait until the client gives up.
 	hang bool
 	// serverNow is the stand-in's clock for timestamp checks. Tests that run
@@ -90,9 +91,13 @@ func (c *collector) evidence() *httptest.Server {
 			c.waitForHangUp(r)
 			return
 		}
-		if r.URL.Path != "/v1/receipts" || r.Header.Get("Authorization") != "Bearer "+evidenceToken {
+		if (r.URL.Path != "/v1/receipts" && r.URL.Path != "/v1/sessions") || r.Header.Get("Authorization") != "Bearer "+evidenceToken {
 			c.t.Errorf("evidence stand-in: %s %s with the wrong token", r.Method, r.URL.Path)
 			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/v1/sessions" {
+			c.storeSessions(w, r)
 			return
 		}
 		var batch struct {
@@ -112,6 +117,24 @@ func (c *collector) evidence() *httptest.Server {
 	}))
 	c.t.Cleanup(srv.Close)
 	return srv
+}
+
+// storeSessions keeps a batch of session records. It decodes the batch as
+// strictly as the evidence service does.
+func (c *collector) storeSessions(w http.ResponseWriter, r *http.Request) {
+	var batch sessionBatchJSON
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&batch); err != nil || len(batch.Sessions)+len(batch.Requests) == 0 {
+		c.t.Errorf("evidence stand-in: bad session batch: %v", err)
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		return
+	}
+	c.mu.Lock()
+	c.sessions.Sessions = append(c.sessions.Sessions, batch.Sessions...)
+	c.sessions.Requests = append(c.sessions.Requests, batch.Requests...)
+	c.mu.Unlock()
+	w.Write([]byte(`{"accepted":1,"duplicates":0}`))
 }
 
 // waitForHangUp blocks until the client gives up. The server notices a

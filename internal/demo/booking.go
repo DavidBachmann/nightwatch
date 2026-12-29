@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -51,16 +50,5 @@ func (a *app) handleBooking(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, status, bookingJSON{BookingRef: "bk-" + a.newID(), Status: "confirmed", CreatedAt: start.UTC()})
 	}
-	_, route, _ := strings.Cut(r.Pattern, " ")
-	a.log.Info("request.completed",
-		"method", r.Method,
-		"route", route,
-		"status", status,
-		"outcome", outcome,
-		"credential_ref", credentialRef,
-		"region_ref", regionRef(r.Header.Get("Fly-Region")),
-		"request_ref", requestRef,
-		"records", 0,
-		"duration_ms", a.clock.Now().Sub(start).Milliseconds(),
-	)
+	a.logCompleted(r, start, status, outcome, credentialRef, regionRef(r.Header.Get("Fly-Region")), requestRef, 0)
 }

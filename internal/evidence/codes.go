@@ -51,6 +51,12 @@ const (
 	// The config has no scheduler, so no signed job history exists to
 	// match requests against.
 	codeJobSourceNotConnected = "job_source_not_connected"
+	// A case about failed sign-ins names no credential, and only such a case
+	// may use the session tools.
+	codeCaseWithoutCredential = "case_without_credential"
+	codeCaseNotSignIn         = "case_not_sign_in"
+	codeSessionNotInWindow    = "session_not_in_window"
+	codeSessionRecordsMissing = "session_record_refs_missing"
 )
 
 func gapFor(code string) gap { return gap{Code: code, Detail: gapDetail(code)} }
@@ -141,6 +147,14 @@ func gapDetail(code string) string {
 		return "The earlier window reaches past the grant window, so the tool compared a shorter earlier window."
 	case codeReceiptsBehind:
 		return "The newest response receipt is older than the end of the window, so the receipt feed may not have delivered every response yet."
+	case codeCaseWithoutCredential:
+		return "The case is about failed sign-ins and names no credential or integration, so this tool has nothing to scope its query to."
+	case codeCaseNotSignIn:
+		return "Only a case about failed sign-ins may use this tool."
+	case codeSessionNotInWindow:
+		return "No session with this ref started inside the case's signal window."
+	case codeSessionRecordsMissing:
+		return "Some requests of the session did not list record refs. distinct_records is null for their operation, and rows may count a record more than once."
 	case codeRequestNotFound:
 		return "No response receipt in the window names the case's request for the case credential, so the request has no link."
 	}

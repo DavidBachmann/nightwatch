@@ -4,14 +4,16 @@ import (
 	"crypto/ed25519"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 func exampleEnv() map[string]string {
-	return map[string]string{
+	env := map[string]string{
 		envDemoIntegrationToken:   integrationToken,
 		envDemoBookingToken:       otherToken,
 		envAccessAuditToken:       watchmanToken,
@@ -19,6 +21,10 @@ func exampleEnv() map[string]string {
 		envEvidenceSchedulerToken: "scheduler-token",
 		envSchedulerPrivateKey:    base64.StdEncoding.EncodeToString(testSchedulerKey().Seed()),
 	}
+	for i := 1; i <= 8; i++ {
+		env[fmt.Sprintf("NIGHTWATCH_DEMO_PASSWORD_%02d", i)] = fmt.Sprintf("example-password-%02d", i)
+	}
+	return env
 }
 
 func getenv(env map[string]string) func(string) string {
@@ -41,6 +47,20 @@ func TestExampleConfigsLoad(t *testing.T) {
 		t.Errorf("booking credential = %+v", b)
 	}
 
+	if len(app.Accounts) != 8 {
+		t.Fatalf("the example lists %d accounts, want 8", len(app.Accounts))
+	}
+	exporter := app.Accounts[6]
+	if exporter.AccountRef != "acct-0007" || exporter.CustomerRecords != 847 || exporter.Username != "demo-user-07" ||
+		exporter.Password != "example-password-07" {
+		t.Errorf("the exporting account = %+v", exporter)
+	}
+	for i, a := range app.Accounts {
+		if i != 6 && a.CustomerRecords > 50 {
+			t.Errorf("account %s owns %d records, want a small count", a.AccountRef, a.CustomerRecords)
+		}
+	}
+
 	sync, err := loadSyncConfig("../../deploy/demo-sync.example.json", getenv(exampleEnv()), true)
 	if err != nil {
 		t.Fatal(err)
@@ -48,6 +68,114 @@ func TestExampleConfigsLoad(t *testing.T) {
 	if sync.DatasetScope != "analytics.records" || sync.Token != integrationToken || sync.Evidence.Token != "scheduler-token" ||
 		!sync.SchedulerKey.Equal(testSchedulerKey()) || sync.BookingTokenEnv != envDemoBookingToken || sync.BookingToken != otherToken {
 		t.Errorf("sync config = %+v", sync)
+	}
+	// The sign-in client knows the exporting account, so that account has
+	// earlier sessions when a later one exports.
+	usernames := map[string]string{}
+	for _, a := range app.Accounts {
+		usernames[a.Username] = a.PasswordEnv
+	}
+	if len(sync.SignInAccounts) == 0 || !slices.ContainsFunc(sync.SignInAccounts, func(a SignInAccount) bool { return a.Username == exporter.Username }) {
+		t.Errorf("sign-in accounts = %+v", sync.SignInAccounts)
+	}
+	for _, a := range sync.SignInAccounts {
+		if usernames[a.Username] != a.PasswordEnv || a.Password == "" {
+			t.Errorf("sign-in account %s does not match an app account", a.Username)
+		}
+	}
+}
+
+// Without its password variable, an account loads and cannot sign in.
+func TestAccountsWithoutPasswordsLoad(t *testing.T) {
+	env := exampleEnv()
+	for name := range env {
+		if strings.HasPrefix(name, "NIGHTWATCH_DEMO_PASSWORD_") {
+			delete(env, name)
+		}
+	}
+	app, err := loadAppConfig("../../deploy/demo-app.example.json", getenv(env))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(app.Accounts) != 8 || len(newAccounts(app.Accounts)) != 0 {
+		t.Errorf("accounts = %d, of which %d can sign in", len(app.Accounts), len(newAccounts(app.Accounts)))
+	}
+	sync, err := loadSyncConfig("../../deploy/demo-sync.example.json", getenv(env), true)
+	if err != nil || len(sync.SignInAccounts) == 0 || sync.SignInAccounts[0].Password != "" {
+		t.Errorf("sync config = %+v, %v", sync.SignInAccounts, err)
+	}
+	// The signer reads no password.
+	signer, err := loadSyncConfig("../../deploy/demo-sync.example.json", getenv(exampleEnv()), false)
+	if err != nil || signer.SignInAccounts[0].Password != "" {
+		t.Errorf("signer config read a password: %v", err)
+	}
+}
+
+func TestAccountConfigProblems(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "app.json")
+	body := `{"service": "analytics", "environment": "demo", "source": "access-audit",
+		"credentials": [{"token_env": "A", "credential_ref": "sess-0123456789abcdef", "integration_ref": "analytics-sync"}],
+		"evidence": {"url": "http://evidence.internal", "token_env": "E"},
+		"accounts": [
+			{"username": "demo-user-01", "password_env": "P1", "account_ref": "acct-0001", "customer_records": 12},
+			{"username": "demo-user-01", "password_env": "P2", "account_ref": "acct-0001", "customer_records": 1001},
+			{"username": "", "password_env": "", "account_ref": "", "customer_records": -1},
+			{"username": "demo-user-04", "password_env": "P4", "account_ref": "acct-0004", "customer_records": 0}
+		]}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	long := strings.Repeat("p", maxLoginField+1)
+	env := map[string]string{"A": "a", "E": "e", "P1": "secret-one", "P4": long}
+	_, err := loadAppConfig(path, getenv(env))
+	for _, want := range []string{
+		"credentials[0].credential_ref has the form of a session ref",
+		"accounts[1].username is also the username of accounts[0]",
+		"accounts[1].account_ref is also the account_ref of accounts[0]",
+		"accounts[1].customer_records must be between 0 and 1000",
+		"accounts[2].username is required",
+		"accounts[2].password_env is required",
+		"accounts[2].account_ref is required",
+		"accounts[2].customer_records must be between 0 and 1000",
+		"accounts[3].password_env: the password in P4 exceeds 256 bytes",
+	} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("error does not mention %q:\n%v", want, err)
+		}
+	}
+	if err != nil && (strings.Contains(err.Error(), "secret-one") || strings.Contains(err.Error(), long)) {
+		t.Error("error contains a password")
+	}
+
+	body = `{"service": "analytics", "environment": "demo", "source": "access-audit",
+		"credentials": [{"token_env": "A", "credential_ref": "cred-17", "integration_ref": "analytics-sync"}],
+		"evidence": {"url": "http://evidence.internal", "token_env": "E"},
+		"accounts": [`
+	for i := range 85 {
+		if i > 0 {
+			body += ","
+		}
+		body += fmt.Sprintf(`{"username": "u%d", "password_env": "P", "account_ref": "acct-%04d", "customer_records": 1000}`, i, i)
+	}
+	body += `]}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadAppConfig(path, getenv(env)); err == nil || !strings.Contains(err.Error(), "accounts own 85000 customer records together") {
+		t.Errorf("error for too many records = %v", err)
+	}
+
+	syncPath := filepath.Join(t.TempDir(), "sync.json")
+	if err := os.WriteFile(syncPath, []byte(`{"target_url": "https://demo.fly.dev", "token_env": "T", "credential_ref": "cred-17",
+		"dataset_scope": "analytics.records", "sign_in_accounts": [
+			{"username": "demo-user-01", "password_env": "P1"}, {"username": "demo-user-01", "password_env": ""}]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err = loadSyncConfig(syncPath, getenv(map[string]string{"T": "t", "P1": "secret-one"}), true)
+	for _, want := range []string{"sign_in_accounts[1].username is also the username of sign_in_accounts[0]", "sign_in_accounts[1].password_env is required"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("sync error does not mention %q:\n%v", want, err)
+		}
 	}
 }
 
