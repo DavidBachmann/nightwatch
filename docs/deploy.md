@@ -276,6 +276,32 @@ The texts are fixed, with counts and times from Watchman's own records. A model'
 
 `http://localhost:18081/coverage` shows what `nightwatch coverage` and `GET /v1/coverage` report. Four counts lead the page: the feeds that receive requests, the open feed gaps, the healthy watches and the last page. The feed table shows each feed's state, when Watchman first verified a request by reading it back, the last gap with the lines it lost, and the stored lines and the lines that lacked mapped fields. The watch table shows each watch in observe-only or enabled mode: its mode, its evidence health, how many of its last requests lack caller identity, its last gap and its last degraded interval. Green marks a healthy feed or watch, amber one that Nightwatch cannot fully see, and coral one that needs a person. Each state also has a label and an icon.
 
+### Protection
+
+`http://localhost:18081/protection` shows what Nightwatch does for the app, and where it cannot see. The overview asks whether anything needs you now. This page asks what Nightwatch keeps checking, and what it could miss.
+
+A protection is one question that Nightwatch keeps asking, such as "Does a credential make far more requests than usual?". Each protection has two states. Intent is what it is set to do: `page`, `observe` or `off`. Evidence is whether its inputs support it:
+
+- `sufficient`: every input it needs is there.
+- `learning`: a baseline does not have the 3 ordinary earlier windows it needs yet.
+- `degraded`: a connected source lost something, such as lines without mapped fields, requests without caller identity or responses without a row count. This deserves a look.
+- `unavailable`: nobody connected a source that it needs. This is no failure. The row says what the source would add.
+- `unknown`: Watchman cannot tell from its own records, for example before the first case asked the evidence service about job receipts. The row says why.
+
+The line at the top counts the protections that are not off, such as "6 active - 2 observing - 4 need evidence". Active and observing protections have sufficient evidence. Every other evidence state counts as needing evidence, also learning.
+
+The sections group the protections: access security (unusual credential activity, new operation, new caller, new region and unexpected worker access), data protection (possible scraping and a second pattern on the same key), evidence health (missing caller identity and feed coverage), approved work, response (revoke an integration key, see [Contain a case](#contain-a-case)), and one row for each watch. A watch observes until you send its test page and enable it. Then it pages through the route of that test page. A paused watch is off.
+
+Select a row to open it. It shows the reason for its evidence state, each input with a check or a gap, what still works without the missing part, the last evaluation, whether it can page and through which notifier route, and what would improve it. Approved job verification without a scheduler says: "No job history is connected. Connect a scheduler that signs receipts to let Watchman drop a page for approved work."
+
+The page reads Watchman's config and store when it loads. Only the response-shape row reads the evidence service: it reads the newest check's evidence row, through the same cache as the case pages. `GET /protection.json` returns the same data with the session or the operator token as the HTTP Basic password:
+
+```sh
+curl -u "any:$NIGHTWATCH_TOKEN" http://localhost:18081/protection.json
+```
+
+It holds `summary` with `active`, `observing` and `needs_evidence`, and `sections`, each with an `id`, a `title` and its `protections`. Each protection has an `id`, a `name`, a `question`, its `intent` and `evidence`, a `reason`, `last_evaluated` (null when never), `can_page`, the `route` of its page, `improves_with`, its `inputs` and `still_works`.
+
 ## Contain a case
 
 With containment on, a case can offer one narrow action: the revoke of the integration credential that the case names, on the demo API. A person reviews it and approves it. The responder Sprite carries it out, and Watchman then checks the effect on the paired feed. A person approves every production change, and no model takes part in the path from the approval to the revoke.

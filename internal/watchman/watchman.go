@@ -117,6 +117,11 @@ type Store interface {
 	LastAcceptedPage(ctx context.Context) (cases.PageOutcome, bool, error)
 	LastAnswer(ctx context.Context) (cases.LastAnswer, bool, error)
 
+	// The protection view.
+	LastSchedulerCheck(ctx context.Context) (cases.LastCheck, bool, error)
+	LastToolCall(ctx context.Context, tool string) (cases.ToolCall, bool, error)
+	LastEvaluatedWindow(ctx context.Context) (time.Time, error)
+
 	// Baselines of the paired feeds.
 	StartBaseline(ctx context.Context, feed string, next, now time.Time) (cases.BaselineCursor, error)
 	BaselineCursors(ctx context.Context) ([]cases.BaselineCursor, error)
@@ -260,6 +265,8 @@ type Watchman struct {
 	wakeKey     ed25519.PrivateKey
 	// version is the release that the page footer shows, or "".
 	version string
+	// protection is the config that only the protection view reads.
+	protection protectionConfig
 
 	// uncoveredLogged holds the credentials whose missing baseline this
 	// process has logged. Only the evaluation loop touches it.
@@ -329,6 +336,7 @@ func New(cfg config.Config, d Deps) *Watchman {
 		wakeKeyID:       cfg.WakeSigning.KeyID,
 		wakeKey:         cfg.WakeSigning.PrivateKey,
 		version:         version,
+		protection:      newProtectionConfig(cfg),
 		uncoveredLogged: map[detect.CredentialKey]bool{},
 		jobSlots:        make(chan struct{}, maxRunningJobs),
 	}

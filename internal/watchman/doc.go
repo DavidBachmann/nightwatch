@@ -123,7 +123,11 @@
 // the current window against the same window in the earlier periods, from
 // the store, and the credential's latest baseline case, with Watchman's
 // own checks. Its
-// script refreshes the page from JSON every two seconds. The first export attempt renders
+// script refreshes the page from JSON every two seconds. Its protection
+// page lists what Watchman checks for the app: each protection's intent
+// and whether its evidence supports it, from the config and the store.
+// Only the response-shape row reads the evidence service, through the case
+// pages' cache. The first export attempt renders
 // the case file and stores it, and every retry sends the stored bytes.
 //
 // The package must never call a model, and it must never log tokens, grants,

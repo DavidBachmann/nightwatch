@@ -70,6 +70,8 @@ var (
 //	POST /cases/{id}/containment/cancellation
 //	GET  /assets/case.js
 //	GET  /coverage
+//	GET  /protection
+//	GET  /protection.json
 //	GET  /live
 //	GET  /live.json
 //	GET  /live.js
@@ -120,6 +122,9 @@ func (w *Watchman) OperatorHandler() http.Handler {
 	mux.HandleFunc("/cases/{id}/containment/cancellation", w.requireForm(w.handleContainmentForm(false)))
 	mux.HandleFunc("/assets/case.js", w.requirePage(w.handleCaseScript))
 	mux.HandleFunc("/coverage", w.requirePage(w.handleCoveragePage))
+	// The protection page and its JSON.
+	mux.HandleFunc("/protection", w.requirePage(w.handleProtectionPage))
+	mux.HandleFunc("/protection.json", w.requirePage(w.handleProtectionJSON))
 	// The overview matches "/" alone, so any other path still gets 404.
 	mux.HandleFunc("/{$}", w.requirePage(w.handleOverviewPage))
 	return mux

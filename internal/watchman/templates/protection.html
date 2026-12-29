@@ -1,0 +1,52 @@
+{{define "protection"}}{{template "top" .}}{{with .Data}}
+<header class="page-head">
+<div class="page-head-main">
+<p class="type-label">{{icon "shield"}}<span>Monitor</span></p>
+<div class="title-row"><h1>Protection</h1></div>
+<p class="page-sub">What Nightwatch does for this app, and what it could miss. <span class="prot-legend">Intent is what each protection is set to do. Evidence is whether its inputs support it.</span></p>
+</div>
+</header>
+<p id="protection-summary" class="prot-summary" data-active="{{.Summary.Active}}" data-observing="{{.Summary.Observing}}" data-needs-evidence="{{.Summary.NeedsEvidence}}">{{range $i, $c := .Counts}}{{if $i}} <span class="prot-sep">-</span> {{end}}<span id="{{.ID}}" class="prot-count"><span class="prot-count-n">{{.Value}}</span> {{.Label}}</span>{{end}}</p>
+<div class="prot-columns">
+{{range .Columns}}<div class="prot-column">
+{{range .}}{{template "protection-section" .}}{{end}}</div>
+{{end}}</div>
+<p class="prot-foot">{{.Note}} Watchman reads this page from its own records when it loads.</p>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "protection-section"}}<section id="section-{{.ID}}" class="prot-section" aria-labelledby="section-{{.ID}}-title">
+<h2 id="section-{{.ID}}-title" class="prot-title">{{.Title}} <span class="count-badge data">{{len .Rows}}</span></h2>
+{{if .Rows}}<div class="prot-list">
+<div class="prot-cols" aria-hidden="true"><span>Protection</span><span>Intent</span><span>Evidence</span><span class="prot-time">Last evaluated</span></div>
+{{range .Rows}}{{template "protection-row" .}}{{end}}</div>
+{{else}}<div class="empty-state"><p class="empty-title">No watch is saved</p><p class="empty">A watch pages you when one exact operation happens again. <span class="data">nightwatch investigate</span> proposes one from a case.</p></div>
+{{end}}</section>
+{{end}}
+
+{{define "protection-row"}}<details id="protection-{{.ID}}" class="prot" data-protection-id="{{.ID}}" data-intent="{{.Intent}}" data-evidence="{{.Evidence}}">
+<summary class="prot-row">
+<span class="prot-main"><span class="row-icon tone-{{.EvidencePill.Tone}}">{{icon .Icon}}</span><span class="prot-text"><span class="prot-name">{{.Name}}</span><span class="prot-question">{{.Question}}</span></span></span>
+<span class="prot-cell"><span class="pill prot-intent tone-{{.IntentPill.Tone}}">{{icon .IntentPill.Icon}}<span><span class="visually-hidden">Intent: </span>{{.IntentPill.Label}}</span></span></span>
+<span class="prot-cell"><span class="pill tone-{{.EvidencePill.Tone}}">{{icon .EvidencePill.Icon}}<span><span class="visually-hidden">Evidence: </span>{{.EvidencePill.Label}}</span></span></span>
+<span class="prot-cell prot-time data">{{.Evaluated}}</span>
+<span class="prot-chevron">{{icon "chevron"}}</span>
+</summary>
+<div class="prot-body">
+<div class="prot-detail">
+<p class="prot-reason">{{.Reason}}</p>
+<h3 class="prot-label">Evidence it uses</h3>
+<ul class="prot-inputs">
+{{range .InputViews}}<li class="prot-input" data-state="{{.State}}">{{icon .Icon}}<span><span class="prot-input-name">{{.Name}}</span><span class="visually-hidden">: {{.State}}.</span> {{.Text}}</span></li>
+{{end}}</ul>
+{{with .StillWorks}}<h3 class="prot-label">Without the missing part</h3>
+<p class="prot-still">{{.}}</p>
+{{end}}</div>
+<dl class="prot-facts">
+<div class="prot-fact"><dt>Question</dt><dd>{{.Question}}</dd></div>
+<div class="prot-fact"><dt>Can page</dt><dd>{{.Pages}}</dd></div>
+<div class="prot-fact"><dt>Last evaluated</dt><dd class="data">{{.Evaluated}}</dd></div>
+<div class="prot-fact"><dt>Improves with</dt><dd>{{range .ImprovesWith}}<p>{{.}}</p>{{else}}<p>Nothing it needs is missing.</p>{{end}}</dd></div>
+</dl>
+</div>
+</details>
+{{end}}
