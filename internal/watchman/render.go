@@ -65,6 +65,7 @@ var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"formTokenField": func() string { return formTokenField },
 	"stepLabel":      func(name string) string { return liveStepLabels[name] },
 	"pillIcon":       pillIcon,
+	"next":           func(i int) int { return i + 1 },
 	"liveContainment": func(token string) containmentCardData {
 		return containmentCardData{FormToken: token, Return: "live"}
 	},

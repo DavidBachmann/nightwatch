@@ -207,6 +207,12 @@ type LiveCase struct {
 	// Containment is the case's containment card, or nil when the case
 	// offers no action.
 	Containment *ContainmentView `json:"containment"`
+	// Name and Operation take the place of the live section's name and
+	// operation in the head of the view while it shows a case of failed
+	// sign-ins, which is not about the followed key. They are empty for
+	// any other case.
+	Name      string `json:"name,omitempty"`
+	Operation string `json:"operation,omitempty"`
 }
 
 // LivePage is the first page of the case. State is held, sending,
@@ -610,6 +616,10 @@ func (w *Watchman) liveFeed(ctx context.Context, f config.Feed, cursor cases.Bas
 	return lf, nil
 }
 
+// signInLiveName heads the live view while it shows a case of failed
+// sign-ins.
+const signInLiveName = "Failed sign-ins"
+
 // liveCase shows the newest baseline case of the credential on the
 // operation, or of failed sign-ins on the feed, unless it was resolved
 // more than liveResolvedHold ago.
@@ -667,6 +677,9 @@ func (w *Watchman) liveCase(ctx context.Context, p baselinePairing, now time.Tim
 		lc.Investigation.dropEarlierAttempts()
 	}
 	lc.Containment = v.Containment
+	if signInCaseRecord(rec) {
+		lc.Name, lc.Operation = signInLiveName, rec.Incident.Fingerprint.Operation
+	}
 	return lc, nil
 }
 

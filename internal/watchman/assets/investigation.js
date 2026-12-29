@@ -220,6 +220,7 @@ var nwInvestigation = (function () {
     top.appendChild(withID(make("span", "pill tone-" + h.tone, h.assessment_label), "handoff-assessment"));
     box.appendChild(top);
     if (h.sentence) box.appendChild(withID(make("p", "handoff-sentence", h.sentence), "handoff-sentence"));
+    if (h.limit) box.appendChild(withID(make("p", "handoff-limit", h.limit), "handoff-limit"));
     if (h.pattern) box.appendChild(withID(make("p", "handoff-pattern", h.pattern), "handoff-pattern"));
     var dl = withID(make("dl", "handoff-counts"), "handoff-counts");
     h.counts.forEach(function (c) {
@@ -530,6 +531,127 @@ var nwInvestigation = (function () {
     }
   }
 
+  // sessions builds the choice of a sign-in investigation: every listed
+  // session as a mark in start order, then each follow-up turn with one
+  // branch per followed session. A followed mark keeps its place, so the
+  // marks that stay unexamined stay in view.
+  function sessions(s, base) {
+    var box = withID(make("div", "inv-sessions"), "inv-sessions");
+    box.setAttribute("data-started", s.started);
+    var first = withID(make("div", "ss-step"), "inv-sessions-started");
+    first.appendChild(stepHead("Sessions started", s.at));
+    var counts = make("p", "ss-counts");
+    counts.appendChild(withID(make("span", "ss-started", s.started_text), "ss-started"));
+    counts.appendChild(withID(make("span", "ss-limit", s.limit_text), "ss-limit"));
+    counts.appendChild(ref(base, s.evidence_id));
+    first.appendChild(counts);
+    var marks = withID(make("ol", "ss-marks"), "session-marks");
+    marks.setAttribute("aria-label", "Sessions in start order");
+    s.marks.forEach(function (m) {
+      var li = withID(make("li", "ss-mark"), "session-mark-" + m.position);
+      li.setAttribute("data-position", m.position);
+      li.setAttribute("data-followed", m.followed ? "true" : "false");
+      li.setAttribute("data-new", m["new"] ? "true" : "false");
+      li.setAttribute("data-session", m.session_ref);
+      li.title = m.label;
+      li.appendChild(make("span", "visually-hidden", m.label));
+      marks.appendChild(li);
+    });
+    first.appendChild(marks);
+    if (s.unlisted_text) first.appendChild(withID(make("p", "ss-unlisted", s.unlisted_text), "ss-unlisted"));
+    box.appendChild(first);
+    s.steps.forEach(function (st, i) {
+      var step = withID(make("div", "ss-step ss-follow"), "inv-follow-" + i);
+      if (st.turn) step.setAttribute("data-turn", st.turn);
+      step.appendChild(stepHead(st.heading, st.at));
+      if (i === 0 && s.chosen) step.appendChild(withID(make("p", "ss-chosen", s.chosen), "ss-chosen"));
+      var ul = make("ul", "ss-branches");
+      st.branches.forEach(function (b) {
+        var li = withID(make("li", "ss-branch"), "follow-" + b.evidence_id), body = make("div", "ss-branch-body");
+        li.setAttribute("data-position", b.position);
+        li.setAttribute("data-session", b.session_ref);
+        li.setAttribute("data-new", b["new"] ? "true" : "false");
+        li.setAttribute("data-result", b.result);
+        li.setAttribute("data-chosen", b.chosen ? "true" : "false");
+        var pos = make("span", "ss-pos", b.position || "-");
+        pos.setAttribute("aria-hidden", "true");
+        li.appendChild(pos);
+        var top = make("p", "ss-branch-head");
+        if (b.account) top.appendChild(make("strong", "data", b.account));
+        if (b.earlier) top.appendChild(make("span", "ss-earlier", b.earlier));
+        if (b.chosen) top.appendChild(make("span", "inv-chosen", "Chosen"));
+        body.appendChild(top);
+        body.appendChild(make("p", "ss-branch-text", b.text));
+        li.appendChild(body);
+        if (b.evidence_id) li.appendChild(ref(base, b.evidence_id));
+        ul.appendChild(li);
+      });
+      step.appendChild(ul);
+      if (i === 0 && s.by) {
+        var by = withID(make("p", "ss-by"), "ss-by"), span = make("span");
+        by.appendChild(icon("search"));
+        span.appendChild(document.createTextNode(s.by));
+        if (s.sprite) {
+          span.appendChild(document.createTextNode(" "));
+          span.appendChild(make("span", "data", s.sprite));
+        }
+        span.appendChild(document.createTextNode(". " + s.via));
+        by.appendChild(span);
+        step.appendChild(by);
+      }
+      box.appendChild(step);
+    });
+    return box;
+  }
+
+  function stepHead(title, at) {
+    var top = make("p", "inv-batch-head"), t = make("time", "inv-batch-at", hhmmss(at));
+    t.setAttribute("datetime", at);
+    top.appendChild(make("span", "inv-batch-title", title));
+    top.appendChild(t);
+    return top;
+  }
+
+  // tree builds what the shown sign-in report found: one branch per
+  // followed session, and for an operation that was new for its account,
+  // its beats in order. Only the live page shows it; the case page shows
+  // the same tree in its findings.
+  function tree(t, base) {
+    var box = withID(make("div", "inv-topics inv-tree"), "inv-tree");
+    box.appendChild(make("p", "inv-sub", "Findings"));
+    box.appendChild(make("p", "tree-title", t.title));
+    var ul = make("ul", "tree");
+    t.branches.forEach(function (b, i) {
+      var li = withID(make("li", "tree-branch"), "inv-branch-" + (i + 1)), top = make("p", "tree-head");
+      li.setAttribute("data-session", b.session_ref);
+      li.setAttribute("data-review", b.review ? "true" : "false");
+      if (b.position) li.setAttribute("data-position", b.position);
+      top.appendChild(make("strong", "data", b.account));
+      top.appendChild(make("span", "tree-earlier", b.earlier));
+      if (b.review) top.appendChild(make("span", "tree-review", "Session to review"));
+      b.evidence.forEach(function (id) { top.appendChild(ref(base, id)); });
+      li.appendChild(top);
+      b["new"].forEach(function (n) {
+        var op = make("div", "tree-new");
+        op.appendChild(make("p", "tree-op data", n.operation));
+        var beats = make("ol", "tree-beats");
+        n.beats.forEach(function (x) {
+          var beat = make("li", "tree-beat");
+          beat.setAttribute("data-beat", x.kind);
+          if (x.kind === "checked") beat.appendChild(icon("check"));
+          beat.appendChild(make("span", null, x.text));
+          beats.appendChild(beat);
+        });
+        op.appendChild(beats);
+        li.appendChild(op);
+      });
+      b.did.forEach(function (d) { li.appendChild(make("p", "tree-did", d)); });
+      ul.appendChild(li);
+    });
+    box.appendChild(ul);
+    return box;
+  }
+
   // record lists every call for the case page, with its origin and its
   // outcome.
   function record(inv, base) {
@@ -576,11 +698,15 @@ var nwInvestigation = (function () {
       src.appendChild(make("span", null, inv.source_text));
       main.appendChild(src);
     }
-    main.appendChild(calls(inv, base));
+    if (inv.sessions) main.appendChild(sessions(inv.sessions, base));
+    var list = calls(inv, base);
+    list.hidden = !!inv.sessions;
+    main.appendChild(list);
     body.appendChild(main);
     body.appendChild(patternBlock(inv, base));
     if (inv.pending) body.appendChild(pending(inv));
     if (inv.findings) body.appendChild(topics(inv));
+    if (inv.tree && !withRecord) body.appendChild(tree(inv.tree, base));
     if (inv.handoff) body.appendChild(handoff(inv, base));
     var out = [head(inv, base), body, notes(inv)];
     if (withRecord && inv.batches.length) out.push(record(inv, base));

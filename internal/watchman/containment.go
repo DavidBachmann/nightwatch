@@ -486,6 +486,8 @@ type ContainmentView struct {
 	CanApprove    bool              `json:"can_approve"`
 	CanCancel     bool              `json:"can_cancel"`
 	Effect        ContainmentEffect `json:"effect"`
+	// Steps are the steps of an approved action in order, or empty.
+	Steps []ContainmentStep `json:"steps"`
 }
 
 // ContainmentEffect is Watchman's own count of the paired feed after an
@@ -573,45 +575,63 @@ func containmentCard(rec cases.CaseRecord, ct config.Containment) *ContainmentVi
 	v.CanApprove = open && (c.State == cases.ContainmentProposed || c.State == cases.ContainmentFailed)
 	v.CanCancel = open && (c.State == cases.ContainmentProposed || c.State == cases.ContainmentApproved || c.State == cases.ContainmentFailed)
 	v.Title, v.StatusText = containmentStatus(*c)
+	v.Steps = containmentSteps(*c, v)
 	return v
 }
 
 // containmentStatus is the card's title and its line about the action's
 // progress. A failed or uncertain result never reads as success.
 func containmentStatus(c cases.Containment) (title, text string) {
-	words := wordsOf(c.Kind)
 	approved := ""
 	if c.ApprovedBy != "" {
 		approved = fmt.Sprintf("Approved by %s at %s UTC. ", c.ApprovedBy, clockSecond(c.ApprovedAt))
 	}
-	status := ""
-	if c.AppStatus != 0 {
-		status = fmt.Sprintf(" (HTTP %d)", c.AppStatus)
-	}
+	result := containmentResult(c)
 	switch c.State {
 	case cases.ContainmentProposed:
 		return "Review containment", ""
 	case cases.ContainmentApproved:
-		return "Review containment", approved + "Waiting for the responder."
+		return "Review containment", approved + result
 	case cases.ContainmentRunning:
-		return "Containment running", approved + "The responder is carrying out the " + words.noun + "."
+		return "Containment running", approved + result
 	case cases.ContainmentDone:
-		text = approved
+		return "Containment accepted", approved + result + " Acceptance does not prove the effect. Watchman counts the effect below."
+	}
+	return "Containment failed", approved + result
+}
+
+// containmentResult says what became of an approved action, without the
+// approval: the wait for the responder, the run, the application's
+// acceptance, or why the action failed.
+func containmentResult(c cases.Containment) string {
+	words := wordsOf(c.Kind)
+	status := ""
+	if c.AppStatus != 0 {
+		status = fmt.Sprintf(" (HTTP %d)", c.AppStatus)
+	}
+	var text string
+	switch c.State {
+	case cases.ContainmentProposed:
+		return ""
+	case cases.ContainmentApproved:
+		return "Waiting for the responder."
+	case cases.ContainmentRunning:
+		return "The responder is carrying out the " + words.noun + "."
+	case cases.ContainmentDone:
 		switch {
 		case c.Outcome == actionsig.OutcomeAlreadyRevoked || c.Outcome == actionsig.OutcomeAlreadyInvalidated:
-			text += fmt.Sprintf("The application accepted the %s: the %s was already %s%s.", words.noun, words.target, words.applied,
+			text = fmt.Sprintf("The application accepted the %s: the %s was already %s%s.", words.noun, words.target, words.applied,
 				status)
 		case !c.RevokedAt.IsZero():
-			text += fmt.Sprintf("The application accepted the %s at %s UTC%s.", words.noun, clockSecond(c.RevokedAt), status)
+			text = fmt.Sprintf("The application accepted the %s at %s UTC%s.", words.noun, clockSecond(c.RevokedAt), status)
 		default:
-			text += "The application accepted the " + words.noun + status + "."
+			text = "The application accepted the " + words.noun + status + "."
 		}
 		if c.StateRead {
 			text += " The responder read the " + words.target + "'s state because the first answer did not settle it."
 		}
-		return "Containment accepted", text + " Acceptance does not prove the effect. Watchman counts the effect below."
+		return text
 	}
-	text = approved
 	switch {
 	case c.Result == cases.ContainmentNotRun && c.ErrorCode == cases.CodeCaseClosed:
 		text += "Not carried out: the case closed before the action ran. Nothing went out."
@@ -638,7 +658,91 @@ func containmentStatus(c cases.Containment) (title, text string) {
 		text += fmt.Sprintf("Outcome unknown: the responder could not learn whether the application %s the %s%s. "+
 			"Check the %s before you approve again.", words.applied, words.target, status, words.target)
 	}
-	return "Containment failed", text
+	return text
+}
+
+// ContainmentStep is one step of an approved action, in order: approved,
+// accepted, check and others. Check is Watchman's own count of the
+// target's requests after the action, and others its count of the other
+// clients. State is done, active, pending or failed, and Icon its symbol.
+// Label is a few words for the live view, and Text the whole step.
+type ContainmentStep struct {
+	Name  string     `json:"name"`
+	State string     `json:"state"`
+	Icon  string     `json:"icon"`
+	Label string     `json:"label"`
+	Text  string     `json:"text"`
+	At    *time.Time `json:"at,omitempty"`
+}
+
+// The states of a ContainmentStep.
+const (
+	StepDone    = "done"
+	StepActive  = "active"
+	StepPending = "pending"
+	StepFailed  = "failed"
+)
+
+var stepIcons = map[string]string{StepDone: "check-circle", StepActive: "progress", StepPending: "circle", StepFailed: "x-circle"}
+
+// containmentSteps lists the steps of an approved action, with the effect
+// that containmentEffect counted into v. A proposal has none. The other
+// clients count as one figure, which holds the keys too, so its label
+// never says that a session made the requests.
+func containmentSteps(c cases.Containment, v *ContainmentView) []ContainmentStep {
+	steps := []ContainmentStep{}
+	if c.ApprovedBy == "" || c.ApprovedAt.IsZero() {
+		return steps
+	}
+	words := wordsOf(c.Kind)
+	step := func(name, state, label, text string, at *time.Time) {
+		steps = append(steps, ContainmentStep{Name: name, State: state, Icon: stepIcons[state], Label: label, Text: text, At: at})
+	}
+	step("approved", StepDone, "Approved by "+c.ApprovedBy, fmt.Sprintf("%s approved the %s at %s UTC.", c.ApprovedBy, words.noun,
+		clockSecond(c.ApprovedAt)), optionalTime(c.ApprovedAt))
+	result := containmentResult(c)
+	switch c.State {
+	case cases.ContainmentApproved:
+		step("accepted", StepActive, "Waiting for the responder", result, nil)
+	case cases.ContainmentRunning:
+		step("accepted", StepActive, "Responder running", result, nil)
+	case cases.ContainmentDone:
+		step("accepted", StepDone, "Application accepted", result, optionalTime(appliedTime(c)))
+	default:
+		step("accepted", StepFailed, "Not accepted", result, nil)
+		return steps
+	}
+	if c.State != cases.ContainmentDone {
+		return steps
+	}
+	e := v.Effect
+	noFeed := e.State == EffectUnverified && e.Refused == 0 && e.OthersOK == 0 && !strings.HasPrefix(e.Text, words.noRequest)
+	switch e.State {
+	case EffectVerified:
+		step("check", StepDone, "This "+words.target+" refused", fmt.Sprintf("This %s's next request was refused at %s UTC. "+
+			"Since then %s with it got refused, and none succeeded.", words.target, clockSecond(*e.At), countOf(int(e.Refused), "request")),
+			e.At)
+	case EffectFailed:
+		step("check", StepFailed, "This "+words.target+" still works", fmt.Sprintf("A request with this %s still succeeded at %s UTC.",
+			words.target, clockSecond(*e.At)), e.At)
+	case EffectUnverified:
+		step("check", StepPending, "Not verified yet", e.Text, nil)
+	default:
+		step("check", StepActive, "Watchman counts", e.Text, nil)
+	}
+	switch {
+	case e.State == EffectPending || e.Since == nil:
+		step("others", StepPending, words.others, "Watchman counts them once the grace is over.", nil)
+	case noFeed:
+		step("others", StepPending, words.others, "Not counted: Watchman reads no paired feed of this application.", nil)
+	case e.OthersOK > 0:
+		step("others", StepDone, fmt.Sprintf("%s: %d succeeded", words.others, e.OthersOK),
+			fmt.Sprintf("Requests of %s still succeed: %s since %s UTC.", strings.ToLower(words.others), countOf(int(e.OthersOK), "request"),
+				clockSecond(*e.Since)), nil)
+	default:
+		step("others", StepPending, words.others, "No request by "+words.another+" since then.", nil)
+	}
+	return steps
 }
 
 // containmentEffect counts the effect of a done action on the paired feed:

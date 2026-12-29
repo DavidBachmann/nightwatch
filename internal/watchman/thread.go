@@ -60,7 +60,7 @@ const threadAuthor = "Nightwatch"
 
 // threadSlots name the messages that a thread can hold, in the order of
 // messages with the same time. A slot is the last part of a message ID.
-var threadSlots = []string{"investigating", "receipts", "no-page", "decision", "pattern", "refused", "contained"}
+var threadSlots = []string{"investigating", "receipts", "no-page", "decision", "finding", "pattern", "refused", "contained"}
 
 // recommendations are the fixed labels of the recommended actions.
 var recommendations = map[report.ActionType]string{
@@ -210,6 +210,9 @@ func buildThread(rec cases.CaseRecord, refused cases.Refusals, opts threadOption
 			text += " " + checkText
 		}
 		add("decision", ThreadDecision, decidedAt, text, &ThreadLink{Text: "View investigation " + caseID, Path: "/cases/" + caseID})
+		if at, finding, ok := signInFinding(rec, decidedAt); ok {
+			add("finding", ThreadFollowUp, at, finding, nil)
+		}
 		if at, ok := patternCheckedAt(rec, opts.pattern); ok && !at.Before(decidedAt) {
 			add("pattern", ThreadFollowUp, at, patternThreadText(*opts.pattern), nil)
 		}
@@ -464,8 +467,42 @@ func decisionText(rec cases.CaseRecord, page cases.Delivery, decidedAt time.Time
 		return text + " " + report.ApprovalUnknown + " I paged at once, because no signed job receipt can arrive."
 	case page.TriageHold == cases.TriageReleased && cases.TriageText(page.TriageReason) != "":
 		return text + " " + cases.TriageText(page.TriageReason)
+	case signInCaseRecord(rec) && len(rec.Jobs) > 0 && rec.Jobs[0].Signal != nil:
+		return text + " " + signalCount(rec.Jobs[0].Signal, "") + " I paged at once, because no signed job receipt can explain a failed sign-in."
 	}
 	return text
+}
+
+// signInFinding is the follow-up of a sign-in case whose checked report
+// arrived after the page, which never waits for it: what the report found
+// and the recommended action, in fixed words. It reports false for any
+// other case, and while no such report shows.
+func signInFinding(rec cases.CaseRecord, decidedAt time.Time) (time.Time, string, bool) {
+	if !signInCaseRecord(rec) {
+		return time.Time{}, "", false
+	}
+	var latest *cases.JobRecord
+	for i, j := range rec.Jobs {
+		if j.Result != nil {
+			latest = &rec.Jobs[i]
+		}
+	}
+	if latest == nil || !latest.Result.ReceivedAt.After(decidedAt) {
+		return time.Time{}, "", false
+	}
+	shown := answerToShow(*latest, nil)
+	if shown.signIn == nil || shown.report == nil {
+		return time.Time{}, "", false
+	}
+	text := "The investigation finished. "
+	if shown.verification != cases.Verified {
+		text += "Watchman rejected the investigator's report, so this comes from the evidence alone. "
+	}
+	text += shown.signIn.Finding()
+	if r := recommendations[shown.report.RecommendedAction.Type]; r != "" {
+		text += " I recommend " + r + "."
+	}
+	return latest.Result.ReceivedAt, text, true
 }
 
 // refusedThreadText counts the requests of the case's credential that got

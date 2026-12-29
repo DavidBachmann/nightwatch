@@ -172,7 +172,7 @@ func rowFinding(r client.OperatorEvidence, b findingBasis) (finding, result stri
 	}
 	_, result = callLabel(r.Tool, r.Status, r.Coverage)
 	if sessionTool(r.Tool) {
-		if finding = sessionFinding(r.Tool, r.Strict, r.Operator); finding == "" {
+		if finding = sessionFinding(r); finding == "" {
 			return "The answer could not be read.", "failed"
 		}
 		return finding, result

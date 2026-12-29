@@ -305,7 +305,10 @@
     if (changed("timeline", v.timeline)) {
       place(byId("events"), v.timeline, function (e) { return e.key; }, eventNode);
     }
-    byId("report-ready").hidden = !(v.has_report && !byId("report"));
+    // A sign-in case shows its report in the story, which says none
+    // until a report shows.
+    var story = byId("sign-in-story"), shown = byId("report") || story && story.getAttribute("data-report") !== "none";
+    byId("report-ready").hidden = !(v.has_report && !shown);
     nwContainment.render(v.containment, null);
     var inv = byId("investigation");
     if (inv && v.investigation) {

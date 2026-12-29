@@ -79,6 +79,11 @@ type Investigation struct {
 	// Pattern is the checked response pattern of the case, or nil without
 	// a compare_response_shape fact for the signal window.
 	Pattern *InvestigationPattern `json:"pattern,omitempty"`
+	// Sessions is the choice of a sign-in investigation, once
+	// sessions_started answered. Tree is what its shown report found.
+	// Both are nil for any other case.
+	Sessions *InvestigationSessions `json:"sessions,omitempty"`
+	Tree     *SignInTree            `json:"tree,omitempty"`
 	// Notes say what the evidence cannot see.
 	Notes []InvestigationNote `json:"notes"`
 	// Page is the case's first page.
@@ -238,7 +243,8 @@ type InvestigationNote struct {
 // and Words says whose words they are. Differs is set when Watchman's rule
 // dropped the page while the shown report asks for a person: the case
 // shows the disagreement, and no page goes out. Pattern is the fixed text
-// of the case's response pattern, when the evidence holds one.
+// of the case's response pattern, when the evidence holds one. Limit is
+// Watchman's fixed statement of a sign-in report, report.SignInLimit.
 type InvestigationHandoff struct {
 	State           string                    `json:"state"`
 	Title           string                    `json:"title"`
@@ -247,6 +253,7 @@ type InvestigationHandoff struct {
 	Tone            string                    `json:"tone"`
 	Counts          []InvestigationCount      `json:"counts"`
 	Sentence        string                    `json:"sentence,omitempty"`
+	Limit           string                    `json:"limit,omitempty"`
 	Pattern         string                    `json:"pattern,omitempty"`
 	Action          string                    `json:"action,omitempty"`
 	ActionLabel     string                    `json:"action_label,omitempty"`
@@ -548,8 +555,11 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	s := statusLabels[inv.State]
 	inv.StatusLabel, inv.StatusTone = s.label, s.tone
 	inv.Notes = investigationNotes(v, check, head, inv.Batches)
-	if signIn {
-		inv.Notes = append(inv.Notes, InvestigationNote{Tone: toneGap, Text: report.SignInLimit})
+	if signIn && v.EvidenceError == "" {
+		inv.Sessions = signInChoice(inv, current)
+	}
+	if signIn && v.SignIn != nil && v.Report != nil {
+		inv.Tree = signInTree(*v.SignIn, v.Verification == string(cases.Verified), rows, inv.Sessions)
 	}
 	if v.Report != nil && answered != nil {
 		inv.Handoff = investigationHandoff(rec, v, check, head, inv.Page, noSource)
@@ -559,6 +569,10 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 				inv.Handoff.Checked = patternChecked
 			}
 		}
+	}
+	// Once a sign-in report shows, its handoff holds the fixed statement.
+	if signIn && inv.Handoff == nil {
+		inv.Notes = append(inv.Notes, InvestigationNote{Tone: toneGap, Text: report.SignInLimit})
 	}
 	if r := inv.Rule; r != nil && r.State == RuleReleased && inv.Handoff == nil {
 		if d, _ := firstPage(rec.Deliveries); d.TriageReason == cases.TriageDeadline {
@@ -950,7 +964,7 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 	switch {
 	case v.SignIn != nil:
 		h.Counts = signInCounts(head, *v.SignIn)
-		h.Sentence = v.SignIn.Text()
+		h.Sentence, h.Limit = v.SignIn.Finding(), v.SignIn.Limit
 	case check != nil && check.Answered:
 		h.Counts = []InvestigationCount{
 			{ID: "handoff-requests", Value: check.Requests, Label: "requests", Tone: "plain"},

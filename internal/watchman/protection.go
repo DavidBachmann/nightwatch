@@ -100,6 +100,16 @@ type Protection struct {
 	// StillWorks says what the protection still does without its
 	// missing parts, or is empty when nothing is missing.
 	StillWorks string `json:"still_works"`
+	// LastCase is the newest case that the protection opened, for a
+	// protection that names it.
+	LastCase *ProtectionCase `json:"last_case,omitempty"`
+}
+
+// ProtectionCase is a case that a protection opened.
+type ProtectionCase struct {
+	CaseID   string    `json:"case_id"`
+	Title    string    `json:"title"`
+	OpenedAt time.Time `json:"opened_at"`
 }
 
 // ProtectionInput is one piece of evidence that a protection uses. State
@@ -134,6 +144,25 @@ type protectionFacts struct {
 	// whether Watchman can wake the responder Sprite.
 	containment config.Containment
 	responder   bool
+	// signIns are the feeds with a sign-in operation, and prefixes the
+	// session prefix of each feed that names one.
+	signIns  []protectionSignIn
+	prefixes map[string]string
+}
+
+// protectionSignIn is the sign-in rule of one feed: how it saw the last
+// evaluated window, and the newest case of failed sign-ins on the feed.
+// evaluated is false before the baseline evaluated a window.
+type protectionSignIn struct {
+	feed, operation string
+	coverage        FeedCoverage
+	evaluated       bool
+	learning        bool
+	ordinary        int64
+	median          int64
+	threshold       int64
+	evaluatedAt     time.Time
+	lastCase        *ProtectionCase
 }
 
 // protectionFeed is one paired feed: its coverage, its mapped fields and
@@ -185,13 +214,18 @@ func newProtectionConfig(cfg config.Config) protectionConfig {
 var protectionSections = []struct {
 	id, title string
 	rows      []func(protectionFacts) Protection
+	// optional rows follow the others, only for an installation that has
+	// what they need.
+	optional []func(protectionFacts) (Protection, bool)
 }{
 	{"access", "Access security", []func(protectionFacts) Protection{
-		credentialSurgeProtection, newOperationProtection, newCallerProtection, newRegionProtection, workerAccessProtection}},
-	{"data", "Data protection", []func(protectionFacts) Protection{scrapingProtection, secondPatternProtection}},
-	{"evidence_health", "Evidence health", []func(protectionFacts) Protection{callerIdentityProtection, feedCoverageProtection}},
-	{"approved_work", "Approved work", []func(protectionFacts) Protection{approvedJobsProtection}},
-	{"response", "Response", []func(protectionFacts) Protection{revokeKeyProtection}},
+		credentialSurgeProtection, newOperationProtection, newCallerProtection, newRegionProtection, workerAccessProtection},
+		[]func(protectionFacts) (Protection, bool){signInProtection}},
+	{"data", "Data protection", []func(protectionFacts) Protection{scrapingProtection, secondPatternProtection}, nil},
+	{"evidence_health", "Evidence health", []func(protectionFacts) Protection{callerIdentityProtection, feedCoverageProtection}, nil},
+	{"approved_work", "Approved work", []func(protectionFacts) Protection{approvedJobsProtection}, nil},
+	{"response", "Response", []func(protectionFacts) Protection{revokeKeyProtection},
+		[]func(protectionFacts) (Protection, bool){invalidateSessionProtection}},
 }
 
 // protections evaluates every protection from facts.
@@ -201,6 +235,11 @@ func protections(f protectionFacts) ProtectionResponse {
 		sec := ProtectionSection{ID: s.id, Title: s.title, Protections: []Protection{}}
 		for _, eval := range s.rows {
 			sec.Protections = append(sec.Protections, finish(eval(f)))
+		}
+		for _, eval := range s.optional {
+			if p, ok := eval(f); ok {
+				sec.Protections = append(sec.Protections, finish(p))
+			}
 		}
 		resp.Sections = append(resp.Sections, sec)
 	}
@@ -922,6 +961,127 @@ func revokeKeyProtection(f protectionFacts) Protection {
 	return p
 }
 
+// signInProtection is the rule of failed sign-ins, for an installation
+// whose feeds name a sign-in operation. Its evidence is whether the rule
+// of each such feed compares its windows with enough ordinary earlier
+// ones.
+func signInProtection(f protectionFacts) (Protection, bool) {
+	if len(f.signIns) == 0 {
+		return Protection{}, false
+	}
+	op := "the sign-in operation"
+	if len(f.signIns) == 1 {
+		op = f.signIns[0].operation
+	}
+	p := Protection{ID: "sign_in_failures", Name: "Failed sign-ins", Intent: IntentPage, CanPage: true, Route: f.route,
+		Question: "Do failed sign-ins on " + op + " surge?"}
+	var as []assessment
+	var evaluated []time.Time
+	for _, si := range f.signIns {
+		p.Inputs = append(p.Inputs, ProtectionInput{Name: "Sign-in route of feed " + si.feed, State: inputOK,
+			Text: "Watchman counts every attempt on " + si.operation + ". A 401 or 403 is a failed sign-in, and a 2xx answer " +
+				"a successful one."})
+		a := signInRuleAssessment(si)
+		in := ProtectionInput{Name: "Failed sign-ins of feed " + si.feed, State: inputOK, Text: a.reason}
+		if a.state != EvidenceSufficient {
+			in.State = inputMissing
+		}
+		if a.state == EvidenceLearning && !slices.Contains(p.ImprovesWith, importOlder) {
+			p.ImprovesWith = append(p.ImprovesWith, importOlder)
+		}
+		p.Inputs = append(p.Inputs, in)
+		as = append(as, a)
+		evaluated = append(evaluated, si.evaluatedAt)
+		if c := si.lastCase; c != nil && (p.LastCase == nil || c.OpenedAt.After(p.LastCase.OpenedAt)) {
+			p.LastCase = c
+		}
+	}
+	a := worst(as...)
+	p.Evidence, p.Reason = a.state, a.reason
+	if a.state == EvidenceLearning {
+		p.StillWorks = "Until then, a surge of failed sign-ins opens no case."
+	}
+	p.LastEvaluated = latest(evaluated...)
+	return p, true
+}
+
+// signInRuleAssessment is whether one feed's rule of failed sign-ins can
+// compare its windows.
+func signInRuleAssessment(si protectionSignIn) assessment {
+	fc := si.coverage
+	switch {
+	case fc.State == string(feed.StateImpaired):
+		return assessment{EvidenceDegraded, fmt.Sprintf("Feed %s is impaired: %s.", fc.Name, codeText(fc.Reason))}
+	case fc.State == string(feed.StateMissingFields):
+		return assessment{EvidenceDegraded, fmt.Sprintf("Feed %s gets lines that lack mapped fields.", fc.Name)}
+	case !si.evaluated:
+		return assessment{EvidenceLearning, fmt.Sprintf("Feed %s has evaluated no window yet.", si.feed)}
+	case si.learning:
+		return assessment{EvidenceLearning, fmt.Sprintf("Feed %s has %d of the %d ordinary earlier windows that failed sign-ins need.",
+			si.feed, si.ordinary, inquiry.MinPriorWindows)}
+	}
+	return assessment{EvidenceSufficient, fmt.Sprintf("Feed %s compares the failed sign-ins of each window with %d ordinary earlier "+
+		"windows. Usually %s; a case needs %d.", si.feed, si.ordinary, countOf(int(si.median), "failed sign-in"), si.threshold)}
+}
+
+// invalidateSessionProtection is assisted containment of a session, for an
+// installation whose containment section lists the sessions of an
+// application. Like the revoke, it never acts alone, so its intent is
+// observe. Its evidence is whether a sign-in case can name a session of
+// each such application, and whether Watchman can check the effect.
+func invalidateSessionProtection(f protectionFacts) (Protection, bool) {
+	var apps []config.ContainmentApp
+	for _, a := range f.containment.Apps {
+		if a.Sessions {
+			apps = append(apps, a)
+		}
+	}
+	if len(apps) == 0 {
+		return Protection{}, false
+	}
+	p := Protection{ID: "invalidate_session", Name: "Invalidate a session", Intent: IntentObserve,
+		Question: "Can a person end a session from a sign-in case, and see that it ended?"}
+	p.Inputs = []ProtectionInput{{Name: "Responder Sprite", State: inputOK, Text: "Watchman can wake the responder."}}
+	if !f.responder {
+		p.Inputs[0] = ProtectionInput{Name: "Responder Sprite", State: inputMissing, Text: "Watchman has no responder to wake."}
+	}
+	var ready, missing []string
+	for _, a := range apps {
+		in := ProtectionInput{Name: "Sessions of " + a.Name, State: inputOK}
+		switch prefix := f.prefixes[a.Feed]; {
+		case a.Feed == "":
+			in.State, in.Text = inputMissing, "No paired feed names the sessions of this application."
+		case prefix == "":
+			in.State, in.Text = inputMissing, "Feed "+a.Feed+" names no session_prefix in its sign_in section, so no session matches."
+		default:
+			in.Text = "A sign-in case of feed " + a.Feed + " can name a session whose ref starts with " + prefix + "."
+		}
+		if in.State == inputOK {
+			ready = append(ready, a.Name)
+		} else {
+			missing = append(missing, a.Name)
+		}
+		p.Inputs = append(p.Inputs, in)
+	}
+	switch {
+	case !f.responder:
+		p.Evidence, p.Reason = EvidenceUnavailable, "No responder Sprite is configured, so an approved invalidation cannot run."
+		p.ImprovesWith = []string{"Rerun nightwatch setup -containment to create the responder Sprite."}
+	case len(missing) > 0:
+		p.Evidence = EvidenceDegraded
+		p.Reason = fmt.Sprintf("No sign-in case can name a session of %s.", strings.Join(missing, ", "))
+		p.ImprovesWith = []string{"Name the session_prefix in the sign_in section of the application's paired feed."}
+		if len(ready) > 0 {
+			p.StillWorks = "A sign-in case can still offer to invalidate a session of " + strings.Join(ready, ", ") + "."
+		}
+	default:
+		p.Evidence = EvidenceSufficient
+		p.Reason = fmt.Sprintf("A person can approve the invalidation in a sign-in case. Watchman checks the effect in the paired "+
+			"feed of %s.", strings.Join(ready, ", "))
+	}
+	return p, true
+}
+
 // watchQuestion asks what a watch matches, without its credential.
 func watchQuestion(w cases.Watch) string {
 	who := "the watched credential"
@@ -1016,13 +1176,36 @@ func (w *Watchman) protectionFacts(ctx context.Context) (protectionFacts, error)
 	if err != nil {
 		return f, err
 	}
+	f.prefixes = map[string]string{}
+	var incs []cases.Incident
 	for i, fc := range cov.Feeds {
 		cfg := w.feeds[i]
 		pf := protectionFeed{coverage: fc, fields: cfg.Mapping.Fields, newRoutes: cfg.DetectNewRoutes}
-		if j := slices.IndexFunc(cursors, func(c cases.BaselineCursor) bool { return c.Feed == fc.Name }); j >= 0 {
+		j := slices.IndexFunc(cursors, func(c cases.BaselineCursor) bool { return c.Feed == fc.Name })
+		if j >= 0 {
 			pf.evaluatedAt = cursors[j].EvaluatedAt
 		}
 		f.feeds = append(f.feeds, pf)
+		if cfg.SignIn.SessionPrefix != "" {
+			f.prefixes[cfg.Name] = cfg.SignIn.SessionPrefix
+		}
+		if cfg.SignIn.Operation == "" {
+			continue
+		}
+		if incs == nil {
+			if incs, err = w.store.Incidents(ctx); err != nil {
+				return f, err
+			}
+		}
+		var cursor *cases.BaselineCursor
+		if j >= 0 {
+			cursor = &cursors[j]
+		}
+		si, err := w.protectionSignIn(ctx, cfg, fc, cursor, incs, now)
+		if err != nil {
+			return f, err
+		}
+		f.signIns = append(f.signIns, si)
 	}
 	watches, err := w.store.Watches(ctx)
 	if err != nil {
@@ -1053,6 +1236,35 @@ func (w *Watchman) protectionFacts(ctx context.Context) (protectionFacts, error)
 		return f, err
 	}
 	return f, nil
+}
+
+// protectionSignIn reads how the sign-in rule of feed cfg saw the last
+// window that the baseline evaluated, and the newest case of failed
+// sign-ins on the feed among incs.
+func (w *Watchman) protectionSignIn(ctx context.Context, cfg config.Feed, fc FeedCoverage, cursor *cases.BaselineCursor,
+	incs []cases.Incident, now time.Time) (protectionSignIn, error) {
+	si := protectionSignIn{feed: cfg.Name, operation: cfg.SignIn.Operation, coverage: fc}
+	for _, inc := range slices.Backward(incs) {
+		if inc.Fingerprint.Signal == detect.BaselineSignInFailures && inc.Fingerprint.BaselineFeed == cfg.Name {
+			si.lastCase = &ProtectionCase{CaseID: inc.CaseID(), Title: title(inc.Assessment, inc.Fingerprint.Signal), OpenedAt: inc.OpenedAt}
+			break
+		}
+	}
+	if cursor == nil || cursor.EvaluatedAt.IsZero() {
+		return si, nil
+	}
+	p, err := w.readPairing(ctx, cfg, false)
+	if err != nil {
+		return si, err
+	}
+	win := inquiry.Interval{From: cursor.Next.Add(-w.baseline.window), To: cursor.Next}
+	c, _, err := w.signInCounts(ctx, p, cfg.SignIn.Operation, win, now)
+	if err != nil {
+		return si, err
+	}
+	si.evaluated, si.learning, si.evaluatedAt = true, c.learning, cursor.EvaluatedAt
+	si.ordinary, si.median, si.threshold = c.Ordinary, c.Median, c.Threshold
+	return si, nil
 }
 
 // lastShapeCheck finds the newest compare_response_shape call and counts

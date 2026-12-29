@@ -85,6 +85,11 @@
       if (tall) node.appendChild(svg("text", { "class": "axis", x: plot + 8, y: y(v) + 4 }, v));
     }
     var n = win.bars.length, slot = plot / n, bw = Math.min(slot * 0.5, 56);
+    // Axis labels that would touch keep every k-th one, counted back from
+    // the window itself.
+    var longest = 0;
+    win.bars.forEach(function (b) { longest = Math.max(longest, String(b.label).length); });
+    var every = Math.max(1, Math.ceil((longest * 7.5 + 8) / slot));
     win.bars.forEach(function (b, i) {
       var cx = Math.round(slot * (i + 0.5)) + 0.5, x = cx - bw / 2, last = i === n - 1, cls = "bar";
       if (last) cls += " " + kind;
@@ -97,7 +102,7 @@
       node.appendChild(svg("rect", { "class": last ? "marker now" : "marker", x: cx - mw / 2, y: 6.5, width: mw, height: 20 }));
       node.appendChild(svg("text", { "class": "marker-text", x: cx, y: 20.5, "text-anchor": "middle" }, value));
       node.appendChild(svg("rect", { "class": cls, x: x, y: yy, width: bw, height: Math.max(base - yy, 1) }));
-      node.appendChild(svg("text", { "class": "axis", x: cx, y: h - 4, "text-anchor": "middle" }, b.label));
+      if ((n - 1 - i) % every === 0) node.appendChild(svg("text", { "class": "axis", x: cx, y: h - 4, "text-anchor": "middle" }, b.label));
     });
     node.appendChild(svg("line", { "class": "line threshold", x1: 0, x2: plot, y1: y(rule.surge_threshold), y2: y(rule.surge_threshold) }));
     if (rule.usual != null) node.appendChild(svg("line", { "class": "line usual", x1: 0, x2: plot, y1: y(rule.usual), y2: y(rule.usual) }));
@@ -260,6 +265,15 @@
     show("setup", false);
     show("data", true);
     var c = v.case, win = v.window, closed = v.closed;
+    // A case of failed sign-ins is not about the followed key, so the head
+    // names the failed sign-ins and their operation instead.
+    var signIn = !!(c && c.window && c.window.sign_in);
+    if (c && c.name) {
+      text("name", c.name);
+      text("operation", c.operation);
+    }
+    el("bars").setAttribute("aria-label", signIn ? "Failed sign-ins in the case window and in the same window of earlier periods"
+      : "Successful requests in this window and in the same window of earlier periods");
     // A closed window at or above its surge threshold stays in front of
     // the open one until the baseline compares it.
     var front = closed && closed.successful >= closed.baseline.surge_threshold ? closed : win;
@@ -279,7 +293,7 @@
     state("refused", refused ? refused.requests : 0);
     if (c) {
       renderCount(c.observed, c.window || {}, c.count_text);
-      text("now", "Now: " + win.requests + " " + win.label + ".");
+      if (!signIn) text("now", "Now: " + win.requests + " " + win.label + ".");
       front = c.window;
     } else {
       renderCount(front.requests, front, front.baseline.usual_text);

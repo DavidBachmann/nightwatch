@@ -47,6 +47,9 @@ type casePage struct {
 	ReasonError string
 	// Investigation is the investigator's work on the case, or nil.
 	Investigation *Investigation
+	// SignInStory leads a sign-in case page in place of the report, and
+	// is nil for any other case.
+	SignInStory *signInStory
 }
 
 // casePageOf is the case page of a case, its view and its evidence rows,
@@ -54,6 +57,9 @@ type casePage struct {
 func casePageOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvidence, sprites spriteNames) casePage {
 	p := newCasePage(v, rec)
 	p.Investigation = investigationOf(rec, v, rows, caseHead(rec), sprites)
+	if signInCaseRecord(rec) {
+		p.SignInStory = signInStoryOf(v, p.Investigation)
+	}
 	return p
 }
 

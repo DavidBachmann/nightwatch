@@ -14,7 +14,7 @@
 {{end}}{{end}}</ul>
 {{with .Rule}}<p id="inv-rule" class="inv-rule" data-rule="{{.State}}">{{icon .Icon}}<span>{{.Text}}</span></p>
 {{end}}{{with .SourceText}}<p id="inv-source" class="inv-source">{{icon "gap"}}<span>{{.}}</span></p>
-{{end}}<div id="inv-calls" class="inv-calls">
+{{end}}{{with .Sessions}}{{template "inv-sessions" .}}{{end}}<div id="inv-calls" class="inv-calls"{{if .Sessions}} hidden{{end}}>
 <ol class="inv-batches">
 {{range .Batches}}<li class="inv-batch" data-kind="{{.Kind}}"{{with .Turn}} data-turn="{{.}}"{{end}}{{if .Earlier}} data-earlier="true"{{end}}><p class="inv-batch-head"><span class="inv-batch-title">{{.Heading}}</span><time class="inv-batch-at" datetime="{{iso .At}}">{{clock .At}}</time></p><ul class="inv-batch-calls">
 {{range .Calls}}{{template "investigation-call" .}}{{end}}</ul></li>
@@ -29,6 +29,7 @@
 {{end}}{{with .Handoff}}<div id="handoff" class="handoff" data-handoff="{{.State}}" data-tone="{{.Tone}}">
 <div class="handoff-top"><p class="handoff-title">{{.Title}}</p><span id="handoff-assessment" class="pill tone-{{.Tone}}">{{.AssessmentLabel}}</span></div>
 {{with .Sentence}}<p id="handoff-sentence" class="handoff-sentence">{{.}}</p>
+{{end}}{{with .Limit}}<p id="handoff-limit" class="handoff-limit">{{.}}</p>
 {{end}}{{with .Pattern}}<p id="handoff-pattern" class="handoff-pattern">{{.}}</p>
 {{end}}<dl id="handoff-counts" class="handoff-counts">
 {{range .Counts}}<div id="{{.ID}}" class="hc tone-{{.Tone}}"><dt>{{.Label}}</dt><dd class="data">{{.Value}}</dd></div>
@@ -56,6 +57,24 @@
 </table>
 </div>
 {{end}}{{end}}
+
+{{define "inv-sessions"}}<div id="inv-sessions" class="inv-sessions" data-started="{{.Started}}">
+<div id="inv-sessions-started" class="ss-step">
+<p class="inv-batch-head"><span class="inv-batch-title">Sessions started</span><time class="inv-batch-at" datetime="{{iso .At}}">{{clock .At}}</time></p>
+<p class="ss-counts"><span id="ss-started" class="ss-started">{{.StartedText}}</span><span id="ss-limit" class="ss-limit">{{.LimitText}}</span><a class="ref" href="#{{.EvidenceID}}">{{.EvidenceID}}</a></p>
+<ol id="session-marks" class="ss-marks" aria-label="Sessions in start order">{{range .Marks}}<li id="session-mark-{{.Position}}" class="ss-mark" data-position="{{.Position}}" data-followed="{{.Followed}}" data-new="{{.New}}" data-session="{{.SessionRef}}" title="{{.Label}}"><span class="visually-hidden">{{.Label}}</span></li>{{end}}</ol>
+{{with .UnlistedText}}<p id="ss-unlisted" class="ss-unlisted">{{.}}</p>
+{{end}}</div>
+{{range $i, $s := .Steps}}<div id="inv-follow-{{$i}}" class="ss-step ss-follow"{{with .Turn}} data-turn="{{.}}"{{end}}>
+<p class="inv-batch-head"><span class="inv-batch-title">{{.Heading}}</span><time class="inv-batch-at" datetime="{{iso .At}}">{{clock .At}}</time></p>
+{{if eq $i 0}}{{with $.Chosen}}<p id="ss-chosen" class="ss-chosen">{{.}}</p>
+{{end}}{{end}}<ul class="ss-branches">
+{{range .Branches}}<li id="follow-{{.EvidenceID}}" class="ss-branch" data-position="{{.Position}}" data-session="{{.SessionRef}}" data-new="{{.New}}" data-result="{{.Result}}" data-chosen="{{.Chosen}}"><span class="ss-pos" aria-hidden="true">{{if .Position}}{{.Position}}{{else}}-{{end}}</span><div class="ss-branch-body"><p class="ss-branch-head">{{with .Account}}<strong class="data">{{.}}</strong>{{end}}{{with .Earlier}}<span class="ss-earlier">{{.}}</span>{{end}}{{if .Chosen}}<span class="inv-chosen">Chosen</span>{{end}}</p><p class="ss-branch-text">{{.Text}}</p></div>{{with .EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a>{{end}}</li>
+{{end}}</ul>
+{{if eq $i 0}}{{with $.By}}<p id="ss-by" class="ss-by">{{icon "search"}}<span>{{.}}{{with $.Sprite}} <span class="data">{{.}}</span>{{end}}. {{$.Via}}</span></p>
+{{end}}{{end}}</div>
+{{end}}</div>
+{{end}}
 
 {{define "investigation-call"}}<li class="inv-call" data-tool="{{.Tool}}" data-origin="{{.Origin}}" data-result="{{.Result}}"{{if .Finding}} data-finding="true"{{end}}><span class="inv-call-icon">{{icon .Icon}}</span><div class="inv-call-body"><p class="inv-call-q">{{.Question}}{{if eq .Origin "chosen"}} <span class="inv-chosen">Chosen</span>{{end}}</p>{{with .Finding}}<p class="inv-call-finding">{{.}}</p>{{end}}</div>{{with .EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a>{{end}}</li>
 {{end}}

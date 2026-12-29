@@ -50,11 +50,15 @@ type protectionInputView struct {
 	Icon string
 }
 
-// sectionIcons are the icons of the sections and their rows.
-var sectionIcons = map[string]string{
-	"access": "key", "data": "database", "evidence_health": "feed", "approved_work": "check-circle", "watches": "eye",
-	"response": "shield",
-}
+// sectionIcons are the icons of the sections and their rows. rowIcons
+// give a row another icon than its section's.
+var (
+	sectionIcons = map[string]string{
+		"access": "key", "data": "database", "evidence_health": "feed", "approved_work": "check-circle", "watches": "eye",
+		"response": "shield",
+	}
+	rowIcons = map[string]string{"sign_in_failures": "shield"}
+)
 
 // splitAfter is the number of sections in the first column.
 const splitAfter = 2
@@ -117,7 +121,11 @@ func newProtectionPage(r ProtectionResponse, note string) protectionPage {
 	for i, s := range r.Sections {
 		sv := protectionSectionView{ID: s.ID, Title: s.Title, Icon: sectionIcons[s.ID]}
 		for _, pr := range s.Protections {
-			row := protectionRow{Protection: pr, Icon: sv.Icon, IntentPill: intentPill(pr.Intent),
+			icon := sv.Icon
+			if i, ok := rowIcons[pr.ID]; ok {
+				icon = i
+			}
+			row := protectionRow{Protection: pr, Icon: icon, IntentPill: intentPill(pr.Intent),
 				EvidencePill: evidencePill(pr.Evidence), Evaluated: "Never", Pages: pagesText(pr)}
 			if pr.LastEvaluated != nil {
 				row.Evaluated = shortTime(*pr.LastEvaluated)

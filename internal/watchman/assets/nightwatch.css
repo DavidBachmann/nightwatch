@@ -272,6 +272,45 @@ pre {
 .techniques li { padding: 4px 0; }
 .techniques .data { display: inline-block; min-width: 9ch; }
 
+/* Sign-in story: the findings lead a sign-in case page. The assessment,
+   Watchman's fixed statement and the next step sit beside them, and the
+   bar of the verdict takes the tone of the assessment. The session to
+   review keeps a coral bar and says so in words. */
+
+.story-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 24px; margin-bottom: 16px; }
+.story-byline { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; color: var(--text-muted); }
+.story-byline[data-tone="gap"] { color: var(--gap); }
+.story-body { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); border: 1px solid var(--rule); }
+.story-main { min-width: 0; padding: 4px 24px 8px; }
+.finding { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+.finding:last-child { border-bottom: 0; }
+.finding-text { margin: 0; font-size: 16px; line-height: 1.5; }
+.finding-body { flex: 1; min-width: 0; }
+.finding-chosen { margin: 2px 0 10px; font-size: 14px; color: var(--text-muted); }
+.story-findings[data-pending="true"] .finding-text { color: var(--text-muted); }
+.finding-pending {
+  flex: none; padding: 0 8px; font-family: var(--font-data); font-size: 12px; line-height: 22px; color: var(--text-muted);
+  background: var(--surface-chip); border-radius: 2px;
+}
+.story-pending { margin: 4px 0 12px; font-size: 14px; color: var(--text-muted); }
+.story-verdict {
+  --tone: var(--rule-strong);
+  min-width: 0; padding: 18px 24px 20px; background: var(--surface-side); border-left: 3px solid var(--tone);
+}
+.story-verdict[data-tone="unexplained"] { --tone: var(--unexplained); }
+.story-verdict[data-tone="explained"] { --tone: var(--explained); }
+.story-verdict[data-tone="gap"] { --tone: var(--gap); }
+.story-label { margin: 0 0 6px; font-family: var(--font-data); font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-muted); }
+.story-assessment { margin: 0; }
+.story-assessment .pill { height: 30px; padding: 0 12px; font-size: 16px; font-weight: 500; }
+.story-limit { margin: 10px 0 22px; font-size: 14px; color: var(--text-muted); }
+.story-next { margin: 0; font-size: 16px; font-weight: 500; line-height: 1.45; }
+
+@media (max-width: 1100px) {
+  .story-body { grid-template-columns: minmax(0, 1fr); }
+  .story-verdict { border-left: 0; border-top: 3px solid var(--tone); }
+}
+
 details.case-text { margin-top: 20px; border: 1px solid var(--rule); }
 details.case-text summary { display: flex; align-items: center; gap: 8px; padding: 12px 16px; cursor: pointer; font-weight: 500; list-style: none; }
 details.case-text summary::-webkit-details-marker { display: none; }
@@ -742,6 +781,62 @@ body.page-live { height: 100vh; overflow: hidden; }
 }
 .inv-call .ref { font-size: 12px; line-height: 21px; }
 
+/* Sign-in choice: each listed session is one mark, in start order. A
+   followed mark is filled, and one whose session used an operation new
+   for its account is coral. The others stay hollow, so the sessions that
+   nobody examined stay in view. Each follow-up branch repeats the
+   position of its mark. */
+.inv-sessions { display: flex; flex-direction: column; gap: 14px; padding-top: 12px; }
+.ss-counts { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin: 8px 0; font-size: 15px; }
+.ss-started { font-weight: 500; }
+.ss-limit { font-size: 14px; color: var(--text-muted); }
+.ss-counts .ref { margin-left: auto; font-size: 12px; }
+.ss-marks { display: flex; flex-wrap: wrap; gap: 6px; }
+.ss-mark { width: 14px; height: 14px; background: var(--surface); border: 1.5px solid var(--rule-strong); border-radius: 50%; }
+.ss-mark[data-followed="true"] { background: var(--text); border-color: var(--text); }
+.ss-mark[data-new="true"] { background: var(--unexplained); border-color: var(--unexplained); }
+.ss-unlisted { margin: 6px 0 0; font-size: 13px; color: var(--text-muted); }
+.ss-chosen { margin: 6px 0 2px; font-size: 14px; line-height: 1.45; color: var(--text-muted); }
+.ss-branch { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; column-gap: 10px; align-items: start; padding: 6px 0 4px; }
+.ss-pos {
+  display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-top: 1px;
+  font-family: var(--font-data); font-size: 11px; color: var(--surface); background: var(--text); border-radius: 50%;
+}
+.ss-branch[data-new="true"] .ss-pos { background: var(--unexplained); }
+.ss-branch:not([data-result="ok"]) .ss-pos { background: var(--gap); }
+.ss-branch-body { min-width: 0; }
+.ss-branch-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin: 0; font-size: 15px; line-height: 1.4; }
+.ss-branch-head .inv-chosen { margin-left: 0; }
+.ss-earlier { font-size: 13px; color: var(--text-muted); }
+.ss-branch-text { margin: 1px 0 0; font-size: 14px; line-height: 1.4; color: var(--text-muted); }
+.ss-branch .ref { font-size: 12px; line-height: 21px; }
+.ss-by { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0 0; font-size: 13px; line-height: 1.45; color: var(--text-muted); }
+.ss-by .icon { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+
+/* Sign-in findings: a small tree of the followed sessions. The session
+   to review says so, and its new operation lists its beats in order:
+   first observed, what the app returned, and Watchman's check. */
+.inv-tree { min-width: 0; }
+.tree-title { margin: 0 0 6px; font-size: 16px; font-weight: 500; }
+.tree-branch { position: relative; padding: 6px 0 8px 22px; }
+.tree-branch::before { content: ""; position: absolute; left: 6px; top: 0; bottom: 0; border-left: 1.5px solid var(--rule-strong); }
+.tree-branch:last-child::before { bottom: auto; height: 17px; }
+.tree-branch::after { content: ""; position: absolute; left: 6px; top: 17px; width: 10px; border-top: 1.5px solid var(--rule-strong); }
+.tree-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; margin: 0; font-size: 15px; }
+.tree-head .ref { margin-left: auto; font-size: 12px; }
+.tree-earlier { font-size: 13px; color: var(--text-muted); }
+.tree-review { font-size: 13px; font-weight: 500; color: var(--unexplained-text); }
+.tree-did { margin: 2px 0 0; font-size: 14px; color: var(--text-muted); }
+.tree-new { margin: 6px 0 2px; padding: 4px 0 2px 12px; border-left: 2px solid var(--unexplained); }
+.tree-op { margin: 0; font-size: 14px; font-weight: 600; }
+.tree-beats { display: flex; flex-direction: column; gap: 2px; margin-top: 2px; }
+.tree-beat { display: flex; align-items: center; gap: 6px; font-size: 14px; }
+.tree-beat[data-beat="first"] { color: var(--unexplained-text); }
+.tree-beat[data-beat="records"] { font-weight: 600; }
+.tree-beat[data-beat="checked"] { color: var(--healthy-text); }
+.tree-beat[data-beat="evidence"] { color: var(--text-muted); }
+.tree-beat .icon { width: 14px; height: 14px; }
+
 /* The state row: what the investigator does now. No timer: only the
    page's deadline counts down. */
 .inv-pending {
@@ -782,6 +877,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 .handoff-title { margin: 0; font-size: 17px; font-weight: 500; }
 .handoff .pill { height: 30px; padding: 0 12px; font-size: 16px; font-weight: 500; }
 .handoff-sentence { margin: 10px 0 0; font-size: 15px; }
+.handoff-limit { margin: 8px 0 0; font-size: 13px; line-height: 1.45; color: var(--text-muted); }
 .handoff-counts { display: none; }
 .handoff-rec, .handoff-hyps, .handoff-unknown { margin-top: 14px; }
 .handoff-label { margin-bottom: 2px; }
@@ -894,6 +990,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .handoff-title { font-size: 15px; }
   .page-live .handoff .pill { height: 26px; font-size: 14px; }
   .page-live .handoff-sentence { margin-top: 6px; font-size: 14px; }
+  .page-live .handoff-limit { margin-top: 4px; font-size: 12px; line-height: 1.35; }
   .page-live .handoff-rec { margin-top: 8px; }
   .page-live .handoff-action { font-size: 15px; }
   .page-live .handoff-hyps, .page-live .handoff-unknown, .page-live .handoff-words { display: none; }
@@ -901,7 +998,26 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .handoff-line + .handoff-line { margin-top: 2px; }
   /* With a report, the handoff takes the right column, and the findings
      move below the investigator's rows in place of the calls. */
-  .page-live #investigation:has(.handoff) .inv-calls { display: none; }
+  .page-live #investigation:has(.handoff) .inv-calls, .page-live #investigation:has(.handoff) .inv-sessions { display: none; }
+  .page-live .inv-sessions { gap: 6px; padding-top: 6px; }
+  .page-live .inv-sessions > .ss-step:not(:last-child) { display: none; }
+  .page-live .ss-counts { margin: 4px 0; font-size: 13px; }
+  .page-live .ss-chosen, .page-live .ss-by { display: none; }
+  .page-live .ss-branch { padding: 2px 0; }
+  .page-live .ss-branch-head { font-size: 13px; }
+  .page-live .ss-branch-text { font-size: 12px; }
+  .page-live .tree-title { margin-bottom: 2px; font-size: 14px; }
+  .page-live .tree-branch { padding: 2px 0 4px 20px; }
+  .page-live .tree-head { font-size: 13px; }
+  .page-live .tree-earlier, .page-live .tree-review, .page-live .tree-did, .page-live .tree-op, .page-live .tree-beat { font-size: 12px; }
+  .page-live .tree-new { margin: 2px 0 0; padding: 2px 0 0 10px; }
+  .page-live .tree-beats { gap: 0; }
+  .page-live .tree-branch:last-child::before { height: 13px; }
+  .page-live .tree:has([data-review="true"]) .tree-branch[data-review="false"],
+  .page-live .inv-body:has(.inv-tree) .handoff-sentence, .page-live .inv-tree .inv-sub,
+  .page-live .inv-body:has(.inv-tree) #inv-runner, .page-live .inv-body:has(.inv-tree) #handoff-page { display: none; }
+  .page-live .tree-beats { flex-direction: row; flex-wrap: wrap; gap: 0 12px; }
+  .page-live .tree-branch::after { top: 13px; }
   .page-live #investigation:has(.handoff) .inv-main { grid-row: 1; }
   .page-live #investigation .handoff { grid-row: 1 / span 2; }
   .page-live #investigation:has(.handoff) .inv-topics { display: block; grid-column: 1; grid-row: 2; border-right: 1px solid var(--rule); }
@@ -977,12 +1093,30 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .topic-detail { font-size: 16px; }
   .page-live .inv-none { font-size: 17px; }
   .page-live .inv-notes { padding: 9px 32px 10px; font-size: 15px; }
+  .page-live .ss-counts { font-size: 18px; }
+  .page-live .ss-limit, .page-live .ss-chosen, .page-live .ss-by { font-size: 16px; }
+  .page-live .ss-mark { width: 18px; height: 18px; }
+  .page-live .ss-marks { gap: 8px; }
+  .page-live .ss-branch { grid-template-columns: 26px minmax(0, 1fr) auto; column-gap: 12px; }
+  .page-live .ss-pos { width: 26px; height: 26px; font-size: 13px; }
+  .page-live .ss-branch-head { font-size: 18px; }
+  .page-live .ss-earlier { font-size: 15px; }
+  .page-live .ss-branch-text { font-size: 16px; }
+  .page-live .ss-branch .ref, .page-live .ss-counts .ref, .page-live .tree-head .ref { font-size: 15px; }
+  .page-live .tree-title { font-size: 19px; }
+  .page-live .tree-head { font-size: 18px; }
+  .page-live .tree-earlier, .page-live .tree-review { font-size: 15px; }
+  .page-live .tree-did, .page-live .tree-op, .page-live .tree-beat { font-size: 16px; }
+  .page-live .tree-branch::before, .page-live .tree-branch::after { left: 7px; }
+  .page-live .tree-branch:last-child::before { height: 20px; }
+  .page-live .tree-branch::after { top: 20px; }
   .page-live .inv-notes .icon { width: 16px; height: 16px; margin-top: 3px; }
 
   .page-live .handoff { padding: 20px 32px; border-bottom: 0; }
   .page-live .handoff-title { font-size: 21px; }
   .page-live .handoff .pill { height: 36px; padding: 0 14px; font-size: 19px; }
   .page-live .handoff-sentence { margin-top: 12px; font-size: 18px; }
+  .page-live .handoff-limit { margin-top: 10px; font-size: 15px; }
   .page-live .handoff-rec, .page-live .handoff-hyps, .page-live .handoff-unknown { margin-top: 14px; }
   .page-live .handoff-action { font-size: 20px; }
   .page-live .hyp { gap: 12px; padding: 3px 0; font-size: 16px; }
@@ -1107,13 +1241,36 @@ body.page-live { height: 100vh; overflow: hidden; }
 /* The session facts belong to an invalidation only. A ref has no spaces,
    so it may break anywhere. */
 .containment:not([data-action="invalidate_session"]) .cfact-session { display: none; }
-.cfact-session dd { overflow-wrap: anywhere; }
+.cfact-session dd { font-family: var(--font-data); font-size: 14px; overflow-wrap: anywhere; }
+.containment[data-action="invalidate_session"] .containment-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .containment-note { display: flex; gap: 8px; align-items: flex-start; margin: 12px 20px 0; color: var(--text-muted); font-size: 14px; }
 .containment-note .icon { flex: none; margin-top: 2px; color: var(--gap); }
 .containment-status { margin: 10px 20px 0; font-size: 14px; }
 .containment-outcome { margin: 10px 20px 0; padding: 8px 12px; font-size: 14px; background: var(--gap-tint); border-left: 2px solid var(--gap); }
 .containment-outcome[data-effect="verified"] { color: var(--healthy-text); background: var(--healthy-tint); border-left-color: var(--healthy); }
 .containment-outcome[data-effect="failed"] { color: var(--unexplained-text); background: var(--unexplained-tint); border-left-color: var(--unexplained); }
+/* The steps of an approved action, in order. They take the place of the
+   status and effect lines, which say the same in one paragraph each. */
+.containment-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 14px 20px 0; border: 1px solid var(--rule); }
+.cstep {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-areas: "icon label at" ". text text";
+  align-content: start; align-items: center; gap: 2px 8px; padding: 10px 14px; border-left: 1px solid var(--rule);
+}
+.cstep:first-child { border-left: 0; }
+.cstep > .icon { grid-area: icon; color: var(--text-muted); }
+.cstep-label { grid-area: label; min-width: 0; font-size: 14px; font-weight: 500; }
+.cstep-at { grid-area: at; font-size: 12px; color: var(--text-muted); }
+.cstep-text { grid-area: text; font-size: 13px; line-height: 1.45; color: var(--text-muted); }
+.cstep[data-state="done"] > .icon { color: var(--healthy); }
+.cstep[data-state="failed"] > .icon { color: var(--unexplained); }
+.cstep[data-state="active"] > .icon { color: var(--text); }
+.cstep[data-step="check"][data-state="done"] { background: var(--healthy-tint); }
+.cstep[data-step="check"][data-state="done"] .cstep-label { color: var(--healthy-text); }
+.cstep[data-step="check"][data-state="failed"] { background: var(--unexplained-tint); }
+.cstep[data-step="check"][data-state="failed"] .cstep-label { color: var(--unexplained-text); }
+.cstep[data-state="pending"] .cstep-label { color: var(--text-muted); font-weight: 400; }
+.containment:has(#containment-steps:not([hidden])) > :is(#containment-status, #containment-outcome) { display: none; }
+.containment:has(#containment-steps:not([hidden])) > .containment-note { margin-bottom: 16px; }
 .containment-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; padding: 14px 20px 16px; }
 .containment-actions form { margin: 0; }
 .containment-actions:not(:has(form:not([hidden]))) { display: none; }
@@ -1131,7 +1288,6 @@ body.page-live { height: 100vh; overflow: hidden; }
 .page-live .containment > * { grid-column: 1; }
 .page-live .containment > .containment-actions { grid-column: 2; grid-row: 1 / span 6; align-self: center; padding: 12px 20px; }
 .page-live .containment-facts { grid-template-columns: repeat(5, minmax(0, 1fr)); padding-top: 10px; }
-.page-live .containment[data-action="invalidate_session"] .containment-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 
 @media (max-width: 1100px), (max-height: 640px) {
   .has-containment .data-area { gap: 8px; }
@@ -1139,7 +1295,6 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .containment-head h2 { font-size: 15px; }
   .page-live .containment-source { font-size: 12px; }
   .page-live .containment-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 14px; padding: 6px 14px 0; }
-  .page-live .containment[data-action="invalidate_session"] .containment-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .page-live .cfact dt { font-size: 11px; }
   .page-live .cfact dd { font-size: 13px; }
   .page-live .containment-note { margin: 6px 14px 0; font-size: 12px; }
@@ -1148,6 +1303,87 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .containment > .containment-actions { padding: 6px 14px; }
   .page-live .containment { padding-bottom: 8px; }
   .page-live .containment-actions .button { height: 30px; font-size: 13px; }
+}
+
+/* On the live view a session card keeps one height in every state. Its
+   buttons share the head row, each fact takes one line, and one slot
+   below the facts shows the note, then the progress, then the effect. A
+   value too long for its line ends in an ellipsis; the case page shows it
+   whole. */
+
+.page-live .containment[data-action="invalidate_session"] {
+  --head: 52px; --slot: 21px;
+  grid-template-rows: minmax(var(--head), auto) auto auto; align-items: start;
+}
+.page-live .containment[data-action="invalidate_session"] > .containment-head {
+  grid-column: 1; grid-row: 1; align-self: stretch; align-content: center; align-items: center; padding-top: 12px;
+}
+.page-live .containment[data-action="invalidate_session"] > .containment-actions,
+.page-live .containment[data-action="invalidate_session"] > .act-hint {
+  grid-column: 2; grid-row: 1; align-self: start; margin: 0; padding: 12px 20px 0 0;
+}
+.page-live .containment[data-action="invalidate_session"] > .containment-facts {
+  grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(4, minmax(0, auto));
+}
+.page-live .containment[data-action="invalidate_session"] .cfact dt,
+.page-live .containment[data-action="invalidate_session"] .cfact dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-live .containment[data-action="invalidate_session"] > .containment-note,
+.page-live .containment[data-action="invalidate_session"] > .containment-status,
+.page-live .containment[data-action="invalidate_session"] > .containment-outcome {
+  grid-column: 1 / -1; grid-row: 3; height: var(--slot); margin: 10px 20px 0; overflow: hidden;
+}
+.page-live .containment[data-action="invalidate_session"] > .containment-note span {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.page-live .containment[data-action="invalidate_session"] > .containment-status,
+.page-live .containment[data-action="invalidate_session"] > .containment-outcome {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+/* A middle-sized window with a card and an investigation gives the band
+   and the type label to the investigation; the region links the case. */
+@media (min-width: 1101px) and (min-height: 641px) {
+  .has-investigation.has-containment .band, .has-investigation.has-containment .live-head .type-label { display: none; }
+  .has-investigation.has-containment .live-head { margin-bottom: 14px; padding-bottom: 14px; }
+  .page-live.has-investigation.has-containment .inv-open { display: inline; }
+}
+
+.page-live .containment[data-action="invalidate_session"] > .containment-steps {
+  grid-column: 1 / -1; grid-row: 3; display: flex; flex-wrap: wrap; align-content: flex-start; gap: 4px 22px; height: var(--slot);
+  margin: 10px 20px 0; overflow: hidden; border: 0;
+}
+.page-live .containment[data-action="invalidate_session"] .cstep { display: flex; gap: 6px; padding: 0; border: 0; background: none; font-size: 14px; line-height: 21px; }
+.page-live .containment[data-action="invalidate_session"] .cstep-label { white-space: nowrap; }
+.page-live .containment[data-action="invalidate_session"] .cstep-text { display: none; }
+.page-live .containment[data-action="invalidate_session"]:has(> .containment-steps:not([hidden])) > .containment-note,
+.page-live .containment[data-action="invalidate_session"]:has(> .containment-status:not([hidden])) > .containment-note,
+.page-live .containment[data-action="invalidate_session"]:has(> .containment-outcome:not([hidden])) > .containment-status {
+  display: none;
+}
+
+@media (max-width: 1100px), (max-height: 640px) {
+  .page-live .containment[data-action="invalidate_session"] { --head: 38px; --slot: 38px; }
+  /* One row of facts: the title and the button name the action, and the
+     case page keeps what it affects. */
+  .page-live .containment[data-action="invalidate_session"] > .containment-facts { grid-template-columns: repeat(5, minmax(0, auto)); }
+  .page-live .containment[data-action="invalidate_session"] .cfact-action,
+  .page-live .containment[data-action="invalidate_session"] .cfact:has(> #containment-affects),
+  .page-live .containment[data-action="invalidate_session"] .cfact:has(> #containment-others) { display: none; }
+  .page-live .containment[data-action="invalidate_session"] > .containment-head { padding-top: 8px; }
+  .page-live .containment[data-action="invalidate_session"] > .containment-actions,
+  .page-live .containment[data-action="invalidate_session"] > .act-hint { padding: 8px 14px 0 0; }
+  .page-live .containment[data-action="invalidate_session"] > .containment-note,
+  .page-live .containment[data-action="invalidate_session"] > .containment-status,
+  .page-live .containment[data-action="invalidate_session"] > .containment-outcome,
+  .page-live .containment[data-action="invalidate_session"] > .containment-steps { margin: 6px 14px 0; }
+  .page-live .containment[data-action="invalidate_session"] > .containment-steps { gap: 2px 16px; }
+  .page-live .containment[data-action="invalidate_session"] .cstep { font-size: 12px; line-height: 18px; }
+  .page-live .containment[data-action="invalidate_session"] .cstep > .icon { width: 14px; height: 14px; }
+}
+
+@media (min-width: 1600px) and (min-height: 860px) {
+  .page-live .containment[data-action="invalidate_session"] > .containment-facts { grid-template-columns: repeat(8, minmax(0, auto)); }
+  .page-live .containment[data-action="invalidate_session"] > .containment-status,
+  .page-live .containment[data-action="invalidate_session"] > .containment-outcome { -webkit-line-clamp: 1; }
 }
 
 /* Protection: the protections in sections, one row each. A row opens in

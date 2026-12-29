@@ -13,6 +13,7 @@
 <div class="cfact"><dt id="containment-others-label">{{if $c}}{{$c.OthersLabel}}{{else}}Other keys{{end}}</dt><dd id="containment-others">{{with $c}}{{.OtherKeys}}{{end}}</dd></div>
 <div class="cfact"><dt>Reversal</dt><dd id="containment-reversal">{{with $c}}{{.Reversal}}{{end}}</dd></div>
 </dl>
+<ol id="containment-steps" class="containment-steps" aria-label="Steps of the action"{{if not (and $c $c.Steps)}} hidden{{end}}>{{with $c}}{{range .Steps}}<li id="containment-step-{{.Name}}" class="cstep" data-step="{{.Name}}" data-state="{{.State}}">{{icon .Icon}}<span class="cstep-label">{{.Label}}</span>{{with .At}}<time class="cstep-at" datetime="{{iso .}}">{{clock .}}</time>{{end}}<span class="cstep-text">{{.Text}}</span></li>{{end}}{{end}}</ol>
 <p id="containment-note" class="containment-note">{{icon "alert"}}<span>This does not undo the reads that already happened.</span></p>
 <p id="containment-status" class="containment-status" role="status"{{if not (and $c $c.StatusText)}} hidden{{end}}>{{with $c}}{{.StatusText}}{{end}}</p>
 <p id="containment-outcome" class="containment-outcome" data-effect="{{if $c}}{{$c.Effect.State}}{{else}}pending{{end}}"{{if not (and $c $c.Effect.Text)}} hidden{{end}}>{{with $c}}{{.Effect.Text}}{{end}}</p>

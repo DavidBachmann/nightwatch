@@ -47,7 +47,7 @@
 {{end}}</dl>
 <p id="count-source" class="count-source">{{with $lead.Source}}{{.}} {{end}}{{with $lead.EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a> {{end}}{{with $lead.Note}}<span class="count-note">{{icon "gap"}}{{.}}</span>{{end}}</p>
 </section>
-{{template "containment-card" .ContainmentCard}}
+{{with .SignInStory}}{{template "sign-in-story" .}}{{end}}{{template "containment-card" .ContainmentCard}}
 {{with .Investigation}}
 <section id="investigation-block" class="block inv-block" aria-labelledby="investigation-title">
 <h2 id="investigation-title">Investigation</h2>
@@ -86,7 +86,7 @@
 <div class="fact"><dt>Matches</dt><dd>{{watchMatches .}}</dd></div>
 </dl>
 </section>
-{{end}}{{with .Report}}
+{{end}}{{if not .SignInStory}}{{with .Report}}
 <section id="report" class="block" aria-labelledby="report-title">
 <h2 id="report-title">Report</h2>
 <p class="byline" id="report-source" data-source="{{.Source}}">{{icon (sourceIcon "Investigator")}}<span>{{writtenBy .Source}}</span></p>
@@ -107,7 +107,7 @@
 </table>
 </div>
 {{end}}</section>
-{{end}}{{with .Triage}}
+{{end}}{{end}}{{with .Triage}}
 <section class="block" aria-labelledby="triage-title">
 <h2 id="triage-title">Triage</h2>
 <p>Decision: <strong>{{.Decision}}</strong>. {{clip .Hypothesis}} <span class="cites">{{template "refs" .Evidence}}</span></p>
@@ -203,6 +203,42 @@
 </form>
 {{end}}{{else}}<p id="sign-in-to-act" class="act-hint"><a href="/sign-in?next=/cases/{{.CaseID}}">Sign in</a> to acknowledge or resolve this case.</p>
 {{end}}{{end}}
+
+{{define "sign-in-story"}}<section id="sign-in-story" class="block story" aria-labelledby="story-title" data-report="{{.Report}}" data-assessment="{{.AssessmentState}}">
+<div class="story-head">
+<h2 id="story-title">Findings</h2>
+<p id="story-byline" class="story-byline" data-tone="{{.BylineTone}}">{{icon .BylineIcon}}<span>{{.Byline}}</span></p>
+</div>
+<div class="story-body">
+<div class="story-main">
+{{if .Pending}}<ol id="story-findings" class="story-findings" data-pending="true">
+<li id="finding-started" class="finding"><p class="finding-text">{{.Started}}</p><span class="finding-pending">{{.PendingLabel}}</span></li>
+<li id="finding-followed" class="finding"><p class="finding-text">{{.Followed}}</p><span class="finding-pending">{{.PendingLabel}}</span></li>
+</ol>
+<p id="story-pending" class="story-pending">{{.Pending}}</p>
+{{else}}<ol id="story-findings" class="story-findings" data-pending="false">
+<li id="finding-started" class="finding"><p class="finding-text">{{.Started}}</p><span class="cites">{{template "refs" .StartedEvidence}}</span></li>
+<li id="finding-followed" class="finding"><div class="finding-body"><p class="finding-text">{{.Followed}}</p><p id="story-chosen" class="finding-chosen">{{.Chosen}}</p>{{with .Tree}}{{template "sign-in-tree" .}}{{end}}</div></li>
+</ol>
+{{end}}</div>
+<div id="story-verdict" class="story-verdict" data-tone="{{.AssessmentTone}}">
+<p class="story-label">Assessment</p>
+<p id="story-assessment" class="story-assessment"><span class="pill tone-{{.AssessmentTone}}">{{.AssessmentLabel}}</span></p>
+<p id="story-limit" class="story-limit">{{.Limit}}</p>
+<p class="story-label">Recommended next step</p>
+<p id="story-next-step" class="story-next">{{.NextStep}}</p>
+</div>
+</div>
+</section>
+{{end}}
+
+{{define "sign-in-tree"}}<ul id="story-tree" class="tree">
+{{range $i, $b := .Branches}}<li id="story-branch-{{next $i}}" class="tree-branch" data-session="{{.SessionRef}}" data-review="{{.Review}}"{{with .Position}} data-position="{{.}}"{{end}}><p class="tree-head"><strong class="data">{{.Account}}</strong><span class="tree-earlier">{{.Earlier}}</span>{{if .Review}}<span class="tree-review">Session to review</span>{{end}}{{template "refs" .Evidence}}</p>
+{{range .New}}<div class="tree-new"><p class="tree-op data">{{.Operation}}</p><ol class="tree-beats">{{range .Beats}}<li class="tree-beat" data-beat="{{.Kind}}">{{if eq .Kind "checked"}}{{icon "check"}}{{end}}<span>{{.Text}}</span></li>{{end}}</ol></div>
+{{end}}{{range .Did}}<p class="tree-did">{{.}}</p>
+{{end}}</li>
+{{end}}</ul>
+{{end}}
 
 {{define "fields"}}{{if .}}<table class="kv">
 {{range .}}<tr><th scope="row">{{.Key}}</th><td>{{.Value}}</td></tr>

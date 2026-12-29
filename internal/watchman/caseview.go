@@ -531,6 +531,9 @@ func (w *Watchman) withContainment(ctx context.Context, rec cases.CaseRecord, v 
 	if err := w.containmentEffect(ctx, rec, v.Containment, w.clock.Now()); err != nil {
 		w.log.Warn("count the effect of a revoke", "case_id", v.CaseID, "err", err)
 	}
+	if c := v.Containment; c != nil && rec.Containment != nil {
+		c.Steps = containmentSteps(*rec.Containment, c)
+	}
 	if extra := containmentTimeline(v.Containment); len(extra) > 0 {
 		v.Timeline = append(v.Timeline, extra...)
 		slices.SortStableFunc(v.Timeline, func(a, b TimelineEntry) int { return a.At.Compare(b.At) })
@@ -686,6 +689,11 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		v.Baseline = baselineCaseView(inc, rec.Findings)
 		if inc.State != cases.StateResolved && answered == nil {
 			v.NextStep = baselineNextStep
+		}
+	}
+	if signInCaseRecord(rec) && inc.State != cases.StateResolved {
+		if step := signInNextStep(v, rec, answered != nil); step != "" {
+			v.NextStep = step
 		}
 	}
 	return v
@@ -1220,7 +1228,8 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 		}
 		text := observed[e.EvidenceID]
 		if text == "" && e.Kind == evidenceKindTool && e.Status == statusOK && sessionTool(e.Tool) {
-			text = sessionFinding(e.Tool, e.Strict, e.Operator)
+			text = sessionFinding(client.OperatorEvidence{EvidenceID: e.EvidenceID, Kind: e.Kind, Tool: e.Tool, Status: e.Status,
+				Truncated: e.Truncated, Strict: e.Strict, Operator: e.Operator})
 		}
 		switch {
 		case text != "":

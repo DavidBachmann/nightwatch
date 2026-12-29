@@ -279,14 +279,14 @@ func TestSignInInvestigationEndToEnd(t *testing.T) {
 			t.Errorf("investigation text %q says %q", text, w)
 		}
 	}
-	if h2.AssessmentLabel != "Possible account takeover" || !strings.Contains(h2.Sentence, "Session to review: "+signInSessionRef(signInExport)) ||
-		!slices.ContainsFunc(inv.Notes, func(n InvestigationNote) bool { return n.Text == report.SignInLimit }) {
+	if h2.AssessmentLabel != "Possible account takeover" || !strings.HasPrefix(h2.Sentence, "Session "+signInSessionRef(signInExport)+" of ") ||
+		h2.Limit != report.SignInLimit {
 		t.Errorf("handoff = %+v, notes %+v", h2, inv.Notes)
 	}
 
 	page := h.mustOperatorPage("/cases/" + inc.CaseID())
-	for _, want := range []string{"Possible account takeover after a sign-in surge", "Session to review: " + signInSessionRef(signInExport),
-		"GET /v1/customers/export 2 requests, new for the account, 847 distinct records",
+	for _, want := range []string{"Possible account takeover after a sign-in surge", "Review invalidating session " + signInSessionRef(signInExport),
+		"GET /v1/customers/export", "First observed for this account", "847 distinct records",
 		"It cannot establish that the failed sign-ins and a successful sign-in came from the same actor."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("case page lacks %q", want)

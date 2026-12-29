@@ -58,15 +58,28 @@ func clockSecond(t time.Time) string { return t.UTC().Format("15:04:05") }
 // the parts of the view that liveCase already built.
 func liveSteps(rec cases.CaseRecord, lc *LiveCase) []LiveStep {
 	page, hasPage := firstPage(rec.Deliveries)
+	check := checkStep(lc.Check, lc.Investigator)
+	if signInCaseRecord(rec) {
+		check = signInCheckStep()
+	}
 	return []LiveStep{
 		surgeStep(rec.Incident, lc),
 		holdStep(rec, page, hasPage),
 		investigatorStep(rec, lc.Investigator),
 		evidenceStep(lc.Investigator),
-		checkStep(lc.Check, lc.Investigator),
+		check,
 		pageStep(rec, page, hasPage),
 		resolutionStep(rec.Incident),
 	}
+}
+
+// signInCheckStep is the receipt check of a case of failed sign-ins:
+// Watchman runs none, because no signed job receipt can explain a failed
+// sign-in.
+func signInCheckStep() LiveStep {
+	s := liveStep("check", "Not needed. No signed job receipt can explain a failed sign-in.", "not needed")
+	s.State = LiveStepDone
+	return s
 }
 
 func firstPage(ds []cases.Delivery) (cases.Delivery, bool) {
@@ -137,7 +150,7 @@ func holdStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 	held := fmt.Sprintf("Held from %s", clockSecond(queued))
 	switch d.TriageHold {
 	case "":
-		s.State, s.Text, s.Short = LiveStepDone, "Not held. The page went to the notifier at once.", "not held"
+		s.State, s.Label, s.Text, s.Short = LiveStepDone, "Page not held", "Not held. The page went to the notifier at once.", "not held"
 	case cases.TriageHeld:
 		s.State, s.Until = LiveStepActive, optionalTime(d.TriageUntil)
 		s.Text = fmt.Sprintf("Watchman holds the page until %s UTC, so a late receipt can still explain the requests.",

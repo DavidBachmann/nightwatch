@@ -3,10 +3,12 @@ package watchman
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
@@ -25,11 +27,13 @@ const (
 // to review. Review is set only for a report that Watchman verified. Limit
 // is Watchman's fixed statement, never model text.
 type SignInView struct {
-	SessionsStarted int                 `json:"sessions_started"`
-	Followed        []SignInSessionView `json:"followed_sessions"`
-	ReviewSession   string              `json:"review_session"`
-	Review          *SignInReview       `json:"review,omitempty"`
-	Limit           string              `json:"limit"`
+	SessionsStarted int `json:"sessions_started"`
+	// SessionsEvidence cites the sessions_started result.
+	SessionsEvidence []string            `json:"sessions_evidence"`
+	Followed         []SignInSessionView `json:"followed_sessions"`
+	ReviewSession    string              `json:"review_session"`
+	Review           *SignInReview       `json:"review,omitempty"`
+	Limit            string              `json:"limit"`
 }
 
 // SignInSessionView is one followed session.
@@ -88,8 +92,13 @@ func orUnknown(s string) string {
 
 // signInSessions builds the view of a stored sign-in report.
 func signInSessions(d signInDisplay) *SignInView {
-	v := &SignInView{SessionsStarted: d.SessionsStarted.Sessions, Followed: []SignInSessionView{}, ReviewSession: d.ReviewSession,
-		Review: d.Review, Limit: report.SignInLimit}
+	v := &SignInView{SessionsStarted: d.SessionsStarted.Sessions, SessionsEvidence: []string{}, Followed: []SignInSessionView{},
+		ReviewSession: d.ReviewSession, Review: d.Review, Limit: report.SignInLimit}
+	for _, id := range d.SessionsStarted.Evidence {
+		if evidenceIDPattern.MatchString(id) {
+			v.SessionsEvidence = append(v.SessionsEvidence, id)
+		}
+	}
 	for _, s := range d.FollowedSessions {
 		sv := SignInSessionView{SessionRef: s.SessionRef, AccountRef: s.AccountRef, EarlierSessions: s.EarlierSessions,
 			Requests: s.Requests, Operations: []SignInOperationView{}, Evidence: s.Evidence}
@@ -159,48 +168,160 @@ func sessionTool(tool string) bool {
 
 // sessionFinding words one session row from its strict projection, with
 // the operations that its operator projection names. It is fixed text
-// with refs and counts, and "" for data that does not parse.
-func sessionFinding(tool string, strictJSON, operatorJSON json.RawMessage) string {
-	switch tool {
+// with refs and counts, and "" for data that does not parse. An operation
+// is new for the account only as report.BuildFacts decides it: the row
+// lists every earlier operation, and not this one.
+func sessionFinding(r client.OperatorEvidence) string {
+	switch r.Tool {
 	case report.ToolSessionsStarted:
 		var d struct {
 			Sessions int `json:"sessions"`
 		}
-		if json.Unmarshal(strictJSON, &d) != nil {
+		if json.Unmarshal(r.Strict, &d) != nil {
 			return ""
 		}
 		return countOf(d.Sessions, "session") + " started in the case window."
 	case report.ToolSessionActivity:
-		names, _ := sessionProjectionsAgree(strictJSON, operatorJSON)
-		var d struct {
-			SessionRef      string `json:"session_ref"`
-			AccountRef      string `json:"account_ref"`
-			Requests        int    `json:"requests"`
-			EarlierSessions int    `json:"earlier_sessions"`
-			Operations      []struct {
-				OperationRef string `json:"operation_ref"`
-			} `json:"operations"`
-		}
-		if json.Unmarshal(strictJSON, &d) != nil || !report.ValidSessionRef(d.SessionRef) {
+		a, names, ok := sessionCall(r)
+		if !ok {
 			return ""
 		}
-		ops := make([]string, 0, len(d.Operations))
-		for _, op := range d.Operations {
-			ops = append(ops, orUnknown(names[op.OperationRef]))
-		}
-		text := fmt.Sprintf("Session %s of account %s, which has %s, made %s", d.SessionRef,
-			orUnknown(accountRefOrEmpty(d.AccountRef)), countOf(d.EarlierSessions, "earlier session"), countOf(d.Requests, "request"))
-		if len(ops) > 0 {
-			text += " through " + strings.Join(ops, ", ")
-		}
-		return text + "."
+		used, _ := sessionUse(a, names)
+		return fmt.Sprintf("Session %s of %s (%s) %s", a.SessionRef, accountText(a.AccountRef),
+			countOf(a.EarlierSessions, "earlier session"), used)
 	}
 	return ""
+}
+
+// recordsWords says what the app returned through one operation.
+func recordsWords(op report.SessionOperation) string {
+	switch {
+	case op.DistinctRecords != nil && *op.DistinctRecords == 0:
+		return "no records"
+	case op.DistinctRecords != nil:
+		return countOf(*op.DistinctRecords, "distinct record")
+	case op.Rows > 0:
+		return countOf(op.Rows, "row") + ", distinct count unknown"
+	}
+	return "no rows"
+}
+
+// andList joins words as "a", "a and b" or "a, b and c".
+func andList(words []string) string {
+	if n := len(words); n > 1 {
+		return strings.Join(words[:n-1], ", ") + " and " + words[n-1]
+	}
+	return strings.Join(words, "")
 }
 
 func accountRefOrEmpty(ref string) string {
 	if report.ValidAccountRef(ref) {
 		return ref
+	}
+	return ""
+}
+
+// reviewed returns the session that the report names for review, with its
+// first operation that was new for the account and returned records. It
+// reports false when the report names no such session.
+func (s SignInView) reviewed() (SignInSessionView, SignInOperationView, bool) {
+	ref := s.ReviewSession
+	if s.Review != nil {
+		ref = s.Review.SessionRef
+	}
+	for _, f := range s.Followed {
+		if ref == "" || f.SessionRef != ref {
+			continue
+		}
+		for _, op := range f.Operations {
+			if op.NewForAccount && op.returned() {
+				return f, op, true
+			}
+		}
+	}
+	return SignInSessionView{}, SignInOperationView{}, false
+}
+
+// returned reports that the app returned records through the operation,
+// as report.SessionOperation.Records decides it.
+func (o SignInOperationView) returned() bool {
+	if o.DistinctRecords != nil {
+		return *o.DistinctRecords > 0
+	}
+	return o.Rows > 0
+}
+
+// returnedText says what the app returned through the operation.
+func (o SignInOperationView) returnedText() string {
+	switch {
+	case o.DistinctRecords != nil && *o.DistinctRecords == 0:
+		return "The app returned no records."
+	case o.DistinctRecords != nil:
+		return "The app returned " + countOf(*o.DistinctRecords, "distinct record") + "."
+	case o.Rows > 0:
+		return "The app returned " + countOf(o.Rows, "row") + ". The distinct count is unknown."
+	}
+	return "The app returned no rows."
+}
+
+// Finding says what the report found: the session to review and what the
+// app returned to it, or that no followed session did that.
+func (s SignInView) Finding() string {
+	if f, op, ok := s.reviewed(); ok {
+		return fmt.Sprintf("Session %s of %s used %s, which no earlier session of its account used. %s", f.SessionRef,
+			accountText(f.AccountRef), op.Name(), op.returnedText())
+	}
+	switch n := len(s.Followed); {
+	case len(s.SessionsEvidence) == 0:
+		return "The evidence does not show which sessions started in the case window."
+	case s.SessionsStarted == 0:
+		return "No session started in the case window."
+	case n == 0:
+		return countOf(s.SessionsStarted, "session") + " started in the case window, and the investigator followed none of them."
+	case n == 1:
+		return "The followed session used no operation that was new for its account and returned records."
+	default:
+		return fmt.Sprintf("None of the %d followed sessions used an operation that was new for its account and returned records.", n)
+	}
+}
+
+// accountText names an account, or says that it is unknown.
+func accountText(ref string) string {
+	if ref == "" {
+		return "an unknown account"
+	}
+	return "account " + ref
+}
+
+// ownerText names the owner of an account for a next step.
+func ownerText(ref string) string {
+	if ref == "" {
+		return "the owner of its account"
+	}
+	return "the owner of account " + ref
+}
+
+// signInWaitStep is the next step of a sign-in case while its
+// investigation runs.
+const signInWaitStep = "Wait for the investigator's report on the sessions that started during the surge. " +
+	"Until then, review the sign-ins of the case window by hand."
+
+// signInNextStep is the next step of an open sign-in case: it names the
+// session to review, or says what the case waits for. It is "" when the
+// general next step applies.
+func signInNextStep(v CaseView, rec cases.CaseRecord, answered bool) string {
+	switch {
+	case v.SignIn != nil && v.Report != nil && v.Report.RecommendedAction.Type == report.ActionReviewSessionInvalidation:
+		if r := v.SignIn.Review; r != nil {
+			return fmt.Sprintf("Review invalidating session %s, and contact %s. Nightwatch cannot tell who started the session.",
+				r.SessionRef, ownerText(r.AccountRef))
+		}
+		if f, _, ok := v.SignIn.reviewed(); ok {
+			return fmt.Sprintf("Review session %s by hand, and contact %s. Watchman offers no invalidation, because it did not "+
+				"verify the investigator's report.", f.SessionRef, ownerText(f.AccountRef))
+		}
+	case !answered && slices.ContainsFunc(rec.Jobs, func(j cases.JobRecord) bool { return j.Status == cases.JobPending }):
+		return signInWaitStep
 	}
 	return ""
 }
