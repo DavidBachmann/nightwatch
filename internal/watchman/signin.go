@@ -184,6 +184,29 @@ func signInsSucceeded(n int64) string {
 	return fmt.Sprintf("%d sign-ins succeeded.", n)
 }
 
+// signInSuccesses returns the successful sign-ins that Watchman counted in
+// the window from..to of a sign-in failure case, from the case's finding
+// of that window. It reports false when no finding holds the count, or when
+// the feed observed only part of the window, because the logs may then
+// miss sign-ins.
+func signInSuccesses(findings []cases.BaselineFinding, from, to time.Time) (int, bool) {
+	for _, f := range findings {
+		if f.Kind != signInKind || !f.WindowStart.Equal(from) || !f.WindowEnd.Equal(to) {
+			continue
+		}
+		var c signInCase
+		if json.Unmarshal(f.CaseJSON, &c) != nil || len(c.Windows) == 0 {
+			return 0, false
+		}
+		w := c.Windows[0]
+		if w.K != 0 || !w.Observed || w.Partial || f.Partial || w.Successful < 0 {
+			return 0, false
+		}
+		return int(w.Successful), true
+	}
+	return 0, false
+}
+
 // signInLiveWindow is the live window of a sign-in failure case: the
 // sign-in counts of win and of the same window in each earlier period.
 // Its bars hold the failed sign-ins, and its baseline the usual failed

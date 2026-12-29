@@ -73,6 +73,42 @@ func TestConfigReportsEveryProblem(t *testing.T) {
 	}
 }
 
+// A sessions block names a service and an environment, and one service in
+// one environment has at most one session source.
+func TestConfigChecksSessionScopes(t *testing.T) {
+	env := exampleEnv(t)
+	env["OTHER_TOKEN"], env["THIRD_TOKEN"] = "other-app-token", "third-app-token"
+	data := `{"database_path": "a.db", "credentials": [{"credential_ref": "cred-17", "dataset_scope": "analytics.records"}],
+		"receipt_sources": [
+			{"name": "demo-app", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN", "sessions": {"service": "nightwatch-demo", "environment": "production"}},
+			{"name": "other-app", "token_env": "OTHER_TOKEN", "sessions": {"service": "nightwatch-demo", "environment": "production"}},
+			{"name": "third-app", "token_env": "THIRD_TOKEN", "sessions": {"service": "", "environment": "production"}}],
+		"watchman_token_env": "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"}`
+	_, err := parseConfig([]byte(data), func(k string) string { return env[k] })
+	if err == nil {
+		t.Fatal("parseConfig succeeded")
+	}
+	for _, want := range []string{
+		`receipt_sources[1].sessions: the sessions of service "nightwatch-demo" in environment "production" already belong to receipt source "demo-app"`,
+		`receipt_sources[2].sessions: missing field "service"`,
+	} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error lacks %q:\n%v", want, err)
+		}
+	}
+
+	cfg, err := loadConfig(filepath.Join("..", "..", "fixtures", "evidence", "evidence.example.json"), func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src, ok := cfg.sessionSource("nightwatch-demo", "production"); !ok || src.Name != "demo-app" || !cfg.sessionsAllowed("demo-app") {
+		t.Errorf("the example binds %+v, %t; want the demo app to the demo's sessions", src, ok)
+	}
+	if _, ok := cfg.sessionSource("nightwatch-demo", "demo"); ok {
+		t.Error("the example binds the sessions of another environment")
+	}
+}
+
 func TestConfigRejectsUnknownFields(t *testing.T) {
 	if _, err := parseConfig([]byte(`{"listen": ":1"}`), func(string) string { return "" }); err == nil {
 		t.Error("parseConfig accepted an unknown field")

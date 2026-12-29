@@ -4,15 +4,23 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"time"
 )
 
 // The session tools answer only for a case about failed sign-ins. Their
-// window is the case's sign-in signal window, never a tool argument.
+// window is the case's sign-in signal window, never a tool argument. They
+// read only the sessions of the receipt source that the config binds to
+// the case's service and environment.
 const (
 	toolSessionsStarted = "sessions_started"
 	toolSessionActivity = "session_activity"
 )
+
+// sessionDeliveryLag is how old the newest delivery mark of a session
+// source may be before session_activity calls the source behind. A source
+// sends a mark at least once a minute.
+const sessionDeliveryLag = 2 * time.Minute
 
 // The outcomes of a session request that session_activity counts by name.
 // Every other outcome counts as other.
@@ -105,6 +113,103 @@ func signInWindows(ctx context.Context, tx *sql.Tx, caseID string, grant window)
 	return sc, nil
 }
 
+// sessionSourceJSON names the session source of a case in an operator
+// projection.
+type sessionSourceJSON struct {
+	Name        string `json:"name"`
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+}
+
+func sessionSourceOf(src ReceiptSource) sessionSourceJSON {
+	return sessionSourceJSON{Name: src.Name, Service: src.Sessions.Service, Environment: src.Sessions.Environment}
+}
+
+// deliveryRun is one unbroken run of a session source's delivery marks:
+// the source has sent every session record from from up to through.
+type deliveryRun struct {
+	from, through time.Time
+}
+
+// deliveryRuns returns the delivery runs of a session source.
+func deliveryRuns(ctx context.Context, tx *sql.Tx, source string) ([]deliveryRun, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT delivered_from, delivered_through FROM session_deliveries WHERE source = ?`, source)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []deliveryRun
+	for rows.Next() {
+		var from, through string
+		if err := rows.Scan(&from, &through); err != nil {
+			return nil, err
+		}
+		var r deliveryRun
+		if r.from, err = parseDBTime(from); err != nil {
+			return nil, err
+		}
+		if r.through, err = parseDBTime(through); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// latestDelivery returns the newest delivery mark of the runs, or nil
+// without one.
+func latestDelivery(runs []deliveryRun) *time.Time {
+	var latest *time.Time
+	for _, r := range runs {
+		if latest == nil || r.through.After(*latest) {
+			t := r.through
+			latest = &t
+		}
+	}
+	return latest
+}
+
+// deliveryCoverage says how much of the time range from start through end
+// the runs cover. Only one run that covers all of it makes it complete,
+// because a new run starts after a restart or a loss. Otherwise it returns
+// the gap that says why:
+//   - session_source_silent: no mark reaches start, so missing records
+//     cannot be told from zero sessions.
+//   - session_records_behind: the run that holds start is the newest run,
+//     and it ends inside the range.
+//   - session_delivery_interrupted: the source started a new run after
+//     start.
+func deliveryCoverage(runs []deliveryRun, start, end time.Time) (string, string) {
+	latest := latestDelivery(runs)
+	if latest == nil || latest.Before(start) {
+		return coverageNone, codeSessionSourceSilent
+	}
+	overlap := false
+	for _, r := range runs {
+		holdsStart := !r.from.After(start) && !r.through.Before(start)
+		switch {
+		case holdsStart && !r.through.Before(end):
+			return coverageComplete, ""
+		case holdsStart && r.through.Equal(*latest):
+			return coveragePartial, codeSessionRecordsBehind
+		}
+		overlap = overlap || (!r.from.After(end) && !r.through.Before(start))
+	}
+	if overlap {
+		return coveragePartial, codeSessionDeliveryInterrupted
+	}
+	return coverageNone, codeSessionDeliveryInterrupted
+}
+
+// narrower returns the coverage that claims less.
+func narrower(a, b string) string {
+	rank := map[string]int{coverageNone: 0, coveragePartial: 1, coverageComplete: 2}
+	if rank[b] < rank[a] {
+		return b
+	}
+	return a
+}
+
 type sessionsStartedArgs struct{}
 
 // sessionsStartedStrict is the investigator's allowlist for
@@ -128,11 +233,15 @@ type startedSessionEntry struct {
 	EarlierSessions int       `json:"earlier_sessions"`
 }
 
+// sessionsStartedOperator adds the session source of the case and its
+// newest delivery mark for the operator.
 type sessionsStartedOperator struct {
-	Windows  []window                `json:"windows"`
-	Sessions int                     `json:"sessions"`
-	Listed   int                     `json:"listed"`
-	Entries  []startedSessionPrivate `json:"entries"`
+	SessionSource    sessionSourceJSON       `json:"session_source"`
+	DeliveredThrough *time.Time              `json:"delivered_through"`
+	Windows          []window                `json:"windows"`
+	Sessions         int                     `json:"sessions"`
+	Listed           int                     `json:"listed"`
+	Entries          []startedSessionPrivate `json:"entries"`
 }
 
 // startedSessionPrivate adds the source, the sign-in request and the
@@ -144,34 +253,43 @@ type startedSessionPrivate struct {
 	RegionRef  string `json:"region_ref"`
 }
 
-// runSessionsStarted lists the sessions that started inside the case's
-// sign-in signal windows.
-func runSessionsStarted(ctx context.Context, s *service, c toolCall, _ caseScope) toolResult {
+// runSessionsStarted lists the sessions of the case's session source that
+// started inside the case's sign-in signal windows. The coverage is
+// complete only when one delivery run of the source covers each window
+// that the grant does not clamp; then zero sessions means that none
+// started. A case whose service and environment have no session source
+// gets session_source_not_bound and no rows.
+func runSessionsStarted(ctx context.Context, s *service, c toolCall, cs caseScope) toolResult {
 	var a sessionsStartedArgs
 	if r := decodeArgs(c.args, &a); r != nil {
 		return *r
 	}
+	src, bound := s.cfg.sessionSource(cs.Service, cs.Environment)
 	var (
 		sc      signInScope
+		runs    []deliveryRun
 		total   int
 		entries []startedSessionPrivate
 	)
 	err := s.store.inRead(ctx, func(tx *sql.Tx) error {
 		var err error
-		if sc, err = signInWindows(ctx, tx, c.caseID, c.grantWindow()); err != nil || sc.refusal != nil {
+		if sc, err = signInWindows(ctx, tx, c.caseID, c.grantWindow()); err != nil || sc.refusal != nil || !bound {
+			return err
+		}
+		if runs, err = deliveryRuns(ctx, tx, src.Name); err != nil {
 			return err
 		}
 		for _, w := range sc.windows {
 			var n int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE started_at >= ? AND started_at < ?`,
-				dbTime(w.Start), dbTime(w.End)).Scan(&n); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM sessions WHERE source = ? AND started_at >= ? AND started_at < ?`,
+				src.Name, dbTime(w.Start), dbTime(w.End)).Scan(&n); err != nil {
 				return err
 			}
 			total += n
 			if len(entries) == maxStrictRefs {
 				continue
 			}
-			more, err := startedSessions(ctx, tx, w, maxStrictRefs-len(entries))
+			more, err := startedSessions(ctx, tx, src.Name, w, maxStrictRefs-len(entries))
 			if err != nil {
 				return err
 			}
@@ -179,14 +297,27 @@ func runSessionsStarted(ctx context.Context, s *service, c toolCall, _ caseScope
 		}
 		return nil
 	})
-	if err != nil {
+	switch {
+	case err != nil:
 		return s.unavailable(c, err)
-	}
-	if sc.refusal != nil {
+	case sc.refusal != nil:
 		return *sc.refusal
+	case !bound:
+		return missing(codeSessionSourceNotBound)
 	}
 
-	res := answered(coverageComplete, sc.gaps(), map[string]any{"windows": sc.windows}, nil)
+	coverage, gaps := coverageComplete, sc.gaps()
+	if sc.clamped {
+		coverage = coveragePartial
+	}
+	for _, w := range sc.windows {
+		cov, code := deliveryCoverage(runs, w.Start, w.End)
+		coverage = narrower(coverage, cov)
+		if code != "" && !slices.ContainsFunc(gaps, func(g gap) bool { return g.Code == code }) {
+			gaps = append(gaps, gapFor(code))
+		}
+	}
+	res := answered(coverage, gaps, map[string]any{"windows": sc.windows}, nil)
 	res.truncated = total > len(entries)
 	res.project = func(context.Context, *refMinter) (any, any, error) {
 		strict := sessionsStartedStrict{Windows: sc.windows, Sessions: total, Listed: len(entries),
@@ -194,21 +325,23 @@ func runSessionsStarted(ctx context.Context, s *service, c toolCall, _ caseScope
 		for _, e := range entries {
 			strict.Entries = append(strict.Entries, e.startedSessionEntry)
 		}
-		operator := sessionsStartedOperator{Windows: sc.windows, Sessions: total, Listed: len(entries), Entries: nonNil(entries)}
+		operator := sessionsStartedOperator{SessionSource: sessionSourceOf(src), DeliveredThrough: latestDelivery(runs),
+			Windows: sc.windows, Sessions: total, Listed: len(entries), Entries: nonNil(entries)}
 		return strict, operator, nil
 	}
 	return res
 }
 
-// startedSessions returns up to limit sessions that started in w, in order
-// of start, each with the count of its account's earlier sessions.
-func startedSessions(ctx context.Context, tx *sql.Tx, w window, limit int) ([]startedSessionPrivate, error) {
+// startedSessions returns up to limit sessions of the source that started
+// in w, in order of start, each with the count of its account's earlier
+// sessions.
+func startedSessions(ctx context.Context, tx *sql.Tx, source string, w window, limit int) ([]startedSessionPrivate, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT s.session_ref, s.account_ref, s.started_at, s.source, s.request_ref, s.region_ref,
 			(SELECT COUNT(*) FROM sessions e WHERE `+earlierThan+`)
 		FROM sessions s
-		WHERE s.started_at >= ? AND s.started_at < ?
+		WHERE s.source = ? AND s.started_at >= ? AND s.started_at < ?
 		ORDER BY s.started_at, s.id
-		LIMIT ?`, dbTime(w.Start), dbTime(w.End), limit)
+		LIMIT ?`, source, dbTime(w.Start), dbTime(w.End), limit)
 	if err != nil {
 		return nil, err
 	}
@@ -271,6 +404,8 @@ type earlierSessionOperation struct {
 
 type sessionActivityOperator struct {
 	Source            string                    `json:"source"`
+	SessionSource     sessionSourceJSON         `json:"session_source"`
+	DeliveredThrough  *time.Time                `json:"delivered_through"`
 	SessionRef        string                    `json:"session_ref"`
 	AccountRef        string                    `json:"account_ref"`
 	StartedAt         time.Time                 `json:"started_at"`
@@ -302,11 +437,14 @@ type startedSession struct {
 	startedAt                             time.Time
 }
 
-// runSessionActivity reports what one session did, for a session that
-// started inside the case's sign-in signal windows. It counts every
-// request of the session up to now, also the requests after the windows,
-// and compares them with the account's earlier sessions.
-func runSessionActivity(ctx context.Context, s *service, c toolCall, _ caseScope) toolResult {
+// runSessionActivity reports what one session did, for a session of the
+// case's session source that started inside the case's sign-in signal
+// windows. It counts every request of the session up to now, also the
+// requests after the windows, and compares them with the account's earlier
+// sessions of the same source. The coverage is complete only when one
+// delivery run of the source covers the session from its start through the
+// end of the windows and is less than sessionDeliveryLag old.
+func runSessionActivity(ctx context.Context, s *service, c toolCall, cs caseScope) toolResult {
 	var a sessionActivityArgs
 	if r := decodeArgs(c.args, &a); r != nil {
 		return *r
@@ -314,8 +452,10 @@ func runSessionActivity(ctx context.Context, s *service, c toolCall, _ caseScope
 	if !sessionRefPattern.MatchString(a.SessionRef) {
 		return invalid(codeInvalidArgs)
 	}
+	src, bound := s.cfg.sessionSource(cs.Service, cs.Environment)
 	var (
 		sc       signInScope
+		runs     []deliveryRun
 		sess     startedSession
 		inWindow bool
 		ops      []sessionOperationPrivate
@@ -324,15 +464,18 @@ func runSessionActivity(ctx context.Context, s *service, c toolCall, _ caseScope
 	)
 	err := s.store.inRead(ctx, func(tx *sql.Tx) error {
 		var err error
-		if sc, err = signInWindows(ctx, tx, c.caseID, c.grantWindow()); err != nil || sc.refusal != nil {
+		if sc, err = signInWindows(ctx, tx, c.caseID, c.grantWindow()); err != nil || sc.refusal != nil || !bound {
 			return err
 		}
 		var found bool
-		if sess, found, err = loadSession(ctx, tx, a.SessionRef); err != nil || !found {
+		if sess, found, err = loadSession(ctx, tx, src.Name, a.SessionRef); err != nil || !found {
 			return err
 		}
 		if inWindow = sc.contains(sess.startedAt); !inWindow {
 			return nil
+		}
+		if runs, err = deliveryRuns(ctx, tx, src.Name); err != nil {
+			return err
 		}
 		if ops, err = sessionOperations(ctx, tx, sess); err != nil {
 			return err
@@ -344,13 +487,14 @@ func runSessionActivity(ctx context.Context, s *service, c toolCall, _ caseScope
 		prior, err = earlierOperations(ctx, tx, sess)
 		return err
 	})
-	if err != nil {
+	switch {
+	case err != nil:
 		return s.unavailable(c, err)
-	}
-	if sc.refusal != nil {
+	case sc.refusal != nil:
 		return *sc.refusal
-	}
-	if !inWindow {
+	case !bound:
+		return missing(codeSessionSourceNotBound)
+	case !inWindow:
 		return denied(codeSessionNotInWindow)
 	}
 
@@ -364,9 +508,17 @@ func runSessionActivity(ctx context.Context, s *service, c toolCall, _ caseScope
 	if unlisted {
 		gaps = append(gaps, gapFor(codeSessionRecordsMissing))
 	}
+	end := sc.windows[len(sc.windows)-1].End
+	if fresh := c.now.Add(-sessionDeliveryLag); fresh.After(end) {
+		end = fresh
+	}
+	coverage, code := deliveryCoverage(runs, sess.startedAt, end)
+	if code != "" {
+		gaps = append(gaps, gapFor(code))
+	}
 	listedOps, listedPrior := min(len(ops), maxStrictRefs), min(len(prior), maxStrictRefs)
 	effective := map[string]any{"session_ref": sess.ref, "windows": sc.windows}
-	res := answered(coverageComplete, gaps, effective, nil)
+	res := answered(coverage, gaps, effective, nil)
 	res.truncated = len(ops) > listedOps || len(prior) > listedPrior
 	res.project = func(ctx context.Context, refs *refMinter) (any, any, error) {
 		strict := sessionActivityStrict{
@@ -391,7 +543,8 @@ func runSessionActivity(ctx context.Context, s *service, c toolCall, _ caseScope
 			strict.EarlierOperations = append(strict.EarlierOperations, prior[i].earlierSessionOperation)
 		}
 		operator := sessionActivityOperator{
-			Source: sess.source, SessionRef: sess.ref, AccountRef: sess.account, StartedAt: sess.startedAt,
+			Source: sess.source, SessionSource: sessionSourceOf(src), DeliveredThrough: latestDelivery(runs),
+			SessionRef: sess.ref, AccountRef: sess.account, StartedAt: sess.startedAt,
 			SignInRequestRef: sess.request, RegionRef: sess.region, Windows: sc.windows, Requests: requests,
 			Operations: nonNil(ops[:min(len(ops), maxOperatorRows)]), EarlierSessions: earlier,
 			EarlierOperations: nonNil(prior[:min(len(prior), maxOperatorRows)]),
@@ -401,11 +554,12 @@ func runSessionActivity(ctx context.Context, s *service, c toolCall, _ caseScope
 	return res
 }
 
-func loadSession(ctx context.Context, tx *sql.Tx, ref string) (startedSession, bool, error) {
+// loadSession reads the session with the ref, when the source stored it.
+func loadSession(ctx context.Context, tx *sql.Tx, source, ref string) (startedSession, bool, error) {
 	sess := startedSession{ref: ref}
 	var started string
 	err := tx.QueryRowContext(ctx, `SELECT id, source, account_ref, request_ref, region_ref, started_at FROM sessions
-		WHERE session_ref = ?`, ref).Scan(&sess.id, &sess.source, &sess.account, &sess.request, &sess.region, &started)
+		WHERE session_ref = ? AND source = ?`, ref, source).Scan(&sess.id, &sess.source, &sess.account, &sess.request, &sess.region, &started)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return startedSession{}, false, nil

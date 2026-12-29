@@ -61,6 +61,10 @@ type Signal struct {
 	ExpectedRequests int
 	RegionsObserved  int
 	RegionsExpected  int
+	// SuccessfulSignIns is the count of successful sign-ins in the window
+	// of a sign-in case, from Watchman's logs. Nil means that nobody
+	// counted them.
+	SuccessfulSignIns *int
 }
 
 // Jobs is a match_jobs result: how many requests signed job receipts account

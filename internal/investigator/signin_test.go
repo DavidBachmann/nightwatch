@@ -68,8 +68,15 @@ type sessionRequest struct {
 // earlier sessions each, accounts 14 and 16 one, and account 15 two. Every
 // earlier session read its account. In the minute, every session reads its
 // account; session 16 then exports 847 records twice, the second time 70
-// seconds after the minute ends.
+// seconds after the minute ends. The app has delivered every record.
 func (e *env) seedSignIn() {
+	e.t.Helper()
+	e.seedSessions(startedSessions)
+}
+
+// seedSessions is seedSignIn with the first started sessions of the
+// minute only.
+func (e *env) seedSessions(started int) {
 	e.t.Helper()
 	var starts []sessionStart
 	var requests []sessionRequest
@@ -95,7 +102,7 @@ func (e *env) seedSignIn() {
 	earlier(signInAccount(14), 1)
 	earlier(signInAccount(15), 2)
 	earlier(signInAccount(16), 1)
-	for i := 1; i <= startedSessions; i++ {
+	for i := 1; i <= started; i++ {
 		at := e.minute.Add(time.Duration(i) * 3 * time.Second)
 		starts = append(starts, sessionStart{SessionRef: signInRef(i), AccountRef: signInAccount(i), RequestRef: fmt.Sprintf("s-%d", i),
 			RegionRef: "fly-iad", StartedAt: at})
@@ -105,11 +112,22 @@ func (e *env) seedSignIn() {
 	for i := range records {
 		records[i] = fmt.Sprintf("rec-%05d", i)
 	}
+	exporter := exportSession
+	if started < exportSession {
+		exporter = started
+	}
 	for k, at := range []time.Time{e.minute.Add(55 * time.Second), e.minute.Add(130 * time.Second)} {
-		requests = append(requests, sessionRequest{SessionRef: signInRef(exportSession), RequestRef: fmt.Sprintf("export-%d", k),
+		requests = append(requests, sessionRequest{SessionRef: signInRef(exporter), RequestRef: fmt.Sprintf("export-%d", k),
 			Operation: exportOp, Status: http.StatusOK, Outcome: "success", ObservedAt: at, RowCount: exportRecords, RecordRefs: records})
 	}
-	e.postEvidence("/v1/sessions", receiptToken, map[string]any{"sessions": starts, "requests": requests})
+	e.postEvidence("/v1/sessions", receiptToken, map[string]any{"sessions": starts, "requests": requests,
+		"delivered_from": e.minute.Add(-49 * time.Hour), "delivered_through": time.Now()})
+	e.registerSignIn()
+}
+
+// registerSignIn registers the sign-in case's signal as E1.
+func (e *env) registerSignIn() {
+	e.t.Helper()
 	ev, err := client.New(client.Config{BaseURL: e.evidence})
 	if err != nil {
 		e.t.Fatal(err)
@@ -463,16 +481,105 @@ func TestSignInJobValidation(t *testing.T) {
 		t.Fatalf("sign-in job: %v", err)
 	}
 	for name, edit := range map[string]func(*Job){
-		"a credential":            func(j *Job) { j.Signal.CredentialRef = credentialRef },
-		"an integration":          func(j *Job) { j.Signal.IntegrationRef = integration },
-		"another signal":          func(j *Job) { j.Signal.Code = "integration_read_surge" },
-		"the guard":               func(j *Job) { j.Role = RoleGuard },
-		"activity, no credential": func(j *Job) { j.Recipe = RecipeActivity },
+		"a credential":             func(j *Job) { j.Signal.CredentialRef = credentialRef },
+		"an integration":           func(j *Job) { j.Signal.IntegrationRef = integration },
+		"another signal":           func(j *Job) { j.Signal.Code = "integration_read_surge" },
+		"the guard":                func(j *Job) { j.Role = RoleGuard },
+		"activity, no credential":  func(j *Job) { j.Recipe = RecipeActivity },
+		"a negative sign-in count": func(j *Job) { n := -1; j.Signal.SuccessfulSignIns = &n },
+		"a sign-in count for activity": func(j *Job) {
+			n := 3
+			j.Recipe, j.Signal.SuccessfulSignIns = RecipeActivity, &n
+			j.Signal.Code, j.Signal.CredentialRef, j.Signal.IntegrationRef = "integration_read_surge", credentialRef, integration
+		},
 	} {
 		j := e.signInJob("job-" + strings.ReplaceAll(name, " ", "-"))
 		edit(&j)
 		if err := j.validate(); err == nil {
 			t.Errorf("%s: job passed", name)
 		}
+	}
+	n := 3
+	ok.Signal.SuccessfulSignIns = &n
+	if err := ok.validate(); err != nil {
+		t.Errorf("a sign-in job with a sign-in count: %v", err)
+	}
+}
+
+// Two sessions start, the model follows the first, and the second exports
+// records unseen. A report that calls the window quiet fails the check,
+// and the report that passes says that it examined 1 of 2 sessions.
+func TestSignInScopesTheReportToTheSessionsFollowed(t *testing.T) {
+	p := &reactive{}
+	e := newEnv(t, setup{provider: p})
+	e.seedSessions(2)
+	job := e.signInJob("job-scope")
+	succeeded := 2
+	job.Signal.SuccessfulSignIns = &succeeded
+	signal := report.Signal{EvidenceID: "E1", SuccessfulSignIns: &succeeded}
+	submit := func(id string, quiet bool) func(model.Request) fake.Step {
+		return func(req model.Request) fake.Step {
+			d := report.DeterministicSignIn(report.BuildFacts(signal, resultsIn(req)))
+			s := signInSubmission{Assessment: d.Assessment, Summary: d.Summary, SessionsStarted: d.SessionsStarted,
+				FollowedSessions: d.FollowedSessions, ReviewSession: d.ReviewSession, Unknowns: d.Unknowns,
+				RecommendedAction: d.RecommendedAction}
+			if quiet {
+				s.Assessment, s.Summary = report.AssessmentNoUnusualSessions, "No followed session used an operation new for its account."
+			}
+			return toolTurn(call(id, toolSubmitSignInReport, s))
+		}
+	}
+	p.steps = []func(model.Request) fake.Step{
+		fixed(toolTurn(call("c1", toolSessionsStarted, map[string]any{}))),
+		fixed(toolTurn(follow("c2", 1))),
+		submit("c3", true),
+		submit("c4", false),
+	}
+	res, _ := e.run(job)
+	if res.Status != StatusReported || res.SignInReport == nil {
+		t.Fatalf("result = %+v", res)
+	}
+	r := res.SignInReport
+	if r.Assessment != report.AssessmentSessionsUnknown || !strings.Contains(r.Summary, "1 of 2 sessions examined") ||
+		r.SessionsStarted.Sessions != 2 || len(r.FollowedSessions) != 1 {
+		t.Errorf("report = %+v", r)
+	}
+	rejected := slices.IndexFunc(res.Trace, func(tr TraceEntry) bool {
+		return tr.Kind == TraceValidation && tr.Status == "rejected" && strings.Contains(tr.Detail, "assessment") &&
+			strings.Contains(tr.Detail, "summary")
+	})
+	if rejected < 0 {
+		t.Errorf("trace lacks the rejected quiet report: %+v", res.Trace)
+	}
+	first, _ := json.Marshal(p.seen()[0].Messages[0])
+	if !strings.Contains(string(first), `\"successful_sign_ins\":2`) {
+		t.Errorf("first message = %s", first)
+	}
+}
+
+// A sign-in surge during which the app delivered no session record: the
+// fallback report says that the sign-ins succeeded and no session record
+// arrived, and it cannot call the window quiet.
+func TestSignInWithoutSessionRecords(t *testing.T) {
+	e := newEnv(t, setup{})
+	e.registerSignIn()
+	job := e.signInJob("job-silent")
+	succeeded := 3
+	job.Signal.SuccessfulSignIns = &succeeded
+	res, _ := e.run(job)
+	if res.Status != StatusNeedsHuman || res.SignInReport == nil {
+		t.Fatalf("result = %+v", res)
+	}
+	r := res.SignInReport
+	want := "3 sign-ins succeeded, but no corresponding session records arrived. Nightwatch cannot determine what those users accessed."
+	if r.Assessment != report.AssessmentSessionsUnknown ||
+		!strings.HasPrefix(r.Summary, "3 sign-ins succeeded, but no corresponding session records arrived.") ||
+		len(r.Unknowns) == 0 || r.Unknowns[0] != want {
+		t.Errorf("report = %+v", r)
+	}
+	rows := e.ledger(signInCaseID)
+	i := slices.IndexFunc(rows, func(r client.OperatorEvidence) bool { return r.Tool == toolSessionsStarted })
+	if i < 0 || rows[i].Coverage != "none" || !slices.ContainsFunc(rows[i].Gaps, func(g client.Gap) bool { return g.Code == "session_source_silent" }) {
+		t.Errorf("sessions_started rows = %+v", rows)
 	}
 }

@@ -47,10 +47,20 @@ func signInEarlier(n int) int {
 	return 1
 }
 
+// demoSessionSource is the session source of the demo app, as the
+// evidence service names it in an operator projection.
+var demoSessionSource = map[string]any{"name": "demo-app", "service": demoApp, "environment": "production"}
+
 // signInRows are the evidence rows of a sign-in job that listed the
 // sessions (E2) and followed sessions 14, 15 and 16 (E3 to E5) in one
-// model turn.
+// model turn, all from the demo app's session source.
 func signInRows() []client.OperatorEvidence {
+	return signInRowsOf(demoSessionSource)
+}
+
+// signInRowsOf is signInRows with the session source src in each
+// operator projection.
+func signInRowsOf(src map[string]any) []client.OperatorEvidence {
 	win := []map[string]any{{"start": atMinute(70), "end": atMinute(71)}}
 	signal := map[string]any{"code": "baseline_sign_in_failures", "service": demoApp, "environment": "production",
 		"window_start": atMinute(70), "window_end": atMinute(71), "observed_requests": 2844, "expected_requests": 1, "operation": signInOp}
@@ -70,7 +80,7 @@ func signInRows() []client.OperatorEvidence {
 	started := row(2, report.ToolSessionsStarted, "ok", "complete",
 		rawJSON(map[string]any{"args": map[string]any{}, "effective": map[string]any{"windows": win}}),
 		map[string]any{"windows": win, "sessions": signInStarted, "listed": signInStarted, "entries": entries},
-		map[string]any{"windows": win, "sessions": signInStarted, "listed": signInStarted, "entries": private})
+		map[string]any{"session_source": src, "windows": win, "sessions": signInStarted, "listed": signInStarted, "entries": private})
 	started.Origin = &client.Origin{Turn: 1, Initiator: "model", Need: "required", Prompt: investigator.PromptSignIn}
 	rows = append(rows, started)
 
@@ -94,7 +104,7 @@ func signInRows() []client.OperatorEvidence {
 			}
 			privateOps = append(privateOps, p)
 		}
-		operator := map[string]any{"source": demoApp, "session_ref": signInSessionRef(n), "account_ref": signInAccountOf(n),
+		operator := map[string]any{"source": src["name"], "session_source": src, "session_ref": signInSessionRef(n), "account_ref": signInAccountOf(n),
 			"started_at": atMinute(70), "sign_in_request_ref": fmt.Sprintf("signin-%d", n), "region_ref": "fly-iad", "windows": win,
 			"requests": requests, "operations": privateOps, "earlier_sessions": e,
 			"earlier_operations": []map[string]any{{"operation_ref": "O1", "sessions": e, "requests": e, "operation": "GET " + accountRoute}}}
@@ -214,9 +224,10 @@ func TestSignInInvestigationEndToEnd(t *testing.T) {
 	if rec.DetectionCheck != nil || rec.DecisionCheck != nil {
 		t.Errorf("scheduler checks = %+v %+v, want none", rec.DetectionCheck, rec.DecisionCheck)
 	}
-	session, account, operation, ok := signInReviewTarget(rec)
-	if !ok || session != signInSessionRef(signInExport) || account != "acct-0016" || operation != "GET "+customersExport {
-		t.Errorf("review target = %q %q %q %v", session, account, operation, ok)
+	review, ok := signInReviewTarget(rec)
+	if want := (SignInReview{SessionRef: signInSessionRef(signInExport), AccountRef: "acct-0016", Operation: "GET " + customersExport,
+		EvidenceID: "E5", Source: "demo-app", Service: demoApp, Environment: "production"}); !ok || review != want {
+		t.Errorf("review target = %+v %v, want %+v", review, ok, want)
 	}
 
 	_, msgs := h.notifier.calls()
@@ -343,7 +354,7 @@ func TestSignInMiscountedReportIsRejected(t *testing.T) {
 	if r == nil || r.Verification != cases.Rejected || !slices.Contains(r.Problems, "sessions_started.sessions") {
 		t.Fatalf("result = %+v", r)
 	}
-	if _, _, _, ok := signInReviewTarget(rec); ok {
+	if _, ok := signInReviewTarget(rec); ok {
 		t.Error("a rejected report offers a review target")
 	}
 	d := decodeSignInDisplay(r.DisplayedReport)
@@ -376,7 +387,7 @@ func TestSignInUncheckedAnswerShowsNoReport(t *testing.T) {
 	if r := rec.Jobs[0].Result; r == nil || r.Verification != cases.Unverified || r.DisplayedReport != nil {
 		t.Fatalf("result = %+v", r)
 	}
-	if _, _, _, ok := signInReviewTarget(rec); ok {
+	if _, ok := signInReviewTarget(rec); ok {
 		t.Error("an unverified answer offers a review target")
 	}
 	v := h.caseJSON("/v1/incidents/" + inc.CaseID())

@@ -33,8 +33,10 @@
 //     sessions_started must answer before session_activity. The model
 //     chooses which sessions to follow, at most four, and the report must
 //     pass report.ValidateSignIn, with one repair round. The case names no
-//     credential, so the signal names none either. Watchman sends it for a
-//     case of baseline_sign_in_failures.
+//     credential, so the signal names none either. Its signal carries
+//     successful_sign_ins, Watchman's count from the logs, which the facts
+//     compare with the sessions that arrived. Watchman sends it for a case
+//     of baseline_sign_in_failures.
 //
 // Facts come from report.BuildFacts, the same function Watchman uses. A
 // result for a window other than the signal window stays citable, but it is

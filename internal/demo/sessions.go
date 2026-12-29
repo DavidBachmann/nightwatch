@@ -259,16 +259,146 @@ func (q sessionRequest) wire() sessionRequestJSON {
 }
 
 // sessionRecord is one queued session record: a started session or a
-// request of a session.
+// request of a session. delivery is the ID that sessionDelivery.begin gave
+// the request that made it.
 type sessionRecord struct {
-	started *sessionStartedJSON
-	request *sessionRequest
+	started  *sessionStartedJSON
+	request  *sessionRequest
+	delivery uint64
 }
 
-// sessionBatchJSON is the body of POST /v1/sessions.
+// at is the time of the record.
+func (r sessionRecord) at() time.Time {
+	if r.started != nil {
+		return r.started.StartedAt
+	}
+	return r.request.ObservedAt
+}
+
+// sessionBatchJSON is the body of POST /v1/sessions. The delivery mark
+// says that the app has sent every session record from DeliveredFrom up
+// to DeliveredThrough, in this batch or an earlier one.
 type sessionBatchJSON struct {
-	Sessions []sessionStartedJSON `json:"sessions"`
-	Requests []sessionRequestJSON `json:"requests"`
+	Sessions         []sessionStartedJSON `json:"sessions"`
+	Requests         []sessionRequestJSON `json:"requests"`
+	DeliveredFrom    *time.Time           `json:"delivered_from"`
+	DeliveredThrough *time.Time           `json:"delivered_through"`
+}
+
+// sessionHeartbeat is the longest time between two session batches. The
+// emitter sends a batch without records when no record went out for that
+// long, so the evidence service can tell a quiet app from a silent one.
+const sessionHeartbeat = 30 * time.Second
+
+// sessionDelivery keeps the delivery mark of the session records, safe for
+// concurrent use. Each request that may make a session record holds its
+// start time open from begin until the emitter takes its record, or until
+// done when it makes none. A mark never reaches past an open time, so
+// every record before the mark is in the batch that carries it or in an
+// earlier one. When the app loses a record, the run starts again after the
+// record's time, and later marks never cover it.
+type sessionDelivery struct {
+	mu    sync.Mutex
+	clock clockReader
+	// from is the start of the current run.
+	from time.Time
+	next uint64
+	open map[uint64]time.Time
+	// lastMark is when the emitter last took a mark.
+	lastMark time.Time
+}
+
+func newSessionDelivery(clk clockReader) *sessionDelivery {
+	now := clk.Now()
+	return &sessionDelivery{clock: clk, from: now, open: map[uint64]time.Time{}, lastMark: now}
+}
+
+// begin returns an ID and the start time of a request that may make a
+// session record. It reads the clock under the lock, so no mark taken
+// before it reaches past the time it returns.
+func (d *sessionDelivery) begin() (uint64, time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	now := d.clock.Now()
+	d.next++
+	d.open[d.next] = now
+	return d.next, now
+}
+
+// done releases the time of a request that made no session record.
+func (d *sessionDelivery) done(id uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	delete(d.open, id)
+}
+
+// lost releases the time of a record that the app could not queue, and
+// starts a new run after it.
+func (d *sessionDelivery) lost(id uint64) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if t, ok := d.open[id]; ok {
+		delete(d.open, id)
+		d.restartAfterLocked(t)
+	}
+}
+
+// rejected starts a new run after the records of a batch that the
+// evidence service refused for good.
+func (d *sessionDelivery) rejected(batch []sessionRecord) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, r := range batch {
+		d.restartAfterLocked(r.at())
+	}
+}
+
+func (d *sessionDelivery) restartAfterLocked(t time.Time) {
+	from := d.clock.Now()
+	if !from.After(t) {
+		from = t.Add(time.Nanosecond)
+	}
+	if from.After(d.from) {
+		d.from = from
+	}
+}
+
+// mark releases the times of the records in batch and returns the
+// delivery mark that goes with it: every record of the run from from up to
+// through is in batch or in an earlier batch.
+func (d *sessionDelivery) mark(batch []sessionRecord) (from, through time.Time) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, r := range batch {
+		delete(d.open, r.delivery)
+	}
+	now := d.clock.Now()
+	d.lastMark, through = now, now
+	for _, t := range d.open {
+		if !t.Before(d.from) && t.Before(through) {
+			through = t
+		}
+	}
+	if through.Before(d.from) {
+		through = d.from
+	}
+	return d.from, through
+}
+
+// heartbeatDue reports whether no mark went out for sessionHeartbeat.
+func (d *sessionDelivery) heartbeatDue() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return !d.clock.Now().Before(d.lastMark.Add(sessionHeartbeat))
+}
+
+// queueSessionRecord queues r for the request with the delivery ID id. A
+// full queue loses the record.
+func (a *app) queueSessionRecord(id uint64, r sessionRecord) {
+	r.delivery = id
+	if !a.sessionRecords.Enqueue(r) {
+		a.delivery.lost(id)
+	}
 }
 
 func sessionBatch(batch []sessionRecord) sessionBatchJSON {
@@ -299,7 +429,13 @@ type sessionJSON struct {
 // username get the same answer. The log line names no credential, because
 // a sign-in attempt has none.
 func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
-	start := a.clock.Now()
+	delivery, start := a.delivery.begin()
+	queued := false
+	defer func() {
+		if !queued {
+			a.delivery.done(delivery)
+		}
+	}()
 	requestRef := a.requestRef(r.Header.Get("X-Request-Id"), start)
 	w.Header().Set("X-Request-Id", requestRef)
 	region := regionRef(r.Header.Get("Fly-Region"))
@@ -317,9 +453,10 @@ func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		token, sess := a.sessions.start(acct, start)
-		a.sessionRecords.Enqueue(sessionRecord{started: &sessionStartedJSON{
+		a.queueSessionRecord(delivery, sessionRecord{started: &sessionStartedJSON{
 			SessionRef: sess.ref, AccountRef: acct.ref, RequestRef: requestRef, RegionRef: region, StartedAt: start,
 		}})
+		queued = true
 		http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: token, Path: "/", MaxAge: int(sessionLifetime / time.Second),
 			HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 		writeJSON(w, status, sessionJSON{SessionToken: token, SessionRef: sess.ref, ExpiresAt: sess.expiresAt.UTC()})
@@ -408,7 +545,13 @@ func (a *app) serveSession(w http.ResponseWriter, r *http.Request, serve func(se
 		writeError(w, http.StatusMethodNotAllowed, "use GET")
 		return
 	}
-	start := a.clock.Now()
+	delivery, start := a.delivery.begin()
+	queued := false
+	defer func() {
+		if !queued {
+			a.delivery.done(delivery)
+		}
+	}()
 	requestRef := a.requestRef(r.Header.Get("X-Request-Id"), start)
 	w.Header().Set("X-Request-Id", requestRef)
 	var token string
@@ -429,10 +572,11 @@ func (a *app) serveSession(w http.ResponseWriter, r *http.Request, serve func(se
 		status, first, count = serve(sess)
 	}
 	if known {
-		a.sessionRecords.Enqueue(sessionRecord{request: &sessionRequest{
+		a.queueSessionRecord(delivery, sessionRecord{request: &sessionRequest{
 			SessionRef: sess.ref, RequestRef: requestRef, Operation: r.Pattern, Status: status, Outcome: outcome,
 			ObservedAt: start, FirstRecord: first, RecordCount: count,
 		}})
+		queued = true
 	}
 	a.logCompleted(r, start, status, outcome, credentialRef, regionRef(r.Header.Get("Fly-Region")), requestRef, count)
 }

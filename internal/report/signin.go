@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -104,11 +105,13 @@ type OperationClaim struct {
 
 // SessionsStarted is a sessions_started result. Sessions counts every
 // session that started in the signal window, and Entries lists the first
-// of them.
+// of them. Coverage is complete only when the session source had delivered
+// every record of the window.
 type SessionsStarted struct {
 	EvidenceID string
 	Sessions   int
 	Entries    []StartedSession
+	Coverage   string
 }
 
 // StartedSession is one listed session of sessions_started.
@@ -135,6 +138,9 @@ type SessionActivity struct {
 	// EarlierComplete reports that the result lists every operation of the
 	// earlier sessions, so an operation outside the list is new.
 	EarlierComplete bool
+	// Coverage is complete only when the session source had delivered
+	// every record of the session up to the time of the call.
+	Coverage string
 }
 
 // SessionOperation is one operation of a session. New is set only when the
@@ -185,7 +191,8 @@ func parseSessionsStarted(it EvidenceItem) (*SessionsStarted, bool) {
 	if json.Unmarshal(it.Data, &d) != nil || d.Listed != len(d.Entries) || d.Listed > maxListedEntries || d.Sessions < d.Listed {
 		return nil, false
 	}
-	s := &SessionsStarted{EvidenceID: it.EvidenceID, Sessions: d.Sessions, Entries: make([]StartedSession, 0, len(d.Entries))}
+	s := &SessionsStarted{EvidenceID: it.EvidenceID, Sessions: d.Sessions, Entries: make([]StartedSession, 0, len(d.Entries)),
+		Coverage: it.Coverage}
 	for _, e := range d.Entries {
 		if !ValidSessionRef(e.SessionRef) || e.EarlierSessions < 0 {
 			return nil, false
@@ -225,7 +232,7 @@ func parseSessionActivity(it EvidenceItem) (SessionActivity, bool) {
 	a := SessionActivity{EvidenceID: it.EvidenceID, SessionRef: d.SessionRef, AccountRef: accountRefOrEmpty(d.AccountRef),
 		Requests: d.Requests, EarlierSessions: d.EarlierSessions, Operations: make([]SessionOperation, 0, len(d.Operations)),
 		EarlierOperations: []string{}, EarlierCounts: []int{},
-		EarlierComplete: !it.Truncated || len(d.EarlierOperations) < maxListedEntries}
+		EarlierComplete: !it.Truncated || len(d.EarlierOperations) < maxListedEntries, Coverage: it.Coverage}
 	for _, e := range d.EarlierOperations {
 		if !operationRefPattern.MatchString(e.OperationRef) || slices.Contains(a.EarlierOperations, e.OperationRef) ||
 			e.Sessions < 0 || e.Requests < 0 {
@@ -272,14 +279,19 @@ func accountRefOrEmpty(ref string) string {
 // signInNumbers lists every number that the session facts state.
 func (f Facts) signInNumbers() []int {
 	var out []int
+	if n := f.Signal.SuccessfulSignIns; n != nil {
+		out = append(out, *n)
+	}
 	if s := f.Sessions; s != nil {
 		out = append(out, s.Sessions, len(s.Entries))
 		for _, e := range s.Entries {
 			out = append(out, e.EarlierSessions)
 		}
 	}
-	if len(f.SessionActivity) > 0 {
-		out = append(out, len(f.SessionActivity))
+	// The count of followed sessions, also 0, is what "1 of 2 sessions
+	// examined" states.
+	if f.Sessions != nil || len(f.SessionActivity) > 0 {
+		out = append(out, f.examined())
 	}
 	for _, a := range f.SessionActivity {
 		out = append(out, a.Requests, a.EarlierSessions, len(a.Operations))
@@ -339,19 +351,93 @@ func followedClaim(a SessionActivity) FollowedSession {
 }
 
 // signInAssessments returns the assessments that the facts permit, the
-// action that they call for, and the reason in words.
+// action that they call for, and the reason in words. A followed session
+// that used a new operation and got records back allows
+// possible_account_takeover for that session, whatever the coverage. A
+// report without such a finding may say no_unusual_session_activity only
+// when quietBlocked finds nothing.
 func signInAssessments(f Facts) ([]Assessment, ActionType, string) {
-	switch {
-	case len(f.reviewSessions()) > 0:
+	if len(f.reviewSessions()) > 0 {
 		return []Assessment{AssessmentPossibleTakeover}, ActionReviewSessionInvalidation,
 			"a followed session used an operation that no earlier session of its account used, and got records back through it"
-	case f.Sessions == nil:
-		return []Assessment{AssessmentSessionsUnknown}, ActionReviewSignIns, "no sessions_started result exists"
-	case f.Sessions.Sessions > 0 && len(f.SessionActivity) == 0:
-		return []Assessment{AssessmentSessionsUnknown}, ActionReviewSignIns, "sessions started, but no session_activity result exists"
+	}
+	if why := f.quietBlocked(); why != "" {
+		return []Assessment{AssessmentSessionsUnknown}, ActionReviewSignIns, why
 	}
 	return []Assessment{AssessmentNoUnusualSessions, AssessmentSessionsUnknown}, ActionReviewSignIns,
-		"no followed session used an operation new for its account and got records back through it"
+		"every session of the window was followed, and none used an operation new for its account and got records back through it"
+}
+
+// examined is how many sessions of the window a session_activity result
+// followed.
+func (f Facts) examined() int { return len(f.SessionActivity) }
+
+// quietBlocked returns why the facts do not show that the sessions of the
+// window were quiet, or "" when they do. That needs a sessions_started
+// result with complete coverage, at least as many sessions as Watchman
+// counted successful sign-ins, and a session_activity result with complete
+// coverage for every session of the window.
+func (f Facts) quietBlocked() string {
+	s, succeeded := f.Sessions, f.Signal.SuccessfulSignIns
+	switch {
+	case s == nil:
+		return "no sessions_started result exists"
+	case s.Coverage != string(CoverageComplete):
+		return fmt.Sprintf("the sessions_started result %s has %s coverage, so session records of the window may be missing",
+			s.EvidenceID, coverageWord(s.Coverage))
+	case succeeded == nil:
+		return "nobody counted the successful sign-ins of the window, so no count shows that every sign-in has a session record"
+	case s.Sessions < *succeeded:
+		return fmt.Sprintf("%d sign-ins succeeded, but the sessions_started result %s counts %d sessions", *succeeded, s.EvidenceID, s.Sessions)
+	case f.examined() != s.Sessions || len(s.Entries) != s.Sessions || slices.ContainsFunc(s.Entries, func(e StartedSession) bool {
+		_, ok := f.SessionActivity[e.SessionRef]
+		return !ok
+	}):
+		return fmt.Sprintf("%d of %d sessions were examined, so the sessions that were not followed leave the case open", f.examined(), s.Sessions)
+	}
+	for _, a := range f.followed() {
+		if a.Coverage != string(CoverageComplete) {
+			return fmt.Sprintf("the session_activity result %s has %s coverage, so requests of %s may be missing",
+				a.EvidenceID, coverageWord(a.Coverage), a.SessionRef)
+		}
+	}
+	return ""
+}
+
+// coverageWord names a coverage value for a message.
+func coverageWord(c string) string {
+	if c == "" {
+		return "no"
+	}
+	return c
+}
+
+// examinedPhrase is the start of the words that a report must use when
+// some sessions of the window were not followed, such as "1 of 2 session"
+// for "1 of 2 sessions examined", or "" when it need not use them.
+func (f Facts) examinedPhrase() string {
+	if s := f.Sessions; s != nil && f.examined() < s.Sessions {
+		return fmt.Sprintf("%d of %d session", f.examined(), s.Sessions)
+	}
+	return ""
+}
+
+// examinedWords says how many of the sessions a report examined, such as
+// "1 of 2 sessions examined".
+func examinedWords(examined, sessions int) string {
+	if sessions == 1 {
+		return fmt.Sprintf("%d of 1 session examined", examined)
+	}
+	return fmt.Sprintf("%d of %d sessions examined", examined, sessions)
+}
+
+// signInsSucceeded says how many sign-ins succeeded, such as "3 sign-ins
+// succeeded".
+func signInsSucceeded(n int) string {
+	if n == 1 {
+		return "1 sign-in succeeded"
+	}
+	return fmt.Sprintf("%d sign-ins succeeded", n)
 }
 
 // actorWords are the nouns after "same" that would claim who sent the
@@ -426,6 +512,11 @@ func ValidateSignIn(r SignInReport, f Facts) []Problem {
 		c.add("assessment", "must be %s, because %s", orList(allowed), why)
 	case a.Type != action:
 		c.add("recommended_action.type", "must be %s for %s", action, r.Assessment)
+	}
+	if phrase := f.examinedPhrase(); phrase != "" && r.Assessment != AssessmentPossibleTakeover &&
+		!strings.Contains(strings.ToLower(r.Summary), phrase) {
+		c.add("summary", "must say how many sessions the report examined, with the words %q, because the sessions that were not followed leave the case open",
+			examinedWords(f.examined(), f.Sessions.Sessions))
 	}
 	c.reviewSession(r, f)
 	return c.problems
@@ -567,11 +658,8 @@ func DeterministicSignIn(f Facts) SignInReport {
 		Assessment:       allowed[0],
 		SessionsStarted:  f.sessionsClaim(),
 		FollowedSessions: []FollowedSession{},
-		Unknowns: []string{
-			"Who started each session, and from where.",
-			"What the sessions that were not followed did.",
-		},
-		Source: SourceDeterministic,
+		Unknowns:         f.signInUnknowns(),
+		Source:           SourceDeterministic,
 	}
 	for _, a := range f.followed() {
 		r.FollowedSessions = append(r.FollowedSessions, followedClaim(a))
@@ -594,12 +682,13 @@ func DeterministicSignIn(f Facts) SignInReport {
 		}
 		return r
 	case AssessmentNoUnusualSessions:
-		r.Summary = "No followed session used an operation that no earlier session of its account used and got records back through it."
+		r.Summary = "Every session that started in the signal window was followed, and none used an operation that no earlier session " +
+			"of its account used and got records back through it."
 		if f.Sessions.Sessions == 0 {
 			r.Summary = "No session started in the signal window."
 		}
 	default:
-		r.Summary = "The evidence does not show what the sessions that started during the sign-in surge did."
+		r.Summary = f.unknownSummary()
 	}
 	for _, a := range f.followed() {
 		evidence = append(evidence, a.EvidenceID)
@@ -615,6 +704,97 @@ func DeterministicSignIn(f Facts) SignInReport {
 		Evidence:  evidence[:min(len(evidence), MaxCitations)],
 	}
 	return r
+}
+
+// unknownSummary says why the evidence does not show what the sessions of
+// the window did, and how many of them a session_activity result followed.
+func (f Facts) unknownSummary() string {
+	s, succeeded := f.Sessions, f.Signal.SuccessfulSignIns
+	if s == nil {
+		if succeeded != nil && *succeeded > 0 {
+			return signInsSucceeded(*succeeded) + ", but Nightwatch has no usable session records for the window. " + cannotDetermine(*succeeded)
+		}
+		return "No usable sessions_started result exists, so the evidence does not show which sessions started during the sign-in surge."
+	}
+	var reason string
+	switch {
+	case succeeded != nil && s.Sessions < *succeeded && s.Sessions == 0:
+		reason = signInsSucceeded(*succeeded) + ", but no corresponding session records arrived."
+	case succeeded != nil && s.Sessions < *succeeded:
+		reason = fmt.Sprintf("%s, but only %s arrived.", signInsSucceeded(*succeeded), countWords(s.Sessions, "session record"))
+	case s.Coverage != string(CoverageComplete):
+		reason = "The session records of the signal window are incomplete."
+	case succeeded == nil:
+		reason = "Nobody counted the successful sign-ins of the window."
+	case slices.ContainsFunc(f.followed(), func(a SessionActivity) bool { return a.Coverage != string(CoverageComplete) }):
+		reason = "The records of an examined session are incomplete."
+	case f.examined() >= s.Sessions:
+		reason = "A followed session is not one that the session list counts, so the list was incomplete when Nightwatch asked."
+	}
+	switch {
+	case s.Sessions == 0:
+		return reason
+	case f.examined() < s.Sessions:
+		return strings.TrimSpace(reason + " " + examinedWords(f.examined(), s.Sessions) +
+			", and no examined session used an operation new for its account with records returned.")
+	}
+	return reason + " No examined session used an operation new for its account with records returned."
+}
+
+// SignInShortfall says that fewer session records arrived than sign-ins
+// succeeded, such as "3 sign-ins succeeded, but no corresponding session
+// records arrived. Nightwatch cannot determine what those users
+// accessed.", or "" when the facts show no shortfall.
+func SignInShortfall(f Facts) string {
+	s, succeeded := f.Sessions, f.Signal.SuccessfulSignIns
+	switch {
+	case succeeded == nil || *succeeded == 0:
+		return ""
+	case s == nil:
+		return signInsSucceeded(*succeeded) + ", but Nightwatch has no usable session records for the window. " + cannotDetermine(*succeeded)
+	case s.Sessions == 0:
+		return signInsSucceeded(*succeeded) + ", but no corresponding session records arrived. " + cannotDetermine(*succeeded)
+	case s.Sessions < *succeeded:
+		return fmt.Sprintf("%s, but only %s arrived. Nightwatch cannot determine what the users without a session record accessed.",
+			signInsSucceeded(*succeeded), countWords(s.Sessions, "session record"))
+	}
+	return ""
+}
+
+// signInUnknowns are the unknowns of the rule-based report. When fewer
+// sessions arrived than sign-ins succeeded, the first one says so.
+func (f Facts) signInUnknowns() []string {
+	var out []string
+	s := f.Sessions
+	if text := SignInShortfall(f); text != "" {
+		out = append(out, text)
+	}
+	out = append(out, "Who started each session, and from where.")
+	if s != nil && f.examined() < s.Sessions {
+		out = append(out, "What the sessions that were not followed did.")
+	}
+	if s != nil && s.Coverage != string(CoverageComplete) {
+		out = append(out, "Which session records the app had not delivered when Nightwatch asked.")
+	}
+	return out
+}
+
+// cannotDetermine says that Nightwatch cannot tell what the users of n
+// successful sign-ins accessed.
+func cannotDetermine(n int) string {
+	if n == 1 {
+		return "Nightwatch cannot determine what that user accessed."
+	}
+	return "Nightwatch cannot determine what those users accessed."
+}
+
+// countWords writes a count and its noun, such as "1 session record" or "2
+// session records".
+func countWords(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
 }
 
 // recordsSentence says what the app returned to the session through its

@@ -57,7 +57,8 @@ func startEvidence(t *testing.T) string {
 	cfgJSON := fmt.Sprintf(`{
 		"listen_addr": %q, "database_path": %q, "fixtures_dir": %q,
 		"credentials": [{"credential_ref": "cred-17", "expected_per_minute": 12, "expected_regions": ["fly-iad"], "dataset_scope": "analytics.records"}],
-		"receipt_sources": [{"name": "demo-app", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"}],
+		"receipt_sources": [{"name": "demo-app", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN",
+			"sessions": {"service": "analytics", "environment": "demo"}}],
 		"scheduler": {"token_env": "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN", "public_key_env": "NIGHTWATCH_SCHEDULER_PUBLIC_KEY"},
 		"watchman_token_env": "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"}`,
 		addr, filepath.Join(dir, "evidence.db"), fixtures)

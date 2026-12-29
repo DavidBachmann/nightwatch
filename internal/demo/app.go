@@ -152,11 +152,13 @@ type app struct {
 	accounts       []account
 	sessions       *sessionStore
 	sessionRecords *emitter[sessionRecord]
+	delivery       *sessionDelivery
 }
 
 func newApp(cfg AppConfig, opts appOptions, clk clockReader, log *slog.Logger) *app {
 	a := &app{cfg: cfg, opts: opts, clock: clk, log: log, newID: newRequestID, refs: newRecentRefs(maxRefsPerMinute),
-		revoked: newRevocations(), accounts: newAccounts(cfg.Accounts), sessions: newSessionStore(maxSessions)}
+		revoked: newRevocations(), accounts: newAccounts(cfg.Accounts), sessions: newSessionStore(maxSessions),
+		delivery: newSessionDelivery(clk)}
 	// The app keeps password digests only.
 	a.cfg.Accounts = slices.Clone(cfg.Accounts)
 	for i, acct := range a.cfg.Accounts {
@@ -202,8 +204,13 @@ func newApp(cfg AppConfig, opts appOptions, clk clockReader, log *slog.Logger) *
 	sessionOpts := opts.Emitter
 	sessionOpts.BatchSize = min(sessionOpts.BatchSize, maxSessionBatch)
 	a.sessionRecords = newEmitter("sessions", sessionOpts, func(ctx context.Context, batch []sessionRecord) error {
-		return postJSON(ctx, client, sessionsURL, cfg.Evidence.Token, sessionBatch(batch), nil)
+		body := sessionBatch(batch)
+		from, through := a.delivery.mark(batch)
+		body.DeliveredFrom, body.DeliveredThrough = &from, &through
+		return postJSON(ctx, client, sessionsURL, cfg.Evidence.Token, body, nil)
 	}, log)
+	a.sessionRecords.heartbeatDue = a.delivery.heartbeatDue
+	a.sessionRecords.rejected = a.delivery.rejected
 	return a
 }
 

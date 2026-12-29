@@ -7,43 +7,109 @@ import (
 	"slices"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
+// problemSessionSource marks a sign-in answer whose evidence holds a
+// session row of another session source than the one bound to the case's
+// service and environment. Watchman rejects such an answer.
+const problemSessionSource = "session_source_mismatch"
+
+// The codes of Watchman's own unknowns on a sign-in case.
+const (
+	unknownSessionSource = "session_source_mismatch"
+	unknownFewerSessions = "sessions_fewer_than_sign_ins"
+	unknownNotCounted    = "sign_ins_not_counted"
+	unknownSessionApp    = "session_app_mismatch"
+)
+
 // signInDisplay is the sign-in report that operators see: the
 // investigator's report when it passed Watchman's check, else the
 // rule-based report. Watchman adds the operation behind each ref that the
 // report names, from the operator projection, and the session to review
-// when it verified the report. The model never sees either.
+// when it verified the report. The model never sees either. Watchman also
+// adds what it found itself: its count of the successful sign-ins, the
+// coverage of the session list, and its unknowns.
 type signInDisplay struct {
 	report.SignInReport
 	OperationNames map[string]string `json:"operation_names"`
 	Review         *SignInReview     `json:"review"`
+	// SuccessfulSignIns is Watchman's count of the successful sign-ins in
+	// the case window, from the logs, or nil when it could not count them.
+	SuccessfulSignIns *int `json:"successful_sign_ins"`
+	// SessionCoverage is the coverage of the sessions_started result that
+	// the report rests on, or "" without one.
+	SessionCoverage string `json:"session_coverage"`
+	// WatchmanUnknowns are Watchman's own findings about the evidence of
+	// the case, in fixed words. No model writes them.
+	WatchmanUnknowns []SignInUnknown `json:"watchman_unknowns"`
+}
+
+// SignInUnknown is one of Watchman's own unknowns on a sign-in case: a
+// fixed code and a sentence for a person.
+type SignInUnknown struct {
+	Code string `json:"code"`
+	Text string `json:"text"`
 }
 
 // SignInReview is the session that a verified sign-in report names for
 // review: its account, the operation that was new for the account and
-// returned records, and the session_activity result behind it.
+// returned records, the session_activity result behind it, and the session
+// source that the operator projection names with the service and the
+// environment that the evidence service binds it to.
 type SignInReview struct {
-	SessionRef string `json:"session_ref"`
-	AccountRef string `json:"account_ref"`
-	Operation  string `json:"operation"`
-	EvidenceID string `json:"evidence_id"`
+	SessionRef  string `json:"session_ref"`
+	AccountRef  string `json:"account_ref"`
+	Operation   string `json:"operation"`
+	EvidenceID  string `json:"evidence_id"`
+	Source      string `json:"source"`
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+}
+
+// signInBasis is what Watchman knows about a sign-in case from its own
+// store: the case, and the successful sign-ins of the job's window that it
+// counted in the logs, or nil when it could not count them. found is false
+// when the store did not answer.
+type signInBasis struct {
+	incident  cases.Incident
+	found     bool
+	successes *int
+}
+
+// signInBasisOf reads the sign-in case of a job. A read that fails leaves
+// the count unknown, which keeps a report from calling the window quiet,
+// but does not stop the job.
+func (w *Watchman) signInBasisOf(ctx context.Context, c cases.JobClaim) signInBasis {
+	rec, err := w.store.CaseRecord(ctx, c.IncidentID)
+	if err != nil {
+		w.log.Warn("could not read the sign-in case, so its successful sign-ins stay uncounted", "case_id", c.CaseID(), "err", err)
+		return signInBasis{}
+	}
+	b := signInBasis{incident: rec.Incident, found: true}
+	if n, ok := signInSuccesses(rec.Findings, c.Signal.WindowStart, c.Signal.WindowEnd()); ok {
+		b.successes = &n
+	}
+	return b
 }
 
 // checkSignIn checks a sign-in.v1 answer against the case's evidence rows,
 // which Watchman fetches itself, with report.BuildFacts and
-// report.ValidateSignIn. A session row whose strict projection disagrees
+// report.ValidateSignIn. The facts carry Watchman's own count of the
+// successful sign-ins. A session row whose strict projection disagrees
 // with its operator projection keeps its evidence ID but is never a fact.
-// A report that fails the check stays on record, and operators see the
+// So is a session row of another session source than the one bound to the
+// case's service and environment, and then Watchman rejects the answer. A
+// report that fails the check stays on record, and operators see the
 // rule-based report built from the same facts. The case always needs a
 // person: a page went out at detection, and the report tells that person
 // what the sessions of the surge did. An error means the check was cut
 // short by shutdown.
-func (w *Watchman) checkSignIn(ctx context.Context, c cases.JobClaim, sig client.Signal, evidenceID string,
+func (w *Watchman) checkSignIn(ctx context.Context, c cases.JobClaim, sig client.Signal, evidenceID string, basis signInBasis,
 	res investigator.Result) (cases.JobOutcome, error) {
 	o := cases.JobOutcome{
 		Status: res.Status,
@@ -65,28 +131,42 @@ func (w *Watchman) checkSignIn(ctx context.Context, c cases.JobClaim, sig client
 		o.Symptom = reportSymptom("", "", o.State, o.Verification)
 		return o, nil
 	}
-	items, names := signInItems(c.CaseID(), rows)
-	facts := report.BuildFacts(factsSignal(sig, evidenceID), items)
+	scope := sessionScope{service: sig.Service, environment: sig.Environment}
+	items, ev := signInItems(c.CaseID(), rows, scope)
+	signal := factsSignal(sig, evidenceID)
+	signal.SuccessfulSignIns = basis.successes
+	facts := report.BuildFacts(signal, items)
 
 	shown := report.DeterministicSignIn(facts)
 	o.Verification, o.Problems = cases.Rejected, []string{"sign_in_report"}
 	if res.SignInReport != nil {
-		if problems := report.ValidateSignIn(*res.SignInReport, facts); problems != nil {
+		switch problems := report.ValidateSignIn(*res.SignInReport, facts); {
+		case problems != nil || len(ev.foreign) > 0:
 			o.Problems = problemFields(problems)
-		} else {
+		default:
 			shown, o.Verification, o.Problems = *res.SignInReport, cases.Verified, nil
 		}
 	}
-	d := signInDisplay{SignInReport: shown, OperationNames: map[string]string{}}
+	if len(ev.foreign) > 0 {
+		o.Problems = append([]string{problemSessionSource}, o.Problems...)
+	}
+	d := signInDisplay{SignInReport: shown, OperationNames: map[string]string{}, SuccessfulSignIns: basis.successes,
+		WatchmanUnknowns: signInUnknowns(facts, ev, scope)}
+	if facts.Sessions != nil {
+		d.SessionCoverage = facts.Sessions.Coverage
+	}
 	for _, s := range shown.FollowedSessions {
 		for _, op := range s.Operations {
-			if name, ok := names[op.OperationRef]; ok {
+			if name, ok := ev.names[op.OperationRef]; ok {
 				d.OperationNames[op.OperationRef] = name
 			}
 		}
 	}
 	if o.Verification == cases.Verified {
-		d.Review = reviewOf(shown, facts, names)
+		d.Review = reviewOf(shown, facts, ev)
+	}
+	if u, ok := w.sessionAppUnknown(d.Review, basis); ok {
+		d.WatchmanUnknowns = append(d.WatchmanUnknowns, u)
 	}
 	o.DisplayedReport = marshalPresent(&d)
 	o.Assessment = string(shown.Assessment)
@@ -94,9 +174,64 @@ func (w *Watchman) checkSignIn(ctx context.Context, c cases.JobClaim, sig client
 	return o, nil
 }
 
+// sessionAppUnknown is the unknown of a verified report whose session to
+// review the containment section would offer, while its session source
+// does not belong to the application that would invalidate it. Watchman
+// then offers no invalidation; see sessionSourceFits.
+func (w *Watchman) sessionAppUnknown(r *SignInReview, basis signInBasis) (SignInUnknown, bool) {
+	if r == nil || !basis.found {
+		return SignInUnknown{}, false
+	}
+	app, ok := w.containment.SessionApp(w.feeds, basis.incident.Fingerprint.BaselineFeed, r.SessionRef)
+	if !ok || sessionSourceFits(*r, basis.incident, app, w.feeds) {
+		return SignInUnknown{}, false
+	}
+	return SignInUnknown{Code: unknownSessionApp, Text: fmt.Sprintf("Session %s came from the session source %s for %s in %s, "+
+		"which is not the application %s that the containment section names for this feed. Watchman offers no invalidation.",
+		r.SessionRef, orUnknown(r.Source), orUnknown(r.Service), orUnknown(r.Environment), app.App)}, true
+}
+
+// sessionSourceFits reports whether the session that a verified report
+// names for review belongs to app: the evidence service bound its session
+// source to the case's service and environment, app is that service, and
+// app's feed reads that service in that environment.
+func sessionSourceFits(r SignInReview, inc cases.Incident, app config.ContainmentApp, feeds []config.Feed) bool {
+	key := inc.Fingerprint.Key
+	if r.Source == "" || r.Service == "" || r.Environment == "" || r.Service != key.Service || r.Environment != key.Environment ||
+		app.App != r.Service {
+		return false
+	}
+	i := slices.IndexFunc(feeds, func(f config.Feed) bool { return f.Name == app.Feed })
+	return i >= 0 && feeds[i].FlyApp == r.Service && feeds[i].Environment == r.Environment
+}
+
+// signInUnknowns are Watchman's own unknowns from the facts of the check:
+// session rows of another source, a successful sign-in count that it
+// could not take, and fewer sessions than successful sign-ins.
+func signInUnknowns(f report.Facts, ev signInEvidence, scope sessionScope) []SignInUnknown {
+	out := []SignInUnknown{}
+	for _, id := range ev.foreign {
+		text := fmt.Sprintf("Evidence %s names no session source, so Watchman cannot tell that its sessions belong to %s in %s. "+
+			"Watchman did not use it.", id, scope.service, scope.environment)
+		if src := ev.sources[id]; src.Service != "" {
+			text = fmt.Sprintf("Evidence %s holds sessions of the session source %s for %s in %s, not of %s in %s. Watchman did not use it.",
+				id, orUnknown(src.Name), src.Service, orUnknown(src.Environment), scope.service, scope.environment)
+		}
+		out = append(out, SignInUnknown{Code: unknownSessionSource, Text: text})
+	}
+	if f.Signal.SuccessfulSignIns == nil {
+		out = append(out, SignInUnknown{Code: unknownNotCounted, Text: "Watchman could not count the successful sign-ins of the case window, " +
+			"so no count shows that every sign-in has a session record."})
+	}
+	if text := report.SignInShortfall(f); text != "" {
+		out = append(out, SignInUnknown{Code: unknownFewerSessions, Text: text})
+	}
+	return out
+}
+
 // reviewOf is the session that a verified report names for review, or nil
 // when it names none.
-func reviewOf(r report.SignInReport, f report.Facts, names map[string]string) *SignInReview {
+func reviewOf(r report.SignInReport, f report.Facts, ev signInEvidence) *SignInReview {
 	a, ok := f.SessionActivity[r.ReviewSession]
 	if r.ReviewSession == "" || !ok {
 		return nil
@@ -105,15 +240,40 @@ func reviewOf(r report.SignInReport, f report.Facts, names map[string]string) *S
 	if !ok {
 		return nil
 	}
-	return &SignInReview{SessionRef: a.SessionRef, AccountRef: a.AccountRef, Operation: names[op.OperationRef], EvidenceID: a.EvidenceID}
+	src := ev.sources[a.EvidenceID]
+	return &SignInReview{SessionRef: a.SessionRef, AccountRef: a.AccountRef, Operation: ev.names[op.OperationRef], EvidenceID: a.EvidenceID,
+		Source: src.Name, Service: src.Service, Environment: src.Environment}
+}
+
+// sessionScope is the service and the environment of a sign-in case.
+type sessionScope struct {
+	service, environment string
+}
+
+// sessionSource is the session source that the operator projection of a
+// session row names.
+type sessionSource struct {
+	Name        string `json:"name"`
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
+}
+
+// signInEvidence is what signInItems learns from the session rows besides
+// the items: the operation behind each operation ref of an agreeing
+// session_activity row, the session source of each session row by
+// evidence ID, and the session rows of another source, in evidence order.
+type signInEvidence struct {
+	names   map[string]string
+	sources map[string]sessionSource
+	foreign []string
 }
 
 // signInItems turns the case's rows into report items, with their error
-// codes and truncation. A sessions_started or session_activity row whose
-// strict projection disagrees with its operator projection loses its
-// status. It also returns the operation behind each operation ref of an
-// agreeing session_activity row.
-func signInItems(caseID string, rows []client.OperatorEvidence) ([]report.EvidenceItem, map[string]string) {
+// codes and truncation. A sessions_started or session_activity row loses
+// its status when its strict projection disagrees with its operator
+// projection, or when its operator projection names no session source of
+// the case's service and environment.
+func signInItems(caseID string, rows []client.OperatorEvidence, scope sessionScope) ([]report.EvidenceItem, signInEvidence) {
 	own := make([]client.OperatorEvidence, 0, len(rows))
 	for _, r := range rows {
 		if r.CaseID == caseID && !ownCheckRow(r) {
@@ -121,10 +281,21 @@ func signInItems(caseID string, rows []client.OperatorEvidence) ([]report.Eviden
 		}
 	}
 	items := evidenceItems(own)
-	names := map[string]string{}
+	ev := signInEvidence{names: map[string]string{}, sources: map[string]sessionSource{}}
 	for i, r := range own {
 		items[i].ErrorCode = r.ErrorCode
-		if r.Kind != evidenceKindTool || r.Status != statusOK {
+		if r.Kind != evidenceKindTool || r.Status != statusOK || !sessionTool(r.Tool) {
+			continue
+		}
+		var op struct {
+			SessionSource sessionSource `json:"session_source"`
+		}
+		_ = json.Unmarshal(r.Operator, &op)
+		src := op.SessionSource
+		ev.sources[r.EvidenceID] = src
+		if src.Name == "" || src.Service != scope.service || src.Environment != scope.environment {
+			items[i].Status = statusUnchecked
+			ev.foreign = append(ev.foreign, r.EvidenceID)
 			continue
 		}
 		switch r.Tool {
@@ -139,11 +310,11 @@ func signInItems(caseID string, rows []client.OperatorEvidence) ([]report.Eviden
 				continue
 			}
 			for ref, name := range ops {
-				names[ref] = name
+				ev.names[ref] = name
 			}
 		}
 	}
-	return items, names
+	return items, ev
 }
 
 // startedProjectionsAgree compares the counts and the listed sessions of a
@@ -232,12 +403,12 @@ func sameCount(a, b *int) bool {
 }
 
 // signInReviewTarget returns the session that the case's verified sign-in
-// report names for review, with its account ref and the operation that was
-// new for its account, or ok false. Only the latest answer of the case
-// counts, and only when Watchman verified it.
-func signInReviewTarget(rec cases.CaseRecord) (sessionRef, accountRef, operation string, ok bool) {
+// report names for review, with its account, the operation that was new
+// for its account and its session source, or ok false. Only the latest
+// answer of the case counts, and only when Watchman verified it.
+func signInReviewTarget(rec cases.CaseRecord) (SignInReview, bool) {
 	if rec.Incident.Fingerprint.Signal != detect.BaselineSignInFailures {
-		return "", "", "", false
+		return SignInReview{}, false
 	}
 	var latest *cases.JobResult
 	for _, j := range rec.Jobs {
@@ -246,13 +417,13 @@ func signInReviewTarget(rec cases.CaseRecord) (sessionRef, accountRef, operation
 		}
 	}
 	if latest == nil || latest.Verification != cases.Verified {
-		return "", "", "", false
+		return SignInReview{}, false
 	}
 	d := decodeSignInDisplay(latest.DisplayedReport)
 	if d == nil || d.Review == nil || d.Review.SessionRef != d.ReviewSession {
-		return "", "", "", false
+		return SignInReview{}, false
 	}
-	return d.Review.SessionRef, d.Review.AccountRef, d.Review.Operation, true
+	return *d.Review, true
 }
 
 // decodeSignInDisplay decodes the sign-in report that Watchman stored. It

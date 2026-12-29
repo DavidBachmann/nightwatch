@@ -266,20 +266,23 @@ func proposalFor(rec cases.CaseRecord, ct config.Containment, feeds []config.Fee
 
 // sessionProposal offers the invalidation of the session that the sign-in
 // case's verified report names for review, on the application that lists
-// the sessions of the case's feed. The proposal names the session, its
-// account and the operation that was new for that account. A case without
-// such a session offers nothing.
+// the sessions of the case's feed. The session's source must be the one
+// that the evidence service binds to the case's service and environment,
+// and that service must be the application; see sessionSourceFits. The
+// proposal names the session, its account and the operation that was new
+// for that account. A case without such a session offers nothing; the
+// check of the report recorded the reason as an unknown.
 func sessionProposal(rec cases.CaseRecord, ct config.Containment, feeds []config.Feed) *cases.ContainmentProposal {
-	ref, account, operation, ok := sessionReviewTarget(rec)
-	if !ok || !observe.ValidRef(account) || !observe.ValidOperation(operation) {
+	r, ok := sessionReviewTarget(rec)
+	if !ok || !observe.ValidRef(r.AccountRef) || !observe.ValidOperation(r.Operation) {
 		return nil
 	}
-	app, ok := ct.SessionApp(feeds, rec.Incident.Fingerprint.BaselineFeed, ref)
-	if !ok {
+	app, ok := ct.SessionApp(feeds, rec.Incident.Fingerprint.BaselineFeed, r.SessionRef)
+	if !ok || !sessionSourceFits(r, rec.Incident, app, feeds) {
 		return nil
 	}
-	p := &cases.ContainmentProposal{Kind: actionsig.KindInvalidateSession, App: app.App, CredentialRef: ref, TargetName: ref,
-		AccountRef: account, Operation: operation, ProposedBy: ProposedByRule}
+	p := &cases.ContainmentProposal{Kind: actionsig.KindInvalidateSession, App: app.App, CredentialRef: r.SessionRef, TargetName: r.SessionRef,
+		AccountRef: r.AccountRef, Operation: r.Operation, ProposedBy: ProposedByRule}
 	credit(p, rec, buildCaseView(rec, nil, true))
 	return p
 }
@@ -385,8 +388,9 @@ func (w *Watchman) executeContainment(ctx context.Context) {
 
 // targetListed checks the target of an approved action again before it
 // goes out. A key must still be listed under the action's application. A
-// session must still be the one that the case's checked report names, and
-// the application must still list the sessions of the case's feed.
+// session must still be the one that the case's checked report names, the
+// application must still list the sessions of the case's feed, and the
+// session's source must still belong to that application.
 func (w *Watchman) targetListed(ctx context.Context, c cases.Containment) (bool, error) {
 	if c.Kind != actionsig.KindInvalidateSession {
 		app, _, ok := w.containment.App(c.CredentialRef)
@@ -396,12 +400,12 @@ func (w *Watchman) targetListed(ctx context.Context, c cases.Containment) (bool,
 	if err != nil {
 		return false, err
 	}
-	ref, _, _, ok := sessionReviewTarget(rec)
-	if !ok || ref != c.CredentialRef {
+	r, ok := sessionReviewTarget(rec)
+	if !ok || r.SessionRef != c.CredentialRef {
 		return false, nil
 	}
-	app, ok := w.containment.SessionApp(w.feeds, rec.Incident.Fingerprint.BaselineFeed, ref)
-	return ok && app.App == c.App, nil
+	app, ok := w.containment.SessionApp(w.feeds, rec.Incident.Fingerprint.BaselineFeed, r.SessionRef)
+	return ok && app.App == c.App && sessionSourceFits(r, rec.Incident, app, w.feeds), nil
 }
 
 // releaseContainments ends the actions that a previous process left

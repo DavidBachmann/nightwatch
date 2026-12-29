@@ -88,11 +88,23 @@ type Credential struct {
 	DatasetScope string `json:"dataset_scope"`
 }
 
-// ReceiptSource is a collector that may post response receipts.
+// ReceiptSource is a collector that may post response receipts. With
+// Sessions, it may also post the session records of one application.
 type ReceiptSource struct {
 	Name     string `json:"name"`
 	TokenEnv string `json:"token_env"`
 	Token    string `json:"-"`
+	// Sessions binds the source to the sessions of one service in one
+	// environment. A source without it may not post session records.
+	Sessions *SessionScope `json:"sessions,omitempty"`
+}
+
+// SessionScope is the service and the environment whose sessions a source
+// reports. A sign-in case of that service and environment reads the
+// sessions of that source and of no other.
+type SessionScope struct {
+	Service     string `json:"service"`
+	Environment string `json:"environment"`
 }
 
 // Scheduler is the trusted scheduler that posts signed job receipts.
@@ -263,6 +275,7 @@ func (c Config) validate() error {
 		add("receipt_sources must list at least one source")
 	}
 	sourceNames := map[string]bool{}
+	sessionOwners := map[SessionScope]string{}
 	for i, s := range c.ReceiptSources {
 		if s.Name == "" {
 			add("receipt_sources[%d].name is required", i)
@@ -271,6 +284,19 @@ func (c Config) validate() error {
 		}
 		sourceNames[s.Name] = true
 		checkToken(fmt.Sprintf("receipt_sources[%d].token_env", i), s.TokenEnv, s.Token, fmt.Sprintf("receipt source %q", s.Name))
+		if sc := s.Sessions; sc != nil {
+			field := fmt.Sprintf("receipt_sources[%d].sessions", i)
+			err := errors.Join(checkField("service", sc.Service, true), checkField("environment", sc.Environment, true))
+			switch other, dup := sessionOwners[*sc]; {
+			case err != nil:
+				add("%s: %v", field, err)
+			case dup:
+				// One case must never read the sessions of two applications.
+				add("%s: the sessions of service %q in environment %q already belong to %s", field, sc.Service, sc.Environment, other)
+			default:
+				sessionOwners[*sc] = fmt.Sprintf("receipt source %q", s.Name)
+			}
+		}
 	}
 	if c.Scheduler.configured() {
 		checkToken("scheduler.token_env", c.Scheduler.TokenEnv, c.Scheduler.Token, "the scheduler")
@@ -335,6 +361,28 @@ func (c Config) validate() error {
 		return fmt.Errorf("invalid config:\n%w", errors.Join(problems...))
 	}
 	return nil
+}
+
+// sessionSource returns the receipt source bound to the sessions of a
+// service in an environment, and false when none is.
+func (c Config) sessionSource(service, environment string) (ReceiptSource, bool) {
+	for _, s := range c.ReceiptSources {
+		if s.Sessions != nil && *s.Sessions == (SessionScope{Service: service, Environment: environment}) {
+			return s, true
+		}
+	}
+	return ReceiptSource{}, false
+}
+
+// sessionsAllowed reports whether the receipt source with the name may post
+// session records.
+func (c Config) sessionsAllowed(source string) bool {
+	for _, s := range c.ReceiptSources {
+		if s.Name == source {
+			return s.Sessions != nil
+		}
+	}
+	return false
 }
 
 func (c Config) credential(ref string) (Credential, bool) {

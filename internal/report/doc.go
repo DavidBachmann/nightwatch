@@ -89,10 +89,17 @@
 // the account's earlier sessions. A followed session that used a new
 // operation and got records back through it makes the assessment
 // possible_account_takeover, and the report must name such a session for
-// review. Every number in its text must be a measured one, and no text may
-// speak about the same actor: SignInLimit, Watchman's fixed statement,
-// covers that question. DeterministicSignIn builds the same structure from
-// the facts alone.
+// review, also when the session coverage is partial. Without such a
+// finding, no_unusual_session_activity needs all of these: the
+// sessions_started result has complete coverage, it counts at least the
+// successful sign-ins that Watchman counted in the logs (Signal
+// SuccessfulSignIns), and a session_activity result with complete coverage
+// followed every session of the window. Otherwise the assessment is
+// session_activity_unknown, and when sessions went unfollowed the summary
+// must say so, such as "1 of 2 sessions examined". Every number in its
+// text must be a measured one, and no text may speak about the same actor:
+// SignInLimit, Watchman's fixed statement, covers that question.
+// DeterministicSignIn builds the same structure from the facts alone.
 //
 // Confidence rates how far the facts carry a report's assessment: high,
 // medium or low, with fixed reasons. High needs complete coverage, counts

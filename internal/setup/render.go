@@ -181,6 +181,9 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 		set(doc, "/data/evidence.db", "database_path")
 		if v.demo {
 			set(doc, "/etc/nightwatch/fixtures/evidence", "fixtures_dir")
+			if err := bindDemoSessions(repo, doc, example, n.app("demo")); err != nil {
+				return nil, "", err
+			}
 		} else {
 			delete(doc, "fixtures_dir")
 		}
@@ -284,6 +287,56 @@ func renderContainment(doc, example map[string]any, v renderValues) {
 			break
 		}
 	}
+}
+
+// envDemoEvidenceToken holds the demo app's token for the evidence
+// service. It names the demo app's receipt source.
+const envDemoEvidenceToken = "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"
+
+// bindDemoSessions binds the evidence service's receipt source of the demo
+// app to the demo app's sessions. A sign-in case names the Fly app and the
+// environment of the paired feed, so the source reports for app in the
+// environment of the paired feed whose fly_app is app. Without such a
+// feed, the source keeps the environment of its sessions block, or takes
+// the example's.
+func bindDemoSessions(repo string, doc, example map[string]any, app string) error {
+	demoSource := func(doc map[string]any) map[string]any {
+		sources, _ := doc["receipt_sources"].([]any)
+		for _, s := range sources {
+			if m, ok := s.(map[string]any); ok && m["token_env"] == envDemoEvidenceToken {
+				return m
+			}
+		}
+		return nil
+	}
+	environment := func(src map[string]any) string {
+		sc, _ := src["sessions"].(map[string]any)
+		env, _ := sc["environment"].(string)
+		return env
+	}
+	src := demoSource(doc)
+	if src == nil {
+		return nil
+	}
+	env := environment(src)
+	if env == "" {
+		env = environment(demoSource(example))
+	}
+	watchman, _, err := baseConfig(repo, "watchman", exampleOf("watchman"))
+	if err != nil {
+		return err
+	}
+	feeds, _ := watchman["feeds"].([]any)
+	for _, f := range feeds {
+		if m, ok := f.(map[string]any); ok && m["fly_app"] == app {
+			if e, _ := m["environment"].(string); e != "" {
+				env = e
+			}
+			break
+		}
+	}
+	src["sessions"] = map[string]any{"service": app, "environment": env}
+	return nil
 }
 
 // addMissing copies the top-level key from the example into doc when doc

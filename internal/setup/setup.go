@@ -722,7 +722,8 @@ func (r *run) nextSteps() {
 		r.say("  Watchman sees the demo's sign-ins only through a paired log feed of %s. Pair the feed as", r.n.app("demo"))
 		r.say("  \"Pair a live feed\" in docs/deploy.md explains, with these routes:")
 		r.say("    -routes %s", strings.Join(slices.Concat([]string{"/v1/records", "/v1/bookings"}, demoSignInRoutes), ","))
-		r.say("  Then run setup again. It gives the feed its sign_in section.")
+		r.say("  Then run setup again. It gives the feed its sign_in section and binds the demo's session records")
+		r.say("  to the feed's environment.")
 	}
 }
 

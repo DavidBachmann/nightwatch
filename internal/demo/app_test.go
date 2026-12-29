@@ -40,6 +40,8 @@ type collector struct {
 	events   []ingest.Event
 	receipts []receiptJSON
 	sessions sessionBatchJSON
+	// batches holds every session batch in order of arrival.
+	batches []sessionBatchJSON
 	// hang makes both stand-ins wait until the client gives up.
 	hang bool
 	// serverNow is the stand-in's clock for timestamp checks. Tests that run
@@ -120,12 +122,14 @@ func (c *collector) evidence() *httptest.Server {
 }
 
 // storeSessions keeps a batch of session records. It decodes the batch as
-// strictly as the evidence service does.
+// strictly as the evidence service does: every batch carries a delivery
+// mark, and only a heartbeat has no records.
 func (c *collector) storeSessions(w http.ResponseWriter, r *http.Request) {
 	var batch sessionBatchJSON
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&batch); err != nil || len(batch.Sessions)+len(batch.Requests) == 0 {
+	if err := dec.Decode(&batch); err != nil || batch.DeliveredFrom == nil || batch.DeliveredThrough == nil ||
+		batch.DeliveredThrough.Before(*batch.DeliveredFrom) {
 		c.t.Errorf("evidence stand-in: bad session batch: %v", err)
 		w.WriteHeader(http.StatusUnprocessableEntity)
 		return
@@ -133,6 +137,7 @@ func (c *collector) storeSessions(w http.ResponseWriter, r *http.Request) {
 	c.mu.Lock()
 	c.sessions.Sessions = append(c.sessions.Sessions, batch.Sessions...)
 	c.sessions.Requests = append(c.sessions.Requests, batch.Requests...)
+	c.batches = append(c.batches, batch)
 	c.mu.Unlock()
 	w.Write([]byte(`{"accepted":1,"duplicates":0}`))
 }

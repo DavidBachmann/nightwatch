@@ -217,14 +217,15 @@ func (j *jobRun) accessFacts() report.AccessFacts {
 func (j *jobRun) factsInput() (report.Signal, []report.EvidenceItem) {
 	s := j.job.Signal
 	signal := report.Signal{
-		EvidenceID:       s.EvidenceID,
-		IntegrationRef:   s.IntegrationRef,
-		WindowStart:      s.WindowStart,
-		WindowEnd:        s.WindowEnd,
-		ObservedRequests: s.ObservedRequests,
-		ExpectedRequests: s.ExpectedRequests,
-		RegionsObserved:  s.RegionsObserved,
-		RegionsExpected:  s.RegionsExpected,
+		EvidenceID:        s.EvidenceID,
+		IntegrationRef:    s.IntegrationRef,
+		WindowStart:       s.WindowStart,
+		WindowEnd:         s.WindowEnd,
+		ObservedRequests:  s.ObservedRequests,
+		ExpectedRequests:  s.ExpectedRequests,
+		RegionsObserved:   s.RegionsObserved,
+		RegionsExpected:   s.RegionsExpected,
+		SuccessfulSignIns: s.SuccessfulSignIns,
 	}
 	items := make([]report.EvidenceItem, len(j.gathered))
 	for i, g := range j.gathered {

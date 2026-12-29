@@ -225,11 +225,16 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 		runCtx, cancel = w.untilClock(ctx, h.cutoff)
 		defer cancel()
 	}
+	var basis signInBasis
+	if recipe == investigator.RecipeSignIn {
+		basis = w.signInBasisOf(ctx, c)
+	}
 	job, err := w.newJob(c, sig, evidenceID, recipe, deadline)
 	if err != nil {
 		w.attemptFailed(ctx, c, held, err)
 		return
 	}
+	job.Signal.SuccessfulSignIns = basis.successes
 	// The send time goes on record first: after a restart, it tells how
 	// long the investigator may still run this job.
 	sentAt := w.clock.Now()
@@ -261,7 +266,7 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 	case access:
 		outcome, err = w.checkAccess(ctx, c, sig, evidenceID, res)
 	case recipe == investigator.RecipeSignIn:
-		outcome, err = w.checkSignIn(ctx, c, sig, evidenceID, res)
+		outcome, err = w.checkSignIn(ctx, c, sig, evidenceID, basis, res)
 	default:
 		outcome, _, err = w.checkResult(ctx, c, factsSignal(sig, evidenceID), res)
 	}

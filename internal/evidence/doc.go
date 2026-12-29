@@ -54,19 +54,33 @@
 // sign-ins started, and every request that named a session, also a refused
 // one. A session ref is opaque ("sess-" and 16 lowercase hex characters)
 // and is not the session's secret token, which never reaches this service.
+// Only a receipt source with a sessions block may send them, and the block
+// binds the source to one service in one environment. Each batch may carry
+// a delivery mark: the source has sent every session record from
+// delivered_from up to delivered_through. A batch with a mark and no
+// records is a heartbeat. A source starts a new delivered_from when it
+// starts or loses records, so one stored run is one unbroken stretch.
+//
 // A case about failed sign-ins (code baseline_sign_in_failures) names no
 // credential and no integration. Every tool that scopes by the case
 // credential or integration refuses such a case with
 // case_without_credential before it runs, and so does Watchman's request
 // check. Only such a case may call sessions_started and session_activity.
-// Their window is the case's sign-in signal window inside the grant
-// window, never an argument. sessions_started lists the sessions that
-// started in it, with each account's count of earlier sessions.
-// session_activity takes one session ref of such a session and groups every
-// request of the session so far by operation. It counts distinct records
-// only for a group whose requests all listed their records, and it compares
-// the session with the account's earlier sessions. The service does not
-// map a case to a source, so both tools see the sessions of every source.
+// Both read only the sessions of the source bound to the case's service
+// and environment, also for an account's earlier sessions. A case without
+// such a source gets session_source_not_bound and no rows. Their window is
+// the case's sign-in signal window inside the grant window, never an
+// argument. sessions_started lists the sessions that started in it, with
+// each account's count of earlier sessions. session_activity takes one
+// session ref of such a session and groups every request of the session so
+// far by operation. It counts distinct records only for a group whose
+// requests all listed their records, and it compares the session with the
+// account's earlier sessions. Coverage is complete only when one delivery
+// run covers the time range: the window for sessions_started, and for
+// session_activity the session from its start to the end of the window and
+// to two minutes before the call. Otherwise the gap session_source_silent,
+// session_records_behind or session_delivery_interrupted says why, so zero
+// sessions never reads as a quiet window when the records may be missing.
 // A session ties to its requests only through the application's own
 // session record; no tool ties failed sign-ins to a session.
 //

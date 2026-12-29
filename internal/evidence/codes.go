@@ -57,6 +57,12 @@ const (
 	codeCaseNotSignIn         = "case_not_sign_in"
 	codeSessionNotInWindow    = "session_not_in_window"
 	codeSessionRecordsMissing = "session_record_refs_missing"
+	// The session source of a sign-in case, and how much of a time range
+	// its delivery marks cover.
+	codeSessionSourceNotBound      = "session_source_not_bound"
+	codeSessionSourceSilent        = "session_source_silent"
+	codeSessionRecordsBehind       = "session_records_behind"
+	codeSessionDeliveryInterrupted = "session_delivery_interrupted"
 )
 
 func gapFor(code string) gap { return gap{Code: code, Detail: gapDetail(code)} }
@@ -152,9 +158,17 @@ func gapDetail(code string) string {
 	case codeCaseNotSignIn:
 		return "Only a case about failed sign-ins may use this tool."
 	case codeSessionNotInWindow:
-		return "No session with this ref started inside the case's signal window."
+		return "No session of the case's session source with this ref started inside the case's signal window."
 	case codeSessionRecordsMissing:
 		return "Some requests of the session did not list record refs. distinct_records is null for their operation, and rows may count a record more than once."
+	case codeSessionSourceNotBound:
+		return "No session source is bound to the case's service and environment, so no session records can answer for this case."
+	case codeSessionSourceSilent:
+		return "The session source has sent no delivery mark that reaches this time range. Missing session records cannot be told from zero sessions."
+	case codeSessionRecordsBehind:
+		return "The session source has delivered its records only up to a time inside this range. Sessions and requests after that time may be missing."
+	case codeSessionDeliveryInterrupted:
+		return "The session source restarted or lost records during this time range, so some session records may be missing."
 	case codeRequestNotFound:
 		return "No response receipt in the window names the case's request for the case credential, so the request has no link."
 	}

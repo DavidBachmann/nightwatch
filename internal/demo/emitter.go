@@ -120,6 +120,12 @@ type emitter[T any] struct {
 	dropped atomic.Int64
 	// reported is the drop count at the last log line. Only Run uses it.
 	reported int64
+	// heartbeatDue, when set, makes Run send an empty batch on a tick
+	// without items when it reports true.
+	heartbeatDue func() bool
+	// rejected, when set, gets the items of every batch that the emitter
+	// drops after it took them from the queue.
+	rejected func([]T)
 }
 
 func newEmitter[T any](name string, opts emitterOptions, send func(context.Context, []T) error, log *slog.Logger) *emitter[T] {
@@ -150,7 +156,8 @@ func (e *emitter[T]) Queued() int { return len(e.queue) }
 func (e *emitter[T]) Dropped() int64 { return e.dropped.Load() }
 
 // Run sends a batch every flush interval or when a batch is full, until ctx
-// ends. Then it sends what is left within the flush timeout.
+// ends. Then it sends what is left within the flush timeout. With
+// heartbeatDue, it also sends an empty batch on a tick when that is due.
 func (e *emitter[T]) Run(ctx context.Context) {
 	ticker := time.NewTicker(e.opts.FlushInterval)
 	defer ticker.Stop()
@@ -167,7 +174,7 @@ func (e *emitter[T]) Run(ctx context.Context) {
 			}
 		case <-ticker.C:
 			e.reportDrops()
-			if len(batch) == 0 {
+			if len(batch) == 0 && (e.heartbeatDue == nil || !e.heartbeatDue()) {
 				continue
 			}
 		}
@@ -200,6 +207,9 @@ func (e *emitter[T]) deliver(ctx context.Context, batch []T) bool {
 	default:
 		e.dropped.Add(int64(len(batch)))
 		e.log.Error("batch rejected, items dropped", "emitter", e.name, "items", len(batch), "err", err)
+		if e.rejected != nil {
+			e.rejected(batch)
+		}
 		return true
 	}
 }
@@ -221,6 +231,9 @@ func (e *emitter[T]) flush(pending []T) {
 		n := min(len(pending), e.opts.BatchSize)
 		if !e.deliver(ctx, pending[:n]) {
 			e.dropped.Add(int64(len(pending)))
+			if e.rejected != nil {
+				e.rejected(pending)
+			}
 			break
 		}
 		pending = pending[n:]

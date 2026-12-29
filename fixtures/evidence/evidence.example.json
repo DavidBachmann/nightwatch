@@ -11,7 +11,11 @@
     }
   ],
   "receipt_sources": [
-    { "name": "demo-app", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN" }
+    {
+      "name": "demo-app",
+      "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN",
+      "sessions": { "service": "nightwatch-demo", "environment": "production" }
+    }
   ],
   "scheduler": {
     "token_env": "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN",

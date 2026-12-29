@@ -244,3 +244,56 @@ func TestRenderAddsContainmentToAnOperatorCopy(t *testing.T) {
 		t.Errorf("without containment, rendered watchman.json =\n%s", rendered)
 	}
 }
+
+// With the demo, the evidence service's receipt source of the demo app may
+// post the demo's session records: its sessions block names <prefix>-demo
+// and the environment of the demo app's paired feed. Without that feed it
+// keeps the copy's environment, or the example's. An operator copy without
+// the block gets one.
+func TestRenderBindsTheDemoSessions(t *testing.T) {
+	sessionsOf := func(evidence map[string]any) any {
+		for _, s := range evidence["receipt_sources"].([]any) {
+			if m := s.(map[string]any); m["token_env"] == envDemoEvidenceToken {
+				return m["sessions"]
+			}
+		}
+		return nil
+	}
+	for _, tt := range []struct {
+		name        string
+		feed        map[string]any
+		copyEnv     string
+		environment string
+	}{
+		{"a paired demo feed", map[string]any{"name": "nw-demo", "fly_app": "acme-demo", "environment": "staging",
+			"allowed_routes": []any{"/v1/records"}}, "", "staging"},
+		{"no demo feed", nil, "", "production"},
+		{"no demo feed and a copy of its own", nil, "demo", "demo"},
+		{"a copy without the block", map[string]any{"name": "nw-demo", "fly_app": "acme-demo", "environment": "production",
+			"allowed_routes": []any{"/v1/records"}}, "-", "production"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := testRepo(t)
+			if tt.feed != nil {
+				base := readExample(t, repo)
+				base["feeds"] = []any{tt.feed}
+				writeJSON(t, filepath.Join(repo, "deploy", "watchman.json"), base)
+			}
+			if tt.copyEnv != "" {
+				evidence := readJSON(t, filepath.Join(repo, "fixtures", "evidence", "evidence.example.json"))
+				src := evidence["receipt_sources"].([]any)[0].(map[string]any)
+				if tt.copyEnv == "-" {
+					delete(src, "sessions")
+				} else {
+					src["sessions"] = map[string]any{"service": "old-demo", "environment": tt.copyEnv}
+				}
+				writeJSON(t, filepath.Join(repo, "deploy", "evidence.json"), evidence)
+			}
+			got, _ := renderRole(t, repo, testRenderValues(true), "evidence")
+			want := map[string]any{"service": "acme-demo", "environment": tt.environment}
+			if s := sessionsOf(got); !sameJSON(t, s, want) {
+				t.Errorf("demo app sessions = %v, want %v", s, want)
+			}
+		})
+	}
+}

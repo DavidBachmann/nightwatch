@@ -76,6 +76,10 @@ type Signal struct {
 	ExpectedRequests int       `json:"expected_requests"`
 	RegionsObserved  int       `json:"regions_observed"`
 	RegionsExpected  int       `json:"regions_expected"`
+	// SuccessfulSignIns is Watchman's count of the successful sign-ins in
+	// the window of a sign-in.v1 job, from the logs. It is absent for every
+	// other recipe, and when Watchman could not count them.
+	SuccessfulSignIns *int `json:"successful_sign_ins,omitempty"`
 }
 
 // Result is the response to a job.
@@ -202,6 +206,12 @@ func (j Job) validate() error {
 		add("signal.window_end must be after signal.window_start")
 	}
 	if s.ObservedRequests < 0 || s.ExpectedRequests < 0 || s.RegionsObserved < 0 || s.RegionsExpected < 0 {
+		add("signal counts must not be negative")
+	}
+	switch n := s.SuccessfulSignIns; {
+	case n != nil && !signIn:
+		add("signal.successful_sign_ins is only for %s", RecipeSignIn)
+	case n != nil && *n < 0:
 		add("signal counts must not be negative")
 	}
 

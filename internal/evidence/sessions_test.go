@@ -74,6 +74,13 @@ func (h *harness) postSessions(batch sessionBatchJSON) {
 	}
 }
 
+// markDelivered posts a heartbeat of the demo app: it has sent every
+// session record from from through through.
+func (h *harness) markDelivered(from, through time.Time) {
+	h.t.Helper()
+	h.postSessions(sessionBatchJSON{DeliveredFrom: &from, DeliveredThrough: &through})
+}
+
 func sessionGrant(opts ...grantOpt) grantOpt {
 	return func(c *grant.Claims) {
 		c.Tools = append(append([]string{}, existingTools...), sessionTools...)
@@ -86,7 +93,8 @@ func sessionGrant(opts ...grantOpt) grantOpt {
 // signInStory loads the story of the case: three sessions in the attack
 // minute, for accounts with earlier sessions. Two read their account as
 // before; the third exports 847 records twice, is invalidated and then
-// refused. One session starts before the minute and one after it.
+// refused. One session starts before the minute and one after it. The
+// demo app has delivered every record up to now.
 func signInStory(h *harness) {
 	h.t.Helper()
 	before := demoMinute.Add(-2 * time.Hour)
@@ -118,6 +126,8 @@ func signInStory(h *harness) {
 		// After the signal window and after the invalidation.
 		sessionRequest(3, "r3-d", opExport, outcomeDenied, demoMinute.Add(3*time.Minute), 0, true),
 	)
+	from, through := before, h.clock.Now()
+	batch.DeliveredFrom, batch.DeliveredThrough = &from, &through
 	h.postSessions(batch)
 	h.postSignal(signInCase, signInSignal(demoMinute))
 }

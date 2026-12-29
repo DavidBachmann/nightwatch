@@ -226,7 +226,8 @@ func startEvidence(t *testing.T, fixtures, scope, region string) string {
 		Credentials: []evidence.Credential{{
 			CredentialRef: credentialRef, ExpectedPerMinute: 12, ExpectedRegions: []string{region}, DatasetScope: scope,
 		}},
-		ReceiptSources: []evidence.ReceiptSource{{Name: "demo-app", TokenEnv: "RECEIPT_TOKEN", Token: receiptToken}},
+		ReceiptSources: []evidence.ReceiptSource{{Name: "demo-app", TokenEnv: "RECEIPT_TOKEN", Token: receiptToken,
+			Sessions: &evidence.SessionScope{Service: "analytics", Environment: "demo"}}},
 		Scheduler: evidence.Scheduler{TokenEnv: "SCHED_TOKEN", PublicKeyEnv: "SCHED_KEY", Token: schedToken,
 			PublicKey: base64.StdEncoding.EncodeToString(schedulerKey.Public().(ed25519.PublicKey))},
 		GrantCallBudget:  20,

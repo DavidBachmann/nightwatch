@@ -13,11 +13,37 @@ import (
 // session's secret token.
 var sessionRefPattern = regexp.MustCompile(`^sess-[0-9a-f]{16}$`)
 
+// codeSessionsNotAuthorized refuses session records from a receipt source
+// that the config binds to no sessions.
+const codeSessionsNotAuthorized = "sessions_not_authorized"
+
 // sessionBatchJSON is one POST /v1/sessions. A batch holds started
-// sessions, requests of sessions, or both.
+// sessions, requests of sessions, or both, and a delivery mark. A batch
+// with a delivery mark alone is a heartbeat.
 type sessionBatchJSON struct {
 	Sessions []sessionStartedJSON `json:"sessions"`
 	Requests []sessionRequestJSON `json:"requests"`
+	// DeliveredFrom and DeliveredThrough say that the source has sent
+	// every session record from DeliveredFrom up to DeliveredThrough, in
+	// this batch or an earlier one. A source starts a new DeliveredFrom
+	// when it starts or loses records. Both are set, or neither.
+	DeliveredFrom    *time.Time `json:"delivered_from"`
+	DeliveredThrough *time.Time `json:"delivered_through"`
+}
+
+// checkMark checks the delivery mark of a batch.
+func (b sessionBatchJSON) checkMark(now time.Time) error {
+	switch {
+	case b.DeliveredFrom == nil && b.DeliveredThrough == nil:
+		return nil
+	case b.DeliveredFrom == nil || b.DeliveredThrough == nil:
+		return errors.New("delivered_from and delivered_through must both be set, or neither")
+	case b.DeliveredFrom.IsZero():
+		return errors.New(`missing field "delivered_from"`)
+	case b.DeliveredThrough.Before(*b.DeliveredFrom):
+		return errors.New("delivered_through must not be before delivered_from")
+	}
+	return checkPast("delivered_through", *b.DeliveredThrough, now)
 }
 
 // sessionStartedJSON is the application's record of a session that a
@@ -107,19 +133,32 @@ func (q sessionRequestJSON) validate(now time.Time) error {
 	return nil
 }
 
-// handleSessions stores an application's session records. A record whose
-// source already sent the same request ref is a duplicate, and so is a
-// started session whose ref is already stored.
+// handleSessions stores an application's session records and its delivery
+// mark, in one transaction. Only a source that the config binds to the
+// sessions of an application may post them. A record whose source already
+// sent the same request ref is a duplicate, and so is a started session
+// whose ref is already stored. A source must send its batches one at a
+// time, so a stored mark never runs ahead of a batch still on its way.
 func (s *service) handleSessions(w http.ResponseWriter, r *http.Request, source string) {
 	now := s.clock.Now()
+	if !s.cfg.sessionsAllowed(source) {
+		s.rejectIngest(w, r, source, http.StatusForbidden, codeSessionsNotAuthorized,
+			"this receipt source has no sessions block in the evidence config, so it may not post session records")
+		return
+	}
 	var batch sessionBatchJSON
 	if e := decodeBody(r, &batch); e != nil {
 		s.rejectIngest(w, r, source, e.Status, e.Code, e.Reason)
 		return
 	}
+	if err := batch.checkMark(now); err != nil {
+		s.rejectIngest(w, r, source, http.StatusUnprocessableEntity, codeInvalidRecord, err.Error())
+		return
+	}
 	switch n := len(batch.Sessions) + len(batch.Requests); {
-	case n == 0:
-		s.rejectIngest(w, r, source, http.StatusUnprocessableEntity, codeInvalidRecord, "sessions and requests must not both be empty")
+	case n == 0 && batch.DeliveredThrough == nil:
+		s.rejectIngest(w, r, source, http.StatusUnprocessableEntity, codeInvalidRecord,
+			"a batch without sessions and requests must carry delivered_from and delivered_through")
 		return
 	case n > maxReceiptsPerBatch:
 		s.rejectIngest(w, r, source, http.StatusRequestEntityTooLarge, codeBodyTooLarge,
@@ -196,12 +235,27 @@ func (s *service) handleSessions(w http.ResponseWriter, r *http.Request, source 
 				}
 			}
 		}
+		detail := map[string]any{
+			"sessions_received": len(batch.Sessions), "sessions_accepted": started.accepted, "sessions_duplicates": started.duplicates,
+			"requests_received": len(batch.Requests), "requests_accepted": requests.accepted, "requests_duplicates": requests.duplicates,
+		}
+		if batch.DeliveredThrough != nil {
+			if _, err := tx.ExecContext(r.Context(), `INSERT INTO session_deliveries (source, delivered_from, delivered_through, received_at)
+				VALUES (?, ?, ?, ?)
+				ON CONFLICT (source, delivered_from) DO UPDATE SET
+					delivered_through = MAX(delivered_through, excluded.delivered_through), received_at = excluded.received_at`,
+				source, dbTime(*batch.DeliveredFrom), dbTime(*batch.DeliveredThrough), dbTime(now)); err != nil {
+				return err
+			}
+			detail["delivered_through"] = dbTime(*batch.DeliveredThrough)
+		}
+		// A heartbeat writes no audit row, so a source that sends one every
+		// half minute does not grow the audit log.
+		if len(batch.Sessions)+len(batch.Requests) == 0 {
+			return nil
+		}
 		return insertAudit(r.Context(), tx, auditEntry{
-			At: now, Action: actionIngestSessions, Actor: source, Status: "accepted",
-			Detail: map[string]any{
-				"sessions_received": len(batch.Sessions), "sessions_accepted": started.accepted, "sessions_duplicates": started.duplicates,
-				"requests_received": len(batch.Requests), "requests_accepted": requests.accepted, "requests_duplicates": requests.duplicates,
-			},
+			At: now, Action: actionIngestSessions, Actor: source, Status: "accepted", Detail: detail,
 		})
 	})
 	if err != nil {
@@ -210,7 +264,11 @@ func (s *service) handleSessions(w http.ResponseWriter, r *http.Request, source 
 		return
 	}
 	accepted, duplicates := started.accepted+requests.accepted, started.duplicates+requests.duplicates
-	s.log.Info("session records stored", "source", source, "accepted", accepted, "duplicates", duplicates)
+	level := s.log.Info
+	if len(batch.Sessions)+len(batch.Requests) == 0 {
+		level = s.log.Debug
+	}
+	level("session records stored", "source", source, "accepted", accepted, "duplicates", duplicates)
 	writeJSON(w, http.StatusOK, map[string]int{"accepted": accepted, "duplicates": duplicates})
 }
 

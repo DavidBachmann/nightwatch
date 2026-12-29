@@ -18,7 +18,12 @@
 // lasts 30 minutes, and the app knows at most 10,000 sessions; when full,
 // it forgets the oldest. The app sends each started session, and each
 // request that names a known session, to the evidence service as session
-// records, through a queue like the receipt queue. The session routes send
+// records, through a queue like the receipt queue. Each batch carries a
+// delivery mark: the app has sent every session record from delivered_from
+// up to delivered_through. A mark never passes the start of a request that
+// may still queue a record. The app sends a batch at least every 30
+// seconds, also without records, and starts a new delivered_from when it
+// starts or loses a record. The session routes send
 // no access event and no response receipt. With sign-in accounts in its
 // config, the sync job also signs in about 14 times a minute, once a
 // minute with a wrong password, and reads the account after each sign-in.

@@ -23,16 +23,30 @@ const (
 	reviewOperation = "GET " + customersExport
 )
 
+// demoReview is the review session of the demo story, from the demo app's
+// session source.
+func demoReview(ref string) SignInReview {
+	return SignInReview{SessionRef: ref, AccountRef: reviewAccount, Operation: reviewOperation, EvidenceID: "E5",
+		Source: "demo-app", Service: demoApp, Environment: "production"}
+}
+
 // stubReviewTarget makes the case's checked sign-in report name ref for
 // review, or no session when ref is empty, until the test ends.
 func stubReviewTarget(t *testing.T, ref string) {
 	t.Helper()
+	stubReview(t, demoReview(ref), ref != "")
+}
+
+// stubReview makes the case's checked sign-in report name r for review,
+// or no session without ok, until the test ends.
+func stubReview(t *testing.T, r SignInReview, ok bool) {
+	t.Helper()
 	old := sessionReviewTarget
-	sessionReviewTarget = func(cases.CaseRecord) (string, string, string, bool) {
-		if ref == "" {
-			return "", "", "", false
+	sessionReviewTarget = func(cases.CaseRecord) (SignInReview, bool) {
+		if !ok {
+			return SignInReview{}, false
 		}
-		return ref, reviewAccount, reviewOperation, true
+		return r, true
 	}
 	t.Cleanup(func() { sessionReviewTarget = old })
 }
@@ -42,25 +56,26 @@ func stubReviewTarget(t *testing.T, ref string) {
 func sessionContainment(feed string) config.Containment {
 	return config.Containment{
 		Responder: config.Responder{URL: "http://127.0.0.1:1", Token: spritesToken, Timeout: config.Duration(time.Minute)},
-		Apps: []config.ContainmentApp{{App: "nightwatch-demo", Name: "Demo analytics API", Feed: feed, Reversal: "Issue a new key",
+		Apps: []config.ContainmentApp{{App: demoApp, Name: "Demo analytics API", Feed: feed, Reversal: "Issue a new key",
 			Sessions: true, Credentials: []config.ContainmentCredential{{CredentialRef: vendorCred, Name: "analytics-sync"}}}},
 	}
 }
 
 func TestSessionProposalFor(t *testing.T) {
 	ct := sessionContainment(demoApp)
-	feeds := []config.Feed{{Name: demoApp, SignIn: config.FeedSignIn{Operation: signInOp, SessionPrefix: "sess-"}}}
+	feeds := []config.Feed{{Name: demoApp, FlyApp: demoApp, Environment: "production",
+		SignIn: config.FeedSignIn{Operation: signInOp, SessionPrefix: "sess-"}}}
 	signIn := func() cases.CaseRecord {
 		rec := doneRecord(cases.StateNeedsHuman, cases.JobResult{DisplayedReport: rawJSON(modelReport()), Verification: cases.Verified,
 			ResponseModel: "anthropic/claude-opus-5.5", ReceivedAt: invAt.Add(time.Minute)})
 		rec.Incident.Fingerprint = cases.Fingerprint{Signal: detect.BaselineSignInFailures, BaselineFeed: demoApp, Operation: signInOp,
-			NoCredential: true}
+			NoCredential: true, Key: detect.CredentialKey{Service: demoApp, Environment: "production"}}
 		return rec
 	}
 
 	stubReviewTarget(t, reviewSession)
 	p := proposalFor(signIn(), ct, feeds)
-	if p == nil || p.Kind != actionsig.KindInvalidateSession || p.App != "nightwatch-demo" || p.CredentialRef != reviewSession ||
+	if p == nil || p.Kind != actionsig.KindInvalidateSession || p.App != demoApp || p.CredentialRef != reviewSession ||
 		p.TargetName != reviewSession || p.AccountRef != reviewAccount || p.Operation != reviewOperation ||
 		p.ProposedBy != ProposedByModel || p.Model != "anthropic/claude-opus-5.5" {
 		t.Fatalf("proposal = %+v", p)
@@ -88,13 +103,30 @@ func TestSessionProposalFor(t *testing.T) {
 		}
 	}
 
-	for name, target := range map[string][3]string{
-		"a ref without the prefix": {"tok-0123456789abcdef", reviewAccount, reviewOperation},
-		"a bad account ref":        {reviewSession, "acct 7", reviewOperation},
-		"a bad operation":          {reviewSession, reviewAccount, "export everything"},
+	otherApp := sessionContainment(demoApp)
+	otherApp.Apps[0].App = "nightwatch-demo"
+	otherEnv := slices.Clone(feeds)
+	otherEnv[0].Environment = "staging"
+	for name, try := range map[string]struct {
+		edit  func(*SignInReview)
+		ct    config.Containment
+		feeds []config.Feed
+	}{
+		"a ref without the prefix":        {func(r *SignInReview) { r.SessionRef = "tok-0123456789abcdef" }, ct, feeds},
+		"a bad account ref":               {func(r *SignInReview) { r.AccountRef = "acct 7" }, ct, feeds},
+		"a bad operation":                 {func(r *SignInReview) { r.Operation = "export everything" }, ct, feeds},
+		"another application's sessions":  {func(r *SignInReview) { r.Source, r.Service = "booking-app", "nw-bookings" }, ct, feeds},
+		"sessions of another environment": {func(r *SignInReview) { r.Environment = "staging" }, ct, feeds},
+		"no session source":               {func(r *SignInReview) { r.Source, r.Service, r.Environment = "", "", "" }, ct, feeds},
+		"an app that is not the source's": {nil, otherApp, feeds},
+		"a feed of another environment":   {nil, ct, otherEnv},
 	} {
-		sessionReviewTarget = func(cases.CaseRecord) (string, string, string, bool) { return target[0], target[1], target[2], true }
-		if p := proposalFor(signIn(), ct, feeds); p != nil {
+		r := demoReview(reviewSession)
+		if try.edit != nil {
+			try.edit(&r)
+		}
+		stubReview(t, r, true)
+		if p := proposalFor(signIn(), try.ct, try.feeds); p != nil {
 			t.Errorf("%s: proposal = %+v, want none", name, p)
 		}
 	}
@@ -187,7 +219,7 @@ func TestSessionContainmentEndToEnd(t *testing.T) {
 	}
 	pub := s.cfg.WakeSigning.PrivateKey.Public().(ed25519.PublicKey)
 	act, err := actionsig.Open(envs[0], map[string]ed25519.PublicKey{s.cfg.WakeSigning.KeyID: pub}, s.clock.Now())
-	if err != nil || act.Kind != actionsig.KindInvalidateSession || act.App != "nightwatch-demo" || act.CredentialRef != reviewSession ||
+	if err != nil || act.Kind != actionsig.KindInvalidateSession || act.App != demoApp || act.CredentialRef != reviewSession ||
 		act.CaseID != id || act.ApprovalID != resp.ApprovalID {
 		t.Fatalf("signed action = %+v, %v", act, err)
 	}
