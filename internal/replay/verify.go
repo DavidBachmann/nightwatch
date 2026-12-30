@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
@@ -249,7 +250,10 @@ func (p *public) entries() ([]publicEntry, error) {
 
 // caseViewOf reads a public case view back into Watchman's case view, so
 // that PublicCase can convert it again. The report and the operation have
-// other shapes there.
+// other shapes there. The answer to a public delivery goes back into a
+// Notifier line of the timeline, at its time. A public delivery is an
+// email, so its line names the email route as the provider that accepted
+// it.
 func caseViewOf(c Case) (watchman.CaseView, error) {
 	r := c.Report
 	c.Report = nil
@@ -271,6 +275,20 @@ func caseViewOf(c Case) (watchman.CaseView, error) {
 	}
 	if v.Baseline != nil {
 		v.Baseline.Operation = c.Operation
+	}
+	for _, d := range c.Deliveries {
+		if d.At == nil {
+			continue
+		}
+		result := d.Status
+		if d.Status == string(cases.DeliveryAccepted) {
+			result += " by " + cases.ExportRoute
+		}
+		line := fmt.Sprintf("Page %d: %s.", d.UpdateNo, result)
+		if d.Kind == string(cases.KindExport) {
+			line = "Case file export: " + result + "."
+		}
+		v.Timeline = append(v.Timeline, watchman.TimelineEntry{At: *d.At, Source: "Notifier", Text: line})
 	}
 	return v, nil
 }

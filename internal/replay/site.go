@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/offline"
 	"github.com/DavidBachmann/nightwatch/internal/report"
@@ -456,9 +457,18 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	if finished {
 		ending = outcome(state, lastCase)
 	}
-	activity, err := activityOf(moments, p.names, caseID, final.Title, idx.StartedAt, idx.EndedAt, ending)
+	activity, err := activityOf(moments, p.names, caseID, final.Title, idx.StartedAt, idx.EndedAt, ending, final.Deliveries)
 	if err != nil {
 		return nil, nil, err
+	}
+	// saved is the span from detection to the checked findings, which a
+	// case page shows from the moment of the check on.
+	span, checked, measured := detectionToCheck(moments)
+	saved := func(at time.Time) string {
+		if !measured || checked.After(at) {
+			return ""
+		}
+		return elapsed(span)
 	}
 	for _, e := range activity {
 		events = append(events, e.At)
@@ -514,11 +524,11 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 		if !ok {
 			return nil, nil, fmt.Errorf("index.json names %s, which public-manifest.json does not list", v.File)
 		}
-		dc, err := demoCase(view, frameAt(v.At), p.names)
+		dc, err := demoCase(view, frameAt(v.At), p.names, v.At)
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", v.File, err)
 		}
-		dc.Updated = v.At
+		dc.Updated, dc.Saved = v.At, saved(v.At)
 		name := fmt.Sprintf("replay/case/%06d.html", v.Seq)
 		if err := render(name, func(b *bytes.Buffer) error { return watchman.RenderDemoCase(b, ds, dc) }); err != nil {
 			return nil, nil, err
@@ -554,11 +564,11 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 			listCues = append(listCues, Cue{At: stamp(s.at), Path: "/" + strings.TrimSuffix(name, ".html")})
 		}
 	}
-	fc, err := demoCase(final, lastCase, p.names)
+	fc, err := demoCase(final, lastCase, p.names, idx.EndedAt)
 	if err != nil {
 		return nil, nil, err
 	}
-	fc.Updated = idx.EndedAt
+	fc.Updated, fc.Saved = idx.EndedAt, saved(idx.EndedAt)
 	steps := []struct {
 		name string
 		fn   func(*bytes.Buffer) error
@@ -715,8 +725,9 @@ func into(dst, src any) error {
 }
 
 // demoCase builds a case page from a public case view and the case frame
-// of the same moment, which may be nil.
-func demoCase(v Case, f *CaseLive, names Names) (watchman.DemoCase, error) {
+// of the same moment, which may be nil. at is the time from which the page
+// stands.
+func demoCase(v Case, f *CaseLive, names Names, at time.Time) (watchman.DemoCase, error) {
 	cv := watchman.CaseView{CaseID: v.CaseID, Title: v.Title, State: v.State, StatusLabel: v.StatusLabel, Severity: v.Severity,
 		Signal: v.Signal, FirstSeen: v.FirstSeen, LastSeen: v.LastSeen, OpenedAt: v.OpenedAt, Assessment: v.Assessment,
 		Confidence: v.Confidence, Verification: v.Verification, JobSourceMissing: v.JobSourceMissing, EvidenceError: v.EvidenceError,
@@ -801,6 +812,18 @@ func demoCase(v Case, f *CaseLive, names Names) (watchman.DemoCase, error) {
 		if err := into(dc.View.Containment, containment); err != nil {
 			return dc, fmt.Errorf("containment: %w", err)
 		}
+	}
+	// The page stands from at, a little before the view was saved, so an
+	// answer after at still shows as sending.
+	for _, d := range v.Deliveries {
+		e := watchman.DemoEmail{Time: "-", What: d.Label, To: d.Recipient, Status: d.StatusText}
+		switch {
+		case d.At != nil && d.At.After(at):
+			e.Status = deliveryStatusText(Delivery{Status: string(cases.DeliveryPending)})
+		case d.At != nil:
+			e.Time = clock(*d.At) + " UTC"
+		}
+		dc.Emails = append(dc.Emails, e)
 	}
 	return dc, nil
 }

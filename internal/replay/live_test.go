@@ -6,7 +6,8 @@ import (
 )
 
 // The last step of the live view says that the case stays open for
-// review after an approved containment. Without an approval, or once an
+// review after an approved containment, and after an approved end of a
+// session, that the password still works. Without an approval, or once an
 // operator acknowledged the case, it keeps its own words.
 func TestLiveResolutionStepAfterAnApproval(t *testing.T) {
 	approvedAt := time.Date(2026, 12, 20, 11, 24, 56, 0, time.UTC)
@@ -16,8 +17,12 @@ func TestLiveResolutionStepAfterAnApproval(t *testing.T) {
 		containment *Containment
 		text, short string
 	}{
-		{"approved", Step{Name: "resolution", State: "pending"}, &Containment{State: "done", ApprovedAt: &approvedAt},
+		{"approved revoke", Step{Name: "resolution", State: "pending"},
+			&Containment{State: "done", Action: "revoke_credential", ApprovedAt: &approvedAt},
 			"Open. The case stays open for review after the approved containment.", "open"},
+		{"approved end of a session", Step{Name: "resolution", State: "pending"},
+			&Containment{State: "approved", Action: "invalidate_session", ApprovedAt: &approvedAt},
+			"The password still works. The case stays open for review.", "open"},
 		{"proposed", Step{Name: "resolution", State: "pending"}, &Containment{State: "proposed"}, "", "-"},
 		{"no containment", Step{Name: "resolution", State: "pending"}, nil, "", "-"},
 		{"acknowledged", Step{Name: "resolution", State: "active", Label: "Acknowledged"}, &Containment{State: "done", ApprovedAt: &approvedAt},

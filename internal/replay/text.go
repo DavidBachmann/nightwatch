@@ -5,6 +5,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
 )
 
 // Every sentence of a public frame comes from this file. A template uses
@@ -330,6 +332,9 @@ var (
 		"None applies"}
 )
 
+// verifiedChecks are the checks of a handoff that verified the findings.
+var verifiedChecks = []string{checkedTexts[0], checkedTexts[3]}
+
 // currentWords gives a fixed label of an older capture in the words of the
 // current pages. The pages once named the detector Watchman, as in
 // "Watchman holds the page", so a frame of an older capture holds that
@@ -589,19 +594,88 @@ const differsText = "The detector's fixed rule dropped the page, while the shown
 
 // containWords are the words of one kind of action. target is what the
 // action changes, noun names the action that the application accepts or
-// refuses, approval is what an operator approves, and since names the
-// moment after the action. approvedOn and actOn come before the name of
-// the target, as in "approved ending Session 3", and so does visitorOn in
-// the visitor's words, as in "You approved revoking the Acme key". others
-// names the other clients, and another one of them.
-type containWords struct{ target, noun, approval, since, approvedOn, actOn, visitorOn, others, another string }
+// refuses, approval is what an operator approves, and since and ended name
+// the moment after the action. approvedOn and actOn come before the name
+// of the target, as in "approved ending Session 3", and so does visitorOn
+// in the visitor's words, as in "You approved revoking the Acme key".
+// others names the other clients, and another one of them. reversal is the
+// fixed Reversal line of the card.
+type containWords struct {
+	target, noun, approval, since, ended, approvedOn, actOn, visitorOn, others, another, reversal string
+}
 
 var containKinds = map[string]containWords{
-	"revoke_credential": {target: "key", noun: "revoke", approval: "the revoke", since: "the revoke",
-		approvedOn: "the proposed revoke of ", actOn: "the revoke of ", visitorOn: "revoking ", others: "Other keys", another: "another key"},
+	"revoke_credential": {target: "key", noun: "revoke", approval: "the revoke", since: "the revoke", ended: "the revoke",
+		approvedOn: "the proposed revoke of ", actOn: "the revoke of ", visitorOn: "revoking ", others: "Other keys", another: "another key",
+		reversal: "Issue a new key."},
 	"invalidate_session": {target: "session", noun: "instruction to end the session", approval: "ending the session",
-		since: "the application ended it", approvedOn: "ending ", actOn: "the instruction to end ", visitorOn: "ending ",
-		others: "Other sessions and keys", another: "another session or key"},
+		since: "the application ended it", ended: "the session ended", approvedOn: "ending ", actOn: "the instruction to end ",
+		visitorOn: "ending ", others: "Other sessions and keys", another: "another session or key",
+		reversal: "The account can sign in again."},
+}
+
+// moreRequests says that n more requests came with the target of an
+// action after it, such as "Session 3 made another request".
+func moreRequests(action, target string, n int64) string {
+	switch {
+	case action == "invalidate_session" && n == 1:
+		return target + " made another request"
+	case action == "invalidate_session":
+		return target + " made " + thousands(n) + " more requests"
+	case n == 1:
+		return "Another request came with " + target
+	}
+	return thousands(n) + " more requests came with " + target
+}
+
+// stillTrue says what stays true after the detector verified that the
+// application ended a session: the session's refused requests, and that
+// its password still works. Ending a session changes no password.
+func stillTrue(session string, refused int64) string {
+	const rest = "The password still works. Contact the account owner and reset it. The case stays open for review."
+	var them string
+	switch {
+	case refused <= 0:
+		return rest
+	case refused == 1:
+		them = "it"
+	case refused == 2:
+		them = "both"
+	default:
+		them = "all " + countWord(refused)
+	}
+	noun := "requests"
+	if refused == 1 {
+		noun = "request"
+	}
+	return session + " made " + countWord(refused) + " more " + noun + ". The application refused " + them + ". " + rest
+}
+
+// sessionOpenText is the last step of the live view after an approved
+// session action: the short form of stillTrue.
+const sessionOpenText = "The password still works. The case stays open for review."
+
+var smallCounts = []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}
+
+// countWord writes a count from 0 to 9 as a word, and a larger one in
+// digits.
+func countWord(n int64) string {
+	if n >= 0 && n < int64(len(smallCounts)) {
+		return smallCounts[n]
+	}
+	return thousands(n)
+}
+
+// elapsed writes a span in whole seconds, such as "22 s" or "3 min 5 s".
+func elapsed(d time.Duration) string {
+	s := int64(d.Round(time.Second) / time.Second)
+	switch {
+	case s < 60:
+		return strconv.FormatInt(s, 10) + " s"
+	case s%60 == 0:
+		return strconv.FormatInt(s/60, 10) + " min"
+	}
+	return strconv.FormatInt(s/60, 10) + " min " + strconv.FormatInt(s%60, 10) + " s"
 }
 
 // The fixed labels of the containment card that a frame may copy.
@@ -723,6 +797,42 @@ func containStepWords(c Containment, s ContainmentStep) (label, text string) {
 		return w.others, "The detector counts them once the grace is over."
 	}
 	return w.others, "No request by " + w.another + " since then."
+}
+
+// recipientText names whom an email of a case goes to. The replay shows
+// no address.
+const recipientText = "The on-call address"
+
+// deliveryLabel names an email of a case: the first page by the case's
+// severity, a later page as an update of it, and the case file.
+func deliveryLabel(kind string, update int, severity string) string {
+	if kind == string(cases.KindExport) {
+		return "Case file"
+	}
+	label := "Alert"
+	if severity != "" {
+		label = strings.ToUpper(severity[:1]) + severity[1:] + " alert"
+	}
+	if update > 1 {
+		label += " update"
+	}
+	return label
+}
+
+// deliveryStatusText says how far an email got. The email provider's
+// acceptance is not arrival in an inbox, so the words stop at accepted.
+func deliveryStatusText(d Delivery) string {
+	switch {
+	case d.Status == string(cases.DeliveryAccepted):
+		return "Accepted by the email provider."
+	case d.Status == string(cases.DeliveryFailed):
+		return "Failed. No person got it."
+	case d.Status == string(cases.TriageDropped):
+		return "Not sent. The detector's check found no reason to page."
+	case len(d.Holds) > 0:
+		return "Held. No email went out yet."
+	}
+	return "Sending. No answer from the email provider yet."
 }
 
 // pageWords are the label and tone of each state of a case's first page.

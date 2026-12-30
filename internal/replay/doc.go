@@ -20,8 +20,10 @@
 // model text, no evidence data, no operator name, no delivery destination,
 // no error text, no Sprite name, no model ID and no name from Watchman's
 // config. Watchman's words about a followed session are parsed against a
-// strict pattern and written again from their parts. A replay tells only
-// a request surge of the followed key or a surge of failed sign-ins.
+// strict pattern and written again from their parts. The notifier's lines
+// in the case timeline give only the time of an answer, the email it
+// answered and whether the email route sent it. A replay tells only a
+// request surge of the followed key or a surge of failed sign-ins.
 //
 // The operator names the case to publish, and it must be the capture's
 // case. Every frame shows that case or no case. The publisher drops an

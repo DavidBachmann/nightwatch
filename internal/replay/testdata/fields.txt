@@ -115,7 +115,7 @@ watchman.CaseView.Confidence	public	high
 watchman.CaseView.ConfidenceReasons	private	reasons in text
 watchman.CaseView.Containment	public	
 watchman.CaseView.CredentialRef	private	credential reference from the config
-watchman.CaseView.Deliveries	private	delivery destinations, providers, provider references and errors
+watchman.CaseView.Deliveries	public	
 watchman.CaseView.DeliveryWarning	private	routes and release targets of held deliveries
 watchman.CaseView.Environment	private	environment name from the config
 watchman.CaseView.Evidence	public	
@@ -143,7 +143,7 @@ watchman.CaseView.Signal	public	baseline_sign_in_failures
 watchman.CaseView.State	public	needs_human
 watchman.CaseView.StatusLabel	private	label; the replay derives it from the state with its own table
 watchman.CaseView.Techniques	private	the replay derives the techniques from Watchman's table of the checked signal
-watchman.CaseView.Timeline	private	audit text with operator names, delivery destinations and errors
+watchman.CaseView.Timeline	public	
 watchman.CaseView.Title	private	title; the replay builds it from the signal and the display names
 watchman.CaseView.Triage	public	
 watchman.CaseView.Unknowns	private	model text and Watchman's unknowns
@@ -186,23 +186,23 @@ watchman.ContainmentView.OthersLabel	public	Other keys
 watchman.ContainmentView.ProposedBy	public	model
 watchman.ContainmentView.ProposedText	private	text names the model; the replay writes it from proposed_by
 watchman.ContainmentView.Result	public	accepted
-watchman.ContainmentView.Reversal	private	reversal text from the config
+watchman.ContainmentView.Reversal	private	reversal text from the config; the replay writes the fixed text of the action's kind
 watchman.ContainmentView.SessionRef	public	sess-0000000000000010
 watchman.ContainmentView.State	public	done
 watchman.ContainmentView.StatusText	private	text names the approver and error codes; the replay writes its own
 watchman.ContainmentView.Steps	public	
 watchman.ContainmentView.TargetName	private	key name from the config
 watchman.ContainmentView.Title	public	Containment accepted
-watchman.DeliveryView.Attempts	private	inside CaseView.Deliveries, which stays private
-watchman.DeliveryView.Destination	private	inside CaseView.Deliveries, which stays private
-watchman.DeliveryView.Holds	private	inside CaseView.Deliveries, which stays private
-watchman.DeliveryView.Kind	private	inside CaseView.Deliveries, which stays private
-watchman.DeliveryView.LastError	private	inside CaseView.Deliveries, which stays private
-watchman.DeliveryView.Provider	private	inside CaseView.Deliveries, which stays private
-watchman.DeliveryView.ProviderRef	private	inside CaseView.Deliveries, which stays private
-watchman.DeliveryView.Status	private	inside CaseView.Deliveries, which stays private
-watchman.DeliveryView.Symptom	private	inside CaseView.Deliveries, which stays private
-watchman.DeliveryView.UpdateNo	private	inside CaseView.Deliveries, which stays private
+watchman.DeliveryView.Attempts	private	attempt count; the replay tells only the state
+watchman.DeliveryView.Destination	private	delivery destination from the config
+watchman.DeliveryView.Holds	public	triage
+watchman.DeliveryView.Kind	public	page
+watchman.DeliveryView.LastError	private	error text of the notifier or the provider
+watchman.DeliveryView.Provider	private	provider name; the replay copies none of it
+watchman.DeliveryView.ProviderRef	private	provider's message reference
+watchman.DeliveryView.Status	public	accepted
+watchman.DeliveryView.Symptom	private	message text of the page
+watchman.DeliveryView.UpdateNo	public	
 watchman.DeliveryWarning.CaseFileRelease	private	inside CaseView.DeliveryWarning, which stays private
 watchman.DeliveryWarning.Code	private	inside CaseView.DeliveryWarning, which stays private
 watchman.DeliveryWarning.HeldCaseFiles	private	inside CaseView.DeliveryWarning, which stays private
@@ -581,11 +581,11 @@ watchman.SignInView.SessionsEvidence	private	inside CaseView.SignIn, which stays
 watchman.SignInView.SessionsStarted	private	inside CaseView.SignIn, which stays private
 watchman.SignInView.SuccessfulSignIns	private	inside CaseView.SignIn, which stays private
 watchman.SignInView.WatchmanUnknowns	private	inside CaseView.SignIn, which stays private
-watchman.TimelineEntry.At	private	inside CaseView.Timeline, which stays private
-watchman.TimelineEntry.EvidenceID	private	inside CaseView.Timeline, which stays private
-watchman.TimelineEntry.Source	private	inside CaseView.Timeline, which stays private
-watchman.TimelineEntry.Status	private	inside CaseView.Timeline, which stays private
-watchman.TimelineEntry.Text	private	inside CaseView.Timeline, which stays private
+watchman.TimelineEntry.At	public	
+watchman.TimelineEntry.EvidenceID	private	the replay reads only the notifier's answers in the timeline
+watchman.TimelineEntry.Source	public	Detector
+watchman.TimelineEntry.Status	private	the replay reads only the notifier's answers in the timeline
+watchman.TimelineEntry.Text	public	Queued the investigate job.
 watchman.TraceView.At	private	inside CaseView.Jobs, which stays private
 watchman.TraceView.EvidenceID	private	inside CaseView.Jobs, which stays private
 watchman.TraceView.Kind	private	inside CaseView.Jobs, which stays private

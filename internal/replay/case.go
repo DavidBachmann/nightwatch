@@ -2,8 +2,12 @@ package replay
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
+	"strconv"
+	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
@@ -169,7 +173,86 @@ func (c *conv) caseView(v watchman.CaseView) Case {
 		o.Operation = c.operation(b.Operation)
 	}
 	o.Containment = c.containment("containment", v.Containment)
+	o.Deliveries = c.deliveries("deliveries", v.Deliveries, v.Timeline, o.Severity)
 	return o
+}
+
+// The kinds and states of a delivery, and its holds. Test pages and
+// notices belong to no case, so a case view holds neither; the replay
+// would leave them out.
+var (
+	deliveryKinds  = []string{string(cases.KindPage), string(cases.KindExport), string(cases.KindTest), string(cases.KindNotice)}
+	deliveryStates = []string{string(cases.DeliveryPending), string(cases.DeliveryAccepted), string(cases.DeliveryFailed),
+		string(cases.TriageDropped)}
+	deliveryHolds = []string{watchman.HoldTriage, watchman.HoldApproval}
+)
+
+// notifierAnswer finds a provider's answer in a Notifier line of the case
+// timeline: a page by its update number, or the case file, the result,
+// and the provider that accepted it. The rest of the line stays unread,
+// because it holds the provider's errors.
+var notifierAnswer = regexp.MustCompile(`^(?:Page ([1-9][0-9]{0,8})|Case file export): (accepted|failed)\b(?: by ([^ .;]+))?`)
+
+// answer is a provider's answer to one delivery, at its time.
+type answer struct {
+	at time.Time
+	by string
+}
+
+// deliveries converts the emails of a case. The time of each answer comes
+// from its Notifier line in the case timeline. The notifier emails every
+// case file on cases.ExportRoute, whose receipts name that route as the
+// provider. A page that another provider accepted did not go by email, so
+// the replay leaves it out. A page without a provider's acceptance has no
+// provider yet, and the replay tells it as an email.
+func (c *conv) deliveries(f string, ds []watchman.DeliveryView, timeline []watchman.TimelineEntry, severity string) []Delivery {
+	pages, files := map[string]answer{}, map[string][]answer{}
+	for i, e := range list(c, "timeline", timeline) {
+		m := notifierAnswer.FindStringSubmatch(e.Text)
+		if e.Source != "Notifier" || m == nil {
+			continue
+		}
+		a := answer{at: c.at(fmt.Sprintf("timeline[%d].at", i), e.At), by: m[3]}
+		if m[1] == "" {
+			files[m[2]] = append(files[m[2]], a)
+		} else if _, ok := pages[m[1]+" "+m[2]]; !ok {
+			pages[m[1]+" "+m[2]] = a
+		}
+	}
+	out := []Delivery{}
+	for i, d := range list(c, f, ds) {
+		p := fmt.Sprintf("%s[%d]", f, i)
+		o := Delivery{Kind: c.oneOf(p+".kind", d.Kind, deliveryKinds), UpdateNo: c.countInt(p+".update_no", d.UpdateNo),
+			Status: c.oneOf(p+".status", d.Status, deliveryStates), Holds: []string{}}
+		if o.UpdateNo < 1 {
+			c.fail(p+".update_no", "not an update number")
+		}
+		for j, h := range list(c, p+".holds", d.Holds) {
+			o.Holds = append(o.Holds, c.oneOf(fmt.Sprintf("%s.holds[%d]", p, j), h, deliveryHolds))
+		}
+		var a answer
+		var ok bool
+		switch o.Kind {
+		case string(cases.KindPage):
+			if a, ok = pages[strconv.Itoa(o.UpdateNo)+" "+o.Status]; ok && a.by != "" && a.by != cases.ExportRoute {
+				continue
+			}
+		case string(cases.KindExport):
+			// A case has one case file, so the answers of case files go to
+			// them in order.
+			if q := files[o.Status]; len(q) > 0 {
+				a, ok, files[o.Status] = q[0], true, q[1:]
+			}
+		default:
+			continue
+		}
+		if ok {
+			o.At = &a.at
+		}
+		o.Label, o.Recipient, o.StatusText = deliveryLabel(o.Kind, o.UpdateNo, severity), recipientText, deliveryStatusText(o)
+		out = append(out, o)
+	}
+	return out
 }
 
 var checkStatuses = []string{"ok", "no_answer", "not_connected"}

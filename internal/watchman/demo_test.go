@@ -29,6 +29,7 @@ func testDemo(state string) *demoShell {
 			{At: at.Add(time.Minute), Source: "Detector", Tone: ActivityFollow, Text: "Opened NW-42.",
 				Links: []DemoLink{{Label: "Open NW-42", URL: "/cases/NW-42#evidence"}}},
 			{At: at, Source: "Example Store", Tone: ActivityRoutine, Text: "A sync finished."},
+			{At: at.Add(-time.Second), Source: "Notifier", Tone: ActivityOutbound, Text: "Critical alert emailed to the on-call address."},
 		}}
 }
 
@@ -226,6 +227,9 @@ func TestActivityColumn(t *testing.T) {
 		`data-kind="chosen">`, `<span class="activity-kind">Chosen</span>`,
 		`<li class="activity-item" data-tone="problem">`,
 		`<li class="activity-item" data-tone="success">`,
+		`<li class="activity-item" data-tone="outbound">` + "\n" + `<span class="activity-mark"><svg class="icon" aria-hidden="true" ` +
+			`focusable="false"><use href="#d-mail"></use></svg></span>`,
+		`<symbol id="d-mail" viewBox="0 0 24 24">`,
 		`<a href="https://example.com/more" target="_blank" rel="noopener noreferrer">Read more`,
 		`<p class="activity-latest"><time class="data" datetime="2026-12-28T21:31:04Z">21:31:04</time><span class="activity-source">Detector</span>`,
 		`<a id="nav-cases" href="/cases">`, `<span class="nav-hint"><span class="nav-hint-text"><span class="visually-hidden">, </span>1 new</span></span>`,
@@ -236,6 +240,9 @@ func TestActivityColumn(t *testing.T) {
 	}
 	if n := strings.Count(page, `class="nav-hint"`); n != 1 {
 		t.Errorf("%d navigation hints, want 1", n)
+	}
+	if n := strings.Count(page, `class="activity-mark"`); n != 1 {
+		t.Errorf("%d envelopes, want one for the one outbound entry", n)
 	}
 	_, list, _ := strings.Cut(page, `<ol class="activity-list">`)
 	if newest, oldest := strings.Index(list, "The detector saw the key refused."), strings.Index(list, "A sync finished."); newest < 0 || oldest < newest {
@@ -254,7 +261,8 @@ func TestActivityColumn(t *testing.T) {
 
 // check refuses what Activity must not show: a source outside the fixed
 // list, a kind on any entry but the investigator's, an unknown tone, an
-// empty entry and a link outside the demo that is not https.
+// outbound entry that the notifier did not send, an empty entry and a
+// link outside the demo that is not https.
 func TestDemoShellCheck(t *testing.T) {
 	for name, edit := range map[string]func(*demoShell){
 		"unknown state":       func(d *demoShell) { d.Banner.State = "paused" },
@@ -264,6 +272,7 @@ func TestDemoShellCheck(t *testing.T) {
 		"kind on watchman":    func(d *demoShell) { d.Activity[4].Kind = ActivityChosen },
 		"unknown kind":        func(d *demoShell) { d.Activity[2].Kind = "optional" },
 		"unknown tone":        func(d *demoShell) { d.Activity[0].Tone = "warning" },
+		"outbound detector":   func(d *demoShell) { d.Activity[0].Tone = ActivityOutbound },
 		"empty text":          func(d *demoShell) { d.Activity[0].Text = "" },
 		"no time":             func(d *demoShell) { d.Activity[0].At = time.Time{} },
 		"operator route":      func(d *demoShell) { d.Activity[4].Links[0].URL = "/v1/incidents" },
@@ -545,10 +554,33 @@ func TestReplaySiteCasePage(t *testing.T) {
 			t.Errorf("the case page lacks %s", want)
 		}
 	}
-	for _, bad := range []string{"<form", `<details class="case-text">`, "feed </", `icon "route"`, "Updates every 2 seconds"} {
+	for _, bad := range []string{"<form", `<details class="case-text">`, "feed </", `icon "route"`, "Updates every 2 seconds", `id="case-saved"`,
+		`id="emails"`} {
 		if strings.Contains(page, bad) {
 			t.Errorf("the case page holds %s", bad)
 		}
+	}
+
+	// With the span to the checked findings and the emails of the case, the
+	// page shows both: the span near the top, and the emails as a list.
+	c.Saved = "22 s"
+	c.Emails = []DemoEmail{{Time: "21:30:14 UTC", What: "Critical alert", To: "The on-call address", Status: "Accepted by the email provider."}}
+	b.Reset()
+	if err := RenderDemoCase(&b, site, c); err != nil {
+		t.Fatal(err)
+	}
+	page = b.String()
+	for _, want := range []string{
+		`<li id="case-saved"><span class="meta-key">Detection to checked findings</span> <span class="data">22 s</span></li>`,
+		`<h2 id="emails-title">What reached people</h2>`,
+		`<tr><td class="data">21:30:14 UTC</td><td>Critical alert</td><td>The on-call address</td><td>Accepted by the email provider.</td></tr>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the case page lacks %s", want)
+		}
+	}
+	if top, list := strings.Index(page, `id="case-saved"`), strings.Index(page, `id="counts"`); top < 0 || top > list {
+		t.Error("the span to the checked findings is not near the top of the page")
 	}
 }
 

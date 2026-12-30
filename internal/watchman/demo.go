@@ -60,13 +60,15 @@ const (
 
 // The tones of an Activity entry: muted for the ordinary work of the
 // application, amber for something worth following, red only for a real
-// problem and green for an effect that Watchman verified. An entry without
-// a tone is plain text.
+// problem, green for an effect that Watchman verified, and an envelope for
+// an email that left the installation. Only the notifier sends one. An
+// entry without a tone is plain text.
 const (
-	ActivityRoutine = "routine"
-	ActivityFollow  = "follow"
-	ActivityProblem = "problem"
-	ActivitySuccess = "success"
+	ActivityRoutine  = "routine"
+	ActivityFollow   = "follow"
+	ActivityProblem  = "problem"
+	ActivitySuccess  = "success"
+	ActivityOutbound = "outbound"
 )
 
 // The kinds of an investigator entry. A required check and a follow-up
@@ -281,8 +283,11 @@ func (d *demoShell) check() error {
 			return fmt.Errorf("demo: activity entry %d has the unknown source %q", i+1, a.Source)
 		case a.Kind != "" && (a.Source != "Investigator" || (a.Kind != ActivityRequired && a.Kind != ActivityChosen)):
 			return fmt.Errorf("demo: activity entry %d has the kind %q", i+1, a.Kind)
-		case a.Tone != "" && a.Tone != ActivityRoutine && a.Tone != ActivityFollow && a.Tone != ActivityProblem && a.Tone != ActivitySuccess:
+		case a.Tone != "" && a.Tone != ActivityRoutine && a.Tone != ActivityFollow && a.Tone != ActivityProblem && a.Tone != ActivitySuccess &&
+			a.Tone != ActivityOutbound:
 			return fmt.Errorf("demo: activity entry %d has the tone %q", i+1, a.Tone)
+		case a.Tone == ActivityOutbound && a.Source != "Notifier":
+			return fmt.Errorf("demo: activity entry %d is outbound, but its source is %q", i+1, a.Source)
 		}
 		for _, l := range a.Links {
 			if err := checkLink(l); err != nil {
@@ -582,7 +587,7 @@ func (w *Watchman) aboutShell(d *demoShell) shell {
 }
 
 // demoIcons are the symbols that only the public demo's icon set has.
-var demoIcons = map[string]bool{"info": true, "arrow": true, "panel": true, "replay": true}
+var demoIcons = map[string]bool{"info": true, "arrow": true, "panel": true, "replay": true, "mail": true}
 
 func demoIcon(name string) (template.HTML, error) {
 	if !demoIcons[name] {

@@ -157,7 +157,9 @@ type DemoNote struct {
 // DemoCase is a case page of a public replay site at one moment. View
 // holds only approved fields. Counts and their source, Page and CheckNotes
 // come from the case frame of that moment, and Investigation from the same
-// frame. Updated is Watchman's time of that moment.
+// frame. Updated is Watchman's time of that moment. Saved is the span from
+// detection to the checked findings, such as "22 s", or empty, and Emails
+// are the emails of the case.
 type DemoCase struct {
 	View            CaseView
 	Updated         time.Time
@@ -168,6 +170,17 @@ type DemoCase struct {
 	Page            string
 	CheckNotes      []DemoNote
 	Investigation   *Investigation
+	Saved           string
+	Emails          []DemoEmail
+}
+
+// DemoEmail is one email of a case, in fixed words: the time of the
+// provider's answer or "-", what it was, whom it went to and its status.
+type DemoEmail struct {
+	Time   string
+	What   string
+	To     string
+	Status string
 }
 
 // RenderDemoCase writes a case page of a public replay site. The page loads
@@ -188,7 +201,7 @@ func RenderDemoCase(w io.Writer, s DemoSite, c DemoCase) error {
 func demoCasePage(c DemoCase) casePage {
 	p := casePage{CaseView: c.View, Lead: caseLead{Source: c.CountSource, EvidenceID: c.CountEvidenceID, Note: c.CountNote},
 		Page: c.Page, Check: caseCheck{Verification: c.View.Verification, Rules: []string{}, Notes: []checkNote{}},
-		Events: []caseEvent{}, Investigation: c.Investigation, replay: true, updated: c.Updated}
+		Events: []caseEvent{}, Investigation: c.Investigation, Saved: c.Saved, Emails: c.Emails, replay: true, updated: c.Updated}
 	if p.Page == "" {
 		p.Page = pageNone
 	}

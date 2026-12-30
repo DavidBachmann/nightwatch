@@ -11,6 +11,9 @@
   --banner-rule: #4a4a52;            /* Edges on the dark banner. */
   --pulse: rgba(17, 17, 17, 0.28);   /* The one pulse of a navigation hint. */
   --panel-shadow: rgba(17, 17, 17, 0.12);
+  --outbound: #0f766e;               /* An email that left the installation: icons and labels. */
+  --outbound-tint: #eef7f5;          /* The same meaning as a background. */
+  --outbound-fresh: #d3ebe6;         /* The mark of a new outbound entry, over its tint. */
 }
 
 /* Banner: what the demo is on the left, the links out and the one action
@@ -122,8 +125,9 @@
 /* Activity: a column on the right, with its newest entry at the top. The
    head stays while the entries scroll. A shape beside each entry changes
    with its tone: a hollow dot for routine work, a dot, an amber diamond
-   for something worth following, a red square for a problem and a green
-   check for an effect that the detector verified. */
+   for something worth following, a red square for a problem, a green
+   check for an effect that the detector verified and an envelope for an
+   email that left the installation. */
 
 .shell-aside.activity { display: flex; flex-direction: column; overflow: hidden; }
 .activity-head {
@@ -167,6 +171,18 @@
 .activity-item[data-tone="problem"] .activity-source { color: var(--unexplained-text); }
 .activity-item[data-tone="success"] .activity-source { color: var(--healthy-text); }
 
+/* An email that left the installation: an envelope in place of the shape,
+   and a tint that stays after the mark of a new entry fades. The two
+   shadows carry the tint as far out as that mark reaches. */
+.activity-item[data-tone="outbound"] {
+  background: var(--outbound-tint);
+  box-shadow: calc(-1 * var(--space-3)) 0 0 var(--outbound-tint), var(--space-3) 0 0 var(--outbound-tint);
+}
+.activity-item[data-tone="outbound"]::before { display: none; }
+.activity-mark { position: absolute; left: calc(-1 * var(--space-half)); top: calc(var(--space-4) + var(--space-half)); display: flex; color: var(--outbound); }
+.activity-mark .icon { width: 14px; height: 14px; }
+.activity-item[data-tone="outbound"] .activity-source { color: var(--outbound); }
+
 /* With the player, an entry shows once the playback passes its time. A
    new entry fades in, and a tint of its tone behind it fades out over a
    few seconds. With less motion, nothing fades: the tint shows until the
@@ -176,6 +192,7 @@
 .activity-item[data-tone="follow"] { --fresh: var(--gap-tint); }
 .activity-item[data-tone="problem"] { --fresh: var(--unexplained-tint); }
 .activity-item[data-tone="success"] { --fresh: var(--healthy-tint); }
+.activity-item[data-tone="outbound"] { --fresh: var(--outbound-fresh); }
 .replay-js .activity-item[data-fresh]::after {
   content: ""; position: absolute; inset: 0 calc(-1 * var(--space-3)); z-index: -1; background: var(--fresh);
 }

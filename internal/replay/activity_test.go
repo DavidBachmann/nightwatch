@@ -62,7 +62,7 @@ func activityRun() (moments []moment, start, end time.Time) {
 func TestActivityTellsTheRun(t *testing.T) {
 	moments, start, end := activityRun()
 	entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42", "Request surge by the Acme Analytics key",
-		start, end, "resolved")
+		start, end, "resolved", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestActivityOfAFallback(t *testing.T) {
 		Batches: []Batch{{At: start, Kind: "fallback", Calls: []Call{{Tool: "match_jobs", Result: "ok", Origin: "fallback"},
 			{Tool: "match_jobs", Result: "missing", Origin: "fallback"}}}}}}
 	entries, err := activityOf([]moment{{At: start.Add(time.Second), Case: c}}, Names{App: "Booking API", Vendor: "Acme"}, "NW-42",
-		"Request surge by the Acme key", start, start.Add(time.Minute), "failed")
+		"Request surge by the Acme key", start, start.Add(time.Minute), "failed", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,7 +150,7 @@ func TestActivityKeepsToOneFinishedCase(t *testing.T) {
 	other := *moments[1].Case
 	other.CaseID = "NW-43"
 	mixed := append(slices.Clone(moments), moment{At: end, Case: &other})
-	if _, err := activityOf(mixed, names, "NW-42", "Request surge by the Acme Analytics key", start, end, "resolved"); err == nil {
+	if _, err := activityOf(mixed, names, "NW-42", "Request surge by the Acme Analytics key", start, end, "resolved", nil); err == nil {
 		t.Error("Activity took a frame of another case")
 	}
 	otherLive := *moments[0].Live
@@ -158,11 +158,11 @@ func TestActivityKeepsToOneFinishedCase(t *testing.T) {
 	lc.CaseID = "NW-41"
 	otherLive.Case = &lc
 	mixed = append([]moment{{At: start, Live: &otherLive}}, moments...)
-	if _, err := activityOf(mixed, names, "NW-42", "Request surge by the Acme Analytics key", start, end, "resolved"); err == nil {
+	if _, err := activityOf(mixed, names, "NW-42", "Request surge by the Acme Analytics key", start, end, "resolved", nil); err == nil {
 		t.Error("Activity took a live frame of another case")
 	}
 
-	entries, err := activityOf(moments, names, "NW-42", "Request surge by the Acme Analytics key", start, end, "")
+	entries, err := activityOf(moments, names, "NW-42", "Request surge by the Acme Analytics key", start, end, "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +201,7 @@ func TestActivityClosesWithTheOutcome(t *testing.T) {
 	names := Names{App: "Booking API", Vendor: "Acme Analytics"}
 	for _, ending := range []string{"reported", "needs_human", "resolved", "failed", endContainPending, endContainVerified,
 		endContainUnverified, endContainFailed, endContainRefused, ""} {
-		entries, err := activityOf(moments, names, "NW-42", "Request surge by the Acme Analytics key", start, end, ending)
+		entries, err := activityOf(moments, names, "NW-42", "Request surge by the Acme Analytics key", start, end, ending, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -276,15 +276,15 @@ func containRun(effect ContainmentEffect) (moments []moment, start, end time.Tim
 // application's answer, and the effect that Watchman counted, each at its
 // own time. The application's acceptance and Watchman's count are
 // separate entries, and the verified count has the success tone. The
-// closing line agrees with the verified effect and does not say that an
-// operator would decide.
+// closing line says what stays true after a verified end of a session,
+// and does not say that an operator would decide.
 func TestActivityTellsTheContainment(t *testing.T) {
 	refusedAt := time.Date(2026, 12, 20, 11, 25, 14, 0, time.UTC)
 	moments, start, end := containRun(ContainmentEffect{State: "verified", Refused: 1, OthersOK: 12, At: &refusedAt})
 	last := moments[len(moments)-1].Case
 	ending := outcome(last.State, last)
 	entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42", "Surge of failed sign-ins on Booking API",
-		start, end, ending)
+		start, end, ending, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,8 +296,9 @@ func TestActivityTellsTheContainment(t *testing.T) {
 		"11:24:56 Detector follow An operator approved ending Session 16.",
 		"11:25:06 Booking API routine The application accepted the instruction to end Session 16. Acceptance does not prove the effect.",
 		"11:25:14 Detector success The detector saw 1 request with Session 16 refused after the application ended it, and none succeeded. " +
-			"Requests of other sessions and keys still succeed: 12 requests.",
-		"11:26:00 Demo  " + closingTexts[endContainVerified],
+			"Requests of other sessions and keys still succeed.",
+		"11:26:00 Demo  Session 16 made one more request. The application refused it. The password still works. " +
+			"Contact the account owner and reset it. The case stays open for review.",
 	} {
 		if !slices.Contains(got, want) {
 			t.Errorf("entries lack %q:\n%s", want, strings.Join(got, "\n"))
@@ -351,7 +352,7 @@ func TestActivityClosesAfterAContainment(t *testing.T) {
 			if got := outcome(last.State, &last); got != tt.end {
 				t.Fatalf("outcome = %s, want %s", got, tt.end)
 			}
-			entries, err := activityOf(moments, names, "NW-42", "Surge of failed sign-ins on Booking API", start, end, tt.end)
+			entries, err := activityOf(moments, names, "NW-42", "Surge of failed sign-ins on Booking API", start, end, tt.end, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -377,6 +378,220 @@ func TestActivityClosesAfterAContainment(t *testing.T) {
 	}
 }
 
+// effectRun is containRun with a later frame for each effect after the
+// first, 3 seconds apart.
+func effectRun(effects ...ContainmentEffect) (moments []moment, start, end time.Time) {
+	moments, start, end = containRun(effects[0])
+	last := moments[len(moments)-1]
+	for i, e := range effects[1:] {
+		c := *last.Case
+		cont := *c.Containment
+		cont.Effect = e
+		c.Containment = &cont
+		moments = append(moments, moment{At: last.At.Add(time.Duration(i+1) * 3 * time.Second), Case: &c})
+	}
+	return moments, start, end
+}
+
+// Activity follows the count of the effect to the card's last count. A
+// verified effect that refuses more requests later gets an entry for each
+// new count, and so does a failed effect with more requests that
+// succeeded. After a verified end of a session, the closing line counts
+// the refused requests in words and says that the password still works.
+// No entry says that the attacker came back, or that every session of the
+// account failed.
+func TestActivityFollowsTheEffectCount(t *testing.T) {
+	at, later := time.Date(2026, 12, 20, 11, 25, 14, 0, time.UTC), time.Date(2026, 12, 20, 11, 25, 22, 0, time.UTC)
+	verified := func(n int64) ContainmentEffect { return ContainmentEffect{State: "verified", Refused: n, At: &at} }
+	failed := func(n int64) ContainmentEffect {
+		return ContainmentEffect{State: "failed", Refused: 1, SucceededAfter: n, At: &at}
+	}
+	const rest = " The password still works. Contact the account owner and reset it. The case stays open for review."
+	for _, tt := range []struct {
+		name    string
+		effects []ContainmentEffect
+		entries []string
+		closing string
+	}{
+		{"no effect yet", []ContainmentEffect{{State: "pending"}}, nil, closingTexts[endContainPending]},
+		{"no request", []ContainmentEffect{{State: "unverified"}},
+			[]string{"follow The detector saw no request with Session 16 after the application ended it, so it cannot verify the effect yet."},
+			closingTexts[endContainUnverified]},
+		{"one refusal", []ContainmentEffect{verified(1)},
+			[]string{"success The detector saw 1 request with Session 16 refused after the application ended it, and none succeeded."},
+			"Session 16 made one more request. The application refused it." + rest},
+		{"many at once", []ContainmentEffect{verified(4)},
+			[]string{"success The detector saw 4 requests with Session 16 refused after the application ended it, and none succeeded."},
+			"Session 16 made four more requests. The application refused all four." + rest},
+		{"one after another", []ContainmentEffect{verified(1), verified(1), verified(2), verified(4)}, []string{
+			"success The detector saw 1 request with Session 16 refused after the application ended it, and none succeeded.",
+			"success Session 16 made another request. The application refused it. 2 requests refused since the session ended.",
+			"success Session 16 made 2 more requests. The application refused them. 4 requests refused since the session ended.",
+		}, "Session 16 made four more requests. The application refused all four." + rest},
+		{"a session that keeps trying", []ContainmentEffect{verified(1), verified(2), verified(3), verified(4), verified(5), verified(6),
+			verified(7), verified(9), verified(12)}, []string{
+			"success The detector saw 1 request with Session 16 refused after the application ended it, and none succeeded.",
+			"success Session 16 made another request. The application refused it. 2 requests refused since the session ended.",
+			"success Session 16 made another request. The application refused it. 3 requests refused since the session ended.",
+			"success Session 16 made another request. The application refused it. 4 requests refused since the session ended.",
+			"success Session 16 made another request. The application refused it. 5 requests refused since the session ended.",
+			"success Session 16 made 7 more requests. The application refused them. 12 requests refused since the session ended.",
+		}, "Session 16 made 12 more requests. The application refused all 12." + rest},
+		{"unverified, then verified", []ContainmentEffect{{State: "unverified"}, {State: "verified", Refused: 2, At: &later}}, []string{
+			"follow The detector saw no request with Session 16 after the application ended it, so it cannot verify the effect yet.",
+			"success The detector saw 2 requests with Session 16 refused after the application ended it, and none succeeded.",
+		}, "Session 16 made two more requests. The application refused both." + rest},
+		{"verified, then failed", []ContainmentEffect{verified(1), failed(1), failed(3)}, []string{
+			"success The detector saw 1 request with Session 16 refused after the application ended it, and none succeeded.",
+			"problem The detector saw 1 request with Session 16 still succeed after the instruction to end the session.",
+			"problem Session 16 made 2 more requests, and they succeeded. 3 requests succeeded since the session ended.",
+		}, closingTexts[endContainFailed]},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			moments, start, end := effectRun(tt.effects...)
+			last := moments[len(moments)-1].Case
+			entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42",
+				"Surge of failed sign-ins on Booking API", start, end, outcome(last.State, last), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var effects []string
+			for _, e := range slices.Backward(entries) {
+				if strings.HasPrefix(e.Text, "The detector saw") || strings.Contains(e.Text, "since the session ended") {
+					effects = append(effects, e.Tone+" "+e.Text)
+				}
+				if strings.Contains(e.Text, "attacker") || strings.Contains(e.Text, "every session") {
+					t.Errorf("entry %q says more than the counts show", e.Text)
+				}
+			}
+			if !slices.Equal(effects, tt.entries) {
+				t.Errorf("effect entries:\n%s\nwant:\n%s", strings.Join(effects, "\n"), strings.Join(tt.entries, "\n"))
+			}
+			if entries[0].Text != tt.closing || !entries[0].At.Equal(end) {
+				t.Errorf("closing = %s %q, want %q at the end", entries[0].At.Format("15:04:05"), entries[0].Text, tt.closing)
+			}
+		})
+	}
+}
+
+// A revoke follows its count too, in the words of a key, and closes with
+// the line of its verified end: a password belongs to a session's
+// account, not to a key.
+func TestActivityFollowsTheCountOfARevoke(t *testing.T) {
+	at := time.Date(2026, 12, 20, 11, 25, 14, 0, time.UTC)
+	moments, start, end := effectRun(ContainmentEffect{State: "verified", Refused: 1, At: &at},
+		ContainmentEffect{State: "verified", Refused: 3, At: &at})
+	for i, m := range moments {
+		c := *m.Case
+		cont := *c.Containment
+		cont.Action, cont.SessionRef, cont.AccountRef = "revoke_credential", "", ""
+		c.Containment = &cont
+		moments[i].Case = &c
+	}
+	entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42",
+		"Request surge by the Acme Analytics key", start, end, endContainVerified, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "2 more requests came with the Acme Analytics key. The application refused them. 3 requests refused since the revoke."
+	if !slices.ContainsFunc(entries, func(e watchman.DemoEntry) bool { return e.Text == want && e.Tone == watchman.ActivitySuccess }) {
+		t.Errorf("entries lack %q", want)
+	}
+	if entries[0].Text != closingTexts[endContainVerified] {
+		t.Errorf("closing = %q, want the line of a verified containment", entries[0].Text)
+	}
+}
+
+// Each email of the case that the email provider answered within the run
+// gets an entry at the time of the answer: an accepted one in the
+// outbound tone, a failed one as a problem. The first page's own email
+// entry replaces the notifier's routine line. An email without
+// an answer, or with an answer after the run, gets no entry.
+func TestActivityTellsTheEmails(t *testing.T) {
+	moments, start, end := activityRun()
+	at := func(s int) *time.Time {
+		t := start.Add(time.Duration(s) * time.Second)
+		return &t
+	}
+	email := func(kind string, update int, status string, answered *time.Time) Delivery {
+		d := Delivery{Kind: kind, UpdateNo: update, Status: status, Holds: []string{}, At: answered}
+		d.Label, d.Recipient, d.StatusText = deliveryLabel(kind, update, "critical"), recipientText, deliveryStatusText(d)
+		return d
+	}
+	deliveries := []Delivery{email("page", 1, "accepted", at(18)), email("page", 2, "failed", at(40)), email("page", 3, "pending", nil),
+		email("export", 4, "accepted", at(65)), email("page", 5, "accepted", at(80))}
+	entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42", "Request surge by the Acme Analytics key",
+		start, end, "resolved", deliveries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range slices.Backward(entries) {
+		if e.Source == sourceNotifier {
+			got = append(got, fmt.Sprintf("%s %s %s", e.At.Format("15:04:05"), e.Tone, e.Text))
+		}
+	}
+	want := []string{
+		"07:00:18 outbound Critical alert emailed to the on-call address. The email provider accepted it.",
+		"07:00:40 problem The email of update 2 failed. No person got it.",
+		"07:01:05 outbound Case file emailed to the on-call address. The email provider accepted it.",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("notifier entries:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Text, "delivered") || strings.Contains(e.Text, "@") {
+			t.Errorf("entry %q claims arrival or names an address", e.Text)
+		}
+	}
+	if text, tone := deliveryText(email("page", 1, "failed", at(18))); text != "The alert email failed. No person got it." ||
+		tone != watchman.ActivityProblem {
+		t.Errorf("a failed first page = %q, %s", text, tone)
+	}
+}
+
+// The entry of the checked findings says how long the detector took from
+// the case's opening to its check of a verified answer, from the case's
+// own times. Without a verified check, it says no time.
+func TestActivityTellsTheTimeToCheckedFindings(t *testing.T) {
+	for _, tt := range []struct {
+		verification, want string
+	}{
+		{"verified", "Assessment: possible account takeover. The detector independently verified the findings 14 s after detection."},
+		{"rejected", "Assessment: possible account takeover. The detector independently verified the findings."},
+	} {
+		moments, start, end := activityRun()
+		checked := start.Add(19 * time.Second)
+		moments = append(moments, moment{At: start.Add(21 * time.Second), Live: &Live{Case: &LiveCase{CaseID: "NW-42", State: "needs_human",
+			OpenedAt: start.Add(5 * time.Second), Investigator: LiveInvestigator{State: "done", Verification: tt.verification, Since: &checked}}}})
+		slices.SortStableFunc(moments, func(a, b moment) int { return a.At.Compare(b.At) })
+		entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42", "Request surge by the Acme Analytics key",
+			start, end, "resolved", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.ContainsFunc(entries, func(e watchman.DemoEntry) bool { return e.Text == tt.want }) {
+			t.Errorf("%s: entries lack %q", tt.verification, tt.want)
+		}
+	}
+}
+
+func TestEndingWords(t *testing.T) {
+	for d, want := range map[time.Duration]string{21834 * time.Millisecond: "22 s", 59600 * time.Millisecond: "1 min",
+		65 * time.Second: "1 min 5 s", 3 * time.Minute: "3 min", 0: "0 s"} {
+		if got := elapsed(d); got != want {
+			t.Errorf("elapsed(%s) = %q, want %q", d, got, want)
+		}
+	}
+	const rest = "The password still works. Contact the account owner and reset it. The case stays open for review."
+	for n, want := range map[int64]string{0: rest, 3: "Session 2 made three more requests. The application refused all three. " + rest,
+		12: "Session 2 made 12 more requests. The application refused all 12. " + rest} {
+		if got := stillTrue("Session 2", n); got != want {
+			t.Errorf("stillTrue(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
 // The Activity stays within its budget, which every page of a site
 // repeats.
 func TestActivityStaysInItsBudget(t *testing.T) {
@@ -388,7 +603,7 @@ func TestActivityStaysInItsBudget(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			lowerLimits(t, change)
-			_, err := activityOf(moments, names, "NW-42", "Request surge by the Acme Analytics key", start, end, "resolved")
+			_, err := activityOf(moments, names, "NW-42", "Request surge by the Acme Analytics key", start, end, "resolved", nil)
 			if err == nil || !strings.HasPrefix(err.Error(), "activity: the run tells more than") {
 				t.Errorf("activity over its budget = %v", err)
 			}

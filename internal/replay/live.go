@@ -200,6 +200,9 @@ func (c *conv) steps(f string, steps []watchman.LiveStep, lc *LiveCase) []Step {
 
 func stepText(s Step, lc *LiveCase) (text, short string) {
 	if s.Name == "resolution" && s.State == "pending" && approved(lc.Containment) {
+		if lc.Containment.Action == "invalidate_session" {
+			return sessionOpenText, "open"
+		}
 		return "Open. The case stays open for review after the approved containment.", "open"
 	}
 	if s.State == "pending" && s.Name != "surge" {

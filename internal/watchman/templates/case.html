@@ -38,7 +38,8 @@
 {{end}}{{else}}<li>{{icon "feed"}}<span class="data">{{.IntegrationRef}}</span></li>
 <li>{{icon "key"}}<span class="data">{{.CredentialRef}}</span></li>
 {{end}}{{end}}<li><span class="meta-key">First seen</span> <span class="data">{{shortTime .FirstSeen}}</span></li>
-</ul>
+{{with .Saved}}<li id="case-saved"><span class="meta-key">Detection to checked findings</span> <span class="data">{{.}}</span></li>
+{{end}}</ul>
 </header>
 {{with .Done}}<p id="case-message" class="flash" role="status" data-outcome="done">{{icon "check"}}<span>{{.}}</span></p>
 {{end}}{{with .Problem}}<p id="case-message" class="flash problem" role="alert" data-outcome="problem">{{icon "alert"}}<span>{{.}}</span></p>
@@ -68,7 +69,19 @@
 <div id="fact-resolved" class="fact"{{if not .Resolved}} hidden{{end}}><dt>Resolved</dt><dd>{{with .Resolved}}<span class="data">{{stamp .At}}</span> by {{.By}}: {{.Reason}}{{end}}</dd></div>
 </dl>
 </section>
-
+{{with .Emails}}
+<section id="emails" class="block" aria-labelledby="emails-title">
+<h2 id="emails-title">What reached people</h2>
+<div class="table-wrap">
+<table class="grid-table">
+<thead><tr><th scope="col">Time</th><th scope="col">Email</th><th scope="col">To</th><th scope="col">Status</th></tr></thead>
+<tbody>
+{{range .}}<tr><td class="data">{{.Time}}</td><td>{{.What}}</td><td>{{.To}}</td><td>{{.Status}}</td></tr>
+{{end}}</tbody>
+</table>
+</div>
+</section>
+{{end}}
 <section class="block" aria-labelledby="check-title">
 <h2 id="check-title">The detector's check</h2>
 {{with .Check}}<div id="check-body">

@@ -55,7 +55,8 @@
 {{end}}{{end}}
 
 {{define "demo-activity-item"}}<li class="activity-item" data-tone="{{with .Tone}}{{.}}{{else}}plain{{end}}"{{with .Kind}} data-kind="{{.}}"{{end}}{{with .Visitor}} data-visitor="{{.}}"{{end}}>
-<p class="activity-meta"><time class="activity-time data" datetime="{{iso .At}}">{{clock .At}}</time><span class="activity-source">{{.Source}}</span>{{if eq .Kind "required"}}<span class="activity-kind">Required check</span>{{else if eq .Kind "chosen"}}<span class="activity-kind">Chosen</span>{{end}}</p>
+{{if eq .Tone "outbound"}}<span class="activity-mark">{{demoIcon "mail"}}</span>
+{{end}}<p class="activity-meta"><time class="activity-time data" datetime="{{iso .At}}">{{clock .At}}</time><span class="activity-source">{{.Source}}</span>{{if eq .Kind "required"}}<span class="activity-kind">Required check</span>{{else if eq .Kind "chosen"}}<span class="activity-kind">Chosen</span>{{end}}</p>
 <p class="activity-text">{{template "demo-runs" .Runs}}</p>
 {{with .Links}}<p class="activity-links">{{range .}}{{template "demo-link" .}}{{end}}</p>
 {{end}}</li>
@@ -101,5 +102,6 @@
 <symbol id="d-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
 <symbol id="d-panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15"/><path d="M14.5 4.5v15"/></symbol>
 <symbol id="d-replay" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4h4"/><path d="m10.5 9.5 4 2.5-4 2.5z"/></symbol>
+<symbol id="d-mail" viewBox="0 0 24 24"><rect x="3.5" y="5.5" width="17" height="13"/><path d="m3.5 6.5 8.5 6.5 8.5-6.5"/></symbol>
 </svg>
 {{end}}

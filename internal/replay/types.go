@@ -454,7 +454,8 @@ type Beat struct {
 
 // Containment is the containment card of a case. The replay is read-only,
 // so CanApprove and CanCancel are always false. SessionRef and AccountRef
-// are replay-local names, and Operation is allowlisted.
+// are replay-local names, and Operation is allowlisted. Reversal is the
+// fixed text of the action's kind.
 type Containment struct {
 	State        string            `json:"state"`
 	Action       string            `json:"action"`
@@ -467,6 +468,7 @@ type Containment struct {
 	Affects      string            `json:"affects"`
 	OthersLabel  string            `json:"others_label"`
 	OtherKeys    string            `json:"other_keys"`
+	Reversal     string            `json:"reversal"`
 	ApproveText  string            `json:"approve_text"`
 	Note         string            `json:"note"`
 	ProposedBy   string            `json:"proposed_by"`
@@ -610,6 +612,22 @@ type Case struct {
 	RuleComparison   *RuleComparison `json:"rule_comparison"`
 	Baseline         *CaseBaseline   `json:"baseline"`
 	Containment      *Containment    `json:"containment"`
+	Deliveries       []Delivery      `json:"deliveries"`
+}
+
+// Delivery is one email of the case: a page or the case file. Kind,
+// Status and Holds are Watchman's values. At is the time when the email
+// provider answered, or nil while no answer came. Label, Recipient and
+// StatusText are fixed words. No address, provider or message text shows.
+type Delivery struct {
+	Kind       string     `json:"kind"`
+	UpdateNo   int        `json:"update_no"`
+	Status     string     `json:"status"`
+	Holds      []string   `json:"holds"`
+	At         *time.Time `json:"at,omitempty"`
+	Label      string     `json:"label"`
+	Recipient  string     `json:"recipient"`
+	StatusText string     `json:"status_text"`
 }
 
 // Technique is a MITRE ATT&CK technique that the rule which opened the

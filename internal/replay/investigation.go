@@ -206,6 +206,13 @@ func (c *conv) containment(f string, v *watchman.ContainmentView) *Containment {
 	}
 	c.fixed(f+".approve_text", v.ApproveText, approveTexts)
 	o.ActionText, o.ApproveText, o.ProposedText = actionText(o.Action, c.s.Names), approveText(o.Action), proposedText(o.ProposedBy)
+	// A revoke's reversal comes from Watchman's config, so the card shows
+	// the fixed line of the action's kind. A public frame read back must
+	// hold exactly that line.
+	o.Reversal = containKinds[o.Action].reversal
+	if c.s.local && v.Reversal != o.Reversal {
+		c.fail(f+".reversal", "not the fixed reversal of the action")
+	}
 	e, p := v.Effect, f+".effect"
 	o.Effect = ContainmentEffect{State: c.oneOf(p+".state", e.State, effectStates), Refused: c.count(p+".refused", e.Refused),
 		SucceededAfter: c.count(p+".succeeded_after", e.SucceededAfter), OthersOK: c.count(p+".others_ok", e.OthersOK),

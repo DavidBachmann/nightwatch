@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
@@ -85,6 +86,20 @@ type activity struct {
 	opened, traffic, acknowledged, started, sessions, pattern, handoff, tree bool
 	calls, branches, told                                                    map[string]bool
 	topics                                                                   map[string]string
+	// checkSpan is the span from detection to the detector's check of a
+	// verified answer, when the frames show both times.
+	checkSpan time.Duration
+	checked   bool
+	// emailed marks a run whose first page has its own email entry.
+	emailed bool
+	// base is the count of the effect entry of each effect state, counted
+	// the last count of that state that a frame showed, and grew each later
+	// count, at the frame that first showed it.
+	base, counted map[string]int64
+	grew          []growth
+	// contain and liveContain are the containments of the last case frame
+	// and of the last live frame. The case page shows the first.
+	contain, liveContain *Containment
 	// size is the bytes of the entries so far, and full is set once the
 	// entries pass the Activity's budget.
 	size int
@@ -94,19 +109,46 @@ type activity struct {
 // activityOf returns the Activity entries of a run, newest first. title is
 // the case's public title, and start and end bound the run. ending is how
 // a finished run ended, as outcome names it, and empty for an incomplete
-// run; it picks the closing entry. It refuses a moment of another case, so
-// the entries of two cases never mix, and an Activity over its budget,
+// run; it picks the closing entry. deliveries are the emails of the final
+// case view; each one that the email provider answered within the run gets
+// an entry at the time of the answer. It refuses a moment of another case,
+// so the entries of two cases never mix, and an Activity over its budget,
 // which every page of the site would repeat.
-func activityOf(moments []moment, names Names, caseID, title string, start, end time.Time, ending string) ([]watchman.DemoEntry, error) {
+func activityOf(moments []moment, names Names, caseID, title string, start, end time.Time, ending string,
+	deliveries []Delivery) ([]watchman.DemoEntry, error) {
 	a := &activity{app: names.App, vendor: names.Vendor, caseID: caseID, title: title, start: start, end: end, calls: map[string]bool{},
-		branches: map[string]bool{}, told: map[string]bool{}, topics: map[string]string{}}
+		branches: map[string]bool{}, told: map[string]bool{}, topics: map[string]string{}, base: map[string]int64{}, counted: map[string]int64{}}
+	a.checkSpan, _, a.checked = detectionToCheck(moments)
+	var emails []Delivery
+	for _, d := range deliveries {
+		if d.At != nil && !d.At.After(end) {
+			emails = append(emails, d)
+			a.emailed = a.emailed || d.Kind == string(cases.KindPage) && d.UpdateNo == 1
+		}
+	}
 	for _, m := range moments {
 		if (m.Live != nil && m.Live.Case != nil && m.Live.Case.CaseID != caseID) || (m.Case != nil && m.Case.CaseID != caseID) {
 			return nil, errors.New("activity: a frame shows another case")
 		}
 		a.moment(m)
 	}
-	if text, ok := closingTexts[ending]; ok {
+	a.tellGrowth()
+	for _, d := range emails {
+		text, tone := deliveryText(d)
+		a.add(*d.At, *d.At, sourceNotifier, "", tone, text)
+	}
+	text, ok := closingTexts[ending]
+	c := a.contain
+	if c == nil {
+		c = a.liveContain
+	}
+	// After a verified end of a session, the run closes with what stays
+	// true: the session's refused requests, and a password that still
+	// works.
+	if ending == endContainVerified && c != nil && c.Action == "invalidate_session" {
+		text = stillTrue(a.containTarget(c), c.Effect.Refused)
+	}
+	if ok {
 		a.add(end, end, sourceDemo, "", "", text)
 	} else {
 		a.add(end, end, sourceDemo, "", watchman.ActivityFollow, incompleteText)
@@ -119,6 +161,32 @@ func activityOf(moments []moment, names Names, caseID, title string, start, end 
 	// turn around too, so the last step of that moment comes first.
 	slices.Reverse(a.entries)
 	return a.entries, nil
+}
+
+// detectionToCheck returns the span from the case's opening to the
+// detector's check of the investigator's answer, and the time of that
+// check, from the case's own times on the live frames. It counts only a
+// check that verified the answer, and reports false when no frame shows
+// both times.
+func detectionToCheck(moments []moment) (span time.Duration, checked time.Time, ok bool) {
+	var opened time.Time
+	for _, m := range moments {
+		if m.Live == nil || m.Live.Case == nil {
+			continue
+		}
+		lc := m.Live.Case
+		if opened.IsZero() {
+			opened = lc.OpenedAt
+		}
+		if i := lc.Investigator; i.State == "done" && i.Verification == "verified" && i.Since != nil {
+			checked = *i.Since
+			break
+		}
+	}
+	if opened.IsZero() || checked.IsZero() || checked.Before(opened) {
+		return 0, time.Time{}, false
+	}
+	return checked.Sub(opened), checked, true
 }
 
 // add appends an entry at the time at, which must not be later than the
@@ -191,6 +259,11 @@ func (a *activity) moment(m moment) {
 		a.investigation(inv, lc, m.At)
 	}
 	if cont != nil {
+		if m.Case != nil {
+			a.contain = cont
+		} else {
+			a.liveContain = cont
+		}
 		a.containment(cont, m.At)
 	}
 	// The live view and the case page show the same case, so a state that
@@ -247,11 +320,35 @@ func (a *activity) pageEntry(page string, lc *LiveCase, inv *Investigation, at t
 		a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, "The detector released the first page to the notifier.")
 	case "not_sent":
 		a.add(at, at, sourceWatchman, "", watchman.ActivityRoutine, "The detector dropped the first page: its check found no reason to page.")
+	}
+	// A first page that went by email has its own entry at the provider's
+	// answer.
+	if a.emailed {
+		return
+	}
+	switch page {
 	case "accepted":
 		a.add(at, at, sourceNotifier, "", watchman.ActivityRoutine, "The notifier's provider accepted the page.")
 	case "failed":
 		a.add(at, at, sourceNotifier, "", watchman.ActivityProblem, "The page failed. No person got it.")
 	}
+}
+
+// deliveryText tells an email of the case at the time when the email
+// provider answered. Acceptance by the provider is not arrival in an
+// inbox, so the words stop at accepted.
+func deliveryText(d Delivery) (text, tone string) {
+	if d.Status == string(cases.DeliveryAccepted) {
+		return d.Label + " emailed to " + lowerFirst(d.Recipient) + ". The email provider accepted it.", watchman.ActivityOutbound
+	}
+	what := "The alert email"
+	switch {
+	case d.Kind == string(cases.KindExport):
+		what = "The case file email"
+	case d.UpdateNo > 1:
+		what = fmt.Sprintf("The email of update %d", d.UpdateNo)
+	}
+	return what + " failed. No person got it.", watchman.ActivityProblem
 }
 
 func (a *activity) stateEntry(state string, m moment) {
@@ -273,8 +370,8 @@ func (a *activity) stateEntry(state string, m moment) {
 
 // containment tells an approved containment in three steps: the approval,
 // the application's answer, and the effect that Watchman counts on the
-// feed. Acceptance by the application does not prove the effect, so the
-// two are separate entries.
+// feed, with each later count of the effect. Acceptance by the
+// application does not prove the effect, so the two are separate entries.
 func (a *activity) containment(c *Containment, at time.Time) {
 	if !approved(c) {
 		return
@@ -326,10 +423,18 @@ func (a *activity) containment(c *Containment, at time.Time) {
 		a.add(answered, at, a.app, "", tone, text)
 	}
 	e := c.Effect
-	if c.State != "done" || e.State == "pending" || a.told["effect "+e.State] {
+	if c.State != "done" || e.State == "pending" {
+		return
+	}
+	if a.told["effect "+e.State] {
+		if n := effectCount(e); n > a.counted[e.State] {
+			a.counted[e.State] = n
+			a.grew = append(a.grew, growth{at: at, c: c, target: target})
+		}
 		return
 	}
 	a.told["effect "+e.State] = true
+	a.base[e.State], a.counted[e.State] = effectCount(e), effectCount(e)
 	var text, tone string
 	switch e.State {
 	case "verified":
@@ -342,10 +447,74 @@ func (a *activity) containment(c *Containment, at time.Time) {
 		text, tone = fmt.Sprintf("The detector saw no request with %s after %s, so it cannot verify the effect yet.", target, w.since),
 			watchman.ActivityFollow
 	}
+	// The card shows the count of other requests. It grows with ordinary
+	// traffic, so Activity names no number that the card would contradict.
 	if e.OthersOK > 0 {
-		text += fmt.Sprintf(" Requests of %s still succeed: %s.", strings.ToLower(w.others), countOf(e.OthersOK, "request"))
+		text += fmt.Sprintf(" Requests of %s still succeed.", strings.ToLower(w.others))
 	}
 	a.add(when(e.At, stepTime("check")), at, sourceWatchman, "", tone, text)
+}
+
+// growth is a later count of an effect that Activity told, at the frame
+// that first showed it.
+type growth struct {
+	at     time.Time
+	c      *Containment
+	target string
+}
+
+// effectCount is the count that an effect's state tells: the refused
+// requests of a verified effect, and the ones that succeeded after a failed
+// one.
+func effectCount(e ContainmentEffect) int64 {
+	if e.State == "failed" {
+		return e.SucceededAfter
+	}
+	return e.Refused
+}
+
+// maxGrowth bounds the later counts that Activity tells for each state of
+// an effect, so a session that keeps trying cannot push the Activity past
+// its budget.
+const maxGrowth = 5
+
+// tellGrowth tells each later count of an effect: more requests refused
+// while the effect stays verified, or more that succeeded after it failed.
+// Past maxGrowth counts of one state, it tells the first ones and the
+// last, so the last count of the Activity is still the card's.
+func (a *activity) tellGrowth() {
+	for _, state := range []string{"verified", "failed"} {
+		var told []growth
+		for _, g := range a.grew {
+			if g.c.Effect.State == state {
+				told = append(told, g)
+			}
+		}
+		if len(told) > maxGrowth {
+			told = append(told[:maxGrowth-1], told[len(told)-1])
+		}
+		before := a.base[state]
+		for _, g := range told {
+			w, count := containKinds[g.c.Action], effectCount(g.c.Effect)
+			n, more := count-before, moreRequests(g.c.Action, g.target, count-before)
+			before = count
+			if state == "failed" {
+				they := "they"
+				if n == 1 {
+					they = "it"
+				}
+				a.add(g.at, g.at, sourceWatchman, "", watchman.ActivityProblem, fmt.Sprintf("%s, and %s succeeded. %s succeeded since %s.",
+					more, they, countOf(count, "request"), w.ended))
+				continue
+			}
+			them := "them"
+			if n == 1 {
+				them = "it"
+			}
+			a.add(g.at, g.at, sourceWatchman, "", watchman.ActivitySuccess, fmt.Sprintf("%s. The application refused %s. %s refused since %s.",
+				more, them, countOf(count, "request"), w.ended))
+		}
+	}
 }
 
 // containTarget names what an action acts on: the session by its
@@ -472,7 +641,10 @@ func (a *activity) investigation(inv *Investigation, lc *LiveCase, at time.Time)
 			tone = watchman.ActivityFollow
 		}
 		text := "Assessment: " + lowerFirst(h.AssessmentLabel) + "."
-		if h.Checked != "" {
+		switch {
+		case a.checked && slices.Contains(verifiedChecks, h.Checked):
+			text += " " + strings.TrimSuffix(h.Checked, ".") + " " + elapsed(a.checkSpan) + " after detection."
+		case h.Checked != "":
 			text += " " + h.Checked
 		}
 		a.add(at, at, sourceWatchman, "", tone, text, a.sectionLink("Investigation", "investigation-block"))
