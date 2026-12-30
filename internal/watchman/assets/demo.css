@@ -207,6 +207,27 @@
    private, so their columns go. */
 .evidence .proj { display: none; }
 
+/* Check the investigator's work: the evidence behind a sign-in report in
+   tables. The long column heads wrap, so a table fits the narrow page area
+   beside the Activity column. A followed session and a session that used
+   an operation new for its account stand out. */
+.work-lede { margin: 0; color: var(--text-muted); }
+.work-line { margin: 0 0 var(--space-3); }
+.work-table thead th { white-space: normal; vertical-align: bottom; }
+.work-table tbody > tr > * { white-space: nowrap; }
+.work-table tbody th { font-weight: 400; }
+.work-table tr[data-followed="Yes"] > th { font-weight: 600; }
+.work-table tr[data-new="Yes"] { background: var(--unexplained-tint); }
+.work-ops thead th { width: 15%; }
+.work-ops thead th:first-child { width: 40%; }
+.work-session { margin-top: var(--space-5); }
+.work-session .tree-review { margin-left: var(--space-2); }
+.work-checked { padding-left: var(--space-5); list-style: disc; }
+.work-checked li { margin-bottom: var(--space-2); }
+.work-limit { margin: var(--space-3) 0 0; font-size: var(--type-md); color: var(--text-muted); }
+.work-after-steps { margin: 0 0 var(--space-3); padding-left: var(--space-5); list-style: decimal; }
+.work-after-steps li { margin-bottom: var(--space-2); }
+
 /* A hidden column keeps a rail with the button and its name. */
 @media (min-width: 1101px) {
   .shell-aside.activity[data-panel="closed"] { width: var(--rail); }

@@ -298,6 +298,22 @@
     v.unknowns.forEach(function (t) { item("Unknown.", t); });
   }
 
+  // drawAfter keeps "What happened after" in step with the containment
+  // card, from the card's own texts, as the template words it. Only a case
+  // page of a public replay has it.
+  function drawAfter(c) {
+    var box = byId("work-after");
+    if (!box || !changed("after", c)) return;
+    box.hidden = !c;
+    if (!c) return;
+    var target = c.action === "invalidate_session" ? c.session_ref : c.action === "reset_account" ? c.account_ref : "";
+    setText(byId("work-after-action"), c.proposed_text + ": " + c.action_text + (target ? " (" + target + ")" : "") + ".");
+    var list = byId("work-after-steps"), texts = (c.steps || []).map(function (s) { return s.text; });
+    if (!texts.length) texts = [c.status_text || "No operator has approved it yet."];
+    clear(list);
+    texts.forEach(function (t) { list.appendChild(make("li", null, t)); });
+  }
+
   function draw(v) {
     drawState(v);
     place(byId("count-grid"), v.counts, function (c) { return c.id; }, countNode, updateCount);
@@ -317,6 +333,7 @@
     var story = byId("sign-in-story"), shown = byId("report") || story && story.getAttribute("data-report") !== "none";
     byId("report-ready").hidden = !(v.has_report && !shown);
     nwContainment.render(v.containment, null);
+    drawAfter(v.containment);
     var inv = byId("investigation");
     if (inv && v.investigation) {
       nwInvestigation.render(inv, v.investigation, "", v.updated_at, true);

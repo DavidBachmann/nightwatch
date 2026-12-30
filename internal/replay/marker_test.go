@@ -170,7 +170,8 @@ func TestPrivateFieldsNeverReachPublicFrames(t *testing.T) {
 		"watchman.InvestigationPage.Sprite", "watchman.ContainmentView.ApprovedBy", "watchman.CaseLive.Rationale",
 		"watchman.caseEvent.Text", "watchman.LiveStep.Short", "investigator.Usage.Model", "watchman.InvestigationSessions.Sprite",
 		"watchman.InvestigationSessions.By", "watchman.InvestigationSessions.Chosen", "watchman.SessionMark.Label",
-		"watchman.SignInTree.Title", "watchman.FollowUpStep.Heading"} {
+		"watchman.SignInTree.Title", "watchman.FollowUpStep.Heading", "watchman.SignInReview.Source",
+		"watchman.SignInOperationView.OperationRef"} {
 		if !held[key] {
 			t.Errorf("the fixture holds no marker in %s", key)
 		}

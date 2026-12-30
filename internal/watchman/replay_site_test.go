@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -188,6 +189,12 @@ func TestReplaySiteOfAVendorRun(t *testing.T) {
 			t.Errorf("the case page holds %q", bad)
 		}
 	}
+	// A vendor case has no sign-in report, so no page checks one.
+	for p, b := range rs.files {
+		if bytes.Contains(b, []byte(`id="work"`)) {
+			t.Errorf("%s shows a check of the investigator's work", p)
+		}
+	}
 	live := string(rs.files["/live"])
 	if !strings.Contains(live, `<script src="/assets/replay.`) || strings.Contains(live, `src="/live.js"`) {
 		t.Error("the live page does not load the hashed player and live script")
@@ -239,6 +246,21 @@ func TestReplaySiteOfASignInRun(t *testing.T) {
 	}
 	if strings.Contains(casePage, watchman.SignInLoginOp) {
 		t.Error("the case page names the sign-in route")
+	}
+	// The check of the investigator's work lists every session of the
+	// list by the names of the marks, and says what the detector found.
+	if n := strings.Count(casePage, `<tr data-session="Session `); n != 16 {
+		t.Errorf("the check of the investigator's work lists %d sessions, want 16", n)
+	}
+	work := html.UnescapeString(casePage)
+	for _, want := range []string{"<h2 id=\"work-title\">Check the investigator's work</h2>",
+		"16 sessions started in the case window. 1 had used an operation new for its account. The investigator followed 3.",
+		`<tr data-session="Session 16" data-new="Yes" data-followed="Yes">`, `<tr data-session="Session 1" data-new="No" data-followed="No">`,
+		"Session 16 used GET /v1/customers/export, an operation that Account 6 had never used. The app returned 847 distinct records through it.",
+		"The detector checked the report against this evidence and verified it.", `<div id="work-after" class="work-after" hidden>`} {
+		if !strings.Contains(work, want) {
+			t.Errorf("the check of the investigator's work lacks %q", want)
+		}
 	}
 	references := regexp.MustCompile(`sess-[0-9a-f]{16}|acct-[0-9]{4}`)
 	for p, b := range rs.files {

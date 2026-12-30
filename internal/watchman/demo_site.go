@@ -159,8 +159,9 @@ type DemoNote struct {
 // holds only approved fields. Counts and their source, Page and CheckNotes
 // come from the case frame of that moment, and Investigation from the same
 // frame. Updated is Watchman's time of that moment. Saved is the span from
-// detection to the checked findings, such as "22 s", or empty, and Emails
-// are the emails of the case.
+// detection to the checked findings, such as "22 s", or empty, Emails are
+// the emails of the case, and Work is the evidence behind a sign-in
+// report, or nil.
 type DemoCase struct {
 	View            CaseView
 	Updated         time.Time
@@ -173,6 +174,61 @@ type DemoCase struct {
 	Investigation   *Investigation
 	Saved           string
 	Emails          []DemoEmail
+	Work            *DemoWork
+}
+
+// DemoWork lets a visitor check the investigator's work on a sign-in case
+// from the evidence: the sessions that it could choose from, what each
+// followed session did, and what the detector checked. Every text is a
+// fixed sentence of the replay, filled with public values. What happened
+// after comes from the containment card.
+type DemoWork struct {
+	Started  string
+	Notes    []string
+	Evidence []string
+	Listed   []DemoListed
+	Followed []DemoWorkSession
+	Checked  []DemoWorkLine
+	Limit    string
+}
+
+// DemoListed is one session of the session list, in the words of the
+// table.
+type DemoListed struct {
+	Session  string
+	Account  string
+	Started  string
+	Earlier  string
+	Requests string
+	New      string
+	Followed string
+}
+
+// DemoWorkSession is one followed session: a sentence about it, its
+// evidence and its operations. Review marks the session to review.
+type DemoWorkSession struct {
+	Session    string
+	Text       string
+	Review     bool
+	Evidence   []string
+	Operations []DemoWorkOperation
+}
+
+// DemoWorkOperation is one operation of a followed session, in the words
+// of the table.
+type DemoWorkOperation struct {
+	Operation string
+	Requests  string
+	Rows      string
+	Distinct  string
+	New       string
+}
+
+// DemoWorkLine is one sentence of the detector's check, with the evidence
+// that it cites.
+type DemoWorkLine struct {
+	Text     string
+	Evidence []string
 }
 
 // DemoEmail is one email of a case, in fixed words: the time of the
@@ -202,7 +258,7 @@ func RenderDemoCase(w io.Writer, s DemoSite, c DemoCase) error {
 func demoCasePage(c DemoCase) casePage {
 	p := casePage{CaseView: c.View, Lead: caseLead{Source: c.CountSource, EvidenceID: c.CountEvidenceID, Note: c.CountNote},
 		Page: c.Page, Check: caseCheck{Verification: c.View.Verification, Rules: []string{}, Notes: []checkNote{}},
-		Events: []caseEvent{}, Investigation: c.Investigation, Saved: c.Saved, Emails: c.Emails, replay: true, updated: c.Updated}
+		Events: []caseEvent{}, Investigation: c.Investigation, Saved: c.Saved, Emails: c.Emails, Work: c.Work, replay: true, updated: c.Updated}
 	if p.Page == "" {
 		p.Page = pageNone
 	}

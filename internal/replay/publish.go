@@ -523,6 +523,8 @@ func (p *publisher) number(items []item) {
 	for _, it := range items {
 		var inv *watchman.Investigation
 		switch {
+		case it.view != nil:
+			p.nameListed(it.view)
 		case it.live != nil && it.live.Case != nil:
 			inv = it.live.Case.Investigation
 		case it.frame != nil:

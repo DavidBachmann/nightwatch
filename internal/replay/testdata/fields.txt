@@ -1,4 +1,6 @@
-# The fields of Watchman's operator views, as the replay classifies them.
+# The fields of Watchman's operator views, as the replay classifies them,
+# and the fields that the replay reads of a strict projection, which its
+# own types name (replay.startedStrict and replay.startedEntry).
 # One field per line: the field, public or private, and a text, with tabs
 # between them. A public field is one that a converter reads after it
 # checks the value: it copies the value, or it maps a session or an
@@ -16,6 +18,18 @@ investigator.Usage.Model	private	inside CaseView.Jobs, which stays private
 investigator.Usage.ModelCalls	private	inside CaseView.Jobs, which stays private
 investigator.Usage.OutputTokens	private	inside CaseView.Jobs, which stays private
 investigator.Usage.ToolCalls	private	inside CaseView.Jobs, which stays private
+replay.startedEntry.AccountRef	public	acct-0016
+replay.startedEntry.EarlierSessions	public	
+replay.startedEntry.NewOperationSoFar	public	yes
+replay.startedEntry.RequestsSoFar	public	4
+replay.startedEntry.SessionRef	public	sess-0000000000000010
+replay.startedEntry.StartedAt	public	
+replay.startedStrict.Entries	public	
+replay.startedStrict.Filter	public	all
+replay.startedStrict.Listed	public	
+replay.startedStrict.NewOperationSessions	public	
+replay.startedStrict.NewOperationUnknownSessions	public	0
+replay.startedStrict.Sessions	public	
 report.Action.Evidence	private	evidence IDs of the action; the public report does not show them
 report.Action.Impact	private	model text
 report.Action.Rationale	private	model text
@@ -138,7 +152,7 @@ watchman.CaseView.Resolved	public
 watchman.CaseView.RuleComparison	public	
 watchman.CaseView.Service	private	service name from the config
 watchman.CaseView.Severity	public	critical
-watchman.CaseView.SignIn	private	sessions of a sign-in report: account references and operations; not public yet
+watchman.CaseView.SignIn	public	
 watchman.CaseView.Signal	public	baseline_sign_in_failures
 watchman.CaseView.State	public	needs_human
 watchman.CaseView.StatusLabel	private	label; the replay derives it from the state with its own table
@@ -222,7 +236,7 @@ watchman.EvidenceView.Kind	public	tool
 watchman.EvidenceView.Label	private	label; the replay derives it from the kind and the tool
 watchman.EvidenceView.Operator	private	operator projection: the evidence data
 watchman.EvidenceView.Status	public	ok
-watchman.EvidenceView.Strict	private	strict projection: service names, environments, integration and credential references
+watchman.EvidenceView.Strict	private	strict projection: service names, environments, integration and credential references; the replay reads only the session list that a sign-in report cites, field by field as replay.startedStrict
 watchman.EvidenceView.Tool	public	match_jobs
 watchman.EvidenceView.Truncated	public	
 watchman.FollowUpBranch.Account	public	acct-0016
@@ -551,38 +565,38 @@ watchman.SignInBranch.Review	public
 watchman.SignInBranch.SessionRef	public	sess-0000000000000010
 watchman.SignInNewOperation.Beats	public	
 watchman.SignInNewOperation.Operation	public	GET /v1/customers/export
-watchman.SignInOperationView.DistinctRecords	private	inside CaseView.SignIn, which stays private
-watchman.SignInOperationView.NewForAccount	private	inside CaseView.SignIn, which stays private
-watchman.SignInOperationView.Operation	private	inside CaseView.SignIn, which stays private
-watchman.SignInOperationView.OperationRef	private	inside CaseView.SignIn, which stays private
-watchman.SignInOperationView.Requests	private	inside CaseView.SignIn, which stays private
-watchman.SignInOperationView.Rows	private	inside CaseView.SignIn, which stays private
-watchman.SignInReview.AccountRef	private	inside CaseView.SignIn, which stays private
-watchman.SignInReview.Environment	private	inside CaseView.SignIn, which stays private
-watchman.SignInReview.EvidenceID	private	inside CaseView.SignIn, which stays private
-watchman.SignInReview.Operation	private	inside CaseView.SignIn, which stays private
-watchman.SignInReview.Service	private	inside CaseView.SignIn, which stays private
-watchman.SignInReview.SessionRef	private	inside CaseView.SignIn, which stays private
-watchman.SignInReview.Source	private	inside CaseView.SignIn, which stays private
-watchman.SignInSessionView.AccountRef	private	inside CaseView.SignIn, which stays private
-watchman.SignInSessionView.EarlierSessions	private	inside CaseView.SignIn, which stays private
-watchman.SignInSessionView.Evidence	private	inside CaseView.SignIn, which stays private
-watchman.SignInSessionView.Operations	private	inside CaseView.SignIn, which stays private
-watchman.SignInSessionView.Requests	private	inside CaseView.SignIn, which stays private
-watchman.SignInSessionView.SessionRef	private	inside CaseView.SignIn, which stays private
+watchman.SignInOperationView.DistinctRecords	public	847
+watchman.SignInOperationView.NewForAccount	public	
+watchman.SignInOperationView.Operation	public	GET /v1/customers/export
+watchman.SignInOperationView.OperationRef	private	reference of the evidence service; the replay names an operation only from the route list
+watchman.SignInOperationView.Requests	public	
+watchman.SignInOperationView.Rows	public	
+watchman.SignInReview.AccountRef	private	inside SignInView.Review, which stays private
+watchman.SignInReview.Environment	private	inside SignInView.Review, which stays private
+watchman.SignInReview.EvidenceID	private	inside SignInView.Review, which stays private
+watchman.SignInReview.Operation	private	inside SignInView.Review, which stays private
+watchman.SignInReview.Service	private	inside SignInView.Review, which stays private
+watchman.SignInReview.SessionRef	private	inside SignInView.Review, which stays private
+watchman.SignInReview.Source	private	inside SignInView.Review, which stays private
+watchman.SignInSessionView.AccountRef	public	acct-0016
+watchman.SignInSessionView.EarlierSessions	public	
+watchman.SignInSessionView.Evidence	public	E5
+watchman.SignInSessionView.Operations	public	
+watchman.SignInSessionView.Requests	public	
+watchman.SignInSessionView.SessionRef	public	sess-0000000000000010
 watchman.SignInTree.Branches	public	
 watchman.SignInTree.Title	private	text; the replay writes its own from the count of branches
 watchman.SignInUnknown.Code	private	inside InvestigationHandoff.Watchman and SignInView.WatchmanUnknowns, which stays private
 watchman.SignInUnknown.Text	private	inside InvestigationHandoff.Watchman and SignInView.WatchmanUnknowns, which stays private
-watchman.SignInView.Followed	private	inside CaseView.SignIn, which stays private
-watchman.SignInView.Limit	private	inside CaseView.SignIn, which stays private
-watchman.SignInView.Review	private	inside CaseView.SignIn, which stays private
-watchman.SignInView.ReviewSession	private	inside CaseView.SignIn, which stays private
-watchman.SignInView.SessionCoverage	private	inside CaseView.SignIn, which stays private
-watchman.SignInView.SessionsEvidence	private	inside CaseView.SignIn, which stays private
-watchman.SignInView.SessionsStarted	private	inside CaseView.SignIn, which stays private
-watchman.SignInView.SuccessfulSignIns	private	inside CaseView.SignIn, which stays private
-watchman.SignInView.WatchmanUnknowns	private	inside CaseView.SignIn, which stays private
+watchman.SignInView.Followed	public	
+watchman.SignInView.Limit	public	Nightwatch links a session to its requests only through the app's session records. It cannot establish that the failed sign-ins and a successful sign-in came from the same actor.
+watchman.SignInView.Review	private	names the session source of the session to review; the replay reads the session from ReviewSession and its operation from the followed sessions
+watchman.SignInView.ReviewSession	public	sess-0000000000000010
+watchman.SignInView.SessionCoverage	private	coverage of the session list, which its public evidence row shows
+watchman.SignInView.SessionsEvidence	public	E2
+watchman.SignInView.SessionsStarted	public	
+watchman.SignInView.SuccessfulSignIns	private	the detector's count of successful sign-ins, which the lead counts of the case frames show
+watchman.SignInView.WatchmanUnknowns	private	the detector's unknowns, with texts; the replay does not show them
 watchman.TimelineEntry.At	public	
 watchman.TimelineEntry.EvidenceID	private	the replay reads only the notifier's answers in the timeline
 watchman.TimelineEntry.Source	public	Detector

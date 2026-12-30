@@ -618,6 +618,71 @@ type Case struct {
 	Baseline         *CaseBaseline   `json:"baseline"`
 	Containment      *Containment    `json:"containment"`
 	Deliveries       []Delivery      `json:"deliveries"`
+	SignIn           *SignIn         `json:"sign_in,omitempty"`
+}
+
+// SignIn is the structured part of a sign-in report: the session list that
+// the investigator chose from, the sessions that it followed with what
+// each did, and the session to review. Sessions and accounts show by their
+// replay-local names, and an operation only when the route list holds it.
+// The JSON names are those of Watchman's view, and List has the names of
+// the list's strict projection, so the renderer can read a public case
+// back into Watchman's view and convert it again.
+type SignIn struct {
+	SessionsStarted  int               `json:"sessions_started"`
+	SessionsEvidence []string          `json:"sessions_evidence"`
+	List             *SessionList      `json:"session_list,omitempty"`
+	Followed         []FollowedSession `json:"followed_sessions"`
+	ReviewSession    string            `json:"review_session"`
+	Limit            string            `json:"limit"`
+}
+
+// SessionList is the sessions_started result that a sign-in report cites.
+// Sessions counts the sessions of the case window, NewOperationSessions
+// those that had used an operation new for their account, and
+// NewOperationUnknownSessions those for which the list could not tell.
+// Entries are the listed sessions in start order. Their requests and
+// answers are from the time of the call.
+type SessionList struct {
+	Filter                      string          `json:"filter"`
+	Sessions                    int             `json:"sessions"`
+	NewOperationSessions        int             `json:"new_operation_sessions"`
+	NewOperationUnknownSessions int             `json:"new_operation_unknown_sessions"`
+	Listed                      int             `json:"listed"`
+	Entries                     []ListedSession `json:"entries"`
+}
+
+// ListedSession is one session of a session list. StartedAt is cut to the
+// second. NewOperationSoFar is yes, no, unknown, or empty in a list from
+// before the answer existed.
+type ListedSession struct {
+	SessionRef        string    `json:"session_ref"`
+	AccountRef        string    `json:"account_ref"`
+	StartedAt         time.Time `json:"started_at"`
+	EarlierSessions   int       `json:"earlier_sessions"`
+	RequestsSoFar     *int      `json:"requests_so_far,omitempty"`
+	NewOperationSoFar string    `json:"new_operation_so_far"`
+}
+
+// FollowedSession is one session that the investigator followed, as its
+// session_activity result shows it.
+type FollowedSession struct {
+	SessionRef      string              `json:"session_ref"`
+	AccountRef      string              `json:"account_ref"`
+	EarlierSessions int                 `json:"earlier_sessions"`
+	Requests        int                 `json:"requests"`
+	Operations      []FollowedOperation `json:"operations"`
+	Evidence        []string            `json:"evidence"`
+}
+
+// FollowedOperation is one operation of a followed session. DistinctRecords
+// is nil when a request did not list its records.
+type FollowedOperation struct {
+	Operation       string `json:"operation"`
+	Requests        int    `json:"requests"`
+	Rows            int    `json:"rows"`
+	DistinctRecords *int   `json:"distinct_records"`
+	NewForAccount   bool   `json:"new_for_account"`
 }
 
 // Delivery is one email of the case: a page or the case file. Kind,

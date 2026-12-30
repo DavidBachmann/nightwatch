@@ -57,7 +57,7 @@
 <div id="investigation" class="inv" data-investigation="{{.State}}" data-calls="{{.Calls}}" data-handoff="{{.HandoffState}}" data-assessment="{{.AssessmentState}}" data-hold="{{.Hold.State}}" data-chosen="{{.Chosen}}"{{with .Awaiting}} data-awaiting="{{.}}"{{end}}{{with .Model}} data-model="{{.}}"{{end}}>
 {{template "investigation" .}}</div>
 </section>
-{{end}}
+{{end}}{{if .Work}}{{template "case-work" .}}{{end}}
 <section class="block status" aria-labelledby="status-title">
 <h2 id="status-title">Page and next step</h2>
 <dl class="facts">
@@ -219,6 +219,46 @@
 </form>
 {{end}}{{else if not public}}<p id="sign-in-to-act" class="act-hint"><a href="/sign-in?next=/cases/{{.CaseID}}">Sign in</a> to acknowledge or resolve this case.</p>
 {{end}}{{end}}
+
+{{define "case-work"}}{{$c := .Containment}}<section id="work" class="block work" aria-labelledby="work-title">
+<h2 id="work-title">Check the investigator's work</h2>
+{{with .Work}}<p class="work-lede">Each fact here comes from the evidence that the detector collected. Use it to check which sessions the investigator followed and what it found.</p>
+<h3 id="work-sessions-title">The sessions it could choose from</h3>
+<p id="work-started" class="work-line">{{.Started}}{{with .Evidence}} <span class="cites">{{template "refs" .}}</span>{{end}}</p>
+{{range .Notes}}<p class="work-line muted">{{.}}</p>
+{{end}}{{with .Listed}}<div class="table-wrap">
+<table id="work-sessions" class="grid-table work-table" aria-labelledby="work-sessions-title">
+<thead><tr><th scope="col">Session</th><th scope="col">Account</th><th scope="col">Started (UTC)</th><th scope="col" class="num">Earlier sessions</th><th scope="col" class="num">Requests so far</th><th scope="col">Used an operation new for its account</th><th scope="col">Followed</th></tr></thead>
+<tbody>
+{{range .}}<tr data-session="{{.Session}}" data-new="{{.New}}" data-followed="{{.Followed}}"><th scope="row" class="data">{{.Session}}</th><td class="data">{{.Account}}</td><td class="data">{{.Started}}</td><td class="data num">{{.Earlier}}</td><td class="data num">{{.Requests}}</td><td>{{.New}}</td><td>{{.Followed}}</td></tr>
+{{end}}</tbody>
+</table>
+</div>
+{{end}}<h3 id="work-followed-title">What each followed session did</h3>
+{{range .Followed}}<div class="work-session" data-session="{{.Session}}" data-review="{{.Review}}">
+<p class="work-line">{{.Text}}{{with .Evidence}} <span class="cites">{{template "refs" .}}</span>{{end}}{{if .Review}}<span class="tree-review">Session to review</span>{{end}}</p>
+{{with .Operations}}<div class="table-wrap">
+<table class="grid-table work-table work-ops">
+<thead><tr><th scope="col">Operation</th><th scope="col" class="num">Requests</th><th scope="col" class="num">Rows returned</th><th scope="col" class="num">Distinct records</th><th scope="col">New for the account</th></tr></thead>
+<tbody>
+{{range .}}<tr data-new="{{.New}}"><th scope="row" class="data">{{.Operation}}</th><td class="data num">{{.Requests}}</td><td class="data num">{{.Rows}}</td><td class="data num">{{.Distinct}}</td><td>{{.New}}</td></tr>
+{{end}}</tbody>
+</table>
+</div>
+{{end}}</div>
+{{else}}<p class="work-line">The investigator followed no session.</p>
+{{end}}<h3 id="work-checked-title">What the detector checked</h3>
+<ul id="work-checked" class="work-checked">
+{{range .Checked}}<li>{{.Text}}{{with .Evidence}} <span class="cites">{{template "refs" .}}</span>{{end}}</li>
+{{end}}</ul>
+{{with .Limit}}<p id="work-limit" class="work-limit">{{.}}</p>
+{{end}}{{end}}<div id="work-after" class="work-after"{{if not $c}} hidden{{end}}>
+<h3 id="work-after-title">What happened after</h3>
+<p id="work-after-action" class="work-line">{{with $c}}{{.ProposedText}}: {{.ActionText}}{{$t := ""}}{{if eq .Action "invalidate_session"}}{{$t = .SessionRef}}{{else if eq .Action "reset_account"}}{{$t = .AccountRef}}{{end}}{{with $t}} ({{.}}){{end}}.{{end}}</p>
+<ol id="work-after-steps" class="work-after-steps">{{with $c}}{{range .Steps}}<li>{{.Text}}</li>{{else}}<li>{{with .StatusText}}{{.}}{{else}}No operator has approved it yet.{{end}}</li>{{end}}{{end}}</ol>
+<p class="work-line"><a href="#containment">Open the containment card</a></p>
+</div>
+</section>{{end}}
 
 {{define "story-watchman"}}<div id="story-watchman" class="story-watchman" data-unknowns="{{len .Unknowns}}" data-coverage="{{with .CoverageState}}{{.}}{{else}}complete{{end}}">
 <p class="story-label">The detector found</p>

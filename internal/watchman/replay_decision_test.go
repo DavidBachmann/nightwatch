@@ -106,6 +106,15 @@ func TestReplayOfAnAccountReset(t *testing.T) {
 	if !strings.Contains(casePage, "End all sessions of the account and require a password reset.") {
 		t.Error("the case page does not recommend the reset")
 	}
+	// The check of the investigator's work ends with what happened after:
+	// the reset of the account and the card's steps.
+	for _, want := range []string{`<section id="work" class="block work"`,
+		": End all sessions and require a password reset (" + account + ").</p>",
+		"<li>An operator approved ending all sessions and requiring a password reset at "} {
+		if !strings.Contains(casePage, want) {
+			t.Errorf("the check of the investigator's work lacks %q", want)
+		}
+	}
 	if live := string(rs.files["/live.json"]); !strings.Contains(live, "The old password no longer works. The case stays open for review.") {
 		t.Error("the last step of the live view does not say that the old password no longer works")
 	}

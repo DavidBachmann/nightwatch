@@ -788,7 +788,7 @@ func demoCase(v Case, f *CaseLive, names Names, at time.Time) (watchman.DemoCase
 		}
 		cv.Baseline = bv
 	}
-	dc := watchman.DemoCase{View: cv}
+	dc := watchman.DemoCase{View: cv, Work: workOf(v)}
 	containment := v.Containment
 	if f != nil {
 		dc.CountSource, dc.CountEvidenceID, dc.Page = f.CountSource, f.CountEvidenceID, f.Page.State

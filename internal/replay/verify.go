@@ -131,6 +131,9 @@ func (p *public) verify(routes Routes) error {
 	if err := checkStory(entries); err != nil {
 		return err
 	}
+	if err := checkWork(entries); err != nil {
+		return err
+	}
 	p.run = entries
 	return nil
 }
@@ -276,6 +279,15 @@ func caseViewOf(c Case) (watchman.CaseView, error) {
 	if v.Baseline != nil {
 		v.Baseline.Operation = c.Operation
 	}
+	// A public session list goes back into the strict projection of the
+	// evidence row that the report cites.
+	if s := c.SignIn; s != nil && s.List != nil && len(s.SessionsEvidence) == 1 {
+		for i := range v.Evidence {
+			if v.Evidence[i].EvidenceID == s.SessionsEvidence[0] {
+				v.Evidence[i].Strict = mustJSON(s.List)
+			}
+		}
+	}
 	for _, d := range c.Deliveries {
 		if d.At == nil {
 			continue
@@ -369,11 +381,11 @@ func firstDiff(x, y any, at string) string {
 	return here
 }
 
-// checkStory checks that the sign-in story of the frames holds together:
-// each session belongs to one account and has one place in the list, the
-// replay-local names count from 1 without a gap, a shown report names at
-// most one session to review, and each session that it names is one that
-// the investigator followed.
+// checkStory checks that the sign-in story of the frames and of the case
+// views' reports holds together: each session belongs to one account and
+// has one place in the list, the replay-local names count from 1 without
+// a gap, a shown report names at most one session to review, and each
+// session that it names is one that the investigator followed.
 func checkStory(entries []publicEntry) error {
 	accounts, places := map[string]string{}, map[string]int{}
 	sessionNames, accountNames := map[string]bool{}, map[string]bool{}
@@ -403,9 +415,10 @@ func checkStory(entries []publicEntry) error {
 		var name string
 		var inv *Investigation
 		var cont *Containment
+		var signIn *SignIn
 		switch {
 		case e.view != nil:
-			name, cont = viewFile(e.seq), e.view.Containment
+			name, cont, signIn = viewFile(e.seq), e.view.Containment, e.view.SignIn
 		case e.live != nil:
 			name = liveFile(e.seq)
 			if lc := e.live.Case; lc != nil {
@@ -417,6 +430,20 @@ func checkStory(entries []publicEntry) error {
 		if cont != nil {
 			if err := pair(name, cont.SessionRef, cont.AccountRef, 0); err != nil {
 				return err
+			}
+		}
+		if signIn != nil {
+			for _, f := range signIn.Followed {
+				if err := pair(name, f.SessionRef, f.AccountRef, 0); err != nil {
+					return err
+				}
+			}
+			if signIn.List != nil {
+				for _, le := range signIn.List.Entries {
+					if err := pair(name, le.SessionRef, le.AccountRef, 0); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		if inv == nil {

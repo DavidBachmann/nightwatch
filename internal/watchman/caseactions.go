@@ -54,11 +54,12 @@ type casePage struct {
 	// SignInStory leads a sign-in case page in place of the report, and
 	// is nil for any other case.
 	SignInStory *signInStory
-	// Saved and Emails show only on a case page of a public replay site:
-	// the span from detection to the checked findings, and the emails of
-	// the case.
+	// Saved, Emails and Work show only on a case page of a public replay
+	// site: the span from detection to the checked findings, the emails of
+	// the case, and the evidence behind a sign-in report.
 	Saved  string
 	Emails []DemoEmail
+	Work   *DemoWork
 	// replay marks a page of a public replay site, whose script keeps
 	// refreshing until the replay reaches the end of the run. updated is
 	// Watchman's time of the moment that such a page shows.

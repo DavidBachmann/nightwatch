@@ -149,6 +149,7 @@ func (c *conv) caseView(v watchman.CaseView) Case {
 	if v.EvidenceError != "" {
 		o.EvidenceError = evidenceDown
 	}
+	o.SignIn = c.signIn("sign_in", v.SignIn, v.Evidence)
 	if h := v.PageHold; h != nil {
 		o.PageHold = &PageHold{UpdateNo: c.countInt("page_hold.update_no", h.UpdateNo), State: c.oneOf("page_hold.state", h.State, pageHoldStates),
 			Outcome: c.oneOf("page_hold.outcome", h.Outcome, holdOutcomes), Deadline: c.at("page_hold.deadline", h.Deadline),

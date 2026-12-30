@@ -13,8 +13,10 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
-// roots are the operator view types that the converters read.
-var roots = []reflect.Type{reflect.TypeFor[watchman.LiveView](), reflect.TypeFor[watchman.CaseLive](), reflect.TypeFor[watchman.CaseView]()}
+// roots are the operator view types that the converters read, and the
+// part of a strict projection that they read.
+var roots = []reflect.Type{reflect.TypeFor[watchman.LiveView](), reflect.TypeFor[watchman.CaseLive](), reflect.TypeFor[watchman.CaseView](),
+	reflect.TypeFor[startedStrict]()}
 
 var (
 	timeType = reflect.TypeFor[time.Time]()
