@@ -194,7 +194,7 @@
 <table class="grid-table">
 <thead><tr><th scope="col" class="num">Update</th><th scope="col">Kind</th><th scope="col">Destination</th><th scope="col">Status</th><th scope="col">Message</th><th scope="col">Provider</th></tr></thead>
 <tbody>
-{{range .Deliveries}}<tr data-kind="{{.Kind}}" data-status="{{.Status}}"><td class="data num">{{.UpdateNo}}</td><td>{{.Kind}}</td><td class="data">{{.Destination}}</td><td>{{deliveryStatus .}}{{if gt .Attempts 1}} after {{.Attempts}} attempts{{end}}{{with .LastError}}<br><span class="muted">{{.}}</span>{{end}}</td><td>{{.Symptom}}</td><td class="data">{{.Provider}}</td></tr>
+{{range .Deliveries}}<tr data-kind="{{.Kind}}" data-status="{{.Status}}"><td class="data num">{{.UpdateNo}}</td><td>{{.Kind}}</td><td class="data">{{.Destination}}</td><td>{{deliveryStatus .}}{{if gt .Attempts 1}} after {{.Attempts}} attempts{{end}}{{with .LastError}}<br><span class="muted">{{.}}</span>{{end}}</td><td>{{.Symptom}}</td><td class="data">{{.Service}}</td></tr>
 {{end}}</tbody>
 </table>
 </div>

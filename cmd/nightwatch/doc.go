@@ -32,7 +32,7 @@
 //	nightwatch test-page [-wait DURATION] [-notifier-config FILE]
 //	nightwatch watch add FILE [-app NAME] [-environment NAME] [-yes] [-by NAME]
 //	nightwatch watch list
-//	nightwatch watch test W-3 [-route resend|slack] [-wait DURATION] [-notifier-config FILE]
+//	nightwatch watch test W-3 [-route resend|slack|CHANNEL] [-wait DURATION] [-notifier-config FILE]
 //	nightwatch watch enable|case-files W-3 [-release|-keep-private] [-notifier-config FILE] [-by NAME]
 //	nightwatch watch release W-3 [-pages] [-case-files] [-notifier-config FILE] [-by NAME]
 //	nightwatch watch observe|pause|disconnect W-3 [-by NAME]

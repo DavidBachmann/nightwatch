@@ -254,8 +254,8 @@ func TestWatchNoticeRejectsBadFields(t *testing.T) {
 		"since the approval, missing without a window": {func(_, w map[string]any) {
 			w["missing"], w["window"], w["since_approval"] = 1, 0, true
 		}, "invalid_counts"},
-		"unknown state": {func(_, w map[string]any) { w["state"] = "ok" }, "invalid_state"},
-		"unknown route": {func(m, _ map[string]any) { m["route"] = "pager" }, "invalid_route"},
+		"unknown state":   {func(_, w map[string]any) { w["state"] = "ok" }, "invalid_state"},
+		"malformed route": {func(m, _ map[string]any) { m["route"] = "Pager" }, "invalid_route"},
 	} {
 		status, resp := h.deliver(watchNoticeBody(t, ProviderResend, version, tc.change), "k-"+strings.ReplaceAll(name, " ", "-"))
 		if status != http.StatusUnprocessableEntity || resp["error_code"] != tc.code {

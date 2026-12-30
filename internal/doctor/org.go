@@ -19,6 +19,43 @@ type orgConnection struct {
 	AccessPolicy *accessPolicy `json:"access_policy"`
 	// ManageURL is not documented for this list, so it may be empty.
 	ManageURL string `json:"manage_url"`
+	ConnectionNames
+}
+
+// customAPI is the provider of a Custom API connector, whose name says
+// what it is for.
+const customAPI = "custom_api"
+
+// modelConnector is the presence check of the investigator's model.
+const modelConnector = "model connector"
+
+// named reports whether a lookup of query finds the connector.
+func (c orgConnection) named(query string) bool {
+	return query != "" && slices.ContainsFunc(c.List(c.Provider, c.ID), func(n string) bool { return strings.EqualFold(n, query) })
+}
+
+// ConnectionNames are the fields of a listed connector that may hold its
+// name. The API docs describe provider_account_name as readable text and
+// provider_info as free metadata. They do not say which one holds the name
+// of a Custom API connector, so Nightwatch reads both.
+type ConnectionNames struct {
+	AccountName json.RawMessage `json:"provider_account_name"`
+	Info        json.RawMessage `json:"provider_info"`
+}
+
+// List returns the known names, after the given ones.
+func (n ConnectionNames) List(names ...string) []string {
+	var account string
+	if json.Unmarshal(n.AccountName, &account) == nil && account != "" {
+		names = append(names, account)
+	}
+	var info struct {
+		Name string `json:"name"`
+	}
+	if json.Unmarshal(n.Info, &info) == nil && info.Name != "" {
+		names = append(names, info.Name)
+	}
+	return names
 }
 
 type accessPolicy struct {
@@ -158,8 +195,11 @@ type orgRole struct {
 	check     string
 	sprite    nightwatchSprite
 	providers []string
-	missing   string
-	setUp     string
+	// query is the lookup name of a delivery connector in the notifier
+	// config. A channel's connector matches by this name alone.
+	query   string
+	missing string
+	setUp   string
 	// labelOnly is for the Fly private network connector. Setup creates it
 	// through the API with a label, so any name prefix on it is wrong.
 	labelOnly bool
@@ -171,7 +211,7 @@ type orgRole struct {
 }
 
 // orgRoles returns the connector kinds that the design needs: the Fly
-// private network and a model for the investigator, and each provider that
+// private network and a model for the investigator, and each connector that
 // the notifier config uses.
 func (r *run) orgRoles(cfg notifier.Config) []orgRole {
 	sprites := r.nightwatchSprites()
@@ -183,38 +223,79 @@ func (r *run) orgRoles(cfg notifier.Config) []orgRole {
 	}
 	roles := []orgRole{
 		network,
-		{check: "model connector", sprite: inv, providers: []string{"openrouter", "anthropic", "custom_api"},
+		{check: modelConnector, sprite: inv, providers: []string{"openrouter", "anthropic", "custom_api"},
 			missing: "no OpenRouter, Anthropic or Custom API connector admits " + inv.name,
 			setUp:   "connect OpenRouter in the Sprites dashboard with access for the name prefix " + inv.name},
 	}
-	notifierRole := func(check, display string, providers ...string) orgRole {
-		return orgRole{check: check, sprite: ntf, providers: providers,
+	notifierRole := func(check, display, query string, providers ...string) orgRole {
+		return orgRole{check: check, sprite: ntf, query: query, providers: providers,
 			missing: fmt.Sprintf("the notifier config uses %s, but no %s connector admits %s", display, display, ntf.name),
 			setUp:   fmt.Sprintf("connect %s in the Sprites dashboard with access for the name prefix %s", display, ntf.name)}
 	}
 	if cfg.Resend != nil {
-		roles = append(roles, notifierRole("resend connector", "Resend", "resend"))
+		roles = append(roles, notifierRole("resend connector", "Resend", cfg.Resend.Connector, "resend"))
 	}
 	if cfg.Slack != nil {
-		roles = append(roles, notifierRole("slack connector", "Slack (Bot)", "slack_bot", "slack"))
+		roles = append(roles, notifierRole("slack connector", "Slack (Bot)", cfg.Slack.Connector, "slack_bot", "slack"))
+	}
+	for _, c := range channelConnectors(cfg) {
+		roles = append(roles, orgRole{check: c + " connector", sprite: ntf, query: c,
+			missing: fmt.Sprintf("a channel of the notifier config uses the connector %s, but no connector with that name admits %s", c, ntf.name),
+			setUp:   fmt.Sprintf("in the Sprites dashboard, add a connector with the name %s and access for the name prefix %s", c, ntf.name)})
 	}
 	return roles
 }
 
-func roleFor(roles []orgRole, provider string) (orgRole, bool) {
-	for _, role := range roles {
-		if slices.Contains(role.providers, provider) {
-			return role, true
+// channelConnectors lists the connectors of cfg's channels, each one once,
+// without the ones that the resend and slack sections name.
+func channelConnectors(cfg notifier.Config) []string {
+	var seen, out []string
+	if cfg.Resend != nil {
+		seen = append(seen, cfg.Resend.Connector)
+	}
+	if cfg.Slack != nil {
+		seen = append(seen, cfg.Slack.Connector)
+	}
+	for _, name := range slices.Sorted(maps.Keys(cfg.Channels)) {
+		c := cfg.Channels[name].Connector
+		if !slices.ContainsFunc(seen, func(s string) bool { return strings.EqualFold(s, c) }) {
+			seen, out = append(seen, c), append(out, c)
 		}
 	}
-	return orgRole{}, false
+	return out
+}
+
+// namedRole reports whether a role of the notifier config names c.
+func namedRole(roles []orgRole, c orgConnection) bool {
+	return slices.ContainsFunc(roles, func(role orgRole) bool { return c.named(role.query) })
+}
+
+// roleFor returns the role that c belongs to. A name in the notifier
+// config comes first, so a delivery connector that admits the investigator
+// never passes as its model connector. Then a role of a Sprite that c
+// admits comes before any other role of its provider.
+func roleFor(roles []orgRole, c orgConnection, reached []nightwatchSprite) (orgRole, bool) {
+	if i := slices.IndexFunc(roles, func(role orgRole) bool { return c.named(role.query) }); i >= 0 {
+		return roles[i], true
+	}
+	provides := func(role orgRole) bool { return slices.Contains(role.providers, c.Provider) }
+	i := slices.IndexFunc(roles, func(role orgRole) bool {
+		return provides(role) && slices.ContainsFunc(reached, func(s nightwatchSprite) bool { return s.name == role.sprite.name })
+	})
+	if i < 0 {
+		i = slices.IndexFunc(roles, provides)
+	}
+	if i < 0 {
+		return orgRole{}, false
+	}
+	return roles[i], true
 }
 
 // org checks every connector whose policy admits a Nightwatch Sprite. Such
-// a connector belongs to the role whose config uses its provider. One that
-// no role uses widens access. Connectors that admit no Nightwatch Sprite
-// belong to someone else and stay out of the report. Then it checks the
-// egress policy of each Nightwatch Sprite.
+// a connector belongs to the role whose config uses its name or provider.
+// One that no role uses widens access. Connectors that admit no Nightwatch
+// Sprite belong to someone else and stay out of the report. Then it checks
+// the egress policy of each Nightwatch Sprite.
 func (r *run) org(cfg notifier.Config) {
 	token := r.deps.Getenv("SPRITES_TOKEN")
 	if token == "" {
@@ -232,36 +313,83 @@ func (r *run) org(cfg notifier.Config) {
 	sprites := r.nightwatchSprites()
 	roles := r.orgRoles(cfg)
 	found := map[string]int{}
-	byProvider := map[string][]string{}
-	var providers []string
+	// groups hold the connectors that one lookup may find: by the lookup
+	// name for a channel, else by the provider.
+	groups := map[string][]string{}
+	groupRole := map[string]orgRole{}
+	var order []string
+	// open lists the channel connectors that no listed name matches. The API
+	// may show another name for them than the lookup name.
+	var open []string
+	for _, q := range channelConnectors(cfg) {
+		if !slices.ContainsFunc(conns, func(c orgConnection) bool { return c.named(q) && len(reaches(c.AccessPolicy, sprites)) > 0 }) {
+			open = append(open, q)
+		}
+	}
+	candidate := false
+	var models []string
 	for _, c := range conns {
 		reached := reaches(c.AccessPolicy, sprites)
 		if len(reached) == 0 {
 			r.prefixNote(c)
 			continue
 		}
-		role, ok := roleFor(roles, c.Provider)
+		if c.Provider == customAPI && len(reached) == 1 && reached[0].name == sprites[1].name && !namedRole(roles, c) {
+			// Only a delivery can need it, so it never counts as the model
+			// connector.
+			shown := "no name"
+			if names := c.List(); len(names) > 0 {
+				shown = "the name " + strings.Join(names, " and ")
+			}
+			if len(open) == 0 {
+				r.fail(connectionName(c), fmt.Sprintf("its access admits %s, but the Sprites API shows %s for it, and nothing in the notifier config uses that",
+					reached[0].name, shown), withManage(c, removeAccess("its", reached)))
+				continue
+			}
+			candidate = true
+			r.ownPolicy(c, orgRole{sprite: sprites[1]})
+			r.warn(connectionName(c)+" name", fmt.Sprintf("the Sprites API shows %s for it, so this check cannot tell whether a channel uses it as %s", shown, strings.Join(open, " or ")),
+				"run the doctor inside the notifier Sprite, which looks each connector up by its name")
+			continue
+		}
+		role, ok := roleFor(roles, c, reached)
 		if !ok {
 			r.fail(connectionName(c), fmt.Sprintf("its access admits %s, but Nightwatch uses no %s connector", spriteNames(reached), c.Provider),
 				withManage(c, removeAccess("its", reached)))
 			continue
 		}
 		found[role.check]++
-		if len(byProvider[c.Provider]) == 0 {
-			providers = append(providers, c.Provider)
+		if role.check == modelConnector {
+			models = append(models, connectionName(c))
 		}
-		byProvider[c.Provider] = append(byProvider[c.Provider], c.ID)
+		group := c.Provider
+		if len(role.providers) == 0 {
+			group = role.query
+		}
+		if len(groups[group]) == 0 {
+			order, groupRole[group] = append(order, group), role
+		}
+		groups[group] = append(groups[group], c.ID)
 		r.ownPolicy(c, role)
 	}
-	for _, p := range providers {
-		if ids := byProvider[p]; len(ids) > 1 {
-			role, _ := roleFor(roles, p)
+	for _, p := range order {
+		if ids := groups[p]; len(ids) > 1 {
+			role := groupRole[p]
 			r.fail(p+" connectors", fmt.Sprintf("%d %s connectors admit %s (%s), so a lookup cannot tell which one to use", len(ids), p, role.sprite.name, strings.Join(ids, ", ")),
 				fmt.Sprintf("change the access of all but one so that they no longer admit %s", role.sprite.name))
 		}
 	}
+	if len(models) > 1 && len(cfg.Channels) > 0 {
+		r.warn("model connectors", fmt.Sprintf("%s admit %s, and one of them may belong to a channel", strings.Join(models, " and "), sprites[0].name),
+			"keep the one that the investigator config names, and take the access of "+sprites[0].name+" away from the others")
+	}
 	for _, role := range roles {
-		if found[role.check] == 0 {
+		switch {
+		case found[role.check] > 0:
+		case candidate && len(role.providers) == 0:
+			r.warn(role.check, "no connector shows the name "+role.query+", but another one that admits "+role.sprite.name+" may be it",
+				"run the doctor inside the notifier Sprite; if its lookup fails, "+role.setUp)
+		default:
 			r.fail(role.check, role.missing, role.setUp)
 		}
 	}

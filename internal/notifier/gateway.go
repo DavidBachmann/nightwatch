@@ -22,14 +22,13 @@ const (
 	maxProviderResponse = 64 << 10
 )
 
-// errNotConfigured means the config has no section for a provider.
-var errNotConfigured = errors.New("provider is not configured")
+// errNotConfigured means the config does not have a route.
+var errNotConfigured = errors.New("route is not configured")
 
-// gateway is the connector of one provider and the result of its last
-// lookup.
+// gateway is the connector of one route and the result of its last lookup.
 type gateway struct {
-	provider string
-	query    string
+	route string
+	query string
 	// paths are the upstream paths, logged with the base URL.
 	paths []string
 
@@ -45,7 +44,7 @@ type gateway struct {
 	stale bool
 }
 
-// state is what /healthz reports for one provider.
+// state is what /healthz reports for one route.
 func (g *gateway) state() string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -59,11 +58,11 @@ func (g *gateway) state() string {
 	}
 }
 
-// gatewayBase returns the gateway base URL for provider. It looks the
+// gatewayBase returns the gateway base URL for a route. It looks the
 // connector up when no lookup has run yet or when the last one failed more
 // than lookupRetry ago.
-func (s *service) gatewayBase(ctx context.Context, provider string) (string, error) {
-	g := s.gateways[provider]
+func (s *service) gatewayBase(ctx context.Context, route string) (string, error) {
+	g := s.gateways[route]
 	if g == nil {
 		return "", errNotConfigured
 	}
@@ -78,6 +77,15 @@ func (s *service) gatewayBase(ctx context.Context, provider string) (string, err
 	return s.resolve(ctx, g)
 }
 
+// routeAttrs names a route in the log.
+func routeAttrs(route string) []any {
+	attrs := []any{"provider", providerOf(route)}
+	if providerOf(route) == ProviderHTTP {
+		attrs = append(attrs, "channel", route)
+	}
+	return attrs
+}
+
 // refusedByGateway reports whether a status from a gateway call may mean
 // that the connector changed: its credential, its access policy or the
 // connection itself.
@@ -85,11 +93,11 @@ func refusedByGateway(status int) bool {
 	return status == http.StatusUnauthorized || status == http.StatusForbidden || status == http.StatusNotFound
 }
 
-// markStale makes the next request for provider look its connector up
+// markStale makes the next request for route look its connector up
 // again. That lookup logs the platform's next step if the connector is no
 // longer connected.
-func (s *service) markStale(provider string, status int) {
-	g := s.gateways[provider]
+func (s *service) markStale(route string, status int) {
+	g := s.gateways[route]
 	if g == nil {
 		return
 	}
@@ -97,7 +105,7 @@ func (s *service) markStale(provider string, status int) {
 	g.stale = true
 	g.mu.Unlock()
 	s.log.Warn("gateway refused the call; the next request looks the connector up again",
-		"provider", provider, "connector", g.query, "status", status)
+		append(routeAttrs(route), "connector", g.query, "status", status)...)
 }
 
 // resolve looks the connector up, records the result and logs it. The
@@ -118,7 +126,7 @@ func (s *service) resolve(ctx context.Context, g *gateway) (string, error) {
 	g.base, g.err, g.checked, g.stale = base, err, s.clock.Now(), false
 	g.mu.Unlock()
 
-	attrs := []any{"provider", g.provider, "connector", g.query}
+	attrs := append(routeAttrs(g.route), "connector", g.query)
 	if err != nil {
 		// The error carries the platform's next step for the operator.
 		s.log.Error("connector unavailable; requests that need it answer 503", append(attrs, "err", err)...)
@@ -154,6 +162,9 @@ type providerError struct {
 	code      string
 	retryable bool
 	status    int
+	// taken means that the provider answered with success but not in the
+	// configured form. The message may be out, so nothing may repeat it.
+	taken bool
 }
 
 func (e *providerError) Error() string {
@@ -169,7 +180,8 @@ type providerResponse struct {
 // post sends one request through the gateway. It never sets an auth header:
 // the gateway adds the credential. The call runs on its own deadline and
 // ignores the cancellation of ctx, so a page that reaches the provider
-// records its result even when the detector hangs up.
+// records its result even when the detector hangs up. When the body breaks
+// off, the response with the error holds the status alone.
 func (s *service) post(ctx context.Context, url, contentType string, body []byte, header http.Header) (providerResponse, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.providerTimeout)
 	defer cancel()
@@ -193,7 +205,7 @@ func (s *service) post(ctx context.Context, url, contentType string, body []byte
 	defer resp.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(resp.Body, maxProviderResponse))
 	if err != nil {
-		return providerResponse{}, &providerError{code: "provider_response_cut", retryable: true}
+		return providerResponse{status: resp.StatusCode}, &providerError{code: "provider_response_cut", retryable: true}
 	}
 	return providerResponse{status: resp.StatusCode, body: b}, nil
 }

@@ -389,6 +389,17 @@ type DeliveryView struct {
 	ProviderRef string   `json:"provider_ref"`
 	LastError   string   `json:"last_error"`
 	Holds       []string `json:"holds"`
+	// route is the notifier route of the receipt.
+	route string
+}
+
+// Service names who took the delivery: the provider, or the route of a
+// channel, whose provider is only http.
+func (d DeliveryView) Service() string {
+	if d.route != "" && d.route != d.Provider {
+		return d.route
+	}
+	return d.Provider
 }
 
 // The holds in DeliveryView.Holds: the triage hold of a rule case's first
@@ -810,7 +821,7 @@ func deliveryView(d cases.Delivery, wa *cases.Watch) DeliveryView {
 	dv := DeliveryView{
 		UpdateNo: d.UpdateNo, Kind: string(d.Kind), Destination: d.Destination, Status: string(d.Status),
 		Symptom: d.Symptom, Attempts: d.Attempts, Provider: d.Provider, ProviderRef: d.ProviderRef, LastError: d.LastError,
-		Holds: []string{},
+		Holds: []string{}, route: d.Route,
 	}
 	if d.TriageHold == cases.TriageDropped {
 		dv.Status = string(cases.TriageDropped)

@@ -151,9 +151,11 @@ type ConnectionList struct {
 // Connection is one connector. HasProvider is false when the provider
 // field is missing or null.
 type Connection struct {
-	ID           string
-	Provider     string
-	HasProvider  bool
+	ID          string
+	Provider    string
+	HasProvider bool
+	// Names are the names under which a lookup may find the connector.
+	Names        []string
 	AccessPolicy *AccessPolicy
 	SpriteCount  *int
 }
@@ -405,6 +407,7 @@ func parseConnections(top map[string]json.RawMessage) (ConnectionList, error) {
 		Provider     json.RawMessage `json:"provider"`
 		AccessPolicy *AccessPolicy   `json:"access_policy"`
 		SpriteCount  *int            `json:"sprite_count"`
+		doctor.ConnectionNames
 	}
 	if err := json.Unmarshal(raw, &conns); err != nil {
 		return ConnectionList{}, errors.New("GET /oauth/connections answered with a connections field that is not a list of connections")
@@ -419,6 +422,7 @@ func parseConnections(top map[string]json.RawMessage) (ConnectionList, error) {
 			}
 			conn.HasProvider = true
 		}
+		conn.Names = c.List(conn.Provider, c.ID)
 		list.Connections = append(list.Connections, conn)
 	}
 	return list, nil

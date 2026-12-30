@@ -86,15 +86,15 @@ func (s *service) handleExport(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, rejectedResponse{Status: "unavailable", Provider: ProviderResend, ErrorCode: "resend_not_configured"})
 		return
 	}
-	resendKey, ok := providerKey(key, approved)
+	callKey, ok := providerKey(key, approved)
 	if !ok {
 		s.reject(w, routeExport, http.StatusBadRequest, "invalid_idempotency_key")
 		return
 	}
 
-	attrs := []any{"case_id", f.CaseID, "bytes", len(f.content), "provider", ProviderResend}
-	s.sendOnce(w, r, sendRequest{route: routeExport, noun: "case file email", key: key, provider: ProviderResend, approved: approved, attrs: attrs},
-		func(base string) (string, error) { return s.emailCaseFile(r.Context(), base, f, resendKey) })
+	attrs := []any{"case_id", f.CaseID, "bytes", len(f.content)}
+	s.sendOnce(w, r, sendRequest{route: routeExport, noun: "case file email", key: key, to: ProviderResend, approved: approved, attrs: attrs},
+		func(base string) (string, error) { return s.emailCaseFile(r.Context(), base, f, callKey) })
 }
 
 // validateExport checks every field. On failure it returns the status and a
@@ -132,21 +132,12 @@ func (s *service) validateExport(req exportRequest) (caseFile, int, string) {
 // emailCaseFile emails f to the configured recipients, with the case file as
 // the one attachment, and returns the Resend email ID.
 func (s *service) emailCaseFile(ctx context.Context, base string, f caseFile, key string) (string, error) {
-	subject, err := render("case_file_subject", f)
+	m, err := fixedMessage("case_file", f)
 	if err != nil {
 		return "", err
 	}
-	text, err := render("case_file_text", f)
-	if err != nil {
-		return "", err
-	}
-	return s.postResend(ctx, base, resendEmail{
-		From:    s.cfg.Resend.From,
-		To:      s.cfg.Resend.To,
-		Subject: subject,
-		Text:    text,
-		// Encoding the decoded bytes again drops any line breaks that the
-		// request's base64 held.
-		Attachments: []resendAttachment{{Filename: f.FileName, Content: base64.StdEncoding.EncodeToString(f.content)}},
-	}, key)
+	// Encoding the decoded bytes again drops any line breaks that the
+	// request's base64 held.
+	file := resendAttachment{Filename: f.FileName, Content: base64.StdEncoding.EncodeToString(f.content)}
+	return resendRoute{*s.cfg.Resend, s.post}.sendFiles(ctx, base, m, []resendAttachment{file}, key)
 }

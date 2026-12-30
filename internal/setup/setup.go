@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/model"
+	"github.com/DavidBachmann/nightwatch/internal/notifier"
 )
 
 // minFlyVersion is the first fly release with the fly sprites commands
@@ -81,6 +82,7 @@ type run struct {
 	state *State
 
 	n           names
+	routes      notifierRoutes
 	org         string
 	orgs        []string
 	demo        bool
@@ -236,6 +238,13 @@ func older(v string, want [3]int) bool {
 func (r *run) answer(ctx context.Context) error {
 	o, s := r.opts, r.state
 	var missing []string
+	var err error
+	if r.routes, err = readRoutes(o.Repo); err != nil {
+		return fmt.Errorf("setup: %w", err)
+	}
+	if r.routes.resend == "" && (o.Email != "" || o.From != "") {
+		return errors.New("setup: -email and -from need a resend section in deploy/notifier.json")
+	}
 
 	r.org = o.Org
 	if r.org != "" && len(r.orgs) > 0 && !slices.Contains(r.orgs, r.org) {
@@ -346,30 +355,16 @@ func (r *run) answer(ctx context.Context) error {
 		}
 	}
 
-	r.email = cmp.Or(o.Email, s.Email)
-	if o.Email == "" && r.p.Interactive() {
-		r.say("\nNightwatch sends each page by email through your Resend connector. Without a verified")
-		r.say("domain, the sender is onboarding@resend.dev, which delivers only to the address of")
-		r.say("your own Resend account.")
-		var err error
-		if r.email, err = r.askValid(ctx, "Alert email address", r.email, checkEmail); err != nil {
+	if r.routes.resend != "" {
+		email, err := r.answerEmail(ctx)
+		if err != nil {
 			return err
 		}
-	}
-	if r.email == "" {
-		missing = append(missing, "-email")
-	}
-
-	r.from = cmp.Or(o.From, s.From, DefaultFrom)
-	if o.From == "" && r.p.Interactive() {
-		var err error
-		if r.from, err = r.askValid(ctx, "Sender address", r.from, checkFrom); err != nil {
-			return err
+		if !email {
+			missing = append(missing, "-email")
 		}
-	}
-	if r.from != DefaultFrom {
-		r.say("The sender %s must be on a domain that you own and may send from.", r.from)
-		r.say("Your Resend key may be able to send from other domains; setup never picks a sender for you.")
+	} else {
+		r.say("\nThe notifier config has no resend section, so Nightwatch sends no case files.")
 	}
 
 	provider, expert, guard, err := investigatorProvider(r.opts.Repo)
@@ -421,6 +416,38 @@ func (r *run) answer(ctx context.Context) error {
 		return fmt.Errorf("setup: a run without questions needs %s", strings.Join(missing, ", "))
 	}
 	return nil
+}
+
+// answerEmail fills the recipient and the sender of the resend section. It
+// returns false when a run without questions lacks the recipient.
+func (r *run) answerEmail(ctx context.Context) (bool, error) {
+	o, s := r.opts, r.state
+	r.email = cmp.Or(o.Email, s.Email)
+	if o.Email == "" && r.p.Interactive() {
+		if r.routes.primary == notifier.ProviderResend || r.routes.primary == "" {
+			r.say("\nNightwatch sends each page by email through your Resend connector. Without a verified")
+		} else {
+			r.say("\nNightwatch sends each case file by email through your Resend connector. Without a verified")
+		}
+		r.say("domain, the sender is onboarding@resend.dev, which delivers only to the address of")
+		r.say("your own Resend account.")
+		var err error
+		if r.email, err = r.askValid(ctx, "Alert email address", r.email, checkEmail); err != nil {
+			return false, err
+		}
+	}
+	r.from = cmp.Or(o.From, s.From, DefaultFrom)
+	if o.From == "" && r.p.Interactive() {
+		var err error
+		if r.from, err = r.askValid(ctx, "Sender address", r.from, checkFrom); err != nil {
+			return false, err
+		}
+	}
+	if r.from != DefaultFrom {
+		r.say("The sender %s must be on a domain that you own and may send from.", r.from)
+		r.say("Your Resend key may be able to send from other domains; setup never picks a sender for you.")
+	}
+	return r.email != "", nil
 }
 
 // askValid asks until the answer passes check.
@@ -626,7 +653,10 @@ func (r *run) priceOf(id string) (model.Price, bool) {
 // apply runs the apply of every step that is not done yet, in order.
 func (r *run) apply(ctx context.Context) error {
 	s := r.state
-	s.Org, s.Prefix, s.Email, s.From = r.org, r.n.prefix, r.email, r.from
+	s.Org, s.Prefix = r.org, r.n.prefix
+	if r.routes.resend != "" {
+		s.Email, s.From = r.email, r.from
+	}
 	demo, containment := r.demo, r.containment
 	s.Demo, s.Containment = &demo, &containment
 	if r.opts.JobReceipts != nil {

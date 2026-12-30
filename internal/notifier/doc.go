@@ -3,24 +3,24 @@
 // The detector cannot use Sprites connectors, so it hands each page and each
 // case file to this service. The service checks the request signature,
 // validates every field, renders a fixed template and posts the message
-// through the Sprites connector gateway, which adds the Slack or Resend
+// through the Sprites connector gateway, which adds the provider's
 // credential. It answers with the provider's receipt only after the provider
 // accepted the message.
 //
 // Routes:
 //
 //	POST /v1/deliver           send one page, test page or notice to the primary
-//	                           destination, or a page or watch notice to the route
+//	                           route, or a page or watch notice to the route
 //	                           that a watch approved
 //	POST /v1/export            email the case file of a resolved case through Resend
 //	POST /v1/recipients/check  tell whether an approval is still current
 //	GET  /healthz              report which connectors are connected
 //
-// Every receipt names the route that sent the message, slack or resend, and
-// the recipient version of that route: an HMAC-SHA256 of the route's
-// connector and recipients, cut to 128 bits. The key is a random file in
-// Config.StateDir that never leaves the Sprite, so the detector sees when the
-// recipients change but never who they are. A test page can name its route,
+// Every receipt names the route that sent the message: slack, resend or the
+// name of a channel. It also names the recipient version of that route: an
+// HMAC-SHA256 of the route's connector and recipients, cut to 128 bits. The
+// key is a random file in Config.StateDir that never leaves the Sprite, so
+// the detector sees when the recipients change but never who they are. A test page can name its route,
 // so an operator can approve the email recipients of case files while pages
 // go to Slack. A page of a watch names the route and version of an accepted
 // test page, and the case file of a watch case names a version on route
@@ -32,6 +32,11 @@
 // saw with other recipients. A lost key file changes every version, so
 // every watch then needs a new test page. A key file of the wrong size stops
 // the service at start.
+//
+// A channel is a JSON request that the config describes, posted through any
+// connector. Its receipts name the provider http. Its recipient version
+// covers the whole request, because any part of it can choose who gets the
+// message.
 //
 // A notice is fixed text with the IDs of the watches that need a new test
 // page and the two commands that recover them. A baseline notice is a
@@ -48,6 +53,8 @@
 // which keeps them while the Sprite sleeps. The service syncs each record to
 // disk before it relies on it. If the receipt write fails after a provider
 // accepted a message, a retry after the next restart can send it twice.
+// A channel's answer that means success but lacks the configured values is
+// stored as a failure, so no retry repeats its message.
 // Every message shows its case ID, and every page shows its update number,
 // so people can see such a duplicate.
 //

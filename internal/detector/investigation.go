@@ -1089,6 +1089,9 @@ func accountSentence(check *LiveCheck) string {
 		requestWord(check.Requests), thousands(check.Unexplained))
 }
 
+// unconfirmedPage says that a channel's service may have delivered a page.
+const unconfirmedPage = "The service answered, but the configured receipt or ok value was missing. The page may have arrived."
+
 // investigationPage says what happened to the case's first page. The detector
 // sees only its own outbox and the notifier's answer, so the text names
 // the notifier Sprite and claims nothing else about it.
@@ -1108,6 +1111,8 @@ func investigationPage(rec cases.CaseRecord, notifier string) *InvestigationPage
 		t, _ := auditTime(rec, cases.AuditDeliveryResult, d.Key(), "accepted", true)
 		return &InvestigationPage{State: pageAccepted, Text: "Page accepted " + clockSecond(t) + " UTC", Tone: toneHealthy,
 			At: optionalTime(t)}
+	case d.MayHaveArrived():
+		return &InvestigationPage{State: pageFailed, Tone: toneUnexplained, Text: unconfirmedPage}
 	case d.Status == cases.DeliveryFailed:
 		return &InvestigationPage{State: pageFailed, Tone: toneUnexplained,
 			Text: fmt.Sprintf("The page failed after %d attempts. No person got it.", d.Attempts)}

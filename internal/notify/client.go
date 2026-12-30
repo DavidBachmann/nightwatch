@@ -2,6 +2,7 @@ package notify
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"time"
 )
 
@@ -39,6 +41,13 @@ const (
 	CodeRouteNotConfigured = "route_not_configured"
 )
 
+var routePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
+// ValidRoute reports whether route has the form of a notifier route:
+// slack, resend or the name of a channel. Only the notifier knows which
+// routes exist.
+func ValidRoute(route string) bool { return routePattern.MatchString(route) }
+
 // StaleApprovalError means that the notifier refused a page or an approval
 // check, because the approved route's recipients changed or the route is
 // gone. Code is CodeRecipientsChanged or CodeRouteNotConfigured.
@@ -49,6 +58,16 @@ type StaleApprovalError struct {
 
 func (e *StaleApprovalError) Error() string {
 	return fmt.Sprintf("the notifier refused the approval of route %s: %s", e.Route, e.Code)
+}
+
+// TakenError means that a channel's service answered a message with
+// success, but without the receipt or ok value that the notifier config
+// names. The message may have arrived, and the notifier never sends it
+// again under the same key.
+type TakenError struct{ Code string }
+
+func (e *TakenError) Error() string {
+	return "the service took the message, but the notifier cannot confirm it: " + e.Code
 }
 
 // Approval names the notifier route and the recipient version that an
@@ -155,6 +174,7 @@ type response struct {
 	Route            string `json:"route"`
 	RecipientVersion string `json:"recipient_version"`
 	ErrorCode        string `json:"error_code"`
+	Taken            bool   `json:"taken"`
 }
 
 // Signer signs a request for the notifier. *wakesig.Signer with the notifier
@@ -270,7 +290,7 @@ func (c *Client) post(ctx context.Context, endpoint string, body []byte, header 
 		return Receipt{}, errors.New("notifier acceptance has no provider receipt")
 	case len(r.Provider) > maxReceiptField || len(r.ProviderRef) > maxReceiptField:
 		return Receipt{}, fmt.Errorf("notifier receipt field exceeds %d bytes", maxReceiptField)
-	case (r.Route != "" || r.RecipientVersion != "") && !(safeErrorCode(r.Route) && safeErrorCode(r.RecipientVersion)):
+	case (r.Route != "" || r.RecipientVersion != "") && !(ValidRoute(r.Route) && safeErrorCode(r.RecipientVersion)):
 		return Receipt{}, errors.New("notifier receipt has a malformed route or recipient version")
 	}
 	return Receipt{Provider: r.Provider, ProviderRef: r.ProviderRef, Route: r.Route, RecipientVersion: r.RecipientVersion}, nil
@@ -309,11 +329,16 @@ func (c *Client) send(ctx context.Context, endpoint string, body []byte, header 
 		// fix. It lands in the delivery's last error.
 		if json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&r) == nil && safeErrorCode(r.ErrorCode) {
 			if resp.StatusCode == http.StatusConflict && (r.ErrorCode == CodeRecipientsChanged || r.ErrorCode == CodeRouteNotConfigured) {
-				route := r.Provider
-				if !safeErrorCode(route) {
+				// Only a channel's refusal names the route, because its
+				// provider is http.
+				route := cmp.Or(r.Route, r.Provider)
+				if !ValidRoute(route) {
 					route = "unknown"
 				}
 				return response{}, &StaleApprovalError{Route: route, Code: r.ErrorCode}
+			}
+			if r.Taken {
+				return response{}, &TakenError{Code: r.ErrorCode}
 			}
 			return response{}, fmt.Errorf("notifier returned status %d, error code %s", resp.StatusCode, r.ErrorCode)
 		}

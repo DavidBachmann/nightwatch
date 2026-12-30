@@ -36,7 +36,7 @@ The demo API has only a Flycast address: a private address that routes through t
 - `fly` 0.5.42 or later, logged in with `fly auth login`. Older versions have no `fly sprites` commands.
 - Go 1.26 and a checkout of this repository. Setup builds the Sprite binary and deploys the image from the checkout.
 - A Sprites organization token from the Sprites dashboard. Export it as `SPRITES_TOKEN`, or paste it when setup asks. Setup never stores or prints it.
-- A Resend account for the email pages, and an OpenRouter key or prepaid OpenRouter credits for the models. You add both in the Sprites dashboard while setup waits.
+- A Resend account for the email pages, unless Slack or [your own channel](connectors.md#your-own-channel) takes them, and an OpenRouter key or prepaid OpenRouter credits for the models. You add both in the Sprites dashboard while setup waits.
 
 ## What setup asks
 
@@ -50,6 +50,8 @@ The demo API has only a Flycast address: a private address that routes through t
 | Sender address | `-from` | `Nightwatch <onboarding@resend.dev>` |
 
 Without a verified domain in Resend, the sender is `onboarding@resend.dev`. It delivers only to the address of your own Resend account, so use that address as the alert address. If you choose another sender, it must be on a domain that you own and may send from. Your Resend key may be able to send from other domains, so setup never picks a sender for you.
+
+Setup keeps `primary`, `slack` and `channels` from `deploy/notifier.json`. When that file has no `resend` section, setup asks for no address and turns the case file export off.
 
 A second run offers the answers of the first run as defaults. With `-yes`, setup asks nothing: each answer comes from a flag, the last run or a default, and it applies the plan, including any label switch on a connector. If an answer is still missing, setup stops and lists the flags it needs.
 
@@ -84,7 +86,7 @@ These flags have no question:
 12. **Other deploys.** It deploys the same image to the detector and the demo apps. Each app must run exactly one Machine. No deploy allocates a public address. The demo API is the only app with a Fly service, so its first deploy gives it a Flycast address instead.
 13. **Connectors.** See below.
 14. **Doctor.** See below.
-15. **Test email.** It prints the exact sender and recipient and asks before it sends. The detector queues one test page through its normal outbox, and setup waits for Resend's delivery receipt. The test page has a fixed text, opens no case and wakes no investigator.
+15. **Test email.** It prints the exact sender and recipient and asks before it sends. The detector queues one test page through its normal outbox, and setup waits for Resend's delivery receipt. The test page has a fixed text, opens no case and wakes no investigator. When `primary` is not `resend`, the test page goes there instead, and setup prints that target.
 16. **Next steps.** It prints how to open the case page, how to use the CLI, and how to run the demo. With the demo and no paired feed of the demo app, it also prints the routes for pairing one, so that the detector sees sign-ins.
 
 Setup remembers what it did in `deploy/generated/`: the configs, the public wake key in `wake-key.env`, the private network connection in `fly-connection.id` (its ID on the first line, its destination host on the second), and the answers, the fingerprints of the deploys and the egress rules that it wrote in `setup-state.json`. None of these files holds a secret. Git ignores the directory.
@@ -120,6 +122,8 @@ A CLI cannot add your API keys, so you add two connectors in the Sprites dashboa
 | Resend | `<prefix>-notifier` | `nightwatch-notifier` |
 | OpenRouter | `<prefix>-investigator` | `nightwatch-investigator` |
 
+The notifier config decides which delivery connectors setup waits for: Resend with a `resend` section, Slack (Bot) with a `slack` section, and the connector of each channel.
+
 For each missing connector, setup prints the dashboard link that already names the right Sprite. Then it checks the connector list every 5 seconds, with no time limit. Press Ctrl-C to stop waiting; the next run continues here.
 
 The dashboard sets access as a name prefix, so setup offers to switch that prefix to the role's label, which no later Sprite can match by its name. Without your yes, setup keeps the prefix and the doctor warns. Setup rejects a connector and explains why when it allows every Sprite, when its name prefix is not exactly the Sprite's name, or when its policy names other labels. It also offers no switch when more than one Sprite matches the prefix, because the switch would cut off the other Sprite without asking.
@@ -132,7 +136,7 @@ Setup runs the doctor in this order:
 2. A 45-second wait with no Sprite traffic, so both Sprites go to sleep.
 3. On the detector: the Sprites token wakes each cold Sprite through its URL but cannot run commands, each Sprite refuses a request signed for the other one, and the evidence service accepts the detector's token.
 4. In the investigator Sprite: the model connector is connected, the model list answers, the evidence service answers over the private network, a public name and a public address are out of reach, and the model connector still answers through the gateway.
-5. In the notifier Sprite: the Resend connector is connected, the evidence service does not answer, a public name and a public address are out of reach, and the Resend connector still answers through the gateway.
+5. In the notifier Sprite: each connector in the notifier config is connected and no other one is, the evidence service does not answer, a public name and a public address are out of reach, and those connectors still answer through the gateway.
 
 With containment, the checks grow, in this order of importance: the investigator still reaches the evidence service; the admin port refuses the investigator's unsigned action with 401 (`admin port refuses this Sprite`); in the responder Sprite, the evidence service refuses a tool call without a case grant (`evidence refuses this Sprite`), the admin port answers and refuses an unsigned action (`admin route to <app>`), no connector but the Fly private network admits it, and a public host is out of reach; the notifier reaches neither port (`no admin route`). The org role expects the connection's label `nightwatch-network` with two Sprites and the responder's egress policy, and the detector role checks that its token wakes the responder.
 
@@ -170,7 +174,8 @@ Each config starts from your `deploy/<role>.json`, or else from the example. Git
 | `/data/nightwatch.db`, `/data/evidence.db` | `database_path` of the detector and the evidence service |
 | `/etc/nightwatch/fixtures/evidence` | Evidence `fixtures_dir`, only with the demo. Without the demo, setup removes the key. |
 | `<prefix>-demo`, and the `environment` of the paired feed whose `fly_app` is `<prefix>-demo` | Evidence `sessions.service` and `sessions.environment` of the receipt source whose `token_env` is `NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN`, only with the demo. Setup adds the block when the source has none. Without that feed, the source keeps the environment of its block, or the example's `production`. |
-| Your sender and alert address | Notifier `resend.from` and `resend.to` |
+| Your sender and alert address | Notifier `resend.from` and `resend.to`, when it has a `resend` section |
+| An empty string | Detector `notifier.export`, when the notifier config has no `resend` section |
 | Your models and their OpenRouter prices | Investigator `model.expert_model`, `model.guard_model` and `model.prices` |
 
 Without containment, setup removes the detector's `containment` section and the demo API's `admin` section, so no app listens for actions. With containment, a copy that lacks one of these sections gets the example's, and setup fills it as above. The demo API's copy gets the example's booking credential when no credential in it names `NIGHTWATCH_DEMO_BOOKING_TOKEN` or `cred-23`, and the example's `accounts` when it has none. The sync job's copy gets `booking_token_env` when it has none. It gets the example's sign-in client, `sign_in_accounts`, `rare_sign_in_accounts` and `rare_sign_in_interval`, when it has none of these keys. A copy with one of them keeps the client as written.
@@ -214,7 +219,7 @@ export NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/nig
 nightwatch test-page
 ```
 
-`nightwatch test-page` prints the sender and recipients from `deploy/generated/notifier.json` (or the file in `-notifier-config`). Then it asks the detector for one test page through the notifier's primary route and waits for the delivery receipt. It reads `NIGHTWATCH_URL` (default `http://localhost:18081`) and `NIGHTWATCH_TOKEN`. While one test page is pending, a second request returns that page instead of sending another.
+`nightwatch test-page` prints where the primary route sends, from `deploy/generated/notifier.json` (or the file in `-notifier-config`). Then it asks the detector for one test page through the notifier's primary route and waits for the delivery receipt. It reads `NIGHTWATCH_URL` (default `http://localhost:18081`) and `NIGHTWATCH_TOKEN`. While one test page is pending, a second request returns that page instead of sending another.
 
 ## Run the demo
 
@@ -499,7 +504,7 @@ Wakes you  A match pages the approved recipients once per case. A notice goes to
 Check      A gap from the first successful request without caller identity sends no message. Check nightwatch coverage for it.
 ```
 
-Your consent covers only the recipients that the test page reached. If you change them in the notifier config, such as the Resend `to` list or the Slack channel, the notifier refuses the watch's pages and sends nothing. The page waits, and the watch shows a delivery warning until you send a new test page and enable the watch again.
+Your consent covers only the recipients that the test page reached. If you change them in the notifier config, such as the Resend `to` list, the Slack channel or the request of [your own channel](connectors.md#your-own-channel), the notifier refuses the watch's pages and sends nothing. The page waits, and the watch shows a delivery warning until you send a new test page and enable the watch again.
 
 When you enable again and pages wait, `nightwatch watch enable` shows each kind that waits and its count: pages, case files and evidence notices (see below). For each kind it names the route a release would use and the test page that approved its recipients. It also prints the recipients that your local notifier config names for that route. Then it asks whether the waiting ones go to the new recipients too. Answer no, or pass `-keep-private`, to resume future pages only: what waits stays private, and the watch shows it. Pass `-release` to send it now. An enabling covers the waiting pages and evidence notices, and the waiting case files only when its test page went by email. Without a backlog, enabling asks nothing.
 
@@ -509,7 +514,7 @@ After an approval of new recipients, a case that is still open pages them once m
 
 The detector asks the notifier every 10 minutes whether the tested recipients are still the configured ones, so the warning shows in `nightwatch watch list` and `nightwatch coverage` before any match. When a watch needs a new test page, the detector sends one notice through the primary route. The notice holds no case data: it names the watches and the two commands that recover them. The detector sends it again only when another watch needs a new test page.
 
-A case file holds more than a page, so the case file of a watch case goes by email only to recipients approved for it. A test page that went by email approves them when you enable the watch. When the watch pages through Slack, or only observes, approve the email recipients on their own:
+A case file holds more than a page, so the case file of a watch case goes by email only to recipients approved for it. A test page that went by email approves them when you enable the watch. When the watch pages through Slack or your own channel, or only observes, approve the email recipients on their own:
 
 ```sh
 nightwatch watch test W-1 -route resend

@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DavidBachmann/nightwatch/internal/notifier"
 	"github.com/DavidBachmann/nightwatch/internal/setup"
 )
 
@@ -158,7 +157,7 @@ func runTestPage(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signalContext()
 	defer stop()
 	fmt.Fprintln(stdout, "Asking the detector to send one test page through the notifier's primary route:")
-	for _, line := range describeRoute(*configPath) {
+	for _, line := range describeNamedRoute(*configPath, "") {
 		fmt.Fprintln(stdout, line)
 	}
 	return sendTestPage(ctx, &setup.TestPageClient{HTTP: noRedirectClient(), Base: base, Token: token}, *wait, stdout)
@@ -173,23 +172,6 @@ func defaultNotifierConfig(path *string) {
 	if repo, err := findRepo(); err == nil {
 		*path = filepath.Join(repo, "deploy", "generated", "notifier.json")
 	}
-}
-
-// describeRoute says who receives the test page, from the notifier config
-// that setup rendered and installed, so the operator sees it before the
-// page goes out.
-func describeRoute(path string) []string {
-	cfg, err := notifier.LoadConfig(path)
-	switch {
-	case path == "" || err != nil:
-		return []string{"  The sender and recipients are unknown here, because no notifier config was found.",
-			"  The notifier sends to the recipients in its own config. Pass -notifier-config to show them."}
-	case cfg.Primary == notifier.ProviderSlack && cfg.Slack != nil:
-		return []string{"  Slack channel: " + cfg.Slack.ChannelID}
-	case cfg.Resend != nil:
-		return []string{"  From: " + cfg.Resend.From, "  To:   " + strings.Join(cfg.Resend.To, ", ")}
-	}
-	return []string{"  The notifier config names no primary route."}
 }
 
 func sendTestPage(ctx context.Context, c *setup.TestPageClient, wait time.Duration, stdout io.Writer) error {

@@ -292,6 +292,10 @@ func (w *Detector) deliveryCard(ctx context.Context) (healthCard, error) {
 		c.Tone, c.Pill, c.Value = toneUnexplained, "Failed", "Page for "+last.CaseID+" failed"
 		c.Lines = []string{fmt.Sprintf("After %d attempts, %s. No person got this page. Check the notifier.", last.Attempts,
 			shortTime(last.At))}
+		if last.MayHaveArrived {
+			c.Pill, c.Value = "Unconfirmed", "Page for "+last.CaseID+" is unconfirmed"
+			c.Lines = []string{unconfirmedPage + " Check receipt and ok of the channel in the notifier config."}
+		}
 	case acceptedFound:
 		c.Tone, c.Pill = toneHealthy, "Delivered"
 		if accepted.CaseID == "" {

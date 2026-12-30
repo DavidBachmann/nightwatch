@@ -11,8 +11,9 @@ Nightwatch keeps every third-party credential out of its Sprites. Each key lives
 | OpenRouter | investigator | Guard and Expert model calls | Yes, or Anthropic |
 | Anthropic | investigator | The same role as OpenRouter, behind the same model interface | No |
 | Fly private network | investigator, and the responder with containment | A route to the evidence service, one host and one port; with containment also the demo API's admin port | Yes |
-| Resend | notifier | Pages, updates and the case-closed email | Yes, unless Slack takes pages |
+| Resend | notifier | Pages, updates and the case-closed email | Yes, unless Slack or a channel of yours takes pages |
 | Slack (Bot) | notifier | Pages and updates in one channel | No |
+| Any connector that takes a JSON POST | notifier | Pages and updates through [your own channel](#your-own-channel) | No |
 
 Three rules hold for every connector:
 
@@ -39,7 +40,7 @@ At startup, each Sprite runs `sprite-env connectors find <lookup name>` and read
 | `available` | Nobody has set the connector up | Refuses that feature and logs the setup link |
 | `none` | The catalog has no match | Refuses that feature |
 
-The lookup names are settings, because an organization can connect a service in more than one way: `model.connector` in the investigator config, and `resend.connector` and `slack.connector` in the notifier config.
+The lookup names are settings, because an organization can connect a service in more than one way: `model.connector` in the investigator config, and `resend.connector`, `slack.connector` and the `connector` of each channel in the notifier config.
 
 ## Egress policy
 
@@ -132,6 +133,76 @@ Use a key that cannot send as anyone who matters. If your Resend account holds a
 3. Invite the bot to your alerts channel, add a `slack` section with the channel ID to the notifier config, and set `primary` to `slack`.
 
 The notifier posts with `chat.postMessage` to that one channel.
+
+## Your own channel
+
+A channel sends Nightwatch's messages to any service that takes a JSON POST, such as a chat bot, a push service or a webhook. You describe the request in the notifier config, and a Sprites connector adds the credential. The project has tested no third-party service with it, so send a test page before you rely on one.
+
+This example follows the documented Telegram bot API:
+
+1. In the Sprites dashboard, add a Custom API connector with the name `telegram-bot` and the base URL `https://api.telegram.org`. Telegram takes the token in the URL path, so choose that place and the path `/bot{token}`.
+2. Set the access to the notifier Sprite.
+3. Copy `deploy/notifier.example.json` to `deploy/notifier.json`. Replace its `primary` line, add the channel, and run `nightwatch setup` again:
+
+```json
+"primary": "phone",
+"channels": {
+  "phone": {
+    "type": "http",
+    "connector": "telegram-bot",
+    "path": "/sendMessage",
+    "body": {"chat_id": "123456", "text": "{title}\n{text}\n{link}"},
+    "receipt": "/result/message_id",
+    "ok": "/ok"
+  }
+}
+```
+
+4. Send a test page: `nightwatch test-page` for the primary route, or `nightwatch watch test W-1 -route phone` for one watch. The second one lets you enable the watch on this channel.
+
+The name `phone` is the route. It holds 1 to 32 lower-case letters, digits and dashes, and `slack` and `resend` are taken. When `primary` names a channel, that channel gets the pages of the built-in alert rules and the notices. Case files go only by email. Without a `resend` section, setup turns the export off and nobody gets case files.
+
+**A secret belongs in the connector, never in `path` or `body`.** The notifier config is a plain file, and setup makes it readable for everyone on your computer. For a service whose webhook URL is itself the secret, choose an API that takes a token instead.
+
+| Setting | Meaning |
+| --- | --- |
+| `type` | `http`. Required. |
+| `connector` | The connector's lookup name. Two channels may share one connector. |
+| `path` | The path behind the connector's base URL, without a query. It may be `/`. |
+| `body` | A JSON object of at most 8 KiB and 8 levels. At least one string must hold `{text}` or `{title}`. |
+| `text_limit` | The most characters that `{text}` may have, 1000 by default and 4000 at most. A longer text ends in an ellipsis. |
+| `receipt` | Optional. A JSON pointer to the message's ID in the answer, a string or a whole number. |
+| `ok` | Optional. A JSON pointer to a value that is `true` when the service took the message. Set it for a service that answers HTTP 200 to a refused request. |
+| `idempotency_header` | Optional. The header in which the service expects an idempotency key, such as `Idempotency-Key`. Its name must contain `idempotency`, `request-id` or `dedup`. |
+
+A string in the body may hold these placeholders. The notifier fills only values, never the names of fields. It refuses a config with any other name in braces, such as `{case-id}`:
+
+| Placeholder | Value |
+| --- | --- |
+| `{title}` | The subject of the email that the same message would be |
+| `{text}` | The text of that email. For a page, it leaves out the link. |
+| `{severity}` | `Critical` or `Moderate` |
+| `{case_id}` | The case ID, such as `NW-42` |
+| `{link}` | The private case link, which needs operator sign-in |
+
+A test page and a notice belong to no case, so `{severity}`, `{case_id}` and `{link}` are empty there. The notifier drops a line of your text when every placeholder on it is empty. So `Case: {link}` on its own line shows in a page and leaves a test page.
+
+Page text can hold a name from your application. The notifier puts an invisible zero-width space after each `@` and `<` in `{title}` and `{text}`, so `@everyone` in a name notifies nobody. To mention people on purpose, write the mention in the body yourself.
+
+### What counts as delivered
+
+| Answer | Result |
+| --- | --- |
+| HTTP 2xx | Accepted. The receipt is the value at `receipt`, or `http-<status>` without that setting. |
+| HTTP 2xx with `false` at `ok` | Failed. The detector tries again. |
+| HTTP 2xx, but `ok` or `receipt` finds nothing usable, or the answer breaks off | Unconfirmed: it counts as failed and never goes out again, because the message may have arrived. A test page shows this mistake in the config at once. |
+| Any other status, or a timeout or a lost connection before the status | Failed. The detector tries again, with a growing delay. |
+
+Two error codes name an unconfirmed message. `bad_provider_response` means that the value at `ok` was missing or was neither `true` nor `false`. `bad_provider_receipt` means that the value at `receipt` was missing or was not a usable ID. Look at the message in the service, correct the pointer, and send a new test page.
+
+**A timeout can repeat a message.** The service may have taken the first request, and the notifier cannot know. With `idempotency_header`, a service that supports such keys drops the second one.
+
+A watch's consent covers the whole request: the type, the connector, the path, the body, `receipt`, `ok` and `idempotency_header`. After a change to any of them, the watch's pages wait until you send a new test page and enable the watch again. `text_limit` does not count.
 
 ## The detector token
 

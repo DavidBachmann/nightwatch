@@ -9,10 +9,12 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/clock"
@@ -20,6 +22,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
+	"github.com/DavidBachmann/nightwatch/internal/setup"
 )
 
 const exportOperation = "GET /api/v1/hotels/:hotelId/guests/export.csv"
@@ -375,7 +378,7 @@ func TestWatchTestAndEnable(t *testing.T) {
 	if got := api.body("/v1/watches/W-1/test-page"); len(got) != 2 || !strings.Contains(got[1], `"route":"resend"`) {
 		t.Errorf("test page requests = %q", got)
 	}
-	if _, err := runWatchCLI(t, "test", "W-1", "-route", "pager"); err == nil || !strings.Contains(err.Error(), "resend or slack") {
+	if _, err := runWatchCLI(t, "test", "W-1", "-route", "Pager!"); err == nil || !strings.Contains(err.Error(), "resend, slack or the name of a channel") {
 		t.Errorf("test on an unknown route: %v", err)
 	}
 	// A case-file approval never sends the page, and the Slack test page
@@ -556,5 +559,44 @@ func TestWatchUsage(t *testing.T) {
 	t.Setenv("NIGHTWATCH_TOKEN", "")
 	if _, err := runWatchCLI(t, "list"); err == nil || !strings.Contains(err.Error(), "NIGHTWATCH_TOKEN") {
 		t.Errorf("list without a token: %v", err)
+	}
+}
+
+// A channel shows as its name, connector and path, never its body.
+func TestWatchTestOnAChannel(t *testing.T) {
+	api := newWatchAPI(t)
+	data, err := os.ReadFile(example)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(t.TempDir(), "notifier.json")
+	channels := `{"channels": {"phone": {"type": "http", "connector": "chat-bot", "path": "/send", "body": {"to": "private-chat", "text": "{text}"}}},`
+	if err := os.WriteFile(config, []byte(strings.Replace(string(data), "{", channels, 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runWatchCLI(t, "test", "W-1", "-route", "phone", "-notifier-config", config, "-wait", "5s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, out, "through the notifier's phone route:", "  Channel phone: connector chat-bot, path /send")
+	if strings.Contains(out, "private-chat") || strings.Contains(out, "case-files") {
+		t.Errorf("output:\n%s", out)
+	}
+	if got := api.body("/v1/watches/W-1/test-page"); len(got) != 1 || !strings.Contains(got[0], `"route":"phone"`) {
+		t.Errorf("test page requests = %q", got)
+	}
+	if got := describeNamedRoute(config, "pager"); len(got) != 1 || !strings.Contains(got[0], "has no channel pager") {
+		t.Errorf("a missing channel = %q", got)
+	}
+}
+
+func TestFailedTestPageSaysWhy(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, `{"delivery_id": 12, "status": "failed", "attempts": 1, "last_error": "the notifier config has no route pager"}`)
+	}))
+	defer srv.Close()
+	c := &setup.TestPageClient{HTTP: noRedirectClient(), Base: srv.URL, Token: "t"}
+	if _, err := c.Wait(context.Background(), 12, time.Second); err == nil || !strings.Contains(err.Error(), "failed after 1 attempt: the notifier config has no route pager") {
+		t.Errorf("Wait() = %v", err)
 	}
 }

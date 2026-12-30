@@ -146,3 +146,63 @@ func TestCheckApproval(t *testing.T) {
 		t.Errorf("unavailable notifier: %v, want an error that is no stale approval", err)
 	}
 }
+
+// A channel's name may hold a dash. Its refusal names the route beside the
+// provider http.
+func TestChannelRouteInAnswers(t *testing.T) {
+	var body atomic.Value
+	var status atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(int(status.Load()))
+		io.WriteString(w, body.Load().(string))
+	}))
+	defer srv.Close()
+	c, err := NewClient(srv.URL, "sprites-token", newSigner(t), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status.Store(http.StatusOK)
+	body.Store(`{"status": "accepted", "provider": "http", "provider_ref": "http-204", "route": "on-call", "recipient_version": "` + version + `"}`)
+	got, err := c.Deliver(context.Background(), "NW-42/1/primary", message)
+	if err != nil || got.Provider != "http" || got.Route != "on-call" {
+		t.Errorf("Deliver() = %+v, %v", got, err)
+	}
+
+	status.Store(http.StatusConflict)
+	body.Store(`{"status": "rejected", "provider": "http", "route": "on-call", "error_code": "route_not_configured"}`)
+	var stale *StaleApprovalError
+	if _, err := c.Deliver(context.Background(), "NW-42/1/primary", message); !errors.As(err, &stale) || stale.Route != "on-call" {
+		t.Errorf("Deliver() = %v, want a refusal that names on-call", err)
+	}
+
+	for route, want := range map[string]bool{"slack": true, "resend": true, "on-call": true, "a1": true,
+		"": false, "Phone": false, "1a": false, "on call": false, "a_b": false, strings.Repeat("a", 33): false} {
+		if got := ValidRoute(route); got != want {
+			t.Errorf("ValidRoute(%q) = %t", route, got)
+		}
+	}
+}
+
+// Only a channel's answer sets taken. The same code from Slack stays an
+// ordinary failure.
+func TestTakenMessage(t *testing.T) {
+	for body, want := range map[string]bool{
+		`{"status": "failed", "provider": "http", "error_code": "bad_provider_receipt", "taken": true}`: true,
+		`{"status": "failed", "provider": "slack", "error_code": "bad_provider_receipt"}`:               false,
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadGateway)
+			io.WriteString(w, body)
+		}))
+		c, err := NewClient(srv.URL, "sprites-token", newSigner(t), time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = c.Deliver(context.Background(), "NW-42/1/primary", message)
+		srv.Close()
+		var taken *TakenError
+		if err == nil || errors.As(err, &taken) != want || want && taken.Code != "bad_provider_receipt" {
+			t.Errorf("Deliver() = %v, want taken %t", err, want)
+		}
+	}
+}

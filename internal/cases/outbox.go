@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
@@ -61,6 +62,16 @@ const CancelledHeldDelivery = "cancelled: the watch was disconnected while this 
 // The text is the same in that migration. Health does not count it as a
 // failed delivery.
 const ReplacedAtUpgrade = "replaced at the upgrade: it held counts from before the approval boundary"
+
+// UnconfirmedDelivery starts the last error of a delivery that a channel's
+// service answered with success, but without the configured receipt or ok
+// value. The message may have arrived, so the outbox never sends it again.
+const UnconfirmedDelivery = "the service answered, but the configured receipt or ok value was missing"
+
+// MayHaveArrived reports whether d failed with UnconfirmedDelivery.
+func (d Delivery) MayHaveArrived() bool {
+	return d.Status == DeliveryFailed && strings.HasPrefix(d.LastError, UnconfirmedDelivery)
+}
 
 // Delivery is one logical page or export in the outbox. A page's message
 // fields were fixed when it was queued.

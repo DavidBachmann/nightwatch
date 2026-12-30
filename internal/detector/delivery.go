@@ -149,6 +149,7 @@ func (w *Detector) deliver(ctx context.Context, d cases.Delivery) {
 	var (
 		err   error
 		stale *notify.StaleApprovalError
+		taken *notify.TakenError
 	)
 	switch {
 	case sendErr == nil:
@@ -180,8 +181,17 @@ func (w *Detector) deliver(ctx context.Context, d cases.Delivery) {
 	// A test page for a route that the notifier does not have can never go
 	// out.
 	case errors.As(sendErr, &stale) && d.Kind == cases.KindTest:
-		if err = w.store.MarkFailed(ctx, d, sendErr.Error(), now); err == nil {
+		reason := fmt.Sprintf("the notifier config has no route %s; add it there, or test another route", d.ApprovedRoute)
+		if err = w.store.MarkFailed(ctx, d, reason, now); err == nil {
 			w.log.Warn("test page failed: the notifier does not have the route", append(attrs, "route", d.ApprovedRoute)...)
+		}
+
+	// The message may be out, and a retry would get the same answer.
+	case errors.As(sendErr, &taken):
+		reason := fmt.Sprintf("%s, so the message may have arrived (%s)", cases.UnconfirmedDelivery, taken.Code)
+		if err = w.store.MarkFailed(ctx, d, reason, now); err == nil {
+			w.log.Error(noun+" unconfirmed: check receipt and ok of the channel in the notifier config",
+				append(attrs, "error_code", taken.Code)...)
 		}
 
 	case d.Attempts >= w.retry.maxAttempts:

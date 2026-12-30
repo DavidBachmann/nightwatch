@@ -105,9 +105,9 @@ func TestTestPageOnNamedRoute(t *testing.T) {
 	if calls := h.gateway.recorded(); len(calls) != 1 || !strings.HasSuffix(calls[0].path, "/emails") {
 		t.Errorf("gateway calls = %d, want one email", len(calls))
 	}
-	if status, resp := h.deliver([]byte(`{"kind": "test", "delivery_id": 18, "route": "pager"}`), "inst/test/18/primary"); status != http.StatusUnprocessableEntity ||
+	if status, resp := h.deliver([]byte(`{"kind": "test", "delivery_id": 18, "route": "Pager"}`), "inst/test/18/primary"); status != http.StatusUnprocessableEntity ||
 		resp["error_code"] != "invalid_route" {
-		t.Errorf("unknown route = %d %v", status, resp)
+		t.Errorf("malformed route = %d %v", status, resp)
 	}
 	h.cfg.Slack = nil
 	h.cfg.Primary = ProviderResend

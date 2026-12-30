@@ -358,7 +358,8 @@ func (w *Detector) handleResolve(rw http.ResponseWriter, r *http.Request) {
 // TestPageResponse is the state of one test page. Status is pending,
 // accepted or failed, as in the page outbox. Route and RecipientVersion
 // name the notifier route that sent it and the private version of that
-// route's recipients, which enabling a watch approves.
+// route's recipients, which enabling a watch approves. LastError says why
+// the latest attempt failed.
 type TestPageResponse struct {
 	DeliveryID       int64  `json:"delivery_id"`
 	Status           string `json:"status"`
@@ -367,11 +368,12 @@ type TestPageResponse struct {
 	Route            string `json:"route,omitempty"`
 	RecipientVersion string `json:"recipient_version,omitempty"`
 	Attempts         int    `json:"attempts"`
+	LastError        string `json:"last_error,omitempty"`
 }
 
 func testPageResponse(d cases.Delivery) TestPageResponse {
 	return TestPageResponse{DeliveryID: d.ID, Status: string(d.Status), Provider: d.Provider, ProviderRef: d.ProviderRef,
-		Route: d.Route, RecipientVersion: d.RecipientVersion, Attempts: d.Attempts}
+		Route: d.Route, RecipientVersion: d.RecipientVersion, Attempts: d.Attempts, LastError: d.LastError}
 }
 
 // handleTestPage queues a test page through the outbox. The page text is

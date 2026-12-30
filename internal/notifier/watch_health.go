@@ -106,6 +106,21 @@ func renderWatchNotice(name string, n watchNotice) (string, error) {
 	return b.String(), nil
 }
 
+// watchMessage renders the plain form and the Slack form of n.
+func watchMessage(n watchNotice) (message, error) {
+	subject, err := renderWatchNotice("subject", n)
+	if err != nil {
+		return message{}, err
+	}
+	text, err := renderWatchNotice("text", n)
+	if err != nil {
+		return message{}, err
+	}
+	n.Slack = true
+	marked, err := renderWatchNotice("text", n)
+	return message{subject: subject, text: text, marked: marked}, err
+}
+
 // deliverWatchNotice sends the fixed text of a watch notice through the
 // route that the watch's approval names, and only while the approval is
 // current. It reads only the delivery ID, the watch fields and the
@@ -125,28 +140,19 @@ func (s *service) deliverWatchNotice(w http.ResponseWriter, r *http.Request, req
 		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, code)
 		return
 	}
-	resendKey, ok := providerKey(key, &a)
+	callKey, ok := providerKey(key, &a)
 	if !ok {
 		s.reject(w, routeDeliver, http.StatusBadRequest, "invalid_idempotency_key")
 		return
 	}
-	provider := a.Route
-	n.Slack = provider == ProviderSlack
-	attrs := []any{"kind", kindNotice, "delivery_id", req.DeliveryID, "watch_id", n.WatchID, "state", req.Watch.State, "provider", provider}
-	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "watch notice", key: key, provider: provider, approved: &a, attrs: attrs},
+	attrs := []any{"kind", kindNotice, "delivery_id", req.DeliveryID, "watch_id", n.WatchID, "state", req.Watch.State}
+	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "watch notice", key: key, to: a.Route, approved: &a, attrs: attrs},
 		func(base string) (string, error) {
-			text, err := renderWatchNotice("text", n)
+			m, err := watchMessage(n)
 			if err != nil {
 				return "", err
 			}
-			if provider == ProviderSlack {
-				return s.postSlackText(r.Context(), base, text)
-			}
-			subject, err := renderWatchNotice("subject", n)
-			if err != nil {
-				return "", err
-			}
-			return s.postResend(r.Context(), base, resendEmail{From: s.cfg.Resend.From, To: s.cfg.Resend.To, Subject: subject, Text: text}, resendKey)
+			return s.senders[a.Route].send(r.Context(), base, m, callKey)
 		})
 }
 

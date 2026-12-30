@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"time"
@@ -18,10 +19,19 @@ const connectorPoll = 5 * time.Second
 // connectorRole is a connector that one Sprite needs. A CLI cannot add the
 // operator's API key, so the operator adds it in the dashboard.
 type connectorRole struct {
-	display   string
-	query     string
+	display string
+	query   string
+	// providers match the connector by its provider. A channel has none: its
+	// connector matches by the lookup name alone.
 	providers []string
 	sprite    spriteRole
+	// id is the connection that the lookup inside the Sprite returned.
+	id string
+}
+
+func (c connectorRole) matches(conn Connection) bool {
+	return slices.Contains(c.providers, conn.Provider) || c.id != "" && conn.ID == c.id ||
+		slices.ContainsFunc(conn.Names, func(n string) bool { return strings.EqualFold(n, c.query) })
 }
 
 func (r *run) connectorRoles() []connectorRole {
@@ -31,9 +41,47 @@ func (r *run) connectorRoles() []connectorRole {
 	if r.provider != "openrouter" {
 		model = connectorRole{display: "Anthropic", query: "anthropic", providers: []string{"anthropic", "custom_api"}, sprite: inv}
 	}
-	return []connectorRole{
-		{display: "Resend", query: "resend", providers: []string{"resend"}, sprite: ntf},
-		model,
+	var roles []connectorRole
+	if q := r.routes.resend; q != "" {
+		roles = append(roles, connectorRole{display: "Resend", query: q, providers: []string{"resend"}, sprite: ntf})
+	}
+	if q := r.routes.slack; q != "" {
+		roles = append(roles, connectorRole{display: "Slack (Bot)", query: q, providers: []string{"slack_bot", "slack"}, sprite: ntf})
+	}
+	for _, q := range r.routes.channelConnectors() {
+		if !slices.ContainsFunc(roles, func(c connectorRole) bool { return strings.EqualFold(c.query, q) }) {
+			roles = append(roles, connectorRole{display: q, query: q, sprite: ntf})
+		}
+	}
+	return append(roles, model)
+}
+
+// identify asks the Sprite which connection answers to a channel's lookup
+// name. It does so only when no connection has that name but a Custom API
+// connection admits the Sprite: the API may show another name for it.
+func (r *run) identify(ctx context.Context, c *connectorRole) {
+	labels := r.labelsOf(c.sprite)
+	mine := func(match bool) bool {
+		return slices.ContainsFunc(r.conns.Connections, func(conn Connection) bool {
+			return conn.AccessPolicy.admits(c.sprite.name, labels) && (match && c.matches(conn) || !match && conn.Provider == "custom_api")
+		})
+	}
+	if _, ok := r.spriteInfo[c.sprite.name]; !ok || len(c.providers) > 0 || mine(true) || !mine(false) {
+		return
+	}
+	l, err := r.spriteEnv(c.sprite).Find(ctx, c.query)
+	if err == nil && l.Match == connector.MatchConnected && len(l.Candidates) < 2 {
+		// The gateway URL ends in /<provider>/<connection ID>.
+		c.id = path.Base(l.Connector.GatewayBaseURL)
+	}
+}
+
+func (r *run) spriteEnv(sp spriteRole) connector.SpriteEnv {
+	return connector.SpriteEnv{
+		Timeout: 90 * time.Second,
+		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
+			return r.deps.Fly.SpriteExec(ctx, r.org, sp.name, append([]string{name}, args...)...)
+		},
 	}
 }
 
@@ -50,7 +98,7 @@ const (
 )
 
 // classifyConnector finds the connection of c among the organization's
-// connectors: the one of c's providers whose policy admits c's Sprite,
+// connectors: the one that matches c and whose policy admits c's Sprite,
 // which carries spriteLabels. Connections that do not admit the Sprite
 // belong to someone else and do not count. prefixWant is how many Sprites
 // a name prefix may match: 1 when c's Sprite existed as the list was read,
@@ -60,7 +108,7 @@ func classifyConnector(list ConnectionList, c connectorRole, spriteLabels []stri
 	sp := c.sprite
 	var mine []Connection
 	for _, conn := range list.Connections {
-		if slices.Contains(c.providers, conn.Provider) && conn.AccessPolicy.admits(sp.name, spriteLabels) {
+		if c.matches(conn) && conn.AccessPolicy.admits(sp.name, spriteLabels) {
 			mine = append(mine, conn)
 		}
 	}
@@ -104,7 +152,8 @@ func (r *run) connectorStep(c connectorRole) *step {
 	planned := false
 	return &step{
 		name: name,
-		check: func(context.Context) (Status, string) {
+		check: func(ctx context.Context) (Status, string) {
+			r.identify(ctx, &c)
 			v, conn, why := classifyConnector(r.conns, c, r.labelsOf(c.sprite), r.prefixWant(c.sprite))
 			planned = v == connectorPrefix
 			switch v {
@@ -188,6 +237,7 @@ func (r *run) waitConnector(ctx context.Context, c connectorRole, switched map[s
 			r.say("cannot read the connector list (%v); trying again", err)
 		} else {
 			r.conns = list
+			r.identify(ctx, &c)
 			v, conn, why := classifyConnector(list, c, r.labelsOf(c.sprite), r.prefixWant(c.sprite))
 			switch v {
 			case connectorExact:
@@ -249,14 +299,11 @@ func (r *run) stoppedWaiting(c connectorRole) error {
 // showConnectorLink asks sprite-env inside the Sprite, because its answer
 // holds the dashboard link that already names the right Sprite.
 func (r *run) showConnectorLink(ctx context.Context, c connectorRole) {
-	env := connector.SpriteEnv{
-		Timeout: 90 * time.Second,
-		Run: func(ctx context.Context, name string, args ...string) ([]byte, error) {
-			return r.deps.Fly.SpriteExec(ctx, r.org, c.sprite.name, append([]string{name}, args...)...)
-		},
-	}
 	r.say("Add the %s connector in the Sprites dashboard, with access for the Sprite %s.", c.display, c.sprite.name)
-	l, err := env.Find(ctx, c.query)
+	if len(c.providers) == 0 {
+		r.say("The notifier config looks it up by the name %s. A Custom API connector needs exactly that name.", c.query)
+	}
+	l, err := r.spriteEnv(c.sprite).Find(ctx, c.query)
 	switch {
 	case err != nil:
 		r.say("(setup could not look up the link inside %s: %s)", c.sprite.name, printable(err.Error(), false))

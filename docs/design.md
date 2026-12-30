@@ -552,6 +552,7 @@ Nightwatch uses built-in Fly integrations [5, 8, 10]. The Fly private network co
 | Anthropic (alternative) | Investigator only | Same role as OpenRouter, behind the same model interface | Same as OpenRouter. |
 | Resend | Notifier only | Send templated pages and the case-closed email, with the case file attached, to approved recipients | Retry eligible failures. Report uncertain delivery explicitly. Record provider acceptance separately from acknowledgement. A failed case file email never changes the case outcome. |
 | Slack (Bot), optional | Notifier only | Post a templated case update in one configured channel | Same as Resend. |
+| The connector of a channel, optional | Notifier only | Post the same messages as JSON, in the form that the notifier config gives | Same as Resend. Never repeat a call that the service answered with success. |
 
 Each connector's access policy names one Sprite label: `nightwatch-investigator` or `nightwatch-notifier`. With containment, the Fly private network connection names `nightwatch-network`, which the investigator and the responder carry, because Fly allows one such connection per organization. A connector with no access policy denies every Sprite. The investigator finds its model connector by a configured lookup name. An organization may connect OpenRouter as a first-class connector or as a Custom API connector. Outside an explicit development mode, inference only goes through the gateway.
 
@@ -776,7 +777,7 @@ Every service authenticates every route except its health check. A bearer token 
 | `POST /v1/incidents/{id}/containment/cancellation` | Operator, bearer token | 200; the case offers the action no more |
 | `POST /v1/test-page` | Operator, bearer token | 202 with the delivery ID and status. A second request returns the pending page. |
 | `GET /v1/test-page/{id}` | Operator, bearer token | 200 with the delivery status and provider receipt |
-| `POST /v1/watches/{id}/test-page` | Operator, bearer token, with an optional `route` of `resend` or `slack` | 202 with the queued test page |
+| `POST /v1/watches/{id}/test-page` | Operator, bearer token, with an optional `route`: `resend`, `slack` or the name of a channel | 202 with the queued test page |
 | `POST /v1/watches/{id}/mode` | Operator, bearer token, with the mode and, for `enabled`, `release` | 200 with the receipt: the released count and, after a time without paging, its length and recovery actions |
 | `POST /v1/watches/{id}/case-files` | Operator, bearer token, with `release` | 200 after the notifier confirms the watch's latest test page on route resend |
 | `POST /v1/watches/{id}/release` | Operator, bearer token | 200 with the count of held pages and case files that go out under the current approvals |

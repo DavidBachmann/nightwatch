@@ -258,6 +258,9 @@ type PageOutcome struct {
 	Attempts int
 	// At is when the page last changed state.
 	At time.Time
+	// MayHaveArrived is Delivery.MayHaveArrived of the page. Only LastPage
+	// sets it.
+	MayHaveArrived bool
 }
 
 // LastPage returns the latest incident page, newest by creation. Test
@@ -267,10 +270,11 @@ func (s *Store) LastPage(ctx context.Context) (p PageOutcome, found bool, err er
 	var (
 		incident int64
 		status   string
-		at       string
+		at, last string
 	)
-	err = s.db.QueryRowContext(ctx, `SELECT incident_id, status, attempts, updated_at FROM deliveries
-		WHERE kind = 'page' AND triage_hold <> 'dropped' ORDER BY created_at DESC, id DESC LIMIT 1`).Scan(&incident, &status, &p.Attempts, &at)
+	err = s.db.QueryRowContext(ctx, `SELECT incident_id, status, attempts, updated_at, last_error FROM deliveries
+		WHERE kind = 'page' AND triage_hold <> 'dropped' ORDER BY created_at DESC, id DESC LIMIT 1`).Scan(&incident, &status,
+		&p.Attempts, &at, &last)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return PageOutcome{}, false, nil
@@ -281,6 +285,7 @@ func (s *Store) LastPage(ctx context.Context) (p PageOutcome, found bool, err er
 		return PageOutcome{}, false, err
 	}
 	p.CaseID, p.Status = CaseID(incident), DeliveryStatus(status)
+	p.MayHaveArrived = Delivery{Status: p.Status, LastError: last}.MayHaveArrived()
 	return p, true, nil
 }
 

@@ -226,7 +226,7 @@ func TestOrgOwnPolicies(t *testing.T) {
 		},
 		"custom api for the notifier": {
 			conn("conn_custom", "custom_api", labels(LabelNotifier)),
-			"connector custom_api conn_custom", Fail, "want exactly [nightwatch-investigator]", "",
+			"connector custom_api conn_custom", Fail, "nothing in the notifier config uses that", "no longer admits nightwatch-notifier",
 		},
 	}
 	for name, tc := range cases {

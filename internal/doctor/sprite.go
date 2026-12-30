@@ -52,7 +52,8 @@ func (r *run) investigator(cfg investigator.Config) {
 	r.gatewayEgress(bases)
 }
 
-// notifierSection is one provider section of the notifier config.
+// notifierSection is one provider section of the notifier config, or one
+// connector of its channels, which has no providers.
 type notifierSection struct {
 	name      string
 	providers []string
@@ -71,6 +72,9 @@ func notifierSections(cfg notifier.Config) []notifierSection {
 	}
 	if cfg.Slack != nil {
 		sections[1].query = cfg.Slack.Connector
+	}
+	for _, c := range channelConnectors(cfg) {
+		sections = append(sections, notifierSection{name: c, query: c})
 	}
 	return sections
 }
@@ -101,7 +105,8 @@ func (r *run) notifier(cfg notifier.Config) {
 	})
 	forbidden := []string{"openrouter", "anthropic", "fly"}
 	for _, s := range sections {
-		if s.query == "" {
+		// A channel may use a provider's connector without its section.
+		if s.query == "" && !slices.ContainsFunc(sections, func(o notifierSection) bool { return slices.Contains(s.providers, strings.ToLower(o.query)) }) {
 			forbidden = append(forbidden, s.providers[0])
 		}
 	}

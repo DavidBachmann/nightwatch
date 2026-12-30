@@ -16,10 +16,13 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
-// The delivery destinations. Resend also sends the case file email.
+// The providers in receipts. slack and resend are also route names. A
+// channel's route is its name, and its provider is http. Resend also sends
+// the case file email.
 const (
 	ProviderSlack  = "slack"
 	ProviderResend = "resend"
+	ProviderHTTP   = "http"
 )
 
 // Config is the notifier configuration. It holds no secrets: the connector
@@ -30,7 +33,8 @@ type Config struct {
 	// CaseLinkBase must equal the detector's notifier.case_link_base. Every
 	// case_link must start with it.
 	CaseLinkBase string `json:"case_link_base"`
-	// Primary is the destination of every page: "slack" or "resend".
+	// Primary is the route of built-in alerts and notices: "slack",
+	// "resend" or the name of a channel.
 	Primary string `json:"primary"`
 	// ProviderTimeout bounds one call through the gateway.
 	ProviderTimeout Duration `json:"provider_timeout"`
@@ -42,6 +46,9 @@ type Config struct {
 	// /v1/export needs the resend section, even when pages go to Slack.
 	Slack  *Slack  `json:"slack,omitempty"`
 	Resend *Resend `json:"resend,omitempty"`
+	// Channels are more routes by name. Each one posts JSON through a
+	// connector.
+	Channels map[string]Channel `json:"channels,omitempty"`
 }
 
 // WakeSigning holds the detector's public key, which checks request signatures.
@@ -141,6 +148,7 @@ func (c Config) withSectionDefaults() Config {
 		r.EmailsPath = orDefault(r.EmailsPath, "/emails")
 		c.Resend = &r
 	}
+	c.Channels = channelDefaults(c.Channels)
 	return c
 }
 
@@ -217,10 +225,13 @@ func (c Config) validate() error {
 			add("primary is resend, but the resend section is missing")
 		}
 	case "":
-		add("primary is required: slack or resend")
+		add("primary is required: slack, resend or the name of a channel")
 	default:
-		add("primary %q is unknown: use slack or resend", c.Primary)
+		if _, ok := c.Channels[c.Primary]; !ok {
+			add("primary %q is unknown: use slack, resend or the name of a channel", c.Primary)
+		}
 	}
+	checkChannels(add, c.Channels)
 
 	if s := c.Slack; s != nil {
 		if !slackChannelID.MatchString(s.ChannelID) {
@@ -294,6 +305,22 @@ func checkBaseURL(raw string) error {
 		return errors.New("must not contain credentials")
 	case u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Contains(raw, "#"):
 		return errors.New("must not contain a query or a fragment")
+	}
+	return nil
+}
+
+// Target says where route sends, one line for each fact, or nothing when
+// the config does not have the route. For a channel it leaves out the body,
+// which may name a person.
+func (c Config) Target(route string) []string {
+	switch {
+	case route == ProviderSlack && c.Slack != nil:
+		return []string{"Slack channel: " + c.Slack.ChannelID}
+	case route == ProviderResend && c.Resend != nil:
+		return []string{"From: " + c.Resend.From, "To:   " + strings.Join(c.Resend.To, ", ")}
+	}
+	if ch, ok := c.Channels[route]; ok {
+		return []string{fmt.Sprintf("Channel %s: connector %s, path %s", route, ch.Connector, ch.Path)}
 	}
 	return nil
 }

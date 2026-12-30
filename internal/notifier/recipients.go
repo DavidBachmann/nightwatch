@@ -10,11 +10,8 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
-	"net/mail"
 	"os"
 	"path/filepath"
-	"slices"
-	"strings"
 )
 
 const (
@@ -67,39 +64,18 @@ func loadRecipientKey(dir string) ([]byte, error) {
 }
 
 // recipientVersions returns the recipient version of each configured route.
-// A route is a provider section. Its version covers the fields that decide
-// who receives a page: the connector, which names the account, and the
-// Slack channel or the Resend recipient list. The order of the list, the
-// display names, the sender and the primary route do not count.
+// It covers the fields that decide who receives a page: the connector,
+// which names the account, and the Slack channel, the Resend recipient list
+// or the request of a channel. The order of the list, the display names,
+// the sender, a channel's text limit and the primary route do not count.
 func recipientVersions(cfg Config, key []byte) map[string]string {
-	type recipients struct {
-		Route     string   `json:"route"`
-		Connector string   `json:"connector"`
-		Channel   string   `json:"channel,omitempty"`
-		To        []string `json:"to,omitempty"`
-	}
-	var routes []recipients
-	if s := cfg.Slack; s != nil {
-		routes = append(routes, recipients{Route: ProviderSlack, Connector: s.Connector, Channel: s.ChannelID})
-	}
-	if r := cfg.Resend; r != nil {
-		to := make([]string, 0, len(r.To))
-		for _, raw := range r.To {
-			// validate parsed every address, so ParseAddress cannot fail here.
-			if a, err := mail.ParseAddress(raw); err == nil {
-				to = append(to, strings.ToLower(a.Address))
-			}
-		}
-		slices.Sort(to)
-		routes = append(routes, recipients{Route: ProviderResend, Connector: r.Connector, To: to})
-	}
 	out := map[string]string{}
-	for _, r := range routes {
-		b, _ := json.Marshal(r)
+	for route, to := range newSenders(cfg, nil) {
+		b, _ := json.Marshal(to.recipients())
 		mac := hmac.New(sha256.New, key)
 		mac.Write([]byte("nightwatch recipient version 1\n"))
 		mac.Write(b)
-		out[r.Route] = hex.EncodeToString(mac.Sum(nil)[:recipientVersionBytes])
+		out[route] = hex.EncodeToString(mac.Sum(nil)[:recipientVersionBytes])
 	}
 	return out
 }
@@ -117,13 +93,17 @@ func validRecipientVersion(v string) bool {
 	return true
 }
 
+// validRoute accepts the form of a route name: slack, resend or the name
+// of a channel, which the config may no longer hold.
+func validRoute(route string) bool { return channelName.MatchString(route) }
+
 // approvalFormat returns a fixed code for an approval that is malformed, or
 // "". A page without route and version names no approval.
 func approvalFormat(a approval) string {
 	switch {
 	case a.Route == "" && a.RecipientVersion == "":
 		return ""
-	case a.Route != ProviderSlack && a.Route != ProviderResend:
+	case !validRoute(a.Route):
 		return "invalid_route"
 	case !validRecipientVersion(a.RecipientVersion):
 		return "invalid_recipient_version"
@@ -194,7 +174,7 @@ func (s *service) handleRecipientsCheck(w http.ResponseWriter, r *http.Request) 
 	}
 	if code := s.approvalProblem(a); code != "" {
 		s.log.Info("approval is not current", "route", routeRecipientsCheck, "approved_route", a.Route, "error_code", code)
-		writeJSON(w, http.StatusConflict, rejectedResponse{Status: "rejected", Provider: a.Route, ErrorCode: code})
+		writeJSON(w, http.StatusConflict, refusal(a.Route, "rejected", code))
 		return
 	}
 	writeJSON(w, http.StatusOK, checkResponse{Status: "current", Route: a.Route, RecipientVersion: a.RecipientVersion})

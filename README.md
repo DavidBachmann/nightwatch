@@ -38,7 +38,7 @@ The team had no [job history](docs/receipts.md) to confirm whether the extra rea
 
 Suppose your thumbnail worker reads the guest list. Once is enough. [Save a watch](docs/deploy.md#watch-for-this-again) for the next time that key successfully calls that route.
 
-Start in observe-only mode. Nightwatch opens a case quietly. If it's worth waking up for, test the alert and enable paging. You'll get one page per case. Setup uses email by default. You can [switch to Slack](docs/connectors.md#slack-bot-optional) and keep case files in email.
+Start in observe-only mode. Nightwatch opens a case quietly. If it's worth waking up for, test the alert and enable paging. You'll get one page per case. Setup uses email by default. You can [switch to Slack](docs/connectors.md#slack-bot-optional) or [your own channel](docs/connectors.md#your-own-channel) and keep case files in email.
 
 ## What can Nightwatch see?
 

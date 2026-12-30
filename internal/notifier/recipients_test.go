@@ -172,7 +172,7 @@ func TestPageApprovalProblems(t *testing.T) {
 		code           string
 	}{
 		"route not configured": {ProviderSlack, version, http.StatusConflict, "route_not_configured"},
-		"unknown route":        {"pager", version, http.StatusUnprocessableEntity, "invalid_route"},
+		"malformed route":      {"Pager", version, http.StatusUnprocessableEntity, "invalid_route"},
 		"route only":           {ProviderResend, "", http.StatusUnprocessableEntity, "invalid_recipient_version"},
 		"version only":         {"", version, http.StatusUnprocessableEntity, "invalid_route"},
 		"upper-case version":   {ProviderResend, strings.ToUpper(version), http.StatusUnprocessableEntity, "invalid_recipient_version"},

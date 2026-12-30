@@ -36,7 +36,9 @@ type TestPage struct {
 	Status      string `json:"status"`
 	Provider    string `json:"provider"`
 	ProviderRef string `json:"provider_ref"`
+	Route       string `json:"route"`
 	Attempts    int    `json:"attempts"`
+	LastError   string `json:"last_error"`
 }
 
 // TestPageClient calls the test page route with the operator token.
@@ -114,11 +116,18 @@ func (c *TestPageClient) Wait(ctx context.Context, id int64, deadline time.Durat
 		case "accepted":
 			return tp, nil
 		case "failed":
+			if tp.LastError != "" {
+				return tp, fmt.Errorf("the test page failed after %s: %s", plural(tp.Attempts, "attempt"), printable(tp.LastError, false))
+			}
 			return tp, fmt.Errorf("the test page failed after %d attempts; read the reason in the detector logs", tp.Attempts)
 		}
 		if err := sleep(ctx, testPagePoll); err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
-				return tp, fmt.Errorf("no delivery receipt within %s; the page is still %s after %d attempts", deadline, printable(tp.Status, false), tp.Attempts)
+				why := ""
+				if tp.LastError != "" {
+					why = ": " + printable(tp.LastError, false)
+				}
+				return tp, fmt.Errorf("no delivery receipt within %s; the page is still %s after %d attempts%s", deadline, printable(tp.Status, false), tp.Attempts, why)
 			}
 			return tp, err
 		}
@@ -127,12 +136,17 @@ func (c *TestPageClient) Wait(ctx context.Context, id int64, deadline time.Durat
 
 // Receipt describes an accepted page without any secret.
 func (tp TestPage) Receipt() string {
-	return fmt.Sprintf("%s accepted the test page (delivery %d, receipt %s)", printable(tp.Provider, false), tp.DeliveryID, printable(tp.ProviderRef, false))
+	by := printable(tp.Provider, false)
+	if tp.Route != "" && tp.Route != tp.Provider {
+		by = "the service of route " + printable(tp.Route, false)
+	}
+	return fmt.Sprintf("%s accepted the test page (delivery %d, receipt %s)", by, tp.DeliveryID, printable(tp.ProviderRef, false))
 }
 
-// testEmail sends the opt-in test email. It never sends by surprise: it
-// prints the exact sender and recipients and needs a yes first. A run with
-// -yes sends it only with -test-email.
+// testEmail sends the opt-in test page through the primary route, which is
+// email by default. It never sends by surprise: it prints where the page
+// goes and needs a yes first. A run with -yes sends it only with
+// -test-email.
 func (r *run) testEmail(ctx context.Context) error {
 	if !r.opts.TestEmail && (!r.p.Interactive() || r.state.TestEmailReceipt != "") {
 		return nil
@@ -141,19 +155,24 @@ func (r *run) testEmail(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("setup: read the notifier config for the test email: %w", err)
 	}
-	if cfg.Resend == nil {
-		return errors.New("setup: the notifier config has no resend section, so there is no test email to send")
+	email := cfg.Primary == notifier.ProviderResend
+	noun := "test page"
+	if email {
+		noun = "test email"
 	}
-	r.say("\nSetup can send one test email through the notifier:")
-	r.say("  From: %s", cfg.Resend.From)
-	r.say("  To:   %s", strings.Join(cfg.Resend.To, ", "))
-	r.say("The sender must be on a domain that you own and may send from.")
-	ok, err := r.p.Confirm(ctx, "Send the test email?", r.opts.TestEmail)
+	r.say("\nSetup can send one %s through the notifier:", noun)
+	for _, line := range cfg.Target(cfg.Primary) {
+		r.say("  %s", line)
+	}
+	if email {
+		r.say("The sender must be on a domain that you own and may send from.")
+	}
+	ok, err := r.p.Confirm(ctx, "Send the "+noun+"?", r.opts.TestEmail)
 	if err != nil {
 		return err
 	}
 	if !ok {
-		r.say("no test email; send one later with nightwatch test-page")
+		r.say("no %s; send one later with nightwatch test-page", noun)
 		return nil
 	}
 	token, err := readOperatorToken(r.tokenPath)
@@ -168,13 +187,17 @@ func (r *run) testEmail(ctx context.Context) error {
 	c := &TestPageClient{HTTP: r.deps.HTTP, Base: base, Token: token, Sleep: r.deps.Sleep}
 	tp, err := c.Send(ctx)
 	if err != nil {
-		return fmt.Errorf("setup: test email: %w", err)
+		return fmt.Errorf("setup: %s: %w", noun, err)
 	}
 	r.say("The detector queued test page %d; waiting for the delivery receipt", tp.DeliveryID)
 	if tp, err = c.Wait(ctx, tp.DeliveryID, testPageDeadline); err != nil {
-		return fmt.Errorf("setup: test email: %w", err)
+		return fmt.Errorf("setup: %s: %w", noun, err)
 	}
-	r.say("%s. Check the inbox of %s.", tp.Receipt(), strings.Join(cfg.Resend.To, ", "))
+	if email {
+		r.say("%s. Check the inbox of %s.", tp.Receipt(), strings.Join(cfg.Resend.To, ", "))
+	} else {
+		r.say("%s. Check that it arrived.", tp.Receipt())
+	}
 	r.state.TestEmailReceipt = printable(tp.ProviderRef, false)
 	if r.state.TestEmailReceipt == "" {
 		r.state.TestEmailReceipt = "accepted"

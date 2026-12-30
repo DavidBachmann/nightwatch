@@ -51,7 +51,9 @@ type service struct {
 	verifier        *wakesig.Verifier
 	nonces          *wakesig.FileStore
 	idempotency     *idempotencyStore
-	gateways        map[string]*gateway
+	// senders and gateways hold one entry for each configured route.
+	senders  map[string]sender
+	gateways map[string]*gateway
 	// versions holds the recipient version of each configured route.
 	versions map[string]string
 
@@ -172,28 +174,26 @@ func newService(cfg Config, d deps) (_ *service, err error) {
 		return nil, err
 	}
 
-	gateways := map[string]*gateway{}
-	if c := cfg.Slack; c != nil {
-		gateways[ProviderSlack] = &gateway{provider: ProviderSlack, query: c.Connector, paths: []string{c.PostMessagePath}}
-	}
-	if c := cfg.Resend; c != nil {
-		gateways[ProviderResend] = &gateway{provider: ProviderResend, query: c.Connector, paths: []string{c.EmailsPath}}
-	}
-
-	return &service{
+	s := &service{
 		cfg:             cfg,
 		providerTimeout: time.Duration(cfg.ProviderTimeout),
 		verifier:        verifier,
 		nonces:          nonces,
 		idempotency:     idempotency,
-		gateways:        gateways,
+		gateways:        map[string]*gateway{},
 		versions:        recipientVersions(cfg, recipientKey),
 		resolver:        d.resolver,
 		client:          d.client,
 		clock:           d.clock,
 		checkGateway:    d.checkGateway,
 		log:             d.log,
-	}, nil
+	}
+	s.senders = newSenders(cfg, s.post)
+	for route, to := range s.senders {
+		query, paths := to.connector()
+		s.gateways[route] = &gateway{route: route, query: query, paths: paths}
+	}
+	return s, nil
 }
 
 // close closes the state files.
@@ -232,34 +232,59 @@ func (s *service) handleHealth(w http.ResponseWriter, _ *http.Request) {
 // The response bodies. Status is "accepted", "failed", "rejected" or
 // "unavailable".
 type (
-	// acceptedResponse is a receipt. Route is the provider section that
-	// sent the message, and RecipientVersion the version of its recipients
-	// at that time. Receipts stored before versions existed have neither.
+	// acceptedResponse is a receipt. Route is the route that sent the
+	// message, and RecipientVersion the version of its recipients at that
+	// time. Receipts stored before versions existed have neither. The
+	// receipt file also holds, with status "failed" and an ErrorCode, each
+	// call that no retry may repeat.
 	acceptedResponse struct {
 		Status           string `json:"status"`
 		Provider         string `json:"provider"`
 		ProviderRef      string `json:"provider_ref"`
 		Route            string `json:"route,omitempty"`
 		RecipientVersion string `json:"recipient_version,omitempty"`
+		ErrorCode        string `json:"error_code,omitempty"`
 	}
 	failedResponse struct {
 		Status    string `json:"status"`
 		Provider  string `json:"provider"`
 		ErrorCode string `json:"error_code"`
 		Retryable bool   `json:"retryable"`
+		// Taken means that the message may be out, so the detector must
+		// not send it again. Only a channel sets it.
+		Taken bool `json:"taken,omitempty"`
 	}
+	// rejectedResponse names Route only for a channel, whose provider does
+	// not name it.
 	rejectedResponse struct {
 		Status    string `json:"status"`
 		Provider  string `json:"provider,omitempty"`
+		Route     string `json:"route,omitempty"`
 		ErrorCode string `json:"error_code"`
 	}
 )
 
-// valid reports whether r is an acceptance that the receipt file may hold.
+// valid reports whether the receipt file may hold r. The channel that r
+// names may be gone from the config.
 func (r acceptedResponse) valid() bool {
-	known := r.Provider == ProviderSlack || r.Provider == ProviderResend
+	known := r.Provider == ProviderSlack || r.Provider == ProviderResend || r.Provider == ProviderHTTP
 	versioned := approval{Route: r.Route, RecipientVersion: r.RecipientVersion}
-	return r.Status == "accepted" && known && validReceipt(r.ProviderRef) && approvalFormat(versioned) == ""
+	if !known || approvalFormat(versioned) != "" {
+		return false
+	}
+	if r.Status == "failed" {
+		return errorCode(r.ErrorCode) != ""
+	}
+	return r.Status == "accepted" && validReceipt(r.ProviderRef)
+}
+
+// refusal is the answer when the notifier sends nothing through route.
+func refusal(route, status, code string) rejectedResponse {
+	resp := rejectedResponse{Status: status, Provider: providerOf(route), ErrorCode: code}
+	if resp.Provider == ProviderHTTP {
+		resp.Route = route
+	}
+	return resp
 }
 
 // reject answers a request that the notifier refuses before any provider
@@ -269,26 +294,27 @@ func (s *service) reject(w http.ResponseWriter, route string, status int, code s
 	writeJSON(w, status, rejectedResponse{Status: "rejected", ErrorCode: code})
 }
 
-// unavailable answers 503 for a provider that cannot be called. The log holds
-// the reason and the next step, the response only a fixed code.
-func (s *service) unavailable(w http.ResponseWriter, route, provider string, err error) {
+// unavailable answers 503 for a route whose provider cannot be called. The
+// log holds the reason and the next step, the response only a fixed code.
+func (s *service) unavailable(w http.ResponseWriter, route, to string, err error) {
 	code := "connector_not_connected"
 	if errors.Is(err, errNotConfigured) {
 		code = "provider_not_configured"
 	}
-	s.log.Error("provider unavailable", "route", route, "provider", provider, "error_code", code, "err", err)
-	writeJSON(w, http.StatusServiceUnavailable, rejectedResponse{Status: "unavailable", Provider: provider, ErrorCode: code})
+	s.log.Error("provider unavailable", append(routeAttrs(to), "route", route, "error_code", code, "err", err)...)
+	writeJSON(w, http.StatusServiceUnavailable, refusal(to, "unavailable", code))
 }
 
 // sendRequest describes one provider call for sendOnce.
 type sendRequest struct {
 	route string
 	// noun names the message in the log, such as "page".
-	noun     string
-	key      string
-	provider string
+	noun string
+	key  string
+	// to is the configured route that sends the message.
+	to string
 	// approved, when set, is the approval that the page names. The call
-	// happens only while the approval matches the provider's recipients.
+	// happens only while the approval matches the recipients of to.
 	approved *approval
 	// attrs go into every log line about the call.
 	attrs []any
@@ -302,20 +328,27 @@ type sendRequest struct {
 // A stored receipt wins over the approval check: the message went out to
 // the recipients that were approved at that time. A page whose approval no
 // longer matches gets 409 with a fixed code, and nothing is sent.
+//
+// The detector retries every failure. So a failure after which the message
+// may be out is stored too, and a repeated key gets it without a call.
 func (s *service) sendOnce(w http.ResponseWriter, r *http.Request, req sendRequest, call func(base string) (string, error)) {
-	attrs := req.attrs
-	if stored, found, busy := s.idempotency.begin(req.key); found {
+	attrs := append(req.attrs, routeAttrs(req.to)...)
+	if stored, found, busy := s.idempotency.begin(req.key); found && stored.Status == "failed" {
+		s.log.Info(req.noun+" repeated; the provider may have it already, so nothing goes out", attrs...)
+		writeJSON(w, http.StatusBadGateway, failedResponse{Status: "failed", Provider: stored.Provider, ErrorCode: stored.ErrorCode, Taken: true})
+		return
+	} else if found {
 		s.log.Info(req.noun+" repeated; returning the stored receipt", attrs...)
 		writeJSON(w, http.StatusOK, stored)
 		return
 	} else if busy {
 		s.log.Info(req.noun+" is already being delivered", attrs...)
-		writeJSON(w, http.StatusConflict, rejectedResponse{Status: "rejected", Provider: req.provider, ErrorCode: "in_progress"})
+		writeJSON(w, http.StatusConflict, refusal(req.to, "rejected", "in_progress"))
 		return
 	}
-	var accepted *acceptedResponse
+	var outcome *acceptedResponse
 	defer func() {
-		if err := s.idempotency.finish(req.key, accepted); err != nil {
+		if err := s.idempotency.finish(req.key, outcome); err != nil {
 			// The message went out. Only a retry after a restart can repeat it.
 			s.log.Error("receipt file did not take the receipt", append(attrs, "err", err)...)
 		}
@@ -323,16 +356,17 @@ func (s *service) sendOnce(w http.ResponseWriter, r *http.Request, req sendReque
 	if a := req.approved; a != nil {
 		if code := s.approvalProblem(*a); code != "" {
 			s.log.Warn(req.noun+" refused: the approved recipients are not the route's recipients now", append(attrs, "error_code", code)...)
-			writeJSON(w, http.StatusConflict, rejectedResponse{Status: "rejected", Provider: req.provider, ErrorCode: code})
+			writeJSON(w, http.StatusConflict, refusal(req.to, "rejected", code))
 			return
 		}
 	}
 
-	base, err := s.gatewayBase(r.Context(), req.provider)
+	base, err := s.gatewayBase(r.Context(), req.to)
 	if err != nil {
-		s.unavailable(w, req.route, req.provider, err)
+		s.unavailable(w, req.route, req.to, err)
 		return
 	}
+	provider := providerOf(req.to)
 	ref, err := call(base)
 	if err != nil {
 		var pe *providerError
@@ -341,15 +375,19 @@ func (s *service) sendOnce(w http.ResponseWriter, r *http.Request, req sendReque
 		}
 		s.log.Warn(req.noun+" failed", append(attrs, "error_code", pe.code, "retryable", pe.retryable)...)
 		if refusedByGateway(pe.status) {
-			s.markStale(req.provider, pe.status)
+			s.markStale(req.to, pe.status)
 		}
-		writeJSON(w, http.StatusBadGateway, failedResponse{Status: "failed", Provider: req.provider, ErrorCode: pe.code, Retryable: pe.retryable})
+		if pe.taken {
+			outcome = &acceptedResponse{Status: "failed", Provider: provider, Route: req.to,
+				RecipientVersion: s.versions[req.to], ErrorCode: pe.code}
+		}
+		writeJSON(w, http.StatusBadGateway, failedResponse{Status: "failed", Provider: provider, ErrorCode: pe.code, Retryable: pe.retryable, Taken: pe.taken})
 		return
 	}
-	accepted = &acceptedResponse{Status: "accepted", Provider: req.provider, ProviderRef: ref,
-		Route: req.provider, RecipientVersion: s.versions[req.provider]}
+	outcome = &acceptedResponse{Status: "accepted", Provider: provider, ProviderRef: ref,
+		Route: req.to, RecipientVersion: s.versions[req.to]}
 	s.log.Info(req.noun+" accepted by provider", attrs...)
-	writeJSON(w, http.StatusOK, accepted)
+	writeJSON(w, http.StatusOK, outcome)
 }
 
 // readBody reads a request body of at most limit bytes. It answers the

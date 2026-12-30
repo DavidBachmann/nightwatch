@@ -158,6 +158,14 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 		set(doc, n.investigator, "investigator", "sprite")
 		set(doc, n.evidenceURL(), "evidence", "url")
 		set(doc, v.wake.ID, "wake_signing", "key_id")
+		routes, err := readRoutes(repo)
+		if err != nil {
+			return nil, "", err
+		}
+		// Case files go only by email.
+		if routes.resend == "" {
+			set(doc, "", "notifier", "export")
+		}
 		if v.demo {
 			if err := addDemoSignIn(doc, n.app("demo")); err != nil {
 				return nil, "", err
@@ -229,8 +237,8 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 		set(doc, caseLinkBase, "case_link_base")
 		set(doc, v.wake.ID, "wake_signing", "key_id")
 		set(doc, v.wake.PublicKey, "wake_signing", "public_key")
-		if _, ok := doc["resend"].(map[string]any); !ok {
-			return nil, "", fmt.Errorf("%s has no resend section, but Nightwatch pages by email through Resend", path)
+		if _, err := readRoutes(repo); err != nil {
+			return nil, "", err
 		}
 		set(doc, v.from, "resend", "from")
 		set(doc, []any{v.email}, "resend", "to")

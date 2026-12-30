@@ -1,7 +1,6 @@
 package notifier
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -132,9 +131,13 @@ Open the private case for evidence: {{.CaseLink}}
 {{.CaseID}} {{.Severity}} - {{.Symptom}}
 {{- end -}}
 
-{{- define "email_text" -}}
+{{- define "page_text" -}}
 {{.CaseID}} {{.Severity}}, update {{.UpdateNo}} - {{.Observed}}
 {{.Symptom}}
+{{- end -}}
+
+{{- define "email_text" -}}
+{{template "page_text" .}}
 
 Open the private case for evidence: {{.CaseLink}}
 The link needs operator sign-in. It carries no credential.
@@ -190,10 +193,6 @@ func render(kind string, data any) (string, error) {
 	return b.String(), nil
 }
 
-// slackEscaper escapes the characters that Slack mrkdwn treats as control
-// characters.
-var slackEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
-
 func (s *service) handleDeliver(w http.ResponseWriter, r *http.Request) {
 	if !s.precheck(w, r, routeDeliver) {
 		return
@@ -238,27 +237,22 @@ func (s *service) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	provider, approved := s.cfg.Primary, (*approval)(nil)
+	to, approved := s.cfg.Primary, (*approval)(nil)
 	if a.Route != "" {
-		provider, approved = a.Route, &a
+		to, approved = a.Route, &a
 	}
-	resendKey, ok := providerKey(key, approved)
+	callKey, ok := providerKey(key, approved)
 	if !ok {
 		s.reject(w, routeDeliver, http.StatusBadRequest, "invalid_idempotency_key")
 		return
 	}
-	attrs := []any{"case_id", p.CaseID, "update_no", p.UpdateNo, "delivery_id", req.DeliveryID, "provider", provider}
-	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "page", key: key, provider: provider, approved: approved, attrs: attrs},
-		func(base string) (string, error) {
-			if provider == ProviderSlack {
-				return s.postSlack(r.Context(), base, p)
-			}
-			return s.sendEmail(r.Context(), base, p, resendKey)
-		})
+	attrs := []any{"case_id", p.CaseID, "update_no", p.UpdateNo, "delivery_id", req.DeliveryID}
+	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "page", key: key, to: to, approved: approved, attrs: attrs},
+		func(base string) (string, error) { return s.senders[to].sendPage(r.Context(), base, p, callKey) })
 }
 
-// deliverNotice sends a fixed notice text through the primary provider,
-// the route of every page that names no approval. It reads only the
+// deliverNotice sends a fixed notice text through the primary route,
+// which takes every page that names no approval. It reads only the
 // delivery ID and the watch IDs, or the window of a baseline notice, so a
 // notice holds no case data. A watch notice goes through the watch's
 // approval instead; see deliverWatchNotice.
@@ -267,8 +261,8 @@ func (s *service) deliverNotice(w http.ResponseWriter, r *http.Request, req deli
 		s.deliverWatchNotice(w, r, req, key)
 		return
 	}
-	provider := s.cfg.Primary
-	attrs := []any{"kind", kindNotice, "delivery_id", req.DeliveryID, "provider", provider}
+	to := s.cfg.Primary
+	attrs := []any{"kind", kindNotice, "delivery_id", req.DeliveryID}
 	name, data, code := "notice", any(nil), ""
 	if req.Baseline != nil {
 		var b baselineNotice
@@ -285,20 +279,13 @@ func (s *service) deliverNotice(w http.ResponseWriter, r *http.Request, req deli
 		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, code)
 		return
 	}
-	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "notice", key: key, provider: provider, attrs: attrs},
+	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "notice", key: key, to: to, attrs: attrs},
 		func(base string) (string, error) {
-			text, err := render(name+"_text", data)
+			m, err := fixedMessage(name, data)
 			if err != nil {
 				return "", err
 			}
-			if provider == ProviderSlack {
-				return s.postSlackText(r.Context(), base, text)
-			}
-			subject, err := render(name+"_subject", data)
-			if err != nil {
-				return "", err
-			}
-			return s.postResend(r.Context(), base, resendEmail{From: s.cfg.Resend.From, To: s.cfg.Resend.To, Subject: subject, Text: text}, key)
+			return s.senders[to].send(r.Context(), base, m, key)
 		})
 }
 
@@ -346,7 +333,7 @@ func validNotice(req deliverRequest) (notice, string) {
 }
 
 // deliverTest sends the fixed test text through the route that the request
-// names, or through the primary provider. It reads only the delivery ID and
+// names, or through the primary route. It reads only the delivery ID and
 // the route from the request. Its receipt names the route and recipient
 // version that a watch may then approve.
 func (s *service) deliverTest(w http.ResponseWriter, r *http.Request, req deliverRequest, key string) {
@@ -354,35 +341,27 @@ func (s *service) deliverTest(w http.ResponseWriter, r *http.Request, req delive
 		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, "invalid_delivery_id")
 		return
 	}
-	provider := s.cfg.Primary
-	switch req.Route {
-	case "":
-	case ProviderSlack, ProviderResend:
-		if _, ok := s.versions[req.Route]; !ok {
-			s.log.Info("request rejected", "route", routeDeliver, "status", http.StatusConflict, "error_code", codeRouteNotConfigured)
-			writeJSON(w, http.StatusConflict, rejectedResponse{Status: "rejected", Provider: req.Route, ErrorCode: codeRouteNotConfigured})
+	to := s.cfg.Primary
+	if req.Route != "" {
+		to = req.Route
+		if !validRoute(to) {
+			s.reject(w, routeDeliver, http.StatusUnprocessableEntity, "invalid_route")
 			return
 		}
-		provider = req.Route
-	default:
-		s.reject(w, routeDeliver, http.StatusUnprocessableEntity, "invalid_route")
-		return
+		if s.senders[to] == nil {
+			s.log.Info("request rejected", "route", routeDeliver, "status", http.StatusConflict, "error_code", codeRouteNotConfigured)
+			writeJSON(w, http.StatusConflict, refusal(to, "rejected", codeRouteNotConfigured))
+			return
+		}
 	}
-	attrs := []any{"kind", kindTest, "delivery_id", req.DeliveryID, "provider", provider}
-	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "test page", key: key, provider: provider, attrs: attrs},
+	attrs := []any{"kind", kindTest, "delivery_id", req.DeliveryID}
+	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "test page", key: key, to: to, attrs: attrs},
 		func(base string) (string, error) {
-			text, err := render("test_text", nil)
+			m, err := fixedMessage("test", nil)
 			if err != nil {
 				return "", err
 			}
-			if provider == ProviderSlack {
-				return s.postSlackText(r.Context(), base, text)
-			}
-			subject, err := render("test_subject", nil)
-			if err != nil {
-				return "", err
-			}
-			return s.postResend(r.Context(), base, resendEmail{From: s.cfg.Resend.From, To: s.cfg.Resend.To, Subject: subject, Text: text}, key)
+			return s.senders[to].send(r.Context(), base, m, key)
 		})
 }
 
@@ -461,148 +440,6 @@ func (s *service) validCaseLink(link string) bool {
 		}
 	}
 	return true
-}
-
-type slackMessage struct {
-	Channel     string `json:"channel"`
-	Text        string `json:"text"`
-	LinkNames   bool   `json:"link_names"`
-	UnfurlLinks bool   `json:"unfurl_links"`
-	UnfurlMedia bool   `json:"unfurl_media"`
-}
-
-type slackResult struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error"`
-	TS    string `json:"ts"`
-}
-
-// slackRetryable lists the Slack error codes that a later attempt can fix.
-var slackRetryable = map[string]bool{
-	"ratelimited":         true,
-	"rate_limited":        true,
-	"internal_error":      true,
-	"fatal_error":         true,
-	"service_unavailable": true,
-	"request_timeout":     true,
-}
-
-// postSlack posts p to the configured channel and returns the message ts.
-// Slack answers HTTP 200 with ok false for most failures.
-func (s *service) postSlack(ctx context.Context, base string, p page) (string, error) {
-	text, err := render("slack", p)
-	if err != nil {
-		return "", err
-	}
-	return s.postSlackText(ctx, base, text)
-}
-
-// postSlackText posts rendered text to the configured channel and returns
-// the message ts.
-func (s *service) postSlackText(ctx context.Context, base, text string) (string, error) {
-	body, err := json.Marshal(slackMessage{
-		Channel: s.cfg.Slack.ChannelID,
-		Text:    slackEscaper.Replace(text),
-		// A name such as @channel in the text must not notify anyone.
-		LinkNames: false,
-		// The case page needs sign-in, so an unfurl attempt would only fail.
-		UnfurlLinks: false,
-		UnfurlMedia: false,
-	})
-	if err != nil {
-		return "", err
-	}
-	resp, err := s.post(ctx, base+s.cfg.Slack.PostMessagePath, "application/json; charset=utf-8", body, nil)
-	if err != nil {
-		return "", err
-	}
-	if resp.status == http.StatusTooManyRequests {
-		return "", &providerError{code: "ratelimited", retryable: true}
-	}
-	if resp.status != http.StatusOK {
-		return "", httpFailure(resp.status, "")
-	}
-	var res slackResult
-	if err := json.Unmarshal(resp.body, &res); err != nil {
-		// The message may have been posted, so the outcome is uncertain.
-		return "", &providerError{code: "bad_provider_response", retryable: true}
-	}
-	if !res.OK {
-		code := errorCode(res.Error)
-		if code == "" {
-			code = "slack_error"
-		}
-		return "", &providerError{code: code, retryable: slackRetryable[code]}
-	}
-	if !validReceipt(res.TS) {
-		return "", &providerError{code: "bad_provider_receipt", retryable: false}
-	}
-	return res.TS, nil
-}
-
-type resendEmail struct {
-	From        string             `json:"from"`
-	To          []string           `json:"to"`
-	Subject     string             `json:"subject"`
-	Text        string             `json:"text"`
-	Attachments []resendAttachment `json:"attachments,omitempty"`
-}
-
-// resendAttachment is one file of an email. Resend derives the content type
-// from the file name.
-type resendAttachment struct {
-	Filename string `json:"filename"`
-	// Content is the file in standard base64.
-	Content string `json:"content"`
-}
-
-type resendResult struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-}
-
-// sendEmail emails p to the configured recipients and returns the Resend
-// email ID.
-func (s *service) sendEmail(ctx context.Context, base string, p page, key string) (string, error) {
-	subject, err := render("email_subject", p)
-	if err != nil {
-		return "", err
-	}
-	text, err := render("email_text", p)
-	if err != nil {
-		return "", err
-	}
-	return s.postResend(ctx, base, resendEmail{From: s.cfg.Resend.From, To: s.cfg.Resend.To, Subject: subject, Text: text}, key)
-}
-
-// postResend posts one email and returns the Resend email ID. Resend keeps
-// its own Idempotency-Key record, which also covers a retry after a Sprite
-// restart.
-func (s *service) postResend(ctx context.Context, base string, email resendEmail, key string) (string, error) {
-	body, err := json.Marshal(email)
-	if err != nil {
-		return "", err
-	}
-	resp, err := s.post(ctx, base+s.cfg.Resend.EmailsPath, "application/json", body, http.Header{"Idempotency-Key": {key}})
-	if err != nil {
-		return "", err
-	}
-	var res resendResult
-	jsonErr := json.Unmarshal(resp.body, &res)
-	if resp.status != http.StatusOK {
-		code := errorCode(res.Name)
-		if code == "concurrent_idempotent_requests" {
-			return "", &providerError{code: code, retryable: true}
-		}
-		return "", httpFailure(resp.status, code)
-	}
-	if jsonErr != nil {
-		return "", &providerError{code: "bad_provider_response", retryable: true}
-	}
-	if !validReceipt(res.ID) {
-		return "", &providerError{code: "bad_provider_receipt", retryable: false}
-	}
-	return res.ID, nil
 }
 
 // validReceipt accepts 1 to 128 visible ASCII characters, which the detector

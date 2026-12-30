@@ -175,10 +175,16 @@ func deliveryWarning(w cases.Watch, code string, held heldCounts) *DeliveryWarni
 		reason = fmt.Sprintf(reason, w.ApprovedRoute)
 	}
 	id := w.WatchID()
+	if code == cases.WarningCaseFilesRefused && w.FilesRefused == cases.WarningRouteNotConfigured {
+		reason = "The notifier config has no resend section, so the case files of this watch stay private."
+	}
 	var next string
 	switch code {
 	case cases.WarningCaseFilesUnapproved, cases.WarningCaseFilesRefused:
-		next = fmt.Sprintf("To send case files by email, run nightwatch watch test %s -route resend, "+
+		if w.FilesRefused == cases.WarningRouteNotConfigured {
+			next = "Add the resend section to the notifier config first. "
+		}
+		next += fmt.Sprintf("To send case files by email, run nightwatch watch test %s -route resend, "+
 			"then nightwatch watch case-files %s.", id, id)
 	case cases.WarningHeldBacklog:
 		next = fmt.Sprintf("To send them to the current recipients, run nightwatch watch release %s.", id)
@@ -508,11 +514,11 @@ func (w *Detector) checkWatchRoute(rw http.ResponseWriter, rule detect.Watch) bo
 }
 
 // watchActionRequest is the body of a watch action. Mode is for a mode
-// change. Route is for a test page: "" for the primary route, or slack or
-// resend. Release is for an enabling or a case-file approval: true sends
-// what the new approval covers of the held pages, case files and evidence
-// notices on under it, and false keeps them private. Pages, CaseFiles and
-// Notices are for a release and name the kinds that it sends.
+// change. Route is for a test page: "" for the primary route, or the name
+// of a notifier route. Release is for an enabling or a case-file approval:
+// true sends what the new approval covers of the held pages, case files and
+// evidence notices on under it, and false keeps them private. Pages,
+// CaseFiles and Notices are for a release and name the kinds that it sends.
 type watchActionRequest struct {
 	Actor     string `json:"actor"`
 	Mode      string `json:"mode"`
@@ -553,10 +559,10 @@ func (w *Detector) handleWatchTestPage(rw http.ResponseWriter, r *http.Request) 
 	if !ok {
 		return
 	}
-	switch req.Route {
-	case "", notifierRouteSlack, cases.ExportRoute:
-	default:
-		writeError(rw, http.StatusUnprocessableEntity, "route must be empty for the primary route, slack or resend")
+	// The notifier decides whether the route exists. When it does not, the
+	// test page fails at its first attempt.
+	if req.Route != "" && !notify.ValidRoute(req.Route) {
+		writeError(rw, http.StatusUnprocessableEntity, "route must be empty for the primary route, resend, slack or the name of a channel")
 		return
 	}
 	wa, d, err := w.store.QueueWatchTestPage(r.Context(), id, req.Route, req.Actor, w.clock.Now())
@@ -740,10 +746,6 @@ func (e *staleTestPageError) Error() string {
 // errApprovalUnchecked refuses an approval when the notifier did not answer
 // the approval check.
 var errApprovalUnchecked = errors.New("the notifier did not confirm the tested recipients, so the watch stays as it was; try again")
-
-// notifierRouteSlack is the notifier route that posts to Slack. Its other
-// route, cases.ExportRoute, sends email.
-const notifierRouteSlack = "slack"
 
 // confirmApproval asks the notifier whether a is still current. No
 // transaction is open during the check.

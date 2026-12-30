@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
+	"github.com/DavidBachmann/nightwatch/internal/notify"
 	"github.com/DavidBachmann/nightwatch/internal/setup"
 )
 
@@ -26,7 +28,7 @@ commands:
                   and add it in observe-only mode: add FILE -app NAME -environment NAME
   list            show the watches, the other alert rules that are on, and the evaluation
   test W-3        send one test page for the watch, and wait for the receipt; -route resend
-                  tests the email recipients of case files
+                  tests the email recipients of case files, and -route NAME tests a channel
   enable W-3      page once per case and approval; needs an accepted test page. With held
                   pages, case files or evidence notices, it shows where they would go and
                   asks whether they go to the new recipients too (-release or -keep-private)
@@ -332,14 +334,14 @@ func runWatchTest(args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("watch test", stderr)
 	wait := fs.Duration("wait", 3*time.Minute, "how long to wait for the delivery receipt")
 	configPath := fs.String("notifier-config", "", "notifier config that names the sender and recipients (default: deploy/generated/notifier.json in this checkout)")
-	route := fs.String("route", "", "the notifier route to test: resend or slack (default: the primary route)")
+	route := fs.String("route", "", "the notifier route to test: resend, slack or the name of a channel (default: the primary route)")
 	by := fs.String("by", "", "your name in the audit log (default operator)")
 	id, err := parseOneArg(fs, args, watchIDExample)
 	if err != nil {
 		return err
 	}
-	if *route != "" && *route != notifier.ProviderResend && *route != notifier.ProviderSlack {
-		return fmt.Errorf("watch test: -route must be resend or slack, not %q", *route)
+	if *route != "" && !notify.ValidRoute(*route) {
+		return fmt.Errorf("watch test: -route must be resend, slack or the name of a channel, not %q", *route)
 	}
 	defaultNotifierConfig(configPath)
 	base, token, err := operatorEnv()
@@ -382,15 +384,22 @@ func runWatchTest(args []string, stdout, stderr io.Writer) error {
 // or of the primary route when route is "".
 func describeNamedRoute(path, route string) []string {
 	cfg, err := notifier.LoadConfig(path)
-	switch {
-	case route == "" || path == "" || err != nil:
-		return describeRoute(path)
-	case route == notifier.ProviderSlack && cfg.Slack != nil:
-		return []string{"  Slack channel: " + cfg.Slack.ChannelID}
-	case route == notifier.ProviderResend && cfg.Resend != nil:
-		return []string{"  From: " + cfg.Resend.From, "  To:   " + strings.Join(cfg.Resend.To, ", ")}
+	if path == "" || err != nil {
+		return []string{"  The sender and recipients are unknown here, because no notifier config was found.",
+			"  The notifier sends to the recipients in its own config. Pass -notifier-config to show them."}
 	}
-	return []string{"  The notifier config has no " + route + " section, so the notifier refuses what goes to this route."}
+	target := cfg.Target(cmp.Or(route, cfg.Primary))
+	if len(target) == 0 {
+		missing := "channel " + route
+		if route == notifier.ProviderSlack || route == notifier.ProviderResend {
+			missing = route + " section"
+		}
+		return []string{"  The notifier config has no " + missing + ", so the notifier refuses what goes to this route."}
+	}
+	for i := range target {
+		target[i] = "  " + target[i]
+	}
+	return target
 }
 
 func runWatchMode(name, mode string, args []string, stdout, stderr io.Writer) error {
@@ -734,7 +743,11 @@ func printWatchReceipt(w io.Writer, r detector.WatchReceipt) {
 	}
 
 	if tp := r.TestPage; tp != nil {
-		labelLine(w, "Test page", fmt.Sprintf("%d, accepted by %s (receipt %s)", tp.DeliveryID, tp.Provider, tp.ProviderRef))
+		by := tp.Provider
+		if tp.Route != "" && tp.Route != tp.Provider {
+			by = "the service of route " + tp.Route
+		}
+		labelLine(w, "Test page", fmt.Sprintf("%d, accepted by %s (receipt %s)", tp.DeliveryID, by, tp.ProviderRef))
 		labelLine(w, "Recipients", fmt.Sprintf("The ones that test page %d reached on route %s. "+
 			"After a change of recipients, send a new test page and approve again.", tp.DeliveryID, tp.Route))
 	}

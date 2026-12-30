@@ -366,6 +366,9 @@ func pageStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 		at, _ := auditTime(rec, cases.AuditDeliveryResult, key, "", true)
 		s.State, s.Tone, s.Label, s.At = LiveStepFailed, toneUnexplained, "Alert failed", optionalTime(at)
 		s.Text, s.Short = fmt.Sprintf("Failed after %d attempts. No person got this alert.", d.Attempts), "failed"
+		if d.MayHaveArrived() {
+			s.Label, s.Text, s.Short = "Alert unconfirmed", unconfirmedPage, "unconfirmed"
+		}
 	default:
 		at := d.TriageDecidedAt
 		if at.IsZero() {
