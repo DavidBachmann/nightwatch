@@ -372,6 +372,7 @@ type Sessions struct {
 	LimitText    string     `json:"limit_text"`
 	Marks        []Mark     `json:"marks"`
 	Steps        []FollowUp `json:"steps"`
+	WhenListed   string     `json:"when_listed,omitempty"`
 	Unlisted     int        `json:"unlisted"`
 	UnlistedText string     `json:"unlisted_text,omitempty"`
 	Chosen       string     `json:"chosen,omitempty"`
@@ -381,11 +382,16 @@ type Sessions struct {
 
 // Mark is one session that started in the case window. SessionRef and
 // AccountRef are replay-local names, such as "Session 3" and "Account 1".
+// Requests and Flagged are the session's requests when the investigator
+// listed it and the list's answer then, yes, no or unknown, to whether it
+// had used an operation new for its account. Both may be empty.
 type Mark struct {
 	Position   int    `json:"position"`
 	SessionRef string `json:"session_ref"`
 	AccountRef string `json:"account_ref"`
 	Earlier    int    `json:"earlier_sessions"`
+	Requests   *int   `json:"requests,omitempty"`
+	Flagged    string `json:"flagged,omitempty"`
 	Followed   bool   `json:"followed"`
 	New        bool   `json:"new"`
 	Label      string `json:"label"`

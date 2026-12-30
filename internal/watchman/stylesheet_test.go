@@ -212,6 +212,37 @@ func TestLiveStylesheetKeepsTheFindingsBesideTheHandoff(t *testing.T) {
 	}
 }
 
+// Once a replay starts, the banner of the public demo leaves out its
+// sentence, which the controls would cut, and keeps the day of the run.
+// The finished state has the controls too, and cut the sentence at 1440 px.
+// In the ready state, the sentence shows. The player marks a paused replay
+// as playing.
+func TestReplayBannerLeavesOutItsSentenceWhilePlaying(t *testing.T) {
+	want := map[string]bool{
+		`.demo-banner[data-replay="playing"] .banner-note`:  false,
+		`.demo-banner[data-replay="finished"] .banner-note`: false,
+	}
+	for _, r := range cssRules(string(demoStylesheet)) {
+		for _, sel := range selectors(r.selector) {
+			hides := hidesBox.MatchString(r.body)
+			_, wanted := want[sel]
+			switch {
+			case wanted && hides:
+				want[sel] = true
+			case hides && strings.Contains(sel, ".banner-run") && strings.Contains(sel, "data-replay"):
+				t.Errorf("demo.css:%d: %s hides the day of the run during a replay", r.line, sel)
+			case hides && strings.Contains(sel, ".banner-note") && strings.Contains(sel, `"ready"`):
+				t.Errorf("demo.css:%d: %s hides the sentence before the replay", r.line, sel)
+			}
+		}
+	}
+	for sel, found := range want {
+		if !found {
+			t.Errorf("demo.css has no rule that hides %s", sel)
+		}
+	}
+}
+
 // The line under a row title stays on one line. Beside the Activity column
 // it once ran out of its cell and under the state of the case. The case
 // list scrolls sideways instead of squeezing its columns.
@@ -231,5 +262,38 @@ func TestRowLinesStayInTheirCells(t *testing.T) {
 	}
 	for sel := range want {
 		t.Errorf("nightwatch.css has no rule %s", sel)
+	}
+}
+
+// A mark that the list flagged has a ring of its own, so it differs from
+// a followed mark and from a mark whose session used an operation new
+// for its account. On the live view, the line below the marks is the
+// first part that fit drops, and the stylesheet drops a part for each
+// value of data-pin that the script sets.
+func TestLiveStylesheetDropsTheListedLineFirst(t *testing.T) {
+	var ring, first bool
+	most := 0
+	pin := regexp.MustCompile(`data-pin="([0-9])"`)
+	for _, r := range cssRules(string(stylesheet)) {
+		if r.selector == `.ss-mark[data-flagged="yes"]` && strings.Contains(r.body, "outline:") {
+			ring = true
+		}
+		for _, sel := range selectors(r.selector) {
+			if strings.HasSuffix(sel, "[data-pin] #ss-listed") && hidesBox.MatchString(r.body) {
+				first = true
+			}
+			for _, m := range pin.FindAllStringSubmatch(sel, -1) {
+				most = max(most, int(m[1][0]-'0'))
+			}
+		}
+	}
+	if !ring {
+		t.Error(`nightwatch.css has no ring for .ss-mark[data-flagged="yes"]`)
+	}
+	if !first {
+		t.Error("nightwatch.css does not drop #ss-listed at the first data-pin")
+	}
+	if want := fmt.Sprintf("var pinParts = %d;", most); !strings.Contains(string(investigationScript), want) {
+		t.Errorf("investigation.js lacks %q, the last data-pin of nightwatch.css", want)
 	}
 }

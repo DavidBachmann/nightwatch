@@ -40,9 +40,14 @@ const (
 	unknownAccount  = "Unknown account"
 	asBefore        = ", as before"
 	treeNoRequest   = "No request"
+	flaggedWords    = "flagged for an operation new for its account"
+	notTold         = "the list could not tell"
 )
 
 var (
+	// flagSet holds the list's answers to whether a session had used an
+	// operation new for its account, and empty for a list without them.
+	flagSet     = []string{"", report.AnswerYes, report.AnswerNo, report.AnswerUnknown}
 	beatKindSet = []string{"first", "records", "checked", "evidence"}
 	beatTexts   = map[string]string{"first": "First observed for this account", "checked": "Watchman checked",
 		"evidence": "From the evidence alone"}
@@ -202,10 +207,12 @@ func (c *conv) sessions(f string, v *watchman.InvestigationSessions, batches []B
 		p := fmt.Sprintf("%s.marks[%d]", f, i)
 		mk := Mark{Position: c.countInt(p+".position", m.Position), SessionRef: c.sessionRef(p+".session_ref", m.SessionRef, false),
 			AccountRef: c.accountRef(p+".account_ref", m.AccountRef), Earlier: c.countInt(p+".earlier_sessions", m.Earlier),
+			Requests: c.countPtr(p+".requests", m.Requests), Flagged: c.oneOf(p+".flagged", m.Flagged, flagSet),
 			Followed: m.Followed, New: m.New}
 		mk.Label = markLabel(mk)
 		o.Marks = append(o.Marks, mk)
 	}
+	o.WhenListed = whenListed(o.Marks)
 	if o.Unlisted > 0 {
 		o.UnlistedText = fmt.Sprintf("%s more started. The list shows the first %d.", thousands(o.Unlisted), len(o.Marks))
 	}
@@ -269,6 +276,17 @@ func markLabel(m Mark) string {
 		account = m.AccountRef
 	}
 	text := fmt.Sprintf("%s: %s, %s", m.SessionRef, account, countOf(m.Earlier, "earlier session"))
+	if m.Requests != nil {
+		text += ", " + countOf(*m.Requests, "request") + " when listed"
+	}
+	switch m.Flagged {
+	case report.AnswerYes:
+		text += ", " + flaggedWords
+	case report.AnswerNo:
+		text += ", not flagged"
+	case report.AnswerUnknown:
+		text += ", " + notTold + " if it used an operation new for its account"
+	}
 	switch {
 	case m.New:
 		return text + ", followed, used an operation new for its account."
@@ -278,8 +296,130 @@ func markLabel(m Mark) string {
 	return text + ", not followed."
 }
 
-// choiceText says in counts which accounts the investigator followed and
-// which the list holds besides them, as Watchman does.
+// whenListed says which marks the list flagged and which had more than
+// one request, as Watchman does, with the replay-local names.
+func whenListed(marks []Mark) string {
+	var flags, counts bool
+	var yes, unknown, busy []string
+	for _, m := range marks {
+		flags, counts = flags || m.Flagged != "", counts || m.Requests != nil
+		switch m.Flagged {
+		case report.AnswerYes:
+			yes = append(yes, m.SessionRef)
+		case report.AnswerUnknown:
+			unknown = append(unknown, m.SessionRef)
+		}
+		if m.Requests != nil && *m.Requests > 1 {
+			busy = append(busy, m.SessionRef)
+		}
+	}
+	var parts []string
+	if flags {
+		switch len(yes) {
+		case 0:
+			parts = append(parts, "No session was "+flaggedWords+".")
+		case 1:
+			parts = append(parts, sessionsText(yes)+" was "+flaggedWords+".")
+		default:
+			parts = append(parts, sessionsText(yes)+" were flagged for operations new for their accounts.")
+		}
+		if len(unknown) > 0 {
+			parts = append(parts, "For "+sessionsText(unknown)+", "+notTold+".")
+		}
+	}
+	if counts {
+		switch {
+		case len(busy) == 0:
+			parts = append(parts, "No session had more than one request.")
+		case len(busy) == len(marks) && len(marks) > 1:
+			parts = append(parts, "Every listed session had more than one request.")
+		default:
+			parts = append(parts, sessionsText(busy)+" had more than one request.")
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "When listed: " + strings.Join(parts, " ")
+}
+
+// sessionsText names sessions by their replay-local names, such as
+// "Session 3" or "Sessions 3, 5 and 11".
+func sessionsText(names []string) string {
+	if len(names) == 1 {
+		return names[0]
+	}
+	numbers := make([]string, len(names))
+	for i, n := range names {
+		numbers[i] = strings.TrimPrefix(n, "Session ")
+	}
+	return "Sessions " + andWords(numbers)
+}
+
+// markGroup counts the marks of one kind and the followed ones among them.
+type markGroup struct{ listed, followed int }
+
+// choiceClue says how the followed marks fall among the flagged marks and
+// the other marks with more than one request, as Watchman does.
+func choiceClue(marks []Mark, seen map[string]bool, chose bool) string {
+	var flagged, busy markGroup
+	rest := 0
+	for _, m := range marks {
+		var g *markGroup
+		switch {
+		case m.Flagged == report.AnswerYes:
+			g = &flagged
+		case m.Requests != nil && *m.Requests > 1:
+			g = &busy
+		case seen[m.SessionRef]:
+			rest++
+		}
+		if g != nil {
+			g.listed++
+			if seen[m.SessionRef] {
+				g.followed++
+			}
+		}
+	}
+	verb, base := "followed", "follow"
+	if chose {
+		verb, base = "chose", "choose"
+	}
+	var parts, missed []string
+	add := func(g markGroup, one, many string) {
+		switch {
+		case g.listed == 0:
+		case g.followed == 0 && g.listed == 1:
+			missed = append(missed, "It did not "+base+" the "+one+".")
+		case g.followed == 0:
+			missed = append(missed, fmt.Sprintf("It %s none of the %d %s.", verb, g.listed, many))
+		case g.followed == g.listed && g.listed == 1:
+			parts = append(parts, "the "+one)
+		case g.followed == g.listed:
+			parts = append(parts, fmt.Sprintf("the %d %s", g.listed, many))
+		default:
+			parts = append(parts, fmt.Sprintf("%d of the %d %s", g.followed, g.listed, many))
+		}
+	}
+	add(flagged, "flagged session", "flagged sessions")
+	other := ""
+	if flagged.listed > 0 {
+		other = "other "
+	}
+	add(busy, other+"session with more than one request", other+"sessions with more than one request")
+	if rest > 0 && len(parts) > 0 {
+		parts = append(parts, countOf(rest, "other session"))
+	}
+	var out []string
+	if len(parts) > 0 {
+		out = append(out, "It "+verb+" "+andWords(parts)+".")
+	}
+	return strings.Join(append(out, missed...), " ")
+}
+
+// choiceText says in counts which accounts the investigator followed, how
+// they fall among the flagged marks and those with more than one request,
+// and which accounts the list holds besides them, as Watchman does.
 func choiceText(marks []Mark, followed []Branch, picked []int) string {
 	if len(followed) == 0 {
 		return ""
@@ -301,6 +441,9 @@ func choiceText(marks []Mark, followed []Branch, picked []int) string {
 		verb = "chose"
 	}
 	text := fmt.Sprintf("The investigator %s %s, on %s.", verb, countOf(len(picked), "session"), accountsWith(picked))
+	if clue := choiceClue(marks, seen, chose); clue != "" {
+		text += " " + clue
+	}
 	if len(others) > 0 {
 		text += fmt.Sprintf(" The other %s belong to %s.", countOf(len(others), "listed session"), accountsWith(others))
 	}

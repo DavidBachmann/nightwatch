@@ -85,8 +85,8 @@ var (
 
 // requireSafeSite checks every byte that the server sends: no form, no
 // inline script, style or handler, none of the operator-only strings, and
-// no route outside the list. Every asset has a hashed path, and every local
-// link of a page names a path of the site.
+// no route outside the list. Every asset has a hashed path, every local
+// link of a page names a path of the site, and no page promises a refresh.
 func requireSafeSite(t *testing.T, rs renderedSite, private []string, routes []string) {
 	t.Helper()
 	var hidden []string
@@ -142,6 +142,11 @@ func requireSafeSite(t *testing.T, rs renderedSite, private []string, routes []s
 			}
 			if strings.Contains(page, "An operator would decide what to do") {
 				t.Errorf("%s says that an operator would decide after the resolution", p)
+			}
+			// A replay shows a run that has ended, so no page promises a
+			// refresh.
+			if strings.Contains(page, "Updates every 2 seconds") {
+				t.Errorf("%s says that it updates every 2 seconds", p)
 			}
 		}
 	}
@@ -216,7 +221,10 @@ func TestReplaySiteOfASignInRun(t *testing.T) {
 	casePage := string(rs.files["/cases/NW-42"])
 	for _, want := range []string{"Surge of failed sign-ins on Booking API", `id="sign-in-story"`, "16 sessions started in the case window.",
 		"Session to review", "847 distinct records", "Watchman checked", `<strong class="data">Account 6</strong>`, watchman.SignInExportOp,
-		`id="inv-sessions"`, `data-session="Session 16" data-review="true"`, `id="session-mark-16"`} {
+		`id="inv-sessions"`, `data-session="Session 16" data-review="true"`, `id="session-mark-16"`,
+		`data-session="Session 16" data-flagged="yes"`, `data-session="Session 15" data-flagged="no"`,
+		`<p id="ss-listed" class="ss-listed">When listed: Session 16 was flagged for an operation new for its account. ` +
+			`Session 16 had more than one request.</p>`, "It chose the flagged session and 2 other sessions."} {
 		if !strings.Contains(casePage, want) {
 			t.Errorf("the case page lacks %q", want)
 		}
@@ -244,7 +252,8 @@ func TestReplaySiteOfASignInRun(t *testing.T) {
 			frames.Write(b)
 		}
 	}
-	for _, want := range []string{`"sessions": {`, `"tree": {`, `"session_ref": "Session 16"`,
+	for _, want := range []string{`"sessions": {`, `"tree": {`, `"session_ref": "Session 16"`, `"requests": 3,`, `"flagged": "yes",`,
+		`"when_listed": "When listed: Session 16 was flagged`,
 		"used GET /v1/customers/export (new for the account, 847 distinct records) and GET /v1/account."} {
 		if !strings.Contains(frames.String(), want) {
 			t.Errorf("the frames lack %q", want)

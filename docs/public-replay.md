@@ -48,6 +48,12 @@ The structured checks keep private routes out: a converter writes an operation o
 
 `about.json` holds the About page: a title, an intro and blocks of the kinds heading, paragraph, links, detail and question. It holds at most 256 KiB and 64 blocks, and each block at most 32 paragraphs or links. Text may use `**bold**` and `[label](url)`. Each link is an https address or the path of a public page, such as `/live` or `/cases/NW-12`. `links.json` is an array of at most 8 `{"label", "url"}` objects for the banner. Each has a label and an https address.
 
+`about.json` may also hold `banner`, the sentence that the banner of every page shows. It is plain text on one line, with at most 160 characters. Render refuses a banner with markup (any of `<`, `>`, `&`, `*`, `[`, `]` and the backtick), with a control or format character, or with more characters. Without the field, the banner says "Captured from a live Nightwatch investigation on Fly.io. Replayed in your browser." The banner shows the day of the run beside the sentence, such as "Run of 20 Dec 2026".
+
+```json
+{"title": "About this demo", "banner": "Captured from our staging installation. Replayed in your browser.", "blocks": []}
+```
+
 The site has these paths:
 
 | Path | What it holds |
@@ -58,6 +64,7 @@ The site has these paths:
 | `/cases/NW-n` | The case page at the end of the run |
 | `/about` | About this demo |
 | `/replay/case/<seq>` | The case page at each saved case view |
+| `/replay/overview/<seq>`, `/replay/cases/<seq>` | The overview and the case list at each moment when what they show changes |
 | `/replay/frames/live-<seq>.json`, `/replay/frames/case-<seq>.json` | Each public frame that differs from the one before it |
 | `/replay/timeline.json` | The player's map of the run |
 | `/live.json`, `/cases/NW-n/live.json` | The last frames, so the pages show the end of the run without the player |
@@ -67,13 +74,30 @@ The sidebar links only the pages that the site has. Protection and Coverage are 
 
 ### The player
 
-Each page loads a player script before the page scripts. Before the visitor starts a replay, every page shows the end of the run. The banner action **Replay an incident** starts a clock and opens the live view. The player then answers the page scripts' requests for `/live.json` and `/cases/NW-n/live.json` with the public frame of the playback moment, and with Watchman's time of that moment. On the case page, it swaps the page's regions for the case page of the latest case view at that moment. The Activity column shows each entry once the playback passes its time. The banner shows the state, the playback time, **Pause**, **Resume** and **Restart**.
+Each page loads a player script before the page scripts. Before the visitor starts a replay, every page shows the end of the run. The banner action **Replay an incident** starts a clock and opens the live view. From then on, every page shows the run at the playback moment:
+
+- The live view and the case page get their frames from the player. It answers the page scripts' requests for `/live.json` and `/cases/NW-n/live.json` with the public frame of the playback moment, and with Watchman's time of that moment.
+- The case page swaps its regions for the case page of the latest case view at that moment. Before the case's first frame, it says "This case has not opened yet in the replay."
+- The overview and the case list swap their content for the snapshot of that moment. Before the case opens, they show what a Watchman without cases shows: "No open cases." and "No cases yet". Then they show the case with the state, the open time and the acknowledgement of that moment.
+- The Activity column shows each entry once the playback passes its time.
+
+Render builds each snapshot from the public frames and the case view of its moment. A snapshot of the overview or the case list reads the state, the acknowledgement, the page and Watchman's check from the case frame of the moment, which the case page shows too. So the pages agree at every moment.
+
+While a page with a running or paused replay loads, it hides its content and the top bar's clock until the snapshot of the playback moment is in place. So a page never shows the end of the run first. **Restart** and a new start load the page again from the first moment of the run.
+
+A replay shows a run that has ended, so its case page never promises a refresh. During the replay, it shows the playback time of its last frame, such as "Updated 01:22:05 UTC". Before a replay starts and at its end, it shows the time of the last frame of the run. Watchman's own case page keeps "Updates every 2 seconds".
+
+The banner shows the sentence of [`about.json`](#build-a-site), the day of the run, the state, the playback time, **Pause**, **Resume** and **Restart**. Once a replay starts, the controls need the room, so the banner leaves out the sentence and keeps the day of the run. The sentence shows before the first replay.
 
 The clock is a start time and a pause state in the browser's session storage, so the replay goes on when the visitor opens another page in the same tab. Everything on a page comes from that one clock. A span of the run in which the story does not change, longer than 8 seconds, plays in 3 seconds, and the banner says "Quiet waits are shortened."
 
 ### Activity
 
-The Activity column tells the run in fixed sentences, each with Watchman's time of the frame that first showed it: the app's traffic in the case window, the case that Watchman opened, the page decision, the investigator starting on a Fly Sprite, each evidence call, the results that change what we know, Watchman's check of the report, the stage of the page that the notifier reached, and the end. A call is a required check, or a follow-up that the investigator chose, only when its call record says so. Calls of one tool in one turn make one entry. No entry says why the investigator chose a call, because the frames hold no reasoning.
+The Activity column tells the run in fixed sentences, each with Watchman's time of the frame that first showed it: the app's traffic in the case window, the case that Watchman opened, the page decision, the investigator starting on a Fly Sprite, each evidence call, the results that change what we know, Watchman's check of the report, the stage of the page that the notifier reached, a containment that an operator approved, and the end. A call is a required check, or a follow-up that the investigator chose, only when its call record says so. Calls of one tool in one turn make one entry. No entry says why the investigator chose a call, because the frames hold no reasoning.
+
+An approved containment makes up to three entries: the approval, which names the action and the session by its replay-local name, such as "An operator approved the proposed invalidation of Session 16."; the application's answer; and the effect that Watchman counted on the feed, such as "Watchman saw 1 request with Session 16 refused after the invalidation, and none succeeded." The application's acceptance does not prove the effect, so the two are separate entries.
+
+The last entry tells how the run ended: Watchman reported the case, the case waits for human review, the investigation did not finish, or an operator resolved the case. After an approved containment, it tells how far the containment got instead: the capture ended before Watchman counted the effect, Watchman verified the effect, no request came after it, requests still succeeded after it, or the application did not confirm it. The line says that an operator would decide what to do only when the case still needs that decision: it waits for review without an approved containment, the investigation did not finish, the application did not confirm the containment, or requests still succeeded after it.
 
 ### What a site leaves out
 

@@ -255,7 +255,7 @@ var nwInvestigation = (function () {
     }
   }
 
-  var pinParts = 3;
+  var pinParts = 4;
 
   // shows reports whether item shows whole in the box that holds it. It
   // must start in the column that shows and end above the box's bottom
@@ -681,12 +681,13 @@ var nwInvestigation = (function () {
   }
 
   // sessions builds the choice of a sign-in investigation: every listed
-  // session as a mark in start order, then each follow-up turn with one
-  // branch per followed session. A followed mark keeps its place, so the
-  // marks that stay unexamined stay in view. The live view shows what fits
-  // from the top. So there a turn lists first the sessions that used an
-  // operation new for their account, and the words on the choice follow
-  // the branches.
+  // session as a mark in start order, with the line that says which ones
+  // the list flagged and which had more than one request, then each
+  // follow-up turn with one branch per followed session. A followed mark
+  // keeps its place, so the marks that stay unexamined stay in view. The
+  // live view shows what fits from the top. So there a turn lists first
+  // the sessions that used an operation new for their account, and the
+  // words on the choice follow the branches.
   function sessions(s, base, live) {
     var box = withID(make("div", "inv-sessions"), "inv-sessions");
     box.setAttribute("data-started", s.started);
@@ -705,11 +706,13 @@ var nwInvestigation = (function () {
       li.setAttribute("data-followed", m.followed ? "true" : "false");
       li.setAttribute("data-new", m["new"] ? "true" : "false");
       li.setAttribute("data-session", m.session_ref);
+      if (m.flagged) li.setAttribute("data-flagged", m.flagged);
       li.title = m.label;
       li.appendChild(make("span", "visually-hidden", m.label));
       marks.appendChild(li);
     });
     first.appendChild(marks);
+    if (s.when_listed) first.appendChild(withID(make("p", "ss-listed", s.when_listed), "ss-listed"));
     if (s.unlisted_text) first.appendChild(withID(make("p", "ss-unlisted", s.unlisted_text), "ss-unlisted"));
     box.appendChild(first);
     s.steps.forEach(function (st, i) {

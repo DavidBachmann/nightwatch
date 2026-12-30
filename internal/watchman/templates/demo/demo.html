@@ -4,7 +4,7 @@
 {{end}}
 
 {{define "shell-banner"}}{{template "demo-icons"}}{{with .Shell.Demo}}<div id="demo-banner" class="shell-banner demo-banner" role="region" aria-label="Demo replay" data-replay="{{.Banner.State}}">
-<p class="banner-text"><span class="banner-tag">Read-only demo</span>{{if .Banner.Incomplete}}<span id="banner-incomplete" class="banner-tag">Incomplete capture</span>{{end}}<span class="banner-note">Replays of real runs from {{day .Banner.Captured}}</span></p>
+<p class="banner-text"><span class="banner-tag">Read-only demo</span>{{if .Banner.Incomplete}}<span id="banner-incomplete" class="banner-tag">Incomplete capture</span>{{end}}<span class="banner-note">{{.Banner.Note}}</span><span class="banner-run">Run of {{day .Banner.Captured}}</span></p>
 {{with .Links}}<ul class="banner-links">
 {{range .}}<li><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}{{icon "open"}}</a></li>
 {{end}}</ul>

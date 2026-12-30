@@ -603,11 +603,18 @@ func endState(entries []publicEntry) (state, why string) {
 	return lastView.State, ""
 }
 
-// outcome names how a finished run ended: its final state, or failed when
-// the investigation failed and no operator resolved the case.
+// outcome names how a finished run ended: its final state, failed when the
+// investigation failed, or how far an approved containment got, when no
+// operator resolved the case.
 func outcome(state string, last *CaseLive) string {
-	if state != "resolved" && last != nil && last.Investigation != nil && last.Investigation.State == "failed" {
+	if state == "resolved" || last == nil {
+		return state
+	}
+	if last.Investigation != nil && last.Investigation.State == "failed" {
 		return "failed"
+	}
+	if end := containEnd(last.Containment); end != "" {
+		return end
 	}
 	return state
 }

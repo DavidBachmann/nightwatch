@@ -3,6 +3,7 @@ package replay
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -35,9 +36,14 @@ func TestSignInStoryReachesThePublicFrame(t *testing.T) {
 		t.Fatalf("investigation = %+v, want the sessions and the tree", inv)
 	}
 	m := s.Marks[0]
-	if m.SessionRef != "Session 1" || m.AccountRef != "Account 1" ||
-		m.Label != "Session 1: Account 1, 1 earlier session, followed, used an operation new for its account." {
+	if m.SessionRef != "Session 1" || m.AccountRef != "Account 1" || m.Requests == nil || *m.Requests != 4 || m.Flagged != "yes" ||
+		m.Label != "Session 1: Account 1, 1 earlier session, 4 requests when listed, flagged for an operation new for its account, "+
+			"followed, used an operation new for its account." {
 		t.Errorf("mark = %+v", m)
+	}
+	if want := "When listed: Session 1 was flagged for an operation new for its account. Session 1 had more than one " +
+		"request."; s.WhenListed != want {
+		t.Errorf("when listed = %q, want %q", s.WhenListed, want)
 	}
 	if s.StartedText != "1 session started" || s.LimitText != "Up to 4 follow-ups" || s.EvidenceID != "E2" {
 		t.Errorf("sessions = %+v", s)
@@ -50,7 +56,7 @@ func TestSignInStoryReachesThePublicFrame(t *testing.T) {
 		b.Earlier != "1 earlier session" || b.Account != "Account 1" || b.SessionRef != "Session 1" {
 		t.Errorf("branch = %+v", b)
 	}
-	if s.Chosen != "The investigator chose 1 session, on an account with 1 earlier session." {
+	if s.Chosen != "The investigator chose 1 session, on an account with 1 earlier session. It chose the flagged session." {
 		t.Errorf("chosen = %q", s.Chosen)
 	}
 	tb := tr.Branches[0]
@@ -64,6 +70,97 @@ func TestSignInStoryReachesThePublicFrame(t *testing.T) {
 	}
 	if c := l.Case.Containment; c.SessionRef != "Session 1" || c.AccountRef != "Account 1" {
 		t.Errorf("containment = %q on %q, want the local names of the followed session", c.SessionRef, c.AccountRef)
+	}
+}
+
+// The public marks keep what the list said when the investigator listed
+// the sessions of a real case, NW-51: 16 sessions, of which only session
+// 11 was flagged, with 4 requests, and sessions 6, 7, 10, 13, 14 and 16
+// had 2 requests each. The investigator followed sessions 11, 6, 10 and
+// 16. The replay writes the labels, the line below the marks and the
+// words on the choice itself, with the replay-local names. A list
+// without the counts and the flags gives marks without them.
+func TestPublicMarksSayWhatTheListShowed(t *testing.T) {
+	nw51 := func(counts bool) watchman.LiveView {
+		v := fixtureLive(t)
+		s := v.Case.Investigation.Sessions
+		first := s.Marks[0]
+		s.Marks, s.Steps[0].Branches = nil, nil
+		earlier := map[int]int{6: 210, 10: 40, 11: 2, 16: 120}
+		for n := 1; n <= 16; n++ {
+			// The first mark keeps the fixture's session and account, which
+			// its tree and containment card name too.
+			m := watchman.SessionMark{Position: n, SessionRef: fmt.Sprintf("sess-00000000000000%02x", 0xa0+n),
+				AccountRef: fmt.Sprintf("acct-01%02d", n), Earlier: 100}
+			if n == 1 {
+				m.SessionRef, m.AccountRef = first.SessionRef, first.AccountRef
+			}
+			if e, ok := earlier[n]; ok {
+				m.Earlier = e
+			}
+			if counts {
+				requests := 1
+				switch n {
+				case 6, 7, 10, 13, 14, 16:
+					requests = 2
+				case 11:
+					requests = 4
+				}
+				m.Requests, m.Flagged = &requests, "no"
+				if n == 11 {
+					m.Flagged = "yes"
+				}
+			}
+			s.Marks = append(s.Marks, m)
+		}
+		for i, n := range []int{11, 6, 10, 16} {
+			m := &s.Marks[n-1]
+			m.Followed, m.New = true, n == 11
+			s.Steps[0].Branches = append(s.Steps[0].Branches, watchman.FollowUpBranch{Position: n, SessionRef: m.SessionRef,
+				Account: m.AccountRef, Earlier: fmt.Sprintf("%d earlier sessions", m.Earlier), Text: "used GET /v1/account.",
+				New: m.New, Chosen: true, Result: "ok", EvidenceID: fmt.Sprintf("E%d", 3+i)})
+		}
+		return v
+	}
+	l, err := PublicLive(nw51(true), fixtureScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := l.Case.Investigation.Sessions
+	for n, want := range map[int]string{
+		11: "Session 11: Account 11, 2 earlier sessions, 4 requests when listed, flagged for an operation new for its account, " +
+			"followed, used an operation new for its account.",
+		7: "Session 7: Account 7, 100 earlier sessions, 2 requests when listed, not flagged, not followed.",
+		1: "Session 1: Account 1, 100 earlier sessions, 1 request when listed, not flagged, not followed.",
+	} {
+		if got := s.Marks[n-1].Label; got != want {
+			t.Errorf("label of mark %d = %q, want %q", n, got, want)
+		}
+	}
+	if want := "When listed: Session 11 was flagged for an operation new for its account. Sessions 6, 7, 10, 11, 13, 14 and 16 " +
+		"had more than one request."; s.WhenListed != want {
+		t.Errorf("when listed = %q, want %q", s.WhenListed, want)
+	}
+	if want := "The investigator chose 4 sessions, on accounts with 2 to 210 earlier sessions. It chose the flagged session and " +
+		"3 of the 6 other sessions with more than one request. The other 12 listed sessions belong to accounts with 100 earlier " +
+		"sessions each."; s.Chosen != want {
+		t.Errorf("chosen = %q, want %q", s.Chosen, want)
+	}
+
+	l, err = PublicLive(nw51(false), fixtureScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s = l.Case.Investigation.Sessions
+	if m := s.Marks[10]; m.Requests != nil || m.Flagged != "" || m.Label != "Session 11: Account 11, 2 earlier sessions, followed, "+
+		"used an operation new for its account." {
+		t.Errorf("mark without a count or a flag = %+v", m)
+	}
+	if b := mustJSON(s.Marks[10]); bytes.Contains(b, []byte(`"requests"`)) || bytes.Contains(b, []byte(`"flagged"`)) {
+		t.Errorf("mark JSON = %s, want no count and no flag", b)
+	}
+	if s.WhenListed != "" || strings.Contains(s.Chosen, "flagged") {
+		t.Errorf("sessions without counts or flags: when listed %q, chosen %q", s.WhenListed, s.Chosen)
 	}
 }
 
@@ -142,6 +239,10 @@ func TestSignInConvertersRefuseOtherForms(t *testing.T) {
 			"case.investigation.sessions.marks[0].session_ref"},
 		{"account name", func(i *watchman.Investigation) { i.Sessions.Marks[0].AccountRef = "alice " + secret },
 			"case.investigation.sessions.marks[0].account_ref"},
+		{"flag outside the fixed set", func(i *watchman.Investigation) { i.Sessions.Marks[0].Flagged = secret },
+			"case.investigation.sessions.marks[0].flagged"},
+		{"request count below zero", func(i *watchman.Investigation) { n := -1; i.Sessions.Marks[0].Requests = &n },
+			"case.investigation.sessions.marks[0].requests"},
 		{"count of earlier sessions in words", func(i *watchman.Investigation) { i.Sessions.Steps[0].Branches[0].Earlier = secret },
 			"case.investigation.sessions.steps[0].branches[0].earlier"},
 		{"free text of a branch", func(i *watchman.Investigation) { i.Sessions.Steps[0].Branches[0].Text = secret + " deleted it" },

@@ -373,6 +373,7 @@ watchman.InvestigationSessions.Steps	public
 watchman.InvestigationSessions.Unlisted	public	
 watchman.InvestigationSessions.UnlistedText	private	text; the replay writes its own from the counts
 watchman.InvestigationSessions.Via	private	text; the replay shows a fixed sentence beside the fixed byline
+watchman.InvestigationSessions.WhenListed	private	text; the replay writes its own from the marks
 watchman.InvestigationTopic.ID	public	topic-backfill
 watchman.InvestigationTopic.Text	private	detail: the finding of a call, about the evidence data
 watchman.InvestigationTopic.Tone	public	unexplained
@@ -529,10 +530,12 @@ watchman.RuleComparison.AtDecision	public
 watchman.RuleComparison.AtDetection	public	
 watchman.SessionMark.AccountRef	public	acct-0016
 watchman.SessionMark.Earlier	public	
+watchman.SessionMark.Flagged	public	yes
 watchman.SessionMark.Followed	public	
 watchman.SessionMark.Label	private	text; the replay writes its own from the mark
 watchman.SessionMark.New	public	
 watchman.SessionMark.Position	public	
+watchman.SessionMark.Requests	public	4
 watchman.SessionMark.SessionRef	public	sess-0000000000000010
 watchman.SignInBeat.Kind	public	records
 watchman.SignInBeat.Text	public	847 distinct records

@@ -28,35 +28,51 @@ const start = "2026-12-30T09:00:00.000Z", end = "2026-12-30T09:01:00.000Z";
 const timeline = {format: "nightwatch-replay-1", case_id: "NW-42", case_path: "/cases/NW-42", started_at: start, ended_at: end,
   opened_at: start, play_ms: 60000, shortened: false, incomplete: false, segments: [{from: start, to: end, play_ms: 60000}],
   live: [{at: start, path: "/replay/frames/live-000001.json"}, {at: "2026-12-30T09:00:30.000Z", path: "/replay/frames/live-000002.json"}],
-  case: [], views: []};
+  case: [], views: [], overview: [], case_list: []};
 const run = "NW-42 " + start + " 60000";
 const files = {"/replay/timeline.json": JSON.stringify(timeline), "/replay/frames/live-000001.json": "{\"n\": 1}",
   "/replay/frames/live-000002.json": "{\"n\": 2}", "/live.json": "{\"n\": \"static\"}"};
 
-// node is a stub element with attributes, children and the hidden flag.
+// node is a stub element with attributes, children, listeners and the
+// hidden flag.
 function node(attrs) {
-  const n = {attrs: Object.assign({}, attrs), children: [], hidden: false, style: {}, textContent: "", className: "",
+  const n = {attrs: Object.assign({}, attrs), children: [], listeners: {}, hidden: false, style: {}, textContent: "", className: "",
     getAttribute: (k) => k in n.attrs ? n.attrs[k] : null, setAttribute: (k, v) => { n.attrs[k] = String(v); },
     hasAttribute: (k) => k in n.attrs, removeAttribute: (k) => { delete n.attrs[k]; },
     appendChild: (c) => { n.children.push(c); return c; },
+    removeChild: (c) => { n.children.splice(n.children.indexOf(c), 1); return c; },
     insertBefore: (c, ref) => { const i = n.children.indexOf(ref); n.children.splice(i < 0 ? n.children.length : i, 0, c); return c; },
+    addEventListener: (type, fn) => { n.listeners[type] = fn; }, focus() {},
     querySelector: () => null, querySelectorAll: () => []};
   Object.defineProperty(n, "id", {get: () => n.attrs.id, set: (v) => { n.attrs.id = v; }});
   Object.defineProperty(n, "firstChild", {get: () => n.children[0] || null});
+  Object.defineProperty(n, "childNodes", {get: () => n.children});
+  Object.defineProperty(n, "attributes", {get: () => Object.entries(n.attrs).map(([name, value]) => ({name, value}))});
   return n;
 }
 
+// DOMParser reads a stub snapshot: the region with the given ID holds one
+// child whose text attribute is the whole served body.
+function DOMParser() {}
+DOMParser.prototype.parseFromString = (body) => ({getElementById: (id) => {
+  const r = node({id});
+  r.appendChild(node({text: body}));
+  return r;
+}});
+
 // env runs the player with a stubbed window and document. page holds the
-// elements of the page by ID, and the Activity entries.
+// path of the page, its elements by ID and the Activity entries.
 function env(storage, hang, page, more) {
   const store = new Map(Object.entries(storage || {}));
   const served = Object.assign({}, files, more || {});
   const ids = (page && page.ids) || {};
+  const path = (page && page.path) || "/live";
   const listeners = {};
   const timers = [];
-  let clock = 0;
+  const classes = new Set();
+  let clock = 0, reloads = 0;
   const window = {
-    location: {href: "https://replay.test/live", origin: "https://replay.test", pathname: "/live", reload() {}},
+    location: {href: "https://replay.test" + path, origin: "https://replay.test", pathname: path, reload() { reloads++; }},
     sessionStorage: {getItem: (k) => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)),
       removeItem: (k) => store.delete(k)},
     setTimeout: (fn, ms) => timers.push({fn, at: clock + ms}),
@@ -76,12 +92,13 @@ function env(storage, hang, page, more) {
     },
   };
   const byId = (id) => ids[id] || Object.values(ids).flatMap((n) => n.children).find((c) => c.id === id) || null;
-  const document = {documentElement: {classList: {add() {}}}, getElementById: byId, querySelector: () => null,
+  const document = {documentElement: {classList: {add: (c) => classes.add(c), remove: (c) => classes.delete(c)}},
+    getElementById: byId, querySelector: () => null,
     querySelectorAll: (sel) => sel === "#activity .activity-item" && page && page.items ? page.items : [],
-    createElement: () => node({}), addEventListener: (type, fn) => { listeners[type] = fn; }, dispatchEvent() {}};
+    createElement: () => node({}), importNode: (n) => n, addEventListener: (type, fn) => { listeners[type] = fn; }, dispatchEvent() {}};
   vm.runInContext(src, vm.createContext({window, document, URL, Response, Promise, JSON, Date, Math, isFinite, DOMException,
-    AbortController, Event, DOMParser: function () {}}));
-  return {window, store, listeners, advance(ms) {
+    AbortController, Event, DOMParser}));
+  return {window, store, listeners, classes, reloads: () => reloads, advance(ms) {
     clock += ms;
     for (const t of timers) if (t.fn && t.at <= clock) { const f = t.fn; t.fn = null; f(); }
   }};
@@ -193,6 +210,62 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     }
   }
 
+  // The overview and the case list show the snapshot of the playback
+  // moment, and their own page, the end of the run, before the replay
+  // starts and after it ends. The page hides its main region until the
+  // snapshot is in place.
+  const clocked = JSON.stringify(Object.assign({}, timeline, {
+    overview: [{at: start, path: "/replay/overview/000001"}, {at: "2026-12-30T09:00:30.000Z", path: "/replay/overview/000002"}],
+    case_list: [{at: start, path: "/replay/cases/000001"}, {at: "2026-12-30T09:00:30.000Z", path: "/replay/cases/000002"}]}));
+  const snapshots = {"/replay/timeline.json": clocked, "/replay/overview/000001": "overview 1", "/replay/overview/000002": "overview 2",
+    "/replay/cases/000001": "cases 1", "/replay/cases/000002": "cases 2", "/": "overview end", "/cases": "cases end"};
+  const page = (path) => {
+    const main = node({id: "main"});
+    main.appendChild(node({text: path === "/" ? "overview end" : "cases end"}));
+    return {path, ids: {main, "replay-restart": node({id: "replay-restart"})}};
+  };
+  const shown = (p) => p.ids.main.children.map((n) => n.attrs.text).join("|");
+  const at = (ms) => JSON.stringify({run, base: ms, anchor: now, paused: true});
+  for (const [name, path, clock, want] of [
+    ["the overview before the case", "/", at(10000), "overview 1"],
+    ["the overview after the case", "/", at(40000), "overview 2"],
+    ["the case list before the case", "/cases", at(10000), "cases 1"],
+    ["the case list after the case", "/cases", at(40000), "cases 2"],
+    ["the case list at the end", "/cases", at(10 * 60000), "cases end"],
+    ["the overview before a replay", "/", null, "overview end"],
+  ]) {
+    const p = page(path);
+    const e = env(clock ? {"nightwatch-replay": clock} : {}, [], p, snapshots);
+    expect(name + ": hidden at load", e.classes.has("replay-pending"), !!clock);
+    e.listeners.DOMContentLoaded();
+    await pause(20);
+    expect(name, shown(p), want);
+    expect(name + ": hidden after the swap", e.classes.has("replay-pending"), false);
+  }
+  // A timeline that never answers shows the page itself after its timeout.
+  {
+    const e = env({"nightwatch-replay": at(10000)}, ["/replay/timeline.json"], page("/"), snapshots);
+    e.listeners.DOMContentLoaded();
+    await pause(20);
+    e.advance(10000);
+    await pause(20);
+    expect("a timeline that never answers: hidden", e.classes.has("replay-pending"), false);
+  }
+  // Restart after a played-out replay shows the start of the run on the
+  // case list and the overview, not the end that they showed.
+  for (const path of ["/cases", "/"]) {
+    const p = page(path);
+    const e = env({"nightwatch-replay": at(10 * 60000)}, [], p, snapshots);
+    e.listeners.DOMContentLoaded();
+    await pause(20);
+    p.ids["replay-restart"].listeners.click();
+    expect("restart on " + path + ": reload", e.reloads(), 1);
+    const again = page(path);
+    env(Object.fromEntries(e.store), [], again, snapshots).listeners.DOMContentLoaded();
+    await pause(20);
+    expect("restart on " + path, shown(again), path === "/" ? "overview 1" : "cases 1");
+  }
+
   // The Activity scrolls to its newest entry with whole entries: the top
   // edge meets the start of an entry, and the newest entry shows whole
   // when it fits.
@@ -220,9 +293,10 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // within the timeline, honours the caller's abort signal, and gives up on
 // a request of its own that never answers. No promise of the player
 // rejects without a handler. Before the case's first frame, the case page
-// says that the case has not opened yet. The Activity scrolls to whole
-// entries. It runs in Node, with a stubbed window and document; the test
-// skips without Node.
+// says that the case has not opened yet. The overview and the case list
+// show the snapshot of the playback moment, also after Restart. The
+// Activity scrolls to whole entries. It runs in Node, with a stubbed
+// window and document; the test skips without Node.
 func TestReplayScriptHandlesBadInput(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

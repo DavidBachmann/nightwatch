@@ -24,7 +24,7 @@
 <div id="case-actions" class="page-actions">
 {{if .Baseline}}<a id="open-live" class="button secondary" href="/live">{{icon "live"}}<span>Live view</span></a>
 {{end}}{{if not .Resolved}}{{template "case-forms" .}}{{end}}</div>
-{{if .Refresh}}<p class="updated-item"><span class="updated-dot" aria-hidden="true"></span><span id="case-updated" class="updated">Updates every 2 seconds</span>{{if public}}<span id="case-sign-in" hidden></span>{{else}}<a id="case-sign-in" class="updated-link" href="/sign-in?next=/cases/{{.CaseID}}" hidden>Sign in again</a>{{end}}<a id="report-ready" class="updated-link" href="/cases/{{.CaseID}}" hidden>Open the report</a></p>
+{{if .Refresh}}<p class="updated-item"><span class="updated-dot" aria-hidden="true"></span><span id="case-updated" class="updated">{{.UpdatedText}}</span>{{if public}}<span id="case-sign-in" hidden></span>{{else}}<a id="case-sign-in" class="updated-link" href="/sign-in?next=/cases/{{.CaseID}}" hidden>Sign in again</a>{{end}}<a id="report-ready" class="updated-link" href="/cases/{{.CaseID}}" hidden>Open the report</a></p>
 {{end}}</div>
 {{end}}<ul class="meta">
 <li><span class="meta-key">Case ID</span> <span class="data meta-value">{{.CaseID}}</span><button id="copy-case-id" class="copy" type="button" data-copy="{{.CaseID}}" aria-label="Copy the case ID">{{icon "copy"}}</button></li>

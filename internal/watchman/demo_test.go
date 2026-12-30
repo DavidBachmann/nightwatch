@@ -2,6 +2,7 @@ package watchman
 
 import (
 	"bytes"
+	"encoding/json"
 	"net/http/httptest"
 	"regexp"
 	"strings"
@@ -183,7 +184,8 @@ func TestBannerLinksOpenInANewTab(t *testing.T) {
 // The banner names the replay's state, and its action fits the state.
 func TestBannerStates(t *testing.T) {
 	for state, want := range map[string][]string{
-		replayReady:    {`data-replay="ready"`, `#d-replay`, `<span>Open the case</span>`, "Replays of real runs from 28 Dec 2026"},
+		replayReady: {`data-replay="ready"`, `#d-replay`, `<span>Open the case</span>`,
+			`<span class="banner-note">` + DefaultBanner + `</span><span class="banner-run">Run of 28 Dec 2026</span>`},
 		replayPlaying:  {`data-replay="playing"`, `class="spin"`, "<span>Replaying</span>", `#d-arrow`},
 		replayFinished: {`data-replay="finished"`, "<span>Replay finished</span>", `#d-arrow`},
 	} {
@@ -261,6 +263,7 @@ func TestDemoShellCheck(t *testing.T) {
 		"hint on no page":     func(d *demoShell) { d.Hint.Page = "sign-in" },
 		"hint without label":  func(d *demoShell) { d.Hint.Label = "" },
 		"action without name": func(d *demoShell) { d.Banner.Action.Label = "" },
+		"banner with markup":  func(d *demoShell) { d.Banner.Text = "A <b>bold</b> replay." },
 	} {
 		d := testDemo(replayPlaying)
 		edit(d)
@@ -440,6 +443,71 @@ func TestReplaySiteAboutAndBanner(t *testing.T) {
 	}
 }
 
+// The banner's sentence comes from the About content's banner field, as
+// plain text of at most 160 characters, and has a fixed default. The day
+// of the run stays beside it. The About content fails with markup, a
+// control or format character, or a longer sentence.
+func TestBannerSentence(t *testing.T) {
+	at := time.Date(2026, 12, 20, 1, 20, 0, 0, time.UTC)
+	banner := func(content string) (string, error) {
+		b, err := AboutBanner([]byte(content))
+		if err != nil {
+			return "", err
+		}
+		var page bytes.Buffer
+		if err := RenderDemoLive(&page, DemoSite{App: "Example Store", CaseID: "NW-42", Captured: at, Now: at, Banner: b}); err != nil {
+			return "", err
+		}
+		s := page.String()
+		s = s[strings.Index(s, `<p class="banner-text">`):]
+		return s[:strings.Index(s, "</p>")], nil
+	}
+	for name, tt := range map[string]struct{ content, want string }{
+		"default": {`{"title": "About", "blocks": []}`, DefaultBanner},
+		"supplied": {`{"title": "About", "banner": "Replayed from our staging run, with its own traffic.", "blocks": []}`,
+			"Replayed from our staging run, with its own traffic."},
+		"160 characters": {`{"title": "About", "banner": "` + strings.Repeat("é", 160) + `", "blocks": []}`, strings.Repeat("é", 160)},
+	} {
+		got, err := banner(tt.content)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		for _, want := range []string{`<span class="banner-note">` + tt.want + `</span>`, `<span class="banner-run">Run of 20 Dec 2026</span>`} {
+			if !strings.Contains(got, want) {
+				t.Errorf("%s: the banner lacks %s:\n%s", name, want, got)
+			}
+		}
+		if name != "default" && strings.Contains(got, DefaultBanner) {
+			t.Errorf("%s: the banner keeps the default beside the supplied text", name)
+		}
+	}
+	for name, text := range map[string]string{
+		"a tag":           "A <b>bold</b> replay.",
+		"bold":            "A **bold** replay.",
+		"a link":          "Read [the guide](https://example.com).",
+		"an entity":       "Fly.io &amp; friends.",
+		"a line break":    "Two\nlines.",
+		"a tab":           "A\treplay.",
+		"a bell":          "A replay.\a",
+		"a bidi override": "Replay \u202e of a run.",
+		"only spaces":     "   ",
+		"161 characters":  strings.Repeat("x", 161),
+	} {
+		content, err := json.Marshal(map[string]any{"title": "About", "banner": text, "blocks": []any{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := AboutBanner(content); err == nil || !strings.Contains(err.Error(), "banner") {
+			t.Errorf("%s: AboutBanner = %v, want a refusal of the banner", name, err)
+		}
+		var b bytes.Buffer
+		if err := RenderDemoAbout(&b, DemoSite{App: "Example Store", CaseID: "NW-42", Captured: at, Now: at}, content); err == nil {
+			t.Errorf("%s: RenderDemoAbout accepted the banner", name)
+		}
+	}
+}
+
 // A case page of a replay site keeps refreshing even when the case is
 // resolved, and hides the regions whose data stays private: the next
 // step, the impact, the gaps, the timeline and the deliveries.
@@ -449,21 +517,42 @@ func TestReplaySiteCasePage(t *testing.T) {
 		Signal: "baseline_volume_surge", FirstSeen: at, Resolved: &OperatorAction{By: "an operator", At: at},
 		Baseline: &BaselineCaseView{Kind: "volume_surge", CredentialRef: "Example", Period: "1h0m0s"}},
 		Counts: []DemoCount{{ID: "count-requests", Value: "700", Label: "requests in the case", Tone: "plain"}}, Page: "accepted"}
+	site := DemoSite{App: "Example Store", CaseID: "NW-42", Captured: at, Now: at}
 	var b bytes.Buffer
-	if err := RenderDemoCase(&b, DemoSite{App: "Example Store", CaseID: "NW-42", Captured: at, Now: at}, c); err != nil {
+	if err := RenderDemoCase(&b, site, c); err == nil {
+		t.Error("RenderDemoCase wrote a page without the time of its moment")
+	}
+	c.Updated = at.Add(37 * time.Second)
+	b.Reset()
+	if err := RenderDemoCase(&b, site, c); err != nil {
 		t.Fatal(err)
 	}
 	page := b.String()
 	for _, want := range []string{`data-refresh="on"`, `<script src="/assets/case.js" defer></script>`, `<div class="fact" hidden><dt>Next step</dt>`,
 		`<div class="fact" hidden><dt>Impact</dt>`, `aria-labelledby="gaps-title" hidden>`, `aria-labelledby="timeline-title" hidden>`,
-		`aria-labelledby="deliveries-title" hidden>`, "volume_surge of credential Example</dd>"} {
+		`aria-labelledby="deliveries-title" hidden>`, "volume_surge of credential Example</dd>",
+		`<span id="case-updated" class="updated">Updated 21:30:37 UTC</span>`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the case page lacks %s", want)
 		}
 	}
-	for _, bad := range []string{"<form", `<details class="case-text">`, "feed </", `icon "route"`} {
+	for _, bad := range []string{"<form", `<details class="case-text">`, "feed </", `icon "route"`, "Updates every 2 seconds"} {
 		if strings.Contains(page, bad) {
 			t.Errorf("the case page holds %s", bad)
 		}
+	}
+}
+
+// Watchman's own case page of an open case still says how often it
+// refreshes.
+func TestSelfHostedCasePageKeepsItsRefreshText(t *testing.T) {
+	cp := newCasePage(CaseView{CaseID: "NW-42", Title: "Request surge", State: "investigating", Severity: "critical",
+		Signal: "baseline_volume_surge"}, cases.CaseRecord{})
+	var b bytes.Buffer
+	if err := renderPage(&b, "case", shell{Page: "cases", SignedIn: true}, cp); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), `<span id="case-updated" class="updated">Updates every 2 seconds</span>`) {
+		t.Error("the self-hosted case page no longer says that it updates every 2 seconds")
 	}
 }

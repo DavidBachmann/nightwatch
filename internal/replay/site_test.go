@@ -73,6 +73,28 @@ func TestRenderSiteWritesALoadableSite(t *testing.T) {
 	if err := json.Unmarshal(b, &tl); err != nil || tl.Format != TimelineFormat || tl.CasePath != "/cases/NW-42" || len(tl.Views) != 2 {
 		t.Errorf("timeline = %+v, %v", tl, err)
 	}
+	// The case snapshots show the flag of each mark and the line below the
+	// marks, as the case page of Watchman does.
+	pages := 0
+	for _, f := range listFiles(t, out) {
+		b, err := os.ReadFile(filepath.Join(out, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(b, []byte(`id="session-marks"`)) {
+			continue
+		}
+		pages++
+		for _, want := range []string{`data-session="Session 1" data-flagged="yes"`, `<p id="ss-listed" class="ss-listed">When listed: ` +
+			`Session 1 was flagged for an operation new for its account. Session 1 had more than one request.</p>`} {
+			if !bytes.Contains(b, []byte(want)) {
+				t.Errorf("%s lacks %s", f, want)
+			}
+		}
+	}
+	if pages == 0 {
+		t.Error("no page of the site shows the session marks")
+	}
 	if _, err := RenderSite(pub, out, SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes}); err == nil ||
 		!strings.Contains(err.Error(), "is not empty") {
 		t.Errorf("a second render into the same directory = %v, want a refusal", err)
@@ -95,6 +117,18 @@ func TestRenderSiteRefusals(t *testing.T) {
 	if err := render(pub, `{"title": "About", "blocks": [{"kind": "paragraph", "text": "[x](javascript:alert(1))"}]}`,
 		fixtureRoutes); err == nil {
 		t.Error("an About page with a script link rendered")
+	}
+	for name, banner := range map[string]string{"markup": "A <b>bold</b> replay.", "length": strings.Repeat("x", 161)} {
+		about := `{"title": "About", "banner": "` + banner + `", "blocks": []}`
+		if err := render(pub, about, fixtureRoutes); err == nil || !strings.Contains(err.Error(), "banner") {
+			t.Errorf("render of a banner with %s = %v, want a refusal", name, err)
+		}
+	}
+	// The banner is visible text of the About content, so the scan for
+	// operations reads it too.
+	if err := render(pub, `{"title": "About", "banner": "Watchman saw GET /v1/zqsecret.", "blocks": []}`, fixtureRoutes); err == nil ||
+		err.Error() != "the About content names an operation which the route list does not hold" {
+		t.Errorf("render of a banner with a private route = %v, want a refusal", err)
 	}
 
 	tampered := publicFixture(t, fixtureRoutes)
@@ -205,6 +239,13 @@ func TestRenderSiteChecksEveryValue(t *testing.T) {
 			`"case_id": "NW-42", "link": "https://zq.example/cases/NW-42",`), "live/000001.json does not read into its public type"},
 		{"a rationale", "case/000003.json", replace(`"case_id": "NW-42",`, `"case_id": "NW-42", "rationale": "zq private zq",`),
 			"case/000003.json does not read into its public type"},
+		{"a request count that its label does not tell", "live/000001.json", replace(`"requests": 4,`, `"requests": 2,`),
+			"live/000001.json: case.investigation.sessions.marks[0].label is not what the converter writes"},
+		{"a flag outside the fixed set", "live/000001.json", replace(`"flagged": "yes",`, `"flagged": "zq private zq",`),
+			"live/000001.json: case.investigation.sessions.marks[0].flagged: not a known value"},
+		{"a line that the marks do not tell", "live/000001.json", replace(`"when_listed": "When listed: Session 1 was flagged`,
+			`"when_listed": "When listed: Session 1 was not flagged`),
+			"live/000001.json: case.investigation.sessions.when_listed is not what the converter writes"},
 		{"a session reference of the app", "live/000001.json", replace(`"session_ref": "Session 1"`,
 			`"session_ref": "sess-00000000000000aa"`), "live/000001.json: case.investigation.sessions.marks[0].session_ref"},
 		{"a session name out of count", "case/000003.json", func(b []byte) []byte {
@@ -505,7 +546,8 @@ func TestRenderSiteStaysInItsBudget(t *testing.T) {
 
 // The timeline says when the case first shows in a frame. Before that
 // moment the player shows the case page as not opened yet. A finished run
-// ends its Activity with the line of its outcome.
+// ends its Activity with the line of its outcome: the fixture's case waits
+// for human review after a containment with a verified effect.
 func TestTimelineSaysWhenTheCaseOpens(t *testing.T) {
 	live, caseLive, view := fixtureViews(t, newFixture(t, "zq", 1))
 	var before watchman.LiveView
@@ -537,7 +579,7 @@ func TestTimelineSaysWhenTheCaseOpens(t *testing.T) {
 		t.Errorf("timeline starts %s and opens %s, want 08:59 and 09:00", tl.StartedAt, tl.OpenedAt)
 	}
 	page, err := os.ReadFile(filepath.Join(out, "index.html"))
-	if err != nil || !bytes.Contains(page, []byte(html.EscapeString(closingTexts["needs_human"]))) {
-		t.Errorf("the overview does not end with the line of a case for human review: %v", err)
+	if err != nil || !bytes.Contains(page, []byte(html.EscapeString(closingTexts[endContainVerified]))) {
+		t.Errorf("the overview does not end with the line of a verified containment: %v", err)
 	}
 }

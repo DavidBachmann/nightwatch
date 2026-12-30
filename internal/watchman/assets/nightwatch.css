@@ -985,8 +985,10 @@ body.page-live { height: 100vh; overflow: hidden; }
 /* Sign-in choice: each listed session is one mark, in start order. A
    followed mark is filled, and one whose session used an operation new
    for its account is coral. The others stay hollow, so the sessions that
-   nobody examined stay in view. Each follow-up branch repeats the
-   position of its mark. */
+   nobody examined stay in view. A coral ring marks a session that the
+   list flagged for an operation new for its account, followed or not,
+   and the line below the marks says so in words. Each follow-up branch
+   repeats the position of its mark. */
 .inv-sessions { display: flex; flex-direction: column; gap: var(--space-4); padding-top: var(--space-3); }
 .ss-counts { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-4); margin: var(--space-2) 0; font-size: var(--type-base); }
 .ss-started { font-weight: 500; }
@@ -996,6 +998,8 @@ body.page-live { height: 100vh; overflow: hidden; }
 .ss-mark { width: 14px; height: 14px; background: var(--surface); border: 1.5px solid var(--rule-strong); border-radius: 50%; }
 .ss-mark[data-followed="true"] { background: var(--text); border-color: var(--text); }
 .ss-mark[data-new="true"] { background: var(--unexplained); border-color: var(--unexplained); }
+.ss-mark[data-flagged="yes"] { outline: 2px solid var(--unexplained); outline-offset: 1px; }
+.ss-listed { margin: var(--space-2) 0 0; font-size: var(--type-md); line-height: var(--leading-snug); color: var(--text-muted); }
 .ss-unlisted { margin: var(--space-2) 0 0; font-size: var(--type-sm); color: var(--text-muted); }
 .ss-chosen { margin: var(--space-2) 0 var(--space-half); font-size: var(--type-md); line-height: var(--leading-snug); color: var(--text-muted); }
 .ss-branch { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: var(--space-3); align-items: start; padding: var(--space-2) 0 var(--space-1); }
@@ -1195,15 +1199,18 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .inv-body:has(.inv-tree) .handoff-sentence { display: none; }
   /* While the lead finding does not show whole, the script drops parts
      above it that matter less, one more at a time. The parts, in order:
-     1. the investigator's row;
-     2. the rule's line, the page's row, and the counts and the marks of
+     1. the line below the marks that says which sessions the list
+        flagged and which had more than one request;
+     2. the investigator's row;
+     3. the rule's line, the page's row, and the counts and the marks of
         the sessions that started;
-     3. the title above the findings.
+     4. the title above the findings.
      The lead finding sits below these parts once a report shows. In a
      sign-in case it also does before the report. */
-  .page-live .inv-body:is(:has(> .handoff), :has(#inv-sessions)):is([data-pin="1"], [data-pin="2"], [data-pin="3"]) #inv-runner,
-  .page-live .inv-body:is(:has(> .handoff), :has(#inv-sessions)):is([data-pin="2"], [data-pin="3"]) :is(#inv-rule, #inv-page, #inv-sessions-started),
-  .page-live .inv-body:is(:has(> .handoff), :has(#inv-sessions))[data-pin="3"] :is(.inv-topics > .inv-sub, .tree-title) { display: none; }
+  .page-live .inv-body:is(:has(> .handoff), :has(#inv-sessions))[data-pin] #ss-listed,
+  .page-live .inv-body:is(:has(> .handoff), :has(#inv-sessions)):is([data-pin="2"], [data-pin="3"], [data-pin="4"]) #inv-runner,
+  .page-live .inv-body:is(:has(> .handoff), :has(#inv-sessions)):is([data-pin="3"], [data-pin="4"]) :is(#inv-rule, #inv-page, #inv-sessions-started),
+  .page-live .inv-body:is(:has(> .handoff), :has(#inv-sessions))[data-pin="4"] :is(.inv-topics > .inv-sub, .tree-title) { display: none; }
 }
 
 /* A laptop window: the head takes one row, and each step of the timeline
@@ -1300,6 +1307,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .inv-sessions { gap: var(--space-1); padding-top: var(--space-1); }
   .page-live #investigation:not(:has(.handoff)) .inv-sessions > .ss-step:not(:last-child) { display: none; }
   .page-live .ss-counts { margin: var(--space-1) 0; font-size: var(--type-sm); }
+  .page-live .ss-listed { margin-top: var(--space-1); font-size: var(--type-xs); }
   .page-live .ss-chosen, .page-live .ss-by { display: none; }
   .page-live .ss-branch { padding: var(--space-half) 0; }
   .page-live .ss-branch-head { font-size: var(--type-sm); }
@@ -1393,7 +1401,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .inv-none { font-size: var(--type-xl); }
   .page-live .inv-notes { padding: var(--space-2) var(--space-8) var(--space-3); font-size: var(--type-base); }
   .page-live .ss-counts { font-size: var(--type-xl); }
-  .page-live .ss-limit, .page-live .ss-chosen, .page-live .ss-by { font-size: var(--type-lg); }
+  .page-live .ss-limit, .page-live .ss-listed, .page-live .ss-chosen, .page-live .ss-by { font-size: var(--type-lg); }
   .page-live .ss-mark { width: 18px; height: 18px; }
   .page-live .ss-marks { gap: var(--space-2); }
   .page-live .ss-branch { grid-template-columns: 26px minmax(0, 1fr); column-gap: var(--space-3); }

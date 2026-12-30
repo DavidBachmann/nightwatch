@@ -1,10 +1,12 @@
 // The player of a public replay site. It loads before the page scripts and
 // answers their requests for /live.json and the case's live.json with the
 // public frame of the playback moment, so the live view and the case page
-// play the captured run as Watchman showed it. One stored clock drives
-// everything: the playback start lives in sessionStorage, so the replay
-// goes on when the visitor opens another page. Before the replay starts
-// and after it ends, every page shows the end of the run.
+// play the captured run as Watchman showed it. On the overview, the case
+// list and the case page, it swaps the page's regions for the snapshot of
+// the playback moment. One stored clock drives everything: the playback
+// start lives in sessionStorage, so the replay goes on when the visitor
+// opens another page. Before the replay starts and after it ends, every
+// page shows the end of the run.
 "use strict";
 
 (function () {
@@ -17,8 +19,9 @@
   // requestTimeout bounds each request of the player, with the read of
   // its body.
   var requestTimeout = 10000;
+  var docEl = document.documentElement;
 
-  document.documentElement.classList.add("replay-js");
+  docEl.classList.add("replay-js");
 
   function byId(id) { return document.getElementById(id); }
   function show(id, on) {
@@ -69,7 +72,7 @@
             s.from_ms = Date.parse(s.from);
             s.to_ms = Date.parse(s.to);
           });
-          [t.live, t["case"], t.views].forEach(function (list) {
+          [t.live, t["case"], t.views, t.overview, t.case_list].forEach(function (list) {
             list.forEach(function (s) { s.at_ms = Date.parse(s.at); });
           });
           t.run = t.case_id + " " + t.started_at + " " + t.play_ms;
@@ -114,6 +117,12 @@
     memory = s;
   }
   function clockState() { return stored() || memory; }
+
+  // A page with a stored clock may need the snapshot of an earlier moment.
+  // Until the player has put it in place, the page hides its regions, so
+  // it never shows the end of the run first.
+  if (clockState()) docEl.classList.add("replay-pending");
+  function settled() { docEl.classList.remove("replay-pending"); }
 
   // played returns the milliseconds of play, within the timeline.
   function played(t, s, now) {
@@ -324,25 +333,41 @@
     }
   }
 
-  // swap puts the case page's snapshot of the playback moment in place of
-  // the page's regions, and asks the page script to draw again. Before the
-  // case's first frame, the page says that the case has not opened yet.
+  // region is what the player swaps on this page: the element, the
+  // timeline's snapshots of it and the page of the end. The overview and
+  // the case list swap their main region, and the case page its case.
+  function region(t) {
+    var path = window.location.pathname;
+    if (path === "/" || path === "/cases") {
+      return { root: byId("main"), id: "main", cues: path === "/" ? t.overview : t.case_list, end: path, opened: -Infinity };
+    }
+    var c = byId("case");
+    if (c && c.getAttribute("data-case-id") === t.case_id) return { root: c, id: "case", cues: t.views, end: t.case_path, opened: t.opened };
+    return null;
+  }
+
+  // swap puts the page's snapshot of the playback moment in place of the
+  // page's region, and asks the page script to draw again. Before the
+  // case's first frame, the case page says that the case has not opened
+  // yet. It reports whether the region shows the playback moment.
   function swap(t, m) {
-    var root = byId("case");
-    if (!root || root.getAttribute("data-case-id") !== t.case_id || swapping || !t.views.length) return;
+    var r = region(t);
+    if (!r || !r.root || !r.cues.length) return true;
+    if (swapping) return false;
     var want = "final";
-    if (m.phase === "playing" || m.phase === "paused") want = m.at < t.opened ? "unopened" : stepAt(t.views, m.at).path;
-    if (want === shownView) return;
+    if (m.phase === "playing" || m.phase === "paused") want = m.at < r.opened ? "unopened" : stepAt(r.cues, m.at).path;
+    if (want === shownView) return true;
     if (want === "unopened") {
-      unopened(root);
+      unopened(r.root);
       shownView = want;
-      return;
+      return true;
     }
     swapping = true;
-    get(want === "final" ? t.case_path : want, "text/html")
+    var root = r.root;
+    get(want === "final" ? r.end : want, "text/html")
       .then(function (html) {
-        var next = new DOMParser().parseFromString(html, "text/html").getElementById("case");
-        if (!next) throw new Error("no case in the snapshot");
+        var next = new DOMParser().parseFromString(html, "text/html").getElementById(r.id);
+        if (!next) throw new Error("no region in the snapshot");
         Array.prototype.slice.call(root.attributes).forEach(function (a) {
           if (!next.hasAttribute(a.name)) root.removeAttribute(a.name);
         });
@@ -351,9 +376,16 @@
         Array.prototype.slice.call(next.childNodes).forEach(function (n) { root.appendChild(document.importNode(n, true)); });
         shownView = want;
         document.dispatchEvent(new Event("nightwatch:redraw"));
+        return true;
       })
-      .catch(function () {})
-      .then(function () { swapping = false; });
+      .catch(function () { return false; })
+      .then(function (done) {
+        swapping = false;
+        // A failed request waits for the next tick, so it never retries
+        // in a tight loop.
+        if (done) update();
+      });
+    return false;
   }
 
   // unopened hides the regions of the case page behind a fixed notice, so
@@ -379,7 +411,7 @@
     var m = moment(timeline, Date.now());
     banner(timeline, m);
     reveal(m);
-    swap(timeline, m);
+    if (swap(timeline, m)) settled();
   }
 
   // start and restart load the live view again, so its first answer is
@@ -437,6 +469,7 @@
       window.setInterval(update, 250);
     }, function () {
       reveal({ phase: "ready", at: 0 });
+      settled();
     });
   });
 })();

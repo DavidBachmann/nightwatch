@@ -151,8 +151,11 @@ func requireInOrder(t *testing.T, where, page string, parts ...string) {
 
 const (
 	exportSession = "sess-0000000000000010"
-	chosenLine    = "The investigator chose 3 sessions, on accounts with 1 to 2 earlier sessions. " +
-		"The other 13 listed sessions belong to accounts with 100 to 104 earlier sessions."
+	chosenLine    = "The investigator chose 3 sessions, on accounts with 1 to 2 earlier sessions. It chose the flagged session and " +
+		"2 other sessions. The other 13 listed sessions belong to accounts with 100 to 104 earlier sessions."
+	// listedLine is what the list said when the investigator listed the
+	// sessions of signInRows.
+	listedLine    = "When listed: Session 16 was flagged for an operation new for its account. Session 16 had more than one request."
 	exportFinding = "Session " + exportSession + " of account acct-0016 used GET /v1/customers/export, which no earlier " +
 		"session of its account used. The app returned 847 distinct records."
 )
@@ -174,9 +177,12 @@ func TestSignInCasePageStates(t *testing.T) {
 	}{
 		{signInPending,
 			[]string{`data-report="none"`, `data-pending="true"`, `data-containment="none"`,
-				`id="session-mark-16" class="ss-mark" data-position="16" data-followed="false"`},
+				`id="session-mark-16" class="ss-mark" data-position="16" data-followed="false"`,
+				`data-session="` + exportSession + `" data-flagged="yes" title="Session 16: account acct-0016, 1 earlier session, ` +
+					`3 requests when listed, flagged for an operation new for its account, not followed."`,
+				`data-session="sess-000000000000000d" data-flagged="no"`, `<p id="ss-listed" class="ss-listed">` + listedLine + `</p>`},
 			[]string{"Waiting for the investigator's report.", "Sessions that started in the case window", "Pending", "Not known yet",
-				signInWaitStep, "16 sessions started", "Up to 4 follow-ups"}},
+				signInWaitStep, "16 sessions started", "Up to 4 follow-ups", listedLine}},
 		{signInVerified,
 			[]string{`data-report="model"`, `data-assessment="possible_account_takeover"`,
 				`id="story-branch-1" class="tree-branch" data-session="` + exportSession + `" data-review="true" data-position="16"`,
@@ -184,9 +190,10 @@ func TestSignInCasePageStates(t *testing.T) {
 				`<span id="containment-approve-label">Invalidate this session</span>`,
 				`id="session-mark-16" class="ss-mark" data-position="16" data-followed="true" data-new="true"`,
 				`id="session-mark-13" class="ss-mark" data-position="13" data-followed="false" data-new="false"`,
+				`data-session="` + exportSession + `" data-flagged="yes"`, `<p id="ss-listed" class="ss-listed">` + listedLine + `</p>`,
 				`id="follow-E5" class="ss-branch" data-position="16"`},
 			[]string{"Written by the investigator (Claude Opus 5.5). Watchman checked it against the evidence.",
-				"16 sessions started in the case window.", "3 sessions followed", chosenLine, "GET /v1/customers/export",
+				"16 sessions started in the case window.", "3 sessions followed", chosenLine, listedLine, "GET /v1/customers/export",
 				"First observed for this account", "847 distinct records", "Watchman checked", "GET /v1/account, as before",
 				"Possible account takeover", "Review invalidating session " + exportSession + ", and contact the owner of account " +
 					"acct-0016. Nightwatch cannot tell who started the session.",
@@ -239,13 +246,25 @@ func TestSignInCasePageStates(t *testing.T) {
 // investigator's choice. Once a report shows, the tree of findings and
 // the handoff with Watchman's fixed statement take over.
 func TestSignInLiveStates(t *testing.T) {
+	// The live view draws the flag of each mark and the line below the
+	// marks from the JSON, as the case page's template does.
+	for _, want := range []string{`li.setAttribute("data-flagged", m.flagged)`, `make("p", "ss-listed", s.when_listed), "ss-listed"`} {
+		if !strings.Contains(string(investigationScript), want) {
+			t.Errorf("investigation.js lacks %s", want)
+		}
+	}
 	for _, state := range []string{signInPending, signInVerified, signInRejected, signInInvalidated} {
 		t.Run(state, func(t *testing.T) {
 			s := signInViewCase(t, state)
-			live, _ := s.liveJSON()
+			live, body := s.liveJSON()
 			lc := live.Case
 			if lc == nil || lc.Name != signInLiveName || lc.Operation != signInOp || lc.Investigation == nil {
 				t.Fatalf("live case = %+v", lc)
+			}
+			for _, want := range []string{`"when_listed":"` + listedLine + `"`, `"requests":3,"flagged":"yes"`} {
+				if !strings.Contains(body, want) {
+					t.Errorf("live.json lacks %s", want)
+				}
 			}
 			i := slices.IndexFunc(lc.Steps, func(st LiveStep) bool { return st.Name == "check" })
 			if st := lc.Steps[i]; st.State != LiveStepDone || st.Short != "not needed" || st.Label != "Receipt check" {
@@ -257,7 +276,11 @@ func TestSignInLiveStates(t *testing.T) {
 				c.LimitText != "Up to 4 follow-ups" || c.EvidenceID != "E2" {
 				t.Fatalf("sessions = %+v", c)
 			}
-			texts := []string{lc.Title, lc.Name, inv.Question, inv.Watchman, inv.Head.Text, c.StartedText, c.LimitText, c.Chosen, c.By, c.Via}
+			if c.WhenListed != listedLine {
+				t.Errorf("when listed = %q, want %q", c.WhenListed, listedLine)
+			}
+			texts := []string{lc.Title, lc.Name, inv.Question, inv.Watchman, inv.Head.Text, c.StartedText, c.LimitText, c.Chosen, c.By, c.Via,
+				c.WhenListed}
 			for _, st := range lc.Steps {
 				texts = append(texts, st.Label, st.Text, st.Short)
 			}
@@ -269,6 +292,13 @@ func TestSignInLiveStates(t *testing.T) {
 				followed := state != signInPending && m.Position >= 14
 				if m.Followed != followed || m.New != (followed && m.Position == signInExport) {
 					t.Errorf("mark %d = %+v", m.Position, m)
+				}
+				flag, requests := report.AnswerNo, 1
+				if m.Position == signInExport {
+					flag, requests = report.AnswerYes, 3
+				}
+				if m.Flagged != flag || m.Requests == nil || *m.Requests != requests {
+					t.Errorf("mark %d = %+v, want the flag %s and %d requests", m.Position, m, flag, requests)
 				}
 			}
 			if state == signInPending {

@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/DavidBachmann/nightwatch/internal/offline"
 )
@@ -102,13 +104,53 @@ type demoShell struct {
 func (d *demoShell) Publishes(id string) bool { return d.Pages == nil || slices.Contains(d.Pages, id) }
 
 // demoBanner is the state of the replay and the one action that fits it.
-// Captured is the day the replayed run happened. Incomplete marks a run
+// Captured is the day the replayed run happened. Text is the sentence that
+// the About content sets, or empty for the default. Incomplete marks a run
 // whose investigation had not finished when the capture ended.
 type demoBanner struct {
 	State      string
 	Captured   time.Time
+	Text       string
 	Action     DemoLink
 	Incomplete bool
+}
+
+// DefaultBanner is the banner's sentence when the About content sets none.
+const DefaultBanner = "Captured from a live Nightwatch investigation on Fly.io. Replayed in your browser."
+
+// maxBannerChars bounds the banner's sentence.
+const maxBannerChars = 160
+
+// Note is the banner's sentence.
+func (b demoBanner) Note() string {
+	if b.Text == "" {
+		return DefaultBanner
+	}
+	return b.Text
+}
+
+// checkBanner refuses a banner sentence that is not plain text on one line:
+// markup, a control or format character, invalid UTF-8, text with only
+// spaces, or more than maxBannerChars characters. Empty means the default.
+func checkBanner(s string) error {
+	switch {
+	case s == "":
+		return nil
+	case !utf8.ValidString(s):
+		return errors.New("the banner is not valid UTF-8")
+	case strings.TrimSpace(s) == "":
+		return errors.New("the banner holds only spaces")
+	case utf8.RuneCountInString(s) > maxBannerChars:
+		return fmt.Errorf("the banner holds more than %d characters", maxBannerChars)
+	case strings.ContainsAny(s, "<>&*[]`"):
+		return errors.New("the banner holds markup; it must be plain text without < > & * [ ] or `")
+	}
+	for _, r := range s {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return errors.New("the banner holds a control or format character")
+		}
+	}
+	return nil
 }
 
 // DemoLink is a link with its label. URL is an https address or the path
@@ -192,6 +234,9 @@ func (d *demoShell) check() error {
 	}
 	if d.Banner.Captured.IsZero() {
 		return errors.New("demo: the banner has no capture date")
+	}
+	if err := checkBanner(d.Banner.Text); err != nil {
+		return fmt.Errorf("demo: %w", err)
 	}
 	if err := checkLink(d.Banner.Action); err != nil {
 		return fmt.Errorf("demo: banner action: %w", err)
@@ -290,9 +335,11 @@ func publicShell(sh shell, d *demoShell) shell {
 // aboutContent is the About page of the public demo. The export supplies
 // it, because its words name people and places outside this code. Text
 // may use **bold** and [label](url); everything else is plain text.
+// Banner is the sentence of every page's banner, as plain text.
 type aboutContent struct {
 	Title  string       `json:"title"`
 	Intro  string       `json:"intro"`
+	Banner string       `json:"banner,omitempty"`
 	Blocks []aboutBlock `json:"blocks"`
 }
 
@@ -337,11 +384,14 @@ type aboutView struct {
 }
 
 // aboutPageOf reads the content of the About page. It refuses an unknown
-// block, an empty one, unclosed bold and any link that is neither https
-// nor a public page.
+// block, an empty one, unclosed bold, any link that is neither https nor
+// a public page, and a banner that is not plain text.
 func aboutPageOf(c aboutContent) (aboutPage, error) {
 	if strings.TrimSpace(c.Title) == "" {
 		return aboutPage{}, errors.New("about: the page has no title")
+	}
+	if err := checkBanner(c.Banner); err != nil {
+		return aboutPage{}, fmt.Errorf("about: %w", err)
 	}
 	intro, err := parseInline(c.Intro)
 	if err != nil {
@@ -449,24 +499,52 @@ func parseInline(s string) ([]inline, error) {
 	return out, nil
 }
 
-// AboutText returns the visible text of the About content: the title, the
-// text of each block without its inline markup, and the label and address
-// of each link. Each run of text keeps its neighbours, so "**GET** /x"
-// reads as "GET /x". A scan for operations reads this text, because the
-// tags of bold and links can split a method from its path in the page.
-func AboutText(content []byte) (string, error) {
+// readAbout reads the About content strictly and within its bounds, and
+// checks it as aboutPageOf does.
+func readAbout(content []byte) (aboutContent, aboutPage, error) {
 	if len(content) > MaxAboutBytes {
-		return "", fmt.Errorf("about: the content holds more than %d bytes", MaxAboutBytes)
+		return aboutContent{}, aboutPage{}, fmt.Errorf("about: the content holds more than %d bytes", MaxAboutBytes)
 	}
 	var c aboutContent
 	if err := offline.Decode(content, &c); err != nil {
-		return "", fmt.Errorf("about: %w", err)
+		return aboutContent{}, aboutPage{}, fmt.Errorf("about: %w", err)
+	}
+	if len(c.Blocks) > maxAboutBlocks {
+		return aboutContent{}, aboutPage{}, fmt.Errorf("about: the content holds more than %d blocks", maxAboutBlocks)
+	}
+	for i, b := range c.Blocks {
+		if len(b.Paragraphs) > maxAboutItems || len(b.Links) > maxAboutItems {
+			return aboutContent{}, aboutPage{}, fmt.Errorf("about: block %d holds more than %d paragraphs or links", i+1, maxAboutItems)
+		}
 	}
 	p, err := aboutPageOf(c)
+	if err != nil {
+		return aboutContent{}, aboutPage{}, err
+	}
+	return c, p, nil
+}
+
+// AboutBanner returns the banner sentence that the About content sets, or
+// empty when it sets none. It refuses content that RenderDemoAbout
+// refuses.
+func AboutBanner(content []byte) (string, error) {
+	c, _, err := readAbout(content)
+	return c.Banner, err
+}
+
+// AboutText returns the visible text of the About content: the banner, the
+// title, the text of each block without its inline markup, and the label
+// and address of each link. Each run of text keeps its neighbours, so
+// "**GET** /x" reads as "GET /x". A scan for operations reads this text,
+// because the tags of bold and links can split a method from its path in
+// the page.
+func AboutText(content []byte) (string, error) {
+	c, p, err := readAbout(content)
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
+	b.WriteString(c.Banner + "\n")
 	runs := func(rs []inline) {
 		for _, r := range rs {
 			b.WriteString(r.Text)

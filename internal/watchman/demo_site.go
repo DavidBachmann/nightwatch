@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
-	"github.com/DavidBachmann/nightwatch/internal/offline"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
@@ -54,6 +53,11 @@ func (s shell) Asset(name string) string {
 	return operatorAssets[name]
 }
 
+// Publishes reports whether the page id exists for this page's reader:
+// every page does on Watchman, and only the published ones on a public
+// replay site.
+func (s shell) Publishes(id string) bool { return s.Demo == nil || s.Demo.Publishes(id) }
+
 // DemoAssets returns the bytes of each static file that the pages of a
 // public replay site load, by the names that DemoSite.Assets uses. The live
 // page and the case page each load one script, as on Watchman.
@@ -72,15 +76,17 @@ func DemoAssets() map[string][]byte {
 
 // DemoSite is what every page of a public replay site shows around its
 // content. App is the application's display name, Captured the day of the
-// run and Now the time in the top bar. Pages are the sidebar pages that
-// the site publishes, and Assets the public path of each static file.
-// Incomplete marks a run whose investigation had not finished when the
-// capture ended; the banner says so.
+// run and Now the time in the top bar. Banner is the banner's sentence, or
+// empty for DefaultBanner. Pages are the sidebar pages that the site
+// publishes, and Assets the public path of each static file. Incomplete
+// marks a run whose investigation had not finished when the capture ended;
+// the banner says so.
 type DemoSite struct {
 	App        string
 	CaseID     string
 	Captured   time.Time
 	Now        time.Time
+	Banner     string
 	Links      []DemoLink
 	Activity   []DemoEntry
 	Pages      []string
@@ -94,7 +100,8 @@ var replayAction = DemoLink{Label: "Replay an incident", URL: "/live"}
 
 func (s DemoSite) shell(pageID, title string, crumbs ...crumb) shell {
 	d := &demoShell{App: s.App, Run: "Replay - " + s.CaseID, Links: s.Links, Activity: s.Activity, Pages: s.Pages, Assets: s.Assets,
-		Player: true, Banner: demoBanner{State: replayReady, Captured: s.Captured, Action: replayAction, Incomplete: s.Incomplete}}
+		Player: true, Banner: demoBanner{State: replayReady, Captured: s.Captured, Text: s.Banner, Action: replayAction,
+			Incomplete: s.Incomplete}}
 	sh := shell{Title: title, Page: pageID, Stylesheet: operatorAssets["nightwatch.css"], Crumbs: crumbs, Now: s.Now.UTC(), SignedIn: true}
 	if p, ok := s.Assets["nightwatch.css"]; ok {
 		sh.Stylesheet = p
@@ -108,11 +115,9 @@ func RenderDemoLive(w io.Writer, s DemoSite) error {
 	return renderPage(w, "live", s.shell("live", "Live", crumb{Label: "Live"}), liveStepNames)
 }
 
-// RenderDemoCases writes the case list of a public replay site.
+// RenderDemoCases writes the case list of a public replay site. Before the
+// case opens, the list holds no row and shows the empty state.
 func RenderDemoCases(w io.Writer, s DemoSite, rows []IncidentSummary) error {
-	if len(rows) == 0 {
-		return errors.New("demo: the case list holds no case")
-	}
 	return renderPage(w, "cases", s.shell("cases", "Cases", crumb{Label: "Cases"}), rows)
 }
 
@@ -127,22 +132,7 @@ const (
 // typed blocks. It reads the content strictly, refuses content over its
 // bounds, and refuses every link that is neither https nor a public page.
 func RenderDemoAbout(w io.Writer, s DemoSite, content []byte) error {
-	if len(content) > MaxAboutBytes {
-		return fmt.Errorf("about: the content holds more than %d bytes", MaxAboutBytes)
-	}
-	var c aboutContent
-	if err := offline.Decode(content, &c); err != nil {
-		return fmt.Errorf("about: %w", err)
-	}
-	if len(c.Blocks) > maxAboutBlocks {
-		return fmt.Errorf("about: the content holds more than %d blocks", maxAboutBlocks)
-	}
-	for i, b := range c.Blocks {
-		if len(b.Paragraphs) > maxAboutItems || len(b.Links) > maxAboutItems {
-			return fmt.Errorf("about: block %d holds more than %d paragraphs or links", i+1, maxAboutItems)
-		}
-	}
-	p, err := aboutPageOf(c)
+	_, p, err := readAbout(content)
 	if err != nil {
 		return err
 	}
@@ -166,9 +156,10 @@ type DemoNote struct {
 // DemoCase is a case page of a public replay site at one moment. View
 // holds only approved fields. Counts and their source, Page and CheckNotes
 // come from the case frame of that moment, and Investigation from the same
-// frame.
+// frame. Updated is Watchman's time of that moment.
 type DemoCase struct {
 	View            CaseView
+	Updated         time.Time
 	Counts          []DemoCount
 	CountSource     string
 	CountEvidenceID string
@@ -185,6 +176,9 @@ func RenderDemoCase(w io.Writer, s DemoSite, c DemoCase) error {
 	if !caseIDText.MatchString(c.View.CaseID) {
 		return errors.New("demo: the case page has no case ID")
 	}
+	if c.Updated.IsZero() {
+		return errors.New("demo: the case page has no time")
+	}
 	p := demoCasePage(c)
 	sh := s.shell("cases", pageTitle(p.CaseID, p.Title), crumb{Label: "Cases", Path: "/cases"}, crumb{Label: p.CaseID})
 	return renderPage(w, "case", sh, p)
@@ -193,7 +187,7 @@ func RenderDemoCase(w io.Writer, s DemoSite, c DemoCase) error {
 func demoCasePage(c DemoCase) casePage {
 	p := casePage{CaseView: c.View, Lead: caseLead{Source: c.CountSource, EvidenceID: c.CountEvidenceID, Note: c.CountNote},
 		Page: c.Page, Check: caseCheck{Verification: c.View.Verification, Rules: []string{}, Notes: []checkNote{}},
-		Events: []caseEvent{}, Investigation: c.Investigation, replay: true}
+		Events: []caseEvent{}, Investigation: c.Investigation, replay: true, updated: c.Updated}
 	if p.Page == "" {
 		p.Page = pageNone
 	}

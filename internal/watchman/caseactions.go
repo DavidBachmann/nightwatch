@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
@@ -51,13 +52,25 @@ type casePage struct {
 	// is nil for any other case.
 	SignInStory *signInStory
 	// replay marks a page of a public replay site, whose script keeps
-	// refreshing until the replay reaches the end of the run.
-	replay bool
+	// refreshing until the replay reaches the end of the run. updated is
+	// Watchman's time of the moment that such a page shows.
+	replay  bool
+	updated time.Time
 }
 
 // Refresh reports whether the page loads its script and refreshes: an open
 // case does, and so does every case page of a public replay site.
 func (p casePage) Refresh() bool { return p.Resolved == nil || p.replay }
+
+// UpdatedText is the line beside the refresh mark. A replay shows a run
+// that has ended, so its page names the time of its moment and promises
+// no refresh.
+func (p casePage) UpdatedText() string {
+	if p.replay {
+		return "Updated " + p.updated.UTC().Format("15:04:05") + " UTC"
+	}
+	return "Updates every 2 seconds"
+}
 
 // casePageOf is the case page of a case, its view and its evidence rows,
 // with the investigation of its job.

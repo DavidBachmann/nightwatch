@@ -33,9 +33,12 @@ type siteHypothesis struct {
 	Text string `json:"text"`
 }
 
-// siteCase is a case frame as the site serves it.
+// siteCase is a case frame as the site serves it. UpdatedText names the
+// frame's time, so the case page names a moment of the run and promises
+// no refresh.
 type siteCase struct {
 	CaseLive
+	UpdatedText   string             `json:"updated_text"`
 	CountNote     string             `json:"count_note"`
 	NextStep      string             `json:"next_step"`
 	Rationale     string             `json:"rationale"`
@@ -66,8 +69,8 @@ func siteLiveOf(l Live, caseID string) siteLive {
 
 // siteCaseOf is the site's copy of a case frame.
 func siteCaseOf(c CaseLive) siteCase {
-	s := siteCase{CaseLive: c, Gaps: []string{}, Unknowns: []string{}, Timeline: []struct{}{}, Evidence: []siteEvidence{},
-		Investigation: siteInvestigationOf(c.Investigation)}
+	s := siteCase{CaseLive: c, UpdatedText: updatedText(c.UpdatedAt), Gaps: []string{}, Unknowns: []string{}, Timeline: []struct{}{},
+		Evidence: []siteEvidence{}, Investigation: siteInvestigationOf(c.Investigation)}
 	for _, e := range c.Evidence {
 		s.Evidence = append(s.Evidence, siteEvidence{EvidenceRow: e, Strict: []struct{}{}, Operator: []struct{}{}})
 	}

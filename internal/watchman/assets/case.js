@@ -342,7 +342,22 @@
     return true;
   }
 
+  // next is the timer of the next poll, polling is set while a request is
+  // out, and again asks for one more poll as soon as it returns.
+  var next = 0, polling = false, again = false;
+  function schedule() {
+    if (again) {
+      again = false;
+      poll();
+    } else {
+      next = setTimeout(poll, every);
+    }
+  }
+
+  // A frame of a public replay names its own moment in updated_text, so
+  // the page never promises a refresh of a run that has ended.
   function poll() {
+    polling = true;
     var ctl = window.AbortController ? new AbortController() : null;
     var timer = setTimeout(function () { if (ctl) ctl.abort(); }, timeout);
     fetch(url, { headers: { Accept: "application/json" }, signal: ctl ? ctl.signal : undefined, cache: "no-store" })
@@ -352,19 +367,24 @@
       })
       .then(function (v) {
         clearTimeout(timer);
+        polling = false;
         lastOK = Date.now();
         lastAt = v.updated_at;
         draw(v);
         if (v.resolved) {
           attr(root, "data-refresh", "off");
-          fresh("resolved", "Resolved. The page no longer updates.");
+          fresh("resolved", v.updated_text || "Resolved. The page no longer updates.");
+          // Polling stops here, unless a swap asked for a draw of the
+          // newer snapshot.
+          if (again) schedule();
           return;
         }
-        fresh("current", "Updated " + clock(v.updated_at) + " UTC");
-        setTimeout(poll, every);
+        fresh("current", v.updated_text || "Updated " + clock(v.updated_at) + " UTC");
+        schedule();
       }, function (err) {
         clearTimeout(timer);
-        if (failed(err && err.status)) setTimeout(poll, every);
+        polling = false;
+        if (failed(err && err.status)) schedule();
       });
   }
 
@@ -383,13 +403,17 @@
   }
 
   // A public replay swaps the page's regions for a snapshot of another
-  // moment of the run. Every region then draws again from the next update.
+  // moment of the run. Every region then draws again from an update that
+  // starts at once, so the frame of the moment soon replaces the snapshot.
   document.addEventListener("nightwatch:redraw", function () {
     drawn = {};
     nwInvestigation.reset();
     nwContainment.reset();
+    clearTimeout(next);
+    if (polling) again = true;
+    else poll();
   });
 
   setInterval(nwInvestigation.tick, 1000);
-  setTimeout(poll, every);
+  next = setTimeout(poll, every);
 })();

@@ -7,7 +7,7 @@
 </div>
 </header>
 {{with .Data}}<div class="table-scroll">{{template "case-table" .}}</div>
-{{else}}<div id="no-cases" class="empty-state"><p class="empty-title">No cases yet</p><p class="empty">Watchman opens a case when a rule, a watch or the baseline finds activity to check. The <a href="/coverage">coverage page</a> shows what Watchman can see.</p></div>
+{{else}}<div id="no-cases" class="empty-state"><p class="empty-title">No cases yet</p><p class="empty">Watchman opens a case when a rule, a watch or the baseline finds activity to check.{{if .Shell.Publishes "coverage"}} The <a href="/coverage">coverage page</a> shows what Watchman can see.{{end}}</p></div>
 {{end}}{{template "bottom" .}}{{end}}
 
 {{define "case-table"}}<table id="cases" class="list cases">

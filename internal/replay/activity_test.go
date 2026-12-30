@@ -198,7 +198,8 @@ func TestQuietWaitsAreShortened(t *testing.T) {
 func TestActivityClosesWithTheOutcome(t *testing.T) {
 	moments, start, end := activityRun()
 	names := Names{App: "Booking API", Vendor: "Acme Analytics"}
-	for _, ending := range []string{"reported", "needs_human", "resolved", "failed", ""} {
+	for _, ending := range []string{"reported", "needs_human", "resolved", "failed", endContainPending, endContainVerified,
+		endContainUnverified, endContainFailed, endContainRefused, ""} {
 		entries, err := activityOf(moments, names, "NW-42", "Request surge by the Acme Analytics key", start, end, ending)
 		if err != nil {
 			t.Fatal(err)
@@ -232,6 +233,145 @@ func TestActivityClosesWithTheOutcome(t *testing.T) {
 		if text := closingTexts[ending]; strings.Contains(text, "finished") {
 			t.Errorf("the %s line says that the investigation finished: %q", ending, text)
 		}
+	}
+	for _, ending := range []string{"resolved", endContainPending, endContainVerified, endContainUnverified} {
+		if text := closingTexts[ending]; strings.Contains(text, "would decide") {
+			t.Errorf("the %s line says that an operator would decide: %q", ending, text)
+		}
+	}
+}
+
+// containRun is a sign-in case for human review whose report proposes to
+// invalidate Session 16. The frames after it show the containment that
+// each step makes: approved, accepted by the application, and then the
+// given effect.
+func containRun(effect ContainmentEffect) (moments []moment, start, end time.Time) {
+	start = time.Date(2026, 12, 20, 11, 20, 0, 0, time.UTC)
+	at := func(m, s int) time.Time {
+		return start.Add(time.Duration(m)*time.Minute + time.Duration(s)*time.Second)
+	}
+	ptr := func(t time.Time) *time.Time { return &t }
+	frame := func(c Containment) *CaseLive {
+		return &CaseLive{CaseID: "NW-42", State: "needs_human", Page: CasePageState{State: "accepted"}, Containment: &c}
+	}
+	proposed := Containment{State: "proposed", Action: "invalidate_session", SessionRef: "Session 16", AccountRef: "Account 6"}
+	approved := proposed
+	approved.State, approved.ApprovedAt = "approved", ptr(at(4, 56))
+	approved.Steps = []ContainmentStep{{Name: "approved", State: "done", At: approved.ApprovedAt}, {Name: "accepted", State: "active"}}
+	done := approved
+	done.State, done.Result, done.ExecutedAt = "done", "accepted", ptr(at(5, 6))
+	done.Effect = ContainmentEffect{State: "pending"}
+	done.Steps = []ContainmentStep{{Name: "approved", State: "done", At: approved.ApprovedAt}, {Name: "accepted", State: "done", At: ptr(at(5, 6))},
+		{Name: "check", State: "active"}}
+	settled := done
+	settled.Effect = effect
+	settled.Steps = append(slices.Clone(done.Steps[:2]), ContainmentStep{Name: "check", State: "done", At: effect.At})
+	return []moment{{At: at(4, 30), Case: frame(proposed)}, {At: at(4, 58), Case: frame(approved)}, {At: at(5, 8), Case: frame(done)},
+		{At: at(5, 16), Case: frame(settled)}}, start, at(6, 0)
+}
+
+// Activity tells an approved containment from the frames' fixed fields:
+// the approval with the action and the replay-local session, the
+// application's answer, and the effect that Watchman counted, each at its
+// own time. The application's acceptance and Watchman's count are
+// separate entries. The closing line agrees with the verified effect and
+// does not say that an operator would decide.
+func TestActivityTellsTheContainment(t *testing.T) {
+	refusedAt := time.Date(2026, 12, 20, 11, 25, 14, 0, time.UTC)
+	moments, start, end := containRun(ContainmentEffect{State: "verified", Refused: 1, OthersOK: 12, At: &refusedAt})
+	last := moments[len(moments)-1].Case
+	ending := outcome(last.State, last)
+	entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42", "Surge of failed sign-ins on Booking API",
+		start, end, ending)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, e := range entries {
+		got = append(got, fmt.Sprintf("%s %s %s %s", e.At.Format("15:04:05"), e.Source, e.Tone, e.Text))
+	}
+	for _, want := range []string{
+		"11:24:56 Watchman follow An operator approved the proposed invalidation of Session 16.",
+		"11:25:06 Booking API routine The application accepted the invalidation of Session 16. Acceptance does not prove the effect.",
+		"11:25:14 Watchman routine Watchman saw 1 request with Session 16 refused after the invalidation, and none succeeded. " +
+			"Requests of other sessions and keys still succeed: 12 requests.",
+		"11:26:00 Demo  " + closingTexts[endContainVerified],
+	} {
+		if !slices.Contains(got, want) {
+			t.Errorf("entries lack %q:\n%s", want, strings.Join(got, "\n"))
+		}
+	}
+	if n := slices.IndexFunc(entries, func(e watchman.DemoEntry) bool { return strings.HasPrefix(e.Text, "An operator approved") }); n < 0 ||
+		len(entries[n].Links) != 1 || entries[n].Links[0].URL != "/cases/NW-42#containment" {
+		t.Error("the approval does not link to the containment card")
+	}
+	for _, e := range entries {
+		if strings.Contains(e.Text, "would decide") {
+			t.Errorf("entry %q says that an operator would decide after a verified containment", e.Text)
+		}
+	}
+}
+
+// Each end of an approved containment has its own closing line, and the
+// effect entry follows the effect state: a pending effect tells nothing
+// yet, and an effect that failed is a problem. A refused action is a
+// problem of the application, and it gets no effect entry.
+func TestActivityClosesAfterAContainment(t *testing.T) {
+	at := time.Date(2026, 12, 20, 11, 25, 14, 0, time.UTC)
+	names := Names{App: "Booking API", Vendor: "Acme Analytics"}
+	for _, tt := range []struct {
+		name   string
+		effect ContainmentEffect
+		change func(*Containment)
+		end    string
+		entry  string
+	}{
+		{"pending", ContainmentEffect{State: "pending"}, nil, endContainPending, ""},
+		{"unverified", ContainmentEffect{State: "unverified"}, nil, endContainUnverified,
+			"Watchman follow Watchman saw no request with Session 16 after the invalidation, so it cannot verify the effect yet."},
+		{"failed", ContainmentEffect{State: "failed", SucceededAfter: 3, At: &at}, nil, endContainFailed,
+			"Watchman problem Watchman saw 3 requests with Session 16 still succeed after the invalidation."},
+		{"refused", ContainmentEffect{State: "pending"}, func(c *Containment) {
+			c.State, c.Result, c.Steps = "failed", "refused", []ContainmentStep{{Name: "approved", State: "done"}, {Name: "accepted", State: "failed"}}
+		}, endContainRefused, "Booking API problem The application refused the invalidation of Session 16. The session is unchanged."},
+		{"not approved", ContainmentEffect{State: "pending"}, func(c *Containment) { c.State, c.ApprovedAt, c.Steps = "proposed", nil, nil },
+			"needs_human", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			moments, start, end := containRun(tt.effect)
+			last := *moments[len(moments)-1].Case
+			c := *last.Containment
+			if tt.change != nil {
+				tt.change(&c)
+			}
+			last.Containment = &c
+			moments[len(moments)-1].Case = &last
+			if got := outcome(last.State, &last); got != tt.end {
+				t.Fatalf("outcome = %s, want %s", got, tt.end)
+			}
+			entries, err := activityOf(moments, names, "NW-42", "Surge of failed sign-ins on Booking API", start, end, tt.end)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var effects []string
+			for _, e := range entries {
+				if strings.HasPrefix(e.Text, "Watchman saw") || strings.HasPrefix(e.Text, "The application refused") {
+					effects = append(effects, e.Source+" "+e.Tone+" "+e.Text)
+				}
+			}
+			if want := []string{tt.entry}; tt.entry == "" && len(effects) != 0 || tt.entry != "" && !slices.Equal(effects, want) {
+				t.Errorf("effect entries = %q, want %q", effects, tt.entry)
+			}
+			if last := entries[len(entries)-1]; last.Text != closingTexts[tt.end] {
+				t.Errorf("last entry = %q, want the %s line", last.Text, tt.end)
+			}
+		})
+	}
+	moments, _, _ := containRun(ContainmentEffect{State: "verified", Refused: 1})
+	resolved := *moments[len(moments)-1].Case
+	resolved.State = "resolved"
+	if got := outcome("resolved", &resolved); got != "resolved" {
+		t.Errorf("outcome of a resolved case after a containment = %s, want resolved", got)
 	}
 }
 

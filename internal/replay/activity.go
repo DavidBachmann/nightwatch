@@ -35,13 +35,34 @@ const (
 )
 
 // closingTexts end the Activity of a finished run, one for each way that
-// it can end: see outcome.
+// it can end: see outcome. After an approved containment, the line tells
+// how far it got, so it never says that an operator would still decide
+// on an action that worked.
 var closingTexts = map[string]string{
 	"reported":    "Investigation finished. Watchman reported the case: the evidence explains it.",
 	"needs_human": "Investigation finished. The case waits for human review, and an operator would decide what to do.",
 	"resolved":    "An operator resolved the case. The replay ends here.",
 	"failed":      "The investigation did not finish. An operator would decide what to do with the case.",
+	endContainPending: "Investigation finished. An operator approved the containment. " +
+		"The capture ended before Watchman counted its effect.",
+	endContainVerified: "Investigation finished. An operator approved the containment, and Watchman verified its effect. " +
+		"The replay ends here.",
+	endContainUnverified: "Investigation finished. An operator approved the containment, but no request came after it, " +
+		"so Watchman could not verify its effect.",
+	endContainFailed: "Investigation finished. An operator approved the containment, but requests still succeeded after it. " +
+		"An operator would decide what to do next.",
+	endContainRefused: "Investigation finished. An operator approved the containment, but the application did not confirm it. " +
+		"An operator would decide what to do next.",
 }
+
+// The ends of a run with an approved containment: see containEnd.
+const (
+	endContainPending    = "contain_pending"
+	endContainVerified   = "contain_verified"
+	endContainUnverified = "contain_unverified"
+	endContainFailed     = "contain_failed"
+	endContainRefused    = "contain_refused"
+)
 
 // incompleteText ends the Activity of a run whose capture ended before it
 // showed one agreed final state of the case.
@@ -57,9 +78,9 @@ type moment struct {
 
 // activity builds the entries of one run from its moments in time order.
 type activity struct {
-	app, caseID, title string
-	start, end         time.Time
-	entries            []watchman.DemoEntry
+	app, vendor, caseID, title string
+	start, end                 time.Time
+	entries                    []watchman.DemoEntry
 
 	opened, traffic, acknowledged, started, sessions, pattern, handoff, tree bool
 	calls, branches, told                                                    map[string]bool
@@ -77,7 +98,7 @@ type activity struct {
 // entries of two cases never mix, and an Activity over its budget, which
 // every page of the site would repeat.
 func activityOf(moments []moment, names Names, caseID, title string, start, end time.Time, ending string) ([]watchman.DemoEntry, error) {
-	a := &activity{app: names.App, caseID: caseID, title: title, start: start, end: end, calls: map[string]bool{},
+	a := &activity{app: names.App, vendor: names.Vendor, caseID: caseID, title: title, start: start, end: end, calls: map[string]bool{},
 		branches: map[string]bool{}, told: map[string]bool{}, topics: map[string]string{}}
 	for _, m := range moments {
 		if (m.Live != nil && m.Live.Case != nil && m.Live.Case.CaseID != caseID) || (m.Case != nil && m.Case.CaseID != caseID) {
@@ -136,12 +157,13 @@ func (a *activity) sectionLink(label, section string) watchman.DemoLink {
 func (a *activity) moment(m moment) {
 	var lc *LiveCase
 	var inv *Investigation
+	var cont *Containment
 	state, page := "", ""
 	switch {
 	case m.Live != nil && m.Live.Case != nil:
-		lc, inv, state, page = m.Live.Case, m.Live.Case.Investigation, m.Live.Case.State, m.Live.Case.Page.State
+		lc, inv, cont, state, page = m.Live.Case, m.Live.Case.Investigation, m.Live.Case.Containment, m.Live.Case.State, m.Live.Case.Page.State
 	case m.Case != nil:
-		inv, state, page = m.Case.Investigation, m.Case.State, m.Case.Page.State
+		inv, cont, state, page = m.Case.Investigation, m.Case.Containment, m.Case.State, m.Case.Page.State
 	default:
 		return
 	}
@@ -164,6 +186,9 @@ func (a *activity) moment(m moment) {
 	}
 	if inv != nil {
 		a.investigation(inv, lc, m.At)
+	}
+	if cont != nil {
+		a.containment(cont, m.At)
 	}
 	// The live view and the case page show the same case, so a state that
 	// one surface showed is told once, even when the other one shows it
@@ -241,6 +266,111 @@ func (a *activity) stateEntry(state string, m moment) {
 		}
 		a.add(at, m.At, sourceWatchman, "", watchman.ActivityRoutine, fmt.Sprintf("Watchman recorded that an operator resolved %s.", a.caseID))
 	}
+}
+
+// containment tells an approved containment in three steps: the approval,
+// the application's answer, and the effect that Watchman counts on the
+// feed. Acceptance by the application does not prove the effect, so the
+// two are separate entries.
+func (a *activity) containment(c *Containment, at time.Time) {
+	if !approved(c) {
+		return
+	}
+	w, target := containKinds[c.Action], a.containTarget(c)
+	stepTime := func(name string) *time.Time {
+		for _, s := range c.Steps {
+			if s.Name == name {
+				return s.At
+			}
+		}
+		return nil
+	}
+	when := func(times ...*time.Time) time.Time {
+		for _, t := range times {
+			if t != nil {
+				return *t
+			}
+		}
+		return at
+	}
+	if !a.told["contain approved"] {
+		a.told["contain approved"] = true
+		a.add(when(c.ApprovedAt, stepTime("approved")), at, sourceWatchman, "", watchman.ActivityFollow,
+			fmt.Sprintf("An operator approved the proposed %s of %s.", w.noun, target), a.sectionLink("Containment", "containment"))
+	}
+	answered := when(stepTime("accepted"), c.ExecutedAt)
+	switch {
+	case c.State == "done" && !a.told["contain accepted"]:
+		a.told["contain accepted"] = true
+		a.add(answered, at, a.app, "", watchman.ActivityRoutine,
+			fmt.Sprintf("The application accepted the %s of %s. Acceptance does not prove the effect.", w.noun, target))
+	case c.State == "failed" && !a.told["contain failed"]:
+		a.told["contain failed"] = true
+		text, tone := fmt.Sprintf("The outcome of the %s of %s is unknown.", w.noun, target), watchman.ActivityProblem
+		switch c.Result {
+		case "refused":
+			text = fmt.Sprintf("The application refused the %s of %s. The %s is unchanged.", w.noun, target, w.target)
+		case "not_run":
+			text, tone = fmt.Sprintf("The %s of %s was not carried out.", w.noun, target), watchman.ActivityFollow
+		}
+		a.add(answered, at, a.app, "", tone, text)
+	}
+	e := c.Effect
+	if c.State != "done" || e.State == "pending" || a.told["effect "+e.State] {
+		return
+	}
+	a.told["effect "+e.State] = true
+	var text, tone string
+	switch e.State {
+	case "verified":
+		text, tone = fmt.Sprintf("Watchman saw %s with %s refused after the %s, and none succeeded.", countOf(e.Refused, "request"), target,
+			w.noun), watchman.ActivityRoutine
+	case "failed":
+		text, tone = fmt.Sprintf("Watchman saw %s with %s still succeed after the %s.", countOf(e.SucceededAfter, "request"), target,
+			w.noun), watchman.ActivityProblem
+	default:
+		text, tone = fmt.Sprintf("Watchman saw no request with %s after the %s, so it cannot verify the effect yet.", target, w.noun),
+			watchman.ActivityFollow
+	}
+	if e.OthersOK > 0 {
+		text += fmt.Sprintf(" Requests of %s still succeed: %s.", strings.ToLower(w.others), countOf(e.OthersOK, "request"))
+	}
+	a.add(when(e.At, stepTime("check")), at, sourceWatchman, "", tone, text)
+}
+
+// containTarget names what an action acts on: the session by its
+// replay-local name, or the followed key by the vendor's display name.
+func (a *activity) containTarget(c *Containment) string {
+	if c.Action == "invalidate_session" {
+		if c.SessionRef != "" {
+			return c.SessionRef
+		}
+		return "the session"
+	}
+	return "the " + a.vendor + " key"
+}
+
+// approved reports whether an operator approved the containment c.
+func approved(c *Containment) bool {
+	return c != nil && c.State != "proposed" && (c.State != "failed" || c.ApprovedAt != nil)
+}
+
+// containEnd names how far an approved containment got by the end of the
+// run, or returns empty when no operator approved one.
+func containEnd(c *Containment) string {
+	switch {
+	case !approved(c):
+		return ""
+	case c.State == "failed":
+		return endContainRefused
+	case c.State != "done" || c.Effect.State == "pending":
+		return endContainPending
+	case c.Effect.State == "verified":
+		return endContainVerified
+	case c.Effect.State == "failed":
+		return endContainFailed
+	}
+	return endContainUnverified
 }
 
 // callGroup is the new calls of one tool in one batch, which one entry

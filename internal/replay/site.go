@@ -50,8 +50,9 @@ type SiteOptions struct {
 // time of the first frame that shows the case; before it, the case page
 // says that the case has not opened yet. Live, Case and Views list the
 // public frames and the case page snapshots by the time from which each
-// one stands. Incomplete marks a run whose capture ended before it showed
-// one agreed final state of the case.
+// one stands. Overview and CaseList list the snapshots of the overview and
+// of the case list in the same way. Incomplete marks a run whose capture
+// ended before it showed one agreed final state of the case.
 type Timeline struct {
 	Format     string    `json:"format"`
 	CaseID     string    `json:"case_id"`
@@ -66,6 +67,8 @@ type Timeline struct {
 	Live       []Cue     `json:"live"`
 	Case       []Cue     `json:"case"`
 	Views      []Cue     `json:"views"`
+	Overview   []Cue     `json:"overview"`
+	CaseList   []Cue     `json:"case_list"`
 }
 
 // Segment is a span of the run and the milliseconds that the player spends on it.
@@ -380,7 +383,11 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 			return nil, nil, err
 		}
 	}
-	ds := watchman.DemoSite{App: p.names.App, CaseID: caseID, Captured: idx.StartedAt, Now: idx.EndedAt, Links: o.Links,
+	banner, err := watchman.AboutBanner(o.About)
+	if err != nil {
+		return nil, nil, err
+	}
+	ds := watchman.DemoSite{App: p.names.App, CaseID: caseID, Captured: idx.StartedAt, Now: idx.EndedAt, Banner: banner, Links: o.Links,
 		Activity: activity, Pages: sitePages, Assets: assets, Incomplete: !finished}
 
 	render := func(name string, fn func(*bytes.Buffer) error) error {
@@ -420,6 +427,7 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 		if err != nil {
 			return nil, nil, fmt.Errorf("%s: %w", v.File, err)
 		}
+		dc.Updated = v.At
 		name := fmt.Sprintf("replay/case/%06d.html", v.Seq)
 		if err := render(name, func(b *bytes.Buffer) error { return watchman.RenderDemoCase(b, ds, dc) }); err != nil {
 			return nil, nil, err
@@ -427,21 +435,45 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 		viewCues = append(viewCues, Cue{At: stamp(v.At), Path: "/" + strings.TrimSuffix(name, ".html")})
 		events = append(events, v.At)
 	}
+	// The overview and the case list at each moment when what they show
+	// changes. The last moment is the end of the run, which the pages at
+	// their own paths show.
+	var overviewCues, listCues []Cue
+	var endOverview watchman.DemoOverview
+	var endRows []watchman.IncidentSummary
+	overviewKey, listKey := "", ""
+	for _, s := range p.standings(opened) {
+		ov, rows := s.pages(caseID, p.names)
+		endOverview, endRows = ov, rows
+		if k := pageKey(ov); k != overviewKey {
+			overviewKey = k
+			name := fmt.Sprintf("replay/overview/%06d.html", s.seq)
+			if err := render(name, func(b *bytes.Buffer) error { return watchman.RenderDemoOverview(b, ds, ov) }); err != nil {
+				return nil, nil, err
+			}
+			overviewCues = append(overviewCues, Cue{At: stamp(s.at), Path: "/" + strings.TrimSuffix(name, ".html")})
+		}
+		if k := pageKey(rows); k != listKey {
+			listKey = k
+			name := fmt.Sprintf("replay/cases/%06d.html", s.seq)
+			if err := render(name, func(b *bytes.Buffer) error { return watchman.RenderDemoCases(b, ds, rows) }); err != nil {
+				return nil, nil, err
+			}
+			listCues = append(listCues, Cue{At: stamp(s.at), Path: "/" + strings.TrimSuffix(name, ".html")})
+		}
+	}
 	fc, err := demoCase(final, lastCase, p.names)
 	if err != nil {
 		return nil, nil, err
 	}
+	fc.Updated = idx.EndedAt
 	steps := []struct {
 		name string
 		fn   func(*bytes.Buffer) error
 	}{
-		{"index.html", func(b *bytes.Buffer) error {
-			return watchman.RenderDemoOverview(b, ds, overviewOf(*lastLive, final, lastCase, p.names))
-		}},
+		{"index.html", func(b *bytes.Buffer) error { return watchman.RenderDemoOverview(b, ds, endOverview) }},
 		{"live.html", func(b *bytes.Buffer) error { return watchman.RenderDemoLive(b, ds) }},
-		{"cases.html", func(b *bytes.Buffer) error {
-			return watchman.RenderDemoCases(b, ds, []watchman.IncidentSummary{summaryOf(final, p.names)})
-		}},
+		{"cases.html", func(b *bytes.Buffer) error { return watchman.RenderDemoCases(b, ds, endRows) }},
 		{"about.html", func(b *bytes.Buffer) error { return watchman.RenderDemoAbout(b, ds, o.About) }},
 		{"cases/" + caseID + ".html", func(b *bytes.Buffer) error { return watchman.RenderDemoCase(b, ds, fc) }},
 	}
@@ -463,7 +495,8 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	}
 
 	tl := Timeline{Format: TimelineFormat, CaseID: caseID, CasePath: "/cases/" + caseID, StartedAt: stamp(idx.StartedAt),
-		EndedAt: stamp(idx.EndedAt), OpenedAt: stamp(opened), Incomplete: !finished, Live: liveCues, Case: caseCues, Views: viewCues}
+		EndedAt: stamp(idx.EndedAt), OpenedAt: stamp(opened), Incomplete: !finished, Live: liveCues, Case: caseCues, Views: viewCues,
+		Overview: overviewCues, CaseList: listCues}
 	if tl.Case == nil {
 		tl.Case = []Cue{}
 	}
@@ -630,9 +663,11 @@ func summaryOf(v Case, names Names) watchman.IncidentSummary {
 	return s
 }
 
-// overviewOf is the overview at the end of the run: the feed, the baseline,
-// the case's page and its investigator answer, and the followed key.
-func overviewOf(l Live, final Case, f *CaseLive, names Names) watchman.DemoOverview {
+// overviewOf is the overview at one moment: the feed, the baseline and the
+// followed key of the live frame, and the case, its page and its
+// investigator answer. c is nil before the case opens, and the overview
+// then shows what a Watchman without cases shows.
+func overviewOf(l Live, c *caseNow, caseID string, names Names) watchman.DemoOverview {
 	o := watchman.DemoOverview{Tone: "healthy", Icon: "check-circle", Label: "Healthy"}
 	feed := watchman.DemoCard{ID: "feed", Title: "Feed", Icon: "feed", Tone: "gap", Pill: "Not known", Value: "Not known"}
 	if fs := l.FeedState; fs != nil {
@@ -653,38 +688,39 @@ func overviewOf(l Live, final Case, f *CaseLive, names Names) watchman.DemoOverv
 				b.Needed)
 		}
 	}
-	page := "none"
-	if f != nil {
-		page = f.Page.State
-	}
+	page, verification := "none", ""
 	delivery := watchman.DemoCard{ID: "delivery", Title: "Delivery", Icon: "send", Tone: "neutral", Pill: "None yet", Value: "No page sent yet",
-		Lines: []string{"No page of " + final.CaseID + " went out."}}
+		Lines: []string{"No page went out yet."}}
+	if c != nil {
+		page, verification = c.page, c.verification
+		delivery.Lines = []string{"No page of " + caseID + " went out."}
+	}
 	switch page {
 	case "accepted":
 		delivery.Tone, delivery.Pill, delivery.Value = "healthy", "Delivered", "Page accepted"
-		delivery.Lines = []string{"The notifier's provider accepted the page for " + final.CaseID + "."}
+		delivery.Lines = []string{"The notifier's provider accepted the page for " + caseID + "."}
 	case "failed":
-		delivery.Tone, delivery.Pill, delivery.Value = "unexplained", "Failed", "Page for "+final.CaseID+" failed"
+		delivery.Tone, delivery.Pill, delivery.Value = "unexplained", "Failed", "Page for "+caseID+" failed"
 		delivery.Lines = []string{"No person got this page."}
 	case "not_sent":
 		delivery.Pill, delivery.Value = "Not sent", "No page needed"
-		delivery.Lines = []string{"Watchman's check found no reason to page for " + final.CaseID + "."}
+		delivery.Lines = []string{"Watchman's check found no reason to page for " + caseID + "."}
 	case "held", "sending":
 		delivery.Pill, delivery.Value = "Waiting", "First page waits to go out"
-		delivery.Lines = []string{"The page for " + final.CaseID + " is held or sending."}
+		delivery.Lines = []string{"The page for " + caseID + " is held or sending."}
 	}
 	inv := watchman.DemoCard{ID: "investigator", Title: "Investigator", Icon: "search", Tone: "neutral", Pill: "None yet",
 		Value: "No answer yet", Lines: []string{"The investigator answers when a case needs an investigation."}}
-	switch final.Verification {
+	switch verification {
 	case "verified":
 		inv.Tone, inv.Pill, inv.Value = "healthy", "Verified", "Last answer verified"
-		inv.Lines = []string{"On " + final.CaseID + ".", "Watchman checked it against the evidence."}
+		inv.Lines = []string{"On " + caseID + ".", "Watchman checked it against the evidence."}
 	case "rejected":
 		inv.Tone, inv.Pill, inv.Value = "gap", "Rejected", "Last answer rejected"
-		inv.Lines = []string{"On " + final.CaseID + ".", "Watchman showed the deterministic report instead."}
+		inv.Lines = []string{"On " + caseID + ".", "Watchman showed the deterministic report instead."}
 	case "unverified":
 		inv.Tone, inv.Pill, inv.Value = "gap", "Unchecked", "Last answer unchecked"
-		inv.Lines = []string{"On " + final.CaseID + ".", "Watchman could not check it against the evidence."}
+		inv.Lines = []string{"On " + caseID + ".", "Watchman could not check it against the evidence."}
 	}
 	o.Cards = []watchman.DemoCard{feed, base, delivery, inv}
 	for _, c := range o.Cards {
@@ -699,11 +735,11 @@ func overviewOf(l Live, final Case, f *CaseLive, names Names) watchman.DemoOverv
 	if fs := l.FeedState; fs != nil {
 		o.Status = "Watching " + names.App + ". " + fs.StateLabel + "."
 	}
-	if final.State == "resolved" {
+	if c == nil || c.row.State == "resolved" {
 		o.Status += " No open cases."
 	} else {
-		o.Cases = []watchman.IncidentSummary{summaryOf(final, names)}
-		if final.State == "needs_human" {
+		o.Cases = []watchman.IncidentSummary{c.row}
+		if c.row.State == "needs_human" {
 			o.Status += " 1 open case needs a person."
 			o.Tone, o.Icon, o.Label = "unexplained", "alert", "Needs a person"
 		} else {

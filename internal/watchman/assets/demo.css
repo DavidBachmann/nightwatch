@@ -30,6 +30,7 @@
   border: 1px solid var(--banner-rule); border-radius: 2px;
 }
 .banner-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--banner-muted); }
+.banner-run { flex: none; color: var(--banner-muted); }
 .banner-links { display: flex; gap: var(--space-5); }
 .banner-links a { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--surface); }
 .banner-links .icon { width: 14px; height: 14px; color: var(--banner-muted); }
@@ -59,9 +60,19 @@
   border: 1px solid var(--banner-rule); border-radius: 2px; font: inherit; cursor: pointer;
 }
 .replay-button:hover { border-color: var(--banner-muted); }
+/* Once a replay starts, the controls need the room, so the banner keeps the
+   day of the run and leaves out its sentence. The player marks a paused
+   replay as playing too. The sentence shows before the first replay. */
+.demo-banner[data-replay="playing"] .banner-note,
+.demo-banner[data-replay="finished"] .banner-note { display: none; }
 .demo-banner[data-replay="ready"] .action-go,
 .demo-banner:not([data-replay="ready"]) .action-start { display: none; }
 .action-start, .action-go { display: inline-flex; }
+
+/* With a stored clock, the page may need the snapshot of an earlier
+   moment. Until the player puts it in place, the page hides what could
+   show a later state. */
+.replay-pending #main, .replay-pending #clock { visibility: hidden; }
 
 @media (min-width: 1101px) {
   .demo-banner { position: sticky; top: 0; z-index: 4; }
@@ -188,7 +199,7 @@
   .activity[data-panel="open"] .activity-run { display: inline-block; }
   .activity[data-panel="open"] .activity-toggle .icon:last-of-type { transform: rotate(90deg); }
   .activity-body { padding: 0 var(--space-5) var(--space-5); }
-  .banner-note { display: none; }
+  .banner-note, .banner-run { display: none; }
   .side-demo::before { left: var(--space-4); right: var(--space-4); }
   .side-nav a { position: relative; }
   .nav-hint { position: absolute; top: var(--space-2); right: var(--space-2); width: 8px; height: 8px; }

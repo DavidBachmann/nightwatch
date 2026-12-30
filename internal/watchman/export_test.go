@@ -102,6 +102,18 @@ const (
 // CaptureRunForReplay; private also holds every route of the app.
 func CaptureSignInRunForReplay(t *testing.T) (dir string, planted, private []string) {
 	t.Helper()
+	return captureSignInRun(t, true)
+}
+
+// CaptureSignInReviewForReplay is CaptureSignInRunForReplay without the
+// resolution: the case ends awaiting human review, with its page accepted.
+func CaptureSignInReviewForReplay(t *testing.T) (dir string, planted, private []string) {
+	t.Helper()
+	return captureSignInRun(t, false)
+}
+
+func captureSignInRun(t *testing.T, resolve bool) (dir string, planted, private []string) {
+	t.Helper()
 	const (
 		liveName    = "Zq sign-in key zq"
 		invSprite   = "zq-signin-investigator-zq"
@@ -167,14 +179,17 @@ func CaptureSignInRunForReplay(t *testing.T) (dir string, planted, private []str
 	r.step()
 	h.clock.Advance(20 * time.Second)
 	r.step()
-	if _, err := s.w.resolve(ctx, id, actor, reason); err != nil {
-		t.Fatal(err)
+	planted = []string{liveName, invSprite, destination, model, actor}
+	if resolve {
+		if _, err := s.w.resolve(ctx, id, actor, reason); err != nil {
+			t.Fatal(err)
+		}
+		planted = append(planted, reason)
 	}
 	for r.step() {
 	}
 	r.wait(t)
 	r.requireCaptureClean(t, dir)
-	planted = []string{liveName, invSprite, destination, model, actor, reason}
 	private = []string{notifSprite, operatorToken, feedPassword, spritesToken, evidenceToken, auditToken, demoApp, vendorCred,
 		recordsRoute, demoRecordsOp, signInRoute, accountRoute, customersExport, revokedCred, "anthropic/claude-opus-5.5", "fly-iad",
 		"signin-16", "request_ref", "region_ref"}
