@@ -27,7 +27,7 @@ const (
 func resetCard(c *watchman.ContainmentView, e watchman.ContainmentEffect) {
 	c.Action, c.ApproveText, c.Affects, c.Reversal = resetKind, resetText, resetAffects, resetReversal
 	c.OthersLabel = "Other sessions and keys"
-	c.State, c.Title, c.Result, c.Effect = "done", "Containment accepted", "accepted", e
+	c.State, c.Title, c.Result, c.Effect = "done", "Action accepted", "accepted", e
 	check := map[string]string{"verified": "done", "failed": "failed", "unverified": "pending", "pending": "active"}[e.State]
 	c.Steps = []watchman.ContainmentStep{{Name: "approved", State: "done", At: &fixtureTime}, {Name: "accepted", State: "done"},
 		{Name: "check", State: check}, {Name: "others", State: "done"}}
@@ -59,7 +59,7 @@ func TestTheResetCardSaysWhatTheOperatorCardSays(t *testing.T) {
 	got := []string{c.Action, c.ActionText, c.ApproveText, c.Affects, c.OthersLabel, c.OtherKeys, c.Note, c.Reversal, c.SessionRef,
 		c.AccountRef, c.StatusText, c.Effect.Text}
 	want := []string{"reset_account", "End all sessions and require a password reset", "End all sessions and require a password reset",
-		resetAffects, "Other sessions and keys", "No change", "This does not undo the reads that already happened.", resetReversal,
+		resetAffects, "Other sessions and keys", "No change", "This does not undo what was already read.", resetReversal,
 		"Session 1", "Account 1",
 		"Approved at 09:00:00 UTC. The application accepted the instruction to end all sessions and require a password reset. " +
 			"Acceptance does not prove the effect. The detector counts the effect below.",
@@ -79,7 +79,7 @@ func TestTheResetCardSaysWhatTheOperatorCardSays(t *testing.T) {
 		"Approved: An operator approved ending all sessions and requiring a password reset at 09:00:00 UTC.",
 		"Application accepted: The application accepted the instruction to end all sessions and require a password reset.",
 		"This account refused: " + want[11],
-		"Other sessions and keys: 275 succeeded: Requests of other sessions and keys still succeed: 275 requests.",
+		"275 other requests succeeded: Requests of other sessions and keys still succeed: 275 requests.",
 	}
 	if !slices.Equal(steps, wantSteps) {
 		t.Errorf("steps:\n%s\nwant:\n%s", strings.Join(steps, "\n"), strings.Join(wantSteps, "\n"))
@@ -326,7 +326,7 @@ func TestActivityTellsAReset(t *testing.T) {
 	failed := func(succeeded, signIns int64) ContainmentEffect {
 		return ContainmentEffect{State: "failed", Refused: 1, SucceededAfter: succeeded, SignInsSucceeded: signIns, At: &at}
 	}
-	const rest = " The reads before the action already happened. The case stays open for review."
+	const rest = " after the reset. The reset does not undo what was already read. The case stays open for review."
 	request := func(n, total int) string {
 		if n == 1 {
 			return fmt.Sprintf("success A session of Account 6 made another request. The application refused it. %d requests with its "+
@@ -345,23 +345,23 @@ func TestActivityTellsAReset(t *testing.T) {
 		{"a request, then a sign-in, then a request", []ContainmentEffect{verified(1, 0), verified(2, 1), verified(3, 1)}, []string{
 			"success After the application reset Account 6, the detector saw 1 request with its sessions refused, and none succeeded.",
 			signIn, request(1, 2),
-		}, "Every session of Account 6 ended. The application refused 2 requests with its sessions and 1 sign-in with the old password." + rest},
+		}, "Every session of Account 6 ended. In total, the application refused 2 requests with its sessions and 1 sign-in with the old password" + rest},
 		{"both at once", []ContainmentEffect{verified(2, 1)}, []string{
 			"success After the application reset Account 6, the detector saw 1 request with its sessions and 1 sign-in with the old " +
 				"password refused, and none succeeded.",
-		}, "Every session of Account 6 ended. The application refused 1 request with its sessions and 1 sign-in with the old password." + rest},
+		}, "Every session of Account 6 ended. In total, the application refused 1 request with its sessions and 1 sign-in with the old password" + rest},
 		{"only a sign-in", []ContainmentEffect{verified(1, 1)}, []string{
 			"success After the application reset Account 6, the detector saw 1 sign-in with the old password refused, and none succeeded.",
-		}, "Every session of Account 6 ended. The application refused 1 sign-in with the old password." + rest},
+		}, "Every session of Account 6 ended. In total, the application refused 1 sign-in with the old password" + rest},
 		{"requests and sign-ins in one later frame", []ContainmentEffect{verified(1, 0), verified(5, 2)}, []string{
 			"success After the application reset Account 6, the detector saw 1 request with its sessions refused, and none succeeded.",
 			request(2, 3), "success 2 sign-ins to Account 6 with the old password were refused: the password must be reset.",
-		}, "Every session of Account 6 ended. The application refused 3 requests with its sessions and 2 sign-ins with the old password." + rest},
+		}, "Every session of Account 6 ended. In total, the application refused 3 requests with its sessions and 2 sign-ins with the old password" + rest},
 		{"an account that keeps trying", []ContainmentEffect{verified(1, 0), verified(2, 0), verified(3, 1), verified(4, 1), verified(5, 2),
 			verified(6, 2), verified(8, 3)}, []string{
 			"success After the application reset Account 6, the detector saw 1 request with its sessions refused, and none succeeded.",
 			request(1, 2), signIn, request(1, 3), signIn, request(2, 5), signIn,
-		}, "Every session of Account 6 ended. The application refused 5 requests with its sessions and 3 sign-ins with the old password." + rest},
+		}, "Every session of Account 6 ended. In total, the application refused 5 requests with its sessions and 3 sign-ins with the old password" + rest},
 		{"verified, then failed", []ContainmentEffect{verified(1, 0), failed(1, 1), failed(3, 1)}, []string{
 			"success After the application reset Account 6, the detector saw 1 request with its sessions refused, and none succeeded.",
 			"problem After the application reset Account 6, the detector saw 1 sign-in still succeed.",

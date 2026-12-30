@@ -272,6 +272,9 @@ input[type="password"]:focus-visible { outline: 2px solid var(--link); outline-o
 .page-head-main { min-width: 0; }
 .title-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
 .page-sub { margin: var(--space-3) 0 0; color: var(--text-muted); }
+/* A sign-in case says under its title what happened, in words that need
+   no rule name. */
+.case-summary { color: var(--text); font-size: var(--type-xl); }
 .meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); margin-top: var(--space-4); font-size: var(--type-md); color: var(--text-muted); }
 .meta li { display: flex; align-items: center; gap: var(--space-2); }
 .meta .data { color: var(--text); }
@@ -1010,6 +1013,9 @@ body.page-live { height: 100vh; overflow: hidden; }
 .ss-mark[data-new="true"] { background: var(--unexplained); border-color: var(--unexplained); }
 .ss-mark[data-flagged="yes"] { outline: 2px solid var(--unexplained); outline-offset: 1px; }
 .ss-listed { margin: var(--space-2) 0 0; font-size: var(--type-md); line-height: var(--leading-snug); color: var(--text-muted); }
+/* The key of the marks: a filled mark is a followed session, and a red one
+   used an operation new for its account. */
+.ss-key { margin: var(--space-1) 0 0; font-size: var(--type-sm); color: var(--text-muted); }
 .ss-unlisted { margin: var(--space-2) 0 0; font-size: var(--type-sm); color: var(--text-muted); }
 .ss-chosen { margin: var(--space-2) 0 var(--space-half); font-size: var(--type-md); line-height: var(--leading-snug); color: var(--text-muted); }
 .ss-branch { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: var(--space-3); align-items: start; padding: var(--space-2) 0 var(--space-1); }
@@ -1043,10 +1049,10 @@ body.page-live { height: 100vh; overflow: hidden; }
 .tree-review { font-size: var(--type-sm); font-weight: 500; color: var(--unexplained-text); }
 .tree-did { margin: var(--space-half) 0 0; font-size: var(--type-md); color: var(--text-muted); }
 .tree-new { margin: var(--space-2) 0 var(--space-half); padding: var(--space-1) 0 var(--space-half) var(--space-3); border-left: 2px solid var(--unexplained); }
-.tree-op { margin: 0; font-size: var(--type-md); font-weight: 600; }
-.tree-beats { display: flex; flex-direction: column; gap: var(--space-half); margin-top: var(--space-half); }
+.tree-op { margin: var(--space-half) 0 0; font-size: var(--type-md); }
+.tree-beats { display: flex; flex-wrap: wrap; gap: var(--space-half) var(--space-3); }
 .tree-beat { display: flex; align-items: center; gap: var(--space-2); font-size: var(--type-md); }
-.tree-beat[data-beat="first"] { color: var(--unexplained-text); }
+.tree-beat[data-beat="first"] { margin: 0; color: var(--unexplained-text); }
 .tree-beat[data-beat="records"] { font-weight: 600; }
 .tree-beat[data-beat="checked"] { color: var(--healthy-text); }
 .tree-beat[data-beat="evidence"] { color: var(--text-muted); }
@@ -1202,21 +1208,22 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live #investigation:has(.handoff) .inv-main { grid-row: 1; }
   .page-live #investigation:has(.handoff) .inv-topics { grid-column: 1; grid-row: 2; border-right: 1px solid var(--rule); }
   .page-live #investigation .handoff { grid-row: 1 / span 2; }
-  .page-live .tree-beats { flex-direction: row; flex-wrap: wrap; gap: 0 var(--space-3); }
+  .page-live .tree-beats { gap: 0 var(--space-3); }
   /* The branch of the session to review says what the handoff's sentence
      says. So the sentence gives its room to the recommendation and to
      the detector's check. */
   .page-live .inv-body:has(.inv-tree) .handoff-sentence { display: none; }
   /* While the lead finding does not show whole, the script drops parts
      above it that matter less, one more at a time. The parts, in order:
-     1. the line below the marks that says which sessions the list
-        flagged and which had more than one request;
+     1. the key of the marks, and the line below them that says which
+        sessions the list flagged and which had more than one request;
      2. the investigator's row;
      3. the rule's line, the page's row, and the counts and the marks of
         the sessions that started;
      4. the title above the findings.
      The lead finding sits below these parts once a report shows. In a
      sign-in case it also does before the report. */
+  .page-live .inv-body:is(:has(> .handoff), :has(#inv-sessions))[data-pin] #ss-key,
   .page-live .inv-body:is(:has(> .handoff), :has(#inv-sessions))[data-pin] #ss-listed,
   .page-live .inv-body:is(:has(> .handoff), :has(#inv-sessions)):is([data-pin="2"], [data-pin="3"], [data-pin="4"]) #inv-runner,
   .page-live .inv-body:is(:has(> .handoff), :has(#inv-sessions)):is([data-pin="3"], [data-pin="4"]) :is(#inv-rule, #inv-page, #inv-sessions-started),
@@ -1318,6 +1325,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live #investigation:not(:has(.handoff)) .inv-sessions > .ss-step:not(:last-child) { display: none; }
   .page-live .ss-counts { margin: var(--space-1) 0; font-size: var(--type-sm); }
   .page-live .ss-listed { margin-top: var(--space-1); font-size: var(--type-xs); }
+  .page-live .ss-key { font-size: var(--type-xs); }
   .page-live .ss-chosen, .page-live .ss-by { display: none; }
   .page-live .ss-branch { padding: var(--space-half) 0; }
   .page-live .ss-branch-head { font-size: var(--type-sm); }
@@ -1411,7 +1419,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .inv-none { font-size: var(--type-xl); }
   .page-live .inv-notes { padding: var(--space-2) var(--space-8) var(--space-3); font-size: var(--type-base); }
   .page-live .ss-counts { font-size: var(--type-xl); }
-  .page-live .ss-limit, .page-live .ss-listed, .page-live .ss-chosen, .page-live .ss-by { font-size: var(--type-lg); }
+  .page-live .ss-limit, .page-live .ss-key, .page-live .ss-listed, .page-live .ss-chosen, .page-live .ss-by { font-size: var(--type-lg); }
   .page-live .ss-mark { width: 18px; height: 18px; }
   .page-live .ss-marks { gap: var(--space-2); }
   .page-live .ss-branch { grid-template-columns: 26px minmax(0, 1fr); column-gap: var(--space-3); }
@@ -1562,8 +1570,18 @@ body.page-live { height: 100vh; overflow: hidden; }
 .containment:is([data-action="invalidate_session"], [data-action="reset_account"]) .containment-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .containment-note { display: flex; gap: var(--space-2); align-items: flex-start; margin: var(--space-3) var(--space-5) 0; color: var(--text-muted); font-size: var(--type-md); }
 .containment-note .icon { flex: none; margin-top: var(--space-half); color: var(--gap); }
-/* Only the action that ends one session leaves the password working. */
-.containment:not([data-action="invalidate_session"]) .containment-note-session { display: none; }
+/* Only the action that ends one session leaves the password working. Once
+   the application ended the session, the card turns green, so a line in
+   the tone of an open problem says what is still open, and the note drops
+   its own short form of it. */
+.containment:not([data-action="invalidate_session"]) .containment-note-session,
+.containment[data-containment="done"] .containment-note-session { display: none; }
+.containment-open {
+  display: flex; gap: var(--space-2); align-items: flex-start; margin: var(--space-3) var(--space-5) var(--space-4);
+  padding: var(--space-2) var(--space-3); font-size: var(--type-md); font-weight: 500; background: var(--gap-tint); border-left: 2px solid var(--gap);
+}
+.containment-open .icon { flex: none; margin-top: var(--space-half); color: var(--gap); }
+.containment:not([data-action="invalidate_session"][data-containment="done"]) .containment-open { display: none; }
 .containment-status { margin: var(--space-3) var(--space-5) 0; font-size: var(--type-md); }
 .containment-outcome { margin: var(--space-3) var(--space-5) 0; padding: var(--space-2) var(--space-3); font-size: var(--type-md); background: var(--gap-tint); border-left: 2px solid var(--gap); }
 .containment-outcome[data-effect="verified"] { color: var(--healthy-text); background: var(--healthy-tint); border-left-color: var(--healthy); }
@@ -1606,11 +1624,13 @@ body.page-live { height: 100vh; overflow: hidden; }
    compact block of one height in every state, so the investigation keeps
    its space and nothing below the card moves. Its buttons share the head
    row, each fact takes one line, and one slot below the facts shows the
-   note, then the steps, then the effect, in one line. A value too long
-   for its line ends in an ellipsis; the case page shows it whole. */
+   note, then the steps, then the effect. The slot holds two lines, because
+   the four steps of a done action need two rows in a narrow card. A fact
+   too long for its line ends in an ellipsis; the case page shows it
+   whole. */
 
 .page-live .containment {
-  --head: 52px; --slot: 29px;
+  --head: 52px; --slot: 54px;
   flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(var(--head), auto) auto auto;
   align-items: start; margin-top: 0; padding-bottom: var(--space-3);
 }
@@ -1626,13 +1646,16 @@ body.page-live { height: 100vh; overflow: hidden; }
 .page-live .containment > :is(.containment-note, .containment-status, .containment-outcome, .containment-steps) {
   grid-column: 1 / -1; grid-row: 3; height: var(--slot); margin: var(--space-2) var(--space-5) 0; padding-block: var(--space-1); overflow: hidden;
 }
-.page-live .containment > .containment-note span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.page-live .containment > :is(.containment-status, .containment-outcome) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+.page-live .containment > .containment-note > span,
+.page-live .containment > :is(.containment-status, .containment-outcome) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; min-width: 0; overflow: hidden; }
 .page-live .containment > .containment-steps {
   display: flex; flex-wrap: wrap; align-content: flex-start; gap: var(--space-1) var(--space-6); border: 0;
 }
 .page-live .containment .cstep { display: flex; gap: var(--space-2); padding: 0; border: 0; background: none; font-size: var(--type-md); line-height: 21px; }
 .page-live .containment .cstep-label { white-space: nowrap; }
+/* The line about the open password takes a row of its own, so the card
+   grows by one line when the application ends the session. */
+.page-live .containment > .containment-open { grid-column: 1 / -1; grid-row: 4; margin: var(--space-2) var(--space-5) 0; }
 .page-live .containment .cstep-text { display: none; }
 .page-live .containment:has(> .containment-steps:not([hidden])) > .containment-note,
 .page-live .containment:has(> .containment-status:not([hidden])) > .containment-note,
@@ -1657,7 +1680,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 
 @container page (max-width: 900px) or (max-height: 540px) {
   .has-containment .data-area { gap: var(--space-2); }
-  .page-live .containment { --head: 38px; --slot: 26px; padding-bottom: var(--space-2); }
+  .page-live .containment { --head: 38px; --slot: 46px; padding-bottom: var(--space-2); }
   .page-live .containment-head h2 { font-size: var(--type-base); }
   .page-live .containment-source { font-size: var(--type-xs); }
   .page-live .containment > .containment-head { padding: var(--space-2) var(--space-3) 0; }
@@ -1675,6 +1698,7 @@ body.page-live { height: 100vh; overflow: hidden; }
     margin: var(--space-1) var(--space-3) 0; font-size: var(--type-xs);
   }
   .page-live .containment > .containment-steps { gap: var(--space-half) var(--space-4); }
+  .page-live .containment > .containment-open { margin: var(--space-1) var(--space-3) 0; padding: var(--space-1) var(--space-2); font-size: var(--type-sm); }
   .page-live .containment .cstep { font-size: var(--type-xs); line-height: 18px; }
   .page-live .containment .cstep > .icon { width: 14px; height: 14px; }
   .page-live .containment .cstep > .spin { --spin: 10px; }

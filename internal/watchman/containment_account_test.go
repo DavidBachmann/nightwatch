@@ -112,7 +112,7 @@ func TestAccountContainmentEndToEnd(t *testing.T) {
 		c.Operation != reviewOperation || c.CredentialRef != reviewAccount || c.Application != "Demo analytics API" ||
 		c.Affects != "Every session of this account, and its password." || c.OthersLabel != "Other sessions and keys" ||
 		c.OtherKeys != "No change" || c.Reversal != "The account owner sets a new password." ||
-		c.ApproveText != "End all sessions and require a password reset" || c.Note != "This does not undo the reads that already happened." ||
+		c.ApproveText != "End all sessions and require a password reset" || c.Note != "This does not undo what was already read." ||
 		!c.CanApprove {
 		t.Fatalf("proposed card = %+v", c)
 	}
@@ -195,7 +195,7 @@ func TestAccountContainmentEndToEnd(t *testing.T) {
 	if check.State != StepDone || check.Label != "This account refused" || check.Text != wantCheck {
 		t.Errorf("check step = %+v\nwant %q", check, wantCheck)
 	}
-	if others := stepOfContainment(c, "others"); others.State != StepDone || others.Label != "Other sessions and keys: 2 succeeded" {
+	if others := stepOfContainment(c, "others"); others.State != StepDone || others.Label != "2 other requests succeeded" {
 		t.Errorf("others step = %+v", others)
 	}
 	if i := slices.IndexFunc(v.Timeline, func(e TimelineEntry) bool { return e.Text == want }); i < 0 {
@@ -339,13 +339,33 @@ func TestSessionCardSaysThePasswordStillWorks(t *testing.T) {
 	s.w.runContainment(ctx)
 	_, cookie := s.signIn("")
 	_, page := s.sessionPage("/cases/"+id, cookie)
-	if !strings.Contains(page, `<span>This does not undo the reads that already happened.<span class="containment-note-session"> `+
+	if !strings.Contains(page, `<span>This does not undo what was already read.<span class="containment-note-session"> `+
 		`The password still works.</span></span>`) {
 		t.Error("the session card lacks the password line")
 	}
-	css := string(stylesheet)
-	if !strings.Contains(css, `.containment:not([data-action="invalidate_session"]) .containment-note-session { display: none; }`) {
-		t.Error("the stylesheet shows the password line for every action")
+	if !strings.Contains(page, `<p id="containment-open" class="containment-open">`) || !strings.Contains(page,
+		"<span>The password still works. Whoever signed in can sign in again until the owner resets it.</span></p>") {
+		t.Error("the session card lacks the line about the open password")
+	}
+	// The note's short line shows only for an action that ends one session
+	// before the application ended it. The open line takes its place then,
+	// and only for that action.
+	want := map[string]bool{
+		`.containment:not([data-action="invalidate_session"]) .containment-note-session`:                  false,
+		`.containment[data-containment="done"] .containment-note-session`:                                 false,
+		`.containment:not([data-action="invalidate_session"][data-containment="done"]) .containment-open`: false,
+	}
+	for _, r := range cssRules(string(stylesheet)) {
+		for _, sel := range selectors(r.selector) {
+			if _, ok := want[sel]; ok && hidesBox.MatchString(r.body) {
+				want[sel] = true
+			}
+		}
+	}
+	for sel, found := range want {
+		if !found {
+			t.Errorf("the stylesheet has no rule that hides %s", sel)
+		}
 	}
 }
 

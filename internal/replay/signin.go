@@ -30,6 +30,19 @@ var (
 	usePattern = regexp.MustCompile(`^(.+?)(?: \(new for the account, (no records|no rows|` + countWords + ` distinct records?|` +
 		countWords + ` rows?, distinct count unknown)\))?(, | and |$)`)
 	recordsPattern = regexp.MustCompile(`^` + countWords + ` (distinct records?|rows?, distinct count unknown)$`)
+	// gotPattern matches the head of one part of Watchman's list of what a
+	// session got through the operations that were new for its account:
+	// the count, and " from " before the name of the operation.
+	gotPattern = regexp.MustCompile(`^(no records|no rows|` + countWords + ` distinct records?|` + countWords +
+		` rows?, distinct count unknown) from `)
+)
+
+// The words that end Watchman's list of the operations that were new for
+// an account, and that lead its list of the other operations.
+const (
+	neverUsedOne  = ", an operation its account had never used."
+	neverUsedMany = ", operations its account had never used."
+	alsoUsed      = " It also used "
 )
 
 // The fixed words of the sign-in story, as Watchman writes them.
@@ -49,7 +62,7 @@ var (
 	// operation new for its account, and empty for a list without them.
 	flagSet     = []string{"", report.AnswerYes, report.AnswerNo, report.AnswerUnknown}
 	beatKindSet = []string{"first", "records", "checked", "evidence"}
-	beatTexts   = map[string]string{"first": "First observed for this account", "checked": "The detector checked",
+	beatTexts   = map[string]string{"first": "An operation its account had never used", "checked": "The detector checked",
 		"evidence": "From the evidence alone"}
 )
 
@@ -126,28 +139,45 @@ func (c *conv) earlier(f, v string) (string, int) {
 }
 
 // records rewrites what an app returned through a new operation from its
-// count, in the case that Watchman wrote it.
+// count, in the case that Watchman wrote it, as the records beat of the
+// tree.
 func (c *conv) records(f, v string) string {
-	switch v {
-	case "no records", "no rows", "No records", "No rows":
-		return v
-	}
-	if m := recordsPattern.FindStringSubmatch(v); m != nil {
-		if n, ok := parseCount(m[1]); ok {
-			if strings.HasPrefix(m[2], "distinct") {
-				return countOf(n, "distinct record")
-			}
-			return countOf(n, "row") + ", distinct count unknown"
+	if w, ok := recordWords(v); ok {
+		if strings.HasPrefix(v, "N") {
+			return strings.ToUpper(w[:1]) + w[1:]
 		}
+		return w
 	}
 	c.fail(f, "not a count of records or rows")
 	return ""
 }
 
-// useText rebuilds what a followed session did. Watchman writes "used A,
-// B (new for the account, 847 distinct records) and C." or "made no
-// request."; the public text keeps the structure and the counts, and names
-// only allowlisted operations.
+// recordWords rewrites a count of records or rows from its count, in lower
+// case, such as "847 distinct records" or "no rows".
+func recordWords(v string) (string, bool) {
+	switch v {
+	case "no records", "No records":
+		return "no records", true
+	case "no rows", "No rows":
+		return "no rows", true
+	}
+	if m := recordsPattern.FindStringSubmatch(v); m != nil {
+		if n, ok := parseCount(m[1]); ok {
+			if strings.HasPrefix(m[2], "distinct") {
+				return countOf(n, "distinct record"), true
+			}
+			return countOf(n, "row") + ", distinct count unknown", true
+		}
+	}
+	return "", false
+}
+
+// useText rebuilds what a followed session did. Watchman writes "got 847
+// distinct records from A, an operation its account had never used. It
+// also used B.", "used A and B." or "made no request."; an older capture
+// holds "used A, B (new for the account, 847 distinct records) and C.".
+// The public text leads with what the app returned, keeps the counts, and
+// names only allowlisted operations.
 func (c *conv) useText(f, text, result string) string {
 	if result != "ok" {
 		return callLabel(report.ToolSessionActivity, result) + "."
@@ -155,31 +185,114 @@ func (c *conv) useText(f, text, result string) string {
 	if text == noRequestText {
 		return text
 	}
+	var got, known []string
+	var ok bool
+	if body, isGot := strings.CutPrefix(text, "got "); isGot {
+		got, known, ok = c.gotUses(body)
+	} else {
+		got, known, ok = c.usedUses(text)
+	}
+	switch {
+	case !ok:
+		c.fail(f, "not the words of a followed session")
+		return ""
+	case len(got) == 0:
+		return "used " + andWords(known) + "."
+	}
+	end := neverUsedOne
+	if len(got) > 1 {
+		end = neverUsedMany
+	}
+	out := "got " + andWords(got) + end
+	if len(known) > 0 {
+		out += alsoUsed + andWords(known) + "."
+	}
+	return out
+}
+
+// usedUses reads "used A, B (new for the account, 847 distinct records)
+// and C.": got holds "847 distinct records from B", and known holds A and
+// C.
+func (c *conv) usedUses(text string) (got, known []string, ok bool) {
 	body, okPrefix := strings.CutPrefix(text, "used ")
 	body, okSuffix := strings.CutSuffix(body, ".")
 	if !okPrefix || !okSuffix || body == "" {
-		c.fail(f, "not the words of a followed session")
-		return ""
+		return nil, nil, false
 	}
-	var uses []string
 	for body != "" {
 		m := usePattern.FindStringSubmatch(body)
-		if m == nil || len(uses) >= maxList {
-			c.fail(f, "not a list of operations")
-			return ""
+		if m == nil || len(got)+len(known) >= maxList {
+			return nil, nil, false
 		}
-		use := c.s.Routes.shown(m[1])
+		name := c.s.Routes.shown(m[1])
 		if m[2] != "" {
-			use += " (new for the account, " + c.records(f, m[2]) + ")"
+			w, okWords := recordWords(m[2])
+			if !okWords {
+				return nil, nil, false
+			}
+			got = append(got, w+" from "+name)
+		} else {
+			known = append(known, name)
 		}
-		uses = append(uses, use)
 		body = body[len(m[0]):]
 		if m[len(m)-1] != "" && body == "" {
-			c.fail(f, "a list of operations that ends in a separator")
-			return ""
+			return nil, nil, false
 		}
 	}
-	return "used " + andWords(uses) + "."
+	return got, known, true
+}
+
+// gotUses reads what follows "got " in "847 distinct records from A and no
+// records from B, operations its account had never used. It also used
+// C.". A name ends where a separator meets the next count and " from ".
+func (c *conv) gotUses(body string) (got, known []string, ok bool) {
+	if i := strings.Index(body, "."+alsoUsed); i >= 0 {
+		var fresh []string
+		fresh, known, ok = c.usedUses("used " + body[i+len("."+alsoUsed):])
+		if !ok || len(fresh) > 0 || len(known) == 0 {
+			return nil, nil, false
+		}
+		body = body[:i+1]
+	}
+	switch {
+	case strings.HasSuffix(body, neverUsedOne):
+		body = strings.TrimSuffix(body, neverUsedOne)
+	case strings.HasSuffix(body, neverUsedMany):
+		body = strings.TrimSuffix(body, neverUsedMany)
+	default:
+		return nil, nil, false
+	}
+	for body != "" {
+		m := gotPattern.FindStringSubmatch(body)
+		if m == nil || len(got) >= maxList {
+			return nil, nil, false
+		}
+		w, okWords := recordWords(m[1])
+		if !okWords {
+			return nil, nil, false
+		}
+		body = body[len(m[0]):]
+		name, next := body, ""
+		for i := range len(body) {
+			sep := ""
+			switch {
+			case strings.HasPrefix(body[i:], ", "):
+				sep = ", "
+			case strings.HasPrefix(body[i:], " and "):
+				sep = " and "
+			}
+			if sep != "" && gotPattern.MatchString(body[i+len(sep):]) {
+				name, next = body[:i], body[i+len(sep):]
+				break
+			}
+		}
+		if name == "" {
+			return nil, nil, false
+		}
+		got = append(got, w+" from "+c.s.Routes.shown(name))
+		body = next
+	}
+	return got, known, len(got) > 0
 }
 
 // andWords joins words as "a", "a and b" or "a, b and c".

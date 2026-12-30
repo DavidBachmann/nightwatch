@@ -5,7 +5,8 @@
 // carry the states for assistive tools and test scripts. data-action also
 // shows the session facts of an action that ends a session, or every
 // session of an account, and the note that the password still works after
-// an action that ends one session.
+// an action that ends one session. With data-containment done, that note
+// becomes a line of its own.
 "use strict";
 
 var nwContainment = (function () {

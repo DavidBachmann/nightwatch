@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -100,9 +102,53 @@ func (p casePage) Badge() caseState {
 	return s
 }
 
+// Summary is the plain line under the title of a sign-in case page, from
+// its lead counts and its first window, such as "2,845 failed sign-ins in
+// one minute. Usually 1." It is empty for any other case, and while the
+// page has no count of failed sign-ins.
+func (p casePage) Summary() string {
+	b := p.Baseline
+	if b == nil || !b.SignIn || len(b.Windows) == 0 {
+		return ""
+	}
+	first := slices.MinFunc(b.Windows, func(x, y BaselineWindowView) int { return x.Start.Compare(y.Start) })
+	failed, usual := "", ""
+	for _, c := range p.Counts {
+		switch c.ID {
+		case "count-failed":
+			failed = c.Value
+		case "count-usual":
+			usual = c.Value
+		}
+	}
+	if !countValue.MatchString(failed) || !first.End.After(first.Start) {
+		return ""
+	}
+	noun := " failed sign-ins in "
+	if failed == "1" {
+		noun = " failed sign-in in "
+	}
+	text := failed + noun + spanText(first.End.Sub(first.Start)) + "."
+	if countValue.MatchString(usual) {
+		text += " Usually " + usual + "."
+	}
+	return text
+}
+
+// countValue matches a lead count written for a person, such as 2,845.
+var countValue = regexp.MustCompile(`^[0-9]{1,3}(,[0-9]{3})*$`)
+
 // investigatorDispatched labels an investigating case before the first
 // evidence call of its current attempt.
-const investigatorDispatched = "Investigator dispatched"
+const investigatorDispatched = "Investigator starting"
+
+// The words of a starting investigator: queuedText while its job waits in
+// the queue, and wokenText once the detector woke it and it has made no
+// evidence call yet.
+const (
+	queuedText = "Starting. The job waits in the queue."
+	wokenText  = "Starting. The investigator has not asked for evidence yet."
+)
 
 // MaxReason is the limit of the resolution reason, for the form.
 func (casePage) MaxReason() int { return maxReasonRunes }

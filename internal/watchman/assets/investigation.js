@@ -712,6 +712,7 @@ var nwInvestigation = (function () {
       marks.appendChild(li);
     });
     first.appendChild(marks);
+    first.appendChild(withID(make("p", "ss-key", "Filled: followed by the investigator. Red: new for its account."), "ss-key"));
     if (s.when_listed) first.appendChild(withID(make("p", "ss-listed", s.when_listed), "ss-listed"));
     if (s.unlisted_text) first.appendChild(withID(make("p", "ss-unlisted", s.unlisted_text), "ss-unlisted"));
     box.appendChild(first);
@@ -775,8 +776,10 @@ var nwInvestigation = (function () {
 
   // tree builds what the shown sign-in report found: one branch per
   // followed session, the session to review first, and for an operation
-  // that was new for its account, its beats in order. Only the live page
-  // shows it; the case page shows the same tree in its findings.
+  // that was new for its account, its beats. What the app returned leads,
+  // the operation follows as its detail, and the beat that the operation
+  // was new for the account comes last. Only the live page shows it; the
+  // case page shows the same tree in its findings.
   function tree(t, base) {
     var box = withID(make("div", "inv-topics inv-tree"), "inv-tree");
     box.appendChild(make("p", "inv-sub", "Findings"));
@@ -797,17 +800,18 @@ var nwInvestigation = (function () {
       if (b.review) top.appendChild(make("span", "tree-review", "Session to review"));
       li.appendChild(top);
       b["new"].forEach(function (n) {
-        var op = make("div", "tree-new");
-        op.appendChild(make("p", "tree-op data", n.operation));
-        var beats = make("ol", "tree-beats");
+        var op = make("div", "tree-new"), beats = make("ol", "tree-beats"), first = null;
         n.beats.forEach(function (x) {
-          var beat = make("li", "tree-beat");
+          var beat = make(x.kind === "first" ? "p" : "li", "tree-beat");
           beat.setAttribute("data-beat", x.kind);
           if (x.kind === "checked") beat.appendChild(icon("check"));
           beat.appendChild(make("span", null, x.text));
-          beats.appendChild(beat);
+          if (x.kind === "first") first = beat;
+          else beats.appendChild(beat);
         });
         op.appendChild(beats);
+        op.appendChild(make("p", "tree-op data", n.operation));
+        if (first) op.appendChild(first);
         li.appendChild(op);
       });
       b.did.forEach(function (d) { li.appendChild(make("p", "tree-did", d)); });

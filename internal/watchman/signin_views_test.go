@@ -194,7 +194,7 @@ func TestSignInCasePageStates(t *testing.T) {
 				`id="follow-E5" class="ss-branch" data-position="16"`},
 			[]string{"Written by the investigator (Claude Opus 5.5). The detector checked it against the evidence.",
 				"16 sessions started in the case window.", "3 sessions followed", chosenLine, listedLine, "GET /v1/customers/export",
-				"First observed for this account", "847 distinct records", "The detector checked", "GET /v1/account, as before",
+				"An operation its account had never used", "847 distinct records", "The detector checked", "GET /v1/account, as before",
 				"Possible account takeover", "Review ending session " + exportSession + ", and contact the owner of account " +
 					"acct-0016. Nightwatch cannot tell who started the session.",
 				"Chosen by the investigator (Claude Opus 5.5) on Fly Sprite", sessionsVia}},
@@ -208,7 +208,7 @@ func TestSignInCasePageStates(t *testing.T) {
 				`id="containment-step-accepted" class="cstep" data-step="accepted" data-state="done"`,
 				`id="containment-step-check" class="cstep" data-step="check" data-state="done"`,
 				`id="containment-step-others" class="cstep" data-step="others" data-state="done"`},
-			[]string{"Approved by sara", "Application accepted", "This session refused", "Other sessions and keys: 2 succeeded"}},
+			[]string{"Approved by sara", "Application accepted", "This session refused", "2 other requests succeeded"}},
 	} {
 		t.Run(tc.state, func(t *testing.T) {
 			s := signInViewCase(t, tc.state)
@@ -345,7 +345,7 @@ func TestSignInLiveStates(t *testing.T) {
 			for _, b := range export.New[0].Beats {
 				beats = append(beats, b.Kind+": "+b.Text)
 			}
-			if want := []string{"first: First observed for this account", "records: 847 distinct records", checked}; !slices.Equal(beats, want) {
+			if want := []string{"first: An operation its account had never used", "records: 847 distinct records", checked}; !slices.Equal(beats, want) {
 				t.Errorf("beats = %q, want %q", beats, want)
 			}
 			texts = append(texts, h.Title, h.Sentence, h.ActionLabel, h.Checked, tree.Title)
@@ -362,7 +362,7 @@ func TestSignInLiveStates(t *testing.T) {
 				if want := []string{"approved done", "accepted done", "check done", "others done"}; !slices.Equal(names, want) {
 					t.Errorf("containment steps = %q, want %q", names, want)
 				}
-				if st := lc.Containment.Steps[3]; st.Label != "Other sessions and keys: 2 succeeded" {
+				if st := lc.Containment.Steps[3]; st.Label != "2 other requests succeeded" {
 					t.Errorf("others step = %+v", st)
 				}
 			}

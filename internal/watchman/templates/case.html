@@ -19,7 +19,8 @@
 <div class="page-head-main">
 <p class="type-label">{{icon "layers"}}<span>{{caseKind .Signal}}</span></p>
 <div class="title-row"><h1 id="verdict">{{.Title}}</h1><span id="case-state" class="pill tone-{{$s.Tone}}">{{icon $s.Icon}}<span id="case-state-text">{{$s.Label}}</span></span></div>
-</div>
+{{with .Summary}}<p id="case-summary" class="page-sub case-summary">{{.}}</p>
+{{end}}</div>
 {{if or .Baseline .Refresh}}<div class="page-side">
 <div id="case-actions" class="page-actions">
 {{if .Baseline}}<a id="open-live" class="button secondary" href="/live">{{icon "live"}}<span>Live view</span></a>
@@ -28,7 +29,6 @@
 {{end}}</div>
 {{end}}<ul class="meta">
 <li><span class="meta-key">Case ID</span> <span class="data meta-value">{{.CaseID}}</span><button id="copy-case-id" class="copy" type="button" data-copy="{{.CaseID}}" aria-label="Copy the case ID">{{icon "copy"}}</button></li>
-<li><span class="data">{{.Severity}} {{.Signal}}</span></li>
 {{with .Watch}}<li>{{icon "eye"}}<span class="data">watch {{.WatchID}}</span></li>
 <li>{{icon "route"}}<span class="data">{{.Operation}}</span></li>
 {{else}}{{with .Baseline}}{{with .Feed}}<li>{{icon "feed"}}<span class="data">{{.}}</span></li>
@@ -65,6 +65,7 @@
 <div class="fact"{{if public}} hidden{{end}}><dt>Next step</dt><dd id="next-step"><strong id="next-step-text">{{.NextStep}}</strong> <span id="rationale" class="rationale"{{if not .Rationale}} hidden{{end}}>{{clip .Rationale}}</span></dd></div>
 <div class="fact"{{if public}} hidden{{end}}><dt>Impact</dt><dd id="impact">{{with .Impact}}{{clip .}}{{else}}Not known yet.{{end}}</dd></div>
 <div class="fact"><dt>First seen</dt><dd class="data">{{stamp .FirstSeen}}</dd></div>
+<div class="fact"><dt>Rule</dt><dd id="case-rule" class="data">{{.Severity}} {{.Signal}}</dd></div>
 <div id="fact-acknowledged" class="fact"{{if not .Acknowledged}} hidden{{end}}><dt>Acknowledged</dt><dd>{{with .Acknowledged}}<span class="data">{{stamp .At}}</span> by {{.By}}{{end}}</dd></div>
 <div id="fact-resolved" class="fact"{{if not .Resolved}} hidden{{end}}><dt>Resolved</dt><dd>{{with .Resolved}}<span class="data">{{stamp .At}}</span> by {{.By}}: {{.Reason}}{{end}}</dd></div>
 </dl>
@@ -259,7 +260,7 @@
 
 {{define "sign-in-tree"}}<ul id="story-tree" class="tree">
 {{range $i, $b := .Branches}}<li id="story-branch-{{next $i}}" class="tree-branch" data-session="{{.SessionRef}}" data-review="{{.Review}}"{{with .Position}} data-position="{{.}}"{{end}}><p class="tree-head"><strong class="data">{{.Account}}</strong><span class="tree-earlier">{{.Earlier}}</span><span class="cites">{{template "refs" .Evidence}}</span>{{if .Review}}<span class="tree-review">Session to review</span>{{end}}</p>
-{{range .New}}<div class="tree-new"><p class="tree-op data">{{.Operation}}</p><ol class="tree-beats">{{range .Beats}}<li class="tree-beat" data-beat="{{.Kind}}">{{if eq .Kind "checked"}}{{icon "check"}}{{end}}<span>{{.Text}}</span></li>{{end}}</ol></div>
+{{range .New}}<div class="tree-new"><ol class="tree-beats">{{range .Beats}}{{if ne .Kind "first"}}<li class="tree-beat" data-beat="{{.Kind}}">{{if eq .Kind "checked"}}{{icon "check"}}{{end}}<span>{{.Text}}</span></li>{{end}}{{end}}</ol><p class="tree-op data">{{.Operation}}</p>{{range .Beats}}{{if eq .Kind "first"}}<p class="tree-beat" data-beat="first"><span>{{.Text}}</span></p>{{end}}{{end}}</div>
 {{end}}{{range .Did}}<p class="tree-did">{{.}}</p>
 {{end}}</li>
 {{end}}</ul>

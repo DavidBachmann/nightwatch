@@ -1,22 +1,23 @@
 {{define "containment-card"}}{{$c := .View}}<section id="containment" class="containment" aria-labelledby="containment-title" data-containment="{{if $c}}{{$c.State}}{{else}}none{{end}}" data-proposed-by="{{with $c}}{{.ProposedBy}}{{end}}" data-action="{{with $c}}{{.Action}}{{end}}"{{if not $c}} hidden{{end}}>
 <div class="containment-head">
-<h2 id="containment-title">{{if $c}}{{$c.Title}}{{else}}Review containment{{end}}</h2>
+<h2 id="containment-title">{{if $c}}{{$c.Title}}{{else}}Action to approve{{end}}</h2>
 <p id="containment-source" class="containment-source">{{with $c}}{{.ProposedText}}{{end}}</p>
 </div>
 <dl class="containment-facts">
 <div class="cfact cfact-action"><dt>Proposed action</dt><dd id="containment-action">{{with $c}}{{.ActionText}}{{end}}</dd></div>
 <div class="cfact cfact-session"><dt>Session</dt><dd id="containment-session">{{with $c}}{{.SessionRef}}{{end}}</dd></div>
 <div class="cfact cfact-session"><dt>Account</dt><dd id="containment-account">{{with $c}}{{.AccountRef}}{{end}}</dd></div>
-<div class="cfact cfact-session"><dt>New operation</dt><dd id="containment-operation">{{with $c}}{{.Operation}}{{end}}</dd></div>
+<div class="cfact cfact-session"><dt>Never used by the account</dt><dd id="containment-operation">{{with $c}}{{.Operation}}{{end}}</dd></div>
 <div class="cfact"><dt>Application</dt><dd id="containment-app">{{with $c}}{{.Application}}{{end}}</dd></div>
 <div class="cfact"><dt>Affects</dt><dd id="containment-affects">{{with $c}}{{.Affects}}{{end}}</dd></div>
 <div class="cfact"><dt id="containment-others-label">{{if $c}}{{$c.OthersLabel}}{{else}}Other keys{{end}}</dt><dd id="containment-others">{{with $c}}{{.OtherKeys}}{{end}}</dd></div>
-<div class="cfact"><dt>Reversal</dt><dd id="containment-reversal">{{with $c}}{{.Reversal}}{{end}}</dd></div>
+<div class="cfact"><dt>To undo</dt><dd id="containment-reversal">{{with $c}}{{.Reversal}}{{end}}</dd></div>
 </dl>
 <ol id="containment-steps" class="containment-steps" aria-label="Steps of the action"{{if not (and $c $c.Steps)}} hidden{{end}}>{{with $c}}{{range .Steps}}<li id="containment-step-{{.Name}}" class="cstep" data-step="{{.Name}}" data-state="{{.State}}">{{icon .Icon}}<span class="cstep-label">{{.Label}}</span>{{with .At}}<time class="cstep-at" datetime="{{iso .}}">{{clock .}}</time>{{end}}<span class="cstep-text">{{.Text}}</span></li>{{end}}{{end}}</ol>
-<p id="containment-note" class="containment-note">{{icon "alert"}}<span>This does not undo the reads that already happened.<span class="containment-note-session"> The password still works.</span></span></p>
+<p id="containment-note" class="containment-note">{{icon "alert"}}<span>This does not undo what was already read.<span class="containment-note-session"> The password still works.</span></span></p>
 <p id="containment-status" class="containment-status" role="status"{{if not (and $c $c.StatusText)}} hidden{{end}}>{{with $c}}{{.StatusText}}{{end}}</p>
 <p id="containment-outcome" class="containment-outcome" data-effect="{{if $c}}{{$c.Effect.State}}{{else}}pending{{end}}"{{if not (and $c $c.Effect.Text)}} hidden{{end}}>{{with $c}}{{.Effect.Text}}{{end}}</p>
+<p id="containment-open" class="containment-open">{{icon "alert"}}<span>The password still works. Whoever signed in can sign in again until the owner resets it.</span></p>
 {{if .FormToken}}<div id="containment-actions" class="containment-actions">
 <form id="containment-cancel-form" method="post" action="{{with .CaseID}}/cases/{{.}}/containment/cancellation{{end}}"{{if not (and $c $c.CanCancel)}} hidden{{end}}>
 <input type="hidden" name="{{formTokenField}}" value="{{.FormToken}}">{{with .Return}}<input type="hidden" name="return" value="{{.}}">{{end}}

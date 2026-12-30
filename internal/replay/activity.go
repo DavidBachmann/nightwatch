@@ -24,12 +24,12 @@ const (
 	sourceInvestigator = "Investigator"
 	sourceEvidence     = "Evidence"
 	sourceNotifier     = "Notifier"
-	sourceDemo         = "Demo"
+	sourceNightwatch   = "Nightwatch"
 )
 
 // The fixed sentences of the Activity column.
 const (
-	spriteText    = "The investigator started on a Fly Sprite."
+	spriteText    = "The detector woke a Fly Sprite for the investigator."
 	fallbackText  = "No checked model report shows. The detector built a rule-based report from the evidence alone."
 	failedText    = "The investigation could not finish."
 	uncheckedText = "The detector could not check the investigator's answer."
@@ -157,9 +157,9 @@ func activityOf(moments []moment, names Names, caseID, title string, start, end 
 		text = resetTrue(a.containTarget(c), requests, signIns)
 	}
 	if ok {
-		a.add(end, end, sourceDemo, "", "", text)
+		a.add(end, end, sourceNightwatch, "", "", text)
 	} else {
-		a.add(end, end, sourceDemo, "", watchman.ActivityFollow, incompleteText)
+		a.add(end, end, sourceNightwatch, "", watchman.ActivityFollow, incompleteText)
 	}
 	slices.SortStableFunc(a.entries, func(x, y watchman.DemoEntry) int { return x.At.Compare(y.At) })
 	if a.full {
@@ -319,15 +319,15 @@ func (a *activity) pageEntry(page string, lc *LiveCase, inv *Investigation, at t
 		} else if inv != nil {
 			until = inv.Hold.Until
 		}
-		text := "The detector held the first page while it checks the requests."
+		text := "The detector held the first alert while it checks the requests."
 		if until != nil {
-			text = "The detector held the first page until " + clock(*until) + " UTC, so a late signed receipt can still explain the requests."
+			text = "The detector held the first alert until " + clock(*until) + " UTC, so a late signed receipt can still explain the requests."
 		}
 		a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, text)
 	case "sending":
-		a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, "The detector released the first page to the notifier.")
+		a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, "The detector released the first alert to the notifier.")
 	case "not_sent":
-		a.add(at, at, sourceWatchman, "", watchman.ActivityRoutine, "The detector dropped the first page: its check found no reason to page.")
+		a.add(at, at, sourceWatchman, "", watchman.ActivityRoutine, "The detector dropped the first alert: its check found no reason to send it.")
 	}
 	// A first page that went by email has its own entry at the provider's
 	// answer.
@@ -336,9 +336,9 @@ func (a *activity) pageEntry(page string, lc *LiveCase, inv *Investigation, at t
 	}
 	switch page {
 	case "accepted":
-		a.add(at, at, sourceNotifier, "", watchman.ActivityRoutine, "The notifier's provider accepted the page.")
+		a.add(at, at, sourceNotifier, "", watchman.ActivityRoutine, "The notifier's provider accepted the alert.")
 	case "failed":
-		a.add(at, at, sourceNotifier, "", watchman.ActivityProblem, "The page failed. No person got it.")
+		a.add(at, at, sourceNotifier, "", watchman.ActivityProblem, "The alert failed. No person got it.")
 	}
 }
 
@@ -642,7 +642,10 @@ type callGroup struct {
 }
 
 func (a *activity) investigation(inv *Investigation, lc *LiveCase, at time.Time) {
-	if !a.started && (inv.State == "dispatched" || inv.State == "running" || len(inv.Batches) > 0) {
+	// A job in the queue has no Sprite yet: the detector wakes one when it
+	// claims the job.
+	woken := inv.State == "dispatched" && inv.PendingIcon != "circle"
+	if !a.started && (woken || inv.State == "running" || len(inv.Batches) > 0) {
 		a.started = true
 		a.add(at, at, sourceSprites, "", watchman.ActivityRoutine, spriteText)
 	}
@@ -792,7 +795,8 @@ func sessionWords(session, account string) string {
 }
 
 // reviewWords tells the session that a shown sign-in report names for
-// review: its new operation, what the app returned and Watchman's check.
+// review: what the app returned through its new operation, the operation
+// as the detail, and Watchman's check.
 func reviewWords(t *Tree) (text, evidence string) {
 	i := slices.IndexFunc(t.Branches, func(b TreeBranch) bool { return b.Review })
 	if i < 0 {
@@ -820,11 +824,11 @@ func reviewWords(t *Tree) (text, evidence string) {
 			checked = bt.Text
 		}
 	}
-	text += " " + n.Operation + " was new for its account"
 	if records != "" {
-		text += ", with " + records
+		text += " It got " + records + " from " + n.Operation + neverUsedOne
+	} else {
+		text += " It used " + n.Operation + neverUsedOne
 	}
-	text += "."
 	if checked != "" {
 		text += " " + checked + "."
 	}

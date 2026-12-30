@@ -43,8 +43,8 @@ var liveStepNames = []string{"surge", "hold", "investigator", "evidence", "check
 
 // liveStepLabels are the labels of the steps before they happen.
 var liveStepLabels = map[string]string{
-	"surge": "Surge detected", "hold": "Page held", "investigator": "Investigator", "evidence": "Evidence",
-	"check": "Receipt check", "page": "Page", "resolution": "Resolved",
+	"surge": "Surge detected", "hold": "Alert held", "investigator": "Investigator", "evidence": "Evidence",
+	"check": "Receipt check", "page": "Alert", "resolution": "Resolved",
 }
 
 // liveStep is a pending step with its default label.
@@ -156,7 +156,7 @@ func surgeStep(inc cases.Incident, lc *LiveCase) LiveStep {
 }
 
 func holdStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
-	s := liveStep("hold", "No page is queued yet.", "no page yet")
+	s := liveStep("hold", "No alert is queued yet.", "no alert yet")
 	if !ok {
 		return s
 	}
@@ -165,10 +165,10 @@ func holdStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 	held := fmt.Sprintf("Held from %s", clockSecond(queued))
 	switch d.TriageHold {
 	case "":
-		s.State, s.Label, s.Text, s.Short = LiveStepDone, "Page not held", "Not held. The page went to the notifier at once.", "not held"
+		s.State, s.Label, s.Text, s.Short = LiveStepDone, "Alert not held", "Not held. The alert went to the notifier at once.", "not held"
 	case cases.TriageHeld:
 		s.State, s.Until = LiveStepActive, optionalTime(d.TriageUntil)
-		s.Text = fmt.Sprintf("The detector holds the page until %s UTC, so a late receipt can still explain the requests.",
+		s.Text = fmt.Sprintf("The detector holds the alert until %s UTC, so a late receipt can still explain the requests.",
 			clockSecond(d.TriageUntil))
 		s.Short = "until " + clockSecond(d.TriageUntil)
 		if checkingJobSource(rec, d) {
@@ -210,7 +210,7 @@ func checkingJobSource(rec cases.CaseRecord, d cases.Delivery) bool {
 
 // checkingText says what Watchman does with a page while checkingJobSource
 // holds.
-const checkingText = "The detector checks whether job history is connected. Without it, the page goes out at once."
+const checkingText = "The detector checks whether job history is connected. Without it, the alert goes out at once."
 
 func investigatorStep(rec cases.CaseRecord, li LiveInvestigator) LiveStep {
 	s := liveStep("investigator", li.Text, "")
@@ -226,31 +226,34 @@ func investigatorStep(rec cases.CaseRecord, li LiveInvestigator) LiveStep {
 			break
 		}
 	}
-	dispatched := ""
+	woken := ""
 	if wasClaimed {
-		dispatched = fmt.Sprintf("Dispatched at %s UTC. ", clockSecond(claimed))
+		woken = fmt.Sprintf("Woken at %s UTC. ", clockSecond(claimed))
 	}
 	switch li.State {
 	case LiveJobQueued:
-		s.State, s.At, s.Short = LiveStepActive, optionalTime(j.CreatedAt), "queued"
+		s.State, s.At, s.Short = LiveStepActive, optionalTime(j.CreatedAt), "starting"
 	case LiveJobRunning:
-		s.State, s.At, s.Short = LiveStepActive, li.Since, "running"
-		s.Text = dispatched + "Waiting for its answer."
+		s.State, s.At, s.Short = LiveStepActive, li.Since, "working"
+		s.Text = woken + "Waiting for its answer."
+		if jobStarting(li) {
+			s.Short, s.Text = "starting", li.Text
+		}
 	case LiveJobWaiting:
 		s.State, s.At, s.Short = LiveStepActive, li.Since, "next attempt due"
-		s.Text = dispatched + li.Text
+		s.Text = woken + li.Text
 	case LiveJobDone:
 		s.At = li.Since
 		switch cases.Verification(li.Verification) {
 		case cases.Verified:
 			s.State, s.Short = LiveStepDone, "answer verified"
-			s.Text = dispatched + "The detector checked the answer against the evidence and verified it."
+			s.Text = woken + "The detector checked the answer against the evidence and verified it."
 		case cases.Rejected:
 			s.State, s.Tone, s.Short = LiveStepFailed, toneGap, "answer rejected"
-			s.Text = dispatched + "The detector rejected the answer and shows the deterministic report instead."
+			s.Text = woken + "The detector rejected the answer and shows the deterministic report instead."
 		case cases.Unverified:
 			s.State, s.Tone, s.Short = LiveStepFailed, toneGap, "answer unchecked"
-			s.Text = dispatched + "The detector could not check the answer against the evidence."
+			s.Text = woken + "The detector could not check the answer against the evidence."
 		default:
 			s.State, s.Tone, s.Short = LiveStepFailed, toneGap, "no answer"
 			if d, ok := firstPage(rec.Deliveries); ok && explainedDrop(d) && j.Result == nil {
@@ -338,7 +341,7 @@ func checkStep(c *LiveCheck, li LiveInvestigator) LiveStep {
 }
 
 func pageStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
-	s := liveStep("page", "No page is queued.", "none")
+	s := liveStep("page", "No alert is queued.", "none")
 	if !ok {
 		return s
 	}
@@ -349,7 +352,7 @@ func pageStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 	case d.TriageHold == cases.TriageHeld:
 		s.Text, s.Short = "Goes out at the deadline, unless a late receipt explains every request.", "held"
 	case d.TriageHold == cases.TriageDropped:
-		s.State, s.Label, s.At = LiveStepDone, "Page not sent", optionalTime(d.TriageDecidedAt)
+		s.State, s.Label, s.At = LiveStepDone, "Alert not sent", optionalTime(d.TriageDecidedAt)
 		s.Text, s.Short = "Not sent. "+cases.TriageText(d.TriageReason), "not sent"
 		if explainedDrop(d) {
 			s.Tone, s.Short = toneExplained, "explained"
@@ -357,19 +360,19 @@ func pageStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 		}
 	case d.Status == cases.DeliveryAccepted:
 		at, _ := auditTime(rec, cases.AuditDeliveryResult, key, "accepted", true)
-		s.State, s.Tone, s.Label, s.At = LiveStepDone, toneHealthy, "Page accepted", optionalTime(at)
-		s.Text, s.Short = "Sent. The notifier's provider accepted the page.", "at "+clockSecond(at)
+		s.State, s.Tone, s.Label, s.At = LiveStepDone, toneHealthy, "Alert accepted", optionalTime(at)
+		s.Text, s.Short = "Sent. The notifier's provider accepted the alert.", "at "+clockSecond(at)
 	case d.Status == cases.DeliveryFailed:
 		at, _ := auditTime(rec, cases.AuditDeliveryResult, key, "", true)
-		s.State, s.Tone, s.Label, s.At = LiveStepFailed, toneUnexplained, "Page failed", optionalTime(at)
-		s.Text, s.Short = fmt.Sprintf("Failed after %d attempts. No person got this page.", d.Attempts), "failed"
+		s.State, s.Tone, s.Label, s.At = LiveStepFailed, toneUnexplained, "Alert failed", optionalTime(at)
+		s.Text, s.Short = fmt.Sprintf("Failed after %d attempts. No person got this alert.", d.Attempts), "failed"
 	default:
 		at := d.TriageDecidedAt
 		if at.IsZero() {
 			at, _ = auditTime(rec, cases.AuditPageQueued, key, "", false)
 		}
-		s.State, s.Label, s.At = LiveStepActive, "Page sent", optionalTime(at)
-		s.Text, s.Short = "Released. The notifier is sending the page.", "sending"
+		s.State, s.Label, s.At = LiveStepActive, "Alert sent", optionalTime(at)
+		s.Text, s.Short = "Released. The notifier is sending the alert.", "sending"
 	}
 	return s
 }

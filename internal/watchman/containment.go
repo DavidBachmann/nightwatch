@@ -70,7 +70,7 @@ const (
 const (
 	containmentAffects   = "One integration key. Every client that uses it."
 	containmentOtherKeys = "No change"
-	containmentNote      = "This does not undo the reads that already happened."
+	containmentNote      = "This does not undo what was already read."
 	effectNoRequest      = "Effect unverified: no request with this key since the revoke"
 	sessionAffects       = "Every request with this session's token."
 	sessionReversal      = "The account can sign in again."
@@ -621,15 +621,15 @@ func containmentStatus(c cases.Containment) (title, text string) {
 	result := containmentResult(c)
 	switch c.State {
 	case cases.ContainmentProposed:
-		return "Review containment", ""
+		return "Action to approve", ""
 	case cases.ContainmentApproved:
-		return "Review containment", approved + result
+		return "Action approved", approved + result
 	case cases.ContainmentRunning:
-		return "Containment running", approved + result
+		return "Action running", approved + result
 	case cases.ContainmentDone:
-		return "Containment accepted", approved + result + " Acceptance does not prove the effect. The detector counts the effect below."
+		return "Action accepted", approved + result + " Acceptance does not prove the effect. The detector counts the effect below."
 	}
-	return "Containment failed", approved + result
+	return "Action failed", approved + result
 }
 
 // containmentResult says what became of an approved action, without the
@@ -721,10 +721,13 @@ const (
 
 var stepIcons = map[string]string{StepDone: "check-circle", StepActive: "working", StepPending: "circle", StepFailed: "x-circle"}
 
+// othersLabel is the label of the step that counts the other clients. They
+// count as one figure, which holds the keys too, so the label never says
+// that a session made the requests.
+const othersLabel = "Other requests"
+
 // containmentSteps lists the steps of an approved action, with the effect
-// that containmentEffect counted into v. A proposal has none. The other
-// clients count as one figure, which holds the keys too, so its label
-// never says that a session made the requests.
+// that containmentEffect counted into v. A proposal has none.
 func containmentSteps(c cases.Containment, v *ContainmentView) []ContainmentStep {
 	steps := []ContainmentStep{}
 	if c.ApprovedBy == "" || c.ApprovedAt.IsZero() {
@@ -741,7 +744,7 @@ func containmentSteps(c cases.Containment, v *ContainmentView) []ContainmentStep
 	case cases.ContainmentApproved:
 		step("accepted", StepActive, "Waiting for the responder", result, nil)
 	case cases.ContainmentRunning:
-		step("accepted", StepActive, "Responder running", result, nil)
+		step("accepted", StepActive, "Sending the instruction", result, nil)
 	case cases.ContainmentDone:
 		step("accepted", StepDone, "Application accepted", result, optionalTime(appliedTime(c)))
 	default:
@@ -774,18 +777,18 @@ func containmentSteps(c cases.Containment, v *ContainmentView) []ContainmentStep
 	}
 	switch {
 	case e.State == EffectPending || e.Since == nil:
-		step("others", StepPending, words.others, "The detector counts them once the grace is over.", nil)
+		step("others", StepPending, othersLabel, "The detector counts them once the grace is over.", nil)
 	case noFeed && strings.HasPrefix(e.Text, effectUncounted):
-		step("others", StepPending, words.others, "Not counted: the detector cannot count this account in the paired feed, so it "+
+		step("others", StepPending, othersLabel, "Not counted: the detector cannot count this account in the paired feed, so it "+
 			"counts no other client either.", nil)
 	case noFeed:
-		step("others", StepPending, words.others, "Not counted: the detector reads no paired feed of this application.", nil)
+		step("others", StepPending, othersLabel, "Not counted: the detector reads no paired feed of this application.", nil)
 	case e.OthersOK > 0:
-		step("others", StepDone, fmt.Sprintf("%s: %s succeeded", words.others, cases.Thousands(e.OthersOK)),
+		step("others", StepDone, countOf(int(e.OthersOK), "other request")+" succeeded",
 			fmt.Sprintf("Requests of %s still succeed: %s since %s UTC.", strings.ToLower(words.others), countOf(int(e.OthersOK), "request"),
 				clockSecond(*e.Since)), nil)
 	default:
-		step("others", StepPending, words.others, "No request by "+words.another+" since then.", nil)
+		step("others", StepPending, othersLabel, "No request by "+words.another+" since then.", nil)
 	}
 	return steps
 }

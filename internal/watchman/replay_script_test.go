@@ -387,13 +387,13 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
       const p = {wall: t0, reduced, ids: {}};
       p.now = () => p.wall;
       for (const id of ["demo-banner", "replay-state-text", "replay-progress", "replay-pause", "replay-resume", "replay-restart",
-        "demo-action", "demo-action-text", "activity", "activity-body", "containment", "containment-decide", "containment-decide-button",
+        "demo-action", "demo-action-text", "demo-action-left", "activity", "activity-body", "containment", "containment-decide", "containment-decide-button",
         "containment-decide-label", "containment-decide-text", "containment-decide-note", "containment-decide-done",
         "containment-decide-at"]) {
         p.ids[id] = node({id});
       }
       p.ids.containment.setAttribute("data-containment", "proposed");
-      p.ids["containment-decide"].hidden = p.ids["containment-decide-done"].hidden = true;
+      p.ids["containment-decide"].hidden = p.ids["containment-decide-done"].hidden = p.ids["demo-action-left"].hidden = true;
       p.ids["activity"].appendChild(p.ids["activity-body"]);
       p.entry = node({"data-visitor": visitor});
       p.text = node({});
@@ -421,6 +421,9 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     expect("deciding: progress", r.p.ids["replay-progress"].textContent, "Waiting for you");
     expect("deciding: action", r.p.ids["demo-action-text"].textContent, "Human decision needed");
     expect("deciding: action link", r.p.ids["demo-action"].getAttribute("href"), decision.href);
+    // The step past the decision counted one visible second of the wait.
+    expect("deciding: seconds left", JSON.stringify([r.p.ids["demo-action-left"].hidden, r.p.ids["demo-action-left"].textContent]),
+      JSON.stringify([false, "29 s"]));
     expect("deciding: pause hidden", r.p.ids["replay-pause"].hidden, true);
     expect("deciding: card block", r.p.ids["containment-decide"].hidden, false);
     expect("deciding: card button", r.p.ids["containment-decide-button"].hidden, false);
@@ -439,6 +442,8 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     expect("after the click: card line", r.p.ids["containment-decide-done"].hidden, false);
     expect("after the click: card button", r.p.ids["containment-decide-button"].hidden, true);
     expect("after the click: notice", notice && notice.hidden, true);
+    expect("after the click: no count", r.p.ids["demo-action-left"].hidden, true);
+    expect("after the click: no timeout notice", r.p.ids.activity.children.some((n) => n.id === "replay-timeout"), false);
     r.step(15000);
     expect("after the click: the visitor's words", r.p.text.textContent, visitor);
     r.p.ids.containment.setAttribute("data-containment", "running");
@@ -463,6 +468,7 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     r = await open(clockAt(20000));
     for (let i = 0; i < 40; i++) r.step(250);
     expect("10 visible seconds", r.stored().waited, 10000);
+    expect("10 visible seconds: seconds left", r.p.ids["demo-action-left"].textContent, "20 s");
     r.e.document.visibilityState = "hidden";
     r.e.listeners.visibilitychange();
     for (let i = 0; i < 40; i++) r.step(250);
@@ -471,11 +477,26 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     r.e.listeners.visibilitychange();
     for (let i = 0; i < 79; i++) r.step(250);
     expect("29.75 visible seconds", r.p.ids["demo-banner"].getAttribute("data-replay"), "deciding");
+    expect("29.75 visible seconds: seconds left", r.p.ids["demo-action-left"].textContent, "1 s");
     r.step(250);
     s = r.stored();
     expect("30 visible seconds", JSON.stringify([s.base, s.anchor, s.paused, s.decided]), JSON.stringify([20000, r.p.wall, false, "timeout"]));
     r.step(15000);
     expect("after a timeout: the operator's words", r.p.text.textContent, "An operator approved ending Session 3.");
+    expect("after a timeout: no count", r.p.ids["demo-action-left"].hidden, true);
+    // The notice says that the wait ran out, until a restart.
+    const timeout = () => r.p.ids.activity.children.find((n) => n.id === "replay-timeout");
+    const kids = r.p.ids.activity.children;
+    expect("after a timeout: notice before the list", !!timeout() && !timeout().hidden &&
+      kids.indexOf(timeout()) < kids.indexOf(r.p.ids["activity-body"]), true);
+    expect("after a timeout: notice text", timeout() && timeout().children[0].textContent,
+      "No answer in 30 seconds. The replay shows what the real team decided.");
+    expect("after a timeout: no decision notice", r.p.ids.activity.children.find((n) => n.id === "replay-decide").hidden, true);
+    r.step(60000);
+    expect("after a timeout: the notice at the end", timeout().hidden, false);
+    r.p.ids["replay-restart"].listeners.click();
+    r.step(250);
+    expect("after a restart: no timeout notice", timeout().hidden, true);
     // A stalled page counts at most one second for one update.
     r = await open(clockAt(20000, {waited: 1000}));
     r.step(250);

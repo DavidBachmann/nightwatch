@@ -95,8 +95,8 @@ func TestReplayOfAnAccountReset(t *testing.T) {
 		"After the application reset " + account + ", the detector saw 1 request with its sessions refused, and none succeeded.",
 		"A sign-in to " + account + " with the old password was refused: the password must be reset.",
 		"A session of " + account + " made another request. The application refused it. 2 requests with its sessions refused since the reset.",
-		"Every session of " + account + " ended. The application refused 2 requests with its sessions and 1 sign-in with the old " +
-			"password. The reads before the action already happened. The case stays open for review.",
+		"Every session of " + account + " ended. In total, the application refused 2 requests with its sessions and 1 sign-in with " +
+			"the old password after the reset. The reset does not undo what was already read. The case stays open for review.",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Activity lacks %q", want)

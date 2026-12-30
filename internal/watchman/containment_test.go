@@ -210,7 +210,7 @@ func TestContainmentEndToEnd(t *testing.T) {
 	if c == nil || c.State != ContainmentProposed || c.ProposedBy != ProposedByModel || c.Model == nil || *c.Model != "anthropic/claude-opus-5.5" ||
 		c.ProposedText != "Proposed by the AI investigator (Claude Opus 5.5)" || c.ActionText != "Revoke key analytics-sync" ||
 		c.Application != "Demo analytics API" || c.Affects != "One integration key. Every client that uses it." || c.OtherKeys != "No change" ||
-		c.Reversal != "Issue a new key" || c.Note != "This does not undo the reads that already happened." || !c.CanApprove || !c.CanCancel {
+		c.Reversal != "Issue a new key" || c.Note != "This does not undo what was already read." || !c.CanApprove || !c.CanCancel {
 		t.Fatalf("proposed card = %+v", c)
 	}
 	if len(f.calls()) != 0 {

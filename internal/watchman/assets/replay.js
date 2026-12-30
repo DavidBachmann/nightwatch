@@ -409,6 +409,11 @@
       if (action.getAttribute("href") !== href) action.setAttribute("href", href);
       waitLine(action, deciding);
     }
+    var left = byId("demo-action-left"), s = clockState();
+    if (left) {
+      text(left, deciding ? secondsLeft((s && s.waited) || 0) + " s" : "");
+      if (left.hidden === deciding) left.hidden = !deciding;
+    }
     var top = byId("clock");
     if (top && live) {
       var iso = new Date(m.at).toISOString();
@@ -426,6 +431,13 @@
   function waitLeft(waited) {
     if (reducedMotion()) waited = Math.floor(waited / 1000) * 1000;
     return Math.max(0, Math.min(1, 1 - waited / decisionWait));
+  }
+
+  // secondsLeft is the whole seconds of the wait for the decision that are
+  // left after waited visible milliseconds, for the count beside the
+  // underline.
+  function secondsLeft(waited) {
+    return Math.max(0, Math.ceil((decisionWait - waited) / 1000));
   }
 
   // waitLine draws the underline of the banner action, which shrinks over
@@ -592,10 +604,21 @@
   }
 
   // notice says above the Activity list that the replay waits for the
-  // visitor, with a link to the card. It is not an entry of the run.
+  // visitor, with a link to the card. After a wait that ran out, it says so
+  // until a restart. It is not an entry of the run.
   function notice(t, m) {
     var aside = byId("activity"), body = byId("activity-body"), deciding = m.phase === "deciding";
     if (!aside || !body) return;
+    var s = clockState(), timedOut = m.phase !== "ready" && !deciding && !!s && s.decided === "timeout";
+    if (timedOut && !byId("replay-timeout")) {
+      var out = document.createElement("div"), line = document.createElement("p");
+      out.id = "replay-timeout";
+      out.className = "activity-decide activity-timeout";
+      line.textContent = "No answer in " + decisionWait / 1000 + " seconds. The replay shows what the real team decided.";
+      out.appendChild(line);
+      aside.insertBefore(out, body);
+    }
+    show("replay-timeout", timedOut);
     if (deciding && !byId("replay-decide")) {
       var d = t.decision, n = document.createElement("div"), p = document.createElement("p");
       var lead = document.createElement("strong"), link = document.createElement("a");

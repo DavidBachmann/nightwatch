@@ -329,6 +329,11 @@
 }
 .activity-decide p { margin: 0 0 var(--space-2); }
 .activity-decide a { font-weight: 500; }
+/* After a wait that ran out, the notice is a plain statement, not a call
+   to act. */
+.activity-timeout { background: var(--surface-side); border-left-color: var(--rule-strong); }
+.activity-timeout p { margin: 0; }
+.action-left { font-size: var(--type-xs); font-weight: 400; }
 
 .containment:has(> .containment-decide:not([hidden])) { outline: 2px solid var(--unexplained); outline-offset: -1px; }
 .containment-decide {

@@ -352,7 +352,7 @@ var modelNames = map[string]string{
 // statusLabels name each state of an investigation at the head of the
 // region, with its tone.
 var statusLabels = map[string]struct{ label, tone string }{
-	InvestigationDispatched: {"Dispatched", "neutral"},
+	InvestigationDispatched: {"Starting", "neutral"},
 	InvestigationRunning:    {"Investigating", "neutral"},
 	InvestigationWaiting:    {"Next attempt due", toneGap},
 	InvestigationReported:   {"Reported", toneHealthy},
@@ -708,7 +708,9 @@ func findingBasisOf(rec cases.CaseRecord, rows []client.OperatorEvidence, head I
 // setInvestigationState sets the state of the job j, the runner's text and
 // the source of a shown report. A job runs once its current attempt has
 // made an evidence call, because only that call shows that the
-// investigator works. investigationOf words what a running job waits for.
+// investigator works. Until then the investigator is starting, and every
+// place that shows the job says so. investigationOf words what a running
+// job waits for.
 func setInvestigationState(inv *Investigation, rec cases.CaseRecord, j cases.JobRecord, v CaseView, answered *cases.JobResult) {
 	switch {
 	case j.Status == cases.JobPending && j.Result != nil:
@@ -718,14 +720,14 @@ func setInvestigationState(inv *Investigation, rec cases.CaseRecord, j cases.Job
 		last := lastAttemptAudit(rec, j)
 		switch {
 		case last == nil:
-			inv.State, inv.RunnerText, inv.Pending = InvestigationDispatched, "Queued", "Queued. The investigator has not started."
+			inv.State, inv.RunnerText, inv.Pending = InvestigationDispatched, "Queued", queuedText
 			inv.PendingIcon = "circle"
 		case last.Action == cases.AuditJobResult:
 			inv.State, inv.RunnerText = InvestigationWaiting, "Next attempt due"
 			inv.Pending, inv.PendingIcon = "No answer yet. The detector runs the next attempt when it is due.", "clock"
 		case inv.Calls == 0:
-			inv.State, inv.RunnerText = InvestigationDispatched, "Dispatched at "+clockSecond(last.At)+" UTC"
-			inv.Pending, inv.PendingIcon = "Waiting for the first evidence call.", "working"
+			inv.State, inv.RunnerText = InvestigationDispatched, "Woken at "+clockSecond(last.At)+" UTC"
+			inv.Pending, inv.PendingIcon = wokenText, "working"
 		default:
 			inv.State, inv.RunnerText = InvestigationRunning, "Working since "+clockSecond(last.At)+" UTC"
 		}

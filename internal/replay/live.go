@@ -147,23 +147,32 @@ func (c *conv) liveInvestigator(f string, v watchman.LiveInvestigator) LiveInves
 	o := LiveInvestigator{State: c.oneOf(f+".state", v.State, jobStates), Since: c.atPtr(f+".since", v.Since),
 		Verification: c.oneOf(f+".verification", v.Verification, verifications), Queries: []Query{},
 		QueriesFrom: c.oneOf(f+".queries_from", v.QueriesFrom, queriesFrom), EvidenceAt: c.atPtr(f+".evidence_at", v.EvidenceAt)}
-	o.Text = investigatorText(o)
 	if v.EvidenceError != "" {
 		o.EvidenceError = evidenceDown
 	}
 	// Queries from the investigator's trace carry its own labels, so the
 	// public frame lists only the evidence service's.
-	if o.QueriesFrom != "evidence_service" {
-		return o
+	if o.QueriesFrom == "evidence_service" {
+		for i, q := range list(c, f+".queries", v.Queries) {
+			p := fmt.Sprintf("%s.queries[%d]", f, i)
+			pq := Query{At: c.at(p+".at", q.At), Tool: c.oneOf(p+".tool", q.Tool, tools), Status: c.oneOf(p+".status", q.Status, evidenceStates),
+				EvidenceID: c.evidenceID(p+".evidence_id", q.EvidenceID)}
+			pq.Label = evidenceLabel("tool", pq.Tool)
+			o.Queries = append(o.Queries, pq)
+		}
 	}
-	for i, q := range list(c, f+".queries", v.Queries) {
-		p := fmt.Sprintf("%s.queries[%d]", f, i)
-		pq := Query{At: c.at(p+".at", q.At), Tool: c.oneOf(p+".tool", q.Tool, tools), Status: c.oneOf(p+".status", q.Status, evidenceStates),
-			EvidenceID: c.evidenceID(p+".evidence_id", q.EvidenceID)}
-		pq.Label = evidenceLabel("tool", pq.Tool)
-		o.Queries = append(o.Queries, pq)
-	}
+	o.Text = investigatorText(o)
 	return o
+}
+
+// jobStarting reports a running job whose current attempt has made no
+// evidence query yet, as Watchman decides it: the investigator is still
+// starting.
+func jobStarting(li LiveInvestigator) bool {
+	if li.State != "running" || li.Since == nil || li.QueriesFrom != "evidence_service" {
+		return false
+	}
+	return !slices.ContainsFunc(li.Queries, func(q Query) bool { return !q.At.Before(*li.Since) })
 }
 
 func (c *conv) liveCheck(f string, v *watchman.LiveCheck) *LiveCheck {
@@ -180,8 +189,21 @@ func (c *conv) liveCheck(f string, v *watchman.LiveCheck) *LiveCheck {
 }
 
 // The labels that a step of the live view may carry.
-var stepLabelSet = []string{"Surge detected", "Page held", "Investigator", "Evidence", "Receipt check", "Page", "Resolved",
-	"Baseline break", "Sign-in failures", "Page not held", "Page not sent", "Page accepted", "Page failed", "Page sent", "Acknowledged"}
+var stepLabelSet = []string{"Surge detected", "Alert held", "Investigator", "Evidence", "Receipt check", "Alert", "Resolved",
+	"Baseline break", "Sign-in failures", "Alert not held", "Alert not sent", "Alert accepted", "Alert failed", "Alert sent", "Acknowledged"}
+
+// alertLabels give the label of a step in an older capture, which named
+// the alert a page, in the words of the current pages.
+var alertLabels = map[string]string{"Page held": "Alert held", "Page": "Alert", "Page not held": "Alert not held",
+	"Page not sent": "Alert not sent", "Page accepted": "Alert accepted", "Page failed": "Alert failed", "Page sent": "Alert sent"}
+
+// stepLabel gives a label of a step in the words of the current pages.
+func stepLabel(label string) string {
+	if l, ok := alertLabels[label]; ok {
+		return l
+	}
+	return label
+}
 
 // steps converts the steps of a case. Each keeps its name, state, tone
 // and times. Its words come from the templates, with the case's checked
@@ -191,7 +213,7 @@ func (c *conv) steps(f string, steps []watchman.LiveStep, lc *LiveCase) []Step {
 	for i, s := range list(c, f, steps) {
 		p := fmt.Sprintf("%s[%d]", f, i)
 		st := Step{Name: c.oneOf(p+".name", s.Name, stepNames), State: c.oneOf(p+".state", s.State, stepStates),
-			Tone: c.oneOf(p+".tone", s.Tone, tones), Label: c.fixed(p+".label", s.Label, stepLabelSet), At: c.atPtr(p+".at", s.At),
+			Tone: c.oneOf(p+".tone", s.Tone, tones), Label: c.fixed(p+".label", stepLabel(s.Label), stepLabelSet), At: c.atPtr(p+".at", s.At),
 			Until: c.atPtr(p+".until", s.Until)}
 		st.Text, st.Short = stepText(st, lc)
 		out = append(out, st)
@@ -221,10 +243,16 @@ func stepText(s Step, lc *LiveCase) (text, short string) {
 		if s.State == "active" && s.Until != nil {
 			return "Held until " + clock(*s.Until) + " UTC.", "held"
 		}
-		if s.Label == "Page not held" {
-			return "Not held. The page went to the notifier at once.", "not held"
+		if s.Label == "Alert not held" {
+			return "Not held. The alert went to the notifier at once.", "not held"
 		}
 	case "investigator":
+		switch li := lc.Investigator; {
+		case li.State == "queued" || jobStarting(li):
+			return investigatorText(li), "starting"
+		case li.State == "running":
+			return investigatorText(li), "working"
+		}
 		return investigatorText(lc.Investigator), lc.Investigator.State
 	case "evidence":
 		n := len(lc.Investigator.Queries)

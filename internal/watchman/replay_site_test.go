@@ -199,7 +199,7 @@ func TestReplaySiteOfAVendorRun(t *testing.T) {
 		t.Error("Activity labels a call whose record credits no one")
 	}
 	for _, want := range []string{`The detector opened <span class="case-id">NW-42</span>`, "successful requests from",
-		"The notifier&#39;s provider accepted the page.", "Scheduled backfill: only partly explains the surge."} {
+		"The notifier&#39;s provider accepted the alert.", "Scheduled backfill: only partly explains the surge."} {
 		if !strings.Contains(act, want) {
 			t.Errorf("Activity lacks %q", want)
 		}
@@ -254,7 +254,7 @@ func TestReplaySiteOfASignInRun(t *testing.T) {
 	}
 	for _, want := range []string{`"sessions": {`, `"tree": {`, `"session_ref": "Session 16"`, `"requests": 3,`, `"flagged": "yes",`,
 		`"when_listed": "When listed: Session 16 was flagged`,
-		"used GET /v1/customers/export (new for the account, 847 distinct records) and GET /v1/account."} {
+		"got 847 distinct records from GET /v1/customers/export, an operation its account had never used. It also used GET /v1/account."} {
 		if !strings.Contains(frames.String(), want) {
 			t.Errorf("the frames lack %q", want)
 		}

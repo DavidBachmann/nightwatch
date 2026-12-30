@@ -817,10 +817,10 @@ func liveInvestigator(rec cases.CaseRecord, v CaseView, evidenceAt time.Time) Li
 		}
 		switch {
 		case last == nil:
-			li.State, li.Text = LiveJobQueued, "Queued. The investigator has not started."
+			li.State, li.Text = LiveJobQueued, queuedText
 		case last.Action == cases.AuditJobClaimed:
 			li.State, li.Since = LiveJobRunning, optionalTime(last.At)
-			li.Text = fmt.Sprintf("Running since %s UTC.", last.At.UTC().Format("15:04:05"))
+			li.Text = fmt.Sprintf("Working since %s UTC.", last.At.UTC().Format("15:04:05"))
 		default:
 			li.State, li.Since = LiveJobWaiting, optionalTime(last.At)
 			li.Text = "No answer yet. The detector runs the next attempt when it is due."
@@ -844,7 +844,20 @@ func liveInvestigator(rec cases.CaseRecord, v CaseView, evidenceAt time.Time) Li
 				EvidenceID: e.EvidenceID})
 		}
 	}
+	if jobStarting(li) {
+		li.Text = fmt.Sprintf("Woken at %s UTC. The investigator has not asked for evidence yet.", li.Since.UTC().Format("15:04:05"))
+	}
 	return li
+}
+
+// jobStarting reports a running job whose current attempt has made no
+// evidence query yet, as the evidence service lists them: the
+// investigator is still starting, as the investigation region says too.
+func jobStarting(li LiveInvestigator) bool {
+	if li.State != LiveJobRunning || li.Since == nil || li.QueriesFrom != "evidence_service" {
+		return false
+	}
+	return !slices.ContainsFunc(li.Queries, func(q LiveQuery) bool { return !q.At.Before(*li.Since) })
 }
 
 // liveCheck shows Watchman's latest scheduler check of the case.

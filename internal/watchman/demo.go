@@ -274,7 +274,7 @@ func (d *demoShell) check() error {
 			return fmt.Errorf("demo: asset %q at %q", name, p)
 		}
 	}
-	sources := []string{d.App, "Detector", "Sprites", "Investigator", "Evidence", "Notifier", "Demo"}
+	sources := []string{d.App, "Detector", "Sprites", "Investigator", "Evidence", "Notifier", "Nightwatch"}
 	for i, a := range d.Activity {
 		switch {
 		case a.At.IsZero() || strings.TrimSpace(a.Text) == "":

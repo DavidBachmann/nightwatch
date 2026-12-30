@@ -303,7 +303,7 @@ func TestSignInInvestigationEndToEnd(t *testing.T) {
 
 	page := h.mustOperatorPage("/cases/" + inc.CaseID())
 	for _, want := range []string{"Possible account takeover after a sign-in surge", "Review ending session " + signInSessionRef(signInExport),
-		"GET /v1/customers/export", "First observed for this account", "847 distinct records",
+		"GET /v1/customers/export", "An operation its account had never used", "847 distinct records",
 		"It cannot establish that the failed sign-ins and a successful sign-in came from the same actor."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("case page lacks %q", want)

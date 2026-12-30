@@ -76,7 +76,6 @@
 </div>
 <ul class="meta">
 <li><span class="meta-key">Case ID</span> <span class="data meta-value">NW-42</span><button id="copy-case-id" class="copy" type="button" data-copy="NW-42" aria-label="Copy the case ID"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-copy"></use></svg></button></li>
-<li><span class="data">critical integration_read_surge</span></li>
 <li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-feed"></use></svg><span class="data">analytics-sync</span></li>
 <li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-key"></use></svg><span class="data">cred-17</span></li>
 <li><span class="meta-key">First seen</span> <span class="data">27 Dec 03:41 UTC</span></li>
@@ -94,23 +93,24 @@
 </section>
 <section id="containment" class="containment" aria-labelledby="containment-title" data-containment="none" data-proposed-by="" data-action="" hidden>
 <div class="containment-head">
-<h2 id="containment-title">Review containment</h2>
+<h2 id="containment-title">Action to approve</h2>
 <p id="containment-source" class="containment-source"></p>
 </div>
 <dl class="containment-facts">
 <div class="cfact cfact-action"><dt>Proposed action</dt><dd id="containment-action"></dd></div>
 <div class="cfact cfact-session"><dt>Session</dt><dd id="containment-session"></dd></div>
 <div class="cfact cfact-session"><dt>Account</dt><dd id="containment-account"></dd></div>
-<div class="cfact cfact-session"><dt>New operation</dt><dd id="containment-operation"></dd></div>
+<div class="cfact cfact-session"><dt>Never used by the account</dt><dd id="containment-operation"></dd></div>
 <div class="cfact"><dt>Application</dt><dd id="containment-app"></dd></div>
 <div class="cfact"><dt>Affects</dt><dd id="containment-affects"></dd></div>
 <div class="cfact"><dt id="containment-others-label">Other keys</dt><dd id="containment-others"></dd></div>
-<div class="cfact"><dt>Reversal</dt><dd id="containment-reversal"></dd></div>
+<div class="cfact"><dt>To undo</dt><dd id="containment-reversal"></dd></div>
 </dl>
 <ol id="containment-steps" class="containment-steps" aria-label="Steps of the action" hidden></ol>
-<p id="containment-note" class="containment-note"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-alert"></use></svg><span>This does not undo the reads that already happened.<span class="containment-note-session"> The password still works.</span></span></p>
+<p id="containment-note" class="containment-note"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-alert"></use></svg><span>This does not undo what was already read.<span class="containment-note-session"> The password still works.</span></span></p>
 <p id="containment-status" class="containment-status" role="status" hidden></p>
 <p id="containment-outcome" class="containment-outcome" data-effect="pending" hidden></p>
+<p id="containment-open" class="containment-open"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-alert"></use></svg><span>The password still works. Whoever signed in can sign in again until the owner resets it.</span></p>
 <p id="containment-sign-in" class="act-hint">Sign in to review this action.</p>
 </section>
 
@@ -208,6 +208,7 @@
 <div class="fact"><dt>Next step</dt><dd id="next-step"><strong id="next-step-text">None. The case is resolved.</strong> <span id="rationale" class="rationale" hidden></span></dd></div>
 <div class="fact"><dt>Impact</dt><dd id="impact">A guidance review does not change the integration.</dd></div>
 <div class="fact"><dt>First seen</dt><dd class="data">2026-12-27 03:41:00 UTC</dd></div>
+<div class="fact"><dt>Rule</dt><dd id="case-rule" class="data">critical integration_read_surge</dd></div>
 <div id="fact-acknowledged" class="fact" hidden><dt>Acknowledged</dt><dd></dd></div>
 <div id="fact-resolved" class="fact"><dt>Resolved</dt><dd><span class="data">2026-12-27 03:44:05 UTC</span> by watchman: Explained by the fixed rule before the deadline: every case request has a response receipt and a signed job receipt (evidence E9). No page went out.</dd></div>
 </dl>

@@ -287,12 +287,13 @@ func TestAccessChoicesCredit(t *testing.T) {
 }
 
 // Until the current attempt's first call, nothing says that the
-// investigator runs: the runner row and the case badge say dispatched.
+// investigator runs: the runner row says woken and the case badge says
+// starting.
 func TestDispatchedSaysDispatched(t *testing.T) {
 	rec := surgeRecord(cases.JobPending, claimed(invAt.Add(time.Second)))
 	p := casePageOf(rec, CaseView{State: string(cases.StateInvestigating)}, []client.OperatorEvidence{signalRow()}, spriteNames{})
-	if inv := p.Investigation; inv.State != InvestigationDispatched || inv.RunnerText != "Dispatched at 21:32:01 UTC" ||
-		p.Badge().Label != "Investigator dispatched" {
+	if inv := p.Investigation; inv.State != InvestigationDispatched || inv.RunnerText != "Woken at 21:32:01 UTC" ||
+		p.Badge().Label != "Investigator starting" {
 		t.Errorf("dispatched: state %s, runner %q, badge %q", inv.State, inv.RunnerText, p.Badge().Label)
 	}
 	rows := []client.OperatorEvidence{signalRow(), ledgerRow(2, report.ToolMatchJobs, v6(1, "required"), 5*time.Second)}
@@ -316,7 +317,7 @@ func TestEarlierAttemptsNeverCredit(t *testing.T) {
 	rec := surgeRecord(cases.JobPending, claimed(invAt.Add(time.Second)), ended, claimed(invAt.Add(30*time.Second)))
 
 	inv := investigationOf(rec, CaseView{}, first, surgeHead(), spriteNames{})
-	if inv.State != InvestigationDispatched || inv.StatusLabel != "Dispatched" || inv.Calls != 0 || inv.Chosen != 0 ||
+	if inv.State != InvestigationDispatched || inv.StatusLabel != "Starting" || inv.Calls != 0 || inv.Chosen != 0 ||
 		inv.Awaiting != "" || len(inv.Topics) != 0 {
 		t.Errorf("new attempt without calls = %s (%s), %d calls, %d chosen, awaiting %q, topics %v", inv.State, inv.StatusLabel,
 			inv.Calls, inv.Chosen, inv.Awaiting, inv.Topics)
@@ -418,7 +419,7 @@ func TestInvestigationHead(t *testing.T) {
 		Requests: 512, Reads: 512, WithReceipt: 12, Signed: 12}
 	inv := investigationOf(rec, CaseView{}, nil, surgeHead(), spriteNames{})
 	if inv.Question != "Could a scheduled backfill explain the surge?" || inv.Watchman != "The detector found 512 successful requests "+
-		"in one minute. 12 matched signed receipts. 500 remain unexplained." || inv.StatusLabel != "Dispatched" {
+		"in one minute. 12 matched signed receipts. 500 remain unexplained." || inv.StatusLabel != "Starting" {
 		t.Errorf("head = %q, %q, %q", inv.Question, inv.Watchman, inv.StatusLabel)
 	}
 	access := running(t, ledgerRow(2, report.ToolLinkRequest, v6(1, "required"), 5*time.Second))

@@ -520,3 +520,30 @@ func TestCoveragePageWithoutFeeds(t *testing.T) {
 		t.Errorf("GET /coverage without feeds = %d", status)
 	}
 }
+
+// A sign-in case page says under its title what happened, from its lead
+// counts and its first window. Any other case, and a page without the
+// count, shows no such line.
+func TestSignInCaseSummary(t *testing.T) {
+	start := time.Date(2026, 12, 30, 11, 22, 0, 0, time.UTC)
+	windows := []BaselineWindowView{{Start: start.Add(time.Minute), End: start.Add(2 * time.Minute)}, {Start: start, End: start.Add(time.Minute)}}
+	counts := []leadCount{{ID: "count-failed", Value: "2,845"}, {ID: "count-usual", Value: "1"}, {ID: "count-succeeded", Value: "16"}}
+	for _, tt := range []struct {
+		name     string
+		baseline *BaselineCaseView
+		counts   []leadCount
+		want     string
+	}{
+		{"sign-in", &BaselineCaseView{SignIn: true, Windows: windows}, counts, "2,845 failed sign-ins in one minute. Usually 1."},
+		{"one failed", &BaselineCaseView{SignIn: true, Windows: windows[1:]}, []leadCount{{ID: "count-failed", Value: "1"}},
+			"1 failed sign-in in one minute."},
+		{"no count yet", &BaselineCaseView{SignIn: true, Windows: windows}, []leadCount{{ID: "count-none", Value: "-"}}, ""},
+		{"another baseline case", &BaselineCaseView{Windows: windows}, counts, ""},
+		{"no baseline", nil, counts, ""},
+	} {
+		p := casePage{CaseView: CaseView{Baseline: tt.baseline}, Counts: tt.counts}
+		if got := p.Summary(); got != tt.want {
+			t.Errorf("%s: summary %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}

@@ -10,7 +10,7 @@
 {{end}}</ul>
 {{end}}{{if .Player}}{{template "demo-player" .}}{{else if eq .Banner.State "playing"}}<p class="banner-state">{{icon "working"}}<span>Replaying</span></p>
 {{else if eq .Banner.State "finished"}}<p class="banner-state">{{icon "check"}}<span>Replay finished</span></p>
-{{end}}{{if .Player}}<a id="demo-action" class="banner-action" href="{{.Banner.Action.URL}}"><span class="action-start">{{demoIcon "replay"}}</span><span id="demo-action-text">{{.Banner.Action.Label}}</span><span class="action-go">{{demoIcon "arrow"}}</span></a>
+{{end}}{{if .Player}}<a id="demo-action" class="banner-action" href="{{.Banner.Action.URL}}"><span class="action-start">{{demoIcon "replay"}}</span><span id="demo-action-text">{{.Banner.Action.Label}}</span><span id="demo-action-left" class="action-left data" aria-hidden="true" hidden></span><span class="action-go">{{demoIcon "arrow"}}</span></a>
 {{else}}<a id="demo-action" class="banner-action" href="{{.Banner.Action.URL}}">{{if eq .Banner.State "ready"}}{{demoIcon "replay"}}{{end}}<span>{{.Banner.Action.Label}}</span>{{if ne .Banner.State "ready"}}{{demoIcon "arrow"}}{{end}}</a>
 {{end}}</div>
 {{end}}{{end}}

@@ -167,7 +167,15 @@ var caseStateWords = map[string][3]string{
 	"resolved":      {"Resolved", "neutral", "check"},
 }
 
-const investigatorDispatched = "Investigator dispatched"
+const investigatorDispatched = "Investigator starting"
+
+// The words of a starting investigator, as Watchman words them: queuedText
+// while its job waits in the queue, and wokenText once the detector woke
+// it and it has made no evidence call yet.
+const (
+	queuedText = "Starting. The job waits in the queue."
+	wokenText  = "Starting. The investigator has not asked for evidence yet."
+)
 
 func livePageText(p LivePage) string {
 	switch p.State {
@@ -177,15 +185,15 @@ func livePageText(p LivePage) string {
 		}
 		return "Held while the detector checks whether job history is connected."
 	case "not_sent":
-		return "Not sent. The detector's check found no reason to page."
+		return "Not sent. The detector's check found no reason to send it."
 	case "accepted":
-		return "Sent. The notifier's provider accepted the page."
+		return "Sent. The notifier's provider accepted the alert."
 	case "failed":
-		return "The page failed. No person got it."
+		return "The alert failed. No person got it."
 	case "sending":
-		return "Released. The notifier is sending the page."
+		return "Released. The notifier is sending the alert."
 	}
-	return "No page is queued."
+	return "No alert is queued."
 }
 
 func investigatorText(li LiveInvestigator) string {
@@ -200,12 +208,15 @@ func investigatorText(li LiveInvestigator) string {
 	case "cancelled":
 		return "Cancelled, because the case was resolved."
 	case "queued":
-		return "Queued. The investigator has not started."
+		return queuedText
 	case "running":
-		if li.Since != nil {
-			return "Running since " + clock(*li.Since) + " UTC."
+		switch {
+		case li.Since != nil && jobStarting(li):
+			return "Woken at " + clock(*li.Since) + " UTC. The investigator has not asked for evidence yet."
+		case li.Since != nil:
+			return "Working since " + clock(*li.Since) + " UTC."
 		}
-		return "Running."
+		return "Working."
 	case "waiting":
 		return "No answer yet. The detector runs the next attempt when it is due."
 	}
@@ -278,8 +289,8 @@ var stepWords = map[string]map[string][2]string{
 		"done": {"The investigator answered.", "answered"}, "failed": {"The investigation could not finish.", "failed"},
 	},
 	"page": {
-		"pending": {"", "-"}, "active": {"The page goes out.", "sending"},
-		"done": {"The page is decided.", "decided"}, "failed": {"The page failed. No person got it.", "failed"},
+		"pending": {"", "-"}, "active": {"The alert goes out.", "sending"},
+		"done": {"The alert is decided.", "decided"}, "failed": {"The alert failed. No person got it.", "failed"},
 	},
 	"resolution": {
 		"pending": {"", "-"}, "active": {"The case waits for a person.", "open"},
@@ -294,7 +305,7 @@ var stepWords = map[string]map[string][2]string{
 // statusWords are the label and tone of each investigation state.
 var statusWords = map[string][2]string{
 	"none":       {"", ""},
-	"dispatched": {"Dispatched", "neutral"},
+	"dispatched": {"Starting", "neutral"},
 	"running":    {"Investigating", "neutral"},
 	"waiting":    {"Next attempt due", "gap"},
 	"reported":   {"Reported", "healthy"},
@@ -305,7 +316,7 @@ var statusWords = map[string][2]string{
 
 // runnerWords say what the job does in each investigation state.
 var runnerWords = map[string]string{
-	"none": "", "dispatched": "Dispatched", "running": "Working", "waiting": "Next attempt due", "reported": "Model report",
+	"none": "", "dispatched": "Woken", "running": "Working", "waiting": "Next attempt due", "reported": "Model report",
 	"fallback": "No model report", "unchecked": "Answer not checked", "failed": "Could not finish",
 }
 
@@ -459,8 +470,10 @@ func pendingText(inv Investigation) string {
 		return checksCompleted(inv.Calls) + " - Waiting for the investigator's next step"
 	case inv.Awaiting == "assessment":
 		return checksCompleted(inv.Calls) + " - Awaiting investigator assessment"
+	case inv.State == "dispatched" && inv.PendingIcon == "circle":
+		return queuedText
 	case inv.State == "dispatched":
-		return "Queued. The investigator has not started."
+		return wokenText
 	case inv.State == "waiting":
 		return "Waiting for the next attempt."
 	}
@@ -695,11 +708,12 @@ func succeededSignIns(account string, n int64) string {
 
 // resetTrue says what is true after the detector verified that the
 // application reset an account: its sessions ended, the refused requests
-// and sign-ins, and that the reads before the action stay done.
+// and sign-ins in total, and that the action does not undo what was read
+// before it.
 func resetTrue(account string, requests, signIns int64) string {
-	return "Every session of " + account + " ended. The application refused " +
+	return "Every session of " + account + " ended. In total, the application refused " +
 		accountCounts(requests, signIns, "its sessions", " with the old password") +
-		". The reads before the action already happened. The case stays open for review."
+		" after the reset. The reset does not undo what was already read. The case stays open for review."
 }
 
 // resetOpenText is the last step of the live view after a verified reset
@@ -708,7 +722,9 @@ const resetOpenText = "The old password no longer works. The case stays open for
 
 // stillTrue says what stays true after the detector verified that the
 // application ended a session: the session's refused requests, and that
-// its password still works. Ending a session changes no password.
+// its password still works. Ending a session changes no password. The
+// count is the total since the session ended, which the Activity entries
+// before it already told, so the words never say "more".
 func stillTrue(session string, refused int64) string {
 	const rest = "The password still works. Contact the account owner and reset it. The case stays open for review."
 	var them string
@@ -726,7 +742,7 @@ func stillTrue(session string, refused int64) string {
 	if refused == 1 {
 		noun = "request"
 	}
-	return session + " made " + countWord(refused) + " more " + noun + ". The application refused " + them + ". " + rest
+	return session + " made " + countWord(refused) + " " + noun + " after it ended. The application refused " + them + ". " + rest
 }
 
 // sessionOpenText is the last step of the live view after an approved
@@ -756,15 +772,38 @@ func elapsed(d time.Duration) string {
 	return strconv.FormatInt(s/60, 10) + " min " + strconv.FormatInt(s%60, 10) + " s"
 }
 
-// The fixed labels of the containment card that a frame may copy.
+// The fixed labels of the containment card that a frame may copy. An
+// older capture holds the titles and the note that Watchman showed before,
+// so a frame may hold those too; the replay shows the current words: see
+// containTitle and containNote.
 var (
-	containTitles  = []string{"Review containment", "Containment running", "Containment accepted", "Containment failed"}
+	containTitles = []string{"Action to approve", "Action approved", "Action running", "Action accepted", "Action failed",
+		"Review containment", "Containment running", "Containment accepted", "Containment failed"}
 	containAffects = []string{"One integration key. Every client that uses it.", "Every request with this session's token.",
 		"Every session of this account, and its password."}
 	othersLabels = []string{"Other keys", "Other sessions and keys"}
 	otherKeys    = []string{"No change"}
-	containNotes = []string{"This does not undo the reads that already happened."}
+	containNotes = []string{containNote, "This does not undo the reads that already happened."}
 )
+
+// containNote is the note of the card, as Watchman shows it.
+const containNote = "This does not undo what was already read."
+
+// containTitle is the title of the card in the state, as Watchman names
+// it.
+func containTitle(state string) string {
+	switch state {
+	case "proposed":
+		return "Action to approve"
+	case "approved":
+		return "Action approved"
+	case "running":
+		return "Action running"
+	case "done":
+		return "Action accepted"
+	}
+	return "Action failed"
+}
 
 // resetText is the approve button and the action of a reset of an
 // account.
@@ -888,7 +927,7 @@ func containStepWords(c Containment, s ContainmentStep) (label, text string) {
 			return "Not accepted", containStatusText(Containment{Action: c.Action, State: "failed", Result: c.Result})
 		}
 		if c.State == "running" {
-			return "Responder running", "The responder is carrying out the " + w.noun + "."
+			return "Sending the instruction", "The responder is carrying out the " + w.noun + "."
 		}
 		return "Waiting for the responder", "Waiting for the responder."
 	case "check":
@@ -907,13 +946,17 @@ func containStepWords(c Containment, s ContainmentStep) (label, text string) {
 	}
 	switch {
 	case s.State == "done" && c.Effect.OthersOK > 0:
-		return fmt.Sprintf("%s: %s succeeded", w.others, thousands(c.Effect.OthersOK)),
+		return countOf(c.Effect.OthersOK, "other request") + " succeeded",
 			fmt.Sprintf("Requests of %s still succeed: %s.", strings.ToLower(w.others), countOf(c.Effect.OthersOK, "request"))
 	case c.Effect.State == "pending":
-		return w.others, "The detector counts them once the grace is over."
+		return othersStepLabel, "The detector counts them once the grace is over."
 	}
-	return w.others, "No request by " + w.another + " since then."
+	return othersStepLabel, "No request by " + w.another + " since then."
 }
+
+// othersStepLabel is the label of the step that counts the other clients,
+// as Watchman's card names it.
+const othersStepLabel = "Other requests"
 
 // recipientText names whom an email of a case goes to. The replay shows
 // no address.
@@ -980,7 +1023,7 @@ func caseKind(signal string) string {
 	case signal == "watch_match":
 		return "Watch case"
 	case strings.HasPrefix(signal, "baseline_"):
-		return "Baseline case"
+		return "Unusual activity"
 	}
 	return "Rule case"
 }

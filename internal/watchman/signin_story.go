@@ -472,9 +472,12 @@ func sessionCall(r client.OperatorEvidence) (report.SessionActivity, map[string]
 	return report.SessionActivity{}, nil, false
 }
 
-// sessionUse says which operations a session used: first each one that was
-// new for its account, with what the app returned, then the others. fresh
-// reports a new operation that returned records.
+// sessionUse says what a session did. It leads with what the app returned
+// through each operation that was new for the account, and names the
+// operation as the detail, such as "got 120 distinct records from GET
+// /v1/export, an operation its account had never used. It also used GET
+// /v1/account." The words hold for any route: they never say what an
+// operation means. fresh reports a new operation that returned records.
 func sessionUse(a report.SessionActivity, names map[string]string) (text string, fresh bool) {
 	var first, known []string
 	for _, op := range a.Operations {
@@ -487,13 +490,27 @@ func sessionUse(a report.SessionActivity, names map[string]string) (text string,
 			continue
 		}
 		fresh = fresh || op.Records()
-		first = append(first, name+" (new for the account, "+recordsWords(op)+")")
+		first = append(first, recordsWords(op)+" from "+name)
 	}
-	ops := append(first, known...)
-	if len(ops) == 0 {
+	switch {
+	case len(first) == 0 && len(known) == 0:
 		return "made no request.", false
+	case len(first) == 0:
+		return "used " + andList(known) + ".", false
 	}
-	return "used " + andList(ops) + ".", fresh
+	text = "got " + andList(first) + ", " + neverUsed(len(first)) + "."
+	if len(known) > 0 {
+		text += " It also used " + andList(known) + "."
+	}
+	return text, fresh
+}
+
+// neverUsed names n operations that were new for an account.
+func neverUsed(n int) string {
+	if n == 1 {
+		return "an operation its account had never used"
+	}
+	return "operations its account had never used"
 }
 
 // SignInTree is what the shown sign-in report found, as a small tree: the
@@ -566,7 +583,7 @@ func signInTree(s SignInView, verified bool, rows []client.OperatorEvidence, cho
 		for _, op := range f.Operations {
 			if op.NewForAccount {
 				b.New = append(b.New, SignInNewOperation{Operation: op.Name(), Beats: []SignInBeat{
-					{Kind: "first", Text: "First observed for this account"},
+					{Kind: "first", Text: firstBeat},
 					{Kind: "records", Text: recordsBeat(op)},
 					checked,
 				}})
@@ -610,6 +627,10 @@ func recordsBeat(o SignInOperationView) string {
 	}
 	return "No rows"
 }
+
+// firstBeat says that an operation was new for the account. The pages
+// show what the app returned first, and the operation as its detail.
+const firstBeat = "An operation its account had never used"
 
 // earlierUses reads how many earlier sessions of the account used each
 // operation, from the session_activity row that the followed session

@@ -464,7 +464,7 @@ func caseKind(signal string) string {
 	case signal == string(detect.WatchMatch):
 		return "Watch case"
 	case strings.HasPrefix(signal, "baseline_"):
-		return "Baseline case"
+		return "Unusual activity"
 	}
 	return "Rule case"
 }

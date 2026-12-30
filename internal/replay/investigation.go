@@ -24,6 +24,9 @@ func (c *conv) investigation(f string, v *watchman.Investigation) *Investigation
 		Topics: []Topic{}, Findings: v.Findings, Notes: []Note{}}
 	w := statusWords[o.State]
 	o.StatusLabel, o.StatusTone, o.RunnerText = w[0], w[1], runnerWords[o.State]
+	if o.State == "dispatched" && o.PendingIcon == "circle" {
+		o.RunnerText = "Queued"
+	}
 	o.Head = Head{Observed: c.countInt(f+".head.observed", v.Head.Observed), Usual: c.countPtr(f+".head.usual", v.Head.Usual)}
 	o.Head.Text, o.Head.UsualText = headText(o.Head.Observed, o.Question == signInQuestion), headUsualText(o.Head.Usual)
 	o.Watchman = watchmanText(o.Head)
@@ -216,6 +219,7 @@ func (c *conv) containment(f string, v *watchman.ContainmentView) *Containment {
 	}
 	c.fixed(f+".approve_text", v.ApproveText, approveTexts)
 	o.ActionText, o.ApproveText, o.ProposedText = actionText(o.Action, c.s.Names), approveText(o.Action), proposedText(o.ProposedBy)
+	o.Title, o.Note = containTitle(o.State), containNote
 	// A revoke's reversal comes from Watchman's config, so the card shows
 	// the fixed line of the action's kind. A public frame read back must
 	// hold exactly that line.

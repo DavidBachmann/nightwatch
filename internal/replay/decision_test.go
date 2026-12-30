@@ -32,20 +32,20 @@ func decisionSite(t *testing.T, action string, approve bool) (Timeline, string) 
 			t.Fatal(err)
 		}
 		c := cl.Containment
-		c.Action, c.ApproveText, c.State, c.Title, c.Result = action, approveText(action), "proposed", "Review containment", ""
+		c.Action, c.ApproveText, c.State, c.Title, c.Result = action, approveText(action), "proposed", "Action to approve", ""
 		c.ApprovedAt, c.ExecutedAt, c.AppStatus, c.Steps = nil, nil, nil, nil
 		c.Effect = watchman.ContainmentEffect{State: "pending"}
 		return c
 	}
 	running := func() *watchman.ContainmentView {
 		c := proposed()
-		c.State, c.Title, c.ApprovedAt = "running", "Containment running", at(50)
+		c.State, c.Title, c.ApprovedAt = "running", "Action running", at(50)
 		c.Steps = []watchman.ContainmentStep{{Name: "approved", State: "done", At: at(50)}, {Name: "accepted", State: "active"}}
 		return c
 	}
 	done := func() *watchman.ContainmentView {
 		c := running()
-		c.State, c.Title, c.Result, c.ExecutedAt = "done", "Containment accepted", "accepted", at(51)
+		c.State, c.Title, c.Result, c.ExecutedAt = "done", "Action accepted", "accepted", at(51)
 		c.Effect = watchman.ContainmentEffect{State: "verified", Refused: 2, Since: at(51), At: at(58)}
 		c.Steps = []watchman.ContainmentStep{{Name: "approved", State: "done", At: at(50)}, {Name: "accepted", State: "done", At: at(51)},
 			{Name: "check", State: "done", At: at(58)}, {Name: "others", State: "done"}}

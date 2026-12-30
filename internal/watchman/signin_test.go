@@ -301,7 +301,7 @@ func TestSignInFailuresOpenOneCase(t *testing.T) {
 	}
 	if st := lc.Steps; st[0].Label != "Sign-in failures" ||
 		st[0].Text != "2,844 failed sign-ins in 01:20 to 01:21 UTC, usually 1. A case needs 500." || st[0].Short != "2,844, usual 1" || st[1].Until != nil ||
-		st[1].Text != "Not held. The page went to the notifier at once." {
+		st[1].Text != "Not held. The alert went to the notifier at once." {
 		t.Errorf("live steps = %+v", st[:2])
 	}
 	if inv := lc.Investigation; inv == nil || inv.Head.Text != "failed sign-ins in one minute" || inv.Head.Observed != 2844 ||

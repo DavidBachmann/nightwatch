@@ -233,7 +233,7 @@ watchman.FollowUpBranch.New	public
 watchman.FollowUpBranch.Position	public	
 watchman.FollowUpBranch.Result	public	ok
 watchman.FollowUpBranch.SessionRef	public	sess-0000000000000010
-watchman.FollowUpBranch.Text	public	used GET /v1/account and GET /v1/customers/export (new for the account, 847 distinct records).
+watchman.FollowUpBranch.Text	public	got 847 distinct records from GET /v1/customers/export, an operation its account had never used. It also used GET /v1/account.
 watchman.FollowUpStep.At	public	
 watchman.FollowUpStep.Branches	public	
 watchman.FollowUpStep.Heading	private	text; the replay uses the heading of the public batch

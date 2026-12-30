@@ -119,7 +119,7 @@ func TestLiveStepsFollowTheUnexplainedCase(t *testing.T) {
 			t.Errorf("%s step = %+v, want tone %s with a time", name, s, tone)
 		}
 	}
-	if pg := stepOf(v.Case, "page"); pg.Label != "Page accepted" {
+	if pg := stepOf(v.Case, "page"); pg.Label != "Alert accepted" {
 		t.Errorf("page step = %+v", pg)
 	}
 
@@ -189,7 +189,7 @@ func TestLiveStepsShowAnExplainedDrop(t *testing.T) {
 			t.Errorf("%s step = %+v, want tone %s", name, s, tone)
 		}
 	}
-	if pg := stepOf(v.Case, "page"); pg.Label != "Page not sent" || v.Case.Page.State != "not_sent" {
+	if pg := stepOf(v.Case, "page"); pg.Label != "Alert not sent" || v.Case.Page.State != "not_sent" {
 		t.Errorf("page step = %+v, page %+v", pg, v.Case.Page)
 	}
 	if r := stepOf(v.Case, "resolution"); !strings.HasPrefix(r.Text, "By watchman: Explained by the fixed rule") {

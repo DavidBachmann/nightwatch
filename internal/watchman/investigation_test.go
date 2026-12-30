@@ -110,7 +110,7 @@ func TestInvestigationStatesWhileTheJobRuns(t *testing.T) {
 	}{
 		{"queued", invRecord(cases.JobPending), nil, InvestigationDispatched, "Queued", "circle"},
 		{"claimed", invRecord(cases.JobPending, claimed(invAt.Add(time.Second))), nil, InvestigationDispatched,
-			"Dispatched at 21:32:01 UTC", "working"},
+			"Woken at 21:32:01 UTC", "working"},
 		{"first call", invRecord(cases.JobPending, claimed(invAt.Add(time.Second))), calls, InvestigationRunning,
 			"Working since 21:32:01 UTC", "working"},
 		{"next attempt", invRecord(cases.JobPending, claimed(invAt.Add(time.Second)),
@@ -279,7 +279,7 @@ func TestHoldViewsWaitForTheFirstCheck(t *testing.T) {
 			t.Errorf("rule = %+v, want checking without a deadline", r)
 		}
 		if s := holdStep(rec, d, ok); s.State != LiveStepActive || s.Until != nil || s.Short != "checking" || s.Text != checkingText ||
-			s.Label != "Page held" {
+			s.Label != "Alert held" {
 			t.Errorf("hold step = %+v, want it checking without a deadline", s)
 		}
 		if s := pageStep(rec, d, ok); s.State != LiveStepPending || s.Short != "held" ||

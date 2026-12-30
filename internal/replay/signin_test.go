@@ -52,7 +52,8 @@ func TestSignInStoryReachesThePublicFrame(t *testing.T) {
 		t.Errorf("by = %q, via = %q, want the fixed words without a model", s.By, s.Via)
 	}
 	b := s.Steps[0].Branches[0]
-	if b.Text != "used GET /v1/account and GET /v1/customers/export (new for the account, 847 distinct records)." ||
+	if b.Text != "got 847 distinct records from GET /v1/customers/export, an operation its account had never used. It also used "+
+		"GET /v1/account." ||
 		b.Earlier != "1 earlier session" || b.Account != "Account 1" || b.SessionRef != "Session 1" {
 		t.Errorf("branch = %+v", b)
 	}
@@ -206,7 +207,8 @@ func TestOperationsOutsideTheRouteListStayPrivate(t *testing.T) {
 		t.Fatal(err)
 	}
 	inv := l.Case.Investigation
-	if got := inv.Sessions.Steps[0].Branches[0].Text; got != "used another operation and another operation (new for the account, 847 distinct records)." {
+	if got := inv.Sessions.Steps[0].Branches[0].Text; got != "got 847 distinct records from another operation, an operation its "+
+		"account had never used. It also used another operation." {
 		t.Errorf("branch text = %q", got)
 	}
 	tb := inv.Tree.Branches[0]
@@ -277,11 +279,19 @@ func TestUseTextRebuildsTheWords(t *testing.T) {
 	for _, tt := range []struct{ in, result, want string }{
 		{"used GET /a.", "ok", "used GET /a."},
 		{"made no request.", "ok", "made no request."},
+		{"used GET /a and GET /x.", "ok", "used GET /a and another operation."},
+		{"got 1,234 distinct records from GET /b, an operation its account had never used. It also used GET /a and GET /x.", "ok",
+			"got 1,234 distinct records from GET /b, an operation its account had never used. It also used GET /a and another operation."},
+		{"got 2 rows, distinct count unknown from GET /a and no records from O7, operations its account had never used.", "ok",
+			"got 2 rows, distinct count unknown from GET /a and no records from another operation, operations its account had never used."},
+		{"got no rows from GET /a, an operation its account had never used.", "ok",
+			"got no rows from GET /a, an operation its account had never used."},
+		// An older capture holds the words that Watchman wrote before.
 		{"used GET /a, GET /x and GET /b (new for the account, 1,234 distinct records).", "ok",
-			"used GET /a, another operation and GET /b (new for the account, 1,234 distinct records)."},
+			"got 1,234 distinct records from GET /b, an operation its account had never used. It also used GET /a and another operation."},
 		{"used GET /a (new for the account, 2 rows, distinct count unknown) and O7.", "ok",
-			"used GET /a (new for the account, 2 rows, distinct count unknown) and another operation."},
-		{"used GET /b (new for the account, no records).", "ok", "used GET /b (new for the account, no records)."},
+			"got 2 rows, distinct count unknown from GET /a, an operation its account had never used. It also used another operation."},
+		{"used GET /b (new for the account, no records).", "ok", "got no records from GET /b, an operation its account had never used."},
 		{"zq anything zq", "missing", "No session records available."},
 		{"zq anything zq", "failed", "Session records: no usable answer."},
 	} {
@@ -290,7 +300,11 @@ func TestUseTextRebuildsTheWords(t *testing.T) {
 		}
 		c.err = nil
 	}
-	for _, in := range []string{"used .", "used GET /a", "used GET /a and .", "deleted GET /a."} {
+	for _, in := range []string{"used .", "used GET /a", "used GET /a and .", "deleted GET /a.", "got GET /a.",
+		"got 3 rows from GET /a.", "got 3 rows from , an operation its account had never used.",
+		"got 3 rows from GET /a, an operation its account had never used. It also used .",
+		"got 3 rows from GET /a, an operation its account had never used. It also used GET /b (new for the account, no rows).",
+		"got 3 rows from GET /a, an operation its account had never used. It also used GET /b"} {
 		if c.useText("f", in, "ok"); c.err == nil {
 			t.Errorf("useText(%q) passed", in)
 		}
