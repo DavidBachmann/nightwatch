@@ -272,8 +272,10 @@ func TestHoldViewsWaitForTheFirstCheck(t *testing.T) {
 			h.Label != "Watchman checks for job history" || h.Text != "in progress" || h.Icon() != "working" {
 			t.Errorf("hold = %+v, want checking without a deadline", h)
 		}
-		if r := investigationRule(rec); r == nil || r.State != RuleChecking || r.Until != nil || r.Icon() != "working" ||
-			r.Text != "Watchman checks whether job history is connected. Without it, the page goes out at once." {
+		// The hold row shows the work, so the rule line waits with a
+		// hollow circle and does not name the check again.
+		if r := investigationRule(rec); r == nil || r.State != RuleChecking || r.Until != nil || r.Icon() != "circle" ||
+			r.Text != "The page waits for this check. Without job history, it goes out at once." {
 			t.Errorf("rule = %+v, want checking without a deadline", r)
 		}
 		if s := holdStep(rec, d, ok); s.State != LiveStepActive || s.Until != nil || s.Short != "checking" || s.Text != checkingText ||

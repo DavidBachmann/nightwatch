@@ -67,8 +67,10 @@
   --leading-snug: 1.4;
   --leading-body: 1.5;
 
-  /* Layout: the shell, the page padding and the rhythm of sections. */
+  /* Layout: the shell, the page padding and the rhythm of sections.
+     --banner is the height of the shell banner, and 0 without one. */
   --topbar: 56px;
+  --banner: 0px;
   --sidebar: 260px;
   --aside: 360px;
   --pad: var(--space-12);
@@ -81,7 +83,7 @@
 *, *::before, *::after { box-sizing: border-box; }
 
 html {
-  scroll-padding-top: calc(var(--topbar) + var(--space-6));
+  scroll-padding-top: calc(var(--banner) + var(--topbar) + var(--space-6));
   background: var(--surface);
   color: var(--text);
   font: var(--type-base)/var(--leading-body) var(--font-sans);
@@ -158,18 +160,21 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
    sidebar, the page and an optional right column. The banner and the
    right column show only when a page set fills the shell-banner and
    shell-aside blocks of the layout, so the grid never changes for them.
-   The top bar and the sidebar stay in view while the page scrolls. */
+   The banner, the top bar and the sidebar stay in view while the page
+   scrolls. The banner keeps one line, so the sidebar below it can take
+   the rest of the window's height. */
 
+:root:has(body > .shell-banner) { --banner: var(--space-8); }
 .shell-banner {
-  flex: none; display: flex; align-items: center; justify-content: center; gap: var(--space-2);
-  min-height: var(--space-8); padding: var(--space-1) var(--pad);
+  position: sticky; top: 0; z-index: 3; flex: none; display: flex; align-items: center; justify-content: center; gap: var(--space-2);
+  height: var(--banner); padding: 0 var(--pad); overflow: hidden; white-space: nowrap;
   font-size: var(--type-sm); color: var(--surface); background: var(--text);
 }
 
 /* Top bar: cells separated by thin vertical rules. */
 
 .topbar {
-  position: sticky; top: 0; z-index: 3; flex: none;
+  position: sticky; top: var(--banner); z-index: 3; flex: none;
   display: flex; align-items: stretch; height: var(--topbar);
   background: var(--surface); border-bottom: 1px solid var(--rule);
 }
@@ -195,10 +200,12 @@ a:hover { text-decoration: underline; text-underline-offset: 3px; }
   flex: 1; display: grid; min-height: 0;
   grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: minmax(0, 1fr); grid-template-areas: "side main aside";
 }
-main { grid-area: main; min-width: 0; padding: var(--space-10) var(--pad) var(--space-16); }
+/* The page area is the container that page layouts query, so a page
+   follows its own width, with or without the right column. */
+main { grid-area: main; min-width: 0; padding: var(--space-10) var(--pad) var(--space-16); container: page / inline-size; }
 .shell-aside {
-  grid-area: aside; position: sticky; top: var(--topbar); align-self: start;
-  width: var(--aside); height: calc(100vh - var(--topbar)); max-height: 100%; overflow-y: auto;
+  grid-area: aside; position: sticky; top: calc(var(--banner) + var(--topbar)); align-self: start;
+  width: var(--aside); height: calc(100vh - var(--banner) - var(--topbar)); max-height: 100%; overflow-y: auto;
   background: var(--surface); border-left: 1px solid var(--rule);
 }
 main:focus { outline: none; }
@@ -218,6 +225,8 @@ input[type="password"] {
 }
 input[type="password"]:focus-visible { outline: 2px solid var(--link); outline-offset: 0; border-color: var(--link); }
 .form-message { display: flex; align-items: center; gap: var(--space-2); min-height: 22px; margin: var(--space-2) 0 var(--space-4); font-size: var(--type-md); color: var(--text); }
+/* The server writes the message, so an empty slot needs no room. */
+.form-message:empty { min-height: 0; margin: 0 0 var(--space-5); }
 .sign-in .button { width: 100%; }
 .fine { margin: var(--space-6) 0 0; padding-top: var(--space-4); border-top: 1px solid var(--rule); font-size: var(--type-sm); color: var(--text-muted); }
 
@@ -232,8 +241,8 @@ input[type="password"]:focus-visible { outline: 2px solid var(--link); outline-o
 /* Sidebar. */
 
 .sidebar {
-  grid-area: side; position: sticky; top: var(--topbar); align-self: start;
-  display: flex; flex-direction: column; width: var(--sidebar); height: calc(100vh - var(--topbar)); max-height: 100%; overflow-y: auto;
+  grid-area: side; position: sticky; top: calc(var(--banner) + var(--topbar)); align-self: start;
+  display: flex; flex-direction: column; width: var(--sidebar); height: calc(100vh - var(--banner) - var(--topbar)); max-height: 100%; overflow-y: auto;
   background: var(--surface-side); border-right: 1px solid var(--rule);
 }
 .side-title { display: flex; align-items: center; gap: var(--space-3); margin: 0; padding: var(--space-8) var(--space-6) var(--space-5); font-size: var(--type-lg); font-weight: 500; }
@@ -335,7 +344,6 @@ pre {
 
 /* Counts: Watchman's own numbers lead the case page. */
 
-.counts { margin-bottom: var(--space-2); }
 .count-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; border: 1px solid var(--rule); }
 .count { display: flex; flex-direction: column-reverse; justify-content: flex-end; padding: var(--space-5) var(--space-6); border-left: 1px solid var(--rule); }
 .count:first-child { border-left: 0; }
@@ -354,6 +362,7 @@ pre {
 .count.tone-healthy dt::before { border-radius: 50%; background: var(--healthy); }
 .count.tone-gap dt::before { background: var(--gap); transform: rotate(45deg) scale(0.85); }
 .count-source { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin: var(--space-3) 0 0; font-size: var(--type-md); color: var(--text-muted); }
+.count-source:empty { display: none; }
 .count-note { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--gap); }
 
 /* Report. */
@@ -361,7 +370,7 @@ pre {
 .byline { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-4); font-size: var(--type-md); color: var(--text-muted); }
 .summary { max-width: 80ch; font-size: var(--type-lg); line-height: var(--leading-body); }
 .observations { border-top: 1px solid var(--rule); }
-.observations li { display: flex; justify-content: space-between; gap: var(--space-6); padding: var(--space-3) 0; border-bottom: 1px solid var(--rule); }
+.observations li { padding: var(--space-3) 0; border-bottom: 1px solid var(--rule); }
 .gaps { border-top: 1px solid var(--rule); }
 .gaps li { display: flex; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--rule); }
 .gaps .icon { margin-top: var(--space-1); color: var(--gap); }
@@ -381,6 +390,7 @@ pre {
 .finding { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-6); padding: var(--space-3) 0; border-bottom: 1px solid var(--rule); }
 .finding:last-child { border-bottom: 0; }
 .finding-text { margin: 0; font-size: var(--type-lg); line-height: var(--leading-body); }
+.finding-text .ref, .observations .ref { font-size: var(--type-xs); }
 .finding-body { flex: 1; min-width: 0; }
 .finding-chosen { margin: var(--space-half) 0 var(--space-3); font-size: var(--type-md); color: var(--text-muted); }
 .story-findings[data-pending="true"] .finding-text { color: var(--text-muted); }
@@ -413,7 +423,7 @@ pre {
 .handoff-watchman { margin-top: var(--space-4); }
 .story-next { margin: 0; font-size: var(--type-lg); font-weight: 500; line-height: var(--leading-snug); }
 
-@media (max-width: 1100px) {
+@container page (max-width: 900px) {
   .story-body { grid-template-columns: minmax(0, 1fr); }
   .story-verdict { border-left: 0; border-top: 3px solid var(--tone); }
 }
@@ -475,13 +485,19 @@ th.proj { white-space: normal; }
 .event-line { margin: 0; }
 .event-time { margin: var(--space-half) 0 0; font-size: var(--type-sm); color: var(--text-muted); }
 
-/* Live page: it fills the window and never scrolls. */
+/* Live page: it fills the window and never scrolls. Its page area is a
+   size container, so the live layouts follow its height as well as its
+   width. --live-pad is the side padding of the page area, which the
+   window sets, and the head's rule reaches across it. */
 
 body.page-live { height: 100vh; overflow: hidden; }
 .page-live .frame { min-height: 0; }
-.page-live main { display: flex; flex-direction: column; min-height: 0; padding: var(--space-6) var(--space-8) var(--space-5); }
+.page-live main {
+  --live-pad: var(--space-8);
+  display: flex; flex-direction: column; min-height: 0; padding: var(--space-6) var(--live-pad) var(--space-5); container-type: size;
+}
 .live { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.live-head { margin: 0 calc(-1 * var(--space-8)) var(--space-5); padding: 0 var(--space-8) var(--space-5); }
+.live-head { margin: 0 calc(-1 * var(--live-pad)) var(--space-5); padding: 0 var(--live-pad) var(--space-5); }
 .live-head h1 { font-size: var(--type-4xl); }
 .updated-item .updated { color: var(--text); }
 .stale .updated-item .updated { color: var(--gap); font-weight: 600; }
@@ -549,8 +565,11 @@ body.page-live { height: 100vh; overflow: hidden; }
 .live-foot { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-6); flex: none; font-size: var(--type-sm); color: var(--text-muted); }
 .has-case #baseline, #now:empty { display: none; }
 
-/* Narrow windows: the sidebar keeps only its icons, and the live view
-   stacks its cards. live.js reads the same width for its query order. */
+/* Narrow windows: the sidebar keeps only its icons, and the right column
+   moves below the page. The shell follows the window. Each page follows
+   the width of the page area instead, with a container query, so the
+   right column never makes a page overlap it: below 900 px a page takes
+   its narrow layout, and below 620 px its smallest one. */
 
 @media (max-width: 1100px) {
   :root { --sidebar: 64px; --pad: var(--space-8); }
@@ -561,29 +580,44 @@ body.page-live { height: 100vh; overflow: hidden; }
   .side-group, .side-foot { display: none; }
   .side-nav a { justify-content: center; margin: 0 var(--space-2); padding: 0; }
   .tb-clock-label { display: none; }
-  .count { padding: var(--space-4) var(--space-5); }
-  .count dd { font-size: var(--type-4xl); }
-  #count-coverage dd { font-size: var(--type-2xl); }
-  .facts { grid-template-columns: 160px minmax(0, 1fr); }
-  /* The right column moves below the page. */
   .frame { grid-template-columns: auto minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; grid-template-areas: "side main" "side aside"; }
   .shell-aside { position: static; width: auto; height: auto; border-left: 0; border-top: 1px solid var(--rule); }
 }
 
 @media (max-width: 720px) {
   :root { --pad: var(--space-5); }
+  .tb-install, .tb-crumbs { display: none; }
+  .tb-clock { margin-left: auto; }
+}
+
+@container page (max-width: 900px) {
+  .count { padding: var(--space-4) var(--space-5); }
+  .count dd { font-size: var(--type-4xl); }
+  #count-coverage dd { font-size: var(--type-2xl); }
+  .facts { grid-template-columns: 160px minmax(0, 1fr); }
+}
+
+@container page (max-width: 620px) {
   .count-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .count:nth-child(3) { border-left: 0; }
   .count:nth-child(n+3) { border-top: 1px solid var(--rule); }
   .facts { grid-template-columns: minmax(0, 1fr); }
   .fact dt { padding-bottom: 0; border-bottom: 0; }
-  .tb-install, .tb-crumbs { display: none; }
-  .tb-clock { margin-left: auto; }
 }
 
 @media (max-height: 640px) {
-  .page-live main { padding: var(--space-4) var(--space-6) var(--space-3); }
-  .live-head { margin: 0 calc(-1 * var(--space-6)) var(--space-3); padding: 0 var(--space-6) var(--space-3); }
+  .page-live main { --live-pad: var(--space-6); padding: var(--space-4) var(--live-pad) var(--space-3); }
+}
+
+@media (max-height: 400px) {
+  :root { --topbar: 40px; }
+  .page-live main { --live-pad: var(--space-4); padding: var(--space-2) var(--live-pad) var(--space-1); }
+}
+
+/* Short page areas, such as a quarter of a 1080p screen. */
+
+@container page (max-height: 540px) {
+  .live-head { margin-bottom: var(--space-3); padding-bottom: var(--space-3); }
   .live-head .type-label { display: none; }
   .live-head h1 { font-size: var(--type-2xl); }
   .live-head .meta { margin-top: var(--space-2); }
@@ -599,10 +633,8 @@ body.page-live { height: 100vh; overflow: hidden; }
   .count-text #usual { display: none; }
 }
 
-@media (max-height: 400px) {
-  :root { --topbar: 40px; }
-  .page-live main { padding: var(--space-2) var(--space-4) var(--space-1); }
-  .live-head { margin: 0 calc(-1 * var(--space-4)) var(--space-1); padding: 0 var(--space-4) var(--space-1); }
+@container page (max-height: 350px) {
+  .live-head { margin-bottom: var(--space-1); padding-bottom: var(--space-1); }
   .live-head .page-head-main { display: flex; align-items: center; gap: var(--space-4); width: 100%; }
   .live-head h1 { font-size: var(--type-lg); }
   .live-head .meta { margin: 0 0 0 auto; }
@@ -683,23 +715,39 @@ body.page-live { height: 100vh; overflow: hidden; }
 .empty-state .empty { margin: 0; }
 .empty-title { margin: 0 0 var(--space-1); font-weight: 500; }
 
-@media (max-width: 1100px) {
+@container page (max-width: 900px) {
   .coverage-grid .count dd { font-size: var(--type-3xl); }
 }
 
-@media (max-width: 720px) {
+/* A narrow case page gives the title the whole width, so the title and
+   its pill keep one line, and the actions follow the metadata in a row
+   of their own, with the update status at its end. */
+@container page (max-width: 900px) {
+  .case-head { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "meta" "side"; }
+  .case-head > .page-side { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-top: var(--space-5); }
+  .case-head .resolve-form { left: 0; right: auto; }
+}
+
+@container page (max-width: 620px) {
   .resolve-form { position: fixed; top: auto; bottom: 0; left: 0; right: 0; width: auto; }
   .page-head { flex-wrap: wrap; }
   .page-side { align-items: flex-start; }
-  .case-head { grid-template-columns: minmax(0, 1fr); grid-template-areas: "main" "meta" "side"; row-gap: var(--space-4); }
+  .case-head > .page-side { flex-direction: column; align-items: flex-start; }
+  .case-head .resolve-form { right: 0; }
 }
 
 /* Live: case timeline. Every step keeps its row and its height, so a
    step that happens fills in its place and nothing moves. The icon and
-   the label change with the state; the color follows the tone. */
+   the label change with the state; the color follows the tone. A card
+   too short for every step shows the steps that fit whole: a step that
+   would cross the bottom edge wraps to a second column, which the
+   overflow hides. */
 
-.steps { flex: 1; min-height: 0; overflow: hidden; padding: var(--space-2) 0; }
-.step { --step-icon: 20px; position: relative; display: flex; gap: var(--space-3); padding: var(--space-1) var(--space-5); }
+.steps {
+  flex: 1; display: flex; flex-flow: column wrap; align-content: flex-start; column-gap: var(--space-16);
+  min-height: 0; overflow: hidden; padding: var(--space-2) 0;
+}
+.step { --step-icon: 20px; position: relative; display: flex; flex: none; width: 100%; gap: var(--space-3); padding: var(--space-1) var(--space-5); }
 .step::before {
   content: ""; position: absolute; left: calc(var(--space-5) + var(--step-icon) / 2 - 1px); top: calc(var(--space-2) + var(--step-icon));
   bottom: calc(-1 * var(--space-half)); border-left: 1px solid var(--rule);
@@ -739,15 +787,15 @@ body.page-live { height: 100vh; overflow: hidden; }
 }
 .chip-none { font-size: var(--type-sm); line-height: 17px; color: var(--text-muted); }
 
-@media (max-height: 820px) and (min-height: 641px) and (min-width: 1101px) {
+@container page (max-height: 720px) and (min-height: 541px) and (min-width: 901px) {
   .step-text { -webkit-line-clamp: 1; height: 17px; }
   .chips { height: 17px; }
 }
 
-/* Narrow or short windows: the timeline turns into one row of steps
+/* Narrow or short page areas: the timeline turns into one row of steps
    below the chart, each with its label and a few words. */
 
-@media (max-width: 1100px), (max-height: 640px) {
+@container page (max-width: 900px) or (max-height: 540px) {
   .live-grid { display: flex; flex-direction: column; gap: var(--space-3); }
   .chart-card { flex: 1; }
   .side-card { flex: none; }
@@ -766,7 +814,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   }
 }
 
-@media (max-height: 400px) {
+@container page (max-height: 350px) {
   .live-grid { gap: var(--space-1); }
   .step { gap: var(--space-half); padding: var(--space-1) var(--space-2); }
   .step::before { top: calc(var(--space-1) + var(--step-icon) / 2); left: calc(var(--space-2) + var(--step-icon) + var(--space-1)); }
@@ -776,9 +824,14 @@ body.page-live { height: 100vh; overflow: hidden; }
    the followed credential. */
 
 .health { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--rule); }
-.health-card { min-width: 0; padding: var(--space-5) var(--space-6) var(--space-5); border-left: 1px solid var(--rule); }
+.health-card { min-width: 0; padding: var(--space-5) var(--space-6) var(--space-5); border-left: 1px solid var(--rule); container: health / inline-size; }
 .health-card:first-child { border-left: 0; }
 .health-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-3); }
+/* A narrow card sets its pill below its label, so the two never touch.
+   The cards of a row share one width, so they all change together. */
+@container health (max-width: 260px) {
+  .health-head { flex-direction: column; align-items: flex-start; gap: var(--space-2); }
+}
 .health-title {
   display: flex; align-items: center; gap: var(--space-2); min-width: 0;
   font-family: var(--font-data); font-size: var(--type-xs); font-weight: 400; letter-spacing: 0.1em; text-transform: uppercase; color: var(--text-muted);
@@ -810,7 +863,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 .followed-foot { margin: var(--space-3) 0 0; padding-top: var(--space-3); border-top: 1px solid var(--rule); font-size: var(--type-sm); color: var(--text-muted); }
 .followed-setup { margin: var(--space-2) 0 0; font-size: var(--type-md); color: var(--text-muted); }
 
-@media (max-width: 1100px) {
+@container page (max-width: 900px) {
   .health { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .health-card:nth-child(3) { border-left: 0; }
   .health-card:nth-child(n+3) { border-top: 1px solid var(--rule); }
@@ -841,27 +894,48 @@ body.page-live { height: 100vh; overflow: hidden; }
 /* The investigator's column on the left; the state, the handoff and the
    findings on the right. */
 .inv-body { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: auto 1fr; min-height: 0; }
-.inv-main { grid-column: 1; grid-row: 1 / span 2; min-width: 0; padding: var(--space-1) var(--space-6) var(--space-4); border-right: 1px solid var(--rule); }
+.inv-main {
+  grid-column: 1; grid-row: 1 / span 2; min-width: 0; padding: var(--space-1) var(--space-6) var(--space-4); border-right: 1px solid var(--rule);
+  container: inv-main / inline-size;
+}
 .inv-pending, .handoff { grid-column: 2; grid-row: 1; }
 .inv-topics { grid-column: 2; grid-row: 2; }
 
-.inv-row { display: flex; align-items: center; gap: var(--space-3); min-height: 42px; padding: var(--space-1) 0; border-bottom: 1px solid var(--rule); }
+/* A row of the list: the icon, the label and its value, in one size. The
+   value of a held page is its countdown. */
+.inv-row { display: flex; align-items: center; gap: var(--space-3); min-height: 42px; padding: var(--space-1) 0; font-size: var(--type-base); border-bottom: 1px solid var(--rule); }
 .inv-icon { display: flex; flex: none; color: var(--text-muted); }
 .inv-icon .icon { width: 18px; height: 18px; }
 .inv-icon .spin { --spin: 14px; }
-.inv-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-base); }
+.inv-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .inv-sprite { color: var(--text-muted); white-space: nowrap; }
-.inv-value { flex: none; font-size: var(--type-base); white-space: nowrap; text-align: right; }
+.inv-value { flex: none; white-space: nowrap; text-align: right; }
 #inv-hold[data-hold="held"] .inv-icon { color: var(--text); }
-#inv-hold[data-hold="held"] .inv-value, #inv-hold[data-hold="checking"] .inv-value { font-size: var(--type-3xl); font-weight: 500; letter-spacing: -0.01em; }
+#inv-hold[data-hold="held"] .inv-value { font-weight: 600; }
 #inv-hold[data-hold="checking"] .inv-value { color: var(--text-muted); }
 #inv-hold[data-hold="none"] { display: none; }
 .inv-row[data-tone="healthy"] .inv-icon { color: var(--healthy); }
 .inv-row[data-tone="healthy"] .inv-label { color: var(--healthy-text); }
 .inv-row[data-tone="unexplained"] .inv-icon { color: var(--unexplained); }
 .inv-row[data-tone="explained"] .inv-icon { color: var(--explained); }
-.inv-source { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-3) 0 0; font-size: var(--type-md); color: var(--gap); }
-.inv-rule { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-3) 0 0; font-size: var(--type-md); color: var(--text-muted); }
+
+/* A narrow column puts each value below its label, so neither is cut
+   short. The icon stays level with the label. */
+@container inv-main (max-width: 700px) {
+  .inv-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 0 var(--space-3); padding: var(--space-2) 0; }
+  .inv-label { white-space: normal; }
+  .inv-value { grid-column: 2; text-align: left; color: var(--text-muted); }
+  #inv-hold[data-hold="held"] .inv-value { color: var(--text); }
+}
+
+/* Lines with an icon: the icon sits level with the first line, so a line
+   that wraps keeps it at its start. An icon box one line high centers
+   the drawing on that line. */
+.inv-source, .inv-rule, .inv-pending, .handoff-line { align-items: flex-start; }
+.inv-source > .icon, .inv-rule > .icon, .inv-pending > .icon, .handoff-line > .icon { height: 1lh; }
+.inv-rule > .spin, .inv-pending > .spin { margin-top: var(--space-1); }
+.inv-source { display: flex; gap: var(--space-2); margin: var(--space-3) 0 0; font-size: var(--type-md); color: var(--gap); }
+.inv-rule { display: flex; gap: var(--space-2); margin: var(--space-3) 0 0; font-size: var(--type-md); color: var(--text-muted); }
 .inv-rule .icon { flex: none; }
 .inv-rule[data-rule="dropped"] .icon, .inv-rule[data-rule="detection"] .icon { color: var(--explained); }
 
@@ -880,7 +954,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 .inv-batch[data-kind="turn"]:not([data-turn="1"]) .inv-batch-title { color: var(--text); }
 .inv-batch[data-earlier] { opacity: 0.6; }
 .inv-batch-at { flex: none; font-size: var(--type-xs); color: var(--text-muted); }
-.inv-call { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; column-gap: var(--space-3); align-items: start; padding: var(--space-2) 0 var(--space-1); }
+.inv-call { display: grid; grid-template-columns: 18px minmax(0, 1fr); column-gap: var(--space-3); align-items: start; padding: var(--space-2) 0 var(--space-1); }
 .inv-call-icon { display: flex; padding-top: var(--space-half); color: var(--text); }
 .inv-call-icon .icon { width: 16px; height: 16px; }
 .inv-call[data-result="partial"] .inv-call-icon, .inv-call[data-result="missing"] .inv-call-icon,
@@ -894,7 +968,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   display: inline-block; margin-left: var(--space-2); padding: 0 var(--space-2); font-size: var(--type-xs); font-weight: 500; line-height: 18px;
   border: 1px solid var(--text); border-radius: 2px; vertical-align: 1px; white-space: nowrap;
 }
-.inv-call .ref { font-size: var(--type-xs); line-height: 21px; }
+.inv-call-q .ref { font-size: var(--type-xs); font-weight: 400; white-space: nowrap; }
 
 /* Sign-in choice: each listed session is one mark, in start order. A
    followed mark is filled, and one whose session used an operation new
@@ -905,14 +979,14 @@ body.page-live { height: 100vh; overflow: hidden; }
 .ss-counts { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-4); margin: var(--space-2) 0; font-size: var(--type-base); }
 .ss-started { font-weight: 500; }
 .ss-limit { font-size: var(--type-md); color: var(--text-muted); }
-.ss-counts .ref { margin-left: auto; font-size: var(--type-xs); }
+.ss-counts .ref { font-size: var(--type-xs); }
 .ss-marks { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .ss-mark { width: 14px; height: 14px; background: var(--surface); border: 1.5px solid var(--rule-strong); border-radius: 50%; }
 .ss-mark[data-followed="true"] { background: var(--text); border-color: var(--text); }
 .ss-mark[data-new="true"] { background: var(--unexplained); border-color: var(--unexplained); }
 .ss-unlisted { margin: var(--space-2) 0 0; font-size: var(--type-sm); color: var(--text-muted); }
 .ss-chosen { margin: var(--space-2) 0 var(--space-half); font-size: var(--type-md); line-height: var(--leading-snug); color: var(--text-muted); }
-.ss-branch { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; column-gap: var(--space-3); align-items: start; padding: var(--space-2) 0 var(--space-1); }
+.ss-branch { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: var(--space-3); align-items: start; padding: var(--space-2) 0 var(--space-1); }
 .ss-pos {
   display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; margin-top: 1px;
   font-family: var(--font-data); font-size: var(--type-xs); color: var(--surface); background: var(--text); border-radius: 50%;
@@ -924,7 +998,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 .ss-branch-head .inv-chosen { margin-left: 0; }
 .ss-earlier { font-size: var(--type-sm); color: var(--text-muted); }
 .ss-branch-text { margin: 1px 0 0; font-size: var(--type-md); line-height: var(--leading-snug); color: var(--text-muted); }
-.ss-branch .ref { font-size: var(--type-xs); line-height: 21px; }
+.ss-branch-head .ref { font-size: var(--type-xs); }
 .ss-by { display: flex; align-items: flex-start; gap: var(--space-2); margin: var(--space-2) 0 0; font-size: var(--type-sm); line-height: var(--leading-snug); color: var(--text-muted); }
 .ss-by .icon { flex: none; width: 14px; height: 14px; margin-top: var(--space-half); }
 
@@ -938,7 +1012,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 .tree-branch:last-child::before { bottom: auto; height: calc(var(--space-5) - 1px); }
 .tree-branch::after { content: ""; position: absolute; left: var(--space-2); top: calc(var(--space-5) - 1px); width: 10px; border-top: 1.5px solid var(--rule-strong); }
 .tree-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-half) var(--space-3); margin: 0; font-size: var(--type-base); }
-.tree-head .ref { margin-left: auto; font-size: var(--type-xs); }
+.tree-head .ref { font-size: var(--type-xs); }
 .tree-earlier { font-size: var(--type-sm); color: var(--text-muted); }
 .tree-review { font-size: var(--type-sm); font-weight: 500; color: var(--unexplained-text); }
 .tree-did { margin: var(--space-half) 0 0; font-size: var(--type-md); color: var(--text-muted); }
@@ -955,7 +1029,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 /* The state row: what the investigator does now. No timer: only the
    page's deadline counts down. */
 .inv-pending {
-  display: flex; align-items: center; gap: var(--space-3); align-self: start; margin: 0; padding: var(--space-3) var(--space-6);
+  display: flex; align-items: flex-start; gap: var(--space-3); align-self: start; margin: 0; padding: var(--space-3) var(--space-6);
   font-size: var(--type-md); color: var(--text-muted); background: var(--surface-side); border-bottom: 1px solid var(--rule);
 }
 [data-awaiting="assessment"] .inv-pending { color: var(--text); }
@@ -1002,12 +1076,10 @@ body.page-live { height: 100vh; overflow: hidden; }
 }
 .hyp-status[data-tone="gap"] { color: var(--gap); background: var(--gap-tint); }
 .hyp-text { flex: 1; min-width: 0; }
-.hyp + .hyp .hyp-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.hyp .cites { flex: none; }
 .hyp .cites .ref { font-size: var(--type-xs); }
 .handoff-unknown-text { margin: 0; font-size: var(--type-base); }
 .handoff-words { margin: var(--space-2) 0 0; font-size: var(--type-xs); color: var(--text-muted); }
-.handoff-line { display: flex; align-items: center; gap: var(--space-2); margin: var(--space-3) 0 0; font-size: var(--type-base); }
+.handoff-line { display: flex; align-items: flex-start; gap: var(--space-2); margin: var(--space-3) 0 0; font-size: var(--type-base); }
 .handoff-line + .handoff-line { margin-top: var(--space-1); }
 .handoff-line .icon { flex: none; color: var(--text-muted); }
 .handoff-line[data-tone="healthy"] .icon { color: var(--healthy); }
@@ -1046,7 +1118,71 @@ body.page-live { height: 100vh; overflow: hidden; }
 .inv.card > .inv-body { flex: 1; min-height: 0; overflow: hidden; }
 #investigation:has(.handoff) #inv-hold:not([data-hold="held"]) { display: none; }
 
-@media (max-width: 1100px) {
+/* The region on the live view has a fixed height. Each of its columns
+   shows the items that fit whole: an item that would cross the bottom
+   edge wraps to a second column, which the overflow hides. So no line is
+   cut in half, and the case page keeps the whole record. The lists inside
+   a column give their items to the column, which then counts each row,
+   heading and call on its own. */
+
+.page-live #investigation :is(.inv-main, .inv-topics, .handoff) {
+  display: flex; flex-flow: column wrap; align-content: flex-start; column-gap: var(--space-16); min-height: 0; overflow: hidden;
+}
+.page-live :where(.inv-rows, .inv-calls, .inv-batches, .inv-batch, .inv-batch-calls, .inv-sessions, .ss-step, .ss-branches,
+  .topics, .tree, .handoff-hyps, .handoff-hyps > ol) { display: contents; }
+.page-live #investigation :is(.inv-main, .inv-topics, .handoff, .inv-rows, .inv-batch-calls, .ss-step, .ss-branches, .topics, .tree,
+  .handoff-hyps, .handoff-hyps > ol) > * { flex: none; width: 100%; }
+.page-live #investigation .inv-batch-head { margin-top: var(--space-4); }
+.page-live #investigation .inv-batch[data-earlier] :is(.inv-batch-head, .inv-call) { opacity: 0.6; }
+.page-live #investigation .topics > .topic:first-child { border-top: 1px solid var(--rule); }
+.page-live #investigation .handoff-hyps > .handoff-label { margin-top: var(--space-4); }
+/* A heading keeps its first item: the heading's bottom margin needs
+   --keep, the room of a typical first item, and that item takes the room
+   back with a negative top margin. So a heading without room for an item
+   below it wraps away with its items, and no heading stays alone at the
+   edge. */
+.page-live #investigation { --keep: calc(2 * var(--space-12)); }
+.page-live #investigation :is(.inv-sub, .inv-batch-head, .handoff-hyps > .handoff-label) { margin-bottom: var(--keep); }
+.page-live #investigation :is(.inv-batch-head + .inv-batch-calls > :first-child, .inv-batch-head + .ss-branches > :first-child,
+  .handoff-label + ol > :first-child) { margin-top: calc(var(--space-half) - var(--keep)); }
+.page-live #investigation :is(.inv-batch-head + .ss-counts, .inv-batch-head + .ss-chosen, .inv-sub + .topics > :first-child,
+  .inv-sub + .tree-title, .inv-sub + .inv-none) { margin-top: calc(var(--space-2) - var(--keep)); }
+/* The lines that say what Watchman checked and where the page went come
+   before the explanations, so a short column keeps them. */
+.page-live #investigation .handoff > :is(#handoff-differs, #handoff-checked, #handoff-page) { order: 1; }
+.page-live #investigation .handoff > :is(.handoff-unknown, .handoff-words),
+.page-live #investigation .handoff-hyps > .handoff-label, .page-live #investigation .handoff-hyps > ol > .hyp { order: 2; }
+
+/* Below the full stage, an earlier turn keeps its questions, and only the
+   current turn shows its findings. */
+@container page not ((min-width: 1400px) and (min-height: 760px)) {
+  .page-live .inv-batch:not(:last-child) .inv-call-finding { display: none; }
+}
+
+/* A laptop window: the head takes one row, and each step of the timeline
+   keeps one line of text, so all seven steps fit. An earlier turn keeps
+   only its heading line, so the current turn shows whole. Once a report
+   shows, the findings take the place of the calls, below the
+   investigator's rows, and the handoff takes the whole right column. */
+@container page (min-width: 901px) and (min-height: 541px) and (not ((min-width: 1400px) and (min-height: 760px))) {
+  .page-live .inv-batch:not(:last-child) .inv-call { display: none; }
+  .page-live #investigation .inv-batch:not(:last-child) .inv-batch-head { margin: var(--space-2) 0 0; border-bottom-color: transparent; }
+  .page-live .inv-batch:not(:last-child) .inv-batch-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .has-investigation .live-head { display: flex; margin-bottom: var(--space-4); padding-bottom: var(--space-4); }
+  .has-investigation .live-head .page-head-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-6); width: 100%; }
+  .has-investigation .live-head .type-label { display: none; }
+  .has-investigation .live-head .meta { margin: 0 0 0 auto; }
+  .has-investigation .live-grid { grid-template-rows: 200px minmax(0, 1fr); }
+  .has-investigation .steps { padding: var(--space-1) 0; }
+  .has-investigation .step-text { -webkit-line-clamp: 1; height: 17px; }
+  .has-investigation .chips { height: 17px; }
+  .page-live #investigation:has(.handoff) :is(.inv-calls, .inv-sessions) { display: none; }
+  .page-live #investigation:has(.handoff) .inv-main { grid-row: 1; }
+  .page-live #investigation:has(.handoff) .inv-topics { grid-column: 1; grid-row: 2; border-right: 1px solid var(--rule); }
+  .page-live #investigation .handoff { grid-row: 1 / span 2; }
+}
+
+@container page (max-width: 900px) {
   .has-investigation .live-grid { display: flex; }
   .has-investigation #investigation { flex: 1; min-height: 0; }
   .has-investigation .chart-card, .has-investigation .band, .has-investigation .live-foot { display: none; }
@@ -1058,7 +1194,6 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .inv-state { flex-direction: row; align-items: center; gap: var(--space-4); }
   .page-live .inv-usual { display: none; }
   .inv-chosen { margin-left: var(--space-1); padding: 0 var(--space-1); font-size: var(--type-xs); line-height: 16px; }
-  #inv-hold[data-hold="held"] .inv-value, #inv-hold[data-hold="checking"] .inv-value { font-size: var(--type-xl); }
   .page-live #investigation:has(.handoff) .inv-topics { display: none; }
   .topic { grid-template-columns: minmax(0, 1fr); }
   .page-live .inv-head { padding: var(--space-3) var(--space-5) var(--space-2); }
@@ -1069,10 +1204,10 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .inv-notes { padding: var(--space-2) var(--space-5); }
 }
 
-/* Short windows: the region keeps the current turn, the findings in one
-   line each, and the handoff's assessment, count and recommendation. */
+/* Short page areas: the region keeps the current turn, the findings in
+   one line each, and the handoff's assessment, count and recommendation. */
 
-@media (max-height: 640px) {
+@container page (max-height: 540px) {
   .has-investigation .band, .has-investigation .chart-card, .has-investigation .side-card, .has-investigation .live-foot { display: none; }
   .has-investigation .live-head h1 { font-size: var(--type-2xl); }
   .has-investigation .live-head .page-head-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-5); width: 100%; }
@@ -1084,9 +1219,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .inv-state { flex-direction: row; align-items: center; gap: var(--space-3); }
   .page-live .inv-usual { display: none; }
   .page-live .inv-main { padding: 0 var(--space-4) var(--space-1); }
-  .page-live .inv-row { min-height: 30px; padding: var(--space-half) 0; }
-  .page-live .inv-label, .page-live .inv-value { font-size: var(--type-md); }
-  .page-live #inv-hold[data-hold="held"] .inv-value, .page-live #inv-hold[data-hold="checking"] .inv-value { font-size: var(--type-lg); }
+  .page-live .inv-row { min-height: 30px; padding: var(--space-half) 0; font-size: var(--type-md); }
   .page-live .inv-calls { padding-top: var(--space-1); }
   .page-live .inv-batch:not(:last-child) { display: none; }
   .page-live .inv-call { padding: var(--space-half) 0 var(--space-half); }
@@ -1129,22 +1262,31 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .tree:has([data-review="true"]) .tree-branch[data-review="false"],
   .page-live .inv-body:has(.inv-tree) .handoff-sentence, .page-live .inv-tree .inv-sub,
   .page-live .inv-body:has(.inv-tree) #inv-runner, .page-live .inv-body:has(.inv-tree) #handoff-page { display: none; }
+  /* The tree's label is hidden here, so its title keeps no room for it. */
+  .page-live #investigation .inv-tree > .inv-sub + .tree-title { margin-top: 0; }
   .page-live .tree-beats { flex-direction: row; flex-wrap: wrap; gap: 0 var(--space-3); }
   .page-live .tree-branch::before, .page-live .tree-branch::after { left: var(--space-1); }
   .page-live .tree-branch::after { top: var(--space-3); }
   .page-live #investigation:has(.handoff) .inv-main { grid-row: 1; }
   .page-live #investigation .handoff { grid-row: 1 / span 2; }
-  .page-live #investigation:has(.handoff) .inv-topics { display: block; grid-column: 1; grid-row: 2; border-right: 1px solid var(--rule); }
+  .page-live #investigation:has(.handoff) .inv-topics { display: flex; grid-column: 1; grid-row: 2; border-right: 1px solid var(--rule); }
 }
 
 /* Full stage: a wide, tall window gives an active investigation the
    space of the sidebar, the band, the chart and the case timeline. Its
    three columns are the investigator's checks, the findings, and the
-   state row or the handoff. The page's deadline stays in the region. */
+   state row or the handoff. The page's deadline stays in the region. The
+   window decides the shell's part: the padding, and the sidebar that an
+   investigation hides. The page area decides the rest. */
 
 @media (min-width: 1600px) and (min-height: 860px) {
-  .page-live main { padding: var(--space-8) var(--space-12) var(--space-6); }
-  .live-head { margin: 0 calc(-1 * var(--space-12)) var(--space-6); padding: 0 var(--space-12) var(--space-6); }
+  .page-live main { --live-pad: var(--space-12); padding: var(--space-8) var(--live-pad) var(--space-6); }
+  .page-live.has-investigation .sidebar { display: none; }
+  .page-live.has-investigation main { --live-pad: var(--space-10); padding: var(--space-4) var(--live-pad) var(--space-5); }
+}
+
+@container page (min-width: 1400px) and (min-height: 760px) {
+  .live-head { margin-bottom: var(--space-6); padding-bottom: var(--space-6); }
   .live-head h1 { font-size: var(--type-5xl); }
   .live-head .meta { font-size: var(--type-lg); }
   .page-live .pill { height: 32px; padding: 0 var(--space-4); font-size: var(--type-xl); }
@@ -1160,10 +1302,8 @@ body.page-live { height: 100vh; overflow: hidden; }
   .step-text { height: 40px; font-size: var(--type-base); line-height: 20px; }
   .live-foot { font-size: var(--type-base); }
 
-  .page-live.has-investigation .sidebar, .has-investigation .band, .has-investigation .chart-card,
-  .has-investigation .side-card, .has-investigation .live-foot { display: none; }
-  .page-live.has-investigation main { padding: var(--space-4) var(--space-10) var(--space-5); }
-  .has-investigation .live-head { display: flex; margin: 0 calc(-1 * var(--space-10)) var(--space-4); padding: 0 var(--space-10) var(--space-4); }
+  .has-investigation .band, .has-investigation .chart-card, .has-investigation .side-card, .has-investigation .live-foot { display: none; }
+  .has-investigation .live-head { display: flex; margin-bottom: var(--space-4); padding-bottom: var(--space-4); }
   .has-investigation .live-head .page-head-main { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-8); width: 100%; }
   .has-investigation .live-head .type-label { display: none; }
   .has-investigation .live-head h1 { font-size: var(--type-4xl); }
@@ -1184,23 +1324,22 @@ body.page-live { height: 100vh; overflow: hidden; }
   /* An access case has no findings by topic, so it keeps two columns. */
   .page-live .inv-body:not(:has(.inv-topics)) { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
   .page-live .inv-body:not(:has(.inv-topics)) > .inv-pending, .page-live .inv-body:not(:has(.inv-topics)) > .handoff { grid-column: 2; }
-  .page-live .inv-row { min-height: 44px; gap: var(--space-4); }
+  .page-live .inv-row { min-height: 44px; gap: var(--space-4); font-size: var(--type-xl); }
   .page-live .inv-icon .icon { width: 22px; height: 22px; }
-  .page-live .inv-label, .page-live .inv-value { font-size: var(--type-xl); }
-  .page-live #inv-hold[data-hold="held"] .inv-value, .page-live #inv-hold[data-hold="checking"] .inv-value { font-size: var(--type-4xl); }
   .page-live .inv-source { font-size: var(--type-xl); }
+  .page-live .inv-rule { font-size: var(--type-lg); }
   .page-live .inv-calls { padding-top: var(--space-3); }
   .page-live .inv-sub, .page-live .handoff-label, .page-live .inv-batch-title { font-size: var(--type-md); }
   .page-live .inv-batch-at { font-size: var(--type-md); }
   .page-live .inv-batches { gap: var(--space-3); }
-  .page-live .inv-call { grid-template-columns: 20px minmax(0, 1fr) auto; column-gap: var(--space-3); padding: var(--space-1) 0 var(--space-half); }
+  .page-live .inv-call { grid-template-columns: 20px minmax(0, 1fr); column-gap: var(--space-3); padding: var(--space-1) 0 var(--space-half); }
   .page-live .inv-call-icon .icon { width: 20px; height: 20px; }
   .page-live .inv-call-q { font-size: var(--type-xl); }
   .page-live .inv-call-finding { margin-top: 1px; font-size: var(--type-lg); }
   .page-live .inv-chosen { font-size: var(--type-md); line-height: 22px; }
-  .page-live .inv-call .ref { font-size: var(--type-base); line-height: 25px; }
+  .page-live .inv-call-q .ref { font-size: var(--type-base); }
   .page-live .inv-pending { gap: var(--space-4); padding: var(--space-5) var(--space-8); font-size: var(--type-xl); }
-  .page-live .inv-pending .icon { width: 22px; height: 22px; }
+  .page-live .inv-pending .icon { width: 22px; }
   .page-live .inv-pending .spin, .page-live .inv-icon .spin { --spin: 18px; }
   .page-live .topic { grid-template-columns: minmax(0, 11.5em) minmax(0, 1fr); gap: var(--space-half) var(--space-5); padding: var(--space-2) 0; }
   .page-live .topic dt { font-size: var(--type-lg); line-height: 26px; }
@@ -1212,12 +1351,12 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .ss-limit, .page-live .ss-chosen, .page-live .ss-by { font-size: var(--type-lg); }
   .page-live .ss-mark { width: 18px; height: 18px; }
   .page-live .ss-marks { gap: var(--space-2); }
-  .page-live .ss-branch { grid-template-columns: 26px minmax(0, 1fr) auto; column-gap: var(--space-3); }
+  .page-live .ss-branch { grid-template-columns: 26px minmax(0, 1fr); column-gap: var(--space-3); }
   .page-live .ss-pos { width: 26px; height: 26px; font-size: var(--type-sm); }
   .page-live .ss-branch-head { font-size: var(--type-xl); }
   .page-live .ss-earlier { font-size: var(--type-base); }
   .page-live .ss-branch-text { font-size: var(--type-lg); }
-  .page-live .ss-branch .ref, .page-live .ss-counts .ref, .page-live .tree-head .ref { font-size: var(--type-base); }
+  .page-live .ss-branch-head .ref, .page-live .ss-counts .ref, .page-live .tree-head .ref { font-size: var(--type-base); }
   .page-live .tree-title { font-size: var(--type-2xl); }
   .page-live .tree-head { font-size: var(--type-xl); }
   .page-live .tree-earlier, .page-live .tree-review { font-size: var(--type-base); }
@@ -1240,7 +1379,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .handoff-words { font-size: var(--type-sm); }
   .page-live .handoff-line { margin-top: var(--space-3); font-size: var(--type-xl); }
   .page-live .handoff-line + .handoff-line { margin-top: var(--space-1); }
-  .page-live .handoff-line .icon { width: 20px; height: 20px; }
+  .page-live .handoff-line .icon { width: 20px; }
 }
 
 /* Response pattern: the regular responses as dots and the new ones as
@@ -1307,11 +1446,11 @@ body.page-live { height: 100vh; overflow: hidden; }
 .page-live .pat-plot { flex: 1; height: auto; min-height: 110px; }
 .page-live .pat-key { display: none; }
 
-@media (max-width: 1100px) {
+@container page (max-width: 900px) {
   #count-approval dd { font-size: var(--type-2xl); }
 }
 
-@media (max-height: 640px) {
+@container page (max-height: 540px) {
   .page-live .inv-pattern { padding: var(--space-2) var(--space-4) var(--space-2); }
   .page-live .pat-plot { margin: var(--space-1) 0 var(--space-1); min-height: 0; }
   .page-live .pat-meta { font-size: var(--type-xs); }
@@ -1319,7 +1458,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .pat-partial { margin-top: var(--space-half); font-size: var(--type-sm); }
 }
 
-@media (min-width: 1600px) and (min-height: 860px) {
+@container page (min-width: 1400px) and (min-height: 760px) {
   .page-live #investigation .inv-body:has(> .inv-pattern) { grid-template-rows: minmax(0, 1fr) auto; }
   .page-live #investigation .inv-body > .inv-pattern { grid-column: 1 / -1; grid-row: 1; padding: var(--space-5) var(--space-8) var(--space-4); border-right: 0; }
   .page-live #investigation .inv-body:has(> .inv-pattern) > .inv-pending { grid-column: 1 / -1; grid-row: 2; border-top: 1px solid var(--rule); border-bottom: 0; }
@@ -1365,7 +1504,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 .containment-outcome[data-effect="failed"] { color: var(--unexplained-text); background: var(--unexplained-tint); border-left-color: var(--unexplained); }
 /* The steps of an approved action, in order. They take the place of the
    status and effect lines, which say the same in one paragraph each. */
-.containment-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: var(--space-4) var(--space-5) 0; border: 1px solid var(--rule); }
+.containment-steps { display: grid; grid-auto-columns: minmax(0, 1fr); grid-auto-flow: column; margin: var(--space-4) var(--space-5) 0; border: 1px solid var(--rule); }
 .cstep {
   display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; grid-template-areas: "icon label at" ". text text";
   align-content: start; align-items: center; gap: var(--space-half) var(--space-2); padding: var(--space-3) var(--space-4); border-left: 1px solid var(--rule);
@@ -1396,116 +1535,85 @@ body.page-live { height: 100vh; overflow: hidden; }
 .containment[data-containment="failed"] { border-left-color: var(--gap); }
 
 /* On the live view the card sits between the band and the grid as one
-   compact block, so the investigation keeps its space. */
+   compact block of one height in every state, so the investigation keeps
+   its space and nothing below the card moves. Its buttons share the head
+   row, each fact takes one line, and one slot below the facts shows the
+   note, then the steps, then the effect, in one line. A value too long
+   for its line ends in an ellipsis; the case page shows it whole. */
 
-.page-live .containment { flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; margin-top: 0; padding-bottom: var(--space-3); }
-.page-live .containment > * { grid-column: 1; }
-.page-live .containment > .containment-actions { grid-column: 2; grid-row: 1 / span 6; align-self: center; padding: var(--space-3) var(--space-5); }
-.page-live .containment-facts { grid-template-columns: repeat(5, minmax(0, 1fr)); padding-top: var(--space-2); }
-
-@media (max-width: 1100px), (max-height: 640px) {
-  .has-containment .data-area { gap: var(--space-2); }
-  .page-live .containment-head { padding: var(--space-2) var(--space-3) 0; }
-  .page-live .containment-head h2 { font-size: var(--type-base); }
-  .page-live .containment-source { font-size: var(--type-xs); }
-  .page-live .containment-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-1) var(--space-3); padding: var(--space-1) var(--space-3) 0; }
-  .page-live .cfact dt { font-size: var(--type-xs); }
-  .page-live .cfact dd { font-size: var(--type-sm); }
-  .page-live .containment-note { margin: var(--space-1) var(--space-3) 0; font-size: var(--type-xs); }
-  .page-live .containment-status, .page-live .containment-outcome { margin: var(--space-1) var(--space-3) 0; font-size: var(--type-xs); }
-  .page-live .containment-outcome { padding: var(--space-1) var(--space-2); }
-  .page-live .containment > .containment-actions { padding: var(--space-1) var(--space-3); }
-  .page-live .containment { padding-bottom: var(--space-2); }
-  .page-live .containment-actions .button { height: 30px; font-size: var(--type-sm); }
+.page-live .containment {
+  --head: 52px; --slot: 29px;
+  flex: none; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(var(--head), auto) auto auto;
+  align-items: start; margin-top: 0; padding-bottom: var(--space-3);
 }
-
-/* On the live view a session card keeps one height in every state. Its
-   buttons share the head row, each fact takes one line, and one slot
-   below the facts shows the note, then the progress, then the effect. A
-   value too long for its line ends in an ellipsis; the case page shows it
-   whole. */
-
-.page-live .containment[data-action="invalidate_session"] {
-  --head: 52px; --slot: 21px;
-  grid-template-rows: minmax(var(--head), auto) auto auto; align-items: start;
-}
-.page-live .containment[data-action="invalidate_session"] > .containment-head {
+.page-live .containment > .containment-head {
   grid-column: 1; grid-row: 1; align-self: stretch; align-content: center; align-items: center; padding-top: var(--space-3);
 }
-.page-live .containment[data-action="invalidate_session"] > .containment-actions,
-.page-live .containment[data-action="invalidate_session"] > .act-hint {
+.page-live .containment > .containment-actions, .page-live .containment > .act-hint {
   grid-column: 2; grid-row: 1; align-self: start; margin: 0; padding: var(--space-3) var(--space-5) 0 0;
 }
-.page-live .containment[data-action="invalidate_session"] > .containment-facts {
-  grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(4, minmax(0, auto));
+.page-live .containment > .containment-facts { grid-column: 1 / -1; grid-row: 2; grid-template-columns: repeat(5, minmax(0, auto)); padding-top: var(--space-2); }
+.page-live .containment[data-action="invalidate_session"] > .containment-facts { grid-template-columns: repeat(4, minmax(0, auto)); }
+.page-live .containment .cfact dt, .page-live .containment .cfact dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-live .containment > :is(.containment-note, .containment-status, .containment-outcome, .containment-steps) {
+  grid-column: 1 / -1; grid-row: 3; height: var(--slot); margin: var(--space-2) var(--space-5) 0; padding-block: var(--space-1); overflow: hidden;
 }
-.page-live .containment[data-action="invalidate_session"] .cfact dt,
-.page-live .containment[data-action="invalidate_session"] .cfact dd { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.page-live .containment[data-action="invalidate_session"] > .containment-note,
-.page-live .containment[data-action="invalidate_session"] > .containment-status,
-.page-live .containment[data-action="invalidate_session"] > .containment-outcome {
-  grid-column: 1 / -1; grid-row: 3; height: var(--slot); margin: var(--space-2) var(--space-5) 0; overflow: hidden;
+.page-live .containment > .containment-note span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-live .containment > :is(.containment-status, .containment-outcome) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; }
+.page-live .containment > .containment-steps {
+  display: flex; flex-wrap: wrap; align-content: flex-start; gap: var(--space-1) var(--space-6); border: 0;
 }
-.page-live .containment[data-action="invalidate_session"] > .containment-note span {
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.page-live .containment[data-action="invalidate_session"] > .containment-status,
-.page-live .containment[data-action="invalidate_session"] > .containment-outcome {
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
-}
+.page-live .containment .cstep { display: flex; gap: var(--space-2); padding: 0; border: 0; background: none; font-size: var(--type-md); line-height: 21px; }
+.page-live .containment .cstep-label { white-space: nowrap; }
+.page-live .containment .cstep-text { display: none; }
+.page-live .containment:has(> .containment-steps:not([hidden])) > .containment-note,
+.page-live .containment:has(> .containment-status:not([hidden])) > .containment-note,
+.page-live .containment:has(> .containment-outcome:not([hidden])) > .containment-status { display: none; }
+
 /* A middle-sized window with a card and an investigation gives the band
    and the type label to the investigation; the region links the case. */
-@media (min-width: 1101px) and (min-height: 641px) {
+@container page (min-width: 901px) and (min-height: 541px) {
   .has-investigation.has-containment .band, .has-investigation.has-containment .live-head .type-label { display: none; }
   .has-investigation.has-containment .live-head { margin-bottom: var(--space-3); padding-bottom: var(--space-3); }
   .page-live.has-investigation.has-containment .inv-open { display: inline; }
 }
 
-.page-live .containment[data-action="invalidate_session"] > .containment-steps {
-  grid-column: 1 / -1; grid-row: 3; display: flex; flex-wrap: wrap; align-content: flex-start; gap: var(--space-1) var(--space-6); height: var(--slot);
-  margin: var(--space-2) var(--space-5) 0; overflow: hidden; border: 0;
-}
-.page-live .containment[data-action="invalidate_session"] .cstep { display: flex; gap: var(--space-2); padding: 0; border: 0; background: none; font-size: var(--type-md); line-height: 21px; }
-.page-live .containment[data-action="invalidate_session"] .cstep-label { white-space: nowrap; }
-.page-live .containment[data-action="invalidate_session"] .cstep-text { display: none; }
-.page-live .containment[data-action="invalidate_session"]:has(> .containment-steps:not([hidden])) > .containment-note,
-.page-live .containment[data-action="invalidate_session"]:has(> .containment-status:not([hidden])) > .containment-note,
-.page-live .containment[data-action="invalidate_session"]:has(> .containment-outcome:not([hidden])) > .containment-status {
-  display: none;
-}
-
-@media (max-width: 1100px), (max-height: 640px) {
-  .page-live .containment[data-action="invalidate_session"] { --head: 38px; --slot: 38px; }
+@container page (max-width: 900px) or (max-height: 540px) {
+  .has-containment .data-area { gap: var(--space-2); }
+  .page-live .containment { --head: 38px; --slot: 26px; padding-bottom: var(--space-2); }
+  .page-live .containment-head h2 { font-size: var(--type-base); }
+  .page-live .containment-source { font-size: var(--type-xs); }
+  .page-live .containment > .containment-head { padding: var(--space-2) var(--space-3) 0; }
+  .page-live .containment > .containment-actions, .page-live .containment > .act-hint { padding: var(--space-2) var(--space-3) 0 0; }
+  .page-live .containment-actions .button { height: 30px; font-size: var(--type-sm); }
   /* One row of facts: the title and the button name the action, and the
      case page keeps what it affects. */
+  .page-live .containment > .containment-facts { grid-template-columns: repeat(5, minmax(0, auto)); gap: var(--space-1) var(--space-3); padding: var(--space-1) var(--space-3) 0; }
   .page-live .containment[data-action="invalidate_session"] > .containment-facts { grid-template-columns: repeat(5, minmax(0, auto)); }
-  .page-live .containment[data-action="invalidate_session"] .cfact-action,
-  .page-live .containment[data-action="invalidate_session"] .cfact:has(> #containment-affects),
-  .page-live .containment[data-action="invalidate_session"] .cfact:has(> #containment-others) { display: none; }
-  .page-live .containment[data-action="invalidate_session"] > .containment-head { padding-top: var(--space-2); }
-  .page-live .containment[data-action="invalidate_session"] > .containment-actions,
-  .page-live .containment[data-action="invalidate_session"] > .act-hint { padding: var(--space-2) var(--space-3) 0 0; }
-  .page-live .containment[data-action="invalidate_session"] > .containment-note,
-  .page-live .containment[data-action="invalidate_session"] > .containment-status,
-  .page-live .containment[data-action="invalidate_session"] > .containment-outcome,
-  .page-live .containment[data-action="invalidate_session"] > .containment-steps { margin: var(--space-1) var(--space-3) 0; }
-  .page-live .containment[data-action="invalidate_session"] > .containment-steps { gap: var(--space-half) var(--space-4); }
-  .page-live .containment[data-action="invalidate_session"] .cstep { font-size: var(--type-xs); line-height: 18px; }
-  .page-live .containment[data-action="invalidate_session"] .cstep > .icon { width: 14px; height: 14px; }
-  .page-live .containment[data-action="invalidate_session"] .cstep > .spin { --spin: 10px; }
+  .page-live .containment .cfact-action, .page-live .containment .cfact:has(> #containment-affects),
+  .page-live .containment .cfact:has(> #containment-others) { display: none; }
+  .page-live .cfact dt { font-size: var(--type-xs); }
+  .page-live .cfact dd { font-size: var(--type-sm); }
+  .page-live .containment > :is(.containment-note, .containment-status, .containment-outcome, .containment-steps) {
+    margin: var(--space-1) var(--space-3) 0; font-size: var(--type-xs);
+  }
+  .page-live .containment > .containment-steps { gap: var(--space-half) var(--space-4); }
+  .page-live .containment .cstep { font-size: var(--type-xs); line-height: 18px; }
+  .page-live .containment .cstep > .icon { width: 14px; height: 14px; }
+  .page-live .containment .cstep > .spin { --spin: 10px; }
 }
 
-@media (min-width: 1600px) and (min-height: 860px) {
+@container page (min-width: 1400px) and (min-height: 760px) {
   .page-live .containment[data-action="invalidate_session"] > .containment-facts { grid-template-columns: repeat(8, minmax(0, auto)); }
-  .page-live .containment[data-action="invalidate_session"] > .containment-status,
-  .page-live .containment[data-action="invalidate_session"] > .containment-outcome { -webkit-line-clamp: 1; }
 }
 
 /* Protection: the protections in sections, one row each. A row opens in
-   place to show its evidence. Wide screens set the sections in two
-   columns, so the whole page fits one screen. */
+   place to show its evidence. Wide page areas set the sections in two
+   columns. The summary counts close the header row, and a narrow page
+   sets them below the title. */
 
-.prot-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-4); margin: 0 0 var(--section-gap); font-size: var(--type-xl); color: var(--text-muted); }
+.page-protection .page-head { flex-wrap: wrap; align-items: flex-end; row-gap: var(--space-4); }
+.prot-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-1) var(--space-4); margin: 0; font-size: var(--type-xl); color: var(--text-muted); }
 .prot-count { white-space: nowrap; }
 .prot-count-n { margin-right: var(--space-half); font-size: var(--type-4xl); font-weight: 500; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; color: var(--text); }
 #protection-summary:not([data-needs-evidence="0"]) #summary-needs-evidence .prot-count-n { color: var(--gap); }
@@ -1564,20 +1672,21 @@ body.page-live { height: 100vh; overflow: hidden; }
 .prot-fact dd p { margin: 0 0 var(--space-1); }
 .prot-fact dd p:last-child { margin: 0; }
 .prot-foot { margin: var(--section-gap) 0 0; font-size: var(--type-sm); color: var(--text-muted); }
+.prot-section .empty-state { padding: var(--space-4) var(--space-5); }
 
-@media (min-width: 1500px) {
+@container page (min-width: 1140px) {
   .prot-columns { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--section-gap) var(--space-12); align-items: start; }
   .prot-cols, .prot-row { grid-template-columns: minmax(0, 1fr) 96px 132px 20px; }
   .prot-time { display: none; }
   .prot-body { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
 }
 
-@media (max-width: 1100px) {
+@container page (max-width: 900px) {
   .prot-cols, .prot-row { grid-template-columns: minmax(0, 1fr) 104px 140px 20px; gap: var(--space-3); }
   .prot-time { display: none; }
 }
 
-@media (max-width: 720px) {
+@container page (max-width: 620px) {
   .prot-body { grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding-left: var(--space-3); }
 }
 
@@ -1597,6 +1706,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   height: 38px; align-items: center; border-bottom: 1px solid var(--rule);
   font-family: var(--font-data); font-size: var(--type-xs); letter-spacing: 0.08em; text-transform: uppercase; color: var(--text);
 }
+.stage-cols > span, .prot-cols > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .stage-row { align-items: start; min-height: 84px; padding-top: var(--space-4); padding-bottom: var(--space-4); cursor: pointer; list-style: none; }
 .stage-row::-webkit-details-marker { display: none; }
 .stage-row:hover, .prot-stage[open] > .stage-row { background: var(--surface-side); }
@@ -1609,8 +1719,9 @@ body.page-live { height: 100vh; overflow: hidden; }
 .prot-stage[data-next="true"] .stage-step { color: var(--text); border-color: var(--text); }
 .stage-row .prot-name { white-space: normal; }
 .stage-connects { margin-top: var(--space-1); font-size: var(--type-md); line-height: var(--leading-snug); color: var(--text-muted); }
+/* An inline block, so a long name can wrap before the tag. */
 .stage-next-tag {
-  margin-left: var(--space-2); padding: 0 var(--space-2); font-family: var(--font-data); font-size: var(--type-xs); font-weight: 400; line-height: 18px;
+  display: inline-block; margin-left: var(--space-2); padding: 0 var(--space-2); font-family: var(--font-data); font-size: var(--type-xs); font-weight: 400; line-height: 18px;
   letter-spacing: 0.06em; text-transform: uppercase; color: var(--text); background: var(--surface-chip); vertical-align: 1px;
 }
 .stage-cell { min-width: 0; }
@@ -1623,11 +1734,18 @@ body.page-live { height: 100vh; overflow: hidden; }
 .stage-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .prot-stage .prot-body { padding-left: calc(var(--space-12) + var(--space-2)); }
 
-@media (min-width: 1500px) {
+@container page (min-width: 1140px) {
   .prot-stage .prot-body { grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--space-8); }
 }
 
-@media (max-width: 1100px) {
+/* A laptop page gives the stage and its texts the room of the time
+   column. The opened row still shows when Watchman last checked. */
+@container page (min-width: 901px) and (max-width: 1299px) {
+  .stage-cols, .stage-row { grid-template-columns: minmax(0, 1.4fr) 150px minmax(0, 1.2fr) minmax(0, 1.4fr) 20px; gap: var(--space-5); }
+  .stage-time, .stage-cols > span:last-child { display: none; }
+}
+
+@container page (max-width: 900px) {
   .stage-cols { display: none; }
   .stage-row { grid-template-columns: minmax(0, 1fr) auto 20px; gap: var(--space-3) var(--space-4); }
   .stage-row .prot-chevron { grid-column: 3; grid-row: 1; }
@@ -1647,6 +1765,6 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-protection .page-head .type-label, .prot-legend { display: none; }
   .page-protection h1 { font-size: var(--type-3xl); }
   .page-protection .page-sub { margin-top: var(--space-1); }
-  .prot-summary { margin-bottom: var(--space-4); font-size: var(--type-lg); }
+  .prot-summary { font-size: var(--type-lg); }
   .prot-count-n { font-size: var(--type-2xl); }
 }

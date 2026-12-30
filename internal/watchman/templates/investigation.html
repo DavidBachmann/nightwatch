@@ -38,7 +38,7 @@
 {{with .ActionLabel}}<div class="handoff-rec"><p class="handoff-label">Recommendation</p><p id="handoff-action" class="handoff-action">{{.}}</p></div>
 {{end}}{{if .Hypotheses}}<div id="handoff-hypotheses" class="handoff-hyps"><p class="handoff-label">Competing explanations</p>
 <ol>
-{{range .Hypotheses}}<li class="hyp"><span class="hyp-status" data-status="{{.Status}}" data-tone="{{.Tone}}">{{.StatusLabel}}</span><span class="hyp-text">{{.Text}}</span><span class="cites">{{template "refs" .Evidence}}</span></li>
+{{range .Hypotheses}}<li class="hyp"><span class="hyp-status" data-status="{{.Status}}" data-tone="{{.Tone}}">{{.StatusLabel}}</span><span class="hyp-text">{{.Text}} <span class="cites">{{template "refs" .Evidence}}</span></span></li>
 {{end}}</ol></div>
 {{end}}{{with .Unknown}}<div id="handoff-unknown" class="handoff-unknown"><p class="handoff-label">What we still don't know</p><p class="handoff-unknown-text">{{.}}</p></div>
 {{end}}{{if or .Hypotheses .Unknown}}<p class="handoff-words">{{.Words}}</p>
@@ -70,12 +70,12 @@
 <p class="inv-batch-head"><span class="inv-batch-title">{{.Heading}}</span><time class="inv-batch-at" datetime="{{iso .At}}">{{clock .At}}</time></p>
 {{if eq $i 0}}{{with $.Chosen}}<p id="ss-chosen" class="ss-chosen">{{.}}</p>
 {{end}}{{end}}<ul class="ss-branches">
-{{range .Branches}}<li id="follow-{{.EvidenceID}}" class="ss-branch" data-position="{{.Position}}" data-session="{{.SessionRef}}" data-new="{{.New}}" data-result="{{.Result}}" data-chosen="{{.Chosen}}"><span class="ss-pos" aria-hidden="true">{{if .Position}}{{.Position}}{{else}}-{{end}}</span><div class="ss-branch-body"><p class="ss-branch-head">{{with .Account}}<strong class="data">{{.}}</strong>{{end}}{{with .Earlier}}<span class="ss-earlier">{{.}}</span>{{end}}{{if .Chosen}}<span class="inv-chosen">Chosen</span>{{end}}</p><p class="ss-branch-text">{{.Text}}</p></div>{{with .EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a>{{end}}</li>
+{{range .Branches}}<li id="follow-{{.EvidenceID}}" class="ss-branch" data-position="{{.Position}}" data-session="{{.SessionRef}}" data-new="{{.New}}" data-result="{{.Result}}" data-chosen="{{.Chosen}}"><span class="ss-pos" aria-hidden="true">{{if .Position}}{{.Position}}{{else}}-{{end}}</span><div class="ss-branch-body"><p class="ss-branch-head">{{with .Account}}<strong class="data">{{.}}</strong>{{end}}{{with .Earlier}}<span class="ss-earlier">{{.}}</span>{{end}}{{with .EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a>{{end}}{{if .Chosen}}<span class="inv-chosen">Chosen</span>{{end}}</p><p class="ss-branch-text">{{.Text}}</p></div></li>
 {{end}}</ul>
 {{if eq $i 0}}{{with $.By}}<p id="ss-by" class="ss-by">{{icon "search"}}<span>{{.}}{{with $.Sprite}} <span class="data">{{.}}</span>{{end}}. {{$.Via}}</span></p>
 {{end}}{{end}}</div>
 {{end}}</div>
 {{end}}
 
-{{define "investigation-call"}}<li class="inv-call" data-tool="{{.Tool}}" data-origin="{{.Origin}}" data-result="{{.Result}}"{{if .Finding}} data-finding="true"{{end}}><span class="inv-call-icon">{{icon .Icon}}</span><div class="inv-call-body"><p class="inv-call-q">{{.Question}}{{if eq .Origin "chosen"}} <span class="inv-chosen">Chosen</span>{{end}}</p>{{with .Finding}}<p class="inv-call-finding">{{.}}</p>{{end}}</div>{{with .EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a>{{end}}</li>
+{{define "investigation-call"}}<li class="inv-call" data-tool="{{.Tool}}" data-origin="{{.Origin}}" data-result="{{.Result}}"{{if .Finding}} data-finding="true"{{end}}><span class="inv-call-icon">{{icon .Icon}}</span><div class="inv-call-body"><p class="inv-call-q">{{.Question}}{{with .EvidenceID}} <a class="ref" href="#{{.}}">{{.}}</a>{{end}}{{if eq .Origin "chosen"}} <span class="inv-chosen">Chosen</span>{{end}}</p>{{with .Finding}}<p class="inv-call-finding">{{.}}</p>{{end}}</div></li>
 {{end}}

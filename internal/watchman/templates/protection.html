@@ -5,8 +5,8 @@
 <div class="title-row"><h1>Protection</h1></div>
 <p class="page-sub">What Nightwatch does for this app, and what it could miss. <span class="prot-legend">Intent is what each protection is set to do. Evidence is whether its inputs support it.</span></p>
 </div>
-</header>
 <p id="protection-summary" class="prot-summary" data-active="{{.Summary.Active}}" data-observing="{{.Summary.Observing}}" data-needs-evidence="{{.Summary.NeedsEvidence}}">{{range $i, $c := .Counts}}{{if $i}} <span class="prot-sep">-</span> {{end}}<span id="{{.ID}}" class="prot-count"><span class="prot-count-n">{{count .Value}}</span> {{.Label}}</span>{{end}}</p>
+</header>
 {{with .Stages}}{{template "protection-stages" .}}{{end}}<div class="prot-columns">
 {{range .Columns}}<div class="prot-column">
 {{range .}}{{template "protection-section" .}}{{end}}</div>

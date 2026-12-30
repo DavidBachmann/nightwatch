@@ -72,6 +72,26 @@ func TestOverviewWithoutAFeed(t *testing.T) {
 	}
 }
 
+// A Watchman without cases still shows the case list's header, and an
+// empty state in place of the table. An empty list once skipped the whole
+// page body.
+func TestEmptyCaseList(t *testing.T) {
+	h := newHarness(t, alwaysAccept)
+	_, cookie := h.signIn("")
+	status, page := h.sessionPage("/cases", cookie)
+	if status != http.StatusOK {
+		t.Fatalf("GET /cases = %d", status)
+	}
+	for _, want := range []string{"<h1>Cases</h1>", `id="no-cases" class="empty-state"`, "No cases yet"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the empty case list lacks %s", want)
+		}
+	}
+	if strings.Contains(page, `id="cases"`) {
+		t.Error("the empty case list shows a table")
+	}
+}
+
 // With a paired, verified feed the overview shows the baseline learning
 // and then ready, the followed credential's window with its earlier
 // periods, and a test page that the provider accepted.

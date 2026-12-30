@@ -49,7 +49,7 @@
 <li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-chevron"></use></svg><span aria-current="page">NW-42</span></li>
 </ol>
 </nav>
-<div class="tb-cell tb-clock"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"></use></svg><span class="tb-clock-label">Watchman</span><time id="clock" class="data" datetime="2026-12-27T03:45:00Z">2026-12-27 03:45 UTC</time></div>
+<div class="tb-cell tb-clock"><span class="tb-clock-label">Watchman</span><time id="clock" class="data" datetime="2026-12-27T03:45:00Z">2026-12-27 03:45 UTC</time></div>
 </header>
 <div class="frame">
 <aside class="sidebar">
@@ -141,22 +141,22 @@
 <div id="inv-calls" class="inv-calls">
 <ol class="inv-batches">
 <li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:08Z">03:43:08</time></p><ul class="inv-batch-calls">
-<li class="inv-call" data-tool="get_identity_history" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">Did the credential&#39;s permissions change?</p><p class="inv-call-finding">No scope changes recorded.</p></div><a class="ref" href="#E3">E3</a></li>
+<li class="inv-call" data-tool="get_identity_history" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">Did the credential&#39;s permissions change? <a class="ref" href="#E3">E3</a></p><p class="inv-call-finding">No scope changes recorded.</p></div></li>
 </ul></li>
 <li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:09Z">03:43:09</time></p><ul class="inv-batch-calls">
-<li class="inv-call" data-tool="compare_activity" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">How unusual is this?</p><p class="inv-call-finding">The credential usually makes 12 requests a minute.</p></div><a class="ref" href="#E4">E4</a></li>
+<li class="inv-call" data-tool="compare_activity" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">How unusual is this? <a class="ref" href="#E4">E4</a></p><p class="inv-call-finding">The credential usually makes 12 requests a minute.</p></div></li>
 </ul></li>
 <li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:10Z">03:43:10</time></p><ul class="inv-batch-calls">
-<li class="inv-call" data-tool="get_deployment" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">Could a deployment explain the change?</p><p class="inv-call-finding">No release from 02:41 to 03:52 UTC.</p></div><a class="ref" href="#E5">E5</a></li>
+<li class="inv-call" data-tool="get_deployment" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">Could a deployment explain the change? <a class="ref" href="#E5">E5</a></p><p class="inv-call-finding">No release from 02:41 to 03:52 UTC.</p></div></li>
 </ul></li>
 <li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:11Z">03:43:11</time></p><ul class="inv-batch-calls">
-<li class="inv-call" data-tool="match_jobs" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">Could approved jobs explain all 859 requests?</p><p class="inv-call-finding">Only 12 matched. The scheduler covered the whole minute.</p></div><a class="ref" href="#E6">E6</a></li>
+<li class="inv-call" data-tool="match_jobs" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">Could approved jobs explain all 859 requests? <a class="ref" href="#E6">E6</a></p><p class="inv-call-finding">Only 12 matched. The scheduler covered the whole minute.</p></div></li>
 </ul></li>
 <li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:12Z">03:43:12</time></p><ul class="inv-batch-calls">
-<li class="inv-call" data-tool="summarize_exposure" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">What did the responses return?</p><p class="inv-call-finding">84,291 distinct records in the minute, approved requests included.</p></div><a class="ref" href="#E7">E7</a></li>
+<li class="inv-call" data-tool="summarize_exposure" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">What did the responses return? <a class="ref" href="#E7">E7</a></p><p class="inv-call-finding">84,291 distinct records in the minute, approved requests included.</p></div></li>
 </ul></li>
 <li class="inv-batch" data-kind="checks"><p class="inv-batch-head"><span class="inv-batch-title">Checks</span><time class="inv-batch-at" datetime="2026-12-27T03:43:13Z">03:43:13</time></p><ul class="inv-batch-calls">
-<li class="inv-call" data-tool="check_advisory" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">Does a provider notice apply?</p><p class="inv-call-finding">A provider notice applies.</p></div><a class="ref" href="#E8">E8</a></li>
+<li class="inv-call" data-tool="check_advisory" data-origin="unknown" data-result="ok" data-finding="true"><span class="inv-call-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg></span><div class="inv-call-body"><p class="inv-call-q">Does a provider notice apply? <a class="ref" href="#E8">E8</a></p><p class="inv-call-finding">A provider notice applies.</p></div></li>
 </ul></li>
 </ol>
 </div>
@@ -181,8 +181,8 @@
 <div class="handoff-rec"><p class="handoff-label">Recommendation</p><p id="handoff-action" class="handoff-action">Review suspending and rotating the credential.</p></div>
 <div id="handoff-hypotheses" class="handoff-hyps"><p class="handoff-label">Competing explanations</p>
 <ol>
-<li class="hyp"><span class="hyp-status" data-status="supported" data-tone="plain">Supported</span><span class="hyp-text">Someone outside the approved jobs used the credential.</span><span class="cites"><a class="ref" href="#E6">E6</a> </span></li>
-<li class="hyp"><span class="hyp-status" data-status="contradicted" data-tone="plain">Contradicted</span><span class="hyp-text">An approved job ran without a signed receipt.</span><span class="cites"><a class="ref" href="#E6">E6</a> </span></li>
+<li class="hyp"><span class="hyp-status" data-status="supported" data-tone="plain">Supported</span><span class="hyp-text">Someone outside the approved jobs used the credential. <span class="cites"><a class="ref" href="#E6">E6</a> </span></span></li>
+<li class="hyp"><span class="hyp-status" data-status="contradicted" data-tone="plain">Contradicted</span><span class="hyp-text">An approved job ran without a signed receipt. <span class="cites"><a class="ref" href="#E6">E6</a> </span></span></li>
 </ol></div>
 <div id="handoff-unknown" class="handoff-unknown"><p class="handoff-label">What we still don't know</p><p class="handoff-unknown-text">Who sent the requests.</p></div>
 <p class="handoff-words">The investigator&#39;s words, checked by Watchman.</p>

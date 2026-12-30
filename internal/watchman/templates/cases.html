@@ -1,4 +1,4 @@
-{{define "cases"}}{{template "top" .}}{{with .Data}}
+{{define "cases"}}{{template "top" .}}
 <header class="page-head">
 <div class="page-head-main">
 <p class="type-label">{{icon "cases"}}<span>Monitor</span></p>
@@ -6,9 +6,9 @@
 <p class="page-sub">Every case that Watchman opened, newest first.</p>
 </div>
 </header>
-{{if .}}{{template "case-table" .}}
-{{else}}<p class="empty">No cases yet. Watchman opens a case when a rule, a watch or the baseline finds activity to check.</p>
-{{end}}{{end}}{{template "bottom" .}}{{end}}
+{{with .Data}}{{template "case-table" .}}
+{{else}}<div id="no-cases" class="empty-state"><p class="empty-title">No cases yet</p><p class="empty">Watchman opens a case when a rule, a watch or the baseline finds activity to check. The <a href="/coverage">coverage page</a> shows what Watchman can see.</p></div>
+{{end}}{{template "bottom" .}}{{end}}
 
 {{define "case-table"}}<table id="cases" class="list cases">
 <thead>

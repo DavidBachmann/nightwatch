@@ -129,11 +129,13 @@ var nwInvestigation = (function () {
     return ul;
   }
 
-  // rule says what Watchman's fixed rule does with the held page.
+  // rule says what Watchman's fixed rule does with the held page. While
+  // Watchman checks for job history, the hold row above shows the work,
+  // so the rule shows the hollow circle of a wait.
   function rule(r) {
     var p = withID(make("p", "inv-rule"), "inv-rule");
     p.setAttribute("data-rule", r.state);
-    p.appendChild(icon(r.state === "held" ? "clock" : r.state === "checking" ? "working"
+    p.appendChild(icon(r.state === "held" ? "clock" : r.state === "checking" ? "circle"
       : r.state === "released" || r.state === "no_job_source" ? "send" : "check-circle"));
     p.appendChild(make("span", null, r.text));
     return p;
@@ -146,7 +148,13 @@ var nwInvestigation = (function () {
     item.setAttribute("data-result", c.result);
     if (c.finding) item.setAttribute("data-finding", "true");
     mark.appendChild(icon(callIcon(c.result)));
+    // The evidence ID follows the question it answers, as the template
+    // writes it, and a tag comes last.
     var q = make("p", "inv-call-q", c.question);
+    if (c.evidence_id) {
+      q.appendChild(document.createTextNode(" "));
+      q.appendChild(ref(base, c.evidence_id));
+    }
     if (c.origin === "chosen") {
       q.appendChild(document.createTextNode(" "));
       q.appendChild(make("span", "inv-chosen", "Chosen"));
@@ -155,7 +163,6 @@ var nwInvestigation = (function () {
     if (c.finding) body.appendChild(make("p", "inv-call-finding", c.finding));
     item.appendChild(mark);
     item.appendChild(body);
-    if (c.evidence_id) item.appendChild(ref(base, c.evidence_id));
     return item;
   }
 
@@ -283,9 +290,10 @@ var nwInvestigation = (function () {
           cites.appendChild(ref(base, id));
           cites.appendChild(document.createTextNode(" "));
         });
+        var text = make("span", "hyp-text", x.text + " ");
+        text.appendChild(cites);
         li.appendChild(status);
-        li.appendChild(make("span", "hyp-text", x.text));
-        li.appendChild(cites);
+        li.appendChild(text);
         ol.appendChild(li);
       });
       box.appendChild(part("handoff-hypotheses", "handoff-hyps", "Competing explanations", ol));
@@ -381,16 +389,18 @@ var nwInvestigation = (function () {
       title.appendChild(document.createTextNode(" "));
       title.appendChild(make("span", "inv-chosen", "Chosen by the investigator"));
     }
-    function item(iconName, text) {
+    // A time takes a word as its label, as the case page's metadata does:
+    // the clock icon marks a wait until a known time, and nothing else.
+    function item(mark, text) {
       var li = make("li");
-      li.appendChild(icon(iconName));
+      li.appendChild(mark);
       li.appendChild(make("span", "data", text));
       meta.appendChild(li);
     }
-    if (p.credential) item("key", p.credential);
-    if (p.operation) item("route", p.operation);
+    if (p.credential) item(icon("key"), p.credential);
+    if (p.operation) item(icon("route"), p.operation);
     var at = Date.parse(p.window_start);
-    if (at > 0) item("clock", new Date(at).toISOString().slice(11, 16) + " UTC");
+    if (at > 0) item(make("span", "meta-key", "Window from"), new Date(at).toISOString().slice(11, 16) + " UTC");
     top.appendChild(title);
     top.appendChild(meta);
     box.appendChild(top);
@@ -616,11 +626,11 @@ var nwInvestigation = (function () {
         var top = make("p", "ss-branch-head");
         if (b.account) top.appendChild(make("strong", "data", b.account));
         if (b.earlier) top.appendChild(make("span", "ss-earlier", b.earlier));
+        if (b.evidence_id) top.appendChild(ref(base, b.evidence_id));
         if (b.chosen) top.appendChild(make("span", "inv-chosen", "Chosen"));
         body.appendChild(top);
         body.appendChild(make("p", "ss-branch-text", b.text));
         li.appendChild(body);
-        if (b.evidence_id) li.appendChild(ref(base, b.evidence_id));
         ul.appendChild(li);
       });
       step.appendChild(ul);
@@ -665,8 +675,12 @@ var nwInvestigation = (function () {
       if (b.position) li.setAttribute("data-position", b.position);
       top.appendChild(make("strong", "data", b.account));
       top.appendChild(make("span", "tree-earlier", b.earlier));
+      var cites = top.appendChild(make("span", "cites"));
+      b.evidence.forEach(function (id, i) {
+        if (i) cites.appendChild(document.createTextNode(" "));
+        cites.appendChild(ref(base, id));
+      });
       if (b.review) top.appendChild(make("span", "tree-review", "Session to review"));
-      b.evidence.forEach(function (id) { top.appendChild(ref(base, id)); });
       li.appendChild(top);
       b["new"].forEach(function (n) {
         var op = make("div", "tree-new");

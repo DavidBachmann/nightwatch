@@ -192,13 +192,15 @@ const (
 	RuleNoJobSource = "no_job_source"
 )
 
-// Icon names the symbol of the rule's state.
+// Icon names the symbol of the rule's state. While Watchman checks for job
+// history, the hold row shows the turning ring, so the rule shows the
+// hollow circle of a wait: one working mark per region.
 func (r InvestigationRule) Icon() string {
 	switch r.State {
 	case RuleHeld:
 		return "clock"
 	case RuleChecking:
-		return "working"
+		return "circle"
 	case RuleReleased, RuleNoJobSource:
 		return "send"
 	}
@@ -837,6 +839,11 @@ func investigationCalls(rec cases.CaseRecord, v CaseView, rows []client.Operator
 	return batches, 0, nil
 }
 
+// ruleCheckingText is the rule line while Watchman checks for job history.
+// The hold row above it names the check, so the line says only what the
+// page waits for.
+const ruleCheckingText = "The page waits for this check. Without job history, it goes out at once."
+
 // investigationRule says what Watchman's fixed rule does with the case's
 // first page under the triage hold. investigationOf words a release at the
 // deadline without a shown report.
@@ -848,7 +855,7 @@ func investigationRule(rec cases.CaseRecord) *InvestigationRule {
 	switch d.TriageHold {
 	case cases.TriageHeld:
 		if checkingJobSource(rec, d) {
-			return &InvestigationRule{State: RuleChecking, Text: checkingText}
+			return &InvestigationRule{State: RuleChecking, Text: ruleCheckingText}
 		}
 		return &InvestigationRule{State: RuleHeld, Until: optionalTime(d.TriageUntil),
 			Text: "Watchman holds the page until " + clockSecond(d.TriageUntil) +

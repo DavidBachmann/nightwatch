@@ -229,7 +229,7 @@
 </ol>
 <p id="story-pending" class="story-pending">{{.Pending}}</p>
 {{else}}<ol id="story-findings" class="story-findings" data-pending="false">
-<li id="finding-started" class="finding"><p class="finding-text">{{.Started}}</p><span class="cites">{{template "refs" .StartedEvidence}}</span></li>
+<li id="finding-started" class="finding"><p class="finding-text">{{.Started}} <span class="cites">{{template "refs" .StartedEvidence}}</span></p></li>
 <li id="finding-followed" class="finding"><div class="finding-body"><p class="finding-text">{{.Followed}}</p><p id="story-chosen" class="finding-chosen">{{.Chosen}}</p>{{with .Tree}}{{template "sign-in-tree" .}}{{end}}</div></li>
 </ol>
 {{end}}</div>
@@ -245,7 +245,7 @@
 {{end}}
 
 {{define "sign-in-tree"}}<ul id="story-tree" class="tree">
-{{range $i, $b := .Branches}}<li id="story-branch-{{next $i}}" class="tree-branch" data-session="{{.SessionRef}}" data-review="{{.Review}}"{{with .Position}} data-position="{{.}}"{{end}}><p class="tree-head"><strong class="data">{{.Account}}</strong><span class="tree-earlier">{{.Earlier}}</span>{{if .Review}}<span class="tree-review">Session to review</span>{{end}}{{template "refs" .Evidence}}</p>
+{{range $i, $b := .Branches}}<li id="story-branch-{{next $i}}" class="tree-branch" data-session="{{.SessionRef}}" data-review="{{.Review}}"{{with .Position}} data-position="{{.}}"{{end}}><p class="tree-head"><strong class="data">{{.Account}}</strong><span class="tree-earlier">{{.Earlier}}</span><span class="cites">{{template "refs" .Evidence}}</span>{{if .Review}}<span class="tree-review">Session to review</span>{{end}}</p>
 {{range .New}}<div class="tree-new"><p class="tree-op data">{{.Operation}}</p><ol class="tree-beats">{{range .Beats}}<li class="tree-beat" data-beat="{{.Kind}}">{{if eq .Kind "checked"}}{{icon "check"}}{{end}}<span>{{.Text}}</span></li>{{end}}</ol></div>
 {{end}}{{range .Did}}<p class="tree-did">{{.}}</p>
 {{end}}</li>

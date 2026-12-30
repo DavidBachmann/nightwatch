@@ -92,6 +92,16 @@
     var longest = 0;
     win.bars.forEach(function (b) { longest = Math.max(longest, String(b.label).length); });
     var every = Math.max(1, Math.ceil((longest * 7.5 + 8) / slot));
+    // A count box that would touch the box to its right gives way, counted
+    // back from the window itself, so the window's count always shows.
+    var boxes = win.bars.map(function (b, i) {
+      var value = b.observed || i === n - 1 ? thousands(count(b)) : "-", mw = 14 + value.length * 7.5;
+      return { value: value, left: Math.round(slot * (i + 0.5)) + 0.5 - mw / 2, width: mw, shown: true };
+    });
+    for (var j = n - 2, edge = boxes[n - 1].left; j >= 0; j--) {
+      boxes[j].shown = boxes[j].left + boxes[j].width + 2 <= edge;
+      if (boxes[j].shown) edge = boxes[j].left;
+    }
     win.bars.forEach(function (b, i) {
       var cx = Math.round(slot * (i + 0.5)) + 0.5, x = cx - bw / 2, last = i === n - 1, cls = "bar";
       if (last) cls += " " + kind;
@@ -100,9 +110,11 @@
       var known = b.observed || last, yy = known ? y(count(b)) : top + (base - top) / 2;
       missing = missing || !known;
       node.appendChild(svg("line", { "class": "guide", x1: cx, x2: cx, y1: 30, y2: base }));
-      var value = known ? thousands(count(b)) : "-", mw = 14 + value.length * 7.5;
-      node.appendChild(svg("rect", { "class": last ? "marker now" : "marker", x: cx - mw / 2, y: 6.5, width: mw, height: 20 }));
-      node.appendChild(svg("text", { "class": "marker-text", x: cx, y: 20.5, "text-anchor": "middle" }, value));
+      var box = boxes[i];
+      if (box.shown) {
+        node.appendChild(svg("rect", { "class": last ? "marker now" : "marker", x: box.left, y: 6.5, width: box.width, height: 20 }));
+        node.appendChild(svg("text", { "class": "marker-text", x: cx, y: 20.5, "text-anchor": "middle" }, box.value));
+      }
       node.appendChild(svg("rect", { "class": cls, x: x, y: yy, width: bw, height: Math.max(base - yy, 1) }));
       if ((n - 1 - i) % every === 0) node.appendChild(svg("text", { "class": "axis", x: cx, y: h - 4, "text-anchor": "middle" }, b.label));
     });
@@ -255,6 +267,9 @@
     state("updated", v.updated_at);
     text("clock", v.updated_at.slice(0, 10) + " " + v.updated_at.slice(11, 16) + " UTC");
     el("clock").setAttribute("datetime", v.updated_at);
+    // The update line follows every answer, also one without a live
+    // section, so the green dot never stands beside "Waiting".
+    text("updated", v.updated_text);
     if (!v.configured) {
       text("setup", v.setup);
       show("setup", true);
@@ -313,7 +328,6 @@
     text("feed", v.feed_state.text);
     var rule = (front || win).baseline, impaired = win.baseline.impaired;
     text("baseline", impaired ? rule.text + " The last evaluated window is impaired: " + impaired + "." : rule.text);
-    text("updated", v.updated_text);
   }
 
   function poll() {
