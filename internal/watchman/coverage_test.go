@@ -251,7 +251,9 @@ func TestServeRunsFeedCollectors(t *testing.T) {
 
 func eventuallyTrue(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	// A loaded machine running several packages at once can take more than
+	// 10 s to store a few hundred observations; a pass never waits this long.
+	deadline := time.Now().Add(30 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting until %s", what)
