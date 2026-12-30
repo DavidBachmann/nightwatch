@@ -46,7 +46,7 @@ func TestPublishedReplayOfARealRunHoldsNoPrivateValue(t *testing.T) {
 	dir, planted, private := watchman.CaptureRunForReplay(t)
 	out := filepath.Join(t.TempDir(), "public")
 	pm, idx, err := replay.Publish(dir, out, replay.Names{App: "Booking API", Vendor: "Northwind Data"}, replay.Routes{},
-		replay.PublishOptions{})
+		replay.PublishOptions{CaseID: "NW-42"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DavidBachmann/nightwatch/internal/capture"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/offline"
 	"github.com/DavidBachmann/nightwatch/internal/report"
@@ -47,16 +46,19 @@ type SiteOptions struct {
 
 // Timeline is the player's map of a run, /replay/timeline.json. Times are
 // Watchman's. Segments cover the run from StartedAt to EndedAt in order,
-// each with the milliseconds that the player spends on it. Live, Case and
-// Views list the public frames and the case page snapshots by the time
-// from which each one stands. Incomplete marks a run whose investigation
-// had not finished when the capture ended.
+// each with the milliseconds that the player spends on it. OpenedAt is the
+// time of the first frame that shows the case; before it, the case page
+// says that the case has not opened yet. Live, Case and Views list the
+// public frames and the case page snapshots by the time from which each
+// one stands. Incomplete marks a run whose capture ended before it showed
+// one agreed final state of the case.
 type Timeline struct {
 	Format     string    `json:"format"`
 	CaseID     string    `json:"case_id"`
 	CasePath   string    `json:"case_path"`
 	StartedAt  string    `json:"started_at"`
 	EndedAt    string    `json:"ended_at"`
+	OpenedAt   string    `json:"opened_at"`
 	PlayMS     int64     `json:"play_ms"`
 	Shortened  bool      `json:"shortened"`
 	Incomplete bool      `json:"incomplete"`
@@ -82,7 +84,8 @@ type Cue struct {
 // publicManifestName is the manifest of a public replay.
 const publicManifestName = "public-manifest.json"
 
-// public is a public replay, read back and checked.
+// public is a public replay, read back and checked. run lists its frames
+// and case views in order, once verify has checked them.
 type public struct {
 	pm    PublicManifest
 	idx   Index
@@ -90,28 +93,42 @@ type public struct {
 	live  map[string]Live
 	cases map[string]CaseLive
 	views map[string]Case
+	run   []publicEntry
 }
 
 // RenderSite reads the public replay in publicDir and writes a static site
 // of it to siteDir, which must be new or empty, with its site.json. It
 // reads only the files that public-manifest.json lists, as regular files
 // inside publicDir within fixed bounds, checks each against its hash, and
-// decodes each strictly into its public type. Then it checks every frame
-// and case view as the converters do, the index against the frames, and
-// that every frame shows the replay's case. The pages come from Watchman's
-// templates, filled with values from the public types alone. Every page
-// and frame of the site names only allowlisted operations.
+// decodes each strictly into its public type. Each file must be in the
+// canonical form that Publish writes. Then it checks every frame and case
+// view as the converters do, the index against the frames, and that every
+// frame shows the replay's case. The pages come from Watchman's templates,
+// filled with values from the public types alone. Every page and frame of
+// the site, and the visible text of the About content, names only
+// allowlisted operations. A site over its budget stops before it is
+// written.
 func RenderSite(publicDir, siteDir string, o SiteOptions) (site.Manifest, error) {
 	if err := checkOut(siteDir); err != nil {
 		return site.Manifest{}, err
 	}
-	dir, err := offline.Open(publicDir, maxPublicBytes)
+	dir, err := offline.Open(publicDir, limits.publicBytes)
 	if err != nil {
 		return site.Manifest{}, fmt.Errorf("read the public replay: %w", err)
 	}
 	defer dir.Close()
 	p, err := loadPublic(dir.Read, o.Routes)
 	if err != nil {
+		return site.Manifest{}, err
+	}
+	// The About page sets its inline markup in tags, which can split a
+	// method from its path in the page's bytes, so its visible text gets
+	// its own scan.
+	about, err := watchman.AboutText(o.About)
+	if err != nil {
+		return site.Manifest{}, err
+	}
+	if err := scanOperations("the About content", []byte(about), o.Routes); err != nil {
 		return site.Manifest{}, err
 	}
 	files, entries, err := buildSite(p, o)
@@ -137,6 +154,8 @@ func loadPublic(read func(name string, limit int64) ([]byte, error), routes Rout
 		return public{}, errors.New("public-manifest.json is not the manifest of a public replay of this version")
 	}
 	switch {
+	case !bytes.Equal(raw, mustJSON(pm)):
+		return public{}, errors.New("public-manifest.json is not in the canonical form that publish writes")
 	case pm.Notice != publicNotice:
 		return public{}, errors.New("public-manifest.json does not hold the notice of a public replay")
 	case len(pm.Files) > maxPublicFiles:
@@ -177,6 +196,12 @@ func loadPublic(read func(name string, limit int64) ([]byte, error), routes Rout
 		}
 		if err := offline.Decode(b, into); err != nil {
 			return public{}, fmt.Errorf("%s does not read into its public type: %w", f.File, err)
+		}
+		// The checks below compare the canonical JSON of the public types.
+		// A file must be in that form too, so the checked bytes are the
+		// bytes of the file.
+		if !bytes.Equal(b, mustJSON(into)) {
+			return public{}, fmt.Errorf("%s is not in the canonical form that publish writes", f.File)
 		}
 		switch v := into.(type) {
 		case *Live:
@@ -234,19 +259,41 @@ func storyKey(l Live) string {
 	return string(b)
 }
 
+// siteFiles collects the files of a site within its budget.
+type siteFiles struct {
+	files map[string]*siteFile
+	left  int64
+}
+
+// add keeps f, or refuses it when the site would grow past its budget or
+// the file past the size that a site may serve.
+func (s *siteFiles) add(f *siteFile) error {
+	if int64(len(f.data)) > site.MaxFileBytes {
+		return fmt.Errorf("%s would hold %d bytes, more than the %d that a site file may hold", f.path, len(f.data), site.MaxFileBytes)
+	}
+	if s.left -= int64(len(f.data)); s.left < 0 {
+		return fmt.Errorf("the site would hold more than %d bytes, so render writes nothing", limits.siteBytes)
+	}
+	s.files[f.path] = f
+	return nil
+}
+
 func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, error) {
 	idx := p.idx
 	if len(idx.Views) == 0 {
 		return nil, nil, errors.New("the public replay holds no case view")
 	}
-	files := map[string]*siteFile{}
-	add := func(f *siteFile) { files[f.path] = f }
+	sf := siteFiles{files: map[string]*siteFile{}, left: limits.siteBytes}
+	add := sf.add
 
 	var moments []moment
 	var liveCues, caseCues, viewCues []Cue
 	var events []time.Time
 	var lastLive *Live
 	var lastCase *CaseLive
+	// opened is the time of the first frame that shows the case. Before
+	// it, the player shows the case page as not opened yet.
+	var opened time.Time
 	liveKey, caseKey, story := "", "", ""
 	for _, f := range idx.Frames {
 		switch f.Surface {
@@ -256,10 +303,15 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 				return nil, nil, fmt.Errorf("index.json names %s, which public-manifest.json does not list", f.File)
 			}
 			lastLive = &l
+			if l.Case != nil && opened.IsZero() {
+				opened = f.At
+			}
 			if k := frameKey(l); k != liveKey {
 				liveKey = k
 				name := fmt.Sprintf("replay/frames/live-%06d.json", f.Seq)
-				add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(siteLiveOf(l, idx.CaseID))})
+				if err := add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(siteLiveOf(l, idx.CaseID))}); err != nil {
+					return nil, nil, err
+				}
 				liveCues = append(liveCues, Cue{At: stamp(f.At), Path: "/" + name})
 				moments = append(moments, moment{At: f.At, Live: &l})
 			}
@@ -273,10 +325,15 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 				return nil, nil, fmt.Errorf("index.json names %s, which public-manifest.json does not list", f.File)
 			}
 			lastCase = &c
+			if opened.IsZero() {
+				opened = f.At
+			}
 			if k := frameKey(c); k != caseKey {
 				caseKey = k
 				name := fmt.Sprintf("replay/frames/case-%06d.json", f.Seq)
-				add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(siteCaseOf(c))})
+				if err := add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(siteCaseOf(c))}); err != nil {
+					return nil, nil, err
+				}
 				caseCues = append(caseCues, Cue{At: stamp(f.At), Path: "/" + name})
 				moments = append(moments, moment{At: f.At, Case: &c})
 				events = append(events, f.At)
@@ -288,16 +345,24 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	if lastLive == nil {
 		return nil, nil, errors.New("the public replay holds no frame of the live view")
 	}
+	if opened.IsZero() {
+		opened = idx.StartedAt
+	}
 
 	caseID := idx.CaseID
 	final, ok := p.views[idx.Views[len(idx.Views)-1].File]
 	if !ok {
 		return nil, nil, errors.New("index.json names a case view that public-manifest.json does not list")
 	}
-	// The run counts as finished only when its final state says so, and
-	// verify has checked that the index agrees.
-	finished := !idx.Incomplete && lastCase != nil && capture.Final(lastCase.State, lastCase.Page.State) && finalView(final)
-	activity, err := activityOf(moments, p.names, caseID, final.Title, idx.StartedAt, idx.EndedAt, finished)
+	// The run counts as finished only when its end shows one agreed final
+	// state, and verify has checked that the index agrees.
+	state, why := endState(p.run)
+	finished := !idx.Incomplete && why == ""
+	ending := ""
+	if finished {
+		ending = outcome(state, lastCase)
+	}
+	activity, err := activityOf(moments, p.names, caseID, final.Title, idx.StartedAt, idx.EndedAt, ending)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -311,7 +376,9 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 		sum := sha256.Sum256(data)
 		file := "assets/" + strings.TrimSuffix(name, ext) + "." + hex.EncodeToString(sum[:])[:12] + ext
 		assets[name] = "/" + file
-		add(&siteFile{path: "/" + file, file: file, kind: strings.TrimPrefix(ext, "."), immutable: true, data: data})
+		if err := add(&siteFile{path: "/" + file, file: file, kind: strings.TrimPrefix(ext, "."), immutable: true, data: data}); err != nil {
+			return nil, nil, err
+		}
 	}
 	ds := watchman.DemoSite{App: p.names.App, CaseID: caseID, Captured: idx.StartedAt, Now: idx.EndedAt, Links: o.Links,
 		Activity: activity, Pages: sitePages, Assets: assets, Incomplete: !finished}
@@ -325,8 +392,7 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 		if name == "index.html" {
 			pagePath = "/"
 		}
-		add(&siteFile{path: pagePath, file: name, kind: "html", data: b.Bytes()})
-		return nil
+		return add(&siteFile{path: pagePath, file: name, kind: "html", data: b.Bytes()})
 	}
 	// frameAt returns the latest case frame at t, or the first one.
 	frameAt := func(t time.Time) *CaseLive {
@@ -386,26 +452,32 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	}
 	// The last frames also stand at the paths that the page scripts ask
 	// for, so the pages show the end of the run without the player.
-	add(&siteFile{path: "/live.json", file: "live.json", kind: "json", data: mustJSON(siteLiveOf(*lastLive, caseID))})
+	if err := add(&siteFile{path: "/live.json", file: "live.json", kind: "json", data: mustJSON(siteLiveOf(*lastLive, caseID))}); err != nil {
+		return nil, nil, err
+	}
 	if lastCase != nil {
 		name := "cases/" + caseID + "/live.json"
-		add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(siteCaseOf(*lastCase))})
+		if err := add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(siteCaseOf(*lastCase))}); err != nil {
+			return nil, nil, err
+		}
 	}
 
 	tl := Timeline{Format: TimelineFormat, CaseID: caseID, CasePath: "/cases/" + caseID, StartedAt: stamp(idx.StartedAt),
-		EndedAt: stamp(idx.EndedAt), Incomplete: !finished, Live: liveCues, Case: caseCues, Views: viewCues}
+		EndedAt: stamp(idx.EndedAt), OpenedAt: stamp(opened), Incomplete: !finished, Live: liveCues, Case: caseCues, Views: viewCues}
 	if tl.Case == nil {
 		tl.Case = []Cue{}
 	}
 	tl.Segments, tl.PlayMS, tl.Shortened = segments(events, idx.StartedAt, idx.EndedAt)
-	add(&siteFile{path: "/replay/timeline.json", file: "replay/timeline.json", kind: "json", data: mustJSON(tl)})
+	if err := add(&siteFile{path: "/replay/timeline.json", file: "replay/timeline.json", kind: "json", data: mustJSON(tl)}); err != nil {
+		return nil, nil, err
+	}
 
 	var entries []site.Entry
-	for _, f := range files {
+	for _, f := range sf.files {
 		entries = append(entries, site.Entry{Path: f.path, File: f.file, Type: f.kind, Immutable: f.immutable})
 	}
 	slices.SortFunc(entries, func(a, b site.Entry) int { return strings.Compare(a.Path, b.Path) })
-	return files, entries, nil
+	return sf.files, entries, nil
 }
 
 // segments splits the run at the times when the story changes. A span

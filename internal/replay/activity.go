@@ -28,16 +28,24 @@ const (
 
 // The fixed sentences of the Activity column.
 const (
-	endText       = "Investigation finished. An operator would decide what to do."
 	spriteText    = "The investigator started on a Fly Sprite."
 	fallbackText  = "No checked model report shows. Watchman built a rule-based report from the evidence alone."
 	failedText    = "The investigation could not finish."
 	uncheckedText = "Watchman could not check the investigator's answer."
 )
 
-// incompleteText ends the Activity of a run whose final state shows no
-// finished investigation, in place of endText.
-const incompleteText = "The capture ended before the investigation finished. This replay is incomplete."
+// closingTexts end the Activity of a finished run, one for each way that
+// it can end: see outcome.
+var closingTexts = map[string]string{
+	"reported":    "Investigation finished. Watchman reported the case: the evidence explains it.",
+	"needs_human": "Investigation finished. The case waits for human review, and an operator would decide what to do.",
+	"resolved":    "An operator resolved the case. The replay ends here.",
+	"failed":      "The investigation did not finish. An operator would decide what to do with the case.",
+}
+
+// incompleteText ends the Activity of a run whose capture ended before it
+// showed one agreed final state of the case.
+const incompleteText = "The capture ended before it showed the final state of the case. This replay is incomplete."
 
 // moment is one public frame at Watchman's time: a frame of the live view
 // or of the case page.
@@ -56,13 +64,19 @@ type activity struct {
 	opened, traffic, acknowledged, started, sessions, pattern, handoff, tree bool
 	calls, branches, told                                                    map[string]bool
 	topics                                                                   map[string]string
+	// size is the bytes of the entries so far, and full is set once the
+	// entries pass the Activity's budget.
+	size int
+	full bool
 }
 
 // activityOf returns the Activity entries of a run. title is the case's
-// public title, and start and end bound the run. finished says that the
-// final state of the run shows a finished investigation. It refuses a
-// moment of another case, so the entries of two cases never mix.
-func activityOf(moments []moment, names Names, caseID, title string, start, end time.Time, finished bool) ([]watchman.DemoEntry, error) {
+// public title, and start and end bound the run. ending is how a finished
+// run ended, as outcome names it, and empty for an incomplete run; it
+// picks the closing entry. It refuses a moment of another case, so the
+// entries of two cases never mix, and an Activity over its budget, which
+// every page of the site would repeat.
+func activityOf(moments []moment, names Names, caseID, title string, start, end time.Time, ending string) ([]watchman.DemoEntry, error) {
 	a := &activity{app: names.App, caseID: caseID, title: title, start: start, end: end, calls: map[string]bool{},
 		branches: map[string]bool{}, told: map[string]bool{}, topics: map[string]string{}}
 	for _, m := range moments {
@@ -71,18 +85,30 @@ func activityOf(moments []moment, names Names, caseID, title string, start, end 
 		}
 		a.moment(m)
 	}
-	if finished {
-		a.add(end, end, sourceDemo, "", "", endText)
+	if text, ok := closingTexts[ending]; ok {
+		a.add(end, end, sourceDemo, "", "", text)
 	} else {
 		a.add(end, end, sourceDemo, "", watchman.ActivityFollow, incompleteText)
+	}
+	if a.full {
+		return nil, fmt.Errorf("activity: the run tells more than %d entries or %d bytes", limits.activityEntries, limits.activityBytes)
 	}
 	slices.SortStableFunc(a.entries, func(x, y watchman.DemoEntry) int { return x.At.Compare(y.At) })
 	return a.entries, nil
 }
 
 // add appends an entry at the time at, which must not be later than the
-// frame that showed it nor earlier than the run.
+// frame that showed it nor earlier than the run. Past the budget, it only
+// marks the Activity full.
 func (a *activity) add(at, frame time.Time, source, kind, tone, text string, links ...watchman.DemoLink) {
+	size := len(source) + len(kind) + len(tone) + len(text)
+	for _, l := range links {
+		size += len(l.Label) + len(l.URL)
+	}
+	if a.size += size; a.full || a.size > limits.activityBytes || len(a.entries) >= limits.activityEntries {
+		a.full = true
+		return
+	}
 	if at.IsZero() || at.After(frame) {
 		at = frame
 	}

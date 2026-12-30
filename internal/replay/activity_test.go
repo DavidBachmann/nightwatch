@@ -62,7 +62,7 @@ func activityRun() (moments []moment, start, end time.Time) {
 func TestActivityTellsTheRun(t *testing.T) {
 	moments, start, end := activityRun()
 	entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42", "Request surge by the Acme Analytics key",
-		start, end, true)
+		start, end, "resolved")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestActivityTellsTheRun(t *testing.T) {
 		"07:00:20 Notifier  routine The notifier's provider accepted the page.",
 		"07:00:20 Watchman  follow Watchman marked NW-42 for human review.",
 		"07:00:58 Watchman  routine Watchman recorded that an operator resolved NW-42.",
-		"07:01:10 Demo   Investigation finished. An operator would decide what to do.",
+		"07:01:10 Demo   An operator resolved the case. The replay ends here.",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("entries:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -120,7 +120,7 @@ func TestActivityOfAFallback(t *testing.T) {
 		Batches: []Batch{{At: start, Kind: "fallback", Calls: []Call{{Tool: "match_jobs", Result: "ok", Origin: "fallback"},
 			{Tool: "match_jobs", Result: "missing", Origin: "fallback"}}}}}}
 	entries, err := activityOf([]moment{{At: start.Add(time.Second), Case: c}}, Names{App: "Booking API", Vendor: "Acme"}, "NW-42",
-		"Request surge by the Acme key", start, start.Add(time.Minute), true)
+		"Request surge by the Acme key", start, start.Add(time.Minute), "failed")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +149,7 @@ func TestActivityKeepsToOneFinishedCase(t *testing.T) {
 	other := *moments[1].Case
 	other.CaseID = "NW-43"
 	mixed := append(slices.Clone(moments), moment{At: end, Case: &other})
-	if _, err := activityOf(mixed, names, "NW-42", "Request surge by the Acme Analytics key", start, end, true); err == nil {
+	if _, err := activityOf(mixed, names, "NW-42", "Request surge by the Acme Analytics key", start, end, "resolved"); err == nil {
 		t.Error("Activity took a frame of another case")
 	}
 	otherLive := *moments[0].Live
@@ -157,16 +157,18 @@ func TestActivityKeepsToOneFinishedCase(t *testing.T) {
 	lc.CaseID = "NW-41"
 	otherLive.Case = &lc
 	mixed = append([]moment{{At: start, Live: &otherLive}}, moments...)
-	if _, err := activityOf(mixed, names, "NW-42", "Request surge by the Acme Analytics key", start, end, true); err == nil {
+	if _, err := activityOf(mixed, names, "NW-42", "Request surge by the Acme Analytics key", start, end, "resolved"); err == nil {
 		t.Error("Activity took a live frame of another case")
 	}
 
-	entries, err := activityOf(moments, names, "NW-42", "Request surge by the Acme Analytics key", start, end, false)
+	entries, err := activityOf(moments, names, "NW-42", "Request surge by the Acme Analytics key", start, end, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	last := entries[len(entries)-1]
-	if last.Text != incompleteText || slices.ContainsFunc(entries, func(e watchman.DemoEntry) bool { return e.Text == endText }) {
+	if last.Text != incompleteText || slices.ContainsFunc(entries, func(e watchman.DemoEntry) bool {
+		return strings.HasPrefix(e.Text, "Investigation finished")
+	}) {
 		t.Errorf("last entry = %+v, want the incomplete entry and no finished one", last)
 	}
 }
@@ -186,5 +188,68 @@ func TestQuietWaitsAreShortened(t *testing.T) {
 	}
 	if segs[0].From != "2026-12-20T07:00:00.000Z" || segs[3].To != "2026-12-20T07:00:40.000Z" {
 		t.Errorf("segments do not cover the run: %+v", segs)
+	}
+}
+
+// The Activity ends with one fixed line for each way a finished run ends.
+// A run never says that the investigation finished after it said that the
+// investigation could not finish, nor that an operator would decide after
+// an operator resolved the case.
+func TestActivityClosesWithTheOutcome(t *testing.T) {
+	moments, start, end := activityRun()
+	names := Names{App: "Booking API", Vendor: "Acme Analytics"}
+	for _, ending := range []string{"reported", "needs_human", "resolved", "failed", ""} {
+		entries, err := activityOf(moments, names, "NW-42", "Request surge by the Acme Analytics key", start, end, ending)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := closingTexts[ending]
+		if ending == "" {
+			want = incompleteText
+		}
+		if last := entries[len(entries)-1]; last.Text != want || last.Source != sourceDemo {
+			t.Errorf("%q: last entry = %+v, want %q", ending, last, want)
+		}
+	}
+	resolved := &CaseLive{CaseID: "NW-42", State: "resolved", Investigation: &Investigation{State: "failed"}}
+	failed := &CaseLive{CaseID: "NW-42", State: "needs_human", Investigation: &Investigation{State: "failed"}}
+	fallback := &CaseLive{CaseID: "NW-42", State: "reported", Investigation: &Investigation{State: "fallback"}}
+	for _, tt := range []struct {
+		state string
+		last  *CaseLive
+		want  string
+	}{
+		{"resolved", resolved, "resolved"},
+		{"needs_human", failed, "failed"},
+		{"reported", fallback, "reported"},
+		{"needs_human", nil, "needs_human"},
+	} {
+		if got := outcome(tt.state, tt.last); got != tt.want {
+			t.Errorf("outcome(%s) = %s, want %s", tt.state, got, tt.want)
+		}
+	}
+	for _, ending := range []string{"resolved", "failed"} {
+		if text := closingTexts[ending]; strings.Contains(text, "finished") {
+			t.Errorf("the %s line says that the investigation finished: %q", ending, text)
+		}
+	}
+}
+
+// The Activity stays within its budget, which every page of a site
+// repeats.
+func TestActivityStaysInItsBudget(t *testing.T) {
+	moments, start, end := activityRun()
+	names := Names{App: "Booking API", Vendor: "Acme Analytics"}
+	for name, change := range map[string]func(*budget){
+		"entries": func(b *budget) { b.activityEntries = 5 },
+		"bytes":   func(b *budget) { b.activityBytes = 200 },
+	} {
+		t.Run(name, func(t *testing.T) {
+			lowerLimits(t, change)
+			_, err := activityOf(moments, names, "NW-42", "Request surge by the Acme Analytics key", start, end, "resolved")
+			if err == nil || !strings.HasPrefix(err.Error(), "activity: the run tells more than") {
+				t.Errorf("activity over its budget = %v", err)
+			}
+		})
 	}
 }

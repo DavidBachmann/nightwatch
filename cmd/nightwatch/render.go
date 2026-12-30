@@ -22,10 +22,12 @@ render turns a public replay from nightwatch demo publish into a static
 site for nightwatch demo serve. It reads only the files that the public
 replay's public-manifest.json lists, as regular files inside the
 directory, checks each against its hash, and reads each strictly into its
-public type. Then it checks each frame and case view as the converters of
-nightwatch demo publish do, the index against the frames, and that every
-frame shows the replay's case. It trusts nothing else of the files. It
-never reads a capture.
+public type. Each file must be in the exact JSON form that publish
+writes. Then it checks each frame and case view as the converters of
+nightwatch demo publish do, byte for byte, the index against the frames,
+that every frame shows the replay's case, and that the end of the run
+shows one agreed final state unless the replay is labelled incomplete.
+It trusts nothing else of the files. It never reads a capture.
 
 The site has these pages: the overview at /, the live view at /live, the
 case list at /cases, the case at /cases/NW-n and About at /about. The
@@ -42,10 +44,13 @@ Text may use **bold** and [label](url). -links is a JSON array of up to 8
 {"label", "url"} for the banner, each an https address. -routes lists
 the operations that a page may name, one per line, as for nightwatch demo
 publish. render refuses a site whose pages or frames name any other
-operation.
+operation, and About content whose visible text does, with the bold and
+link markup taken out.
 
 The site directory must be new or empty. render writes the pages, the
 frames, the hashed assets and site.json, and nothing when a step fails.
+It stops before it writes a site over the size that nightwatch demo
+serve loads, and it bounds the case page snapshots and the Activity.
 
 flags:
 `

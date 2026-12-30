@@ -64,6 +64,7 @@
           var t = JSON.parse(body);
           t.start = Date.parse(t.started_at);
           t.end = Date.parse(t.ended_at);
+          t.opened = Date.parse(t.opened_at);
           t.segments.forEach(function (s) {
             s.from_ms = Date.parse(s.from);
             s.to_ms = Date.parse(s.to);
@@ -167,9 +168,9 @@
 
   // abortable settles as promise does, or rejects when the caller's signal
   // aborts first, as fetch does. The shared requests of the player go on.
+  // The caller checks that the signal has not aborted yet.
   function abortable(promise, signal) {
     if (!signal) return promise;
-    if (signal.aborted) return Promise.reject(abortReason(signal));
     return new Promise(function (resolve, reject) {
       function stop() { reject(abortReason(signal)); }
       signal.addEventListener("abort", stop);
@@ -197,6 +198,9 @@
     }
     if (url.origin !== window.location.origin || !livePath.test(url.pathname)) return realFetch(input, init);
     var signal = init && init.signal ? init.signal : typeof input === "object" && input.signal ? input.signal : null;
+    // An aborted request starts no work, so no promise of its own can
+    // reject later with nothing to handle it.
+    if (signal && signal.aborted) return Promise.reject(abortReason(signal));
     return abortable(load().then(function (t) {
       var list = url.pathname === "/live.json" ? t.live : url.pathname === t.case_path + "/live.json" ? t["case"] : null;
       if (!list || !list.length) return realFetch(input, init);
@@ -241,7 +245,42 @@
       }
     }
     var body = byId("activity-body");
-    if (added && body) body.scrollTop = body.scrollHeight;
+    if (added && body) snapToEnd(body);
+  }
+
+  // snapToEnd scrolls the Activity to its newest entry so that whole
+  // entries show: the top edge of the list meets the start of an entry,
+  // never the middle of one, and the newest entry shows whole when it
+  // fits. A spacer after the list gives the room that this may need.
+  function snapToEnd(body) {
+    var spacer = byId("activity-snap");
+    if (!spacer) {
+      spacer = document.createElement("div");
+      spacer.id = "activity-snap";
+      spacer.setAttribute("aria-hidden", "true");
+      body.appendChild(spacer);
+    }
+    spacer.style.height = "0px";
+    var shown = body.querySelectorAll(".activity-item[data-shown]");
+    if (!shown.length) return;
+    // Positions count from the top of the list's content, at scroll 0.
+    // want is the least scroll that shows the newest entry whole.
+    var origin = body.getBoundingClientRect().top + body.clientTop - body.scrollTop;
+    var want = shown[shown.length - 1].getBoundingClientRect().bottom - origin - body.clientHeight;
+    var to = 0;
+    if (want > 0) {
+      to = shown[shown.length - 1].getBoundingClientRect().top - origin;
+      for (var i = 0; i < shown.length; i++) {
+        var top = shown[i].getBoundingClientRect().top - origin;
+        if (top >= want - 1) {
+          to = top;
+          break;
+        }
+      }
+    }
+    var room = to - (body.scrollHeight - body.clientHeight);
+    if (room > 0) spacer.style.height = Math.ceil(room) + "px";
+    body.scrollTop = to;
   }
 
   // banner moves the banner through its states, and points its action at
@@ -286,12 +325,19 @@
   }
 
   // swap puts the case page's snapshot of the playback moment in place of
-  // the page's regions, and asks the page script to draw again.
+  // the page's regions, and asks the page script to draw again. Before the
+  // case's first frame, the page says that the case has not opened yet.
   function swap(t, m) {
     var root = byId("case");
     if (!root || root.getAttribute("data-case-id") !== t.case_id || swapping || !t.views.length) return;
-    var want = m.phase === "playing" || m.phase === "paused" ? stepAt(t.views, m.at).path : "final";
+    var want = "final";
+    if (m.phase === "playing" || m.phase === "paused") want = m.at < t.opened ? "unopened" : stepAt(t.views, m.at).path;
     if (want === shownView) return;
+    if (want === "unopened") {
+      unopened(root);
+      shownView = want;
+      return;
+    }
     swapping = true;
     get(want === "final" ? t.case_path : want, "text/html")
       .then(function (html) {
@@ -308,6 +354,24 @@
       })
       .catch(function () {})
       .then(function () { swapping = false; });
+  }
+
+  // unopened hides the regions of the case page behind a fixed notice, so
+  // the page never shows a later state of a case that has not opened. The
+  // page script still draws into the hidden regions. The next snapshot
+  // replaces the whole region, notice and all.
+  function unopened(root) {
+    Array.prototype.forEach.call(root.children, function (n) { n.hidden = true; });
+    var note = document.createElement("section");
+    note.id = "replay-unopened";
+    note.className = "empty-state";
+    note.setAttribute("role", "status");
+    var title = document.createElement("p");
+    title.className = "empty-title";
+    title.textContent = "This case has not opened yet in the replay.";
+    note.appendChild(title);
+    root.insertBefore(note, root.firstChild);
+    root.setAttribute("data-replay", "unopened");
   }
 
   function update() {

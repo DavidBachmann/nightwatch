@@ -23,23 +23,28 @@
 // strict pattern and written again from their parts. A replay tells only
 // a request surge of the followed key or a surge of failed sign-ins.
 //
-// Every frame shows the capture's case or no case. The publisher drops an
+// The operator names the case to publish, and it must be the capture's
+// case. Every frame shows that case or no case. The publisher drops an
 // earlier case from the live view before the capture's case appears, and
 // refuses a capture whose live view moves to another case afterwards. It
-// also refuses a capture that did not end with the case in a final state,
-// unless the replay is published as incomplete.
+// leaves out a live frame whose window lies before the case's window. It
+// also refuses a capture whose live view never shows the case, and one
+// whose end does not show one agreed final state of the case, unless the
+// operator allows it.
 //
 // The site renderer reads only the public files, as regular files within
 // fixed bounds, checks each against its hash, and reads each strictly into
-// its public type. Then it converts each frame again from the frame read
-// back into Watchman's view, and refuses a frame that the converter would
-// not write byte for byte. It also checks the index against the frames,
-// the case of every frame, and the sign-in story. The publisher runs the
-// same check before it writes. The renderer fills Watchman's demo
-// templates through Watchman's exported render functions, builds the
-// Activity entries from the public frames with fixed templates, and
-// refuses a site whose pages or frames name an operation outside the
-// route list.
+// its public type, in the canonical form that the publisher writes. Then
+// it converts each frame again from the frame read back into Watchman's
+// view, and refuses a frame that the converter would not write byte for
+// byte. It also checks the index against the frames, the case of every
+// frame, the windows of the live frames, the end of the run and the
+// sign-in story. The publisher runs the same check before it writes. The
+// renderer fills Watchman's demo templates through Watchman's exported
+// render functions, builds the Activity entries from the public frames
+// with fixed templates, and refuses a site whose pages, frames or visible
+// About text name an operation outside the route list. Both stay within
+// the budgets of budget.go.
 //
 // This package may import Watchman's exported view types. Watchman must
 // never import this package.

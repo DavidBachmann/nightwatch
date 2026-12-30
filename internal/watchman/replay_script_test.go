@@ -19,17 +19,40 @@ const fs = require("node:fs");
 if (typeof Response !== "function" || typeof AbortController !== "function" || typeof DOMException !== "function") process.exit(3);
 const src = fs.readFileSync(process.argv[2], "utf8");
 
+const failures = [];
+function expect(name, got, want) { if (got !== want) failures.push(name + ": got " + got + ", want " + want); }
+// Every promise of the player that rejects must have a handler.
+process.on("unhandledRejection", (e) => failures.push("a rejection without a handler: " + (e && e.name)));
+
 const start = "2026-12-30T09:00:00.000Z", end = "2026-12-30T09:01:00.000Z";
 const timeline = {format: "nightwatch-replay-1", case_id: "NW-42", case_path: "/cases/NW-42", started_at: start, ended_at: end,
-  play_ms: 60000, shortened: false, incomplete: false, segments: [{from: start, to: end, play_ms: 60000}],
+  opened_at: start, play_ms: 60000, shortened: false, incomplete: false, segments: [{from: start, to: end, play_ms: 60000}],
   live: [{at: start, path: "/replay/frames/live-000001.json"}, {at: "2026-12-30T09:00:30.000Z", path: "/replay/frames/live-000002.json"}],
   case: [], views: []};
 const run = "NW-42 " + start + " 60000";
 const files = {"/replay/timeline.json": JSON.stringify(timeline), "/replay/frames/live-000001.json": "{\"n\": 1}",
   "/replay/frames/live-000002.json": "{\"n\": 2}", "/live.json": "{\"n\": \"static\"}"};
 
-function env(storage, hang) {
+// node is a stub element with attributes, children and the hidden flag.
+function node(attrs) {
+  const n = {attrs: Object.assign({}, attrs), children: [], hidden: false, style: {}, textContent: "", className: "",
+    getAttribute: (k) => k in n.attrs ? n.attrs[k] : null, setAttribute: (k, v) => { n.attrs[k] = String(v); },
+    hasAttribute: (k) => k in n.attrs, removeAttribute: (k) => { delete n.attrs[k]; },
+    appendChild: (c) => { n.children.push(c); return c; },
+    insertBefore: (c, ref) => { const i = n.children.indexOf(ref); n.children.splice(i < 0 ? n.children.length : i, 0, c); return c; },
+    querySelector: () => null, querySelectorAll: () => []};
+  Object.defineProperty(n, "id", {get: () => n.attrs.id, set: (v) => { n.attrs.id = v; }});
+  Object.defineProperty(n, "firstChild", {get: () => n.children[0] || null});
+  return n;
+}
+
+// env runs the player with a stubbed window and document. page holds the
+// elements of the page by ID, and the Activity entries.
+function env(storage, hang, page, more) {
   const store = new Map(Object.entries(storage || {}));
+  const served = Object.assign({}, files, more || {});
+  const ids = (page && page.ids) || {};
+  const listeners = {};
   const timers = [];
   let clock = 0;
   const window = {
@@ -48,18 +71,45 @@ function env(storage, hang) {
           signal.addEventListener("abort", () => reject(signal.reason));
         }
         if ((hang || []).includes(path)) return;
-        resolve(path in files ? new Response(files[path], {status: 200}) : new Response("", {status: 404}));
+        resolve(path in served ? new Response(served[path], {status: 200}) : new Response("", {status: 404}));
       });
     },
   };
-  const document = {documentElement: {classList: {add() {}}}, getElementById: () => null, querySelector: () => null,
-    querySelectorAll: () => [], addEventListener() {}, dispatchEvent() {}};
+  const byId = (id) => ids[id] || Object.values(ids).flatMap((n) => n.children).find((c) => c.id === id) || null;
+  const document = {documentElement: {classList: {add() {}}}, getElementById: byId, querySelector: () => null,
+    querySelectorAll: (sel) => sel === "#activity .activity-item" && page && page.items ? page.items : [],
+    createElement: () => node({}), addEventListener: (type, fn) => { listeners[type] = fn; }, dispatchEvent() {}};
   vm.runInContext(src, vm.createContext({window, document, URL, Response, Promise, JSON, Date, Math, isFinite, DOMException,
     AbortController, Event, DOMParser: function () {}}));
-  return {window, store, advance(ms) {
+  return {window, store, listeners, advance(ms) {
     clock += ms;
     for (const t of timers) if (t.fn && t.at <= clock) { const f = t.fn; t.fn = null; f(); }
   }};
+}
+
+// activity is the Activity panel: a scroll box of visible pixels with
+// entries of the given heights and padding below them.
+function activity(heights, visible, pad) {
+  const body = node({id: "activity-body"});
+  let scroll = 0;
+  const shown = () => items.filter((li) => li.hasAttribute("data-shown"));
+  const offset = (li) => { let y = 0; for (const x of shown()) { if (x === li) return y; y += x.h; } return 0; };
+  const spacer = () => body.children.find((c) => c.id === "activity-snap");
+  const items = heights.map((h) => {
+    const li = node({});
+    li.h = h;
+    li.querySelector = (sel) => sel === "time" ? {getAttribute: () => start} : null;
+    li.getBoundingClientRect = () => ({top: 100 + offset(li) - scroll, bottom: 100 + offset(li) + h - scroll});
+    return li;
+  });
+  Object.defineProperty(body, "scrollHeight", {get: () => shown().reduce((a, li) => a + li.h, 0) + pad +
+    (spacer() ? parseFloat(spacer().style.height) || 0 : 0)});
+  Object.defineProperty(body, "scrollTop", {get: () => scroll, set: (v) => { scroll = Math.max(0, Math.min(v, body.scrollHeight - visible)); }});
+  body.clientHeight = visible;
+  body.clientTop = 0;
+  body.getBoundingClientRect = () => ({top: 100, bottom: 100 + visible});
+  body.querySelectorAll = (sel) => sel === ".activity-item[data-shown]" ? shown() : [];
+  return {body, items, tops: () => shown().map(offset), bottom: () => shown().reduce((a, li) => a + li.h, 0)};
 }
 
 // settle waits a little for p, and names the outcome.
@@ -67,9 +117,7 @@ function settle(p) {
   return Promise.race([p.then((r) => r.json().then((v) => "answer " + v.n), (e) => "error " + (e && e.name)),
     new Promise((resolve) => setTimeout(() => resolve("no answer"), 300))]);
 }
-
-const failures = [];
-function expect(name, got, want) { if (got !== want) failures.push(name + ": got " + got + ", want " + want); }
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 (async () => {
   const now = Date.now();
@@ -91,14 +139,18 @@ function expect(name, got, want) { if (got !== want) failures.push(name + ": got
   const past = JSON.stringify({run, base: 10 * 60000, anchor: now, paused: true});
   expect("a clock past the end", await settle(env({"nightwatch-replay": past}).window.fetch("/live.json")), "answer 2");
 
-  // The caller's abort signal ends the answer, before and during it.
+  // The caller's abort signal ends the answer, before and during it. An
+  // aborted request leaves no promise that rejects without a handler, also
+  // on a path that the player hands to the site.
   let ctl = new AbortController();
   ctl.abort();
   expect("an aborted signal", await settle(env({"nightwatch-replay": playing}).window.fetch("/live.json", {signal: ctl.signal})),
     "error AbortError");
+  expect("an aborted signal on a path without frames", await settle(env({"nightwatch-replay": playing}).window.fetch("/cases/NW-42/live.json",
+    {signal: ctl.signal})), "error AbortError");
   ctl = new AbortController();
   const waiting = env({"nightwatch-replay": playing}, ["/replay/frames/live-000001.json"]).window.fetch("/live.json", {signal: ctl.signal});
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await pause(20);
   ctl.abort();
   expect("a signal that aborts while the frame loads", await settle(waiting), "error AbortError");
 
@@ -106,16 +158,59 @@ function expect(name, got, want) { if (got !== want) failures.push(name + ": got
   // the pages get the site's own file.
   let e = env({"nightwatch-replay": playing}, ["/replay/timeline.json"]);
   let p = e.window.fetch("/live.json");
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await pause(20);
   e.advance(10000);
   expect("a timeline that never answers", await settle(p), "answer static");
   // A frame request that never answers gives up too.
   e = env({"nightwatch-replay": playing}, ["/replay/frames/live-000001.json"]);
   p = e.window.fetch("/live.json");
-  await new Promise((resolve) => setTimeout(resolve, 20));
+  await pause(20);
   e.advance(10000);
   expect("a frame that never answers", (await settle(p)).startsWith("error"), true);
 
+  // Before the case's first frame, the case page hides its regions behind
+  // a fixed notice. After it, the page shows no such notice.
+  const opening = JSON.stringify(Object.assign({}, timeline, {opened_at: "2026-12-30T09:00:30.000Z",
+    views: [{at: start, path: "/replay/case/000002"}]}));
+  const caseRoot = () => {
+    const r = node({"data-case-id": "NW-42"});
+    r.appendChild(node({}));
+    r.appendChild(node({}));
+    return r;
+  };
+  for (const [name, clock, want] of [
+    ["a case that has not opened", playing, true],
+    ["a case that has opened", JSON.stringify({run, base: 40000, anchor: now, paused: true}), false],
+  ]) {
+    const root = caseRoot();
+    env({"nightwatch-replay": clock}, [], {ids: {case: root}}, {"/replay/timeline.json": opening}).listeners.DOMContentLoaded();
+    await pause(20);
+    const note = root.children.find((n) => n.id === "replay-unopened");
+    expect(name + ": notice", !!note, want);
+    if (want && note) {
+      expect(name + ": notice text", note.children[0] && note.children[0].textContent, "This case has not opened yet in the replay.");
+      expect(name + ": regions hidden", root.children.filter((n) => n !== note).every((n) => n.hidden), true);
+    }
+  }
+
+  // The Activity scrolls to its newest entry with whole entries: the top
+  // edge meets the start of an entry, and the newest entry shows whole
+  // when it fits.
+  for (const [name, heights, want] of [
+    ["entries that pass the panel", [80, 80, 80, 80, 80], 160],
+    ["a cut within the padding", [80, 80, 80, 80, 56], 80],
+    ["entries that fit", [80, 80], 0],
+    ["a newest entry taller than the panel", [80, 400], 80],
+  ]) {
+    const a = activity(heights, 300, 24);
+    env({}, [], {ids: {"activity-body": a.body}, items: a.items}).listeners.DOMContentLoaded();
+    const top = a.body.scrollTop;
+    expect(name + ": scroll", top, want);
+    expect(name + ": the top meets an entry", a.tops().includes(top), true);
+    if (heights[heights.length - 1] <= 300) expect(name + ": the newest entry shows whole", top + 300 >= a.bottom(), true);
+  }
+
+  await pause(50);
   for (const f of failures) console.log(f);
   process.exit(failures.length ? 1 : 0);
 })();
@@ -123,8 +218,11 @@ function expect(name, got, want) { if (got !== want) failures.push(name + ": got
 
 // The player discards a stored clock of another shape, keeps the playback
 // within the timeline, honours the caller's abort signal, and gives up on
-// a request of its own that never answers. It runs in Node, with a stubbed
-// window and document; the test skips without Node.
+// a request of its own that never answers. No promise of the player
+// rejects without a handler. Before the case's first frame, the case page
+// says that the case has not opened yet. The Activity scrolls to whole
+// entries. It runs in Node, with a stubbed window and document; the test
+// skips without Node.
 func TestReplayScriptHandlesBadInput(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {

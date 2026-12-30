@@ -10,7 +10,8 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/replay"
 )
 
-const publishUsage = `usage: nightwatch demo publish -capture DIR -out DIR -app-name NAME -vendor-name NAME [-routes FILE] [-allow-incomplete]
+const publishUsage = `usage: nightwatch demo publish -capture DIR -case NW-n -out DIR -app-name NAME -vendor-name NAME [-routes FILE]
+       [-allow-no-live-case] [-allow-incomplete]
 
 publish converts a private capture from nightwatch demo capture into
 public frames for a read-only replay. It reads only the files that the
@@ -28,15 +29,28 @@ names the file and the field. Answers other than 200 and the saved HTML
 pages are left out. publish replays only two kinds of case: a request
 surge of the followed key, and a surge of failed sign-ins.
 
-Every frame must show the captured case, or no case. A frame of the live
-view that shows an earlier case, from before the captured case appeared,
-keeps its window and its feed, and loses that case. A live view that
-shows another case after the captured case appeared stops the run.
+-case names the case that you approve for the replay. It must be the
+case of the capture. Every frame must show that case, or no case. A
+frame of the live view that shows an earlier case, from before the
+captured case appeared, keeps its window and its feed, and loses that
+case. A live view that shows another case after the captured case
+appeared stops the run. A frame of the live view whose window lies
+before the case's window is left out, and a closed window or a refusal
+count of such a period leaves its frame. So the replay never shows the
+traffic of another period as the traffic of this case.
+
+A frame of the live view must show the case. With -allow-no-live-case,
+publish also converts a capture whose live view never shows it. publish
+prints how many live frames lost another case and how many show the
+case, and writes these counts into the review notes of
+public-manifest.json. No page of the site shows them.
 
 The capture must have stopped because the case reached a final state,
-and its last case frame and its last case view must show that state.
-With -allow-incomplete, publish also converts a capture that stopped
-earlier, and the replay says on every page that it is incomplete.
+and its end must show one agreed final state: the last frame of the live
+view, the last case frame and the case view of the end. A read of the
+end that failed counts as no end, also when an older answer exists.
+With -allow-incomplete, publish also converts such a capture, and the
+replay says on every page that it is incomplete.
 
 A session or an account of a sign-in case shows only by a replay-local
 name, such as "Session 3" and "Account 1", which counts up in the order
@@ -60,11 +74,13 @@ flags:
 func runDemoPublish(args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("demo publish", stderr)
 	captureDir := fs.String("capture", "", "the directory of a capture from nightwatch demo capture (required)")
+	caseID := fs.String("case", "", "the case that you approve for the replay, such as NW-42; it must be the capture's case (required)")
 	out := fs.String("out", "", "new or empty directory for the public replay (required)")
 	app := fs.String("app-name", "", "display name of the application whose key the live view follows, such as \"Booking API\" (required)")
 	vendor := fs.String("vendor-name", "", "display name of the vendor who holds the key, such as \"Acme Analytics\" (required)")
 	routesFile := fs.String("routes", "", "file of the operations that the frames may name, one per line, such as GET /v1/records")
-	incomplete := fs.Bool("allow-incomplete", false, "publish a capture that stopped before the case reached a final state, labelled incomplete")
+	noLiveCase := fs.Bool("allow-no-live-case", false, "publish a capture whose live view never shows the case")
+	incomplete := fs.Bool("allow-incomplete", false, "publish a capture whose end shows no agreed final state of the case, labelled incomplete")
 	fs.Usage = func() {
 		fmt.Fprint(fs.Output(), publishUsage)
 		fs.PrintDefaults()
@@ -76,20 +92,22 @@ func runDemoPublish(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return fmt.Errorf("demo publish: unexpected argument %q", fs.Arg(0))
 	}
-	if *captureDir == "" || *out == "" || *app == "" || *vendor == "" {
+	if *captureDir == "" || *caseID == "" || *out == "" || *app == "" || *vendor == "" {
 		fs.Usage()
-		return errors.New("demo publish: -capture, -out, -app-name and -vendor-name are required")
+		return errors.New("demo publish: -capture, -case, -out, -app-name and -vendor-name are required")
 	}
 	routes, err := readRoutes(*routesFile)
 	if err != nil {
 		return fmt.Errorf("demo publish: %w", err)
 	}
 	pm, idx, err := replay.Publish(*captureDir, *out, replay.Names{App: *app, Vendor: *vendor}, routes,
-		replay.PublishOptions{AllowIncomplete: *incomplete})
-	if errors.Is(err, replay.ErrIncomplete) {
+		replay.PublishOptions{CaseID: *caseID, AllowNoLiveCase: *noLiveCase, AllowIncomplete: *incomplete})
+	switch {
+	case errors.Is(err, replay.ErrIncomplete):
 		return fmt.Errorf("demo publish: %w; capture the case to its end, or pass -allow-incomplete to publish it labelled incomplete", err)
-	}
-	if err != nil {
+	case errors.Is(err, replay.ErrNoLiveCase):
+		return fmt.Errorf("demo publish: %w; check that this is the case to publish, or pass -allow-no-live-case", err)
+	case err != nil:
 		return fmt.Errorf("demo publish: %w", err)
 	}
 	live, cases := 0, 0
@@ -108,6 +126,17 @@ func runDemoPublish(args []string, stdout, stderr io.Writer) error {
 		idx.CaseID, plural(live, "live frame", "live frames"), plural(cases, "case frame", "case frames"),
 		plural(len(idx.Views), "case view", "case views"), *out, plural(pm.Skipped, "answer other than 200", "answers other than 200"),
 		label)
+	r := pm.Review
+	shown := fmt.Sprintf("%s show %s.", plural(r.CaseShown, "live frame", "live frames"), idx.CaseID)
+	switch r.CaseShown {
+	case 0:
+		shown = fmt.Sprintf("No live frame shows %s.", idx.CaseID)
+	case 1:
+		shown = fmt.Sprintf("1 live frame shows %s.", idx.CaseID)
+	}
+	fmt.Fprintf(stdout, "Review notes: %s %s showed another case, which publish removed. %s from before the case's window left "+
+		"the replay. %s lost the counts of an earlier window.\n", shown, plural(r.OtherCaseStripped, "live frame", "live frames"),
+		plural(r.EarlierDropped, "live frame", "live frames"), plural(r.EarlierTrimmed, "live frame", "live frames"))
 	return nil
 }
 

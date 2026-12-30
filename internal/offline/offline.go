@@ -82,8 +82,16 @@ func readFile(root *os.Root, name string, limit int64) ([]byte, error) {
 		if i < len(parts)-1 && !fi.IsDir() {
 			return nil, fmt.Errorf("file %s: %s is not a directory", name, p)
 		}
+		// An open of a FIFO waits for a writer, and an open of a device can
+		// act on it, so the type is checked before the open.
+		if i == len(parts)-1 && !fi.Mode().IsRegular() {
+			return nil, fmt.Errorf("file %s is not a regular file", name)
+		}
 	}
-	f, err := root.Open(name)
+	// The file can change between the check and the open. openFlags keep
+	// the open from following a symlink or waiting on a FIFO, and the check
+	// of the open file below refuses a file that replaced it.
+	f, err := root.OpenFile(name, os.O_RDONLY|openFlags, 0)
 	if err != nil {
 		return nil, fmt.Errorf("file %s: %w", name, err)
 	}

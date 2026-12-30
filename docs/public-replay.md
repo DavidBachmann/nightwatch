@@ -24,13 +24,15 @@ Three commands turn a run of your installation into a site. Each one reads only 
 
 ```sh
 nightwatch demo capture -out ./capture
-nightwatch demo publish -capture ./capture -out ./public -app-name "Booking API" -vendor-name "Acme Analytics" -routes routes.txt
+nightwatch demo publish -capture ./capture -case NW-12 -out ./public -app-name "Booking API" -vendor-name "Acme Analytics" -routes routes.txt
 nightwatch demo render -public ./public -site ./site -about about.json -links links.json -routes routes.txt
 ```
 
 `capture` saves what the operator pages show during one case. The capture holds private case data and stays on your computer.
 
 `publish` converts the capture into public frames, in the format `nightwatch-public-2`. It reads only the files that the capture's `manifest.json` lists, as regular files inside the capture, and checks each hash. A public frame holds only approved fields: counts, times, states and labels from fixed sets, case IDs, evidence IDs and the two display names. Every sentence comes from a fixed template. A value that publish cannot prove safe stops the whole run, and the error names the file and the field. The output directory must be new or empty, and publish writes nothing when a step fails.
+
+`-case` names the incident you approve for publication, and it must match the capture's case. Publish refuses a capture whose live view never shows that case, unless you add `-allow-no-live-case`. It prints how many live frames showed another case and lost that part, and how many frames from an earlier window it left out, and writes the same counts into the review notes of `public-manifest.json`. No page of the site shows them. The end must show one final state in the last live frame, the last case frame and the last case view; otherwise publish treats the capture as incomplete.
 
 Publish replays two kinds of case only: a request surge of the followed key (a volume surge), and a surge of failed sign-ins. Every other kind stops the run.
 

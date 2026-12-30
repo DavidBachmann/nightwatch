@@ -6,14 +6,17 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"html"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/capture"
 	"github.com/DavidBachmann/nightwatch/internal/site"
+	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 const testAbout = `{"title": "About", "blocks": [{"kind": "paragraph", "text": "A replay."}]}`
@@ -29,7 +32,7 @@ func publicFixture(t *testing.T, routes Routes) string {
 	c.save("frames", "/cases/NW-42/live.json", 200, caseLive, "")
 	c.save("views", "/v1/incidents/NW-42", 200, view, "end")
 	out := filepath.Join(t.TempDir(), "public")
-	if _, _, err := Publish(c.write(), out, publishNames, routes, PublishOptions{}); err != nil {
+	if _, _, err := Publish(c.write(), out, publishNames, routes, PublishOptions{CaseID: "NW-42"}); err != nil {
 		t.Fatal(err)
 	}
 	return out
@@ -127,8 +130,7 @@ func TestRenderSiteRefusals(t *testing.T) {
 			pm.Files[i].SHA256, pm.Files[i].Bytes = hex.EncodeToString(sum[:]), len(b)
 		}
 	}
-	mb, _ = json.Marshal(pm)
-	if err := os.WriteFile(filepath.Join(extra, "public-manifest.json"), mb, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(extra, "public-manifest.json"), mustJSON(pm), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := render(extra, testAbout, fixtureRoutes); err == nil || !strings.Contains(err.Error(), "does not read into its public type") {
@@ -211,8 +213,14 @@ func TestRenderSiteChecksEveryValue(t *testing.T) {
 		{"a session of two accounts", "case/000003.json", func(b []byte) []byte {
 			return bytes.ReplaceAll(b, []byte(`Account 1`), []byte(`Account 2`))
 		}, "case/000003.json: Session 1 belongs to two accounts"},
-		{"a technique from the data", "views/000002.json", replace(`"techniques": []`,
-			`"techniques": [{"id": "T1078", "name": "Valid Accounts"}]`), "views/000002.json: techniques is not what the converter writes"},
+		{"a technique from the data", "views/000002.json", func(b []byte) []byte {
+			var c Case
+			if err := json.Unmarshal(b, &c); err != nil {
+				t.Fatal(err)
+			}
+			c.Techniques = []Technique{{ID: "T1078", Name: "Valid Accounts"}}
+			return mustJSON(c)
+		}, "views/000002.json: techniques is not what the converter writes"},
 		{"an index of another kind of case", "index.json", replace(`"kind": "baseline_sign_in_failures"`, `"kind": "baseline_volume_surge"`),
 			"live/000001.json: case.title: not the title of the case's signal"},
 		{"an index with another time", "index.json", replace(`"started_at": "2026-12-30T09:00:00Z"`, `"started_at": "2026-12-30T08:00:00Z"`),
@@ -345,7 +353,7 @@ func TestPrivateValuesCannotChangeTheSite(t *testing.T) {
 		c.save("frames", "/cases/NW-42/live.json", 200, swap(caseLive), "")
 		c.save("views", "/v1/incidents/NW-42", 200, swap(view), "end")
 		pub := filepath.Join(t.TempDir(), "public")
-		if _, _, err := Publish(c.write(), pub, publishNames, fixtureRoutes, PublishOptions{}); err != nil {
+		if _, _, err := Publish(c.write(), pub, publishNames, fixtureRoutes, PublishOptions{CaseID: "NW-42"}); err != nil {
 			t.Fatal(err)
 		}
 		out := filepath.Join(t.TempDir(), "site")
@@ -391,11 +399,11 @@ func TestIncompleteReplaySaysSo(t *testing.T) {
 	c.save("frames", "/cases/NW-42/live.json", 200, held, "")
 	c.m.StopReason = capture.StopInterrupted
 	dir := c.write()
-	if _, _, err := Publish(dir, filepath.Join(t.TempDir(), "p"), publishNames, fixtureRoutes, PublishOptions{}); !errors.Is(err, ErrIncomplete) {
+	if _, _, err := Publish(dir, filepath.Join(t.TempDir(), "p"), publishNames, fixtureRoutes, PublishOptions{CaseID: "NW-42"}); !errors.Is(err, ErrIncomplete) {
 		t.Fatalf("publish of an interrupted capture = %v, want ErrIncomplete", err)
 	}
 	pub := filepath.Join(t.TempDir(), "public")
-	_, idx, err := Publish(dir, pub, publishNames, fixtureRoutes, PublishOptions{AllowIncomplete: true})
+	_, idx, err := Publish(dir, pub, publishNames, fixtureRoutes, PublishOptions{CaseID: "NW-42", AllowIncomplete: true})
 	if err != nil || !idx.Incomplete {
 		t.Fatalf("publish with AllowIncomplete = %+v, %v", idx, err)
 	}
@@ -409,7 +417,7 @@ func TestIncompleteReplaySaysSo(t *testing.T) {
 			t.Fatal(err)
 		}
 		if !bytes.Contains(b, []byte(">Incomplete capture<")) || !bytes.Contains(b, []byte(incompleteText)) ||
-			bytes.Contains(b, []byte(endText)) {
+			bytes.Contains(b, []byte("Investigation finished")) {
 			t.Errorf("%s does not say that the capture is incomplete, or says that the investigation finished", f)
 		}
 	}
@@ -424,5 +432,112 @@ func TestIncompleteReplaySaysSo(t *testing.T) {
 	if _, err := RenderSite(pub, filepath.Join(t.TempDir(), "s"), SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes}); err == nil ||
 		!strings.Contains(err.Error(), "calls the run complete") {
 		t.Errorf("render of an index that calls an open run complete = %v", err)
+	}
+}
+
+// Each public file must be in the canonical form that publish writes, so
+// the renderer checks the bytes of the file, not only its values.
+func TestRenderSiteNeedsCanonicalFiles(t *testing.T) {
+	for _, file := range []string{"live/000001.json", "index.json", "public-manifest.json"} {
+		pub := publicFixture(t, fixtureRoutes)
+		tamper(t, pub, file, func(b []byte) []byte {
+			var v any
+			if err := json.Unmarshal(b, &v); err != nil {
+				t.Fatal(err)
+			}
+			out, _ := json.Marshal(v)
+			return out
+		})
+		_, err := RenderSite(pub, filepath.Join(t.TempDir(), "site"), SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes})
+		if err == nil || !strings.Contains(err.Error(), file+" is not in the canonical form that publish writes") {
+			t.Errorf("render of %s without its indentation = %v", file, err)
+		}
+	}
+}
+
+// The About page sets bold and links in tags, which split a method from
+// its path in the page's bytes. The render scans the visible text of the
+// About content too, so markup cannot hide an operation.
+func TestRenderSiteScansTheVisibleAboutText(t *testing.T) {
+	pub := publicFixture(t, fixtureRoutes)
+	for _, text := range []string{"Watchman saw **GET** /v1/zqsecret.", "Watchman saw [GET](/live) /v1/zqsecret.",
+		"Watchman saw **GET /v1/zq**secret."} {
+		about := `{"title": "About", "blocks": [{"kind": "paragraph", "text": "` + text + `"}]}`
+		out := filepath.Join(t.TempDir(), "site")
+		_, err := RenderSite(pub, out, SiteOptions{About: []byte(about), Routes: fixtureRoutes})
+		if err == nil || err.Error() != "the About content names an operation which the route list does not hold" {
+			t.Errorf("render of About %q = %v", text, err)
+		}
+		if _, err := os.Stat(out); !os.IsNotExist(err) {
+			t.Errorf("render of About %q wrote the site", text)
+		}
+	}
+	about := `{"title": "About", "blocks": [{"kind": "paragraph", "text": "Watchman saw **GET** /v1/records."}]}`
+	if _, err := RenderSite(pub, filepath.Join(t.TempDir(), "site"), SiteOptions{About: []byte(about), Routes: fixtureRoutes}); err != nil {
+		t.Errorf("render of About with an allowlisted operation = %v", err)
+	}
+}
+
+// The render stops before it writes a site over its budget, and before
+// it renders more case page snapshots than a site may hold.
+func TestRenderSiteStaysInItsBudget(t *testing.T) {
+	pub := publicFixture(t, fixtureRoutes)
+	for name, tt := range map[string]struct {
+		change func(*budget)
+		want   string
+	}{
+		"site bytes": {func(b *budget) { b.siteBytes = 64 << 10 }, "the site would hold more than 65536 bytes, so render writes nothing"},
+		"case views": {func(b *budget) { b.caseViews = 1 }, "index.json names more than 1 case views"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			lowerLimits(t, tt.change)
+			out := filepath.Join(t.TempDir(), "site")
+			_, err := RenderSite(pub, out, SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes})
+			if err == nil || err.Error() != tt.want {
+				t.Errorf("render over the budget = %v, want %q", err, tt.want)
+			}
+			if entries, _ := os.ReadDir(filepath.Dir(out)); len(entries) != 0 {
+				t.Errorf("render over the budget left %d entries", len(entries))
+			}
+		})
+	}
+}
+
+// The timeline says when the case first shows in a frame. Before that
+// moment the player shows the case page as not opened yet. A finished run
+// ends its Activity with the line of its outcome.
+func TestTimelineSaysWhenTheCaseOpens(t *testing.T) {
+	live, caseLive, view := fixtureViews(t, newFixture(t, "zq", 1))
+	var before watchman.LiveView
+	if err := json.Unmarshal(live, &before); err != nil {
+		t.Fatal(err)
+	}
+	before.Case, before.UpdatedAt = nil, fixtureTime.Add(-time.Minute)
+	beforeJSON, _ := json.Marshal(before)
+	c := newTestCapture(t, capture.Format)
+	c.save("frames", "/live.json", 200, beforeJSON, "")
+	c.save("frames", "/live.json", 200, live, "")
+	c.save("views", "/v1/incidents/NW-42", 200, view, "case")
+	c.save("frames", "/cases/NW-42/live.json", 200, caseLive, "")
+	c.save("views", "/v1/incidents/NW-42", 200, view, "end")
+	pub := filepath.Join(t.TempDir(), "public")
+	if _, _, err := Publish(c.write(), pub, publishNames, fixtureRoutes, PublishOptions{CaseID: "NW-42"}); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "site")
+	if _, err := RenderSite(pub, out, SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes}); err != nil {
+		t.Fatal(err)
+	}
+	var tl Timeline
+	b, err := os.ReadFile(filepath.Join(out, "replay", "timeline.json"))
+	if err != nil || json.Unmarshal(b, &tl) != nil {
+		t.Fatalf("timeline = %s, %v", b, err)
+	}
+	if tl.StartedAt != "2026-12-30T08:59:00.000Z" || tl.OpenedAt != "2026-12-30T09:00:00.000Z" {
+		t.Errorf("timeline starts %s and opens %s, want 08:59 and 09:00", tl.StartedAt, tl.OpenedAt)
+	}
+	page, err := os.ReadFile(filepath.Join(out, "index.html"))
+	if err != nil || !bytes.Contains(page, []byte(html.EscapeString(closingTexts["needs_human"]))) {
+		t.Errorf("the overview does not end with the line of a case for human review: %v", err)
 	}
 }

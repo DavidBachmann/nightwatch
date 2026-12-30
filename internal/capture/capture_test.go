@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -558,6 +559,62 @@ func TestCaptureStopsEarly(t *testing.T) {
 	}
 }
 
+// A case view of the end that fails is recorded in fixed words, also when
+// the case reached a final state. An earlier case view then cannot stand
+// in for the end without notice.
+func TestCaptureRecordsAFailedEnd(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		fail  func(f *fakeWatchman)
+		views int
+		want  string
+	}{
+		{"a 503", func(f *fakeWatchman) { f.statuses["/v1/incidents/NW-12"] = http.StatusServiceUnavailable }, 2,
+			"the case view of the end answered 503"},
+		{"no answer", func(f *fakeWatchman) { f.bodies["/v1/incidents/NW-12"] = strings.Repeat(" ", maxBody+1) }, 1,
+			"the request for the case view of the end got no answer"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newFakeWatchman(t)
+			f.set("/live.json", liveJSON(t0, "NW-12", t0))
+			f.set("/cases/NW-12/live.json", caseJSON(t0, "needs_human", "accepted"))
+			f.set("/v1/incidents/NW-12", `{"case_id":"NW-12"}`)
+			dir := t.TempDir()
+			s := startCapture(t, ctx(t), Options{BaseURL: f.srv.URL, Dir: dir, CaseID: "NW-12", Tail: time.Second})
+			f.do(func() { tt.fail(f) })
+			for s.step() {
+			}
+			m, err := s.wait(t)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if m.StopReason != StopFinal || m.EndError != tt.want || len(m.Views) != tt.views {
+				t.Errorf("manifest = stop %s, end error %q, %d case views; want stop final, %q and %d case views",
+					m.StopReason, m.EndError, len(m.Views), tt.want, tt.views)
+			}
+			got, err := ReadManifest(dir)
+			if err != nil || got.EndError != tt.want {
+				t.Errorf("ReadManifest = end error %q, %v", got.EndError, err)
+			}
+		})
+	}
+
+	// A good end leaves the field out.
+	f := newFakeWatchman(t)
+	f.set("/live.json", liveJSON(t0, "NW-12", t0))
+	f.set("/cases/NW-12/live.json", caseJSON(t0, "needs_human", "accepted"))
+	dir := t.TempDir()
+	s := startCapture(t, ctx(t), Options{BaseURL: f.srv.URL, Dir: dir, CaseID: "NW-12"})
+	for s.step() {
+	}
+	if m, err := s.wait(t); err != nil || m.EndError != "" {
+		t.Errorf("a good end = end error %q, %v", m.EndError, err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, "manifest.json")); err != nil || bytes.Contains(b, []byte("end_error")) {
+		t.Errorf("manifest.json of a good end holds end_error: %s, %v", b, err)
+	}
+}
+
 // A request without an answer, or with an answer over the size bound, is
 // counted. It saves no frame, and the capture goes on.
 func TestCaptureCountsAnswersItCannotSave(t *testing.T) {
@@ -782,6 +839,76 @@ func TestCaptureLogsFixedWordsForFailedRequests(t *testing.T) {
 		if got := requestProblem(tt.err); !strings.Contains(got, tt.want) || strings.Contains(got, "zq") {
 			t.Errorf("requestProblem(%v) = %q, want %q", tt.err, got, tt.want)
 		}
+	}
+}
+
+// lockedBuffer collects the lines of the standard logger, which Go's HTTP
+// transport writes from its own goroutines.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// The client keeps no idle connection. Go's transport logs the bytes that
+// a server sends on an idle connection, with the standard logger, so such
+// bytes could reach the terminal. Here the server sends bytes after a
+// whole answer and waits until the client closes the connection.
+func TestClientKeepsNoIdleConnection(t *testing.T) {
+	var logged lockedBuffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	closed := make(chan struct{})
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		defer close(closed)
+		buf := make([]byte, 4096)
+		conn.Read(buf)
+		conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n{}HTTP/1.1 200 OK\r\n\r\nzq unsolicited zq"))
+		conn.SetReadDeadline(time.Now().Add(10 * time.Second))
+		for {
+			if _, err := conn.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	base, err := checkBaseURL("http://" + ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newClient(base, testToken)
+	defer c.close()
+	a, err := c.get(context.Background(), "/live.json")
+	if err != nil || a.status != http.StatusOK || string(a.body) != "{}" {
+		t.Fatalf("get = %d %q, %v", a.status, a.body, err)
+	}
+	select {
+	case <-closed:
+	case <-time.After(15 * time.Second):
+		t.Fatal("the server never saw the connection end")
+	}
+	if strings.Contains(logged.String(), "zq") {
+		t.Errorf("the standard logger repeats bytes of the server:\n%s", logged.String())
 	}
 }
 

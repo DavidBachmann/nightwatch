@@ -42,7 +42,7 @@ func renderRun(t *testing.T, dir string, names replay.Names, routes []string) re
 		t.Fatal(err)
 	}
 	pub := filepath.Join(t.TempDir(), "public")
-	if _, _, err := replay.Publish(dir, pub, names, r, replay.PublishOptions{}); err != nil {
+	if _, _, err := replay.Publish(dir, pub, names, r, replay.PublishOptions{CaseID: "NW-42"}); err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "site")
@@ -132,10 +132,16 @@ func requireSafeSite(t *testing.T, rs renderedSite, private []string, routes []s
 					t.Errorf("%s links to %s, which the site does not serve", p, m[1])
 				}
 			}
-			for _, want := range []string{"Read-only demo", `id="activity"`, "Investigation finished. An operator would decide what to do."} {
+			// Both runs end with an operator's resolution, so the Activity
+			// closes with that line and never says that an operator would
+			// still decide.
+			for _, want := range []string{"Read-only demo", `id="activity"`, "An operator resolved the case. The replay ends here."} {
 				if !strings.Contains(page, want) {
 					t.Errorf("%s lacks %q", p, want)
 				}
+			}
+			if strings.Contains(page, "An operator would decide what to do") {
+				t.Errorf("%s says that an operator would decide after the resolution", p)
 			}
 		}
 	}

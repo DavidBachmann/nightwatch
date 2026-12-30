@@ -105,8 +105,10 @@ func newClient(base *url.URL, token string) *client {
 				DialContext:         dialer.DialContext,
 				ForceAttemptHTTP2:   true,
 				TLSHandshakeTimeout: requestTimeout,
-				MaxIdleConnsPerHost: 2,
-				IdleConnTimeout:     time.Minute,
+				// The transport logs bytes that arrive on an idle
+				// connection, with the standard logger. Without idle
+				// connections, no answer can reach a log line that way.
+				DisableKeepAlives: true,
 			},
 		},
 	}

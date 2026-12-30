@@ -16,8 +16,8 @@ import (
 func TestDemoRenderWritesTheSite(t *testing.T) {
 	pub := filepath.Join(t.TempDir(), "public")
 	var stdout, stderr bytes.Buffer
-	if err := run([]string{"demo", "publish", "-capture", writePublishCapture(t, capture.StopFinal), "-out", pub, "-app-name", "Booking API",
-		"-vendor-name", "Acme Analytics"}, &stdout, &stderr); err != nil {
+	if err := run([]string{"demo", "publish", "-capture", writePublishCapture(t, capture.StopFinal), "-case", "NW-12", "-allow-no-live-case",
+		"-out", pub, "-app-name", "Booking API", "-vendor-name", "Acme Analytics"}, &stdout, &stderr); err != nil {
 		t.Fatalf("demo publish: %v\n%s", err, stderr.String())
 	}
 	dir := t.TempDir()

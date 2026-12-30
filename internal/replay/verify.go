@@ -10,13 +10,13 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/DavidBachmann/nightwatch/internal/capture"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The renderer trusts a public file beyond its hash only after verify. A
-// public frame passes only when the converter, given the frame read back
+// public file passes only in the canonical form that the publisher writes,
+// and a public frame only when the converter, given the frame read back
 // into Watchman's view, writes the same frame again, byte for byte. So
 // every value of the frame meets the converter's checks: the patterns,
 // the fixed sets and labels, the span of the times, the route list, and
@@ -25,8 +25,8 @@ import (
 // runs the same check on its own output before it writes.
 
 // verify checks a public replay that loadPublic read: each frame and case
-// view, the index against the frames, the case of every frame, and the
-// sign-in story.
+// view, the index against the frames, the case of every frame, the windows
+// of the live frames, the end of the run, and the sign-in story.
 func (p *public) verify(routes Routes) error {
 	idx := p.idx
 	p.names = Names{App: idx.App, Vendor: idx.Vendor}
@@ -38,6 +38,9 @@ func (p *public) verify(routes Routes) error {
 	}
 	if p.pm.CaseID != idx.CaseID {
 		return errors.New("public-manifest.json and index.json name other cases")
+	}
+	if len(idx.Views) > limits.caseViews {
+		return fmt.Errorf("index.json names more than %d case views", limits.caseViews)
 	}
 	entries, err := p.entries()
 	if err != nil {
@@ -55,8 +58,7 @@ func (p *public) verify(routes Routes) error {
 	scope := Scope{Names: p.names, Routes: routes, local: true}
 	scope.From, scope.To = span(idx.StartedAt, idx.EndedAt, idx.CapturedFrom, idx.CapturedTo)
 	var rules *RuleComparison
-	var lastFrame *CaseLive
-	var lastView *Case
+	viewed := false
 	for _, e := range entries {
 		switch {
 		case e.view != nil:
@@ -75,7 +77,7 @@ func (p *public) verify(routes Routes) error {
 			if err := sameAs(name, *e.view, again, err); err != nil {
 				return err
 			}
-			rules, lastView = e.view.RuleComparison, e.view
+			rules, viewed = e.view.RuleComparison, true
 		case e.live != nil:
 			name := liveFile(e.seq)
 			if lc := e.live.Case; lc != nil && lc.CaseID != idx.CaseID {
@@ -106,10 +108,9 @@ func (p *public) verify(routes Routes) error {
 			if err := sameAs(name, *e.frame, again, err); err != nil {
 				return err
 			}
-			lastFrame = e.frame
 		}
 	}
-	if lastView == nil {
+	if !viewed {
 		return errors.New("the public replay holds no case view")
 	}
 	want := buildIndex(idx.CaseID, p.names, entries)
@@ -117,10 +118,67 @@ func (p *public) verify(routes Routes) error {
 	if a, b := mustJSON(idx), mustJSON(want); !bytes.Equal(a, b) {
 		return fmt.Errorf("index.json: %s does not match the frames", diffPath(a, b))
 	}
-	if !idx.Incomplete && (lastFrame == nil || !capture.Final(lastFrame.State, lastFrame.Page.State) || !finalView(*lastView)) {
-		return errors.New("index.json calls the run complete, but its last case frame or case view shows no final state")
+	if err := checkWindows(entries); err != nil {
+		return err
 	}
-	return checkStory(entries)
+	if err := p.checkReview(entries); err != nil {
+		return err
+	}
+	if _, why := endState(entries); !idx.Incomplete && why != "" {
+		return fmt.Errorf("index.json calls the run complete, but %s", why)
+	}
+	if err := checkStory(entries); err != nil {
+		return err
+	}
+	p.run = entries
+	return nil
+}
+
+// checkWindows refuses a live frame that shows a window, a closed window
+// or a refusal count from before the case's window, which Publish leaves
+// out.
+func checkWindows(entries []publicEntry) error {
+	start, ok := caseWindowStart(entries)
+	if !ok {
+		return nil
+	}
+	for _, e := range entries {
+		l, field := e.live, ""
+		switch {
+		case l == nil:
+		case l.Window != nil && earlier(l.Window.Start, l.Window.End, start):
+			field = "window"
+		case l.Closed != nil && earlier(l.Closed.Start, l.Closed.End, start):
+			field = "closed"
+		case l.Refused != nil && earlier(l.Refused.Start, l.Refused.End, start):
+			field = "refused"
+		}
+		if field != "" {
+			return fmt.Errorf("%s: %s: a period before the case's window", liveFile(e.seq), field)
+		}
+	}
+	return nil
+}
+
+// checkReview checks the counts of the manifest's review notes: each is a
+// count, and the live frames that show the case are the ones counted.
+func (p *public) checkReview(entries []publicEntry) error {
+	r := p.pm.Review
+	for _, n := range []int{r.OtherCaseStripped, r.CaseShown, r.EarlierDropped, r.EarlierTrimmed} {
+		if n < 0 || n > maxCount {
+			return errors.New("public-manifest.json holds a review count that is not a count")
+		}
+	}
+	shown := 0
+	for _, e := range entries {
+		if e.live != nil && e.live.Case != nil {
+			shown++
+		}
+	}
+	if shown != r.CaseShown {
+		return errors.New("public-manifest.json counts other live frames with the case than the replay holds")
+	}
+	return nil
 }
 
 // entries lists the frames and case views that the index names, in the

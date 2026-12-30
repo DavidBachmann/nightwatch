@@ -48,9 +48,11 @@ other pages at the start and at the end.
 
 Without -case, capture follows the next case that opens. It stops when the
 case reaches a final state and -tail has passed, at -max, or on Ctrl-C. It
-then writes manifest.json, which lists every saved file in order.
-nightwatch demo publish needs a capture that stopped at a final state,
-unless it labels the replay incomplete.
+then writes manifest.json, which lists every saved file in order. When
+the case view of the end got no answer or an answer other than 200,
+manifest.json says so in fixed words. nightwatch demo publish needs a
+capture that stopped at a final state with a good end, unless it labels
+the replay incomplete.
 
 capture reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN. It sends only GET
 requests and follows no redirect. Plain http goes only to a loopback
@@ -393,6 +395,10 @@ func runDemoCapture(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "Captured %s: %s, %s and %s in %s. It stopped because %s. Do not publish the capture.\n",
 			subject, plural(m.FrameCount, "frame", "frames"), plural(m.PageCount, "page", "pages"),
 			plural(m.ViewCount, "case view", "case views"), *out, captureStops[m.StopReason])
+	}
+	if m.EndError != "" {
+		fmt.Fprintf(stdout, "The end of the capture is not complete: %s. nightwatch demo publish converts it only with "+
+			"-allow-incomplete, labelled incomplete.\n", m.EndError)
 	}
 	switch {
 	case err == nil:

@@ -27,11 +27,8 @@ const (
 	// maxFrame bounds a file of the capture or of a public replay. The
 	// capture saves no answer over 8 MiB.
 	maxFrame = 8 << 20
-	// maxCaptureBytes bounds what Publish reads of a capture in all, and
-	// maxPublicBytes what RenderSite reads of a public replay. A site
-	// holds at most 256 MiB.
+	// maxCaptureBytes bounds what Publish reads of a capture in all.
 	maxCaptureBytes = 512 << 20
-	maxPublicBytes  = 256 << 20
 	// maxPublicFiles bounds the files of a public replay.
 	maxPublicFiles = 20_000
 	// lookBack and lookAhead set the span of the public times around
@@ -96,13 +93,32 @@ type IndexView struct {
 
 // PublicManifest lists every file of a public replay with its hash.
 // Skipped counts the saved answers that were not 200, which the replay
-// leaves out.
+// leaves out. Review holds notes for the person who reviews the replay.
 type PublicManifest struct {
 	Format  string       `json:"format"`
 	Notice  string       `json:"notice"`
 	CaseID  string       `json:"case_id"`
 	Skipped int          `json:"skipped"`
+	Review  Review       `json:"review"`
 	Files   []PublicFile `json:"files"`
+}
+
+// Review counts what Publish did to the live frames of the capture, for
+// the person who reviews the replay before it goes out. No page of a site
+// shows these counts.
+type Review struct {
+	// OtherCaseStripped counts the live frames that showed another case,
+	// which Publish removed from them.
+	OtherCaseStripped int `json:"other_case_stripped"`
+	// CaseShown counts the live frames that show the replay's case. Zero
+	// means that the live view never shows it.
+	CaseShown int `json:"case_shown"`
+	// EarlierDropped counts the live frames that Publish left out, because
+	// their window lies before the case's window. EarlierTrimmed counts
+	// the live frames that lost a closed window or a refusal count of such
+	// an earlier period.
+	EarlierDropped int `json:"earlier_dropped"`
+	EarlierTrimmed int `json:"earlier_trimmed"`
 }
 
 // PublicFile is one file of a public replay.
@@ -114,6 +130,12 @@ type PublicFile struct {
 
 // PublishOptions change what Publish accepts.
 type PublishOptions struct {
+	// CaseID is the case that the operator approved for the replay. It
+	// must be the case of the capture.
+	CaseID string
+	// AllowNoLiveCase publishes a capture whose live view never showed the
+	// case. The live view of the replay then shows no case at all.
+	AllowNoLiveCase bool
 	// AllowIncomplete publishes a capture that did not end with the case
 	// in a final state. The replay then says that it is incomplete, and
 	// never that the investigation finished.
@@ -124,6 +146,9 @@ type PublishOptions struct {
 // final state.
 var ErrIncomplete = errors.New("the capture is incomplete")
 
+// ErrNoLiveCase marks a capture whose live view never showed its case.
+var ErrNoLiveCase = errors.New("no live frame shows the case")
+
 var viewReasons = []string{capture.PageStart, capture.PageCase, capture.PageState, capture.PageEnd}
 
 // Publish converts the capture in captureDir and writes the public replay
@@ -133,24 +158,37 @@ var viewReasons = []string{capture.PageStart, capture.PageCase, capture.PageStat
 // converters produced, the index and public-manifest.json. routes lists
 // the operations that the frames may name.
 //
-// Every frame must show the capture's case, or no case. A frame of the
+// The capture's case must be o.CaseID, the case that the operator
+// approved. Every frame must show that case, or no case. A frame of the
 // live view that shows an earlier case, before the capture's case
 // appeared, keeps its window and its feed and loses that case. A live
 // view that shows another case after the capture's case appeared refuses
-// the whole run. Unless o allows it, the capture must have stopped at a
-// final state of the case, which its last case frame and its last case
-// view show. Before it writes, Publish runs the renderer's check on the
+// the whole run. A live frame whose window lies before the case's window
+// is left out, and a closed window or a refusal count of such a period
+// leaves its frame. Unless o allows it, a live frame must show the case,
+// and the capture must have stopped at a final state of the case: the
+// last live frame, the last case frame and the case view of the end must
+// agree on it. Before it writes, Publish runs the renderer's check on the
 // replay.
 func Publish(captureDir, outDir string, names Names, routes Routes, o PublishOptions) (PublicManifest, Index, error) {
 	if err := names.Check(); err != nil {
 		return PublicManifest{}, Index{}, err
 	}
+	switch {
+	case o.CaseID == "":
+		return PublicManifest{}, Index{}, errors.New("name the case to publish, such as NW-42")
+	case !caseIDPattern.MatchString(o.CaseID):
+		return PublicManifest{}, Index{}, fmt.Errorf("the case %q does not look like NW-42", o.CaseID)
+	}
 	m, err := capture.ReadManifest(captureDir)
 	if err != nil {
 		return PublicManifest{}, Index{}, err
 	}
-	if m.CaseID == "" {
+	switch {
+	case m.CaseID == "":
 		return PublicManifest{}, Index{}, errors.New("the capture follows no case, so there is nothing to replay")
+	case m.CaseID != o.CaseID:
+		return PublicManifest{}, Index{}, fmt.Errorf("the capture follows %s, not %s", m.CaseID, o.CaseID)
 	}
 	if err := checkOut(outDir); err != nil {
 		return PublicManifest{}, Index{}, err
@@ -160,11 +198,15 @@ func Publish(captureDir, outDir string, names Names, routes Routes, o PublishOpt
 		return PublicManifest{}, Index{}, fmt.Errorf("read the capture: %w", err)
 	}
 	defer dir.Close()
-	p := publisher{dir: dir, m: m, names: names, routes: routes, opts: o, refs: newRefs(), files: map[string][]byte{}}
+	p := publisher{dir: dir, m: m, names: names, routes: routes, opts: o, refs: newRefs(), files: map[string][]byte{},
+		status: map[string]int{}, left: limits.publicBytes}
 	if err := p.convert(); err != nil {
 		return PublicManifest{}, Index{}, err
 	}
-	pm := p.finish()
+	pm, err := p.finish()
+	if err != nil {
+		return PublicManifest{}, Index{}, err
+	}
 	if _, err := loadPublic(p.readOwn, routes); err != nil {
 		return PublicManifest{}, Index{}, fmt.Errorf("the public replay fails the renderer's check: %w", err)
 	}
@@ -200,6 +242,14 @@ type publisher struct {
 	order   []string
 	files   map[string][]byte
 	skipped int
+	review  Review
+	// status holds the status of the last saved answer of each path, and
+	// lastReason the reason of the last saved case view.
+	status     map[string]int
+	lastReason string
+	// size is the bytes of files in all, and left what readOwn may still
+	// read.
+	size, left int64
 	// capturedFrom and capturedTo are the capture's own first and last
 	// time.
 	capturedFrom, capturedTo time.Time
@@ -244,13 +294,12 @@ func (p *publisher) convert() error {
 		return err
 	}
 	var entries []publicEntry
-	var lastFrame *CaseLive
-	var lastView *Case
+	views := 0
 	// rules are the fixed rule's checks of the latest case view, which the
 	// case frames after it show as Watchman's frames do.
 	var rules *RuleComparison
-	for i, it := range items {
-		e := publicEntry{seq: i + 1, reason: it.reason}
+	for _, it := range items {
+		e := publicEntry{reason: it.reason}
 		switch {
 		case it.view != nil:
 			pub, err := PublicCase(*it.view, p.scope)
@@ -263,7 +312,8 @@ func (p *publisher) convert() error {
 			if !slices.Contains(viewReasons, it.reason) {
 				return fmt.Errorf("%s: reason: not a known reason", it.name)
 			}
-			rules, lastView, e.view = pub.RuleComparison, &pub, &pub
+			rules, e.view = pub.RuleComparison, &pub
+			views++
 		case it.live != nil:
 			pub, err := PublicLive(*it.live, p.scope)
 			if err != nil {
@@ -279,34 +329,107 @@ func (p *publisher) convert() error {
 				return fmt.Errorf("%s: case_id: not the case of the capture", it.name)
 			}
 			withRules(&pub, rules)
-			lastFrame, e.frame = &pub, &pub
+			e.frame = &pub
 		}
 		entries = append(entries, e)
 	}
+	entries = p.dropEarlier(entries)
+	for i := range entries {
+		entries[i].seq = i + 1
+		if l := entries[i].live; l != nil && l.Case != nil {
+			p.review.CaseShown++
+		}
+	}
 	p.index = buildIndex(p.m.CaseID, p.names, entries)
 	p.index.CapturedFrom, p.index.CapturedTo = p.capturedFrom, p.capturedTo
-	if len(p.index.Frames) == 0 {
+	switch {
+	case len(p.index.Frames) == 0:
 		return errors.New("the capture holds no frame with a 200 answer")
-	}
-	if lastView == nil {
+	case views == 0:
 		return fmt.Errorf("the capture holds no case view of %s with a 200 answer, so the replay has no case to show", p.m.CaseID)
+	case p.review.CaseShown == 0 && !p.opts.AllowNoLiveCase:
+		return fmt.Errorf("%w: the live view never shows %s, so the replay would show it only on the case page", ErrNoLiveCase,
+			p.m.CaseID)
 	}
-	if err := p.complete(lastFrame, lastView); err != nil {
+	if err := p.complete(entries); err != nil {
 		return err
 	}
 	for _, e := range entries {
+		var err error
 		switch {
 		case e.view != nil:
-			p.add(viewFile(e.seq), e.view)
+			err = p.add(viewFile(e.seq), e.view)
 		case e.live != nil:
-			p.add(liveFile(e.seq), e.live)
+			err = p.add(liveFile(e.seq), e.live)
 		default:
-			p.add(caseFile(e.seq), e.frame)
+			err = p.add(caseFile(e.seq), e.frame)
+		}
+		if err != nil {
+			return err
 		}
 	}
-	p.add("index.json", p.index)
-	return nil
+	return p.add("index.json", p.index)
 }
+
+// dropEarlier keeps the traffic of another period out of the replay. A
+// live frame whose window lies before the case's window shows only that
+// period, so it is left out. A closed window or a refusal count of such a
+// period leaves the frame that shows it. Without a known case window, the
+// frames stay as they are.
+func (p *publisher) dropEarlier(entries []publicEntry) []publicEntry {
+	start, ok := caseWindowStart(entries)
+	if !ok {
+		return entries
+	}
+	var out []publicEntry
+	for _, e := range entries {
+		if l := e.live; l != nil {
+			if l.Window != nil && earlier(l.Window.Start, l.Window.End, start) {
+				p.review.EarlierDropped++
+				continue
+			}
+			trimmed := false
+			if l.Closed != nil && earlier(l.Closed.Start, l.Closed.End, start) {
+				l.Closed, trimmed = nil, true
+			}
+			if l.Refused != nil && earlier(l.Refused.Start, l.Refused.End, start) {
+				l.Refused, trimmed = nil, true
+			}
+			if trimmed {
+				p.review.EarlierTrimmed++
+			}
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
+// caseWindowStart returns the start of the case's window: the earliest
+// window of the case on a live frame or in a case view.
+func caseWindowStart(entries []publicEntry) (time.Time, bool) {
+	var start time.Time
+	widen := func(t time.Time) {
+		if start.IsZero() || t.Before(start) {
+			start = t
+		}
+	}
+	for _, e := range entries {
+		switch {
+		case e.view != nil && e.view.Baseline != nil:
+			for _, w := range e.view.Baseline.Windows {
+				widen(w.Start)
+			}
+		case e.live != nil && e.live.Case != nil && e.live.Case.Window != nil:
+			widen(e.live.Case.Window.Start)
+		}
+	}
+	return start, !start.IsZero()
+}
+
+// earlier reports a window from from to to that lies before the case's
+// window, which starts at start. An empty window at start is not before
+// it.
+func earlier(from, to, start time.Time) bool { return from.Before(start) && !to.After(start) }
 
 // decode reads each saved answer with a 200 status into its Watchman
 // view, in the order of the capture, and binds the live view to the
@@ -323,12 +446,22 @@ func (p *publisher) decode() ([]item, error) {
 	livePath, casePath, viewPath := "/live.json", "/cases/"+p.m.CaseID+"/live.json", "/v1/incidents/"+p.m.CaseID
 	var items []item
 	shown := false
+	views := 0
 	for _, e := range entries {
 		s := e.saved
 		it := item{name: fmt.Sprintf("file %d (%s)", s.Seq, s.File), reason: e.reason}
+		p.status[s.Path] = s.Status
+		if e.view {
+			p.lastReason = e.reason
+		}
 		if s.Status != http.StatusOK {
 			p.skipped++
 			continue
+		}
+		if e.view {
+			if views++; views > limits.caseViews {
+				return nil, fmt.Errorf("the capture holds more than %d case views with a 200 answer", limits.caseViews)
+			}
 		}
 		body, err := p.read(s)
 		if err != nil {
@@ -358,6 +491,7 @@ func (p *publisher) decode() ([]item, error) {
 				// Nothing of that case may reach the replay, and it is
 				// dropped before any converter reads it.
 				it.live.Case = nil
+				p.review.OtherCaseStripped++
 			}
 		case !e.view && s.Path == casePath:
 			it.frame = &watchman.CaseLive{}
@@ -400,20 +534,25 @@ func (p *publisher) number(items []item) {
 }
 
 // complete checks that the capture ended with the case in a final state:
-// the stop reason, the last case frame and the last case view. Without
-// AllowIncomplete, an incomplete capture refuses the run. With it, the
-// index marks the run incomplete.
-func (p *publisher) complete(last *CaseLive, view *Case) error {
+// the stop reason, the reads at the end, and the state that the end of the
+// public entries shows. A failed read at the end counts, because an older
+// answer would stand in for it. Without AllowIncomplete, an incomplete
+// capture refuses the run. With it, the index marks the run incomplete.
+func (p *publisher) complete(entries []publicEntry) error {
 	var why string
 	switch {
 	case p.m.StopReason != capture.StopFinal:
 		why = fmt.Sprintf("the capture stopped before the case reached a final state (stop reason %q)", p.m.StopReason)
-	case last == nil || !capture.Final(last.State, last.Page.State):
-		why = "the last case frame does not show the case in a final state"
-	case !finalView(*view):
-		why = "the last case view does not show the case in a final state"
+	case p.m.EndError != "":
+		why = "the capture could not save the case view of its end"
+	case p.lastReason != capture.PageEnd || p.status["/v1/incidents/"+p.m.CaseID] != http.StatusOK:
+		why = "the last case view of the capture is not a 200 answer from its end"
+	case p.status["/live.json"] != http.StatusOK || p.status["/cases/"+p.m.CaseID+"/live.json"] != http.StatusOK:
+		why = "the last answer of the live view or of the case frame is not a 200 answer"
 	default:
-		return nil
+		if _, why = endState(entries); why == "" {
+			return nil
+		}
 	}
 	if !p.opts.AllowIncomplete {
 		return fmt.Errorf("%w: %s", ErrIncomplete, why)
@@ -422,9 +561,55 @@ func (p *publisher) complete(last *CaseLive, view *Case) error {
 	return nil
 }
 
-// finalView reports a case view whose case has a final state.
-func finalView(v Case) bool {
-	return v.State == "reported" || v.State == "needs_human" || v.State == "resolved"
+// endState returns the final state that the end of a run shows, or why
+// the end shows none. The last case view, the last case frame and the case
+// of the last live frame must agree on one final state, and the two frames
+// on the state of the first page. The live view stops showing a resolved
+// case after a while, so a last live frame without a case agrees only with
+// a resolved case, or with a run whose live view never showed the case.
+func endState(entries []publicEntry) (state, why string) {
+	var lastLive *Live
+	var lastFrame *CaseLive
+	var lastView *Case
+	shown := false
+	for _, e := range entries {
+		switch {
+		case e.view != nil:
+			lastView = e.view
+		case e.live != nil:
+			lastLive = e.live
+			shown = shown || e.live.Case != nil
+		default:
+			lastFrame = e.frame
+		}
+	}
+	switch {
+	case lastView == nil || !slices.Contains([]string{"reported", "needs_human", "resolved"}, lastView.State):
+		return "", "the last case view does not show the case in a final state"
+	case lastFrame == nil || !capture.Final(lastFrame.State, lastFrame.Page.State):
+		return "", "the last case frame does not show the case in a final state"
+	case lastFrame.State != lastView.State:
+		return "", "the last case frame and the last case view show other states"
+	case lastLive == nil:
+		return lastView.State, ""
+	}
+	lc := lastLive.Case
+	switch {
+	case lc != nil && (lc.State != lastView.State || lc.Page.State != lastFrame.Page.State):
+		return "", "the last live frame shows the case in another state than the last case frame and the last case view"
+	case lc == nil && shown && lastView.State != "resolved":
+		return "", "the last live frame shows no case, and the case is not resolved"
+	}
+	return lastView.State, ""
+}
+
+// outcome names how a finished run ended: its final state, or failed when
+// the investigation failed and no operator resolved the case.
+func outcome(state string, last *CaseLive) string {
+	if state != "resolved" && last != nil && last.Investigation != nil && last.Investigation.State == "failed" {
+		return "failed"
+	}
+	return state
 }
 
 // withRules sets the fixed rule's checks of the latest case view on a case
@@ -541,34 +726,47 @@ func (p *publisher) read(s capture.Saved) ([]byte, error) {
 }
 
 // readOwn reads a file that the publisher produced, as the renderer reads
-// the files of a public replay.
+// the files of a public replay: within the limit of the read and within
+// the bytes left of the budget of the whole replay.
 func (p *publisher) readOwn(name string, limit int64) ([]byte, error) {
 	b, ok := p.files[name]
+	limit = min(limit, p.left)
 	switch {
 	case !ok:
 		return nil, fmt.Errorf("file %s does not exist", name)
 	case int64(len(b)) > limit:
-		return nil, fmt.Errorf("file %s holds %d bytes, more than %d", name, len(b), limit)
+		return nil, fmt.Errorf("file %s holds %d bytes, more than the %d that this read allows", name, len(b), limit)
 	}
+	p.left -= int64(len(b))
 	return b, nil
 }
 
-// add marshals v as the public file name.
-func (p *publisher) add(name string, v any) {
+// add marshals v as the public file name. It refuses a file that the
+// renderer would not read, and a replay over its budget, before it keeps
+// the file.
+func (p *publisher) add(name string, v any) error {
+	b := mustJSON(v)
+	if len(b) > maxFrame {
+		return fmt.Errorf("%s would hold %d bytes, more than %d", name, len(b), maxFrame)
+	}
+	if p.size += int64(len(b)); p.size > limits.publicBytes {
+		return fmt.Errorf("the public replay would hold more than %d bytes", limits.publicBytes)
+	}
 	p.order = append(p.order, name)
-	p.files[name] = mustJSON(v)
+	p.files[name] = b
+	return nil
 }
 
 // finish adds public-manifest.json, which lists every other file with
 // its hash.
-func (p *publisher) finish() PublicManifest {
-	pm := PublicManifest{Format: PublicFormat, Notice: publicNotice, CaseID: p.m.CaseID, Skipped: p.skipped, Files: []PublicFile{}}
+func (p *publisher) finish() (PublicManifest, error) {
+	pm := PublicManifest{Format: PublicFormat, Notice: publicNotice, CaseID: p.m.CaseID, Skipped: p.skipped, Review: p.review,
+		Files: []PublicFile{}}
 	for _, name := range p.order {
 		sum := sha256.Sum256(p.files[name])
 		pm.Files = append(pm.Files, PublicFile{File: name, Bytes: len(p.files[name]), SHA256: hex.EncodeToString(sum[:])})
 	}
-	p.add(publicManifestName, pm)
-	return pm
+	return pm, p.add(publicManifestName, pm)
 }
 
 // write writes the files into a new directory beside outDir and renames it

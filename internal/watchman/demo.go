@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/offline"
 )
 
 // The public demo is a read-only replay of runs captured on our own
@@ -445,6 +447,50 @@ func parseInline(s string) ([]inline, error) {
 	}
 	flush()
 	return out, nil
+}
+
+// AboutText returns the visible text of the About content: the title, the
+// text of each block without its inline markup, and the label and address
+// of each link. Each run of text keeps its neighbours, so "**GET** /x"
+// reads as "GET /x". A scan for operations reads this text, because the
+// tags of bold and links can split a method from its path in the page.
+func AboutText(content []byte) (string, error) {
+	if len(content) > MaxAboutBytes {
+		return "", fmt.Errorf("about: the content holds more than %d bytes", MaxAboutBytes)
+	}
+	var c aboutContent
+	if err := offline.Decode(content, &c); err != nil {
+		return "", fmt.Errorf("about: %w", err)
+	}
+	p, err := aboutPageOf(c)
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	runs := func(rs []inline) {
+		for _, r := range rs {
+			b.WriteString(r.Text)
+		}
+		b.WriteByte('\n')
+		for _, r := range rs {
+			if r.Href != "" {
+				b.WriteString(r.Href + "\n")
+			}
+		}
+	}
+	b.WriteString(p.Title + "\n")
+	runs(p.Intro)
+	for _, v := range p.Blocks {
+		runs(v.Text)
+		runs(v.Summary)
+		for _, para := range v.Paragraphs {
+			runs(para)
+		}
+		for _, l := range v.Links {
+			b.WriteString(l.Label + "\n" + l.URL + "\n")
+		}
+	}
+	return b.String(), nil
 }
 
 // aboutShell is the shell of the About page.

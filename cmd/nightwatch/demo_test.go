@@ -165,3 +165,28 @@ func TestDemoCaptureWritesAManifest(t *testing.T) {
 		t.Errorf("manifest.json:\n%s", b)
 	}
 }
+
+// demo capture says when the case view of the end failed, because publish
+// then refuses the capture unless it labels the replay incomplete.
+func TestDemoCaptureSaysThatTheEndFailed(t *testing.T) {
+	const token = "capture-cli-operator-token"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/incidents/NW-12" {
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}
+		w.Write([]byte("<html></html>"))
+	}))
+	defer srv.Close()
+	t.Setenv("NIGHTWATCH_URL", srv.URL)
+	t.Setenv("NIGHTWATCH_TOKEN", token)
+	dir := filepath.Join(t.TempDir(), "capture")
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"demo", "capture", "-out", dir, "-case", "NW-12", "-max", "1ns"}, &stdout, &stderr); err != nil {
+		t.Fatalf("demo capture: %v\n%s", err, stderr.String())
+	}
+	want := "The end of the capture is not complete: the case view of the end answered 503. nightwatch demo publish converts it " +
+		"only with -allow-incomplete, labelled incomplete.\n"
+	if !strings.HasSuffix(stdout.String(), want) {
+		t.Errorf("stdout = %q, want it to end with %q", stdout.String(), want)
+	}
+}

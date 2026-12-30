@@ -83,7 +83,7 @@
 //	nightwatch demo backfill-receipt -config demo-sync.json -job-id ID -minute MINUTE
 //	nightwatch demo advisory [-from TIME -to TIME]
 //	nightwatch demo capture -out DIR [-case NW-12] [-interval 1s] [-tail 30s] [-max 20m] [-force]
-//	nightwatch demo publish -capture DIR -out DIR -app-name NAME -vendor-name NAME [-routes FILE]
+//	nightwatch demo publish -capture DIR -case NW-n -out DIR -app-name NAME -vendor-name NAME [-routes FILE]
 //	nightwatch demo render -public DIR -site DIR -about FILE [-links FILE] [-routes FILE]
 //	nightwatch demo serve -site DIR [-listen :8080]
 //	nightwatch demo verify-site -site DIR -url https://ORIGIN

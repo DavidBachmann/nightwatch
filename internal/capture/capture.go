@@ -135,7 +135,9 @@ func (o Options) check() error {
 // Manifest lists the files of a capture in the order that the capture
 // saved them. Seq counts frames and pages together. Times are the
 // capture's own, in UTC, except each file's updated_at, which is
-// Watchman's.
+// Watchman's. EndError says in fixed words why the capture holds no case
+// view of the end with a 200 answer, or is empty. Without that view, an
+// older one would stand in for the end, so publish refuses the capture.
 type Manifest struct {
 	Format    string    `json:"format"`
 	Notice    string    `json:"notice"`
@@ -152,6 +154,7 @@ type Manifest struct {
 	FinalAt    *time.Time `json:"final_at,omitempty"`
 	StopReason string     `json:"stop_reason"`
 	StopError  string     `json:"stop_error,omitempty"`
+	EndError   string     `json:"end_error,omitempty"`
 	FrameCount int        `json:"frame_count"`
 	PageCount  int        `json:"page_count"`
 	ViewCount  int        `json:"view_count"`
@@ -236,10 +239,12 @@ func Run(ctx context.Context, o Options) (Manifest, error) {
 	reason, runErr := c.run(ctx)
 	if reason != StopUnauthorized && reason != StopError {
 		endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endTimeout)
-		if err := c.pages(endCtx, PageEnd, c.pagePaths()); err != nil {
+		err := c.pages(endCtx, PageEnd, c.pagePaths())
+		cancel()
+		if err != nil {
 			runErr = err
 		}
-		cancel()
+		c.m.EndError = c.endError(err)
 	}
 	m := c.m
 	m.EndedAt = c.now().UTC()
@@ -565,6 +570,24 @@ func (c *capture) save(path, dir, name string, a answer) (Saved, error) {
 	sum := sha256.Sum256(a.body)
 	return Saved{Seq: c.seq, CapturedAt: c.now().UTC(), UpdatedAt: updatedAt(a.body), Path: path, Status: a.status,
 		SHA256: hex.EncodeToString(sum[:]), File: rel}, nil
+}
+
+// endError says in fixed words why the pages of the end hold no case view
+// with a 200 answer, after they stopped with err. It is empty when they
+// hold one, or when the capture follows no case.
+func (c *capture) endError(err error) string {
+	n := len(c.m.Views)
+	switch {
+	case c.caseID == "":
+		return ""
+	case err != nil:
+		return "the capture stopped before it saved the case view of the end"
+	case n == 0 || c.m.Views[n-1].Reason != PageEnd:
+		return "the request for the case view of the end got no answer"
+	case c.m.Views[n-1].Status != http.StatusOK:
+		return fmt.Sprintf("the case view of the end answered %d", c.m.Views[n-1].Status)
+	}
+	return ""
 }
 
 // pagePaths are the pages of the start and the end.
