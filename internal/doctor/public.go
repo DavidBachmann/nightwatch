@@ -42,7 +42,8 @@ const apiChanged = "report this to the Nightwatch project; the Sprites API may h
 // stands alone: it belongs to the organization, carries no label, has a
 // spend limit and no service but http, and http sets no environment
 // variable. No connector admits it, the Fly private network connector
-// neither, no service grant names it, the platform's discovery lists
+// neither, no service grant names it except the one that the platform
+// makes for a public URL, the platform's discovery lists
 // nothing that it may call, and its egress policy denies every domain. It
 // also says whether the organization holds any other Sprite.
 //
@@ -121,8 +122,9 @@ type spriteService struct {
 	Process *struct {
 		Argv  []string `json:"argv"`
 		Shell string   `json:"shell"`
-		// Env stays raw, so that the check can tell null, which the docs
-		// allow, from a missing field.
+		// Env stays raw, so that the check can refuse a form it does not
+		// know. The API leaves env out when the service sets no variable,
+		// and shows it when the service sets one.
 		Env json.RawMessage `json:"env"`
 	} `json:"process"`
 }
@@ -136,10 +138,7 @@ func (svc spriteService) envNames() ([]string, string) {
 		return nil, "the http service shows no process, so the check cannot see what it runs or which environment variables it sets"
 	}
 	var env map[string]string
-	switch {
-	case len(p.Env) == 0:
-		return nil, "the http service does not show its environment variables"
-	case json.Unmarshal(p.Env, &env) != nil:
+	if len(p.Env) > 0 && json.Unmarshal(p.Env, &env) != nil {
 		return nil, "the http service shows its environment in a form that this check does not know"
 	}
 	names := slices.Sorted(maps.Keys(env))
@@ -422,6 +421,18 @@ func admits(c orgConnection, s nightwatchSprite, alone bool) (admission, string)
 type serviceGrant struct {
 	ID          string `json:"id"`
 	ServiceName string `json:"service_name"`
+	Source      *struct {
+		LabelsAll []string `json:"labels_all"`
+	} `json:"source"`
+}
+
+// publicURLGrant reports whether g is the grant that the platform makes
+// when the Sprite's URL becomes public: its caller is the platform's label
+// for the public internet, not another Sprite, and it serves http. The
+// URL check reports whether the URL is public.
+func publicURLGrant(g serviceGrant) bool {
+	return strings.HasPrefix(g.ID, "url-public-") && g.ServiceName == "http" && g.Source != nil &&
+		len(g.Source.LabelsAll) == 1 && g.Source.LabelsAll[0] == "sprite_public_internet"
 }
 
 func grantNames(gs []serviceGrant) string {
@@ -457,7 +468,15 @@ func (r *run) publicGrants(token string, o PublicSpriteOptions) {
 	if src := list.Data.Source; len(src) > 0 {
 		problems = append(problems, fmt.Sprintf("%s may call the services %s", o.Sprite, grantNames(src)))
 	}
-	if dst := list.Data.Target; len(dst) > 0 {
+	var urls, dst []serviceGrant
+	for _, g := range list.Data.Target {
+		if publicURLGrant(g) {
+			urls = append(urls, g)
+		} else {
+			dst = append(dst, g)
+		}
+	}
+	if len(dst) > 0 {
 		problems = append(problems, fmt.Sprintf("other Sprites may call %s through %s", o.Sprite, grantNames(dst)))
 	}
 	f := pagingField(top, "", 2)
@@ -470,6 +489,8 @@ func (r *run) publicGrants(token string, o PublicSpriteOptions) {
 			fmt.Sprintf("delete each grant with fly sprites grants delete -o %s <grant> --service <service>, or change its labels so that it no longer names %s", o.Org, o.Sprite))
 	case f != "":
 		r.fail(name, fmt.Sprintf("unverified: the answer has the paging field %q, so the lists may leave grants out", f), apiChanged)
+	case len(urls) > 0:
+		r.pass(name, fmt.Sprintf("only the public URL's own grant names %s: %s, called from the public internet", o.Sprite, grantNames(urls)))
 	default:
 		r.pass(name, "no service grant names "+o.Sprite)
 	}

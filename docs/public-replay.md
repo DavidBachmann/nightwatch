@@ -240,11 +240,11 @@ Each condition needs explicit evidence. When the API does not give it, the check
 | Condition | Evidence | Check |
 | --- | --- | --- |
 | 1. No connector admits the Sprite, and none admits every Sprite | No connector has `allow_all`, a name prefix that matches the Sprite's name, or a label that the Sprite carries. In an organization that holds only this Sprite, no connector has a `sprite_count` above 0. A policy that names neither a name prefix nor labels, or that has a field that the docs do not name, passes only with a `sprite_count` of 0. The Sprite carries no label. | `connectors`, `labels` |
-| 2. No grant opens another Sprite or service to it | No service grant names the Sprite as a caller or as a target. The platform's discovery for the Sprite lists nothing that it may call, and its `service_grants_truncated` is `false`. | `service grants`, `discovery` |
+| 2. No grant opens another Sprite or service to it | No service grant names the Sprite as a caller or as a target, except the grant that the platform makes for a public URL (ID `url-public-...`, caller label `sprite_public_internet`, service `http`). The platform's discovery for the Sprite lists nothing that it may call, and its `service_grants_truncated` is `false`. | `service grants`, `discovery` |
 | 3. No private network membership or destinations | No Fly private network connector admits the Sprite. That connection is outside the egress policy, so its destinations would be open to the Sprite whatever the policy says. | `private network` |
 | 4. No access to installation services | Your installation's services are reachable only through its connectors, its private network connection, grants or the internet. Conditions 1, 2, 3 and 5 close each of them. | follows from the others |
 | 5. Effective deny-all egress | The egress policy is exactly `{"rules":[{"domain":"*","action":"deny"}]}`: no allow rule, no address rule and no preset. | `egress policy` |
-| 6. No secret, deploy or management credential in the Sprite | The Sprite runs only its `http` service, and no other service has a public URL. The `http` service shows its process: the program to run, and an environment that is empty or `null`. The API shows no other place for secrets. Files inside the Sprite have no outside check; see below. | `services` |
+| 6. No secret, deploy or management credential in the Sprite | The Sprite runs only its `http` service, and no other service has a public URL. The `http` service shows its process: the program to run, and an environment that is empty, `null` or left out. The API leaves `env` out when the service sets no variable. The API shows no other place for secrets. Files inside the Sprite have no outside check; see below. | `services` |
 
 The command also confirms the spend limit on the right Sprite in the right organization (`organization`, `spend limit`). It shows the URL setting (`url`). It warns when the organization holds other Sprites (`organization of its own`).
 
@@ -320,22 +320,22 @@ The steps are the pre-launch checklist. Run them in order, and stop at the first
 
    The docs show these commands without `-o`. Step 10 confirms the limit on the Sprite of the right organization.
 
-7. **Deny all egress.** A single deny rule cuts the Sprite off from the internet. The first rules restart the Sprite.
+7. **Deny all egress.** A single deny rule cuts the Sprite off from the internet. The first rules restart the Sprite, so flyctl asks you to confirm; `--yes` confirms when you run it from a script.
 
    ```sh
-   echo '{"rules":[{"domain":"*","action":"deny"}]}' | fly sprites network-policy set -o replay-org -s public-replay --file -
+   echo '{"rules":[{"domain":"*","action":"deny"}]}' | fly sprites network-policy set -o replay-org -s public-replay --file - --yes
    fly sprites network-policy show -o replay-org -s public-replay
    ```
 
-   The egress docs show the same policy through the `sprite` CLI and the HTTP API. This flyctl form was not checked against them again on 2026-12-30. Step 10 reads the stored policy back either way.
+   Step 10 reads the stored policy back.
 
-8. **Copy the binary and the archive into a new release directory.** Pushed files belong to root. Which user `exec` runs as was not checked, so the commands use `/tmp` first. `mkdir` without `-p` refuses a release directory that exists already:
+8. **Copy the binary and the archive into a new release directory.** Pushed files belong to root, and `exec` runs as the user `sprite`. So the commands copy from `/tmp`, and `sudo` removes the pushed files. `mkdir` without `-p` refuses a release directory that exists already:
 
    ```sh
    fly sprites file push -o replay-org -s public-replay ./nightwatch-linux /tmp/nightwatch
    fly sprites file push -o replay-org -s public-replay ./site-3f2a9c1b07d4.tar /tmp/site.tar
    fly sprites exec -o replay-org -s public-replay -- sh -lc \
-     'set -e; d=~/replay/3f2a9c1b07d4; mkdir -p ~/replay; mkdir "$d" "$d/site"; tar -xf /tmp/site.tar -C "$d/site"; install -m 0755 /tmp/nightwatch "$d/nightwatch"; rm /tmp/site.tar /tmp/nightwatch; cd "$d" && pwd'
+     'set -e; d=~/replay/3f2a9c1b07d4; mkdir -p ~/replay; mkdir "$d" "$d/site"; tar -xf /tmp/site.tar -C "$d/site"; install -m 0755 /tmp/nightwatch "$d/nightwatch"; sudo -n rm -f /tmp/site.tar /tmp/nightwatch; cd "$d" && pwd'
    ```
 
    The last command prints the release directory, such as `/home/sprite/replay/3f2a9c1b07d4`. The next step uses it.
@@ -348,7 +348,7 @@ The steps are the pre-launch checklist. Run them in order, and stop at the first
      /home/sprite/replay/3f2a9c1b07d4/nightwatch demo serve -site /home/sprite/replay/3f2a9c1b07d4/site -listen :8080
    ```
 
-   Use the directory that step 8 printed. Which user the service runs as was not checked. If that user cannot read the directory, the server refuses to start, and the URL serves nothing.
+   Use the directory that step 8 printed. If the service cannot read the directory, the server refuses to start, and the URL serves nothing. `fly sprites services status -o replay-org public-replay http` shows the command and whether it runs.
 
 10. **Check the isolation.** Run `nightwatch demo check-sprite` from your computer, as [Isolate the Sprite](#isolate-the-sprite) shows. Every check must pass; `url` shows that the URL is still private. If a check fails, fix it and run the check again. Do not go on while any check fails.
 
@@ -359,7 +359,7 @@ The steps are the pre-launch checklist. Run them in order, and stop at the first
     fly sprites info -o replay-org public-replay
     ```
 
-    `fly sprites info` shows the URL setting, the labels and the URL, such as `https://public-replay-abcd.sprites.app/`.
+    `fly sprites info` shows the URL setting, the labels and the URL, such as `https://public-replay-abcd.sprites.app/`. A public URL is itself a service grant: the platform adds one with an ID that starts with `url-public-`, the caller label `sprite_public_internet` and the service `http`. Run the check again. Now `url` says public, and `service grants` names only that grant.
 
 12. **Check it from outside.** Run `verify-site` against the URL from your computer, then from a schedule on another machine. Open the site in a browser on another network, such as a phone on mobile data, and compare it with step 1. See the next section.
 

@@ -10,6 +10,15 @@ import (
 	"testing"
 )
 
+// urlGrant is a service grant in the shape that the live API gave on
+// 30 Dec 2026 for the grant that a public URL makes.
+func urlGrant(id, service string, callers ...string) string {
+	b, _ := json.Marshal(map[string]any{"id": id, "service_name": service, "type": "service_grant",
+		"source": map[string]any{"labels_all": callers},
+		"target": map[string]any{"labels_all": []string{"sprite.cluster:default", "sprite.sprite:public-replay"}}})
+	return string(b)
+}
+
 // publicAPI answers the Sprites API routes that CheckPublicSprite reads,
 // for the Sprite public-replay in the organization replay-org. Each field
 // is a route's body; an empty field answers with the healthy body.
@@ -185,6 +194,16 @@ func TestPublicSpriteFailsItsOwnSettings(t *testing.T) {
 			"service grants", Fail, "may call the services sprite.exec (g1)"},
 		{"a grant to call in", publicAPI{grants: `{"data":{"source":[],"target":[{"id":"g2","service_name":"http"}]}}`},
 			"service grants", Fail, "other Sprites may call public-replay through http (g2)"},
+		{"the public URL's own grant", publicAPI{grants: `{"data":{"source":[],"target":[` + urlGrant("url-public-a1", "http", "sprite_public_internet") + `]}}`},
+			"service grants", Pass, "only the public URL's own grant names public-replay: http (url-public-a1), called from the public internet"},
+		{"a URL grant name from another caller", publicAPI{grants: `{"data":{"source":[],"target":[` + urlGrant("url-public-a1", "http", "team-a") + `]}}`},
+			"service grants", Fail, "other Sprites may call public-replay through http (url-public-a1)"},
+		{"a URL grant name on another service", publicAPI{grants: `{"data":{"source":[],"target":[` + urlGrant("url-public-a1", "admin", "sprite_public_internet") + `]}}`},
+			"service grants", Fail, "other Sprites may call public-replay through admin (url-public-a1)"},
+		{"the public internet beside a Sprite label", publicAPI{grants: `{"data":{"source":[],"target":[` + urlGrant("url-public-a1", "http", "sprite_public_internet", "team-a") + `]}}`},
+			"service grants", Fail, "other Sprites may call public-replay through http (url-public-a1)"},
+		{"the public internet under another name", publicAPI{grants: `{"data":{"source":[],"target":[` + urlGrant("g3", "http", "sprite_public_internet") + `]}}`},
+			"service grants", Fail, "other Sprites may call public-replay through http (g3)"},
 		{"a discovery with a grant", publicAPI{discovery: `{"data":{"service_grants":[{"id":"g1"}],"service_grants_truncated":false}}`},
 			"discovery", Fail, "1 service grants"},
 		{"a cut discovery", publicAPI{discovery: `{"data":{"service_grants":[],"service_grants_truncated":true}}`},
@@ -295,8 +314,9 @@ func TestPublicSpriteNeedsExplicitEvidence(t *testing.T) {
 		{"an http service without a process", publicAPI{sprite: spriteWith(t, map[string]any{"services": map[string]any{"http": map[string]any{}}})},
 			"services", Fail, "unverified: the http service shows no process"},
 		{"a null process", publicAPI{sprite: process(nil)}, "services", Fail, "shows no process"},
+		// The live API leaves env out when the service sets no variable.
 		{"a process without its environment", publicAPI{sprite: process(map[string]any{"argv": argv})},
-			"services", Fail, "unverified: the http service does not show its environment variables"},
+			"services", Pass, "runs only the http service"},
 		{"a process without a program", publicAPI{sprite: process(map[string]any{"env": map[string]string{}})},
 			"services", Fail, "unverified: the http service shows no program to run"},
 		{"an environment of another form", publicAPI{sprite: process(map[string]any{"argv": argv, "env": []string{"A=1"}})},
