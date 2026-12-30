@@ -317,8 +317,15 @@ func (a *activity) containment(c *Containment, at time.Time) {
 	}
 	if !a.told["contain approved"] {
 		a.told["contain approved"] = true
-		a.add(when(c.ApprovedAt, stepTime("approved")), at, sourceWatchman, "", watchman.ActivityFollow,
+		approvedAt := when(c.ApprovedAt, stepTime("approved"))
+		a.add(approvedAt, at, sourceWatchman, "", watchman.ActivityFollow,
 			"An operator approved "+w.approvedOn+target+".", a.sectionLink("Containment", "containment"))
+		// The player shows the visitor's words after the visitor approved.
+		if !a.full {
+			v := "You approved " + w.visitorOn + target + ". In the live run, an operator approved at " + clock(approvedAt) + " UTC."
+			a.size += len(v)
+			a.entries[len(a.entries)-1].Visitor = v
+		}
 	}
 	answered := when(stepTime("accepted"), c.ExecutedAt)
 	act := w.actOn + target

@@ -61,7 +61,8 @@ DOMParser.prototype.parseFromString = (body) => ({getElementById: (id) => {
 }});
 
 // env runs the player with a stubbed window and document. page holds the
-// path of the page, its elements by ID and the Activity entries.
+// path of the page, its elements by ID and the Activity entries. page.now
+// replaces the wall clock, and page.reduced asks for less motion.
 function env(storage, hang, page, more) {
   const store = new Map(Object.entries(storage || {}));
   const served = Object.assign({}, files, more || {});
@@ -72,6 +73,8 @@ function env(storage, hang, page, more) {
   const intervals = [];
   const classes = new Set();
   let clock = 0, reloads = 0;
+  const Wall = page && page.now ? class extends Date {} : Date;
+  if (page && page.now) Wall.now = page.now;
   const window = {
     location: {href: "https://replay.test" + path, origin: "https://replay.test", pathname: path, reload() { reloads++; }},
     sessionStorage: {getItem: (k) => store.has(k) ? store.get(k) : null, setItem: (k, v) => store.set(k, String(v)),
@@ -79,6 +82,7 @@ function env(storage, hang, page, more) {
     setTimeout: (fn, ms) => timers.push({fn, at: clock + ms}),
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
     setInterval: (fn) => { intervals.push(fn); return 0; },
+    matchMedia: () => ({matches: !!(page && page.reduced)}),
     fetch: (input, init) => {
       const path = new URL(typeof input === "string" ? input : input.url, "https://replay.test").pathname;
       const signal = init && init.signal;
@@ -94,12 +98,13 @@ function env(storage, hang, page, more) {
   };
   const byId = (id) => ids[id] || Object.values(ids).flatMap((n) => n.children).find((c) => c.id === id) || null;
   const document = {documentElement: {classList: {add: (c) => classes.add(c), remove: (c) => classes.delete(c)}},
-    getElementById: byId, querySelector: () => null,
+    getElementById: byId, querySelector: () => null, visibilityState: "visible",
     querySelectorAll: (sel) => sel === "#activity .activity-item" && page && page.items ? page.items : [],
-    createElement: () => node({}), importNode: (n) => n, addEventListener: (type, fn) => { listeners[type] = fn; }, dispatchEvent() {}};
-  vm.runInContext(src, vm.createContext({window, document, URL, Response, Promise, JSON, Date, Math, isFinite, DOMException,
+    createElement: () => node({}), createTextNode: (s) => ({textContent: s}), importNode: (n) => n,
+    addEventListener: (type, fn) => { listeners[type] = fn; }, dispatchEvent() {}};
+  vm.runInContext(src, vm.createContext({window, document, URL, Response, Promise, JSON, Date: Wall, Math, isFinite, DOMException,
     AbortController, Event, DOMParser}));
-  return {window, store, listeners, classes, reloads: () => reloads, advance(ms) {
+  return {window, document, store, listeners, classes, reloads: () => reloads, tick: () => intervals.forEach((f) => f()), advance(ms) {
     clock += ms;
     for (const t of timers) if (t.fn && t.at <= clock) { const f = t.fn; t.fn = null; f(); }
   }, tick() { intervals.forEach((f) => f()); }};
@@ -359,6 +364,143 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     e.tick();
     expect("the end: shown", shownOf(a), "ssss");
     expect("the end: marked", markedOf(a), "f---");
+  }
+
+  // At the operator's approval the replay stops and waits for the
+  // visitor. The click on the card's button goes on with decided "you",
+  // and 30 visible seconds without a click go on with decided "timeout".
+  // Time on a hidden page does not count. The banner, the card, the
+  // notice above the Activity and the approval entry follow the decision.
+  {
+    const decision = {at: "2026-12-30T09:00:20.000Z", approved_at: "2026-12-30T09:00:30.000Z", play_ms: 20000, label: "End this session",
+      target: "Session 3", href: "/cases/NW-42#containment"};
+    const deciding = JSON.stringify(Object.assign({}, timeline, {decision}));
+    const keyed = JSON.stringify(Object.assign({}, timeline, {decision: Object.assign({}, decision, {label: "Revoke this key",
+      target: "the Acme Analytics key"})}));
+    const t0 = 1.8e12;
+    const visitor = "You approved ending Session 3. In the live run, an operator approved at 09:00:30 UTC.";
+    // decisionPage is a page with the banner, the containment card, the
+    // Activity and its approval entry, on a wall clock that the test moves.
+    const decisionPage = (reduced) => {
+      const p = {wall: t0, reduced, ids: {}};
+      p.now = () => p.wall;
+      for (const id of ["demo-banner", "replay-state-text", "replay-progress", "replay-pause", "replay-resume", "replay-restart",
+        "demo-action", "demo-action-text", "activity", "activity-body", "containment", "containment-decide", "containment-decide-button",
+        "containment-decide-label", "containment-decide-text", "containment-decide-note", "containment-decide-done",
+        "containment-decide-at"]) {
+        p.ids[id] = node({id});
+      }
+      p.ids.containment.setAttribute("data-containment", "proposed");
+      p.ids["containment-decide"].hidden = p.ids["containment-decide-done"].hidden = true;
+      p.ids["activity"].appendChild(p.ids["activity-body"]);
+      p.entry = node({"data-visitor": visitor});
+      p.text = node({});
+      p.text.textContent = "An operator approved ending Session 3.";
+      p.entry.querySelector = (sel) => sel === "time" ? {getAttribute: () => decision.approved_at} : sel === ".activity-text" ? p.text : null;
+      p.items = [p.entry];
+      return p;
+    };
+    const clockAt = (base, more) => JSON.stringify(Object.assign({run, base, anchor: t0, paused: false}, more || {}));
+    const open = async (clock, reduced, tl) => {
+      const p = decisionPage(reduced);
+      const e = env({"nightwatch-replay": clock}, [], p, {"/replay/timeline.json": tl || deciding});
+      e.listeners.DOMContentLoaded();
+      await pause(20);
+      return {p, e, stored: () => JSON.parse(e.store.get("nightwatch-replay")), step: (ms) => { p.wall += ms; e.tick(); }};
+    };
+
+    // The clock stops at the decision: well past it, the live view still
+    // gets the frame of the decision's moment.
+    let r = await open(clockAt(19000));
+    r.step(30000);
+    expect("past the decision: frame", await settle(r.e.window.fetch("/live.json")), "answer 1");
+    expect("past the decision: phase", r.p.ids["demo-banner"].getAttribute("data-replay"), "deciding");
+    expect("deciding: state", r.p.ids["replay-state-text"].textContent, "Your decision");
+    expect("deciding: progress", r.p.ids["replay-progress"].textContent, "Waiting for you");
+    expect("deciding: action", r.p.ids["demo-action-text"].textContent, "Human decision needed");
+    expect("deciding: action link", r.p.ids["demo-action"].getAttribute("href"), decision.href);
+    expect("deciding: pause hidden", r.p.ids["replay-pause"].hidden, true);
+    expect("deciding: card block", r.p.ids["containment-decide"].hidden, false);
+    expect("deciding: card button", r.p.ids["containment-decide-button"].hidden, false);
+    expect("deciding: approval time", r.p.ids["containment-decide-at"].textContent, "09:00:30");
+    const notice = r.p.ids.activity.children.find((n) => n.id === "replay-decide");
+    expect("deciding: notice before the list", !!notice && r.p.ids.activity.children.indexOf(notice) === 0 && !notice.hidden, true);
+    expect("deciding: notice text", notice && notice.children[0].children.map((c) => c.textContent).join(""),
+      "Waiting for you. The investigator recommends ending Session 3. Review the evidence, then decide.");
+    expect("deciding: notice link", notice && notice.children[1].getAttribute("href"), decision.href);
+    // The click sends nothing and goes on from the decision.
+    const button = r.p.ids["containment-decide-button"];
+    r.e.listeners.click({target: {closest: (sel) => sel === "#containment-decide-button" ? button : null}});
+    let s = r.stored();
+    expect("the click", JSON.stringify([s.base, s.anchor, s.paused, s.decided]), JSON.stringify([20000, r.p.wall, false, "you"]));
+    expect("after the click: phase", r.p.ids["demo-banner"].getAttribute("data-replay"), "playing");
+    expect("after the click: card line", r.p.ids["containment-decide-done"].hidden, false);
+    expect("after the click: card button", r.p.ids["containment-decide-button"].hidden, true);
+    expect("after the click: notice", notice && notice.hidden, true);
+    r.step(15000);
+    expect("after the click: the visitor's words", r.p.text.textContent, visitor);
+    r.p.ids.containment.setAttribute("data-containment", "running");
+    r.step(250);
+    expect("once the card shows the approval", r.p.ids["containment-decide"].hidden, true);
+    // Pause and Resume keep the decision.
+    r.p.ids["replay-pause"].listeners.click();
+    r.p.ids["replay-resume"].listeners.click();
+    expect("pause and resume keep the decision", r.stored().decided, "you");
+    // At the end, the entry keeps the operator's words again.
+    r.step(60000);
+    expect("at the end: the operator's words", r.p.text.textContent, "An operator approved ending Session 3.");
+    // Restart clears the decision and the wait.
+    r.p.ids["replay-restart"].listeners.click();
+    s = r.stored();
+    expect("restart", JSON.stringify([s.base, s.paused, s.decided, s.waited]), JSON.stringify([0, false, undefined, undefined]));
+
+    // 30 visible seconds go on by themselves. A hidden page holds the wait.
+    r = await open(clockAt(20000));
+    for (let i = 0; i < 40; i++) r.step(250);
+    expect("10 visible seconds", r.stored().waited, 10000);
+    r.e.document.visibilityState = "hidden";
+    r.e.listeners.visibilitychange();
+    for (let i = 0; i < 40; i++) r.step(250);
+    expect("10 hidden seconds", r.stored().waited, 10000);
+    r.e.document.visibilityState = "visible";
+    r.e.listeners.visibilitychange();
+    for (let i = 0; i < 79; i++) r.step(250);
+    expect("29.75 visible seconds", r.p.ids["demo-banner"].getAttribute("data-replay"), "deciding");
+    r.step(250);
+    s = r.stored();
+    expect("30 visible seconds", JSON.stringify([s.base, s.anchor, s.paused, s.decided]), JSON.stringify([20000, r.p.wall, false, "timeout"]));
+    r.step(15000);
+    expect("after a timeout: the operator's words", r.p.text.textContent, "An operator approved ending Session 3.");
+    // A stalled page counts at most one second for one update.
+    r = await open(clockAt(20000, {waited: 1000}));
+    r.step(250);
+    r.step(20000);
+    expect("a stalled page", r.stored().waited, 2250);
+
+    // The underline shows the share of the wait that is left, in whole
+    // seconds with less motion.
+    for (const [name, waited, reduced, want] of [["a third of the wait", 10000, false, "scaleX(0.6667)"],
+      ["half of the wait", 15500, false, "scaleX(0.4833)"], ["half of the wait with less motion", 15500, true, "scaleX(0.5)"]]) {
+      r = await open(clockAt(20000, {waited}), reduced);
+      const line = r.p.ids["demo-action"].children.find((n) => n.id === "demo-action-wait");
+      expect(name, line && !line.hidden && line.style.transform, want);
+    }
+    // A key's decision reads "revoking".
+    r = await open(clockAt(20000), false, keyed);
+    const keyNotice = r.p.ids.activity.children.find((n) => n.id === "replay-decide");
+    expect("a key's notice", keyNotice && keyNotice.children[0].children[1].textContent,
+      " The investigator recommends revoking the Acme Analytics key. Review the evidence, then decide.");
+
+    // A clock without the new fields stays and waits; a decision or a
+    // wait of another shape is discarded.
+    r = await open(clockAt(25000));
+    expect("a clock without a decision", r.p.ids["demo-banner"].getAttribute("data-replay"), "deciding");
+    for (const [name, more] of [["a decision of another kind", {decided: "maybe"}], ["a negative wait", {waited: -1}],
+      ["a wait that is not a number", {waited: "10"}]]) {
+      const e = env({"nightwatch-replay": clockAt(25000, more)}, [], {}, {"/replay/timeline.json": deciding});
+      expect(name, await settle(e.window.fetch("/live.json")), "answer 2");
+      expect(name + " stays stored", e.store.has("nightwatch-replay"), false);
+    }
   }
 
   await pause(50);

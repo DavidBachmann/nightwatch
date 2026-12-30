@@ -28,11 +28,14 @@ const TimelineFormat = "nightwatch-replay-1"
 // A quiet wait is a span of the run in which no public frame changes the
 // story. The player plays a wait longer than quietAfter in quietPlay. A
 // wait that ends in an operator's action plays in decisionPlay, so the
-// visitor sees that the case waits for a person.
+// visitor sees that the case waits for a person. The approval that the
+// visitor decides on is the exception: the player waits for the visitor,
+// and then plays the span up to the approval in approvalPlay at most.
 const (
 	quietAfter   = 8 * time.Second
 	quietPlay    = 3 * time.Second
 	decisionPlay = 8 * time.Second
+	approvalPlay = time.Second
 )
 
 // sitePages are the sidebar pages that a site publishes, besides About.
@@ -55,7 +58,9 @@ type SiteOptions struct {
 // public frames and the case page snapshots by the time from which each
 // one stands. Overview and CaseList list the snapshots of the overview and
 // of the case list in the same way. Incomplete marks a run whose capture
-// ended before it showed one agreed final state of the case.
+// ended before it showed one agreed final state of the case. Decision is
+// set when a frame showed the case's containment proposed and an operator
+// then approved it.
 type Timeline struct {
 	Format     string    `json:"format"`
 	CaseID     string    `json:"case_id"`
@@ -66,12 +71,28 @@ type Timeline struct {
 	PlayMS     int64     `json:"play_ms"`
 	Shortened  bool      `json:"shortened"`
 	Incomplete bool      `json:"incomplete"`
+	Decision   *Decision `json:"decision,omitempty"`
 	Segments   []Segment `json:"segments"`
 	Live       []Cue     `json:"live"`
 	Case       []Cue     `json:"case"`
 	Views      []Cue     `json:"views"`
 	Overview   []Cue     `json:"overview"`
 	CaseList   []Cue     `json:"case_list"`
+}
+
+// Decision is the operator's approval of the containment, which the
+// player hands to the visitor. The player stops at At, the last story
+// moment before ApprovedAt, PlayMS milliseconds into the play, and goes on
+// when the visitor clicks Label or the wait runs out. Nothing is sent.
+// Target names what the action changes, such as "Session 11", and Href is
+// the containment card on the case page.
+type Decision struct {
+	At         string `json:"at"`
+	ApprovedAt string `json:"approved_at"`
+	PlayMS     int64  `json:"play_ms"`
+	Label      string `json:"label"`
+	Target     string `json:"target"`
+	Href       string `json:"href"`
 }
 
 // Segment is a span of the run and the milliseconds that the player spends on it.
@@ -350,8 +371,14 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	var lastLive *Live
 	var lastCase *CaseLive
 	// opened is the time of the first frame that shows the case. Before
-	// it, the player shows the case page as not opened yet.
-	var opened time.Time
+	// it, the player shows the case page as not opened yet. proposed is
+	// the time of the first frame that shows a proposed containment.
+	var opened, proposed time.Time
+	propose := func(c *Containment, at time.Time) {
+		if proposed.IsZero() && c != nil && c.State == "proposed" {
+			proposed = at
+		}
+	}
 	liveKey, caseKey, story, caseStory := "", "", "", ""
 	for _, f := range idx.Frames {
 		switch f.Surface {
@@ -379,6 +406,7 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 			}
 			if l.Case != nil {
 				acts = append(acts, operatorActs(nil, nil, l.Case.Containment)...)
+				propose(l.Case.Containment, f.At)
 			}
 		case SurfaceCase:
 			c, ok := p.cases[f.File]
@@ -403,6 +431,7 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 				events = append(events, f.At)
 			}
 			acts = append(acts, operatorActs(c.Acknowledged, c.Resolved, c.Containment)...)
+			propose(c.Containment, f.At)
 		default:
 			return nil, nil, errors.New("index.json names a surface that the replay does not know")
 		}
@@ -563,7 +592,23 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	if tl.Case == nil {
 		tl.Case = []Cue{}
 	}
-	tl.Segments, tl.PlayMS, tl.Shortened = segments(events, acts, idx.StartedAt, idx.EndedAt)
+	// The case page shows the containment of the last case frame, or of
+	// the final case view without one.
+	contained := final.Containment
+	if lastCase != nil && lastCase.Containment != nil {
+		contained = lastCase.Containment
+	}
+	at, approvedAt, decided := decisionOf(contained, proposed, events)
+	var approval interval
+	if decided {
+		approval = interval{at, approvedAt}
+	}
+	tl.Segments, tl.PlayMS, tl.Shortened = segments(events, acts, idx.StartedAt, idx.EndedAt, approval)
+	if decided {
+		tl.Decision = &Decision{At: stamp(at), ApprovedAt: stamp(approvedAt), PlayMS: playAt(tl.Segments, at),
+			Label: approveText(contained.Action), Target: decisionTarget(contained, p.names.Vendor),
+			Href: "/cases/" + caseID + "#containment"}
+	}
 	if err := add(&siteFile{path: "/replay/timeline.json", file: "replay/timeline.json", kind: "json", data: mustJSON(tl)}); err != nil {
 		return nil, nil, err
 	}
@@ -576,11 +621,56 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	return sf.files, entries, nil
 }
 
+// decisionOf finds the moment at which the replay hands the operator's
+// approval of the containment c to the visitor: the last story moment
+// before the approval, at or after proposed, the first frame that showed
+// the containment proposed. So the proposal and the report are on screen.
+// It reports false when no operator approved c, or when no frame showed
+// the proposal before the approval.
+func decisionOf(c *Containment, proposed time.Time, events []time.Time) (at, approvedAt time.Time, ok bool) {
+	if !approved(c) || c.ApprovedAt == nil || proposed.IsZero() || !proposed.Before(*c.ApprovedAt) {
+		return time.Time{}, time.Time{}, false
+	}
+	at = proposed
+	for _, t := range events {
+		if t.After(at) && t.Before(*c.ApprovedAt) {
+			at = t
+		}
+	}
+	return at, *c.ApprovedAt, true
+}
+
+// decisionTarget names what the action c changes, in the words of the
+// Activity: the session by its replay-local name, or the vendor's key.
+func decisionTarget(c *Containment, vendor string) string {
+	a := activity{vendor: vendor}
+	return a.containTarget(c)
+}
+
+// interval is a part of the run. The zero interval holds nothing.
+type interval struct{ from, to time.Time }
+
+// playAt returns the milliseconds of play before the segment that starts
+// at t.
+func playAt(segs []Segment, t time.Time) int64 {
+	var out int64
+	for _, s := range segs {
+		// Stamps share one layout in UTC, so their text order is their
+		// time order.
+		if s.From >= stamp(t) {
+			break
+		}
+		out += s.PlayMS
+	}
+	return out
+}
+
 // segments splits the run at the times when the story changes and at the
-// operator's actions, acts. A span longer than quietAfter plays in
-// quietPlay, or in decisionPlay when an action ends it; every other span
-// plays in its own time.
-func segments(events, acts []time.Time, start, end time.Time) ([]Segment, int64, bool) {
+// operator's actions, acts. The spans within approval play in approvalPlay
+// together, or in their own time when they are shorter. Every other span
+// longer than quietAfter plays in quietPlay, or in decisionPlay when an
+// action ends it; the rest plays in its own time.
+func segments(events, acts []time.Time, start, end time.Time, approval interval) ([]Segment, int64, bool) {
 	cuts := []time.Time{start, end}
 	for _, t := range slices.Concat(events, acts) {
 		if t.After(start) && t.Before(end) {
@@ -592,10 +682,17 @@ func segments(events, acts []time.Time, start, end time.Time) ([]Segment, int64,
 	out := []Segment{}
 	var total int64
 	shortened := false
+	whole := approval.to.Sub(approval.from)
 	for i := 1; i < len(cuts); i++ {
 		d := cuts[i].Sub(cuts[i-1])
 		play := d
-		if d > quietAfter {
+		switch {
+		case !approval.from.IsZero() && !cuts[i-1].Before(approval.from) && !cuts[i].After(approval.to):
+			if whole > approvalPlay {
+				play = time.Duration(d.Milliseconds()*approvalPlay.Milliseconds()/whole.Milliseconds()) * time.Millisecond
+				shortened = true
+			}
+		case d > quietAfter:
 			play, shortened = quietPlay, true
 			if slices.ContainsFunc(acts, cuts[i].Equal) {
 				play = min(d, decisionPlay)

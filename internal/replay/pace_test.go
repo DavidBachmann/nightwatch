@@ -95,7 +95,7 @@ func TestOnlyStoryChangesCutTheTimeline(t *testing.T) {
 func TestADecisionWaitPlaysLonger(t *testing.T) {
 	start := time.Date(2026, 12, 20, 7, 0, 0, 0, time.UTC)
 	at := func(s int) time.Time { return start.Add(time.Duration(s) * time.Second) }
-	segs, total, short := segments([]time.Time{at(10), at(100)}, []time.Time{at(-5), at(91), at(91), at(95), at(130)}, start, at(120))
+	segs, total, short := segments([]time.Time{at(10), at(100)}, []time.Time{at(-5), at(91), at(91), at(95), at(130)}, start, at(120), interval{})
 	var plays []int64
 	for _, s := range segs {
 		plays = append(plays, s.PlayMS)

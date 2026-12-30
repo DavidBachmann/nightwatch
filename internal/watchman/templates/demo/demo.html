@@ -15,7 +15,7 @@
 {{end}}</div>
 {{end}}{{end}}
 
-{{define "demo-player"}}<p id="replay-state" class="banner-state" hidden><span class="replay-mark replay-mark-playing">{{icon "working"}}</span><span class="replay-mark replay-mark-paused">{{icon "clock"}}</span><span class="replay-mark replay-mark-finished">{{icon "check"}}</span><span id="replay-state-text">Replaying</span><time id="replay-clock" class="data"></time></p>
+{{define "demo-player"}}<p id="replay-state" class="banner-state" hidden><span class="replay-mark replay-mark-playing">{{icon "working"}}</span><span class="replay-mark replay-mark-paused">{{icon "clock"}}</span><span class="replay-mark replay-mark-finished">{{icon "check"}}</span><span id="replay-state-text" role="status">Replaying</span><time id="replay-clock" class="data"></time></p>
 <p id="replay-progress" class="banner-progress data" hidden></p>
 <p id="replay-quiet" class="banner-quiet" hidden>Quiet waits are shortened.</p>
 <div id="replay-controls" class="replay-controls" hidden>
@@ -54,7 +54,7 @@
 </aside>
 {{end}}{{end}}
 
-{{define "demo-activity-item"}}<li class="activity-item" data-tone="{{with .Tone}}{{.}}{{else}}plain{{end}}"{{with .Kind}} data-kind="{{.}}"{{end}}>
+{{define "demo-activity-item"}}<li class="activity-item" data-tone="{{with .Tone}}{{.}}{{else}}plain{{end}}"{{with .Kind}} data-kind="{{.}}"{{end}}{{with .Visitor}} data-visitor="{{.}}"{{end}}>
 <p class="activity-meta"><time class="activity-time data" datetime="{{iso .At}}">{{clock .At}}</time><span class="activity-source">{{.Source}}</span>{{if eq .Kind "required"}}<span class="activity-kind">Required check</span>{{else if eq .Kind "chosen"}}<span class="activity-kind">Chosen</span>{{end}}</p>
 <p class="activity-text">{{template "demo-runs" .Runs}}</p>
 {{with .Links}}<p class="activity-links">{{range .}}{{template "demo-link" .}}{{end}}</p>

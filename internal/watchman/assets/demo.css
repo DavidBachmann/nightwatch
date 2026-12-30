@@ -280,3 +280,64 @@
 .about-detail-body { padding: 0 var(--space-5) var(--space-4) var(--space-10); }
 .about-detail-body p { margin: 0 0 var(--space-3); }
 .about-detail-body p:last-child { margin: 0; }
+
+/* The visitor's decision. At the operator's approval of a containment, the
+   replay waits for the visitor. The banner's action names the decision,
+   pulses slowly and carries an underline that shrinks over the visible
+   wait; the player sets its width. A notice above the Activity list and a
+   block on the containment card, where the operator's buttons would be,
+   say the same. The global rule for reduced motion stops the pulse and the
+   line's transition, and the red action stays as a static highlight. */
+
+.demo-banner[data-replay="deciding"] .banner-note { display: none; }
+.demo-banner[data-replay="deciding"] .replay-mark-paused { display: inline-flex; }
+.demo-banner[data-replay="deciding"] .banner-state { color: var(--surface); font-weight: 500; }
+.demo-banner[data-replay="deciding"] .banner-action {
+  position: relative; overflow: hidden; color: var(--surface); background: var(--unexplained-text);
+  animation: decide-pulse 2500ms ease-in-out infinite;
+}
+.demo-banner[data-replay="deciding"] .banner-action:hover { background: #9c2a23; }
+.action-wait {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--surface);
+  transform-origin: left center; transition: transform 250ms linear;
+}
+@keyframes decide-pulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(217, 61, 47, 0.7); }
+  50% { box-shadow: 0 0 0 6px rgba(217, 61, 47, 0); }
+}
+
+.activity-decide {
+  flex: none; margin: var(--space-4) var(--space-6) 0; padding: var(--space-3) var(--space-4);
+  font-size: var(--type-md); line-height: var(--leading-snug); background: var(--unexplained-tint); border-left: 2px solid var(--unexplained);
+}
+.activity-decide p { margin: 0 0 var(--space-2); }
+.activity-decide a { font-weight: 500; }
+
+.containment:has(> .containment-decide:not([hidden])) { outline: 2px solid var(--unexplained); outline-offset: -1px; }
+.containment-decide {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-5);
+  margin: var(--space-4) 0 0; padding: var(--space-4) var(--space-5); background: var(--unexplained-tint); border-top: 1px solid var(--rule);
+}
+.containment-decide > .button { grid-column: 2; grid-row: 1 / span 2; }
+.containment-decide > p { grid-column: 1; margin: 0; font-size: var(--type-md); }
+.containment-decide-note { color: var(--text-muted); }
+.containment-decide-done { font-weight: 500; }
+/* On the live view the button takes the place of the operator's buttons
+   in the head row, and the lines go below the card's slot. */
+.page-live .containment > .containment-decide { display: contents; }
+.page-live .containment-decide > .button { grid-column: 2; grid-row: 1; align-self: start; margin: var(--space-3) var(--space-5) 0 0; }
+.page-live .containment-decide > p { grid-column: 1 / -1; margin: var(--space-2) var(--space-5) 0; }
+.page-live .containment-decide > :is(.containment-decide-text, .containment-decide-done) { grid-row: 4; }
+.page-live .containment-decide > .containment-decide-note { grid-row: 5; }
+@container page (max-width: 900px) or (max-height: 540px) {
+  .page-live .containment-decide > .button { height: 30px; margin: var(--space-2) var(--space-3) 0 0; font-size: var(--type-sm); }
+  .page-live .containment-decide > p { margin: var(--space-1) var(--space-3) 0; font-size: var(--type-sm); }
+}
+
+@media (min-width: 1101px) {
+  .activity[data-panel="closed"] .activity-decide { display: none; }
+}
+@media (max-width: 1100px) {
+  .activity:not([data-panel="open"]) .activity-decide { display: none; }
+  .activity-decide { margin: var(--space-3) var(--space-5) 0; }
+}

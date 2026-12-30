@@ -213,7 +213,7 @@ func TestActivityKeepsToOneFinishedCase(t *testing.T) {
 func TestQuietWaitsAreShortened(t *testing.T) {
 	start := time.Date(2026, 12, 20, 7, 0, 0, 0, time.UTC)
 	at := func(s int) time.Time { return start.Add(time.Duration(s) * time.Second) }
-	segs, total, short := segments([]time.Time{at(2), at(1), at(2), at(32), at(-5), at(90)}, nil, start, at(40))
+	segs, total, short := segments([]time.Time{at(2), at(1), at(2), at(32), at(-5), at(90)}, nil, start, at(40), interval{})
 	var plays []int64
 	for _, s := range segs {
 		plays = append(plays, s.PlayMS)

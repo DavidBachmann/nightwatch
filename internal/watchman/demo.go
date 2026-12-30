@@ -169,14 +169,16 @@ func (l DemoLink) External() bool { return strings.HasPrefix(l.URL, "https:") }
 
 // DemoEntry is one entry of the Activity column: a time, a source, one
 // or two sentences and optional links. Kind is set only for the
-// investigator.
+// investigator. Visitor is the text that the replay player shows in
+// place of Text after the visitor made the operator's decision.
 type DemoEntry struct {
-	At     time.Time
-	Source string
-	Kind   string
-	Tone   string
-	Text   string
-	Links  []DemoLink
+	At      time.Time
+	Source  string
+	Kind    string
+	Tone    string
+	Text    string
+	Visitor string
+	Links   []DemoLink
 }
 
 // navHint points the visitor to a page of the sidebar, such as Cases with

@@ -28,6 +28,12 @@
 <button id="containment-approve" class="button danger" type="submit">{{icon "key"}}<span id="containment-approve-label">{{if $c}}{{$c.ApproveText}}{{else}}Revoke this key{{end}}</span></button>
 </form>
 </div>
-{{else if not public}}<p id="containment-sign-in" class="act-hint">Sign in to review this action.</p>
+{{else if public}}<div id="containment-decide" class="containment-decide" hidden>
+<button id="containment-decide-button" class="button danger" type="button">{{icon "key"}}<span id="containment-decide-label">{{if $c}}{{$c.ApproveText}}{{else}}Revoke this key{{end}}</span></button>
+<p id="containment-decide-text" class="containment-decide-text">Nothing is sent. In the live run, an operator approved this at <time id="containment-decide-at" class="data"></time> UTC. Your click continues the replay.</p>
+<p id="containment-decide-note" class="containment-decide-note">If you do not decide, the replay goes on by itself, as the live run did.</p>
+<p id="containment-decide-done" class="containment-decide-done" role="status" hidden>You approved. Watch what the app does next.</p>
+</div>
+{{else}}<p id="containment-sign-in" class="act-hint">Sign in to review this action.</p>
 {{end}}</section>
 {{end}}

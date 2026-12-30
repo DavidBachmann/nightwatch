@@ -580,16 +580,17 @@ const differsText = "Watchman's fixed rule dropped the page, while the shown rep
 // action changes, noun names the action that the application accepts or
 // refuses, approval is what an operator approves, and since names the
 // moment after the action. approvedOn and actOn come before the name of
-// the target, as in "approved ending Session 3". others names the other
-// clients, and another one of them.
-type containWords struct{ target, noun, approval, since, approvedOn, actOn, others, another string }
+// the target, as in "approved ending Session 3", and so does visitorOn in
+// the visitor's words, as in "You approved revoking the Acme key". others
+// names the other clients, and another one of them.
+type containWords struct{ target, noun, approval, since, approvedOn, actOn, visitorOn, others, another string }
 
 var containKinds = map[string]containWords{
 	"revoke_credential": {target: "key", noun: "revoke", approval: "the revoke", since: "the revoke",
-		approvedOn: "the proposed revoke of ", actOn: "the revoke of ", others: "Other keys", another: "another key"},
+		approvedOn: "the proposed revoke of ", actOn: "the revoke of ", visitorOn: "revoking ", others: "Other keys", another: "another key"},
 	"invalidate_session": {target: "session", noun: "instruction to end the session", approval: "ending the session",
-		since: "the application ended it", approvedOn: "ending ", actOn: "the instruction to end ", others: "Other sessions and keys",
-		another: "another session or key"},
+		since: "the application ended it", approvedOn: "ending ", actOn: "the instruction to end ", visitorOn: "ending ",
+		others: "Other sessions and keys", another: "another session or key"},
 }
 
 // The fixed labels of the containment card that a frame may copy.
