@@ -268,6 +268,10 @@ func TestSessionContainmentEndToEnd(t *testing.T) {
 		lc.Containment.StatusText != c.StatusText || lc.Containment.Effect.Text != c.Effect.Text {
 		t.Errorf("live containment = %+v, want the card's words", live.Case)
 	}
+	if r := stepOf(live.Case, "resolution"); r.State != LiveStepPending ||
+		r.Text != "Open. The case stays open for review after the approved containment." {
+		t.Errorf("resolution step after the approved containment = %+v", r)
+	}
 
 	inc := s.harness.record(caseNumber(t, id))
 	th, _ := s.threadJSON(id)

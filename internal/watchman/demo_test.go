@@ -12,7 +12,8 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 )
 
-// testDemo is a public demo shell with neutral fixture words.
+// testDemo is a public demo shell with neutral fixture words. Its
+// Activity holds the newest entry first, as the replay builds it.
 func testDemo(state string) *demoShell {
 	at := time.Date(2026, 12, 28, 21, 30, 0, 0, time.UTC)
 	return &demoShell{App: "Example Store", Run: "Replay - NW-42",
@@ -20,13 +21,14 @@ func testDemo(state string) *demoShell {
 		Links:  []DemoLink{{Label: "Read the guide", URL: "https://example.com/guide"}},
 		Hint:   navHint{Page: "cases", Label: "1 new"},
 		Activity: []DemoEntry{
-			{At: at, Source: "Example Store", Tone: ActivityRoutine, Text: "A sync finished."},
-			{At: at.Add(time.Minute), Source: "Watchman", Tone: ActivityFollow, Text: "Opened NW-42.",
-				Links: []DemoLink{{Label: "Open NW-42", URL: "/cases/NW-42#evidence"}}},
-			{At: at.Add(61 * time.Second), Source: "Investigator", Kind: ActivityRequired, Text: "Checked the usual volume."},
-			{At: at.Add(62 * time.Second), Source: "Investigator", Kind: ActivityChosen, Text: "Chose to compare sizes."},
+			{At: at.Add(64 * time.Second), Source: "Watchman", Tone: ActivitySuccess, Text: "Watchman saw the key refused."},
 			{At: at.Add(63 * time.Second), Source: "Notifier", Tone: ActivityProblem, Text: "The provider refused the page.",
 				Links: []DemoLink{{Label: "Read more", URL: "https://example.com/more"}}},
+			{At: at.Add(62 * time.Second), Source: "Investigator", Kind: ActivityChosen, Text: "Chose to compare sizes."},
+			{At: at.Add(61 * time.Second), Source: "Investigator", Kind: ActivityRequired, Text: "Checked the usual volume."},
+			{At: at.Add(time.Minute), Source: "Watchman", Tone: ActivityFollow, Text: "Opened NW-42.",
+				Links: []DemoLink{{Label: "Open NW-42", URL: "/cases/NW-42#evidence"}}},
+			{At: at, Source: "Example Store", Tone: ActivityRoutine, Text: "A sync finished."},
 		}}
 }
 
@@ -205,7 +207,8 @@ func TestBannerStates(t *testing.T) {
 
 // Activity labels the run, names each source and keeps a required check
 // apart from a follow-up that the model chose. The tone sets a data
-// attribute, and the narrow strip repeats the newest entry.
+// attribute. The list shows the newest entry first, and the narrow strip
+// repeats it.
 func TestActivityColumn(t *testing.T) {
 	var b bytes.Buffer
 	if err := renderPage(&b, "live", publicShell(shell{Page: "live"}, testDemo(replayPlaying)), liveStepNames); err != nil {
@@ -222,8 +225,9 @@ func TestActivityColumn(t *testing.T) {
 		`data-kind="required">`, `<span class="activity-kind">Required check</span>`,
 		`data-kind="chosen">`, `<span class="activity-kind">Chosen</span>`,
 		`<li class="activity-item" data-tone="problem">`,
+		`<li class="activity-item" data-tone="success">`,
 		`<a href="https://example.com/more" target="_blank" rel="noopener noreferrer">Read more`,
-		`<p class="activity-latest"><time class="data" datetime="2026-12-28T21:31:03Z">21:31:03</time><span class="activity-source">Notifier</span>`,
+		`<p class="activity-latest"><time class="data" datetime="2026-12-28T21:31:04Z">21:31:04</time><span class="activity-source">Watchman</span>`,
 		`<a id="nav-cases" href="/cases">`, `<span class="nav-hint"><span class="nav-hint-text"><span class="visually-hidden">, </span>1 new</span></span>`,
 	} {
 		if !strings.Contains(page, want) {
@@ -232,6 +236,10 @@ func TestActivityColumn(t *testing.T) {
 	}
 	if n := strings.Count(page, `class="nav-hint"`); n != 1 {
 		t.Errorf("%d navigation hints, want 1", n)
+	}
+	_, list, _ := strings.Cut(page, `<ol class="activity-list">`)
+	if newest, oldest := strings.Index(list, "Watchman saw the key refused."), strings.Index(list, "A sync finished."); newest < 0 || oldest < newest {
+		t.Errorf("the list does not show the newest entry first: newest at %d, oldest at %d", newest, oldest)
 	}
 	// The script that opens and closes the column finds its elements.
 	for _, id := range []string{"activity", "activity-toggle", "activity-body"} {
@@ -253,13 +261,13 @@ func TestDemoShellCheck(t *testing.T) {
 		"no capture date":     func(d *demoShell) { d.Banner.Captured = time.Time{} },
 		"no app":              func(d *demoShell) { d.App = " " },
 		"unknown source":      func(d *demoShell) { d.Activity[0].Source = "Model" },
-		"kind on watchman":    func(d *demoShell) { d.Activity[1].Kind = ActivityChosen },
+		"kind on watchman":    func(d *demoShell) { d.Activity[4].Kind = ActivityChosen },
 		"unknown kind":        func(d *demoShell) { d.Activity[2].Kind = "optional" },
 		"unknown tone":        func(d *demoShell) { d.Activity[0].Tone = "warning" },
 		"empty text":          func(d *demoShell) { d.Activity[0].Text = "" },
 		"no time":             func(d *demoShell) { d.Activity[0].At = time.Time{} },
-		"operator route":      func(d *demoShell) { d.Activity[1].Links[0].URL = "/v1/incidents" },
-		"javascript link":     func(d *demoShell) { d.Activity[1].Links[0].URL = "javascript:alert(1)" },
+		"operator route":      func(d *demoShell) { d.Activity[4].Links[0].URL = "/v1/incidents" },
+		"javascript link":     func(d *demoShell) { d.Activity[4].Links[0].URL = "javascript:alert(1)" },
 		"hint on no page":     func(d *demoShell) { d.Hint.Page = "sign-in" },
 		"hint without label":  func(d *demoShell) { d.Hint.Label = "" },
 		"action without name": func(d *demoShell) { d.Banner.Action.Label = "" },

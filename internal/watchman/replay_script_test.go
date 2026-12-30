@@ -69,6 +69,7 @@ function env(storage, hang, page, more) {
   const path = (page && page.path) || "/live";
   const listeners = {};
   const timers = [];
+  const intervals = [];
   const classes = new Set();
   let clock = 0, reloads = 0;
   const window = {
@@ -77,7 +78,7 @@ function env(storage, hang, page, more) {
       removeItem: (k) => store.delete(k)},
     setTimeout: (fn, ms) => timers.push({fn, at: clock + ms}),
     clearTimeout: (id) => { if (timers[id - 1]) timers[id - 1].fn = null; },
-    setInterval: () => 0,
+    setInterval: (fn) => { intervals.push(fn); return 0; },
     fetch: (input, init) => {
       const path = new URL(typeof input === "string" ? input : input.url, "https://replay.test").pathname;
       const signal = init && init.signal;
@@ -101,32 +102,20 @@ function env(storage, hang, page, more) {
   return {window, store, listeners, classes, reloads: () => reloads, advance(ms) {
     clock += ms;
     for (const t of timers) if (t.fn && t.at <= clock) { const f = t.fn; t.fn = null; f(); }
-  }};
+  }, tick() { intervals.forEach((f) => f()); }};
 }
 
-// activity is the Activity panel: a scroll box of visible pixels with
-// entries of the given heights and padding below them.
-function activity(heights, visible, pad) {
+// activity is the Activity panel: a scroll box and one entry at each of
+// the given times, in page order.
+function activity(times) {
   const body = node({id: "activity-body"});
-  let scroll = 0;
-  const shown = () => items.filter((li) => li.hasAttribute("data-shown"));
-  const offset = (li) => { let y = 0; for (const x of shown()) { if (x === li) return y; y += x.h; } return 0; };
-  const spacer = () => body.children.find((c) => c.id === "activity-snap");
-  const items = heights.map((h) => {
+  body.scrollTop = 0;
+  const items = times.map((at) => {
     const li = node({});
-    li.h = h;
-    li.querySelector = (sel) => sel === "time" ? {getAttribute: () => start} : null;
-    li.getBoundingClientRect = () => ({top: 100 + offset(li) - scroll, bottom: 100 + offset(li) + h - scroll});
+    li.querySelector = (sel) => sel === "time" ? {getAttribute: () => at} : null;
     return li;
   });
-  Object.defineProperty(body, "scrollHeight", {get: () => shown().reduce((a, li) => a + li.h, 0) + pad +
-    (spacer() ? parseFloat(spacer().style.height) || 0 : 0)});
-  Object.defineProperty(body, "scrollTop", {get: () => scroll, set: (v) => { scroll = Math.max(0, Math.min(v, body.scrollHeight - visible)); }});
-  body.clientHeight = visible;
-  body.clientTop = 0;
-  body.getBoundingClientRect = () => ({top: 100, bottom: 100 + visible});
-  body.querySelectorAll = (sel) => sel === ".activity-item[data-shown]" ? shown() : [];
-  return {body, items, tops: () => shown().map(offset), bottom: () => shown().reduce((a, li) => a + li.h, 0)};
+  return {body, items};
 }
 
 // settle waits a little for p, and names the outcome.
@@ -327,21 +316,49 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     expect("restart on " + path, shown(again), path === "/" ? "overview 1" : "cases 1");
   }
 
-  // The Activity scrolls to its newest entry with whole entries: the top
-  // edge meets the start of an entry, and the newest entry shows whole
-  // when it fits.
-  for (const [name, heights, want] of [
-    ["entries that pass the panel", [80, 80, 80, 80, 80], 160],
-    ["a cut within the padding", [80, 80, 80, 80, 56], 80],
-    ["entries that fit", [80, 80], 0],
-    ["a newest entry taller than the panel", [80, 400], 80],
-  ]) {
-    const a = activity(heights, 300, 24);
+  // The Activity holds the newest entry first. Before a replay, every
+  // entry shows and none has the mark of a new entry. During the
+  // playback, each entry that the playback shows gets data-fresh for 4
+  // seconds; the entries that the page showed at load get no mark. The
+  // list goes to its top for a new entry, unless the visitor scrolled it.
+  {
+    const times = [end, "2026-12-30T09:00:20.000Z", "2026-12-30T09:00:10.000Z", start];
+    const shownOf = (a) => a.items.map((li) => li.hasAttribute("data-shown") ? "s" : "-").join("");
+    const markedOf = (a) => a.items.map((li) => li.hasAttribute("data-fresh") ? "f" : "-").join("");
+    let a = activity(times);
     env({}, [], {ids: {"activity-body": a.body}, items: a.items}).listeners.DOMContentLoaded();
-    const top = a.body.scrollTop;
-    expect(name + ": scroll", top, want);
-    expect(name + ": the top meets an entry", a.tops().includes(top), true);
-    if (heights[heights.length - 1] <= 300) expect(name + ": the newest entry shows whole", top + 300 >= a.bottom(), true);
+    await pause(20);
+    expect("before a replay: shown", shownOf(a), "ssss");
+    expect("before a replay: marked", markedOf(a), "----");
+
+    a = activity(times);
+    const clockAt = (ms) => JSON.stringify({run, base: ms, anchor: Date.now(), paused: false});
+    const e = env({"nightwatch-replay": clockAt(5000)}, [], {ids: {"activity-body": a.body}, items: a.items});
+    e.listeners.DOMContentLoaded();
+    await pause(20);
+    expect("at load: shown", shownOf(a), "---s");
+    expect("at load: marked", markedOf(a), "----");
+    a.body.scrollTop = 0.5;
+    e.store.set("nightwatch-replay", clockAt(15000));
+    e.tick();
+    expect("a new entry: shown", shownOf(a), "--ss");
+    expect("a new entry: marked", markedOf(a), "--f-");
+    expect("a new entry: scroll", a.body.scrollTop, 0);
+    e.advance(2000);
+    a.body.scrollTop = 120;
+    e.store.set("nightwatch-replay", clockAt(25000));
+    e.tick();
+    expect("a new entry in a scrolled list: marked", markedOf(a), "-ff-");
+    expect("a new entry in a scrolled list: scroll", a.body.scrollTop, 120);
+    e.advance(2000);
+    expect("4 seconds after the first mark", markedOf(a), "-f--");
+    e.advance(2000);
+    expect("4 seconds after the second mark", markedOf(a), "----");
+    a.body.scrollTop = 0;
+    e.store.set("nightwatch-replay", clockAt(60000));
+    e.tick();
+    expect("the end: shown", shownOf(a), "ssss");
+    expect("the end: marked", markedOf(a), "f---");
   }
 
   await pause(50);
@@ -356,7 +373,8 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 // rejects without a handler. Before the case's first frame, the case page
 // says that the case has not opened yet. The overview and the case list
 // show the snapshot of the playback moment, also after Restart. The
-// Activity scrolls to whole entries. It runs in Node, with a stubbed
+// Activity shows its newest entry first and marks each entry that the
+// playback shows for a few seconds. It runs in Node, with a stubbed
 // window and document; the test skips without Node.
 func TestReplayScriptHandlesBadInput(t *testing.T) {
 	node, err := exec.LookPath("node")

@@ -145,7 +145,7 @@ func TestOverviewOpenCases(t *testing.T) {
 	p.reads(recordsRoute, vendorCred, 600, hourAt(8), time.Minute, unsigned)
 	p.decideAt(afterWindow(hourAt(8)))
 	page = p.overviewPage()
-	for _, want := range []string{`<tr data-state="needs_human" data-case-id="NW-43">`, `id="case-NW-43" class="ref" href="/cases/NW-43"`,
+	for _, want := range []string{`<tr data-state="needs_human" data-case-id="NW-43">`, `id="case-NW-43" class="row-link" href="/cases/NW-43"`,
 		`id="overall" class="pill tone-unexplained"`, "Needs a person", "1 open case needs a person."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the overview lacks %s", want)

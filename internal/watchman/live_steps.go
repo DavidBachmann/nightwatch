@@ -69,8 +69,21 @@ func liveSteps(rec cases.CaseRecord, lc *LiveCase) []LiveStep {
 		evidenceStep(lc.Investigator),
 		check,
 		pageStep(rec, page, hasPage),
-		resolutionStep(rec.Incident),
+		resolutionStep(rec.Incident, approvedContainment(rec.Containment)),
 	}
+}
+
+// approvedContainment reports whether an operator approved the action c,
+// and no one cancelled it.
+func approvedContainment(c *cases.Containment) bool {
+	if c == nil || c.ApprovedAt.IsZero() {
+		return false
+	}
+	switch c.State {
+	case cases.ContainmentApproved, cases.ContainmentRunning, cases.ContainmentDone, cases.ContainmentFailed:
+		return true
+	}
+	return false
 }
 
 // signInCheckStep is the receipt check of a case of failed sign-ins:
@@ -361,8 +374,14 @@ func pageStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 	return s
 }
 
-func resolutionStep(inc cases.Incident) LiveStep {
+// resolutionStep is the last step. contained marks a case with an
+// approved containment: an operator acted on it, so the step does not say
+// that no operator has acknowledged it.
+func resolutionStep(inc cases.Incident, contained bool) LiveStep {
 	s := liveStep("resolution", "Open. No operator has acknowledged the case.", "open")
+	if contained {
+		s.Text = "Open. The case stays open for review after the approved containment."
+	}
 	switch {
 	case !inc.ResolvedAt.IsZero():
 		s.State, s.At, s.Short = LiveStepDone, optionalTime(inc.ResolvedAt), "by "+inc.ResolvedBy

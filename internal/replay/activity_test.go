@@ -54,11 +54,12 @@ func activityRun() (moments []moment, start, end time.Time) {
 		start, at(70)
 }
 
-// Activity tells the run in fixed sentences at Watchman's times: the
-// traffic, the case, the page, each check with its kind only when the call
-// record credits it, the results that change what we know, Watchman's
-// check, the notifier's stage, and the end. Repeated reads of one turn
-// make one entry.
+// Activity tells the run in fixed sentences at Watchman's times, newest
+// first: the traffic, the case, the page, each check with its kind only
+// when the call record credits it, the results that change what we know,
+// Watchman's check, the notifier's stage, and the end. Repeated reads of
+// one turn make one entry. The first entry of Watchman says what Watchman
+// is.
 func TestActivityTellsTheRun(t *testing.T) {
 	moments, start, end := activityRun()
 	entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42", "Request surge by the Acme Analytics key",
@@ -72,7 +73,7 @@ func TestActivityTellsTheRun(t *testing.T) {
 	}
 	want := []string{
 		"07:00:00 Booking API  follow 640 successful requests from 06:00 to 06:59 UTC. The usual count is 12.",
-		"07:00:05 Watchman  follow Watchman opened NW-42: request surge by the Acme Analytics key.",
+		"07:00:05 Watchman  follow Watchman, the part of Nightwatch that always runs, opened NW-42: request surge by the Acme Analytics key.",
 		"07:00:06 Sprites  routine The investigator started on a Fly Sprite.",
 		"07:00:06 Watchman  follow Watchman held the first page until 07:02:00 UTC, so a late signed receipt can still explain the requests.",
 		"07:00:08 Watchman  routine Watchman recorded that an operator acknowledged NW-42.",
@@ -90,6 +91,7 @@ func TestActivityTellsTheRun(t *testing.T) {
 		"07:00:58 Watchman  routine Watchman recorded that an operator resolved NW-42.",
 		"07:01:10 Demo   An operator resolved the case. The replay ends here.",
 	}
+	slices.Reverse(want)
 	if !slices.Equal(got, want) {
 		t.Errorf("entries:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -109,6 +111,39 @@ func TestActivityTellsTheRun(t *testing.T) {
 		return len(e.Links) > 0 && e.Links[0].URL == "/cases/NW-42#E4" && strings.HasPrefix(e.Text, "Session 16")
 	}) {
 		t.Error("the entry of the new operation does not link to its evidence")
+	}
+}
+
+// Only the oldest entry of Watchman says what Watchman is. A first entry
+// that does not start with the name gets a sentence of its own.
+func TestActivityDefinesWatchmanOnce(t *testing.T) {
+	moments, start, end := activityRun()
+	entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42", "Request surge by the Acme Analytics key",
+		start, end, "resolved")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var defined []int
+	for i, e := range entries {
+		if strings.Contains(e.Text, watchmanIs) {
+			defined = append(defined, i)
+		}
+	}
+	if len(defined) != 1 {
+		t.Fatalf("%d entries say what Watchman is, want 1", len(defined))
+	}
+	i := defined[0]
+	if entries[i].Source != sourceWatchman || slices.ContainsFunc(entries[i+1:], func(e watchman.DemoEntry) bool { return e.Source == sourceWatchman }) {
+		t.Errorf("entry %d of %d says what Watchman is, from %s; want the oldest entry of Watchman", i, len(entries), entries[i].Source)
+	}
+	for text, want := range map[string]string{
+		"Watchman opened NW-42: a surge.":         "Watchman, the part of Nightwatch that always runs, opened NW-42: a surge.",
+		"Watchman's fixed rule ran a check.":      "Watchman is the part of Nightwatch that always runs. Watchman's fixed rule ran a check.",
+		"An operator approved ending Session 16.": "Watchman is the part of Nightwatch that always runs. An operator approved ending Session 16.",
+	} {
+		if got := defineWatchman(text); got != want {
+			t.Errorf("defineWatchman(%q) = %q, want %q", text, got, want)
+		}
 	}
 }
 
@@ -165,7 +200,7 @@ func TestActivityKeepsToOneFinishedCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := entries[len(entries)-1]
+	last := entries[0]
 	if last.Text != incompleteText || slices.ContainsFunc(entries, func(e watchman.DemoEntry) bool {
 		return strings.HasPrefix(e.Text, "Investigation finished")
 	}) {
@@ -208,7 +243,7 @@ func TestActivityClosesWithTheOutcome(t *testing.T) {
 		if ending == "" {
 			want = incompleteText
 		}
-		if last := entries[len(entries)-1]; last.Text != want || last.Source != sourceDemo {
+		if last := entries[0]; last.Text != want || last.Source != sourceDemo {
 			t.Errorf("%q: last entry = %+v, want %q", ending, last, want)
 		}
 	}
@@ -274,8 +309,9 @@ func containRun(effect ContainmentEffect) (moments []moment, start, end time.Tim
 // the approval with the action and the replay-local session, the
 // application's answer, and the effect that Watchman counted, each at its
 // own time. The application's acceptance and Watchman's count are
-// separate entries. The closing line agrees with the verified effect and
-// does not say that an operator would decide.
+// separate entries, and the verified count has the success tone. The
+// closing line agrees with the verified effect and does not say that an
+// operator would decide.
 func TestActivityTellsTheContainment(t *testing.T) {
 	refusedAt := time.Date(2026, 12, 20, 11, 25, 14, 0, time.UTC)
 	moments, start, end := containRun(ContainmentEffect{State: "verified", Refused: 1, OthersOK: 12, At: &refusedAt})
@@ -293,7 +329,7 @@ func TestActivityTellsTheContainment(t *testing.T) {
 	for _, want := range []string{
 		"11:24:56 Watchman follow An operator approved ending Session 16.",
 		"11:25:06 Booking API routine The application accepted the instruction to end Session 16. Acceptance does not prove the effect.",
-		"11:25:14 Watchman routine Watchman saw 1 request with Session 16 refused after the application ended it, and none succeeded. " +
+		"11:25:14 Watchman success Watchman saw 1 request with Session 16 refused after the application ended it, and none succeeded. " +
 			"Requests of other sessions and keys still succeed: 12 requests.",
 		"11:26:00 Demo  " + closingTexts[endContainVerified],
 	} {
@@ -362,7 +398,7 @@ func TestActivityClosesAfterAContainment(t *testing.T) {
 			if want := []string{tt.entry}; tt.entry == "" && len(effects) != 0 || tt.entry != "" && !slices.Equal(effects, want) {
 				t.Errorf("effect entries = %q, want %q", effects, tt.entry)
 			}
-			if last := entries[len(entries)-1]; last.Text != closingTexts[tt.end] {
+			if last := entries[0]; last.Text != closingTexts[tt.end] {
 				t.Errorf("last entry = %q, want the %s line", last.Text, tt.end)
 			}
 		})

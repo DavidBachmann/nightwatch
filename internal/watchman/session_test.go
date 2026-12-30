@@ -454,7 +454,7 @@ func TestPageIDsAndStates(t *testing.T) {
 	}
 	v := h.caseJSON("/v1/incidents/NW-42")
 	for path, wants := range map[string][]string{
-		"/cases": {`<div class="table-scroll"><table id="cases"`, `<tr data-state="` + v.State + `" data-case-id="NW-42">`, `id="case-NW-42" class="ref" href="/cases/NW-42"`,
+		"/cases": {`<div class="table-scroll"><table id="cases"`, `<tr data-state="` + v.State + `" data-case-id="NW-42">`, `id="case-NW-42" class="row-link" href="/cases/NW-42"`,
 			`id="nav-cases" href="/cases" aria-current="page"`},
 		"/cases/NW-42": {`id="verdict">` + v.Title + `<`, `id="counts"`, `id="count-requests"`, `id="count-matched"`,
 			`id="count-unexplained"`, `id="count-coverage"`, `<article id="case" class="case" data-state="` + v.State + `"`,

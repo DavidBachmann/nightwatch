@@ -76,11 +76,12 @@ func DemoAssets() map[string][]byte {
 
 // DemoSite is what every page of a public replay site shows around its
 // content. App is the application's display name, Captured the day of the
-// run and Now the time in the top bar. Banner is the banner's sentence, or
-// empty for DefaultBanner. Pages are the sidebar pages that the site
-// publishes, and Assets the public path of each static file. Incomplete
-// marks a run whose investigation had not finished when the capture ended;
-// the banner says so.
+// run and Now the time in the top bar. Activity holds the entries newest
+// first. Banner is the banner's sentence, or empty for DefaultBanner.
+// Pages are the sidebar pages that the site publishes, and Assets the
+// public path of each static file. Incomplete marks a run whose
+// investigation had not finished when the capture ended; the banner says
+// so.
 type DemoSite struct {
 	App        string
 	CaseID     string

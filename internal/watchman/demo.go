@@ -59,12 +59,14 @@ const (
 )
 
 // The tones of an Activity entry: muted for the ordinary work of the
-// application, amber for something worth following and red only for a
-// real problem. An entry without a tone is plain text.
+// application, amber for something worth following, red only for a real
+// problem and green for an effect that Watchman verified. An entry without
+// a tone is plain text.
 const (
 	ActivityRoutine = "routine"
 	ActivityFollow  = "follow"
 	ActivityProblem = "problem"
+	ActivitySuccess = "success"
 )
 
 // The kinds of an investigator entry. A required check and a follow-up
@@ -85,7 +87,8 @@ type demoShell struct {
 	Links []DemoLink
 	// Run labels the run that Activity follows, such as "Replay - NW-51",
 	// so an entry of one case never looks like part of another.
-	Run      string
+	Run string
+	// Activity holds the entries newest first.
 	Activity []DemoEntry
 	Hint     navHint
 	// Pages are the IDs of the sidebar's pages that the site publishes.
@@ -217,7 +220,7 @@ func (d *demoShell) Latest() *DemoEntry {
 	if len(d.Activity) == 0 {
 		return nil
 	}
-	return &d.Activity[len(d.Activity)-1]
+	return &d.Activity[0]
 }
 
 // check refuses a demo shell that a page must not show: an unknown state,
@@ -276,7 +279,7 @@ func (d *demoShell) check() error {
 			return fmt.Errorf("demo: activity entry %d has the unknown source %q", i+1, a.Source)
 		case a.Kind != "" && (a.Source != "Investigator" || (a.Kind != ActivityRequired && a.Kind != ActivityChosen)):
 			return fmt.Errorf("demo: activity entry %d has the kind %q", i+1, a.Kind)
-		case a.Tone != "" && a.Tone != ActivityRoutine && a.Tone != ActivityFollow && a.Tone != ActivityProblem:
+		case a.Tone != "" && a.Tone != ActivityRoutine && a.Tone != ActivityFollow && a.Tone != ActivityProblem && a.Tone != ActivitySuccess:
 			return fmt.Errorf("demo: activity entry %d has the tone %q", i+1, a.Tone)
 		}
 		for _, l := range a.Links {

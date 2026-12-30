@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 )
 
@@ -132,6 +133,39 @@ func TestLiveStepsFollowTheUnexplainedCase(t *testing.T) {
 	v, _ = p.liveJSON()
 	if r := stepOf(v.Case, "resolution"); r.State != LiveStepDone || r.Text != "By operator: Key revoked." {
 		t.Errorf("resolution step after the resolution = %+v", r)
+	}
+}
+
+// The last step says that the case stays open for review after an
+// approved containment, in each state of the approved action. A proposed
+// or cancelled action keeps the words of an open case, and an
+// acknowledgement or a resolution keeps its own words.
+func TestResolutionStepAfterAnApproval(t *testing.T) {
+	at := time.Date(2026, 12, 30, 11, 24, 56, 0, time.UTC)
+	const open, contained = "Open. No operator has acknowledged the case.", "Open. The case stays open for review after the approved containment."
+	approved := func(s cases.ContainmentState) *cases.Containment { return &cases.Containment{State: s, ApprovedAt: at} }
+	for _, tt := range []struct {
+		name string
+		inc  cases.Incident
+		c    *cases.Containment
+		want string
+	}{
+		{"no containment", cases.Incident{}, nil, open},
+		{"proposed", cases.Incident{}, &cases.Containment{State: cases.ContainmentProposed}, open},
+		{"failed before an approval", cases.Incident{}, &cases.Containment{State: cases.ContainmentFailed}, open},
+		{"cancelled after the approval", cases.Incident{}, approved(cases.ContainmentCancelled), open},
+		{"approved", cases.Incident{}, approved(cases.ContainmentApproved), contained},
+		{"running", cases.Incident{}, approved(cases.ContainmentRunning), contained},
+		{"done", cases.Incident{}, approved(cases.ContainmentDone), contained},
+		{"failed after the approval", cases.Incident{}, approved(cases.ContainmentFailed), contained},
+		{"acknowledged", cases.Incident{AcknowledgedAt: at, AcknowledgedBy: "sara"}, approved(cases.ContainmentDone),
+			"By sara. The case stays open until someone resolves it."},
+		{"resolved", cases.Incident{ResolvedAt: at, ResolvedBy: "sara", Resolution: "Session ended."}, approved(cases.ContainmentDone),
+			"By sara: Session ended."},
+	} {
+		if s := resolutionStep(tt.inc, approvedContainment(tt.c)); s.Text != tt.want {
+			t.Errorf("%s: resolution step %q, want %q", tt.name, s.Text, tt.want)
+		}
 	}
 }
 

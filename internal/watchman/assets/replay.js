@@ -287,20 +287,33 @@
     }, function () { return realFetch(input, init); }), signal);
   };
 
+  // freshFor is how long a newly shown Activity entry keeps its mark.
+  var freshFor = 4000;
+  // revealed turns true after the first reveal of this page. The entries
+  // of that reveal are not new to the visitor, so they get no mark.
+  var revealed = false;
+
   // reveal shows the Activity entries up to the playback moment, and all
-  // of them before the replay starts and after it ends.
+  // of them before the replay starts and after it ends. The list holds the
+  // newest entry first. An entry that the playback shows gets a mark for a
+  // few seconds. The list goes to its top for a new entry, unless the
+  // visitor scrolled it.
   function reveal(m) {
     var all = m.phase === "ready" || m.phase === "finished";
+    var body = byId("activity-body"), atTop = !body || body.scrollTop <= 1;
+    var mark = revealed && m.phase !== "ready";
     var items = document.querySelectorAll("#activity .activity-item"), newest = null, added = false;
     Array.prototype.forEach.call(items, function (li) {
       var t = li.querySelector("time"), on = all || Date.parse(t.getAttribute("datetime")) <= m.at;
       if (on !== li.hasAttribute("data-shown")) {
         if (on) li.setAttribute("data-shown", "");
         else li.removeAttribute("data-shown");
+        if (on && mark) fresh(li);
         added = added || on;
       }
-      if (on) newest = li;
+      if (on && !newest) newest = li;
     });
+    revealed = true;
     show("activity-empty", !newest);
     var latest = document.querySelector("#activity .activity-latest");
     if (latest) {
@@ -317,43 +330,14 @@
         }
       }
     }
-    var body = byId("activity-body");
-    if (added && body) snapToEnd(body);
+    if (added && body && atTop) body.scrollTop = 0;
   }
 
-  // snapToEnd scrolls the Activity to its newest entry so that whole
-  // entries show: the top edge of the list meets the start of an entry,
-  // never the middle of one, and the newest entry shows whole when it
-  // fits. A spacer after the list gives the room that this may need.
-  function snapToEnd(body) {
-    var spacer = byId("activity-snap");
-    if (!spacer) {
-      spacer = document.createElement("div");
-      spacer.id = "activity-snap";
-      spacer.setAttribute("aria-hidden", "true");
-      body.appendChild(spacer);
-    }
-    spacer.style.height = "0px";
-    var shown = body.querySelectorAll(".activity-item[data-shown]");
-    if (!shown.length) return;
-    // Positions count from the top of the list's content, at scroll 0.
-    // want is the least scroll that shows the newest entry whole.
-    var origin = body.getBoundingClientRect().top + body.clientTop - body.scrollTop;
-    var want = shown[shown.length - 1].getBoundingClientRect().bottom - origin - body.clientHeight;
-    var to = 0;
-    if (want > 0) {
-      to = shown[shown.length - 1].getBoundingClientRect().top - origin;
-      for (var i = 0; i < shown.length; i++) {
-        var top = shown[i].getBoundingClientRect().top - origin;
-        if (top >= want - 1) {
-          to = top;
-          break;
-        }
-      }
-    }
-    var room = to - (body.scrollHeight - body.clientHeight);
-    if (room > 0) spacer.style.height = Math.ceil(room) + "px";
-    body.scrollTop = to;
+  // fresh marks an entry that the playback just showed, and takes the mark
+  // away after freshFor.
+  function fresh(li) {
+    li.setAttribute("data-fresh", "");
+    window.setTimeout(function () { li.removeAttribute("data-fresh"); }, freshFor);
   }
 
   // banner moves the banner through its states, and points its action at

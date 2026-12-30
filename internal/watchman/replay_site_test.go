@@ -198,7 +198,7 @@ func TestReplaySiteOfAVendorRun(t *testing.T) {
 	if strings.Contains(act, `class="activity-kind"`) {
 		t.Error("Activity labels a call whose record credits no one")
 	}
-	for _, want := range []string{`Watchman opened <span class="case-id">NW-42</span>`, "successful requests from",
+	for _, want := range []string{`Watchman, the part of Nightwatch that always runs, opened <span class="case-id">NW-42</span>`, "successful requests from",
 		"The notifier&#39;s provider accepted the page.", "Scheduled backfill: only partly explains the surge."} {
 		if !strings.Contains(act, want) {
 			t.Errorf("Activity lacks %q", want)

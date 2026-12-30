@@ -91,12 +91,12 @@ type activity struct {
 	full bool
 }
 
-// activityOf returns the Activity entries of a run. title is the case's
-// public title, and start and end bound the run. ending is how a finished
-// run ended, as outcome names it, and empty for an incomplete run; it
-// picks the closing entry. It refuses a moment of another case, so the
-// entries of two cases never mix, and an Activity over its budget, which
-// every page of the site would repeat.
+// activityOf returns the Activity entries of a run, newest first. title is
+// the case's public title, and start and end bound the run. ending is how
+// a finished run ended, as outcome names it, and empty for an incomplete
+// run; it picks the closing entry. It refuses a moment of another case, so
+// the entries of two cases never mix, and an Activity over its budget,
+// which every page of the site would repeat.
 func activityOf(moments []moment, names Names, caseID, title string, start, end time.Time, ending string) ([]watchman.DemoEntry, error) {
 	a := &activity{app: names.App, vendor: names.Vendor, caseID: caseID, title: title, start: start, end: end, calls: map[string]bool{},
 		branches: map[string]bool{}, told: map[string]bool{}, topics: map[string]string{}}
@@ -111,11 +111,33 @@ func activityOf(moments []moment, names Names, caseID, title string, start, end 
 	} else {
 		a.add(end, end, sourceDemo, "", watchman.ActivityFollow, incompleteText)
 	}
-	if a.full {
+	slices.SortStableFunc(a.entries, func(x, y watchman.DemoEntry) int { return x.At.Compare(y.At) })
+	// A visitor may not know the name, so the first entry of Watchman says
+	// what it is.
+	if i := slices.IndexFunc(a.entries, func(e watchman.DemoEntry) bool { return e.Source == sourceWatchman }); i >= 0 {
+		text := defineWatchman(a.entries[i].Text)
+		a.size += len(text) - len(a.entries[i].Text)
+		a.entries[i].Text = text
+	}
+	if a.full || a.size > limits.activityBytes {
 		return nil, fmt.Errorf("activity: the run tells more than %d entries or %d bytes", limits.activityEntries, limits.activityBytes)
 	}
-	slices.SortStableFunc(a.entries, func(x, y watchman.DemoEntry) int { return x.At.Compare(y.At) })
+	// The column shows the newest entry first. The entries of one moment
+	// turn around too, so the last step of that moment comes first.
+	slices.Reverse(a.entries)
 	return a.entries, nil
+}
+
+// watchmanIs says what Watchman is, for a visitor who meets the name for
+// the first time.
+const watchmanIs = "the part of Nightwatch that always runs"
+
+// defineWatchman adds what Watchman is to the text of an entry.
+func defineWatchman(text string) string {
+	if rest, ok := strings.CutPrefix(text, sourceWatchman+" "); ok {
+		return sourceWatchman + ", " + watchmanIs + ", " + rest
+	}
+	return sourceWatchman + " is " + watchmanIs + ". " + text
 }
 
 // add appends an entry at the time at, which must not be later than the
@@ -324,7 +346,7 @@ func (a *activity) containment(c *Containment, at time.Time) {
 	switch e.State {
 	case "verified":
 		text, tone = fmt.Sprintf("Watchman saw %s with %s refused after %s, and none succeeded.", countOf(e.Refused, "request"), target,
-			w.since), watchman.ActivityRoutine
+			w.since), watchman.ActivitySuccess
 	case "failed":
 		text, tone = fmt.Sprintf("Watchman saw %s with %s still succeed after the %s.", countOf(e.SucceededAfter, "request"), target,
 			w.noun), watchman.ActivityProblem

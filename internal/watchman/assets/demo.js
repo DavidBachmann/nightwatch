@@ -1,7 +1,7 @@
 // The Activity column of the public demo. On a wide screen it is a column
 // that the visitor can hide; the choice holds for the visit. On a narrow
 // screen it is a strip with the latest entry that opens into a panel. The
-// list starts at its newest entry, at the bottom.
+// list starts at its newest entry, at the top.
 (function () {
   "use strict";
   var aside = document.getElementById("activity");
@@ -36,7 +36,7 @@
   }
 
   function newest() {
-    body.scrollTop = body.scrollHeight;
+    body.scrollTop = 0;
   }
 
   function sync() {
