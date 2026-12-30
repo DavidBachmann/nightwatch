@@ -16,9 +16,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/model"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // TestRun runs every scenario twice with the scripted model, end to end on
@@ -53,7 +53,7 @@ func TestRun(t *testing.T) {
 			}
 			switch {
 			case r.Explained && (r.State != "resolved" || r.CaseFileSeconds != 0):
-				t.Errorf("explained run: state %s, case file after %.3fs; want it resolved by Watchman with no email", r.State, r.CaseFileSeconds)
+				t.Errorf("explained run: state %s, case file after %.3fs; want it resolved by the detector with no email", r.State, r.CaseFileSeconds)
 			case !r.Explained && (r.CaseFileSeconds <= 0 || checkCaseFile(r.caseFile, r.CaseID) != nil):
 				t.Errorf("case-closed email after %.3fs: %+v", r.CaseFileSeconds, r.caseFile.Attachments)
 			}
@@ -69,7 +69,7 @@ func TestRun(t *testing.T) {
 					t.Errorf("distinct records = %v, want 84,291", r.DistinctRecords)
 				}
 			case Control:
-				// Watchman's own check explains every request at detection,
+				// The detector's own check explains every request at detection,
 				// so the rule drops the page and no investigator runs.
 				if r.Paged || !r.Explained || r.ExplainedSeconds <= 0 || r.Agent != "no_page" || r.State != "resolved" ||
 					r.Assessment != "" || r.ReportSource != "none" || r.ModelCalls != 0 {
@@ -82,7 +82,7 @@ func TestRun(t *testing.T) {
 			case InvestigatorDown:
 				if r.Assessment != "" || !r.Paged || r.PageFinding || r.ModelCalls != 0 ||
 					!strings.Contains(r.view.Deliveries[0].Symptom, "The detector's receipt check: signed job receipts account for") {
-					t.Errorf("investigator down: assessment %q, paged %v, finding %v, page %+v; want the page with Watchman's counts",
+					t.Errorf("investigator down: assessment %q, paged %v, finding %v, page %+v; want the page with the detector's counts",
 						r.Assessment, r.Paged, r.PageFinding, r.view.Deliveries[0])
 				}
 			case LateReceipt, LateReceiptRulesOnly:
@@ -224,7 +224,7 @@ func TestRun(t *testing.T) {
 		t.Errorf("control case file starts %.60q, %v", b, err)
 	}
 	if !bytes.Contains(b, []byte("Explained by the fixed rule")) {
-		t.Error("the control case file does not say that Watchman's rule explained the case")
+		t.Error("the control case file does not say that the detector's rule explained the case")
 	}
 
 	var story bytes.Buffer
@@ -579,21 +579,21 @@ func TestCount(t *testing.T) {
 }
 
 // TestAccessFinished checks that the wait ends at an access answer that
-// Watchman could not check, as it ends at a report, and not before the
+// the detector could not check, as it ends at a report, and not before the
 // answer or the page.
 func TestAccessFinished(t *testing.T) {
-	answered := []watchman.JobView{{Result: &watchman.JobResultView{}}}
-	paged := []watchman.DeliveryView{{Kind: "page", Status: "accepted",
+	answered := []detector.JobView{{Result: &detector.JobResultView{}}}
+	paged := []detector.DeliveryView{{Kind: "page", Status: "accepted",
 		Symptom: "Investigation finished, but the detector could not check the report. Human review needed."}}
 	for _, c := range []struct {
 		name string
-		v    watchman.CaseView
+		v    detector.CaseView
 		want bool
 	}{
-		{"report", watchman.CaseView{Report: &report.Report{}, Verification: "verified", Jobs: answered, Deliveries: paged}, true},
-		{"unchecked", watchman.CaseView{Verification: "unverified", Jobs: answered, Deliveries: paged}, true},
-		{"no answer", watchman.CaseView{Deliveries: paged}, false},
-		{"no page", watchman.CaseView{Verification: "unverified", Jobs: answered}, false},
+		{"report", detector.CaseView{Report: &report.Report{}, Verification: "verified", Jobs: answered, Deliveries: paged}, true},
+		{"unchecked", detector.CaseView{Verification: "unverified", Jobs: answered, Deliveries: paged}, true},
+		{"no answer", detector.CaseView{Deliveries: paged}, false},
+		{"no page", detector.CaseView{Verification: "unverified", Jobs: answered}, false},
 	} {
 		if got := accessFinished(c.v); got != c.want {
 			t.Errorf("%s: accessFinished = %v, want %v", c.name, got, c.want)

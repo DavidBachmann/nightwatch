@@ -17,9 +17,9 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/feed"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // baselineAPI serves a baseline case, the case list and a history import,
@@ -39,24 +39,24 @@ func baselineAPI(t *testing.T) *[]*http.Request {
 			history = append(history, r)
 			first, last := at("00:10:00"), at("06:14:55")
 			w.WriteHeader(http.StatusCreated)
-			json.NewEncoder(w).Encode(watchman.HistoryResponse{Feed: pairApp, ImportID: 1, Lines: 425, Accepted: 423,
+			json.NewEncoder(w).Encode(detector.HistoryResponse{Feed: pairApp, ImportID: 1, Lines: 425, Accepted: 423,
 				Stored: 420, Duplicates: 1, Skipped: 2, Cutoff: at("07:10:00"), Spans: 2, First: &first, Last: &last})
 		case "/v1/incidents":
-			json.NewEncoder(w).Encode(map[string]any{"incidents": []watchman.IncidentSummary{{
+			json.NewEncoder(w).Encode(map[string]any{"incidents": []detector.IncidentSummary{{
 				CaseID: "NW-43", StatusLabel: "DETECTED", Severity: "critical", Title: "Volume surge against the baseline",
 				OpenedAt: at("07:16:00"),
-				Baseline: &watchman.BaselineSummary{Feed: "nw-demo", Kind: "volume_surge", Operation: "GET /v1/records",
+				Baseline: &detector.BaselineSummary{Feed: "nw-demo", Kind: "volume_surge", Operation: "GET /v1/records",
 					CredentialRef: "cred_vendor", WindowStart: at("07:10:00"), WindowEnd: at("07:15:00"), Period: "1h0m0s",
 					Windows: 1, Members: 859},
 			}}})
 		case "/v1/incidents/NW-43":
-			json.NewEncoder(w).Encode(watchman.CaseView{
+			json.NewEncoder(w).Encode(detector.CaseView{
 				CaseID: "NW-43", Title: "Volume surge against the baseline", State: "detected", StatusLabel: "DETECTED",
 				Severity: "critical", Signal: "baseline_volume_surge", Service: "nw-demo", Environment: "production",
 				CredentialRef: "cred_vendor", NextStep: "Check the facts of the break.",
-				Baseline: &watchman.BaselineCaseView{Feed: "nw-demo", Kind: "volume_surge", Operation: "GET /v1/records",
+				Baseline: &detector.BaselineCaseView{Feed: "nw-demo", Kind: "volume_surge", Operation: "GET /v1/records",
 					CredentialRef: "cred_vendor", Period: "1h0m0s", Members: 859,
-					Windows: []watchman.BaselineWindowView{{Start: at("07:10:00"), End: at("07:15:00"), Kind: "volume_surge", Members: 859}},
+					Windows: []detector.BaselineWindowView{{Start: at("07:10:00"), End: at("07:15:00"), Kind: "volume_surge", Members: 859}},
 					Text:    "859 successful requests for GET /v1/records come from credential cred_vendor.\n\n  2026-12-27 06:10   60\x1b[2J\n"},
 			})
 		default:
@@ -143,11 +143,11 @@ func TestHistoryImportSendsOnlyApprovedObservations(t *testing.T) {
 			t.Errorf("the request holds %q", never)
 		}
 	}
-	var up watchman.HistoryUpload
+	var up detector.HistoryUpload
 	if err := json.Unmarshal(body, &up); err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := config.Load(configPath, watchmanEnv)
+	cfg, err := config.Load(configPath, detectorEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,24 +275,24 @@ func TestInspectBaselineCase(t *testing.T) {
 
 func TestCoverageShowsTheBaseline(t *testing.T) {
 	start, end, failed := at("07:10:00"), at("07:15:00"), at("06:15:00")
-	coverageAPI(t, watchman.CoverageResponse{Feeds: []watchman.FeedCoverage{
+	coverageAPI(t, detector.CoverageResponse{Feeds: []detector.FeedCoverage{
 		{Name: "nw-demo", FlyApp: "nw-demo", Environment: "production", StateLabel: "Receiving requests",
-			Counts: watchman.FeedCounts{Stored: 420, Excluded: 3},
-			Baseline: watchman.BaselineReport{State: watchman.BaselineLearning, Window: "5m0s", Period: "1h0m0s",
+			Counts: detector.FeedCounts{Stored: 420, Excluded: 3},
+			Baseline: detector.BaselineReport{State: detector.BaselineLearning, Window: "5m0s", Period: "1h0m0s",
 				LastWindowStart: &start, LastWindowEnd: &end, LastHeadline: "volume_surge", OrdinaryPriors: 2,
 				FullyObservedPriors: 4, PriorWindows: 7, NeededPriors: 3,
 				Learning: []cases.BaselineLearning{{Operation: "GET /v1/records", Credential: "cred_vendor", Ordinary: 2, Successful: 859}},
 				BreadthUnknown: &cases.BaselineUnknownBreadth{WindowStart: start, WindowEnd: end, Operation: "GET /v1/records",
 					Credential: "cred_vendor", WithoutRefs: 10}}},
 		{Name: "api", FlyApp: "fictionalco-api", Environment: "production", StateLabel: "Receiving requests",
-			Baseline: watchman.BaselineReport{State: watchman.BaselineImpaired, Reason: cases.BaselineVerifyFailed, Window: "10m0s",
+			Baseline: detector.BaselineReport{State: detector.BaselineImpaired, Reason: cases.BaselineVerifyFailed, Window: "10m0s",
 				Period: "24h0m0s", LastWindowStart: &start, LastWindowEnd: &end, LastHeadline: "volume_surge", OrdinaryPriors: 7,
 				FullyObservedPriors: 7, PriorWindows: 7, NeededPriors: 3, FailedWindows: 2, LastFailedAt: &failed,
 				Warning: "The next baseline window starts after the current time.",
 				BreadthUnknown: &cases.BaselineUnknownBreadth{WindowStart: start, WindowEnd: end, Operation: "GET /v1/items",
 					NoCredential: true, WithoutRefs: 1}}},
 		{Name: "web", FlyApp: "fictionalco-web", Environment: "production", StateLabel: "Receiving requests",
-			Baseline: watchman.BaselineReport{State: watchman.BaselineImpaired, Reason: cases.BaselineTooManyBreaks, Window: "10m0s",
+			Baseline: detector.BaselineReport{State: detector.BaselineImpaired, Reason: cases.BaselineTooManyBreaks, Window: "10m0s",
 				Period: "24h0m0s", OrdinaryPriors: 7, PriorWindows: 7, NeededPriors: 3, TruncatedWindows: 1, LastTruncatedAt: &failed,
 				DroppedBreaks: 2}},
 	}})
@@ -363,7 +363,7 @@ func TestPairFeedDetectNewRoutesPreview(t *testing.T) {
 			t.Errorf("the preview shows %q:\n%s", never, stderr.String())
 		}
 	}
-	cfg, err := config.Load(configPath, watchmanEnv)
+	cfg, err := config.Load(configPath, detectorEnv)
 	if err != nil {
 		t.Fatal(err)
 	}

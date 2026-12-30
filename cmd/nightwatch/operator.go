@@ -13,12 +13,12 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/ocsf"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
-// defaultOperatorURL is Watchman's operator listener behind
-// fly proxy 18081:8081 -a nightwatch-watchman.
+// defaultOperatorURL is the detector's operator listener behind
+// fly proxy 18081:8081 -a nightwatch-detector.
 const defaultOperatorURL = "http://localhost:18081"
 
 // operatorEnv reads the operator API's URL from NIGHTWATCH_URL and its
@@ -36,12 +36,12 @@ func operatorEnv() (base, token string, err error) {
 }
 
 // operatorClient reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN.
-func operatorClient() (*watchman.OperatorClient, error) {
+func operatorClient() (*detector.OperatorClient, error) {
 	base, token, err := operatorEnv()
 	if err != nil {
 		return nil, err
 	}
-	return watchman.NewOperatorClient(base, token)
+	return detector.NewOperatorClient(base, token)
 }
 
 // parseCaseArgs parses flags that may come before or after the case ID, as
@@ -103,7 +103,7 @@ func runIncidents(args []string, stdout, stderr io.Writer) error {
 
 // writeBaselineCases lists the break of each baseline case: what broke, its
 // latest window, the comparison period and how many members it holds.
-func writeBaselineCases(w io.Writer, list []watchman.IncidentSummary) error {
+func writeBaselineCases(w io.Writer, list []detector.IncidentSummary) error {
 	tw := tabwriter.NewWriter(w, 0, 4, 3, ' ', 0)
 	header := false
 	for _, inc := range list {
@@ -162,7 +162,7 @@ func runInspect(args []string, stdout, stderr io.Writer) error {
 		_, err = stdout.Write(b.Bytes())
 		return err
 	case *asMarkdown:
-		watchman.RenderMarkdown(stdout, v)
+		detector.RenderMarkdown(stdout, v)
 	case *asOCSF:
 		b, err := json.MarshalIndent(ocsf.FromCase(v, version), "", "  ")
 		if err != nil {
@@ -171,7 +171,7 @@ func runInspect(args []string, stdout, stderr io.Writer) error {
 		_, err = stdout.Write(append(b, '\n'))
 		return err
 	default:
-		watchman.RenderTerminal(stdout, v)
+		detector.RenderTerminal(stdout, v)
 	}
 	return nil
 }

@@ -98,13 +98,13 @@ func (r *run) stagesSecretsTo(app string) bool {
 	if r.statusOf("secrets") != Exists {
 		switch {
 		case r.secrets.all,
-			r.secrets.operator && app == r.n.watchman(),
+			r.secrets.operator && app == r.n.detector(),
 			r.secrets.booking && slices.Contains(r.bookingApps(), app),
 			r.secrets.stagesPasswordTo(app):
 			return true
 		}
 	}
-	return app == r.n.watchman() && r.statusOf("Sprites token for "+app) != Exists
+	return app == r.n.detector() && r.statusOf("Sprites token for "+app) != Exists
 }
 
 func (r *run) deployStep(role string) *step {
@@ -162,7 +162,7 @@ func (r *run) deployStep(role string) *step {
 }
 
 // ensureImage builds the image once per run, in the registry of the
-// Watchman app, and every app deploys it.
+// detector app, and every app deploys it.
 func (r *run) ensureImage(ctx context.Context) (string, error) {
 	if r.image != "" {
 		return r.image, nil
@@ -170,7 +170,7 @@ func (r *run) ensureImage(ctx context.Context) (string, error) {
 	label := "nightwatch-" + r.imageDigest()[:16]
 	r.say("building the image once, as %s", label)
 	image, err := r.deps.Fly.BuildImage(ctx, BuildRequest{
-		Repo: r.opts.Repo, App: r.n.watchman(), Config: r.flyConfig("watchman"),
+		Repo: r.opts.Repo, App: r.n.detector(), Config: r.flyConfig("detector"),
 		Dockerfile: filepath.Join(r.opts.Repo, "Dockerfile"), Label: label, Version: r.version(),
 	})
 	if err != nil {

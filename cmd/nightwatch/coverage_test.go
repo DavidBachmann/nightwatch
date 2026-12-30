@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
-func coverageAPI(t *testing.T, resp watchman.CoverageResponse) {
+func coverageAPI(t *testing.T, resp detector.CoverageResponse) {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer "+testOperatorToken || r.URL.Path != "/v1/coverage" {
@@ -32,14 +32,14 @@ func TestCoverage(t *testing.T) {
 	end := at("03:41:02")
 	check := at("03:45:00")
 	const check1 = "stored and read back; private evidence check not built yet"
-	coverageAPI(t, watchman.CoverageResponse{
-		Feeds: []watchman.FeedCoverage{
+	coverageAPI(t, detector.CoverageResponse{
+		Feeds: []detector.FeedCoverage{
 			{
 				Name: "api", FlyApp: "fictionalco-api", Environment: "production", State: "connected_activity_unverified",
 				StateLabel: "Connected, activity unverified", Connected: true, LastSubscriptionCheck: &check, LastMessage: &check,
 				FirstVerifiedRequest: &end, FirstRequestCheck: check1, EvidenceAck: "not built",
-				Counts: watchman.FeedCounts{Messages: 12, Stored: 9, Duplicates: 1, Conflicts: 1, Ignored: 1},
-				Gaps: []watchman.GapReport{
+				Counts: detector.FeedCounts{Messages: 12, Stored: 9, Duplicates: 1, Conflicts: 1, Ignored: 1},
+				Gaps: []detector.GapReport{
 					{Reason: "queue_full", Start: at("03:41:00"), End: &end, Lost: &lost},
 					{Reason: "disconnected", Start: at("03:30:00")},
 				},
@@ -49,8 +49,8 @@ func TestCoverage(t *testing.T) {
 				StateLabel: "Coverage impaired", LastError: "auth_failed", FirstRequestCheck: check1, EvidenceAck: "not built",
 			},
 		},
-		LastPage: &watchman.PageReport{CaseID: "NW-42", Status: "accepted", Attempts: 1, At: at("03:42:12")},
-		DeliveryWarnings: []watchman.WatchDeliveryWarning{{WatchID: "W-1", DeliveryWarning: watchman.DeliveryWarning{
+		LastPage: &detector.PageReport{CaseID: "NW-42", Status: "accepted", Attempts: 1, At: at("03:42:12")},
+		DeliveryWarnings: []detector.WatchDeliveryWarning{{WatchID: "W-1", DeliveryWarning: detector.DeliveryWarning{
 			Code: "recipients_changed", HeldPages: 1, Text: "The notifier refused a page. Send a new test page."}}},
 	})
 	var stdout, stderr bytes.Buffer
@@ -78,7 +78,7 @@ func TestCoverage(t *testing.T) {
 }
 
 func TestCoverageWithoutFeeds(t *testing.T) {
-	coverageAPI(t, watchman.CoverageResponse{Feeds: []watchman.FeedCoverage{}})
+	coverageAPI(t, detector.CoverageResponse{Feeds: []detector.FeedCoverage{}})
 	var stdout, stderr bytes.Buffer
 	if err := run([]string{"coverage"}, &stdout, &stderr); err != nil {
 		t.Fatal(err)

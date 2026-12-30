@@ -248,7 +248,7 @@ func TestDeterministicSignInPasses(t *testing.T) {
 	}
 }
 
-// quietSignal is the signal of a window in which Watchman counted
+// quietSignal is the signal of a window in which the detector counted
 // succeeded successful sign-ins.
 func quietSignal(succeeded int) Signal {
 	s := signInSignal()

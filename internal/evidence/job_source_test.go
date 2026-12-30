@@ -17,7 +17,7 @@ func TestConfigWithoutScheduler(t *testing.T) {
 	getenv := func(k string) string { return env[k] }
 	base := `"database_path": "a.db", "credentials": [{"credential_ref": "cred-17", "dataset_scope": "analytics.records"}],
 		"receipt_sources": [{"name": "demo-app", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"}],
-		"watchman_token_env": "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"`
+		"detector_token_env": "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"`
 	cfg, err := parseConfig([]byte("{"+base+"}"), getenv)
 	if err != nil {
 		t.Fatalf("parseConfig without a scheduler: %v", err)
@@ -37,7 +37,7 @@ func TestConfigWithoutScheduler(t *testing.T) {
 func TestSchedulerRoutesWithoutScheduler(t *testing.T) {
 	h := newHarness(t, withoutScheduler)
 	for _, path := range []string{"/v1/scheduler/receipts", "/v1/scheduler/jobs"} {
-		for _, token := range []string{"", testSchedulerToken, testWatchmanToken} {
+		for _, token := range []string{"", testSchedulerToken, testDetectorToken} {
 			status, body := h.do("POST", path, token, map[string]any{})
 			var e struct{ Code, Error string }
 			json.Unmarshal(body, &e)
@@ -77,7 +77,7 @@ func TestMatchJobsWithoutScheduler(t *testing.T) {
 	}
 }
 
-// Without a scheduler, Watchman's request check gets a definite answer
+// Without a scheduler, the detector's request check gets a definite answer
 // that it can tell from no answer: HTTP 200, status missing, the code
 // job_source_not_connected and no counts. The case keeps it as a check
 // row.
@@ -88,7 +88,7 @@ func TestRequestCheckWithoutScheduler(t *testing.T) {
 	h.postReceipts(receipts)
 	h.postSignal("NW-42", demoSignal(demoMinute))
 
-	status, body := h.do("POST", "/v1/cases/NW-42/request-check", testWatchmanToken, map[string]any{
+	status, body := h.do("POST", "/v1/cases/NW-42/request-check", testDetectorToken, map[string]any{
 		"window_start": demoMinute, "window_end": demoMinute.Add(time.Minute), "request_refs": refs,
 	})
 	var a map[string]json.RawMessage
@@ -108,7 +108,7 @@ func TestRequestCheckWithoutScheduler(t *testing.T) {
 	}
 
 	// The body is still checked first, so a bad check is refused as before.
-	if status, _ := h.do("POST", "/v1/cases/NW-42/request-check", testWatchmanToken, map[string]any{
+	if status, _ := h.do("POST", "/v1/cases/NW-42/request-check", testDetectorToken, map[string]any{
 		"window_start": demoMinute, "window_end": demoMinute, "request_refs": refs,
 	}); status != http.StatusUnprocessableEntity {
 		t.Errorf("check with an empty window = %d, want 422", status)

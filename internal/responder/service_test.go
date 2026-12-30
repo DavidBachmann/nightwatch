@@ -24,7 +24,7 @@ import (
 
 var (
 	start      = time.Date(2026, 12, 29, 14, 3, 0, 0, time.UTC)
-	watchmanSK = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
+	detectorSK = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
 	revokedAt  = start.Add(time.Second)
 )
 
@@ -92,7 +92,7 @@ func newHarness(t *testing.T, respond func(path string, n int, w http.ResponseWr
 
 func (h *harness) config(adminURL string) Config {
 	return Config{ListenAddr: "127.0.0.1:0", StateDir: h.dir, RequestTimeout: Duration(300 * time.Millisecond),
-		WakeSigning: WakeSigning{KeyID: "watchman-1", PublicKey: base64.StdEncoding.EncodeToString(watchmanSK.Public().(ed25519.PublicKey))},
+		WakeSigning: WakeSigning{KeyID: "detector-1", PublicKey: base64.StdEncoding.EncodeToString(detectorSK.Public().(ed25519.PublicKey))},
 		Apps:        []App{{App: "nightwatch-demo", AdminURL: adminURL}}}
 }
 
@@ -118,7 +118,7 @@ func action(approvalID string) actionsig.Action {
 // the result.
 func (h *harness) run(audience string, key ed25519.PrivateKey, a actionsig.Action) (int, actionsig.Result, string) {
 	h.t.Helper()
-	env, err := actionsig.Sign("watchman-1", key, a)
+	env, err := actionsig.Sign("detector-1", key, a)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func (h *harness) runEnvelope(audience string, env actionsig.Envelope) (int, act
 	h.t.Helper()
 	body, _ := json.Marshal(env)
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, h.url+"/v1/actions/run", bytes.NewReader(body))
-	signer, err := wakesig.NewSigner("watchman-1", watchmanSK, audience, h.clock)
+	signer, err := wakesig.NewSigner("detector-1", detectorSK, audience, h.clock)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -150,17 +150,17 @@ func (h *harness) runEnvelope(audience string, env actionsig.Envelope) (int, act
 
 func TestRunForwardsTheSignedAction(t *testing.T) {
 	h := newHarness(t, func(path string, n int, w http.ResponseWriter, r *http.Request) { answer(w, http.StatusOK, applied) })
-	status, res, _ := h.run(wakesig.AudienceResponder, watchmanSK, action(approval))
+	status, res, _ := h.run(wakesig.AudienceResponder, detectorSK, action(approval))
 	if status != http.StatusOK || res.Result != actionsig.ResultAccepted || res.AppStatus != 200 || res.Outcome != actionsig.OutcomeRevoked ||
 		res.StateRead || res.Attempts != 1 || res.RevokedAt == nil || !res.RevokedAt.Equal(revokedAt) {
 		t.Fatalf("run = %d %+v", status, res)
 	}
-	// The responder forwards Watchman's envelope as it came.
+	// The responder forwards the detector's envelope as it came.
 	var env actionsig.Envelope
 	if err := json.Unmarshal(h.admin.bodies[0], &env); err != nil {
 		t.Fatal(err)
 	}
-	if a, err := actionsig.Open(env, map[string]ed25519.PublicKey{"watchman-1": watchmanSK.Public().(ed25519.PublicKey)}, start); err != nil ||
+	if a, err := actionsig.Open(env, map[string]ed25519.PublicKey{"detector-1": detectorSK.Public().(ed25519.PublicKey)}, start); err != nil ||
 		a.ApprovalID != approval {
 		t.Errorf("forwarded envelope = %+v, %v", a, err)
 	}
@@ -193,7 +193,7 @@ func TestEachKindReachesItsOwnRoute(t *testing.T) {
 			answer(w, http.StatusNotFound, actionsig.Answer{})
 		}
 	})
-	_, res, _ := h.run(wakesig.AudienceResponder, watchmanSK, sessionAction(approval))
+	_, res, _ := h.run(wakesig.AudienceResponder, detectorSK, sessionAction(approval))
 	if res.Result != actionsig.ResultAccepted || res.Outcome != actionsig.OutcomeInvalidated || res.InvalidatedAt == nil ||
 		!res.InvalidatedAt.Equal(revokedAt) || res.RevokedAt != nil || res.Attempts != 1 || !res.ValidFor(actionsig.KindInvalidateSession) {
 		t.Errorf("session result = %+v", res)
@@ -201,7 +201,7 @@ func TestEachKindReachesItsOwnRoute(t *testing.T) {
 	if h.admin.count(actionsig.PathInvalidate) != 1 || h.admin.count(actionsig.PathRevoke) != 0 {
 		t.Errorf("calls after the session action = %v", h.admin.calls)
 	}
-	_, res, _ = h.run(wakesig.AudienceResponder, watchmanSK, action("ap-11111111111111111111111111111111"))
+	_, res, _ = h.run(wakesig.AudienceResponder, detectorSK, action("ap-11111111111111111111111111111111"))
 	if res.Result != actionsig.ResultAccepted || res.Outcome != actionsig.OutcomeRevoked || res.RevokedAt == nil || res.InvalidatedAt != nil {
 		t.Errorf("revoke result = %+v", res)
 	}
@@ -237,7 +237,7 @@ func TestAnAccountResetReachesTheResetRoute(t *testing.T) {
 			answer(w, http.StatusOK, sessionApplied)
 		}
 	})
-	_, res, _ := h.run(wakesig.AudienceResponder, watchmanSK, accountAction(approval))
+	_, res, _ := h.run(wakesig.AudienceResponder, detectorSK, accountAction(approval))
 	if res.Result != actionsig.ResultAccepted || res.Outcome != actionsig.OutcomeReset || res.ResetAt == nil || !res.ResetAt.Equal(revokedAt) ||
 		res.InvalidatedAt != nil || res.RevokedAt != nil || res.Attempts != 1 || !res.ValidFor(actionsig.KindResetAccount) {
 		t.Errorf("reset result = %+v", res)
@@ -246,7 +246,7 @@ func TestAnAccountResetReachesTheResetRoute(t *testing.T) {
 		t.Errorf("calls after the reset = %v", h.admin.calls)
 	}
 
-	_, res, _ = h.run(wakesig.AudienceResponder, watchmanSK, accountAction("ap-11111111111111111111111111111111"))
+	_, res, _ = h.run(wakesig.AudienceResponder, detectorSK, accountAction("ap-11111111111111111111111111111111"))
 	if res.Result != actionsig.ResultAccepted || !res.StateRead || res.ResetAt == nil || !res.ValidFor(actionsig.KindResetAccount) {
 		t.Errorf("reset after a timeout = %+v, want accepted from the state read", res)
 	}
@@ -260,7 +260,7 @@ func TestAnAccountResetReachesTheResetRoute(t *testing.T) {
 		}
 		answer(w, http.StatusOK, sessionApplied)
 	})
-	_, res, _ = other.run(wakesig.AudienceResponder, watchmanSK, accountAction(approval))
+	_, res, _ = other.run(wakesig.AudienceResponder, detectorSK, accountAction(approval))
 	if res.Result != actionsig.ResultUnknown || res.ResetAt != nil || res.InvalidatedAt != nil || res.Outcome != "" {
 		t.Errorf("reset with a session answer = %+v, want unknown", res)
 	}
@@ -277,7 +277,7 @@ func TestAnAnswerOfTheOtherKindNeverSettles(t *testing.T) {
 		}
 		answer(w, http.StatusOK, applied)
 	})
-	_, res, _ := h.run(wakesig.AudienceResponder, watchmanSK, sessionAction(approval))
+	_, res, _ := h.run(wakesig.AudienceResponder, detectorSK, sessionAction(approval))
 	if res.Result != actionsig.ResultUnknown || !res.StateRead || res.Attempts != 1 || res.Outcome != "" || res.RevokedAt != nil ||
 		res.InvalidatedAt != nil {
 		t.Errorf("result = %+v, want unknown", res)
@@ -288,14 +288,14 @@ func TestAnAnswerOfTheOtherKindNeverSettles(t *testing.T) {
 }
 
 // An action of an unknown kind never reaches the admin port, even with
-// Watchman's signature on it.
+// the detector's signature on it.
 func TestRunRefusesAnUnknownKind(t *testing.T) {
 	h := newHarness(t, func(path string, n int, w http.ResponseWriter, r *http.Request) { answer(w, http.StatusOK, applied) })
 	payload := base64.RawURLEncoding.EncodeToString([]byte(`{"v":1,"kind":"restore_credential","app":"nightwatch-demo",` +
 		`"credential_ref":"cred-17","case_id":"NW-42","approval_id":"` + approval + `",` +
 		`"issued_at":"2026-12-29T14:03:00Z","expires_at":"2026-12-29T14:05:00Z"}`))
-	env := actionsig.Envelope{KeyID: "watchman-1", Payload: payload,
-		Signature: base64.RawURLEncoding.EncodeToString(ed25519.Sign(watchmanSK, []byte("nightwatch-action-v1\n"+payload)))}
+	env := actionsig.Envelope{KeyID: "detector-1", Payload: payload,
+		Signature: base64.RawURLEncoding.EncodeToString(ed25519.Sign(detectorSK, []byte("nightwatch-action-v1\n"+payload)))}
 	if status, _, body := h.runEnvelope(wakesig.AudienceResponder, env); status != http.StatusUnprocessableEntity ||
 		!strings.Contains(body, "bad_action") {
 		t.Errorf("an unknown kind = %d %s", status, body)
@@ -316,7 +316,7 @@ func TestTimeoutReadsStateAndNeverRepeatsALandedWrite(t *testing.T) {
 			answer(w, http.StatusOK, stateUsed)
 		}
 	})
-	_, res, _ := h.run(wakesig.AudienceResponder, watchmanSK, action(approval))
+	_, res, _ := h.run(wakesig.AudienceResponder, detectorSK, action(approval))
 	if res.Result != actionsig.ResultAccepted || !res.StateRead || res.Attempts != 1 || res.RevokedAt == nil {
 		t.Errorf("result = %+v, want accepted from the state read after one attempt", res)
 	}
@@ -337,7 +337,7 @@ func TestTimeoutRetriesOnlyAfterTheStateShowsNothingLanded(t *testing.T) {
 			answer(w, http.StatusOK, stateClean)
 		}
 	})
-	_, res, _ := h.run(wakesig.AudienceResponder, watchmanSK, action(approval))
+	_, res, _ := h.run(wakesig.AudienceResponder, detectorSK, action(approval))
 	if res.Result != actionsig.ResultAccepted || !res.StateRead || res.Attempts != 2 || res.AppStatus != 200 {
 		t.Errorf("result = %+v, want accepted on the second attempt", res)
 	}
@@ -356,7 +356,7 @@ func TestUnreadableStateEndsUnknown(t *testing.T) {
 		}
 		answer(w, http.StatusServiceUnavailable, actionsig.Answer{})
 	})
-	_, res, _ := h.run(wakesig.AudienceResponder, watchmanSK, action(approval))
+	_, res, _ := h.run(wakesig.AudienceResponder, detectorSK, action(approval))
 	if res.Result != actionsig.ResultUnknown || !res.StateRead || res.Attempts != 1 {
 		t.Errorf("result = %+v, want unknown after one attempt", res)
 	}
@@ -369,7 +369,7 @@ func TestRefusalsAndReplays(t *testing.T) {
 	h := newHarness(t, func(path string, n int, w http.ResponseWriter, r *http.Request) {
 		answer(w, http.StatusNotFound, actionsig.Answer{ErrorCode: actionsig.CodeUnknownCredential})
 	})
-	_, res, _ := h.run(wakesig.AudienceResponder, watchmanSK, action(approval))
+	_, res, _ := h.run(wakesig.AudienceResponder, detectorSK, action(approval))
 	if res.Result != actionsig.ResultRefused || res.ErrorCode != actionsig.CodeUnknownCredential || res.AppStatus != 404 || res.StateRead {
 		t.Errorf("refused result = %+v", res)
 	}
@@ -379,7 +379,7 @@ func TestRefusalsAndReplays(t *testing.T) {
 		ans.ErrorCode = actionsig.CodeApprovalUsed
 		answer(w, http.StatusConflict, ans)
 	})
-	if _, res, _ := used.run(wakesig.AudienceResponder, watchmanSK, action(approval)); res.Result != actionsig.ResultAccepted ||
+	if _, res, _ := used.run(wakesig.AudienceResponder, detectorSK, action(approval)); res.Result != actionsig.ResultAccepted ||
 		res.ErrorCode != actionsig.CodeApprovalUsed {
 		t.Errorf("approval_used result = %+v, want accepted", res)
 	}
@@ -388,7 +388,7 @@ func TestRefusalsAndReplays(t *testing.T) {
 func TestRunRefusesBadWakesAndActions(t *testing.T) {
 	h := newHarness(t, func(path string, n int, w http.ResponseWriter, r *http.Request) { answer(w, http.StatusOK, applied) })
 	other := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{3}, ed25519.SeedSize))
-	if status, _, body := h.run(wakesig.AudienceNotifier, watchmanSK, action(approval)); status != http.StatusUnauthorized {
+	if status, _, body := h.run(wakesig.AudienceNotifier, detectorSK, action(approval)); status != http.StatusUnauthorized {
 		t.Errorf("a wake for the notifier = %d %s", status, body)
 	}
 	if status, _, body := h.run(wakesig.AudienceResponder, other, action(approval)); status != http.StatusUnprocessableEntity ||
@@ -397,12 +397,12 @@ func TestRunRefusesBadWakesAndActions(t *testing.T) {
 	}
 	elsewhere := action(approval)
 	elsewhere.App = "acme-demo"
-	if status, _, body := h.run(wakesig.AudienceResponder, watchmanSK, elsewhere); status != http.StatusUnprocessableEntity ||
+	if status, _, body := h.run(wakesig.AudienceResponder, detectorSK, elsewhere); status != http.StatusUnprocessableEntity ||
 		!strings.Contains(body, "unknown_app") {
 		t.Errorf("an action for an unknown app = %d %s", status, body)
 	}
 	h.clock.Set(start.Add(3 * time.Minute))
-	if status, _, body := h.run(wakesig.AudienceResponder, watchmanSK, action(approval)); status != http.StatusUnprocessableEntity ||
+	if status, _, body := h.run(wakesig.AudienceResponder, detectorSK, action(approval)); status != http.StatusUnprocessableEntity ||
 		!strings.Contains(body, "expired") {
 		t.Errorf("an expired action = %d %s", status, body)
 	}
@@ -415,13 +415,13 @@ func TestRunRefusesBadWakesAndActions(t *testing.T) {
 // approval that a lost run started reads the state first.
 func TestJournalAcrossWakes(t *testing.T) {
 	h := newHarness(t, func(path string, n int, w http.ResponseWriter, r *http.Request) { answer(w, http.StatusOK, applied) })
-	_, first, _ := h.run(wakesig.AudienceResponder, watchmanSK, action(approval))
+	_, first, _ := h.run(wakesig.AudienceResponder, detectorSK, action(approval))
 	h.stop()
 	srv := httptest.NewServer(h.admin)
 	t.Cleanup(srv.Close)
 	h.start(srv.URL)
 	h.clock.Advance(time.Second)
-	_, again, _ := h.run(wakesig.AudienceResponder, watchmanSK, action(approval))
+	_, again, _ := h.run(wakesig.AudienceResponder, detectorSK, action(approval))
 	a, _ := json.Marshal(again)
 	b, _ := json.Marshal(first)
 	if string(a) != string(b) || h.admin.count(actionsig.PathRevoke) != 1 {
@@ -448,7 +448,7 @@ func TestJournalAcrossWakes(t *testing.T) {
 	t.Cleanup(srv2.Close)
 	h.admin = stateFirst
 	h.start(srv2.URL)
-	_, res, _ := h.run(wakesig.AudienceResponder, watchmanSK, action(lost))
+	_, res, _ := h.run(wakesig.AudienceResponder, detectorSK, action(lost))
 	if res.Result != actionsig.ResultAccepted || !res.StateRead || res.Attempts != 0 || stateFirst.count(actionsig.PathRevoke) != 0 {
 		t.Errorf("lost run = %+v with %d revokes, want accepted from the state read alone", res, stateFirst.count(actionsig.PathRevoke))
 	}

@@ -22,11 +22,11 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/clock"
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/feed"
 	"github.com/DavidBachmann/nightwatch/internal/feed/natstest"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // demoCapture is the demo API's untouched log output from its first run.
@@ -391,7 +391,7 @@ func TestDemoHandoffReachesTheWatchThroughThePairedFeed(t *testing.T) {
 			t.Errorf("the pairing preview does not show the demo's operation:\n%s", stderr.String())
 		}
 	}
-	cfg, err := config.Load(configPath, watchmanEnv)
+	cfg, err := config.Load(configPath, detectorEnv)
 	if err != nil {
 		t.Fatalf("load the paired config: %v", err)
 	}
@@ -405,7 +405,7 @@ func TestDemoHandoffReachesTheWatchThroughThePairedFeed(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	w := watchman.New(cfg, watchman.Deps{Store: store, Clock: clock.System{}, Log: slog.New(slog.DiscardHandler)})
+	w := detector.New(cfg, detector.Deps{Store: store, Clock: clock.System{}, Log: slog.New(slog.DiscardHandler)})
 	op := httptest.NewServer(w.OperatorHandler())
 	t.Cleanup(op.Close)
 	t.Setenv("NIGHTWATCH_URL", op.URL)

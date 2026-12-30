@@ -56,7 +56,7 @@ func TestAnOlderInstallKeepsItsDemoAddressesUntilTheOperatorReleasesThem(t *test
 			t.Errorf("output lacks %q", want)
 		}
 	}
-	if h.watchman.sent != 0 {
+	if h.detector.sent != 0 {
 		t.Error("setup sent a test email after a failed doctor")
 	}
 

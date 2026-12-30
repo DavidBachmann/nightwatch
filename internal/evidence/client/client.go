@@ -101,7 +101,7 @@ func directTransport() *http.Transport {
 }
 
 // WithToken returns a copy of c that sends token as its bearer token: a case
-// grant for Tool, or the Watchman token for Signal and Evidence.
+// grant for Tool, or the detector token for Signal and Evidence.
 func (c *Client) WithToken(token string) *Client {
 	copied := *c
 	copied.token = token
@@ -247,7 +247,7 @@ func (c *Client) Signal(ctx context.Context, caseID string, s Signal) (string, e
 }
 
 // RequestCheck is the body of POST /v1/cases/{case_id}/request-check: the
-// request refs of a case's reads in the window, as Watchman's own events
+// request refs of a case's reads in the window, as the detector's own events
 // list them.
 type RequestCheck struct {
 	WindowStart time.Time `json:"window_start"`
@@ -279,7 +279,7 @@ type RequestCheckResult struct {
 }
 
 // CheckRequests asks which of the case's requests have a response receipt
-// and a signed job receipt. Only Watchman's token may call it.
+// and a signed job receipt. Only the detector's token may call it.
 func (c *Client) CheckRequests(ctx context.Context, caseID string, rc RequestCheck) (RequestCheckResult, error) {
 	if err := checkCaseID(caseID); err != nil {
 		return RequestCheckResult{}, err
@@ -306,7 +306,7 @@ type LinkCheck struct {
 // LinkCheckResult is the service's answer to a link check. Status is ok or
 // missing, with ErrorCode set for missing. LinkStatus is linked or a gap
 // code. Job, Request and Operation are the real values, which only
-// Watchman's token gets; Job is empty unless the request is linked.
+// the detector's token gets; Job is empty unless the request is linked.
 type LinkCheckResult struct {
 	EvidenceID string `json:"evidence_id"`
 	Status     string `json:"status"`
@@ -321,7 +321,7 @@ type LinkCheckResult struct {
 }
 
 // CheckLink asks the service to decide the link of the case's request again
-// now. Only Watchman's token may call it.
+// now. Only the detector's token may call it.
 func (c *Client) CheckLink(ctx context.Context, caseID string, lc LinkCheck) (LinkCheckResult, error) {
 	if err := checkCaseID(caseID); err != nil {
 		return LinkCheckResult{}, err
@@ -337,7 +337,7 @@ func (c *Client) CheckLink(ctx context.Context, caseID string, lc LinkCheck) (Li
 	return out, nil
 }
 
-// OperatorEvidence is one evidence row as Watchman sees it: the strict
+// OperatorEvidence is one evidence row as the detector sees it: the strict
 // projection that the investigator got and the operator projection beside
 // it. Origin is nil for a signal row and for a call that carried no origin.
 type OperatorEvidence struct {

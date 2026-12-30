@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 const (
@@ -158,7 +158,7 @@ func TestRouteValueStaysOutOfTheCLI(t *testing.T) {
 	}
 	noTenantMarker(t, "the pair-feed preview", preview.String())
 	cfgData, _ := os.ReadFile(configPath)
-	noTenantMarker(t, "the Watchman config", string(cfgData))
+	noTenantMarker(t, "the detector config", string(cfgData))
 
 	out.Reset()
 	preview.Reset()
@@ -179,7 +179,7 @@ func TestRouteValueStaysOutOfTheCLI(t *testing.T) {
 	}
 	body, _ := io.ReadAll((*history)[0].Body)
 	noTenantMarker(t, "the history request", string(body))
-	var up watchman.HistoryUpload
+	var up detector.HistoryUpload
 	if err := json.Unmarshal(body, &up); err != nil {
 		t.Fatal(err)
 	}

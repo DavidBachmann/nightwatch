@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 // A case view's deliveries become the emails of the public case: each page
@@ -20,20 +20,20 @@ import (
 // address, provider reference, error and message text. Read back as the
 // renderer reads it, the public case converts to the same emails.
 func TestDeliveriesBecomeTheEmailsOfTheCase(t *testing.T) {
-	var v watchman.CaseView
+	var v detector.CaseView
 	newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
 	at := func(s int) time.Time { return fixtureTime.Add(time.Duration(s) * time.Second) }
-	delivery := func(kind string, n int, status string, holds ...string) watchman.DeliveryView {
-		return watchman.DeliveryView{UpdateNo: n, Kind: kind, Destination: "zq-destination-zq", Status: status, Symptom: "zq symptom zq",
+	delivery := func(kind string, n int, status string, holds ...string) detector.DeliveryView {
+		return detector.DeliveryView{UpdateNo: n, Kind: kind, Destination: "zq-destination-zq", Status: status, Symptom: "zq symptom zq",
 			Attempts: 3, Provider: "zq-provider-zq", ProviderRef: "zq-ref-zq", LastError: "zq error zq", Holds: append([]string{}, holds...)}
 	}
-	v.Deliveries = []watchman.DeliveryView{delivery("page", 1, "accepted"), delivery("page", 2, "accepted"), delivery("page", 3, "failed"),
+	v.Deliveries = []detector.DeliveryView{delivery("page", 1, "accepted"), delivery("page", 2, "accepted"), delivery("page", 3, "failed"),
 		delivery("page", 4, "pending", "triage"), delivery("page", 5, "pending"), delivery("page", 6, "dropped"),
 		delivery("export", 7, "accepted"), delivery("test", 8, "accepted"), delivery("notice", 9, "accepted")}
-	line := func(s int, source, text string) watchman.TimelineEntry {
-		return watchman.TimelineEntry{At: at(s), Source: source, Text: text, Status: "zq status zq"}
+	line := func(s int, source, text string) detector.TimelineEntry {
+		return detector.TimelineEntry{At: at(s), Source: source, Text: text, Status: "zq status zq"}
 	}
-	v.Timeline = []watchman.TimelineEntry{
+	v.Timeline = []detector.TimelineEntry{
 		line(1, "Detector", "Page 1 held until the deadline: zq reason zq."),
 		line(4, "Notifier", "Page 1: accepted by "+cases.ExportRoute+"; the receipt names no recipient version, so the notifier did not check it."),
 		line(9, "Notifier", "Page 2: accepted by other on route other."),
@@ -87,18 +87,18 @@ func TestDeliveriesBecomeTheEmailsOfTheCase(t *testing.T) {
 
 	for _, tt := range []struct {
 		name   string
-		change func(*watchman.CaseView)
+		change func(*detector.CaseView)
 		field  string
 	}{
-		{"an unknown state", func(v *watchman.CaseView) { v.Deliveries[0].Status = "zqsecretzq" }, "deliveries[0].status"},
-		{"an unknown kind", func(v *watchman.CaseView) { v.Deliveries[0].Kind = "zqsecretzq" }, "deliveries[0].kind"},
-		{"no update number", func(v *watchman.CaseView) { v.Deliveries[0].UpdateNo = 0 }, "deliveries[0].update_no"},
-		{"an unknown hold", func(v *watchman.CaseView) { v.Deliveries[3].Holds = []string{"zqsecretzq"} }, "deliveries[3].holds[0]"},
-		{"an answer outside the replay", func(v *watchman.CaseView) { v.Timeline[1].At = fixtureTime.AddDate(1, 0, 0) }, "timeline[1].at"},
+		{"an unknown state", func(v *detector.CaseView) { v.Deliveries[0].Status = "zqsecretzq" }, "deliveries[0].status"},
+		{"an unknown kind", func(v *detector.CaseView) { v.Deliveries[0].Kind = "zqsecretzq" }, "deliveries[0].kind"},
+		{"no update number", func(v *detector.CaseView) { v.Deliveries[0].UpdateNo = 0 }, "deliveries[0].update_no"},
+		{"an unknown hold", func(v *detector.CaseView) { v.Deliveries[3].Holds = []string{"zqsecretzq"} }, "deliveries[3].holds[0]"},
+		{"an answer outside the replay", func(v *detector.CaseView) { v.Timeline[1].At = fixtureTime.AddDate(1, 0, 0) }, "timeline[1].at"},
 	} {
 		w := v
-		w.Deliveries = append([]watchman.DeliveryView{}, v.Deliveries...)
-		w.Timeline = append([]watchman.TimelineEntry{}, v.Timeline...)
+		w.Deliveries = append([]detector.DeliveryView{}, v.Deliveries...)
+		w.Timeline = append([]detector.TimelineEntry{}, v.Timeline...)
 		tt.change(&w)
 		var fe *FieldError
 		if _, err := PublicCase(w, fixtureScope); !errors.As(err, &fe) || fe.Field != tt.field || strings.Contains(err.Error(), "zq") {
@@ -117,11 +117,11 @@ func TestCasePageListsTheEmailsAtItsMoment(t *testing.T) {
 	v := Case{CaseID: "NW-42", Deliveries: []Delivery{d}}
 	for _, tt := range []struct {
 		at   time.Time
-		want watchman.DemoEmail
+		want detector.DemoEmail
 	}{
-		{answered.Add(-time.Second), watchman.DemoEmail{Time: "-", What: "Critical alert", To: "The on-call address",
+		{answered.Add(-time.Second), detector.DemoEmail{Time: "-", What: "Critical alert", To: "The on-call address",
 			Status: "Sending. No answer from the email provider yet."}},
-		{answered, watchman.DemoEmail{Time: "09:00:30 UTC", What: "Critical alert", To: "The on-call address",
+		{answered, detector.DemoEmail{Time: "09:00:30 UTC", What: "Critical alert", To: "The on-call address",
 			Status: "Accepted by the email provider."}},
 	} {
 		dc, err := demoCase(v, nil, publishNames, tt.at)
@@ -135,10 +135,10 @@ func TestCasePageListsTheEmailsAtItsMoment(t *testing.T) {
 }
 
 // The card's Reversal line is the fixed line of the action's kind. The
-// view's own line, which may come from Watchman's config, never shows. A
+// view's own line, which may come from the detector's config, never shows. A
 // public frame read back must hold exactly the fixed line of its action.
 func TestTheCardShowsTheFixedReversal(t *testing.T) {
-	var v watchman.CaseLive
+	var v detector.CaseLive
 	newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
 	local := fixtureScope
 	local.local = true
@@ -152,7 +152,7 @@ func TestTheCardShowsTheFixedReversal(t *testing.T) {
 		if cl.Containment.Reversal != want {
 			t.Errorf("%s: reversal %q, want %q", kind, cl.Containment.Reversal, want)
 		}
-		var back watchman.CaseLive
+		var back detector.CaseLive
 		if err := into(&back, cl); err != nil {
 			t.Fatal(err)
 		}

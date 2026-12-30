@@ -7,7 +7,7 @@
 !go.sum
 !cmd/
 !internal/
-!deploy/generated/watchman.json
+!deploy/generated/detector.json
 !deploy/generated/evidence.json
 !deploy/generated/demo-app.json
 !deploy/generated/demo-sync.json

@@ -28,7 +28,7 @@ func TestLoadConfigReadsTheExample(t *testing.T) {
 func TestParseConfigFillsDefaults(t *testing.T) {
 	cfg, err := parseConfig([]byte(`{
 		"evidence_base_url": "http://nightwatch-evidence.internal:8080",
-		"wake_signing": {"key_id": "watchman-1", "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="},
+		"wake_signing": {"key_id": "detector-1", "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="},
 		"model": {"expert_model": "e", "guard_model": "g",
 			"prices": {"e": {"input_per_mtok": 4, "output_per_mtok": 20}, "g": {"input_per_mtok": 0.1, "output_per_mtok": 0.5}}}
 	}`))
@@ -44,7 +44,7 @@ func TestParseConfigFillsDefaults(t *testing.T) {
 func TestParseConfigListsEveryProblem(t *testing.T) {
 	_, err := parseConfig([]byte(`{
 		"evidence_base_url": "nightwatch-evidence.internal:8080",
-		"wake_signing": {"key_id": "watchman 1", "public_key": "not base64"},
+		"wake_signing": {"key_id": "detector 1", "public_key": "not base64"},
 		"model": {"provider": "gemini", "connector": "-x", "path_prefix": "/api/../v1",
 			"expert_model": "e", "prices": {}, "fallbacks": {"e": "f"}},
 		"activity_prompt": "expert.v4",

@@ -20,7 +20,7 @@ COPY --from=build /out/nightwatch /usr/local/bin/nightwatch
 # Only the roles on Fly Machines read configs here. The Sprites get theirs
 # from nightwatch setup. The configs hold no secrets, and the
 # non-root user must read them whatever mode the build host gave them.
-COPY --chmod=0444 deploy/generated/watchman.json deploy/generated/evidence.json \
+COPY --chmod=0444 deploy/generated/detector.json deploy/generated/evidence.json \
 	deploy/generated/demo-app.json deploy/generated/demo-sync.json /etc/nightwatch/
 # The demo's synthetic identities and releases. The evidence service reads
 # them only when its config names fixtures_dir, and setup writes that key

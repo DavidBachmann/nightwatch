@@ -17,10 +17,10 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/offline"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 	"github.com/DavidBachmann/nightwatch/internal/site"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // TimelineFormat names the layout of the player's timeline.json.
@@ -47,12 +47,12 @@ var sitePages = []string{"overview", "live", "cases"}
 // operations that a page may name.
 type SiteOptions struct {
 	About  []byte
-	Links  []watchman.DemoLink
+	Links  []detector.DemoLink
 	Routes Routes
 }
 
 // Timeline is the player's map of a run, /replay/timeline.json. Times are
-// Watchman's. Segments cover the run from StartedAt to EndedAt in order,
+// the detector's. Segments cover the run from StartedAt to EndedAt in order,
 // each with the milliseconds that the player spends on it. OpenedAt is the
 // time of the first frame that shows the case; before it, the case page
 // says that the case has not opened yet. Live, Case and Views list the
@@ -131,7 +131,7 @@ type public struct {
 // decodes each strictly into its public type. Each file must be in the
 // canonical form that Publish writes. Then it checks every frame and case
 // view as the converters do, the index against the frames, and that every
-// frame shows the replay's case. The pages come from Watchman's templates,
+// frame shows the replay's case. The pages come from the detector's templates,
 // filled with values from the public types alone. Every page and frame of
 // the site, and the visible text of the About content, names only
 // allowlisted operations. A site over its budget stops before it is
@@ -152,7 +152,7 @@ func RenderSite(publicDir, siteDir string, o SiteOptions) (site.Manifest, error)
 	// The About page sets its inline markup in tags, which can split a
 	// method from its path in the page's bytes, so its visible text gets
 	// its own scan.
-	about, err := watchman.AboutText(o.About)
+	about, err := detector.AboutText(o.About)
 	if err != nil {
 		return site.Manifest{}, err
 	}
@@ -280,7 +280,7 @@ func frameKey(v any) string {
 // storyKey is the part of a live frame that tells the case's story. The
 // window's counts and the containment's count of other sessions and keys
 // change with ordinary traffic and do not count. Neither does the time
-// when Watchman last read the evidence, which no page shows.
+// when the detector last read the evidence, which no page shows.
 func storyKey(l Live) string {
 	var c *LiveCase
 	if l.Case != nil {
@@ -475,7 +475,7 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	}
 
 	assets := map[string]string{}
-	for name, data := range watchman.DemoAssets() {
+	for name, data := range detector.DemoAssets() {
 		ext := path.Ext(name)
 		sum := sha256.Sum256(data)
 		file := "assets/" + strings.TrimSuffix(name, ext) + "." + hex.EncodeToString(sum[:])[:12] + ext
@@ -484,11 +484,11 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 			return nil, nil, err
 		}
 	}
-	banner, err := watchman.AboutBanner(o.About)
+	banner, err := detector.AboutBanner(o.About)
 	if err != nil {
 		return nil, nil, err
 	}
-	ds := watchman.DemoSite{App: p.names.App, CaseID: caseID, Captured: idx.StartedAt, Now: idx.EndedAt, Banner: banner, Links: o.Links,
+	ds := detector.DemoSite{App: p.names.App, CaseID: caseID, Captured: idx.StartedAt, Now: idx.EndedAt, Banner: banner, Links: o.Links,
 		Activity: activity, Pages: sitePages, Assets: assets, Incomplete: !finished}
 
 	render := func(name string, fn func(*bytes.Buffer) error) error {
@@ -530,7 +530,7 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 		}
 		dc.Updated, dc.Saved = v.At, saved(v.At)
 		name := fmt.Sprintf("replay/case/%06d.html", v.Seq)
-		if err := render(name, func(b *bytes.Buffer) error { return watchman.RenderDemoCase(b, ds, dc) }); err != nil {
+		if err := render(name, func(b *bytes.Buffer) error { return detector.RenderDemoCase(b, ds, dc) }); err != nil {
 			return nil, nil, err
 		}
 		viewCues = append(viewCues, Cue{At: stamp(v.At), Path: "/" + strings.TrimSuffix(name, ".html")})
@@ -541,8 +541,8 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	// changes. The last moment is the end of the run, which the pages at
 	// their own paths show.
 	var overviewCues, listCues []Cue
-	var endOverview watchman.DemoOverview
-	var endRows []watchman.IncidentSummary
+	var endOverview detector.DemoOverview
+	var endRows []detector.IncidentSummary
 	overviewKey, listKey := "", ""
 	for _, s := range p.standings(opened) {
 		ov, rows := s.pages(caseID, p.names)
@@ -550,7 +550,7 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 		if k := pageKey(ov); k != overviewKey {
 			overviewKey = k
 			name := fmt.Sprintf("replay/overview/%06d.html", s.seq)
-			if err := render(name, func(b *bytes.Buffer) error { return watchman.RenderDemoOverview(b, ds, ov) }); err != nil {
+			if err := render(name, func(b *bytes.Buffer) error { return detector.RenderDemoOverview(b, ds, ov) }); err != nil {
 				return nil, nil, err
 			}
 			overviewCues = append(overviewCues, Cue{At: stamp(s.at), Path: "/" + strings.TrimSuffix(name, ".html")})
@@ -558,7 +558,7 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 		if k := pageKey(rows); k != listKey {
 			listKey = k
 			name := fmt.Sprintf("replay/cases/%06d.html", s.seq)
-			if err := render(name, func(b *bytes.Buffer) error { return watchman.RenderDemoCases(b, ds, rows) }); err != nil {
+			if err := render(name, func(b *bytes.Buffer) error { return detector.RenderDemoCases(b, ds, rows) }); err != nil {
 				return nil, nil, err
 			}
 			listCues = append(listCues, Cue{At: stamp(s.at), Path: "/" + strings.TrimSuffix(name, ".html")})
@@ -573,11 +573,11 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 		name string
 		fn   func(*bytes.Buffer) error
 	}{
-		{"index.html", func(b *bytes.Buffer) error { return watchman.RenderDemoOverview(b, ds, endOverview) }},
-		{"live.html", func(b *bytes.Buffer) error { return watchman.RenderDemoLive(b, ds) }},
-		{"cases.html", func(b *bytes.Buffer) error { return watchman.RenderDemoCases(b, ds, endRows) }},
-		{"about.html", func(b *bytes.Buffer) error { return watchman.RenderDemoAbout(b, ds, o.About) }},
-		{"cases/" + caseID + ".html", func(b *bytes.Buffer) error { return watchman.RenderDemoCase(b, ds, fc) }},
+		{"index.html", func(b *bytes.Buffer) error { return detector.RenderDemoOverview(b, ds, endOverview) }},
+		{"live.html", func(b *bytes.Buffer) error { return detector.RenderDemoLive(b, ds) }},
+		{"cases.html", func(b *bytes.Buffer) error { return detector.RenderDemoCases(b, ds, endRows) }},
+		{"about.html", func(b *bytes.Buffer) error { return detector.RenderDemoAbout(b, ds, o.About) }},
+		{"cases/" + caseID + ".html", func(b *bytes.Buffer) error { return detector.RenderDemoCase(b, ds, fc) }},
 	}
 	for _, s := range steps {
 		if err := render(s.name, s.fn); err != nil {
@@ -715,8 +715,8 @@ func segments(events, acts []time.Time, start, end time.Time, approval interval)
 	return out, total, shortened
 }
 
-// into copies a public value into the Watchman type with the same JSON
-// names. A Watchman field without a public counterpart stays zero.
+// into copies a public value into the detector type with the same JSON
+// names. A detector field without a public counterpart stays zero.
 func into(dst, src any) error {
 	b, err := json.Marshal(src)
 	if err != nil {
@@ -728,19 +728,19 @@ func into(dst, src any) error {
 // demoCase builds a case page from a public case view and the case frame
 // of the same moment, which may be nil. at is the time from which the page
 // stands.
-func demoCase(v Case, f *CaseLive, names Names, at time.Time) (watchman.DemoCase, error) {
-	cv := watchman.CaseView{CaseID: v.CaseID, Title: v.Title, State: v.State, StatusLabel: v.StatusLabel, Severity: v.Severity,
+func demoCase(v Case, f *CaseLive, names Names, at time.Time) (detector.DemoCase, error) {
+	cv := detector.CaseView{CaseID: v.CaseID, Title: v.Title, State: v.State, StatusLabel: v.StatusLabel, Severity: v.Severity,
 		Signal: v.Signal, FirstSeen: v.FirstSeen, LastSeen: v.LastSeen, OpenedAt: v.OpenedAt, Assessment: v.Assessment,
 		Confidence: v.Confidence, Verification: v.Verification, JobSourceMissing: v.JobSourceMissing, EvidenceError: v.EvidenceError,
-		Techniques: []detect.Technique{}, Evidence: []watchman.EvidenceView{}}
+		Techniques: []detect.Technique{}, Evidence: []detector.EvidenceView{}}
 	for _, t := range v.Techniques {
 		cv.Techniques = append(cv.Techniques, detect.Technique{ID: t.ID, Name: t.Name})
 	}
-	step := func(s *OperatorStep) *watchman.OperatorAction {
+	step := func(s *OperatorStep) *detector.OperatorAction {
 		if s == nil {
 			return nil
 		}
-		return &watchman.OperatorAction{By: s.By, At: s.At, Reason: s.Reason}
+		return &detector.OperatorAction{By: s.By, At: s.At, Reason: s.Reason}
 	}
 	cv.Acknowledged, cv.Resolved = step(v.Acknowledged), step(v.Resolved)
 	if r := v.Report; r != nil {
@@ -759,47 +759,47 @@ func demoCase(v Case, f *CaseLive, names Names, at time.Time) (watchman.DemoCase
 		cv.Triage = &report.Triage{Decision: report.Decision(t.Decision), Evidence: t.Evidence}
 	}
 	for _, e := range v.Evidence {
-		cv.Evidence = append(cv.Evidence, watchman.EvidenceView{EvidenceID: e.EvidenceID, Kind: e.Kind, Tool: e.Tool, Label: e.Label,
+		cv.Evidence = append(cv.Evidence, detector.EvidenceView{EvidenceID: e.EvidenceID, Kind: e.Kind, Tool: e.Tool, Label: e.Label,
 			Status: e.Status, Coverage: e.Coverage, Truncated: e.Truncated, CollectedAt: e.CollectedAt})
 	}
 	if h := v.PageHold; h != nil {
-		cv.PageHold = &watchman.PageHoldView{UpdateNo: h.UpdateNo, State: h.State, Outcome: h.Outcome, Deadline: h.Deadline, Text: h.Text,
+		cv.PageHold = &detector.PageHoldView{UpdateNo: h.UpdateNo, State: h.State, Outcome: h.Outcome, Deadline: h.Deadline, Text: h.Text,
 			DecidedAt: h.DecidedAt, Evidence: h.Evidence}
 	}
 	if rc := v.RuleComparison; rc != nil {
-		check := func(r *RuleCheck) *watchman.RuleCheck {
+		check := func(r *RuleCheck) *detector.RuleCheck {
 			if r == nil {
 				return nil
 			}
-			return &watchman.RuleCheck{Outcome: r.Outcome, Text: r.Text, EvidenceID: r.EvidenceID, Status: r.Status, Coverage: r.Coverage,
+			return &detector.RuleCheck{Outcome: r.Outcome, Text: r.Text, EvidenceID: r.EvidenceID, Status: r.Status, Coverage: r.Coverage,
 				Requests: r.Requests, WithReceipt: r.WithReceipt, Signed: r.Signed, CheckedAt: r.CheckedAt}
 		}
-		cv.RuleComparison = &watchman.RuleComparison{AtDetection: check(rc.AtDetection), AtDecision: check(rc.AtDecision)}
+		cv.RuleComparison = &detector.RuleComparison{AtDetection: check(rc.AtDetection), AtDecision: check(rc.AtDecision)}
 	}
 	if b := v.Baseline; b != nil {
-		bv := &watchman.BaselineCaseView{Kind: b.Kind, Operation: v.Operation, NoCredential: b.NoCredential, SignIn: b.SignIn,
-			Period: b.Period, Members: b.Members, Counted: b.Counted, Windows: []watchman.BaselineWindowView{}}
+		bv := &detector.BaselineCaseView{Kind: b.Kind, Operation: v.Operation, NoCredential: b.NoCredential, SignIn: b.SignIn,
+			Period: b.Period, Members: b.Members, Counted: b.Counted, Windows: []detector.BaselineWindowView{}}
 		if !b.SignIn && !b.NoCredential {
 			bv.CredentialRef = names.Vendor
 		}
 		for _, w := range b.Windows {
-			bv.Windows = append(bv.Windows, watchman.BaselineWindowView{Start: w.Start, End: w.End, Kind: w.Kind, Partial: w.Partial,
+			bv.Windows = append(bv.Windows, detector.BaselineWindowView{Start: w.Start, End: w.End, Kind: w.Kind, Partial: w.Partial,
 				Counted: w.Counted, Members: w.Members, RecordedAt: w.RecordedAt})
 		}
 		cv.Baseline = bv
 	}
-	dc := watchman.DemoCase{View: cv, Work: workOf(v)}
+	dc := detector.DemoCase{View: cv, Work: workOf(v)}
 	containment := v.Containment
 	if f != nil {
 		dc.CountSource, dc.CountEvidenceID, dc.Page = f.CountSource, f.CountEvidenceID, f.Page.State
 		for _, n := range f.Counts {
-			dc.Counts = append(dc.Counts, watchman.DemoCount{ID: n.ID, Value: n.Value, Label: n.Label, Tone: n.Tone})
+			dc.Counts = append(dc.Counts, detector.DemoCount{ID: n.ID, Value: n.Value, Label: n.Label, Tone: n.Tone})
 		}
 		for _, n := range f.Check.Notes {
-			dc.CheckNotes = append(dc.CheckNotes, watchman.DemoNote{Label: n.Label, Text: n.Text})
+			dc.CheckNotes = append(dc.CheckNotes, detector.DemoNote{Label: n.Label, Text: n.Text})
 		}
 		if f.Investigation != nil {
-			dc.Investigation = &watchman.Investigation{}
+			dc.Investigation = &detector.Investigation{}
 			if err := into(dc.Investigation, f.Investigation); err != nil {
 				return dc, fmt.Errorf("investigation: %w", err)
 			}
@@ -809,7 +809,7 @@ func demoCase(v Case, f *CaseLive, names Names, at time.Time) (watchman.DemoCase
 		}
 	}
 	if containment != nil {
-		dc.View.Containment = &watchman.ContainmentView{}
+		dc.View.Containment = &detector.ContainmentView{}
 		if err := into(dc.View.Containment, containment); err != nil {
 			return dc, fmt.Errorf("containment: %w", err)
 		}
@@ -817,7 +817,7 @@ func demoCase(v Case, f *CaseLive, names Names, at time.Time) (watchman.DemoCase
 	// The page stands from at, a little before the view was saved, so an
 	// answer after at still shows as sending.
 	for _, d := range v.Deliveries {
-		e := watchman.DemoEmail{Time: "-", What: d.Label, To: d.Recipient, Status: d.StatusText}
+		e := detector.DemoEmail{Time: "-", What: d.Label, To: d.Recipient, Status: d.StatusText}
 		switch {
 		case d.At != nil && d.At.After(at):
 			e.Status = deliveryStatusText(Delivery{Status: string(cases.DeliveryPending)})
@@ -830,8 +830,8 @@ func demoCase(v Case, f *CaseLive, names Names, at time.Time) (watchman.DemoCase
 }
 
 // summaryOf is the case list's row of a public case view.
-func summaryOf(v Case, names Names) watchman.IncidentSummary {
-	s := watchman.IncidentSummary{CaseID: v.CaseID, Title: v.Title, State: v.State, StatusLabel: v.StatusLabel, Severity: v.Severity,
+func summaryOf(v Case, names Names) detector.IncidentSummary {
+	s := detector.IncidentSummary{CaseID: v.CaseID, Title: v.Title, State: v.State, StatusLabel: v.StatusLabel, Severity: v.Severity,
 		Signal: v.Signal, Assessment: v.Assessment, FirstSeen: v.FirstSeen, OpenedAt: v.OpenedAt}
 	if v.Acknowledged != nil {
 		at := v.Acknowledged.At
@@ -842,7 +842,7 @@ func summaryOf(v Case, names Names) watchman.IncidentSummary {
 		s.ResolvedAt = &at
 	}
 	if b := v.Baseline; b != nil {
-		s.Baseline = &watchman.BaselineSummary{Kind: b.Kind, Operation: v.Operation, NoCredential: b.NoCredential, SignIn: b.SignIn,
+		s.Baseline = &detector.BaselineSummary{Kind: b.Kind, Operation: v.Operation, NoCredential: b.NoCredential, SignIn: b.SignIn,
 			Period: b.Period, Windows: len(b.Windows), Members: b.Members}
 		if !b.SignIn && !b.NoCredential {
 			s.Baseline.CredentialRef = names.Vendor
@@ -854,10 +854,10 @@ func summaryOf(v Case, names Names) watchman.IncidentSummary {
 // overviewOf is the overview at one moment: the feed, the baseline and the
 // followed key of the live frame, and the case, its page and its
 // investigator answer. c is nil before the case opens, and the overview
-// then shows what a Watchman without cases shows.
-func overviewOf(l Live, c *caseNow, caseID string, names Names) watchman.DemoOverview {
-	o := watchman.DemoOverview{Tone: "healthy", Icon: "check-circle", Label: "Healthy"}
-	feed := watchman.DemoCard{ID: "feed", Title: "Feed", Icon: "feed", Tone: "gap", Pill: "Not known", Value: "Not known"}
+// then shows what a detector without cases shows.
+func overviewOf(l Live, c *caseNow, caseID string, names Names) detector.DemoOverview {
+	o := detector.DemoOverview{Tone: "healthy", Icon: "check-circle", Label: "Healthy"}
+	feed := detector.DemoCard{ID: "feed", Title: "Feed", Icon: "feed", Tone: "gap", Pill: "Not known", Value: "Not known"}
 	if fs := l.FeedState; fs != nil {
 		feed.Pill, feed.Value = feedPills[fs.State], fs.StateLabel
 		feed.Lines = []string{fs.Text}
@@ -865,7 +865,7 @@ func overviewOf(l Live, c *caseNow, caseID string, names Names) watchman.DemoOve
 			feed.Tone = "healthy"
 		}
 	}
-	base := watchman.DemoCard{ID: "baseline", Title: "Baseline", Icon: "layers", Tone: "neutral", Pill: "Off", Value: "Not running"}
+	base := detector.DemoCard{ID: "baseline", Title: "Baseline", Icon: "layers", Tone: "neutral", Pill: "Off", Value: "Not running"}
 	if w := l.Window; w != nil && w.Baseline != nil {
 		b := w.Baseline
 		base.Lines = []string{b.Text}
@@ -877,7 +877,7 @@ func overviewOf(l Live, c *caseNow, caseID string, names Names) watchman.DemoOve
 		}
 	}
 	page, verification := "none", ""
-	delivery := watchman.DemoCard{ID: "delivery", Title: "Delivery", Icon: "send", Tone: "neutral", Pill: "None yet", Value: "No page sent yet",
+	delivery := detector.DemoCard{ID: "delivery", Title: "Delivery", Icon: "send", Tone: "neutral", Pill: "None yet", Value: "No page sent yet",
 		Lines: []string{"No page went out yet."}}
 	if c != nil {
 		page, verification = c.page, c.verification
@@ -897,7 +897,7 @@ func overviewOf(l Live, c *caseNow, caseID string, names Names) watchman.DemoOve
 		delivery.Pill, delivery.Value = "Waiting", "First page waits to go out"
 		delivery.Lines = []string{"The page for " + caseID + " is held or sending."}
 	}
-	inv := watchman.DemoCard{ID: "investigator", Title: "Investigator", Icon: "search", Tone: "neutral", Pill: "None yet",
+	inv := detector.DemoCard{ID: "investigator", Title: "Investigator", Icon: "search", Tone: "neutral", Pill: "None yet",
 		Value: "No answer yet", Lines: []string{"The investigator answers when a case needs an investigation."}}
 	switch verification {
 	case "verified":
@@ -910,7 +910,7 @@ func overviewOf(l Live, c *caseNow, caseID string, names Names) watchman.DemoOve
 		inv.Tone, inv.Pill, inv.Value = "gap", "Unchecked", "Last answer unchecked"
 		inv.Lines = []string{"On " + caseID + ".", "The detector could not check it against the evidence."}
 	}
-	o.Cards = []watchman.DemoCard{feed, base, delivery, inv}
+	o.Cards = []detector.DemoCard{feed, base, delivery, inv}
 	for _, c := range o.Cards {
 		switch {
 		case c.Tone == "unexplained":
@@ -926,7 +926,7 @@ func overviewOf(l Live, c *caseNow, caseID string, names Names) watchman.DemoOve
 	if c == nil || c.row.State == "resolved" {
 		o.Status += " No open cases."
 	} else {
-		o.Cases = []watchman.IncidentSummary{c.row}
+		o.Cases = []detector.IncidentSummary{c.row}
 		if c.row.State == "needs_human" {
 			o.Status += " 1 open case needs a person."
 			o.Tone, o.Icon, o.Label = "unexplained", "alert", "Needs a person"
@@ -935,7 +935,7 @@ func overviewOf(l Live, c *caseNow, caseID string, names Names) watchman.DemoOve
 		}
 	}
 	if l.Configured && l.Window != nil {
-		o.Followed = &watchman.DemoFollowed{Name: l.Name, Operation: l.Operation, Window: &watchman.LiveWindow{}}
+		o.Followed = &detector.DemoFollowed{Name: l.Name, Operation: l.Operation, Window: &detector.LiveWindow{}}
 		if err := into(o.Followed.Window, l.Window); err != nil {
 			o.Followed = nil
 		}
@@ -943,7 +943,7 @@ func overviewOf(l Live, c *caseNow, caseID string, names Names) watchman.DemoOve
 	return o
 }
 
-// feedPills are the short pill labels of the feed states, as on Watchman.
+// feedPills are the short pill labels of the feed states, as on the detector.
 var feedPills = map[string]string{
 	"coverage_impaired":             "Impaired",
 	"missing_required_fields":       "Fields missing",

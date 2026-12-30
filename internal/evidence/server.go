@@ -106,7 +106,7 @@ func newService(ctx context.Context, cfg Config, logger *slog.Logger, clk wallCl
 	for _, src := range cfg.ReceiptSources {
 		s.tokens = append(s.tokens, newTokenEntry(src.Token, callerReceipts, src.Name))
 	}
-	s.tokens = append(s.tokens, newTokenEntry(cfg.WatchmanToken, callerWatchman, "watchman"))
+	s.tokens = append(s.tokens, newTokenEntry(cfg.DetectorToken, callerDetector, "detector"))
 	if cfg.Scheduler.configured() {
 		s.tokens = append(s.tokens, newTokenEntry(cfg.Scheduler.Token, callerScheduler, "scheduler"))
 	}
@@ -124,20 +124,20 @@ func (s *service) Close() error { return s.store.Close() }
 func (s *service) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.handleLiveness)
-	mux.HandleFunc("GET /v1/health", s.requireToken(callerWatchman, s.handleHealth))
-	mux.HandleFunc("GET /v1/session-source", s.requireToken(callerWatchman, s.handleSessionSource))
+	mux.HandleFunc("GET /v1/health", s.requireToken(callerDetector, s.handleHealth))
+	mux.HandleFunc("GET /v1/session-source", s.requireToken(callerDetector, s.handleSessionSource))
 	mux.HandleFunc("POST /v1/receipts", s.requireToken(callerReceipts, s.handleReceipts))
 	mux.HandleFunc("POST /v1/sessions", s.requireToken(callerReceipts, s.handleSessions))
 	mux.HandleFunc("POST /v1/scheduler/receipts", s.schedulerRoute(s.handleJobReceipt))
 	mux.HandleFunc("POST /v1/scheduler/jobs", s.schedulerRoute(s.handleJobRecord))
 	mux.HandleFunc("POST /v1/gateway/records", s.requireToken(callerGateway, s.handleGatewayRecords))
 	mux.HandleFunc("POST /v1/changes", s.requireToken(callerChanges, s.handleChangeRecord))
-	mux.HandleFunc("POST /v1/cases/{case_id}/signals", s.requireToken(callerWatchman, s.handleSignal))
-	mux.HandleFunc("POST /v1/cases/{case_id}/request-check", s.requireToken(callerWatchman, s.handleRequestCheck))
-	mux.HandleFunc("POST /v1/cases/{case_id}/link-check", s.requireToken(callerWatchman, s.handleLinkCheck))
-	mux.HandleFunc("POST /v1/advisories", s.requireToken(callerWatchman, s.handleAdvisory))
-	mux.HandleFunc("GET /v1/cases/{case_id}/evidence", s.requireToken(callerWatchman, s.handleEvidenceList))
-	mux.HandleFunc("GET /v1/cases/{case_id}/evidence/{evidence_id}", s.requireToken(callerWatchman, s.handleEvidenceGet))
+	mux.HandleFunc("POST /v1/cases/{case_id}/signals", s.requireToken(callerDetector, s.handleSignal))
+	mux.HandleFunc("POST /v1/cases/{case_id}/request-check", s.requireToken(callerDetector, s.handleRequestCheck))
+	mux.HandleFunc("POST /v1/cases/{case_id}/link-check", s.requireToken(callerDetector, s.handleLinkCheck))
+	mux.HandleFunc("POST /v1/advisories", s.requireToken(callerDetector, s.handleAdvisory))
+	mux.HandleFunc("GET /v1/cases/{case_id}/evidence", s.requireToken(callerDetector, s.handleEvidenceList))
+	mux.HandleFunc("GET /v1/cases/{case_id}/evidence/{evidence_id}", s.requireToken(callerDetector, s.handleEvidenceGet))
 	mux.HandleFunc("POST /v1/tools/{tool}", s.handleTool)
 	return s.logRequests(mux)
 }
@@ -149,7 +149,7 @@ type callerKind int
 const (
 	callerReceipts callerKind = iota + 1
 	callerScheduler
-	callerWatchman
+	callerDetector
 	callerGateway
 	callerChanges
 )
@@ -239,7 +239,7 @@ func (s *service) handleLiveness(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-// handleHealth tells Watchman how fresh the evidence is.
+// handleHealth tells the detector how fresh the evidence is.
 func (s *service) handleHealth(w http.ResponseWriter, r *http.Request, _ string) {
 	var latestReceipt, coverage sql.NullString
 	err := s.store.inRead(r.Context(), func(tx *sql.Tx) error {

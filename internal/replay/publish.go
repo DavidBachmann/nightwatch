@@ -13,13 +13,13 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/capture"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/offline"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // PublicFormat names the layout of public-manifest.json and the files
 // that it lists.
-const PublicFormat = "nightwatch-public-2"
+const PublicFormat = "nightwatch-public-3"
 
 const publicNotice = "Public replay of a Nightwatch run, converted from a private capture. Review every file before you publish it."
 
@@ -32,7 +32,7 @@ const (
 	// maxPublicFiles bounds the files of a public replay.
 	maxPublicFiles = 20_000
 	// lookBack and lookAhead set the span of the public times around
-	// Watchman's times in the frames. The bars of a window reach seven
+	// the detector's times in the frames. The bars of a window reach seven
 	// periods back, and a deadline or an expiry lies a little ahead.
 	lookBack  = 62 * 24 * time.Hour
 	lookAhead = 2 * 24 * time.Hour
@@ -45,7 +45,7 @@ const (
 )
 
 // Index lists the public files of one run in the order of the capture.
-// Times are Watchman's, except CapturedFrom and CapturedTo, which are the
+// Times are the detector's, except CapturedFrom and CapturedTo, which are the
 // capture's own first and last time, or zero. Kind is the signal of the
 // case, from its case view. Changes are the changes of the case state and
 // the page state in the case frames. Incomplete marks a run whose capture
@@ -65,7 +65,7 @@ type Index struct {
 	Views        []IndexView  `json:"views"`
 }
 
-// Change is a new case state or page state, at Watchman's time of the
+// Change is a new case state or page state, at the detector's time of the
 // case frame that first showed it.
 type Change struct {
 	At    time.Time `json:"at"`
@@ -83,7 +83,7 @@ type IndexFrame struct {
 }
 
 // IndexView is one public case view. Reason says why the capture saved it:
-// start, case, state or end. At is Watchman's time of the frame before it.
+// start, case, state or end. At is the detector's time of the frame before it.
 type IndexView struct {
 	Seq    int       `json:"seq"`
 	Reason string    `json:"reason"`
@@ -262,13 +262,13 @@ type entry struct {
 	view   bool
 }
 
-// item is one saved answer with a 200 status, read into its Watchman view.
+// item is one saved answer with a 200 status, read into its detector view.
 type item struct {
 	name   string
 	reason string
-	live   *watchman.LiveView
-	frame  *watchman.CaseLive
-	view   *watchman.CaseView
+	live   *detector.LiveView
+	frame  *detector.CaseLive
+	view   *detector.CaseView
 }
 
 // publicEntry is one public frame or case view, in the order of the
@@ -305,7 +305,7 @@ func (p *publisher) convert() error {
 	var entries []publicEntry
 	views := 0
 	// rules are the fixed rule's checks of the latest case view, which the
-	// case frames after it show as Watchman's frames do.
+	// case frames after it show as the detector's frames do.
 	var rules *RuleComparison
 	for _, it := range items {
 		e := publicEntry{reason: it.reason}
@@ -440,7 +440,7 @@ func caseWindowStart(entries []publicEntry) (time.Time, bool) {
 // it.
 func earlier(from, to, start time.Time) bool { return from.Before(start) && !to.After(start) }
 
-// decode reads each saved answer with a 200 status into its Watchman
+// decode reads each saved answer with a 200 status into its detector
 // view, in the order of the capture, and binds the live view to the
 // capture's case.
 func (p *publisher) decode() ([]item, error) {
@@ -476,14 +476,15 @@ func (p *publisher) decode() ([]item, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", it.name, err)
 		}
+		body = capture.CurrentKeys(p.m.Format, body)
 		switch {
 		case e.view && s.Path == viewPath:
-			it.view = &watchman.CaseView{}
+			it.view = &detector.CaseView{}
 			if err := offline.Decode(body, it.view); err != nil {
 				return nil, fmt.Errorf("%s: not a case view: %w", it.name, err)
 			}
 		case !e.view && s.Path == livePath:
-			it.live = &watchman.LiveView{}
+			it.live = &detector.LiveView{}
 			if err := offline.Decode(body, it.live); err != nil {
 				return nil, fmt.Errorf("%s: not a live view: %w", it.name, err)
 			}
@@ -503,7 +504,7 @@ func (p *publisher) decode() ([]item, error) {
 				p.review.OtherCaseStripped++
 			}
 		case !e.view && s.Path == casePath:
-			it.frame = &watchman.CaseLive{}
+			it.frame = &detector.CaseLive{}
 			if err := offline.Decode(body, it.frame); err != nil {
 				return nil, fmt.Errorf("%s: not a case frame: %w", it.name, err)
 			}
@@ -521,7 +522,7 @@ func (p *publisher) decode() ([]item, error) {
 // other references when they first meet them.
 func (p *publisher) number(items []item) {
 	for _, it := range items {
-		var inv *watchman.Investigation
+		var inv *detector.Investigation
 		switch {
 		case it.view != nil:
 			p.nameListed(it.view)
@@ -631,7 +632,7 @@ func outcome(state string, last *CaseLive) string {
 }
 
 // withRules sets the fixed rule's checks of the latest case view on a case
-// frame, as Watchman's case page shows them.
+// frame, as the detector's case page shows them.
 func withRules(c *CaseLive, rules *RuleComparison) {
 	c.Check.Rules, c.Check.RuleNote = rules.texts(), ""
 	if len(c.Check.Rules) > 0 {
@@ -683,7 +684,7 @@ func buildIndex(caseID string, names Names, entries []publicEntry) Index {
 	return idx
 }
 
-// setScope sets the span of the public times from Watchman's times of the
+// setScope sets the span of the public times from the detector's times of the
 // frames and the capture's own times, which the index keeps, so the
 // renderer checks the times against the same span.
 func (p *publisher) setScope() error {
@@ -717,10 +718,10 @@ func (p *publisher) setScope() error {
 	return nil
 }
 
-// span returns the span of the public times: Watchman's times of the
+// span returns the span of the public times: the detector's times of the
 // frames and the capture's own times, with lookBack before and lookAhead
 // after. The evidence service stamps the evidence calls with its own
-// clock, which may differ from Watchman's, and the capture's clock stands
+// clock, which may differ from the detector's, and the capture's clock stands
 // for it.
 func span(start, end, capturedFrom, capturedTo time.Time) (from, to time.Time) {
 	from, to = start, end

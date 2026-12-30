@@ -28,7 +28,7 @@ type AuditEntry struct {
 	Result string
 }
 
-// JobRecord is a job with its latest state and the result Watchman accepted.
+// JobRecord is a job with its latest state and the result the detector accepted.
 type JobRecord struct {
 	Job
 	Status    JobStatus
@@ -40,7 +40,7 @@ type JobRecord struct {
 	Result *JobResult
 }
 
-// JobResult is the investigator's answer as Watchman stored it.
+// JobResult is the investigator's answer as the detector stored it.
 type JobResult struct {
 	Attempt         int
 	Status          string
@@ -51,18 +51,18 @@ type JobResult struct {
 	DisplayedReport json.RawMessage
 	Verification    Verification
 	Problems        []string
-	// Confidence is the level that Watchman computed for DisplayedReport
+	// Confidence is the level that the detector computed for DisplayedReport
 	// when it checked the answer. It is empty without a checked report.
 	Confidence        string
 	ConfidenceReasons []string
 	ReceivedAt        time.Time
 	// ResponseModel is the model that the provider named for the accepted
-	// answer, after Watchman's check of the name, or empty.
+	// answer, after the detector's check of the name, or empty.
 	ResponseModel string
 }
 
 // LastAnswer is the investigator's newest answer on any case: the case,
-// the answer's status and Watchman's check of it.
+// the answer's status and the detector's check of it.
 type LastAnswer struct {
 	CaseID       string
 	Status       string
@@ -93,7 +93,7 @@ func (s *Store) LastAnswer(ctx context.Context) (a LastAnswer, found bool, err e
 	return a, true, nil
 }
 
-// CaseRecord is everything Watchman holds about one incident.
+// CaseRecord is everything the detector holds about one incident.
 type CaseRecord struct {
 	Incident Incident
 	// Watch is the watch of a watch case, and nil for any other case.
@@ -103,7 +103,7 @@ type CaseRecord struct {
 	Findings   []BaselineFinding
 	Jobs       []JobRecord
 	Deliveries []Delivery
-	// DetectionCheck and DecisionCheck are Watchman's own scheduler checks
+	// DetectionCheck and DecisionCheck are the detector's own scheduler checks
 	// of the case at detection and at the decision about its page. Each is
 	// nil before it ran.
 	DetectionCheck *SchedulerCheck
@@ -112,7 +112,7 @@ type CaseRecord struct {
 	// deliveries, in order.
 	Audit []AuditEntry
 	// Containment is the case's containment action, or nil before
-	// Watchman evaluated the case.
+	// the detector evaluated the case.
 	Containment *Containment
 }
 

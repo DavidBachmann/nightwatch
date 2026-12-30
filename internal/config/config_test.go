@@ -34,13 +34,13 @@ var demoEnv = env(map[string]string{
 	"NIGHTWATCH_ACCESS_AUDIT_TOKEN":      "source-secret",
 	"NIGHTWATCH_SPRITES_TOKEN":           "sprites-secret",
 	"NIGHTWATCH_WAKE_SIGNING_KEY":        base64.StdEncoding.EncodeToString(signingSeed),
-	"NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN": "evidence-secret",
+	"NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN": "evidence-secret",
 	"NIGHTWATCH_GRANT_KEY":               grantSecret,
 	"NIGHTWATCH_OPERATOR_TOKEN":          operatorSecret,
 })
 
 func TestLoadExample(t *testing.T) {
-	cfg, err := Load("../../deploy/watchman.example.json", demoEnv)
+	cfg, err := Load("../../deploy/detector.example.json", demoEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +56,7 @@ func TestLoadExample(t *testing.T) {
 	if got := cfg.Notifier.Token; got != "sprites-secret" {
 		t.Errorf("notifier token = %q, want it read from the environment", got)
 	}
-	if ws := cfg.WakeSigning; ws.KeyID != "watchman-1" || !bytes.Equal(ws.PrivateKey, ed25519.NewKeyFromSeed(signingSeed)) {
+	if ws := cfg.WakeSigning; ws.KeyID != "detector-1" || !bytes.Equal(ws.PrivateKey, ed25519.NewKeyFromSeed(signingSeed)) {
 		t.Errorf("wake signing = key ID %q, key read: %v; want the key from the environment", ws.KeyID, ws.PrivateKey != nil)
 	}
 	b := cfg.Baselines[0]
@@ -84,7 +84,7 @@ const minimal = `{
 	"sources": [{"name": "access-audit", "token_env": "NIGHTWATCH_ACCESS_AUDIT_TOKEN", "kinds": ["read.completed"]}],
 	"notifier": {"url": "http://localhost:9000", "token_env": "NIGHTWATCH_SPRITES_TOKEN", "case_link_base": "http://localhost/cases"},
 	"investigator": {"url": "http://localhost:9001", "token_env": "NIGHTWATCH_SPRITES_TOKEN"},
-	"wake_signing": {"key_id": "watchman-1", "private_key_env": "NIGHTWATCH_WAKE_SIGNING_KEY"}
+	"wake_signing": {"key_id": "detector-1", "private_key_env": "NIGHTWATCH_WAKE_SIGNING_KEY"}
 }`
 
 func TestParseDefaults(t *testing.T) {
@@ -144,7 +144,7 @@ func TestParseRejects(t *testing.T) {
 				"environment variable NIGHTWATCH_ACCESS_AUDIT_TOKEN is unset",
 				"notifier: environment variable NIGHTWATCH_SPRITES_TOKEN is unset",
 				"investigator: environment variable NIGHTWATCH_SPRITES_TOKEN is unset",
-				"evidence: environment variable NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN is unset",
+				"evidence: environment variable NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN is unset",
 				"grant: environment variable NIGHTWATCH_GRANT_KEY is unset",
 				"operator: environment variable NIGHTWATCH_OPERATOR_TOKEN is unset",
 				"environment variable NIGHTWATCH_WAKE_SIGNING_KEY is unset",
@@ -157,7 +157,7 @@ func TestParseRejects(t *testing.T) {
 				"NIGHTWATCH_ACCESS_AUDIT_TOKEN":      "source-secret",
 				"NIGHTWATCH_SPRITES_TOKEN":           "sprites-secret",
 				"NIGHTWATCH_WAKE_SIGNING_KEY":        base64.StdEncoding.EncodeToString(signingSeed),
-				"NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN": "same-token-same-token",
+				"NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN": "same-token-same-token",
 				"NIGHTWATCH_GRANT_KEY":               grantSecret,
 				"NIGHTWATCH_OPERATOR_TOKEN":          "same-token-same-token",
 			}),
@@ -174,7 +174,7 @@ func TestParseRejects(t *testing.T) {
 				"evidence": {"url": "", "token_env": ""},
 				"grant": {"key_env": "SHORT_KEY"},
 				"operator": {"listen_addr": ":8080", "token_env": "SHORT_TOKEN"},
-				"wake_signing": {"key_id": "watchman-1", "private_key_env": "NIGHTWATCH_WAKE_SIGNING_KEY"}
+				"wake_signing": {"key_id": "detector-1", "private_key_env": "NIGHTWATCH_WAKE_SIGNING_KEY"}
 			}`,
 			env: env(map[string]string{
 				"NIGHTWATCH_ACCESS_AUDIT_TOKEN": "a",
@@ -273,7 +273,7 @@ func TestParseRejects(t *testing.T) {
 		},
 		{
 			name:   "signing key that does not parse",
-			config: strings.Replace(minimal, `"key_id": "watchman-1"`, `"key_id": "watchman 1"`, 1),
+			config: strings.Replace(minimal, `"key_id": "detector-1"`, `"key_id": "detector 1"`, 1),
 			env: env(map[string]string{
 				"NIGHTWATCH_ACCESS_AUDIT_TOKEN": "a",
 				"NIGHTWATCH_SPRITES_TOKEN":      "b",
@@ -320,7 +320,7 @@ func TestParseRejects(t *testing.T) {
 }
 
 func TestStringAndLogValueHideSecrets(t *testing.T) {
-	cfg, err := Load("../../deploy/watchman.example.json", demoEnv)
+	cfg, err := Load("../../deploy/detector.example.json", demoEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -372,12 +372,12 @@ func TestOperatorTokenMustBeItsOwn(t *testing.T) {
 		"NIGHTWATCH_ACCESS_AUDIT_TOKEN":      "source-secret-source-secret",
 		"NIGHTWATCH_SPRITES_TOKEN":           "sprites-secret-sprites-secret",
 		"NIGHTWATCH_WAKE_SIGNING_KEY":        base64.StdEncoding.EncodeToString(signingSeed),
-		"NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN": "evidence-secret-evidence-secret",
+		"NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN": "evidence-secret-evidence-secret",
 		"NIGHTWATCH_GRANT_KEY":               grantSecret,
 	}
 	for name, shared := range map[string]string{
 		"source token of access-audit": "NIGHTWATCH_ACCESS_AUDIT_TOKEN",
-		"evidence token":               "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN",
+		"evidence token":               "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN",
 		"grant key":                    "NIGHTWATCH_GRANT_KEY",
 		"investigator token":           "NIGHTWATCH_SPRITES_TOKEN",
 	} {
@@ -404,7 +404,7 @@ func tracingEnv(extra map[string]string) func(string) string {
 		"NIGHTWATCH_ACCESS_AUDIT_TOKEN":      "source-secret",
 		"NIGHTWATCH_SPRITES_TOKEN":           "sprites-secret",
 		"NIGHTWATCH_WAKE_SIGNING_KEY":        base64.StdEncoding.EncodeToString(signingSeed),
-		"NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN": "evidence-secret",
+		"NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN": "evidence-secret",
 		"NIGHTWATCH_GRANT_KEY":               grantSecret,
 		"NIGHTWATCH_OPERATOR_TOKEN":          operatorSecret,
 	}
@@ -422,7 +422,7 @@ func TestTracingOffByDefault(t *testing.T) {
 		t.Errorf("tracing = %s, want it off with the defaults", tr)
 	}
 	// A section without an endpoint leaves tracing off too.
-	if cfg, err = parse([]byte(withTracing(`{"service_name": "watchman"}`)), demoEnv); err != nil || cfg.Tracing.Enabled() {
+	if cfg, err = parse([]byte(withTracing(`{"service_name": "detector"}`)), demoEnv); err != nil || cfg.Tracing.Enabled() {
 		t.Errorf("tracing without an endpoint = %s, %v; want it off", cfg.Tracing, err)
 	}
 }
@@ -430,14 +430,14 @@ func TestTracingOffByDefault(t *testing.T) {
 func TestTracingConfig(t *testing.T) {
 	key := map[string]string{"NIGHTWATCH_TRACING_KEY": "tracing-secret"}
 	section := `{"endpoint": "https://collector.example.com:4318/v1/traces",
-		"headers_env": {"X-Api-Key": "NIGHTWATCH_TRACING_KEY"}, "service_name": "watchman-prod", "model_provider": "anthropic"}`
+		"headers_env": {"X-Api-Key": "NIGHTWATCH_TRACING_KEY"}, "service_name": "detector-prod", "model_provider": "anthropic"}`
 	cfg, err := parse([]byte(withTracing(section)), tracingEnv(key))
 	if err != nil {
 		t.Fatal(err)
 	}
 	tr := cfg.Tracing
 	if !tr.Enabled() || tr.Endpoint != "https://collector.example.com:4318/v1/traces" || tr.Headers["X-Api-Key"] != "tracing-secret" ||
-		tr.ServiceName != "watchman-prod" || tr.ModelProvider != "anthropic" {
+		tr.ServiceName != "detector-prod" || tr.ModelProvider != "anthropic" {
 		t.Errorf("tracing = %s, %d headers read; want the section with the key from the environment", tr, len(tr.Headers))
 	}
 	for name, out := range map[string]string{
@@ -494,8 +494,8 @@ func TestTracingRejects(t *testing.T) {
 		{"same header twice",
 			`{"endpoint": "https://c.example.com", "headers_env": {"X-Api-Key": "NIGHTWATCH_TRACING_KEY", "x-api-key": "NIGHTWATCH_TRACING_KEY"}}`,
 			key, "tracing.headers_env names X-Api-Key twice"},
-		{"evidence token", `{"endpoint": "https://c.example.com", "headers_env": {"Authorization": "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN"}}`, nil,
-			"the value in NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN is also the evidence token"},
+		{"evidence token", `{"endpoint": "https://c.example.com", "headers_env": {"Authorization": "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN"}}`, nil,
+			"the value in NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN is also the evidence token"},
 		{"operator token", `{"endpoint": "https://c.example.com", "headers_env": {"Authorization": "NIGHTWATCH_OPERATOR_TOKEN"}}`, nil,
 			"the value in NIGHTWATCH_OPERATOR_TOKEN is also the operator token"},
 		{"unknown provider", `{"endpoint": "https://c.example.com", "model_provider": "openai"}`, nil,

@@ -4,17 +4,17 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
-// A Watchman older than the request counts in the session marks wrote the
+// A detector older than the request counts in the session marks wrote the
 // counts only in the sessions_started evidence row. Publish fills the
 // marks from that row, so a replay of such a capture shows what the
 // investigator saw when it chose. A malformed entry fills nothing, and a
 // mark with its own values keeps them.
 func TestPublishFillsTheListedClues(t *testing.T) {
-	frame := func() *watchman.CaseLive {
-		var v watchman.CaseLive
+	frame := func() *detector.CaseLive {
+		var v detector.CaseLive
 		if err := json.Unmarshal([]byte(`{"case_id": "NW-51",
 			"evidence": [{"evidence_id": "E2", "tool": "sessions_started", "status": "ok", "strict": [
 				{"key": "entries[0].session_ref", "value": "sess-0000000000000001"},
@@ -57,7 +57,7 @@ func TestPublishFillsTheListedClues(t *testing.T) {
 
 	// A case view holds the whole list, and the view wins over the frame's
 	// row, which stops after a fixed number of fields.
-	var view watchman.CaseView
+	var view detector.CaseView
 	if err := json.Unmarshal([]byte(`{"case_id": "NW-51", "evidence": [{"evidence_id": "E2", "tool": "sessions_started",
 		"status": "ok", "strict": {"entries": [
 			{"session_ref": "sess-0000000000000001", "requests_so_far": 1, "new_operation_so_far": "no"},

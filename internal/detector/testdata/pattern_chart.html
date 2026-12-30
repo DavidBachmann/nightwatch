@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Response pattern test page</title>
+<link rel="stylesheet" href="../assets/nightwatch.css">
+<style>
+body.page-live { padding: 24px; }
+#investigation { height: calc(100vh - 48px); }
+</style>
+</head>
+<body class="page-live has-investigation">
+<section id="investigation" class="card inv" aria-label="Investigation"></section>
+<script src="../assets/investigation.js"></script>
+<script>
+var fixture = {
+  "reported": {
+    "state": "reported",
+    "status_label": "Reported",
+    "status_tone": "healthy",
+    "question": "Could a scheduled backfill explain the surge?",
+    "detector": "The detector found 512 successful requests in one minute. Approval unknown. No job history connected.",
+    "head": {
+      "observed": 512,
+      "text": "successful requests in one minute",
+      "usual": 12,
+      "usual_text": "Usual 12"
+    },
+    "hold": {
+      "state": "released",
+      "label": "The detector released the page",
+      "at": "2026-12-28T21:32:00Z",
+      "text": "at 21:32:00 UTC"
+    },
+    "rule": {
+      "state": "no_job_source",
+      "text": "No job history is connected. The detector paged at detection."
+    },
+    "runner": "LLM investigator on Fly Sprite",
+    "sprite": "nw-investigator",
+    "runner_text": "Model report",
+    "model": "claude-opus-5-5",
+    "model_name": "Claude Opus 5.5",
+    "source": "model",
+    "batches": [
+      {
+        "at": "2026-12-28T21:32:02Z",
+        "kind": "turn",
+        "turn": 1,
+        "heading": "First checks",
+        "calls": [
+          {
+            "tool": "match_jobs",
+            "label": "No job history is connected",
+            "question": "Could approved jobs explain all 512 requests?",
+            "finding": "No job history is connected.",
+            "result": "missing",
+            "evidence_id": "E2",
+            "at": "2026-12-28T21:32:02Z",
+            "origin": "first",
+            "turn": 1,
+            "need": "required",
+            "initiator": "investigator"
+          },
+          {
+            "tool": "compare_activity",
+            "label": "Compared recent activity",
+            "question": "How unusual is this?",
+            "finding": "The credential usually makes 12 requests a minute.",
+            "result": "ok",
+            "evidence_id": "E3",
+            "at": "2026-12-28T21:32:02Z",
+            "origin": "first",
+            "turn": 1,
+            "need": "required",
+            "initiator": "investigator"
+          }
+        ]
+      },
+      {
+        "at": "2026-12-28T21:32:06Z",
+        "kind": "turn",
+        "turn": 2,
+        "heading": "Follow-up - 1 chosen by the investigator",
+        "calls": [
+          {
+            "tool": "summarize_exposure",
+            "label": "Checked what the requests returned",
+            "question": "What did the responses return?",
+            "finding": "40 distinct records in the minute, approved requests included.",
+            "result": "ok",
+            "evidence_id": "E4",
+            "at": "2026-12-28T21:32:06Z",
+            "origin": "required",
+            "turn": 2,
+            "need": "required",
+            "initiator": "investigator"
+          },
+          {
+            "tool": "check_advisory",
+            "label": "Checked provider notices",
+            "question": "Does a provider notice apply?",
+            "finding": "No provider notice applies.",
+            "result": "ok",
+            "evidence_id": "E5",
+            "at": "2026-12-28T21:32:06Z",
+            "origin": "required",
+            "turn": 2,
+            "need": "required",
+            "initiator": "investigator"
+          },
+          {
+            "tool": "compare_response_shape",
+            "label": "Compared the timing and size of responses",
+            "question": "Did the usual reads stop, or did a second pattern appear beside them?",
+            "finding": "12 reads of 20 records continued, 2 of them during the new reads. 500 reads of 1 record arrived in 10 seconds.",
+            "result": "ok",
+            "evidence_id": "E6",
+            "at": "2026-12-28T21:32:12Z",
+            "origin": "chosen",
+            "turn": 2,
+            "need": "chosen by the investigator",
+            "initiator": "investigator"
+          }
+        ]
+      }
+    ],
+    "calls": 5,
+    "chosen": 1,
+    "topics": [
+      {
+        "id": "topic-backfill",
+        "topic": "Scheduled backfill",
+        "verdict": "Unknown",
+        "text": "No job history is connected.",
+        "tone": "gap"
+      },
+      {
+        "id": "topic-activity",
+        "topic": "Usual activity",
+        "verdict": "Above the usual",
+        "text": "512 requests against a usual 12.",
+        "tone": "unexplained"
+      },
+      {
+        "id": "topic-pattern",
+        "topic": "Response pattern",
+        "verdict": "A second pattern beside the usual reads",
+        "text": "12 reads of 20 records continued, 2 of them during the new reads. 500 reads of 1 record arrived in 10 seconds.",
+        "tone": "unexplained"
+      },
+      {
+        "id": "topic-records",
+        "topic": "Data returned",
+        "verdict": "40 distinct records",
+        "text": "Approved requests included.",
+        "tone": "plain"
+      },
+      {
+        "id": "topic-notice",
+        "topic": "Provider notice",
+        "verdict": "None applies",
+        "text": "No provider notice covers the minute.",
+        "tone": "plain"
+      }
+    ],
+    "findings": true,
+    "pattern": {
+      "evidence_id": "E6",
+      "interval_seconds": 60,
+      "bucket_seconds": 1,
+      "regular_rows": 20,
+      "new_rows": 1,
+      "earlier_regular": [
+        0,
+        5,
+        10,
+        15,
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50,
+        55
+      ],
+      "current_regular": [
+        0,
+        5,
+        10,
+        15,
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50,
+        55
+      ],
+      "new_per_second": [
+        [
+          20,
+          50
+        ],
+        [
+          21,
+          50
+        ],
+        [
+          22,
+          50
+        ],
+        [
+          23,
+          50
+        ],
+        [
+          24,
+          50
+        ],
+        [
+          25,
+          50
+        ],
+        [
+          26,
+          50
+        ],
+        [
+          27,
+          50
+        ],
+        [
+          28,
+          50
+        ],
+        [
+          29,
+          50
+        ]
+      ],
+      "counts": {
+        "responses": 512,
+        "earlier_responses": 12,
+        "regular_earlier": 12,
+        "regular_current": 12,
+        "new_responses": 500,
+        "new_first_offset": 20,
+        "new_last_offset": 29,
+        "new_span_seconds": 10,
+        "regular_in_new_span": 2,
+        "regular_in_new_span_offsets": [
+          20,
+          25
+        ]
+      },
+      "text": "12 reads of 20 records continued, 2 of them during the new reads. 500 reads of 1 record arrived in 10 seconds.",
+      "partial": false,
+      "verified": true,
+      "window_start": "2026-12-28T21:30:00Z",
+      "credential": "partner-analytics",
+      "operation": "GET /v1/records"
+    },
+    "notes": [
+      {
+        "tone": "gap",
+        "text": "No job history is connected, so no request can be checked against approved jobs. Approval is unknown."
+      }
+    ],
+    "page": {
+      "state": "accepted",
+      "text": "Page accepted 21:32:01 UTC",
+      "tone": "healthy",
+      "at": "2026-12-28T21:32:01Z"
+    },
+    "handoff": {
+      "state": "paged",
+      "title": "Unusual use of an integration key",
+      "assessment": "insufficient_evidence",
+      "assessment_label": "Evidence cannot settle it",
+      "tone": "gap",
+      "counts": [
+        {
+          "id": "handoff-requests",
+          "value": 512,
+          "label": "requests",
+          "tone": "plain"
+        }
+      ],
+      "sentence": "512 successful reads in one minute. Usually 12. Approval unknown. No job history connected.",
+      "pattern": "12 reads of 20 records continued, 2 of them during the new reads. 500 reads of 1 record arrived in 10 seconds.",
+      "action": "preserve_evidence_and_escalate",
+      "action_label": "Preserve the evidence and escalate the case.",
+      "checked": "The detector verified the request counts and the findings.",
+      "checked_tone": "healthy",
+      "hypotheses": [
+        {
+          "text": "Approved work that no connected job history records made the requests.",
+          "status": "open",
+          "status_label": "Open",
+          "tone": "gap",
+          "evidence": [
+            "E1"
+          ]
+        },
+        {
+          "text": "Someone outside the approved jobs used the credential.",
+          "status": "open",
+          "status_label": "Open",
+          "tone": "gap",
+          "evidence": [
+            "E1"
+          ]
+        }
+      ],
+      "unknown": "Who sent the requests.",
+      "words": "The investigator's words, checked by the detector."
+    }
+  },
+  "running": {
+    "state": "running",
+    "status_label": "Investigating",
+    "status_tone": "neutral",
+    "question": "Could a scheduled backfill explain the surge?",
+    "detector": "The detector found 512 successful requests in one minute. Approval unknown. No job history connected.",
+    "head": {
+      "observed": 512,
+      "text": "successful requests in one minute",
+      "usual": 12,
+      "usual_text": "Usual 12"
+    },
+    "hold": {
+      "state": "released",
+      "label": "The detector released the page",
+      "at": "2026-12-28T21:32:00Z",
+      "text": "at 21:32:00 UTC"
+    },
+    "rule": {
+      "state": "no_job_source",
+      "text": "No job history is connected. The detector paged at detection."
+    },
+    "runner": "LLM investigator on Fly Sprite",
+    "sprite": "nw-investigator",
+    "runner_text": "Working since 21:32:01 UTC",
+    "batches": [
+      {
+        "at": "2026-12-28T21:32:02Z",
+        "kind": "turn",
+        "turn": 1,
+        "heading": "First checks",
+        "calls": [
+          {
+            "tool": "match_jobs",
+            "label": "No job history is connected",
+            "question": "Could approved jobs explain all 512 requests?",
+            "finding": "No job history is connected.",
+            "result": "missing",
+            "evidence_id": "E2",
+            "at": "2026-12-28T21:32:02Z",
+            "origin": "first",
+            "turn": 1,
+            "need": "required",
+            "initiator": "investigator"
+          },
+          {
+            "tool": "compare_activity",
+            "label": "Compared recent activity",
+            "question": "How unusual is this?",
+            "finding": "The credential usually makes 12 requests a minute.",
+            "result": "ok",
+            "evidence_id": "E3",
+            "at": "2026-12-28T21:32:02Z",
+            "origin": "first",
+            "turn": 1,
+            "need": "required",
+            "initiator": "investigator"
+          }
+        ]
+      },
+      {
+        "at": "2026-12-28T21:32:06Z",
+        "kind": "turn",
+        "turn": 2,
+        "heading": "Follow-up - 1 chosen by the investigator",
+        "calls": [
+          {
+            "tool": "summarize_exposure",
+            "label": "Checked what the requests returned",
+            "question": "What did the responses return?",
+            "finding": "40 distinct records in the minute, approved requests included.",
+            "result": "ok",
+            "evidence_id": "E4",
+            "at": "2026-12-28T21:32:06Z",
+            "origin": "required",
+            "turn": 2,
+            "need": "required",
+            "initiator": "investigator"
+          },
+          {
+            "tool": "check_advisory",
+            "label": "Checked provider notices",
+            "question": "Does a provider notice apply?",
+            "finding": "No provider notice applies.",
+            "result": "ok",
+            "evidence_id": "E5",
+            "at": "2026-12-28T21:32:06Z",
+            "origin": "required",
+            "turn": 2,
+            "need": "required",
+            "initiator": "investigator"
+          },
+          {
+            "tool": "compare_response_shape",
+            "label": "Compared the timing and size of responses",
+            "question": "Did the usual reads stop, or did a second pattern appear beside them?",
+            "finding": "12 reads of 20 records continued, 2 of them during the new reads. 500 reads of 1 record arrived in 10 seconds.",
+            "result": "ok",
+            "evidence_id": "E6",
+            "at": "2026-12-28T21:32:12Z",
+            "origin": "chosen",
+            "turn": 2,
+            "need": "chosen by the investigator",
+            "initiator": "investigator"
+          }
+        ]
+      }
+    ],
+    "calls": 5,
+    "chosen": 1,
+    "pending": "5 checks completed - Waiting for the investigator's next step",
+    "pending_icon": "working",
+    "awaiting": "next",
+    "topics": [
+      {
+        "id": "topic-backfill",
+        "topic": "Scheduled backfill",
+        "verdict": "Unknown",
+        "text": "No job history is connected.",
+        "tone": "gap"
+      },
+      {
+        "id": "topic-activity",
+        "topic": "Usual activity",
+        "verdict": "Above the usual",
+        "text": "512 requests against a usual 12.",
+        "tone": "unexplained"
+      },
+      {
+        "id": "topic-pattern",
+        "topic": "Response pattern",
+        "verdict": "A second pattern beside the usual reads",
+        "text": "12 reads of 20 records continued, 2 of them during the new reads. 500 reads of 1 record arrived in 10 seconds.",
+        "tone": "unexplained"
+      },
+      {
+        "id": "topic-records",
+        "topic": "Data returned",
+        "verdict": "40 distinct records",
+        "text": "Approved requests included.",
+        "tone": "plain"
+      },
+      {
+        "id": "topic-notice",
+        "topic": "Provider notice",
+        "verdict": "None applies",
+        "text": "No provider notice covers the minute.",
+        "tone": "plain"
+      }
+    ],
+    "findings": true,
+    "pattern": {
+      "evidence_id": "E6",
+      "interval_seconds": 60,
+      "bucket_seconds": 1,
+      "regular_rows": 20,
+      "new_rows": 1,
+      "earlier_regular": [
+        0,
+        5,
+        10,
+        15,
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50,
+        55
+      ],
+      "current_regular": [
+        0,
+        5,
+        10,
+        15,
+        20,
+        25,
+        30,
+        35,
+        40,
+        45,
+        50,
+        55
+      ],
+      "new_per_second": [
+        [
+          20,
+          50
+        ],
+        [
+          21,
+          50
+        ],
+        [
+          22,
+          50
+        ],
+        [
+          23,
+          50
+        ],
+        [
+          24,
+          50
+        ],
+        [
+          25,
+          50
+        ],
+        [
+          26,
+          50
+        ],
+        [
+          27,
+          50
+        ],
+        [
+          28,
+          50
+        ],
+        [
+          29,
+          50
+        ]
+      ],
+      "counts": {
+        "responses": 512,
+        "earlier_responses": 12,
+        "regular_earlier": 12,
+        "regular_current": 12,
+        "new_responses": 500,
+        "new_first_offset": 20,
+        "new_last_offset": 29,
+        "new_span_seconds": 10,
+        "regular_in_new_span": 2,
+        "regular_in_new_span_offsets": [
+          20,
+          25
+        ]
+      },
+      "text": "12 reads of 20 records continued, 2 of them during the new reads. 500 reads of 1 record arrived in 10 seconds.",
+      "partial": false,
+      "verified": false,
+      "window_start": "2026-12-28T21:30:00Z",
+      "credential": "partner-analytics",
+      "operation": "GET /v1/records"
+    },
+    "notes": [
+      {
+        "tone": "gap",
+        "text": "No job history is connected, so no request can be checked against approved jobs. Approval is unknown."
+      }
+    ],
+    "page": {
+      "state": "accepted",
+      "text": "Page accepted 21:32:01 UTC",
+      "tone": "healthy",
+      "at": "2026-12-28T21:32:01Z"
+    },
+    "handoff": null
+  },
+  "updated_at": "2026-12-28T21:32:20Z"
+};
+var region = document.getElementById("investigation");
+var inv = location.search.indexOf("running") >= 0 ? fixture.running : fixture.reported;
+nwInvestigation.render(region, inv, "/cases/NW-42", fixture.updated_at);
+nwInvestigation.attrs(region, inv);
+</script>
+</body>
+</html>

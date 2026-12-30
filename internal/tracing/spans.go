@@ -75,12 +75,12 @@ const (
 	timingEndOnly    = "end_only"
 )
 
-// The reasons an attempt failed. Watchman sets one, and it becomes the
+// The reasons an attempt failed. The detector sets one, and it becomes the
 // root span's error.type.
 const (
 	// FailureTimeout means the investigator did not answer in time.
 	FailureTimeout = "timeout"
-	// FailureCanceled means Watchman shut down during the attempt.
+	// FailureCanceled means the detector shut down during the attempt.
 	FailureCanceled = "canceled"
 	// FailureJobRunning means the investigator still runs the job that an
 	// earlier attempt sent.
@@ -89,9 +89,9 @@ const (
 	FailureNoResult = "no_result"
 	// FailureInvestigator means the investigator answered status failed.
 	FailureInvestigator = "investigator_failed"
-	// FailureInvalidAnswer means the answer failed Watchman's answer check.
+	// FailureInvalidAnswer means the answer failed the detector's answer check.
 	FailureInvalidAnswer = "invalid_answer"
-	// FailureDiscarded means a later claim owned the job, so Watchman
+	// FailureDiscarded means a later claim owned the job, so the detector
 	// discarded the result.
 	FailureDiscarded = "result_discarded"
 	// FailureNotRecorded means the result did not commit.
@@ -176,20 +176,20 @@ type Attempt struct {
 	// across attempts.
 	JobID   string
 	Attempt int
-	// Role and Recipe are the ones Watchman sent.
+	// Role and Recipe are the ones the detector sent.
 	Role   string
 	Recipe string
-	// Verification is the outcome of Watchman's check of the answer. It is
-	// empty when Watchman did not check the answer.
+	// Verification is the outcome of the detector's check of the answer. It is
+	// empty when the detector did not check the answer.
 	Verification string
-	// Failure is one of the Failure reasons, or empty when Watchman
+	// Failure is one of the Failure reasons, or empty when the detector
 	// recorded the result.
 	Failure string
-	// SentAt and EndedAt come from Watchman's clock: when it sent the job,
+	// SentAt and EndedAt come from the detector's clock: when it sent the job,
 	// and when it recorded the result or gave up on the attempt.
 	SentAt  time.Time
 	EndedAt time.Time
-	// Answered reports that Watchman has the investigator's answer. Status,
+	// Answered reports that the detector has the investigator's answer. Status,
 	// Trace and Usage are the answer's, as received.
 	Answered bool
 	Status   string

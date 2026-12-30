@@ -1,0 +1,80 @@
+NW-42   Activity attributed to an approved job           RESOLVED
+        critical integration_read_surge on analytics-sync (cred-17), analytics/demo
+
+03:42   Detector             Opened the case: critical integration_read_surge.
+        Detector             Queued the investigate job.
+        Detector             Page 1 held for triage until
+                             2026-12-27T03:44:10.000Z.
+03:43   Detector             Woke the investigator: attempt 1 of the investigate
+                             job.
+        Detector             Checked the scheduler itself: at detection, E2: of
+                             859 case requests, 859 have a response receipt and
+                             12 a signed job receipt, coverage complete; a fixed
+                             rule would page.
+        analytics-sync       E1 analytics-sync made 859 requests in the signal
+                             window against a baseline of 12, from 3 regions
+                             against 1 expected.
+        Identity audit       E3 The credential is 183 days old, its status is
+                             active, and its scopes changed 0 times in the grant
+                             window.
+        Activity             E4 The evidence service counted 859 requests on the
+                             credential against 12 expected, from 3 regions
+                             against 1 expected.
+        Deployment history   E5 0 releases were deployed in the grant window.
+        Scheduler            E6 The scheduler has reported every approved job
+                             for the window. Signed job receipts account for 859
+                             requests, and 0 requests match no approved job.
+        Access ledger        E7 Successful responses returned 84291 distinct
+                             records in 84291 rows.
+        Provider notice      E8 A curated provider advisory for this integration
+                             overlaps the window.
+        Investigator         Job attempt 1 answered reported; the detector's
+                             check: verified.
+        Detector             Case state: reported, assessment
+                             attributed_to_approved_job.
+        Detector rule        Rule check scheduled for 2026-12-27T03:43:30.000Z,
+                             after the investigator's attempt.
+03:44   Detector rule        Decided: the fixed rule found every case request
+                             accounted for, after the investigator's report.
+        Detector             Checked the scheduler itself: at decision, E9: of
+                             859 case requests, 859 have a response receipt and
+                             859 a signed job receipt, coverage complete; a
+                             fixed rule would not page.
+        Detector             Page 1 dropped: Explained, no page sent: before the
+                             deadline, a later check of the fixed rule found
+                             every case request accounted for by a response
+                             receipt and a signed job receipt. Evidence: E9.
+        Detector             Case state: reported, assessment
+                             attributed_to_approved_job.
+        Detector             Resolved the case: Explained by the fixed rule
+                             before the deadline: every case request has a
+                             response receipt and a signed job receipt (evidence
+                             E9). No page went out.
+
+Assessment attributed_to_approved_job, confidence high
+Confidence The detector sets it from the evidence, not the model. Scheduler
+           coverage is complete. The evidence counts match the signal. Approved
+           jobs account for every request. Every supporting check answered.
+Unknown    Whether the provider advisory affects this credential.
+Decision   None. The case is resolved.
+Impact     A guidance review does not change the integration.
+Resolved   2026-12-27 03:44:05 UTC by Detector: Explained by the fixed rule
+           before the deadline: every case request has a response receipt and a
+           signed job receipt (evidence E9). No page went out.
+Page       Explained, no page sent: before the deadline, a later check of the
+           fixed rule found every case request accounted for by a response
+           receipt and a signed job receipt. Evidence: E9.
+Rule       At detection, a fixed rule would page: 847 of 859 case requests have
+           no signed job receipt.
+           At the decision, a fixed rule would not page: all 859 case requests
+           have a response receipt and a signed job receipt, with complete
+           scheduler coverage.
+           The fixed rule is the detector's rule, and it decides the held page.
+           The investigator's report never decides it. The check at the decision
+           is the rule's last check before the page went out or was dropped.
+ATT&CK     The rule that opened this case watches for these techniques. The
+           mapping describes what the rule looks for. It is not a finding about
+           this case.
+           T1550.001 Use Alternate Authentication Material: Application Access
+           Token
+           T1119 Automated Collection

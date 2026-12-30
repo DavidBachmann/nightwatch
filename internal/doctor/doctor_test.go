@@ -11,19 +11,19 @@ import (
 
 func sampleReport() Report {
 	return Report{Role: RoleInvestigator, Checks: []Check{
-		{Name: "wake key", Status: Pass, Detail: "key watchman-1 holds a valid Ed25519 public key"},
+		{Name: "wake key", Status: Pass, Detail: "key detector-1 holds a valid Ed25519 public key"},
 		{Name: "model path", Status: Warn, Detail: "prefix differs", NextStep: `set model.path_prefix to "/api/v1"`},
 		{Name: "evidence route", Status: Fail, Detail: "cannot open TCP\nto x\x1b[31m", NextStep: "fix the connector"},
 	}}
 }
 
 func TestParseRole(t *testing.T) {
-	for _, s := range []string{"investigator", "notifier", "watchman", "org"} {
+	for _, s := range []string{"investigator", "notifier", "detector", "org"} {
 		if r, err := ParseRole(s); err != nil || string(r) != s {
 			t.Errorf("ParseRole(%q) = %q, %v", s, r, err)
 		}
 	}
-	for _, s := range []string{"", "Watchman", "evidence"} {
+	for _, s := range []string{"", "Detector", "evidence"} {
 		if _, err := ParseRole(s); err == nil {
 			t.Errorf("ParseRole(%q) has no error", s)
 		}
@@ -36,7 +36,7 @@ func TestWriteText(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `nightwatch doctor -role investigator
-PASS  wake key: key watchman-1 holds a valid Ed25519 public key
+PASS  wake key: key detector-1 holds a valid Ed25519 public key
 WARN  model path: prefix differs
       next: set model.path_prefix to "/api/v1"
 FAIL  evidence route: cannot open TCP to x[31m
@@ -96,7 +96,7 @@ func TestFailed(t *testing.T) {
 func TestRunConfigErrors(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "missing.json")
 	broken := writeConfig(t, map[string]any{"listen_addr": 8080, "notifier": 5})
-	for _, role := range []Role{RoleInvestigator, RoleNotifier, RoleWatchman, RoleOrg} {
+	for _, role := range []Role{RoleInvestigator, RoleNotifier, RoleDetector, RoleOrg} {
 		for _, path := range []string{missing, broken} {
 			r := Run(context.Background(), Options{Role: role, ConfigPath: path}, Deps{})
 			if len(r.Checks) != 1 || r.Checks[0].Name != "config" || r.Checks[0].Status != Fail {
@@ -117,7 +117,7 @@ func TestDefaultConfigPath(t *testing.T) {
 	cases := map[Role]string{
 		RoleInvestigator: "/home/sprite/nightwatch/current/investigator.json",
 		RoleNotifier:     "/home/sprite/nightwatch/current/notifier.json",
-		RoleWatchman:     "/etc/nightwatch/watchman.json",
+		RoleDetector:     "/etc/nightwatch/detector.json",
 		RoleOrg:          "deploy/generated/notifier.json",
 	}
 	for role, want := range cases {

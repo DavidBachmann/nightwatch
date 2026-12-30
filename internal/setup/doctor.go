@@ -11,7 +11,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/doctor"
 )
 
-// coldWait gives both Sprites time to sleep, so the Watchman doctor's
+// coldWait gives both Sprites time to sleep, so the detector doctor's
 // first request to each one must wake it.
 const coldWait = 45 * time.Second
 
@@ -20,13 +20,13 @@ var doctorSummary = regexp.MustCompile(`(?m)^[0-9]+ passed, [0-9]+ warned, [0-9]
 // doctorRoles names the doctor roles in the order that runDoctor runs them.
 func (r *run) doctorRoles() string {
 	if r.containment {
-		return "org, a 45-second wait, watchman, investigator, notifier, responder"
+		return "org, a 45-second wait, detector, investigator, notifier, responder"
 	}
-	return "org, a 45-second wait, watchman, investigator, notifier"
+	return "org, a 45-second wait, detector, investigator, notifier"
 }
 
 // runDoctor runs the doctor roles in this order: org on this computer, a
-// wait so that the Sprites sleep, watchman on its Machine, then each
+// wait so that the Sprites sleep, detector on its Machine, then each
 // Sprite. With containment, the investigator must still reach the evidence
 // service and get no action from the admin port, the notifier must reach
 // neither, and the responder must reach the admin port and get nothing
@@ -97,8 +97,8 @@ func (r *run) runDoctor(ctx context.Context) error {
 			failed = append(failed, role)
 		}
 	}
-	out, err := r.deps.Fly.SSH(ctx, r.n.watchman(), watchmanBin+" doctor -role watchman "+strings.Join(sprites, " ")+afterSleep)
-	remote("detector ("+r.n.watchman()+")", out, err)
+	out, err := r.deps.Fly.SSH(ctx, r.n.detector(), detectorBin+" doctor -role detector "+strings.Join(sprites, " ")+afterSleep)
+	remote("detector ("+r.n.detector()+")", out, err)
 	remoteBin := spriteHome + "/current/nightwatch"
 	args := []string{remoteBin, "doctor", "-role", "investigator"}
 	if adminAddr != "" {

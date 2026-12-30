@@ -6,8 +6,8 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // schemaVersion is the OCSF schema version of the event.
@@ -174,7 +174,7 @@ type Recommendation struct {
 
 // FromCase returns the case as an OCSF Incident Finding. version is the
 // Nightwatch version that the event names as its product version.
-func FromCase(v watchman.CaseView, version string) IncidentFinding {
+func FromCase(v detector.CaseView, version string) IncidentFinding {
 	activity, status := lifecycle(v)
 	severity, ok := severities[detect.Severity(v.Severity)]
 	if !ok {
@@ -246,7 +246,7 @@ func FromCase(v watchman.CaseView, version string) IncidentFinding {
 // lifecycle maps the case to the OCSF activity and status. OCSF calls an
 // incident New until someone is assigned to it, and Nightwatch has an
 // operator only once one acknowledges the case.
-func lifecycle(v watchman.CaseView) (activity, status enum) {
+func lifecycle(v detector.CaseView) (activity, status enum) {
 	state := cases.State(v.State)
 	switch {
 	case state == cases.StateResolved:
@@ -262,7 +262,7 @@ func lifecycle(v watchman.CaseView) (activity, status enum) {
 // eventTime is when the case was opened, last changed or closed, as the
 // activity requires. The view holds no change time, so an update takes the
 // latest time the view records.
-func eventTime(v watchman.CaseView, activity enum) time.Time {
+func eventTime(v detector.CaseView, activity enum) time.Time {
 	switch {
 	case activity == activityCreate:
 		return v.OpenedAt

@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/offline"
 	"github.com/DavidBachmann/nightwatch/internal/replay"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The bounds of the banner's links.
@@ -77,11 +77,11 @@ func runDemoRender(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return errors.New("demo render: -public, -site and -about are required")
 	}
-	about, err := offline.ReadPath(*aboutFile, watchman.MaxAboutBytes)
+	about, err := offline.ReadPath(*aboutFile, detector.MaxAboutBytes)
 	if err != nil {
 		return fmt.Errorf("demo render: read the About page: %w", err)
 	}
-	var links []watchman.DemoLink
+	var links []detector.DemoLink
 	if *linksFile != "" {
 		b, err := offline.ReadPath(*linksFile, maxLinksFile)
 		if err != nil {

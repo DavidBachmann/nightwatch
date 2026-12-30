@@ -9,15 +9,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
 	"github.com/DavidBachmann/nightwatch/internal/model"
 	"github.com/DavidBachmann/nightwatch/internal/receipt"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The upload worker's installation. Its thumbnail worker reads guest
-// records through the guest API. Today Watchman opens its case with the
+// records through the guest API. Today the detector opens its case with the
 // region rule: the read comes from a region outside the worker's baseline.
 const (
 	workerService     = "guest-api"
@@ -78,7 +78,7 @@ type heldChanges struct {
 // sendAccess delivers the worker's story through the real HTTP APIs: the
 // response receipts, the gateway records, the signed job records and the
 // signed change records reach the evidence service before the one read
-// event, with its operation, reaches Watchman. It returns the change
+// event, with its operation, reaches the detector. It returns the change
 // records that it holds back.
 func (st *stack) sendAccess(ctx context.Context, minute time.Time, v accessVariant) (heldChanges, error) {
 	read, all := workerTraffic(minute, v)
@@ -213,7 +213,7 @@ func (st *stack) sendLateChanges(ctx context.Context, late []receipt.Envelope, a
 			continue
 		}
 		v, _, err := st.operator.Incident(ctx, list[len(list)-1].CaseID)
-		if err != nil || !slices.ContainsFunc(v.Evidence, func(e watchman.EvidenceView) bool {
+		if err != nil || !slices.ContainsFunc(v.Evidence, func(e detector.EvidenceView) bool {
 			return e.Tool == report.ToolOwnershipHistory && e.Coverage == "partial"
 		}) {
 			continue
@@ -247,22 +247,22 @@ func (st *stack) sendHeld(ctx context.Context, envs []receipt.Envelope, arrived 
 }
 
 // accessFinished reports that an access case reached its end: the
-// investigator's answer is on record, Watchman shows a report or calls the
+// investigator's answer is on record, the detector shows a report or calls the
 // answer unverified, and the page with the finding reached the gateway.
-// Watchman checks an access answer only when it arrives, so a view without
+// The detector checks an access answer only when it arrives, so a view without
 // a report then stays without one.
-func accessFinished(v watchman.CaseView) bool {
+func accessFinished(v detector.CaseView) bool {
 	return (v.Report != nil || v.Verification == "unverified") &&
-		slices.ContainsFunc(v.Jobs, func(j watchman.JobView) bool { return j.Result != nil }) &&
-		slices.ContainsFunc(v.Deliveries, func(d watchman.DeliveryView) bool {
+		slices.ContainsFunc(v.Jobs, func(j detector.JobView) bool { return j.Result != nil }) &&
+		slices.ContainsFunc(v.Deliveries, func(d detector.DeliveryView) bool {
 			return d.Kind == "page" && d.Status == "accepted" && strings.Contains(d.Symptom, "Investigation finished")
 		})
 }
 
 // fillAccess copies the parts of an access case that a run checks: the
-// evidence calls in order, Watchman's own link check, the missing
+// evidence calls in order, the detector's own link check, the missing
 // evidence, the checked focus and how many calls the report does not use.
-func (r *RunResult) fillAccess(v watchman.CaseView) {
+func (r *RunResult) fillAccess(v detector.CaseView) {
 	for _, e := range v.Evidence {
 		switch {
 		case e.Tool == report.ToolLinkCheck:
@@ -293,7 +293,7 @@ func (r *RunResult) fillAccess(v watchman.CaseView) {
 }
 
 // CallTiming is one evidence call of an access case. The times run from the
-// moment Watchman accepted the access event. WaitedMS is how long the
+// moment the detector accepted the access event. WaitedMS is how long the
 // evidence service held the call before it answered.
 type CallTiming struct {
 	Tool            string  `json:"tool"`
@@ -308,7 +308,7 @@ type CallTiming struct {
 // a held change record arrived and when the investigator stopped. A call is
 // asked when the evidence service took it, and answered after the time
 // that the service says it held the call.
-func (r *RunResult) fillTiming(v watchman.CaseView) {
+func (r *RunResult) fillTiming(v detector.CaseView) {
 	since := func(t time.Time) float64 { return seconds(t.Sub(r.trafficIn)) }
 	var held int64
 	for _, e := range v.Evidence {
@@ -405,7 +405,7 @@ func (c conversation) countCalls(fc report.FlowchartCall) int {
 }
 
 // accessFacts decides what the tool results establish about the access,
-// with the rules that the investigator and Watchman apply.
+// with the rules that the investigator and the detector apply.
 func (c conversation) accessFacts() report.AccessFacts {
 	var items []report.EvidenceItem
 	for _, a := range c.calls {

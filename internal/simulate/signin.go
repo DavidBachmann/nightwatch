@@ -17,13 +17,13 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/clock"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/grant"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/model"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The sign-in story. A surge of failed sign-ins opens a case. In the
@@ -46,14 +46,14 @@ const (
 	// listedSessions is how many sessions sessions_started lists, in order
 	// of start.
 	listedSessions = 20
-	// The grant of a sign-in job, as Watchman mints it: the window from
+	// The grant of a sign-in job, as the detector mints it: the window from
 	// the hour before the signal, and an expiry a minute after the job's
 	// deadline.
 	signInGrantLookback  = time.Hour
 	signInGrantLookahead = 10 * time.Minute
 	signInGrantSlack     = time.Minute
 	// jobCallSlack is how long the job call may outlast the job deadline,
-	// as in Watchman.
+	// as in the detector.
 	jobCallSlack = 30 * time.Second
 	// ingestChunk keeps each session batch well under the evidence
 	// service's limit of 1,000 records.
@@ -390,7 +390,7 @@ func (st *stack) keepDelivering(ctx context.Context, from time.Time, interval ti
 	}
 }
 
-// signInSignal is the signal that Watchman registers for the case: the
+// signInSignal is the signal that the detector registers for the case: the
 // failed sign-ins of the minute against the usual.
 func signInSignal(minute time.Time) client.Signal {
 	return client.Signal{
@@ -400,7 +400,7 @@ func signInSignal(minute time.Time) client.Signal {
 	}
 }
 
-// signInJob builds the job as Watchman's dispatcher does for a sign-in
+// signInJob builds the job as the detector's dispatcher does for a sign-in
 // case: a fresh grant for the session tools and the job deadline. The
 // grant's window runs from the hour before the signal to 10 minutes after
 // it, or to the grant's expiry when that is later.
@@ -430,7 +430,7 @@ func (st *stack) signInJob(sig client.Signal, evidenceID string, deadline time.D
 }
 
 // runJob wakes the investigator with a signed POST /v1/jobs/run, as
-// Watchman does, and returns its result.
+// the detector does, and returns its result.
 func (st *stack) runJob(ctx context.Context, job investigator.Job, timeout time.Duration) (investigator.Result, error) {
 	body, err := json.Marshal(job)
 	if err != nil {
@@ -522,9 +522,9 @@ func RunSignIn(ctx context.Context, cfg Config) (SignInScorecard, error) {
 }
 
 // runSignInOnce runs one investigator on one variant, on a fresh
-// installation. It plays Watchman's part around the job: it registers the
+// installation. It plays the detector's part around the job: it registers the
 // signal, mints the grant, wakes the investigator and checks the answer
-// against the evidence rows with Watchman's own check.
+// against the evidence rows with the detector's own check.
 func runSignInOnce(ctx context.Context, cfg Config, remote model.Provider, v signInVariant, inv string, n int) (r SignInRun) {
 	r = SignInRun{Variant: v.id, Run: n, Investigator: inv, Calls: []SignInCall{}}
 	deadline := signInDeadline(cfg)
@@ -569,7 +569,7 @@ func runSignInOnce(ctx context.Context, cfg Config, remote model.Provider, v sig
 		r.Error = err.Error()
 		return r
 	}
-	ev = ev.WithToken(st.secrets.evidenceWatchman)
+	ev = ev.WithToken(st.secrets.evidenceDetector)
 	sig := signInSignal(minute)
 	evidenceID, err := ev.Signal(ctx, signInCaseID, sig)
 	if err != nil {
@@ -581,7 +581,7 @@ func runSignInOnce(ctx context.Context, cfg Config, remote model.Provider, v sig
 		r.Error = err.Error()
 		return r
 	}
-	// Every session starts with a successful sign-in, so Watchman's count
+	// Every session starts with a successful sign-in, so the detector's count
 	// in the logs is the sessions that started, also when their records
 	// never reach the evidence service.
 	successes := v.sessions
@@ -603,7 +603,7 @@ func runSignInOnce(ctx context.Context, cfg Config, remote model.Provider, v sig
 		r.Error = err.Error()
 		return r
 	case res.Status == investigator.StatusFailed:
-		// Watchman would retry the job: the evidence service did not answer.
+		// The detector would retry the job: the evidence service did not answer.
 		r.Error = "the investigator answered status failed"
 		return r
 	}
@@ -613,7 +613,7 @@ func runSignInOnce(ctx context.Context, cfg Config, remote model.Provider, v sig
 		r.Error = fmt.Sprintf("read the evidence: %v", err)
 		return r
 	}
-	check := watchman.CheckSignInAnswer(signInCaseID, sig, evidenceID, &successes, rows, res.SignInReport)
+	check := detector.CheckSignInAnswer(signInCaseID, sig, evidenceID, &successes, rows, res.SignInReport)
 	r.fill(v, res, check, rows, sent)
 	return r
 }
@@ -726,7 +726,7 @@ func boolRank(b bool) int {
 }
 
 // signInFacts decides what the session results establish, with the rules
-// that the investigator and Watchman apply. A truncated result can list an
+// that the investigator and the detector apply. A truncated result can list an
 // incomplete set of earlier operations, so its truncation counts.
 func (c conversation) signInFacts() report.Facts {
 	var items []report.EvidenceItem

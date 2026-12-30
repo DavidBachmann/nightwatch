@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/feed"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 func runCoverage(args []string, stdout, stderr io.Writer) error {
@@ -127,7 +127,7 @@ func runCoverage(args []string, stdout, stderr io.Writer) error {
 }
 
 // pageText describes the latest incident page.
-func pageText(p *watchman.PageReport) string {
+func pageText(p *detector.PageReport) string {
 	if p == nil {
 		return "none yet"
 	}
@@ -135,11 +135,11 @@ func pageText(p *watchman.PageReport) string {
 }
 
 // baselineStateText says whether a feed's baseline can open cases.
-func baselineStateText(b watchman.BaselineReport) string {
+func baselineStateText(b detector.BaselineReport) string {
 	switch b.State {
-	case watchman.BaselineComparing:
+	case detector.BaselineComparing:
 		return "comparing"
-	case watchman.BaselineImpaired:
+	case detector.BaselineImpaired:
 		return "impaired"
 	}
 	return "still learning"
@@ -151,7 +151,7 @@ const maxLearningShown = 5
 // writeBaselineNotes explains an impaired or a learning baseline, the
 // windows that opened no case although they may hold a break, and a cursor
 // ahead of the clock.
-func writeBaselineNotes(out io.Writer, name string, b watchman.BaselineReport) {
+func writeBaselineNotes(out io.Writer, name string, b detector.BaselineReport) {
 	switch b.Reason {
 	case cases.BaselineVerifyFailed:
 		fmt.Fprintf(out, "Baseline of %s is impaired: the case of its last window failed its check, so it opened no case.\n", name)
@@ -208,7 +208,7 @@ func writeBaselineNotes(out io.Writer, name string, b watchman.BaselineReport) {
 }
 
 // stateText adds the last connection error to an impaired state.
-func stateText(f watchman.FeedCoverage) string {
+func stateText(f detector.FeedCoverage) string {
 	if f.State == string(feed.StateImpaired) && f.LastError != "" && !f.Connected {
 		return f.StateLabel + " (" + f.LastError + ")"
 	}

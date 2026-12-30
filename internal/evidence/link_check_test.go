@@ -10,7 +10,7 @@ import (
 
 func (h *harness) linkCheck(caseID string, w window) (int, linkCheckAnswer, []byte) {
 	h.t.Helper()
-	status, body := h.do("POST", "/v1/cases/"+caseID+"/link-check", testWatchmanToken,
+	status, body := h.do("POST", "/v1/cases/"+caseID+"/link-check", testDetectorToken,
 		map[string]any{"window_start": w.Start, "window_end": w.End})
 	var out linkCheckAnswer
 	if status == http.StatusOK {
@@ -21,7 +21,7 @@ func (h *harness) linkCheck(caseID string, w window) (int, linkCheckAnswer, []by
 	return status, out, body
 }
 
-// TestLinkCheckDecidesTheLinkAgain runs Watchman's link check before and
+// TestLinkCheckDecidesTheLinkAgain runs the detector's link check before and
 // after a second gateway record moves the guest read to job 1. The check
 // reads the request from the stored signal, keeps its own evidence row and
 // audit row, and spends no grant budget.
@@ -37,7 +37,7 @@ func TestLinkCheckDecidesTheLinkAgain(t *testing.T) {
 		t.Fatalf("link check = %d %s, want job 2 with the job ref of link_request", status, body)
 	}
 	var row operatorEvidence
-	if code, raw := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+got.EvidenceID, testWatchmanToken, nil); code != http.StatusOK ||
+	if code, raw := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+got.EvidenceID, testDetectorToken, nil); code != http.StatusOK ||
 		json.Unmarshal(raw, &row) != nil || row.Kind != kindCheck || row.Tool != linkCheckTool || strings.Contains(string(row.Strict), "job-2") {
 		t.Errorf("check row = %d %s", code, raw)
 	}
@@ -65,7 +65,7 @@ func TestLinkCheckRefusals(t *testing.T) {
 	h.load(newAccessSeed(""))
 	w := minuteWindow(demoMinute)
 
-	if status, body := h.do("POST", "/v1/cases/"+accessCase+"/link-check", testWatchmanToken,
+	if status, body := h.do("POST", "/v1/cases/"+accessCase+"/link-check", testDetectorToken,
 		map[string]any{"window_start": w.Start, "window_end": w.End, "request_ref": "req-thumb-2"}); status != http.StatusUnprocessableEntity {
 		t.Errorf("a link check that names a request = %d %s, want 422", status, body)
 	}

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // Scorecard sums up the runs per scenario. With the scripted model it is
@@ -21,7 +21,7 @@ type Scorecard struct {
 	// ActivityPrompt is the investigator's prompt for the surge recipe.
 	ActivityPrompt string `json:"activity_prompt"`
 	// FalseAlarms counts the runs on approved, signed work in which
-	// Watchman paged. Watchman's fixed rule decides every page, in agent
+	// the detector paged. The detector's fixed rule decides every page, in agent
 	// mode and in rules-only mode alike, so the one comparison is
 	// RuleFalseAlarmsAtDetection: the same runs in which a rule that never
 	// waits would have paged at detection. MissedAttacks counts attack
@@ -58,7 +58,7 @@ type ScenarioScore struct {
 	// have paged at detection.
 	Paged                int `json:"paged"`
 	RulePagedAtDetection int `json:"rule_paged_at_detection"`
-	// ReportsBeforePage counts the runs whose investigator answer Watchman
+	// ReportsBeforePage counts the runs whose investigator answer the detector
 	// recorded before it decided the first page.
 	ReportsBeforePage int `json:"reports_before_page"`
 	// The time from the events to the first page, or to the checked
@@ -109,7 +109,7 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 			case approvedWork(s):
 				row.FalseAlarms = add(row.FalseAlarms, count01(r.Paged))
 				sc.FalseAlarms += count01(r.Paged)
-				sc.RuleFalseAlarmsAtDetection += count01(r.RuleAtDetection == watchmanPage)
+				sc.RuleFalseAlarmsAtDetection += count01(r.RuleAtDetection == detectorPage)
 			case !attackTraffic(s):
 			case !flagged:
 				row.MissedAttacks = add(row.MissedAttacks, 1)
@@ -118,7 +118,7 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 			}
 			row.PageChecks += count01(r.PageCheck)
 			row.Paged += count01(r.Paged)
-			row.RulePagedAtDetection += count01(r.RuleAtDetection == watchmanPage)
+			row.RulePagedAtDetection += count01(r.RuleAtDetection == detectorPage)
 			row.ReportsBeforePage += count01(r.ReportBeforePage)
 			row.PagedAtDetection += count01(r.PagedAtDetection)
 			row.ApprovalUnknown += count01(r.ApprovalUnknown)
@@ -169,7 +169,7 @@ func newScorecard(cfg Config, runs []RunResult) Scorecard {
 	return sc
 }
 
-const watchmanPage = watchman.OutcomePage
+const detectorPage = detector.OutcomePage
 
 func count01(b bool) int {
 	if b {
@@ -270,7 +270,7 @@ func optionalText(calls map[string]int) string {
 }
 
 // writeAccessTable writes one row per access scenario: what the
-// investigation cost, the focus that Watchman checked, the manual checks it
+// investigation cost, the focus that the detector checked, the manual checks it
 // settles and the calls that no checked part of the report uses. With
 // several runs, counts are means and texts list each distinct value.
 func (s Scorecard) writeAccessTable(w io.Writer) error {

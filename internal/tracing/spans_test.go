@@ -24,7 +24,7 @@ var (
 	doneAt = t0.Add(20 * time.Second)
 )
 
-var testConfig = config.Tracing{Endpoint: "http://127.0.0.1:4318", ServiceName: "watchman-test", ModelProvider: "openrouter"}
+var testConfig = config.Tracing{Endpoint: "http://127.0.0.1:4318", ServiceName: "detector-test", ModelProvider: "openrouter"}
 
 // exportAttempt records one attempt through a Provider and returns the
 // exported spans in the order they ended.
@@ -238,7 +238,7 @@ func TestRecordAttemptSpans(t *testing.T) {
 			t.Errorf("%s: status %v, want %v", label, s.Status, wantCode)
 		}
 	}
-	if res := attrMap(root.Resource.Attributes()); res["service.name"] != "watchman-test" {
+	if res := attrMap(root.Resource.Attributes()); res["service.name"] != "detector-test" {
 		t.Errorf("resource = %v, want service.name from the config", res)
 	}
 	if got := root.InstrumentationScope.SchemaURL; got != schemaURL {
@@ -279,7 +279,7 @@ func dump(spans tracetest.SpanStubs) string {
 	return b.String()
 }
 
-// The investigator is less trusted than Watchman. Text planted in every
+// The investigator is less trusted than the detector. Text planted in every
 // field of its trace and usage must not reach a span.
 func TestRecordAttemptKeepsContentOut(t *testing.T) {
 	const (
@@ -366,7 +366,7 @@ func TestRecordAttemptFailure(t *testing.T) {
 }
 
 // A stored result of an earlier attempt, or a clock that runs ahead, puts
-// trace times outside Watchman's send and record times. The root grows to
+// trace times outside the detector's send and record times. The root grows to
 // cover them.
 func TestRootCoversEveryChild(t *testing.T) {
 	a := attempt(demoTrace()...)

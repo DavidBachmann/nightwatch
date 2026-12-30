@@ -34,7 +34,7 @@ const (
 // OutcomeSuccess is the read outcome that counts toward windows.
 const OutcomeSuccess = "success"
 
-// KnownKind reports whether this version of Watchman understands kind.
+// KnownKind reports whether this version of the detector understands kind.
 func KnownKind(kind string) bool {
 	return kind == KindReadCompleted || kind == KindHeartbeat
 }

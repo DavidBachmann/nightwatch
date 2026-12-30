@@ -44,6 +44,7 @@ Our goal is a self-hosted security agent that watches your application, investig
 - **`nightwatch setup`.** Guided onboarding, from a Fly.io account to a test email in your inbox. It shows a plan and asks once before it changes anything, and a second run does only what is missing. It never replaces a private network connection that it did not create. `nightwatch test-page` sends a page with a fixed text through the real outbox, without a case.
 - **OCSF export.** `nightwatch inspect NW-42 -ocsf` prints a case as an OCSF 1.10.0 Incident Finding for a SIEM or a data lake. Code sets every value, and only checked answers add report text.
 - **Tracing.** The detector exports a trace of every job attempt over OTLP/HTTP, with a span per model call and per tool call in the OpenTelemetry GenAI conventions v0.1.0. Spans hold names, counts, statuses and times, never case text or evidence values. Span lengths are upper bounds until the investigator records start times.
+- **The detector's name.** The package, the CLI command, the Fly app, its volume, the configs and the JSON keys all say detector.
 - **The live demo.** On December 27, 2026, the attack run and the approved-backfill run went through a real deployment on Fly.io. The attack case ended as suspected misuse and the backfill case as attributed to an approved job, both with confidence high. Under the policy of that day, the first page reached Resend before the investigator woke in both runs.
 
 ## In progress, until January 1, 2027
@@ -79,7 +80,6 @@ We finish the work underway first. One stretch goal may start before January 1.
 - **Follow one request through your app.** A server-generated job reference connects a request to the worker jobs and outbound calls that it caused. The investigator can then ask what else that job touched, and the detector checks each link.
 - **A morning digest.** Nightwatch lists what it explained overnight and what each explanation rests on, so a quiet night is still reviewable without a page.
 - **More evidence health checks.** Warn when request IDs become unreliable and lower the confidence of attributions that depend on them. Report lost approval coverage when a scheduler stops signing receipts. Show coverage for each investigation recipe as well as each watch.
-- **Finish the detector's name.** Pages, alerts, the CLI and the docs call it the detector. The Go package, the Fly app `<prefix>-watchman`, its config files and some environment variables still use an older name. Rename them, and let `nightwatch setup` move an existing installation across with its secrets and history.
 - **Watch Nightwatch itself.** Pair the detector's own job log, so that a hundred times as many investigations, each under its cost cap, still reach you.
 - **Extensions.** A mapping per log format and a recipe per investigation, so that you can add your own and share them. The core stays small and checks every extension's facts the same way.
 - **Response modes.** Nightwatch notifies and reports by default, and one approved containment action, revoking a case's key, is built. A later opt-in mode would add proposed fixes:

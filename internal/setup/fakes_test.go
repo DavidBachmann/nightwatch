@@ -77,9 +77,9 @@ func newFakeFly(ev *events) *fakeFly {
 		apps: map[string]bool{}, taken: map[string]bool{}, volumes: map[string][]string{},
 		secrets: map[string]map[string]string{}, machines: map[string]int{},
 		ips: map[string][]doctor.IPAddress{}, find: map[string]string{},
-		doctor: map[string]string{"watchman": pass("watchman"), "investigator": pass("investigator"), "notifier": pass("notifier"),
+		doctor: map[string]string{"detector": pass("detector"), "investigator": pass("investigator"), "notifier": pass("notifier"),
 			"responder": pass("responder")},
-		proxyBase: "http://watchman.test",
+		proxyBase: "http://detector.test",
 	}
 }
 
@@ -270,7 +270,7 @@ func (f *fakeFly) SpriteService(_ context.Context, r ServiceRequest) error {
 func (f *fakeFly) SSH(_ context.Context, app, command string) ([]byte, error) {
 	f.record("ssh console", app, command)
 	f.ev.add("ssh %s %s", app, command)
-	return []byte(f.doctor["watchman"]), nil
+	return []byte(f.doctor["detector"]), nil
 }
 
 func (f *fakeFly) Proxy(_ context.Context, app string, port int) (string, func(), error) {
@@ -536,16 +536,16 @@ func openRouterList(w http.ResponseWriter, r *http.Request) {
 	]}`)
 }
 
-// fakeWatchman serves the test page route.
-type fakeWatchman struct {
-	// token returns the operator token that Watchman holds.
+// fakeDetector serves the test page route.
+type fakeDetector struct {
+	// token returns the operator token that the detector holds.
 	token func() string
 	mu    sync.Mutex
 	sent  int
 	reads int
 }
 
-func (f *fakeWatchman) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (f *fakeDetector) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if tok := f.token(); tok == "" || r.Header.Get("Authorization") != "Bearer "+tok {
@@ -674,9 +674,9 @@ func testRepo(t *testing.T) string {
 		writeFile(t, filepath.Join(repo, dst), b)
 	}
 	for _, f := range []string{
-		"Dockerfile", "deploy/watchman.example.json", "deploy/demo-app.example.json", "deploy/demo-sync.example.json",
+		"Dockerfile", "deploy/detector.example.json", "deploy/demo-app.example.json", "deploy/demo-sync.example.json",
 		"deploy/investigator.example.json", "deploy/notifier.example.json", "deploy/responder.example.json", "fixtures/evidence/evidence.example.json",
-		"deploy/fly/watchman.toml", "deploy/fly/evidence.toml", "deploy/fly/demo.toml", "deploy/fly/demo-sync.toml",
+		"deploy/fly/detector.toml", "deploy/fly/evidence.toml", "deploy/fly/demo.toml", "deploy/fly/demo-sync.toml",
 	} {
 		copyFile(f, f)
 	}
@@ -704,7 +704,7 @@ type harness struct {
 	ev       *events
 	fly      *fakeFly
 	api      *fakeSprites
-	watchman *fakeWatchman
+	detector *fakeDetector
 	builder  *fakeBuilder
 	sleeps   []time.Duration
 }
@@ -720,10 +720,10 @@ func newHarness(t *testing.T) *harness {
 }
 
 func (h *harness) deps(p Prompter) Deps {
-	h.watchman = &fakeWatchman{token: func() string {
+	h.detector = &fakeDetector{token: func() string {
 		h.fly.mu.Lock()
 		defer h.fly.mu.Unlock()
-		return h.fly.secrets["nightwatch-watchman"][envOperatorToken]
+		return h.fly.secrets["nightwatch-detector"][envOperatorToken]
 	}}
 	return Deps{
 		Fly:      h.fly,
@@ -732,7 +732,7 @@ func (h *harness) deps(p Prompter) Deps {
 		HTTP: clientFor(hostTransport{
 			"api.sprites.dev": h.api,
 			"openrouter.ai":   http.HandlerFunc(openRouterList),
-			"watchman.test":   h.watchman,
+			"detector.test":   h.detector,
 		}),
 		Getenv: func(k string) string { return h.env[k] },
 		// The waits end at once. A wait that never ends fails the test

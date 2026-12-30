@@ -89,7 +89,7 @@ type Delivery struct {
 	Route            string
 	RecipientVersion string
 	// ApprovedRoute and ApprovedVersion are the approval that a page or a
-	// case file of a watch case carries: the one in force when Watchman
+	// case file of a watch case carries: the one in force when the detector
 	// queued it, or one that an operator released it under. It names them,
 	// so the notifier sends it only to the approved recipients. A test page
 	// keeps in ApprovedRoute the route that it asks for, or "" for the
@@ -188,7 +188,7 @@ func (s *Store) scanDelivery(row scanner) (Delivery, error) {
 }
 
 // heldWatchSQL matches a watch, as w, that does not page: the notifier
-// refused its approval, or it was enabled before Watchman recorded
+// refused its approval, or it was enabled before the detector recorded
 // recipient versions. A watch that was never enabled matches nothing. It is
 // the SQL form of Watch.PageHold.
 const heldWatchSQL = `(w.approval_refused <> '' OR (w.approved_version = '' AND w.enabled_at <> ''))`

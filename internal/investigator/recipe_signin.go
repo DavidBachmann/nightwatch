@@ -33,7 +33,7 @@ func signInRecipe() recipe {
 
 // signInSignalView is the signal of a sign-in.v1 job as the model sees it.
 // It names no credential, because the case has none. SuccessfulSignIns is
-// null when Watchman did not count them.
+// null when the detector did not count them.
 type signInSignalView struct {
 	Code               string    `json:"code"`
 	EvidenceID         string    `json:"evidence_id"`

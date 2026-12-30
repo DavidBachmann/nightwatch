@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/demo"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The layout of the story: a time column, then text.
@@ -91,9 +91,9 @@ type entry struct {
 }
 
 // writeStory writes what happened in one run, in time order: the traffic,
-// the investigator's steps, the report, Watchman's decision about the first
+// the investigator's steps, the report, the detector's decision about the first
 // page, the emails, then the time to the page or to the explanation, the
-// fixed rule next to Watchman, the case view as nightwatch inspect shows
+// fixed rule next to the detector, the case view as nightwatch inspect shows
 // it, and the case-closed email.
 func writeStory(w io.Writer, cfg Config, r RunResult) {
 	fmt.Fprintf(w, "== %s: %s ==\n%s\n\n", r.Scenario, scenarioTitle(r.Scenario), modelLine(cfg, r.Scenario))
@@ -110,7 +110,7 @@ func writeStory(w io.Writer, cfg Config, r RunResult) {
 	var entries []entry
 	for _, m := range r.emails {
 		lines := []string{"email sent"}
-		if i := slices.IndexFunc(r.view.Deliveries, func(d watchman.DeliveryView) bool { return d.ProviderRef == m.ID }); i >= 0 {
+		if i := slices.IndexFunc(r.view.Deliveries, func(d detector.DeliveryView) bool { return d.ProviderRef == m.ID }); i >= 0 {
 			if n := r.view.Deliveries[i].UpdateNo; n == 1 {
 				lines[0] = "page sent by email (update 1)"
 			} else {
@@ -159,7 +159,7 @@ func writeStory(w io.Writer, cfg Config, r RunResult) {
 	}
 	if r.CaseID != "" {
 		fmt.Fprintf(w, "\nCase view, as nightwatch inspect %s shows it:\n\n", r.CaseID)
-		watchman.RenderTerminal(w, r.view)
+		detector.RenderTerminal(w, r.view)
 	}
 	if line := caseFileLine(r); line != "" {
 		fmt.Fprintf(w, "\n%s\n", line)
@@ -167,13 +167,13 @@ func writeStory(w io.Writer, cfg Config, r RunResult) {
 	fmt.Fprintln(w)
 }
 
-// holdLines say what Watchman decided about the first page.
-func holdLines(ph watchman.PageHoldView) []string {
+// holdLines say what the detector decided about the first page.
+func holdLines(ph detector.PageHoldView) []string {
 	first := "page released: "
-	if ph.Outcome == watchman.OutcomeNoPage {
+	if ph.Outcome == detector.OutcomeNoPage {
 		first = "page dropped: "
 	}
-	lines := wrap(printable(watchman.PageHoldText(ph)), textWidth-len(first))
+	lines := wrap(printable(detector.PageHoldText(ph)), textWidth-len(first))
 	out := []string{first + lines[0]}
 	for _, l := range lines[1:] {
 		out = append(out, strings.Repeat(" ", len(first))+l)
@@ -214,9 +214,9 @@ func pageLine(r RunResult) string {
 func ruleLine(r RunResult) string {
 	word := func(outcome string) string {
 		switch outcome {
-		case watchman.OutcomePage:
+		case detector.OutcomePage:
 			return "page"
-		case watchman.OutcomeNoPage:
+		case detector.OutcomeNoPage:
 			return "no page"
 		}
 		return "unknown"
@@ -279,7 +279,7 @@ func writeTraffic(w io.Writer, cfg Config, r RunResult) {
 	fmt.Fprintf(w, "  advisory   a fictional provider notice overlaps the minute\n\n")
 }
 
-// stamp shows a time as seconds after Watchman took the events.
+// stamp shows a time as seconds after the detector took the events.
 func (r RunResult) stamp(t time.Time) string {
 	if r.trafficIn.IsZero() || t.IsZero() {
 		return t.UTC().Format("15:04:05")
@@ -287,7 +287,7 @@ func (r RunResult) stamp(t time.Time) string {
 	return fmt.Sprintf("+%.1fs", t.Sub(r.trafficIn).Seconds())
 }
 
-func traceText(t watchman.TraceView) string {
+func traceText(t detector.TraceView) string {
 	switch t.Kind {
 	case investigator.TraceRecipe:
 		return "investigator woke: recipe " + t.Name

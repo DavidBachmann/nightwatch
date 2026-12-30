@@ -1,6 +1,6 @@
 // Package investigator is the service that runs on the investigator Sprite.
 //
-// Watchman wakes it with a signed POST /v1/jobs/run and keeps the request
+// The detector wakes it with a signed POST /v1/jobs/run and keeps the request
 // open while the job runs, which keeps the Sprite awake. The service checks
 // the wake signature headers before it reads the body, then the signature
 // over the body, then runs the job's recipe:
@@ -26,7 +26,7 @@
 //     the job with job_activity, which checks the link again; without a
 //     link, or after the link changed, it looks at the credential's other
 //     uses with compare_activity. The report must pass report.ValidateAccess,
-//     with one repair round. Watchman sends it for a case that names exactly
+//     with one repair round. The detector sends it for a case that names exactly
 //     one request.
 //   - sign-in.v1 (the Expert) follows the sessions that started during a
 //     surge of failed sign-ins, within five model calls and seven tool
@@ -36,11 +36,11 @@
 //     evidence, and the report must pass report.ValidateSignIn, with one
 //     repair round. The case names no
 //     credential, so the signal names none either. Its signal carries
-//     successful_sign_ins, Watchman's count from the logs, which the facts
-//     compare with the sessions that arrived. Watchman sends it for a case
+//     successful_sign_ins, the detector's count from the logs, which the facts
+//     compare with the sessions that arrived. The detector sends it for a case
 //     of baseline_sign_in_failures.
 //
-// Facts come from report.BuildFacts, the same function Watchman uses. A
+// Facts come from report.BuildFacts, the same function the detector uses. A
 // result for a window other than the signal window stays citable, but it is
 // never a fact, so a narrow or empty window cannot decide the case.
 //
@@ -64,7 +64,7 @@
 //
 // The state directory holds two files of JSON lines: the accepted wake
 // nonces, so a replayed request fails after a restart too, and the finished
-// job results for 24 hours, so Watchman's retry of a job ID gets the same
+// job results for 24 hours, so the detector's retry of a job ID gets the same
 // answer after the Sprite restarts its services on a wake. A job that was
 // running when the process died runs again on retry. Without a working
 // state directory the service does not start, and a nonce that cannot be

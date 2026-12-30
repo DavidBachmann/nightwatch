@@ -35,7 +35,7 @@ const (
 	ActionReviewSignIns             ActionType = "review_sign_in_activity"
 )
 
-// SignInLimit is Watchman's fixed statement about every sign-in report. No
+// SignInLimit is the detector's fixed statement about every sign-in report. No
 // model writes it, and no report text may claim the opposite.
 const SignInLimit = "Nightwatch links a session to its requests only through the app's session records. " +
 	"It cannot establish that the failed sign-ins and a successful sign-in came from the same actor."
@@ -465,7 +465,7 @@ func (f Facts) examined() int { return len(f.SessionActivity) }
 
 // quietBlocked returns why the facts do not show that the sessions of the
 // window were quiet, or "" when they do. That needs a sessions_started
-// result with complete coverage, at least as many sessions as Watchman
+// result with complete coverage, at least as many sessions as the detector
 // counted successful sign-ins, and a session_activity result with complete
 // coverage for every session of the window.
 func (f Facts) quietBlocked() string {
@@ -532,7 +532,7 @@ func signInsSucceeded(n int) string {
 }
 
 // actorWords are the nouns after "same" that would claim who sent the
-// failed sign-ins. Watchman's fixed statement covers that question, so no
+// failed sign-ins. The detector's fixed statement covers that question, so no
 // report text may raise it.
 var actorWords = []string{"actor", "actors", "attacker", "attackers", "person", "people", "user", "users", "party", "operator", "client"}
 

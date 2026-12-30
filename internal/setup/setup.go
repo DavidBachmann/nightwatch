@@ -189,7 +189,7 @@ func (r *run) cleanup() {
 // checkRepo makes sure setup runs from a Nightwatch checkout, because it
 // renders the configs there and deploys from there.
 func checkRepo(repo string) error {
-	for _, f := range []string{"go.mod", "Dockerfile", "deploy/watchman.example.json", "deploy/fly/watchman.toml"} {
+	for _, f := range []string{"go.mod", "Dockerfile", "deploy/detector.example.json", "deploy/fly/detector.toml"} {
 		if _, err := os.Stat(filepath.Join(repo, f)); err != nil {
 			return fmt.Errorf("setup: %s has no %s; run nightwatch setup from a Nightwatch checkout", repo, f)
 		}
@@ -279,7 +279,7 @@ func (r *run) answer(ctx context.Context) error {
 		prefix = cmp.Or(s.Prefix, DefaultPrefix)
 	}
 	if !prefixSet && r.p.Interactive() {
-		r.say("\nEvery Fly app name starts with the app prefix, for example %s-watchman.", prefix)
+		r.say("\nEvery Fly app name starts with the app prefix, for example %s-detector.", prefix)
 		var err error
 		if prefix, err = r.askValid(ctx, "App prefix", prefix, checkPrefix); err != nil {
 			return err
@@ -699,7 +699,7 @@ func (r *run) tempDir() (string, error) {
 }
 
 func (r *run) nextSteps() {
-	w := r.n.watchman()
+	w := r.n.detector()
 	r.say("\nNext steps")
 	r.say("  Open the case page:")
 	r.say("    fly proxy %d:%d -a %s", localOperatorPort, operatorPort, w)
@@ -718,7 +718,7 @@ func (r *run) nextSteps() {
 		r.say("  Run the demo attack. No job history is connected, so the detector pages at detection:")
 		r.say("    NIGHTWATCH_APP_PREFIX=%s scripts/demo-attack.sh", r.n.prefix)
 	}
-	if _, ok := feedOf(r.rendered["watchman"], r.n.app("demo")); r.demo && !ok {
+	if _, ok := feedOf(r.rendered["detector"], r.n.app("demo")); r.demo && !ok {
 		r.say("  The detector sees the demo's sign-ins only through a paired log feed of %s. Pair the feed as", r.n.app("demo"))
 		r.say("  \"Pair a live feed\" in docs/deploy.md explains, with these routes:")
 		r.say("    -routes %s", strings.Join(slices.Concat([]string{"/v1/records", "/v1/bookings"}, demoSignInRoutes), ","))

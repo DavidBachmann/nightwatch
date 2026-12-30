@@ -4,7 +4,7 @@
 // BuildFacts decides what a case's evidence establishes. A result becomes a
 // fact only when its status is ok and, for a tool with a window, its window
 // equals the signal window. Of several such results for one tool, the one
-// with the highest evidence number counts. The investigator and Watchman
+// with the highest evidence number counts. The investigator and the detector
 // both call it, so both judge a report against the same facts.
 //
 // Validate checks a report against those facts and returns every problem it
@@ -95,13 +95,13 @@
 // review, also when the session coverage is partial. Without such a
 // finding, no_unusual_session_activity needs all of these: the
 // sessions_started result has complete coverage, it counts at least the
-// successful sign-ins that Watchman counted in the logs (Signal
+// successful sign-ins that the detector counted in the logs (Signal
 // SuccessfulSignIns), and a session_activity result with complete coverage
 // followed every session of the window. Otherwise the assessment is
 // session_activity_unknown, and when sessions went unfollowed the summary
 // must say so, such as "1 of 2 sessions examined". Every number in its
 // text must be a measured one, and no text may speak about the same actor:
-// SignInLimit, Watchman's fixed statement, covers that question.
+// SignInLimit, the detector's fixed statement, covers that question.
 // RuleSignInJudgment writes a judgment from the facts alone, and
 // DeterministicSignIn builds the report from it.
 //

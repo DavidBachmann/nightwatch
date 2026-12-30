@@ -99,7 +99,7 @@ func waitFor(t *testing.T, what string, cond func() bool) {
 // historyOperatorRow reads the wait from the operator projection of a row.
 func (h *harness) historyOperatorRow(id string) historyWait {
 	h.t.Helper()
-	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+id, testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+id, testDetectorToken, nil)
 	var row struct {
 		Operator historyWait `json:"operator"`
 	}
@@ -186,7 +186,7 @@ func TestCancelledCallEndsTheWait(t *testing.T) {
 		t.Fatalf("the cancelled call got %s", r.res.Raw)
 	}
 	waitFor(t, "the cancelled call is on record", func() bool {
-		_, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence", testWatchmanToken, nil)
+		_, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence", testDetectorToken, nil)
 		return strings.Count(string(body), `"tool":"ownership_history"`) == 2
 	})
 	if o := h.historyOperatorRow("E3"); !o.Waited {

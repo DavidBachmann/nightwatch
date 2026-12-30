@@ -1,7 +1,7 @@
 package replay
 
 // The page scripts read some fields that a public frame never holds: the
-// link of the live view's case, the text of a hypothesis, Watchman's words
+// link of the live view's case, the text of a hypothesis, the detector's words
 // on a case page and the projections of an evidence row. The site's copy
 // of each frame adds them with fixed empty values, and the link built
 // from the replay's checked case ID, so no public file can fill them.

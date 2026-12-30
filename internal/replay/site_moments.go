@@ -5,7 +5,7 @@ import (
 	"slices"
 	"time"
 
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 // The overview and the case list follow the replay's clock, as the live
@@ -81,9 +81,9 @@ func (p public) standings(opened time.Time) []standing {
 }
 
 // caseNow is the case at one moment: its row in the case list, the state
-// of its first page and Watchman's check of the investigator's answer.
+// of its first page and the detector's check of the investigator's answer.
 type caseNow struct {
-	row          watchman.IncidentSummary
+	row          detector.IncidentSummary
 	page         string
 	verification string
 }
@@ -113,8 +113,8 @@ func stepAt(s *OperatorStep) *time.Time {
 }
 
 // pages are the overview and the case list at one moment.
-func (s standing) pages(caseID string, names Names) (watchman.DemoOverview, []watchman.IncidentSummary) {
-	rows := []watchman.IncidentSummary{}
+func (s standing) pages(caseID string, names Names) (detector.DemoOverview, []detector.IncidentSummary) {
+	rows := []detector.IncidentSummary{}
 	var now *caseNow
 	if s.shown {
 		c := caseAt(*s.view, s.frame, names)

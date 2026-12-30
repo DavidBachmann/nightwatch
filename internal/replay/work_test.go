@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/capture"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 // signInView is a case view of a sign-in report on three sessions, listed
@@ -21,9 +21,9 @@ import (
 // for another. The investigator followed two of them, and one used an
 // operation that the route list leaves out. The fixture fills every other
 // field, so the private fields of the report hold markers.
-func signInView(t *testing.T) watchman.CaseView {
+func signInView(t *testing.T) detector.CaseView {
 	t.Helper()
-	var v watchman.CaseView
+	var v detector.CaseView
 	newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
 	strict := `{"windows": [{"start": "2026-12-30T08:59:00Z", "end": "2026-12-30T09:00:00Z"}], "filter": "all", "sessions": 3,
 		"new_operation_sessions": 1, "new_operation_unknown_sessions": 1, "listed": 3, "entries": [
@@ -33,18 +33,18 @@ func signInView(t *testing.T) watchman.CaseView {
 			"earlier_sessions": 210, "requests_so_far": 1, "new_operation_so_far": "no"},
 		{"session_ref": "sess-00000000000000b3", "account_ref": "", "started_at": "2026-12-30T08:59:51.999Z",
 			"earlier_sessions": 0, "requests_so_far": 2, "new_operation_so_far": "unknown"}]}`
-	v.Evidence = append(v.Evidence, watchman.EvidenceView{EvidenceID: "E2", Kind: "tool", Tool: "sessions_started", Status: "ok",
+	v.Evidence = append(v.Evidence, detector.EvidenceView{EvidenceID: "E2", Kind: "tool", Tool: "sessions_started", Status: "ok",
 		Coverage: "complete", CollectedAt: fixtureTime, Strict: json.RawMessage(strict)})
 	n := func(i int) *int { return &i }
-	v.SignIn = &watchman.SignInView{SessionsStarted: 3, SessionsEvidence: []string{"E2"}, ReviewSession: "sess-00000000000000b2",
-		Review: v.SignIn.Review, Limit: "zq the detector's limit zq", SessionCoverage: "complete", WatchmanUnknowns: v.SignIn.WatchmanUnknowns,
-		Followed: []watchman.SignInSessionView{
+	v.SignIn = &detector.SignInView{SessionsStarted: 3, SessionsEvidence: []string{"E2"}, ReviewSession: "sess-00000000000000b2",
+		Review: v.SignIn.Review, Limit: "zq the detector's limit zq", SessionCoverage: "complete", DetectorUnknowns: v.SignIn.DetectorUnknowns,
+		Followed: []detector.SignInSessionView{
 			{SessionRef: "sess-00000000000000b2", AccountRef: "acct-0102", EarlierSessions: 2, Requests: 5, Evidence: []string{"E3"},
-				Operations: []watchman.SignInOperationView{
+				Operations: []detector.SignInOperationView{
 					{OperationRef: "O1", Operation: "GET /v1/account", Requests: 4, DistinctRecords: n(0)},
 					{OperationRef: "O2", Operation: "GET /v1/customers/export", Requests: 1, Rows: 120, DistinctRecords: n(120), NewForAccount: true}}},
 			{SessionRef: "sess-00000000000000b1", AccountRef: "acct-0101", EarlierSessions: 210, Requests: 3, Evidence: []string{"E4"},
-				Operations: []watchman.SignInOperationView{{OperationRef: "O3", Operation: "GET /v1/zqprivatezq", Requests: 3, Rows: 9}}},
+				Operations: []detector.SignInOperationView{{OperationRef: "O3", Operation: "GET /v1/zqprivatezq", Requests: 3, Rows: 9}}},
 		}}
 	return v
 }
@@ -101,11 +101,11 @@ const fixedLimit = "Nightwatch links a session to its requests only through the 
 // A session list reaches the public case only from the one sessions_started
 // row with status ok that the report cites.
 func TestTheSessionListComesFromTheCitedRow(t *testing.T) {
-	for name, change := range map[string]func(*watchman.CaseView){
-		"a row without an answer": func(v *watchman.CaseView) { v.Evidence[len(v.Evidence)-1].Status = "missing" },
-		"a row of another tool":   func(v *watchman.CaseView) { v.Evidence[len(v.Evidence)-1].Tool = "session_activity" },
-		"no cited row":            func(v *watchman.CaseView) { v.SignIn.SessionsEvidence = []string{"E9"} },
-		"two cited rows":          func(v *watchman.CaseView) { v.SignIn.SessionsEvidence = []string{"E2", "E9"} },
+	for name, change := range map[string]func(*detector.CaseView){
+		"a row without an answer": func(v *detector.CaseView) { v.Evidence[len(v.Evidence)-1].Status = "missing" },
+		"a row of another tool":   func(v *detector.CaseView) { v.Evidence[len(v.Evidence)-1].Tool = "session_activity" },
+		"no cited row":            func(v *detector.CaseView) { v.SignIn.SessionsEvidence = []string{"E9"} },
+		"two cited rows":          func(v *detector.CaseView) { v.SignIn.SessionsEvidence = []string{"E2", "E9"} },
 	} {
 		v := signInView(t)
 		change(&v)
@@ -124,7 +124,7 @@ func TestTheSessionListComesFromTheCitedRow(t *testing.T) {
 // A report or a list whose values do not hold together stops the
 // conversion. The error names the field and never the value.
 func TestSignInReportConverterRefusals(t *testing.T) {
-	strict := func(v *watchman.CaseView, edit func(map[string]any)) {
+	strict := func(v *detector.CaseView, edit func(map[string]any)) {
 		var m map[string]any
 		e := &v.Evidence[len(v.Evidence)-1]
 		if err := json.Unmarshal(e.Strict, &m); err != nil {
@@ -137,48 +137,48 @@ func TestSignInReportConverterRefusals(t *testing.T) {
 	list := "evidence[1].strict"
 	for _, tt := range []struct {
 		name   string
-		change func(*watchman.CaseView)
+		change func(*detector.CaseView)
 		field  string
 	}{
-		{"a count of new operations that the list contradicts", func(v *watchman.CaseView) {
+		{"a count of new operations that the list contradicts", func(v *detector.CaseView) {
 			strict(v, func(m map[string]any) { m["new_operation_sessions"] = 2 })
 		}, list + ".new_operation_sessions"},
-		{"an answer that the counts contradict", func(v *watchman.CaseView) {
+		{"an answer that the counts contradict", func(v *detector.CaseView) {
 			strict(v, func(m map[string]any) { entry(m, 1)["new_operation_so_far"] = "yes" })
 		}, list + ".new_operation_sessions"},
-		{"a listed count of another length", func(v *watchman.CaseView) { strict(v, func(m map[string]any) { m["listed"] = 4 }) },
+		{"a listed count of another length", func(v *detector.CaseView) { strict(v, func(m map[string]any) { m["listed"] = 4 }) },
 			list + ".listed"},
-		{"a session listed twice", func(v *watchman.CaseView) {
+		{"a session listed twice", func(v *detector.CaseView) {
 			strict(v, func(m map[string]any) { entry(m, 2)["session_ref"] = "sess-00000000000000b1" })
 		}, list + ".entries[2].session_ref"},
-		{"an answer outside the fixed set", func(v *watchman.CaseView) {
+		{"an answer outside the fixed set", func(v *detector.CaseView) {
 			strict(v, func(m map[string]any) { entry(m, 0)["new_operation_so_far"] = "zqmaybezq" })
 		}, list + ".entries[0].new_operation_so_far"},
-		{"a filter outside the fixed set", func(v *watchman.CaseView) { strict(v, func(m map[string]any) { m["filter"] = "zq" }) },
+		{"a filter outside the fixed set", func(v *detector.CaseView) { strict(v, func(m map[string]any) { m["filter"] = "zq" }) },
 			list + ".filter"},
-		{"a session that the filter leaves out", func(v *watchman.CaseView) {
+		{"a session that the filter leaves out", func(v *detector.CaseView) {
 			strict(v, func(m map[string]any) { m["filter"] = "new_operation" })
 		}, list + ".entries"},
-		{"a session reference of another form", func(v *watchman.CaseView) {
+		{"a session reference of another form", func(v *detector.CaseView) {
 			strict(v, func(m map[string]any) { entry(m, 0)["session_ref"] = "zqsessionzq" })
 		}, list + ".entries[0].session_ref"},
-		{"a start outside the replay", func(v *watchman.CaseView) {
+		{"a start outside the replay", func(v *detector.CaseView) {
 			strict(v, func(m map[string]any) { entry(m, 0)["started_at"] = "2027-12-30T09:00:00Z" })
 		}, list + ".entries[0].started_at"},
-		{"a list that is not one", func(v *watchman.CaseView) { v.Evidence[len(v.Evidence)-1].Strict = json.RawMessage(`["zq"]`) }, list},
-		{"a count of sessions that the list does not tell", func(v *watchman.CaseView) { v.SignIn.SessionsStarted = 4 },
+		{"a list that is not one", func(v *detector.CaseView) { v.Evidence[len(v.Evidence)-1].Strict = json.RawMessage(`["zq"]`) }, list},
+		{"a count of sessions that the list does not tell", func(v *detector.CaseView) { v.SignIn.SessionsStarted = 4 },
 			"sign_in.sessions_started"},
-		{"a session to review that the report does not follow", func(v *watchman.CaseView) {
+		{"a session to review that the report does not follow", func(v *detector.CaseView) {
 			v.SignIn.ReviewSession = "sess-00000000000000b3"
 		}, "sign_in.review_session"},
-		{"a session that the report follows twice", func(v *watchman.CaseView) {
+		{"a session that the report follows twice", func(v *detector.CaseView) {
 			v.SignIn.Followed[1].SessionRef = v.SignIn.Followed[0].SessionRef
 		}, "sign_in.followed_sessions[1].session_ref"},
-		{"a negative count of records", func(v *watchman.CaseView) {
+		{"a negative count of records", func(v *detector.CaseView) {
 			n := -1
 			v.SignIn.Followed[0].Operations[1].DistinctRecords = &n
 		}, "sign_in.followed_sessions[0].operations[1].distinct_records"},
-		{"an account reference of another form", func(v *watchman.CaseView) { v.SignIn.Followed[0].AccountRef = "zq-account" },
+		{"an account reference of another form", func(v *detector.CaseView) { v.SignIn.Followed[0].AccountRef = "zq-account" },
 			"sign_in.followed_sessions[0].account_ref"},
 	} {
 		v := signInView(t)
@@ -202,13 +202,13 @@ func publicSignIn(t *testing.T) string {
 	t.Helper()
 	fx := newFixture(t, "zq", 1)
 	live, caseLive, view := fixtureViews(t, fx)
-	var cv watchman.CaseView
+	var cv detector.CaseView
 	if err := json.Unmarshal(view, &cv); err != nil {
 		t.Fatal(err)
 	}
 	var list startedStrict
 	fx.fill(reflect.ValueOf(&list).Elem(), "")
-	cv.Evidence = append(cv.Evidence, watchman.EvidenceView{EvidenceID: "E2", Kind: "tool", Tool: "sessions_started", Status: "ok",
+	cv.Evidence = append(cv.Evidence, detector.EvidenceView{EvidenceID: "E2", Kind: "tool", Tool: "sessions_started", Status: "ok",
 		Coverage: "complete", CollectedAt: fixtureTime, Strict: mustJSON(list)})
 	view = mustJSON(cv)
 	c := newTestCapture(t, capture.Format)

@@ -28,7 +28,7 @@ type Containment struct {
 // Enabled reports whether the section lists an application.
 func (c Containment) Enabled() bool { return len(c.Apps) > 0 }
 
-// Responder is the responder Sprite. Watchman wakes it through its URL
+// Responder is the responder Sprite. The detector wakes it through its URL
 // with the Sprites token and a request that the wake key signs.
 type Responder struct {
 	URL      string `json:"url"`
@@ -51,7 +51,7 @@ type ContainmentApp struct {
 	App string `json:"app"`
 	// Name is the application as the case page names it.
 	Name string `json:"name"`
-	// Feed is the paired feed of the application's logs. Watchman counts
+	// Feed is the paired feed of the application's logs. The detector counts
 	// the effect of a revoke there. Empty checks no effect.
 	Feed string `json:"feed,omitempty"`
 	// Reversal says how a person undoes the revoke, such as "Issue a new
@@ -69,7 +69,7 @@ type ContainmentApp struct {
 	// ends every session of the account and refuses the old password until
 	// the account sets a new one. A sign-in failure case then offers that
 	// reset for the account of the session that its checked report names,
-	// instead of ending the one session. It needs Sessions. Watchman counts
+	// instead of ending the one session. It needs Sessions. The detector counts
 	// its effect only when Feed's mapping trusts a tenant_ref field that
 	// names the account.
 	AccountReset bool `json:"account_reset,omitempty"`

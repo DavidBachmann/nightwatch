@@ -27,7 +27,7 @@ const (
 type AdvisoryOptions struct {
 	// EvidenceURL is the base URL of the evidence service.
 	EvidenceURL string
-	// Token is Watchman's bearer token for the evidence service.
+	// Token is the detector's bearer token for the evidence service.
 	Token string
 	// From and To bound the incident window. A zero From is 30 minutes
 	// before now, and a zero To is 30 minutes after now.

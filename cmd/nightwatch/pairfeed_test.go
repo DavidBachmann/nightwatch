@@ -27,23 +27,23 @@ const (
 	pairPassword = "FlyV1 fm2_pairing-token-do-not-log"
 )
 
-// watchmanConfig is an operator's Watchman config without feeds. Its
+// detectorConfig is an operator's detector config without feeds. Its
 // formatting must survive pairing.
-const watchmanConfig = `{
+const detectorConfig = `{
   "listen_addr": ":8080",
   "sources": [{"name": "access-audit", "token_env": "AUDIT_TOKEN", "kinds": ["read.completed", "heartbeat"]}],
   "notifier": {"url": "http://localhost:9000", "token_env": "SPRITES_TOKEN", "case_link_base": "http://localhost/cases"},
   "investigator": {"url": "http://localhost:9001", "token_env": "SPRITES_TOKEN"},
-  "wake_signing": {"key_id": "watchman-1", "private_key_env": "WAKE_KEY"}
+  "wake_signing": {"key_id": "detector-1", "private_key_env": "WAKE_KEY"}
 }
 `
 
-func watchmanEnv(k string) string {
+func detectorEnv(k string) string {
 	return map[string]string{
 		"AUDIT_TOKEN":                        "audit-secret",
 		"SPRITES_TOKEN":                      "sprites-secret",
 		"WAKE_KEY":                           base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, ed25519.SeedSize)),
-		"NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN": "evidence-secret",
+		"NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN": "evidence-secret",
 		"NIGHTWATCH_GRANT_KEY":               strings.Repeat("g", 32),
 		"NIGHTWATCH_OPERATOR_TOKEN":          "operator-secret-operator",
 		defaultFeedTokenEnv:                  pairPassword,
@@ -78,8 +78,8 @@ func savedHandoff(t *testing.T, export string) string {
 
 func writeConfig(t *testing.T) string {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "watchman.json")
-	if err := os.WriteFile(path, []byte(watchmanConfig), 0o640); err != nil {
+	path := filepath.Join(t.TempDir(), "detector.json")
+	if err := os.WriteFile(path, []byte(detectorConfig), 0o640); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -123,7 +123,7 @@ func TestPairTheInvestigateHandoff(t *testing.T) {
 		t.Error("pairing printed the token")
 	}
 
-	cfg, err := config.Load(configPath, watchmanEnv)
+	cfg, err := config.Load(configPath, detectorEnv)
 	if err != nil {
 		t.Fatalf("load the paired config: %v", err)
 	}
@@ -232,11 +232,11 @@ func TestPairFeedKeepsTheConfigAndReplacesItsEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	head := strings.TrimSuffix(watchmanConfig, "\n}\n")
+	head := strings.TrimSuffix(detectorConfig, "\n}\n")
 	if !strings.HasPrefix(string(data), head+",\n  \"feeds\": [\n    {") {
 		t.Errorf("pairing changed the rest of the config:\n%s", data)
 	}
-	cfg, err := config.Load(configPath, watchmanEnv)
+	cfg, err := config.Load(configPath, detectorEnv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +251,7 @@ func TestPairFeedKeepsTheConfigAndReplacesItsEntry(t *testing.T) {
 	if err := os.WriteFile(mappingPath, append(data[:0:0], []byte(`{"version": 1}`)...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := config.Load(configPath, watchmanEnv); err == nil || !strings.Contains(err.Error(), "changed after pairing") {
+	if _, err := config.Load(configPath, detectorEnv); err == nil || !strings.Contains(err.Error(), "changed after pairing") {
 		t.Errorf("load after the mapping changed: %v", err)
 	}
 }
@@ -276,7 +276,7 @@ func TestPairFeedNeedsConsent(t *testing.T) {
 	if err := pairFeed(context.Background(), f, closed, &stdout, &stderr); err != errInputClosed {
 		t.Errorf("closed input: err = %v", err)
 	}
-	if data, _ := os.ReadFile(configPath); string(data) != watchmanConfig {
+	if data, _ := os.ReadFile(configPath); string(data) != detectorConfig {
 		t.Errorf("the config changed without consent:\n%s", data)
 	}
 }
@@ -309,7 +309,7 @@ func TestPairFeedRefuses(t *testing.T) {
 }
 
 // TestPairFeedRefusesAnAppPairedTwice pairs the app under a second name.
-// Watchman would refuse that config, so pairing must not write it.
+// The detector would refuse that config, so pairing must not write it.
 func TestPairFeedRefusesAnAppPairedTwice(t *testing.T) {
 	export := writeExport(t)
 	mappingPath := savedHandoff(t, export)

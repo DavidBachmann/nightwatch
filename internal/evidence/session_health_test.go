@@ -12,7 +12,7 @@ const sessionSourcePath = "/v1/session-source?service=analytics&environment=demo
 
 func (h *harness) sessionSourceHealth(path string) (sessionSourceHealthJSON, string) {
 	h.t.Helper()
-	status, body := h.do("GET", path, testWatchmanToken, nil)
+	status, body := h.do("GET", path, testDetectorToken, nil)
 	if status != http.StatusOK {
 		h.t.Fatalf("GET %s = %d %s", path, status, body)
 	}
@@ -23,9 +23,9 @@ func (h *harness) sessionSourceHealth(path string) (sessionSourceHealthJSON, str
 	return got, string(body)
 }
 
-// Only Watchman's token reads the health of a session source, and both
+// Only the detector's token reads the health of a session source, and both
 // query parameters must pass the field checks.
-func TestSessionSourceHealthNeedsWatchman(t *testing.T) {
+func TestSessionSourceHealthNeedsDetector(t *testing.T) {
 	h := signInHarness(t)
 	for _, tc := range []struct {
 		name, path, token string
@@ -34,9 +34,9 @@ func TestSessionSourceHealthNeedsWatchman(t *testing.T) {
 	}{
 		{"no token", sessionSourcePath, "", http.StatusUnauthorized, "unauthenticated"},
 		{"receipt token", sessionSourcePath, testReceiptToken, http.StatusForbidden, "wrong_caller"},
-		{"no service", "/v1/session-source?environment=demo", testWatchmanToken, http.StatusBadRequest, codeInvalidQuery},
-		{"no environment", "/v1/session-source?service=analytics", testWatchmanToken, http.StatusBadRequest, codeInvalidQuery},
-		{"long service", "/v1/session-source?environment=demo&service=" + strings.Repeat("a", maxFieldBytes+1), testWatchmanToken,
+		{"no service", "/v1/session-source?environment=demo", testDetectorToken, http.StatusBadRequest, codeInvalidQuery},
+		{"no environment", "/v1/session-source?service=analytics", testDetectorToken, http.StatusBadRequest, codeInvalidQuery},
+		{"long service", "/v1/session-source?environment=demo&service=" + strings.Repeat("a", maxFieldBytes+1), testDetectorToken,
 			http.StatusBadRequest, codeInvalidQuery},
 	} {
 		status, body := h.do("GET", tc.path, tc.token, nil)
@@ -44,7 +44,7 @@ func TestSessionSourceHealthNeedsWatchman(t *testing.T) {
 			t.Errorf("%s: %d %s, want %d %s", tc.name, status, body, tc.status, tc.code)
 		}
 	}
-	if status, _ := h.do("POST", sessionSourcePath, testWatchmanToken, nil); status != http.StatusMethodNotAllowed {
+	if status, _ := h.do("POST", sessionSourcePath, testDetectorToken, nil); status != http.StatusMethodNotAllowed {
 		t.Errorf("POST = %d, want 405", status)
 	}
 }

@@ -1,4 +1,4 @@
--- In agent mode, Watchman's fixed rule decides the first page of a case
+-- In agent mode, the detector's fixed rule decides the first page of a case
 -- under the triage hold, and the investigator works during the hold.
 -- rule_decides is 1 once the investigator's attempt for the held page
 -- ended, with a recorded answer or with a failure. Every later claim of the

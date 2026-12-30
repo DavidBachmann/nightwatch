@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 var (
@@ -125,9 +125,9 @@ func (fx *fixture) fill(v reflect.Value, key string) {
 // publicFrames fills each operator view and converts it.
 func (fx *fixture) publicFrames() map[string][]byte {
 	fx.t.Helper()
-	var live watchman.LiveView
-	var caseLive watchman.CaseLive
-	var view watchman.CaseView
+	var live detector.LiveView
+	var caseLive detector.CaseLive
+	var view detector.CaseView
 	for _, v := range []any{&live, &caseLive, &view} {
 		fx.fill(reflect.ValueOf(v).Elem(), "")
 	}
@@ -163,15 +163,15 @@ func TestPrivateFieldsNeverReachPublicFrames(t *testing.T) {
 	for _, key := range fx.markers {
 		held[key] = true
 	}
-	for _, key := range []string{"watchman.EvidenceView.Strict", "watchman.liveField.Value", "watchman.OperatorAction.By",
-		"watchman.OperatorAction.Reason", "watchman.DeliveryView.Destination", "watchman.DeliveryView.LastError",
-		"watchman.DeliveryView.Provider", "watchman.JobView.LastError", "watchman.ContainmentView.ErrorCode", "report.Report.Summary",
-		"report.Hypothesis.Text", "watchman.InvestigationHypothesis.Text", "watchman.Investigation.Model", "watchman.Investigation.Sprite",
-		"watchman.InvestigationPage.Sprite", "watchman.ContainmentView.ApprovedBy", "watchman.CaseLive.Rationale",
-		"watchman.caseEvent.Text", "watchman.LiveStep.Short", "investigator.Usage.Model", "watchman.InvestigationSessions.Sprite",
-		"watchman.InvestigationSessions.By", "watchman.InvestigationSessions.Chosen", "watchman.SessionMark.Label",
-		"watchman.SignInTree.Title", "watchman.FollowUpStep.Heading", "watchman.SignInReview.Source",
-		"watchman.SignInOperationView.OperationRef"} {
+	for _, key := range []string{"detector.EvidenceView.Strict", "detector.liveField.Value", "detector.OperatorAction.By",
+		"detector.OperatorAction.Reason", "detector.DeliveryView.Destination", "detector.DeliveryView.LastError",
+		"detector.DeliveryView.Provider", "detector.JobView.LastError", "detector.ContainmentView.ErrorCode", "report.Report.Summary",
+		"report.Hypothesis.Text", "detector.InvestigationHypothesis.Text", "detector.Investigation.Model", "detector.Investigation.Sprite",
+		"detector.InvestigationPage.Sprite", "detector.ContainmentView.ApprovedBy", "detector.CaseLive.Rationale",
+		"detector.caseEvent.Text", "detector.LiveStep.Short", "investigator.Usage.Model", "detector.InvestigationSessions.Sprite",
+		"detector.InvestigationSessions.By", "detector.InvestigationSessions.Chosen", "detector.SessionMark.Label",
+		"detector.SignInTree.Title", "detector.FollowUpStep.Heading", "detector.SignInReview.Source",
+		"detector.SignInOperationView.OperationRef"} {
 		if !held[key] {
 			t.Errorf("the fixture holds no marker in %s", key)
 		}
@@ -213,12 +213,12 @@ func TestPrivateFieldsCannotChangePublicFrames(t *testing.T) {
 	}
 }
 
-// The ATT&CK techniques of a public case come from Watchman's table of the
+// The ATT&CK techniques of a public case come from the detector's table of the
 // checked signal. A technique in the view, even one of a plausible form,
 // never reaches the public case. A signal whose case the replay cannot
 // tell stops the conversion.
 func TestTechniquesComeFromTheSignal(t *testing.T) {
-	var v watchman.CaseView
+	var v detector.CaseView
 	newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
 	v.Techniques = []detect.Technique{{ID: "T1078", Name: "Valid Accounts"}}
 	for _, signal := range []string{"baseline_volume_surge", "baseline_sign_in_failures"} {
@@ -247,30 +247,30 @@ func TestTechniquesComeFromTheSignal(t *testing.T) {
 // A value that a converter cannot prove safe stops the conversion. The
 // error names the field and never the value.
 func TestConvertersRefuseUnknownValues(t *testing.T) {
-	base := func() watchman.LiveView {
-		var v watchman.LiveView
+	base := func() detector.LiveView {
+		var v detector.LiveView
 		newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
 		return v
 	}
 	secret := "zqsecretzq"
 	for _, tt := range []struct {
 		name   string
-		change func(*watchman.LiveView)
+		change func(*detector.LiveView)
 		field  string
 	}{
-		{"unknown case state", func(v *watchman.LiveView) { v.Case.State = secret }, "case.state"},
-		{"case ID of another form", func(v *watchman.LiveView) { v.Case.CaseID = "NW-42/../" + secret }, "case.case_id"},
-		{"evidence ID of another form", func(v *watchman.LiveView) { v.Case.Investigator.Queries[0].EvidenceID = secret },
+		{"unknown case state", func(v *detector.LiveView) { v.Case.State = secret }, "case.state"},
+		{"case ID of another form", func(v *detector.LiveView) { v.Case.CaseID = "NW-42/../" + secret }, "case.case_id"},
+		{"evidence ID of another form", func(v *detector.LiveView) { v.Case.Investigator.Queries[0].EvidenceID = secret },
 			"case.investigator.queries[0].evidence_id"},
-		{"unknown tool", func(v *watchman.LiveView) { v.Case.Investigation.Batches[0].Calls[0].Tool = secret },
+		{"unknown tool", func(v *detector.LiveView) { v.Case.Investigation.Batches[0].Calls[0].Tool = secret },
 			"case.investigation.batches[0].calls[0].tool"},
-		{"label outside the fixed set", func(v *watchman.LiveView) { v.Case.Steps[0].Label = "Acknowledged by " + secret },
+		{"label outside the fixed set", func(v *detector.LiveView) { v.Case.Steps[0].Label = "Acknowledged by " + secret },
 			"case.steps[0].label"},
-		{"time outside the replay", func(v *watchman.LiveView) { v.Case.OpenedAt = fixtureTime.AddDate(1, 0, 0) }, "case.opened_at"},
-		{"negative count", func(v *watchman.LiveView) { v.Window.Requests = -1 }, "window.requests"},
-		{"offset outside the window", func(v *watchman.LiveView) { v.Case.Investigation.Pattern.CurrentRegular[0] = 99 },
+		{"time outside the replay", func(v *detector.LiveView) { v.Case.OpenedAt = fixtureTime.AddDate(1, 0, 0) }, "case.opened_at"},
+		{"negative count", func(v *detector.LiveView) { v.Window.Requests = -1 }, "window.requests"},
+		{"offset outside the window", func(v *detector.LiveView) { v.Case.Investigation.Pattern.CurrentRegular[0] = 99 },
 			"case.investigation.pattern.current_regular[0]"},
-		{"handoff title outside the fixed set", func(v *watchman.LiveView) { v.Case.Investigation.Handoff.Title = secret },
+		{"handoff title outside the fixed set", func(v *detector.LiveView) { v.Case.Investigation.Handoff.Title = secret },
 			"case.investigation.handoff.title"},
 	} {
 		v := base()
@@ -295,7 +295,7 @@ func TestConvertersRefuseUnknownValues(t *testing.T) {
 // "Invalidate this session". It still converts, and the public card
 // labels the button by the action's kind, so the replay says "End".
 func TestOlderSessionButtonSaysEnd(t *testing.T) {
-	var v watchman.CaseLive
+	var v detector.CaseLive
 	newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
 	v.Containment.Action, v.Containment.ApproveText = "invalidate_session", "Invalidate this session"
 	cl, err := PublicCaseLive(v, fixtureScope)
@@ -317,7 +317,7 @@ func TestOlderSessionButtonSaysEnd(t *testing.T) {
 // and the public frame says "The detector". A label outside the fixed set
 // still fails, with the old name or the new one.
 func TestOlderLabelsNameTheDetector(t *testing.T) {
-	var v watchman.CaseLive
+	var v detector.CaseLive
 	newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
 	v.Investigation.Hold.Label = "Watchman holds the page"
 	v.Investigation.Handoff.Checked = "Watchman independently verified the findings."

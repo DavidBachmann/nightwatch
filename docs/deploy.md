@@ -17,7 +17,7 @@ One checkout holds one deployment. Setup refuses a prefix other than the one it 
 
 | Part | Runs on | Reaches |
 | --- | --- | --- |
-| Detector | Fly app `nightwatch-watchman`, one Machine in iad, volume at `/data` | The evidence service over the private network; both Sprites through their URLs |
+| Detector | Fly app `nightwatch-detector`, one Machine in iad, volume at `/data` | The evidence service over the private network; both Sprites through their URLs |
 | Evidence service | Fly app `nightwatch-evidence`, one Machine in iad, volume at `/data` | Nothing |
 | Demo API | Fly app `nightwatch-demo`, private at `http://nightwatch-demo.flycast` | The detector and the evidence service |
 | Approved sync job | Fly app `nightwatch-demo-sync`, one Machine | The demo API and the evidence service |
@@ -26,7 +26,7 @@ One checkout holds one deployment. Setup refuses a prefix other than the one it 
 | Notifier | Sprite `nightwatch-notifier`, label `nightwatch-notifier` | The Resend connector |
 | Responder, only with containment | Sprite `nightwatch-responder`, labels `nightwatch-responder` and `nightwatch-network` | The demo API's admin port, `nightwatch-demo.internal:8081` |
 
-The detector, the evidence service and the demo API have no public address. Each Sprite's egress policy denies every public domain and allows the connector gateway; see [the connectors guide](connectors.md#egress-policy). Every name starts with the app prefix, `nightwatch` by default. The detector runs in the Fly app `<prefix>-watchman`. With the prefix `acme`, the apps are `acme-watchman` and so on, the evidence service is `acme-evidence.internal`, and the Sprites are `acme-investigator` and `acme-notifier`. The three demo apps exist only with the demo.
+The detector, the evidence service and the demo API have no public address. Each Sprite's egress policy denies every public domain and allows the connector gateway; see [the connectors guide](connectors.md#egress-policy). Every name starts with the app prefix, `nightwatch` by default. With the prefix `acme`, the apps are `acme-detector` and so on, the evidence service is `acme-evidence.internal`, and the Sprites are `acme-investigator` and `acme-notifier`. The three demo apps exist only with the demo.
 
 The demo API has only a Flycast address: a private address that routes through the Fly proxy, so the sync job and the crawl shards reach it over the private network. A public address would let anyone send it requests that Nightwatch treats as evidence, and enough failed sign-ins would open a real case and page you. To check it, run `fly ips list -a nightwatch-demo`. It must list one `private_v6` address and nothing else. The doctor checks the same.
 
@@ -72,7 +72,7 @@ These flags have no question:
 
 1. **Preflight.** It checks that `fly` is installed, new enough and logged in, and that the Sprites API accepts your token. It reads OpenRouter's public model list for the model prices.
 2. **Plan.** It checks every step below and prints one line for each: `exists`, `create`, `change`, `manual` for a connector that you add, `check` for the doctor, or `stop`. It names secrets, never their values. It shows the expected monthly cost and asks once.
-3. **Fly apps and volumes.** It creates the apps and the volumes `watchman_data` and `evidence_data` (1 GB each in iad). If an app name is taken, setup says so; choose another prefix with `-prefix`.
+3. **Fly apps and volumes.** It creates the apps and the volumes `detector_data` and `evidence_data` (1 GB each in iad). If an app name is taken, setup says so; choose another prefix with `-prefix`.
 4. **Secrets.** It generates every secret in memory and stages each app's set with `fly secrets import --stage` on standard input. No private key or token goes to disk in the repository or into a command line. It keeps existing secrets unless you pass `-rotate-keys`. It keeps the operator token in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`, mode 0600 in a directory with mode 0700, and stages it only into the detector app. If only the operator token is missing, setup adds it and keeps every other secret. The same holds for the demo's booking token, `NIGHTWATCH_DEMO_BOOKING_TOKEN`, which only the demo app and the sync job hold, and for the passwords of the demo accounts. Setup generates one password for each `password_env` in the demo API's config. The demo API gets every password, and the sync job gets the password of each account that its sign-in client uses. Fly shows no secret values, so a password that one app lacks gets a new value on each app that reads it.
 5. **Sprites.** It creates each Sprite with its labels, or adds a missing label to an existing Sprite. It refuses a Sprite whose URL is public. With containment, it also creates the responder, and the investigator and the responder both get the label `nightwatch-network`.
 6. **Egress policies.** It gives each Sprite an egress policy that allows the connector gateway, `sprite.internal`, and denies every other domain. The investigator's policy also allows `<prefix>-evidence.internal`. The responder holds no connector, so its policy allows only `<prefix>-demo.internal`. The first rules restart the Sprite, so setup waits until the Sprite runs again. Setup stops instead when a Sprite already has rules that setup did not write; see [the connectors guide](connectors.md#egress-policy).
@@ -134,7 +134,7 @@ Setup runs the doctor in this order:
 4. In the investigator Sprite: the model connector is connected, the model list answers, the evidence service answers over the private network, a public name and a public address are out of reach, and the model connector still answers through the gateway.
 5. In the notifier Sprite: the Resend connector is connected, the evidence service does not answer, a public name and a public address are out of reach, and the Resend connector still answers through the gateway.
 
-With containment, the checks grow, in this order of importance: the investigator still reaches the evidence service; the admin port refuses the investigator's unsigned action with 401 (`admin port refuses this Sprite`); in the responder Sprite, the evidence service refuses a tool call without a case grant (`evidence refuses this Sprite`), the admin port answers and refuses an unsigned action (`admin route to <app>`), no connector but the Fly private network admits it, and a public host is out of reach; the notifier reaches neither port (`no admin route`). The org role expects the connection's label `nightwatch-network` with two Sprites and the responder's egress policy, and the watchman role checks that its token wakes the responder.
+With containment, the checks grow, in this order of importance: the investigator still reaches the evidence service; the admin port refuses the investigator's unsigned action with 401 (`admin port refuses this Sprite`); in the responder Sprite, the evidence service refuses a tool call without a case grant (`evidence refuses this Sprite`), the admin port answers and refuses an unsigned action (`admin route to <app>`), no connector but the Fly private network admits it, and a public host is out of reach; the notifier reaches neither port (`no admin route`). The org role expects the connection's label `nightwatch-network` with two Sprites and the responder's egress policy, and the detector role checks that its token wakes the responder.
 
 `NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT=1` skips the wait; the wake checks then warn that they did not test a cold wake. To run the doctor again later, run `scripts/doctor.sh` in the same checkout. It reads the prefix, the Sprite names, the organization and whether setup deployed the demo from `deploy/generated/setup-state.json`. `NIGHTWATCH_APP_PREFIX`, `NIGHTWATCH_INVESTIGATOR_SPRITE`, `NIGHTWATCH_NOTIFIER_SPRITE` and `NIGHTWATCH_FLY_ORG` override them.
 
@@ -164,7 +164,7 @@ Each config starts from your `deploy/<role>.json`, or else from the example. Git
 | `http://<prefix>-demo.internal:8081` | Responder `apps[0].admin_url` |
 | `http://localhost:18081/cases` | Detector `notifier.case_link_base`, notifier `case_link_base` |
 | `http://<prefix>-evidence.internal:8080` | Investigator `evidence_base_url`; `evidence.url` of the detector, the demo API and the sync job |
-| `http://<prefix>-watchman.internal:8080` | Demo API `watchman.url` |
+| `http://<prefix>-detector.internal:8080` | Demo API `detector.url` |
 | `http://<prefix>-demo.flycast` | Sync job `target_url` |
 | `["fly-iad"]` | Detector `baselines[].expected_regions`, only in a baseline that has none |
 | `/data/nightwatch.db`, `/data/evidence.db` | `database_path` of the detector and the evidence service |
@@ -189,7 +189,7 @@ Every other key stays as your copy or the example has it. For example, the inves
 
 ### Triage mode and deadline
 
-Two keys of the `notifier` section in `deploy/watchman.json` control the triage hold. `triage_deadline` is how long the detector holds the first page of a critical case: the time a late signed receipt may take. It is `2m` by default, at most `10m`. The detector's fixed rule checks the case's request IDs against signed job receipts at detection, then every twelfth of the deadline (10 seconds under the default), and once more in a final check five seconds before the deadline. A receipt counts when it reaches the evidence service before the final check starts. Then the rule drops the page and resolves the case. Otherwise the page goes out at the deadline. A shorter deadline pages sooner and gives a late receipt less time.
+Two keys of the `notifier` section in `deploy/detector.json` control the triage hold. `triage_deadline` is how long the detector holds the first page of a critical case: the time a late signed receipt may take. It is `2m` by default, at most `10m`. The detector's fixed rule checks the case's request IDs against signed job receipts at detection, then every twelfth of the deadline (10 seconds under the default), and once more in a final check five seconds before the deadline. A receipt counts when it reaches the evidence service before the final check starts. Then the rule drops the page and resolves the case. Otherwise the page goes out at the deadline. A shorter deadline pages sooner and gives a late receipt less time.
 
 `triage_mode` is `agent`, the default, or `rules_only`. Both modes use the same rule at the same times, so the mode never changes whether or when a page goes out. In `agent` mode the investigator works during the hold, unless the check at detection already explains every request, and the page carries its checked finding. The detector cuts the investigator's call 10 seconds before the final check. In `rules_only` mode no Expert runs for a held page, and the page carries its first text. In both modes a case about one read pages at once, and so does every critical case when no job history is connected.
 
@@ -204,7 +204,7 @@ Setup leaves the scheduler out without the demo, because nothing signs a receipt
 `fly proxy` keeps running, so start it in its own terminal. It forwards local port 18081 to the detector's operator port, 8081. The local port is not 8081, because React Native's Metro dev server uses that port by default.
 
 ```sh
-fly proxy 18081:8081 -a nightwatch-watchman
+fly proxy 18081:8081 -a nightwatch-detector
 ```
 
 Then, in a second terminal:
@@ -236,7 +236,7 @@ The service and the environment are those of a sign-in case: the `fly_app` and t
 The detector reads the health of a session source for the [Protection](#protection) page, with its own token:
 
 ```sh
-curl -H "Authorization: Bearer $NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN" \
+curl -H "Authorization: Bearer $NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN" \
   "http://nightwatch-evidence.internal:8080/v1/session-source?service=nightwatch-demo&environment=production"
 ```
 
@@ -267,7 +267,7 @@ Resolve the attack case before the control run, as an operator would, for exampl
 Start the proxy in its own terminal, and leave it running:
 
 ```sh
-fly proxy 18081:8081 -a nightwatch-watchman
+fly proxy 18081:8081 -a nightwatch-detector
 ```
 
 Open `http://localhost:18081/cases`. The detector shows its sign-in page: paste the operator token and choose Sign in. The token is in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`. The links in the email pages point to the same address, so they work only while the proxy runs on your computer. A link from a page email opens the case directly while you are signed in.
@@ -438,7 +438,7 @@ The demo API keeps its revoked keys, its ended sessions and its reset accounts i
 
 ## Follow one credential live
 
-The detector has a live page for one credential on one operation of a paired feed. It fits a small browser window, and it collapses to a strip when the window is short. Name the credential in the `live` section of `deploy/watchman.json`, and restart the detector:
+The detector has a live page for one credential on one operation of a paired feed. It fits a small browser window, and it collapses to a strip when the window is short. Name the credential in the `live` section of `deploy/detector.json`, and restart the detector:
 
 ```json
 "live": {"feed": "nw-demo", "operation": "GET /v1/records", "credential_ref": "cred_sync", "display_name": "Report sync key"}
@@ -544,7 +544,7 @@ While the watch's pages wait for a new test page, its notices wait too. A notice
 
 After `-keep-private`, the window still holds requests from before the approval for a while. So every notice under that approval counts only the requests that the detector stored after the approval, and it shows a time only when that request came after the approval. It says so: "3 of the 5 successful requests to GET /v1/records since your approval". The current notice at the enabling therefore names only the watch, the operation and the degraded state, and it tells the recipients to check the application's authentication logging. When the warning threshold later clears, the notice counts only the requests since the approval, and it says that it leaves out the earlier ones. Once the window holds only requests from after the approval, the notices show the whole window again. With `-release`, the notices show the whole window at once. A later `watch release -notices` sends the old notices, and it does not change the counts of new ones.
 
-Setup asks nothing about this check. The `watch_health` section of `deploy/watchman.json` can change the counts. These are the defaults:
+Setup asks nothing about this check. The `watch_health` section of `deploy/detector.json` can change the counts. These are the defaults:
 
 ```json
 "watch_health": {"window": 20, "degraded_missing": 10, "recovered_missing": 2}
@@ -582,14 +582,14 @@ The detector can read one Fly app's live log stream. Pairing reuses the mapping 
 ```sh
 nightwatch pair-feed -mapping mapping.json -export api.jsonl \
   -fly-app nw-demo -environment production -org personal \
-  -mapping-at /data/mapping.json -config deploy/watchman.json
+  -mapping-at /data/mapping.json -config deploy/detector.json
 ```
 
 One preview shows the app, the environment, the route templates from the export and the operations that the feed leaves out. A line on another route is counted and never stored, and `nightwatch coverage` shows the count in its EXCLUDED column. The preview shows a left-out operation with only the words and placeholders of the accepted templates. `{unknown}` stands for every other part, so the list never shows a word that you did not accept. Confirm the preview in the terminal, or pass `-yes`.
 
 An app can log a raw path in its route template field by mistake. Examples are `/v1/acme/guests`, `/v1/:acme/guests` and `/v1/{acme}/guests` beside the accepted `/v1/:tenant/guests`. Such a route fits an accepted template but holds another segment where the template has a placeholder. The route field carried a value. The feed counts such a line as excluded and stores no part of it. The preview counts these lines on their own. When the routes come from the export, pairing never offers such a template.
 
-To let the baseline see a new operation, add `-detect-new-routes`. The feed then stores a line on any other route template, marked as unapproved. The stored route keeps only the words and placeholders of the accepted templates. A placeholder stays only when an accepted template holds the same one, so `:tenant` can stay and `:acme` cannot. `{unknown}` stands for every other part. So `/v1/acme/rooms` and `/v1/:acme/rooms` both become `/v1/{unknown}/{unknown}` when no accepted template holds `rooms`. A word also becomes `{unknown}` where an accepted template has a placeholder after the same start, even when another accepted template holds the word. With `/v1/:tenant/guests` and `/v1/admin/status` accepted, `/v1/admin/guests/export` becomes `/v1/{unknown}/guests/{unknown}`, because a tenant can be named `admin`. You still learn that a new operation exists, and the store holds no word that you did not accept. Watches ignore such a line, and the detector refuses a watch on its route. To approve the new operation, add its template to the mapping on your computer with `nightwatch investigate`. [Its guide](investigate.md#routes-outside-the-mapping) explains how. Then pair the feed again. The option needs a mapping with a route template field: raw paths never become templates. Pairing writes the feed into `deploy/watchman.json` and changes nothing else in that file. Setup keeps the entry when it renders the config.
+To let the baseline see a new operation, add `-detect-new-routes`. The feed then stores a line on any other route template, marked as unapproved. The stored route keeps only the words and placeholders of the accepted templates. A placeholder stays only when an accepted template holds the same one, so `:tenant` can stay and `:acme` cannot. `{unknown}` stands for every other part. So `/v1/acme/rooms` and `/v1/:acme/rooms` both become `/v1/{unknown}/{unknown}` when no accepted template holds `rooms`. A word also becomes `{unknown}` where an accepted template has a placeholder after the same start, even when another accepted template holds the word. With `/v1/:tenant/guests` and `/v1/admin/status` accepted, `/v1/admin/guests/export` becomes `/v1/{unknown}/guests/{unknown}`, because a tenant can be named `admin`. You still learn that a new operation exists, and the store holds no word that you did not accept. Watches ignore such a line, and the detector refuses a watch on its route. To approve the new operation, add its template to the mapping on your computer with `nightwatch investigate`. [Its guide](investigate.md#routes-outside-the-mapping) explains how. Then pair the feed again. The option needs a mapping with a route template field: raw paths never become templates. Pairing writes the feed into `deploy/detector.json` and changes nothing else in that file. Setup keeps the entry when it renders the config.
 
 The detector reads the mapping on its own Machine. Copy `mapping.json` to the path in `-mapping-at`, such as the `/data` volume. The detector refuses to load its config if that file differs from the one you previewed.
 
@@ -638,7 +638,7 @@ A pairing that keeps the app, the environment and the mapping and only adds rout
 
 The detector counts the rows of a window and its seven prior windows in SQL before it copies any. Up to `max_rows`, it copies them into a temporary snapshot and checks every case. Over `max_rows`, it takes grouped counts per operation and credential in SQL instead and copies no row. It still opens the surge, new-operation and breadth cases, and the store selects their members. These cases hold the counts, and no checked case stands behind them. No caller check runs for such a window. Coverage shows the baseline as impaired, with the reason and the number of such windows. With the defaults, 20,000 rows over eight 10-minute windows is 2,500 completions per window, about 4 requests per second. A busier feed gets counted cases. Raise `max_rows`, or shorten `window`, to keep checked cases. A window whose case fails its check is impaired too, and the detector counts it. Coverage also warns when the next window starts after the current time, as after a clock jump back.
 
-The `baseline` section of `deploy/watchman.json` holds the settings. These are the defaults:
+The `baseline` section of `deploy/detector.json` holds the settings. These are the defaults:
 
 ```json
 "baseline": {"window": "10m", "period": "24h", "allowance": "1m", "surge_factor": 10, "surge_floor": 500,
@@ -654,7 +654,7 @@ A new feed can get its history at once from a log export of the app. The export 
 
 ```sh
 nightwatch history import api-export.jsonl -feed nw-demo \
-  -config deploy/watchman.json -mapping mapping.json -by jon
+  -config deploy/detector.json -mapping mapping.json -by jon
 ```
 
 A preview shows the destination, the period of the export, the completions to send and the lines it leaves out: lines on other routes, rejected lines and lines from other apps. After you confirm, or with `-yes`, it sends only the approved fields of each completion. No raw line, path, header or unmapped field leaves your computer. The detector checks every completion against the feed's binding again. One import holds at most 100000 completions; split a larger export by date.
@@ -667,7 +667,7 @@ One edge remains. When request IDs are not confirmed unique, a live line that co
 
 ### Failed sign-ins
 
-A feed can name the app's sign-in operation and the session refs that the app logs after a sign-in, in its `sign_in` section in `deploy/watchman.json`:
+A feed can name the app's sign-in operation and the session refs that the app logs after a sign-in, in its `sign_in` section in `deploy/detector.json`:
 
 ```json
 "sign_in": {"operation": "POST /auth/login", "session_prefix": "sess-"}
@@ -681,7 +681,7 @@ A break opens a critical case for the operation. The case names no credential, b
 
 A report may say that the sessions show nothing unusual only when the app had delivered every session record of the window, at least as many sessions arrived as the detector counted successful sign-ins, and the investigation followed every session. Otherwise it says that the session activity is unknown and how many sessions it examined, such as "1 of 2 sessions examined". When fewer sessions arrived than sign-ins succeeded, the detector records that on the case, such as "3 sign-ins succeeded, but no corresponding session records arrived. Nightwatch cannot determine what those users accessed." A gap names the reason when the session records may be incomplete: `session_source_silent` when no heartbeat of the app reaches the window, `session_records_behind` when the app has delivered only part of it, `session_delivery_interrupted` when the app restarted without a clean stop or lost records in it, and `session_source_not_bound` when no session source answers for the case's app.
 
-The case page leads with the counts of the window, then the findings (`#sign-in-story`), in the order a person reads them: the sessions that started in the window, the sessions that the investigator followed as a small tree, and for an operation that was new for an account, its beats: first observed for this account, the distinct records, or the rows when not every request listed its records, and the detector's check. Beside the findings stand the assessment, the detector's fixed statement (`#story-limit`) and the next step (`#story-next-step`), and the containment card follows. Between the statement and the next step, "The detector found" (`#story-watchman`) lists what the detector found itself when it checked the answer: evidence rows of another session source that it did not use, a count of successful sign-ins that it could not take, fewer sessions than successful sign-ins, a session of another application, and the session coverage when it is not complete. No model writes these lines. Each code shows once: when the detector left out several rows of another source, the first line counts the others, and `sign_in.watchman_unknowns` in `GET /v1/incidents/{id}` keeps every one. `data-unknowns` counts the lines, `data-coverage` holds the coverage, and each line has its code in `data-code`. The handoff of the live view and of the case page's investigation shows the same as `#handoff-watchman`. A report's unknown with the same text shows there only once, as the detector's. The case page builds its facts with the same session source check as the detector's verification, so rows of another source give the gap "No usable sessions_started result for the signal window." there too. The byline (`#story-byline`) says who wrote the report: the investigator with its model, or the rule-based report and why. `data-report` on `#sign-in-story` is `model`, `deterministic`, or `none` while the report is pending; then each finding says "Pending".
+The case page leads with the counts of the window, then the findings (`#sign-in-story`), in the order a person reads them: the sessions that started in the window, the sessions that the investigator followed as a small tree, and for an operation that was new for an account, its beats: first observed for this account, the distinct records, or the rows when not every request listed its records, and the detector's check. Beside the findings stand the assessment, the detector's fixed statement (`#story-limit`) and the next step (`#story-next-step`), and the containment card follows. Between the statement and the next step, "The detector found" (`#story-detector`) lists what the detector found itself when it checked the answer: evidence rows of another session source that it did not use, a count of successful sign-ins that it could not take, fewer sessions than successful sign-ins, a session of another application, and the session coverage when it is not complete. No model writes these lines. Each code shows once: when the detector left out several rows of another source, the first line counts the others, and `sign_in.detector_unknowns` in `GET /v1/incidents/{id}` keeps every one. `data-unknowns` counts the lines, `data-coverage` holds the coverage, and each line has its code in `data-code`. The handoff of the live view and of the case page's investigation shows the same as `#handoff-detector`. A report's unknown with the same text shows there only once, as the detector's. The case page builds its facts with the same session source check as the detector's verification, so rows of another source give the gap "No usable sessions_started result for the signal window." there too. The byline (`#story-byline`) says who wrote the report: the investigator with its model, or the rule-based report and why. `data-report` on `#sign-in-story` is `model`, `deterministic`, or `none` while the report is pending; then each finding says "Pending".
 
 `session_prefix` is the start of the session refs that the app logs as `credential_ref` on the requests after a sign-in, such as `sess-`. It is 2 to 16 lowercase letters and digits that start with a letter and end with `-`. Every sign-in issues a new session ref, so the baseline leaves out every completion whose credential ref starts with the prefix. A new session therefore never opens a new-caller or caller-change case. The detector still stores those completions. Each part of the section is optional.
 
@@ -694,16 +694,16 @@ The detector can send a trace of every job attempt to an OpenTelemetry collector
 To turn it on, first stage the collector's API key as a secret of the detector app. `fly secrets import` reads `NAME=VALUE` lines from standard input, so the key stays out of your shell history. Type `NIGHTWATCH_TRACING_KEY=` and the key, then press Ctrl-D:
 
 ```sh
-fly secrets import --stage -a nightwatch-watchman
+fly secrets import --stage -a nightwatch-detector
 ```
 
-Then add a `tracing` section to `deploy/watchman.json` and run `nightwatch setup` again. The new config changes the image, so setup deploys the detector again.
+Then add a `tracing` section to `deploy/detector.json` and run `nightwatch setup` again. The new config changes the image, so setup deploys the detector again.
 
 ```json
 "tracing": {
   "endpoint": "https://collector.example.com/v1/traces",
   "headers_env": {"x-api-key": "NIGHTWATCH_TRACING_KEY"},
-  "service_name": "nightwatch-watchman",
+  "service_name": "nightwatch-detector",
   "model_provider": "openrouter"
 }
 ```
@@ -738,7 +738,7 @@ head -n 1 deploy/generated/fly-connection.id
 Then destroy the apps:
 
 ```sh
-for app in nightwatch-demo-crawl nightwatch-demo-sync nightwatch-demo nightwatch-watchman nightwatch-evidence; do
+for app in nightwatch-demo-crawl nightwatch-demo-sync nightwatch-demo nightwatch-detector nightwatch-evidence; do
   fly apps destroy "$app" --yes
 done
 rm -r deploy/generated
@@ -746,7 +746,7 @@ rm -r deploy/generated
 
 Destroying an app also deletes its Machines, volumes and secrets. Then do these steps in the Sprites dashboard:
 
-1. Revoke the `nightwatch-watchman` token.
+1. Revoke the `nightwatch-detector` token.
 2. Delete the Fly private network connection with the ID that you noted, but only if setup created it.
 3. Remove the Nightwatch labels from the connector access policies.
 4. Delete the Sprites, the responder too if you turned containment on, if you no longer need them. If you keep them, remove their egress policies with `fly sprites network-policy reset -o <org> <sprite>`. That restarts each Sprite from its files, ends its sessions, and asks before it acts.

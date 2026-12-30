@@ -3,7 +3,7 @@
 // The service owns the audit data for investigations: response receipts from
 // the application, signed job receipts and signed job records from the
 // scheduler, request records from the API gateway, case signals and curated
-// advisories from Watchman, and, in the demo only, synthetic identity and
+// advisories from the detector, and, in the demo only, synthetic identity and
 // deployment fixtures. Without fixtures_dir the identity and deployment
 // tools answer with the source_not_configured gap, and without a gateway the
 // link tools do. The scheduler is optional too. Without it, no job history
@@ -11,7 +11,7 @@
 // the request check answer missing with job_source_not_connected. The
 // service answers bounded tool calls from the investigator, who presents a
 // case grant, and it serves a fuller operator projection to
-// Watchman. Before Watchman drops a page, it sends the request refs of the
+// the detector. Before the detector drops a page, it sends the request refs of the
 // case's reads to the request check, and the service counts which of exactly
 // those requests have a response receipt and a signed job receipt. The
 // check's strict projection holds counts only.
@@ -31,8 +31,8 @@
 // times never make a link. A job ref belongs to the signal whose link
 // minted it. job_activity decides that signal's link again at call time and
 // withholds the job's activity when its request no longer links to the job.
-// Watchman's link check, POST /v1/cases/{case_id}/link-check, decides the
-// link again for Watchman when it checks a report. It reads the request from
+// The detector's link check, POST /v1/cases/{case_id}/link-check, decides the
+// link again for the detector when it checks a report. It reads the request from
 // the stored signal, writes an evidence row of kind check and an audit row,
 // and uses no grant.
 //
@@ -69,7 +69,7 @@
 // A case about failed sign-ins (code baseline_sign_in_failures) names no
 // credential and no integration. Every tool that scopes by the case
 // credential or integration refuses such a case with
-// case_without_credential before it runs, and so does Watchman's request
+// case_without_credential before it runs, and so does the detector's request
 // check. Only such a case may call sessions_started and session_activity.
 // Both read only the sessions of the source bound to the case's service
 // and environment, also for an account's earlier sessions. A case without

@@ -15,8 +15,8 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/capture"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/site"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 const testAbout = `{"title": "About", "blocks": [{"kind": "paragraph", "text": "A replay."}]}`
@@ -74,7 +74,7 @@ func TestRenderSiteWritesALoadableSite(t *testing.T) {
 		t.Errorf("timeline = %+v, %v", tl, err)
 	}
 	// The case snapshots show the flag of each mark and the line below the
-	// marks, as the case page of Watchman does.
+	// marks, as the case page of the detector does.
 	pages := 0
 	for _, f := range listFiles(t, out) {
 		b, err := os.ReadFile(filepath.Join(out, f))
@@ -126,7 +126,7 @@ func TestRenderSiteRefusals(t *testing.T) {
 	}
 	// The banner is visible text of the About content, so the scan for
 	// operations reads it too.
-	if err := render(pub, `{"title": "About", "banner": "Watchman saw GET /v1/zqsecret.", "blocks": []}`, fixtureRoutes); err == nil ||
+	if err := render(pub, `{"title": "About", "banner": "The detector saw GET /v1/zqsecret.", "blocks": []}`, fixtureRoutes); err == nil ||
 		err.Error() != "the About content names an operation which the route list does not hold" {
 		t.Errorf("render of a banner with a private route = %v, want a refusal", err)
 	}
@@ -513,8 +513,8 @@ func TestRenderSiteNeedsCanonicalFiles(t *testing.T) {
 // About content too, so markup cannot hide an operation.
 func TestRenderSiteScansTheVisibleAboutText(t *testing.T) {
 	pub := publicFixture(t, fixtureRoutes)
-	for _, text := range []string{"Watchman saw **GET** /v1/zqsecret.", "Watchman saw [GET](/live) /v1/zqsecret.",
-		"Watchman saw **GET /v1/zq**secret."} {
+	for _, text := range []string{"The detector saw **GET** /v1/zqsecret.", "The detector saw [GET](/live) /v1/zqsecret.",
+		"The detector saw **GET /v1/zq**secret."} {
 		about := `{"title": "About", "blocks": [{"kind": "paragraph", "text": "` + text + `"}]}`
 		out := filepath.Join(t.TempDir(), "site")
 		_, err := RenderSite(pub, out, SiteOptions{About: []byte(about), Routes: fixtureRoutes})
@@ -525,7 +525,7 @@ func TestRenderSiteScansTheVisibleAboutText(t *testing.T) {
 			t.Errorf("render of About %q wrote the site", text)
 		}
 	}
-	about := `{"title": "About", "blocks": [{"kind": "paragraph", "text": "Watchman saw **GET** /v1/records."}]}`
+	about := `{"title": "About", "blocks": [{"kind": "paragraph", "text": "The detector saw **GET** /v1/records."}]}`
 	if _, err := RenderSite(pub, filepath.Join(t.TempDir(), "site"), SiteOptions{About: []byte(about), Routes: fixtureRoutes}); err != nil {
 		t.Errorf("render of About with an allowlisted operation = %v", err)
 	}
@@ -562,7 +562,7 @@ func TestRenderSiteStaysInItsBudget(t *testing.T) {
 // for human review after a containment with a verified effect.
 func TestTimelineSaysWhenTheCaseOpens(t *testing.T) {
 	live, caseLive, view := fixtureViews(t, newFixture(t, "zq", 1))
-	var before watchman.LiveView
+	var before detector.LiveView
 	if err := json.Unmarshal(live, &before); err != nil {
 		t.Fatal(err)
 	}

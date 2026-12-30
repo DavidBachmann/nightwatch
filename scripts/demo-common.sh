@@ -30,7 +30,7 @@ prefix=${NIGHTWATCH_APP_PREFIX:-nightwatch}
 crawl_app=$prefix-demo-crawl
 demo_app=$prefix-demo
 sync_app=$prefix-demo-sync
-watchman_app=$prefix-watchman
+detector_app=$prefix-detector
 # The demo app has no public address. The crawl Machines reach it over the
 # Fly private network through its Flycast address, which serves plain HTTP.
 target=http://$prefix-demo.flycast
@@ -117,7 +117,7 @@ demo_image() {
 # the old one.
 load_advisory() {
 	step "Loading the provider advisory"
-	fly ssh console --app "$watchman_app" --command \
+	fly ssh console --app "$detector_app" --command \
 		"/usr/local/bin/nightwatch demo advisory -evidence http://$prefix-evidence.internal:8080"
 }
 
@@ -178,7 +178,7 @@ case_page_hint() {
 	cat <<EOF
 
 The detector pages within about a minute of the crawl. To open the case page, run
-  fly proxy 18081:8081 -a $watchman_app
+  fly proxy 18081:8081 -a $detector_app
 and open http://localhost:18081/cases. The browser asks for a login: type any
 user name, and the operator token as the password. Setup keeps the token in
   \${XDG_CONFIG_HOME:-\$HOME/.config}/nightwatch/$prefix.operator-token

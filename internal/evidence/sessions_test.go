@@ -178,8 +178,8 @@ func TestSessionIngest(t *testing.T) {
 	if status, _ := h.do("POST", "/v1/sessions", "", batch); status != http.StatusUnauthorized {
 		t.Errorf("no token = %d, want 401", status)
 	}
-	if status, body := h.do("POST", "/v1/sessions", testWatchmanToken, batch); status != http.StatusForbidden || !strings.Contains(string(body), "wrong_caller") {
-		t.Errorf("Watchman's token = %d %s, want 403 wrong_caller", status, body)
+	if status, body := h.do("POST", "/v1/sessions", testDetectorToken, batch); status != http.StatusForbidden || !strings.Contains(string(body), "wrong_caller") {
+		t.Errorf("the detector's token = %d %s, want 403 wrong_caller", status, body)
 	}
 
 	bad := func(edit func(*sessionBatchJSON)) sessionBatchJSON {
@@ -257,13 +257,13 @@ func TestSignInSignal(t *testing.T) {
 	} {
 		sg := signInSignal(demoMinute.Add(-time.Minute))
 		tt.edit(&sg)
-		status, body := h.do("POST", "/v1/cases/NW-51/signals", testWatchmanToken, sg)
+		status, body := h.do("POST", "/v1/cases/NW-51/signals", testDetectorToken, sg)
 		if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"code":"`+tt.code+`"`) {
 			t.Errorf("%s: %d %s, want 422 %s", tt.name, status, body, tt.code)
 		}
 	}
 	// A credential case and the sign-in case cannot share an ID.
-	if status, body := h.do("POST", "/v1/cases/"+signInCase+"/signals", testWatchmanToken, demoSignal(demoMinute.Add(time.Minute))); status != http.StatusConflict {
+	if status, body := h.do("POST", "/v1/cases/"+signInCase+"/signals", testDetectorToken, demoSignal(demoMinute.Add(time.Minute))); status != http.StatusConflict {
 		t.Errorf("a credential signal for the sign-in case = %d %s, want 409", status, body)
 	}
 	var credential, integration string
@@ -274,7 +274,7 @@ func TestSignInSignal(t *testing.T) {
 }
 
 // No existing tool that scopes by the case credential answers for a case
-// without one, so none can return the rows of other credentials. Watchman's
+// without one, so none can return the rows of other credentials. The detector's
 // request check refuses too, and the link check finds no request to link.
 func TestSignInCaseRefusesCredentialTools(t *testing.T) {
 	h := accessHarness(t, "")
@@ -317,12 +317,12 @@ func TestSignInCaseRefusesCredentialTools(t *testing.T) {
 		}
 	}
 
-	status, body := h.do("POST", "/v1/cases/"+signInCase+"/request-check", testWatchmanToken,
+	status, body := h.do("POST", "/v1/cases/"+signInCase+"/request-check", testDetectorToken,
 		requestCheckJSON{WindowStart: w.Start, WindowEnd: w.End, RequestRefs: []string{marker + "-req-0"}})
 	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), codeCaseWithoutCredential) {
 		t.Errorf("request check = %d %s, want 422 %s", status, body, codeCaseWithoutCredential)
 	}
-	status, body = h.do("POST", "/v1/cases/"+signInCase+"/link-check", testWatchmanToken, linkCheckJSON{WindowStart: w.Start, WindowEnd: w.End})
+	status, body = h.do("POST", "/v1/cases/"+signInCase+"/link-check", testDetectorToken, linkCheckJSON{WindowStart: w.Start, WindowEnd: w.End})
 	if status != http.StatusOK || !strings.Contains(string(body), codeCaseRequestUnknown) || strings.Contains(string(body), marker) {
 		t.Errorf("link check = %d %s, want %s", status, body, codeCaseRequestUnknown)
 	}
@@ -544,7 +544,7 @@ func TestSessionToolsDoNotLeak(t *testing.T) {
 		res := h.tool(token, signInCase, c.tool, c.args)
 		assertNoMarkers(t, c.tool+" response", res.Raw)
 	}
-	status, body := h.do("GET", "/v1/cases/"+signInCase+"/evidence", testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/"+signInCase+"/evidence", testDetectorToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("operator list = %d", status)
 	}

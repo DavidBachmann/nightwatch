@@ -45,7 +45,7 @@ func TestConfigWithoutFixtures(t *testing.T) {
 		"credentials": [{"credential_ref": "cred-17", "expected_per_minute": 12, "dataset_scope": "analytics.records"}],
 		"receipt_sources": [{"name": "demo-app", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"}],
 		"scheduler": {"token_env": "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN", "public_key_env": "NIGHTWATCH_SCHEDULER_PUBLIC_KEY"},
-		"watchman_token_env": "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"}`
+		"detector_token_env": "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"}`
 	cfg, err := parseConfig([]byte(data), func(k string) string { return env[k] })
 	if err != nil {
 		t.Fatalf("a config without fixtures_dir: %v", err)

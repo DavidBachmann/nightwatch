@@ -30,7 +30,7 @@ func TestPrecheck(t *testing.T) {
 		want   error
 	}{
 		"no headers":  {func(r *http.Request) { r.Header = http.Header{} }, ErrMissingHeader},
-		"unknown key": {func(r *http.Request) { r.Header.Set(HeaderKeyID, "watchman-9") }, ErrUnknownKey},
+		"unknown key": {func(r *http.Request) { r.Header.Set(HeaderKeyID, "detector-9") }, ErrUnknownKey},
 		"stale":       {func(r *http.Request) { f.clock.Advance(MaxSkew + time.Second) }, ErrSkew},
 		"bad nonce":   {func(r *http.Request) { r.Header.Set(HeaderNonce, "x") }, ErrBadNonce},
 	} {
@@ -61,7 +61,7 @@ func (m *memoryStore) Remember(nonce string, last int64) error {
 
 func newStoreVerifier(t *testing.T, clk Clock, store ReplayStore) *Verifier {
 	t.Helper()
-	v, err := NewVerifier(AudienceNotifier, map[string]ed25519.PublicKey{"watchman-1": public}, clk, WithReplayStore(store))
+	v, err := NewVerifier(AudienceNotifier, map[string]ed25519.PublicKey{"detector-1": public}, clk, WithReplayStore(store))
 	if err != nil {
 		t.Fatal(err)
 	}

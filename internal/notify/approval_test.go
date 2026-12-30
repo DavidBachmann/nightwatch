@@ -93,7 +93,7 @@ func TestDeliverRejectsMalformedVersion(t *testing.T) {
 
 func TestCheckApproval(t *testing.T) {
 	verifier, err := wakesig.NewVerifier(wakesig.AudienceNotifier,
-		map[string]ed25519.PublicKey{"watchman-1": signingKey.Public().(ed25519.PublicKey)}, clock.System{})
+		map[string]ed25519.PublicKey{"detector-1": signingKey.Public().(ed25519.PublicKey)}, clock.System{})
 	if err != nil {
 		t.Fatal(err)
 	}

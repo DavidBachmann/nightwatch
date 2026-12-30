@@ -169,7 +169,7 @@ var caseStateWords = map[string][3]string{
 
 const investigatorDispatched = "Investigator starting"
 
-// The words of a starting investigator, as Watchman words them: queuedText
+// The words of a starting investigator, as the detector words them: queuedText
 // while its job waits in the queue, and wokenText once the detector woke
 // it and it has made no evidence call yet.
 const (
@@ -368,7 +368,7 @@ var topicLabels = map[string]string{
 var hypothesisLabels = map[string]string{"supported": "Supported", "contradicted": "Contradicted", "open": "Open"}
 
 // resetActionLabel names the recommendation of a sign-in report when the
-// case's card offers the account reset, as Watchman does.
+// case's card offers the account reset, as the detector does.
 const resetActionLabel = "End all sessions of the account and require a password reset."
 
 // recommendation names the recommended action of a case with the
@@ -413,7 +413,7 @@ func headUsualText(usual *int) string {
 	return "Usual " + thousands(*usual)
 }
 
-func watchmanText(h Head) string {
+func detectorText(h Head) string {
 	return "The detector found " + thousands(h.Observed) + " " + h.Text + "."
 }
 
@@ -601,7 +601,7 @@ func invPageText(p InvestigationPage) string {
 	return "No page is queued."
 }
 
-// handoffSentence words Watchman's own counts of a handoff.
+// handoffSentence words the detector's own counts of a handoff.
 func handoffSentence(counts []Count) string {
 	by := map[string]int{}
 	for _, c := range counts {
@@ -673,7 +673,7 @@ func moreRequests(action, target string, n int64) string {
 
 // accountCounts names the session requests and the sign-ins of an
 // account, such as "2 requests with its sessions and 1 sign-in with the
-// old password", as Watchman's card does. sessions names whose sessions
+// old password", as the detector's card does. sessions names whose sessions
 // they are, and signIn follows the sign-ins. A zero count is left out,
 // unless both are zero.
 func accountCounts(requests, signIns int64, sessions, signIn string) string {
@@ -773,7 +773,7 @@ func elapsed(d time.Duration) string {
 }
 
 // The fixed labels of the containment card that a frame may copy. An
-// older capture holds the titles and the note that Watchman showed before,
+// older capture holds the titles and the note that the detector showed before,
 // so a frame may hold those too; the replay shows the current words: see
 // containTitle and containNote.
 var (
@@ -786,10 +786,10 @@ var (
 	containNotes = []string{containNote, "This does not undo the reads that already happened."}
 )
 
-// containNote is the note of the card, as Watchman shows it.
+// containNote is the note of the card, as the detector shows it.
 const containNote = "This does not undo what was already read."
 
-// containTitle is the title of the card in the state, as Watchman names
+// containTitle is the title of the card in the state, as the detector names
 // it.
 func containTitle(state string) string {
 	switch state {
@@ -809,7 +809,7 @@ func containTitle(state string) string {
 // account.
 const resetText = "End all sessions and require a password reset"
 
-// approveTexts are the approve buttons that a frame may hold. Watchman
+// approveTexts are the approve buttons that a frame may hold. The detector
 // once labelled the session button "Invalidate this session", so a frame
 // of an older capture holds that label. The replay shows the label of
 // the action's kind: see approveText.
@@ -890,7 +890,7 @@ func effectText(c Containment) string {
 
 // resetEffectText is effectText for a reset of an account. Its counts
 // name the requests with the account's sessions and its sign-ins apart,
-// as Watchman's card does.
+// as the detector's card does.
 func resetEffectText(c Containment) string {
 	w, e := containKinds[resetKind], c.Effect
 	switch e.State {
@@ -955,7 +955,7 @@ func containStepWords(c Containment, s ContainmentStep) (label, text string) {
 }
 
 // othersStepLabel is the label of the step that counts the other clients,
-// as Watchman's card names it.
+// as the detector's card names it.
 const othersStepLabel = "Other requests"
 
 // recipientText names whom an email of a case goes to. The replay shows
@@ -1065,7 +1065,7 @@ func ruleCheckText(r RuleCheck, stage string) string {
 }
 
 // ruleNoteText explains the fixed rule's checks on a case page, as
-// Watchman does.
+// the detector does.
 const ruleNoteText = "The fixed rule is the detector's rule, and it decides the held page. The investigator's report never decides it. " +
 	"The check at the decision is the rule's last check before the page went out or was dropped."
 

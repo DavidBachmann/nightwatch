@@ -15,11 +15,11 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/evidence"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/model"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // Scenario is one simulated incident.
@@ -37,10 +37,10 @@ const (
 	// be woken.
 	InvestigatorDown Scenario = "investigator-down"
 	// LateReceipt is the approved backfill whose signed receipt reaches
-	// the evidence service only after Watchman recorded the investigator's
+	// the evidence service only after the detector recorded the investigator's
 	// answer, and lateReceiptDelay after detection at the earliest.
 	LateReceipt Scenario = "late-receipt"
-	// LateReceiptRulesOnly is the same traffic with Watchman in rules-only
+	// LateReceiptRulesOnly is the same traffic with the detector in rules-only
 	// mode: the fixed rule decides the page, and no Expert runs. The
 	// receipt arrives after the rule's check at detection, and
 	// lateReceiptDelay after detection at the earliest.
@@ -87,8 +87,8 @@ func knownScenarios() []Scenario {
 // long after detection the late receipt arrives at the earliest. Every
 // unexplained case waits for the deadline, so a short one keeps the
 // default run within a few minutes. It must still leave the investigator a
-// job deadline of several seconds before Watchman cuts its call, also on a
-// slow machine or under the race detector. A real model gets Watchman's default
+// job deadline of several seconds before the detector cuts its call, also on a
+// slow machine or under the race detector. A real model gets the detector's default
 // deadline. The late receipt arrives a quarter of the deadline after
 // detection at the earliest, and at most lateReceiptDelay: always before
 // the fixed rule's final check. The event in lateReady decides the order;
@@ -102,22 +102,22 @@ const (
 	pageSlack = 5 * time.Second
 )
 
-// handoverReleaseDelay is how long after Watchman accepted the access event
+// handoverReleaseDelay is how long after the detector accepted the access event
 // a timed change record reaches the evidence service.
 const handoverReleaseDelay = 10 * time.Second
 
 func lateReceipt(s Scenario) bool { return s == LateReceipt || s == LateReceiptRulesOnly }
 
-// lateReady is the event after which the late receipt arrives: Watchman
+// lateReady is the event after which the late receipt arrives: the detector
 // recorded the investigator's answer, or, in rules-only mode, the fixed
 // rule's check at detection. So the investigator always works without the
 // receipt, and the rule always sees it at a later check.
-func lateReady(s Scenario) func(watchman.CaseView) bool {
+func lateReady(s Scenario) func(detector.CaseView) bool {
 	if s == LateReceiptRulesOnly {
-		return func(v watchman.CaseView) bool { return v.RuleComparison != nil && v.RuleComparison.AtDetection != nil }
+		return func(v detector.CaseView) bool { return v.RuleComparison != nil && v.RuleComparison.AtDetection != nil }
 	}
-	return func(v watchman.CaseView) bool {
-		return slices.ContainsFunc(v.Jobs, func(j watchman.JobView) bool { return j.Result != nil })
+	return func(v detector.CaseView) bool {
+		return slices.ContainsFunc(v.Jobs, func(j detector.JobView) bool { return j.Result != nil })
 	}
 }
 
@@ -181,8 +181,8 @@ type Config struct {
 	Out io.Writer
 	// Log receives the logs of every role. Nil discards them.
 	Log *slog.Logger
-	// TriageDeadline is how long Watchman holds the first page of a
-	// critical case. Zero means scriptedTriageDeadline, or Watchman's
+	// TriageDeadline is how long the detector holds the first page of a
+	// critical case. Zero means scriptedTriageDeadline, or the detector's
 	// default for a real model.
 	TriageDeadline time.Duration
 	// lateDelay replaces the late receipt's delay in tests, releaseDelay
@@ -304,7 +304,7 @@ type RunResult struct {
 	Coverage     string `json:"coverage"`
 	// DistinctRecords is nil when the evidence holds no count.
 	DistinctRecords *int `json:"distinct_records"`
-	// PageSeconds and UpdateSeconds run from the moment Watchman accepted
+	// PageSeconds and UpdateSeconds run from the moment the detector accepted
 	// the events to the moment the gateway took the first page and update
 	// 2. Zero means the email did not arrive.
 	PageSeconds   float64 `json:"page_seconds"`
@@ -313,7 +313,7 @@ type RunResult struct {
 	// that the page carried a checked finding.
 	Paged       bool `json:"paged"`
 	PageFinding bool `json:"page_finding"`
-	// Explained reports that Watchman dropped the first page as explained.
+	// Explained reports that the detector dropped the first page as explained.
 	// ExplainedSeconds runs from the events to that decision.
 	Explained        bool    `json:"explained"`
 	ExplainedSeconds float64 `json:"explained_seconds"`
@@ -321,7 +321,7 @@ type RunResult struct {
 	// the triage deadline and pageSlack, or that no page went out for an
 	// explanation. A run without it is wrong, whatever its outcome.
 	PageCheck bool `json:"page_check"`
-	// Agent is what Watchman did with the first page: page or no_page. The
+	// Agent is what the detector did with the first page: page or no_page. The
 	// fixed rule decides it, in agent mode as in rules-only mode.
 	// RuleAtDetection is what a rule that never waits would have done, and
 	// RuleAtDecision what the fixed rule's deciding check found.
@@ -333,7 +333,7 @@ type RunResult struct {
 	// not arrive.
 	CaseFileSeconds float64 `json:"case_file_seconds"`
 	// AccessCalls lists the evidence calls of an access case in order,
-	// LinkCheck is the link status that Watchman's own link check found,
+	// LinkCheck is the link status that the detector's own link check found,
 	// and MissingEvidence the codes that the report lists. PageText is the
 	// text of the first page.
 	AccessCalls     []string `json:"access_calls,omitempty"`
@@ -342,7 +342,7 @@ type RunResult struct {
 	PageText        string   `json:"page_text,omitempty"`
 	// Variant is the run's name in the handover experiment, such as V1.
 	// Focus, ReviewMinutes, Settled, OwnerRef and SkipOwnerRef come from the
-	// focus of the report that operators see, which Watchman checked.
+	// focus of the report that operators see, which the detector checked.
 	// WastedCalls counts the evidence calls that no checked part of that
 	// report uses, and RepeatedRefusals the refused calls that repeat an
 	// earlier refusal of the same tool.
@@ -362,7 +362,7 @@ type RunResult struct {
 	// the investigator's origin, OptionalCalls those that the model chose,
 	// by tool, and FallbackCalls those of the fallback report. Fallbacks
 	// counts the jobs that ended with the fallback report. ReportSeconds
-	// runs from the moment Watchman accepted the events to the moment it
+	// runs from the moment the detector accepted the events to the moment it
 	// recorded the investigator's first answer; zero means no answer.
 	PromptVersion string         `json:"prompt_version,omitempty"`
 	EvidenceCalls int            `json:"evidence_calls"`
@@ -371,7 +371,7 @@ type RunResult struct {
 	Fallbacks     int            `json:"fallbacks"`
 	ReportSeconds float64        `json:"report_seconds"`
 	// ReportSource is model, rule_based or none: who wrote the report that
-	// operators see. ReportBeforePage reports that Watchman recorded the
+	// operators see. ReportBeforePage reports that the detector recorded the
 	// investigator's answer before it decided the first page, by a release
 	// or a drop.
 	ReportSource     string `json:"report_source"`
@@ -392,7 +392,7 @@ type RunResult struct {
 	// Timing holds each evidence call of an access case. ChangeSeconds is
 	// when the late or timed change record reached the evidence service,
 	// and StoppedSeconds when the investigator stopped. Times run from the
-	// moment Watchman accepted the access event; zero means never.
+	// moment the detector accepted the access event; zero means never.
 	// HeldSeconds is how long the evidence service held calls, which keeps
 	// the investigator's Sprite awake.
 	Timing         []CallTiming `json:"timing,omitempty"`
@@ -400,7 +400,7 @@ type RunResult struct {
 	StoppedSeconds float64      `json:"stopped_seconds,omitempty"`
 	HeldSeconds    float64      `json:"held_seconds,omitempty"`
 
-	view   watchman.CaseView
+	view   detector.CaseView
 	emails []email
 	// triage is the run's triage deadline.
 	triage      time.Duration
@@ -435,7 +435,7 @@ type expectation struct {
 	ruleAtDetection string
 	ruleAtDecision  string
 	// For an access case: the evidence calls in order, the link status of
-	// Watchman's own link check, a text that the first page holds, the
+	// the detector's own link check, a text that the first page holds, the
 	// recommendation and the checked focus. checkCalls is false for a real
 	// model, which may choose other calls: its outcome counts, not its path.
 	calls          []string
@@ -474,7 +474,7 @@ func expectedOutcome(s Scenario, mode ModelMode) expectation {
 			calls: o.calls, checkCalls: mode == Scripted || mode == Off, linkCheck: v.linkCheck, pageText: v.pageText,
 			recommendation: action, focus: o}
 	}
-	page, noPage := watchman.OutcomePage, watchman.OutcomeNoPage
+	page, noPage := detector.OutcomePage, detector.OutcomeNoPage
 	misuse := expectation{assessment: report.AssessmentSuspectedMisuse, state: "needs_human", page: true, finding: true,
 		ruleAtDetection: page, ruleAtDecision: page}
 	if v, ok := lookupSurgeVariant(s); ok {
@@ -483,13 +483,13 @@ func expectedOutcome(s Scenario, mode ModelMode) expectation {
 	}
 	switch s {
 	case Control:
-		// Watchman's own check explains every request at detection, so the
+		// The detector's own check explains every request at detection, so the
 		// rule drops the page and no investigator runs.
 		return expectation{state: "resolved", ruleAtDetection: noPage, ruleAtDecision: noPage}
 	case ModelOff:
 		misuse.ruleBased = true
 	case InvestigatorDown:
-		// The page goes out at the deadline with Watchman's counts.
+		// The page goes out at the deadline with the detector's counts.
 		return expectation{state: "needs_human", page: true, ruleAtDetection: page, ruleAtDecision: page}
 	case LateReceipt:
 		// The scripted investigator answers before the receipt arrives, so
@@ -610,7 +610,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	res = RunResult{Scenario: s, Run: n}
 	defer func() { res.Correct = expected(s, cfg).met(res) }()
 
-	// A minute that ended well before Watchman's lateness allowance, so its
+	// A minute that ended well before the detector's lateness allowance, so its
 	// window closes at once. A surge variant's release falls inside it, so
 	// the fixtures need it before the stack starts.
 	res.minute = time.Now().UTC().Add(-3 * time.Minute).Truncate(time.Minute)
@@ -703,7 +703,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 			st.sendTimedChanges(runCtx, held.timed, res.trafficIn.Add(cfg.releaseDelay), changeAt)
 		}
 	}()
-	v, err := st.waitForCase(ctx, timeout, func(v watchman.CaseView) bool {
+	v, err := st.waitForCase(ctx, timeout, func(v detector.CaseView) bool {
 		if lateReceipt(s) && len(late) == 0 {
 			return false
 		}
@@ -735,7 +735,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 			res.Error = err.Error()
 		}
 	}
-	// Watchman resolves an explained case itself and sends no email, so
+	// The detector resolves an explained case itself and sends no email, so
 	// there is nothing left to close.
 	if res.Error != "" || res.State == "resolved" {
 		return res
@@ -764,7 +764,7 @@ func standInModels(id string) investigator.ModelConfig {
 }
 
 // fill copies the outcome from the case view and the emails.
-func (r *RunResult) fill(v watchman.CaseView, emails []email) {
+func (r *RunResult) fill(v detector.CaseView, emails []email) {
 	r.view, r.emails = v, emails
 	r.CaseID, r.State = v.CaseID, v.State
 	r.Verification = v.Verification
@@ -790,7 +790,7 @@ func (r *RunResult) fill(v watchman.CaseView, emails []email) {
 		if r.ReportSeconds == 0 {
 			r.ReportSeconds = seconds(j.Result.ReceivedAt.Sub(r.trafficIn))
 		}
-		if slices.ContainsFunc(j.Result.Trace, func(t watchman.TraceView) bool { return t.Kind == investigator.TraceFallback }) {
+		if slices.ContainsFunc(j.Result.Trace, func(t detector.TraceView) bool { return t.Kind == investigator.TraceFallback }) {
 			r.Fallbacks++
 		}
 		if j.Result.Usage != nil {
@@ -816,7 +816,7 @@ func (r *RunResult) fill(v watchman.CaseView, emails []email) {
 	}
 	if ph := v.PageHold; ph != nil {
 		r.Agent = ph.Outcome
-		if ph.Outcome == watchman.OutcomeNoPage && ph.DecidedAt != nil {
+		if ph.Outcome == detector.OutcomeNoPage && ph.DecidedAt != nil {
 			r.Explained, r.explainedAt = true, *ph.DecidedAt
 			r.ExplainedSeconds = seconds(r.explainedAt.Sub(r.trafficIn))
 		}
@@ -843,9 +843,9 @@ func (r *RunResult) fill(v watchman.CaseView, emails []email) {
 }
 
 // fillReportTiming fills the report's source and whether the report was
-// ready before Watchman's decision about the first page: the release or
+// ready before the detector's decision about the first page: the release or
 // the drop.
-func (r *RunResult) fillReportTiming(v watchman.CaseView) {
+func (r *RunResult) fillReportTiming(v detector.CaseView) {
 	r.ReportSource = reportNone
 	var answered time.Time
 	for _, j := range v.Jobs {
@@ -872,20 +872,20 @@ const (
 )
 
 // finished reports that the case reached the end that a run waits for:
-// Watchman decided the first page, the page reached the gateway when it
+// The detector decided the first page, the page reached the gateway when it
 // went out, both rule checks exist, and a report exists when one is
 // expected.
-func finished(v watchman.CaseView, e expectation) bool {
+func finished(v detector.CaseView, e expectation) bool {
 	ph, rc := v.PageHold, v.RuleComparison
 	if ph == nil || ph.Outcome == "" || rc == nil || rc.AtDetection == nil || rc.AtDecision == nil {
 		return false
 	}
 	accepted := func(update int) bool {
-		return slices.ContainsFunc(v.Deliveries, func(d watchman.DeliveryView) bool {
+		return slices.ContainsFunc(v.Deliveries, func(d detector.DeliveryView) bool {
 			return d.Kind == "page" && d.UpdateNo == update && d.Status == "accepted"
 		})
 	}
-	if ph.Outcome == watchman.OutcomePage && !accepted(1) {
+	if ph.Outcome == detector.OutcomePage && !accepted(1) {
 		return false
 	}
 	if e.assessment == "" {
@@ -909,7 +909,7 @@ func writeCaseFile(dir string, repeat int, r RunResult) error {
 		content = a[0].Content
 	} else {
 		var b strings.Builder
-		watchman.RenderMarkdown(&b, r.view)
+		detector.RenderMarkdown(&b, r.view)
 		content = []byte(b.String())
 	}
 	if err := os.WriteFile(filepath.Join(dir, name), content, 0o600); err != nil {

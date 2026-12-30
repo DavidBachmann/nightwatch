@@ -26,13 +26,13 @@ var appNow = time.Date(2026, 12, 27, 3, 41, 7, 0, time.UTC)
 
 const (
 	integrationToken = "integration-secret"
-	watchmanToken    = "watchman-source-secret"
+	detectorToken    = "detector-source-secret"
 	evidenceToken    = "evidence-source-secret"
 )
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
-// collector stands in for Watchman and the evidence service. It decodes
+// collector stands in for the detector and the evidence service. It decodes
 // what the app sends as strictly as the real services do.
 type collector struct {
 	t        *testing.T
@@ -59,8 +59,8 @@ func (c *collector) now() time.Time {
 	return appNow.Add(time.Minute)
 }
 
-func (c *collector) watchman() *httptest.Server {
-	auth := ingest.NewAuthenticator([]ingest.Source{{Name: "access-audit", Token: watchmanToken, Kinds: []string{ingest.KindReadCompleted}}})
+func (c *collector) detector() *httptest.Server {
+	auth := ingest.NewAuthenticator([]ingest.Source{{Name: "access-audit", Token: detectorToken, Kinds: []string{ingest.KindReadCompleted}}})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if c.hang {
 			c.waitForHangUp(r)
@@ -68,7 +68,7 @@ func (c *collector) watchman() *httptest.Server {
 		}
 		src, ok := auth.Authenticate(r.Header.Get("Authorization"))
 		if r.URL.Path != "/v1/events" || !ok {
-			c.t.Errorf("watchman stand-in: %s %s, authenticated %v", r.Method, r.URL.Path, ok)
+			c.t.Errorf("detector stand-in: %s %s, authenticated %v", r.Method, r.URL.Path, ok)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -77,7 +77,7 @@ func (c *collector) watchman() *httptest.Server {
 			err = ingest.Authorize(src, events)
 		}
 		if err != nil {
-			c.t.Errorf("watchman stand-in rejected the batch: %v", err)
+			c.t.Errorf("detector stand-in rejected the batch: %v", err)
 			w.WriteHeader(http.StatusUnprocessableEntity)
 			return
 		}
@@ -164,7 +164,7 @@ func (c *collector) counts() (events, receipts int) {
 	return len(c.events), len(c.receipts)
 }
 
-func testAppConfig(watchmanURL, evidenceURL string) AppConfig {
+func testAppConfig(detectorURL, evidenceURL string) AppConfig {
 	return AppConfig{
 		ListenAddr:  "127.0.0.1:0",
 		Service:     "analytics",
@@ -173,7 +173,7 @@ func testAppConfig(watchmanURL, evidenceURL string) AppConfig {
 		Credentials: []AppCredential{{
 			TokenEnv: "TEST_INTEGRATION_TOKEN", CredentialRef: "cred-17", IntegrationRef: "analytics-sync", Token: integrationToken,
 		}},
-		Watchman: &Endpoint{URL: watchmanURL, TokenEnv: "TEST_WATCHMAN", Token: watchmanToken},
+		Detector: &Endpoint{URL: detectorURL, TokenEnv: "TEST_DETECTOR", Token: detectorToken},
 		Evidence: Endpoint{URL: evidenceURL, TokenEnv: "TEST_EVIDENCE", Token: evidenceToken},
 	}
 }
@@ -240,7 +240,7 @@ func TestAppRecordsEveryRequest(t *testing.T) {
 	c := &collector{t: t}
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, nil))
-	a := newApp(testAppConfig(c.watchman().URL, c.evidence().URL), testAppOptions(), clock.NewFake(appNow), logger)
+	a := newApp(testAppConfig(c.detector().URL, c.evidence().URL), testAppOptions(), clock.NewFake(appNow), logger)
 	base, stop := startApp(t, a)
 
 	bearer := "Bearer " + integrationToken
@@ -364,7 +364,7 @@ func TestAppRecordsEveryRequest(t *testing.T) {
 	if len(eventIDs) != len(tests) {
 		t.Errorf("events carry %d distinct event IDs, want %d", len(eventIDs), len(tests))
 	}
-	for _, secret := range []string{integrationToken, watchmanToken, evidenceToken, "wrong-token"} {
+	for _, secret := range []string{integrationToken, detectorToken, evidenceToken, "wrong-token"} {
 		if strings.Contains(logs.String(), secret) {
 			t.Errorf("logs contain the secret %q", secret)
 		}
@@ -415,7 +415,7 @@ func checkFirstRun(t *testing.T, output []byte) {
 
 func TestAppFlushesOnShutdown(t *testing.T) {
 	c := &collector{t: t}
-	a := newApp(testAppConfig(c.watchman().URL, c.evidence().URL), testAppOptions(), clock.NewFake(appNow), slog.New(slog.NewTextHandler(t.Output(), nil)))
+	a := newApp(testAppConfig(c.detector().URL, c.evidence().URL), testAppOptions(), clock.NewFake(appNow), slog.New(slog.NewTextHandler(t.Output(), nil)))
 	base, stop := startApp(t, a)
 	for i := range 3 {
 		resp := get(t, fmt.Sprintf("%s/v1/records?page=%d", base, i+1), map[string]string{"Authorization": "Bearer " + integrationToken})
@@ -440,7 +440,7 @@ func TestAppNeverBlocksOnHangingServices(t *testing.T) {
 	opts.Emitter.FlushInterval = 5 * time.Millisecond
 	opts.Emitter.FlushTimeout = 200 * time.Millisecond
 	opts.PostTimeout = 50 * time.Millisecond
-	a := newApp(testAppConfig(c.watchman().URL, c.evidence().URL), opts, clock.NewFake(appNow), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a := newApp(testAppConfig(c.detector().URL, c.evidence().URL), opts, clock.NewFake(appNow), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	base, stop := startApp(t, a)
 
 	for i := range 40 {
@@ -469,7 +469,7 @@ func TestAppNeverBlocksOnHangingServices(t *testing.T) {
 
 func TestAppHealth(t *testing.T) {
 	c := &collector{t: t}
-	a := newApp(testAppConfig(c.watchman().URL, c.evidence().URL), testAppOptions(), clock.NewFake(appNow), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a := newApp(testAppConfig(c.detector().URL, c.evidence().URL), testAppOptions(), clock.NewFake(appNow), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	base, _ := startApp(t, a)
 	resp := get(t, base+"/healthz", nil)
 	defer resp.Body.Close()
@@ -490,7 +490,7 @@ func TestAppHealth(t *testing.T) {
 
 func TestAppReplacesRepeatedRequestIDs(t *testing.T) {
 	c := &collector{t: t}
-	a := newApp(testAppConfig(c.watchman().URL, c.evidence().URL), testAppOptions(), clock.NewFake(appNow), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a := newApp(testAppConfig(c.detector().URL, c.evidence().URL), testAppOptions(), clock.NewFake(appNow), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	base, stop := startApp(t, a)
 	auth := "Bearer " + integrationToken
 
@@ -562,7 +562,7 @@ func TestRecentRefsCoverTwoMinutes(t *testing.T) {
 
 func TestAppRejectsHead(t *testing.T) {
 	c := &collector{t: t}
-	a := newApp(testAppConfig(c.watchman().URL, c.evidence().URL), testAppOptions(), clock.NewFake(appNow), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a := newApp(testAppConfig(c.detector().URL, c.evidence().URL), testAppOptions(), clock.NewFake(appNow), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	base, stop := startApp(t, a)
 	req, err := http.NewRequest(http.MethodHead, base+"/v1/records?page=1", nil)
 	if err != nil {
@@ -635,7 +635,7 @@ func TestEmitterRetriesAndDropsRejectedBatches(t *testing.T) {
 	if len(attempts) != 3 || e.Dropped() != 0 {
 		t.Fatalf("after two retryable failures: %d attempts, dropped %d", len(attempts), e.Dropped())
 	}
-	// Watchman drops a repeated event ID, so a retry must resend the same
+	// The detector drops a repeated event ID, so a retry must resend the same
 	// IDs and nothing else.
 	for i, ids := range attempts {
 		if !slices.Equal(ids, []string{"evt-1", "evt-2"}) {

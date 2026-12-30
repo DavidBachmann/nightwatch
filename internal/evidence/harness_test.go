@@ -23,7 +23,7 @@ import (
 const (
 	testReceiptToken   = "receipt-source-token-0123456789"
 	testSchedulerToken = "scheduler-token-0123456789"
-	testWatchmanToken  = "watchman-token-0123456789"
+	testDetectorToken  = "detector-token-0123456789"
 	testGrantKey       = "grant-key-0123456789abcdef0123456789"
 	testCredential     = "cred-17"
 	testIntegration    = "analytics-sync"
@@ -62,8 +62,8 @@ func testConfig(t *testing.T, schedulerPub ed25519.PublicKey) Config {
 		ReceiptSources: []ReceiptSource{{Name: "demo-app", TokenEnv: "RECEIPT_TOKEN", Token: testReceiptToken,
 			Sessions: &SessionScope{Service: "analytics", Environment: "demo"}}},
 		Scheduler:        Scheduler{TokenEnv: "SCHED_TOKEN", PublicKeyEnv: "SCHED_KEY", Token: testSchedulerToken, PublicKey: base64.StdEncoding.EncodeToString(schedulerPub)},
-		WatchmanTokenEnv: "WATCHMAN_TOKEN",
-		WatchmanToken:    testWatchmanToken,
+		DetectorTokenEnv: "DETECTOR_TOKEN",
+		DetectorToken:    testDetectorToken,
 		GrantKeyEnv:      "GRANT_KEY",
 		GrantKey:         testGrantKey,
 	}
@@ -192,7 +192,7 @@ func demoSignal(minute time.Time) signalJSON {
 
 func (h *harness) postSignal(caseID string, sg signalJSON) string {
 	h.t.Helper()
-	status, body := h.do("POST", "/v1/cases/"+caseID+"/signals", testWatchmanToken, sg)
+	status, body := h.do("POST", "/v1/cases/"+caseID+"/signals", testDetectorToken, sg)
 	if status != http.StatusOK {
 		h.t.Fatalf("post signal: %d %s", status, body)
 	}

@@ -25,7 +25,7 @@ const (
 
 var caseIDPattern = regexp.MustCompile(`^NW-[1-9][0-9]{0,17}$`)
 
-// severityLabels lists the severities that Watchman sends and their labels.
+// severityLabels lists the severities that the detector sends and their labels.
 var severityLabels = map[string]string{
 	"critical": "Critical",
 	"moderate": "Moderate",
@@ -39,7 +39,7 @@ const kindTest = "test"
 // a new test page. The request carries only the watch IDs.
 const kindNotice = "notice"
 
-// Bounds of a notice. Watchman counts the watches beyond the listed ones.
+// Bounds of a notice. The detector counts the watches beyond the listed ones.
 const (
 	maxNoticeWatches = 20
 	maxMoreWatches   = 1_000_000
@@ -47,10 +47,10 @@ const (
 
 var watchIDPattern = regexp.MustCompile(`^W-[1-9][0-9]{0,17}$`)
 
-// feedNamePattern is the pattern of a feed name in Watchman's config.
+// feedNamePattern is the pattern of a feed name in the detector's config.
 var feedNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
-// maxBaselineWindow bounds the window of a baseline notice. Watchman's
+// maxBaselineWindow bounds the window of a baseline notice. The detector's
 // baseline window is at most its period, which is at most 168 hours.
 const maxBaselineWindow = 168 * time.Hour
 
@@ -86,7 +86,7 @@ type deliverRequest struct {
 	Watch *watchNoticeRequest `json:"watch"`
 }
 
-// baselineNoticeRequest is the window of a baseline notice as Watchman
+// baselineNoticeRequest is the window of a baseline notice as the detector
 // sends it.
 type baselineNoticeRequest struct {
 	Feed        string    `json:"feed"`
@@ -605,7 +605,7 @@ func (s *service) postResend(ctx context.Context, base string, email resendEmail
 	return res.ID, nil
 }
 
-// validReceipt accepts 1 to 128 visible ASCII characters, which Watchman
+// validReceipt accepts 1 to 128 visible ASCII characters, which the detector
 // stores as the provider reference.
 func validReceipt(ref string) bool {
 	if ref == "" || len(ref) > 128 {

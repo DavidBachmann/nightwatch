@@ -27,7 +27,7 @@ func (h *harness) toolWithOrigin(token, caseID, tool string, args any, origin an
 // evidenceRows reads every row of a case in the operator projection.
 func (h *harness) evidenceRows(caseID string) []operatorEvidence {
 	h.t.Helper()
-	status, body := h.do("GET", "/v1/cases/"+caseID+"/evidence", testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/"+caseID+"/evidence", testDetectorToken, nil)
 	if status != http.StatusOK {
 		h.t.Fatalf("GET evidence = %d %s", status, body)
 	}
@@ -73,12 +73,12 @@ func TestToolCallKeepsItsOrigin(t *testing.T) {
 		t.Errorf("the strict projection of the row holds the origin: %s", rows[1].Strict)
 	}
 
-	status, body := h.do("GET", "/v1/cases/NW-42/evidence/E2", testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/NW-42/evidence/E2", testDetectorToken, nil)
 	var one operatorEvidence
 	if status != http.StatusOK || json.Unmarshal(body, &one) != nil || one.Origin == nil || *one.Origin != sent {
 		t.Errorf("single read = %d %s", status, body)
 	}
-	_, body = h.do("GET", "/v1/cases/NW-42/evidence/E3", testWatchmanToken, nil)
+	_, body = h.do("GET", "/v1/cases/NW-42/evidence/E3", testDetectorToken, nil)
 	if bytes.Contains(body, []byte(`"origin"`)) {
 		t.Errorf("a row without an origin names one: %s", body)
 	}

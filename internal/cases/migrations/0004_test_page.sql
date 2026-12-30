@@ -1,4 +1,4 @@
--- A test page checks the page route from Watchman to the provider without a
+-- A test page checks the page route from the detector to the provider without a
 -- case. It goes through this outbox like every page, but it has no incident,
 -- so incident_id becomes optional for the kind 'test' only. SQLite cannot
 -- change a column constraint in place, so the table is copied.

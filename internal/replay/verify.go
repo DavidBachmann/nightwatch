@@ -11,14 +11,14 @@ import (
 	"strconv"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The renderer trusts a public file beyond its hash only after verify. A
 // public file passes only in the canonical form that the publisher writes,
 // and a public frame only when the converter, given the frame read back
-// into Watchman's view, writes the same frame again, byte for byte. So
+// into the detector's view, writes the same frame again, byte for byte. So
 // every value of the frame meets the converter's checks: the patterns,
 // the fixed sets and labels, the span of the times, the route list, and
 // every sentence that a template builds from the typed values. A field
@@ -51,7 +51,7 @@ func (p *public) verify(routes Routes) error {
 		return errors.New("index.json: the run has no time span")
 	}
 	// The capture's own times only widen the span of the public times, so
-	// they must lie near Watchman's.
+	// they must lie near the detector's.
 	if cf, ct := idx.CapturedFrom, idx.CapturedTo; cf.IsZero() != ct.IsZero() || ct.Before(cf) ||
 		!cf.IsZero() && (cf.Before(idx.StartedAt.Add(-lookBack)) || ct.After(idx.EndedAt.Add(lookBack))) {
 		return errors.New("index.json: the capture's times do not lie near the run")
@@ -84,7 +84,7 @@ func (p *public) verify(routes Routes) error {
 			if lc := e.live.Case; lc != nil && lc.CaseID != idx.CaseID {
 				return fmt.Errorf("%s: case.case_id: not the case of the replay", name)
 			}
-			var v watchman.LiveView
+			var v detector.LiveView
 			if err := into(&v, *e.live); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
@@ -100,7 +100,7 @@ func (p *public) verify(routes Routes) error {
 			if e.frame.CaseID != idx.CaseID {
 				return fmt.Errorf("%s: case_id: not the case of the replay", name)
 			}
-			var v watchman.CaseLive
+			var v detector.CaseLive
 			if err := into(&v, *e.frame); err != nil {
 				return fmt.Errorf("%s: %w", name, err)
 			}
@@ -251,16 +251,16 @@ func (p *public) entries() ([]publicEntry, error) {
 	return out, nil
 }
 
-// caseViewOf reads a public case view back into Watchman's case view, so
+// caseViewOf reads a public case view back into the detector's case view, so
 // that PublicCase can convert it again. The report and the operation have
 // other shapes there. The answer to a public delivery goes back into a
 // Notifier line of the timeline, at its time. A public delivery is an
 // email, so its line names the email route as the provider that accepted
 // it.
-func caseViewOf(c Case) (watchman.CaseView, error) {
+func caseViewOf(c Case) (detector.CaseView, error) {
 	r := c.Report
 	c.Report = nil
-	var v watchman.CaseView
+	var v detector.CaseView
 	if err := into(&v, c); err != nil {
 		return v, err
 	}
@@ -300,7 +300,7 @@ func caseViewOf(c Case) (watchman.CaseView, error) {
 		if d.Kind == string(cases.KindExport) {
 			line = "Case file export: " + result + "."
 		}
-		v.Timeline = append(v.Timeline, watchman.TimelineEntry{At: *d.At, Source: "Notifier", Text: line})
+		v.Timeline = append(v.Timeline, detector.TimelineEntry{At: *d.At, Source: "Notifier", Text: line})
 	}
 	return v, nil
 }

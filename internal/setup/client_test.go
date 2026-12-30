@@ -177,9 +177,9 @@ func TestPerMillion(t *testing.T) {
 }
 
 func TestTestPageClient(t *testing.T) {
-	w := &fakeWatchman{token: func() string { return "operator-token-for-tests" }}
+	w := &fakeDetector{token: func() string { return "operator-token-for-tests" }}
 	var slept []time.Duration
-	c := &TestPageClient{HTTP: clientFor(hostTransport{"watchman.test": w}), Base: "http://watchman.test/", Token: "operator-token-for-tests",
+	c := &TestPageClient{HTTP: clientFor(hostTransport{"detector.test": w}), Base: "http://detector.test/", Token: "operator-token-for-tests",
 		Sleep: func(_ context.Context, d time.Duration) error { slept = append(slept, d); return nil }}
 	tp, err := c.Send(context.Background())
 	if err != nil || tp.DeliveryID != 7 || tp.Status != "pending" {
@@ -201,21 +201,21 @@ func TestTestPageClient(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 		io.WriteString(w, `{"error":"not found"}`)
 	})
-	c = &TestPageClient{HTTP: clientFor(hostTransport{"watchman.test": noRoute}), Base: "http://watchman.test", Token: "t"}
+	c = &TestPageClient{HTTP: clientFor(hostTransport{"detector.test": noRoute}), Base: "http://detector.test", Token: "t"}
 	if _, err := c.Send(context.Background()); err == nil || !strings.Contains(err.Error(), "has no test page route yet") {
-		t.Errorf("Send to an old Watchman = %v", err)
+		t.Errorf("Send to an old detector = %v", err)
 	}
 	failed := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"delivery_id": 3, "status": "failed", "attempts": 10}`)
 	})
-	c = &TestPageClient{HTTP: clientFor(hostTransport{"watchman.test": failed}), Base: "http://watchman.test", Token: "t"}
+	c = &TestPageClient{HTTP: clientFor(hostTransport{"detector.test": failed}), Base: "http://detector.test", Token: "t"}
 	if _, err := c.Wait(context.Background(), 3, time.Minute); err == nil || !strings.Contains(err.Error(), "failed after 10 attempts") {
 		t.Errorf("Wait on a failed page = %v", err)
 	}
 	pending := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, `{"delivery_id": 3, "status": "pending", "attempts": 2}`)
 	})
-	c = &TestPageClient{HTTP: clientFor(hostTransport{"watchman.test": pending}), Base: "http://watchman.test", Token: "t",
+	c = &TestPageClient{HTTP: clientFor(hostTransport{"detector.test": pending}), Base: "http://detector.test", Token: "t",
 		Sleep: func(ctx context.Context, d time.Duration) error { <-ctx.Done(); return ctx.Err() }}
 	if _, err := c.Wait(context.Background(), 3, 30*time.Millisecond); err == nil || !strings.Contains(err.Error(), "no delivery receipt within 30ms") {
 		t.Errorf("Wait past the deadline = %v", err)

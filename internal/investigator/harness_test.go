@@ -34,12 +34,12 @@ import (
 const (
 	receiptToken  = "receipt-source-token-0123456789"
 	schedToken    = "scheduler-token-0123456789"
-	watchmanToken = "watchman-token-0123456789"
+	detectorToken = "detector-token-0123456789"
 	grantKey      = "grant-key-0123456789abcdef0123456789"
 	credentialRef = "cred-17"
 	integration   = "analytics-sync"
 	caseID        = "NW-42"
-	wakeKeyID     = "watchman-1"
+	wakeKeyID     = "detector-1"
 	expertModel   = "anthropic/claude-opus-5.5"
 	guardModel    = "anthropic/claude-haiku-5.5"
 
@@ -268,8 +268,8 @@ func startEvidence(t *testing.T, fixtures, scope, region string) string {
 			PublicKey: base64.StdEncoding.EncodeToString(schedulerKey.Public().(ed25519.PublicKey))},
 		GrantCallBudget:  20,
 		MaxGrantLifetime: evidence.Duration(time.Hour),
-		WatchmanTokenEnv: "WATCHMAN_TOKEN",
-		WatchmanToken:    watchmanToken,
+		DetectorTokenEnv: "DETECTOR_TOKEN",
+		DetectorToken:    detectorToken,
 		GrantKeyEnv:      "GRANT_KEY",
 		GrantKey:         grantKey,
 	}
@@ -371,7 +371,7 @@ func (e *env) seed(crawl int) {
 		WindowStart: e.minute, WindowEnd: e.minute.Add(time.Minute), RequestRefs: e.syncRefs,
 		CoverageThrough: e.minute.Add(time.Minute), SignedAt: e.minute.Add(time.Minute + time.Second),
 	})
-	e.postEvidence("/v1/advisories", watchmanToken, map[string]any{
+	e.postEvidence("/v1/advisories", detectorToken, map[string]any{
 		"advisory_ref": e.tag + "adv-1", "provider": e.tag + "provider", "product": e.tag + "product",
 		"integration_refs": []string{integration},
 		"window_start":     e.minute.Add(-time.Hour), "window_end": e.minute.Add(time.Hour),
@@ -381,7 +381,7 @@ func (e *env) seed(crawl int) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	id, err := ev.WithToken(watchmanToken).Signal(context.Background(), caseID, client.Signal{
+	id, err := ev.WithToken(detectorToken).Signal(context.Background(), caseID, client.Signal{
 		Code: "integration_read_surge", Service: "analytics", Environment: "demo",
 		IntegrationRef: integration, CredentialRef: credentialRef,
 		WindowStart: e.minute, WindowEnd: e.minute.Add(time.Minute),

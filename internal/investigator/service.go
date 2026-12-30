@@ -33,7 +33,7 @@ const (
 	// nonceFile in the state directory holds the accepted wake nonces.
 	nonceFile = "wake-nonces.jsonl"
 	// shutdownTimeout stays inside the 20 seconds a Sprite allows after
-	// TERM. A job cut off by shutdown ends without a response, and Watchman
+	// TERM. A job cut off by shutdown ends without a response, and the detector
 	// retries it.
 	shutdownTimeout = 15 * time.Second
 )
@@ -361,7 +361,7 @@ func (s *service) runJob(ctx context.Context, job Job) Result {
 	if s.provider == nil {
 		modelDetail = "model=none"
 	}
-	// Watchman's tracing parses the model ID from this exact format.
+	// The detector's tracing parses the model ID from this exact format.
 	j.addTrace(TraceEntry{Kind: TraceRecipe, Name: j.recipe.name, Status: "started",
 		Detail: "prompt_version=" + j.recipe.promptVersion + " " + modelDetail})
 

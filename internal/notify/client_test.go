@@ -34,7 +34,7 @@ var signingKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{1}, ed25519.SeedSize
 
 func newSigner(t *testing.T) *wakesig.Signer {
 	t.Helper()
-	s, err := wakesig.NewSigner("watchman-1", signingKey, wakesig.AudienceNotifier, clock.System{})
+	s, err := wakesig.NewSigner("detector-1", signingKey, wakesig.AudienceNotifier, clock.System{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func newSigner(t *testing.T) *wakesig.Signer {
 func TestDeliverAccepted(t *testing.T) {
 	// The notifier's verifier checks each request on the server.
 	verifier, err := wakesig.NewVerifier(wakesig.AudienceNotifier,
-		map[string]ed25519.PublicKey{"watchman-1": signingKey.Public().(ed25519.PublicKey)}, clock.System{})
+		map[string]ed25519.PublicKey{"detector-1": signingKey.Public().(ed25519.PublicKey)}, clock.System{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -257,7 +257,7 @@ func TestDeliverDropsUnsafeErrorCode(t *testing.T) {
 
 func TestExport(t *testing.T) {
 	verifier, err := wakesig.NewVerifier(wakesig.AudienceNotifier,
-		map[string]ed25519.PublicKey{"watchman-1": signingKey.Public().(ed25519.PublicKey)}, clock.System{})
+		map[string]ed25519.PublicKey{"detector-1": signingKey.Public().(ed25519.PublicKey)}, clock.System{})
 	if err != nil {
 		t.Fatal(err)
 	}

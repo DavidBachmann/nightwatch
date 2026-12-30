@@ -45,7 +45,7 @@ type clockReader interface {
 	Now() time.Time
 }
 
-// eventJSON is one access event in Watchman's event schema v1.
+// eventJSON is one access event in the detector's event schema v1.
 type eventJSON struct {
 	Schema         int       `json:"schema"`
 	Source         string    `json:"source"`
@@ -178,7 +178,7 @@ func newApp(cfg AppConfig, opts appOptions, clk clockReader, log *slog.Logger) *
 	}
 
 	client := &http.Client{Timeout: opts.PostTimeout}
-	if w := cfg.Watchman; w != nil {
+	if w := cfg.Detector; w != nil {
 		eventsURL := strings.TrimSuffix(w.URL, "/") + "/v1/events"
 		a.events = newEmitter("events", opts.Emitter, func(ctx context.Context, batch []eventJSON) error {
 			body := struct {

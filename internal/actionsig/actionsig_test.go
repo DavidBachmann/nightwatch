@@ -13,7 +13,7 @@ import (
 var (
 	now     = time.Date(2026, 12, 29, 14, 3, 0, 0, time.UTC)
 	private = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{7}, ed25519.SeedSize))
-	keys    = map[string]ed25519.PublicKey{"watchman-1": private.Public().(ed25519.PublicKey)}
+	keys    = map[string]ed25519.PublicKey{"detector-1": private.Public().(ed25519.PublicKey)}
 )
 
 func action() Action {
@@ -23,7 +23,7 @@ func action() Action {
 
 func sign(t *testing.T, a Action) Envelope {
 	t.Helper()
-	env, err := Sign("watchman-1", private, a)
+	env, err := Sign("detector-1", private, a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestEveryKind(t *testing.T) {
 	}
 
 	// An action of an unknown kind fails Open even with a good signature.
-	unknown := Envelope{KeyID: "watchman-1", Payload: rawURL.EncodeToString([]byte(`{"v":1,"kind":"restore_credential","app":"nightwatch-demo",` +
+	unknown := Envelope{KeyID: "detector-1", Payload: rawURL.EncodeToString([]byte(`{"v":1,"kind":"restore_credential","app":"nightwatch-demo",` +
 		`"credential_ref":"cred-17","case_id":"NW-42","approval_id":"ap-0123456789abcdef0123456789abcdef",` +
 		`"issued_at":"2026-12-29T14:03:00Z","expires_at":"2026-12-29T14:05:00Z"}`))}
 	unknown.Signature = rawURL.EncodeToString(ed25519.Sign(private, message(unknown.Payload)))
@@ -169,11 +169,11 @@ func TestAResetRefusesABadTarget(t *testing.T) {
 	for _, ref := range []string{"", "acct 0006", "acct-0006\n", strings.Repeat("a", 129)} {
 		a := action()
 		a.Kind, a.CredentialRef = KindResetAccount, ref
-		if _, err := Sign("watchman-1", private, a); !errors.Is(err, ErrMalformed) {
+		if _, err := Sign("detector-1", private, a); !errors.Is(err, ErrMalformed) {
 			t.Errorf("Sign of a reset of %q = %v, want ErrMalformed", ref, err)
 		}
 	}
-	bad := Envelope{KeyID: "watchman-1", Payload: rawURL.EncodeToString([]byte(`{"v":1,"kind":"reset_account","app":"nightwatch-demo",` +
+	bad := Envelope{KeyID: "detector-1", Payload: rawURL.EncodeToString([]byte(`{"v":1,"kind":"reset_account","app":"nightwatch-demo",` +
 		`"credential_ref":"acct 0006","case_id":"NW-42","approval_id":"ap-0123456789abcdef0123456789abcdef",` +
 		`"issued_at":"2026-12-29T14:03:00Z","expires_at":"2026-12-29T14:05:00Z"}`))}
 	bad.Signature = rawURL.EncodeToString(ed25519.Sign(private, message(bad.Payload)))
@@ -184,7 +184,7 @@ func TestAResetRefusesABadTarget(t *testing.T) {
 
 func TestOpenRefuses(t *testing.T) {
 	other := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{8}, ed25519.SeedSize))
-	forged, err := Sign("watchman-1", other, action())
+	forged, err := Sign("detector-1", other, action())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,10 +198,10 @@ func TestOpenRefuses(t *testing.T) {
 	long := action()
 	long.ExpiresAt = long.IssuedAt.Add(MaxLifetime + time.Second)
 	b, _ = json.Marshal(long)
-	longEnv := Envelope{KeyID: "watchman-1", Payload: rawURL.EncodeToString(b)}
+	longEnv := Envelope{KeyID: "detector-1", Payload: rawURL.EncodeToString(b)}
 	longEnv.Signature = rawURL.EncodeToString(ed25519.Sign(private, message(longEnv.Payload)))
 
-	extra := Envelope{KeyID: "watchman-1", Payload: rawURL.EncodeToString([]byte(`{"v":1,"kind":"revoke_credential","app":"nightwatch-demo",` +
+	extra := Envelope{KeyID: "detector-1", Payload: rawURL.EncodeToString([]byte(`{"v":1,"kind":"revoke_credential","app":"nightwatch-demo",` +
 		`"credential_ref":"cred-17","case_id":"NW-42","approval_id":"ap-0123456789abcdef0123456789abcdef",` +
 		`"issued_at":"2026-12-29T14:03:00Z","expires_at":"2026-12-29T14:05:00Z","restore":true}`))}
 	extra.Signature = rawURL.EncodeToString(ed25519.Sign(private, message(extra.Payload)))
@@ -217,14 +217,14 @@ func TestOpenRefuses(t *testing.T) {
 		want error
 	}{
 		{"wrong key", forged, now, ErrBadSignature},
-		{"unknown key ID", Envelope{KeyID: "watchman-2", Payload: good.Payload, Signature: good.Signature}, now, ErrUnknownKey},
+		{"unknown key ID", Envelope{KeyID: "detector-2", Payload: good.Payload, Signature: good.Signature}, now, ErrUnknownKey},
 		{"tampered target", tampered, now, ErrBadSignature},
 		{"wake signature", wake, now, ErrBadSignature},
 		{"expired", good, now.Add(2 * time.Minute), ErrExpired},
 		{"issued in the future", good, now.Add(-2 * time.Minute), ErrNotYetValid},
 		{"lifetime too long", longEnv, now, ErrMalformed},
 		{"unknown field", extra, now, ErrMalformed},
-		{"empty signature", Envelope{KeyID: "watchman-1", Payload: good.Payload}, now, ErrBadSignature},
+		{"empty signature", Envelope{KeyID: "detector-1", Payload: good.Payload}, now, ErrBadSignature},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -246,11 +246,11 @@ func TestSignRefusesABadAction(t *testing.T) {
 	} {
 		a := action()
 		change(&a)
-		if _, err := Sign("watchman-1", private, a); !errors.Is(err, ErrMalformed) {
+		if _, err := Sign("detector-1", private, a); !errors.Is(err, ErrMalformed) {
 			t.Errorf("%s: Sign = %v, want ErrMalformed", name, err)
 		}
 	}
-	if _, err := Sign("watchman 1", private, action()); err == nil {
+	if _, err := Sign("detector 1", private, action()); err == nil {
 		t.Error("Sign accepted a key ID with a space")
 	}
 }
@@ -262,7 +262,7 @@ func TestDecodeEnvelope(t *testing.T) {
 	if err != nil || got != env {
 		t.Fatalf("DecodeEnvelope = %+v, %v", got, err)
 	}
-	if _, err := DecodeEnvelope([]byte(`{"key_id":"watchman-1","payload":"x","signature":"y","extra":1}`)); !errors.Is(err, ErrMalformed) {
+	if _, err := DecodeEnvelope([]byte(`{"key_id":"detector-1","payload":"x","signature":"y","extra":1}`)); !errors.Is(err, ErrMalformed) {
 		t.Errorf("unknown field: %v", err)
 	}
 	if _, err := DecodeEnvelope([]byte(`{"payload":"` + strings.Repeat("a", MaxEnvelopeBytes) + `"}`)); !errors.Is(err, ErrMalformed) {

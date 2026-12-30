@@ -25,9 +25,9 @@ CI runs `go mod tidy -diff` and then `make check`. To see the whole system work 
 | Path | Owns |
 |---|---|
 | `cmd/nightwatch` | The single binary and its subcommands |
-| `internal/watchman` | The detector: intake, the loops, dispatch, the report re-check and the operator API |
+| `internal/detector` | The detector, which runs the rules of `detect`: intake, the loops, dispatch, the report re-check and the operator API |
 | `internal/ingest` | The event schema, request validation and collector authentication |
-| `internal/detect` | One-minute windows, fixed baselines, the two rules and their ATT&CK techniques |
+| `internal/detect` | The rules that the detector runs: one-minute windows, fixed baselines, the two rules and their ATT&CK techniques |
 | `internal/cases` | The detector's SQLite records: incidents, jobs, the delivery outbox and the audit log |
 | `internal/feed` | The live log stream of a paired Fly app: the NATS client, the collector, gaps and coverage |
 | `internal/tracing` | The OpenTelemetry spans of each recorded job attempt and their export over OTLP/HTTP |

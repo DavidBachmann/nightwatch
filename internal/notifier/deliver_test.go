@@ -21,8 +21,8 @@ func TestDeliverRejectsUnsignedAndBadlySignedRequests(t *testing.T) {
 	h := newHarness(t, slackOK)
 	body := pageBody(t, nil)
 	_, otherKey, _ := ed25519.GenerateKey(nil)
-	forger, _ := wakesig.NewSigner("watchman-1", otherKey, wakesig.AudienceNotifier, h.clock)
-	investigator, _ := wakesig.NewSigner("watchman-1", watchmanSK, wakesig.AudienceInvestigator, h.clock)
+	forger, _ := wakesig.NewSigner("detector-1", otherKey, wakesig.AudienceNotifier, h.clock)
+	investigator, _ := wakesig.NewSigner("detector-1", detectorSK, wakesig.AudienceInvestigator, h.clock)
 
 	tamperedBody := func() *http.Request {
 		req, _ := http.NewRequest(http.MethodPost, h.api.URL+routeDeliver, bytes.NewReader(pageBody(t, func(m map[string]any) { m["case_id"] = "NW-43" })))
@@ -37,7 +37,7 @@ func TestDeliverRejectsUnsignedAndBadlySignedRequests(t *testing.T) {
 		"wrong audience": func() (int, map[string]any) { return h.request(routeDeliver, body, "k", investigator) },
 		"changed body":   func() (int, map[string]any) { return h.do(tamperedBody()) },
 		"stale": func() (int, map[string]any) {
-			old, _ := wakesig.NewSigner("watchman-1", watchmanSK, wakesig.AudienceNotifier, fixedClock{start.Add(-10 * time.Minute)})
+			old, _ := wakesig.NewSigner("detector-1", detectorSK, wakesig.AudienceNotifier, fixedClock{start.Add(-10 * time.Minute)})
 			return h.request(routeDeliver, body, "k", old)
 		},
 	} {
@@ -346,7 +346,7 @@ func TestDeliverSameKeyWhileRunning(t *testing.T) {
 	}
 }
 
-func TestDeliverFinishesAfterWatchmanHangsUp(t *testing.T) {
+func TestDeliverFinishesAfterDetectorHangsUp(t *testing.T) {
 	entered := make(chan struct{})
 	release := make(chan struct{})
 	h := newHarness(t, func(n int, c gatewayCall, w http.ResponseWriter) {
@@ -517,9 +517,9 @@ func TestResendFailureMapping(t *testing.T) {
 	}
 }
 
-// Watchman's own client reaches the notifier, passes the signature check and
+// The detector's own client reaches the notifier, passes the signature check and
 // reads the receipt.
-func TestDeliverFromWatchmanClient(t *testing.T) {
+func TestDeliverFromDetectorClient(t *testing.T) {
 	h := newHarness(t, slackOK)
 	c, err := notify.NewClient(h.api.URL, "sprites-token", h.signer, 5*time.Second)
 	if err != nil {

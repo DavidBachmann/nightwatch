@@ -16,9 +16,9 @@
 //     its config answers and refuses an unsigned action, the evidence
 //     service refuses a call without a case grant, and a public host does
 //     not resolve.
-//   - watchman, on the Watchman Machine: the Sprites token wakes each Sprite
+//   - detector, on the detector Machine: the Sprites token wakes each Sprite
 //     through its URL but cannot run commands, each Sprite refuses a request
-//     signed for the other one, and the evidence service accepts Watchman's
+//     signed for the other one, and the evidence service accepts the detector's
 //     token.
 //   - org, on the operator's computer: every connector whose access admits a
 //     Nightwatch Sprite is one that Sprite's role uses, and it admits that

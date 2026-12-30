@@ -22,7 +22,7 @@ func TestFlyJSONParsing(t *testing.T) {
 		{"  null\n", nil},
 		{"[]", nil},
 		{`[{"Name": "b"}, {"Name": "a"}]`, []string{"a", "b"}},
-		{`[{"name": "watchman_data", "id": "vol_1"}, {"name": "watchman_data", "id": "vol_2"}]`, []string{"watchman_data"}},
+		{`[{"name": "detector_data", "id": "vol_1"}, {"name": "detector_data", "id": "vol_2"}]`, []string{"detector_data"}},
 		{`[{"Name": "", "name": "x"}]`, []string{"x"}},
 	} {
 		got, err := listNames([]byte(tt.out), "fly list")
@@ -111,7 +111,7 @@ func TestCLIKeepsSecretsOutOfArgvAndErrors(t *testing.T) {
 	// The stub saves its argv and stdin, echoes stdin to stderr and fails,
 	// as a fly that quotes a bad line would.
 	cli := stubFly(t, `echo "$@" > "`+dir+`/argv"; cat > "`+dir+`/stdin"; cat "`+dir+`/stdin" >&2; exit 1`)
-	err := cli.ImportSecrets(context.Background(), "acme-watchman", []byte(secret+"\n"))
+	err := cli.ImportSecrets(context.Background(), "acme-detector", []byte(secret+"\n"))
 	if err == nil {
 		t.Fatal("no error from a failing fly")
 	}
@@ -119,7 +119,7 @@ func TestCLIKeepsSecretsOutOfArgvAndErrors(t *testing.T) {
 		t.Errorf("the error quotes the secret: %v", err)
 	}
 	argv, _ := os.ReadFile(filepath.Join(dir, "argv"))
-	if strings.TrimSpace(string(argv)) != "secrets import --stage --app acme-watchman" {
+	if strings.TrimSpace(string(argv)) != "secrets import --stage --app acme-detector" {
 		t.Errorf("argv = %q", argv)
 	}
 	stdin, _ := os.ReadFile(filepath.Join(dir, "stdin"))
@@ -129,7 +129,7 @@ func TestCLIKeepsSecretsOutOfArgvAndErrors(t *testing.T) {
 
 	// A command without secrets shows the end of fly's standard error.
 	cli = stubFly(t, `echo "Error: Validation failed: Name has already been taken" >&2; exit 1`)
-	err = cli.CreateApp(context.Background(), "personal", "acme-watchman")
+	err = cli.CreateApp(context.Background(), "personal", "acme-detector")
 	var taken *NameTakenError
 	if !errors.As(err, &taken) || !strings.Contains(err.Error(), "-prefix") {
 		t.Errorf("CreateApp error = %v, want a NameTakenError", err)
@@ -163,9 +163,9 @@ func TestCLIArgs(t *testing.T) {
 	cli.SpritePush(ctx, "personal", "acme-notifier", "/tmp/nightwatch", "/home/sprite/nightwatch/releases/r/nightwatch")
 	cli.SpriteService(ctx, ServiceRequest{Org: "personal", Sprite: "acme-notifier", Name: "http", Port: 8080, Description: "Nightwatch notifier",
 		Argv: []string{"/home/sprite/nightwatch/current/nightwatch", "notifier"}})
-	cli.BuildImage(ctx, BuildRequest{Repo: "/r", App: "acme-watchman", Config: "/r/deploy/fly/watchman.toml", Dockerfile: "/r/Dockerfile", Label: "nightwatch-1", Version: "v1"})
-	cli.Deploy(ctx, DeployRequest{Repo: "/r", App: "acme-evidence", Config: "/r/deploy/fly/evidence.toml", Image: "registry.fly.io/acme-watchman:nightwatch-1"})
-	cli.SSH(ctx, "acme-watchman", "/usr/local/bin/nightwatch doctor -role watchman")
+	cli.BuildImage(ctx, BuildRequest{Repo: "/r", App: "acme-detector", Config: "/r/deploy/fly/detector.toml", Dockerfile: "/r/Dockerfile", Label: "nightwatch-1", Version: "v1"})
+	cli.Deploy(ctx, DeployRequest{Repo: "/r", App: "acme-evidence", Config: "/r/deploy/fly/evidence.toml", Image: "registry.fly.io/acme-detector:nightwatch-1"})
+	cli.SSH(ctx, "acme-detector", "/usr/local/bin/nightwatch doctor -role detector")
 	cli.IPs(ctx, "acme-demo")
 	got, _ := os.ReadFile(filepath.Join(dir, "argv"))
 	want := []string{
@@ -173,9 +173,9 @@ func TestCLIArgs(t *testing.T) {
 		"sprites file push --sprite acme-notifier --org personal --parents /tmp/nightwatch /home/sprite/nightwatch/releases/r/nightwatch",
 		"sprites services register --sprite acme-notifier --org personal http --port 8080 --restart always --description Nightwatch notifier -- /home/sprite/nightwatch/current/nightwatch notifier",
 		"sprites services restart --sprite acme-notifier --org personal --yes http",
-		"deploy /r --app acme-watchman --config /r/deploy/fly/watchman.toml --dockerfile /r/Dockerfile --remote-only --build-only --push --image-label nightwatch-1 --build-arg VERSION=v1 --yes",
-		"deploy /r --app acme-evidence --config /r/deploy/fly/evidence.toml --image registry.fly.io/acme-watchman:nightwatch-1 --ha=false --no-public-ips --flycast --yes",
-		"ssh console --app acme-watchman --command /usr/local/bin/nightwatch doctor -role watchman",
+		"deploy /r --app acme-detector --config /r/deploy/fly/detector.toml --dockerfile /r/Dockerfile --remote-only --build-only --push --image-label nightwatch-1 --build-arg VERSION=v1 --yes",
+		"deploy /r --app acme-evidence --config /r/deploy/fly/evidence.toml --image registry.fly.io/acme-detector:nightwatch-1 --ha=false --no-public-ips --flycast --yes",
+		"ssh console --app acme-detector --command /usr/local/bin/nightwatch doctor -role detector",
 		"ips list --app acme-demo --json",
 	}
 	if lines := strings.Split(strings.TrimSpace(string(got)), "\n"); !slices.Equal(lines, want) {

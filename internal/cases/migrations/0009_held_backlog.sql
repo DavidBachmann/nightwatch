@@ -1,5 +1,5 @@
 -- A page or a case file of a watch case carries the approval that was in
--- force when Watchman queued it: approved_route and approved_version. It
+-- force when the detector queued it: approved_route and approved_version. It
 -- names that approval to the notifier, and it goes out only while that
 -- approval is the watch's current, unrefused approval of its kind. So when
 -- an operator approves new recipients, older pages and case files stay

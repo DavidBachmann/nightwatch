@@ -16,7 +16,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
 )
 
-// The test page route of Watchman's operator API:
+// The test page route of the detector's operator API:
 //
 //	POST /v1/test-page        -> 202 {"delivery_id": 17, "status": "pending"}
 //	GET  /v1/test-page/{id}   -> 200 {"delivery_id": 17, "status": "accepted",
@@ -160,9 +160,9 @@ func (r *run) testEmail(ctx context.Context) error {
 	if err != nil || token == "" {
 		return fmt.Errorf("setup: read the operator token from %s: %v", r.tokenPath, err)
 	}
-	base, stop, err := r.deps.Fly.Proxy(ctx, r.n.watchman(), operatorPort)
+	base, stop, err := r.deps.Fly.Proxy(ctx, r.n.detector(), operatorPort)
 	if err != nil {
-		return fmt.Errorf("setup: open fly proxy to %s: %w", r.n.watchman(), err)
+		return fmt.Errorf("setup: open fly proxy to %s: %w", r.n.detector(), err)
 	}
 	defer stop()
 	c := &TestPageClient{HTTP: r.deps.HTTP, Base: base, Token: token, Sleep: r.deps.Sleep}

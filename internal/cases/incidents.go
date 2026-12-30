@@ -16,7 +16,7 @@ type State string
 
 const (
 	// StateDetected is the state of a watch case: detected, with no job. A
-	// baseline case that an older Watchman opened stays in it too.
+	// baseline case that an older detector opened stays in it too.
 	StateDetected      State = "detected"
 	StateTriaging      State = "triaging"
 	StateInvestigating State = "investigating"
@@ -88,7 +88,7 @@ func (i Incident) CaseID() string { return CaseID(i.ID) }
 // CaseID formats an incident number as a case ID.
 func CaseID(id int64) string { return fmt.Sprintf("NW-%d", id) }
 
-// response is what Watchman does when a signal of a given severity opens an
+// response is what the detector does when a signal of a given severity opens an
 // incident.
 func response(sev detect.Severity) (state State, step Step, page bool) {
 	if sev == detect.Critical {

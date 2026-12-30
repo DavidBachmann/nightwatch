@@ -656,7 +656,7 @@ func TestBreadthOfASurgingCredential(t *testing.T) {
 	}
 }
 
-// countedReads groups observations into counted windows, as Watchman's SQL
+// countedReads groups observations into counted windows, as the detector's SQL
 // counts would.
 func countedReads(obs []observe.Observation) [PriorDays + 1]CountedWindow {
 	var out [PriorDays + 1]CountedWindow

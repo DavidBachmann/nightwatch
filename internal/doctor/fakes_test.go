@@ -155,7 +155,7 @@ func (s fakeSprite) handler(t *testing.T) http.HandlerFunc {
 	if s.rejectCode == "" {
 		s.rejectCode = "invalid_idempotency_key"
 	}
-	verifier, err := wakesig.NewVerifier(s.audience, map[string]ed25519.PublicKey{"watchman-1": s.key}, s.clock)
+	verifier, err := wakesig.NewVerifier(s.audience, map[string]ed25519.PublicKey{"detector-1": s.key}, s.clock)
 	if err != nil {
 		t.Fatal(err)
 	}

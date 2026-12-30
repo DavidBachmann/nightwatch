@@ -228,7 +228,7 @@ type toolResult struct {
 }
 
 // facts decides what the tool results establish, with the rules that the
-// investigator and Watchman apply.
+// investigator and the detector apply.
 func (c conversation) facts() report.Facts {
 	s := c.signal
 	var items []report.EvidenceItem

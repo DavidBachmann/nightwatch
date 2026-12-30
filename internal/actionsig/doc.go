@@ -1,7 +1,7 @@
 // Package actionsig signs and checks the containment actions that a person
-// approves in Watchman.
+// approves in the detector.
 //
-// Watchman signs each approved action with its wake signing key, the same
+// The detector signs each approved action with its wake signing key, the same
 // Ed25519 key that signs its requests to the Sprites. The responder Sprite
 // forwards the signed action to the application's admin port, and the
 // application checks the signature with the public key alone. Neither the
@@ -17,7 +17,7 @@
 // reads the target of any kind on the state route. On the wire an action
 // travels as an Envelope:
 //
-//	{"key_id": "watchman-1", "payload": "<base64url of the action JSON>",
+//	{"key_id": "detector-1", "payload": "<base64url of the action JSON>",
 //	 "signature": "<base64url Ed25519 signature>"}
 //
 // The signature covers the payload text after a version line, with one
@@ -33,6 +33,6 @@
 // same approval ID.
 //
 // The package also holds the answers that the admin port gives and the
-// result that the responder returns to Watchman, so the three parts agree
+// result that the responder returns to the detector, so the three parts agree
 // on one format. It must never log or return a private key.
 package actionsig

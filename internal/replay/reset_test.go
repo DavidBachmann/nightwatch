@@ -12,10 +12,10 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/capture"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
-// The fixed texts of Watchman's card of an account reset.
+// The fixed texts of the detector's card of an account reset.
 const (
 	resetAffects  = "Every session of this account, and its password."
 	resetReversal = "The account owner sets a new password."
@@ -23,33 +23,33 @@ const (
 
 // resetCard makes the fixture's card a done reset of the account of the
 // fixture's session, with the effect e. The check step takes the state
-// that Watchman gives the effect.
-func resetCard(c *watchman.ContainmentView, e watchman.ContainmentEffect) {
+// that the detector gives the effect.
+func resetCard(c *detector.ContainmentView, e detector.ContainmentEffect) {
 	c.Action, c.ApproveText, c.Affects, c.Reversal = resetKind, resetText, resetAffects, resetReversal
 	c.OthersLabel = "Other sessions and keys"
 	c.State, c.Title, c.Result, c.Effect = "done", "Action accepted", "accepted", e
 	check := map[string]string{"verified": "done", "failed": "failed", "unverified": "pending", "pending": "active"}[e.State]
-	c.Steps = []watchman.ContainmentStep{{Name: "approved", State: "done", At: &fixtureTime}, {Name: "accepted", State: "done"},
+	c.Steps = []detector.ContainmentStep{{Name: "approved", State: "done", At: &fixtureTime}, {Name: "accepted", State: "done"},
 		{Name: "check", State: check}, {Name: "others", State: "done"}}
 }
 
 // resetCaseLive is a filled case frame whose card is a done reset with
 // the effect e.
-func resetCaseLive(t *testing.T, e watchman.ContainmentEffect) watchman.CaseLive {
+func resetCaseLive(t *testing.T, e detector.ContainmentEffect) detector.CaseLive {
 	t.Helper()
-	var v watchman.CaseLive
+	var v detector.CaseLive
 	newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
 	resetCard(v.Containment, e)
 	return v
 }
 
-// The card of a reset holds the fixed texts of Watchman's card for the
+// The card of a reset holds the fixed texts of the detector's card for the
 // kind, with the replay-local names: the action and its button, what it
 // affects, the other clients, the note and the reversal. Its status and
 // steps say what an operator approved and what the application accepted.
 // A frame read back converts again to the same frame.
 func TestTheResetCardSaysWhatTheOperatorCardSays(t *testing.T) {
-	v := resetCaseLive(t, watchman.ContainmentEffect{State: "verified", Refused: 3, SignInsRefused: 1, OthersOK: 275,
+	v := resetCaseLive(t, detector.ContainmentEffect{State: "verified", Refused: 3, SignInsRefused: 1, OthersOK: 275,
 		Since: &fixtureTime, At: &fixtureTime})
 	cl, err := PublicCaseLive(v, fixtureScope)
 	if err != nil {
@@ -86,7 +86,7 @@ func TestTheResetCardSaysWhatTheOperatorCardSays(t *testing.T) {
 	}
 	local := fixtureScope
 	local.local = true
-	var back watchman.CaseLive
+	var back detector.CaseLive
 	if err := into(&back, cl); err != nil {
 		t.Fatal(err)
 	}
@@ -106,29 +106,29 @@ func TestTheResetCardSaysWhatTheOperatorCardSays(t *testing.T) {
 
 // The effect of a reset names the requests with the account's sessions
 // and its sign-ins apart: the refused count less the sign-ins, and the
-// sign-ins. A zero part is left out. The check step has Watchman's words
+// sign-ins. A zero part is left out. The check step has the detector's words
 // for the account.
 func TestTheResetEffectWords(t *testing.T) {
 	for _, tt := range []struct {
 		name         string
-		effect       watchman.ContainmentEffect
+		effect       detector.ContainmentEffect
 		text, label  string
 		checkingText string
 	}{
-		{"requests and a sign-in refused", watchman.ContainmentEffect{State: "verified", Refused: 3, SignInsRefused: 1},
+		{"requests and a sign-in refused", detector.ContainmentEffect{State: "verified", Refused: 3, SignInsRefused: 1},
 			"Effect verified: 2 requests with this account's sessions and 1 sign-in with the old password got refused since the application " +
 				"reset it, and none succeeded.", "This account refused", ""},
-		{"requests refused", watchman.ContainmentEffect{State: "verified", Refused: 2},
+		{"requests refused", detector.ContainmentEffect{State: "verified", Refused: 2},
 			"Effect verified: 2 requests with this account's sessions got refused since the application reset it, and none succeeded.",
 			"This account refused", ""},
-		{"a sign-in refused", watchman.ContainmentEffect{State: "verified", Refused: 1, SignInsRefused: 1},
+		{"a sign-in refused", detector.ContainmentEffect{State: "verified", Refused: 1, SignInsRefused: 1},
 			"Effect verified: 1 sign-in with the old password got refused since the application reset it, and none succeeded.",
 			"This account refused", ""},
-		{"a request and a sign-in succeeded", watchman.ContainmentEffect{State: "failed", Refused: 1, SucceededAfter: 2, SignInsSucceeded: 1},
+		{"a request and a sign-in succeeded", detector.ContainmentEffect{State: "failed", Refused: 1, SucceededAfter: 2, SignInsSucceeded: 1},
 			"Effect failed: 1 request with this account's sessions and 1 sign-in to this account still succeeded.", "This account still works", ""},
-		{"nothing came", watchman.ContainmentEffect{State: "unverified"},
+		{"nothing came", detector.ContainmentEffect{State: "unverified"},
 			"Effect unverified: no request or sign-in of this account since the application reset it.", "Not verified yet", ""},
-		{"in the grace", watchman.ContainmentEffect{State: "pending"}, "The detector counts the effect once the grace is over.",
+		{"in the grace", detector.ContainmentEffect{State: "pending"}, "The detector counts the effect once the grace is over.",
 			"The detector counts", "The detector counts the requests and sign-ins of this account."},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -155,18 +155,18 @@ func TestSignInCountsNeedAReset(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		action string
-		effect watchman.ContainmentEffect
+		effect detector.ContainmentEffect
 		field  string
 	}{
-		{"a sign-in of a session action", "invalidate_session", watchman.ContainmentEffect{State: "verified", Refused: 2, SignInsRefused: 1},
+		{"a sign-in of a session action", "invalidate_session", detector.ContainmentEffect{State: "verified", Refused: 2, SignInsRefused: 1},
 			"containment.effect.sign_ins_refused"},
-		{"a sign-in of a revoke", "revoke_credential", watchman.ContainmentEffect{State: "failed", SucceededAfter: 2, SignInsSucceeded: 1},
+		{"a sign-in of a revoke", "revoke_credential", detector.ContainmentEffect{State: "failed", SucceededAfter: 2, SignInsSucceeded: 1},
 			"containment.effect.sign_ins_refused"},
-		{"more refused sign-ins than refusals", resetKind, watchman.ContainmentEffect{State: "verified", Refused: 1, SignInsRefused: 2},
+		{"more refused sign-ins than refusals", resetKind, detector.ContainmentEffect{State: "verified", Refused: 1, SignInsRefused: 2},
 			"containment.effect.sign_ins_refused"},
 		{"more sign-ins that succeeded than successes", resetKind,
-			watchman.ContainmentEffect{State: "failed", SucceededAfter: 1, SignInsSucceeded: 2}, "containment.effect.sign_ins_succeeded"},
-		{"a negative count", resetKind, watchman.ContainmentEffect{State: "verified", Refused: 1, SignInsRefused: -1},
+			detector.ContainmentEffect{State: "failed", SucceededAfter: 1, SignInsSucceeded: 2}, "containment.effect.sign_ins_succeeded"},
+		{"a negative count", resetKind, detector.ContainmentEffect{State: "verified", Refused: 1, SignInsRefused: -1},
 			"containment.effect.sign_ins_refused"},
 	} {
 		v := resetCaseLive(t, tt.effect)
@@ -180,7 +180,7 @@ func TestSignInCountsNeedAReset(t *testing.T) {
 
 // When the card offers the reset, the recommendation of a sign-in report
 // names the reset, on the live view, the case page and the case view, as
-// Watchman does. With a card that ends one session, or no card, it names
+// the detector does. With a card that ends one session, or no card, it names
 // ending the session.
 func TestTheRecommendationFollowsTheCard(t *testing.T) {
 	const session = "End the session, then reset the account's password."
@@ -195,19 +195,19 @@ func TestTheRecommendationFollowsTheCard(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			fx := newFixture(t, "zq", 1)
-			var l watchman.LiveView
-			var cl watchman.CaseLive
-			var cv watchman.CaseView
+			var l detector.LiveView
+			var cl detector.CaseLive
+			var cv detector.CaseView
 			for _, v := range []any{&l, &cl, &cv} {
 				fx.fill(reflect.ValueOf(v).Elem(), "")
 			}
-			cards := []**watchman.ContainmentView{&l.Case.Containment, &cl.Containment, &cv.Containment}
+			cards := []**detector.ContainmentView{&l.Case.Containment, &cl.Containment, &cv.Containment}
 			for _, c := range cards {
 				switch tt.action {
 				case "":
 					*c = nil
 				case resetKind:
-					resetCard(*c, watchman.ContainmentEffect{State: "verified", Refused: 1})
+					resetCard(*c, detector.ContainmentEffect{State: "verified", Refused: 1})
 				default:
 					(*c).Action = tt.action
 				}
@@ -237,10 +237,10 @@ func TestTheRecommendationFollowsTheCard(t *testing.T) {
 
 // publicReset publishes a capture of the fixture views whose card is a
 // done reset with the effect e, and returns the public directory.
-func publicReset(t *testing.T, e watchman.ContainmentEffect) string {
+func publicReset(t *testing.T, e detector.ContainmentEffect) string {
 	t.Helper()
 	live, caseLive, view := fixtureViews(t, newFixture(t, "zq", 1))
-	edit := func(b []byte, card func(any) **watchman.ContainmentView, v any) []byte {
+	edit := func(b []byte, card func(any) **detector.ContainmentView, v any) []byte {
 		if err := json.Unmarshal(b, v); err != nil {
 			t.Fatal(err)
 		}
@@ -251,9 +251,9 @@ func publicReset(t *testing.T, e watchman.ContainmentEffect) string {
 		}
 		return out
 	}
-	live = edit(live, func(v any) **watchman.ContainmentView { return &v.(*watchman.LiveView).Case.Containment }, &watchman.LiveView{})
-	caseLive = edit(caseLive, func(v any) **watchman.ContainmentView { return &v.(*watchman.CaseLive).Containment }, &watchman.CaseLive{})
-	view = edit(view, func(v any) **watchman.ContainmentView { return &v.(*watchman.CaseView).Containment }, &watchman.CaseView{})
+	live = edit(live, func(v any) **detector.ContainmentView { return &v.(*detector.LiveView).Case.Containment }, &detector.LiveView{})
+	caseLive = edit(caseLive, func(v any) **detector.ContainmentView { return &v.(*detector.CaseLive).Containment }, &detector.CaseLive{})
+	view = edit(view, func(v any) **detector.ContainmentView { return &v.(*detector.CaseView).Containment }, &detector.CaseView{})
 	c := newTestCapture(t, capture.Format)
 	c.save("frames", "/live.json", 200, live, "")
 	c.save("views", "/v1/incidents/NW-42", 200, view, "case")
@@ -270,7 +270,7 @@ func publicReset(t *testing.T, e watchman.ContainmentEffect) string {
 // a sign-in count that the text does not tell, a text that the counts do
 // not tell, and more sign-ins than refusals each stop the render.
 func TestRenderSiteChecksTheResetEffect(t *testing.T) {
-	e := watchman.ContainmentEffect{State: "verified", Refused: 3, SignInsRefused: 1, Since: &fixtureTime, At: &fixtureTime}
+	e := detector.ContainmentEffect{State: "verified", Refused: 3, SignInsRefused: 1, Since: &fixtureTime, At: &fixtureTime}
 	pub := publicReset(t, e)
 	if _, err := RenderSite(pub, filepath.Join(t.TempDir(), "site"), SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes}); err != nil {
 		t.Fatalf("render of a reset = %v", err)
@@ -313,7 +313,7 @@ func resetRun(effects ...ContainmentEffect) (moments []moment, start, end time.T
 }
 
 // Activity tells a reset of an account: the approval in the operator's
-// words and in the visitor's, the application's answer, and Watchman's
+// words and in the visitor's, the application's answer, and the detector's
 // count, with the requests with the account's sessions and its sign-ins
 // apart. Each later refused sign-in gets a line of its own, and later
 // requests get the lines of a session, within the same cap. A verified
@@ -385,7 +385,7 @@ func TestActivityTellsAReset(t *testing.T) {
 			}
 			var effects []string
 			for _, e := range slices.Backward(entries) {
-				if e.Source == sourceWatchman && (strings.Contains(e.Text, "Account 6") || strings.Contains(e.Text, "sign-in")) &&
+				if e.Source == sourceDetector && (strings.Contains(e.Text, "Account 6") || strings.Contains(e.Text, "sign-in")) &&
 					!strings.HasPrefix(e.Text, "An operator approved") && !strings.HasPrefix(e.Text, "The detector opened") {
 					effects = append(effects, e.Tone+" "+e.Text)
 				}
@@ -446,7 +446,7 @@ func TestActivityTellsAReset(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.ContainsFunc(entries, func(e watchman.DemoEntry) bool { return e.Text == want }) {
+		if !slices.ContainsFunc(entries, func(e detector.DemoEntry) bool { return e.Text == want }) {
 			t.Errorf("%s: entries lack %q", result, want)
 		}
 	}

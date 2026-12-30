@@ -230,7 +230,7 @@ func TestDefaultTransportUsesNoProxy(t *testing.T) {
 }
 
 // SessionSource escapes the service and the environment into the query,
-// sends Watchman's token and decodes the health. An error status keeps
+// sends the detector's token and decodes the health. An error status keeps
 // only the service's error code.
 func TestSessionSourceAsksWithTheQuery(t *testing.T) {
 	var query, auth string
@@ -243,11 +243,11 @@ func TestSessionSourceAsksWithTheQuery(t *testing.T) {
 		io.WriteString(w, `{"service":"nw demo","environment":"prod&x","bound":true,"source":"demo-app","delivery":"current",
 			"delivered_through":"2026-12-29T20:00:00Z","requests":3,"requests_with_record_refs":2,"checked_at":"2026-12-29T20:00:30Z"}`)
 	})
-	got, err := newClient(t, srv.URL).WithToken("watchman-token").SessionSource(context.Background(), "nw demo", "prod&x")
+	got, err := newClient(t, srv.URL).WithToken("detector-token").SessionSource(context.Background(), "nw demo", "prod&x")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if query != "environment=prod%26x&service=nw+demo" || auth != "Bearer watchman-token" {
+	if query != "environment=prod%26x&service=nw+demo" || auth != "Bearer detector-token" {
 		t.Errorf("query %q, auth %q", query, auth)
 	}
 	if !got.Bound || got.Source != "demo-app" || got.Delivery != "current" || got.DeliveredThrough == nil || got.Requests != 3 ||
@@ -278,11 +278,11 @@ func TestSignalPostsAndReturnsEvidenceID(t *testing.T) {
 	sig := Signal{Code: "integration_read_surge", Service: "analytics", Environment: "demo",
 		IntegrationRef: "analytics-sync", CredentialRef: "cred-17", WindowStart: start, WindowEnd: start.Add(time.Minute),
 		ObservedRequests: 859, ExpectedRequests: 12, RegionsObserved: 4, RegionsExpected: 1}
-	id, err := newClient(t, srv.URL).WithToken("watchman-token").Signal(context.Background(), "NW-42", sig)
+	id, err := newClient(t, srv.URL).WithToken("detector-token").Signal(context.Background(), "NW-42", sig)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if id != "E1" || path != "/v1/cases/NW-42/signals" || auth != "Bearer watchman-token" || got != sig {
+	if id != "E1" || path != "/v1/cases/NW-42/signals" || auth != "Bearer detector-token" || got != sig {
 		t.Errorf("id %s, path %s, auth %s, body %+v", id, path, auth, got)
 	}
 }
@@ -311,7 +311,7 @@ func TestEvidenceListsRows(t *testing.T) {
 			{"case_id":"NW-42","evidence_id":"E1","kind":"signal","status":"ok","gaps":[],"strict":{},"operator":{"signal":{}}},
 			{"case_id":"NW-42","evidence_id":"E2","kind":"tool","tool":"match_jobs","status":"ok","gaps":[],"strict":{"matched_requests":12},"operator":{"jobs":[]}}]}`)
 	})
-	rows, err := newClient(t, srv.URL).WithToken("watchman-token").Evidence(context.Background(), "NW-42")
+	rows, err := newClient(t, srv.URL).WithToken("detector-token").Evidence(context.Background(), "NW-42")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -351,7 +351,7 @@ func TestEvidenceReadsTheOrigin(t *testing.T) {
 			{"case_id":"NW-42","evidence_id":"E2","kind":"tool","tool":"get_deployment","status":"ok","gaps":[],
 			 "origin":{"turn":0,"initiator":"fallback","need":"required","prompt":"expert.v5"},"strict":{},"operator":{}}]}`)
 	})
-	rows, err := newClient(t, srv.URL).WithToken("watchman-token").Evidence(context.Background(), "NW-42")
+	rows, err := newClient(t, srv.URL).WithToken("detector-token").Evidence(context.Background(), "NW-42")
 	if err != nil {
 		t.Fatal(err)
 	}

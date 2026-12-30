@@ -336,9 +336,9 @@ func TestExportFailureMapping(t *testing.T) {
 	}
 }
 
-// Watchman's own client reaches the notifier, passes the signature check and
+// The detector's own client reaches the notifier, passes the signature check and
 // reads the receipt.
-func TestExportFromWatchmanClient(t *testing.T) {
+func TestExportFromDetectorClient(t *testing.T) {
 	h := newHarness(t, resendOK)
 	c, err := notify.NewClient(h.api.URL, "sprites-token", h.signer, 5*time.Second)
 	if err != nil {

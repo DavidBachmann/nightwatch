@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 // The last step of the live view says that the case stays open for
@@ -79,7 +79,7 @@ func TestTheInvestigatorStartsInOneWord(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		inv := c.investigation("investigation", &watchman.Investigation{State: "dispatched", Question: signInQuestion,
+		inv := c.investigation("investigation", &detector.Investigation{State: "dispatched", Question: signInQuestion,
 			Runner: runners[0], Source: "", Pending: "-", PendingIcon: tt.icon})
 		if inv.StatusLabel != "Starting" || inv.RunnerText != tt.runner || inv.Pending != tt.pending {
 			t.Errorf("%s: status %q, runner %q, pending %q", tt.icon, inv.StatusLabel, inv.RunnerText, inv.Pending)

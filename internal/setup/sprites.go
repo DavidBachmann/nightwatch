@@ -83,7 +83,7 @@ func (s Sprite) Private() bool {
 	return true
 }
 
-// TokenRequest mints a scoped token for Watchman.
+// TokenRequest mints a scoped token for the detector.
 type TokenRequest struct {
 	Description string              `json:"description"`
 	TTL         int                 `json:"ttl"`

@@ -27,7 +27,7 @@ type Config struct {
 	Credentials    []Credential    `json:"credentials"`
 	ReceiptSources []ReceiptSource `json:"receipt_sources"`
 	// Scheduler is the job source: the scheduler that signs job receipts.
-	// Without it, no job history is connected. match_jobs and Watchman's
+	// Without it, no job history is connected. match_jobs and the detector's
 	// request check then answer job_source_not_connected, and the
 	// scheduler routes refuse every post.
 	Scheduler Scheduler `json:"scheduler"`
@@ -53,9 +53,9 @@ type Config struct {
 	// expires.
 	MaxGrantLifetime Duration `json:"max_grant_lifetime"`
 
-	WatchmanTokenEnv string `json:"watchman_token_env"`
+	DetectorTokenEnv string `json:"detector_token_env"`
 	GrantKeyEnv      string `json:"grant_key_env"`
-	WatchmanToken    string `json:"-"`
+	DetectorToken    string `json:"-"`
 	// GrantKey is the HMAC key for case grants, used as raw bytes.
 	GrantKey string `json:"-"`
 }
@@ -194,7 +194,7 @@ func parseConfig(data []byte, getenv func(string) string) (Config, error) {
 	cfg.Gateway.Token = read(cfg.Gateway.TokenEnv)
 	cfg.Changes.Token = read(cfg.Changes.TokenEnv)
 	cfg.Changes.PublicKey = read(cfg.Changes.PublicKeyEnv)
-	cfg.WatchmanToken = read(cfg.WatchmanTokenEnv)
+	cfg.DetectorToken = read(cfg.DetectorTokenEnv)
 	cfg.GrantKey = read(cfg.GrantKeyEnv)
 
 	if err := cfg.validate(); err != nil {
@@ -301,7 +301,7 @@ func (c Config) validate() error {
 	if c.Scheduler.configured() {
 		checkToken("scheduler.token_env", c.Scheduler.TokenEnv, c.Scheduler.Token, "the scheduler")
 	}
-	checkToken("watchman_token_env", c.WatchmanTokenEnv, c.WatchmanToken, "the detector")
+	checkToken("detector_token_env", c.DetectorTokenEnv, c.DetectorToken, "the detector")
 	if c.Gateway.configured() {
 		checkToken("gateway.token_env", c.Gateway.TokenEnv, c.Gateway.Token, "the gateway")
 		if c.Installation == "" {

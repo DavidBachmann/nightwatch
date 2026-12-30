@@ -5,7 +5,7 @@
   "provider_timeout": "20s",
   "state_dir": "/home/sprite/nightwatch/state",
   "wake_signing": {
-    "key_id": "watchman-1",
+    "key_id": "detector-1",
     "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="
   },
   "resend": {

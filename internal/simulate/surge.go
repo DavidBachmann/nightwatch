@@ -13,7 +13,7 @@ import (
 )
 
 // The surge scenarios beside the attack and the control. Each is the
-// attack's traffic with one fact changed, so Watchman's rules decide each
+// attack's traffic with one fact changed, so the detector's rules decide each
 // one as they decide the attack, unless the changed fact is one they read.
 const (
 	// RecentDeployment: a release of the case service went out inside the
@@ -45,7 +45,7 @@ type surgeVariant struct {
 	// start of the signal minute. Zero means that the coverage reaches the
 	// time of sending.
 	coverageThrough time.Duration
-	// assessment is the outcome under Watchman's rules. Every variant pages
+	// assessment is the outcome under the detector's rules. Every variant pages
 	// with the checked finding.
 	assessment report.Assessment
 	// choices are the optional calls that the scripted model makes under
@@ -159,14 +159,14 @@ type deploymentArgs struct {
 }
 
 // fillCalls counts the investigator's evidence calls from the case's
-// evidence rows, as Watchman reads them: every row with an origin, the
+// evidence rows, as the detector reads them: every row with an origin, the
 // optional ones by tool, and the calls of the fallback report.
 func (r *RunResult) fillCalls(ctx context.Context, st *stack) error {
 	ev, err := client.New(client.Config{BaseURL: st.evidenceURL})
 	if err != nil {
 		return err
 	}
-	rows, err := ev.WithToken(st.secrets.evidenceWatchman).Evidence(ctx, r.CaseID)
+	rows, err := ev.WithToken(st.secrets.evidenceDetector).Evidence(ctx, r.CaseID)
 	if err != nil {
 		return fmt.Errorf("read the evidence rows: %w", err)
 	}

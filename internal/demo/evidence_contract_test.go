@@ -23,7 +23,7 @@ import (
 
 const (
 	contractSchedulerToken = "contract-scheduler-token"
-	contractWatchmanToken  = "contract-watchman-token"
+	contractDetectorToken  = "contract-detector-token"
 	contractGrantKey       = "contract-grant-key-of-at-least-32-bytes"
 )
 
@@ -35,7 +35,7 @@ func startEvidence(t *testing.T) string {
 	for name, value := range map[string]string{
 		"NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN":  evidenceToken,
 		"NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN": contractSchedulerToken,
-		"NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN":  contractWatchmanToken,
+		"NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN":  contractDetectorToken,
 		"NIGHTWATCH_SCHEDULER_PUBLIC_KEY":     base64.StdEncoding.EncodeToString(pub),
 		"NIGHTWATCH_GRANT_KEY":                contractGrantKey,
 	} {
@@ -60,7 +60,7 @@ func startEvidence(t *testing.T) string {
 		"receipt_sources": [{"name": "demo-app", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN",
 			"sessions": {"service": "analytics", "environment": "demo"}}],
 		"scheduler": {"token_env": "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN", "public_key_env": "NIGHTWATCH_SCHEDULER_PUBLIC_KEY"},
-		"watchman_token_env": "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"}`,
+		"detector_token_env": "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"}`,
 		addr, filepath.Join(dir, "evidence.db"), fixtures)
 	if err := os.WriteFile(path, []byte(cfgJSON), 0o600); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestAgainstTheRealEvidenceService(t *testing.T) {
 	minute := time.Now().UTC().Truncate(time.Minute)
 
 	c := &collector{t: t, serverNow: time.Now}
-	a := newApp(testAppConfig(c.watchman().URL, evURL), testAppOptions(), clock.System{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	a := newApp(testAppConfig(c.detector().URL, evURL), testAppOptions(), clock.System{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	base, stop := startApp(t, a)
 
 	// An approved backfill of 10 pages with 2 retries, from one shard.
@@ -141,7 +141,7 @@ func TestAgainstTheRealEvidenceService(t *testing.T) {
 		t.Fatalf("dropped %d receipts and %d events; the real decoders rejected a batch", a.receipts.Dropped(), a.events.Dropped())
 	}
 	if e, _ := c.counts(); e != 16 {
-		t.Errorf("Watchman stand-in got %d events, want 16", e)
+		t.Errorf("the detector stand-in got %d events, want 16", e)
 	}
 
 	// Ask the evidence service through its tool API, as the investigator.
@@ -153,7 +153,7 @@ func TestAgainstTheRealEvidenceService(t *testing.T) {
 		"window_start": minute, "window_end": minute.Add(time.Minute),
 		"observed_requests": 15, "expected_requests": 12, "regions_observed": 1, "regions_expected": 1,
 	}
-	if err := postJSON(ctx, http.DefaultClient, evURL+"/v1/cases/"+caseID+"/signals", contractWatchmanToken, signal, nil); err != nil {
+	if err := postJSON(ctx, http.DefaultClient, evURL+"/v1/cases/"+caseID+"/signals", contractDetectorToken, signal, nil); err != nil {
 		t.Fatalf("signal: %v", err)
 	}
 	token, err := grant.Mint([]byte(contractGrantKey), grant.Claims{

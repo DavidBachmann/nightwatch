@@ -40,7 +40,7 @@ type Options struct {
 	// CaseLinkBase is the private case page URL without the case ID.
 	CaseLinkBase string
 	// TriageDeadline is how long the first page of a critical case waits
-	// for Watchman's check of the investigator's answer. Zero sends the
+	// for the detector's check of the investigator's answer. Zero sends the
 	// page at once.
 	TriageDeadline time.Duration
 	// RulesOnly means the fixed rule decides a page under the triage hold,
@@ -237,11 +237,12 @@ const (
 	AuditHistoryImported      = "history.imported"
 )
 
-// actorWatchman is the audit actor for everything Watchman does on its own.
-const actorWatchman = "watchman"
+// actorDetector is the audit actor for everything the detector does on its own.
+// Pages show an actor as it is stored, so it is the label "Detector".
+const actorDetector = "Detector"
 
 func appendAudit(ctx context.Context, db execer, at time.Time, action, target, result string) error {
-	return appendAuditAs(ctx, db, at, actorWatchman, action, target, result)
+	return appendAuditAs(ctx, db, at, actorDetector, action, target, result)
 }
 
 func appendAuditAs(ctx context.Context, db execer, at time.Time, actor, action, target, result string) error {
@@ -254,7 +255,7 @@ func appendAuditAs(ctx context.Context, db execer, at time.Time, actor, action, 
 	return nil
 }
 
-// Health is the store's view of Watchman's liveness. A zero time means none.
+// Health is the store's view of the detector's liveness. A zero time means none.
 type Health struct {
 	LastEventAt             time.Time
 	OldestPendingDeliveryAt time.Time
@@ -278,7 +279,7 @@ func (s *Store) Health(ctx context.Context) (Health, error) {
 	)
 	// A test page is no case, a disconnect cancelled a held delivery on
 	// purpose, and a triage drop ended a page that was never needed, so no
-	// such failure must mark Watchman unhealthy for good. A page under the
+	// such failure must mark the detector unhealthy for good. A page under the
 	// triage hold counts as pending: it has not gone out.
 	err := s.db.QueryRowContext(ctx, `
 		SELECT

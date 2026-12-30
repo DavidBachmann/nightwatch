@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The sign-in story of a public frame: the sessions that started in the
@@ -20,24 +20,24 @@ import (
 const countWords = `([0-9]{1,3}(?:,[0-9]{3}){0,5})`
 
 var (
-	// earlierPattern matches Watchman's count of a session's earlier
+	// earlierPattern matches the detector's count of a session's earlier
 	// sessions, such as "2 earlier sessions".
 	earlierPattern = regexp.MustCompile(`^` + countWords + ` earlier sessions?$`)
-	// usePattern matches the head of Watchman's list of the operations
+	// usePattern matches the head of the detector's list of the operations
 	// that a session used: a name, the records of a new operation, and
 	// the separator to the next name. A name that the pattern splits
 	// wrongly only becomes the fixed word for an unlisted operation.
 	usePattern = regexp.MustCompile(`^(.+?)(?: \(new for the account, (no records|no rows|` + countWords + ` distinct records?|` +
 		countWords + ` rows?, distinct count unknown)\))?(, | and |$)`)
 	recordsPattern = regexp.MustCompile(`^` + countWords + ` (distinct records?|rows?, distinct count unknown)$`)
-	// gotPattern matches the head of one part of Watchman's list of what a
+	// gotPattern matches the head of one part of the detector's list of what a
 	// session got through the operations that were new for its account:
 	// the count, and " from " before the name of the operation.
 	gotPattern = regexp.MustCompile(`^(no records|no rows|` + countWords + ` distinct records?|` + countWords +
 		` rows?, distinct count unknown) from `)
 )
 
-// The words that end Watchman's list of the operations that were new for
+// The words that end the detector's list of the operations that were new for
 // an account, and that lead its list of the other operations.
 const (
 	neverUsedOne  = ", an operation its account had never used."
@@ -45,7 +45,7 @@ const (
 	alsoUsed      = " It also used "
 )
 
-// The fixed words of the sign-in story, as Watchman writes them.
+// The fixed words of the sign-in story, as the detector writes them.
 const (
 	sessionsByText  = "Chosen by the investigator on Fly Sprite"
 	sessionsViaText = "Its model calls go through a Sprites connector."
@@ -120,8 +120,8 @@ func (c *conv) accountRef(f, v string) string {
 	return localName(c.refs.accounts, "Account", v)
 }
 
-// earlier reads and rewrites Watchman's count of earlier sessions. Empty
-// stays empty: Watchman leaves it so when the session's row did not parse.
+// earlier reads and rewrites the detector's count of earlier sessions. Empty
+// stays empty: the detector leaves it so when the session's row did not parse.
 func (c *conv) earlier(f, v string) (string, int) {
 	if v == "" {
 		return "", 0
@@ -139,7 +139,7 @@ func (c *conv) earlier(f, v string) (string, int) {
 }
 
 // records rewrites what an app returned through a new operation from its
-// count, in the case that Watchman wrote it, as the records beat of the
+// count, in the case that the detector wrote it, as the records beat of the
 // tree.
 func (c *conv) records(f, v string) string {
 	if w, ok := recordWords(v); ok {
@@ -172,7 +172,7 @@ func recordWords(v string) (string, bool) {
 	return "", false
 }
 
-// useText rebuilds what a followed session did. Watchman writes "got 847
+// useText rebuilds what a followed session did. The detector writes "got 847
 // distinct records from A, an operation its account had never used. It
 // also used B.", "used A and B." or "made no request."; an older capture
 // holds "used A, B (new for the account, 847 distinct records) and C.".
@@ -306,7 +306,7 @@ func andWords(words []string) string {
 // sessions converts the choice of a sign-in investigation. batches are
 // the converted batches of the same investigation, whose headings the
 // follow-up steps share.
-func (c *conv) sessions(f string, v *watchman.InvestigationSessions, batches []Batch) *Sessions {
+func (c *conv) sessions(f string, v *detector.InvestigationSessions, batches []Batch) *Sessions {
 	if v == nil {
 		return nil
 	}
@@ -381,7 +381,7 @@ func followHeading(st FollowUp, batches []Batch) string {
 	return batchHeading(b)
 }
 
-// markLabel describes one mark in words, as Watchman does, with the
+// markLabel describes one mark in words, as the detector does, with the
 // replay-local names.
 func markLabel(m Mark) string {
 	account := "an unknown account"
@@ -410,8 +410,8 @@ func markLabel(m Mark) string {
 }
 
 // whenListed says which marks the list flagged and which had more than
-// one request, as Watchman does, with the replay-local names. Like
-// Watchman, it needs the count and the flag of every mark.
+// one request, as the detector does, with the replay-local names. Like
+// the detector, it needs the count and the flag of every mark.
 func whenListed(marks []Mark) string {
 	if !listedComplete(marks) {
 		return ""
@@ -477,7 +477,7 @@ func sessionsText(names []string) string {
 type markGroup struct{ listed, followed int }
 
 // listedComplete reports a list in which every mark has its count and its
-// flag, as Watchman requires before it says what the list held.
+// flag, as the detector requires before it says what the list held.
 func listedComplete(marks []Mark) bool {
 	for _, m := range marks {
 		if m.Requests == nil || m.Flagged == "" {
@@ -488,7 +488,7 @@ func listedComplete(marks []Mark) bool {
 }
 
 // choiceClue says how the followed marks fall among the flagged marks and
-// the other marks with more than one request, as Watchman does.
+// the other marks with more than one request, as the detector does.
 func choiceClue(marks []Mark, seen map[string]bool, chose bool) string {
 	if !listedComplete(marks) {
 		return ""
@@ -550,7 +550,7 @@ func choiceClue(marks []Mark, seen map[string]bool, chose bool) string {
 
 // choiceText says in counts which accounts the investigator followed, how
 // they fall among the flagged marks and those with more than one request,
-// and which accounts the list holds besides them, as Watchman does.
+// and which accounts the list holds besides them, as the detector does.
 func choiceText(marks []Mark, followed []Branch, picked []int) string {
 	if len(followed) == 0 {
 		return ""
@@ -595,7 +595,7 @@ func accountsWith(earlier []int) string {
 }
 
 // tree converts what a shown sign-in report found.
-func (c *conv) tree(f string, v *watchman.SignInTree) *Tree {
+func (c *conv) tree(f string, v *detector.SignInTree) *Tree {
 	if v == nil {
 		return nil
 	}
@@ -640,7 +640,7 @@ func (c *conv) did(v string) string {
 	return c.s.Routes.shown(v)
 }
 
-func (c *conv) beat(f string, b watchman.SignInBeat) Beat {
+func (c *conv) beat(f string, b detector.SignInBeat) Beat {
 	o := Beat{Kind: c.oneOf(f+".kind", b.Kind, beatKindSet)}
 	if o.Kind == "records" {
 		o.Text = c.records(f+".text", b.Text)

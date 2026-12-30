@@ -1,6 +1,6 @@
 // Package client is the HTTP client for the private evidence service.
 //
-// The investigator calls Tool with a case grant as its bearer token. Watchman
+// The investigator calls Tool with a case grant as its bearer token. The detector
 // calls Signal and Evidence with its own token. Every call has its own
 // deadline, reads a bounded body and never follows a redirect. The default
 // transport ignores HTTP_PROXY and its relatives, so a bearer token goes only

@@ -174,7 +174,7 @@ type Client struct {
 }
 
 // NewClient returns a Client for the notifier at baseURL. The token is for the
-// Sprite proxy, and signer proves to the notifier that Watchman sent the
+// Sprite proxy, and signer proves to the notifier that the detector sent the
 // request. timeout bounds each request, including reading the response.
 func NewClient(baseURL, token string, signer Signer, timeout time.Duration) (*Client, error) {
 	endpoint, err := url.JoinPath(baseURL, "v1", "deliver")

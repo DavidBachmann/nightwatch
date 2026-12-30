@@ -67,7 +67,7 @@ type Signal struct {
 	RegionsObserved  int
 	RegionsExpected  int
 	// SuccessfulSignIns is the count of successful sign-ins in the window
-	// of a sign-in case, from Watchman's logs. Nil means that nobody
+	// of a sign-in case, from the detector's logs. Nil means that nobody
 	// counted them.
 	SuccessfulSignIns *int
 }
@@ -122,7 +122,7 @@ type Activity struct {
 
 // EvidenceItem is one evidence row: the tool, the window it used and the
 // answer. The investigator builds items from the envelopes it gets, and
-// Watchman from the rows of the operator projection, so both decide facts
+// the detector from the rows of the operator projection, so both decide facts
 // the same way.
 type EvidenceItem struct {
 	EvidenceID string

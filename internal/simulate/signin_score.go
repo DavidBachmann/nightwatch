@@ -13,22 +13,22 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The sources of the sign-in report that operators see. sourceModel is the
-// model's report, which Watchman verified. sourceRule is the investigator's
+// model's report, which the detector verified. sourceRule is the investigator's
 // rule-based report, which the rule-based investigator always writes and a
-// model run writes after the model stopped. sourceWatchman is Watchman's
+// model run writes after the model stopped. sourceDetector is the detector's
 // rule-based report, which replaces an investigator report that failed
-// Watchman's check.
+// the detector's check.
 const (
 	sourceModel    = "model"
 	sourceRule     = "rule-based"
-	sourceWatchman = "rule-based by the detector"
+	sourceDetector = "rule-based by the detector"
 )
 
 // The credits of a variant.
@@ -47,7 +47,7 @@ type SignInRun struct {
 	// mode for the model run: scripted, openrouter or anthropic.
 	Investigator string `json:"investigator"`
 	// Source is who wrote the report that operators see: model,
-	// rule-based, or rule-based by Watchman. FallbackReason is why a model
+	// rule-based, or rule-based by the detector. FallbackReason is why a model
 	// run ended with the rule-based report, such as model_error.
 	Source         string `json:"source"`
 	FallbackReason string `json:"fallback_reason,omitempty"`
@@ -81,15 +81,15 @@ type SignInRun struct {
 	// UnhelpfulCalls counts the calls that did not help. See helped.
 	UnhelpfulCalls int `json:"unhelpful_calls"`
 	// RejectedDrafts holds the problem fields of each model submission that
-	// the investigator's own check rejected. WatchmanProblems holds the
-	// fields of the claims that Watchman rejected in the final report, and
-	// Verification is verified or rejected. WatchmanUnknowns holds the codes
-	// of Watchman's own findings about the evidence, and SessionCoverage the
+	// the investigator's own check rejected. DetectorProblems holds the
+	// fields of the claims that the detector rejected in the final report, and
+	// Verification is verified or rejected. DetectorUnknowns holds the codes
+	// of the detector's own findings about the evidence, and SessionCoverage the
 	// coverage of the sessions_started result that its facts rest on.
 	RejectedDrafts   []string `json:"rejected_drafts"`
-	WatchmanProblems []string `json:"watchman_problems"`
+	DetectorProblems []string `json:"detector_problems"`
 	Verification     string   `json:"verification"`
-	WatchmanUnknowns []string `json:"watchman_unknowns"`
+	DetectorUnknowns []string `json:"detector_unknowns"`
 	SessionCoverage  string   `json:"session_coverage"`
 	ModelCalls       int      `json:"model_calls"`
 	InputTokens      int64    `json:"input_tokens"`
@@ -129,9 +129,9 @@ type SignInChange struct {
 	CallPosition  int    `json:"call_position"`
 }
 
-// fill copies the outcome of a finished job and Watchman's check into the
+// fill copies the outcome of a finished job and the detector's check into the
 // run.
-func (r *SignInRun) fill(v signInVariant, res investigator.Result, check watchman.SignInAnswerCheck,
+func (r *SignInRun) fill(v signInVariant, res investigator.Result, check detector.SignInAnswerCheck,
 	rows []client.OperatorEvidence, sent time.Time) {
 	positions := map[string]int{}
 	for pos := 1; pos <= v.sessions; pos++ {
@@ -139,10 +139,10 @@ func (r *SignInRun) fill(v signInVariant, res investigator.Result, check watchma
 	}
 	focusRef := windowSessionRef(v.focus())
 
-	r.Verification, r.WatchmanProblems = string(check.Verification), nonNilStrings(check.Problems)
-	r.SessionCoverage, r.WatchmanUnknowns = check.SessionCoverage, []string{}
+	r.Verification, r.DetectorProblems = string(check.Verification), nonNilStrings(check.Problems)
+	r.SessionCoverage, r.DetectorUnknowns = check.SessionCoverage, []string{}
 	for _, u := range check.Unknowns {
-		r.WatchmanUnknowns = append(r.WatchmanUnknowns, u.Code)
+		r.DetectorUnknowns = append(r.DetectorUnknowns, u.Code)
 	}
 	shown := check.Shown
 	r.Assessment, r.Summary = string(shown.Assessment), shown.Summary
@@ -150,7 +150,7 @@ func (r *SignInRun) fill(v signInVariant, res investigator.Result, check watchma
 	r.Right = v.right(shown)
 	switch {
 	case check.Verification != cases.Verified:
-		r.Source = sourceWatchman
+		r.Source = sourceDetector
 	case shown.Source == report.SourceModel:
 		r.Source = sourceModel
 	default:
@@ -451,7 +451,7 @@ func (s SignInScorecard) WriteTable(w io.Writer) error {
 		rareEarlier[4], rareEarlier[9], rareEarlier[13], rareEarlier[22], listedSessions)
 	tw = tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "\nVARIANT\tINVESTIGATOR\tRUN\tCALLS\tFIRST CHANGE\tANSWER\tSOURCE\tRIGHT\tEXPECTED\tTIME\tUNHELPFUL\t"+
-		"REJECTED CLAIMS\tWATCHMAN\tMODEL CALLS\tTOKENS IN/OUT\tCOST")
+		"REJECTED CLAIMS\tDETECTOR\tMODEL CALLS\tTOKENS IN/OUT\tCOST")
 	for _, r := range s.Runs {
 		if r.Error != "" {
 			fmt.Fprintf(tw, "%s\t%s\t%d\terror: %s\n", r.Variant, r.Investigator, r.Run, r.Error)
@@ -464,7 +464,7 @@ func (s SignInScorecard) WriteTable(w io.Writer) error {
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\t%.2fs\t%d\t%s\t%s\t%s\t%s\t%s\n",
 			r.Variant, r.Investigator, r.Run, callsText(r), changeText(r), answerText(r), sourceText(r), yesNo(r.Right),
-			expectedMark(v, r), r.AnswerSeconds, r.UnhelpfulCalls, rejectedText(r), watchmanText(r), model, tokens, cost)
+			expectedMark(v, r), r.AnswerSeconds, r.UnhelpfulCalls, rejectedText(r), detectorText(r), model, tokens, cost)
 	}
 	if err := tw.Flush(); err != nil {
 		return err
@@ -616,13 +616,13 @@ func expectedMark(v signInVariant, r SignInRun) string {
 	return "missed"
 }
 
-// watchmanText writes Watchman's verification and the codes of its own
+// detectorText writes the detector's verification and the codes of its own
 // unknowns, such as "verified; sessions_fewer_than_sign_ins".
-func watchmanText(r SignInRun) string {
-	if len(r.WatchmanUnknowns) == 0 {
+func detectorText(r SignInRun) string {
+	if len(r.DetectorUnknowns) == 0 {
 		return r.Verification
 	}
-	return r.Verification + "; " + strings.Join(r.WatchmanUnknowns, ", ")
+	return r.Verification + "; " + strings.Join(r.DetectorUnknowns, ", ")
 }
 
 func rejectedText(r SignInRun) string {
@@ -630,8 +630,8 @@ func rejectedText(r SignInRun) string {
 	if n := len(r.RejectedDrafts); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d drafts (%s)", n, strings.Join(r.RejectedDrafts, "; ")))
 	}
-	if len(r.WatchmanProblems) > 0 {
-		parts = append(parts, "Detector: "+strings.Join(r.WatchmanProblems, ", "))
+	if len(r.DetectorProblems) > 0 {
+		parts = append(parts, "Detector: "+strings.Join(r.DetectorProblems, ", "))
 	}
 	if len(parts) == 0 {
 		return "-"

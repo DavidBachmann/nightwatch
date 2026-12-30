@@ -12,10 +12,10 @@ import (
 	"syscall"
 
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
 	"github.com/DavidBachmann/nightwatch/internal/responder"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 const usage = `usage: nightwatch <command> [flags]
@@ -24,7 +24,7 @@ commands:
   investigate   investigate a window of a log export on this computer, offline
   pair-feed     pair a saved mapping with a Fly app's live log stream, after one preview
   setup         set up Nightwatch in a Fly organization, from this checkout
-  watchman      run the always-on rule engine
+  detector      run the always-on rule engine
   evidence      run the private evidence service
   notifier      run the notifier service on its Sprite
   investigator  run the investigator service on its Sprite
@@ -73,8 +73,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runPairFeed(args[1:], stdout, stderr)
 	case "setup":
 		return runSetup(args[1:], stdout, stderr)
-	case "watchman":
-		return runWatchman(args[1:], stdout, stderr)
+	case "detector":
+		return runDetector(args[1:], stdout, stderr)
 	case "evidence":
 		return runEvidence(args[1:], stdout, stderr)
 	case "notifier":
@@ -117,8 +117,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 	}
 }
 
-func runWatchman(args []string, stdout, stderr io.Writer) error {
-	fs := flag.NewFlagSet("watchman", flag.ContinueOnError)
+func runDetector(args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("detector", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	configPath := fs.String("config", "", "path to the JSON config file")
 	if err := fs.Parse(args); err != nil {
@@ -126,7 +126,7 @@ func runWatchman(args []string, stdout, stderr io.Writer) error {
 	}
 	if *configPath == "" {
 		fs.Usage()
-		return errors.New("watchman: -config is required")
+		return errors.New("detector: -config is required")
 	}
 
 	cfg, err := config.Load(*configPath, os.Getenv)
@@ -143,13 +143,13 @@ func runWatchman(args []string, stdout, stderr io.Writer) error {
 		// the process at once.
 		stop()
 	}()
-	// A build without -ldflags keeps "dev". Watchman then shows the VCS
+	// A build without -ldflags keeps "dev". The detector then shows the VCS
 	// revision that Go recorded, which names the build more precisely.
 	v := version
 	if v == "dev" {
 		v = ""
 	}
-	return watchman.Serve(ctx, cfg, log, v)
+	return detector.Serve(ctx, cfg, log, v)
 }
 
 func runNotifier(args []string, stdout, stderr io.Writer) error {

@@ -72,9 +72,9 @@ func TestDeliverRejectsUnknownKindAndBadTestPage(t *testing.T) {
 	}
 }
 
-// Watchman's client sends a test page with only the kind and the delivery
+// The detector's client sends a test page with only the kind and the delivery
 // ID, and the signature check passes.
-func TestTestPageFromWatchmanClient(t *testing.T) {
+func TestTestPageFromDetectorClient(t *testing.T) {
 	h := newHarness(t, slackOK)
 	c, err := notify.NewClient(h.api.URL, "sprites-token", h.signer, 5*time.Second)
 	if err != nil {

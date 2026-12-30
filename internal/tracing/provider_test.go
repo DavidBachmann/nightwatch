@@ -157,7 +157,7 @@ func nanos(t time.Time) string { return strconv.Quote(strconv.FormatInt(t.UnixNa
 func TestNewExportsOTLPJSON(t *testing.T) {
 	c := newCollector(t, http.StatusOK, false)
 	cfg := config.Tracing{
-		Endpoint: c.srv.URL, ServiceName: "nightwatch-watchman", ModelProvider: "anthropic",
+		Endpoint: c.srv.URL, ServiceName: "nightwatch-detector", ModelProvider: "anthropic",
 		Headers: map[string]string{"X-Api-Key": "collector-key"},
 	}
 	p, err := New(cfg, slog.New(slog.DiscardHandler))
@@ -191,7 +191,7 @@ func TestNewExportsOTLPJSON(t *testing.T) {
 		t.Fatalf("request = %s, want one resource with one scope", bodies[0])
 	}
 	rs := req.ResourceSpans[0]
-	if got := wireAttrs(rs.Resource.Attributes)["service.name"]; got != `stringValue="nightwatch-watchman"` {
+	if got := wireAttrs(rs.Resource.Attributes)["service.name"]; got != `stringValue="nightwatch-detector"` {
 		t.Errorf("service.name = %s, want the config's", got)
 	}
 	ss := rs.ScopeSpans[0]

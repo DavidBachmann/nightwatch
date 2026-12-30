@@ -117,7 +117,7 @@ Traffic only flows in the directions shown. Fly Machines cannot open connections
 | Release store (planned) | Owner-controlled private storage | Build artifacts, source maps and manifests | The agent reports missing evidence and skips replay. |
 | Operator CLI and case page | Operator's computer, through `fly proxy` to the detector's private operator listener | Listing, inspection, acknowledgement, resolution and the Markdown case file | Existing notification channels remain available. |
 
-The detector runs in the Fly app `<prefix>-watchman`. The evidence service runs as its own Fly app with its own volume. Only its private listener accepts evidence queries. The build has no replay broker, application workers or release store. The evidence service holds synthetic records in the demo. The detector runs separate loops for ingestion, rule evaluation, dispatch and delivery. Each loop does bounded work per tick, and at most four jobs run at once. A slow provider never blocks ingestion. The initial deployment uses one SQLite writer and a persistent volume. It has a single point of failure.
+The evidence service runs as its own Fly app with its own volume. Only its private listener accepts evidence queries. The build has no replay broker, application workers or release store. The evidence service holds synthetic records in the demo. The detector runs separate loops for ingestion, rule evaluation, dispatch and delivery. Each loop does bounded work per tick, and at most four jobs run at once. A slow provider never blocks ingestion. The initial deployment uses one SQLite writer and a persistent volume. It has a single point of failure.
 
 The planned broker would hold its own credential, which no model ever receives. A production deployment should separate the broker process and identity from the log reader. Combining them would limit deployment work, but it would increase the impact of a detector compromise.
 
@@ -661,7 +661,7 @@ The two tables cover the OWASP Top 10 for Agentic Applications (2026) and the OW
 | ASI05 Unexpected Code Execution (RCE) | Not applicable. The model has no shell, code or file tool, and Nightwatch never runs model output. | `internal/investigator/recipe.go` |
 | ASI06 Memory & Context Poisoning | Each job starts from its signal alone, and no memory carries over between cases. Finished results stay for 24 hours only to answer a retry of the same job. A feedback loop is not built, and the roadmap requires a person to approve any learning. | `internal/investigator/store.go` |
 | ASI07 Insecure Inter-Agent Communication | The detector signs every wake request with Ed25519 for one audience, with a timestamp and a single-use nonce. The answer returns on the same request. The Guard and the Expert never talk to each other. Gap: evidence calls use plain HTTP over the WireGuard private network. | `internal/wakesig`, `internal/grant` |
-| ASI08 Cascading Failures | A read surge pages at the triage deadline at the latest. The detector's fixed rule decides the page, so a model failure, a failed wake or an answer that fails the detector's check never changes whether or when it goes out. The detector cuts the investigator's call before the rule's final check. A model failure ends in the rule-based report. The detector re-checks every report, and a job moves to human review after three attempts. Separate loops keep a slow Sprite from blocking intake. | `internal/watchman/dispatch.go`, `internal/report/deterministic.go` |
+| ASI08 Cascading Failures | A read surge pages at the triage deadline at the latest. The detector's fixed rule decides the page, so a model failure, a failed wake or an answer that fails the detector's check never changes whether or when it goes out. The detector cuts the investigator's call before the rule's final check. A model failure ends in the rule-based report. The detector re-checks every report, and a job moves to human review after three attempts. Separate loops keep a slow Sprite from blocking intake. | `internal/detector/dispatch.go`, `internal/report/deterministic.go` |
 | ASI09 Human-Agent Trust Exploitation | Code sets the confidence level, and the model never sees it. Reports list unknowns and must not claim proof or hold links. Pages use fixed texts. The ATT&CK mapping is labeled as a rule mapping, not a finding. Only a person closes a case. | `internal/report`, `internal/notifier/deliver.go` |
 | ASI10 Rogue Agents | The investigator acts only while the detector's request is open. It has no write tool and no delivery connector. The evidence service audits every tool call in append-only tables. Without the model connector, every job uses the rule-based report. | `internal/evidence/audit.go`, `internal/investigator/service.go` |
 
@@ -671,7 +671,7 @@ The two tables cover the OWASP Top 10 for Agentic Applications (2026) and the OW
 | LLM02:2025 Sensitive Information Disclosure | Each tool builds its strict projection from an allowlist, and the investigator filters it again. Leak tests plant marker strings in every operator-only field. Logs carry codes, not content. | `internal/evidence/leak_test.go`, `internal/investigator/leak_test.go` |
 | LLM03:2025 Supply Chain | Go modules are pinned in `go.sum`, and CI checks `go mod tidy`. The staticcheck version is pinned. Models come from an approved list with prices. CI pins each GitHub Action to a commit. A version tag builds the binaries with checksums and a build provenance attestation. Gap: no release exists yet, and the container image is built from the checkout. | `go.mod`, `Makefile`, `.github/workflows` |
 | LLM04:2025 Data and Model Poisoning | Not applicable to models: Nightwatch trains no model and has no retrieval store. Signed scheduler receipts protect the one input that can clear an attack. | `internal/receipt` |
-| LLM05:2025 Improper Output Handling | Nightwatch never runs model text. Case pages use `html/template` and a strict Content-Security-Policy. Report text must hold no links or hidden characters. Pages carry no model text, and a test checks that report text cannot break the case file. | `internal/watchman/render.go`, `internal/watchman/operator.go` |
+| LLM05:2025 Improper Output Handling | Nightwatch never runs model text. Case pages use `html/template` and a strict Content-Security-Policy. Report text must hold no links or hidden characters. Pages carry no model text, and a test checks that report text cannot break the case file. | `internal/detector/render.go`, `internal/detector/operator.go` |
 | LLM06:2025 Excessive Agency | Read-only tools, no delivery connector for the investigator, and a person for every decision. A fix mode is only a roadmap item, and it would run on a separate Sprite. | `internal/investigator`, [ROADMAP.md](../ROADMAP.md) |
 | LLM07:2025 System Prompt Leakage | Not applicable. The system prompts hold no secret and no private evidence, and they live in this repository. | `internal/investigator/recipe.go` |
 | LLM08:2025 Vector and Embedding Weaknesses | Not applicable. Nightwatch uses no embeddings and no vector store. | None |
@@ -712,7 +712,7 @@ The operator uses the `nightwatch` CLI and a read-only case page. Both reach the
 
 ```sh
 nightwatch setup                     # guided install in a Fly.io organization
-nightwatch doctor -role NAME         # watchman, investigator, notifier or org
+nightwatch doctor -role NAME         # detector, investigator, notifier or org
 nightwatch simulate -scenario attack # the whole system on this machine
 nightwatch incidents                 # list the cases, newest first
 nightwatch inspect NW-42             # one case; -json or -markdown for the case file
@@ -760,14 +760,14 @@ The response distinguishes complete coverage from missing evidence. In the attac
 
 Every service authenticates every route except its health check. A bearer token names the caller's role. Each service records times from its own clock, never from the caller.
 
-**Detector intake** (`internal/watchman/server.go`, port 8080 on the private network)
+**Detector intake** (`internal/detector/server.go`, port 8080 on the private network)
 
 | Method and path | Caller and authentication | Success |
 |---|---|---|
 | `POST /v1/events` | A collector, with its source's bearer token | 202 with accepted and duplicate counts, after the batch commits |
 | `GET /healthz` | Anyone who reaches the port | 200 with the last event time, the oldest pending page, failed pages, held pages and case files, and coverage warnings |
 
-**Detector operator API** (`internal/watchman/operator.go`, port 8081 on the private network)
+**Detector operator API** (`internal/detector/operator.go`, port 8081 on the private network)
 
 | Method and path | Caller and authentication | Success |
 |---|---|---|
@@ -948,7 +948,7 @@ cmd/nightwatch/          The one binary: service roles, setup, doctor, simulate 
 internal/ingest/         Event schema, validation and collector authentication
 internal/detect/         Windows, fixed baselines, the two rules and their ATT&CK techniques
 internal/cases/          SQLite migrations, incidents, jobs, the delivery outbox and the audit log
-internal/watchman/       Intake, loops, dispatcher, report re-check and the operator API
+internal/detector/       Intake, loops, dispatcher, report re-check and the operator API
 internal/evidence/       The private evidence service, its tools and its two projections
 internal/investigator/   Guard and Expert recipes, the bounded tool loop and the fallback
 internal/report/         Facts, validation, confidence and the rule-based report

@@ -7,12 +7,12 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 // writeEvidenceWarnings prints one line per degraded check and per gap of
 // a watch.
-func writeEvidenceWarnings(out io.Writer, list []watchman.WatchEvidenceReport) {
+func writeEvidenceWarnings(out io.Writer, list []detector.WatchEvidenceReport) {
 	for _, e := range list {
 		for _, c := range e.Checks {
 			label := "Evidence warning"
@@ -35,14 +35,14 @@ func writeEvidenceWarnings(out io.Writer, list []watchman.WatchEvidenceReport) {
 // writeEvidenceTable prints the evidence of every watch in observe-only or
 // enabled mode: the share of recent requests without caller identity, the
 // latest gap and the latest degraded episode.
-func writeEvidenceTable(out io.Writer, list []watchman.WatchEvidenceReport) error {
+func writeEvidenceTable(out io.Writer, list []detector.WatchEvidenceReport) error {
 	if len(list) == 0 {
 		return nil
 	}
 	fmt.Fprintln(out)
 	tw := tabwriter.NewWriter(out, 0, 4, 3, ' ', 0)
 	fmt.Fprintln(tw, "WATCH\tSTATUS\tOPERATION\tEVIDENCE\tWITHOUT CALLER IDENTITY\tLAST GAP\tLAST DEGRADED")
-	var rule *watchman.EvidenceCheckReport
+	var rule *detector.EvidenceCheckReport
 	for _, e := range list {
 		missing, gap, degraded := "-", "-", "-"
 		for _, c := range e.Checks {
@@ -68,7 +68,7 @@ func writeEvidenceTable(out io.Writer, list []watchman.WatchEvidenceReport) erro
 }
 
 // missingText gives the share of the window without caller identity.
-func missingText(c watchman.EvidenceCheckReport) string {
+func missingText(c detector.EvidenceCheckReport) string {
 	if c.State == string(cases.EvidenceUnknown) {
 		return "no successful request yet"
 	}
@@ -79,9 +79,9 @@ func missingText(c watchman.EvidenceCheckReport) string {
 	return text
 }
 
-// gapText gives the latest gap. A gap that opened before Watchman recorded
+// gapText gives the latest gap. A gap that opened before the detector recorded
 // gap times has no start.
-func gapText(c watchman.EvidenceCheckReport) string {
+func gapText(c detector.EvidenceCheckReport) string {
 	if c.MissingStart == nil && (c.State == string(cases.EvidenceGap) || c.State == string(cases.EvidenceDegraded)) {
 		return "open, start not recorded"
 	}

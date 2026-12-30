@@ -6,8 +6,8 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // listing is what the sessions_started list said about one session when
@@ -20,8 +20,8 @@ type listing struct {
 var listedKey = regexp.MustCompile(`^entries\[([0-9]{1,4})\]\.(session_ref|requests_so_far|new_operation_so_far)$`)
 
 // listedSessions reads each sessions_started list by evidence ID. A
-// Watchman older than the request counts in the session marks still keeps
-// them in that evidence, so a capture of such a Watchman can show the
+// detector older than the request counts in the session marks still keeps
+// them in that evidence, so a capture of such a detector can show the
 // clues that the investigator saw. The case views hold the whole list. A
 // case frame's row stops after a fixed number of fields, so it serves only
 // when no view holds the list. Only an entry with a valid ref, a count and
@@ -104,7 +104,7 @@ func listedSessions(items []item) map[string]map[string]listing {
 
 // fillListed gives each session mark without a count or a flag the values
 // of its list. A mark that has either keeps its own values.
-func fillListed(inv *watchman.Investigation, listed map[string]map[string]listing) {
+func fillListed(inv *detector.Investigation, listed map[string]map[string]listing) {
 	if inv == nil || inv.Sessions == nil {
 		return
 	}

@@ -10,7 +10,7 @@ import (
 )
 
 // CaseSubject is the one request that a case names: the request ref and
-// the operation of its only read, as Watchman's own records hold them.
+// the operation of its only read, as the detector's own records hold them.
 type CaseSubject struct {
 	RequestRef string
 	Operation  string

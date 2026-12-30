@@ -20,7 +20,7 @@ import (
 func TestCleanRestartAgainstTheRealEvidenceService(t *testing.T) {
 	evURL := startEvidence(t)
 	c := &collector{t: t, serverNow: time.Now}
-	cfg := testAppConfig(c.watchman().URL, evURL)
+	cfg := testAppConfig(c.detector().URL, evURL)
 	cfg.Accounts = testAccounts()
 	var first time.Time
 	for i := range 2 {
@@ -42,7 +42,7 @@ func TestCleanRestartAgainstTheRealEvidenceService(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set("Authorization", "Bearer "+contractWatchmanToken)
+	req.Header.Set("Authorization", "Bearer "+contractDetectorToken)
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestSessionsAgainstTheRealEvidenceService(t *testing.T) {
 	minute := time.Now().UTC().Truncate(time.Minute)
 
 	c := &collector{t: t, serverNow: time.Now}
-	cfg := testAppConfig(c.watchman().URL, evURL)
+	cfg := testAppConfig(c.detector().URL, evURL)
 	cfg.Accounts = testAccounts()
 	a := newApp(cfg, testAppOptions(), clock.System{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	base, stop := startApp(t, a)
@@ -112,7 +112,7 @@ func TestSessionsAgainstTheRealEvidenceService(t *testing.T) {
 		"window_start": minute, "window_end": minute.Add(time.Minute),
 		"observed_requests": 1, "expected_requests": 1, "regions_observed": 1, "regions_expected": 1,
 	}
-	if err := postJSON(ctx, http.DefaultClient, evURL+"/v1/cases/"+caseID+"/signals", contractWatchmanToken, signal, nil); err != nil {
+	if err := postJSON(ctx, http.DefaultClient, evURL+"/v1/cases/"+caseID+"/signals", contractDetectorToken, signal, nil); err != nil {
 		t.Fatalf("signal: %v", err)
 	}
 	token, err := grant.Mint([]byte(contractGrantKey), grant.Claims{

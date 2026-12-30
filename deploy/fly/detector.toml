@@ -1,0 +1,30 @@
+# The detector: the always-on rule engine, its SQLite store and the page outbox.
+# It has no public service. The demo app reaches it over the private network
+# at nightwatch-detector.internal:8080, and operators reach the case view
+# with fly proxy. Run exactly one Machine: deploy with --ha=false and never
+# scale it, because the SQLite file on the volume has a single writer.
+
+app = "nightwatch-detector"
+primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = 30
+
+[processes]
+  app = "/usr/local/bin/nightwatch detector -config /etc/nightwatch/detector.json"
+
+[mounts]
+  source = "detector_data"
+  destination = "/data"
+
+[checks.healthz]
+  type = "http"
+  port = 8080
+  method = "GET"
+  path = "/healthz"
+  interval = "15s"
+  timeout = "5s"
+  grace_period = "15s"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

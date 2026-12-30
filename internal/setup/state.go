@@ -23,7 +23,7 @@ type State struct {
 	GuardModel         string `json:"guard_model,omitempty"`
 	Containment        *bool  `json:"containment,omitempty"`
 	ResponderSprite    string `json:"responder_sprite,omitempty"`
-	// TokenSprites are the Sprites that Watchman's Sprites token covers,
+	// TokenSprites are the Sprites that the detector's Sprites token covers,
 	// as setup minted it. A token from before this field may cover only
 	// the investigator and the notifier.
 	TokenSprites []string `json:"token_sprites,omitempty"`

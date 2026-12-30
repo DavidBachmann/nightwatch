@@ -46,17 +46,17 @@ const (
 	RoleInvestigator Role = "investigator"
 	RoleNotifier     Role = "notifier"
 	RoleResponder    Role = "responder"
-	RoleWatchman     Role = "watchman"
+	RoleDetector     Role = "detector"
 	RoleOrg          Role = "org"
 )
 
 // ParseRole accepts the name of a role.
 func ParseRole(s string) (Role, error) {
 	switch r := Role(s); r {
-	case RoleInvestigator, RoleNotifier, RoleResponder, RoleWatchman, RoleOrg:
+	case RoleInvestigator, RoleNotifier, RoleResponder, RoleDetector, RoleOrg:
 		return r, nil
 	default:
-		return "", fmt.Errorf("unknown role %q, want investigator, notifier, responder, watchman or org", s)
+		return "", fmt.Errorf("unknown role %q, want investigator, notifier, responder, detector or org", s)
 	}
 }
 
@@ -90,14 +90,14 @@ var spriteNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // DefaultConfigPath returns where the role's config file lives on its host:
 // the release that nightwatch setup installs on a Sprite, or the
-// image's config directory on Watchman. The org role reads the rendered
+// image's config directory on the detector. The org role reads the rendered
 // notifier config in the repo, to learn which delivery connectors it uses.
 func DefaultConfigPath(r Role) string {
 	switch r {
 	case RoleInvestigator, RoleNotifier, RoleResponder:
 		return "/home/sprite/nightwatch/current/" + string(r) + ".json"
-	case RoleWatchman:
-		return "/etc/nightwatch/watchman.json"
+	case RoleDetector:
+		return "/etc/nightwatch/detector.json"
 	case RoleOrg:
 		return "deploy/generated/notifier.json"
 	default:
@@ -111,7 +111,7 @@ type Options struct {
 	// ConfigPath is the role's config file. Empty means DefaultConfigPath.
 	ConfigPath string
 	// NotifierSprite and InvestigatorSprite name the Sprites for the
-	// watchman role's exec checks and the org role's name prefix checks.
+	// detector role's exec checks and the org role's name prefix checks.
 	NotifierSprite     string
 	InvestigatorSprite string
 	// EvidenceAddr is the host:port that must not answer inside the
@@ -119,7 +119,7 @@ type Options struct {
 	// egress policy.
 	EvidenceAddr string
 	// AfterSleep says that the Sprites had no traffic long enough to sleep
-	// before this run, so the watchman role's wake checks meet cold Sprites.
+	// before this run, so the detector role's wake checks meet cold Sprites.
 	AfterSleep bool
 	// ResponderSprite names the responder Sprite when containment is on.
 	// Empty checks a deployment without one.
@@ -306,13 +306,13 @@ func Run(ctx context.Context, opts Options, deps Deps) Report {
 			break
 		}
 		r.responder(cfg)
-	case RoleWatchman:
-		cfg, err := loadWatchmanConfig(opts.ConfigPath)
+	case RoleDetector:
+		cfg, err := loadDetectorConfig(opts.ConfigPath)
 		if err != nil {
 			r.configFailed(err)
 			break
 		}
-		r.watchman(cfg)
+		r.detector(cfg)
 	case RoleOrg:
 		if cfg, err := notifier.LoadConfig(opts.ConfigPath); err != nil {
 			r.configFailed(err)
@@ -321,7 +321,7 @@ func Run(ctx context.Context, opts Options, deps Deps) Report {
 		}
 		r.demoAddresses()
 	default:
-		r.fail("role", fmt.Sprintf("unknown role %q", opts.Role), "pass -role investigator, notifier, responder, watchman or org")
+		r.fail("role", fmt.Sprintf("unknown role %q", opts.Role), "pass -role investigator, notifier, responder, detector or org")
 	}
 	return Report{Role: opts.Role, Checks: r.checks}
 }

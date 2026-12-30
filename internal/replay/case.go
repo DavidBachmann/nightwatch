@@ -9,14 +9,14 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 var leadIDs = []string{"count-requests", "count-matched", "count-unexplained", "count-coverage", "count-matches", "count-failed",
 	"count-usual", "count-succeeded", "count-attempts", "count-approval", "count-none"}
 
 // PublicCaseLive converts one frame of a case page.
-func PublicCaseLive(v watchman.CaseLive, s Scope) (CaseLive, error) {
+func PublicCaseLive(v detector.CaseLive, s Scope) (CaseLive, error) {
 	c, err := newConv(s)
 	if err != nil {
 		return CaseLive{}, err
@@ -25,7 +25,7 @@ func PublicCaseLive(v watchman.CaseLive, s Scope) (CaseLive, error) {
 	return l, c.done()
 }
 
-func (c *conv) caseLive(v watchman.CaseLive) CaseLive {
+func (c *conv) caseLive(v detector.CaseLive) CaseLive {
 	o := CaseLive{CaseID: c.caseID("case_id", v.CaseID), State: c.oneOf("state", v.State, caseStates),
 		Acknowledged: c.operatorStep("acknowledged", v.Acknowledged, false), Resolved: c.operatorStep("resolved", v.Resolved, true),
 		Counts: []LeadCount{}, CountEvidenceID: c.optionalEvidenceID("count_evidence_id", v.CountEvidenceID),
@@ -80,7 +80,7 @@ func (c *conv) caseLive(v watchman.CaseLive) CaseLive {
 
 // operatorStep keeps the time of an acknowledgement or a resolution. The
 // operator's name and reason stay private.
-func (c *conv) operatorStep(f string, a *watchman.OperatorAction, withReason bool) *OperatorStep {
+func (c *conv) operatorStep(f string, a *detector.OperatorAction, withReason bool) *OperatorStep {
 	if a == nil {
 		return nil
 	}
@@ -92,7 +92,7 @@ func (c *conv) operatorStep(f string, a *watchman.OperatorAction, withReason boo
 }
 
 // PublicCase converts the case view of the operator API.
-func PublicCase(v watchman.CaseView, s Scope) (Case, error) {
+func PublicCase(v detector.CaseView, s Scope) (Case, error) {
 	c, err := newConv(s)
 	if err != nil {
 		return Case{}, err
@@ -101,7 +101,7 @@ func PublicCase(v watchman.CaseView, s Scope) (Case, error) {
 	return o, c.done()
 }
 
-func (c *conv) caseView(v watchman.CaseView) Case {
+func (c *conv) caseView(v detector.CaseView) Case {
 	o := Case{CaseID: c.caseID("case_id", v.CaseID), State: c.oneOf("state", v.State, caseStates),
 		Severity: c.oneOf("severity", v.Severity, severities), Signal: c.oneOf("signal", v.Signal, signals),
 		Credential: c.s.Names.Vendor, Application: c.s.Names.App, FirstSeen: c.at("first_seen", v.FirstSeen),
@@ -112,7 +112,7 @@ func (c *conv) caseView(v watchman.CaseView) Case {
 		Acknowledged: c.operatorStep("acknowledged", v.Acknowledged, false), Resolved: c.operatorStep("resolved", v.Resolved, true),
 		JobSourceMissing: v.JobSourceMissing, Evidence: []Evidence{}}
 	o.Kind, o.Title, o.StatusLabel = caseKind(o.Signal), caseTitle(o.Signal == signInSignal, c.s.Names), caseStateWords[o.State][0]
-	// The techniques describe the rule behind the signal, so Watchman's
+	// The techniques describe the rule behind the signal, so the detector's
 	// own table of the checked signal gives them, and the view's list
 	// stays unread.
 	for _, t := range detect.Signal(o.Signal).Techniques() {
@@ -189,7 +189,7 @@ var (
 	deliveryKinds  = []string{string(cases.KindPage), string(cases.KindExport), string(cases.KindTest), string(cases.KindNotice)}
 	deliveryStates = []string{string(cases.DeliveryPending), string(cases.DeliveryAccepted), string(cases.DeliveryFailed),
 		string(cases.TriageDropped)}
-	deliveryHolds = []string{watchman.HoldTriage, watchman.HoldApproval}
+	deliveryHolds = []string{detector.HoldTriage, detector.HoldApproval}
 )
 
 // notifierAnswer finds a provider's answer in a Notifier line of the case
@@ -210,7 +210,7 @@ type answer struct {
 // provider. A page that another provider accepted did not go by email, so
 // the replay leaves it out. A page without a provider's acceptance has no
 // provider yet, and the replay tells it as an email.
-func (c *conv) deliveries(f string, ds []watchman.DeliveryView, timeline []watchman.TimelineEntry, severity string) []Delivery {
+func (c *conv) deliveries(f string, ds []detector.DeliveryView, timeline []detector.TimelineEntry, severity string) []Delivery {
 	pages, files := map[string]answer{}, map[string][]answer{}
 	for i, e := range list(c, "timeline", timeline) {
 		m := notifierAnswer.FindStringSubmatch(e.Text)
@@ -262,7 +262,7 @@ func (c *conv) deliveries(f string, ds []watchman.DeliveryView, timeline []watch
 
 var checkStatuses = []string{"ok", "no_answer", "not_connected"}
 
-func (c *conv) ruleCheck(f string, r *watchman.RuleCheck, stage string) *RuleCheck {
+func (c *conv) ruleCheck(f string, r *detector.RuleCheck, stage string) *RuleCheck {
 	if r == nil {
 		return nil
 	}

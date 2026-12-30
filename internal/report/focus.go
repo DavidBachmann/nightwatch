@@ -14,7 +14,7 @@ import (
 const ToolOwnershipHistory = "ownership_history"
 
 // ApprovedLookback is how far the approved interval of an access case
-// reaches before the signal window. Watchman's grant covers it.
+// reaches before the signal window. The detector's grant covers it.
 const ApprovedLookback = 60 * time.Minute
 
 // FocusKind says what a person reviews in an access case, and from when.

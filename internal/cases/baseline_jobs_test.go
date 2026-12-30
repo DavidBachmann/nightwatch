@@ -73,7 +73,7 @@ func reads3(prefix string) []observe.Observation {
 }
 
 // The requests of a baseline case are the request IDs of its members, never
-// Watchman's audit events, and they span the case's windows. A member
+// the detector's audit events, and they span the case's windows. A member
 // without a request ID, or two members with one ID, leave fewer refs than
 // reads, so the check accounts for nothing.
 func TestBaselineCaseRequestsComeFromItsMembers(t *testing.T) {
@@ -164,7 +164,7 @@ func TestClaimBaselineJobFreezesItsRecipe(t *testing.T) {
 
 // A drop needs the membership that the check saw: a later window that
 // joins the case changes the version, and the store refuses the drop. A
-// case with a window that Watchman counted in SQL is never dropped: its
+// case with a window that the detector counted in SQL is never dropped: its
 // page goes out with the reason.
 func TestBaselineDropNeedsTheCheckedMembership(t *testing.T) {
 	drop := func(s *Store, c JobClaim, version int) error {

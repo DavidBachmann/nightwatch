@@ -19,7 +19,7 @@ import (
 const (
 	requestTimeout = 10 * time.Second
 	maxBody        = 8 << 20
-	// basicUser is the HTTP Basic user name. Watchman reads only the
+	// basicUser is the HTTP Basic user name. The detector reads only the
 	// password.
 	basicUser = "nightwatch"
 )

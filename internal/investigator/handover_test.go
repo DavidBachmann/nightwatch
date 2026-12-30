@@ -253,7 +253,7 @@ func TestNoHandoverValueReachesTheModel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rows, err := ev.WithToken(watchmanToken).Evidence(context.Background(), accessCaseID)
+	rows, err := ev.WithToken(detectorToken).Evidence(context.Background(), accessCaseID)
 	if err != nil {
 		t.Fatal(err)
 	}

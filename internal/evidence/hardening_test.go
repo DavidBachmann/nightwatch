@@ -103,7 +103,7 @@ func TestRefusalsAreSummarized(t *testing.T) {
 		h.do("POST", "/v1/receipts", "nope", receiptBatchJSON{})
 	}
 	for range 3 {
-		h.do("POST", "/v1/receipts", testWatchmanToken, receiptBatchJSON{})
+		h.do("POST", "/v1/receipts", testDetectorToken, receiptBatchJSON{})
 	}
 	for range 2 {
 		h.do("POST", "/v1/receipts", testReceiptToken, receiptBatchJSON{})
@@ -318,9 +318,9 @@ func TestLogsCarryNoMarkers(t *testing.T) {
 	h.do("POST", "/v1/tools/"+marker, token, map[string]any{"case_id": "NW-42"})
 	h.do("POST", "/v1/tools/match_jobs", marker+"-not-a-grant", map[string]any{"case_id": marker})
 	h.do("POST", "/v1/receipts", marker+"-token", receiptBatchJSON{})
-	h.do("GET", "/v1/cases/NW-42/evidence", testWatchmanToken, nil)
-	h.do("GET", "/v1/cases/NW-42/evidence/E2", testWatchmanToken, nil)
-	h.do("GET", "/v1/health", testWatchmanToken, nil)
+	h.do("GET", "/v1/cases/NW-42/evidence", testDetectorToken, nil)
+	h.do("GET", "/v1/cases/NW-42/evidence/E2", testDetectorToken, nil)
+	h.do("GET", "/v1/health", testDetectorToken, nil)
 	h.flush()
 	h.srv.Close()
 
@@ -328,7 +328,7 @@ func TestLogsCarryNoMarkers(t *testing.T) {
 	if !strings.Contains(out, "tool call") || !strings.Contains(out, "requests refused") {
 		t.Fatalf("logs do not show the calls, so this test proves nothing:\n%s", out)
 	}
-	for _, secret := range []string{marker, strings.ToLower(marker), token, testReceiptToken, testSchedulerToken, testWatchmanToken, testGrantKey} {
+	for _, secret := range []string{marker, strings.ToLower(marker), token, testReceiptToken, testSchedulerToken, testDetectorToken, testGrantKey} {
 		if strings.Contains(out, secret) {
 			t.Errorf("logs contain %q", secret)
 		}

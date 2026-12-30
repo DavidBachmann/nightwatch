@@ -17,9 +17,9 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/clock"
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 const exportOperation = "GET /api/v1/hotels/:hotelId/guests/export.csv"
@@ -28,15 +28,15 @@ const exportOperation = "GET /api/v1/hotels/:hotelId/guests/export.csv"
 // config that setup generated in this checkout never reaches their output.
 const example = "../../deploy/notifier.example.json"
 
-func exportWatchView(status string) watchman.WatchView {
-	return watchman.WatchView{
+func exportWatchView(status string) detector.WatchView {
+	return detector.WatchView{
 		WatchID: "W-1", Status: status, Source: "fictionalco-api", Service: "fictionalco-api", Environment: "production",
 		Operation: exportOperation, CredentialRef: "int_7f3a", Outcome: "success", MappingVersion: 3,
 		AddedBy: "jon", AddedAt: at("09:10:00"),
 	}
 }
 
-// watchAPI stands in for Watchman's watch routes. It records each request
+// watchAPI stands in for the detector's watch routes. It records each request
 // body by path.
 type watchAPI struct {
 	mu     sync.Mutex
@@ -64,19 +64,19 @@ func newWatchAPI(t *testing.T) *watchAPI {
 		api.bodies[r.URL.Path] = append(api.bodies[r.URL.Path], string(b))
 		api.mu.Unlock()
 		paused := exportWatchView("paused")
-		paused.OpenCase = &watchman.WatchCaseRef{CaseID: "NW-43", State: "detected", Matches: 47}
-		cases := []watchman.WatchCaseRef{{CaseID: "NW-42", State: "resolved", Matches: 3}, *paused.OpenCase}
+		paused.OpenCase = &detector.WatchCaseRef{CaseID: "NW-43", State: "detected", Matches: 47}
+		cases := []detector.WatchCaseRef{{CaseID: "NW-42", State: "resolved", Matches: 3}, *paused.OpenCase}
 		switch r.Method + " " + r.URL.Path {
 		case "POST /v1/watches/preview":
-			json.NewEncoder(w).Encode(watchman.WatchPreviewResponse{
-				Scopes: []watchman.ScopeView{{Source: "fictionalco-api", Service: "fictionalco-api", Environment: "production", Observations: 815},
+			json.NewEncoder(w).Encode(detector.WatchPreviewResponse{
+				Scopes: []detector.ScopeView{{Source: "fictionalco-api", Service: "fictionalco-api", Environment: "production", Observations: 815},
 					{Source: "fictionalco-api", Service: "fictionalco-api", Environment: "staging", Observations: 12}},
 				InScope: 815, WatchedSeen: 0, ExcludedTotal: 2,
-				Excluded: []watchman.OperationView{{Operation: "GET /api/v1/hotels/:hotelId/guests", Observations: 812},
+				Excluded: []detector.OperationView{{Operation: "GET /api/v1/hotels/:hotelId/guests", Observations: 812},
 					{Operation: "GET /health", Observations: 3}},
 			})
 		case "POST /v1/watches":
-			var req watchman.AddWatchRequest
+			var req detector.AddWatchRequest
 			json.Unmarshal(b, &req)
 			v := exportWatchView("observe_only")
 			v.CredentialRef, v.RouteOnly = req.CredentialRef, req.RouteOnly
@@ -90,19 +90,19 @@ func newWatchAPI(t *testing.T) *watchAPI {
 			// two evidence notices wait, and a release would send each
 			// under its approval.
 			v.TestPage, v.TestPageRoute = 12, "slack"
-			v.DeliveryWarning = &watchman.DeliveryWarning{Code: "recipients_changed", HeldPages: 1, HeldCaseFiles: 1, HeldNotices: 2,
+			v.DeliveryWarning = &detector.DeliveryWarning{Code: "recipients_changed", HeldPages: 1, HeldCaseFiles: 1, HeldNotices: 2,
 				Text:            "The notifier refused a page. Send a new test page.",
-				PageRelease:     &watchman.ReleaseTarget{Route: "slack", TestPage: 9},
-				CaseFileRelease: &watchman.ReleaseTarget{Route: "resend", TestPage: 11},
-				NoticeRelease:   &watchman.ReleaseTarget{Route: "slack", TestPage: 9}}
+				PageRelease:     &detector.ReleaseTarget{Route: "slack", TestPage: 9},
+				CaseFileRelease: &detector.ReleaseTarget{Route: "resend", TestPage: 11},
+				NoticeRelease:   &detector.ReleaseTarget{Route: "slack", TestPage: 9}}
 			api.mu.Lock()
 			if api.noBacklog {
 				v.DeliveryWarning = nil
 			}
 			api.mu.Unlock()
-			json.NewEncoder(w).Encode(watchman.WatchList{
-				Watches: []watchman.WatchView{v, exportWatchView("disconnected")},
-				Rules: []watchman.RuleView{{Signal: "integration_read_surge", Paging: "pages at once", When: "500 or more"},
+			json.NewEncoder(w).Encode(detector.WatchList{
+				Watches: []detector.WatchView{v, exportWatchView("disconnected")},
+				Rules: []detector.RuleView{{Signal: "integration_read_surge", Paging: "pages at once", When: "500 or more"},
 					{Signal: "unusual_integration_activity", Paging: "pages when the triage needs a person", When: "a new region"}},
 				EvaluatedThrough: 860, LatestObservation: 861,
 			})
@@ -119,12 +119,12 @@ func newWatchAPI(t *testing.T) *watchAPI {
 				w.WriteHeader(http.StatusConflict)
 				io.WriteString(w, `{"error": "enabling needs an accepted test page on the delivery route: W-1 has no test page yet"}`)
 			default:
-				json.NewEncoder(w).Encode(watchman.WatchReceipt{Watch: paused, PreviousMode: "enabled", Changed: true,
+				json.NewEncoder(w).Encode(detector.WatchReceipt{Watch: paused, PreviousMode: "enabled", Changed: true,
 					By: "sara", At: at("10:00:00"), Cases: cases, PendingPages: 1, LateMatches: 1})
 			}
 		case "POST /v1/watches/W-1/disconnection":
 			gone := exportWatchView("disconnected")
-			json.NewEncoder(w).Encode(watchman.WatchReceipt{Watch: gone, PreviousMode: "observe_only", Changed: true,
+			json.NewEncoder(w).Encode(detector.WatchReceipt{Watch: gone, PreviousMode: "observe_only", Changed: true,
 				By: "sara", At: at("10:05:00"), Cases: cases})
 		case "POST /v1/watches/W-1/case-files":
 			w.WriteHeader(http.StatusConflict)
@@ -132,7 +132,7 @@ func newWatchAPI(t *testing.T) *watchAPI {
 				`case files need a test page on route resend"}`)
 		case "POST /v1/watches/W-1/release":
 			enabled := exportWatchView("enabled")
-			json.NewEncoder(w).Encode(watchman.WatchReceipt{Watch: enabled, PreviousMode: "enabled", Changed: true,
+			json.NewEncoder(w).Encode(detector.WatchReceipt{Watch: enabled, PreviousMode: "enabled", Changed: true,
 				By: "sara", At: at("10:10:00"), Cases: cases, Released: 1})
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -188,11 +188,11 @@ func TestWatchAddBindsTheLiveApp(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want := watchman.AddWatchRequest{Actor: "jon", Source: "fictionalco-api", Service: "fictionalco-api", Environment: "production",
+		want := detector.AddWatchRequest{Actor: "jon", Source: "fictionalco-api", Service: "fictionalco-api", Environment: "production",
 			Operation: exportOperation, CredentialRef: credential, RouteOnly: credential == "", Outcome: "success", MappingVersion: 3}
 		for _, route := range []string{"/v1/watches/preview", "/v1/watches"} {
 			bodies := api.body(route)
-			var got watchman.AddWatchRequest
+			var got detector.AddWatchRequest
 			if err := json.Unmarshal([]byte(bodies[len(bodies)-1]), &got); err != nil {
 				t.Fatal(err)
 			}
@@ -222,7 +222,7 @@ func TestWatchAddBindsTheLiveApp(t *testing.T) {
 }
 
 // The file from a real investigate run, bound with watch add to a real
-// Watchman, matches the production export from the live feed and never
+// the detector, matches the production export from the live feed and never
 // the same export in staging.
 func TestWatchHandoffFromInvestigate(t *testing.T) {
 	store, err := cases.Open(context.Background(), filepath.Join(t.TempDir(), "nightwatch.db"),
@@ -232,8 +232,8 @@ func TestWatchHandoffFromInvestigate(t *testing.T) {
 	}
 	defer store.Close()
 	clk := clock.NewFake(at("09:10:00"))
-	w := watchman.New(config.Config{Operator: config.Operator{Token: testOperatorToken}},
-		watchman.Deps{Store: store, Clock: clk, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	w := detector.New(config.Config{Operator: config.Operator{Token: testOperatorToken}},
+		detector.Deps{Store: store, Clock: clk, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	srv := httptest.NewServer(w.OperatorHandler())
 	defer srv.Close()
 	t.Setenv("NIGHTWATCH_URL", srv.URL)
@@ -500,11 +500,11 @@ func TestWatchEnableAsksOnlyWithBacklog(t *testing.T) {
 func TestWatchReceiptsNameRecipientApproval(t *testing.T) {
 	enabled := exportWatchView("enabled")
 	var out bytes.Buffer
-	printWatchReceipt(&out, watchman.WatchReceipt{Watch: enabled, PreviousMode: "enabled", Changed: true, By: "sara",
-		At: at("10:00:00"), Released: 1, TestPage: &watchman.TestPageResponse{DeliveryID: 12, Status: "accepted",
+	printWatchReceipt(&out, detector.WatchReceipt{Watch: enabled, PreviousMode: "enabled", Changed: true, By: "sara",
+		At: at("10:00:00"), Released: 1, TestPage: &detector.TestPageResponse{DeliveryID: 12, Status: "accepted",
 			Provider: "resend", ProviderRef: "re_9", Route: "resend", RecipientVersion: "0123456789abcdef0123456789abcdef"},
-		Recovery: &watchman.RecoveryView{HeldSince: at("07:47:00"), UnpagedSeconds: 2*3600 + 13*60, TestPages: 1, RecoveryActions: 2},
-		Alerting: &watchman.AlertingView{Wakes: []string{"A match pages the approved recipients once per case.",
+		Recovery: &detector.RecoveryView{HeldSince: at("07:47:00"), UnpagedSeconds: 2*3600 + 13*60, TestPages: 1, RecoveryActions: 2},
+		Alerting: &detector.AlertingView{Wakes: []string{"A match pages the approved recipients once per case.",
 			"A notice goes to them when 12 of the last 30 successful requests to POST /v1/exports lack caller identity."},
 			Check: "A gap from the first successful request without caller identity sends no message. Check nightwatch coverage for it."}})
 	wantLines(t, out.String(), "Wakes you  A match pages the approved recipients once per case. A notice goes to them when 12 of the "+
@@ -517,16 +517,16 @@ func TestWatchReceiptsNameRecipientApproval(t *testing.T) {
 
 	// With a held backlog, the choice about it is one more action.
 	out.Reset()
-	printWatchReceipt(&out, watchman.WatchReceipt{Watch: enabled, PreviousMode: "enabled", Changed: true, By: "sara",
-		At: at("10:00:00"), Recovery: &watchman.RecoveryView{HeldSince: at("09:58:30"), UnpagedSeconds: 90, TestPages: 1,
+	printWatchReceipt(&out, detector.WatchReceipt{Watch: enabled, PreviousMode: "enabled", Changed: true, By: "sara",
+		At: at("10:00:00"), Recovery: &detector.RecoveryView{HeldSince: at("09:58:30"), UnpagedSeconds: 90, TestPages: 1,
 			BacklogChoice: "keep_private", RecoveryActions: 3}})
 	wantLines(t, out.String(), "Recovery   Paging was off for 1m, since 2026-12-27 09:58:30 UTC. Recovery took 3 actions: "+
 		"1 test page, this enabling, and the choice to keep the held ones private.")
 
 	paused := exportWatchView("paused")
-	paused.DeliveryWarning = &watchman.DeliveryWarning{Code: "recipients_changed", HeldPages: 1, Text: "The notifier refused a page."}
+	paused.DeliveryWarning = &detector.DeliveryWarning{Code: "recipients_changed", HeldPages: 1, Text: "The notifier refused a page."}
 	out.Reset()
-	printWatchReceipt(&out, watchman.WatchReceipt{Watch: paused, PreviousMode: "enabled", Changed: true, By: "sara",
+	printWatchReceipt(&out, detector.WatchReceipt{Watch: paused, PreviousMode: "enabled", Changed: true, By: "sara",
 		At: at("10:00:00"), PendingPages: 1})
 	wantLines(t, out.String(), "Warning    The notifier refused a page.",
 		"Held       The outbox holds 1 page of this watch privately. The warning above names the next step.")
@@ -537,7 +537,7 @@ func TestWatchReceiptsNameRecipientApproval(t *testing.T) {
 	// A disconnect cancels what was held, so what still waits goes out.
 	gone := exportWatchView("disconnected")
 	out.Reset()
-	printWatchReceipt(&out, watchman.WatchReceipt{Watch: gone, PreviousMode: "enabled", Changed: true, By: "sara",
+	printWatchReceipt(&out, detector.WatchReceipt{Watch: gone, PreviousMode: "enabled", Changed: true, By: "sara",
 		At: at("10:05:00"), PendingPages: 1, Cancelled: 2})
 	wantLines(t, out.String(), "Pending    The outbox still sends 1 page of this watch.",
 		"Cancelled  2 pages and case files that waited for a new test page. A disconnected watch cannot get one.")

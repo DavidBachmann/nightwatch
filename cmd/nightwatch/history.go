@@ -17,9 +17,9 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/feed"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 const historyUsage = `usage: nightwatch history import FILE -feed NAME -config FILE [-mapping FILE] [flags]
@@ -77,7 +77,7 @@ type historyPlan struct {
 	destination string
 	stats       observe.Stats
 	first, last time.Time
-	upload      watchman.HistoryUpload
+	upload      detector.HistoryUpload
 	unapproved  int
 }
 
@@ -106,7 +106,7 @@ func importHistory(ctx context.Context, path string, f historyFlags, s session, 
 			return nil
 		}
 	}
-	c, err := watchman.NewOperatorClient(base, token)
+	c, err := detector.NewOperatorClient(base, token)
 	if err != nil {
 		return err
 	}
@@ -134,7 +134,7 @@ func importHistory(ctx context.Context, path string, f historyFlags, s session, 
 }
 
 // prepareHistory reads the export with the feed's approved mapping, bound
-// as Watchman binds it, and keeps only the approved fields.
+// as the detector binds it, and keeps only the approved fields.
 func prepareHistory(ctx context.Context, path string, f historyFlags) (historyPlan, error) {
 	data, err := os.ReadFile(f.configPath)
 	if err != nil {
@@ -188,15 +188,15 @@ func prepareHistory(ctx context.Context, path string, f historyFlags) (historyPl
 	switch {
 	case len(imp.Observations) == 0:
 		return historyPlan{}, errors.New("the export holds no completion that the feed accepts, so there is nothing to send")
-	case len(imp.Observations) > watchman.MaxHistoryObservations:
+	case len(imp.Observations) > detector.MaxHistoryObservations:
 		return historyPlan{}, fmt.Errorf("the export holds %d completions, more than the %d of one import; split it by date",
-			len(imp.Observations), watchman.MaxHistoryObservations)
+			len(imp.Observations), detector.MaxHistoryObservations)
 	}
 	p.stats, p.first, p.last = imp.Stats, imp.First, imp.Last
 	p.upload.Lines = imp.Stats.Lines
-	p.upload.Observations = make([]watchman.HistoryObservation, 0, len(imp.Observations))
+	p.upload.Observations = make([]detector.HistoryObservation, 0, len(imp.Observations))
 	for _, o := range imp.Observations {
-		p.upload.Observations = append(p.upload.Observations, watchman.NewHistoryObservation(o))
+		p.upload.Observations = append(p.upload.Observations, detector.NewHistoryObservation(o))
 		if o.UnapprovedRoute {
 			p.unapproved++
 		}

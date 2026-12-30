@@ -212,7 +212,7 @@ func (s *service) handleRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// The responder checks the action too, so it never forwards anything
-	// that Watchman did not sign, or an action that already expired.
+	// that the detector did not sign, or an action that already expired.
 	act, err := actionsig.Open(env, s.keys, s.clock.Now())
 	switch {
 	case errors.Is(err, actionsig.ErrExpired), errors.Is(err, actionsig.ErrNotYetValid):

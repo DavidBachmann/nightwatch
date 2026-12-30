@@ -10,7 +10,7 @@ ALTER TABLE jobs ADD COLUMN signal_operation TEXT NOT NULL DEFAULT '';
 
 -- The first attempt of a job chooses its recipe and the request that its
 -- signal names, and every later attempt reuses them: a read that joins the
--- case between two attempts changes neither the signal that Watchman
+-- case between two attempts changes neither the signal that the detector
 -- registers nor the recipe. recipe is '' until the first attempt chooses.
 -- subject_request_ref and subject_operation are '' when the signal names
 -- no request.

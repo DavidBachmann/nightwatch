@@ -34,7 +34,7 @@ func TestSurgeScenariosUnderV6(t *testing.T) {
 		optional map[string]int
 	}{
 		Attack: {5, map[string]int{deployment: 1}},
-		// Watchman's own check explains the control at detection, so no
+		// The detector's own check explains the control at detection, so no
 		// investigator runs.
 		Control:                  {0, nil},
 		RecentDeployment:         {6, map[string]int{deployment: 1, identity: 1}},

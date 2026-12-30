@@ -23,7 +23,7 @@ import (
 
 var (
 	start      = time.Date(2026, 12, 27, 3, 42, 30, 0, time.UTC)
-	watchmanSK = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
+	detectorSK = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
 )
 
 const (
@@ -131,8 +131,8 @@ func testConfig() Config {
 		CaseLinkBase: "https://nightwatch.example/cases",
 		Primary:      ProviderSlack,
 		WakeSigning: WakeSigning{
-			KeyID:     "watchman-1",
-			PublicKey: base64.StdEncoding.EncodeToString(watchmanSK.Public().(ed25519.PublicKey)),
+			KeyID:     "detector-1",
+			PublicKey: base64.StdEncoding.EncodeToString(detectorSK.Public().(ed25519.PublicKey)),
 		},
 		Slack:  &Slack{ChannelID: channelID},
 		Resend: &Resend{From: "Nightwatch <alerts@nightwatch.example>", To: []string{"oncall@nightwatch.example", "lead@nightwatch.example"}},
@@ -182,7 +182,7 @@ func newHarness(t *testing.T, respond func(int, gatewayCall, http.ResponseWriter
 	for _, o := range opts {
 		o(&cfg, &d)
 	}
-	signer, err := wakesig.NewSigner("watchman-1", watchmanSK, wakesig.AudienceNotifier, clk)
+	signer, err := wakesig.NewSigner("detector-1", detectorSK, wakesig.AudienceNotifier, clk)
 	if err != nil {
 		t.Fatal(err)
 	}

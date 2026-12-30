@@ -36,7 +36,7 @@ type FollowedJudgment struct {
 // earlier sessions, requests and operations, and new_for_account from the
 // evidence. The action follows from the assessment, and its rationale,
 // impact and evidence are fixed. The report keeps a copy of the judgment.
-// The investigator and Watchman both call it, each with the facts of its
+// The investigator and the detector both call it, each with the facts of its
 // own evidence, and ValidateSignIn then checks the report against them.
 func BuildSignIn(j SignInJudgment, f Facts, source Source) SignInReport {
 	j.Followed = slices.Clone(nonNilList(j.Followed))

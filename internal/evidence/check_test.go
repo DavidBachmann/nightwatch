@@ -35,7 +35,7 @@ type checkAnswer struct {
 
 func (h *harness) requestCheck(refs []string) (int, checkAnswer, string) {
 	h.t.Helper()
-	status, body := h.do("POST", "/v1/cases/NW-42/request-check", testWatchmanToken, map[string]any{
+	status, body := h.do("POST", "/v1/cases/NW-42/request-check", testDetectorToken, map[string]any{
 		"window_start": demoMinute, "window_end": demoMinute.Add(time.Minute), "request_refs": refs,
 	})
 	var a checkAnswer
@@ -129,7 +129,7 @@ func TestRequestCheckRefusals(t *testing.T) {
 	if status, _ := h.do("POST", "/v1/cases/NW-42/request-check", grant, map[string]any{
 		"window_start": demoMinute, "window_end": demoMinute.Add(time.Minute), "request_refs": []string{"req-1"},
 	}); status != http.StatusUnauthorized {
-		t.Errorf("check with a case grant = %d, want 401: only Watchman may check", status)
+		t.Errorf("check with a case grant = %d, want 401: only the detector may check", status)
 	}
 }
 

@@ -17,7 +17,7 @@ func exampleEnv() map[string]string {
 	env := map[string]string{
 		envDemoIntegrationToken:   integrationToken,
 		envDemoBookingToken:       otherToken,
-		envAccessAuditToken:       watchmanToken,
+		envAccessAuditToken:       detectorToken,
 		envEvidenceDemoAppToken:   evidenceToken,
 		envEvidenceSchedulerToken: "scheduler-token",
 		envSchedulerPrivateKey:    base64.StdEncoding.EncodeToString(testSchedulerKey().Seed()),
@@ -39,7 +39,7 @@ func TestExampleConfigsLoad(t *testing.T) {
 	}
 	if app.Source != "access-audit" || len(app.Credentials) != 2 || app.Credentials[0].CredentialRef != "cred-17" ||
 		app.Credentials[0].IntegrationRef != "analytics-sync" || app.Credentials[0].Token != integrationToken ||
-		app.Watchman == nil || app.Watchman.Token != watchmanToken || app.Evidence.Token != evidenceToken ||
+		app.Detector == nil || app.Detector.Token != detectorToken || app.Evidence.Token != evidenceToken ||
 		app.Admin == nil || app.Admin.ListenAddr != ":8081" || app.Admin.App != "nightwatch-demo" {
 		t.Errorf("app config = %+v", app)
 	}
@@ -263,7 +263,7 @@ func TestConfigProblemsNameVariablesNotValues(t *testing.T) {
 	env[envEvidenceDemoAppToken] = ""
 	_, err := loadAppConfig("../../deploy/demo-app.example.json", getenv(env))
 	if err == nil {
-		t.Fatal("config loaded without the Watchman token")
+		t.Fatal("config loaded without the detector token")
 	}
 	for _, want := range []string{envAccessAuditToken, envEvidenceDemoAppToken} {
 		if !strings.Contains(err.Error(), want) {
@@ -285,14 +285,14 @@ func TestConfigProblemsNameVariablesNotValues(t *testing.T) {
 			{"token_env": "A", "credential_ref": "cred-17", "integration_ref": "analytics-sync"},
 			{"token_env": "B", "credential_ref": "cred-18", "integration_ref": ""}
 		],
-		"watchman": {"url": "nightwatch-watchman.internal:8080", "token_env": "W"},
+		"detector": {"url": "nightwatch-detector.internal:8080", "token_env": "W"},
 		"evidence": {"url": "http://evidence.internal?x=1", "token_env": "E"}}`
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	same := map[string]string{"A": "shared-secret", "B": "shared-secret", "W": "w", "E": "e"}
 	_, err = loadAppConfig(path, getenv(same))
-	for _, want := range []string{"also used by credentials[0]", "credentials[1].integration_ref is required", "watchman.url", "evidence.url"} {
+	for _, want := range []string{"also used by credentials[0]", "credentials[1].integration_ref is required", "detector.url", "evidence.url"} {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not mention %q:\n%v", want, err)
 		}
@@ -340,9 +340,9 @@ func TestSignerConfigSkipsTheIntegrationToken(t *testing.T) {
 	}
 }
 
-// An operator copy of the example without the watchman section is the
-// config for an app whose logs Watchman reads as a paired feed.
-func TestAppConfigWithoutWatchman(t *testing.T) {
+// An operator copy of the example without the detector section is the
+// config for an app whose logs the detector reads as a paired feed.
+func TestAppConfigWithoutDetector(t *testing.T) {
 	data, err := os.ReadFile("../../deploy/demo-app.example.json")
 	if err != nil {
 		t.Fatal(err)
@@ -351,7 +351,7 @@ func TestAppConfigWithoutWatchman(t *testing.T) {
 	if err := json.Unmarshal(data, &doc); err != nil {
 		t.Fatal(err)
 	}
-	delete(doc, "watchman")
+	delete(doc, "detector")
 	path := filepath.Join(t.TempDir(), "demo-app.json")
 	write := func() {
 		b, _ := json.Marshal(doc)
@@ -366,8 +366,8 @@ func TestAppConfigWithoutWatchman(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.Watchman != nil {
-		t.Errorf("watchman = %+v, want none", cfg.Watchman)
+	if cfg.Detector != nil {
+		t.Errorf("detector = %+v, want none", cfg.Detector)
 	}
 }
 

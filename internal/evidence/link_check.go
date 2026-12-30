@@ -7,7 +7,7 @@ import (
 	"time"
 )
 
-// Watchman's link check: when Watchman checks a report that links the
+// The detector's link check: when the detector checks a report that links the
 // case's request to a job, it asks this service to decide the link again
 // at that moment. The request and its operation come from the stored
 // signal of the window, never from the caller.
@@ -36,7 +36,7 @@ type linkCheckOperator struct {
 	Link          *requestLinkOperator `json:"link"`
 }
 
-// linkCheckAnswer is the response to Watchman. Watchman holds the operator
+// linkCheckAnswer is the response to the detector. The detector holds the operator
 // token, so it gets the real job, request and operation.
 type linkCheckAnswer struct {
 	EvidenceID string          `json:"evidence_id"`
@@ -48,7 +48,7 @@ type linkCheckAnswer struct {
 	Job        string          `json:"job"`
 }
 
-// handleLinkCheck answers POST /v1/cases/{case_id}/link-check for Watchman.
+// handleLinkCheck answers POST /v1/cases/{case_id}/link-check for the detector.
 // It decides the link of the request that the case signal for the window
 // names, with the rule of link_request, and stores the answer as an
 // evidence row of kind check with its own evidence ID and an audit row. It

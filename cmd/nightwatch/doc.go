@@ -10,7 +10,7 @@
 // The services, each with a JSON config file that names the environment
 // variables holding its secrets:
 //
-//	nightwatch watchman -config watchman.json
+//	nightwatch detector -config detector.json
 //	nightwatch evidence -config evidence.json [-check]
 //	nightwatch investigator -config investigator.json [-check]
 //	nightwatch notifier -config notifier.json [-check]
@@ -63,7 +63,7 @@
 // The tools:
 //
 //	nightwatch simulate [-scenario NAME|variants|sign-in-variants|all] [-model scripted|off|openrouter|anthropic] [-repeat N] [-json]
-//	nightwatch doctor -role investigator|notifier|responder|watchman|org
+//	nightwatch doctor -role investigator|notifier|responder|detector|org
 //	nightwatch keys generate [-app NAME]
 //	nightwatch version
 //

@@ -104,7 +104,7 @@ func (s *service) loadCase(ctx context.Context, caseID string) (caseScope, bool,
 	return cs, true, nil
 }
 
-// operatorEvidence is one evidence row as Watchman sees it: the strict
+// operatorEvidence is one evidence row as the detector sees it: the strict
 // projection the investigator got and the operator projection beside it.
 // Origin is nil for a row without one.
 type operatorEvidence struct {

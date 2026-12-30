@@ -23,7 +23,7 @@ const (
 	maxExportBatch = 512
 	batchTimeout   = 5 * time.Second
 	exportTimeout  = 10 * time.Second
-	// ShutdownTimeout bounds the last export when Watchman stops.
+	// ShutdownTimeout bounds the last export when the detector stops.
 	ShutdownTimeout = 5 * time.Second
 	scopeName       = "github.com/DavidBachmann/nightwatch/internal/tracing"
 	tracesPath      = "/v1/traces"

@@ -51,7 +51,7 @@ type ToolCall struct {
 	Status     string
 	ErrorCode  string
 	EvidenceID string
-	// ReceivedAt is when Watchman stored the answer that holds the call.
+	// ReceivedAt is when the detector stored the answer that holds the call.
 	ReceivedAt time.Time
 }
 
@@ -59,7 +59,7 @@ type ToolCall struct {
 func (c ToolCall) CaseID() string { return CaseID(c.IncidentID) }
 
 // LastToolCall returns the newest call of tool in any stored answer, by
-// the time Watchman stored the answer and then by the call's place in the
+// the time the detector stored the answer and then by the call's place in the
 // trace. found is false when no answer holds such a call.
 func (s *Store) LastToolCall(ctx context.Context, tool string) (c ToolCall, found bool, err error) {
 	var at string

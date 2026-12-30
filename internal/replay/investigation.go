@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // maxTurn bounds the model turn of a call. A recipe allows a few turns.
@@ -13,7 +13,7 @@ const maxTurn = 32
 
 var optionalActions = append([]string{""}, actionTypes...)
 
-func (c *conv) investigation(f string, v *watchman.Investigation) *Investigation {
+func (c *conv) investigation(f string, v *detector.Investigation) *Investigation {
 	if v == nil {
 		return nil
 	}
@@ -29,7 +29,7 @@ func (c *conv) investigation(f string, v *watchman.Investigation) *Investigation
 	}
 	o.Head = Head{Observed: c.countInt(f+".head.observed", v.Head.Observed), Usual: c.countPtr(f+".head.usual", v.Head.Usual)}
 	o.Head.Text, o.Head.UsualText = headText(o.Head.Observed, o.Question == signInQuestion), headUsualText(o.Head.Usual)
-	o.Watchman = watchmanText(o.Head)
+	o.Detector = detectorText(o.Head)
 	o.Hold = Hold{State: c.oneOf(f+".hold.state", v.Hold.State, holdStates),
 		Label: c.fixed(f+".hold.label", currentWords(v.Hold.Label), holdLabels), Until: c.atPtr(f+".hold.until", v.Hold.Until),
 		At: c.atPtr(f+".hold.at", v.Hold.At)}
@@ -38,7 +38,7 @@ func (c *conv) investigation(f string, v *watchman.Investigation) *Investigation
 		o.Rule = &Rule{State: c.oneOf(f+".rule.state", r.State, ruleStates), Until: c.atPtr(f+".rule.until", r.Until)}
 		o.Rule.Text = ruleText(*o.Rule)
 	}
-	// Watchman's source text names why the model's report is missing. The
+	// The detector's source text names why the model's report is missing. The
 	// public frame says only that a rule-based report shows.
 	if v.SourceText != "" {
 		o.SourceText = sourceText(o.Source)
@@ -72,7 +72,7 @@ func (c *conv) investigation(f string, v *watchman.Investigation) *Investigation
 	return o
 }
 
-func (c *conv) batch(f string, b watchman.InvestigationBatch, observed int) Batch {
+func (c *conv) batch(f string, b detector.InvestigationBatch, observed int) Batch {
 	o := Batch{At: c.at(f+".at", b.At), Kind: c.oneOf(f+".kind", b.Kind, batchKinds), Turn: c.turn(f+".turn", b.Turn), Earlier: b.Earlier,
 		Calls: []Call{}}
 	for i, cl := range list(c, f+".calls", b.Calls) {
@@ -96,7 +96,7 @@ func (c *conv) turn(f string, n int) int {
 	return n
 }
 
-func (c *conv) pattern(f string, p *watchman.InvestigationPattern) *Pattern {
+func (c *conv) pattern(f string, p *detector.InvestigationPattern) *Pattern {
 	if p == nil {
 		return nil
 	}
@@ -151,7 +151,7 @@ func (c *conv) offsets(f string, l []int, interval int) []int {
 	return out
 }
 
-func (c *conv) handoff(f string, h *watchman.InvestigationHandoff) *Handoff {
+func (c *conv) handoff(f string, h *detector.InvestigationHandoff) *Handoff {
 	if h == nil {
 		return nil
 	}
@@ -198,7 +198,7 @@ func (c *conv) hypothesis(f, status, tone string, evidence []string) Hypothesis 
 	return h
 }
 
-func (c *conv) containment(f string, v *watchman.ContainmentView) *Containment {
+func (c *conv) containment(f string, v *detector.ContainmentView) *Containment {
 	if v == nil {
 		return nil
 	}
@@ -220,7 +220,7 @@ func (c *conv) containment(f string, v *watchman.ContainmentView) *Containment {
 	c.fixed(f+".approve_text", v.ApproveText, approveTexts)
 	o.ActionText, o.ApproveText, o.ProposedText = actionText(o.Action, c.s.Names), approveText(o.Action), proposedText(o.ProposedBy)
 	o.Title, o.Note = containTitle(o.State), containNote
-	// A revoke's reversal comes from Watchman's config, so the card shows
+	// A revoke's reversal comes from the detector's config, so the card shows
 	// the fixed line of the action's kind. A public frame read back must
 	// hold exactly that line.
 	o.Reversal = containKinds[o.Action].reversal

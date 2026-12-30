@@ -28,7 +28,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
-// Config is the Watchman configuration. Fields tagged `json:"-"` hold secrets
+// Config is the detector configuration. Fields tagged `json:"-"` hold secrets
 // that Load reads from the environment.
 type Config struct {
 	ListenAddr   string `json:"listen_addr"`
@@ -63,7 +63,7 @@ type Source struct {
 	Token    string   `json:"-"`
 }
 
-// Feed pairs Watchman with one Fly app's live log stream. The collector
+// Feed pairs the detector with one Fly app's live log stream. The collector
 // subscribes to that app's logs only and applies the saved mapping, bound to
 // the app, its environment and the confirmed routes. nightwatch pair-feed
 // writes this entry after a preview, so the mapping file needs no edit.
@@ -118,7 +118,7 @@ type FeedSignIn struct {
 }
 
 // NamesAccounts reports whether the feed's mapping reads tenant_ref from a
-// field that the owner trusts. Watchman reads that field as the account of
+// field that the owner trusts. The detector reads that field as the account of
 // a sign-in or a session request when it counts the effect of an account
 // reset.
 func (f Feed) NamesAccounts() bool {
@@ -132,7 +132,7 @@ func (s FeedSignIn) signInRoute() string {
 	return route
 }
 
-// FeedBaseline is how Watchman compares each paired feed with its own
+// FeedBaseline is how the detector compares each paired feed with its own
 // history, in the "baseline" section. After each closed window and the
 // allowance for late lines, it compares the window with the windows one
 // period, two periods and so on earlier, and opens a case for a break. It
@@ -152,7 +152,7 @@ type FeedBaseline struct {
 	BreadthFloor  int `json:"breadth_floor"`
 	// MaxRows bounds the stored completions that one evaluation copies,
 	// over a window and its seven prior windows, so a busy feed never
-	// exhausts Watchman's memory. Watchman counts a window over it in SQL
+	// exhausts the detector's memory. The detector counts a window over it in SQL
 	// instead: it opens counted surge and new-operation cases, and
 	// coverage shows the baseline as impaired.
 	MaxRows int `json:"max_rows"`
@@ -168,7 +168,7 @@ const (
 	DefaultBreadthFactor     = 5
 	DefaultBreadthFloor      = 50
 	// DefaultBaselineMaxRows keeps one evaluation near 30 MB on a
-	// Watchman Machine with 256 MB. One evaluation needs about 1.3 KB of
+	// detector Machine with 256 MB. One evaluation needs about 1.3 KB of
 	// memory per row.
 	DefaultBaselineMaxRows = 20_000
 )
@@ -248,7 +248,7 @@ type Notifier struct {
 	Export string `json:"export"`
 	// TriageDeadline is how long the first page of a critical case waits
 	// under the triage hold: the time a late signed receipt may take.
-	// Watchman's fixed rule drops the page when its own scheduler check
+	// The detector's fixed rule drops the page when its own scheduler check
 	// accounts for every request of the case before the final check, five
 	// seconds before the deadline (less for a deadline under 40 seconds).
 	// Otherwise the page goes out at the deadline.
@@ -264,7 +264,7 @@ type Notifier struct {
 	// the access recipe when the case has one read.
 	TriageMode string `json:"triage_mode"`
 	// ThreadProgress adds the progress messages of a case to its chat
-	// thread: what Watchman investigates and what the job receipts
+	// thread: what the detector investigates and what the job receipts
 	// explain. They stay in the thread. It is off by default, so the
 	// thread starts with the paging decision.
 	ThreadProgress bool `json:"thread_progress,omitempty"`
@@ -295,7 +295,7 @@ type Investigator struct {
 	Sprite string `json:"sprite,omitempty"`
 }
 
-// Evidence is the private evidence service. Watchman registers each signal
+// Evidence is the private evidence service. The detector registers each signal
 // there and fetches the evidence to check every report.
 type Evidence struct {
 	URL      string `json:"url"`
@@ -346,12 +346,12 @@ type Tracing struct {
 	ModelProvider string `json:"model_provider"`
 }
 
-// Enabled reports whether Watchman exports spans.
+// Enabled reports whether the detector exports spans.
 func (t Tracing) Enabled() bool { return t.Endpoint != "" }
 
 // Defaults of the tracing section.
 const (
-	DefaultTracingServiceName   = "nightwatch-watchman"
+	DefaultTracingServiceName   = "nightwatch-detector"
 	DefaultTracingModelProvider = "openrouter"
 )
 
@@ -393,11 +393,11 @@ const (
 // minOperatorToken keeps a short, guessable operator token out of a config.
 const minOperatorToken = 16
 
-// Defaults that match the names in deploy/watchman.example.json and the
+// Defaults that match the names in deploy/detector.example.json and the
 // output of nightwatch keys generate.
 const (
 	DefaultEvidenceURL      = "http://nightwatch-evidence.internal:8080"
-	DefaultEvidenceTokenEnv = "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN"
+	DefaultEvidenceTokenEnv = "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN"
 	DefaultGrantKeyEnv      = "NIGHTWATCH_GRANT_KEY"
 	DefaultOperatorAddr     = ":8081"
 	DefaultOperatorTokenEnv = "NIGHTWATCH_OPERATOR_TOKEN"
@@ -863,7 +863,7 @@ func loadFeedMapping(f Feed) (observe.Mapping, error) {
 // CheckFeeds checks feed entries as nightwatch pair-feed writes them:
 // names, apps, environments, organizations, variables, mapping paths and
 // servers. It reads no secret and no file, so the mapping and the token
-// may live only on the Watchman Machine.
+// may live only on the detector Machine.
 func CheckFeeds(feeds []Feed) error { return errors.Join(feedEntryProblems(feeds)...) }
 
 func feedEntryProblems(feeds []Feed) []error {

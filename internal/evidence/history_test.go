@@ -105,7 +105,7 @@ func TestOwnershipHistoryListsHandovers(t *testing.T) {
 		t.Errorf("entry = %+v", e)
 	}
 
-	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence", testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence", testDetectorToken, nil)
 	if status != http.StatusOK || !strings.Contains(string(body), `"change_ref":"chg-7"`) ||
 		!strings.Contains(string(body), `"to_owner":"team-guests"`) || strings.Contains(string(body), "chg-8") {
 		t.Errorf("operator projection = %d %s", status, body)
@@ -168,7 +168,7 @@ func TestACheckpointNeedsEveryEarlierRecord(t *testing.T) {
 	}
 	read := func(id string) operator {
 		t.Helper()
-		_, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+id, testWatchmanToken, nil)
+		_, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+id, testDetectorToken, nil)
 		var row struct {
 			Operator operator `json:"operator"`
 		}
@@ -323,7 +323,7 @@ func TestCompareActivityGivesTheFirstNewRegionTime(t *testing.T) {
 		t.Errorf("home region only = %v, want null", d.FirstNewRegionAt)
 	}
 
-	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/E2", testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/E2", testDetectorToken, nil)
 	var row struct {
 		Operator struct {
 			FirstNewRegionAt *time.Time `json:"first_new_region_at"`
@@ -346,7 +346,7 @@ func TestOwnershipHistoryDoesNotLeak(t *testing.T) {
 		t.Fatalf("result = %s", res.Raw)
 	}
 	assertNoMarkers(t, "ownership_history response", res.Raw)
-	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence", testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence", testDetectorToken, nil)
 	for _, want := range []string{marker + "chg-7", marker + "team-media", marker + "team-guests"} {
 		if status != http.StatusOK || !strings.Contains(string(body), want) {
 			t.Errorf("operator projection lacks %q", want)
@@ -363,7 +363,7 @@ func TestChangesConfig(t *testing.T) {
 		"receipt_sources": [{"name": "demo-app", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"}],
 		"scheduler": {"token_env": "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN", "public_key_env": "NIGHTWATCH_SCHEDULER_PUBLIC_KEY"},
 		"changes": {"token_env": "CHANGES_TOKEN", "public_key_env": "CHANGES_KEY"},
-		"watchman_token_env": "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"}`
+		"detector_token_env": "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"}`
 	_, err := parseConfig([]byte(data), func(k string) string { return env[k] })
 	if err == nil {
 		t.Fatal("parseConfig accepted the scheduler key for the change source")

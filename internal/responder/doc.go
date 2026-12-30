@@ -1,10 +1,10 @@
 // Package responder is the responder service that runs on the responder
 // Sprite.
 //
-// A person approves one containment action in Watchman: the revoke of one
+// A person approves one containment action in the detector: the revoke of one
 // integration credential, the invalidation of one session, or the reset of
-// one account. Watchman then wakes this service with a signed request that
-// carries the action, which Watchman signed too (package actionsig). The
+// one account. The detector then wakes this service with a signed request that
+// carries the action, which the detector signed too (package actionsig). The
 // service checks both signatures, looks up the application's admin URL in
 // its own config, and forwards the signed action over the Fly private
 // network to the admin route of the action's kind: /v1/actions/revoke for
@@ -25,7 +25,7 @@
 // shows that the application did not apply the approval does it send the
 // action once more. The application refuses a second use of an approval
 // ID, so even that retry cannot act twice. When the state read fails too,
-// the result is unknown, and Watchman shows it as such.
+// the result is unknown, and the detector shows it as such.
 //
 // A journal file in Config.StateDir records each approval before the first
 // action request and its result after the last answer. The Sprite restarts
@@ -34,6 +34,6 @@
 // gets the stored result.
 //
 // The service holds no secret and no connector. Its config holds only
-// Watchman's public wake key and the admin URLs. It must never log a
+// the detector's public wake key and the admin URLs. It must never log a
 // signature or a request body.
 package responder

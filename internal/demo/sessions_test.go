@@ -39,10 +39,10 @@ func testAccounts() []AppAccount {
 func accountApp(t *testing.T, logs io.Writer) (a *app, c *collector, base, admin string, clk *clock.Fake, stop func() error) {
 	t.Helper()
 	c = &collector{t: t}
-	cfg := testAppConfig(c.watchman().URL, c.evidence().URL)
+	cfg := testAppConfig(c.detector().URL, c.evidence().URL)
 	cfg.Accounts = testAccounts()
 	cfg.Admin = &AdminConfig{ListenAddr: "127.0.0.1:0", App: "nightwatch-demo", WakeSigning: AdminWakeSigning{
-		KeyID: "watchman-1", PublicKey: base64.StdEncoding.EncodeToString(wakeKey.Public().(ed25519.PublicKey)),
+		KeyID: "detector-1", PublicKey: base64.StdEncoding.EncodeToString(wakeKey.Public().(ed25519.PublicKey)),
 	}}
 	clk = clock.NewFake(appNow)
 	a = newApp(cfg, testAppOptions(), clk, slog.New(slog.NewJSONHandler(logs, nil)))

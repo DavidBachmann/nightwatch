@@ -1,5 +1,5 @@
 // Package detect holds the one-minute window model, the fixed baselines and
-// Watchman's fixed rules. Each fixed rule names the MITRE ATT&CK techniques
+// the detector's fixed rules. Each fixed rule names the MITRE ATT&CK techniques
 // that it watches for. It also holds the exact-operation watch, a rule that
 // an operator adds and that matches single observations.
 //

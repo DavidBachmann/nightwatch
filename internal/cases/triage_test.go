@@ -271,7 +271,7 @@ func TestFailJobReleasesHeldPage(t *testing.T) {
 	}
 }
 
-// A restart keeps the hold. Watchman releases a page whose deadline passed
+// A restart keeps the hold. The detector releases a page whose deadline passed
 // while it was down at startup, and keeps a page whose deadline is ahead.
 func TestTriageHoldSurvivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "nightwatch.db")

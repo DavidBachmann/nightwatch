@@ -1,4 +1,4 @@
-// Package config loads and validates Watchman's JSON config file.
+// Package config loads and validates the detector's JSON config file.
 //
 // The file holds non-secret settings. It names environment variables for
 // secrets, and Load reads them, so Fly secrets can supply them. The package

@@ -147,7 +147,7 @@ func (e *env) registerSignIn() {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	id, err := ev.WithToken(watchmanToken).Signal(context.Background(), signInCaseID, client.Signal{
+	id, err := ev.WithToken(detectorToken).Signal(context.Background(), signInCaseID, client.Signal{
 		Code: signInSignal, Service: "analytics", Environment: "demo", WindowStart: e.minute, WindowEnd: e.minute.Add(time.Minute),
 		ObservedRequests: 2844, ExpectedRequests: 1, RegionsObserved: 1, RegionsExpected: 1, Operation: signInOp,
 	})
@@ -156,7 +156,7 @@ func (e *env) registerSignIn() {
 	}
 }
 
-// signInJob is a sign-in job with a grant like Watchman's: the session
+// signInJob is a sign-in job with a grant like the detector's: the session
 // tools, and a window from an hour before the signal to the grant's expiry.
 func (e *env) signInJob(jobID string) Job {
 	e.t.Helper()

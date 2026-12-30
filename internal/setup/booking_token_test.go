@@ -130,7 +130,7 @@ func TestBookingTokenOnAnExistingInstall(t *testing.T) {
 				}
 			}
 			h.fly.mu.Unlock()
-			for app, n := range map[string]int{"nightwatch-demo": 1, "nightwatch-demo-sync": 1, "nightwatch-watchman": 0, "nightwatch-evidence": 0} {
+			for app, n := range map[string]int{"nightwatch-demo": 1, "nightwatch-demo-sync": 1, "nightwatch-detector": 0, "nightwatch-evidence": 0} {
 				if got := countPrefix(evs, "fly deploy --app "+app+" "); got != n {
 					t.Errorf("%s deployed %d times, want %d; events: %q", app, got, n, evs)
 				}
@@ -159,7 +159,7 @@ func TestBookingAndOperatorTokensTogether(t *testing.T) {
 	h := deployed(t)
 	h.dropBookingToken("nightwatch-demo", "nightwatch-demo-sync")
 	h.fly.mu.Lock()
-	delete(h.fly.secrets["nightwatch-watchman"], envOperatorToken)
+	delete(h.fly.secrets["nightwatch-detector"], envOperatorToken)
 	h.fly.mu.Unlock()
 	start := len(h.ev.all())
 
@@ -168,13 +168,13 @@ func TestBookingAndOperatorTokensTogether(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	l := planLine(out, "change  secrets")
-	if !strings.HasPrefix(l, "change  secrets: add NIGHTWATCH_OPERATOR_TOKEN to nightwatch-watchman from ") ||
+	if !strings.HasPrefix(l, "change  secrets: add NIGHTWATCH_OPERATOR_TOKEN to nightwatch-detector from ") ||
 		!strings.HasSuffix(l, "; add a new NIGHTWATCH_DEMO_BOOKING_TOKEN to nightwatch-demo and nightwatch-demo-sync; keep every other secret") {
 		t.Errorf("secrets plan line = %q", l)
 	}
 	evs := h.ev.all()[start:]
 	assertOrder(t, evs, []string{
-		"fly secrets import nightwatch-watchman NIGHTWATCH_OPERATOR_TOKEN",
+		"fly secrets import nightwatch-detector NIGHTWATCH_OPERATOR_TOKEN",
 		"fly secrets import nightwatch-demo NIGHTWATCH_DEMO_BOOKING_TOKEN",
 		"fly secrets import nightwatch-demo-sync NIGHTWATCH_DEMO_BOOKING_TOKEN",
 	})

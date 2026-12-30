@@ -9,21 +9,21 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 // fixtureLive is a live view whose every field holds a value, as the
 // marker tests fill it.
-func fixtureLive(t *testing.T) watchman.LiveView {
+func fixtureLive(t *testing.T) detector.LiveView {
 	t.Helper()
-	var v watchman.LiveView
+	var v detector.LiveView
 	newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
 	return v
 }
 
 // The sign-in story reaches the public frame: the marks with replay-local
 // names, the follow-up with what the session did, and the tree with the
-// new operation, its records and Watchman's check. Every text is the
+// new operation, its records and the detector's check. Every text is the
 // replay's own, and the investigator's Sprite and model stay out.
 func TestSignInStoryReachesThePublicFrame(t *testing.T) {
 	l, err := PublicLive(fixtureLive(t), fixtureScope)
@@ -82,7 +82,7 @@ func TestSignInStoryReachesThePublicFrame(t *testing.T) {
 // words on the choice itself, with the replay-local names. A list
 // without the counts and the flags gives marks without them.
 func TestPublicMarksSayWhatTheListShowed(t *testing.T) {
-	nw51 := func(counts bool) watchman.LiveView {
+	nw51 := func(counts bool) detector.LiveView {
 		v := fixtureLive(t)
 		s := v.Case.Investigation.Sessions
 		first := s.Marks[0]
@@ -91,7 +91,7 @@ func TestPublicMarksSayWhatTheListShowed(t *testing.T) {
 		for n := 1; n <= 16; n++ {
 			// The first mark keeps the fixture's session and account, which
 			// its tree and containment card name too.
-			m := watchman.SessionMark{Position: n, SessionRef: fmt.Sprintf("sess-00000000000000%02x", 0xa0+n),
+			m := detector.SessionMark{Position: n, SessionRef: fmt.Sprintf("sess-00000000000000%02x", 0xa0+n),
 				AccountRef: fmt.Sprintf("acct-01%02d", n), Earlier: 100}
 			if n == 1 {
 				m.SessionRef, m.AccountRef = first.SessionRef, first.AccountRef
@@ -117,7 +117,7 @@ func TestPublicMarksSayWhatTheListShowed(t *testing.T) {
 		for i, n := range []int{11, 6, 10, 16} {
 			m := &s.Marks[n-1]
 			m.Followed, m.New = true, n == 11
-			s.Steps[0].Branches = append(s.Steps[0].Branches, watchman.FollowUpBranch{Position: n, SessionRef: m.SessionRef,
+			s.Steps[0].Branches = append(s.Steps[0].Branches, detector.FollowUpBranch{Position: n, SessionRef: m.SessionRef,
 				Account: m.AccountRef, Earlier: fmt.Sprintf("%d earlier sessions", m.Earlier), Text: "used GET /v1/account.",
 				New: m.New, Chosen: true, Result: "ok", EvidenceID: fmt.Sprintf("E%d", 3+i)})
 		}
@@ -228,30 +228,30 @@ func TestOperationsOutsideTheRouteListStayPrivate(t *testing.T) {
 }
 
 // A session or account reference of another form, and words that do not
-// parse as Watchman's, stop the conversion. The error names the field and
+// parse as the detector's, stop the conversion. The error names the field and
 // never the value.
 func TestSignInConvertersRefuseOtherForms(t *testing.T) {
 	secret := "zqsecretzq"
 	for _, tt := range []struct {
 		name   string
-		change func(*watchman.Investigation)
+		change func(*detector.Investigation)
 		field  string
 	}{
-		{"session ref of a real app", func(i *watchman.Investigation) { i.Sessions.Marks[0].SessionRef = secret + "@example.com" },
+		{"session ref of a real app", func(i *detector.Investigation) { i.Sessions.Marks[0].SessionRef = secret + "@example.com" },
 			"case.investigation.sessions.marks[0].session_ref"},
-		{"account name", func(i *watchman.Investigation) { i.Sessions.Marks[0].AccountRef = "alice " + secret },
+		{"account name", func(i *detector.Investigation) { i.Sessions.Marks[0].AccountRef = "alice " + secret },
 			"case.investigation.sessions.marks[0].account_ref"},
-		{"flag outside the fixed set", func(i *watchman.Investigation) { i.Sessions.Marks[0].Flagged = secret },
+		{"flag outside the fixed set", func(i *detector.Investigation) { i.Sessions.Marks[0].Flagged = secret },
 			"case.investigation.sessions.marks[0].flagged"},
-		{"request count below zero", func(i *watchman.Investigation) { n := -1; i.Sessions.Marks[0].Requests = &n },
+		{"request count below zero", func(i *detector.Investigation) { n := -1; i.Sessions.Marks[0].Requests = &n },
 			"case.investigation.sessions.marks[0].requests"},
-		{"count of earlier sessions in words", func(i *watchman.Investigation) { i.Sessions.Steps[0].Branches[0].Earlier = secret },
+		{"count of earlier sessions in words", func(i *detector.Investigation) { i.Sessions.Steps[0].Branches[0].Earlier = secret },
 			"case.investigation.sessions.steps[0].branches[0].earlier"},
-		{"free text of a branch", func(i *watchman.Investigation) { i.Sessions.Steps[0].Branches[0].Text = secret + " deleted it" },
+		{"free text of a branch", func(i *detector.Investigation) { i.Sessions.Steps[0].Branches[0].Text = secret + " deleted it" },
 			"case.investigation.sessions.steps[0].branches[0].text"},
-		{"records with markup", func(i *watchman.Investigation) { i.Tree.Branches[0].New[0].Beats[0].Text = "<b>" + secret + "</b>" },
+		{"records with markup", func(i *detector.Investigation) { i.Tree.Branches[0].New[0].Beats[0].Text = "<b>" + secret + "</b>" },
 			"case.investigation.tree.branches[0].new[0].beats[0].text"},
-		{"tree account", func(i *watchman.Investigation) { i.Tree.Branches[0].Account = secret },
+		{"tree account", func(i *detector.Investigation) { i.Tree.Branches[0].Account = secret },
 			"case.investigation.tree.branches[0].account"},
 	} {
 		v := fixtureLive(t)
@@ -286,7 +286,7 @@ func TestUseTextRebuildsTheWords(t *testing.T) {
 			"got 2 rows, distinct count unknown from GET /a and no records from another operation, operations its account had never used."},
 		{"got no rows from GET /a, an operation its account had never used.", "ok",
 			"got no rows from GET /a, an operation its account had never used."},
-		// An older capture holds the words that Watchman wrote before.
+		// An older capture holds the words that the detector wrote before.
 		{"used GET /a, GET /x and GET /b (new for the account, 1,234 distinct records).", "ok",
 			"got 1,234 distinct records from GET /b, an operation its account had never used. It also used GET /a and another operation."},
 		{"used GET /a (new for the account, 2 rows, distinct count unknown) and O7.", "ok",

@@ -61,7 +61,7 @@ func TestAChallengeWithdrawsTheLink(t *testing.T) {
 	if refused.Challenge != "" || !refused.FullyLinked() {
 		t.Errorf("refused call = %+v", refused)
 	}
-	// Watchman's link check challenges the link when it finds another job
+	// The detector's link check challenges the link when it finds another job
 	// or no link, and confirms it when it finds the same job.
 	check := func(id, data string) EvidenceItem {
 		return EvidenceItem{EvidenceID: id, Tool: ToolLinkCheck, Status: "ok", Data: json.RawMessage(data)}

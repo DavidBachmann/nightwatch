@@ -10,7 +10,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
 )
 
-// CheckStage says when Watchman checked the scheduler: at detection, before
+// CheckStage says when the detector checked the scheduler: at detection, before
 // the investigator wakes, or at the decision about the page.
 type CheckStage string
 
@@ -29,7 +29,7 @@ const (
 	CheckNotConnected = "not_connected"
 )
 
-// SchedulerCheck is Watchman's own check of a case: it sent the request refs
+// SchedulerCheck is the detector's own check of a case: it sent the request refs
 // of the case's reads, as its own events list them, and the evidence
 // service counted those with a response receipt and those that a signed
 // job receipt covers.
@@ -64,7 +64,7 @@ func (c SchedulerCheck) Accounted() bool {
 // unless every request of the case is accounted for.
 func (c SchedulerCheck) RuleWouldPage() bool { return !c.Accounted() }
 
-// CaseMembership is the case's requests as Watchman's own records list
+// CaseMembership is the case's requests as the detector's own records list
 // them, with the span of the case's windows, their read count and the
 // incident version. For a case of a built-in rule, Refs are the distinct
 // request refs of the successful reads in every window linked to the

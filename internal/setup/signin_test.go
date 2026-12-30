@@ -182,8 +182,8 @@ func TestSignInOnAFreshInstall(t *testing.T) {
 	}
 	passwords := checkPasswords(t, h)
 	checkSignInConfigs(t, h)
-	if _, ok := readRendered(t, h, "watchman")["feeds"]; ok {
-		t.Error("the rendered Watchman config has feeds, but nothing paired one")
+	if _, ok := readRendered(t, h, "detector")["feeds"]; ok {
+		t.Error("the rendered detector config has feeds, but nothing paired one")
 	}
 	checkNoSecretLeaks(t, h, out)
 
@@ -201,7 +201,7 @@ func TestSignInOnAFreshInstall(t *testing.T) {
 }
 
 // operatorDemoApp is an operator's copy of the demo app config from before
-// the accounts: the integration credential, no watchman section, no
+// the accounts: the integration credential, no detector section, no
 // accounts.
 const operatorDemoApp = `{
   "listen_addr": "0.0.0.0:8080",
@@ -240,7 +240,7 @@ const pairedMapping = `{
 }`
 
 // withOperatorCopies writes the operator's copies of an installation from
-// before sign-in: the demo configs above, and a Watchman config with a
+// before sign-in: the demo configs above, and a detector config with a
 // paired feed of the demo app that allows the records and bookings routes
 // only. The feed's mapping is at mappingPath.
 func withOperatorCopies(t *testing.T, h *harness, mappingPath string) map[string]any {
@@ -251,9 +251,9 @@ func withOperatorCopies(t *testing.T, h *harness, mappingPath string) map[string
 	feed := map[string]any{"name": "nw-demo", "fly_app": "nightwatch-demo", "environment": "production", "org_slug": "personal",
 		"token_env": "NIGHTWATCH_FLY_LOGS_TOKEN", "mapping_path": mappingPath, "mapping_sha256": hex.EncodeToString(sum[:]),
 		"allowed_routes": []any{"/v1/records", "/v1/bookings"}}
-	watchman := readExample(t, h.repo)
-	watchman["feeds"] = []any{feed}
-	writeJSON(t, filepath.Join(h.repo, "deploy", "watchman.json"), watchman)
+	detector := readExample(t, h.repo)
+	detector["feeds"] = []any{feed}
+	writeJSON(t, filepath.Join(h.repo, "deploy", "detector.json"), detector)
 	return feed
 }
 
@@ -261,7 +261,7 @@ func withOperatorCopies(t *testing.T, h *harness, mappingPath string) map[string
 // rendered configs have no accounts, no sign-in client and no sign_in
 // section in the demo feed. The next run adds the passwords to both demo
 // apps and keeps every other secret, renders all of it into the configs,
-// and deploys Watchman before the demo apps. Watchman accepts the rendered
+// and deploys the detector before the demo apps. The detector accepts the rendered
 // config with the feed's unchanged mapping. A second run changes nothing.
 func TestSignInOnAnExistingInstall(t *testing.T) {
 	h := withConnectors(newHarness(t))
@@ -283,14 +283,14 @@ func TestSignInOnAnExistingInstall(t *testing.T) {
 	others := maps2(h.fly.secrets)
 	h.fly.mu.Unlock()
 	old := map[string]map[string]any{}
-	for _, role := range []string{"watchman", "demo-app", "demo-sync"} {
+	for _, role := range []string{"detector", "demo-app", "demo-sync"} {
 		old[role] = readRendered(t, h, role)
 	}
 	delete(old["demo-app"], "accounts")
 	for _, k := range signInClientKeys {
 		delete(old["demo-sync"], k)
 	}
-	old["watchman"]["feeds"] = []any{feed}
+	old["detector"]["feeds"] = []any{feed}
 	for role, doc := range old {
 		writeJSON(t, configPath(h.repo, role), doc)
 	}
@@ -316,7 +316,7 @@ func TestSignInOnAnExistingInstall(t *testing.T) {
 		t.Errorf("secrets plan line = %q\nwant %q", l, wantSecrets)
 	}
 	for _, want := range []string{
-		"change  configs in deploy/generated: render watchman.json, demo-app.json, demo-sync.json\n",
+		"change  configs in deploy/generated: render detector.json, demo-app.json, demo-sync.json\n",
 		"the feed nw-demo gets the routes /auth/login, /v1/account, /v1/customers/export and a sign_in section; " +
 			"if its mapping lists allowed_routes, they must hold these routes, or the detector refuses its config\n",
 		fmt.Sprintf("staged %d account passwords for nightwatch-demo\n", exampleAccounts),
@@ -339,7 +339,7 @@ func TestSignInOnAnExistingInstall(t *testing.T) {
 	assertOrder(t, evs, []string{
 		"fly secrets import nightwatch-demo ",
 		"fly deploy --app nightwatch-evidence ",
-		"fly deploy --app nightwatch-watchman ",
+		"fly deploy --app nightwatch-detector ",
 		"fly deploy --app nightwatch-demo ",
 		"fly deploy --app nightwatch-demo-sync ",
 	})
@@ -355,11 +355,11 @@ func TestSignInOnAnExistingInstall(t *testing.T) {
 	h.fly.mu.Unlock()
 	checkSignInConfigs(t, h)
 	app := readRendered(t, h, "demo-app")
-	if creds := app["credentials"].([]any); len(creds) != 2 || app["watchman"] != nil {
+	if creds := app["credentials"].([]any); len(creds) != 2 || app["detector"] != nil {
 		t.Errorf("rendered demo-app.json lost the copy's own keys: %v", app)
 	}
 
-	w := readRendered(t, h, "watchman")
+	w := readRendered(t, h, "detector")
 	got := w["feeds"].([]any)[0].(map[string]any)
 	want := stdmaps.Clone(feed)
 	want["allowed_routes"] = []any{"/v1/records", "/v1/bookings", "/auth/login", "/v1/account", "/v1/customers/export"}
@@ -370,7 +370,7 @@ func TestSignInOnAnExistingInstall(t *testing.T) {
 	if a := w["containment"].(map[string]any)["apps"].([]any)[0].(map[string]any); a["feed"] != "nw-demo" {
 		t.Errorf("containment app = %v, want the paired feed", a)
 	}
-	checkWatchmanLoads(t, h)
+	checkDetectorLoads(t, h)
 	checkNoSecretLeaks(t, h, out)
 
 	before := len(h.fly.mutations())
@@ -383,18 +383,18 @@ func TestSignInOnAnExistingInstall(t *testing.T) {
 	}
 }
 
-// checkWatchmanLoads loads the rendered Watchman config as Watchman does:
-// with the secrets that setup staged on Watchman, a stand-in for the log
+// checkDetectorLoads loads the rendered detector config as the detector does:
+// with the secrets that setup staged on the detector, a stand-in for the log
 // stream's token, and the feed's mapping file.
-func checkWatchmanLoads(t *testing.T, h *harness) {
+func checkDetectorLoads(t *testing.T, h *harness) {
 	t.Helper()
 	h.fly.mu.Lock()
-	env := stdmaps.Clone(h.fly.secrets["nightwatch-watchman"])
+	env := stdmaps.Clone(h.fly.secrets["nightwatch-detector"])
 	h.fly.mu.Unlock()
 	env["NIGHTWATCH_FLY_LOGS_TOKEN"] = "fly-logs-token-for-tests"
-	cfg, err := config.Load(configPath(h.repo, "watchman"), func(k string) string { return env[k] })
+	cfg, err := config.Load(configPath(h.repo, "detector"), func(k string) string { return env[k] })
 	if err != nil {
-		t.Fatalf("Watchman refuses the rendered config: %v", err)
+		t.Fatalf("the detector refuses the rendered config: %v", err)
 	}
 	if len(cfg.Feeds) != 1 || cfg.Feeds[0].SignIn.Operation != "POST /auth/login" || cfg.Feeds[0].SignIn.SessionPrefix != "sess-" {
 		t.Errorf("feeds = %+v", cfg.Feeds)
@@ -431,7 +431,7 @@ func TestOnePasswordIsMissing(t *testing.T) {
 			t.Errorf("%s changed %v", name, changed)
 		}
 	}
-	for app, n := range map[string]int{"nightwatch-demo": 1, "nightwatch-demo-sync": 1, "nightwatch-watchman": 0, "nightwatch-evidence": 0} {
+	for app, n := range map[string]int{"nightwatch-demo": 1, "nightwatch-demo-sync": 1, "nightwatch-detector": 0, "nightwatch-evidence": 0} {
 		if got := countPrefix(evs, "fly deploy --app "+app+" "); got != n {
 			t.Errorf("%s deployed %d times, want %d; events: %q", app, got, n, evs)
 		}
@@ -464,10 +464,10 @@ func TestRenderKeepsOperatorSignInSections(t *testing.T) {
 	delete(sync, "rare_sign_in_interval")
 	writeJSON(t, filepath.Join(repo, "deploy", "demo-sync.json"), sync)
 	signIn := map[string]any{"operation": "POST /login", "session_prefix": "ops-"}
-	watchman := readExample(t, repo)
-	watchman["feeds"] = []any{map[string]any{"name": "acme-demo", "fly_app": "acme-demo", "allowed_routes": []any{"/v1/records", "/login"},
+	detector := readExample(t, repo)
+	detector["feeds"] = []any{map[string]any{"name": "acme-demo", "fly_app": "acme-demo", "allowed_routes": []any{"/v1/records", "/login"},
 		"sign_in": signIn}}
-	writeJSON(t, filepath.Join(repo, "deploy", "watchman.json"), watchman)
+	writeJSON(t, filepath.Join(repo, "deploy", "detector.json"), detector)
 
 	v := containmentValues(false)
 	out, err := renderConfigs(repo, v)
@@ -489,13 +489,13 @@ func TestRenderKeepsOperatorSignInSections(t *testing.T) {
 		t.Errorf("rendered sign-in client = %v, %v, %v; want the operator's and no rare accounts",
 			gotSync["sign_in_accounts"], gotSync["rare_sign_in_accounts"], gotSync["rare_sign_in_interval"])
 	}
-	feed := decode("watchman")["feeds"].([]any)[0].(map[string]any)
+	feed := decode("detector")["feeds"].([]any)[0].(map[string]any)
 	if !sameJSON(t, feed["sign_in"], signIn) ||
 		!sameJSON(t, feed["allowed_routes"], []any{"/v1/records", "/login", "/auth/login", "/v1/account", "/v1/customers/export"}) {
 		t.Errorf("rendered feed = %v", feed)
 	}
-	if again, err := renderConfigs(repo, v); err != nil || string(again["watchman"]) != string(out["watchman"]) {
-		t.Errorf("a second render changed watchman.json: %v", err)
+	if again, err := renderConfigs(repo, v); err != nil || string(again["detector"]) != string(out["detector"]) {
+		t.Errorf("a second render changed detector.json: %v", err)
 	}
 
 	set, err := newSecretSet("acme")
@@ -540,11 +540,11 @@ func TestDemoPasswordProblems(t *testing.T) {
 // feed as it is, and setup goes on.
 func TestDemoFeedWithoutRoutesStops(t *testing.T) {
 	h := deployed(t)
-	watchman := readExample(t, h.repo)
+	detector := readExample(t, h.repo)
 	feed := map[string]any{"name": "nw-demo", "fly_app": "nightwatch-demo", "environment": "production", "org_slug": "personal",
 		"token_env": "NIGHTWATCH_FLY_LOGS_TOKEN", "mapping_path": "/data/nw-demo.mapping.json", "allowed_routes": []any{}}
-	watchman["feeds"] = []any{feed}
-	writeJSON(t, filepath.Join(h.repo, "deploy", "watchman.json"), watchman)
+	detector["feeds"] = []any{feed}
+	writeJSON(t, filepath.Join(h.repo, "deploy", "detector.json"), detector)
 	start := len(h.fly.mutations())
 
 	out, err := h.run(context.Background(), Options{Yes: true}, Auto{})
@@ -555,7 +555,7 @@ func TestDemoFeedWithoutRoutesStops(t *testing.T) {
 		"stop    configs in deploy/generated: see below",
 		"- configs in deploy/generated: the feed nw-demo of nightwatch-demo takes the routes of its mapping, " +
 			"so setup cannot add the sign-in routes /auth/login, /v1/account, /v1/customers/export.",
-		"To keep the feed as it is, give it a sign_in section in deploy/watchman.json",
+		"To keep the feed as it is, give it a sign_in section in deploy/detector.json",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
@@ -566,11 +566,11 @@ func TestDemoFeedWithoutRoutesStops(t *testing.T) {
 	}
 
 	feed["sign_in"] = map[string]any{"operation": "POST /auth/login", "session_prefix": "sess-"}
-	writeJSON(t, filepath.Join(h.repo, "deploy", "watchman.json"), watchman)
+	writeJSON(t, filepath.Join(h.repo, "deploy", "detector.json"), detector)
 	if out, err := h.run(context.Background(), Options{Yes: true}, Auto{}); err != nil {
 		t.Fatalf("with the operator's sign_in section: %v\n%s", err, out)
 	}
-	if got := readRendered(t, h, "watchman")["feeds"].([]any)[0]; !sameJSON(t, got, feed) {
+	if got := readRendered(t, h, "detector")["feeds"].([]any)[0]; !sameJSON(t, got, feed) {
 		t.Errorf("rendered feed = %v, want the operator's as written", got)
 	}
 }

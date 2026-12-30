@@ -28,7 +28,7 @@ const (
 	// encoding. 128 bits make a chance collision negligible, and without the
 	// key nobody can compute a version.
 	recipientVersionBytes = 16
-	// The refusals of an approval. Watchman holds the page and asks the
+	// The refusals of an approval. The detector holds the page and asks the
 	// operator for a new test page.
 	codeRecipientsChanged  = "recipients_changed"
 	codeRouteNotConfigured = "route_not_configured"
@@ -43,7 +43,7 @@ type approval struct {
 
 // loadRecipientKey reads the recipient key from the state directory, or
 // creates it on the first start. The key never leaves the Sprite, so a
-// recipient version tells Watchman when recipients change but not who they
+// recipient version tells the detector when recipients change but not who they
 // are. A lost key changes every version, so every watch then needs a new
 // test page before it pages.
 func loadRecipientKey(dir string) ([]byte, error) {
@@ -165,7 +165,7 @@ type checkResponse struct {
 	RecipientVersion string `json:"recipient_version"`
 }
 
-// handleRecipientsCheck tells Watchman whether an approval is current, so an
+// handleRecipientsCheck tells the detector whether an approval is current, so an
 // operator learns before enabling a watch that its test page reached other
 // recipients. The answer holds no recipient.
 func (s *service) handleRecipientsCheck(w http.ResponseWriter, r *http.Request) {

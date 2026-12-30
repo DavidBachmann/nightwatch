@@ -10,7 +10,7 @@ import (
 )
 
 // watchNoticeRequest is the evidence of one watch in a watch notice, as
-// Watchman sends it: the watch ID, the operation template, the state, the
+// the detector sends it: the watch ID, the operation template, the state, the
 // counts of the window and the completion time of the request at which the
 // state changed. SinceApproval means that the counts cover only requests
 // after the approval of the recipients. Then a zero window means that the

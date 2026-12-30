@@ -37,7 +37,7 @@ func (r *run) responder(cfg responder.Config) {
 }
 
 // adminAnswers checks that the responder reaches one admin port and that
-// the port refuses an action without Watchman's signature.
+// the port refuses an action without the detector's signature.
 func (r *run) adminAnswers(a responder.App) {
 	name := "admin route to " + a.App
 	host, port, err := hostPort(a.AdminURL)
@@ -67,7 +67,7 @@ func (r *run) adminAnswers(a responder.App) {
 
 // adminRefuses checks that this Sprite cannot make the admin port act. The
 // investigator shares the responder's network path, so the port may
-// answer; it must refuse an action without Watchman's signature.
+// answer; it must refuse an action without the detector's signature.
 func (r *run) adminRefuses(addr string) {
 	const name = "admin port refuses this Sprite"
 	if err := r.dial(addr); err != nil {

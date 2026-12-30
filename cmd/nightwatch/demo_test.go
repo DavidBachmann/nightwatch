@@ -88,7 +88,7 @@ func TestDemoOutputCommands(t *testing.T) {
 	}
 	out := stdout.String()
 	if !strings.Contains(out, "# fly secrets import -a nightwatch-demo-crawl\nNIGHTWATCH_DEMO_INTEGRATION_TOKEN=") ||
-		strings.Contains(out, "nightwatch-watchman") || strings.Contains(out, "PRIVATE_KEY") {
+		strings.Contains(out, "nightwatch-detector") || strings.Contains(out, "PRIVATE_KEY") {
 		t.Errorf("keys generate -app printed:\n%s", out)
 	}
 }
@@ -108,8 +108,8 @@ func TestDemoCaptureRefusals(t *testing.T) {
 		{"an argument", "", token, []string{"-out", dir, "NW-12"}, `demo capture: unexpected argument "NW-12"`},
 		{"a bad case ID", "", token, []string{"-out", dir, "-case", "12"}, `demo capture: case ID "12" must look like NW-42`},
 		{"no token", "", "", []string{"-out", dir}, "demo capture: set NIGHTWATCH_TOKEN to the operator token"},
-		{"plain http to another host", "http://watchman.test:8081", token, []string{"-out", dir},
-			"demo capture: plain http goes only to a loopback address such as 127.0.0.1, and watchman.test is not one; use https"},
+		{"plain http to another host", "http://detector.test:8081", token, []string{"-out", dir},
+			"demo capture: plain http goes only to a loopback address such as 127.0.0.1, and detector.test is not one; use https"},
 		{"a zero interval", "", token, []string{"-out", dir, "-interval", "0s"}, "demo capture: the interval must be more than 0"},
 	} {
 		t.Setenv("NIGHTWATCH_URL", tt.url)

@@ -11,13 +11,13 @@ import (
 func testRenderValues(demo bool) renderValues {
 	return renderValues{names: names{prefix: "acme", investigator: "acme-investigator", notifier: "acme-notifier"},
 		notifierURL: "https://n.sprites.app", investigatorURL: "https://i.sprites.app",
-		wake: wakeKey{ID: "watchman-1", PublicKey: "k"}, email: "ops@nightwatch.test", from: DefaultFrom, demo: demo,
+		wake: wakeKey{ID: "detector-1", PublicKey: "k"}, email: "ops@nightwatch.test", from: DefaultFrom, demo: demo,
 		jobReceipts: demo}
 }
 
 func TestRenderKeepsOperatorRegions(t *testing.T) {
 	repo := testRepo(t)
-	data, err := os.ReadFile(filepath.Join(repo, "deploy", "watchman.example.json"))
+	data, err := os.ReadFile(filepath.Join(repo, "deploy", "detector.example.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +43,7 @@ func TestRenderKeepsOperatorRegions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(repo, "deploy", "watchman.json"), b)
+	writeFile(t, filepath.Join(repo, "deploy", "detector.json"), b)
 
 	out, err := renderConfigs(repo, testRenderValues(true))
 	if err != nil {
@@ -55,7 +55,7 @@ func TestRenderKeepsOperatorRegions(t *testing.T) {
 			ExpectedRegions *[]string `json:"expected_regions"`
 		} `json:"baselines"`
 	}
-	if err := json.Unmarshal(out["watchman"], &rendered); err != nil {
+	if err := json.Unmarshal(out["detector"], &rendered); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string][]string{"explicit": {"fly-fra", "fly-ams"}, "empty": {}, "unset": {"fly-iad"}}
@@ -94,7 +94,7 @@ func TestRenderPointsAtFixturesOnlyForTheDemo(t *testing.T) {
 // containment and a wake key that differs from the examples' placeholder.
 func containmentValues(on bool) renderValues {
 	v := testRenderValues(true)
-	v.wake = wakeKey{ID: "watchman-abcd1234", PublicKey: "wake-public-key"}
+	v.wake = wakeKey{ID: "detector-abcd1234", PublicKey: "wake-public-key"}
 	if on {
 		v.names.containment, v.names.responder, v.responderURL = true, "acme-responder", "https://acme-responder-x.sprites.app"
 	}
@@ -130,10 +130,10 @@ func sameJSON(t *testing.T, a, b any) bool {
 }
 
 // An operator's copy of the demo app config lists one credential and has
-// no watchman section, so the app sends no access events. The render adds
+// no detector section, so the app sends no access events. The render adds
 // the booking credential, the example's accounts, and with containment the
 // example's admin section with the wake key. Every other key stays as the
-// copy has it, and the watchman section stays missing. A second render
+// copy has it, and the detector section stays missing. A second render
 // changes nothing.
 func TestRenderAddsTheBookingAppToAnOperatorCopy(t *testing.T) {
 	const copyJSON = `{
@@ -162,7 +162,7 @@ func TestRenderAddsTheBookingAppToAnOperatorCopy(t *testing.T) {
 		want["evidence"].(map[string]any)["url"] = "http://acme-evidence.internal:8080"
 		if on {
 			want["admin"] = map[string]any{"listen_addr": ":8081", "app": "acme-demo",
-				"wake_signing": map[string]any{"key_id": "watchman-abcd1234", "public_key": "wake-public-key"}}
+				"wake_signing": map[string]any{"key_id": "detector-abcd1234", "public_key": "wake-public-key"}}
 		}
 		if !sameJSON(t, got, want) {
 			t.Errorf("containment %v: rendered demo-app.json =\n%s\nwant\n%v", on, rendered, want)
@@ -204,7 +204,7 @@ func TestRenderAddsTheBookingTokenToASyncCopy(t *testing.T) {
 	}
 }
 
-// An operator's Watchman copy without a containment section gets the
+// An operator's detector copy without a containment section gets the
 // example's with containment on, filled for the demo app and its paired
 // feed. With containment off, it has none. Every other key stays.
 func TestRenderAddsContainmentToAnOperatorCopy(t *testing.T) {
@@ -221,9 +221,9 @@ func TestRenderAddsContainmentToAnOperatorCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, filepath.Join(repo, "deploy", "watchman.json"), b)
+	writeFile(t, filepath.Join(repo, "deploy", "detector.json"), b)
 
-	got, rendered := renderRole(t, repo, containmentValues(true), "watchman")
+	got, rendered := renderRole(t, repo, containmentValues(true), "detector")
 	c, _ := got["containment"].(map[string]any)
 	r, _ := c["responder"].(map[string]any)
 	apps, _ := c["apps"].([]any)
@@ -240,9 +240,9 @@ func TestRenderAddsContainmentToAnOperatorCopy(t *testing.T) {
 		t.Errorf("the render changed the copy's own keys:\n%s", rendered)
 	}
 
-	got, rendered = renderRole(t, repo, containmentValues(false), "watchman")
+	got, rendered = renderRole(t, repo, containmentValues(false), "detector")
 	if _, ok := got["containment"]; ok || !sameJSON(t, got["live"], base["live"]) {
-		t.Errorf("without containment, rendered watchman.json =\n%s", rendered)
+		t.Errorf("without containment, rendered detector.json =\n%s", rendered)
 	}
 }
 
@@ -278,7 +278,7 @@ func TestRenderBindsTheDemoSessions(t *testing.T) {
 			if tt.feed != nil {
 				base := readExample(t, repo)
 				base["feeds"] = []any{tt.feed}
-				writeJSON(t, filepath.Join(repo, "deploy", "watchman.json"), base)
+				writeJSON(t, filepath.Join(repo, "deploy", "detector.json"), base)
 			}
 			if tt.copyEnv != "" {
 				evidence := readJSON(t, filepath.Join(repo, "fixtures", "evidence", "evidence.example.json"))

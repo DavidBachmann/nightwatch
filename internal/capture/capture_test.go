@@ -31,9 +31,9 @@ const testToken = "capture-test-operator-token"
 
 var t0 = time.Date(2026, 12, 30, 3, 41, 0, 0, time.UTC)
 
-// fakeWatchman serves the operator paths that a capture reads, from bodies
+// fakeDetector serves the operator paths that a capture reads, from bodies
 // that a test sets.
-type fakeWatchman struct {
+type fakeDetector struct {
 	mu       sync.Mutex
 	token    string
 	bodies   map[string]string
@@ -44,14 +44,14 @@ type fakeWatchman struct {
 	srv      *httptest.Server
 }
 
-func newFakeWatchman(t *testing.T) *fakeWatchman {
-	f := &fakeWatchman{token: testToken, bodies: map[string]string{}, statuses: map[string]int{}, headers: map[string]http.Header{}}
+func newFakeDetector(t *testing.T) *fakeDetector {
+	f := &fakeDetector{token: testToken, bodies: map[string]string{}, statuses: map[string]int{}, headers: map[string]http.Header{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
 }
 
-func (f *fakeWatchman) serve(w http.ResponseWriter, r *http.Request) {
+func (f *fakeDetector) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, r.Method+" "+r.URL.Path)
@@ -83,25 +83,25 @@ func (f *fakeWatchman) serve(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(body))
 }
 
-func (f *fakeWatchman) set(path, body string) {
+func (f *fakeDetector) set(path, body string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.bodies[path] = body
 }
 
-func (f *fakeWatchman) setStatus(path string, status int) {
+func (f *fakeDetector) setStatus(path string, status int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.statuses[path] = status
 }
 
-func (f *fakeWatchman) do(fn func()) {
+func (f *fakeDetector) do(fn func()) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	fn()
 }
 
-func (f *fakeWatchman) seen() []string {
+func (f *fakeDetector) seen() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.requests)
@@ -285,13 +285,13 @@ func reasons(pages []Page) []string {
 }
 
 // A capture of a known case saves a frame for each changed answer, and
-// none for an answer that changed only in Watchman's time. A non-200
+// none for an answer that changed only in the detector's time. A non-200
 // answer is a frame, and the capture goes on. A new case state or page
 // state saves the live view and the case page. A final state stops the
 // capture once the tail has passed on the capture's clock, and the end
 // pages and a complete manifest follow.
 func TestCaptureOfAKnownCase(t *testing.T) {
-	f := newFakeWatchman(t)
+	f := newFakeDetector(t)
 	f.set("/live.json", liveJSON(t0, "NW-12", t0))
 	f.set("/cases/NW-12/live.json", caseJSON(t0, "investigating", "held"))
 	f.set("/protection.json", fmt.Sprintf(`{"updated_at":%q}`, t0.Format(time.RFC3339)))
@@ -299,7 +299,7 @@ func TestCaptureOfAKnownCase(t *testing.T) {
 	var log bytes.Buffer
 	s := startCapture(t, ctx(t), Options{BaseURL: f.srv.URL, Dir: dir, CaseID: "NW-12", Tail: 3 * time.Second, Log: &log})
 
-	// Watchman's time moves, and nothing else changes.
+	// The detector's time moves, and nothing else changes.
 	f.set("/live.json", liveJSON(t0.Add(time.Second), "NW-12", t0))
 	f.set("/cases/NW-12/live.json", caseJSON(t0.Add(time.Second), "investigating", "held"))
 	s.step()
@@ -392,7 +392,7 @@ func TestCaptureOfAKnownCase(t *testing.T) {
 	}
 	if f0 := m.Frames[0]; f0.File != "frames/000009-live.json" || f0.UpdatedAt == nil || !f0.UpdatedAt.Equal(t0) ||
 		!f0.CapturedAt.Equal(t0.Add(-time.Hour)) {
-		t.Errorf("first frame = %+v, want Watchman's updated_at beside the capture's time", f0)
+		t.Errorf("first frame = %+v, want the detector's updated_at beside the capture's time", f0)
 	}
 	if f3 := m.Frames[3]; f3.UpdatedAt != nil || !strings.HasSuffix(f3.File, "-live.json") {
 		t.Errorf("503 frame = %+v, want no updated_at", f3)
@@ -455,11 +455,11 @@ func ctx(t *testing.T) context.Context {
 }
 
 // A capture of the next case ignores the case of the first live view and
-// a case that Watchman opened before that view, even when the live view
+// a case that the detector opened before that view, even when the live view
 // shows it later. It follows the first case that opened after. A cancel,
 // as on Ctrl-C, still saves the end pages and a complete manifest.
 func TestCaptureFollowsTheNextCase(t *testing.T) {
-	f := newFakeWatchman(t)
+	f := newFakeDetector(t)
 	// NW-11 opened at the time of the first live view, so only its ID
 	// marks it as the case of the start.
 	f.set("/live.json", liveJSON(t0, "NW-11", t0))
@@ -523,21 +523,21 @@ func TestCaptureStopsEarly(t *testing.T) {
 
 	for _, tt := range []struct {
 		name   string
-		change func(f *fakeWatchman)
+		change func(f *fakeDetector)
 		reason string
 		want   string
 	}{
-		{"401", func(f *fakeWatchman) { f.token = "rotated-operator-token" }, StopUnauthorized,
+		{"401", func(f *fakeDetector) { f.token = "rotated-operator-token" }, StopUnauthorized,
 			"GET /live.json answered 401: the detector refused the operator token"},
-		{"redirect", func(f *fakeWatchman) {
+		{"redirect", func(f *fakeDetector) {
 			f.statuses["/live.json"] = http.StatusFound
 			f.headers["/live.json"] = http.Header{"Location": {other.URL + "/collect"}}
 		}, StopError, "GET /live.json answered HTTP 302, a redirect, and the capture follows no redirect"},
-		{"token in the answer", func(f *fakeWatchman) { f.echo = true }, StopError,
+		{"token in the answer", func(f *fakeDetector) { f.echo = true }, StopError,
 			"the answer to GET /live.json holds the operator token, so the capture does not save it"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newFakeWatchman(t)
+			f := newFakeDetector(t)
 			f.set("/live.json", liveJSON(t0, "", time.Time{}))
 			dir := t.TempDir()
 			var log bytes.Buffer
@@ -565,17 +565,17 @@ func TestCaptureStopsEarly(t *testing.T) {
 func TestCaptureRecordsAFailedEnd(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
-		fail  func(f *fakeWatchman)
+		fail  func(f *fakeDetector)
 		views int
 		want  string
 	}{
-		{"a 503", func(f *fakeWatchman) { f.statuses["/v1/incidents/NW-12"] = http.StatusServiceUnavailable }, 2,
+		{"a 503", func(f *fakeDetector) { f.statuses["/v1/incidents/NW-12"] = http.StatusServiceUnavailable }, 2,
 			"the case view of the end answered 503"},
-		{"no answer", func(f *fakeWatchman) { f.bodies["/v1/incidents/NW-12"] = strings.Repeat(" ", maxBody+1) }, 1,
+		{"no answer", func(f *fakeDetector) { f.bodies["/v1/incidents/NW-12"] = strings.Repeat(" ", maxBody+1) }, 1,
 			"the request for the case view of the end got no answer"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newFakeWatchman(t)
+			f := newFakeDetector(t)
 			f.set("/live.json", liveJSON(t0, "NW-12", t0))
 			f.set("/cases/NW-12/live.json", caseJSON(t0, "needs_human", "accepted"))
 			f.set("/v1/incidents/NW-12", `{"case_id":"NW-12"}`)
@@ -600,7 +600,7 @@ func TestCaptureRecordsAFailedEnd(t *testing.T) {
 	}
 
 	// A good end leaves the field out.
-	f := newFakeWatchman(t)
+	f := newFakeDetector(t)
 	f.set("/live.json", liveJSON(t0, "NW-12", t0))
 	f.set("/cases/NW-12/live.json", caseJSON(t0, "needs_human", "accepted"))
 	dir := t.TempDir()
@@ -618,7 +618,7 @@ func TestCaptureRecordsAFailedEnd(t *testing.T) {
 // A request without an answer, or with an answer over the size bound, is
 // counted. It saves no frame, and the capture goes on.
 func TestCaptureCountsAnswersItCannotSave(t *testing.T) {
-	f := newFakeWatchman(t)
+	f := newFakeDetector(t)
 	f.set("/live.json", liveJSON(t0, "", time.Time{}))
 	dir := t.TempDir()
 	var log bytes.Buffer
@@ -650,9 +650,9 @@ func TestBaseURLRule(t *testing.T) {
 		{"http://127.0.0.1:8081/", ""},
 		{"http://localhost:18081", ""},
 		{"http://[::1]:8081", ""},
-		{"https://watchman.test", ""},
+		{"https://detector.test", ""},
 		{"https://203.0.113.7:8443", ""},
-		{"http://watchman.test", "plain http goes only to a loopback address such as 127.0.0.1, and watchman.test is not one; use https"},
+		{"http://detector.test", "plain http goes only to a loopback address such as 127.0.0.1, and detector.test is not one; use https"},
 		{"http://10.0.0.8:8081", "plain http goes only to a loopback address such as 127.0.0.1, and 10.0.0.8 is not one; use https"},
 		{"http://user:" + testToken + "@127.0.0.1:8081", "the operator URL must not hold a user name or a password"},
 		{"ftp://127.0.0.1", "the operator URL must be an absolute http or https URL"},
@@ -675,7 +675,7 @@ func TestBaseURLRule(t *testing.T) {
 
 	// Run refuses the URL before it creates the directory.
 	dir := filepath.Join(t.TempDir(), "capture")
-	if _, err := Run(context.Background(), Options{BaseURL: "http://watchman.test", Token: testToken, Dir: dir,
+	if _, err := Run(context.Background(), Options{BaseURL: "http://detector.test", Token: testToken, Dir: dir,
 		Interval: time.Second, Max: time.Minute}); err == nil {
 		t.Fatal("Run took a plain http URL to another host")
 	}
@@ -687,7 +687,7 @@ func TestBaseURLRule(t *testing.T) {
 // A directory that is not empty needs Force. With Force, an earlier file
 // of the same name gets mode 0600, and the directory mode 0700.
 func TestCaptureOutputDirectory(t *testing.T) {
-	f := newFakeWatchman(t)
+	f := newFakeDetector(t)
 	f.set("/live.json", liveJSON(t0, "", time.Time{}))
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "frames"), 0o755); err != nil {
@@ -751,7 +751,7 @@ func TestLogShowsOnlyPlainWords(t *testing.T) {
 // log says so in fixed words, and neither the log nor the manifest holds
 // the state.
 func TestCaptureKeepsUnknownStatesOut(t *testing.T) {
-	f := newFakeWatchman(t)
+	f := newFakeDetector(t)
 	f.set("/live.json", liveJSON(t0, "NW-12", t0))
 	f.set("/cases/NW-12/live.json", caseJSON(t0, "investigating", "held"))
 	dir := filepath.Join(t.TempDir(), "capture")
@@ -935,11 +935,11 @@ func TestManifestWithTheTokenIsNotWritten(t *testing.T) {
 	}
 }
 
-func TestChangeKeyIgnoresOnlyWatchmansTime(t *testing.T) {
+func TestChangeKeyIgnoresOnlyDetectorsTime(t *testing.T) {
 	a := answer{status: 200, body: []byte(`{"updated_at":"2026-12-30T03:41:00Z","updated_text":"Updated 03:41:00 UTC","n":1}`)}
 	b := answer{status: 200, body: []byte(`{"n":1,"updated_at":"2026-12-30T03:41:05Z","updated_text":"Updated 03:41:05 UTC"}`)}
 	if changeKey(a) != changeKey(b) {
-		t.Error("an answer that changed only in Watchman's time has a new key")
+		t.Error("an answer that changed only in the detector's time has a new key")
 	}
 	for _, other := range []answer{
 		{status: 503, body: a.body},
@@ -953,7 +953,7 @@ func TestChangeKeyIgnoresOnlyWatchmansTime(t *testing.T) {
 	}
 }
 
-// ReadManifest reads both formats. It refuses an unknown format, a file
+// ReadManifest reads all three formats. It refuses an unknown format, a file
 // outside the directory of its kind, and a seq that repeats.
 func TestReadManifest(t *testing.T) {
 	write := func(t *testing.T, m map[string]any) string {
@@ -976,9 +976,11 @@ func TestReadManifest(t *testing.T) {
 	if err != nil || m.Format != FormatV1 || len(m.Frames) != 1 || m.Views == nil || len(m.Views) != 0 {
 		t.Errorf("version 1 = %+v, %v, want its frame and no case views", m, err)
 	}
-	m, err = ReadManifest(write(t, map[string]any{"format": Format, "frames": []any{frame}, "views": []any{view}}))
-	if err != nil || len(m.Views) != 1 || m.Views[0].Reason != "end" {
-		t.Errorf("version 2 = %+v, %v, want its case view", m, err)
+	for _, format := range []string{FormatV2, Format} {
+		m, err = ReadManifest(write(t, map[string]any{"format": format, "frames": []any{frame}, "views": []any{view}}))
+		if err != nil || m.Format != format || len(m.Views) != 1 || m.Views[0].Reason != "end" {
+			t.Errorf("%s = %+v, %v, want its case view", format, m, err)
+		}
 	}
 
 	for _, tt := range []struct {

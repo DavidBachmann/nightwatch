@@ -10,10 +10,10 @@ import (
 func TestRenderFailsOnExampleValues(t *testing.T) {
 	repo := testRepo(t)
 	// An operator's copy that keeps a placeholder host.
-	writeFile(t, filepath.Join(repo, "deploy", "demo-app.json"), []byte(`{"watchman": {"url": "x"}, "note": "https://nightwatch.example/x"}`))
+	writeFile(t, filepath.Join(repo, "deploy", "demo-app.json"), []byte(`{"detector": {"url": "x"}, "note": "https://nightwatch.example/x"}`))
 	v := renderValues{names: names{prefix: "acme", investigator: "acme-investigator", notifier: "acme-notifier"},
 		notifierURL: "https://n.sprites.app", investigatorURL: "https://i.sprites.app",
-		wake: wakeKey{ID: "watchman-1", PublicKey: "k"}, email: "ops@nightwatch.test", from: DefaultFrom}
+		wake: wakeKey{ID: "detector-1", PublicKey: "k"}, email: "ops@nightwatch.test", from: DefaultFrom}
 	_, err := renderConfigs(repo, v)
 	if err == nil || !strings.Contains(err.Error(), "the rendered demo-app.json still holds an example value on line") {
 		t.Errorf("err = %v", err)
@@ -26,8 +26,8 @@ func TestRenderFailsOnExampleValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	for role, want := range map[string]string{
-		"watchman":     `"url": "http://acme-evidence.internal:8080"`,
-		"demo-app":     `"url": "http://acme-watchman.internal:8080"`,
+		"detector":     `"url": "http://acme-evidence.internal:8080"`,
+		"demo-app":     `"url": "http://acme-detector.internal:8080"`,
 		"demo-sync":    `"target_url": "http://acme-demo.flycast"`,
 		"investigator": `"evidence_base_url": "http://acme-evidence.internal:8080"`,
 		"notifier":     `"from": "Nightwatch <onboarding@resend.dev>"`,
@@ -38,8 +38,8 @@ func TestRenderFailsOnExampleValues(t *testing.T) {
 	}
 
 	for _, want := range []string{`"sprite": "acme-investigator"`, `"sprite": "acme-notifier"`} {
-		if !strings.Contains(string(out["watchman"]), want) {
-			t.Errorf("watchman lacks %s", want)
+		if !strings.Contains(string(out["detector"]), want) {
+			t.Errorf("detector lacks %s", want)
 		}
 	}
 	// Setup keeps the surge prompt that the base names.
@@ -131,14 +131,14 @@ func TestNewSecretSet(t *testing.T) {
 	if len(set.blocks) != 5 || set.wake.ID == "" || set.wake.PublicKey == "" {
 		t.Errorf("blocks = %d, wake = %+v", len(set.blocks), set.wake)
 	}
-	op := set.value("acme-watchman", envOperatorToken)
+	op := set.value("acme-detector", envOperatorToken)
 	if op == "" || set.value("acme-evidence", envOperatorToken) != "" {
-		t.Error("the operator token must go to Watchman only")
+		t.Error("the operator token must go to the detector only")
 	}
-	if set.value("acme-watchman", "NIGHTWATCH_GRANT_KEY") != set.value("acme-evidence", "NIGHTWATCH_GRANT_KEY") {
+	if set.value("acme-detector", "NIGHTWATCH_GRANT_KEY") != set.value("acme-evidence", "NIGHTWATCH_GRANT_KEY") {
 		t.Error("a shared secret has two values")
 	}
-	block := string(set.withValue("acme-watchman", envOperatorToken, "kept"))
+	block := string(set.withValue("acme-detector", envOperatorToken, "kept"))
 	if !strings.Contains(block, envOperatorToken+"=kept\n") || strings.Contains(block, op) {
 		t.Errorf("withValue did not replace the token")
 	}

@@ -98,7 +98,7 @@ func (a Answer) AppliedAt(kind string) *time.Time {
 	return nil
 }
 
-// The results that the responder returns to Watchman.
+// The results that the responder returns to the detector.
 const (
 	// ResultAccepted: the application applied the approval, or the
 	// responder read that the target changed under it.
@@ -110,7 +110,7 @@ const (
 	ResultUnknown = "unknown"
 )
 
-// Result is the responder's answer to Watchman for one action. AppStatus
+// Result is the responder's answer to the detector for one action. AppStatus
 // is the HTTP status of the application's last answer, or 0 without one.
 // RevokedAt, InvalidatedAt or ResetAt is the application's time of the
 // change, as in Answer. StateRead says that the responder read the
@@ -152,7 +152,7 @@ var codePattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
 // ValidCode reports whether s may be stored and shown as an error code.
 func ValidCode(s string) bool { return codePattern.MatchString(s) }
 
-// Valid reports whether r holds only values that Watchman may store and
+// Valid reports whether r holds only values that the detector may store and
 // show.
 func (r Result) Valid() bool {
 	switch r.Result {

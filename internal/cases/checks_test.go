@@ -11,7 +11,7 @@ import (
 )
 
 // The case requests are the distinct refs of the successful reads in every
-// window linked to the incident, from Watchman's own events.
+// window linked to the incident, from the detector's own events.
 func TestCaseRequests(t *testing.T) {
 	s := openedCase(t, heldOpts)
 	ingestAll(t, s, []ingest.Event{
@@ -65,7 +65,7 @@ func TestDropResolvesCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	inc, err := s.Incident(ctx, 42)
-	if err != nil || inc.State != StateResolved || inc.ResolvedBy != "watchman" || inc.Resolution != "Explained by the fixed rule "+
+	if err != nil || inc.State != StateResolved || inc.ResolvedBy != "Detector" || inc.Resolution != "Explained by the fixed rule "+
 		"before the deadline: every case request has a response receipt and a signed job receipt (evidence E8). No page went out." {
 		t.Fatalf("incident = %+v, %v; want it resolved as explained", inc, err)
 	}
@@ -135,7 +135,7 @@ func TestFinishRuleJob(t *testing.T) {
 }
 
 // A failed attempt leaves the held page to the fixed rule. The attempt
-// counts, the rule's claims do not, and a recheck puts Watchman's counts on
+// counts, the rule's claims do not, and a recheck puts the detector's counts on
 // the page. Once the rule releases the page, the job is due again at once
 // for the next attempt, which runs without a held page.
 func TestFailedAttemptHandsThePageToTheRule(t *testing.T) {
@@ -163,7 +163,7 @@ func TestFailedAttemptHandsThePageToTheRule(t *testing.T) {
 	}
 	d, ok, err := s.ClaimDelivery(ctx, triageEnd, time.Minute)
 	if err != nil || !ok || d.TriageReason != TriageDeadline || d.Symptom != "An integration exceeded its normal read volume. "+counts {
-		t.Fatalf("claim = %+v, %v, %v; want the page with Watchman's counts at the deadline", d, ok, err)
+		t.Fatalf("claim = %+v, %v, %v; want the page with the detector's counts at the deadline", d, ok, err)
 	}
 	next := claim(t, s, triageEnd)
 	if next.RuleClaim || next.PageHeld() || next.Attempt != 2 {

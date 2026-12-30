@@ -10,7 +10,7 @@ import (
 
 // TriageHold is the state of a first page under the triage hold. The hold
 // gives a late signed receipt time to arrive. While a page is held,
-// Watchman's fixed rule checks the receipts again and again, and in agent
+// the detector's fixed rule checks the receipts again and again, and in agent
 // mode the investigator works on the case. The hold ends when the rule
 // drops the page, at the deadline, or at once when the rule cannot decide,
 // as for a case about one read or when no job history is connected.
@@ -22,7 +22,7 @@ const (
 	// TriageReleased means the page left the hold and goes out like any
 	// other page.
 	TriageReleased TriageHold = "released"
-	// TriageDropped means the page never goes out: Watchman found that
+	// TriageDropped means the page never goes out: the detector found that
 	// approved, signed work accounts for every request of the case.
 	TriageDropped TriageHold = "dropped"
 )
@@ -89,12 +89,12 @@ const (
 )
 
 // ErrCaseChanged refuses a drop whose scheduler check saw an older version
-// of the incident, such as before a later window joined the case. Watchman
+// of the incident, such as before a later window joined the case. The detector
 // checks again.
 var ErrCaseChanged = errors.New("the case changed after the detector's scheduler check")
 
-// PageDecision is Watchman's decision about a page under the triage hold.
-// Drop is set only when Watchman's own check found that approved, signed
+// PageDecision is the detector's decision about a page under the triage hold.
+// Drop is set only when the detector's own check found that approved, signed
 // work accounts for every request, and Evidence then names the evidence
 // IDs behind it. Version is the incident version that the check saw. Every
 // other decision releases the page. Reason is the fixed code of the

@@ -35,11 +35,11 @@ type fixture struct {
 func newFixture(t *testing.T) fixture {
 	t.Helper()
 	clk := clock.NewFake(start)
-	s, err := NewSigner("watchman-1", private, AudienceNotifier, clk)
+	s, err := NewSigner("detector-1", private, AudienceNotifier, clk)
 	if err != nil {
 		t.Fatal(err)
 	}
-	v, err := NewVerifier(AudienceNotifier, map[string]ed25519.PublicKey{"watchman-1": public}, clk)
+	v, err := NewVerifier(AudienceNotifier, map[string]ed25519.PublicKey{"detector-1": public}, clk)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestVerifyRejectsChanges(t *testing.T) {
 
 func TestVerifyRejectsWrongAudience(t *testing.T) {
 	f := newFixture(t)
-	investigator, err := NewSigner("watchman-1", private, AudienceInvestigator, f.clock)
+	investigator, err := NewSigner("detector-1", private, AudienceInvestigator, f.clock)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,7 +179,7 @@ func TestVerifySkew(t *testing.T) {
 
 func TestVerifyRejectsUnknownKey(t *testing.T) {
 	f := newFixture(t)
-	other, _ := NewSigner("watchman-2", private, AudienceNotifier, f.clock)
+	other, _ := NewSigner("detector-2", private, AudienceNotifier, f.clock)
 	req, _ := http.NewRequest(http.MethodPost, target, bytes.NewReader(body))
 	if err := other.Sign(req, body); err != nil {
 		t.Fatal(err)
@@ -192,7 +192,7 @@ func TestVerifyRejectsUnknownKey(t *testing.T) {
 func TestVerifyRejectsOtherKeyUnderKnownID(t *testing.T) {
 	f := newFixture(t)
 	_, otherKey, _ := ed25519.GenerateKey(nil)
-	forger, _ := NewSigner("watchman-1", otherKey, AudienceNotifier, f.clock)
+	forger, _ := NewSigner("detector-1", otherKey, AudienceNotifier, f.clock)
 	req, _ := http.NewRequest(http.MethodPost, target, bytes.NewReader(body))
 	if err := forger.Sign(req, body); err != nil {
 		t.Fatal(err)
@@ -291,13 +291,13 @@ func TestVerifierTrustsSeveralKeys(t *testing.T) {
 	clk := clock.NewFake(start)
 	_, next, _ := ed25519.GenerateKey(nil)
 	v, err := NewVerifier(AudienceNotifier, map[string]ed25519.PublicKey{
-		"watchman-1": public,
-		"watchman-2": next.Public().(ed25519.PublicKey),
+		"detector-1": public,
+		"detector-2": next.Public().(ed25519.PublicKey),
 	}, clk)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, key := range map[string]ed25519.PrivateKey{"watchman-1": private, "watchman-2": next} {
+	for id, key := range map[string]ed25519.PrivateKey{"detector-1": private, "detector-2": next} {
 		s, _ := NewSigner(id, key, AudienceNotifier, clk)
 		req, _ := http.NewRequest(http.MethodPost, target, nil)
 		if err := s.Sign(req, nil); err != nil {
@@ -311,13 +311,13 @@ func TestVerifierTrustsSeveralKeys(t *testing.T) {
 
 func TestConstructorsRejectBadInput(t *testing.T) {
 	clk := clock.NewFake(start)
-	keys := map[string]ed25519.PublicKey{"watchman-1": public}
+	keys := map[string]ed25519.PublicKey{"detector-1": public}
 	for name, err := range map[string]error{
-		"signer key ID with a space":   second(NewSigner("watchman 1", private, AudienceNotifier, clk)),
+		"signer key ID with a space":   second(NewSigner("detector 1", private, AudienceNotifier, clk)),
 		"signer key ID too long":       second(NewSigner(strings.Repeat("k", 65), private, AudienceNotifier, clk)),
-		"signer unknown audience":      second(NewSigner("watchman-1", private, "evidence", clk)),
-		"signer short key":             second(NewSigner("watchman-1", private[:32], AudienceNotifier, clk)),
-		"signer without clock":         second(NewSigner("watchman-1", private, AudienceNotifier, nil)),
+		"signer unknown audience":      second(NewSigner("detector-1", private, "evidence", clk)),
+		"signer short key":             second(NewSigner("detector-1", private[:32], AudienceNotifier, clk)),
+		"signer without clock":         second(NewSigner("detector-1", private, AudienceNotifier, nil)),
 		"verifier without keys":        second(NewVerifier(AudienceNotifier, nil, clk)),
 		"verifier unknown audience":    second(NewVerifier("Notifier", keys, clk)),
 		"verifier bad key ID":          second(NewVerifier(AudienceNotifier, map[string]ed25519.PublicKey{"a\nb": public}, clk)),

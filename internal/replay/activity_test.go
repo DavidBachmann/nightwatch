@@ -8,13 +8,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 // activityRun is a small run in public frames: the case opens on the live
 // view with its page held, the investigator makes a required check and
 // follows two sessions that it chose, one of which used a new operation,
-// Watchman checks the report and the page goes out, and an operator
+// the detector checks the report and the page goes out, and an operator
 // resolves the case.
 func activityRun() (moments []moment, start, end time.Time) {
 	start = time.Date(2026, 12, 20, 7, 0, 0, 0, time.UTC)
@@ -54,10 +54,10 @@ func activityRun() (moments []moment, start, end time.Time) {
 		start, at(70)
 }
 
-// Activity tells the run in fixed sentences at Watchman's times, newest
+// Activity tells the run in fixed sentences at the detector's times, newest
 // first: the traffic, the case, the page, each check with its kind only
 // when the call record credits it, the results that change what we know,
-// Watchman's check, the notifier's stage, and the end. Repeated reads of
+// the detector's check, the notifier's stage, and the end. Repeated reads of
 // one turn make one entry.
 func TestActivityTellsTheRun(t *testing.T) {
 	moments, start, end := activityRun()
@@ -107,14 +107,14 @@ func TestActivityTellsTheRun(t *testing.T) {
 			}
 		}
 	}
-	if !slices.ContainsFunc(entries, func(e watchman.DemoEntry) bool {
+	if !slices.ContainsFunc(entries, func(e detector.DemoEntry) bool {
 		return len(e.Links) > 0 && e.Links[0].URL == "/cases/NW-42#E4" && strings.HasPrefix(e.Text, "Session 16")
 	}) {
 		t.Error("the entry of the new operation does not link to its evidence")
 	}
 }
 
-// Calls of the fixed rule are Watchman's, and a failed investigation is a
+// Calls of the fixed rule are the detector's, and a failed investigation is a
 // problem.
 func TestActivityOfAFallback(t *testing.T) {
 	start := time.Date(2026, 12, 20, 7, 0, 0, 0, time.UTC)
@@ -168,7 +168,7 @@ func TestActivityKeepsToOneFinishedCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	last := entries[0]
-	if last.Text != incompleteText || slices.ContainsFunc(entries, func(e watchman.DemoEntry) bool {
+	if last.Text != incompleteText || slices.ContainsFunc(entries, func(e detector.DemoEntry) bool {
 		return strings.HasPrefix(e.Text, "Investigation finished")
 	}) {
 		t.Errorf("last entry = %+v, want the incomplete entry and no finished one", last)
@@ -274,8 +274,8 @@ func containRun(effect ContainmentEffect) (moments []moment, start, end time.Tim
 
 // Activity tells an approved containment from the frames' fixed fields:
 // the approval with the action and the replay-local session, the
-// application's answer, and the effect that Watchman counted, each at its
-// own time. The application's acceptance and Watchman's count are
+// application's answer, and the effect that the detector counted, each at its
+// own time. The application's acceptance and the detector's count are
 // separate entries, and the verified count has the success tone. The
 // closing line says what stays true after a verified end of a session,
 // and does not say that an operator would decide.
@@ -305,7 +305,7 @@ func TestActivityTellsTheContainment(t *testing.T) {
 			t.Errorf("entries lack %q:\n%s", want, strings.Join(got, "\n"))
 		}
 	}
-	if n := slices.IndexFunc(entries, func(e watchman.DemoEntry) bool { return strings.HasPrefix(e.Text, "An operator approved") }); n < 0 ||
+	if n := slices.IndexFunc(entries, func(e detector.DemoEntry) bool { return strings.HasPrefix(e.Text, "An operator approved") }); n < 0 ||
 		len(entries[n].Links) != 1 || entries[n].Links[0].URL != "/cases/NW-42#containment" {
 		t.Error("the approval does not link to the containment card")
 	}
@@ -495,7 +495,7 @@ func TestActivityFollowsTheCountOfARevoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := "2 more requests came with the Acme Analytics key. The application refused them. 3 requests refused since the revoke."
-	if !slices.ContainsFunc(entries, func(e watchman.DemoEntry) bool { return e.Text == want && e.Tone == watchman.ActivitySuccess }) {
+	if !slices.ContainsFunc(entries, func(e detector.DemoEntry) bool { return e.Text == want && e.Tone == detector.ActivitySuccess }) {
 		t.Errorf("entries lack %q", want)
 	}
 	if entries[0].Text != closingTexts[endContainVerified] {
@@ -546,7 +546,7 @@ func TestActivityTellsTheEmails(t *testing.T) {
 		}
 	}
 	if text, tone := deliveryText(email("page", 1, "failed", at(18))); text != "The alert email failed. No person got it." ||
-		tone != watchman.ActivityProblem {
+		tone != detector.ActivityProblem {
 		t.Errorf("a failed first page = %q, %s", text, tone)
 	}
 }
@@ -571,7 +571,7 @@ func TestActivityTellsTheTimeToCheckedFindings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.ContainsFunc(entries, func(e watchman.DemoEntry) bool { return e.Text == tt.want }) {
+		if !slices.ContainsFunc(entries, func(e detector.DemoEntry) bool { return e.Text == tt.want }) {
 			t.Errorf("%s: entries lack %q", tt.verification, tt.want)
 		}
 	}

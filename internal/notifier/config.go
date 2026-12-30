@@ -24,10 +24,10 @@ const (
 
 // Config is the notifier configuration. It holds no secrets: the connector
 // gateway adds every provider credential, and checking a request signature
-// needs only Watchman's public key.
+// needs only the detector's public key.
 type Config struct {
 	ListenAddr string `json:"listen_addr"`
-	// CaseLinkBase must equal Watchman's notifier.case_link_base. Every
+	// CaseLinkBase must equal the detector's notifier.case_link_base. Every
 	// case_link must start with it.
 	CaseLinkBase string `json:"case_link_base"`
 	// Primary is the destination of every page: "slack" or "resend".
@@ -44,7 +44,7 @@ type Config struct {
 	Resend *Resend `json:"resend,omitempty"`
 }
 
-// WakeSigning holds Watchman's public key, which checks request signatures.
+// WakeSigning holds the detector's public key, which checks request signatures.
 type WakeSigning struct {
 	KeyID string `json:"key_id"`
 	// PublicKey is the standard base64 Ed25519 public key.
@@ -299,7 +299,7 @@ func checkBaseURL(raw string) error {
 }
 
 // The config holds no secrets, so String and GoString print it as JSON, the
-// same format as Watchman's config.
+// same format as the detector's config.
 
 // String returns the config as JSON.
 func (c Config) String() string { return asJSON(c) }

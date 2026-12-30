@@ -128,7 +128,7 @@ func acceptTestPage(t *testing.T, s *Store, w Watch, version string) Delivery {
 	return d
 }
 
-// tryEnable enables the watch for future pages, as Watchman does, with a
+// tryEnable enables the watch for future pages, as the detector does, with a
 // notifier that confirms every approval.
 func tryEnable(s *Store, id int64, actor string, now time.Time) (WatchChange, error) {
 	a, err := s.WatchApproval(ctx, id)
@@ -179,7 +179,7 @@ func TestWatchMeetPoint(t *testing.T) {
 			if enabled {
 				enableWatch(t, s, w)
 			}
-			// Watchman evaluates after each delivery from the feed, as its
+			// The detector evaluates after each delivery from the feed, as its
 			// loop does once a second.
 			read := 0
 			record(t, s, ordinaryRun("night", runStart), runStart.Add(30*time.Second))

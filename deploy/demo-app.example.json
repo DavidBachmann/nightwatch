@@ -79,8 +79,8 @@
       "customer_records": 120
     }
   ],
-  "watchman": {
-    "url": "http://nightwatch-watchman.internal:8080",
+  "detector": {
+    "url": "http://nightwatch-detector.internal:8080",
     "token_env": "NIGHTWATCH_ACCESS_AUDIT_TOKEN"
   },
   "evidence": {
@@ -91,7 +91,7 @@
     "listen_addr": ":8081",
     "app": "nightwatch-demo",
     "wake_signing": {
-      "key_id": "watchman-1",
+      "key_id": "detector-1",
       "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="
     }
   }

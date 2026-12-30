@@ -78,9 +78,9 @@ func (s *service) handleExport(w http.ResponseWriter, r *http.Request) {
 		approved = &a
 	}
 	// Without the resend section an approved case file gets the refusal
-	// route_not_configured from sendOnce, which holds it in Watchman.
+	// route_not_configured from sendOnce, which holds it in the detector.
 	if s.cfg.Resend == nil && approved == nil {
-		// Watchman records only the error code, so the code names the
+		// The detector records only the error code, so the code names the
 		// missing section.
 		s.log.Error("export needs the resend section in the notifier config", "route", routeExport)
 		writeJSON(w, http.StatusServiceUnavailable, rejectedResponse{Status: "unavailable", Provider: ProviderResend, ErrorCode: "resend_not_configured"})

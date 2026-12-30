@@ -1,6 +1,6 @@
 // Package notifier is the notifier service that runs on the notifier Sprite.
 //
-// Watchman cannot use Sprites connectors, so it hands each page and each
+// The detector cannot use Sprites connectors, so it hands each page and each
 // case file to this service. The service checks the request signature,
 // validates every field, renders a fixed template and posts the message
 // through the Sprites connector gateway, which adds the Slack or Resend
@@ -19,7 +19,7 @@
 // Every receipt names the route that sent the message, slack or resend, and
 // the recipient version of that route: an HMAC-SHA256 of the route's
 // connector and recipients, cut to 128 bits. The key is a random file in
-// Config.StateDir that never leaves the Sprite, so Watchman sees when the
+// Config.StateDir that never leaves the Sprite, so the detector sees when the
 // recipients change but never who they are. A test page can name its route,
 // so an operator can approve the email recipients of case files while pages
 // go to Slack. A page of a watch names the route and version of an accepted

@@ -18,14 +18,14 @@ import (
 
 func withV6(c *Config) { c.ActivityPrompt = PromptExpertV6 }
 
-// ledger reads every evidence row of a case as Watchman does.
+// ledger reads every evidence row of a case as the detector does.
 func (e *env) ledger(caseID string) []client.OperatorEvidence {
 	e.t.Helper()
 	ev, err := client.New(client.Config{BaseURL: e.evidence})
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	rows, err := ev.WithToken(watchmanToken).Evidence(context.Background(), caseID)
+	rows, err := ev.WithToken(detectorToken).Evidence(context.Background(), caseID)
 	if err != nil {
 		e.t.Fatal(err)
 	}

@@ -72,7 +72,7 @@ func TestNoOperatorOnlyValueReachesTheModel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rows, err := ev.WithToken(watchmanToken).Evidence(context.Background(), caseID)
+			rows, err := ev.WithToken(detectorToken).Evidence(context.Background(), caseID)
 			if err != nil {
 				t.Fatal(err)
 			}

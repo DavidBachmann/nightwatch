@@ -1,7 +1,7 @@
 -- Assisted containment: at most one action per case, the revoke of the
--- integration credential that the case names. Watchman offers it after a
+-- integration credential that the case names. The detector offers it after a
 -- checked report recommends it, a person approves it, and the responder
--- carries it out. state 'none' records that Watchman evaluated the case up
+-- carries it out. state 'none' records that the detector evaluated the case up
 -- to job result basis_result and offered nothing. Every change also writes
 -- an audit row, which keeps the history of earlier approvals.
 CREATE TABLE containment (

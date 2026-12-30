@@ -40,7 +40,7 @@ func ActivityPrompts() []string { return []string{PromptExpertV5, PromptExpertV6
 
 // Config is the investigator configuration. It holds no secrets: the
 // connector gateway adds the model credential, each job brings its own case
-// grant, and checking a wake signature needs only Watchman's public key.
+// grant, and checking a wake signature needs only the detector's public key.
 type Config struct {
 	ListenAddr string `json:"listen_addr"`
 	// EvidenceBaseURL is the evidence service on the Fly private network.
@@ -64,7 +64,7 @@ type Config struct {
 	StateDir string `json:"state_dir"`
 }
 
-// WakeSigning holds Watchman's public key, which checks request signatures.
+// WakeSigning holds the detector's public key, which checks request signatures.
 type WakeSigning struct {
 	KeyID string `json:"key_id"`
 	// PublicKey is the standard base64 Ed25519 public key.

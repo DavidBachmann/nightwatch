@@ -251,7 +251,7 @@ type investigation struct {
 }
 
 // investigateBreadth is the breadth rule of a local investigation: the
-// defaults of Watchman's baseline, so a file and a feed compare alike.
+// defaults of the detector's baseline, so a file and a feed compare alike.
 var investigateBreadth = inquiry.BreadthRule{Factor: config.DefaultBreadthFactor, Floor: config.DefaultBreadthFloor}
 
 // investigateOnce loads the observations into a fresh temporary store and

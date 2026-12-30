@@ -139,8 +139,8 @@ func startAccessEvidence(t *testing.T, tag string) string {
 			PublicKey: base64.StdEncoding.EncodeToString(changesKey.Public().(ed25519.PublicKey))},
 		GrantCallBudget:  20,
 		MaxGrantLifetime: evidence.Duration(time.Hour),
-		WatchmanTokenEnv: "WATCHMAN_TOKEN",
-		WatchmanToken:    watchmanToken,
+		DetectorTokenEnv: "DETECTOR_TOKEN",
+		DetectorToken:    detectorToken,
 		GrantKeyEnv:      "GRANT_KEY",
 		GrantKey:         grantKey,
 	}
@@ -201,7 +201,7 @@ func newAccessEnv(t *testing.T, provider model.Provider, tag string, variant sto
 		t.Fatal(err)
 	}
 	sig := e.accessSignal()
-	id, err := ev.WithToken(watchmanToken).Signal(context.Background(), accessCaseID, client.Signal{
+	id, err := ev.WithToken(detectorToken).Signal(context.Background(), accessCaseID, client.Signal{
 		Code: sig.Code, Service: sig.Service, Environment: sig.Environment, IntegrationRef: sig.IntegrationRef,
 		CredentialRef: sig.CredentialRef, WindowStart: sig.WindowStart, WindowEnd: sig.WindowEnd,
 		ObservedRequests: sig.ObservedRequests, ExpectedRequests: sig.ExpectedRequests,
@@ -226,7 +226,7 @@ func (e *env) accessSignal() Signal {
 }
 
 // accessJob is an access.v1 job whose grant starts an hour before the
-// signal, as Watchman's grants do. That hour is the approved interval.
+// signal, as the detector's grants do. That hour is the approved interval.
 func (e *env) accessJob(jobID string) Job {
 	e.t.Helper()
 	token, err := grant.Mint([]byte(grantKey), grant.Claims{
@@ -618,7 +618,7 @@ func TestAccessRegionExperiment(t *testing.T) {
 
 			// The rule reads the same first comparison as the model.
 			ev, _ := client.New(client.Config{BaseURL: e.evidence})
-			rows, err := ev.WithToken(watchmanToken).Evidence(context.Background(), accessCaseID)
+			rows, err := ev.WithToken(detectorToken).Evidence(context.Background(), accessCaseID)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -774,7 +774,7 @@ func TestNoPrivateLinkValueReachesTheModel(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rows, err := ev.WithToken(watchmanToken).Evidence(context.Background(), accessCaseID)
+			rows, err := ev.WithToken(detectorToken).Evidence(context.Background(), accessCaseID)
 			if err != nil {
 				t.Fatal(err)
 			}

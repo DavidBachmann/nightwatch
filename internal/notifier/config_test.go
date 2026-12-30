@@ -28,7 +28,7 @@ func TestParseConfigDefaults(t *testing.T) {
 	cfg, err := parseConfig([]byte(`{
 		"case_link_base": "https://nightwatch.example/cases",
 		"primary": "slack",
-		"wake_signing": {"key_id": "watchman-1", "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="},
+		"wake_signing": {"key_id": "detector-1", "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="},
 		"slack": {"channel_id": "C0123456789"},
 		"resend": {"from": "alerts@nightwatch.example", "to": ["oncall@nightwatch.example"]}
 	}`))

@@ -2,7 +2,7 @@ package replay
 
 import "time"
 
-// The JSON names of the public types are the names that Watchman's views
+// The JSON names of the public types are the names that the detector's views
 // use, so the page scripts can read a public frame as they read a view.
 // Where a script reads a field that a public type leaves out, the site's
 // copy of the frame holds a fixed empty value or a link built from the
@@ -155,7 +155,7 @@ type Query struct {
 	EvidenceID string    `json:"evidence_id"`
 }
 
-// LiveCheck is Watchman's own scheduler check of the case.
+// LiveCheck is the detector's own scheduler check of the case.
 type LiveCheck struct {
 	Stage        string    `json:"stage"`
 	CheckedAt    time.Time `json:"checked_at"`
@@ -184,14 +184,14 @@ type Step struct {
 }
 
 // Investigation is the investigator's work on one case: its states, its
-// evidence calls by turn, Watchman's checked counts, and the structured
+// evidence calls by turn, the detector's checked counts, and the structured
 // choices of a shown report. It holds no text of the investigator.
 type Investigation struct {
 	State       string             `json:"state"`
 	StatusLabel string             `json:"status_label"`
 	StatusTone  string             `json:"status_tone"`
 	Question    string             `json:"question"`
-	Watchman    string             `json:"watchman"`
+	Detector    string             `json:"detector"`
 	Head        Head               `json:"head"`
 	Hold        Hold               `json:"hold"`
 	Rule        *Rule              `json:"rule"`
@@ -232,7 +232,7 @@ type Hold struct {
 	Text  string     `json:"text"`
 }
 
-// Rule is what Watchman's fixed rule does with the held page.
+// Rule is what the detector's fixed rule does with the held page.
 type Rule struct {
 	State string     `json:"state"`
 	Text  string     `json:"text"`
@@ -324,7 +324,7 @@ type InvestigationPage struct {
 }
 
 // Handoff is the outcome of a shown report: the checked assessment and
-// recommended action, and Watchman's own counts. Hypotheses hold only
+// recommended action, and the detector's own counts. Hypotheses hold only
 // their statuses and evidence IDs, never their text.
 type Handoff struct {
 	State           string       `json:"state"`
@@ -440,7 +440,7 @@ type TreeBranch struct {
 }
 
 // NewOperation is an operation that was new for an account, with its
-// beats: first observed, what the app returned and Watchman's check.
+// beats: first observed, what the app returned and the detector's check.
 type NewOperation struct {
 	Operation string `json:"operation"`
 	Beats     []Beat `json:"beats"`
@@ -485,7 +485,7 @@ type Containment struct {
 	Steps        []ContainmentStep `json:"steps"`
 }
 
-// ContainmentEffect is Watchman's own count of the feed after an action.
+// ContainmentEffect is the detector's own count of the feed after an action.
 type ContainmentEffect struct {
 	State          string     `json:"state"`
 	Refused        int64      `json:"refused"`
@@ -512,7 +512,7 @@ type ContainmentStep struct {
 }
 
 // CaseLive is one public frame of a case page, GET /cases/{id}/live.json.
-// It holds none of Watchman's words about the case: no note on the
+// It holds none of the detector's words about the case: no note on the
 // counts, no next step, no rationale, no impact, no gaps, no unknowns and
 // no timeline.
 type CaseLive struct {
@@ -560,7 +560,7 @@ type CasePageState struct {
 	Hold  string `json:"hold"`
 }
 
-// CaseCheck is Watchman's check of a case as the case page shows it.
+// CaseCheck is the detector's check of a case as the case page shows it.
 type CaseCheck struct {
 	Verification string      `json:"verification"`
 	Rules        []string    `json:"rules"`
@@ -625,9 +625,9 @@ type Case struct {
 // the investigator chose from, the sessions that it followed with what
 // each did, and the session to review. Sessions and accounts show by their
 // replay-local names, and an operation only when the route list holds it.
-// The JSON names are those of Watchman's view, and List has the names of
+// The JSON names are those of the detector's view, and List has the names of
 // the list's strict projection, so the renderer can read a public case
-// back into Watchman's view and convert it again.
+// back into the detector's view and convert it again.
 type SignIn struct {
 	SessionsStarted  int               `json:"sessions_started"`
 	SessionsEvidence []string          `json:"sessions_evidence"`
@@ -686,7 +686,7 @@ type FollowedOperation struct {
 }
 
 // Delivery is one email of the case: a page or the case file. Kind,
-// Status and Holds are Watchman's values. At is the time when the email
+// Status and Holds are the detector's values. At is the time when the email
 // provider answered, or nil while no answer came. Label, Recipient and
 // StatusText are fixed words. No address, provider or message text shows.
 type Delivery struct {
@@ -701,7 +701,7 @@ type Delivery struct {
 }
 
 // Technique is a MITRE ATT&CK technique that the rule which opened the
-// case watches for. It comes from Watchman's table for the case's signal,
+// case watches for. It comes from the detector's table for the case's signal,
 // never from a view.
 type Technique struct {
 	ID   string `json:"id"`
@@ -745,7 +745,7 @@ type Evidence struct {
 	CollectedAt time.Time `json:"collected_at"`
 }
 
-// PageHold is the triage hold of the case's first page and Watchman's
+// PageHold is the triage hold of the case's first page and the detector's
 // decision about it.
 type PageHold struct {
 	UpdateNo  int        `json:"update_no"`
@@ -757,7 +757,7 @@ type PageHold struct {
 	Evidence  []string   `json:"evidence"`
 }
 
-// RuleComparison is what a fixed rule would have done with Watchman's own
+// RuleComparison is what a fixed rule would have done with the detector's own
 // scheduler check, at detection and at the decision.
 type RuleComparison struct {
 	AtDetection *RuleCheck `json:"at_detection"`

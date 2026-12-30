@@ -14,7 +14,7 @@ import (
 const (
 	ToolLinkRequest = "link_request"
 	ToolJobActivity = "job_activity"
-	// ToolLinkCheck is Watchman's own link check. The investigator never
+	// ToolLinkCheck is the detector's own link check. The investigator never
 	// calls it.
 	ToolLinkCheck = "link_check"
 )
@@ -119,7 +119,7 @@ type AccessFacts struct {
 	Link *Link
 	// Challenge is the evidence ID of a result after Link that found the
 	// link of the case's request changed: a job_activity result that
-	// withheld the job, or Watchman's link check that no longer finds the
+	// withheld the job, or the detector's link check that no longer finds the
 	// same job. Then Link no longer holds.
 	Challenge string
 	// Jobs holds the latest usable job_activity result for each job ref.

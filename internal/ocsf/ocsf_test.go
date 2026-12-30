@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files in testdata")
@@ -26,8 +26,8 @@ func at(hhmmss string) time.Time {
 	return t.UTC()
 }
 
-func evidenceRow(id, label, collected string) watchman.EvidenceView {
-	return watchman.EvidenceView{
+func evidenceRow(id, label, collected string) detector.EvidenceView {
+	return detector.EvidenceView{
 		EvidenceID: id, Kind: "tool", Label: label, Status: "ok", Coverage: "complete", CollectedAt: at(collected),
 		Strict:   json.RawMessage(`{"matched_requests": 12, "unmatched_requests": 847}`),
 		Operator: json.RawMessage(`{"owner": "data-team@example.test", "approved_by": "ops-lead@example.test"}`),
@@ -36,8 +36,8 @@ func evidenceRow(id, label, collected string) watchman.EvidenceView {
 
 // resolvedAttack is the demo attack after a verified report, an
 // acknowledgement and a resolution.
-func resolvedAttack() watchman.CaseView {
-	return watchman.CaseView{
+func resolvedAttack() detector.CaseView {
+	return detector.CaseView{
 		CaseID: "NW-42", Title: "Suspected integration credential misuse", State: "resolved", StatusLabel: "RESOLVED",
 		Severity: "critical", Signal: string(detect.ReadSurge), Service: "analytics", Environment: "demo",
 		IntegrationRef: "analytics-sync", CredentialRef: "cred-17",
@@ -52,8 +52,8 @@ func resolvedAttack() watchman.CaseView {
 		NextStep:     "None. The case is resolved.",
 		Verification: "verified",
 		Problems:     []string{},
-		Acknowledged: &watchman.OperatorAction{By: "dana", At: at("03:45:00")},
-		Resolved:     &watchman.OperatorAction{By: "dana", At: at("04:20:00"), Reason: "Rotated cred-17 with the integration owner."},
+		Acknowledged: &detector.OperatorAction{By: "dana", At: at("03:45:00")},
+		Resolved:     &detector.OperatorAction{By: "dana", At: at("04:20:00"), Reason: "Rotated cred-17 with the integration owner."},
 		Report: &report.Report{
 			Assessment: report.AssessmentSuspectedMisuse,
 			Summary: "No approved job accounts for 847 of 859 requests through analytics-sync, and scheduler coverage is complete. " +
@@ -73,16 +73,16 @@ func resolvedAttack() watchman.CaseView {
 			Attribution: report.Attribution{MatchedRequests: 12, UnmatchedRequests: 847, Coverage: report.CoverageComplete},
 			Source:      report.SourceModel,
 		},
-		Timeline: []watchman.TimelineEntry{
-			{At: at("03:42:10"), Source: "Watchman", Text: "Opened the case: critical integration_read_surge."},
+		Timeline: []detector.TimelineEntry{
+			{At: at("03:42:10"), Source: "Detector", Text: "Opened the case: critical integration_read_surge."},
 			{At: at("03:42:12"), Source: "Notifier", Text: "Page 1: accepted by slack."},
 			{At: at("03:43:06"), Source: "analytics-sync", Text: "analytics-sync made 859 requests in the signal window against a baseline of 12.", EvidenceID: "E1", Status: "ok"},
-			{At: at("03:43:20"), Source: "Investigator", Text: "Job attempt 1 answered reported; Watchman's check: verified."},
+			{At: at("03:43:20"), Source: "Investigator", Text: "Job attempt 1 answered reported; the detector's check: verified."},
 			{At: at("03:45:00"), Source: "dana", Text: "Acknowledged the case."},
 			{At: at("04:20:00"), Source: "dana", Text: "Resolved the case: Rotated cred-17 with the integration owner."},
 			{At: at("04:20:05"), Source: "Notifier", Text: "Case file export: accepted."},
 		},
-		Evidence: []watchman.EvidenceView{
+		Evidence: []detector.EvidenceView{
 			{EvidenceID: "E1", Kind: "signal", Label: "Signal", Status: "ok", Coverage: "complete", CollectedAt: at("03:43:06"),
 				Strict: json.RawMessage(`{"observed_requests": 859}`), Operator: json.RawMessage(`{"received_at": "2026-12-27T03:42:10Z"}`)},
 			evidenceRow("E2", "Identity audit", "03:43:07"),
@@ -99,8 +99,8 @@ func resolvedAttack() watchman.CaseView {
 
 // openCase is a moderate case that the Guard is still triaging, with no
 // answer yet.
-func openCase() watchman.CaseView {
-	return watchman.CaseView{
+func openCase() detector.CaseView {
+	return detector.CaseView{
 		CaseID: "NW-43", Title: "Unusual integration activity", State: "triaging", StatusLabel: "TRIAGING",
 		Severity: "moderate", Signal: string(detect.UnusualActivity), Service: "analytics", Environment: "demo",
 		IntegrationRef: "analytics-sync", CredentialRef: "cred-17",
@@ -109,20 +109,20 @@ func openCase() watchman.CaseView {
 		ConfidenceReasons: []string{},
 		NextStep:          "Wait for the investigation. The evidence so far is below.",
 		Problems:          []string{},
-		Timeline: []watchman.TimelineEntry{
-			{At: at("05:11:08"), Source: "Watchman", Text: "Opened the case: moderate unusual_integration_activity."},
-			{At: at("05:11:08"), Source: "Watchman", Text: "Queued the triage job."},
-			{At: at("05:11:09"), Source: "analytics-sync", Text: "Watchman registered the signal.", EvidenceID: "E1", Status: "ok"},
-			{At: at("05:13:08"), Source: "Watchman", Text: "Updated the case: window 2026-12-27T05:12:00Z fired, version 2."},
+		Timeline: []detector.TimelineEntry{
+			{At: at("05:11:08"), Source: "Detector", Text: "Opened the case: moderate unusual_integration_activity."},
+			{At: at("05:11:08"), Source: "Detector", Text: "Queued the triage job."},
+			{At: at("05:11:09"), Source: "analytics-sync", Text: "The detector registered the signal.", EvidenceID: "E1", Status: "ok"},
+			{At: at("05:13:08"), Source: "Detector", Text: "Updated the case: window 2026-12-27T05:12:00Z fired, version 2."},
 		},
-		Evidence: []watchman.EvidenceView{
+		Evidence: []detector.EvidenceView{
 			{EvidenceID: "E1", Kind: "signal", Label: "Signal", Status: "ok", Coverage: "complete", CollectedAt: at("05:11:09"),
 				Strict: json.RawMessage(`{"observed_requests": 41}`), Operator: json.RawMessage(`{}`)},
 		},
 	}
 }
 
-func marshal(t *testing.T, v watchman.CaseView) []byte {
+func marshal(t *testing.T, v detector.CaseView) []byte {
 	t.Helper()
 	b, err := json.MarshalIndent(FromCase(v, testVersion), "", "  ")
 	if err != nil {
@@ -134,7 +134,7 @@ func marshal(t *testing.T, v watchman.CaseView) []byte {
 func TestGolden(t *testing.T) {
 	for _, tt := range []struct {
 		file string
-		view watchman.CaseView
+		view detector.CaseView
 	}{
 		{"resolved_attack.json", resolvedAttack()},
 		{"open_case.json", openCase()},
@@ -219,7 +219,7 @@ func objectsAt(node any, path string) []map[string]any {
 }
 
 func TestRequiredAttributes(t *testing.T) {
-	views := map[string]watchman.CaseView{"resolved attack": resolvedAttack(), "open case": openCase()}
+	views := map[string]detector.CaseView{"resolved attack": resolvedAttack(), "open case": openCase()}
 	checked := map[string]int{}
 	for name, v := range views {
 		var event map[string]any
@@ -267,7 +267,7 @@ func hasAny(obj map[string]any, attrs []string) bool {
 	return false
 }
 
-// An answer that Watchman could not check adds no report text and no
+// An answer that the detector could not check adds no report text and no
 // verdict or confidence. A rejected answer adds no report text either, but
 // keeps the code-set verdict and confidence of the deterministic report.
 func TestUncheckedAnswerAddsNoReportText(t *testing.T) {
@@ -318,10 +318,10 @@ func TestNoPrivateText(t *testing.T) {
 }
 
 func TestLifecycle(t *testing.T) {
-	ack := &watchman.OperatorAction{By: "dana", At: at("03:45:00")}
+	ack := &detector.OperatorAction{By: "dana", At: at("03:45:00")}
 	for _, tt := range []struct {
 		state            string
-		acknowledged     *watchman.OperatorAction
+		acknowledged     *detector.OperatorAction
 		activity, status enum
 		time             time.Time
 	}{

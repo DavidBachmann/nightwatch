@@ -201,7 +201,7 @@ func TestJobOutcomes(t *testing.T) {
 	}
 }
 
-// The last answer is the newest stored result on any case, with Watchman's
+// The last answer is the newest stored result on any case, with the detector's
 // check of it.
 func TestLastAnswer(t *testing.T) {
 	s := openedCase(t, demo)

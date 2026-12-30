@@ -15,7 +15,7 @@ import (
 // Local replaces the Sprite parts of Run for a run on one machine, such as
 // nightwatch simulate.
 type Local struct {
-	// Listener receives Watchman's requests. RunLocal closes it.
+	// Listener receives the detector's requests. RunLocal closes it.
 	Listener net.Listener
 	// GatewayBaseURL stands in for the connector gateway of every provider.
 	// It must be a plain http URL on a loopback address, so a local run

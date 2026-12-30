@@ -26,7 +26,7 @@ var savedName = regexp.MustCompile(`^(frames|pages|views)/[0-9]{6}-[A-Za-z0-9-]{
 var pageReasons = []string{PageStart, PageCase, PageState, PageEnd}
 
 // ReadManifest reads the manifest.json of the capture in dir. It reads
-// Format and FormatV1. It reads the file as a regular file inside dir,
+// Format, FormatV2 and FormatV1. It reads the file as a regular file inside dir,
 // refuses a field or a key that a manifest cannot hold, and checks that
 // every listed file is a plain name in the directory of its kind and that
 // no seq and no file repeats, so a reader of the files never opens one
@@ -45,8 +45,8 @@ func ReadManifest(dir string) (Manifest, error) {
 	if err := offline.Decode(b, &m); err != nil {
 		return Manifest{}, fmt.Errorf("manifest.json is not a capture manifest: %w", err)
 	}
-	if m.Format != Format && m.Format != FormatV1 {
-		return Manifest{}, fmt.Errorf("manifest.json has an unknown format; this version reads %s and %s", Format, FormatV1)
+	if m.Format != Format && m.Format != FormatV2 && m.Format != FormatV1 {
+		return Manifest{}, fmt.Errorf("manifest.json has an unknown format; this version reads %s, %s and %s", Format, FormatV2, FormatV1)
 	}
 	if m.CaseID != "" && !caseIDPattern.MatchString(m.CaseID) {
 		return Manifest{}, errors.New("manifest.json names a case ID that does not look like NW-42")

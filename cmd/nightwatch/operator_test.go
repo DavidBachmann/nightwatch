@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 const testOperatorToken = "operator-token-for-tests"
@@ -24,8 +24,8 @@ func at(hhmm string) time.Time {
 	return t.UTC()
 }
 
-func demoCase() watchman.CaseView {
-	return watchman.CaseView{
+func demoCase() detector.CaseView {
+	return detector.CaseView{
 		CaseID: "NW-42", Title: "Suspected integration credential misuse", State: "needs_human", StatusLabel: "HUMAN REVIEW",
 		Severity: "critical", Signal: "integration_read_surge", Service: "analytics", Environment: "demo",
 		IntegrationRef: "analytics-sync", CredentialRef: "cred-17", FirstSeen: at("03:41:00"),
@@ -33,7 +33,7 @@ func demoCase() watchman.CaseView {
 		NextStep:     "Review suspension and rotation with the integration owner.",
 		Verification: "verified",
 		Report:       &report.Report{Assessment: report.AssessmentSuspectedMisuse, Summary: "Summary."},
-		Timeline: []watchman.TimelineEntry{
+		Timeline: []detector.TimelineEntry{
 			{At: at("03:42:10"), Source: "Detector", Text: "Opened the case: critical integration_read_surge."},
 			{At: at("03:42:12"), Source: "Notifier", Text: "Page 1: accepted by slack."},
 			{At: at("03:43:06"), Source: "analytics-sync", EvidenceID: "E1", Status: "ok",
@@ -57,11 +57,11 @@ func operatorAPI(t *testing.T) *httptest.Server {
 		}
 		switch r.URL.Path {
 		case "/v1/incidents/NW-42/acknowledgements":
-			json.NewEncoder(w).Encode(watchman.ActionResponse{CaseID: "NW-42", State: "resolved", By: "dana", At: at("03:45:00")})
+			json.NewEncoder(w).Encode(detector.ActionResponse{CaseID: "NW-42", State: "resolved", By: "dana", At: at("03:45:00")})
 		case "/v1/incidents/NW-42":
 			json.NewEncoder(w).Encode(demoCase())
 		case "/v1/incidents":
-			json.NewEncoder(w).Encode(map[string]any{"incidents": []watchman.IncidentSummary{{
+			json.NewEncoder(w).Encode(map[string]any{"incidents": []detector.IncidentSummary{{
 				CaseID: "NW-42", StatusLabel: "HUMAN REVIEW", Severity: "critical", Title: "Suspected integration credential misuse",
 				IntegrationRef: "analytics-sync", OpenedAt: at("03:42:10"),
 			}}})
@@ -113,7 +113,7 @@ func TestInspectFormats(t *testing.T) {
 	if err := run([]string{"inspect", "NW-42", "-json"}, &out, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	var v watchman.CaseView
+	var v detector.CaseView
 	if err := json.Unmarshal(out.Bytes(), &v); err != nil || v.CaseID != "NW-42" || len(v.Timeline) != 5 {
 		t.Errorf("inspect -json = %+v, %v", v, err)
 	}

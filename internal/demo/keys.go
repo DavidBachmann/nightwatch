@@ -18,7 +18,7 @@ const (
 	envAccessAuditToken       = "NIGHTWATCH_ACCESS_AUDIT_TOKEN"
 	envEvidenceDemoAppToken   = "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"
 	envEvidenceSchedulerToken = "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN"
-	envEvidenceWatchmanToken  = "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN"
+	envEvidenceDetectorToken  = "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN"
 	envGrantKey               = "NIGHTWATCH_GRANT_KEY"
 	envSchedulerPublicKey     = "NIGHTWATCH_SCHEDULER_PUBLIC_KEY"
 	envSchedulerPrivateKey    = "NIGHTWATCH_SCHEDULER_PRIVATE_KEY"
@@ -34,10 +34,10 @@ type appBlock struct {
 }
 
 // appSecrets lists the variables each Fly app gets. A private key goes only
-// to the app that signs with it, and the operator token only to Watchman.
+// to the app that signs with it, and the operator token only to the detector.
 var appSecrets = []appBlock{
-	{"nightwatch-watchman", []string{envAccessAuditToken, envEvidenceWatchmanToken, envGrantKey, envWakeSigningKey, envOperatorToken}},
-	{"nightwatch-evidence", []string{envEvidenceDemoAppToken, envEvidenceSchedulerToken, envEvidenceWatchmanToken, envGrantKey, envSchedulerPublicKey}},
+	{"nightwatch-detector", []string{envAccessAuditToken, envEvidenceDetectorToken, envGrantKey, envWakeSigningKey, envOperatorToken}},
+	{"nightwatch-evidence", []string{envEvidenceDemoAppToken, envEvidenceSchedulerToken, envEvidenceDetectorToken, envGrantKey, envSchedulerPublicKey}},
 	{"nightwatch-demo", []string{envDemoIntegrationToken, envDemoBookingToken, envAccessAuditToken, envEvidenceDemoAppToken}},
 	{"nightwatch-demo-sync", []string{envDemoIntegrationToken, envDemoBookingToken, envEvidenceSchedulerToken, envSchedulerPrivateKey}},
 	{"nightwatch-demo-crawl", []string{envDemoIntegrationToken}},
@@ -68,7 +68,7 @@ func GenerateKeys(w io.Writer, app string) error {
 		envAccessAuditToken:       newToken(),
 		envEvidenceDemoAppToken:   newToken(),
 		envEvidenceSchedulerToken: newToken(),
-		envEvidenceWatchmanToken:  newToken(),
+		envEvidenceDetectorToken:  newToken(),
 		envDemoIntegrationToken:   newToken(),
 		envDemoBookingToken:       newToken(),
 		envOperatorToken:          newToken(),
@@ -78,7 +78,7 @@ func GenerateKeys(w io.Writer, app string) error {
 		envWakeSigningKey:         std(wakePriv.Seed()),
 	}
 	keyDigest := sha256.Sum256(wakePub)
-	wakeKeyID := "watchman-" + hex.EncodeToString(keyDigest[:4])
+	wakeKeyID := "detector-" + hex.EncodeToString(keyDigest[:4])
 
 	var b strings.Builder
 	b.WriteString("# Fresh Nightwatch secrets. Pipe each block into the command above it.\n")
@@ -97,14 +97,14 @@ func GenerateKeys(w io.Writer, app string) error {
 			fmt.Fprintf(&b, "%s=%s\n", name, values[name])
 		}
 		switch a.app {
-		case "nightwatch-watchman":
+		case "nightwatch-detector":
 			b.WriteString("# NIGHTWATCH_SPRITES_TOKEN comes from the Sprites API, not from this command.\n")
 		case "nightwatch-demo-sync", "nightwatch-demo-crawl":
 			b.WriteString("# Before each control run, import one nightwatch demo backfill-plan output\n")
 			b.WriteString("# into both nightwatch-demo-sync and nightwatch-demo-crawl.\n")
 		}
 	}
-	if app == "" || app == "nightwatch-watchman" {
+	if app == "" || app == "nightwatch-detector" {
 		b.WriteString("\n# Config values, not secrets.\n")
 		fmt.Fprintf(&b, "# The detector, notifier and investigator: wake_signing.key_id = %s\n", wakeKeyID)
 		fmt.Fprintf(&b, "# Notifier and investigator: wake_signing.public_key = %s\n", std(wakePub))

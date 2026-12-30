@@ -18,13 +18,13 @@ import (
 
 // The scenarios of an operator whose vendor never signs job receipts. The
 // evidence service has no scheduler, so no job history is connected, and
-// Watchman's fixed rule pages at detection: no receipt can ever arrive.
+// the detector's fixed rule pages at detection: no receipt can ever arrive.
 const (
 	// VendorNoReceipts is a surge of 512 successful reads in one minute on
 	// one key and one route, against a usual 12. The investigator's report
 	// follows the page and says that approval is unknown.
 	VendorNoReceipts Scenario = "vendor-no-receipts"
-	// VendorNoReceiptsRulesOnly is the same surge with Watchman in
+	// VendorNoReceiptsRulesOnly is the same surge with the detector in
 	// rules-only mode.
 	VendorNoReceiptsRulesOnly Scenario = "vendor-no-receipts-rules-only"
 )
@@ -158,7 +158,7 @@ func (r *RunResult) fillJobSource(ctx context.Context, st *stack) error {
 	reported := true
 	if rep := v.Report; rep != nil {
 		lines := reportTexts(*rep)
-		// Watchman words the report's attribution line itself: approval
+		// The detector words the report's attribution line itself: approval
 		// unknown when no job source is connected, whoever wrote the report.
 		if v.JobSourceMissing {
 			lines = append(lines, report.ApprovalUnknown)

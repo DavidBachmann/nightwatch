@@ -4,7 +4,7 @@
 #      egress policies and, when setup deployed the demo, the demo app's IP
 #      addresses: a Flycast address and no public one.
 #   2. A 45-second wait with no Sprite traffic, so both Sprites sleep.
-#   3. watchman, on the detector Machine: its first request to each Sprite
+#   3. detector, on the detector Machine: its first request to each Sprite
 #      must wake a cold Sprite, or the wake check proves nothing.
 #   4. investigator and notifier, inside their Sprites, and the responder
 #      when setup turned containment on.
@@ -111,8 +111,8 @@ else
 	after_sleep=" -after-sleep"
 fi
 
-check watchman fly ssh console --app "$prefix-watchman" --command \
-	"/usr/local/bin/nightwatch doctor -role watchman $sprites$after_sleep"
+check detector fly ssh console --app "$prefix-detector" --command \
+	"/usr/local/bin/nightwatch doctor -role detector $sprites$after_sleep"
 # The ${a[@]+...} form keeps an empty array legal under set -u in bash 3.2.
 check investigator fly sprites exec --sprite "$investigator_sprite" ${org_args[@]+"${org_args[@]}"} --no-stdin -- \
 	"$remote" doctor -role investigator ${admin_args[@]+"${admin_args[@]}"}

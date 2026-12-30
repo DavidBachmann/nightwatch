@@ -203,13 +203,13 @@ func (j *jobRun) record(f fetched) {
 }
 
 // facts decides what the gathered evidence establishes, with the same rules
-// that Watchman applies.
+// that the detector applies.
 func (j *jobRun) facts() report.Facts {
 	return report.BuildFacts(j.factsInput())
 }
 
 // accessFacts decides what the gathered evidence establishes about an
-// access, with the same rules that Watchman applies.
+// access, with the same rules that the detector applies.
 func (j *jobRun) accessFacts() report.AccessFacts {
 	return report.BuildAccessFacts(j.factsInput())
 }
@@ -338,7 +338,7 @@ func (j *jobRun) traceModel(resp model.Response, err error) {
 		Kind:   TraceModel,
 		Name:   name,
 		Status: status,
-		// Watchman's tracing parses the token counts from this exact format.
+		// The detector's tracing parses the token counts from this exact format.
 		Detail: fmt.Sprintf("input_tokens=%d output_tokens=%d", resp.Usage.InputTokens, resp.Usage.OutputTokens),
 	})
 }

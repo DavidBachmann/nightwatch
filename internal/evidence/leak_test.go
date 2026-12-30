@@ -103,7 +103,7 @@ func (h *harness) postMarkerAdvisory(id string, w window) {
 		"window_start":     w.Start, "window_end": w.End,
 		"issued_at": demoMinute.Add(-time.Hour), "title": marker + "-title-" + id, "body": marker + "-body-" + id,
 	}
-	if status, body := h.do("POST", "/v1/advisories", testWatchmanToken, advisory); status != http.StatusOK {
+	if status, body := h.do("POST", "/v1/advisories", testDetectorToken, advisory); status != http.StatusOK {
 		h.t.Fatalf("post advisory = %d %s", status, body)
 	}
 }
@@ -156,7 +156,7 @@ func TestStrictProjectionDoesNotLeak(t *testing.T) {
 
 	// The operator projection must carry the real values, or this test
 	// proves nothing.
-	status, body := h.do("GET", "/v1/cases/NW-42/evidence", testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/NW-42/evidence", testDetectorToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("operator list = %d", status)
 	}

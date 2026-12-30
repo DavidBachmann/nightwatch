@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/capture"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 // decisionSite publishes and renders a run whose case frame shows a
@@ -26,41 +26,41 @@ func decisionSite(t *testing.T, action string, approve bool) (Timeline, string) 
 		v := fixtureTime.Add(time.Duration(s) * time.Second)
 		return &v
 	}
-	proposed := func() *watchman.ContainmentView {
-		var cl watchman.CaseLive
+	proposed := func() *detector.ContainmentView {
+		var cl detector.CaseLive
 		if err := json.Unmarshal(caseLive, &cl); err != nil {
 			t.Fatal(err)
 		}
 		c := cl.Containment
 		c.Action, c.ApproveText, c.State, c.Title, c.Result = action, approveText(action), "proposed", "Action to approve", ""
 		c.ApprovedAt, c.ExecutedAt, c.AppStatus, c.Steps = nil, nil, nil, nil
-		c.Effect = watchman.ContainmentEffect{State: "pending"}
+		c.Effect = detector.ContainmentEffect{State: "pending"}
 		return c
 	}
-	running := func() *watchman.ContainmentView {
+	running := func() *detector.ContainmentView {
 		c := proposed()
 		c.State, c.Title, c.ApprovedAt = "running", "Action running", at(50)
-		c.Steps = []watchman.ContainmentStep{{Name: "approved", State: "done", At: at(50)}, {Name: "accepted", State: "active"}}
+		c.Steps = []detector.ContainmentStep{{Name: "approved", State: "done", At: at(50)}, {Name: "accepted", State: "active"}}
 		return c
 	}
-	done := func() *watchman.ContainmentView {
+	done := func() *detector.ContainmentView {
 		c := running()
 		c.State, c.Title, c.Result, c.ExecutedAt = "done", "Action accepted", "accepted", at(51)
-		c.Effect = watchman.ContainmentEffect{State: "verified", Refused: 2, Since: at(51), At: at(58)}
-		c.Steps = []watchman.ContainmentStep{{Name: "approved", State: "done", At: at(50)}, {Name: "accepted", State: "done", At: at(51)},
+		c.Effect = detector.ContainmentEffect{State: "verified", Refused: 2, Since: at(51), At: at(58)}
+		c.Steps = []detector.ContainmentStep{{Name: "approved", State: "done", At: at(50)}, {Name: "accepted", State: "done", At: at(51)},
 			{Name: "check", State: "done", At: at(58)}, {Name: "others", State: "done"}}
 		return c
 	}
 	type step struct {
 		s          int
-		live, card *watchman.ContainmentView
+		live, card *detector.ContainmentView
 	}
 	steps := []step{{0, nil, nil}, {10, nil, proposed()}, {20, proposed(), proposed()}, {52, proposed(), proposed()},
 		{60, proposed(), proposed()}}
 	if approve {
 		steps[3].live, steps[3].card, steps[4].live, steps[4].card = running(), running(), done(), done()
 	}
-	var cv watchman.CaseView
+	var cv detector.CaseView
 	if err := json.Unmarshal(view, &cv); err != nil {
 		t.Fatal(err)
 	}
@@ -69,8 +69,8 @@ func decisionSite(t *testing.T, action string, approve bool) (Timeline, string) 
 	c := newTestCapture(t, capture.Format)
 	c.save("views", "/v1/incidents/NW-42", 200, view, "case")
 	for _, st := range steps {
-		var l watchman.LiveView
-		var cl watchman.CaseLive
+		var l detector.LiveView
+		var cl detector.CaseLive
 		if err := json.Unmarshal(live, &l); err != nil {
 			t.Fatal(err)
 		}

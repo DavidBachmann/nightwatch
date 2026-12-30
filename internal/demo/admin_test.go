@@ -27,12 +27,12 @@ var wakeKey = ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
 func twoKeyApp(t *testing.T, logs io.Writer) (a *app, base, admin string, clk *clock.Fake) {
 	t.Helper()
 	c := &collector{t: t}
-	cfg := testAppConfig(c.watchman().URL, c.evidence().URL)
+	cfg := testAppConfig(c.detector().URL, c.evidence().URL)
 	cfg.Credentials = append(cfg.Credentials, AppCredential{
 		TokenEnv: "TEST_OTHER", CredentialRef: "cred-23", IntegrationRef: "bookings-web", Token: otherToken,
 	})
 	cfg.Admin = &AdminConfig{ListenAddr: "127.0.0.1:0", App: "nightwatch-demo", WakeSigning: AdminWakeSigning{
-		KeyID: "watchman-1", PublicKey: base64.StdEncoding.EncodeToString(wakeKey.Public().(ed25519.PublicKey)),
+		KeyID: "detector-1", PublicKey: base64.StdEncoding.EncodeToString(wakeKey.Public().(ed25519.PublicKey)),
 	}}
 	clk = clock.NewFake(appNow)
 	a = newApp(cfg, testAppOptions(), clk, slog.New(slog.NewJSONHandler(logs, nil)))
@@ -54,7 +54,7 @@ const (
 
 func signedBody(t *testing.T, key ed25519.PrivateKey, a actionsig.Action) []byte {
 	t.Helper()
-	env, err := actionsig.Sign("watchman-1", key, a)
+	env, err := actionsig.Sign("detector-1", key, a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,9 +295,9 @@ func TestAdminKeepsKeysAndSessionsApart(t *testing.T) {
 }
 
 func TestAdminConfigChecks(t *testing.T) {
-	cfg := testAppConfig("http://watchman.internal:8080", "http://evidence.internal:8080")
+	cfg := testAppConfig("http://detector.internal:8080", "http://evidence.internal:8080")
 	cfg.ListenAddr = "0.0.0.0:8080"
-	cfg.Admin = &AdminConfig{ListenAddr: ":8080", App: "Demo", WakeSigning: AdminWakeSigning{KeyID: "watchman 1", PublicKey: "x"}}
+	cfg.Admin = &AdminConfig{ListenAddr: ":8080", App: "Demo", WakeSigning: AdminWakeSigning{KeyID: "detector 1", PublicKey: "x"}}
 	err := cfg.validate()
 	for _, want := range []string{"admin.listen_addr must use another port", "admin.app", "admin.wake_signing.key_id", "admin.wake_signing.public_key"} {
 		if err == nil || !strings.Contains(err.Error(), want) {

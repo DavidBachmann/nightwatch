@@ -143,7 +143,7 @@ func (r *revocations) answerLocked(a actionsig.Action) actionsig.Answer {
 
 // adminHandler serves the admin port: exactly POST /v1/actions/revoke,
 // POST /v1/actions/invalidate, POST /v1/actions/reset and POST
-// /v1/actions/state. Each request must carry an action that Watchman
+// /v1/actions/state. Each request must carry an action that the detector
 // signed for this app, within its lifetime. The port accepts no other input,
 // so the private network route alone authorizes nothing. The revoke route
 // accepts only revoke_credential for a configured credential, the invalidate
@@ -233,7 +233,7 @@ func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request, keys map[strin
 }
 
 // openAction decodes and checks a signed action. A body that carries no
-// valid signature gets 401, so a request without Watchman's signature
+// valid signature gets 401, so a request without the detector's signature
 // learns nothing else.
 func openAction(body []byte, keys map[string]ed25519.PublicKey, now time.Time) (actionsig.Action, int, string) {
 	env, err := actionsig.DecodeEnvelope(body)

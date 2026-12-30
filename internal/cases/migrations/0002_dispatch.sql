@@ -2,7 +2,7 @@
 -- in the future. A claim moves lease_until to the end of the lease and sets
 -- leased, and a failed attempt moves lease_until to the next try. fence
 -- counts claims: only the claim that holds the current fence can record a
--- result. last_sent_at is when Watchman last sent the job to the
+-- result. last_sent_at is when the detector last sent the job to the
 -- investigator, which may still run it. status is pending, done, failed or
 -- cancelled.
 ALTER TABLE jobs ADD COLUMN lease_until TEXT NOT NULL DEFAULT '';
@@ -29,11 +29,11 @@ UPDATE jobs SET
     signal_reads = COALESCE((SELECT reads FROM windows WHERE id = jobs.window_id), 0),
     signal_regions = (SELECT COUNT(*) FROM window_regions WHERE window_id = jobs.window_id);
 
--- The investigator's answer that Watchman accepted for a job, at most one per
+-- The investigator's answer that the detector accepted for a job, at most one per
 -- job. report, triage, trace and usage hold the answer as received.
 -- displayed_report is the report operators see: the received one, or the
--- deterministic one when Watchman rejected it. problems lists the fields
--- that failed Watchman's check.
+-- deterministic one when the detector rejected it. problems lists the fields
+-- that failed the detector's check.
 CREATE TABLE job_results (
     id               INTEGER PRIMARY KEY,
     job_id           INTEGER NOT NULL UNIQUE REFERENCES jobs (id),

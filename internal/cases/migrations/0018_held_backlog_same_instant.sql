@@ -1,5 +1,5 @@
 -- Version 14 first held only the pending pages and case files that
--- Watchman queued before a watch's latest enabling. One queued in the same
+-- the detector queued before a watch's latest enabling. One queued in the same
 -- millisecond kept the approval of the newer recipients, although the
 -- stored times cannot tell which came first. An installation that ran that
 -- first version 14 never runs version 14 again, so this version applies

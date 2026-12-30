@@ -75,7 +75,7 @@ func TestSessionDeliveryMarks(t *testing.T) {
 // delivery mark.
 func TestSessionHeartbeat(t *testing.T) {
 	c := &collector{t: t}
-	cfg := testAppConfig(c.watchman().URL, c.evidence().URL)
+	cfg := testAppConfig(c.detector().URL, c.evidence().URL)
 	cfg.Accounts = testAccounts()
 	opts := testAppOptions()
 	opts.Emitter.FlushInterval = 5 * time.Millisecond
@@ -166,7 +166,7 @@ func TestSessionDeliveryEnd(t *testing.T) {
 // of the app to the app's time at the stop, after the last request.
 func TestGracefulStopEndsTheSessionRun(t *testing.T) {
 	c := &collector{t: t}
-	cfg := testAppConfig(c.watchman().URL, c.evidence().URL)
+	cfg := testAppConfig(c.detector().URL, c.evidence().URL)
 	cfg.Accounts = testAccounts()
 	clk := clock.NewFake(appNow)
 	a := newApp(cfg, testAppOptions(), clk, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -250,7 +250,7 @@ func TestStopWithoutACleanEnd(t *testing.T) {
 				}
 				return 0
 			}
-			cfg := testAppConfig(c.watchman().URL, c.evidence().URL)
+			cfg := testAppConfig(c.detector().URL, c.evidence().URL)
 			cfg.Accounts = testAccounts()
 			opts := testAppOptions()
 			opts.Emitter.FlushTimeout = 200 * time.Millisecond

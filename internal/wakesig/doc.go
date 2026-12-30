@@ -1,7 +1,7 @@
-// Package wakesig signs and verifies the HTTP requests that Watchman sends to
+// Package wakesig signs and verifies the HTTP requests that the detector sends to
 // the Nightwatch Sprites.
 //
-// Watchman holds an Ed25519 private key. Each Sprite holds only the public key
+// The detector holds an Ed25519 private key. Each Sprite holds only the public key
 // and its key ID, so a Sprite holds no secret that could sign a request. A
 // signed request carries four headers:
 //

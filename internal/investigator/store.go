@@ -36,7 +36,7 @@ var (
 )
 
 // jobStore remembers each finished job's result for 24 hours, so that a
-// retry from Watchman gets the first answer instead of a second
+// retry from the detector gets the first answer instead of a second
 // investigation.
 //
 // After persist, the store also appends each result to a JSON lines file and

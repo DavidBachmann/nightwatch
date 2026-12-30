@@ -1,5 +1,5 @@
 -- Version 9 gave each pending page and case file of a watch case the
--- approval that its watch had at the upgrade. A delivery that Watchman
+-- approval that its watch had at the upgrade. A delivery that the detector
 -- queued before that approval was meant for the recipients of an earlier
 -- one, so it could go to recipients that nobody approved for it. Its
 -- original recipients are unknown now, so it loses its approval and stays
@@ -7,11 +7,11 @@
 --
 -- Before version 9, only an enabling changed an approval, and enabled_at
 -- keeps the time of the latest one. So the rule takes every pending page
--- and case file that Watchman queued before that time. It also takes one
+-- and case file that the detector queued before that time. It also takes one
 -- queued in the same millisecond, because the stored times cannot tell
 -- which came first. A delivery that an operator released keeps the
 -- approval that the release gave it. The rule can also hold a delivery
--- that Watchman queued after version 9 under the same recipients. That
+-- that the detector queued after version 9 under the same recipients. That
 -- costs a release, and never sends to recipients that nobody approved.
 UPDATE deliveries SET approved_route = '', approved_version = ''
 WHERE status = 'pending' AND approved_version <> '' AND kind IN ('page', 'export')

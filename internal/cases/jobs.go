@@ -28,7 +28,7 @@ const (
 	JobCancelled JobStatus = "cancelled"
 )
 
-// Verification is Watchman's own check of an investigator report against
+// Verification is the detector's own check of an investigator report against
 // the evidence it fetched itself.
 type Verification string
 
@@ -38,7 +38,7 @@ const (
 	// Rejected means the report failed the check. Operators see the
 	// deterministic report instead.
 	Rejected Verification = "rejected"
-	// Unverified means Watchman could not fetch the evidence to check the
+	// Unverified means the detector could not fetch the evidence to check the
 	// report.
 	Unverified Verification = "unverified"
 )
@@ -104,7 +104,7 @@ type JobClaim struct {
 	LastSentAt time.Time
 	// HeldUntil is the triage deadline of the incident's page that waited
 	// under the triage hold when the job was claimed, or zero. The two
-	// Checked flags report the stages of Watchman's own scheduler check that
+	// Checked flags report the stages of the detector's own scheduler check that
 	// the incident already had.
 	HeldUntil          time.Time
 	CheckedAtDetection bool
@@ -117,7 +117,7 @@ type JobClaim struct {
 	// attempt chose: that attempt freezes both with FreezeJobRecipe.
 	Recipe  string
 	Subject CaseSubject
-	// RuleClaim reports that the claim runs only Watchman's fixed rule: in
+	// RuleClaim reports that the claim runs only the detector's fixed rule: in
 	// rules-only mode, or after the investigator's attempt for the held
 	// page ended (jobs.rule_decides). Such a claim does not count as an
 	// attempt. Answered reports that the job has a recorded answer.
@@ -137,7 +137,7 @@ func (c JobClaim) CaseID() string { return CaseID(c.IncidentID) }
 // can return a result it already has.
 func (c JobClaim) Key() string { return fmt.Sprintf("%s.%d", c.InstallationID, c.ID) }
 
-// JobOutcome is what Watchman records when the investigator answers a job.
+// JobOutcome is what the detector records when the investigator answers a job.
 type JobOutcome struct {
 	// Status is the investigator's status: reported or needs_human.
 	Status string
@@ -148,23 +148,23 @@ type JobOutcome struct {
 	Trace  json.RawMessage
 	Usage  json.RawMessage
 	// ResponseModel is the model that the provider named for the accepted
-	// answer, after Watchman's check of the name, or empty.
+	// answer, after the detector's check of the name, or empty.
 	ResponseModel string
 	// DisplayedReport is the report that operators see.
 	DisplayedReport json.RawMessage
 	Verification    Verification
-	// Problems names the fields that failed Watchman's check.
+	// Problems names the fields that failed the detector's check.
 	Problems []string
 	// State is the incident's new state: reported or needs_human.
 	State      State
 	Assessment string
-	// Confidence is the level that Watchman computed for the displayed
+	// Confidence is the level that the detector computed for the displayed
 	// report, with its reasons. It is empty when there is no checked report.
 	Confidence        string
 	ConfidenceReasons []string
 	// Symptom is the text of the next page. Empty means no page.
 	Symptom string
-	// Check is Watchman's own scheduler check of this attempt, or nil.
+	// Check is the detector's own scheduler check of this attempt, or nil.
 	Check *SchedulerCheck
 }
 
@@ -328,7 +328,7 @@ func cancelResolvedJobs(ctx context.Context, tx *sql.Tx, now time.Time) error {
 	return nil
 }
 
-// ReleaseLeases returns every claim that a previous process held. Watchman
+// ReleaseLeases returns every claim that a previous process held. The detector
 // is the only writer, so at startup no claim can still be running. The
 // attempts do not count, and the jobs are due at now. It returns how many
 // claims it released.
@@ -371,11 +371,11 @@ func (s *Store) ReleaseLeases(ctx context.Context, now time.Time) (int, error) {
 }
 
 // RecordJobResult stores the investigator's answer in one transaction: the
-// fenced job update, the result, Watchman's scheduler check, the incident's
+// fenced job update, the result, the detector's scheduler check, the incident's
 // new state and assessment, the audit rows and the next page. A page that
 // still waits under the triage hold goes out at once with that text, and
 // then no separate update goes out. A resolved incident keeps its state and
-// gets no update. Watchman uses it for a job whose claim saw no held page,
+// gets no update. The detector uses it for a job whose claim saw no held page,
 // and for a follow-up step.
 func (s *Store) RecordJobResult(ctx context.Context, c JobClaim, o JobOutcome, now time.Time) error {
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -404,10 +404,10 @@ func (s *Store) RecordJobResult(ctx context.Context, c JobClaim, o JobOutcome, n
 // RecordInvestigation stores the investigator's answer to a job whose first
 // page waited under the triage hold when the job was claimed. The answer
 // decides nothing about the page. The job stays pending at the claim's
-// fence, marked so that every later claim runs only Watchman's fixed rule,
+// fence, marked so that every later claim runs only the detector's fixed rule,
 // which decides the page. A page that still waits carries Symptom from now
 // on, after the fixed sentence of the signal, so the page says what
-// Watchman found when it goes out. When the deadline released the page
+// the detector found when it goes out. When the deadline released the page
 // already, Symptom goes out as the next page.
 func (s *Store) RecordInvestigation(ctx context.Context, c JobClaim, o JobOutcome, now time.Time) error {
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -434,7 +434,7 @@ func (s *Store) RecordInvestigation(ctx context.Context, c JobClaim, o JobOutcom
 	return nil
 }
 
-// HandJobToRule leaves the held page of a job to Watchman's fixed rule
+// HandJobToRule leaves the held page of a job to the detector's fixed rule
 // without an answer: after a failed attempt, which counts, or when the
 // attempt cannot run during the hold, which does not count. The page stays
 // held. Every later claim runs only the fixed rule until the rule decides
@@ -460,7 +460,7 @@ func (s *Store) HandJobToRule(ctx context.Context, c JobClaim, reason string, co
 }
 
 // insertResult stores the answer of the claim's attempt, its audit rows and
-// Watchman's scheduler check of the attempt, if there is one.
+// the detector's scheduler check of the attempt, if there is one.
 func insertResult(ctx context.Context, tx *sql.Tx, c JobClaim, o JobOutcome, now time.Time) error {
 	problems, err := json.Marshal(append([]string{}, o.Problems...))
 	if err != nil {

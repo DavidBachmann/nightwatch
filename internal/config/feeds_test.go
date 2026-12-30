@@ -47,7 +47,7 @@ func feedEnv(extra map[string]string) func(string) string {
 	vars := map[string]string{
 		"NIGHTWATCH_SPRITES_TOKEN":           "sprites-secret",
 		"NIGHTWATCH_WAKE_SIGNING_KEY":        base64.StdEncoding.EncodeToString(signingSeed),
-		"NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN": "evidence-secret",
+		"NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN": "evidence-secret",
 		"NIGHTWATCH_GRANT_KEY":               grantSecret,
 		"NIGHTWATCH_OPERATOR_TOKEN":          operatorSecret,
 		"FLY_LOGS_TOKEN":                     feedToken,
@@ -58,13 +58,13 @@ func feedEnv(extra map[string]string) func(string) string {
 	return env(vars)
 }
 
-// feedConfig is a Watchman config with feeds and no HTTP sources.
+// feedConfig is a detector config with feeds and no HTTP sources.
 func feedConfig(feeds string) string {
 	return `{
 	"feeds": ` + feeds + `,
 	"notifier": {"url": "http://localhost:9000", "token_env": "NIGHTWATCH_SPRITES_TOKEN", "case_link_base": "http://localhost/cases"},
 	"investigator": {"url": "http://localhost:9001", "token_env": "NIGHTWATCH_SPRITES_TOKEN"},
-	"wake_signing": {"key_id": "watchman-1", "private_key_env": "NIGHTWATCH_WAKE_SIGNING_KEY"}
+	"wake_signing": {"key_id": "detector-1", "private_key_env": "NIGHTWATCH_WAKE_SIGNING_KEY"}
 }`
 }
 

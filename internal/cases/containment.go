@@ -14,7 +14,7 @@ import (
 // ContainmentState is where the containment action of a case stands.
 type ContainmentState string
 
-// The containment states. None means that Watchman evaluated the case and
+// The containment states. None means that the detector evaluated the case and
 // offered nothing.
 const (
 	ContainmentNone      ContainmentState = "none"
@@ -36,24 +36,24 @@ const (
 )
 
 // The results of a containment action. Accepted, refused and unknown come
-// from the responder; the others are Watchman's own.
+// from the responder; the others are the detector's own.
 const (
 	ContainmentAccepted = "accepted"
 	ContainmentRefused  = "refused"
 	ContainmentUnknown  = "unknown"
-	// ContainmentNotRun: Watchman's check at execution stopped the action,
+	// ContainmentNotRun: the detector's check at execution stopped the action,
 	// so nothing went out.
 	ContainmentNotRun = "not_run"
 	// ContainmentNoAnswer: the responder gave no usable answer.
 	ContainmentNoAnswer = "no_answer"
 )
 
-// The codes of Watchman's own checks at execution.
+// The codes of the detector's own checks at execution.
 const (
 	CodeCaseClosed      = "case_closed"
 	CodeTargetChanged   = "target_changed"
 	CodeApprovalExpired = "approval_expired"
-	// CodeInterrupted: Watchman stopped while the action ran, so it does
+	// CodeInterrupted: the detector stopped while the action ran, so it does
 	// not know the outcome.
 	CodeInterrupted = "interrupted"
 )
@@ -108,8 +108,8 @@ type Containment struct {
 	Attempts    int
 }
 
-// ContainmentProposal is an action that Watchman offers, with the fields
-// of Containment. The proposal names the target that Watchman built from
+// ContainmentProposal is an action that the detector offers, with the fields
+// of Containment. The proposal names the target that the detector built from
 // the case and its config; the report only decides that an offer is due.
 type ContainmentProposal struct {
 	Kind          string
@@ -144,7 +144,7 @@ type ContainmentResult struct {
 	Attempts  int
 }
 
-// ContainmentCandidate is an open case with a job result that Watchman has
+// ContainmentCandidate is an open case with a job result that the detector has
 // not evaluated for containment yet.
 type ContainmentCandidate struct {
 	IncidentID int64
@@ -203,7 +203,7 @@ func containmentOf(ctx context.Context, q querier, id int64) (*Containment, erro
 
 // ContainmentCandidates returns the open cases that name a credential, and
 // the open sign-in failure cases, that hold a job result newer than the
-// one Watchman last evaluated for containment, while their containment is
+// one the detector last evaluated for containment, while their containment is
 // still none.
 func (s *Store) ContainmentCandidates(ctx context.Context, limit int) ([]ContainmentCandidate, error) {
 	rows, err := s.db.QueryContext(ctx, `
@@ -233,7 +233,7 @@ func (s *Store) ContainmentCandidates(ctx context.Context, limit int) ([]Contain
 	return out, nil
 }
 
-// OfferContainment records Watchman's evaluation of a case up to job
+// OfferContainment records the detector's evaluation of a case up to job
 // result resultID. A nil proposal offers nothing. A proposal moves the
 // containment to proposed and writes its audit row. It changes nothing
 // once the containment left none, so offered reports whether this call
@@ -327,7 +327,7 @@ func OutcomeWord(outcome string) (string, bool) {
 
 // targetHolds reports whether the case still allows the target of c: its
 // own credential for a revoke, and for a session or an account a sign-in
-// failure case, which names no credential. Watchman checks the session
+// failure case, which names no credential. The detector checks the session
 // and its account against the case's checked report.
 func targetHolds(inc Incident, c Containment) bool {
 	if c.Kind == actionsig.KindInvalidateSession || c.Kind == actionsig.KindResetAccount {
@@ -531,7 +531,7 @@ func finishContainment(ctx context.Context, tx *sql.Tx, inc Incident, cur Contai
 }
 
 // ReleaseContainments ends the actions that a previous process left
-// running. Watchman is the only writer, so none of them still runs, and
+// running. The detector is the only writer, so none of them still runs, and
 // nobody knows whether its action landed. Each one fails with the code
 // interrupted, and a person may approve the action again: the application
 // treats a repeated revoke of a revoked credential, a repeated

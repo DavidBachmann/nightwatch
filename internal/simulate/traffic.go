@@ -12,9 +12,9 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/demo"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
 	"github.com/DavidBachmann/nightwatch/internal/receipt"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The simulated installation. The names match the example configs in
@@ -26,7 +26,7 @@ const (
 	credentialRef  = "cred-17"
 	datasetScope   = "analytics.records"
 	homeRegion     = "fly-iad"
-	// eventSource is the collector name that Watchman knows the app by.
+	// eventSource is the collector name that the detector knows the app by.
 	eventSource = "access-audit"
 	// receiptSource is the collector name that the evidence service knows
 	// the app by.
@@ -114,7 +114,7 @@ func newRequestRef() string { return "req-" + rand.Text() }
 // recordRef is the demo app's ref of the record at index i, counted from 0.
 func recordRef(i int) string { return fmt.Sprintf("rec-%06d", i+1) }
 
-// eventJSON is one access event in Watchman's event schema.
+// eventJSON is one access event in the detector's event schema.
 type eventJSON struct {
 	Schema         int    `json:"schema"`
 	Source         string `json:"source"`
@@ -147,11 +147,11 @@ type receiptJSON struct {
 // send delivers the minute through the real HTTP APIs with the real tokens,
 // in the order that lets the case close at once: the advisory, the response
 // receipts and the scheduler receipts reach the evidence service before
-// the events reach Watchman. backfill adds a signed backfill receipt for
+// the events reach the detector. backfill adds a signed backfill receipt for
 // every crawl request, signed before the crawl began. Traffic without a
 // job source sends no scheduler receipt.
 func (st *stack) send(ctx context.Context, t traffic, backfill bool) error {
-	if _, err := demo.PostAdvisory(ctx, demo.AdvisoryOptions{EvidenceURL: st.evidenceURL, Token: st.secrets.evidenceWatchman}); err != nil {
+	if _, err := demo.PostAdvisory(ctx, demo.AdvisoryOptions{EvidenceURL: st.evidenceURL, Token: st.secrets.evidenceDetector}); err != nil {
 		return fmt.Errorf("load the advisory: %w", err)
 	}
 
@@ -238,11 +238,11 @@ func (st *stack) postBackfill(ctx context.Context, t traffic, signed time.Time) 
 }
 
 // sendLateBackfill waits until the case view shows ready, and at least
-// delay after Watchman opened the case, then posts the backfill receipt,
+// delay after the detector opened the case, then posts the backfill receipt,
 // signed when it is sent. ready is an event in the case, so the receipt
 // arrives at the same point of every run, however long the run takes. It
 // reports the send time on sent. It gives up when ctx ends.
-func (st *stack) sendLateBackfill(ctx context.Context, t traffic, delay time.Duration, ready func(watchman.CaseView) bool,
+func (st *stack) sendLateBackfill(ctx context.Context, t traffic, delay time.Duration, ready func(detector.CaseView) bool,
 	sent chan<- time.Time) {
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()

@@ -74,11 +74,11 @@ func TestAccountContainmentLifecycle(t *testing.T) {
 		}
 	}
 	want := []string{
-		"watchman containment.proposed: end all sessions of acct-0007 and require a password reset on nightwatch-demo, session " +
+		"Detector containment.proposed: end all sessions of acct-0007 and require a password reset on nightwatch-demo, session " +
 			sessionRef + ", new operation GET /v1/customers/export, proposed by rule",
 		"web-ui containment.approved: end all sessions of acct-0007 and require a password reset on nightwatch-demo, approval " +
 			approvalID + ", case version " + fmt.Sprint(rec.Containment.CaseVersion) + ", expires " + formatTime(at.Add(5*time.Minute)),
-		"watchman containment.executed: ended all sessions of acct-0007 and required a password reset on nightwatch-demo, approval " +
+		"Detector containment.executed: ended all sessions of acct-0007 and required a password reset on nightwatch-demo, approval " +
 			approvalID + ": accepted, HTTP 200, all sessions ended and a password reset required",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

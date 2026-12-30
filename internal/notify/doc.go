@@ -6,7 +6,7 @@
 // provider receipt.
 // Each request carries the Sprite proxy's bearer token and a request
 // signature for the notifier audience, so the notifier can check that
-// Watchman sent it.
+// the detector sent it.
 // Any result other than an explicit acceptance is an error, and the caller
 // treats it as an uncertain outcome. The one exception is a
 // *StaleApprovalError: the notifier sent nothing, because the approved

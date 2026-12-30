@@ -120,7 +120,7 @@ func accessSignal(tag string) signalJSON {
 	}
 }
 
-// accessGrantWindow starts an hour before the signal, as Watchman's grants
+// accessGrantWindow starts an hour before the signal, as the detector's grants
 // do.
 func accessGrantWindow() window {
 	return window{Start: demoMinute.Add(-time.Hour), End: demoMinute.Add(time.Minute)}
@@ -166,7 +166,7 @@ func (h *harness) linkRequest(token string) (toolResponse, linkRequestStrict) {
 // operatorLinks returns the operator projection of an evidence row.
 func (h *harness) operatorRow(evidenceID string, dst any) {
 	h.t.Helper()
-	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+evidenceID, testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+evidenceID, testDetectorToken, nil)
 	if status != http.StatusOK {
 		h.t.Fatalf("operator row %s = %d %s", evidenceID, status, body)
 	}
@@ -364,7 +364,7 @@ func TestLinkRequestNeedsACaseRequest(t *testing.T) {
 func TestSignalKeepsTheCaseRequestPrivate(t *testing.T) {
 	h := accessHarness(t, marker)
 	id := h.postSignal(accessCase, accessSignal(marker))
-	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+id, testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+id, testDetectorToken, nil)
 	var row operatorEvidence
 	if status != http.StatusOK || json.Unmarshal(body, &row) != nil {
 		t.Fatalf("signal row = %d %s", status, body)
@@ -376,12 +376,12 @@ func TestSignalKeepsTheCaseRequestPrivate(t *testing.T) {
 
 	half := accessSignal("")
 	half.Operation = ""
-	if status, body := h.do("POST", "/v1/cases/NW-52/signals", testWatchmanToken, half); status != http.StatusUnprocessableEntity {
+	if status, body := h.do("POST", "/v1/cases/NW-52/signals", testDetectorToken, half); status != http.StatusUnprocessableEntity {
 		t.Errorf("request without an operation = %d %s", status, body)
 	}
 	other := accessSignal(marker)
 	other.RequestRef = marker + "req-guest-3"
-	if status, body := h.do("POST", "/v1/cases/"+accessCase+"/signals", testWatchmanToken, other); status != http.StatusConflict {
+	if status, body := h.do("POST", "/v1/cases/"+accessCase+"/signals", testDetectorToken, other); status != http.StatusConflict {
 		t.Errorf("another request for the same window = %d %s, want 409", status, body)
 	}
 	if again := h.postSignal(accessCase, accessSignal(marker)); again != id {
@@ -399,7 +399,7 @@ func TestSignalKeepsTheBreakOperationPrivate(t *testing.T) {
 	sg.RequestRef = ""
 	sg.WindowEnd = sg.WindowStart.Add(5 * time.Minute)
 	id := h.postSignal(accessCase, sg)
-	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+id, testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence/"+id, testDetectorToken, nil)
 	var row operatorEvidence
 	if status != http.StatusOK || json.Unmarshal(body, &row) != nil {
 		t.Fatalf("signal row = %d %s", status, body)
@@ -717,7 +717,7 @@ func TestLinkToolsDoNotLeak(t *testing.T) {
 				assertNoMarkers(t, "job_activity", res.Raw)
 			}
 
-			status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence", testWatchmanToken, nil)
+			status, body := h.do("GET", "/v1/cases/"+accessCase+"/evidence", testDetectorToken, nil)
 			if status != http.StatusOK {
 				t.Fatalf("operator list = %d", status)
 			}

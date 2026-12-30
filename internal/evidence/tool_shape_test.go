@@ -44,7 +44,7 @@ func burstReads(prefix string, start time.Time, n int, span time.Duration) []res
 }
 
 // shapeHarness posts the receipts and the case signal, and returns a grant
-// whose window reaches 60 minutes before the signal, as Watchman's does.
+// whose window reaches 60 minutes before the signal, as the detector's does.
 func shapeHarness(t *testing.T, receipts []responseReceiptJSON) (*harness, string) {
 	t.Helper()
 	h := newHarness(t)
@@ -283,7 +283,7 @@ func TestShapeIsRecordedWithTheEarlierWindow(t *testing.T) {
 	h, token := shapeHarness(t, receipts)
 	res, _ := h.shape(token)
 
-	status, body := h.do("GET", "/v1/cases/"+shapeCase+"/evidence/"+res.EvidenceID, testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/"+shapeCase+"/evidence/"+res.EvidenceID, testDetectorToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("operator get = %d %s", status, body)
 	}

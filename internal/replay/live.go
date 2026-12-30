@@ -5,11 +5,11 @@ import (
 	"slices"
 	"time"
 
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 // PublicLive converts one frame of the live view.
-func PublicLive(v watchman.LiveView, s Scope) (Live, error) {
+func PublicLive(v detector.LiveView, s Scope) (Live, error) {
 	c, err := newConv(s)
 	if err != nil {
 		return Live{}, err
@@ -18,7 +18,7 @@ func PublicLive(v watchman.LiveView, s Scope) (Live, error) {
 	return l, c.done()
 }
 
-func (c *conv) live(v watchman.LiveView) Live {
+func (c *conv) live(v detector.LiveView) Live {
 	l := Live{Configured: v.Configured, Name: c.s.Names.Vendor, Operation: c.routeOrApp(v.Operation), UpdatedAt: c.at("updated_at", v.UpdatedAt)}
 	l.UpdatedText = updatedText(l.UpdatedAt)
 	if !v.Configured {
@@ -35,7 +35,7 @@ func (c *conv) live(v watchman.LiveView) Live {
 	l.Case = c.liveCase("case", v.Case)
 	l.Refused = c.refused("refused", v.Refused)
 	// The live view keeps the health of the feed beside the evidence, as
-	// Watchman's first note does.
+	// the detector's first note does.
 	if l.Case != nil && l.Case.Investigation != nil {
 		tone := "gap"
 		if l.FeedState.Verified && l.FeedState.Gap == nil {
@@ -46,7 +46,7 @@ func (c *conv) live(v watchman.LiveView) Live {
 	return l
 }
 
-func (c *conv) feed(f string, v watchman.LiveFeed) *Feed {
+func (c *conv) feed(f string, v detector.LiveFeed) *Feed {
 	o := &Feed{State: c.oneOf(f+".state", v.State, feedStates), Verified: v.Verified}
 	o.StateLabel = feedLabels[o.State]
 	if g := v.Gap; g != nil {
@@ -56,7 +56,7 @@ func (c *conv) feed(f string, v watchman.LiveFeed) *Feed {
 	return o
 }
 
-func (c *conv) window(f string, w *watchman.LiveWindow) *Window {
+func (c *conv) window(f string, w *detector.LiveWindow) *Window {
 	if w == nil {
 		return nil
 	}
@@ -95,7 +95,7 @@ func (c *conv) window(f string, w *watchman.LiveWindow) *Window {
 	return o
 }
 
-func (c *conv) refused(f string, r *watchman.LiveRefused) *Refused {
+func (c *conv) refused(f string, r *detector.LiveRefused) *Refused {
 	if r == nil {
 		return nil
 	}
@@ -116,7 +116,7 @@ func (c *conv) refused(f string, r *watchman.LiveRefused) *Refused {
 	return o
 }
 
-func (c *conv) liveCase(f string, v *watchman.LiveCase) *LiveCase {
+func (c *conv) liveCase(f string, v *detector.LiveCase) *LiveCase {
 	if v == nil {
 		return nil
 	}
@@ -137,13 +137,13 @@ func (c *conv) liveCase(f string, v *watchman.LiveCase) *LiveCase {
 	return lc
 }
 
-func (c *conv) livePage(f string, p watchman.LivePage) LivePage {
+func (c *conv) livePage(f string, p detector.LivePage) LivePage {
 	o := LivePage{State: c.oneOf(f+".state", p.State, pageStates), Deadline: c.atPtr(f+".deadline", p.Deadline)}
 	o.Text = livePageText(o)
 	return o
 }
 
-func (c *conv) liveInvestigator(f string, v watchman.LiveInvestigator) LiveInvestigator {
+func (c *conv) liveInvestigator(f string, v detector.LiveInvestigator) LiveInvestigator {
 	o := LiveInvestigator{State: c.oneOf(f+".state", v.State, jobStates), Since: c.atPtr(f+".since", v.Since),
 		Verification: c.oneOf(f+".verification", v.Verification, verifications), Queries: []Query{},
 		QueriesFrom: c.oneOf(f+".queries_from", v.QueriesFrom, queriesFrom), EvidenceAt: c.atPtr(f+".evidence_at", v.EvidenceAt)}
@@ -166,7 +166,7 @@ func (c *conv) liveInvestigator(f string, v watchman.LiveInvestigator) LiveInves
 }
 
 // jobStarting reports a running job whose current attempt has made no
-// evidence query yet, as Watchman decides it: the investigator is still
+// evidence query yet, as the detector decides it: the investigator is still
 // starting.
 func jobStarting(li LiveInvestigator) bool {
 	if li.State != "running" || li.Since == nil || li.QueriesFrom != "evidence_service" {
@@ -175,7 +175,7 @@ func jobStarting(li LiveInvestigator) bool {
 	return !slices.ContainsFunc(li.Queries, func(q Query) bool { return !q.At.Before(*li.Since) })
 }
 
-func (c *conv) liveCheck(f string, v *watchman.LiveCheck) *LiveCheck {
+func (c *conv) liveCheck(f string, v *detector.LiveCheck) *LiveCheck {
 	if v == nil {
 		return nil
 	}
@@ -208,7 +208,7 @@ func stepLabel(label string) string {
 // steps converts the steps of a case. Each keeps its name, state, tone
 // and times. Its words come from the templates, with the case's checked
 // counts.
-func (c *conv) steps(f string, steps []watchman.LiveStep, lc *LiveCase) []Step {
+func (c *conv) steps(f string, steps []detector.LiveStep, lc *LiveCase) []Step {
 	out := []Step{}
 	for i, s := range list(c, f, steps) {
 		p := fmt.Sprintf("%s[%d]", f, i)

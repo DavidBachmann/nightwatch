@@ -14,25 +14,26 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/evidence"
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/model"
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The variable names that the configs name for their secrets. They match
 // the example configs. The secrets never reach the process environment:
-// Watchman reads them through its getenv function, and the evidence service
+// The detector reads them through its getenv function, and the evidence service
 // gets its config in memory, because its loader reads only the environment.
 const (
 	envAccessAudit      = "NIGHTWATCH_ACCESS_AUDIT_TOKEN"
 	envSprites          = "NIGHTWATCH_SPRITES_TOKEN"
-	envEvidenceWatchman = "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN"
+	envEvidenceDetector = "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN"
 	envGrantKey         = "NIGHTWATCH_GRANT_KEY"
 	envOperator         = "NIGHTWATCH_OPERATOR_TOKEN"
 	envWakeKey          = "NIGHTWATCH_WAKE_SIGNING_KEY"
@@ -45,7 +46,7 @@ const (
 )
 
 const (
-	wakeKeyID = "watchman-simulate"
+	wakeKeyID = "detector-simulate"
 	// caseIDStart makes the first case NW-42, as in the README.
 	caseIDStart  = 42
 	startTimeout = 30 * time.Second
@@ -62,7 +63,7 @@ const (
 // memory.
 type secrets struct {
 	accessAudit      string
-	evidenceWatchman string
+	evidenceDetector string
 	receipts         string
 	scheduler        string
 	gateway          string
@@ -80,7 +81,7 @@ func newSecrets() (secrets, error) {
 	token := func() string { return base64.RawURLEncoding.EncodeToString(randomBytes(32)) }
 	s := secrets{
 		accessAudit:      token(),
-		evidenceWatchman: token(),
+		evidenceDetector: token(),
 		receipts:         token(),
 		scheduler:        token(),
 		gateway:          token(),
@@ -115,7 +116,7 @@ type stackOptions struct {
 	models   investigator.ModelConfig
 	costCap  float64
 	deadline time.Duration
-	// triageDeadline is how long Watchman holds the first page of a
+	// triageDeadline is how long the detector holds the first page of a
 	// critical case.
 	triageDeadline time.Duration
 	log            *slog.Logger
@@ -126,7 +127,7 @@ type stackOptions struct {
 	// investigatorDown replaces the investigator with a listener that
 	// answers 503, as the Sprite proxy does when the Sprite cannot wake.
 	investigatorDown bool
-	// rulesOnly puts Watchman in rules-only mode.
+	// rulesOnly puts the detector in rules-only mode.
 	rulesOnly bool
 	// noScheduler leaves the scheduler out of the evidence config, so no
 	// job history is connected.
@@ -147,14 +148,14 @@ type stackOptions struct {
 	noDeployments bool
 }
 
-// stack is one installation on loopback: the evidence service, Watchman,
+// stack is one installation on loopback: the evidence service, the detector,
 // the investigator, the notifier and the stand-in Resend gateway, each in
 // its own goroutine with its own listener, in a fresh directory.
 type stack struct {
 	dir      string
 	secrets  secrets
 	gateway  *gateway
-	operator *watchman.OperatorClient
+	operator *detector.OperatorClient
 	client   *http.Client
 
 	evidenceURL     string
@@ -242,9 +243,9 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		HistoryWait:      evidence.Duration(o.historyWait),
 		GrantCallBudget:  20,
 		MaxGrantLifetime: evidence.Duration(time.Hour),
-		WatchmanTokenEnv: envEvidenceWatchman,
+		DetectorTokenEnv: envEvidenceDetector,
 		GrantKeyEnv:      envGrantKey,
-		WatchmanToken:    sec.evidenceWatchman,
+		DetectorToken:    sec.evidenceDetector,
 		GrantKey:         sec.grantKey,
 	}
 	if o.noScheduler {
@@ -254,9 +255,9 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		evidenceCfg.Changes = evidence.Changes{TokenEnv: envChanges, PublicKeyEnv: envChangesPublic, Token: sec.changes,
 			PublicKey: base64.StdEncoding.EncodeToString(sec.changesKey.Public().(ed25519.PublicKey))}
 	}
-	watchmanCfg, err := loadWatchmanConfig(dir, config.Config{
+	detectorCfg, err := loadDetectorConfig(dir, config.Config{
 		ListenAddr:       intakeLn.Addr().String(),
-		DatabasePath:     filepath.Join(dir, "watchman.db"),
+		DatabasePath:     filepath.Join(dir, "detector.db"),
 		CaseIDStart:      caseIDStart,
 		Lateness:         config.Duration(10 * time.Second),
 		EvaluateInterval: config.Duration(100 * time.Millisecond),
@@ -277,14 +278,14 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 			TriageDeadline: config.Duration(o.triageDeadline), TriageMode: triageMode(o.rulesOnly),
 		},
 		Investigator: config.Investigator{URL: url(investigatorLn), TokenEnv: envSprites, Deadline: config.Duration(o.deadline)},
-		Evidence:     config.Evidence{URL: st.evidenceURL, TokenEnv: envEvidenceWatchman},
+		Evidence:     config.Evidence{URL: st.evidenceURL, TokenEnv: envEvidenceDetector},
 		Grant:        config.Grant{KeyEnv: envGrantKey},
 		Operator:     config.Operator{ListenAddr: operatorLn.Addr().String(), TokenEnv: envOperator},
 		WakeSigning:  config.WakeSigning{KeyID: wakeKeyID, PrivateKeyEnv: envWakeKey},
 	}, map[string]string{
 		envAccessAudit:      sec.accessAudit,
 		envSprites:          sec.sprites,
-		envEvidenceWatchman: sec.evidenceWatchman,
+		envEvidenceDetector: sec.evidenceDetector,
 		envGrantKey:         sec.grantKey,
 		envOperator:         sec.operator,
 		envWakeKey:          base64.StdEncoding.EncodeToString(sec.wakeKey.Seed()),
@@ -313,7 +314,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 			From: "Nightwatch <nightwatch@example.com>", To: []string{"on-call@example.com"},
 		},
 	}
-	if st.operator, err = watchman.NewOperatorClient(st.operatorURL, sec.operator); err != nil {
+	if st.operator, err = detector.NewOperatorClient(st.operatorURL, sec.operator); err != nil {
 		return nil, err
 	}
 
@@ -321,8 +322,8 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 	st.cancel = cancel
 	logFor := func(role string) *slog.Logger { return o.log.With("role", role) }
 	st.start("evidence", func() error { return evidence.RunListener(roleCtx, evidenceCfg, logFor("evidence"), evidenceLn) })
-	st.start("watchman", func() error {
-		return watchman.ServeListeners(roleCtx, watchmanCfg, logFor("watchman"), intakeLn, operatorLn)
+	st.start("detector", func() error {
+		return detector.ServeListeners(roleCtx, detectorCfg, logFor("detector"), intakeLn, operatorLn)
 	})
 	if o.investigatorDown {
 		st.downSrv = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -379,14 +380,14 @@ func listenLoopback(n int) ([]net.Listener, error) {
 	return out, nil
 }
 
-// loadWatchmanConfig writes cfg to the run directory and loads it with
+// loadDetectorConfig writes cfg to the run directory and loads it with
 // config.Load, which validates it. Serve does not validate a config.
-func loadWatchmanConfig(dir string, cfg config.Config, env map[string]string) (config.Config, error) {
+func loadDetectorConfig(dir string, cfg config.Config, env map[string]string) (config.Config, error) {
 	b, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil {
 		return config.Config{}, err
 	}
-	path := filepath.Join(dir, "watchman.json")
+	path := filepath.Join(dir, "detector.json")
 	if err := os.WriteFile(path, b, 0o600); err != nil {
 		return config.Config{}, err
 	}
@@ -433,7 +434,7 @@ func errOrUnexpected(err error) error {
 	return err
 }
 
-// triageMode is Watchman's triage mode for a run.
+// triageMode is the detector's triage mode for a run.
 func triageMode(rulesOnly bool) string {
 	if rulesOnly {
 		return config.TriageModeRulesOnly
@@ -443,14 +444,14 @@ func triageMode(rulesOnly bool) string {
 
 // waitForCase polls the operator API until done reports that the case has
 // reached the end that the run waits for.
-func (st *stack) waitForCase(ctx context.Context, timeout time.Duration, done func(watchman.CaseView) bool) (watchman.CaseView, error) {
+func (st *stack) waitForCase(ctx context.Context, timeout time.Duration, done func(detector.CaseView) bool) (detector.CaseView, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	tick := time.NewTicker(100 * time.Millisecond)
 	defer tick.Stop()
 	var (
 		caseID  string
-		last    watchman.CaseView
+		last    detector.CaseView
 		lastErr error
 	)
 	for {
@@ -504,10 +505,12 @@ func (st *stack) closeCase(ctx context.Context, caseID string, timeout time.Dura
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
 	for {
-		// The run waited for every page of the case, and a resolved case
-		// gets no more pages, so the next email is the case-closed email.
-		if sent := st.gateway.emails(); len(sent) > before {
-			return sent[before], resolvedAt, nil
+		// A page that the detector queued before the resolution can still
+		// arrive first, so the subject picks the case-closed email.
+		for _, m := range st.gateway.emails()[before:] {
+			if strings.HasPrefix(m.Subject, caseID+" resolved") {
+				return m, resolvedAt, nil
+			}
 		}
 		select {
 		case <-ctx.Done():

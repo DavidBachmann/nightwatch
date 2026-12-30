@@ -62,7 +62,7 @@ type Job struct {
 	DeadlineSeconds int `json:"deadline_seconds"`
 }
 
-// Signal is the window that opened the case, as Watchman saw it.
+// Signal is the window that opened the case, as the detector saw it.
 type Signal struct {
 	Code             string    `json:"code"`
 	EvidenceID       string    `json:"evidence_id"`
@@ -76,9 +76,9 @@ type Signal struct {
 	ExpectedRequests int       `json:"expected_requests"`
 	RegionsObserved  int       `json:"regions_observed"`
 	RegionsExpected  int       `json:"regions_expected"`
-	// SuccessfulSignIns is Watchman's count of the successful sign-ins in
+	// SuccessfulSignIns is the detector's count of the successful sign-ins in
 	// the window of a sign-in.v1 job, from the logs. It is absent for every
-	// other recipe, and when Watchman could not count them.
+	// other recipe, and when the detector could not count them.
 	SuccessfulSignIns *int `json:"successful_sign_ins,omitempty"`
 }
 

@@ -10,7 +10,7 @@ import (
 )
 
 // Names are the display names that the public frames use in place of the
-// names in Watchman's config. App names the application whose key the
+// names in the detector's config. App names the application whose key the
 // live view follows, and Vendor the vendor who holds the key. The
 // publisher passes them in.
 type Names struct {
@@ -226,7 +226,7 @@ func list[T any](c *conv, field string, l []T) []T {
 
 func (c *conv) list(field string, l []string) []string { return list(c, field, l) }
 
-// The fixed sets of Watchman's states, kinds and labels.
+// The fixed sets of the detector's states, kinds and labels.
 var (
 	caseStates      = []string{"detected", "triaging", "investigating", "reported", "needs_human", "resolved"}
 	windowStates    = []string{"open", "closed", "case"}
@@ -275,7 +275,7 @@ var (
 	windowKinds     = []string{"", "focus", "watch", "new_operation", "volume_surge", "breadth_change", "new_caller", "caller_change",
 		"observed_counts", "sign_in_failures"}
 
-	// tools are the evidence tools and Watchman's own checks.
+	// tools are the evidence tools and the detector's own checks.
 	tools = []string{"get_identity_history", "compare_activity", "get_deployment", "match_jobs", "summarize_exposure", "check_advisory",
 		"link_request", "job_activity", "ownership_history", "compare_response_shape", "sessions_started", "session_activity",
 		"link_check", "match_requests"}

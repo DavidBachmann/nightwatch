@@ -21,7 +21,7 @@ var configRoles = []struct {
 	role    string
 	example string
 }{
-	{"watchman", "deploy/watchman.example.json"},
+	{"detector", "deploy/detector.example.json"},
 	{"evidence", "fixtures/evidence/evidence.example.json"},
 	{"demo-app", "deploy/demo-app.example.json"},
 	{"demo-sync", "deploy/demo-sync.example.json"},
@@ -41,7 +41,7 @@ func exampleOf(role string) string {
 }
 
 // imageRoles are the configs that the Dockerfile copies into the image.
-var imageRoles = []string{"watchman", "evidence", "demo-app", "demo-sync"}
+var imageRoles = []string{"detector", "evidence", "demo-app", "demo-sync"}
 
 func configPath(repo, role string) string {
 	return filepath.Join(generatedDir(repo), role+".json")
@@ -149,7 +149,7 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 		return nil, "", err
 	}
 	switch role {
-	case "watchman":
+	case "detector":
 		set(doc, "/data/nightwatch.db", "database_path")
 		set(doc, v.notifierURL, "notifier", "url")
 		set(doc, caseLinkBase, "notifier", "case_link_base")
@@ -191,7 +191,7 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 			delete(doc, "scheduler")
 		}
 	case "demo-app":
-		set(doc, n.watchmanURL(), "watchman", "url")
+		set(doc, n.detectorURL(), "detector", "url")
 		set(doc, n.evidenceURL(), "evidence", "url")
 		addBookingCredential(doc, example)
 		addMissing(doc, example, "accounts")
@@ -247,10 +247,10 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 	return doc, path, nil
 }
 
-// renderContainment fills Watchman's containment section for the demo app,
+// renderContainment fills the detector's containment section for the demo app,
 // or removes it without containment. A copy without the section gets the
 // example's. The demo app's feed is the paired feed of the demo app, when
-// the config pairs one; without it, Watchman checks no effect of a revoke.
+// the config pairs one; without it, the detector checks no effect of a revoke.
 // When that feed's sign_in section names a session_prefix, the demo app
 // offers its sessions and its account reset too, so a sign-in failure case
 // can end every session of an account and require a password reset.
@@ -324,11 +324,11 @@ func bindDemoSessions(repo string, doc, example map[string]any, app string) erro
 	if env == "" {
 		env = environment(demoSource(example))
 	}
-	watchman, _, err := baseConfig(repo, "watchman", exampleOf("watchman"))
+	detector, _, err := baseConfig(repo, "detector", exampleOf("detector"))
 	if err != nil {
 		return err
 	}
-	feeds, _ := watchman["feeds"].([]any)
+	feeds, _ := detector["feeds"].([]any)
 	for _, f := range feeds {
 		if m, ok := f.(map[string]any); ok && m["fly_app"] == app {
 			if e, _ := m["environment"].(string); e != "" {
@@ -407,9 +407,9 @@ var demoSignInRoutes = []string{"/auth/login", "/v1/account", "/v1/customers/exp
 // addDemoSignIn lets the paired feed of the demo app see sign-ins. A feed
 // without a sign_in section gets the demo's, and its allowed_routes gain
 // the sign-in routes that they lack. The feed keeps its mapping, so
-// Watchman extends the pairing, and the routes that it had keep their
+// the detector extends the pairing, and the routes that it had keep their
 // earlier windows. A feed without allowed_routes takes the routes of its
-// mapping, which lives on the Watchman Machine. Setup cannot add routes
+// mapping, which lives on the detector Machine. Setup cannot add routes
 // to it, so it stops, unless the operator gave the feed a sign_in section.
 func addDemoSignIn(doc map[string]any, app string) error {
 	feeds, _ := doc["feeds"].([]any)
@@ -427,7 +427,7 @@ func addDemoSignIn(doc map[string]any, app string) error {
 			return fmt.Errorf("the feed %v of %s takes the routes of its mapping, so setup cannot add the sign-in routes %s.\n"+
 				"Add them to the mapping with nightwatch investigate, copy the new mapping to the detector Machine, and pair the\n"+
 				"feed again with -routes that name every route (see \"Pair a live feed\" in docs/deploy.md). Then run setup again.\n"+
-				"To keep the feed as it is, give it a sign_in section in deploy/watchman.json",
+				"To keep the feed as it is, give it a sign_in section in deploy/detector.json",
 				feed["name"], app, strings.Join(demoSignInRoutes, ", "))
 		}
 		for _, r := range demoSignInRoutes {
@@ -444,7 +444,7 @@ func addDemoSignIn(doc map[string]any, app string) error {
 	return nil
 }
 
-// feedEntry is the part of a Watchman feed that setup reads back.
+// feedEntry is the part of a detector feed that setup reads back.
 type feedEntry struct {
 	Name          string          `json:"name"`
 	FlyApp        string          `json:"fly_app"`
@@ -452,12 +452,12 @@ type feedEntry struct {
 	SignIn        json.RawMessage `json:"sign_in"`
 }
 
-// feedOf returns the feed of app in a rendered Watchman config.
-func feedOf(watchman []byte, app string) (feedEntry, bool) {
+// feedOf returns the feed of app in a rendered detector config.
+func feedOf(detector []byte, app string) (feedEntry, bool) {
 	var doc struct {
 		Feeds []feedEntry `json:"feeds"`
 	}
-	if json.Unmarshal(watchman, &doc) != nil {
+	if json.Unmarshal(detector, &doc) != nil {
 		return feedEntry{}, false
 	}
 	i := slices.IndexFunc(doc.Feeds, func(f feedEntry) bool { return f.FlyApp == app })
@@ -468,7 +468,7 @@ func feedOf(watchman []byte, app string) (feedEntry, bool) {
 }
 
 // demoFeedNote says what a render adds to the feed of the demo app, by
-// comparing the rendered Watchman config with the one on disk. It returns
+// comparing the rendered detector config with the one on disk. It returns
 // "" when the render adds nothing.
 func demoFeedNote(disk, rendered []byte, app string) string {
 	f, ok := feedOf(rendered, app)

@@ -30,7 +30,7 @@ type Config struct {
 	Apps []App `json:"apps"`
 }
 
-// WakeSigning holds Watchman's public key. It checks the wake signature
+// WakeSigning holds the detector's public key. It checks the wake signature
 // and the action signature.
 type WakeSigning struct {
 	KeyID     string `json:"key_id"`
@@ -74,7 +74,7 @@ const (
 )
 
 // MaxRunTime bounds one run: two action requests and two state reads at the
-// longest request timeout. Watchman's timeout for the responder must exceed
+// longest request timeout. The detector's timeout for the responder must exceed
 // it.
 const MaxRunTime = 4 * time.Duration(maxRequestTimeout)
 

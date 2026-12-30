@@ -8,18 +8,18 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 // The Activity column of a public replay site: what happened during the
 // run, in fixed sentences filled with checked values from the public
-// frames. Each entry has Watchman's time of the frame that first showed
+// frames. Each entry has the detector's time of the frame that first showed
 // it. An entry never says why the investigator chose something: the
 // frames hold no reasoning.
 
 // The sources of an Activity entry, besides the app's display name.
 const (
-	sourceWatchman     = "Detector"
+	sourceDetector     = "Detector"
 	sourceSprites      = "Sprites"
 	sourceInvestigator = "Investigator"
 	sourceEvidence     = "Evidence"
@@ -69,7 +69,7 @@ const (
 // showed one agreed final state of the case.
 const incompleteText = "The capture ended before it showed the final state of the case. This replay is incomplete."
 
-// moment is one public frame at Watchman's time: a frame of the live view
+// moment is one public frame at the detector's time: a frame of the live view
 // or of the case page.
 type moment struct {
 	At   time.Time
@@ -81,7 +81,7 @@ type moment struct {
 type activity struct {
 	app, vendor, caseID, title string
 	start, end                 time.Time
-	entries                    []watchman.DemoEntry
+	entries                    []detector.DemoEntry
 
 	opened, traffic, acknowledged, started, sessions, pattern, handoff, tree bool
 	calls, branches, told                                                    map[string]bool
@@ -116,7 +116,7 @@ type activity struct {
 // so the entries of two cases never mix, and an Activity over its budget,
 // which every page of the site would repeat.
 func activityOf(moments []moment, names Names, caseID, title string, start, end time.Time, ending string,
-	deliveries []Delivery) ([]watchman.DemoEntry, error) {
+	deliveries []Delivery) ([]detector.DemoEntry, error) {
 	a := &activity{app: names.App, vendor: names.Vendor, caseID: caseID, title: title, start: start, end: end, calls: map[string]bool{},
 		branches: map[string]bool{}, told: map[string]bool{}, topics: map[string]string{}, base: map[string]ContainmentEffect{},
 		counted: map[string]int64{}}
@@ -159,9 +159,9 @@ func activityOf(moments []moment, names Names, caseID, title string, start, end 
 	if ok {
 		a.add(end, end, sourceNightwatch, "", "", text)
 	} else {
-		a.add(end, end, sourceNightwatch, "", watchman.ActivityFollow, incompleteText)
+		a.add(end, end, sourceNightwatch, "", detector.ActivityFollow, incompleteText)
 	}
-	slices.SortStableFunc(a.entries, func(x, y watchman.DemoEntry) int { return x.At.Compare(y.At) })
+	slices.SortStableFunc(a.entries, func(x, y detector.DemoEntry) int { return x.At.Compare(y.At) })
 	if a.full {
 		return nil, fmt.Errorf("activity: the run tells more than %d entries or %d bytes", limits.activityEntries, limits.activityBytes)
 	}
@@ -200,7 +200,7 @@ func detectionToCheck(moments []moment) (span time.Duration, checked time.Time, 
 // add appends an entry at the time at, which must not be later than the
 // frame that showed it nor earlier than the run. Past the budget, it only
 // marks the Activity full.
-func (a *activity) add(at, frame time.Time, source, kind, tone, text string, links ...watchman.DemoLink) {
+func (a *activity) add(at, frame time.Time, source, kind, tone, text string, links ...detector.DemoLink) {
 	size := len(source) + len(kind) + len(tone) + len(text)
 	for _, l := range links {
 		size += len(l.Label) + len(l.URL)
@@ -215,22 +215,22 @@ func (a *activity) add(at, frame time.Time, source, kind, tone, text string, lin
 	if at.Before(a.start) {
 		at = a.start
 	}
-	a.entries = append(a.entries, watchman.DemoEntry{At: at, Source: source, Kind: kind, Tone: tone, Text: text, Links: links})
+	a.entries = append(a.entries, detector.DemoEntry{At: at, Source: source, Kind: kind, Tone: tone, Text: text, Links: links})
 }
 
-func (a *activity) caseLink() watchman.DemoLink {
-	return watchman.DemoLink{Label: "Open " + a.caseID, URL: "/cases/" + a.caseID}
+func (a *activity) caseLink() detector.DemoLink {
+	return detector.DemoLink{Label: "Open " + a.caseID, URL: "/cases/" + a.caseID}
 }
 
-func (a *activity) evidenceLink(id string) []watchman.DemoLink {
+func (a *activity) evidenceLink(id string) []detector.DemoLink {
 	if id == "" {
 		return nil
 	}
-	return []watchman.DemoLink{{Label: "Evidence " + id, URL: "/cases/" + a.caseID + "#" + id}}
+	return []detector.DemoLink{{Label: "Evidence " + id, URL: "/cases/" + a.caseID + "#" + id}}
 }
 
-func (a *activity) sectionLink(label, section string) watchman.DemoLink {
-	return watchman.DemoLink{Label: label, URL: "/cases/" + a.caseID + "#" + section}
+func (a *activity) sectionLink(label, section string) detector.DemoLink {
+	return detector.DemoLink{Label: label, URL: "/cases/" + a.caseID + "#" + section}
 }
 
 func (a *activity) moment(m moment) {
@@ -255,12 +255,12 @@ func (a *activity) moment(m moment) {
 		if lc != nil {
 			opened = lc.OpenedAt
 		}
-		a.add(opened, m.At, sourceWatchman, "", watchman.ActivityFollow, fmt.Sprintf("The detector opened %s: %s.", a.caseID,
+		a.add(opened, m.At, sourceDetector, "", detector.ActivityFollow, fmt.Sprintf("The detector opened %s: %s.", a.caseID,
 			lowerFirst(a.title)), a.caseLink())
 	}
 	if m.Case != nil && m.Case.Acknowledged != nil && !a.acknowledged {
 		a.acknowledged = true
-		a.add(m.Case.Acknowledged.At, m.At, sourceWatchman, "", watchman.ActivityRoutine,
+		a.add(m.Case.Acknowledged.At, m.At, sourceDetector, "", detector.ActivityRoutine,
 			fmt.Sprintf("The detector recorded that an operator acknowledged %s.", a.caseID))
 	}
 	if inv != nil {
@@ -288,7 +288,7 @@ func (a *activity) moment(m moment) {
 }
 
 // trafficEntry says what the app's traffic did in the case window, from
-// Watchman's counts on the live view.
+// the detector's counts on the live view.
 func (a *activity) trafficEntry(lc *LiveCase, at time.Time) {
 	w := lc.Window
 	if w == nil {
@@ -307,7 +307,7 @@ func (a *activity) trafficEntry(lc *LiveCase, at time.Time) {
 	if w.SignIn {
 		text = fmt.Sprintf("%s failed from %s. %s", countOf(lc.Observed, "sign-in"), span, usual)
 	}
-	a.add(w.End, at, a.app, "", watchman.ActivityFollow, text)
+	a.add(w.End, at, a.app, "", detector.ActivityFollow, text)
 }
 
 func (a *activity) pageEntry(page string, lc *LiveCase, inv *Investigation, at time.Time) {
@@ -323,11 +323,11 @@ func (a *activity) pageEntry(page string, lc *LiveCase, inv *Investigation, at t
 		if until != nil {
 			text = "The detector held the first alert until " + clock(*until) + " UTC, so a late signed receipt can still explain the requests."
 		}
-		a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, text)
+		a.add(at, at, sourceDetector, "", detector.ActivityFollow, text)
 	case "sending":
-		a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, "The detector released the first alert to the notifier.")
+		a.add(at, at, sourceDetector, "", detector.ActivityFollow, "The detector released the first alert to the notifier.")
 	case "not_sent":
-		a.add(at, at, sourceWatchman, "", watchman.ActivityRoutine, "The detector dropped the first alert: its check found no reason to send it.")
+		a.add(at, at, sourceDetector, "", detector.ActivityRoutine, "The detector dropped the first alert: its check found no reason to send it.")
 	}
 	// A first page that went by email has its own entry at the provider's
 	// answer.
@@ -336,9 +336,9 @@ func (a *activity) pageEntry(page string, lc *LiveCase, inv *Investigation, at t
 	}
 	switch page {
 	case "accepted":
-		a.add(at, at, sourceNotifier, "", watchman.ActivityRoutine, "The notifier's provider accepted the alert.")
+		a.add(at, at, sourceNotifier, "", detector.ActivityRoutine, "The notifier's provider accepted the alert.")
 	case "failed":
-		a.add(at, at, sourceNotifier, "", watchman.ActivityProblem, "The alert failed. No person got it.")
+		a.add(at, at, sourceNotifier, "", detector.ActivityProblem, "The alert failed. No person got it.")
 	}
 }
 
@@ -347,7 +347,7 @@ func (a *activity) pageEntry(page string, lc *LiveCase, inv *Investigation, at t
 // inbox, so the words stop at accepted.
 func deliveryText(d Delivery) (text, tone string) {
 	if d.Status == string(cases.DeliveryAccepted) {
-		return d.Label + " emailed to " + lowerFirst(d.Recipient) + ". The email provider accepted it.", watchman.ActivityOutbound
+		return d.Label + " emailed to " + lowerFirst(d.Recipient) + ". The email provider accepted it.", detector.ActivityOutbound
 	}
 	what := "The alert email"
 	switch {
@@ -356,28 +356,28 @@ func deliveryText(d Delivery) (text, tone string) {
 	case d.UpdateNo > 1:
 		what = fmt.Sprintf("The email of update %d", d.UpdateNo)
 	}
-	return what + " failed. No person got it.", watchman.ActivityProblem
+	return what + " failed. No person got it.", detector.ActivityProblem
 }
 
 func (a *activity) stateEntry(state string, m moment) {
 	switch state {
 	case "needs_human":
-		a.add(m.At, m.At, sourceWatchman, "", watchman.ActivityFollow, fmt.Sprintf("The detector marked %s for human review.", a.caseID),
+		a.add(m.At, m.At, sourceDetector, "", detector.ActivityFollow, fmt.Sprintf("The detector marked %s for human review.", a.caseID),
 			a.caseLink())
 	case "reported":
-		a.add(m.At, m.At, sourceWatchman, "", watchman.ActivityRoutine,
+		a.add(m.At, m.At, sourceDetector, "", detector.ActivityRoutine,
 			fmt.Sprintf("The detector marked %s as reported: the evidence explains it.", a.caseID), a.caseLink())
 	case "resolved":
 		at := m.At
 		if m.Case != nil && m.Case.Resolved != nil {
 			at = m.Case.Resolved.At
 		}
-		a.add(at, m.At, sourceWatchman, "", watchman.ActivityRoutine, fmt.Sprintf("The detector recorded that an operator resolved %s.", a.caseID))
+		a.add(at, m.At, sourceDetector, "", detector.ActivityRoutine, fmt.Sprintf("The detector recorded that an operator resolved %s.", a.caseID))
 	}
 }
 
 // containment tells an approved containment in three steps: the approval,
-// the application's answer, and the effect that Watchman counts on the
+// the application's answer, and the effect that the detector counts on the
 // feed, with each later count of the effect. Acceptance by the
 // application does not prove the effect, so the two are separate entries.
 func (a *activity) containment(c *Containment, at time.Time) {
@@ -404,7 +404,7 @@ func (a *activity) containment(c *Containment, at time.Time) {
 	if !a.told["contain approved"] {
 		a.told["contain approved"] = true
 		approvedAt := when(c.ApprovedAt, stepTime("approved"))
-		a.add(approvedAt, at, sourceWatchman, "", watchman.ActivityFollow,
+		a.add(approvedAt, at, sourceDetector, "", detector.ActivityFollow,
 			"An operator approved "+fmt.Sprintf(w.approvedOn, target)+".", a.sectionLink("Containment", "containment"))
 		// The player shows the visitor's words after the visitor approved.
 		if !a.full {
@@ -419,15 +419,15 @@ func (a *activity) containment(c *Containment, at time.Time) {
 	switch {
 	case c.State == "done" && !a.told["contain accepted"]:
 		a.told["contain accepted"] = true
-		a.add(answered, at, a.app, "", watchman.ActivityRoutine, "The application accepted "+act+". Acceptance does not prove the effect.")
+		a.add(answered, at, a.app, "", detector.ActivityRoutine, "The application accepted "+act+". Acceptance does not prove the effect.")
 	case c.State == "failed" && !a.told["contain failed"]:
 		a.told["contain failed"] = true
-		text, tone := "The outcome of "+act+" is unknown.", watchman.ActivityProblem
+		text, tone := "The outcome of "+act+" is unknown.", detector.ActivityProblem
 		switch c.Result {
 		case "refused":
 			text = fmt.Sprintf("The application refused %s. The %s is unchanged.", act, w.target)
 		case "not_run":
-			text, tone = strings.ToUpper(act[:1])+act[1:]+" was not carried out.", watchman.ActivityFollow
+			text, tone = strings.ToUpper(act[:1])+act[1:]+" was not carried out.", detector.ActivityFollow
 		}
 		a.add(answered, at, a.app, "", tone, text)
 	}
@@ -448,13 +448,13 @@ func (a *activity) containment(c *Containment, at time.Time) {
 	switch e.State {
 	case "verified":
 		text, tone = fmt.Sprintf("The detector saw %s with %s refused after %s, and none succeeded.", countOf(e.Refused, "request"), target,
-			w.since), watchman.ActivitySuccess
+			w.since), detector.ActivitySuccess
 	case "failed":
 		text, tone = fmt.Sprintf("The detector saw %s with %s still succeed after the %s.", countOf(e.SucceededAfter, "request"), target,
-			w.noun), watchman.ActivityProblem
+			w.noun), detector.ActivityProblem
 	default:
 		text, tone = fmt.Sprintf("The detector saw no request with %s after %s, so it cannot verify the effect yet.", target, w.since),
-			watchman.ActivityFollow
+			detector.ActivityFollow
 	}
 	if c.Action == resetKind {
 		text = resetEffectEntry(e, target)
@@ -464,7 +464,7 @@ func (a *activity) containment(c *Containment, at time.Time) {
 	if e.OthersOK > 0 {
 		text += fmt.Sprintf(" Requests of %s still succeed.", strings.ToLower(w.others))
 	}
-	a.add(when(e.At, stepTime("check")), at, sourceWatchman, "", tone, text)
+	a.add(when(e.At, stepTime("check")), at, sourceDetector, "", tone, text)
 }
 
 // growth is a later count of an effect that Activity told, at the frame
@@ -529,7 +529,7 @@ func (a *activity) tellGrowth() {
 				if n == 1 {
 					they = "it"
 				}
-				a.add(g.at, g.at, sourceWatchman, "", watchman.ActivityProblem, fmt.Sprintf("%s, and %s succeeded. %s succeeded since %s.",
+				a.add(g.at, g.at, sourceDetector, "", detector.ActivityProblem, fmt.Sprintf("%s, and %s succeeded. %s succeeded since %s.",
 					more, they, countOf(count, "request"), w.ended))
 				continue
 			}
@@ -537,7 +537,7 @@ func (a *activity) tellGrowth() {
 			if n == 1 {
 				them = "it"
 			}
-			a.add(g.at, g.at, sourceWatchman, "", watchman.ActivitySuccess, fmt.Sprintf("%s. The application refused %s. %s refused since %s.",
+			a.add(g.at, g.at, sourceDetector, "", detector.ActivitySuccess, fmt.Sprintf("%s. The application refused %s. %s refused since %s.",
 				more, them, countOf(count, "request"), w.ended))
 		}
 	}
@@ -573,21 +573,21 @@ func (a *activity) tellResetGrowth(g growth, before ContainmentEffect) {
 		if n == 1 {
 			they = "it"
 		}
-		a.add(g.at, g.at, sourceWatchman, "", watchman.ActivityProblem, fmt.Sprintf("%s, and %s succeeded. %s with its sessions succeeded "+
+		a.add(g.at, g.at, sourceDetector, "", detector.ActivityProblem, fmt.Sprintf("%s, and %s succeeded. %s with its sessions succeeded "+
 			"since %s.", more, they, countOf(requests, "request"), w.ended))
 	case n > 0:
 		them := "them"
 		if n == 1 {
 			them = "it"
 		}
-		a.add(g.at, g.at, sourceWatchman, "", watchman.ActivitySuccess, fmt.Sprintf("%s. The application refused %s. %s with its sessions "+
+		a.add(g.at, g.at, sourceDetector, "", detector.ActivitySuccess, fmt.Sprintf("%s. The application refused %s. %s with its sessions "+
 			"refused since %s.", more, them, countOf(requests, "request"), w.ended))
 	}
 	switch k := signIns - wasSignIns; {
 	case k > 0 && failed:
-		a.add(g.at, g.at, sourceWatchman, "", watchman.ActivityProblem, succeededSignIns(g.target, k))
+		a.add(g.at, g.at, sourceDetector, "", detector.ActivityProblem, succeededSignIns(g.target, k))
 	case k > 0:
-		a.add(g.at, g.at, sourceWatchman, "", watchman.ActivitySuccess, refusedSignIns(g.target, k))
+		a.add(g.at, g.at, sourceDetector, "", detector.ActivitySuccess, refusedSignIns(g.target, k))
 	}
 }
 
@@ -647,7 +647,7 @@ func (a *activity) investigation(inv *Investigation, lc *LiveCase, at time.Time)
 	woken := inv.State == "dispatched" && inv.PendingIcon != "circle"
 	if !a.started && (woken || inv.State == "running" || len(inv.Batches) > 0) {
 		a.started = true
-		a.add(at, at, sourceSprites, "", watchman.ActivityRoutine, spriteText)
+		a.add(at, at, sourceSprites, "", detector.ActivityRoutine, spriteText)
 	}
 	var groups []*callGroup
 	for _, b := range inv.Batches {
@@ -677,7 +677,7 @@ func (a *activity) investigation(inv *Investigation, lc *LiveCase, at time.Time)
 	if s := inv.Sessions; s != nil {
 		if !a.sessions {
 			a.sessions = true
-			a.add(at, at, sourceEvidence, "", watchman.ActivityRoutine, countOf(s.Started, "session")+" started in the case window.",
+			a.add(at, at, sourceEvidence, "", detector.ActivityRoutine, countOf(s.Started, "session")+" started in the case window.",
 				a.evidenceLink(s.EvidenceID)...)
 		}
 		for _, st := range s.Steps {
@@ -687,7 +687,7 @@ func (a *activity) investigation(inv *Investigation, lc *LiveCase, at time.Time)
 					continue
 				}
 				a.branches[key] = true
-				a.add(at, at, sourceEvidence, "", watchman.ActivityFollow, sessionWords(b.SessionRef, b.Account)+" "+b.Text,
+				a.add(at, at, sourceEvidence, "", detector.ActivityFollow, sessionWords(b.SessionRef, b.Account)+" "+b.Text,
 					a.evidenceLink(b.EvidenceID)...)
 			}
 		}
@@ -697,32 +697,32 @@ func (a *activity) investigation(inv *Investigation, lc *LiveCase, at time.Time)
 			continue
 		}
 		a.topics[t.ID] = t.Verdict
-		tone := watchman.ActivityRoutine
+		tone := detector.ActivityRoutine
 		if t.Tone == "unexplained" || t.Tone == "gap" {
-			tone = watchman.ActivityFollow
+			tone = detector.ActivityFollow
 		}
 		a.add(at, at, sourceEvidence, "", tone, t.Topic+": "+lowerFirst(t.Verdict)+".")
 	}
 	if p := inv.Pattern; p != nil && !a.pattern {
 		a.pattern = true
-		tone := watchman.ActivityRoutine
+		tone := detector.ActivityRoutine
 		if p.Counts.NewResponses > 0 {
-			tone = watchman.ActivityFollow
+			tone = detector.ActivityFollow
 		}
 		a.add(at, at, sourceEvidence, "", tone, p.Text, a.evidenceLink(p.EvidenceID)...)
 	}
 	if t := inv.Tree; t != nil && !a.tree {
 		a.tree = true
 		if text, ev := reviewWords(t); text != "" {
-			a.add(at, at, sourceEvidence, "", watchman.ActivityFollow, text,
+			a.add(at, at, sourceEvidence, "", detector.ActivityFollow, text,
 				append(a.evidenceLink(ev), a.sectionLink("Findings", "sign-in-story"))...)
 		}
 	}
 	if h := inv.Handoff; h != nil && !a.handoff {
 		a.handoff = true
-		tone := watchman.ActivityRoutine
+		tone := detector.ActivityRoutine
 		if h.Tone == "unexplained" || h.Tone == "gap" {
-			tone = watchman.ActivityFollow
+			tone = detector.ActivityFollow
 		}
 		text := "Assessment: " + lowerFirst(h.AssessmentLabel) + "."
 		switch {
@@ -731,24 +731,24 @@ func (a *activity) investigation(inv *Investigation, lc *LiveCase, at time.Time)
 		case h.Checked != "":
 			text += " " + h.Checked
 		}
-		a.add(at, at, sourceWatchman, "", tone, text, a.sectionLink("Investigation", "investigation-block"))
+		a.add(at, at, sourceDetector, "", tone, text, a.sectionLink("Investigation", "investigation-block"))
 	}
 	if !a.told["investigation "+inv.State] {
 		a.told["investigation "+inv.State] = true
 		switch inv.State {
 		case "fallback":
-			a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, fallbackText)
+			a.add(at, at, sourceDetector, "", detector.ActivityFollow, fallbackText)
 		case "unchecked":
-			a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, uncheckedText)
+			a.add(at, at, sourceDetector, "", detector.ActivityFollow, uncheckedText)
 		case "failed":
-			a.add(at, at, sourceWatchman, "", watchman.ActivityProblem, failedText)
+			a.add(at, at, sourceDetector, "", detector.ActivityProblem, failedText)
 		}
 	}
 }
 
 // callEntry tells a group of new calls. A required check and a follow-up
 // that the call record credits to the investigator get their own kinds.
-// Calls of the fixed rule are Watchman's.
+// Calls of the fixed rule are the detector's.
 func (a *activity) callEntry(g *callGroup, at time.Time) {
 	source, kind := sourceInvestigator, ""
 	required, chosen, fixed := true, true, true
@@ -759,11 +759,11 @@ func (a *activity) callEntry(g *callGroup, at time.Time) {
 	}
 	switch {
 	case fixed:
-		source = sourceWatchman
+		source = sourceDetector
 	case required:
-		kind = watchman.ActivityRequired
+		kind = detector.ActivityRequired
 	case chosen:
-		kind = watchman.ActivityChosen
+		kind = detector.ActivityChosen
 	}
 	first := g.calls[0]
 	text := callLabel(first.Tool, first.Result) + "."
@@ -796,7 +796,7 @@ func sessionWords(session, account string) string {
 
 // reviewWords tells the session that a shown sign-in report names for
 // review: what the app returned through its new operation, the operation
-// as the detail, and Watchman's check.
+// as the detail, and the detector's check.
 func reviewWords(t *Tree) (text, evidence string) {
 	i := slices.IndexFunc(t.Branches, func(b TreeBranch) bool { return b.Review })
 	if i < 0 {

@@ -14,7 +14,7 @@ func exampleEnv(t *testing.T) map[string]string {
 	return map[string]string{
 		"NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN":  "demo-app-token",
 		"NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN": "scheduler-token",
-		"NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN":  "watchman-token",
+		"NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN":  "detector-token",
 		"NIGHTWATCH_SCHEDULER_PUBLIC_KEY":     base64.StdEncoding.EncodeToString(otherKey().Public().(ed25519.PublicKey)),
 		"NIGHTWATCH_GRANT_KEY":                strings.Repeat("k", 32),
 	}
@@ -27,7 +27,7 @@ func TestExampleConfigLoads(t *testing.T) {
 	if err != nil {
 		t.Fatalf("loadConfig: %v", err)
 	}
-	if cfg.ListenAddr != ":8080" || cfg.WatchmanToken != "watchman-token" || len(cfg.Credentials) != 1 ||
+	if cfg.ListenAddr != ":8080" || cfg.DetectorToken != "detector-token" || len(cfg.Credentials) != 1 ||
 		cfg.GrantCallBudget != 20 || cfg.MaxGrantLifetime != Duration(time.Hour) || cfg.HistoryWait != DefaultHistoryWait {
 		t.Errorf("config = %+v", cfg)
 	}
@@ -35,7 +35,7 @@ func TestExampleConfigLoads(t *testing.T) {
 
 func TestConfigReportsEveryProblem(t *testing.T) {
 	env := exampleEnv(t)
-	env["NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN"] = "demo-app-token"
+	env["NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN"] = "demo-app-token"
 	env["NIGHTWATCH_GRANT_KEY"] = "short"
 	delete(env, "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN")
 	env["NIGHTWATCH_SCHEDULER_PUBLIC_KEY"] = "not base64"
@@ -44,7 +44,7 @@ func TestConfigReportsEveryProblem(t *testing.T) {
 		"credentials": [{"credential_ref": "cred-17", "expected_per_minute": -1}],
 		"receipt_sources": [{"name": "demo-app", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"}],
 		"scheduler": {"token_env": "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN", "public_key_env": "NIGHTWATCH_SCHEDULER_PUBLIC_KEY"},
-		"watchman_token_env": "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"}`
+		"detector_token_env": "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"}`
 	_, err := parseConfig([]byte(data), func(k string) string { return env[k] })
 	if err == nil {
 		t.Fatal("parseConfig succeeded")
@@ -83,7 +83,7 @@ func TestConfigChecksSessionScopes(t *testing.T) {
 			{"name": "demo-app", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN", "sessions": {"service": "nightwatch-demo", "environment": "production"}},
 			{"name": "other-app", "token_env": "OTHER_TOKEN", "sessions": {"service": "nightwatch-demo", "environment": "production"}},
 			{"name": "third-app", "token_env": "THIRD_TOKEN", "sessions": {"service": "", "environment": "production"}}],
-		"watchman_token_env": "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"}`
+		"detector_token_env": "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN", "grant_key_env": "NIGHTWATCH_GRANT_KEY"}`
 	_, err := parseConfig([]byte(data), func(k string) string { return env[k] })
 	if err == nil {
 		t.Fatal("parseConfig succeeded")

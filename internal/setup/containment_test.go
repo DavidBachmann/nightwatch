@@ -51,10 +51,10 @@ func TestContainmentFirstRun(t *testing.T) {
 		"create  sprite nightwatch-investigator: with the labels nightwatch-investigator and nightwatch-network",
 		"create  sprite nightwatch-responder: with the labels nightwatch-responder and nightwatch-network",
 		"create  egress policy on nightwatch-responder: deny every domain except nightwatch-demo.internal",
-		"create  Sprites token for nightwatch-watchman: actions [proxy] on nightwatch-investigator and nightwatch-notifier and nightwatch-responder",
+		"create  Sprites token for nightwatch-detector: actions [proxy] on nightwatch-investigator and nightwatch-notifier and nightwatch-responder",
 		"create  Fly private network connection: label nightwatch-network only, destinations nightwatch-evidence.internal port 8080 and nightwatch-demo.internal port 8081 only",
 		"create  install on nightwatch-responder: the nightwatch binary and responder.json",
-		"run every role after the changes above: org, a 45-second wait, watchman, investigator, notifier, responder",
+		"run every role after the changes above: org, a 45-second wait, detector, investigator, notifier, responder",
 		"3 Sprites, about",
 	} {
 		if !strings.Contains(out, want) {
@@ -65,10 +65,10 @@ func TestContainmentFirstRun(t *testing.T) {
 		"api create sprite nightwatch-investigator [nightwatch-investigator nightwatch-network]",
 		"api create sprite nightwatch-responder [nightwatch-responder nightwatch-network]",
 		"api set egress policy nightwatch-responder " + responderRules,
-		`api create token {"description":"nightwatch-watchman","services":{"http":[8080]},"sprites":{"nightwatch-investigator":["proxy"],"nightwatch-notifier":["proxy"],"nightwatch-responder":["proxy"]},"ttl":31536000}`,
+		`api create token {"description":"nightwatch-detector","services":{"http":[8080]},"sprites":{"nightwatch-investigator":["proxy"],"nightwatch-notifier":["proxy"],"nightwatch-responder":["proxy"]},"ttl":31536000}`,
 		`api create fly connection policy={"sprite_labels":["nightwatch-network"]} destinations=` + bothDests,
 		"sprites service nightwatch-responder /home/sprite/nightwatch/current/nightwatch responder -config /home/sprite/nightwatch/current/responder.json",
-		"ssh nightwatch-watchman /usr/local/bin/nightwatch doctor -role watchman -investigator-sprite nightwatch-investigator -notifier-sprite nightwatch-notifier -responder-sprite nightwatch-responder",
+		"ssh nightwatch-detector /usr/local/bin/nightwatch doctor -role detector -investigator-sprite nightwatch-investigator -notifier-sprite nightwatch-notifier -responder-sprite nightwatch-responder",
 		"doctor investigator in nightwatch-investigator",
 		"doctor notifier in nightwatch-notifier",
 		"doctor responder in nightwatch-responder",
@@ -77,11 +77,11 @@ func TestContainmentFirstRun(t *testing.T) {
 		t.Errorf("saved connection = %+v", saved)
 	}
 
-	w := readRendered(t, h, "watchman")["containment"].(map[string]any)
+	w := readRendered(t, h, "detector")["containment"].(map[string]any)
 	r := w["responder"].(map[string]any)
 	app := w["apps"].([]any)[0].(map[string]any)
 	if r["url"] != "https://nightwatch-responder-abcd.sprites.app" || r["sprite"] != "nightwatch-responder" || app["app"] != "nightwatch-demo" {
-		t.Errorf("watchman containment = %v", w)
+		t.Errorf("detector containment = %v", w)
 	}
 	if _, ok := app["feed"]; ok {
 		t.Errorf("the demo app names a feed that the config does not pair: %v", app)
@@ -131,10 +131,10 @@ func TestContainmentOnAnExistingInstall(t *testing.T) {
 	for _, want := range []string{
 		"change  sprite nightwatch-investigator: add the label nightwatch-network",
 		"create  sprite nightwatch-responder",
-		"change  Sprites token for nightwatch-watchman: mint a new token that also covers the responder nightwatch-responder",
+		"change  Sprites token for nightwatch-detector: mint a new token that also covers the responder nightwatch-responder",
 		"change  Fly private network connection: add the responder to conn_fly_1, in this order",
 		"The investigator keeps its route to nightwatch-evidence.internal at every step",
-		"revoke the old nightwatch-watchman token in the Sprites dashboard",
+		"revoke the old nightwatch-detector token in the Sprites dashboard",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q", want)
@@ -261,7 +261,7 @@ func TestRenderWithoutContainment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for role, key := range map[string]string{"watchman": "containment", "demo-app": "admin"} {
+	for role, key := range map[string]string{"detector": "containment", "demo-app": "admin"} {
 		var doc map[string]any
 		json.Unmarshal(out[role], &doc)
 		if _, ok := doc[key]; ok {
@@ -274,12 +274,12 @@ func TestRenderWithoutContainment(t *testing.T) {
 	base := readExample(t, repo)
 	base["feeds"] = []any{map[string]any{"name": "nw-demo", "fly_app": "acme-demo", "allowed_routes": []any{"/v1/records"}}}
 	b, _ := json.Marshal(base)
-	writeFile(t, repo+"/deploy/watchman.json", b)
+	writeFile(t, repo+"/deploy/detector.json", b)
 	if out, err = renderConfigs(repo, v); err != nil {
 		t.Fatal(err)
 	}
 	var w map[string]any
-	json.Unmarshal(out["watchman"], &w)
+	json.Unmarshal(out["detector"], &w)
 	app := w["containment"].(map[string]any)["apps"].([]any)[0].(map[string]any)
 	if app["app"] != "acme-demo" || app["feed"] != "nw-demo" {
 		t.Errorf("containment app = %v, want the paired demo feed", app)
@@ -310,13 +310,13 @@ func TestRenderContainmentSessions(t *testing.T) {
 			}
 			copied := base["containment"].(map[string]any)["apps"].([]any)[0].(map[string]any)
 			copied["sessions"], copied["account_reset"] = true, true
-			writeJSON(t, repo+"/deploy/watchman.json", base)
+			writeJSON(t, repo+"/deploy/detector.json", base)
 			out, err := renderConfigs(repo, containmentValues(true))
 			if err != nil {
 				t.Fatal(err)
 			}
 			var w map[string]any
-			if err := json.Unmarshal(out["watchman"], &w); err != nil {
+			if err := json.Unmarshal(out["detector"], &w); err != nil {
 				t.Fatal(err)
 			}
 			app := w["containment"].(map[string]any)["apps"].([]any)[0].(map[string]any)
@@ -331,7 +331,7 @@ func TestRenderContainmentSessions(t *testing.T) {
 
 func readExample(t *testing.T, repo string) map[string]any {
 	t.Helper()
-	b, err := os.ReadFile(repo + "/deploy/watchman.example.json")
+	b, err := os.ReadFile(repo + "/deploy/detector.example.json")
 	if err != nil {
 		t.Fatal(err)
 	}

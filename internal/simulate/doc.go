@@ -3,27 +3,27 @@
 // repeated runs, its scorecard.
 //
 // Each run starts a fresh installation in a temporary directory: the
-// evidence service, Watchman, the investigator and the notifier, each on
+// evidence service, the detector, the investigator and the notifier, each on
 // its own loopback listener, with new keys and tokens that stay in memory.
 // The notifier sends its emails to a local stand-in for Resend. The run
 // then sends one minute of demo traffic, three minutes in the past, through
-// the real HTTP APIs with the real tokens: access events to Watchman, and
+// the real HTTP APIs with the real tokens: access events to the detector, and
 // response receipts and signed scheduler receipts to the evidence service.
-// It waits until Watchman has decided the first page, which waits under
+// It waits until the detector has decided the first page, which waits under
 // the triage hold, and reads the case through the operator API. Then it
 // resolves the case through the operator API and waits for the case-closed
 // email, which carries the case file. A run is wrong when no page reaches
 // the email stand-in within the triage deadline, or when a page goes out
 // for a checked explanation. Each run records the fixed rule at detection
-// and after the same wait, beside Watchman's decision.
+// and after the same wait, beside the detector's decision.
 //
 // A scenario decides the traffic and the model. The attack has no approved
 // job behind the crawl. The control adds a signed backfill receipt for
 // every crawl request. The model-off scenario is the attack with a model
 // that is always down, and investigator-down the attack with an
 // investigator that cannot be woken. The late-receipt scenarios send the
-// backfill receipt 30 seconds after detection: once to Watchman with the
-// investigator, once to Watchman in rules-only mode. Three surge variants
+// backfill receipt 30 seconds after detection: once to the detector with the
+// investigator, once to the detector in rules-only mode. Three surge variants
 // change one fact of the attack: a release inside the minute, a deployment
 // history without the case service, and a scheduler that covers only half
 // the minute. The vendor scenarios run without a scheduler, so no job
@@ -39,7 +39,7 @@
 // RunSignIn runs the sign-in experiment. Each variant seeds the evidence
 // service with session records. The rule-based investigator and the model
 // then follow the same sign-in signal, each on its own installation, with
-// the same session call limit and job deadline. Watchman's own check
+// the same session call limit and job deadline. The detector's own check
 // verifies each answer, and the scorecard credits a tie to the rule.
 //
 // The package makes no network call outside loopback, except to a real

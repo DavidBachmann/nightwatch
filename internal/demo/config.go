@@ -16,7 +16,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
-// maxRefBytes matches the field limit of Watchman and the evidence service.
+// maxRefBytes matches the field limit of the detector and the evidence service.
 const maxRefBytes = 256
 
 // AppConfig is the configuration of the analytics API. Fields tagged
@@ -26,17 +26,17 @@ type AppConfig struct {
 	ListenAddr  string `json:"listen_addr"`
 	Service     string `json:"service"`
 	Environment string `json:"environment"`
-	// Source is the collector name that Watchman knows this app by.
+	// Source is the collector name that the detector knows this app by.
 	Source      string          `json:"source"`
 	Credentials []AppCredential `json:"credentials"`
-	// Watchman receives access events at POST /v1/events. Nil sends none.
-	// Leave it out when Watchman reads this app's logs as a paired feed:
+	// The detector receives access events at POST /v1/events. Nil sends none.
+	// Leave it out when the detector reads this app's logs as a paired feed:
 	// otherwise each input opens its own case for the same burst.
-	Watchman *Endpoint `json:"watchman,omitempty"`
+	Detector *Endpoint `json:"detector,omitempty"`
 	// Evidence receives response receipts at POST /v1/receipts.
 	Evidence Endpoint `json:"evidence"`
 	// Admin serves the admin port, which revokes a credential on an action
-	// that Watchman signed. Nil serves no admin port.
+	// that the detector signed. Nil serves no admin port.
 	Admin *AdminConfig `json:"admin,omitempty"`
 	// Accounts can sign in at POST /auth/login. Without accounts, every
 	// sign-in fails.
@@ -59,7 +59,7 @@ type AppAccount struct {
 
 // AdminConfig is the admin port. ListenAddr must be a port that no Fly
 // service exposes, so only the private network reaches it. App is the name
-// that a signed action must carry, and WakeSigning holds Watchman's public
+// that a signed action must carry, and WakeSigning holds the detector's public
 // key, which checks the signature. The port holds no secret.
 type AdminConfig struct {
 	ListenAddr  string           `json:"listen_addr"`
@@ -67,7 +67,7 @@ type AdminConfig struct {
 	WakeSigning AdminWakeSigning `json:"wake_signing"`
 }
 
-// AdminWakeSigning is Watchman's public wake key.
+// AdminWakeSigning is the detector's public wake key.
 type AdminWakeSigning struct {
 	KeyID string `json:"key_id"`
 	// PublicKey is the standard base64 Ed25519 public key.
@@ -169,8 +169,8 @@ func loadAppConfig(path string, getenv func(string) string) (AppConfig, error) {
 	for i := range cfg.Credentials {
 		cfg.Credentials[i].Token = readEnv(getenv, cfg.Credentials[i].TokenEnv)
 	}
-	if cfg.Watchman != nil {
-		cfg.Watchman.Token = readEnv(getenv, cfg.Watchman.TokenEnv)
+	if cfg.Detector != nil {
+		cfg.Detector.Token = readEnv(getenv, cfg.Detector.TokenEnv)
 	}
 	cfg.Evidence.Token = readEnv(getenv, cfg.Evidence.TokenEnv)
 	for i := range cfg.Accounts {
@@ -335,8 +335,8 @@ func (c AppConfig) validate() error {
 		}
 	}
 	p.accounts(c.Accounts)
-	if c.Watchman != nil {
-		p.endpoint("watchman", *c.Watchman)
+	if c.Detector != nil {
+		p.endpoint("detector", *c.Detector)
 	}
 	p.endpoint("evidence", c.Evidence)
 	if a := c.Admin; a != nil {

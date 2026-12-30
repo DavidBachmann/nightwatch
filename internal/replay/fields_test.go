@@ -10,12 +10,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 // roots are the operator view types that the converters read, and the
 // part of a strict projection that they read.
-var roots = []reflect.Type{reflect.TypeFor[watchman.LiveView](), reflect.TypeFor[watchman.CaseLive](), reflect.TypeFor[watchman.CaseView](),
+var roots = []reflect.Type{reflect.TypeFor[detector.LiveView](), reflect.TypeFor[detector.CaseLive](), reflect.TypeFor[detector.CaseView](),
 	reflect.TypeFor[startedStrict]()}
 
 var (
@@ -24,7 +24,7 @@ var (
 )
 
 // fieldKey names a field by its package, its struct type and its name,
-// such as watchman.LiveCase.State. A struct type has the same fields
+// such as detector.LiveCase.State. A struct type has the same fields
 // wherever it appears, so the table classifies each field once.
 func fieldKey(t reflect.Type, f reflect.StructField) string {
 	pkg := strings.TrimPrefix(t.PkgPath(), "github.com/DavidBachmann/nightwatch/internal/")
@@ -169,8 +169,8 @@ func leafKind(tp reflect.Type) reflect.Kind {
 }
 
 // The public types hold only plain values and other public types: no
-// Watchman type, no map, no interface and no raw JSON. So a field that a
-// Watchman view gains can reach a public frame only through a converter
+// detector type, no map, no interface and no raw JSON. So a field that a
+// detector view gains can reach a public frame only through a converter
 // that names it.
 func TestPublicTypesHoldOnlyPlainValues(t *testing.T) {
 	seen := map[reflect.Type]bool{}

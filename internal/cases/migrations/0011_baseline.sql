@@ -114,7 +114,7 @@ CREATE UNIQUE INDEX incidents_active_baseline
 -- Each window that a baseline case holds, with its verified case as JSON
 -- and as text. members counts the case's observations from this window.
 -- counted marks a window with more rows than one evaluation may copy:
--- Watchman counted it in SQL, so no verified case stands behind it.
+-- The detector counted it in SQL, so no verified case stands behind it.
 CREATE TABLE baseline_findings (
     id             INTEGER PRIMARY KEY,
     incident_id    INTEGER NOT NULL REFERENCES incidents (id),

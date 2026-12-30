@@ -33,7 +33,7 @@ const (
 	// its route is no longer in the notifier config.
 	WarningRouteNotConfigured = "route_not_configured"
 	// WarningNoRecipientVersion: the watch has no approved recipient
-	// version, because it was enabled before Watchman recorded them.
+	// version, because it was enabled before the detector recorded them.
 	WarningNoRecipientVersion = "no_recipient_version"
 	// WarningCaseFilesUnapproved: case files wait, and no email test page
 	// approved their recipients for this watch.
@@ -91,7 +91,7 @@ type Watch struct {
 	// ApprovedRoute and ApprovedVersion are the notifier route and the
 	// recipient version that the receipt of EnabledTestPageID named. Every
 	// page of the watch names them. They are empty for a watch that was
-	// enabled before Watchman recorded recipient versions.
+	// enabled before the detector recorded recipient versions.
 	ApprovedRoute   string
 	ApprovedVersion string
 	// ApprovalRefused is the code with which the notifier refused a page
@@ -593,7 +593,7 @@ type HoldReview struct {
 
 // ReviewHolds cancels the held deliveries of disconnected watches, starts
 // the time without paging of a watch from before recipient versions, and
-// queues a notice when a watch newly needs a new test page. Watchman runs it
+// queues a notice when a watch newly needs a new test page. The detector runs it
 // at start, which covers watches from before recipient versions, and after
 // each approval check.
 func (s *Store) ReviewHolds(ctx context.Context, now time.Time) (HoldReview, error) {
@@ -747,7 +747,7 @@ func (s *Store) SetWatchMode(ctx context.Context, id int64, mode WatchMode, acto
 
 // WatchApproval returns what enabling the watch would approve: its latest
 // test page, when the provider accepted it on the current delivery route
-// and its receipt names a recipient version. Watchman asks the notifier
+// and its receipt names a recipient version. The detector asks the notifier
 // whether that version is still current, and then calls EnableWatch.
 func (s *Store) WatchApproval(ctx context.Context, id int64) (Approval, error) {
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -786,7 +786,7 @@ func (s *Store) EnableWatch(ctx context.Context, id int64, a Approval, release b
 
 // CaseFilesApproval returns what approving the watch's case files would
 // approve: its latest test page, when it went to ExportRoute and the
-// provider accepted it with a recipient version. Watchman asks the notifier
+// provider accepted it with a recipient version. The detector asks the notifier
 // whether that version is still current, and then calls ApproveCaseFiles.
 func (s *Store) CaseFilesApproval(ctx context.Context, id int64) (Approval, error) {
 	a, err := s.WatchApproval(ctx, id)

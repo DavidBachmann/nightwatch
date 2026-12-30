@@ -52,14 +52,14 @@ func TestFullRunThenNoOp(t *testing.T) {
 	}
 
 	wantOrder := []string{
-		"fly apps create nightwatch-watchman",
+		"fly apps create nightwatch-detector",
 		"fly apps create nightwatch-evidence",
 		"fly apps create nightwatch-demo",
 		"fly apps create nightwatch-demo-sync",
 		"fly apps create nightwatch-demo-crawl",
-		"fly volumes create nightwatch-watchman watchman_data",
+		"fly volumes create nightwatch-detector detector_data",
 		"fly volumes create nightwatch-evidence evidence_data",
-		"fly secrets import nightwatch-watchman ",
+		"fly secrets import nightwatch-detector ",
 		"fly secrets import nightwatch-evidence ",
 		"fly secrets import nightwatch-demo ",
 		"fly secrets import nightwatch-demo-sync ",
@@ -70,32 +70,32 @@ func TestFullRunThenNoOp(t *testing.T) {
 		"sprites exec nightwatch-investigator true",
 		`api set egress policy nightwatch-notifier [{"action":"allow","domain":"sprite.internal"},{"action":"deny","domain":"*"}]`,
 		"sprites exec nightwatch-notifier true",
-		`api create token {"description":"nightwatch-watchman","services":{"http":[8080]},"sprites":{"nightwatch-investigator":["proxy"],"nightwatch-notifier":["proxy"]},"ttl":31536000}`,
-		"fly secrets import nightwatch-watchman NIGHTWATCH_SPRITES_TOKEN",
+		`api create token {"description":"nightwatch-detector","services":{"http":[8080]},"sprites":{"nightwatch-investigator":["proxy"],"nightwatch-notifier":["proxy"]},"ttl":31536000}`,
+		"fly secrets import nightwatch-detector NIGHTWATCH_SPRITES_TOKEN",
 		"fly tokens create org personal",
 		`api create fly connection policy={"sprite_labels":["nightwatch-investigator"]} destinations=[{"host":"nightwatch-evidence.internal","ports":[8080]}]`,
-		// The evidence service deploys before the Sprites and Watchman, so
-		// it never refuses the fields that a new investigator or Watchman
+		// The evidence service deploys before the Sprites and the detector, so
+		// it never refuses the fields that a new investigator or the detector
 		// sends.
-		"fly deploy --build-only --app nightwatch-watchman",
-		"fly deploy --app nightwatch-evidence --image registry.fly.io/nightwatch-watchman:nightwatch-",
-		// The Sprites install before Watchman deploys, so a new Watchman
+		"fly deploy --build-only --app nightwatch-detector",
+		"fly deploy --app nightwatch-evidence --image registry.fly.io/nightwatch-detector:nightwatch-",
+		// The Sprites install before the detector deploys, so a new detector
 		// never talks to an old notifier.
 		"sprites push nightwatch-investigator nightwatch",
 		"sprites push nightwatch-investigator investigator.json",
 		"sprites service nightwatch-investigator /home/sprite/nightwatch/current/nightwatch investigator -config /home/sprite/nightwatch/current/investigator.json",
 		"sprites push nightwatch-notifier notifier.json",
 		"sprites service nightwatch-notifier /home/sprite/nightwatch/current/nightwatch notifier -config /home/sprite/nightwatch/current/notifier.json",
-		"fly deploy --app nightwatch-watchman --image registry.fly.io/nightwatch-watchman:nightwatch-",
-		"fly deploy --app nightwatch-demo --image registry.fly.io/nightwatch-watchman:nightwatch-",
-		"fly deploy --app nightwatch-demo-sync --image registry.fly.io/nightwatch-watchman:nightwatch-",
+		"fly deploy --app nightwatch-detector --image registry.fly.io/nightwatch-detector:nightwatch-",
+		"fly deploy --app nightwatch-demo --image registry.fly.io/nightwatch-detector:nightwatch-",
+		"fly deploy --app nightwatch-demo-sync --image registry.fly.io/nightwatch-detector:nightwatch-",
 		"sprite-env connectors find resend in nightwatch-notifier",
 		`api patch connection conn_resend {"access_policy":{"sprite_labels":["nightwatch-notifier"]}}`,
 		"sprite-env connectors find openrouter in nightwatch-investigator",
-		"ssh nightwatch-watchman /usr/local/bin/nightwatch doctor -role watchman -investigator-sprite nightwatch-investigator -notifier-sprite nightwatch-notifier -after-sleep",
+		"ssh nightwatch-detector /usr/local/bin/nightwatch doctor -role detector -investigator-sprite nightwatch-investigator -notifier-sprite nightwatch-notifier -after-sleep",
 		"doctor investigator in nightwatch-investigator",
 		"doctor notifier in nightwatch-notifier",
-		"fly proxy nightwatch-watchman 8081",
+		"fly proxy nightwatch-detector 8081",
 	}
 	assertOrder(t, h.ev.all(), wantOrder)
 	if n := countPrefix(h.ev.all(), "fly deploy --build-only"); n != 1 {
@@ -113,10 +113,10 @@ func TestFullRunThenNoOp(t *testing.T) {
 		}
 	}
 	if !slices.Contains(h.sleeps, coldWait) {
-		t.Errorf("sleeps = %v, want the 45-second cold wait before the Watchman doctor", h.sleeps)
+		t.Errorf("sleeps = %v, want the 45-second cold wait before the detector doctor", h.sleeps)
 	}
-	if h.watchman.sent != 1 || h.fly.stopped != 1 {
-		t.Errorf("test pages sent = %d, proxies stopped = %d; want 1 and 1", h.watchman.sent, h.fly.stopped)
+	if h.detector.sent != 1 || h.fly.stopped != 1 {
+		t.Errorf("test pages sent = %d, proxies stopped = %d; want 1 and 1", h.detector.sent, h.fly.stopped)
 	}
 	for _, want := range []string{
 		"From: Nightwatch <onboarding@resend.dev>",
@@ -125,7 +125,7 @@ func TestFullRunThenNoOp(t *testing.T) {
 		"https://fly.io/dashboard/personal/sprites/connectors/new?type=resend&sprite=nightwatch-notifier",
 		"Expected monthly cost",
 		"4 always-on Fly Machines",
-		"fly proxy 18081:8081 -a nightwatch-watchman",
+		"fly proxy 18081:8081 -a nightwatch-detector",
 		"Then open http://localhost:18081/cases.",
 		filepath.Join(h.config, "nightwatch", "nightwatch.operator-token"),
 		"NIGHTWATCH_APP_PREFIX=nightwatch scripts/demo-attack.sh",
@@ -242,16 +242,16 @@ func checkRendered(t *testing.T, h *harness) {
 		}
 		return m
 	}
-	w := read("watchman")
+	w := read("detector")
 	n := w["notifier"].(map[string]any)
 	if n["url"] != "https://nightwatch-notifier-abcd.sprites.app" || n["case_link_base"] != caseLinkBase {
-		t.Errorf("watchman notifier section = %v", n)
+		t.Errorf("detector notifier section = %v", n)
 	}
 	if w["evidence"].(map[string]any)["url"] != "http://nightwatch-evidence.internal:8080" {
-		t.Errorf("watchman evidence = %v", w["evidence"])
+		t.Errorf("detector evidence = %v", w["evidence"])
 	}
-	if read("demo-app")["watchman"].(map[string]any)["url"] != "http://nightwatch-watchman.internal:8080" {
-		t.Error("demo-app watchman URL is wrong")
+	if read("demo-app")["detector"].(map[string]any)["url"] != "http://nightwatch-detector.internal:8080" {
+		t.Error("demo-app detector URL is wrong")
 	}
 	if read("demo-sync")["target_url"] != "http://nightwatch-demo.flycast" {
 		t.Error("demo-sync target URL is wrong")
@@ -280,7 +280,7 @@ func checkRendered(t *testing.T, h *harness) {
 
 // checkNoSecretLeaks looks for every secret in the output, in fly's argv
 // and in every file under the repo. It checks the operator token file's
-// mode and that it matches the token on Watchman.
+// mode and that it matches the token on the detector.
 func checkNoSecretLeaks(t *testing.T, h *harness, out string) {
 	t.Helper()
 	var secrets []string
@@ -292,7 +292,7 @@ func checkNoSecretLeaks(t *testing.T, h *harness, out string) {
 	}
 	secrets = append(secrets, h.fly.orgTokens...)
 	args := strings.Join(h.fly.args, "\n")
-	opToken := h.fly.secrets["nightwatch-watchman"][envOperatorToken]
+	opToken := h.fly.secrets["nightwatch-detector"][envOperatorToken]
 	h.fly.mu.Unlock()
 	secrets = append(secrets, h.api.tokens...)
 	secrets = append(secrets, testSpritesToken)
@@ -342,7 +342,7 @@ func checkNoSecretLeaks(t *testing.T, h *harness, out string) {
 		t.Errorf("operator token directory mode = %v, want 0700", di.Mode().Perm())
 	}
 	if tok, _ := readOperatorToken(path); tok == "" || tok != opToken {
-		t.Error("the operator token file does not hold the token that Watchman has")
+		t.Error("the operator token file does not hold the token that the detector has")
 	}
 }
 
@@ -366,9 +366,9 @@ func TestNonInteractiveListsMissingFlags(t *testing.T) {
 	// gets past the answers.
 	h.fly.orgs = []string{"acme", "personal"}
 	h.env["SPRITES_TOKEN"] = testSpritesToken
-	h.fly.taken["nightwatch-watchman"] = true
+	h.fly.taken["nightwatch-detector"] = true
 	_, err = h.run(context.Background(), Options{Yes: true, Email: "ops@nightwatch.test"}, Auto{})
-	if err == nil || !strings.Contains(err.Error(), "the Fly app name nightwatch-watchman is taken; choose another app prefix with -prefix") {
+	if err == nil || !strings.Contains(err.Error(), "the Fly app name nightwatch-detector is taken; choose another app prefix with -prefix") {
 		t.Errorf("error = %v, want the name-taken hint", err)
 	}
 }
@@ -409,7 +409,7 @@ func TestOnlyTheOperatorTokenIsMissing(t *testing.T) {
 	h := deployed(t)
 	h.fly.mu.Lock()
 	before := maps2(h.fly.secrets)
-	delete(h.fly.secrets["nightwatch-watchman"], envOperatorToken)
+	delete(h.fly.secrets["nightwatch-detector"], envOperatorToken)
 	h.fly.mu.Unlock()
 	start := len(h.ev.all())
 
@@ -417,11 +417,11 @@ func TestOnlyTheOperatorTokenIsMissing(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if !strings.Contains(out, "change  secrets: add NIGHTWATCH_OPERATOR_TOKEN to nightwatch-watchman from") {
+	if !strings.Contains(out, "change  secrets: add NIGHTWATCH_OPERATOR_TOKEN to nightwatch-detector from") {
 		t.Errorf("plan:\n%s", out)
 	}
 	imports := countPrefix(h.ev.all()[start:], "fly secrets import")
-	if imports != 1 || countPrefix(h.ev.all()[start:], "fly secrets import nightwatch-watchman NIGHTWATCH_OPERATOR_TOKEN") != 1 {
+	if imports != 1 || countPrefix(h.ev.all()[start:], "fly secrets import nightwatch-detector NIGHTWATCH_OPERATOR_TOKEN") != 1 {
 		t.Errorf("imports after the run: %q", h.ev.all()[start:])
 	}
 	h.fly.mu.Lock()
@@ -433,7 +433,7 @@ func TestOnlyTheOperatorTokenIsMissing(t *testing.T) {
 			}
 		}
 	}
-	if countPrefix(h.ev.all()[start:], "fly deploy --app nightwatch-watchman") != 1 || countPrefix(h.ev.all()[start:], "fly deploy --app nightwatch-evidence") != 0 {
+	if countPrefix(h.ev.all()[start:], "fly deploy --app nightwatch-detector") != 1 || countPrefix(h.ev.all()[start:], "fly deploy --app nightwatch-evidence") != 0 {
 		t.Errorf("deploys after the run: %q", h.ev.all()[start:])
 	}
 }
@@ -483,15 +483,15 @@ func TestRotateSpritesToken(t *testing.T) {
 	}
 	m := h.fly.mutations()[start:]
 	want := []string{
-		`api create token {"description":"nightwatch-watchman","services":{"http":[8080]},"sprites":{"nightwatch-investigator":["proxy","start"],"nightwatch-notifier":["proxy","start"]},"ttl":31536000}`,
-		"fly secrets import nightwatch-watchman NIGHTWATCH_SPRITES_TOKEN",
-		"fly deploy --app nightwatch-watchman",
+		`api create token {"description":"nightwatch-detector","services":{"http":[8080]},"sprites":{"nightwatch-investigator":["proxy","start"],"nightwatch-notifier":["proxy","start"]},"ttl":31536000}`,
+		"fly secrets import nightwatch-detector NIGHTWATCH_SPRITES_TOKEN",
+		"fly deploy --app nightwatch-detector",
 	}
 	assertOrder(t, m, want)
 	if countPrefix(m, "fly deploy --app") != 1 {
 		t.Errorf("deploys: %q", m)
 	}
-	if !strings.Contains(out, "revoke the old nightwatch-watchman token in the Sprites dashboard") {
+	if !strings.Contains(out, "revoke the old nightwatch-detector token in the Sprites dashboard") {
 		t.Error("no revoke hint")
 	}
 }
@@ -615,7 +615,7 @@ func TestDoctorFailureStopsBeforeTheTestEmail(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "the doctor failed for investigator, notifier") {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
-	if h.watchman.sent != 0 {
+	if h.detector.sent != 0 {
 		t.Error("setup sent a test email after a failed doctor")
 	}
 	// The next run runs the doctor again, because it never passed.
@@ -629,7 +629,7 @@ func TestDoctorFailureStopsBeforeTheTestEmail(t *testing.T) {
 
 func TestTestEmailNeedsAnExplicitYes(t *testing.T) {
 	h := deployed(t)
-	if h.watchman.sent != 0 {
+	if h.detector.sent != 0 {
 		t.Fatal("a run with -yes sent a test email without -test-email")
 	}
 	// An interactive no-op run offers it, because none was sent yet, and
@@ -642,13 +642,13 @@ func TestTestEmailNeedsAnExplicitYes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if h.watchman.sent != 0 || !strings.Contains(out, "From: Nightwatch <onboarding@resend.dev>") {
-		t.Errorf("sent = %d\n%s", h.watchman.sent, out)
+	if h.detector.sent != 0 || !strings.Contains(out, "From: Nightwatch <onboarding@resend.dev>") {
+		t.Errorf("sent = %d\n%s", h.detector.sent, out)
 	}
 	// With -yes and -test-email it prints the addresses and sends.
 	out, err = h.run(context.Background(), Options{Yes: true, TestEmail: true}, Auto{})
-	if err != nil || h.watchman.sent != 1 || !strings.Contains(out, "To:   ops@nightwatch.test") {
-		t.Errorf("err = %v, sent = %d\n%s", err, h.watchman.sent, out)
+	if err != nil || h.detector.sent != 1 || !strings.Contains(out, "To:   ops@nightwatch.test") {
+		t.Errorf("err = %v, sent = %d\n%s", err, h.detector.sent, out)
 	}
 }
 
@@ -789,17 +789,17 @@ func TestPrefixNamesEverything(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	assertOrder(t, h.ev.all(), []string{
-		"fly apps create acme-watchman",
+		"fly apps create acme-detector",
 		"fly apps create acme-demo-crawl",
 		"fly secrets import acme-demo-crawl NIGHTWATCH_DEMO_INTEGRATION_TOKEN",
 		"api create sprite acme-investigator [nightwatch-investigator]",
 		"api create sprite acme-notifier [nightwatch-notifier]",
-		`api create token {"description":"acme-watchman","services":{"http":[8080]},"sprites":{"acme-investigator":["proxy"],"acme-notifier":["proxy"]},"ttl":31536000}`,
+		`api create token {"description":"acme-detector","services":{"http":[8080]},"sprites":{"acme-investigator":["proxy"],"acme-notifier":["proxy"]},"ttl":31536000}`,
 		`api create fly connection policy={"sprite_labels":["nightwatch-investigator"]} destinations=[{"host":"acme-evidence.internal","ports":[8080]}]`,
-		"fly deploy --build-only --app acme-watchman",
-		"fly deploy --app acme-watchman --image registry.fly.io/acme-watchman:nightwatch-",
-		"fly deploy --app acme-demo-sync --image registry.fly.io/acme-watchman:nightwatch-",
-		"ssh acme-watchman /usr/local/bin/nightwatch doctor -role watchman -investigator-sprite acme-investigator -notifier-sprite acme-notifier -after-sleep",
+		"fly deploy --build-only --app acme-detector",
+		"fly deploy --app acme-detector --image registry.fly.io/acme-detector:nightwatch-",
+		"fly deploy --app acme-demo-sync --image registry.fly.io/acme-detector:nightwatch-",
+		"ssh acme-detector /usr/local/bin/nightwatch doctor -role detector -investigator-sprite acme-investigator -notifier-sprite acme-notifier -after-sleep",
 	})
 	var notifierDoctor string
 	for _, a := range h.fly.args {
@@ -813,7 +813,7 @@ func TestPrefixNamesEverything(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.config, "nightwatch", "acme.operator-token")); err != nil {
 		t.Errorf("no acme operator token file: %v", err)
 	}
-	for _, want := range []string{"fly proxy 18081:8081 -a acme-watchman", "NIGHTWATCH_APP_PREFIX=acme scripts/demo-attack.sh"} {
+	for _, want := range []string{"fly proxy 18081:8081 -a acme-detector", "NIGHTWATCH_APP_PREFIX=acme scripts/demo-attack.sh"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q", want)
 		}

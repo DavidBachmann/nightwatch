@@ -13,10 +13,10 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
 	"github.com/DavidBachmann/nightwatch/internal/setup"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 const watchUsage = `usage: nightwatch watch <command> [flags]
@@ -104,7 +104,7 @@ func watchAdd(args []string, s session, stdout, stderr io.Writer) error {
 		return err
 	}
 	file := w.Rule
-	req := watchman.AddWatchRequest{
+	req := detector.AddWatchRequest{
 		Actor: *by, Source: file.Source, Service: file.Service, Environment: file.Environment, Operation: file.Operation,
 		CredentialRef: file.Credential, RouteOnly: file.RouteOnly(), Outcome: string(file.Outcome), MappingVersion: mappingVersion,
 	}
@@ -163,7 +163,7 @@ func watchAdd(args []string, s session, stdout, stderr io.Writer) error {
 // printWatchPreview shows the binding and the rule together before the
 // operator confirms: what the watch matches, what it leaves out and what
 // the feed delivered so far.
-func printWatchPreview(w io.Writer, path string, mappingVersion int, file inquiry.Rule, req watchman.AddWatchRequest, p watchman.WatchPreviewResponse) {
+func printWatchPreview(w io.Writer, path string, mappingVersion int, file inquiry.Rule, req detector.AddWatchRequest, p detector.WatchPreviewResponse) {
 	bound := scopeText(req.Service, req.Environment)
 	fmt.Fprintf(w, "%-55s%s\n", "Watch preview", "Not added yet")
 	fileText := fmt.Sprintf("%s, mapping version %d", filepath.Base(path), mappingVersion)
@@ -261,7 +261,7 @@ func runWatchList(args []string, stdout, stderr io.Writer) error {
 			if v.LastInScopeAt != nil {
 				last = v.LastInScopeAt.UTC().Format("2006-01-02 15:04 UTC")
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s by %s\n", v.WatchID, watchman.WatchStatusText(v.Status), v.RuleText(),
+			fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%s\t%s by %s\n", v.WatchID, detector.WatchStatusText(v.Status), v.RuleText(),
 				open, v.Conflicts, last, v.AddedAt.UTC().Format("2006-01-02 15:04 UTC"), v.AddedBy)
 		}
 		if err := tw.Flush(); err != nil {
@@ -289,13 +289,13 @@ func runWatchList(args []string, stdout, stderr io.Writer) error {
 }
 
 // printUpgradeCost lists the enabled watches without a recipient version
-// and what it takes to recover them. Run against a Watchman from before
+// and what it takes to recover them. Run against a detector from before
 // recipient versions, which reports none for any watch, it lists the
 // watches that stop paging at the upgrade.
-func printUpgradeCost(w io.Writer, watches []watchman.WatchView) {
+func printUpgradeCost(w io.Writer, watches []detector.WatchView) {
 	var affected []string
 	for _, v := range watches {
-		if v.Status == watchman.WatchStatusEnabled && v.RecipientVersion == "" {
+		if v.Status == detector.WatchStatusEnabled && v.RecipientVersion == "" {
 			affected = append(affected, v.WatchID)
 		}
 	}
@@ -346,7 +346,7 @@ func runWatchTest(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("watch test: %w", err)
 	}
-	c, err := watchman.NewOperatorClient(base, token)
+	c, err := detector.NewOperatorClient(base, token)
 	if err != nil {
 		return err
 	}
@@ -455,11 +455,11 @@ func watchApprove(name string, args []string, s session, stdout, stderr io.Write
 			return err
 		}
 	}
-	var r watchman.WatchReceipt
+	var r detector.WatchReceipt
 	if name == "case-files" {
 		r, err = c.ApproveCaseFiles(ctx, id, *release, *by)
 	} else {
-		r, err = c.SetWatchMode(ctx, id, watchman.WatchStatusEnabled, *release, *by)
+		r, err = c.SetWatchMode(ctx, id, detector.WatchStatusEnabled, *release, *by)
 	}
 	if err != nil {
 		if strings.Contains(err.Error(), "test page") {
@@ -478,19 +478,19 @@ func watchApprove(name string, args []string, s session, stdout, stderr io.Write
 	return nil
 }
 
-// watchOf returns the watch with id from Watchman's list. A watch that is
+// watchOf returns the watch with id from the detector's list. A watch that is
 // not in the list returns a zero view, and the action itself then fails.
-func watchOf(ctx context.Context, c *watchman.OperatorClient, id string) (watchman.WatchView, error) {
+func watchOf(ctx context.Context, c *detector.OperatorClient, id string) (detector.WatchView, error) {
 	list, err := c.Watches(ctx)
 	if err != nil {
-		return watchman.WatchView{}, err
+		return detector.WatchView{}, err
 	}
 	for _, v := range list.Watches {
 		if v.WatchID == id {
 			return v, nil
 		}
 	}
-	return watchman.WatchView{}, nil
+	return detector.WatchView{}, nil
 }
 
 // heldKind is one kind of the watch's held deliveries and where an action
@@ -499,7 +499,7 @@ func watchOf(ctx context.Context, c *watchman.OperatorClient, id string) (watchm
 type heldKind struct {
 	one, many string
 	count     int
-	target    *watchman.ReleaseTarget
+	target    *detector.ReleaseTarget
 	stays     string
 	note      string
 }
@@ -516,7 +516,7 @@ const (
 // heldTargets says where an action sends each kind of held delivery, or
 // why it keeps a kind private.
 type heldTargets struct {
-	pages, caseFiles, notices             *watchman.ReleaseTarget
+	pages, caseFiles, notices             *detector.ReleaseTarget
 	pagesStay, caseFilesStay, noticesStay string
 	noticeNote                            string
 }
@@ -526,7 +526,7 @@ const noticeContent = "Each one names the operation and counts of requests witho
 
 // heldKinds lists the kinds of v's held deliveries with their targets, or
 // nil when nothing is held.
-func heldKinds(v watchman.WatchView, t heldTargets) []heldKind {
+func heldKinds(v detector.WatchView, t heldTargets) []heldKind {
 	dw := v.DeliveryWarning
 	if dw == nil {
 		return nil
@@ -554,10 +554,10 @@ func heldKinds(v watchman.WatchView, t heldTargets) []heldKind {
 // watch's latest test page could release. An enabling covers the held
 // pages and evidence notices, and the held case files when its test page
 // went to route resend. A case-file approval covers only the case files.
-func approvalKinds(name string, v watchman.WatchView) []heldKind {
-	var tested *watchman.ReleaseTarget
+func approvalKinds(name string, v detector.WatchView) []heldKind {
+	var tested *detector.ReleaseTarget
 	if v.TestPageRoute != "" {
-		tested = &watchman.ReleaseTarget{Route: v.TestPageRoute, TestPage: v.TestPage}
+		tested = &detector.ReleaseTarget{Route: v.TestPageRoute, TestPage: v.TestPage}
 	}
 	resend := tested
 	if v.TestPageRoute != notifier.ProviderResend {
@@ -716,9 +716,9 @@ func runWatchDisconnect(args []string, stdout, stderr io.Writer) error {
 
 // printWatchReceipt says what a watch action stopped or started, and what
 // data stays.
-func printWatchReceipt(w io.Writer, r watchman.WatchReceipt) {
+func printWatchReceipt(w io.Writer, r detector.WatchReceipt) {
 	v := r.Watch
-	status := watchman.WatchStatusText(v.Status)
+	status := detector.WatchStatusText(v.Status)
 	if !r.Changed {
 		fmt.Fprintf(w, "%s was already %s. Nothing changed.\n", v.WatchID, status)
 	} else {
@@ -730,7 +730,7 @@ func printWatchReceipt(w io.Writer, r watchman.WatchReceipt) {
 	}
 	if r.LateMatches > 0 {
 		labelLine(w, "Late", fmt.Sprintf("%s stored before this change, recorded first in %s mode.",
-			plural(r.LateMatches, "match", "matches"), watchman.WatchStatusText(r.PreviousMode)))
+			plural(r.LateMatches, "match", "matches"), detector.WatchStatusText(r.PreviousMode)))
 	}
 
 	if tp := r.TestPage; tp != nil {
@@ -758,9 +758,9 @@ func printWatchReceipt(w io.Writer, r watchman.WatchReceipt) {
 			durationText(rc.UnpagedSeconds), clockText(rc.HeldSince), plural(rc.RecoveryActions, "action", "actions"), steps))
 	}
 
-	wasPaging := r.PreviousMode == watchman.WatchStatusEnabled
+	wasPaging := r.PreviousMode == detector.WatchStatusEnabled
 	switch v.Status {
-	case watchman.WatchStatusEnabled:
+	case detector.WatchStatusEnabled:
 		labelLine(w, "Paging", "On. The first match of a case pages the approved recipients once. Later matches update the case. "+
 			"After an approval of new recipients, the next match pages them once, about the matches since then.")
 		if a := r.Alerting; a != nil {
@@ -769,20 +769,20 @@ func printWatchReceipt(w io.Writer, r watchman.WatchReceipt) {
 				labelLine(w, "Check", a.Check)
 			}
 		}
-	case watchman.WatchStatusObserveOnly:
+	case detector.WatchStatusObserveOnly:
 		labelLine(w, "Paging", "Off. Matches open and update a case, and nothing pages.")
-	case watchman.WatchStatusPaused:
+	case detector.WatchStatusPaused:
 		if r.Changed {
 			labelLine(w, "Stopped", stoppedText(wasPaging, ""))
 		}
 		labelLine(w, "Not seen", "Matches that arrive while the watch is paused. Matches stored before the pause still count, "+
 			"and resuming does not look back.")
-	case watchman.WatchStatusDisconnected:
+	case detector.WatchStatusDisconnected:
 		if r.Changed {
 			labelLine(w, "Stopped", stoppedText(wasPaging, " for good"))
 		}
 	}
-	if v.Status == watchman.WatchStatusPaused || v.Status == watchman.WatchStatusDisconnected {
+	if v.Status == detector.WatchStatusPaused || v.Status == detector.WatchStatusDisconnected {
 		for i, text := range staysText(r) {
 			label := ""
 			if i == 0 {
@@ -807,9 +807,9 @@ func printWatchReceipt(w io.Writer, r watchman.WatchReceipt) {
 		}
 	}
 	switch v.Status {
-	case watchman.WatchStatusPaused:
+	case detector.WatchStatusPaused:
 		labelLine(w, "Resume", fmt.Sprintf("nightwatch watch observe %s, or nightwatch watch enable %s to page", v.WatchID, v.WatchID))
-	case watchman.WatchStatusDisconnected:
+	case detector.WatchStatusDisconnected:
 		labelLine(w, "Again", "To watch this rule again, add its file again: nightwatch watch add FILE")
 	}
 }
@@ -835,7 +835,7 @@ func stoppedText(wasPaging bool, forGood string) string {
 }
 
 // staysText lists the data that a pause or a disconnect keeps.
-func staysText(r watchman.WatchReceipt) []string {
+func staysText(r detector.WatchReceipt) []string {
 	out := []string{"The watch record, so its cases keep their scope."}
 	for _, c := range r.Cases {
 		out = append(out, fmt.Sprintf("Case %s: %s, %s.", c.CaseID, c.State, matchesText(c.Matches, c.Conflicted)))

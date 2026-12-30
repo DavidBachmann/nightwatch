@@ -21,10 +21,12 @@ import (
 )
 
 // Format names the layout of manifest.json and the files it lists.
-// FormatV1 is the layout from before the capture saved the case view.
-// ReadManifest reads both.
+// FormatV2 is the layout from before the views had their current JSON
+// keys, which CurrentKeys gives them. FormatV1 is also from before the
+// capture saved the case view. ReadManifest reads all three.
 const (
-	Format   = "nightwatch-capture-2"
+	Format   = "nightwatch-capture-3"
+	FormatV2 = "nightwatch-capture-2"
 	FormatV1 = "nightwatch-capture-1"
 )
 
@@ -39,7 +41,7 @@ const (
 	StopMax = "max"
 	// StopInterrupted: the context ended, as on Ctrl-C.
 	StopInterrupted = "interrupted"
-	// StopUnauthorized: Watchman answered 401.
+	// StopUnauthorized: the detector answered 401.
 	StopUnauthorized = "unauthorized"
 	// StopError: a redirect, an answer that holds the token, or a file
 	// that could not be written.
@@ -62,7 +64,7 @@ const (
 
 const (
 	livePath = "/live.json"
-	// viewPath is the operator API's case view. Watchman reads the token
+	// viewPath is the operator API's case view. The detector reads the token
 	// there from a bearer header, not from the HTTP Basic password.
 	viewPath = "/v1/incidents/"
 	// endTimeout bounds the pages at the end together, also after the
@@ -70,10 +72,10 @@ const (
 	endTimeout = 30 * time.Second
 )
 
-// caseIDPattern is the form of a case ID that Watchman routes.
+// caseIDPattern is the form of a case ID that the detector routes.
 var caseIDPattern = regexp.MustCompile(`^NW-[1-9][0-9]{0,17}$`)
 
-// The states of a case and of its first page, as Watchman names them. A
+// The states of a case and of its first page, as the detector names them. A
 // state from an answer reaches a log line or the manifest only when one
 // of these sets holds it.
 var (
@@ -85,7 +87,7 @@ var (
 
 // Options set up one capture.
 type Options struct {
-	// BaseURL is Watchman's operator listener, such as
+	// BaseURL is the detector's operator listener, such as
 	// http://127.0.0.1:8081 behind a local proxy. Plain http must name a
 	// loopback host.
 	BaseURL string
@@ -97,7 +99,7 @@ type Options struct {
 	Force bool
 	// CaseID names the case to capture, such as NW-12. Empty means the
 	// next case: the first one that the live view shows, other than the
-	// one it showed at the start, that Watchman opened at or after the
+	// one it showed at the start, that the detector opened at or after the
 	// time of its first live view.
 	CaseID string
 	// Interval is the time between polls. Tail is how long the capture
@@ -135,7 +137,7 @@ func (o Options) check() error {
 // Manifest lists the files of a capture in the order that the capture
 // saved them. Seq counts frames and pages together. Times are the
 // capture's own, in UTC, except each file's updated_at, which is
-// Watchman's. EndError says in fixed words why the capture holds no case
+// the detector's. EndError says in fixed words why the capture holds no case
 // view of the end with a 200 answer, or is empty. Without that view, an
 // older one would stand in for the end, so publish refuses the capture.
 type Manifest struct {
@@ -169,7 +171,7 @@ type Manifest struct {
 	Views []Page `json:"views"`
 }
 
-// Saved is one saved answer. UpdatedAt is Watchman's updated_at from the
+// Saved is one saved answer. UpdatedAt is the detector's updated_at from the
 // body, when it has one. SHA256 is the hash of the saved file, and File
 // its path in the capture directory.
 type Saved struct {
@@ -278,7 +280,7 @@ type capture struct {
 	// finalAt is when the case was first seen in a final state, or zero.
 	finalAt time.Time
 	// A capture of the next case ignores the case of the first live view
-	// and any case that Watchman opened before that view.
+	// and any case that the detector opened before that view.
 	firstSeen bool
 	startCase string
 	since     *time.Time
@@ -627,7 +629,7 @@ func (c *capture) writeManifest(m Manifest) error {
 }
 
 // changeKey identifies an answer for the comparison with the last frame.
-// Watchman builds each view at the current time, so updated_at and
+// The detector builds each view at the current time, so updated_at and
 // updated_text change with every poll; they do not make a new frame.
 func changeKey(a answer) string {
 	h := sha256.New()

@@ -68,7 +68,7 @@ func TestReleasedPageGetsNewResendKey(t *testing.T) {
 		t.Errorf("the released page did not go to the new recipients only")
 	}
 
-	// A page without approval keeps Watchman's key, as before.
+	// A page without approval keeps the detector's key, as before.
 	h.cfg.Primary = ProviderResend
 	h.restart()
 	if status, _ := h.deliver(pageBody(t, nil), "inst/NW-43/1/primary"); status != http.StatusOK {

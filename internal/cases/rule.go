@@ -87,7 +87,7 @@ func (s *Store) FinishRuleJob(ctx context.Context, c JobClaim, d PageDecision, c
 }
 
 // SettleAtDetection applies the fixed rule's decision at detection in agent
-// mode, before the investigator wakes: a drop when Watchman's own check
+// mode, before the investigator wakes: a drop when the detector's own check
 // accounts for every request, or a release at once for a case about one
 // read or when no job history is connected. A drop finishes the job,
 // stores the check as the decision check and resolves the incident as

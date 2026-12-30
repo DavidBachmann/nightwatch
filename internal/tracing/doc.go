@@ -1,7 +1,7 @@
 // Package tracing turns each job attempt that reached the investigator into
 // OpenTelemetry spans and exports them over OTLP/HTTP. Sprites reach only
 // their connectors, so the investigator cannot export spans itself. It
-// returns a trace with each result, and Watchman exports that trace.
+// returns a trace with each result, and the detector exports that trace.
 //
 // The spans follow the OpenTelemetry GenAI semantic conventions v0.1.0, the
 // first release of the open-telemetry/semantic-conventions-genai
@@ -63,11 +63,11 @@
 // its step but can be longer, and nightwatch.span.timing says upper_bound.
 // A step with no earlier entry gets a span of zero length that ends at the
 // recorded time, and nightwatch.span.timing says end_only. Child times come
-// from the investigator's clock. The root runs from Watchman's send to its
+// from the investigator's clock. The root runs from the detector's send to its
 // record of the outcome, and it grows to cover every child, as for a stored
 // result of an earlier attempt or a clock that runs ahead.
 //
-// The investigator is less trusted than Watchman, so the package copies no
+// The investigator is less trusted than the detector, so the package copies no
 // free text from its trace. Tool names, statuses, finish reasons, error
 // kinds and fallback reasons must come from fixed lists. Model names and
 // evidence IDs must match the patterns that the investigator applies. Token
@@ -76,7 +76,7 @@
 // text, model output, tool arguments, tool results, evidence values or
 // region names.
 //
-// Export is off unless the tracing section of the Watchman config names an
+// Export is off unless the tracing section of the detector config names an
 // endpoint. Spans then go to a batch span processor with a bounded queue
 // that drops spans when it is full, so a slow or failing collector never
 // holds up intake, paging or dispatch. The exporter posts OTLP/HTTP JSON

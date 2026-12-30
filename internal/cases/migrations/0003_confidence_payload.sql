@@ -1,6 +1,6 @@
--- The confidence level that Watchman computed for the displayed report when
+-- The confidence level that the detector computed for the displayed report when
 -- it checked the answer, with its fixed reasons as a JSON list. It is empty
--- for a triage, for an answer that Watchman could not check, and for results
+-- for a triage, for an answer that the detector could not check, and for results
 -- from before this migration.
 ALTER TABLE job_results ADD COLUMN confidence TEXT NOT NULL DEFAULT ''
     CHECK (confidence IN ('', 'high', 'medium', 'low'));

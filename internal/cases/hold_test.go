@@ -137,7 +137,7 @@ func TestUpgradeCancelsHeldPageOfDisconnectedWatch(t *testing.T) {
 }
 
 // A watch from before recipient versions gets one notice after the
-// upgrade, also when Watchman reviews the holds again. A refused approval
+// upgrade, also when the detector reviews the holds again. A refused approval
 // of another watch is a new hold, so it gets one more notice, which names
 // both watches.
 func TestNoticeOncePerHold(t *testing.T) {

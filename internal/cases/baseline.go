@@ -23,7 +23,7 @@ const (
 	// facts are unchecked.
 	BaselineVerifyFailed = "verify_failed"
 	// BaselineTooManyRows: the window and its prior windows hold more rows
-	// than one evaluation may copy, so Watchman counted them in SQL. Its
+	// than one evaluation may copy, so the detector counted them in SQL. Its
 	// cases have no verified case behind them, and it checks no caller.
 	BaselineTooManyRows = "too_many_rows"
 	// BaselineTooManyBreaks: the window holds more breaks than one window
@@ -697,7 +697,7 @@ type BaselineBreak struct {
 	First, Last time.Time
 	Select      *BaselineSelect
 	// CaseJSON and CaseText are the verified case of the break, or, with
-	// Counted, the counts that Watchman took in SQL.
+	// Counted, the counts that the detector took in SQL.
 	CaseJSON json.RawMessage
 	CaseText string
 	Counted  bool
@@ -753,10 +753,10 @@ type BaselineWindow struct {
 	Partial                  bool
 	// Reason says why the window is impaired: BaselineVerifyFailed or
 	// BaselineTooManyBreaks when it opened fewer cases than it holds
-	// breaks, or BaselineTooManyRows when Watchman counted it in SQL. It
+	// breaks, or BaselineTooManyRows when the detector counted it in SQL. It
 	// is empty for a checked window.
 	Reason string
-	// Counted says that Watchman counted some of the window in SQL.
+	// Counted says that the detector counted some of the window in SQL.
 	Counted  bool
 	Learning []BaselineLearning
 	// Dropped counts the breaks that the window holds beyond the cases
@@ -1104,7 +1104,7 @@ type BaselineFinding struct {
 	Period                 time.Duration
 	Kind                   string
 	Partial                bool
-	// Counted says that Watchman counted the window in SQL, so CaseJSON
+	// Counted says that the detector counted the window in SQL, so CaseJSON
 	// and CaseText hold counts, not a verified case.
 	Counted    bool
 	Members    int

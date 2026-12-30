@@ -17,7 +17,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/capture"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 var publishNames = Names{App: "Booking API", Vendor: "Acme Analytics"}
@@ -82,9 +82,9 @@ func (c *testCapture) write() string {
 // fixtureViews fills the three operator views from one fixture.
 func fixtureViews(t *testing.T, fx *fixture) (live, caseLive, view []byte) {
 	t.Helper()
-	var l watchman.LiveView
-	var cl watchman.CaseLive
-	var cv watchman.CaseView
+	var l detector.LiveView
+	var cl detector.CaseLive
+	var cv detector.CaseView
 	for _, v := range []any{&l, &cl, &cv} {
 		fx.fill(reflect.ValueOf(v).Elem(), "")
 	}
@@ -186,7 +186,7 @@ func TestPublishWritesOnlyConvertedFiles(t *testing.T) {
 func TestPublishRefusesTheWholeRun(t *testing.T) {
 	fx := newFixture(t, "zq", 1)
 	live, caseLive, view := fixtureViews(t, fx)
-	var bad watchman.CaseLive
+	var bad detector.CaseLive
 	if err := json.Unmarshal(caseLive, &bad); err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +352,7 @@ func TestPublishChecksItsInputs(t *testing.T) {
 func TestPublishStripsAnEarlierCase(t *testing.T) {
 	fx := newFixture(t, "zq", 1)
 	live, caseLive, view := fixtureViews(t, fx)
-	var earlier watchman.LiveView
+	var earlier detector.LiveView
 	if err := json.Unmarshal(live, &earlier); err != nil {
 		t.Fatal(err)
 	}
@@ -422,7 +422,7 @@ func TestPublishNeedsTheApprovedCase(t *testing.T) {
 		}
 	}
 
-	var other watchman.LiveView
+	var other detector.LiveView
 	if err := json.Unmarshal(live, &other); err != nil {
 		t.Fatal(err)
 	}
@@ -486,13 +486,13 @@ func TestPublishRefusesAnEndWithoutOneFinalState(t *testing.T) {
 		}
 		return out
 	}
-	var fr watchman.CaseLive
+	var fr detector.CaseLive
 	reportedFrame := edit(caseLive, &fr, func() { fr.State = "reported" })
-	var lv watchman.LiveView
+	var lv detector.LiveView
 	reportedLive := edit(live, &lv, func() { lv.Case.State = "reported" })
-	var lf watchman.LiveView
+	var lf detector.LiveView
 	failedPage := edit(live, &lf, func() { lf.Case.Page.State = "failed" })
-	var nc watchman.LiveView
+	var nc detector.LiveView
 	noCase := edit(live, &nc, func() { nc.Case = nil })
 
 	for _, tt := range []struct {
@@ -594,8 +594,8 @@ func TestPublishRefusesAnEndWithoutOneFinalState(t *testing.T) {
 func TestPublishKeepsEarlierWindowsOut(t *testing.T) {
 	live, caseLive, view := fixtureViews(t, newFixture(t, "zq", 1))
 	hour := fixtureTime.Add(-time.Hour)
-	var before, trimmed watchman.LiveView
-	for _, v := range []*watchman.LiveView{&before, &trimmed} {
+	var before, trimmed detector.LiveView
+	for _, v := range []*detector.LiveView{&before, &trimmed} {
 		if err := json.Unmarshal(live, v); err != nil {
 			t.Fatal(err)
 		}
@@ -708,4 +708,55 @@ func TestPublishStaysInItsBudget(t *testing.T) {
 			t.Errorf("a read past the budget = %v", err)
 		}
 	})
+}
+
+// A capture of the second format holds the keys that the views had when
+// the detector was named Watchman. Publish reads it as it reads the same
+// answers with today's keys. A capture of today's format with an old key
+// is refused, because only an older format can hold one.
+func TestPublishReadsTheKeysOfAnOlderCapture(t *testing.T) {
+	fx := newFixture(t, "zq", 1)
+	live, caseLive, view := fixtureViews(t, fx)
+	old := strings.NewReplacer(`"detector":`, `"watchman":`, `"detector_unknowns":`, `"watchman_unknowns":`,
+		`"detector_words":`, `"watchman_words":`)
+	oldLive, oldCaseLive, oldView := []byte(old.Replace(string(live))), []byte(old.Replace(string(caseLive))), []byte(old.Replace(string(view)))
+	all := slices.Concat(oldLive, oldCaseLive, oldView)
+	for _, k := range []string{`"watchman":`, `"watchman_unknowns":`, `"watchman_words":`} {
+		if !bytes.Contains(all, []byte(k)) {
+			t.Fatalf("no fixture view holds a %s key, so the test proves nothing for it", k)
+		}
+	}
+	publish := func(format string, live, caseLive, view []byte) (string, error) {
+		c := newTestCapture(t, format)
+		c.save("frames", "/live.json", 200, live, "")
+		c.save("frames", "/cases/NW-42/live.json", 200, caseLive, "")
+		c.save("views", "/v1/incidents/NW-42", 200, view, "end")
+		out := filepath.Join(t.TempDir(), "public")
+		_, _, err := Publish(c.write(), out, publishNames, fixtureRoutes, PublishOptions{CaseID: "NW-42"})
+		return out, err
+	}
+
+	today, err := publish(capture.Format, live, caseLive, view)
+	if err != nil {
+		t.Fatal(err)
+	}
+	older, err := publish(capture.FormatV2, oldLive, oldCaseLive, oldView)
+	if err != nil {
+		t.Fatalf("publish of a capture of the second format with its old keys = %v", err)
+	}
+	files := listFiles(t, today)
+	if got := listFiles(t, older); !slices.Equal(got, files) {
+		t.Fatalf("files = %q, want %q", got, files)
+	}
+	for _, f := range files {
+		a, _ := os.ReadFile(filepath.Join(today, f))
+		b, _ := os.ReadFile(filepath.Join(older, f))
+		if !bytes.Equal(a, b) {
+			t.Errorf("%s differs between the older capture and today's", f)
+		}
+	}
+
+	if _, err := publish(capture.Format, live, caseLive, oldView); err == nil || !strings.Contains(err.Error(), "not a case view") {
+		t.Errorf("publish of today's format with an old key = %v", err)
+	}
 }

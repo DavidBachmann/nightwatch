@@ -76,7 +76,7 @@ var verifyClients = []client{
 }
 
 // privateProbes are valid paths that the public site must answer with
-// 404: Watchman's operator routes and sign-in, its own scripts and
+// 404: the detector's operator routes and sign-in, its own scripts and
 // stylesheets, the pages and JSON that a site leaves out, the manifest and
 // directory paths. Verify skips a probe that the manifest lists, such as
 // the case of the replay.

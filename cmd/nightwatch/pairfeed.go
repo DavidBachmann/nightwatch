@@ -33,7 +33,7 @@ flags:
 `
 
 // defaultFeedTokenEnv names the variable that holds the stream's read-only
-// token on the Watchman Machine.
+// token on the detector Machine.
 const defaultFeedTokenEnv = "NIGHTWATCH_FLY_LOGS_TOKEN"
 
 type pairFeedFlags struct {
@@ -289,10 +289,10 @@ func preparePairing(ctx context.Context, f pairFeedFlags) (feedPairing, error) {
 	return p, nil
 }
 
-// checkMerged runs Watchman's feed checks on the feeds that the config will
-// hold after the write, so pairing never writes an entry that Watchman
+// checkMerged runs the detector's feed checks on the feeds that the config will
+// hold after the write, so pairing never writes an entry that the detector
 // refuses. Secrets and mapping files stay out of the check: they live on
-// the Watchman Machine.
+// the detector Machine.
 func (p *feedPairing) checkMerged() error {
 	feeds := []config.Feed{p.entry}
 	if p.configPath != "" {

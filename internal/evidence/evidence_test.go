@@ -246,17 +246,17 @@ func TestEvidenceIDsAreSequentialPerCase(t *testing.T) {
 
 	other := demoSignal(demoMinute.Add(2 * time.Minute))
 	other.CredentialRef = "cred-99"
-	if status, _ := h.do("POST", "/v1/cases/NW-42/signals", testWatchmanToken, other); status != http.StatusUnprocessableEntity {
+	if status, _ := h.do("POST", "/v1/cases/NW-42/signals", testDetectorToken, other); status != http.StatusUnprocessableEntity {
 		t.Errorf("unconfigured credential = %d, want 422", status)
 	}
 	other = demoSignal(demoMinute.Add(2 * time.Minute))
 	other.IntegrationRef = "billing-sync"
-	if status, body := h.do("POST", "/v1/cases/NW-42/signals", testWatchmanToken, other); status != http.StatusConflict || !strings.Contains(string(body), codeCaseConflict) {
+	if status, body := h.do("POST", "/v1/cases/NW-42/signals", testDetectorToken, other); status != http.StatusConflict || !strings.Contains(string(body), codeCaseConflict) {
 		t.Errorf("signal for another integration = %d %s, want 409 case_conflict", status, body)
 	}
 	changed := demoSignal(demoMinute)
 	changed.ObservedRequests = 900
-	if status, body := h.do("POST", "/v1/cases/NW-42/signals", testWatchmanToken, changed); status != http.StatusConflict || !strings.Contains(string(body), codeSignalConflict) {
+	if status, body := h.do("POST", "/v1/cases/NW-42/signals", testDetectorToken, changed); status != http.StatusConflict || !strings.Contains(string(body), codeSignalConflict) {
 		t.Errorf("changed repeat signal = %d %s, want 409 signal_conflict", status, body)
 	}
 }
@@ -300,8 +300,8 @@ func TestToolOutsideGrantIsDenied(t *testing.T) {
 	if res := h.tool(expired, "NW-42", "compare_activity", windowArgs(minuteWindow(demoMinute))); res.HTTPStatus != http.StatusForbidden || res.ErrorCode != "grant_expired" {
 		t.Errorf("expired grant = %d %s", res.HTTPStatus, res.Raw)
 	}
-	if res := h.tool(testWatchmanToken, "NW-42", "compare_activity", windowArgs(minuteWindow(demoMinute))); res.HTTPStatus != http.StatusForbidden || res.ErrorCode != "grant_invalid" {
-		t.Errorf("Watchman token as grant = %d %s", res.HTTPStatus, res.Raw)
+	if res := h.tool(testDetectorToken, "NW-42", "compare_activity", windowArgs(minuteWindow(demoMinute))); res.HTTPStatus != http.StatusForbidden || res.ErrorCode != "grant_invalid" {
+		t.Errorf("the detector token as grant = %d %s", res.HTTPStatus, res.Raw)
 	}
 }
 
@@ -325,7 +325,7 @@ func TestWindowIsClampedToGrant(t *testing.T) {
 		t.Errorf("gaps = %+v, want window_clamped", res.Gaps)
 	}
 
-	status, body := h.do("GET", "/v1/cases/NW-42/evidence/"+res.EvidenceID, testWatchmanToken, nil)
+	status, body := h.do("GET", "/v1/cases/NW-42/evidence/"+res.EvidenceID, testDetectorToken, nil)
 	if status != http.StatusOK {
 		t.Fatalf("operator read = %d %s", status, body)
 	}
@@ -360,8 +360,8 @@ func TestGrantCannotReadOperatorRoutes(t *testing.T) {
 		if status, _ := h.do("GET", path, testReceiptToken, nil); status != http.StatusForbidden {
 			t.Errorf("GET %s with a receipt token = %d, want 403", path, status)
 		}
-		if status, _ := h.do("GET", path, testWatchmanToken, nil); status != http.StatusOK {
-			t.Errorf("GET %s with the Watchman token = %d, want 200", path, status)
+		if status, _ := h.do("GET", path, testDetectorToken, nil); status != http.StatusOK {
+			t.Errorf("GET %s with the detector token = %d, want 200", path, status)
 		}
 	}
 	if n := h.countAudit(t, actionOperatorRead, "", ""); n != 1 {
@@ -396,7 +396,7 @@ func TestIngestRejectsBadInput(t *testing.T) {
 	}{
 		{"no token", "", batch(func(map[string]any) {}), http.StatusUnauthorized},
 		{"unknown token", "nope", batch(func(map[string]any) {}), http.StatusUnauthorized},
-		{"wrong caller", testWatchmanToken, batch(func(map[string]any) {}), http.StatusForbidden},
+		{"wrong caller", testDetectorToken, batch(func(map[string]any) {}), http.StatusForbidden},
 		{"unknown field", testReceiptToken, batch(func(r map[string]any) { r["cookie"] = "x" }), http.StatusUnprocessableEntity},
 		{"bad timestamp", testReceiptToken, batch(func(r map[string]any) { r["observed_at"] = "03:41" }), http.StatusUnprocessableEntity},
 		{"future timestamp", testReceiptToken, batch(func(r map[string]any) { r["observed_at"] = now.Add(time.Hour).Format(time.RFC3339) }), http.StatusUnprocessableEntity},
@@ -423,10 +423,10 @@ func TestIngestRejectsBadInput(t *testing.T) {
 
 	badSignal := demoSignal(demoMinute)
 	badSignal.WindowEnd = badSignal.WindowStart
-	if status, _ := h.do("POST", "/v1/cases/NW-42/signals", testWatchmanToken, badSignal); status != http.StatusUnprocessableEntity {
+	if status, _ := h.do("POST", "/v1/cases/NW-42/signals", testDetectorToken, badSignal); status != http.StatusUnprocessableEntity {
 		t.Errorf("inverted signal window = %d, want 422", status)
 	}
-	if status, _ := h.do("POST", "/v1/cases/NW%2042/signals", testWatchmanToken, demoSignal(demoMinute)); status != http.StatusUnprocessableEntity {
+	if status, _ := h.do("POST", "/v1/cases/NW%2042/signals", testDetectorToken, demoSignal(demoMinute)); status != http.StatusUnprocessableEntity {
 		t.Errorf("bad case id = %d, want 422", status)
 	}
 }
@@ -463,10 +463,10 @@ func TestDemoFixturesAndAdvisory(t *testing.T) {
 		"window_start":     attackMinute.Add(-2 * time.Hour), "window_end": attackMinute.Add(time.Hour),
 		"issued_at": attackMinute.Add(-time.Hour), "title": "Token exposure", "body": "Rotate tokens.",
 	}
-	if status, body := h.do("POST", "/v1/advisories", testWatchmanToken, advisory); status != http.StatusOK {
+	if status, body := h.do("POST", "/v1/advisories", testDetectorToken, advisory); status != http.StatusOK {
 		t.Fatalf("post advisory = %d %s", status, body)
 	}
-	if status, body := h.do("POST", "/v1/advisories", testWatchmanToken, advisory); status != http.StatusOK || !strings.Contains(string(body), "replaced") {
+	if status, body := h.do("POST", "/v1/advisories", testDetectorToken, advisory); status != http.StatusOK || !strings.Contains(string(body), "replaced") {
 		t.Errorf("reload advisory = %d %s", status, body)
 	}
 	var adv advisoryStrict
@@ -540,7 +540,7 @@ func TestAuditAndEvidenceAreAppendOnly(t *testing.T) {
 func TestHealth(t *testing.T) {
 	h := newHarness(t)
 	h.clock.Set(demoMinute.Add(5 * time.Minute))
-	if status, body := h.do("GET", "/v1/health", testWatchmanToken, nil); status != http.StatusOK ||
+	if status, body := h.do("GET", "/v1/health", testDetectorToken, nil); status != http.StatusOK ||
 		string(body) != `{"status":"ok","latest_receipt_at":null,"coverage_through":null}` {
 		t.Errorf("empty health = %d %s", status, body)
 	}
@@ -554,7 +554,7 @@ func TestHealth(t *testing.T) {
 	if status, _ := h.do("GET", "/v1/health", "", nil); status != http.StatusUnauthorized {
 		t.Errorf("detail health without a token = %d, want 401", status)
 	}
-	_, body := h.do("GET", "/v1/health", testWatchmanToken, nil)
+	_, body := h.do("GET", "/v1/health", testDetectorToken, nil)
 	want := fmt.Sprintf(`{"status":"ok","latest_receipt_at":%q,"coverage_through":%q}`,
 		demoMinute.Add(time.Second).Format(time.RFC3339), demoMinute.Add(time.Minute).Format(time.RFC3339))
 	if string(body) != want {

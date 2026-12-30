@@ -169,7 +169,7 @@ type providerResponse struct {
 // post sends one request through the gateway. It never sets an auth header:
 // the gateway adds the credential. The call runs on its own deadline and
 // ignores the cancellation of ctx, so a page that reaches the provider
-// records its result even when Watchman hangs up.
+// records its result even when the detector hangs up.
 func (s *service) post(ctx context.Context, url, contentType string, body []byte, header http.Header) (providerResponse, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.providerTimeout)
 	defer cancel()

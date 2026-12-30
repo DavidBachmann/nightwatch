@@ -4,7 +4,7 @@
 //
 // The analytics API serves a fixed synthetic dataset. For every records
 // request it queues one response receipt for the evidence service and,
-// when its config names Watchman, one access event. The queues never block
+// when its config names the detector, one access event. The queues never block
 // a request: when a queue is full, the item is dropped and counted. It also
 // takes synthetic bookings from any configured credential. With a booking
 // token, the sync job books once a minute as a second client with its own
@@ -32,7 +32,7 @@
 // minute with a wrong password, and reads the account after each sign-in.
 //
 // An optional admin port revokes one credential, invalidates one session or
-// resets one account in memory, but only on an action that Watchman signed
+// resets one account in memory, but only on an action that the detector signed
 // for this app (package actionsig), and only once per approval ID. It
 // serves a revoke of a configured credential, an invalidation of a session
 // that it still knows, a reset of a configured account, and a state read,

@@ -51,7 +51,7 @@ func (r *run) buildSteps() []*step {
 		steps = append(steps, r.appStep(r.n.app(role)))
 	}
 	steps = append(steps,
-		r.volumeStep(r.n.watchman(), "watchman_data"),
+		r.volumeStep(r.n.detector(), "detector_data"),
 		r.volumeStep(r.n.evidence(), "evidence_data"),
 		r.secretsStep())
 	for _, sp := range r.n.sprites() {
@@ -65,10 +65,10 @@ func (r *run) buildSteps() []*step {
 	}
 	steps = append(steps, r.spritesTokenStep(), r.connectionStep(), r.configsStep())
 	// The evidence service updates first: it accepts what an older
-	// investigator or Watchman sends, and an older evidence service refuses
+	// investigator or the detector sends, and an older evidence service refuses
 	// the origin that a new investigator sends with each tool call. The
-	// Sprites update next: a new Watchman can expect fields from the
-	// notifier, and an old Watchman ignores what a new notifier adds.
+	// Sprites update next: a new detector can expect fields from the
+	// notifier, and an old detector ignores what a new notifier adds.
 	roles := deployRoles(r.demo)
 	steps = append(steps, r.deployStep(roles[0]))
 	for _, sp := range r.n.sprites() {
@@ -253,14 +253,14 @@ func (r *run) checkSecrets(ctx context.Context) (Status, string) {
 	}
 	r.wake = k
 	var changes []string
-	hasOperator := slices.Contains(r.secretNames[r.n.watchman()], envOperatorToken)
+	hasOperator := slices.Contains(r.secretNames[r.n.detector()], envOperatorToken)
 	switch {
 	case !hasOperator && token != "":
-		changes = append(changes, fmt.Sprintf("add %s to %s from %s", envOperatorToken, r.n.watchman(), r.tokenPath))
+		changes = append(changes, fmt.Sprintf("add %s to %s from %s", envOperatorToken, r.n.detector(), r.tokenPath))
 	case !hasOperator:
-		changes = append(changes, fmt.Sprintf("add a new %s to %s and keep it in %s", envOperatorToken, r.n.watchman(), r.tokenPath))
+		changes = append(changes, fmt.Sprintf("add a new %s to %s and keep it in %s", envOperatorToken, r.n.detector(), r.tokenPath))
 	case token == "":
-		changes = append(changes, fmt.Sprintf("%s is gone, so a new %s replaces the one on %s", r.tokenPath, envOperatorToken, r.n.watchman()))
+		changes = append(changes, fmt.Sprintf("%s is gone, so a new %s replaces the one on %s", r.tokenPath, envOperatorToken, r.n.detector()))
 	}
 	r.secrets = secretsPlan{operator: len(changes) > 0}
 	if change := r.checkBookingToken(); change != "" {
@@ -357,27 +357,27 @@ func (r *run) secretList() string {
 }
 
 func (r *run) applySecrets(ctx context.Context) error {
-	watchman := r.n.watchman()
+	detector := r.n.detector()
 	token, err := readOperatorToken(r.tokenPath)
 	if err != nil {
 		return err
 	}
 	if r.secrets.operator {
 		if token == "" {
-			token = r.fresh.value(watchman, envOperatorToken)
+			token = r.fresh.value(detector, envOperatorToken)
 			if err := writePrivate(r.tokenPath, []byte(token+"\n")); err != nil {
 				return fmt.Errorf("write the operator token: %w", err)
 			}
 			r.say("wrote a new operator token to %s (mode 0600)", r.tokenPath)
 		}
-		delete(r.state.Deployed, watchman)
+		delete(r.state.Deployed, detector)
 		if err := r.saveState(); err != nil {
 			return err
 		}
-		if err := r.deps.Fly.ImportSecrets(ctx, watchman, []byte(envOperatorToken+"="+token+"\n")); err != nil {
+		if err := r.deps.Fly.ImportSecrets(ctx, detector, []byte(envOperatorToken+"="+token+"\n")); err != nil {
 			return err
 		}
-		r.say("staged %s for %s", envOperatorToken, watchman)
+		r.say("staged %s for %s", envOperatorToken, detector)
 	}
 	if r.secrets.booking {
 		if err := r.stageBookingToken(ctx); err != nil {
@@ -404,7 +404,7 @@ func (r *run) applySecrets(ctx context.Context) error {
 		return fmt.Errorf("write the public wake key: %w", err)
 	}
 	if token == "" || r.opts.RotateKeys {
-		token = r.fresh.value(watchman, envOperatorToken)
+		token = r.fresh.value(detector, envOperatorToken)
 		// The file comes first: if staging fails, the next run reuses it.
 		if err := writePrivate(r.tokenPath, []byte(token+"\n")); err != nil {
 			return fmt.Errorf("write the operator token: %w", err)
@@ -414,11 +414,11 @@ func (r *run) applySecrets(ctx context.Context) error {
 	for _, role := range appRoles(r.demo) {
 		app := r.n.app(role)
 		block := r.fresh.blocks[app]
-		if app == watchman {
+		if app == detector {
 			block = r.fresh.withValue(app, envOperatorToken, token)
 		}
 		err := r.deps.Fly.ImportSecrets(ctx, app, block)
-		if app == watchman {
+		if app == detector {
 			clear(block)
 		}
 		if err != nil {
@@ -569,7 +569,7 @@ func missingLabels(have, want []string) []string {
 	return out
 }
 
-// tokenSprites names the Sprites that Watchman's Sprites token must cover.
+// tokenSprites names the Sprites that the detector's Sprites token must cover.
 func (r *run) tokenSprites() []string {
 	var out []string
 	for _, sp := range r.n.sprites() {
@@ -579,14 +579,14 @@ func (r *run) tokenSprites() []string {
 }
 
 func (r *run) spritesTokenStep() *step {
-	watchman := r.n.watchman()
+	detector := r.n.detector()
 	return &step{
-		name: "Sprites token for " + watchman,
+		name: "Sprites token for " + detector,
 		check: func(context.Context) (Status, string) {
 			names := r.tokenSprites()
 			detail := fmt.Sprintf("actions [%s] on %s, service port %d only, valid one year; stored as the %s secret %s",
-				strings.Join(r.actions, ", "), strings.Join(names, " and "), servicePort, watchman, envSpritesToken)
-			has := slices.Contains(r.secretNames[watchman], envSpritesToken)
+				strings.Join(r.actions, ", "), strings.Join(names, " and "), servicePort, detector, envSpritesToken)
+			has := slices.Contains(r.secretNames[detector], envSpritesToken)
 			switch {
 			case has && r.opts.RotateSpritesToken:
 				return Change, "mint a new token (-rotate-sprites-token): " + detail
@@ -605,7 +605,7 @@ func (r *run) spritesTokenStep() *step {
 				sprites[name] = r.actions
 			}
 			tok, err := r.sprites.CreateToken(ctx, TokenRequest{
-				Description: watchman,
+				Description: detector,
 				TTL:         tokenTTL,
 				Sprites:     sprites,
 				Services:    map[string][]int{"http": {servicePort}},
@@ -613,16 +613,16 @@ func (r *run) spritesTokenStep() *step {
 			if err != nil {
 				return err
 			}
-			delete(r.state.Deployed, watchman)
+			delete(r.state.Deployed, detector)
 			if err := r.saveState(); err != nil {
 				return err
 			}
-			if err := r.deps.Fly.ImportSecrets(ctx, watchman, []byte(envSpritesToken+"="+tok.Value+"\n")); err != nil {
+			if err := r.deps.Fly.ImportSecrets(ctx, detector, []byte(envSpritesToken+"="+tok.Value+"\n")); err != nil {
 				return fmt.Errorf("%w; the Sprites token %s exists but is not stored, so revoke it in the Sprites dashboard", err, tok.ID)
 			}
-			r.say("stored the Sprites token %s, valid until %s, as the %s secret %s", printable(tok.ID, false), printable(tok.ExpiresAt, false), watchman, envSpritesToken)
-			if r.statusOf("Sprites token for "+watchman) == Change {
-				r.say("revoke the old %s token in the Sprites dashboard", watchman)
+			r.say("stored the Sprites token %s, valid until %s, as the %s secret %s", printable(tok.ID, false), printable(tok.ExpiresAt, false), detector, envSpritesToken)
+			if r.statusOf("Sprites token for "+detector) == Change {
+				r.say("revoke the old %s token in the Sprites dashboard", detector)
 			}
 			r.state.TokenSprites = r.tokenSprites()
 			return r.saveState()
@@ -653,7 +653,7 @@ func (r *run) configsStep() *step {
 				case string(disk) != string(rendered[c.role]):
 					changed = append(changed, c.role+".json")
 				}
-				if c.role == "watchman" && r.demo {
+				if c.role == "detector" && r.demo {
 					note = demoFeedNote(disk, rendered[c.role], r.n.app("demo"))
 				}
 			}

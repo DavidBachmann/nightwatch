@@ -5,8 +5,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The scenarios of the handover experiment. Each changes one fact of the
@@ -29,7 +29,7 @@ const (
 	// the handover 20 minutes before the signal, which arrives late.
 	CheckpointFirst Scenario = "v6-checkpoint-first"
 	// HandoverOnAClock: V6's records, but the handover reaches the evidence
-	// service a fixed time after the access event reaches Watchman,
+	// service a fixed time after the access event reaches the detector,
 	// whatever any investigator does.
 	HandoverOnAClock Scenario = "c1-handover-on-a-clock"
 	// HandoverWithheld: V6's records, but the handover never arrives.
@@ -41,7 +41,7 @@ const (
 // read comes at second 15. A checkpoint with now set covers the time up to
 // its sending instead. A late record reaches the evidence service only
 // after the first ownership_history answer with partial coverage, a timed
-// record the release delay after Watchman accepted the access event, and a
+// record the release delay after the detector accepted the access event, and a
 // withheld record never.
 type change struct {
 	handover bool
@@ -91,7 +91,7 @@ type accessVariant struct {
 	jobRegion string
 	hour      []hourWork
 	// evidenceRegions is the credential's baseline on the evidence service.
-	// Nil means the home region. Watchman's baseline is always the home
+	// Nil means the home region. The detector's baseline is always the home
 	// region, so its region rule opens every case.
 	evidenceRegions []string
 	// history connects the change source, which signs changes.
@@ -251,9 +251,9 @@ func approvedInterval(minute time.Time) (time.Time, time.Time) {
 // instead of ruling out a handover, and the latest one decided the focus
 // even when it stayed partial; or the first refused row of a tool, which shows
 // that the evidence is not available. Every other row is wasted.
-func callUse(v watchman.CaseView, minute time.Time) (wasted, repeated int) {
+func callUse(v detector.CaseView, minute time.Time) (wasted, repeated int) {
 	start, end := approvedInterval(minute)
-	holds := func(e watchman.EvidenceView) bool {
+	holds := func(e detector.EvidenceView) bool {
 		var o struct {
 			Window struct {
 				Start time.Time `json:"start"`

@@ -65,7 +65,7 @@ func generate(t *testing.T) keysOutput {
 
 func TestGenerateKeys(t *testing.T) {
 	k := generate(t)
-	wantApps := []string{"nightwatch-watchman", "nightwatch-evidence", "nightwatch-demo", "nightwatch-demo-sync", "nightwatch-demo-crawl"}
+	wantApps := []string{"nightwatch-detector", "nightwatch-evidence", "nightwatch-demo", "nightwatch-demo-sync", "nightwatch-demo-crawl"}
 	for _, app := range wantApps {
 		if len(k.apps[app]) == 0 {
 			t.Errorf("no secrets for %s", app)
@@ -95,8 +95,8 @@ func TestGenerateKeys(t *testing.T) {
 
 	for name, app := range map[string]string{
 		envSchedulerPrivateKey: "nightwatch-demo-sync",
-		envWakeSigningKey:      "nightwatch-watchman",
-		envOperatorToken:       "nightwatch-watchman",
+		envWakeSigningKey:      "nightwatch-detector",
+		envOperatorToken:       "nightwatch-detector",
 	} {
 		if !slices.Equal(owners[name], []string{app}) {
 			t.Errorf("%s goes to %v, want only %s", name, owners[name], app)
@@ -135,7 +135,7 @@ func TestGenerateKeys(t *testing.T) {
 	if k.config["wake_signing.public_key"] != wakePub {
 		t.Errorf("wake public key %q does not match the private key", k.config["wake_signing.public_key"])
 	}
-	if !strings.HasPrefix(k.config["wake_signing.key_id"], "watchman-") {
+	if !strings.HasPrefix(k.config["wake_signing.key_id"], "detector-") {
 		t.Errorf("wake key ID = %q", k.config["wake_signing.key_id"])
 	}
 
@@ -143,7 +143,7 @@ func TestGenerateKeys(t *testing.T) {
 	if err != nil || len(grant) != 32 {
 		t.Errorf("grant key is not base64 of 32 bytes: %v", err)
 	}
-	for _, name := range []string{envAccessAuditToken, envEvidenceDemoAppToken, envEvidenceSchedulerToken, envEvidenceWatchmanToken, envDemoIntegrationToken,
+	for _, name := range []string{envAccessAuditToken, envEvidenceDemoAppToken, envEvidenceSchedulerToken, envEvidenceDetectorToken, envDemoIntegrationToken,
 		envDemoBookingToken, envOperatorToken} {
 		if b, err := base64.RawURLEncoding.DecodeString(byName[name]); err != nil || len(b) != 32 {
 			t.Errorf("%s is not a 256-bit token: %v", name, err)

@@ -76,7 +76,7 @@ func (e *env) seedVendor() {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	id, err := ev.WithToken(watchmanToken).Signal(context.Background(), caseID, e.vendorSignal())
+	id, err := ev.WithToken(detectorToken).Signal(context.Background(), caseID, e.vendorSignal())
 	if err != nil || id != "E1" {
 		e.t.Fatalf("signal = %q, %v", id, err)
 	}
@@ -89,7 +89,7 @@ func (e *env) vendorSignal() client.Signal {
 }
 
 // vendorJob is an Expert job whose grant reaches 60 minutes back and allows
-// compare_response_shape, as Watchman's grant does.
+// compare_response_shape, as the detector's grant does.
 func (e *env) vendorJob(jobID string) Job {
 	e.t.Helper()
 	job := e.job(jobID, RoleExpert)
@@ -245,7 +245,7 @@ func TestV7RecipeLeavesTheShapeComparisonToTheModel(t *testing.T) {
 func TestParseConfigAcceptsV7(t *testing.T) {
 	cfg, err := parseConfig([]byte(`{
 		"evidence_base_url": "http://nightwatch-evidence.internal:8080",
-		"wake_signing": {"key_id": "watchman-1", "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="},
+		"wake_signing": {"key_id": "detector-1", "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="},
 		"model": {"expert_model": "e", "guard_model": "g",
 			"prices": {"e": {"input_per_mtok": 4, "output_per_mtok": 20}, "g": {"input_per_mtok": 0.1, "output_per_mtok": 0.5}}},
 		"activity_prompt": "expert.v7"

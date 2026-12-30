@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/capture"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
 
 // paceTimeline publishes and renders a run with a live frame and a case
@@ -19,16 +19,16 @@ import (
 func paceTimeline(t *testing.T, refused [3]int64) Timeline {
 	t.Helper()
 	live, caseLive, view := fixtureViews(t, newFixture(t, "zq", 1))
-	steps := func(at time.Time) []watchman.ContainmentStep {
-		return []watchman.ContainmentStep{{Name: "approved", State: "done", At: &at}, {Name: "accepted", State: "done", At: &at},
+	steps := func(at time.Time) []detector.ContainmentStep {
+		return []detector.ContainmentStep{{Name: "approved", State: "done", At: &at}, {Name: "accepted", State: "done", At: &at},
 			{Name: "check", State: "done", At: &at}, {Name: "others", State: "done"}}
 	}
 	c := newTestCapture(t, capture.Format)
 	c.save("views", "/v1/incidents/NW-42", 200, view, "case")
 	for i, others := range []int64{1, 5, 9} {
 		at := fixtureTime.Add(time.Duration(i) * 20 * time.Second)
-		var l watchman.LiveView
-		var cl watchman.CaseLive
+		var l detector.LiveView
+		var cl detector.CaseLive
 		if err := json.Unmarshal(live, &l); err != nil {
 			t.Fatal(err)
 		}
@@ -36,7 +36,7 @@ func paceTimeline(t *testing.T, refused [3]int64) Timeline {
 			t.Fatal(err)
 		}
 		l.UpdatedAt, cl.UpdatedAt, l.Case.Investigator.EvidenceAt = at, at, &at
-		for _, k := range []*watchman.ContainmentView{l.Case.Containment, cl.Containment} {
+		for _, k := range []*detector.ContainmentView{l.Case.Containment, cl.Containment} {
 			k.Effect.OthersOK, k.Effect.Refused, k.Steps = others, refused[i], steps(fixtureTime)
 		}
 		lb, _ := json.Marshal(l)

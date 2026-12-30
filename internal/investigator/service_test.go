@@ -95,7 +95,7 @@ func TestRepeatedJobIDReturnsStoredResult(t *testing.T) {
 	job := e.job("job-repeat", RoleExpert)
 
 	first, firstRaw := e.run(job)
-	// Watchman signs each retry afresh and may mint a new grant.
+	// The detector signs each retry afresh and may mint a new grant.
 	job.Grant = e.grant("job-repeat-retry", allTools)
 	second, secondRaw := e.run(job)
 

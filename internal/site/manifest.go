@@ -50,7 +50,7 @@ var contentTypes = map[string]string{
 // compressible lists the types that the server also keeps as gzip.
 var compressible = map[string]bool{"html": true, "css": true, "js": true, "json": true, "svg": true, "txt": true}
 
-// reservedPaths are Watchman's private routes, the server's own health
+// reservedPaths are the detector's private routes, the server's own health
 // path and the manifest. A public site never serves them, so Verify can
 // expect 404 there.
 var reservedPaths = []string{healthPath, "/sign-in", "/sign-out", "/v1", "/" + ManifestName}

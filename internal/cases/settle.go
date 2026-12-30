@@ -20,11 +20,11 @@ type settled struct{ held, dropped bool }
 // triage hold, if there is one. A drop ends the page: it never goes out. A
 // drop also needs the incident to keep the version that the check saw;
 // otherwise settleHeldPage returns ErrCaseChanged. A baseline case with a
-// window that Watchman counted in SQL is never dropped: its page is
+// window that the detector counted in SQL is never dropped: its page is
 // released with TriageCounted instead. A release lets the page
 // go out at once. When symptom is not empty, the released page carries it
 // after the fixed sentence of the signal, so one email says what happened
-// and what Watchman found. A held page has never had an attempt, so the new
+// and what the detector found. A held page has never had an attempt, so the new
 // text reaches the notifier under the page's own key for the first time.
 func (s *Store) settleHeldPage(ctx context.Context, tx *sql.Tx, incidentID int64, signal detect.Signal, d PageDecision,
 	symptom string, now time.Time) (settled, error) {
@@ -164,7 +164,7 @@ func resolveExplained(ctx context.Context, tx *sql.Tx, incidentID int64, reason 
 	text += " (evidence " + strings.Join(evidence, ", ") + "). No page went out."
 	if _, err := tx.ExecContext(ctx, `UPDATE incidents SET state = 'resolved', resolved_at = ?, resolved_by = ?, resolution = ?,
 		version = version + 1, updated_at = ? WHERE id = ? AND state <> 'resolved'`,
-		formatTime(now), actorWatchman, text, formatTime(now), incidentID); err != nil {
+		formatTime(now), actorDetector, text, formatTime(now), incidentID); err != nil {
 		return fmt.Errorf("resolve %s: %w", CaseID(incidentID), err)
 	}
 	return appendAudit(ctx, tx, now, AuditIncidentResolved, CaseID(incidentID), text)

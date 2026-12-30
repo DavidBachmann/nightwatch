@@ -16,7 +16,7 @@ import (
 const linkLinked = "linked"
 
 // Time limits of the link rule. Times only refuse a link; they never make
-// one. Watchman applies the same limits.
+// one. The detector applies the same limits.
 const (
 	// maxGatewayTimeGap is how far the gateway's time of a request may be
 	// from the time in its response receipt.
@@ -295,7 +295,7 @@ func decideLink(ctx context.Context, tx *sql.Tx, scope linkScope, credentialRef,
 	return nil
 }
 
-// linkStatus is the link rule. Watchman applies the same rule to the
+// linkStatus is the link rule. The detector applies the same rule to the
 // operator projection, so a change here needs the same change there.
 func linkStatus(l *requestLinkOperator, credentialRef, operation string) string {
 	switch {

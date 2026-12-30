@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Watchman's request check: before Watchman drops a page, it sends the
+// The detector's request check: before the detector drops a page, it sends the
 // request refs of the case's reads, as its own events list them, and the
 // service tells how many of exactly those requests have a response receipt
 // and a signed job receipt. A count over the window could let a missing
@@ -21,7 +21,7 @@ const (
 	checkTool          = "match_requests"
 	actionRequestCheck = "request_check"
 	// maxCheckRefs bounds one check. A larger case cannot be checked, and
-	// Watchman then pages.
+	// the detector then pages.
 	maxCheckRefs = 20000
 	// maxCheckWindow bounds the window of one check.
 	maxCheckWindow   = time.Hour
@@ -73,7 +73,7 @@ func (c requestCheckJSON) validate() error {
 }
 
 // handleRequestCheck answers POST /v1/cases/{case_id}/request-check for
-// Watchman. It stores the answer as an evidence row of kind check, so the
+// the detector. It stores the answer as an evidence row of kind check, so the
 // case keeps it, and the strict projection of that row holds counts only.
 func (s *service) handleRequestCheck(w http.ResponseWriter, r *http.Request, caller string) {
 	now := s.clock.Now()
@@ -166,7 +166,7 @@ func (s *service) handleRequestCheck(w http.ResponseWriter, r *http.Request, cal
 
 // answerNotConnected answers a request check when the config has no
 // scheduler. The answer is definite: status missing with the code
-// job_source_not_connected, coverage none and empty data. Watchman can tell
+// job_source_not_connected, coverage none and empty data. The detector can tell
 // it from no answer, and it can only make a page go out sooner, never drop
 // one. The case keeps the answer as an evidence row of kind check.
 func (s *service) answerNotConnected(w http.ResponseWriter, r *http.Request, caller, caseID string, win window, now time.Time) {

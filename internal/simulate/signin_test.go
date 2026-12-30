@@ -128,14 +128,14 @@ func TestSignInVariants(t *testing.T) {
 	}
 	for i, r := range sc.Runs {
 		checkSignInRow(t, r, signInPreregistered[i])
-		if r.Verification != "verified" || len(r.WatchmanProblems) != 0 || len(r.RejectedDrafts) != 0 || r.FallbackReason != "" {
+		if r.Verification != "verified" || len(r.DetectorProblems) != 0 || len(r.RejectedDrafts) != 0 || r.FallbackReason != "" {
 			t.Errorf("%s %s: verification %s, problems %v, drafts %v, fallback %q", r.Variant, r.Investigator, r.Verification,
-				r.WatchmanProblems, r.RejectedDrafts, r.FallbackReason)
+				r.DetectorProblems, r.RejectedDrafts, r.FallbackReason)
 		}
 		if r.FirstChange != nil || r.CostUSD != 0 || r.AnswerSeconds <= 0 {
 			t.Errorf("%s %s: first change %+v, cost %v, answer %v s", r.Variant, r.Investigator, r.FirstChange, r.CostUSD, r.AnswerSeconds)
 		}
-		// The scorecard keeps what the investigator decided, and Watchman's
+		// The scorecard keeps what the investigator decided, and the detector's
 		// report shows that judgment with its own counts.
 		if j := r.Judgment; j == nil || j.ReviewSession != r.ReviewSession || string(j.Assessment) != r.Assessment ||
 			j.Summary != r.Summary || len(j.Followed) != strings.Count(callShape(r), "#") {
@@ -145,21 +145,21 @@ func TestSignInVariants(t *testing.T) {
 			t.Errorf("%s %s: summary %q lacks %q", r.Variant, r.Investigator, r.Summary, want)
 		}
 		// Without session records, the source sends no delivery mark, and
-		// Watchman counts 16 sign-ins without a session.
+		// the detector counts 16 sign-ins without a session.
 		coverage, unknowns := "complete", "[]"
 		if r.Variant == "V4" {
 			coverage, unknowns = "none", "[sessions_fewer_than_sign_ins]"
 		}
-		if r.SessionCoverage != coverage || fmt.Sprint(r.WatchmanUnknowns) != unknowns {
-			t.Errorf("%s %s: coverage %q, Watchman unknowns %v; want %s, %s", r.Variant, r.Investigator, r.SessionCoverage,
-				r.WatchmanUnknowns, coverage, unknowns)
+		if r.SessionCoverage != coverage || fmt.Sprint(r.DetectorUnknowns) != unknowns {
+			t.Errorf("%s %s: coverage %q, detector unknowns %v; want %s, %s", r.Variant, r.Investigator, r.SessionCoverage,
+				r.DetectorUnknowns, coverage, unknowns)
 		}
 		initiator := "model"
 		if r.Investigator == investigatorRule {
 			initiator = "fallback"
 		}
 		for i, c := range r.Calls {
-			// E1 is the signal that Watchman registered.
+			// E1 is the signal that the detector registered.
 			if c.EvidenceID != "E"+strconv.Itoa(i+2) || c.Initiator != initiator || c.Status != "ok" {
 				t.Errorf("%s %s call %d = %+v", r.Variant, r.Investigator, i, c)
 			}

@@ -247,7 +247,7 @@ func TestUpgradeHoldsWatchEnabledWithoutVersion(t *testing.T) {
 	if _, err := tryEnable(s, 1, "jon", minute); !errors.Is(err, ErrNoTestPage) || !strings.Contains(err.Error(), "test page 1") {
 		t.Errorf("enable with the old test page: %v", err)
 	}
-	// Watchman starts: the review starts the time without paging and queues
+	// The detector starts: the review starts the time without paging and queues
 	// the notice.
 	if r, err := s.ReviewHolds(ctx, minute); err != nil || r.Notice == nil {
 		t.Fatalf("ReviewHolds() = %+v, %v; want a notice", r, err)

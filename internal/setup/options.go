@@ -15,7 +15,7 @@ const (
 	// DefaultFrom is Resend's shared test sender. It delivers only to the
 	// address of the operator's own Resend account.
 	DefaultFrom = "Nightwatch <onboarding@resend.dev>"
-	// DefaultTokenActions is the only action Watchman's Sprites token needs
+	// DefaultTokenActions is the only action the detector's Sprites token needs
 	// when a request alone wakes a cold Sprite.
 	DefaultTokenActions = "proxy"
 )
@@ -34,7 +34,7 @@ const (
 	region = "iad"
 	// caseLinkBase is the operator view behind fly proxy 18081:8081, so a
 	// case link carries no credential and opens only for someone who can
-	// reach the Watchman app. The local port is not 8081, because React
+	// reach the detector app. The local port is not 8081, because React
 	// Native's Metro dev server uses 8081 by default.
 	caseLinkBase      = "http://localhost:18081/cases"
 	localOperatorPort = 18081
@@ -44,7 +44,7 @@ const (
 	// network reaches.
 	adminPort     = 8081
 	spriteHome    = "/home/sprite/nightwatch"
-	watchmanBin   = "/usr/local/bin/nightwatch"
+	detectorBin   = "/usr/local/bin/nightwatch"
 	volumeSizeGB  = 1
 	tokenTTL      = 365 * 24 * 60 * 60
 	maxPrefixSize = 40
@@ -87,7 +87,7 @@ type Options struct {
 	// Reinstall installs the current release on both Sprites again, also
 	// when nothing changed.
 	Reinstall bool
-	// TokenActions are the actions of Watchman's Sprites token: proxy, and
+	// TokenActions are the actions of the detector's Sprites token: proxy, and
 	// start if a request alone does not wake a cold Sprite. Empty means the
 	// flag was not given, and a new token gets DefaultTokenActions.
 	TokenActions []string
@@ -215,14 +215,14 @@ type names struct {
 }
 
 func (n names) app(role string) string { return n.prefix + "-" + role }
-func (n names) watchman() string       { return n.app("watchman") }
+func (n names) detector() string       { return n.app("detector") }
 func (n names) evidence() string       { return n.app("evidence") }
 func (n names) evidenceHost() string   { return n.evidence() + ".internal" }
 func (n names) evidenceURL() string {
 	return fmt.Sprintf("http://%s:%d", n.evidenceHost(), servicePort)
 }
-func (n names) watchmanURL() string {
-	return fmt.Sprintf("http://%s.internal:%d", n.watchman(), servicePort)
+func (n names) detectorURL() string {
+	return fmt.Sprintf("http://%s.internal:%d", n.detector(), servicePort)
 }
 
 // demoURL is the demo app's Flycast address. The app has no public address,
@@ -240,22 +240,22 @@ func (n names) adminURL() string {
 // with the demo.
 func appRoles(demo bool) []string {
 	if demo {
-		return []string{"watchman", "evidence", "demo", "demo-sync", "demo-crawl"}
+		return []string{"detector", "evidence", "demo", "demo-sync", "demo-crawl"}
 	}
-	return []string{"watchman", "evidence"}
+	return []string{"detector", "evidence"}
 }
 
 // deployRoles are the apps with a long-running Machine, in deploy order. The
 // crawl app only runs short-lived Machines from the demo app's image. The
 // evidence service comes first, and setup deploys it before it installs the
 // Sprites: it refuses unknown fields, so an old evidence service would
-// refuse the fields that a new Watchman or investigator sends, while a new
+// refuse the fields that a new detector or investigator sends, while a new
 // evidence service accepts old ones.
 func deployRoles(demo bool) []string {
 	if demo {
-		return []string{"evidence", "watchman", "demo", "demo-sync"}
+		return []string{"evidence", "detector", "demo", "demo-sync"}
 	}
-	return []string{"evidence", "watchman"}
+	return []string{"evidence", "detector"}
 }
 
 // spriteRole is one Nightwatch Sprite.

@@ -289,10 +289,10 @@ func TestPublicWakeKey(t *testing.T) {
 		keyID, key string
 		want       Status
 	}{
-		"valid":      {"watchman-1", "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI=", Pass},
+		"valid":      {"detector-1", "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI=", Pass},
 		"bad key ID": {"bad id", "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI=", Fail},
-		"short key":  {"watchman-1", "AAAA", Fail},
-		"not base64": {"watchman-1", "not base64!", Fail},
+		"short key":  {"detector-1", "AAAA", Fail},
+		"not base64": {"detector-1", "not base64!", Fail},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

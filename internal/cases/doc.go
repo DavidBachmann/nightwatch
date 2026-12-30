@@ -1,4 +1,4 @@
-// Package cases owns Watchman's durable records in SQLite: events, windows,
+// Package cases owns the detector's durable records in SQLite: events, windows,
 // observations and their history imports, watches and their evidence,
 // baseline cursors, incidents, jobs, the delivery outbox and the audit log.
 //

@@ -21,7 +21,7 @@ cp "$repo/.dockerignore" "$work/repo/"
 cp "$repo"/fixtures/evidence/*.json "$work/repo/fixtures/evidence/"
 (
 	umask 077
-	for role in watchman evidence demo-app demo-sync investigator notifier; do
+	for role in detector evidence demo-app demo-sync investigator notifier; do
 		echo '{}' >"$work/repo/deploy/generated/$role.json"
 	done
 	echo 'WAKE_KEY_ID=x' >"$work/repo/deploy/generated/wake-key.env"
@@ -39,7 +39,7 @@ docker export "$container" | tar -tvf - >"$work/files"
 docker rm "$container" >/dev/null
 
 status=0
-for f in watchman evidence demo-app demo-sync fixtures/evidence/identities fixtures/evidence/deployments; do
+for f in detector evidence demo-app demo-sync fixtures/evidence/identities fixtures/evidence/deployments; do
 	line=$(grep -E " etc/nightwatch/$f\.json$" "$work/files" || true)
 	if [[ -z $line ]]; then
 		echo "FAIL: /etc/nightwatch/$f.json is missing"

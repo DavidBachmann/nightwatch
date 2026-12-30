@@ -6,8 +6,8 @@ import (
 	"slices"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
 // The evidence behind a sign-in report, so that a visitor can check the
@@ -18,7 +18,7 @@ import (
 
 // startedStrict is what the replay reads of the strict projection of a
 // sessions_started result. testdata/fields.txt classifies its fields
-// beside those of Watchman's views.
+// beside those of the detector's views.
 type startedStrict struct {
 	Filter                      string         `json:"filter"`
 	Sessions                    int            `json:"sessions"`
@@ -45,16 +45,16 @@ var listFilters = []string{"", report.FilterAll, report.FilterNewOperation, repo
 // citedList returns the index of the evidence row that a sign-in report
 // cites as its session list, or -1. A report cites one sessions_started
 // result, and only a row with status ok holds a list.
-func citedList(v *watchman.SignInView, evidence []watchman.EvidenceView) int {
+func citedList(v *detector.SignInView, evidence []detector.EvidenceView) int {
 	if v == nil || len(v.SessionsEvidence) != 1 {
 		return -1
 	}
-	return slices.IndexFunc(evidence, func(e watchman.EvidenceView) bool {
+	return slices.IndexFunc(evidence, func(e detector.EvidenceView) bool {
 		return e.EvidenceID == v.SessionsEvidence[0] && e.Tool == report.ToolSessionsStarted && e.Status == "ok"
 	})
 }
 
-// startOrder returns the indexes of entries in start order. Watchman orders
+// startOrder returns the indexes of entries in start order. The detector orders
 // the session marks of a list the same way.
 func startOrder(entries []startedEntry) []int {
 	order := make([]int, len(entries))
@@ -68,7 +68,7 @@ func startOrder(entries []startedEntry) []int {
 // signIn converts the structured part of a sign-in report and the session
 // list that it cites. The list comes first, so that the publisher names a
 // session that no frame named yet in start order.
-func (c *conv) signIn(f string, v *watchman.SignInView, evidence []watchman.EvidenceView) *SignIn {
+func (c *conv) signIn(f string, v *detector.SignInView, evidence []detector.EvidenceView) *SignIn {
 	if v == nil {
 		return nil
 	}
@@ -156,7 +156,7 @@ func (c *conv) sessionList(f string, raw json.RawMessage) *SessionList {
 
 // nameListed gives the sessions and accounts of the session list that a
 // case view's report cites their replay-local names, in start order.
-func (p *publisher) nameListed(v *watchman.CaseView) {
+func (p *publisher) nameListed(v *detector.CaseView) {
 	i := citedList(v.SignIn, v.Evidence)
 	if i < 0 {
 		return
@@ -194,12 +194,12 @@ var answerWords = map[string]string{report.AnswerYes: "Yes", report.AnswerNo: "N
 
 // workOf tells the evidence behind a sign-in report for the case page, or
 // returns nil for a case without one.
-func workOf(v Case) *watchman.DemoWork {
+func workOf(v Case) *detector.DemoWork {
 	s := v.SignIn
 	if s == nil {
 		return nil
 	}
-	w := &watchman.DemoWork{Started: startedLine(s), Evidence: s.SessionsEvidence, Limit: s.Limit}
+	w := &detector.DemoWork{Started: startedLine(s), Evidence: s.SessionsEvidence, Limit: s.Limit}
 	followed := map[string]bool{}
 	for _, f := range s.Followed {
 		followed[f.SessionRef] = true
@@ -211,18 +211,18 @@ func workOf(v Case) *watchman.DemoWork {
 			if e.RequestsSoFar != nil {
 				requests = thousands(*e.RequestsSoFar)
 			}
-			w.Listed = append(w.Listed, watchman.DemoListed{Session: e.SessionRef, Account: accountWords(e.AccountRef), Started: clock(e.StartedAt),
+			w.Listed = append(w.Listed, detector.DemoListed{Session: e.SessionRef, Account: accountWords(e.AccountRef), Started: clock(e.StartedAt),
 				Earlier: thousands(e.EarlierSessions), Requests: requests, New: answerWords[e.NewOperationSoFar], Followed: yesNo(followed[e.SessionRef])})
 		}
 	}
 	for _, f := range s.Followed {
-		ws := watchman.DemoWorkSession{Session: f.SessionRef, Text: followedLine(f), Review: f.SessionRef == s.ReviewSession, Evidence: f.Evidence}
+		ws := detector.DemoWorkSession{Session: f.SessionRef, Text: followedLine(f), Review: f.SessionRef == s.ReviewSession, Evidence: f.Evidence}
 		for _, op := range f.Operations {
 			distinct := "Unknown"
 			if op.DistinctRecords != nil {
 				distinct = thousands(*op.DistinctRecords)
 			}
-			ws.Operations = append(ws.Operations, watchman.DemoWorkOperation{Operation: op.Operation, Requests: thousands(op.Requests),
+			ws.Operations = append(ws.Operations, detector.DemoWorkOperation{Operation: op.Operation, Requests: thousands(op.Requests),
 				Rows: thousands(op.Rows), Distinct: distinct, New: yesNo(op.NewForAccount)})
 		}
 		w.Followed = append(w.Followed, ws)
@@ -307,15 +307,15 @@ func followedLine(f FollowedSession) string {
 
 // checkedLines says what the detector checked: its verification of the
 // report, and what the evidence says about the session to review.
-func checkedLines(verification string, s *SignIn) []watchman.DemoWorkLine {
-	var out []watchman.DemoWorkLine
+func checkedLines(verification string, s *SignIn) []detector.DemoWorkLine {
+	var out []detector.DemoWorkLine
 	switch verification {
 	case "verified":
-		out = append(out, watchman.DemoWorkLine{Text: verifiedText}, watchman.DemoWorkLine{Text: matchesText})
+		out = append(out, detector.DemoWorkLine{Text: verifiedText}, detector.DemoWorkLine{Text: matchesText})
 	case "rejected":
-		out = append(out, watchman.DemoWorkLine{Text: rejectedText})
+		out = append(out, detector.DemoWorkLine{Text: rejectedText})
 	default:
-		out = append(out, watchman.DemoWorkLine{Text: notCheckedText})
+		out = append(out, detector.DemoWorkLine{Text: notCheckedText})
 	}
 	f, op, ok := reviewOperation(s)
 	switch {
@@ -324,13 +324,13 @@ func checkedLines(verification string, s *SignIn) []watchman.DemoWorkLine {
 		if f.AccountRef != "" {
 			account = f.AccountRef
 		}
-		out = append(out, watchman.DemoWorkLine{Text: fmt.Sprintf("%s used %s, an operation that %s had never used. %s",
+		out = append(out, detector.DemoWorkLine{Text: fmt.Sprintf("%s used %s, an operation that %s had never used. %s",
 			f.SessionRef, op.Operation, account, recordsGot(op)), Evidence: f.Evidence})
 		if verification == "verified" {
-			out = append(out, watchman.DemoWorkLine{Text: fmt.Sprintf(requiresReview, f.SessionRef)})
+			out = append(out, detector.DemoWorkLine{Text: fmt.Sprintf(requiresReview, f.SessionRef)})
 		}
 	case s.ReviewSession == "" && len(s.Followed) > 0:
-		out = append(out, watchman.DemoWorkLine{Text: noReviewText})
+		out = append(out, detector.DemoWorkLine{Text: noReviewText})
 	}
 	return out
 }
@@ -361,7 +361,7 @@ func recordsGot(op FollowedOperation) string {
 }
 
 // recordsBeat is the records beat of the tree for a new operation, as
-// Watchman writes it from the same counts.
+// the detector writes it from the same counts.
 func recordsBeat(op FollowedOperation) string {
 	switch {
 	case op.DistinctRecords != nil && *op.DistinctRecords == 0:

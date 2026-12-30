@@ -157,10 +157,10 @@ func TestContainmentLifecycle(t *testing.T) {
 		t.Errorf("done = %+v", done)
 	}
 	want := []string{
-		"watchman containment.proposed: revoke cred-17 on nightwatch-demo, proposed by model anthropic/claude-opus-5.5",
+		"Detector containment.proposed: revoke cred-17 on nightwatch-demo, proposed by model anthropic/claude-opus-5.5",
 		"web-ui containment.approved: revoke cred-17 on nightwatch-demo, approval " + approvalID + ", case version 2, expires " +
 			formatTime(at.Add(5*time.Minute)),
-		"watchman containment.executed: revoke cred-17 on nightwatch-demo, approval " + approvalID + ": accepted, HTTP 200, revoked",
+		"Detector containment.executed: revoke cred-17 on nightwatch-demo, approval " + approvalID + ": accepted, HTTP 200, revoked",
 	}
 	if got := containmentAudit(t, s); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("audit =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -362,11 +362,11 @@ func TestSessionContainmentLifecycle(t *testing.T) {
 		}
 	}
 	want := []string{
-		"watchman containment.proposed: end session " + sessionRef + " on nightwatch-demo, account acct-0007, " +
+		"Detector containment.proposed: end session " + sessionRef + " on nightwatch-demo, account acct-0007, " +
 			"new operation GET /v1/customers/export, proposed by model anthropic/claude-opus-5.5",
 		"web-ui containment.approved: end session " + sessionRef + " on nightwatch-demo, approval " + approvalID +
 			", case version " + fmt.Sprint(rec.Containment.CaseVersion) + ", expires " + formatTime(at.Add(5*time.Minute)),
-		"watchman containment.executed: ended session " + sessionRef + " on nightwatch-demo, approval " + approvalID +
+		"Detector containment.executed: ended session " + sessionRef + " on nightwatch-demo, approval " + approvalID +
 			": accepted, HTTP 200, ended",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
