@@ -297,8 +297,12 @@ func markLabel(m Mark) string {
 }
 
 // whenListed says which marks the list flagged and which had more than
-// one request, as Watchman does, with the replay-local names.
+// one request, as Watchman does, with the replay-local names. Like
+// Watchman, it needs the count and the flag of every mark.
 func whenListed(marks []Mark) string {
+	if !listedComplete(marks) {
+		return ""
+	}
 	var flags, counts bool
 	var yes, unknown, busy []string
 	for _, m := range marks {
@@ -359,9 +363,23 @@ func sessionsText(names []string) string {
 // markGroup counts the marks of one kind and the followed ones among them.
 type markGroup struct{ listed, followed int }
 
+// listedComplete reports a list in which every mark has its count and its
+// flag, as Watchman requires before it says what the list held.
+func listedComplete(marks []Mark) bool {
+	for _, m := range marks {
+		if m.Requests == nil || m.Flagged == "" {
+			return false
+		}
+	}
+	return len(marks) > 0
+}
+
 // choiceClue says how the followed marks fall among the flagged marks and
 // the other marks with more than one request, as Watchman does.
 func choiceClue(marks []Mark, seen map[string]bool, chose bool) string {
+	if !listedComplete(marks) {
+		return ""
+	}
 	var flagged, busy markGroup
 	rest := 0
 	for _, m := range marks {

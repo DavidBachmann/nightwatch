@@ -256,8 +256,12 @@ func markLabel(m SessionMark) string {
 // whenListed says which marks the list flagged and which had more than
 // one request, such as "When listed: Session 11 was flagged for an
 // operation new for its account. Sessions 6, 7 and 11 had more than one
-// request." A part needs at least one mark with its value.
+// request." It needs the count and the flag of every mark: from a partial
+// list, "no session was flagged" could be false.
 func whenListed(marks []SessionMark) string {
+	if !listedComplete(marks) {
+		return ""
+	}
 	var flags, counts bool
 	var yes, unknown, busy []int
 	for _, m := range marks {
@@ -318,12 +322,26 @@ func sessionsText(positions []int) string {
 // markGroup counts the marks of one kind and the followed ones among them.
 type markGroup struct{ listed, followed int }
 
+// listedComplete reports a list in which every mark has its count and its
+// flag. Only such a list can say what the list held as a whole.
+func listedComplete(marks []SessionMark) bool {
+	for _, m := range marks {
+		if m.Requests == nil || m.Flagged == "" {
+			return false
+		}
+	}
+	return len(marks) > 0
+}
+
 // choiceClue says how the followed marks fall among the flagged marks and
 // the other marks with more than one request, such as "It chose the
 // flagged session and 3 of the 6 other sessions with more than one
 // request." It gives counts only, never a reason. It is empty when the
-// list holds neither kind.
+// list holds neither kind, or lacks the count or the flag of a mark.
 func choiceClue(marks []SessionMark, seen map[string]bool, chose bool) string {
+	if !listedComplete(marks) {
+		return ""
+	}
 	var flagged, busy markGroup
 	rest := 0
 	for _, m := range marks {

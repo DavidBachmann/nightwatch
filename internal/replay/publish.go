@@ -293,6 +293,15 @@ func (p *publisher) convert() error {
 	if err := p.setScope(); err != nil {
 		return err
 	}
+	listed := listedSessions(items)
+	for _, it := range items {
+		if it.live != nil && it.live.Case != nil {
+			fillListed(it.live.Case.Investigation, listed)
+		}
+		if it.frame != nil {
+			fillListed(it.frame.Investigation, listed)
+		}
+	}
 	var entries []publicEntry
 	views := 0
 	// rules are the fixed rule's checks of the latest case view, which the

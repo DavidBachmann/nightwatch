@@ -217,3 +217,25 @@ func TestTheChoiceNamesEachKindOfMark(t *testing.T) {
 		})
 	}
 }
+
+// A list with the count and the flag of only some marks cannot say what
+// the list held as a whole: "no session was flagged" could be false. The
+// line and the choice sentence then say nothing.
+func TestWhenListedNeedsEveryMark(t *testing.T) {
+	one, four := 1, 4
+	marks := []SessionMark{
+		{Position: 1, SessionRef: "sess-0000000000000001", Requests: &one, Flagged: "no"},
+		{Position: 2, SessionRef: "sess-0000000000000002", Requests: &four, Flagged: "yes", Followed: true},
+		{Position: 3, SessionRef: "sess-0000000000000003"},
+	}
+	if got := whenListed(marks); got != "" {
+		t.Errorf("partial list: whenListed = %q, want empty", got)
+	}
+	if got := choiceClue(marks, map[string]bool{"sess-0000000000000002": true}, true); got != "" {
+		t.Errorf("partial list: choiceClue = %q, want empty", got)
+	}
+	marks[2].Requests, marks[2].Flagged = &one, "no"
+	if got := whenListed(marks); got == "" {
+		t.Error("complete list: whenListed is empty")
+	}
+}
