@@ -122,7 +122,7 @@ func TestAccountContainmentEndToEnd(t *testing.T) {
 		`<dd id="containment-session">` + reviewSession + `</dd>`, `<dd id="containment-account">` + reviewAccount + `</dd>`,
 		`<span id="containment-approve-label">End all sessions and require a password reset</span>`,
 		`id="containment-target" type="hidden" name="credential_ref" value="` + reviewAccount + `"`,
-		"Review ending all sessions of the account and requiring a password reset, and contact its owner."} {
+		"End all sessions of the account and require a password reset."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the case page lacks %s", want)
 		}
@@ -316,14 +316,26 @@ func TestSignInNextStepNamesTheOfferedAction(t *testing.T) {
 		Report: &report.Report{RecommendedAction: report.Action{Type: report.ActionReviewSessionInvalidation}},
 	}
 	session := cases.CaseRecord{Containment: &cases.Containment{Kind: actionsig.KindInvalidateSession}}
-	if got := signInNextStep(v, session, true); !strings.HasPrefix(got, "Review ending session "+reviewSession) {
+	if got := signInNextStep(v, session, true); !strings.HasPrefix(got, "End session "+reviewSession) {
 		t.Errorf("next step with a session card = %q", got)
 	}
 	reset := cases.CaseRecord{Containment: &cases.Containment{Kind: actionsig.KindResetAccount}}
-	want := "Review ending all sessions of account " + reviewAccount + " and requiring a password reset, and contact its owner. " +
+	want := "End all sessions of account " + reviewAccount + " and require a password reset. " +
 		"Nightwatch cannot tell who started session " + reviewSession + "."
 	if got := signInNextStep(v, reset, true); got != want {
 		t.Errorf("next step with a reset card = %q\nwant %q", got, want)
+	}
+	// After the action, the next step says what is still open.
+	reset.Containment.State = cases.ContainmentDone
+	want = "Account " + reviewAccount + " can sign in again only after its owner sets a new password. Tell the owner, and review what " +
+		"session " + reviewSession + " read."
+	if got := signInNextStep(v, reset, true); got != want {
+		t.Errorf("next step after the reset = %q\nwant %q", got, want)
+	}
+	session.Containment.State = cases.ContainmentDone
+	want = "Session " + reviewSession + " has ended, but the password still works. Reset the password of account " + reviewAccount + "."
+	if got := signInNextStep(v, session, true); got != want {
+		t.Errorf("next step after the session ended = %q\nwant %q", got, want)
 	}
 	if got := recommendationText(reset, report.ActionReviewSessionInvalidation); got != resetRecommendation {
 		t.Errorf("thread recommendation with a reset card = %q", got)

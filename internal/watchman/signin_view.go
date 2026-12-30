@@ -340,14 +340,6 @@ func accountText(ref string) string {
 	return "account " + ref
 }
 
-// ownerText names the owner of an account for a next step.
-func ownerText(ref string) string {
-	if ref == "" {
-		return "the owner of its account"
-	}
-	return "the owner of account " + ref
-}
-
 // offersReset reports whether the case's card offers the account reset.
 // The report's recommendation then names that action instead of ending
 // one session, so the text matches the card. The model's choice does not
@@ -358,8 +350,8 @@ func offersReset(c *cases.Containment) bool {
 
 // The words of a sign-in recommendation when the card offers the reset.
 const (
-	resetRecommendation = "reviewing whether to end all sessions of the account and require a password reset, and contacting its owner"
-	resetActionLabel    = "Review ending all sessions of the account and requiring a password reset, and contact its owner."
+	resetRecommendation = "ending all sessions of the account and requiring a password reset"
+	resetActionLabel    = "End all sessions of the account and require a password reset."
 )
 
 // recommendationText is the thread's recommendation for a case.
@@ -384,23 +376,38 @@ func actionLabelOf(c *cases.Containment, t report.ActionType) (string, bool) {
 const signInWaitStep = "Wait for the investigator's report on the sessions that started during the surge. " +
 	"Until then, review the sign-ins of the case window by hand."
 
-// signInNextStep is the next step of an open sign-in case: it names the
-// session to review, or says what the case waits for. It is "" when the
-// general next step applies.
+// signInNextStep is the next step of an open sign-in case: the action on
+// the session's account, what is still open after it, or what the case
+// waits for. A possible takeover needs the account locked first; telling
+// the owner comes after. It is "" when the general next step applies.
 func signInNextStep(v CaseView, rec cases.CaseRecord, answered bool) string {
 	switch {
 	case v.SignIn != nil && v.Report != nil && v.Report.RecommendedAction.Type == report.ActionReviewSessionInvalidation:
+		done := rec.Containment != nil && rec.Containment.State == cases.ContainmentDone
 		if r := v.SignIn.Review; r != nil && offersReset(rec.Containment) {
-			return fmt.Sprintf("Review ending all sessions of %s and requiring a password reset, and contact its owner. "+
-				"Nightwatch cannot tell who started session %s.", accountText(r.AccountRef), r.SessionRef)
+			if done {
+				account := "The account"
+				if r.AccountRef != "" {
+					account = "Account " + r.AccountRef
+				}
+				return fmt.Sprintf("%s can sign in again only after its owner sets a new password. Tell the owner, and review what "+
+					"session %s read.", account, r.SessionRef)
+			}
+			return fmt.Sprintf("End all sessions of %s and require a password reset. Nightwatch cannot tell who started session %s.",
+				accountText(r.AccountRef), r.SessionRef)
 		}
 		if r := v.SignIn.Review; r != nil {
-			return fmt.Sprintf("Review ending session %s, and contact %s. Nightwatch cannot tell who started the session.",
-				r.SessionRef, ownerText(r.AccountRef))
+			if done {
+				return fmt.Sprintf("Session %s has ended, but the password still works. Reset the password of %s.",
+					r.SessionRef, accountText(r.AccountRef))
+			}
+			return fmt.Sprintf("End session %s, then reset the password of %s. Nightwatch cannot tell who started the session.",
+				r.SessionRef, accountText(r.AccountRef))
 		}
 		if f, _, ok := v.SignIn.reviewed(); ok {
-			return fmt.Sprintf("Review session %s by hand, and contact %s. The detector offers no way to end the session, because it did not "+
-				"verify the investigator's report.", f.SessionRef, ownerText(f.AccountRef))
+			return fmt.Sprintf("Review session %s by hand. If its owner did not start it, end it and reset the password of %s. "+
+				"The detector offers no way to end the session, because it did not verify the investigator's report.",
+				f.SessionRef, accountText(f.AccountRef))
 		}
 	case !answered && slices.ContainsFunc(rec.Jobs, func(j cases.JobRecord) bool { return j.Status == cases.JobPending }):
 		return signInWaitStep

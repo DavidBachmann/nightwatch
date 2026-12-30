@@ -183,7 +183,7 @@ func TestSignInCountsNeedAReset(t *testing.T) {
 // Watchman does. With a card that ends one session, or no card, it names
 // ending the session.
 func TestTheRecommendationFollowsTheCard(t *testing.T) {
-	const session = "Review ending the session, and contact the owner of its account."
+	const session = "End the session, then reset the account's password."
 	for _, tt := range []struct {
 		name   string
 		action string

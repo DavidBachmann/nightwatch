@@ -195,13 +195,13 @@ func TestSignInCasePageStates(t *testing.T) {
 			[]string{"Written by the investigator (Claude Opus 5.5). The detector checked it against the evidence.",
 				"16 sessions started in the case window.", "3 sessions followed", chosenLine, listedLine, "GET /v1/customers/export",
 				"An operation its account had never used", "847 distinct records", "The detector checked", "GET /v1/account, as before",
-				"Possible account takeover", "Review ending session " + exportSession + ", and contact the owner of account " +
+				"Possible account takeover", "End session " + exportSession + ", then reset the password of account " +
 					"acct-0016. Nightwatch cannot tell who started the session.",
 				"Chosen by the investigator (Claude Opus 5.5) on Fly Sprite", sessionsVia}},
 		{signInRejected,
 			[]string{`data-report="deterministic"`, `data-containment="none"`},
 			[]string{"Rule-based report: the detector rejected the model's answer. This report comes from the evidence alone.",
-				"From the evidence alone", "Review session " + exportSession + " by hand, and contact the owner of account acct-0016. " +
+				"From the evidence alone", "Review session " + exportSession + " by hand. If its owner did not start it, end it and reset the password of account acct-0016. " +
 					"The detector offers no way to end the session, because it did not verify the investigator's report."}},
 		{signInInvalidated,
 			[]string{`data-containment="done"`, `id="containment-step-approved" class="cstep" data-step="approved" data-state="done"`,
@@ -449,7 +449,7 @@ func TestLiveFindingsLeadWithTheSessionToReview(t *testing.T) {
 func TestSignInListAndThread(t *testing.T) {
 	decision := "NW-42/decision decision Unusual sign-in failures. 2,844 failed sign-ins in one minute. Usually 1. " +
 		"I paged at once, because no signed job receipt can explain a failed sign-in."
-	recommend := " I recommend reviewing whether to end the session and contacting the owner of its account."
+	recommend := " I recommend ending the session, then resetting the account's password."
 	for _, tc := range []struct {
 		state string
 		lines []string

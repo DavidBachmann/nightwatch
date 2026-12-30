@@ -369,7 +369,7 @@ var hypothesisLabels = map[string]string{"supported": "Supported", "contradicted
 
 // resetActionLabel names the recommendation of a sign-in report when the
 // case's card offers the account reset, as Watchman does.
-const resetActionLabel = "Review ending all sessions of the account and requiring a password reset, and contact its owner."
+const resetActionLabel = "End all sessions of the account and require a password reset."
 
 // recommendation names the recommended action of a case with the
 // containment cont: a sign-in report that asks to review ending the
@@ -389,7 +389,7 @@ var actionLabels = map[string]string{
 	"observe":                           "Keep watching the credential. No action is needed now.",
 	"review_permissions_and_job_access": "Review the job's permissions and access.",
 	"investigate_credential_use":        "Investigate the use of the credential.",
-	"review_session_invalidation":       "Review ending the session, and contact the owner of its account.",
+	"review_session_invalidation":       "End the session, then reset the account's password.",
 	"review_sign_in_activity":           "Review the sign-ins of the case window.",
 }
 

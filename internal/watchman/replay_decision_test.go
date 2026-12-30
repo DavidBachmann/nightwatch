@@ -103,7 +103,7 @@ func TestReplayOfAnAccountReset(t *testing.T) {
 		}
 	}
 	casePage := html.UnescapeString(string(rs.files["/cases/NW-42"]))
-	if !strings.Contains(casePage, "Review ending all sessions of the account and requiring a password reset, and contact its owner.") {
+	if !strings.Contains(casePage, "End all sessions of the account and require a password reset.") {
 		t.Error("the case page does not recommend the reset")
 	}
 	if live := string(rs.files["/live.json"]); !strings.Contains(live, "The old password no longer works. The case stays open for review.") {
