@@ -125,7 +125,6 @@ func (c *conv) liveCase(f string, v *watchman.LiveCase) *LiveCase {
 		Window: c.window(f+".window", v.Window), Page: c.livePage(f+".page", v.Page),
 		Investigator: c.liveInvestigator(f+".investigator", v.Investigator), Check: c.liveCheck(f+".check", v.Check),
 		Unexplained: c.countPtr(f+".unexplained", v.Unexplained)}
-	lc.Link = "/cases/" + lc.CaseID
 	signIn := lc.Window != nil && lc.Window.SignIn
 	lc.Title, lc.StatusLabel, lc.CountText = caseTitle(signIn, c.s.Names), caseStateWords[lc.State][0], caseCountText(lc.Usual)
 	if signIn {

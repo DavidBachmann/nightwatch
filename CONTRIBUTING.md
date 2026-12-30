@@ -46,6 +46,7 @@ CI runs `go mod tidy -diff` and then `make check`. To see the whole system work 
 | `internal/capture` | `nightwatch demo capture`: the private capture of the operator pages during one case, for a replay |
 | `internal/replay` | `nightwatch demo publish` and `render`: public frames of a capture, which hold only approved fields, and the static site that plays them |
 | `internal/site` | The public replay site: its manifest, `nightwatch demo serve` on the public Sprite and the outside check of `nightwatch demo verify-site` |
+| `internal/offline` | Rooted, bounded file reads and one strict JSON decoder for capture, publish and render |
 | `internal/config`, `internal/clock` | Watchman's config and the injected clock |
 
 Each package has a `doc.go` that says what it owns and what it must never do. Read it before you change the package.

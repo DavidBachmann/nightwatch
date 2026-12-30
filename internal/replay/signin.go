@@ -13,10 +13,9 @@ import (
 
 // The sign-in story of a public frame: the sessions that started in the
 // case window, the ones that the investigator followed, and what the shown
-// report found. Session and account references are public only in the
-// demo app's synthetic forms. An operation is public only when the route
-// list holds it. Every text is rebuilt here from checked counts, flags
-// and allowlisted names.
+// report found. A session or an account shows only by its replay-local
+// name. An operation is public only when the route list holds it. Every
+// text is rebuilt here from checked counts, flags and allowlisted names.
 
 const countWords = `([0-9]{1,3}(?:,[0-9]{3}){0,5})`
 
@@ -55,18 +54,52 @@ func parseCount(s string) (int, bool) {
 	return n, err == nil && n >= 0 && n <= maxCount
 }
 
-func (c *conv) sessionRef(f, v string, optional bool) string {
-	if v == "" && optional {
-		return ""
-	}
-	return c.match(f, v, sessionRefPattern, "sess- and 16 hex digits")
+// Refs maps the session and account references of a capture to
+// replay-local names, such as "Session 3" and "Account 1". The names count
+// up in the order in which the mapping first meets each reference, so no
+// part of a reference shapes its name. The mapping stays with the
+// publisher: no public file holds it.
+type Refs struct {
+	sessions, accounts map[string]string
 }
 
-func (c *conv) accountRef(f, v string) string {
-	if v == "" {
+func newRefs() *Refs { return &Refs{sessions: map[string]string{}, accounts: map[string]string{}} }
+
+func localName(m map[string]string, noun, ref string) string {
+	if n, ok := m[ref]; ok {
+		return n
+	}
+	n := fmt.Sprintf("%s %d", noun, len(m)+1)
+	m[ref] = n
+	return n
+}
+
+// sessionRef returns the replay-local name of a session. While the
+// renderer checks the public frames, the name is local already.
+func (c *conv) sessionRef(f, v string, optional bool) string {
+	switch {
+	case v == "" && optional:
+		return ""
+	case c.s.local:
+		return c.match(f, v, localSessionPattern, "Session 3")
+	case c.match(f, v, sessionRefPattern, "sess- and 16 hex digits") == "":
 		return ""
 	}
-	return c.match(f, v, accountRefPattern, "acct- and 4 digits")
+	return localName(c.refs.sessions, "Session", v)
+}
+
+// accountRef returns the replay-local name of an account, and empty for
+// an unknown account.
+func (c *conv) accountRef(f, v string) string {
+	switch {
+	case v == "":
+		return ""
+	case c.s.local:
+		return c.match(f, v, localAccountPattern, "Account 1")
+	case c.match(f, v, accountRefPattern, "acct- and 4 digits") == "":
+		return ""
+	}
+	return localName(c.refs.accounts, "Account", v)
 }
 
 // earlier reads and rewrites Watchman's count of earlier sessions. Empty
@@ -228,13 +261,14 @@ func followHeading(st FollowUp, batches []Batch) string {
 	return batchHeading(b)
 }
 
-// markLabel describes one mark in words, as Watchman does.
+// markLabel describes one mark in words, as Watchman does, with the
+// replay-local names.
 func markLabel(m Mark) string {
 	account := "an unknown account"
 	if m.AccountRef != "" {
-		account = "account " + m.AccountRef
+		account = m.AccountRef
 	}
-	text := fmt.Sprintf("Session %d: %s, %s", m.Position, account, countOf(m.Earlier, "earlier session"))
+	text := fmt.Sprintf("%s: %s, %s", m.SessionRef, account, countOf(m.Earlier, "earlier session"))
 	switch {
 	case m.New:
 		return text + ", followed, used an operation new for its account."
@@ -298,7 +332,9 @@ func (c *conv) tree(f string, v *watchman.SignInTree) *Tree {
 			Position: c.countInt(p+".position", b.Position), Review: b.Review, Did: []string{}, New: []NewOperation{},
 			Evidence: c.evidenceIDs(p+".evidence", b.Evidence)}
 		if b.Account != unknownAccount {
-			tb.Account = c.match(p+".account", b.Account, accountRefPattern, "acct- and 4 digits")
+			if tb.Account = c.accountRef(p+".account", b.Account); tb.Account == "" {
+				c.fail(p+".account", "empty")
+			}
 		}
 		tb.Earlier, _ = c.earlier(p+".earlier", b.Earlier)
 		for _, d := range list(c, p+".did", b.Did) {

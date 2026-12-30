@@ -34,8 +34,8 @@ func newTestCapture(t *testing.T, format string) *testCapture {
 			t.Fatal(err)
 		}
 	}
-	return &testCapture{t: t, dir: dir, m: capture.Manifest{Format: format, CaseID: "NW-42", Frames: []capture.Saved{},
-		Pages: []capture.Page{}, Views: []capture.Page{}}}
+	return &testCapture{t: t, dir: dir, m: capture.Manifest{Format: format, CaseID: "NW-42", StopReason: capture.StopFinal,
+		Frames: []capture.Saved{}, Pages: []capture.Page{}, Views: []capture.Page{}}}
 }
 
 func (c *testCapture) save(kind, path string, status int, body []byte, reason string) {
@@ -131,7 +131,7 @@ func TestPublishWritesOnlyConvertedFiles(t *testing.T) {
 	c.save("views", "/v1/incidents/NW-42", 200, view, "end")
 	out := filepath.Join(t.TempDir(), "public")
 
-	pm, idx, err := Publish(c.write(), out, publishNames, Routes{})
+	pm, idx, err := Publish(c.write(), out, publishNames, fixtureRoutes, PublishOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,8 +139,8 @@ func TestPublishWritesOnlyConvertedFiles(t *testing.T) {
 	if got := listFiles(t, out); !slices.Equal(got, want) {
 		t.Fatalf("files = %q, want %q", got, want)
 	}
-	if pm.Format != PublicFormat || pm.CaseID != "NW-42" || pm.Skipped != 1 || len(pm.Files) != 5 {
-		t.Errorf("public manifest = %+v", pm)
+	if pm.Format != PublicFormat || pm.CaseID != "NW-42" || pm.Skipped != 1 || len(pm.Files) != 5 || idx.Incomplete {
+		t.Errorf("public manifest = %+v, index incomplete %v", pm, idx.Incomplete)
 	}
 	for _, f := range pm.Files {
 		b, err := os.ReadFile(filepath.Join(out, f.File))
@@ -151,7 +151,7 @@ func TestPublishWritesOnlyConvertedFiles(t *testing.T) {
 			t.Errorf("%s does not match the public manifest", f.File)
 		}
 	}
-	if idx.CaseID != "NW-42" || idx.Kind != "baseline_volume_surge" || idx.App != "Booking API" || len(idx.Frames) != 2 ||
+	if idx.CaseID != "NW-42" || idx.Kind != "baseline_sign_in_failures" || idx.App != "Booking API" || len(idx.Frames) != 2 ||
 		len(idx.Views) != 2 || idx.Views[1].Reason != "end" || len(idx.Changes) != 1 || idx.Changes[0].State != "needs_human" ||
 		!idx.StartedAt.Equal(fixtureTime) {
 		t.Errorf("index = %+v", idx)
@@ -185,12 +185,38 @@ func TestPublishRefusesTheWholeRun(t *testing.T) {
 	bad.Page.State = "zqunknownzq"
 	badJSON, _ := json.Marshal(bad)
 	other := bytes.Replace(caseLive, []byte(`"case_id":"NW-42"`), []byte(`"case_id":"NW-43"`), 1)
+	otherLive := bytes.Replace(live, []byte(`"case_id":"NW-42"`), []byte(`"case_id":"NW-43"`), 1)
+	newOperation := bytes.Replace(view, []byte(`"signal":"baseline_sign_in_failures"`), []byte(`"signal":"baseline_new_operation"`), 1)
 
 	for _, tt := range []struct {
 		name  string
 		build func(c *testCapture)
 		want  string
 	}{
+		{"another case on the live view after the case", func(c *testCapture) {
+			c.save("frames", "/live.json", 200, live, "")
+			c.save("frames", "/live.json", 200, otherLive, "")
+		}, "file 2 (frames/000002-x.json): case: the live view shows another case after it showed NW-42"},
+		{"a case that the replay cannot tell", func(c *testCapture) {
+			c.save("frames", "/live.json", 200, live, "")
+			c.save("views", "/v1/incidents/NW-42", 200, newOperation, "end")
+		}, "file 2 (views/000002-x.json): signal: not a known value"},
+		{"no case view", func(c *testCapture) {
+			c.save("frames", "/live.json", 200, live, "")
+			c.save("frames", "/cases/NW-42/live.json", 200, caseLive, "")
+		}, "the capture holds no case view of NW-42"},
+		{"a capture that stopped at its longest time", func(c *testCapture) {
+			c.save("frames", "/live.json", 200, live, "")
+			c.save("frames", "/cases/NW-42/live.json", 200, caseLive, "")
+			c.save("views", "/v1/incidents/NW-42", 200, view, "end")
+			c.m.StopReason = capture.StopMax
+		}, "the capture is incomplete: the capture stopped before the case reached a final state"},
+		{"a last case frame without a final state", func(c *testCapture) {
+			c.save("frames", "/live.json", 200, live, "")
+			c.save("frames", "/cases/NW-42/live.json", 200, bytes.Replace(caseLive, []byte(`"page":{"state":"accepted"`),
+				[]byte(`"page":{"state":"held"`), 1), "")
+			c.save("views", "/v1/incidents/NW-42", 200, view, "end")
+		}, "the capture is incomplete: the last case frame does not show the case in a final state"},
 		{"unknown page state", func(c *testCapture) {
 			c.save("frames", "/live.json", 200, live, "")
 			c.save("frames", "/cases/NW-42/live.json", 200, badJSON, "")
@@ -212,7 +238,7 @@ func TestPublishRefusesTheWholeRun(t *testing.T) {
 			c := newTestCapture(t, capture.Format)
 			tt.build(c)
 			out := filepath.Join(t.TempDir(), "public")
-			_, _, err := Publish(c.write(), out, publishNames, Routes{})
+			_, _, err := Publish(c.write(), out, publishNames, Routes{}, PublishOptions{})
 			if err == nil || !strings.HasPrefix(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want %q", err, tt.want)
 			}
@@ -230,41 +256,129 @@ func TestPublishRefusesTheWholeRun(t *testing.T) {
 }
 
 // Publish checks the files against the manifest and the output directory
-// before it writes, and reads a capture of the first format.
+// before it writes. It reads each file as a regular file inside the
+// capture. A capture of the first format holds no case view, so it has no
+// case to show.
 func TestPublishChecksItsInputs(t *testing.T) {
 	fx := newFixture(t, "zq", 1)
-	live, caseLive, _ := fixtureViews(t, fx)
+	live, caseLive, view := fixtureViews(t, fx)
+	publish := func(dir, out string) error {
+		_, _, err := Publish(dir, out, publishNames, Routes{}, PublishOptions{})
+		return err
+	}
 
-	c := newTestCapture(t, capture.FormatV1)
+	v1 := newTestCapture(t, capture.FormatV1)
+	v1.save("frames", "/live.json", 200, live, "")
+	v1.save("frames", "/cases/NW-42/live.json", 200, caseLive, "")
+	if err := publish(v1.write(), filepath.Join(t.TempDir(), "p")); err == nil || !strings.Contains(err.Error(), "holds no case view") {
+		t.Errorf("publish of a capture of the first format = %v", err)
+	}
+
+	c := newTestCapture(t, capture.Format)
 	c.save("frames", "/live.json", 200, live, "")
 	c.save("frames", "/cases/NW-42/live.json", 200, caseLive, "")
+	c.save("views", "/v1/incidents/NW-42", 200, view, "end")
 	dir := c.write()
 	out := filepath.Join(t.TempDir(), "public")
 	if err := os.MkdirAll(out, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if pm, idx, err := Publish(dir, out, publishNames, Routes{}); err != nil || len(pm.Files) != 3 || idx.Kind != "" || len(idx.Views) != 0 {
-		t.Errorf("a capture of the first format into an empty directory = %+v, %+v, %v", pm, idx, err)
+	if err := publish(dir, out); err != nil {
+		t.Errorf("publish into an empty directory = %v", err)
 	}
-	if _, _, err := Publish(dir, out, publishNames, Routes{}); err == nil || !strings.Contains(err.Error(), "is not empty") {
+	if err := publish(dir, out); err == nil || !strings.Contains(err.Error(), "is not empty") {
 		t.Errorf("publish into a directory that is not empty = %v", err)
 	}
-	if _, _, err := Publish(dir, filepath.Join(t.TempDir(), "p"), Names{App: "Booking API", Vendor: ""}, Routes{}); err == nil {
+	if _, _, err := Publish(dir, filepath.Join(t.TempDir(), "p"), Names{App: "Booking API", Vendor: ""}, Routes{}, PublishOptions{}); err == nil {
 		t.Error("publish took an empty vendor name")
 	}
 
-	if err := os.WriteFile(filepath.Join(dir, c.m.Frames[1].File), append(caseLive, ' '), 0o600); err != nil {
+	// A symlink in place of a frame, and a directory in place of one.
+	frame := filepath.Join(dir, c.m.Frames[1].File)
+	elsewhere := filepath.Join(t.TempDir(), "frame.json")
+	if err := os.WriteFile(elsewhere, caseLive, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Publish(dir, filepath.Join(t.TempDir(), "p"), publishNames, Routes{}); err == nil ||
-		!strings.Contains(err.Error(), "does not match its hash") {
+	if err := os.Remove(frame); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, frame); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish(dir, filepath.Join(t.TempDir(), "p")); err == nil || !strings.Contains(err.Error(), "is a symlink") {
+		t.Errorf("publish of a symlinked frame = %v", err)
+	}
+	if err := os.Remove(frame); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(frame, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish(dir, filepath.Join(t.TempDir(), "p")); err == nil || !strings.Contains(err.Error(), "is not a regular file") {
+		t.Errorf("publish of a directory in place of a frame = %v", err)
+	}
+	if err := os.Remove(frame); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(frame, append(caseLive, ' '), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := publish(dir, filepath.Join(t.TempDir(), "p")); err == nil || !strings.Contains(err.Error(), "does not match its hash") {
 		t.Errorf("publish of a changed file = %v", err)
 	}
 
 	empty := newTestCapture(t, capture.Format)
 	empty.m.CaseID = ""
-	if _, _, err := Publish(empty.write(), filepath.Join(t.TempDir(), "p"), publishNames, Routes{}); err == nil ||
-		!strings.Contains(err.Error(), "follows no case") {
+	if err := publish(empty.write(), filepath.Join(t.TempDir(), "p")); err == nil || !strings.Contains(err.Error(), "follows no case") {
 		t.Errorf("publish of a capture without a case = %v", err)
+	}
+}
+
+// A capture of the next case saves the live view before the case opens,
+// while it may show an earlier case. Such a frame keeps its window and its
+// feed, and nothing of the earlier case reaches a public file: not its ID,
+// not its counts, not its investigation. A case frame of the capture's
+// case follows as before.
+func TestPublishStripsAnEarlierCase(t *testing.T) {
+	fx := newFixture(t, "zq", 1)
+	live, caseLive, view := fixtureViews(t, fx)
+	var earlier watchman.LiveView
+	if err := json.Unmarshal(live, &earlier); err != nil {
+		t.Fatal(err)
+	}
+	earlier.Case.CaseID, earlier.Case.Observed = "NW-41", 987654
+	earlier.Case.Investigation.Calls = 876543
+	earlierJSON, err := json.Marshal(earlier)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newTestCapture(t, capture.Format)
+	c.save("frames", "/live.json", 200, earlierJSON, "")
+	c.save("frames", "/live.json", 200, live, "")
+	c.save("views", "/v1/incidents/NW-42", 200, view, "case")
+	c.save("frames", "/cases/NW-42/live.json", 200, caseLive, "")
+	out := filepath.Join(t.TempDir(), "public")
+	if _, _, err := Publish(c.write(), out, publishNames, fixtureRoutes, PublishOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range listFiles(t, out) {
+		b, err := os.ReadFile(filepath.Join(out, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, s := range []string{"NW-41", "987654", "876543"} {
+			if bytes.Contains(b, []byte(s)) {
+				t.Errorf("%s holds %s of the earlier case", f, s)
+			}
+		}
+	}
+	var first Live
+	b, _ := os.ReadFile(filepath.Join(out, "live", "000001.json"))
+	if err := json.Unmarshal(b, &first); err != nil || first.Case != nil || first.Window == nil || first.FeedState == nil {
+		t.Errorf("first live frame = %s, %v, want the window and the feed without the case", b, err)
+	}
+	if _, err := RenderSite(out, filepath.Join(t.TempDir(), "site"), SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes}); err != nil {
+		t.Errorf("render of the replay = %v", err)
 	}
 }

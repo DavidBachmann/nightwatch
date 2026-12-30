@@ -1,11 +1,13 @@
 # The fields of Watchman's operator views, as the replay classifies them.
 # One field per line: the field, public or private, and a text, with tabs
-# between them. A public field is one that a converter copies after it
-# checks the value; its text is an example value for the marker tests. A
-# private field never reaches a public frame; its text says why.
+# between them. A public field is one that a converter reads after it
+# checks the value: it copies the value, or it maps a session or an
+# account reference to a replay-local name. Its text is an example value
+# for the marker tests. A private field never reaches a public frame; its
+# text says why.
 # TestEveryOperatorFieldIsClassified fails on a field without a line.
-detect.Technique.ID	public	T1078.004
-detect.Technique.Name	public	Valid Accounts: Cloud Accounts
+detect.Technique.ID	private	the replay derives the techniques from Watchman's table of the checked signal
+detect.Technique.Name	private	the replay derives the techniques from Watchman's table of the checked signal
 evidence/client.Gap.Code	private	inside EvidenceView.Gaps, which stays private
 evidence/client.Gap.Detail	private	inside EvidenceView.Gaps, which stays private
 investigator.Usage.CostUSD	private	inside CaseView.Jobs, which stays private
@@ -137,10 +139,10 @@ watchman.CaseView.RuleComparison	public
 watchman.CaseView.Service	private	service name from the config
 watchman.CaseView.Severity	public	critical
 watchman.CaseView.SignIn	private	sessions of a sign-in report: account references and operations; not public yet
-watchman.CaseView.Signal	public	baseline_volume_surge
+watchman.CaseView.Signal	public	baseline_sign_in_failures
 watchman.CaseView.State	public	needs_human
 watchman.CaseView.StatusLabel	private	label; the replay derives it from the state with its own table
-watchman.CaseView.Techniques	public	
+watchman.CaseView.Techniques	private	the replay derives the techniques from Watchman's table of the checked signal
 watchman.CaseView.Timeline	private	audit text with operator names, delivery destinations and errors
 watchman.CaseView.Title	private	title; the replay builds it from the signal and the display names
 watchman.CaseView.Triage	public	
@@ -614,7 +616,7 @@ watchman.checkNote.Label	private	inside caseCheck.Notes, which stays private
 watchman.checkNote.Text	private	inside caseCheck.Notes, which stays private
 watchman.liveCasePage.Hold	private	text of the triage hold
 watchman.liveCasePage.Label	private	label; the replay derives it from the state with its own table
-watchman.liveCasePage.State	public	held
+watchman.liveCasePage.State	public	accepted
 watchman.liveCasePage.Tone	private	tone; the replay derives it from the state
 watchman.liveEvidenceItem.Collected	public	09:00:00
 watchman.liveEvidenceItem.Coverage	public	complete

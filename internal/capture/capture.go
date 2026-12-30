@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -69,10 +70,17 @@ const (
 	endTimeout = 30 * time.Second
 )
 
+// caseIDPattern is the form of a case ID that Watchman routes.
+var caseIDPattern = regexp.MustCompile(`^NW-[1-9][0-9]{0,17}$`)
+
+// The states of a case and of its first page, as Watchman names them. A
+// state from an answer reaches a log line or the manifest only when one
+// of these sets holds it.
 var (
-	// caseIDPattern is the form of a case ID that Watchman routes.
-	caseIDPattern = regexp.MustCompile(`^NW-[1-9][0-9]{0,17}$`)
-	statePattern  = regexp.MustCompile(`^[a-z_]{1,32}$`)
+	caseStates  = []string{"detected", "triaging", "investigating", "reported", "needs_human", "resolved"}
+	pageStates  = []string{"held", "sending", "accepted", "failed", "not_sent", "none"}
+	stopReasons = []string{StopFinal, StopMax, StopInterrupted, StopUnauthorized, StopError}
+	modes       = []string{ModeCase, ModeNext}
 )
 
 // Options set up one capture.
@@ -188,14 +196,17 @@ type caseState struct {
 	Page string
 }
 
-// final reports a case whose run has ended: it is resolved, or its job has
-// finished and its first page is decided or never existed.
-func final(s caseState) bool {
-	switch s.Case {
+// final reports a case whose run has ended.
+func final(s caseState) bool { return Final(s.Case, s.Page) }
+
+// Final reports a case whose run has ended: it is resolved, or its job
+// has finished and its first page is decided or never existed.
+func Final(state, page string) bool {
+	switch state {
 	case "resolved":
 		return true
 	case "reported", "needs_human":
-		switch s.Page {
+		switch page {
 		case "accepted", "failed", "not_sent", "none":
 			return true
 		}
@@ -256,6 +267,9 @@ type capture struct {
 	last   map[string]string
 	caseID string
 	state  caseState
+	// unknownState is set while the case frame holds a state outside the
+	// fixed sets.
+	unknownState bool
 	// finalAt is when the case was first seen in a final state, or zero.
 	finalAt time.Time
 	// A capture of the next case ignores the case of the first live view
@@ -401,13 +415,21 @@ func (c *capture) observe(ctx context.Context, body []byte) error {
 	if json.Unmarshal(body, &v) != nil || v.State == "" {
 		return nil
 	}
+	if !slices.Contains(caseStates, v.State) || !slices.Contains(pageStates, v.Page.State) {
+		if !c.unknownState {
+			c.unknownState = true
+			c.logf("%s: the case frame holds a state that the capture does not know, so the capture keeps the last state", c.caseID)
+		}
+		return nil
+	}
+	c.unknownState = false
 	st := caseState{Case: v.State, Page: v.Page.State}
 	if st == c.state {
 		return nil
 	}
 	known := c.state != caseState{}
 	c.state = st
-	c.logf("%s: case %s, page %s", c.caseID, shown(st.Case), shown(st.Page))
+	c.logf("%s: case %s, page %s", c.caseID, st.Case, st.Page)
 	switch {
 	case !final(st):
 		c.finalAt, c.m.FinalAt = time.Time{}, nil
@@ -554,15 +576,8 @@ func (c *capture) pagePaths() []string {
 	return append(paths, "/", "/cases", "/protection", "/protection.json", "/coverage")
 }
 
-// shown and shownCase let only a plain state or case ID from an answer into
-// the log, so no answer can write control characters to the terminal.
-func shown(state string) string {
-	if statePattern.MatchString(state) {
-		return state
-	}
-	return "unknown"
-}
-
+// shownCase lets only a plain case ID from an answer into the log, so no
+// answer can write control characters to the terminal.
 func shownCase(id string) string {
 	if caseIDPattern.MatchString(id) {
 		return id
@@ -574,10 +589,16 @@ func (c *capture) logf(format string, args ...any) {
 	fmt.Fprintf(c.log, "%s %s\n", c.now().UTC().Format("15:04:05"), fmt.Sprintf(format, args...))
 }
 
+// writeManifest writes manifest.json. It scans the final bytes for the
+// token and its HTTP Basic form, beside the scans of the answers, because
+// the manifest also holds the capture's own words, such as a stop error.
 func (c *capture) writeManifest(m Manifest) error {
 	b, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
+	}
+	if c.client.holdsToken(b) {
+		return errors.New("manifest.json would hold the operator token, so the capture does not write it")
 	}
 	return writeFile(filepath.Join(c.opts.Dir, "manifest.json"), append(b, '\n'), true)
 }

@@ -1,42 +1,49 @@
 package capture
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
+
+	"github.com/DavidBachmann/nightwatch/internal/offline"
 )
 
-// maxManifest bounds manifest.json when ReadManifest reads it.
-const maxManifest = 16 << 20
+const (
+	// maxManifest bounds manifest.json when ReadManifest reads it.
+	maxManifest = 16 << 20
+	// maxEntries bounds the files that a manifest lists. A capture of
+	// twenty minutes at one poll a second lists a few thousand.
+	maxEntries = 50_000
+)
 
 // savedName is the form of a file that a capture lists: a plain name in
 // one of its three directories.
 var savedName = regexp.MustCompile(`^(frames|pages|views)/[0-9]{6}-[A-Za-z0-9-]{1,96}\.(json|html)$`)
 
+// pageReasons are the reasons why the capture saves a page or a case view.
+var pageReasons = []string{PageStart, PageCase, PageState, PageEnd}
+
 // ReadManifest reads the manifest.json of the capture in dir. It reads
-// Format and FormatV1. It checks that every listed file is a plain name in
-// the directory of its kind, and that no seq repeats, so a reader of the
-// files never opens one outside the capture.
+// Format and FormatV1. It reads the file as a regular file inside dir,
+// refuses a field or a key that a manifest cannot hold, and checks that
+// every listed file is a plain name in the directory of its kind and that
+// no seq and no file repeats, so a reader of the files never opens one
+// outside the capture.
 func ReadManifest(dir string) (Manifest, error) {
-	f, err := os.Open(filepath.Join(dir, "manifest.json"))
+	d, err := offline.Open(dir, maxManifest)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("read the capture: %w", err)
 	}
-	defer f.Close()
-	b, err := io.ReadAll(io.LimitReader(f, maxManifest+1))
+	defer d.Close()
+	b, err := d.Read("manifest.json", maxManifest)
 	if err != nil {
-		return Manifest{}, fmt.Errorf("read manifest.json: %w", err)
-	}
-	if len(b) > maxManifest {
-		return Manifest{}, fmt.Errorf("manifest.json exceeds %d bytes", maxManifest)
+		return Manifest{}, fmt.Errorf("read the capture: %w", err)
 	}
 	var m Manifest
-	if err := json.Unmarshal(b, &m); err != nil {
-		return Manifest{}, errors.New("manifest.json is not a capture manifest")
+	if err := offline.Decode(b, &m); err != nil {
+		return Manifest{}, fmt.Errorf("manifest.json is not a capture manifest: %w", err)
 	}
 	if m.Format != Format && m.Format != FormatV1 {
 		return Manifest{}, fmt.Errorf("manifest.json has an unknown format; this version reads %s and %s", Format, FormatV1)
@@ -44,10 +51,19 @@ func ReadManifest(dir string) (Manifest, error) {
 	if m.CaseID != "" && !caseIDPattern.MatchString(m.CaseID) {
 		return Manifest{}, errors.New("manifest.json names a case ID that does not look like NW-42")
 	}
+	if m.StopReason != "" && !slices.Contains(stopReasons, m.StopReason) {
+		return Manifest{}, errors.New("manifest.json names a stop reason that the capture does not know")
+	}
+	if m.Mode != "" && !slices.Contains(modes, m.Mode) {
+		return Manifest{}, errors.New("manifest.json names a mode that the capture does not know")
+	}
+	if len(m.Frames)+len(m.Pages)+len(m.Views) > maxEntries {
+		return Manifest{}, fmt.Errorf("manifest.json lists more than %d files", maxEntries)
+	}
 	if m.Views == nil {
 		m.Views = []Page{}
 	}
-	seqs := map[int]bool{}
+	seqs, files := map[int]bool{}, map[string]bool{}
 	check := func(kind string, s Saved) error {
 		if !savedName.MatchString(s.File) || filepath.Dir(s.File) != kind {
 			return fmt.Errorf("manifest.json lists %s file %d outside %s/", kind, s.Seq, kind)
@@ -55,7 +71,10 @@ func ReadManifest(dir string) (Manifest, error) {
 		if s.Seq <= 0 || seqs[s.Seq] {
 			return fmt.Errorf("manifest.json lists seq %d twice or below 1", s.Seq)
 		}
-		seqs[s.Seq] = true
+		if files[s.File] {
+			return fmt.Errorf("manifest.json lists the file of seq %d twice", s.Seq)
+		}
+		seqs[s.Seq], files[s.File] = true, true
 		return nil
 	}
 	for _, s := range m.Frames {
@@ -63,14 +82,20 @@ func ReadManifest(dir string) (Manifest, error) {
 			return Manifest{}, err
 		}
 	}
-	for _, p := range m.Pages {
-		if err := check("pages", p.Saved); err != nil {
-			return Manifest{}, err
-		}
-	}
-	for _, v := range m.Views {
-		if err := check("views", v.Saved); err != nil {
-			return Manifest{}, err
+	for _, kind := range []struct {
+		dir   string
+		pages []Page
+	}{{"pages", m.Pages}, {"views", m.Views}} {
+		for _, p := range kind.pages {
+			if err := check(kind.dir, p.Saved); err != nil {
+				return Manifest{}, err
+			}
+			if !slices.Contains(pageReasons, p.Reason) {
+				return Manifest{}, fmt.Errorf("manifest.json gives %s file %d a reason that the capture does not know", kind.dir, p.Seq)
+			}
+			if (p.CaseState != "" || p.PageState != "") && (!slices.Contains(caseStates, p.CaseState) || !slices.Contains(pageStates, p.PageState)) {
+				return Manifest{}, fmt.Errorf("manifest.json gives %s file %d a state that the capture does not know", kind.dir, p.Seq)
+			}
 		}
 	}
 	return m, nil

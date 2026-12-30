@@ -3,9 +3,10 @@ package replay
 import "time"
 
 // The JSON names of the public types are the names that Watchman's views
-// use, so the page scripts can read a public frame as they read a view. A
-// field that a script reads and that the public type leaves out reads as
-// undefined there.
+// use, so the page scripts can read a public frame as they read a view.
+// Where a script reads a field that a public type leaves out, the site's
+// copy of the frame holds a fixed empty value or a link built from the
+// case ID. See site_frames.go.
 
 // Live is one public frame of the live view, GET /live.json.
 type Live struct {
@@ -103,10 +104,10 @@ type Status struct {
 }
 
 // LiveCase is the case of the live view. Name and Operation head the view
-// while it shows a case of failed sign-ins.
+// while it shows a case of failed sign-ins. It holds no link: the site
+// builds the link of the case from its ID.
 type LiveCase struct {
 	CaseID        string           `json:"case_id"`
-	Link          string           `json:"link"`
 	Title         string           `json:"title"`
 	State         string           `json:"state"`
 	StatusLabel   string           `json:"status_label"`
@@ -351,10 +352,9 @@ type Count struct {
 }
 
 // Hypothesis is the status of one explanation of a shown report and the
-// evidence IDs that it cites. Text stays empty: the explanation is the
+// evidence IDs that it cites. It holds no text: the explanation is the
 // investigator's words.
 type Hypothesis struct {
-	Text        string   `json:"text"`
 	Status      string   `json:"status"`
 	StatusLabel string   `json:"status_label"`
 	Tone        string   `json:"tone"`
@@ -380,7 +380,7 @@ type Sessions struct {
 }
 
 // Mark is one session that started in the case window. SessionRef and
-// AccountRef are the demo app's synthetic references.
+// AccountRef are replay-local names, such as "Session 3" and "Account 1".
 type Mark struct {
 	Position   int    `json:"position"`
 	SessionRef string `json:"session_ref"`
@@ -448,7 +448,7 @@ type Beat struct {
 
 // Containment is the containment card of a case. The replay is read-only,
 // so CanApprove and CanCancel are always false. SessionRef and AccountRef
-// are the demo app's synthetic references, and Operation is allowlisted.
+// are replay-local names, and Operation is allowlisted.
 type Containment struct {
 	State        string            `json:"state"`
 	Action       string            `json:"action"`
@@ -499,6 +499,9 @@ type ContainmentStep struct {
 }
 
 // CaseLive is one public frame of a case page, GET /cases/{id}/live.json.
+// It holds none of Watchman's words about the case: no note on the
+// counts, no next step, no rationale, no impact, no gaps, no unknowns and
+// no timeline.
 type CaseLive struct {
 	CaseID          string         `json:"case_id"`
 	State           string         `json:"state"`
@@ -510,16 +513,9 @@ type CaseLive struct {
 	Counts          []LeadCount    `json:"counts"`
 	CountSource     string         `json:"count_source"`
 	CountEvidenceID string         `json:"count_evidence_id"`
-	CountNote       string         `json:"count_note"`
 	Page            CasePageState  `json:"page"`
-	NextStep        string         `json:"next_step"`
-	Rationale       string         `json:"rationale"`
-	Impact          string         `json:"impact"`
 	Check           CaseCheck      `json:"check"`
 	HasReport       bool           `json:"has_report"`
-	Gaps            []string       `json:"gaps"`
-	Unknowns        []string       `json:"unknowns"`
-	Timeline        []Event        `json:"timeline"`
 	EvidenceError   string         `json:"evidence_error"`
 	Evidence        []EvidenceRow  `json:"evidence"`
 	UpdatedAt       time.Time      `json:"updated_at"`
@@ -563,41 +559,18 @@ type CaseCheck struct {
 type CheckNote struct {
 	Label string `json:"label"`
 	Text  string `json:"text"`
-	Data  string `json:"data,omitempty"`
 }
 
-// Event is one timeline entry of a case page. The public frames hold
-// none yet: Watchman's timeline text holds operator names and delivery
-// details.
-type Event struct {
-	Key        string `json:"key"`
-	Time       string `json:"time"`
-	Source     string `json:"source"`
-	Icon       string `json:"icon"`
-	Text       string `json:"text"`
-	EvidenceID string `json:"evidence_id,omitempty"`
-	Status     string `json:"status,omitempty"`
-}
-
-// EvidenceRow is one evidence row of a case page. Strict and Operator are
-// always empty: the projections hold the evidence data.
+// EvidenceRow is one evidence row of a case page, without its error code
+// and its projections, which hold the evidence data.
 type EvidenceRow struct {
-	EvidenceID string  `json:"evidence_id"`
-	Label      string  `json:"label"`
-	Tool       string  `json:"tool"`
-	Collected  string  `json:"collected"`
-	Status     string  `json:"status"`
-	Coverage   string  `json:"coverage"`
-	Truncated  bool    `json:"truncated"`
-	ErrorCode  string  `json:"error_code"`
-	Strict     []Field `json:"strict"`
-	Operator   []Field `json:"operator"`
-}
-
-// Field is one key and value of an evidence projection.
-type Field struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
+	EvidenceID string `json:"evidence_id"`
+	Label      string `json:"label"`
+	Tool       string `json:"tool"`
+	Collected  string `json:"collected"`
+	Status     string `json:"status"`
+	Coverage   string `json:"coverage"`
+	Truncated  bool   `json:"truncated"`
 }
 
 // Case is the public case view, from GET /v1/incidents/{id}: what a public
@@ -634,7 +607,8 @@ type Case struct {
 }
 
 // Technique is a MITRE ATT&CK technique that the rule which opened the
-// case watches for.
+// case watches for. It comes from Watchman's table for the case's signal,
+// never from a view.
 type Technique struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`

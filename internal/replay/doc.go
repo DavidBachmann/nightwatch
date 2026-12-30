@@ -4,13 +4,15 @@
 //
 // The public types hold only approved information: counts, bounded times,
 // states and tones from fixed sets, case IDs, evidence IDs, labels from
-// fixed sets, and the display names that the publisher passes in. The
-// session and account references of a sign-in case are public only in the
-// demo app's synthetic forms, and an operation only when the publisher's
-// route list holds it. Every sentence comes from a fixed template of this
+// fixed sets, and the display names that the publisher passes in. A
+// session or an account of a sign-in case shows only by a replay-local
+// name, such as "Session 3" or "Account 1", through a mapping that stays
+// with the publisher. An operation shows only when the publisher's route
+// list holds it. Every sentence comes from a fixed template of this
 // package, filled with typed values. No public type embeds a Watchman
 // type, a map or raw JSON, so a new field of a Watchman view never reaches
-// a public frame on its own.
+// a public frame on its own. A field that always stays empty, such as a
+// rationale or a link, is not part of the public types at all.
 //
 // The converters copy approved fields one by one and check each value.
 // They return an error for a value that they cannot prove safe, such as an
@@ -18,13 +20,26 @@
 // model text, no evidence data, no operator name, no delivery destination,
 // no error text, no Sprite name, no model ID and no name from Watchman's
 // config. Watchman's words about a followed session are parsed against a
-// strict pattern and written again from their parts.
+// strict pattern and written again from their parts. A replay tells only
+// a request surge of the followed key or a surge of failed sign-ins.
 //
-// The site renderer reads only the public files, checks each against its
-// hash and its public type, and fills Watchman's demo templates through
-// Watchman's exported render functions. It builds the Activity entries
-// from the public frames with fixed templates, and refuses a site whose
-// pages or frames name an operation outside the route list.
+// Every frame shows the capture's case or no case. The publisher drops an
+// earlier case from the live view before the capture's case appears, and
+// refuses a capture whose live view moves to another case afterwards. It
+// also refuses a capture that did not end with the case in a final state,
+// unless the replay is published as incomplete.
+//
+// The site renderer reads only the public files, as regular files within
+// fixed bounds, checks each against its hash, and reads each strictly into
+// its public type. Then it converts each frame again from the frame read
+// back into Watchman's view, and refuses a frame that the converter would
+// not write byte for byte. It also checks the index against the frames,
+// the case of every frame, and the sign-in story. The publisher runs the
+// same check before it writes. The renderer fills Watchman's demo
+// templates through Watchman's exported render functions, builds the
+// Activity entries from the public frames with fixed templates, and
+// refuses a site whose pages or frames name an operation outside the
+// route list.
 //
 // This package may import Watchman's exported view types. Watchman must
 // never import this package.

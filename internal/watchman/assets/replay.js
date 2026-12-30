@@ -14,6 +14,9 @@
   var shownView = "final", swapping = false;
   // memory keeps the clock when the browser refuses storage.
   var memory = null;
+  // requestTimeout bounds each request of the player, with the read of
+  // its body.
+  var requestTimeout = 10000;
 
   document.documentElement.classList.add("replay-js");
 
@@ -31,14 +34,34 @@
     return two(d.getUTCHours()) + ":" + two(d.getUTCMinutes()) + ":" + two(d.getUTCSeconds());
   }
 
+  // get reads the site's file at path as text. It gives up after
+  // requestTimeout, so a request that never ends cannot stall the page.
+  function get(path, accept) {
+    var opts = { headers: { Accept: accept } }, timer = 0;
+    if (typeof AbortController === "function") {
+      var ctl = new AbortController();
+      opts.signal = ctl.signal;
+      timer = window.setTimeout(function () { ctl.abort(); }, requestTimeout);
+    }
+    return realFetch(path, opts)
+      .then(function (r) {
+        if (!r.ok) throw new Error("no file at " + path);
+        return r.text();
+      })
+      .then(function (body) {
+        window.clearTimeout(timer);
+        return body;
+      }, function (e) {
+        window.clearTimeout(timer);
+        throw e;
+      });
+  }
+
   function load() {
     if (!loading) {
-      loading = realFetch("/replay/timeline.json", { headers: { Accept: "application/json" } })
-        .then(function (r) {
-          if (!r.ok) throw new Error("no timeline");
-          return r.json();
-        })
-        .then(function (t) {
+      loading = get("/replay/timeline.json", "application/json")
+        .then(function (body) {
+          var t = JSON.parse(body);
           t.start = Date.parse(t.started_at);
           t.end = Date.parse(t.ended_at);
           t.segments.forEach(function (s) {
@@ -56,15 +79,30 @@
     return loading;
   }
 
+  function finite(n) { return typeof n === "number" && isFinite(n); }
+
   // The stored clock: base milliseconds of play at the wall time anchor,
-  // and whether the visitor paused.
+  // and whether the visitor paused. Another page or an extension can write
+  // the same key, so a clock of any other shape is discarded.
   function stored() {
+    var s = null;
     try {
-      var s = JSON.parse(window.sessionStorage.getItem(key));
-      return s && typeof s.base === "number" && typeof s.anchor === "number" ? s : null;
+      var raw = window.sessionStorage.getItem(key);
+      if (raw === null) return null;
+      s = JSON.parse(raw);
     } catch (e) {
-      return null;
+      s = null;
     }
+    if (s && typeof s === "object" && typeof s.run === "string" && finite(s.base) && s.base >= 0 && finite(s.anchor) &&
+      typeof s.paused === "boolean") {
+      return s;
+    }
+    try {
+      window.sessionStorage.removeItem(key);
+    } catch (e) {
+      // Without storage there is nothing to discard.
+    }
+    return null;
   }
   function store(s) {
     try {
@@ -76,13 +114,17 @@
   }
   function clockState() { return stored() || memory; }
 
-  function played(s, now) { return s.paused ? s.base : s.base + (now - s.anchor); }
+  // played returns the milliseconds of play, within the timeline.
+  function played(t, s, now) {
+    var p = s.paused ? s.base : s.base + (now - s.anchor);
+    return Math.min(Math.max(p, 0), t.play_ms);
+  }
 
   // phase is ready, playing, paused or finished.
   function phase(t, now) {
     var s = clockState();
     if (!s || s.run !== t.run) return "ready";
-    if (played(s, now) >= t.play_ms) return "finished";
+    if (played(t, s, now) >= t.play_ms) return "finished";
     return s.paused ? "paused" : "playing";
   }
 
@@ -101,7 +143,7 @@
 
   function moment(t, now) {
     var ph = phase(t, now);
-    return { phase: ph, at: ph === "playing" || ph === "paused" ? watchmanAt(t, played(clockState(), now)) : t.end };
+    return { phase: ph, at: ph === "playing" || ph === "paused" ? watchmanAt(t, played(t, clockState(), now)) : t.end };
   }
 
   // stepAt returns the last step at or before at, or the first one.
@@ -113,19 +155,39 @@
 
   function frame(path) {
     if (!frames[path]) {
-      frames[path] = realFetch(path, { headers: { Accept: "application/json" } }).then(function (r) {
-        if (!r.ok) throw new Error("no frame");
-        return r.text();
-      });
+      frames[path] = get(path, "application/json");
       frames[path].catch(function () { delete frames[path]; });
     }
     return frames[path];
+  }
+
+  function abortReason(signal) {
+    return signal.reason !== undefined ? signal.reason : new DOMException("The request was aborted.", "AbortError");
+  }
+
+  // abortable settles as promise does, or rejects when the caller's signal
+  // aborts first, as fetch does. The shared requests of the player go on.
+  function abortable(promise, signal) {
+    if (!signal) return promise;
+    if (signal.aborted) return Promise.reject(abortReason(signal));
+    return new Promise(function (resolve, reject) {
+      function stop() { reject(abortReason(signal)); }
+      signal.addEventListener("abort", stop);
+      promise.then(function (v) {
+        signal.removeEventListener("abort", stop);
+        resolve(v);
+      }, function (e) {
+        signal.removeEventListener("abort", stop);
+        reject(e);
+      });
+    });
   }
 
   var livePath = /^\/(live|cases\/NW-[1-9][0-9]*\/live)\.json$/;
 
   // The page scripts ask for their JSON through this shim. Each answer is
   // the frame of the playback moment, with Watchman's time of that moment.
+  // The answer honours the caller's abort signal.
   window.fetch = function (input, init) {
     var url;
     try {
@@ -134,7 +196,8 @@
       return realFetch(input, init);
     }
     if (url.origin !== window.location.origin || !livePath.test(url.pathname)) return realFetch(input, init);
-    return load().then(function (t) {
+    var signal = init && init.signal ? init.signal : typeof input === "object" && input.signal ? input.signal : null;
+    return abortable(load().then(function (t) {
       var list = url.pathname === "/live.json" ? t.live : url.pathname === t.case_path + "/live.json" ? t["case"] : null;
       if (!list || !list.length) return realFetch(input, init);
       var m = moment(t, Date.now());
@@ -144,7 +207,7 @@
         if ("updated_text" in v) v.updated_text = "Updated " + hhmmss(m.at) + " UTC";
         return new Response(JSON.stringify(v), { status: 200, headers: { "Content-Type": "application/json" } });
       });
-    }, function () { return realFetch(input, init); });
+    }, function () { return realFetch(input, init); }), signal);
   };
 
   // reveal shows the Activity entries up to the playback moment, and all
@@ -194,7 +257,10 @@
     show("replay-quiet", live && t.shortened);
     show("replay-pause", m.phase === "playing");
     show("replay-resume", m.phase === "paused");
-    text(byId("replay-state-text"), { ready: "", playing: "Replaying", paused: "Paused", finished: "Replay finished" }[m.phase]);
+    // The replay of an incomplete capture ends, but its investigation
+    // never finished, so the banner does not call it finished.
+    var ended = t.incomplete ? "Replay ended - incomplete capture" : "Replay finished";
+    text(byId("replay-state-text"), { ready: "", playing: "Replaying", paused: "Paused", finished: ended }[m.phase]);
     var clock = byId("replay-clock");
     if (clock) {
       text(clock, live ? hhmmss(m.at) + " UTC" : "");
@@ -227,11 +293,7 @@
     var want = m.phase === "playing" || m.phase === "paused" ? stepAt(t.views, m.at).path : "final";
     if (want === shownView) return;
     swapping = true;
-    realFetch(want === "final" ? t.case_path : want, { headers: { Accept: "text/html" } })
-      .then(function (r) {
-        if (!r.ok) throw new Error("no snapshot");
-        return r.text();
-      })
+    get(want === "final" ? t.case_path : want, "text/html")
       .then(function (html) {
         var next = new DOMParser().parseFromString(html, "text/html").getElementById("case");
         if (!next) throw new Error("no case in the snapshot");
@@ -277,7 +339,8 @@
     if (pause) {
       pause.addEventListener("click", function () {
         var s = clockState(), now = Date.now();
-        store({ run: s.run, base: played(s, now), anchor: now, paused: true });
+        if (!s) return;
+        store({ run: s.run, base: played(timeline, s, now), anchor: now, paused: true });
         update();
         byId("replay-resume").focus();
       });
@@ -285,6 +348,7 @@
     if (resume) {
       resume.addEventListener("click", function () {
         var s = clockState();
+        if (!s) return;
         store({ run: s.run, base: s.base, anchor: Date.now(), paused: false });
         update();
         byId("replay-pause").focus();

@@ -34,8 +34,8 @@ func activityRun() (moments []moment, start, end time.Time) {
 			{At: at(12), Kind: "turn", Turn: 2, Calls: []Call{chosen("E3"), chosen("E4")}},
 			{At: at(13), Kind: "checks", Calls: []Call{unknown}},
 		}, Sessions: &Sessions{EvidenceID: "E2", Started: 16, Steps: []FollowUp{{Branches: []Branch{
-			{Position: 14, Account: "acct-0014", EvidenceID: "E3", Text: "used GET /v1/account."},
-			{Position: 16, Account: "acct-0016", EvidenceID: "E4", New: true,
+			{Position: 14, SessionRef: "Session 14", Account: "Account 2", EvidenceID: "E3", Text: "used GET /v1/account."},
+			{Position: 16, SessionRef: "Session 16", Account: "Account 3", EvidenceID: "E4", New: true,
 				Text: "used GET /v1/customers/export (new for the account, 847 distinct records)."},
 		}}}}, Topics: []Topic{{ID: "topic-activity", Topic: "Usual activity", Verdict: "Unknown"}}}}
 	reported := *working
@@ -44,7 +44,7 @@ func activityRun() (moments []moment, start, end time.Time) {
 	inv.State = "reported"
 	inv.Topics = []Topic{{ID: "topic-activity", Topic: "Usual activity", Verdict: "Above the usual", Tone: "unexplained"}}
 	inv.Handoff = &Handoff{AssessmentLabel: "Possible account takeover", Tone: "unexplained", Checked: "Watchman independently verified the findings."}
-	inv.Tree = &Tree{Branches: []TreeBranch{{Account: "acct-0016", Position: 16, Review: true, Evidence: []string{"E4"},
+	inv.Tree = &Tree{Branches: []TreeBranch{{SessionRef: "Session 16", Account: "Account 3", Position: 16, Review: true, Evidence: []string{"E4"},
 		New: []NewOperation{{Operation: "GET /v1/customers/export", Beats: []Beat{{Kind: "first"}, {Kind: "records", Text: "847 distinct records"},
 			{Kind: "checked", Text: "Watchman checked"}}}}}}}
 	reported.Investigation = &inv
@@ -61,8 +61,11 @@ func activityRun() (moments []moment, start, end time.Time) {
 // make one entry.
 func TestActivityTellsTheRun(t *testing.T) {
 	moments, start, end := activityRun()
-	entries := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42", "Request surge by the Acme Analytics key",
-		start, end)
+	entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42", "Request surge by the Acme Analytics key",
+		start, end, true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var got []string
 	for _, e := range entries {
 		got = append(got, fmt.Sprintf("%s %s %s %s %s", e.At.Format("15:04:05"), e.Source, e.Kind, e.Tone, e.Text))
@@ -77,9 +80,9 @@ func TestActivityTellsTheRun(t *testing.T) {
 		"07:00:14 Investigator chosen  Followed 2 sessions.",
 		"07:00:14 Investigator   Compared recent activity.",
 		"07:00:14 Evidence  routine 16 sessions started in the case window.",
-		"07:00:14 Evidence  follow Session 16, on acct-0016, used GET /v1/customers/export (new for the account, 847 distinct records).",
+		"07:00:14 Evidence  follow Session 16, on Account 3, used GET /v1/customers/export (new for the account, 847 distinct records).",
 		"07:00:20 Evidence  follow Usual activity: above the usual.",
-		"07:00:20 Evidence  follow Session to review: session 16, on acct-0016. GET /v1/customers/export was new for its account, " +
+		"07:00:20 Evidence  follow Session to review: Session 16, on Account 3. GET /v1/customers/export was new for its account, " +
 			"with 847 distinct records. Watchman checked.",
 		"07:00:20 Watchman  follow Assessment: possible account takeover. Watchman independently verified the findings.",
 		"07:00:20 Notifier  routine The notifier's provider accepted the page.",
@@ -116,8 +119,11 @@ func TestActivityOfAFallback(t *testing.T) {
 	c := &CaseLive{CaseID: "NW-42", State: "needs_human", Page: CasePageState{State: "failed"}, Investigation: &Investigation{State: "failed",
 		Batches: []Batch{{At: start, Kind: "fallback", Calls: []Call{{Tool: "match_jobs", Result: "ok", Origin: "fallback"},
 			{Tool: "match_jobs", Result: "missing", Origin: "fallback"}}}}}}
-	entries := activityOf([]moment{{At: start.Add(time.Second), Case: c}}, Names{App: "Booking API", Vendor: "Acme"}, "NW-42",
-		"Request surge by the Acme key", start, start.Add(time.Minute))
+	entries, err := activityOf([]moment{{At: start.Add(time.Second), Case: c}}, Names{App: "Booking API", Vendor: "Acme"}, "NW-42",
+		"Request surge by the Acme key", start, start.Add(time.Minute), true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var texts []string
 	for _, e := range entries {
 		texts = append(texts, e.Source+": "+e.Text+" ["+e.Tone+"]")
@@ -130,6 +136,38 @@ func TestActivityOfAFallback(t *testing.T) {
 		if !slices.Contains(texts, want) {
 			t.Errorf("entries %q lack %q", texts, want)
 		}
+	}
+}
+
+// Activity never tells two cases as one: a frame of another case refuses
+// the whole column. A run whose final state shows no finished
+// investigation ends with the incomplete entry, never with the finished
+// one.
+func TestActivityKeepsToOneFinishedCase(t *testing.T) {
+	moments, start, end := activityRun()
+	names := Names{App: "Booking API", Vendor: "Acme Analytics"}
+	other := *moments[1].Case
+	other.CaseID = "NW-43"
+	mixed := append(slices.Clone(moments), moment{At: end, Case: &other})
+	if _, err := activityOf(mixed, names, "NW-42", "Request surge by the Acme Analytics key", start, end, true); err == nil {
+		t.Error("Activity took a frame of another case")
+	}
+	otherLive := *moments[0].Live
+	lc := *otherLive.Case
+	lc.CaseID = "NW-41"
+	otherLive.Case = &lc
+	mixed = append([]moment{{At: start, Live: &otherLive}}, moments...)
+	if _, err := activityOf(mixed, names, "NW-42", "Request surge by the Acme Analytics key", start, end, true); err == nil {
+		t.Error("Activity took a live frame of another case")
+	}
+
+	entries, err := activityOf(moments, names, "NW-42", "Request surge by the Acme Analytics key", start, end, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := entries[len(entries)-1]
+	if last.Text != incompleteText || slices.ContainsFunc(entries, func(e watchman.DemoEntry) bool { return e.Text == endText }) {
+		t.Errorf("last entry = %+v, want the incomplete entry and no finished one", last)
 	}
 }
 

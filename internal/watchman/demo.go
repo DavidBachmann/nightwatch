@@ -100,11 +100,13 @@ type demoShell struct {
 func (d *demoShell) Publishes(id string) bool { return d.Pages == nil || slices.Contains(d.Pages, id) }
 
 // demoBanner is the state of the replay and the one action that fits it.
-// Captured is the day the replayed run happened.
+// Captured is the day the replayed run happened. Incomplete marks a run
+// whose investigation had not finished when the capture ended.
 type demoBanner struct {
-	State    string
-	Captured time.Time
-	Action   DemoLink
+	State      string
+	Captured   time.Time
+	Action     DemoLink
+	Incomplete bool
 }
 
 // DemoLink is a link with its label. URL is an https address or the path

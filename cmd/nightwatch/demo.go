@@ -47,10 +47,14 @@ other pages at the start and at the end.
 Without -case, capture follows the next case that opens. It stops when the
 case reaches a final state and -tail has passed, at -max, or on Ctrl-C. It
 then writes manifest.json, which lists every saved file in order.
+nightwatch demo publish needs a capture that stopped at a final state,
+unless it labels the replay incomplete.
 
 capture reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN. It sends only GET
 requests and follows no redirect. Plain http goes only to a loopback
-address, such as the local end of fly proxy.
+address, such as the local end of fly proxy. A failed request shows as a
+fixed category, such as a malformed response, and never with the text of
+the answer.
 
 The capture holds private case data. Keep it on this computer. It is not
 for publishing: nightwatch demo publish converts it into public frames.

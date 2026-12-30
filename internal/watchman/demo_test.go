@@ -393,6 +393,53 @@ func TestReplaySitePages(t *testing.T) {
 	}
 }
 
+// RenderDemoAbout reads the About content strictly and within bounds: no
+// data after the object, no repeated key, no unknown field, and no more
+// blocks, paragraphs or links than a page needs. A replay site of an
+// incomplete capture says so in its banner.
+func TestReplaySiteAboutAndBanner(t *testing.T) {
+	at := time.Date(2026, 12, 28, 21, 30, 0, 0, time.UTC)
+	s := DemoSite{App: "Example Store", CaseID: "NW-42", Captured: at, Now: at}
+	about := func(content string) error {
+		var b bytes.Buffer
+		return RenderDemoAbout(&b, s, []byte(content))
+	}
+	if err := about(`{"title": "About", "blocks": [{"kind": "paragraph", "text": "A replay."}]}`); err != nil {
+		t.Fatal(err)
+	}
+	many := `{"title": "About", "blocks": [` + strings.Repeat(`{"kind": "paragraph", "text": "x"},`, 64) + `{"kind": "paragraph", "text": "x"}]}`
+	for name, content := range map[string]string{
+		"data after the object": `{"title": "About", "blocks": []}}`,
+		"a second object":       `{"title": "About", "blocks": []} {"title": "x"}`,
+		"a repeated key":        `{"title": "About", "title": "Other", "blocks": []}`,
+		"an unknown field":      `{"title": "About", "blocks": [], "script": "x"}`,
+		"too many blocks":       many,
+		"too many links": `{"title": "About", "blocks": [{"kind": "links", "links": [` +
+			strings.Repeat(`{"label": "x", "url": "/live"},`, 32) + `{"label": "x", "url": "/live"}]}]}`,
+		"too many bytes": `{"title": "` + strings.Repeat("x", MaxAboutBytes) + `", "blocks": []}`,
+	} {
+		if err := about(content); err == nil {
+			t.Errorf("%s: RenderDemoAbout accepted the content", name)
+		}
+	}
+
+	var b bytes.Buffer
+	if err := RenderDemoLive(&b, s); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(b.String(), "Incomplete capture") {
+		t.Error("the banner of a complete replay says that it is incomplete")
+	}
+	s.Incomplete = true
+	b.Reset()
+	if err := RenderDemoLive(&b, s); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), `<span id="banner-incomplete" class="banner-tag">Incomplete capture</span>`) {
+		t.Error("the banner of an incomplete replay does not say so")
+	}
+}
+
 // A case page of a replay site keeps refreshing even when the case is
 // resolved, and hides the regions whose data stays private: the next
 // step, the impact, the gaps, the timeline and the deliveries.

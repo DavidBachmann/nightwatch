@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
@@ -26,8 +27,7 @@ func (c *conv) caseLive(v watchman.CaseLive) CaseLive {
 		Counts: []LeadCount{}, CountEvidenceID: c.optionalEvidenceID("count_evidence_id", v.CountEvidenceID),
 		Check: CaseCheck{Verification: c.oneOf("check.verification", v.Check.Verification, verifications), Rules: []string{},
 			Notes: []CheckNote{}},
-		HasReport: v.HasReport, Gaps: []string{}, Unknowns: []string{}, Timeline: []Event{}, Evidence: []EvidenceRow{},
-		UpdatedAt: c.at("updated_at", v.UpdatedAt)}
+		HasReport: v.HasReport, Evidence: []EvidenceRow{}, UpdatedAt: c.at("updated_at", v.UpdatedAt)}
 	o.Investigation = c.investigation("investigation", v.Investigation)
 	o.Containment = c.containment("containment", v.Containment)
 	w := caseStateWords[o.State]
@@ -62,7 +62,7 @@ func (c *conv) caseLive(v watchman.CaseLive) CaseLive {
 		p := fmt.Sprintf("evidence[%d]", i)
 		row := EvidenceRow{EvidenceID: c.evidenceID(p+".evidence_id", e.EvidenceID), Tool: c.oneOf(p+".tool", e.Tool, append([]string{""}, tools...)),
 			Collected: c.match(p+".collected", e.Collected, clockPattern, "15:04:05"), Status: c.oneOf(p+".status", e.Status, evidenceStates),
-			Coverage: c.oneOf(p+".coverage", e.Coverage, coverages), Truncated: e.Truncated, Strict: []Field{}, Operator: []Field{}}
+			Coverage: c.oneOf(p+".coverage", e.Coverage, coverages), Truncated: e.Truncated}
 		kind := "tool"
 		if row.Tool == "" {
 			kind = "signal"
@@ -106,11 +106,12 @@ func (c *conv) caseView(v watchman.CaseView) Case {
 		Verification: c.oneOf("verification", v.Verification, verifications),
 		Acknowledged: c.operatorStep("acknowledged", v.Acknowledged, false), Resolved: c.operatorStep("resolved", v.Resolved, true),
 		JobSourceMissing: v.JobSourceMissing, Evidence: []Evidence{}}
-	o.Kind, o.Title, o.StatusLabel = caseKind(o.Signal), caseTitle(o.Signal == "baseline_sign_in_failures", c.s.Names), caseStateWords[o.State][0]
-	for i, t := range list(c, "techniques", v.Techniques) {
-		p := fmt.Sprintf("techniques[%d]", i)
-		o.Techniques = append(o.Techniques, Technique{ID: c.match(p+".id", t.ID, techniquePattern, "T1078.004"),
-			Name: c.match(p+".name", t.Name, techniqueName, "a technique name")})
+	o.Kind, o.Title, o.StatusLabel = caseKind(o.Signal), caseTitle(o.Signal == signInSignal, c.s.Names), caseStateWords[o.State][0]
+	// The techniques describe the rule behind the signal, so Watchman's
+	// own table of the checked signal gives them, and the view's list
+	// stays unread.
+	for _, t := range detect.Signal(o.Signal).Techniques() {
+		o.Techniques = append(o.Techniques, Technique{ID: t.ID, Name: t.Name})
 	}
 	if r := v.Report; r != nil {
 		pr := &Report{Assessment: c.oneOf("report.assessment", string(r.Assessment), assessments),

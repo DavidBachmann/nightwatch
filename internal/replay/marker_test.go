@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
@@ -207,6 +208,37 @@ func TestPrivateFieldsCannotChangePublicFrames(t *testing.T) {
 	for name := range a {
 		if !bytes.Equal(a[name], b[name]) {
 			t.Errorf("the public %s changes with private fields:\n%s\n%s", name, a[name], b[name])
+		}
+	}
+}
+
+// The ATT&CK techniques of a public case come from Watchman's table of the
+// checked signal. A technique in the view, even one of a plausible form,
+// never reaches the public case. A signal whose case the replay cannot
+// tell stops the conversion.
+func TestTechniquesComeFromTheSignal(t *testing.T) {
+	var v watchman.CaseView
+	newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
+	v.Techniques = []detect.Technique{{ID: "T1078", Name: "Valid Accounts"}}
+	for _, signal := range []string{"baseline_volume_surge", "baseline_sign_in_failures"} {
+		v.Signal = signal
+		c, err := PublicCase(v, fixtureScope)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var want []Technique
+		for _, tc := range detect.Signal(signal).Techniques() {
+			want = append(want, Technique{ID: tc.ID, Name: tc.Name})
+		}
+		if len(c.Techniques) != len(want) || (len(want) > 0 && !reflect.DeepEqual(c.Techniques, want)) {
+			t.Errorf("%s: techniques = %+v, want %+v", signal, c.Techniques, want)
+		}
+	}
+	for _, signal := range []string{"baseline_new_operation", "integration_read_surge"} {
+		v.Signal = signal
+		var fe *FieldError
+		if _, err := PublicCase(v, fixtureScope); !errors.As(err, &fe) || fe.Field != "signal" {
+			t.Errorf("%s: error = %v, want a problem with signal", signal, err)
 		}
 	}
 }

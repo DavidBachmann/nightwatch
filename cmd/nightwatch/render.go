@@ -1,23 +1,31 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 
+	"github.com/DavidBachmann/nightwatch/internal/offline"
 	"github.com/DavidBachmann/nightwatch/internal/replay"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
+)
+
+// The bounds of the banner's links.
+const (
+	maxLinksFile = 64 << 10
+	maxLinks     = 8
 )
 
 const renderUsage = `usage: nightwatch demo render -public DIR -site DIR -about FILE [-links FILE] [-routes FILE]
 
 render turns a public replay from nightwatch demo publish into a static
 site for nightwatch demo serve. It reads only the files that the public
-replay's public-manifest.json lists, checks each against its hash, and
-reads each into its public type. It never reads a capture.
+replay's public-manifest.json lists, as regular files inside the
+directory, checks each against its hash, and reads each strictly into its
+public type. Then it checks each frame and case view as the converters of
+nightwatch demo publish do, the index against the frames, and that every
+frame shows the replay's case. It trusts nothing else of the files. It
+never reads a capture.
 
 The site has these pages: the overview at /, the live view at /live, the
 case list at /cases, the case at /cases/NW-n and About at /about. The
@@ -29,11 +37,12 @@ the Activity entries as their times pass. The display names come from
 the public replay.
 
 -about is a JSON object with a title, an intro and typed blocks: heading,
-paragraph, links, detail and question. Text may use **bold** and
-[label](url). -links is a JSON array of {"label", "url"} for the banner,
-each an https address. -routes lists the operations that a page may name,
-one per line, as for nightwatch demo publish. render refuses a site whose
-pages or frames name any other operation.
+paragraph, links, detail and question, at most 256 KiB and 64 blocks.
+Text may use **bold** and [label](url). -links is a JSON array of up to 8
+{"label", "url"} for the banner, each an https address. -routes lists
+the operations that a page may name, one per line, as for nightwatch demo
+publish. render refuses a site whose pages or frames name any other
+operation.
 
 The site directory must be new or empty. render writes the pages, the
 frames, the hashed assets and site.json, and nothing when a step fails.
@@ -63,20 +72,21 @@ func runDemoRender(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return errors.New("demo render: -public, -site and -about are required")
 	}
-	about, err := os.ReadFile(*aboutFile)
+	about, err := offline.ReadPath(*aboutFile, watchman.MaxAboutBytes)
 	if err != nil {
 		return fmt.Errorf("demo render: read the About page: %w", err)
 	}
 	var links []watchman.DemoLink
 	if *linksFile != "" {
-		b, err := os.ReadFile(*linksFile)
+		b, err := offline.ReadPath(*linksFile, maxLinksFile)
 		if err != nil {
 			return fmt.Errorf("demo render: read the links: %w", err)
 		}
-		d := json.NewDecoder(bytes.NewReader(b))
-		d.DisallowUnknownFields()
-		if err := d.Decode(&links); err != nil {
+		if err := offline.Decode(b, &links); err != nil {
 			return fmt.Errorf("demo render: the links are not a JSON array of label and url: %w", err)
+		}
+		if len(links) > maxLinks {
+			return fmt.Errorf("demo render: the banner holds at most %d links", maxLinks)
 		}
 	}
 	routes, err := readRoutes(*routesFile)

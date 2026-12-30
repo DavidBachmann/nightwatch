@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/DavidBachmann/nightwatch/internal/capture"
 	"github.com/DavidBachmann/nightwatch/internal/site"
 )
 
@@ -15,7 +16,7 @@ import (
 func TestDemoRenderWritesTheSite(t *testing.T) {
 	pub := filepath.Join(t.TempDir(), "public")
 	var stdout, stderr bytes.Buffer
-	if err := run([]string{"demo", "publish", "-capture", writePublishCapture(t), "-out", pub, "-app-name", "Booking API",
+	if err := run([]string{"demo", "publish", "-capture", writePublishCapture(t, capture.StopFinal), "-out", pub, "-app-name", "Booking API",
 		"-vendor-name", "Acme Analytics"}, &stdout, &stderr); err != nil {
 		t.Fatalf("demo publish: %v\n%s", err, stderr.String())
 	}

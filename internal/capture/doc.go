@@ -18,8 +18,12 @@
 // proxy, and sends plain http only to a loopback address. It sends the
 // operator token only as the HTTP Basic password of a page and as the
 // bearer token of the case view. It never writes the token into a file, a
-// log line or an error, and it refuses to save an answer that holds the
-// token.
+// log line or an error. It refuses to save an answer that holds the
+// token, and to write a manifest that holds it.
+//
+// No text of an answer reaches a log line or the manifest. A failed
+// request shows as a fixed category, such as a malformed response. A case
+// state or a page state counts only when Watchman's fixed sets hold it.
 //
 // A capture holds private case data. It must never be published as it is.
 package capture

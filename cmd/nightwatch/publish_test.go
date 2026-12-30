@@ -15,24 +15,26 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/capture"
 )
 
-// writePublishCapture writes a small capture of NW-12: a live frame
-// without a followed key, a case frame, a 503 answer and a case view.
-func writePublishCapture(t *testing.T) string {
+// writePublishCapture writes a small capture of NW-12 that stopped with
+// the stop reason: a live frame without a followed key, a case frame, a
+// 503 answer and a case view. The case frame and the case view show the
+// case in a final state.
+func writePublishCapture(t *testing.T, stop string) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "capture")
 	at := time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
 	stamp := at.Format(time.RFC3339)
-	m := capture.Manifest{Format: capture.Format, CaseID: "NW-12"}
+	m := capture.Manifest{Format: capture.Format, CaseID: "NW-12", StopReason: stop}
 	for i, a := range []struct {
 		kind, path string
 		status     int
 		body       string
 	}{
 		{"frames", "/live.json", 200, fmt.Sprintf(`{"configured":false,"setup":"Add a live section to wm-config.json","updated_at":%q}`, stamp)},
-		{"frames", "/cases/NW-12/live.json", 200, fmt.Sprintf(`{"case_id":"NW-12","state":"investigating","page":{"state":"held"},`+
+		{"frames", "/cases/NW-12/live.json", 200, fmt.Sprintf(`{"case_id":"NW-12","state":"needs_human","page":{"state":"accepted"},`+
 			`"acknowledged":{"by":"dana.operator","at":%q},"updated_at":%q}`, stamp, stamp)},
 		{"frames", "/live.json", 503, `{"error":"the live view could not be read"}`},
-		{"views", "/v1/incidents/NW-12", 200, fmt.Sprintf(`{"case_id":"NW-12","state":"investigating","severity":"critical",`+
+		{"views", "/v1/incidents/NW-12", 200, fmt.Sprintf(`{"case_id":"NW-12","state":"needs_human","severity":"critical",`+
 			`"signal":"baseline_volume_surge","service":"bookings-internal","first_seen":%q,"last_seen":%q,"opened_at":%q}`, stamp, stamp, stamp)},
 	} {
 		file := fmt.Sprintf("%s/%06d-x.json", a.kind, i+1)
@@ -66,7 +68,7 @@ func writePublishCapture(t *testing.T) string {
 // demo publish writes the public replay of a capture and says to review
 // it. No operator name, config name or service name reaches a file.
 func TestDemoPublishWritesTheReplay(t *testing.T) {
-	dir := writePublishCapture(t)
+	dir := writePublishCapture(t, capture.StopFinal)
 	out := filepath.Join(t.TempDir(), "public")
 	var stdout, stderr bytes.Buffer
 	args := []string{"demo", "publish", "-capture", dir, "-out", out, "-app-name", "Booking API", "-vendor-name", "Acme Analytics"}
@@ -109,10 +111,33 @@ func TestDemoPublishWritesTheReplay(t *testing.T) {
 	}
 }
 
+// demo publish refuses a capture that stopped before the case reached a
+// final state, and says how to publish it anyway. With -allow-incomplete,
+// it publishes the replay and says that it is labelled incomplete.
+func TestDemoPublishOfAnIncompleteCapture(t *testing.T) {
+	dir := writePublishCapture(t, capture.StopMax)
+	args := []string{"demo", "publish", "-capture", dir, "-app-name", "Booking API", "-vendor-name", "Acme Analytics", "-out"}
+	var stdout, stderr bytes.Buffer
+	out := filepath.Join(t.TempDir(), "public")
+	err := run(append(args, out), &stdout, &stderr)
+	if err == nil || !strings.Contains(err.Error(), `stop reason "max"`) || !strings.Contains(err.Error(), "pass -allow-incomplete") {
+		t.Fatalf("demo publish of an incomplete capture = %v", err)
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Error("the output directory exists after a refused run")
+	}
+	if err := run(append(args, out, "-allow-incomplete"), &stdout, &stderr); err != nil {
+		t.Fatalf("demo publish -allow-incomplete: %v\n%s", err, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), "The replay is labelled incomplete.") {
+		t.Errorf("stdout = %q", stdout.String())
+	}
+}
+
 // demo publish names a missing flag, and refuses names that a public page
 // cannot show.
 func TestDemoPublishRefusals(t *testing.T) {
-	dir := writePublishCapture(t)
+	dir := writePublishCapture(t, capture.StopFinal)
 	out := filepath.Join(t.TempDir(), "public")
 	for _, tt := range []struct {
 		name string

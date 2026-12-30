@@ -1,6 +1,7 @@
 package replay
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -34,6 +35,10 @@ const (
 	uncheckedText = "Watchman could not check the investigator's answer."
 )
 
+// incompleteText ends the Activity of a run whose final state shows no
+// finished investigation, in place of endText.
+const incompleteText = "The capture ended before the investigation finished. This replay is incomplete."
+
 // moment is one public frame at Watchman's time: a frame of the live view
 // or of the case page.
 type moment struct {
@@ -54,16 +59,25 @@ type activity struct {
 }
 
 // activityOf returns the Activity entries of a run. title is the case's
-// public title, and start and end bound the run.
-func activityOf(moments []moment, names Names, caseID, title string, start, end time.Time) []watchman.DemoEntry {
+// public title, and start and end bound the run. finished says that the
+// final state of the run shows a finished investigation. It refuses a
+// moment of another case, so the entries of two cases never mix.
+func activityOf(moments []moment, names Names, caseID, title string, start, end time.Time, finished bool) ([]watchman.DemoEntry, error) {
 	a := &activity{app: names.App, caseID: caseID, title: title, start: start, end: end, calls: map[string]bool{},
 		branches: map[string]bool{}, told: map[string]bool{}, topics: map[string]string{}}
 	for _, m := range moments {
+		if (m.Live != nil && m.Live.Case != nil && m.Live.Case.CaseID != caseID) || (m.Case != nil && m.Case.CaseID != caseID) {
+			return nil, errors.New("activity: a frame shows another case")
+		}
 		a.moment(m)
 	}
-	a.add(end, end, sourceDemo, "", "", endText)
+	if finished {
+		a.add(end, end, sourceDemo, "", "", endText)
+	} else {
+		a.add(end, end, sourceDemo, "", watchman.ActivityFollow, incompleteText)
+	}
 	slices.SortStableFunc(a.entries, func(x, y watchman.DemoEntry) int { return x.At.Compare(y.At) })
-	return a.entries
+	return a.entries, nil
 }
 
 // add appends an entry at the time at, which must not be later than the
@@ -254,7 +268,7 @@ func (a *activity) investigation(inv *Investigation, lc *LiveCase, at time.Time)
 					continue
 				}
 				a.branches[key] = true
-				a.add(at, at, sourceEvidence, "", watchman.ActivityFollow, sessionWords(b.Position, b.Account)+" "+b.Text,
+				a.add(at, at, sourceEvidence, "", watchman.ActivityFollow, sessionWords(b.SessionRef, b.Account)+" "+b.Text,
 					a.evidenceLink(b.EvidenceID)...)
 			}
 		}
@@ -344,14 +358,14 @@ func (a *activity) callEntry(g *callGroup, at time.Time) {
 	a.add(at, at, source, kind, "", text, a.evidenceLink(first.EvidenceID)...)
 }
 
-// sessionWords names a listed session by its place in the list and its
-// account.
-func sessionWords(position int, account string) string {
+// sessionWords names a followed session and its account by their
+// replay-local names.
+func sessionWords(session, account string) string {
 	switch {
-	case position > 0 && account != "":
-		return fmt.Sprintf("Session %d, on %s,", position, account)
-	case position > 0:
-		return fmt.Sprintf("Session %d", position)
+	case session != "" && account != "":
+		return session + ", on " + account + ","
+	case session != "":
+		return session
 	case account != "":
 		return "A session on " + account + ","
 	}
@@ -369,11 +383,11 @@ func reviewWords(t *Tree) (text, evidence string) {
 	if len(b.Evidence) > 0 {
 		evidence = b.Evidence[0]
 	}
-	name := "the session"
-	if b.Position > 0 {
-		name = fmt.Sprintf("session %d", b.Position)
+	account := b.Account
+	if account == unknownAccount {
+		account = "an unknown account"
 	}
-	text = "Session to review: " + name + ", on " + lowerFirst(b.Account) + "."
+	text = "Session to review: " + b.SessionRef + ", on " + account + "."
 	if len(b.New) == 0 {
 		return text, evidence
 	}

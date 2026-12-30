@@ -1,9 +1,11 @@
 package replay
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,7 +29,7 @@ func publicFixture(t *testing.T, routes Routes) string {
 	c.save("frames", "/cases/NW-42/live.json", 200, caseLive, "")
 	c.save("views", "/v1/incidents/NW-42", 200, view, "end")
 	out := filepath.Join(t.TempDir(), "public")
-	if _, _, err := Publish(c.write(), out, publishNames, routes); err != nil {
+	if _, _, err := Publish(c.write(), out, publishNames, routes, PublishOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	return out
@@ -131,5 +133,296 @@ func TestRenderSiteRefusals(t *testing.T) {
 	}
 	if err := render(extra, testAbout, fixtureRoutes); err == nil || !strings.Contains(err.Error(), "does not read into its public type") {
 		t.Errorf("render of a frame with an unknown field = %v, want a refusal", err)
+	}
+}
+
+// tamper changes one file of a public replay and writes a manifest that
+// agrees with the change, as someone who edits the files would.
+func tamper(t *testing.T, dir, file string, change func([]byte) []byte) {
+	t.Helper()
+	path := filepath.Join(dir, filepath.FromSlash(file))
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nb := change(b)
+	if bytes.Equal(nb, b) {
+		t.Fatalf("the change of %s changes nothing", file)
+	}
+	if err := os.WriteFile(path, nb, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if file == "public-manifest.json" {
+		return
+	}
+	var pm PublicManifest
+	mb, err := os.ReadFile(filepath.Join(dir, "public-manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(mb, &pm); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(nb)
+	for i := range pm.Files {
+		if pm.Files[i].File == file {
+			pm.Files[i].SHA256, pm.Files[i].Bytes = hex.EncodeToString(sum[:]), len(nb)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "public-manifest.json"), mustJSON(pm), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func replace(old, new string) func([]byte) []byte {
+	return func(b []byte) []byte { return bytes.Replace(b, []byte(old), []byte(new), 1) }
+}
+
+// RenderSite trusts a public file beyond its hash only after it checks it
+// as the converters do. A file with a matching hash still fails when it
+// shows another case, holds free text in a public field, holds a field
+// that the public types no longer have, such as a link or a rationale,
+// names a real session reference, or disagrees with the index.
+func TestRenderSiteChecksEveryValue(t *testing.T) {
+	for _, tt := range []struct {
+		name, file string
+		change     func([]byte) []byte
+		want       string
+	}{
+		{"a live frame of another case", "live/000001.json", replace(`"case_id": "NW-42"`, `"case_id": "NW-43"`),
+			"live/000001.json: case.case_id: not the case of the replay"},
+		{"a case frame of another case", "case/000003.json", replace(`"case_id": "NW-42"`, `"case_id": "NW-43"`),
+			"case/000003.json: case_id: not the case of the replay"},
+		{"free text in a title", "live/000001.json", replace(`"title": "Surge of failed sign-ins on Booking API"`,
+			`"title": "zq private zq"`), "live/000001.json: case.title is not what the converter writes"},
+		{"free text in a label", "case/000003.json", replace(`"state_label": "Human review"`, `"state_label": "zq private zq"`),
+			"case/000003.json: state_label is not what the converter writes"},
+		{"a sentence that its count does not tell", "live/000001.json", replace(`"count_text": "Usually 1 in this window."`,
+			`"count_text": "Usually 9 in this window."`), "live/000001.json: case.count_text is not what the converter writes"},
+		{"a case link from the data", "live/000001.json", replace(`"case_id": "NW-42",`,
+			`"case_id": "NW-42", "link": "https://zq.example/cases/NW-42",`), "live/000001.json does not read into its public type"},
+		{"a rationale", "case/000003.json", replace(`"case_id": "NW-42",`, `"case_id": "NW-42", "rationale": "zq private zq",`),
+			"case/000003.json does not read into its public type"},
+		{"a session reference of the app", "live/000001.json", replace(`"session_ref": "Session 1"`,
+			`"session_ref": "sess-00000000000000aa"`), "live/000001.json: case.investigation.sessions.marks[0].session_ref"},
+		{"a session name out of count", "case/000003.json", func(b []byte) []byte {
+			return bytes.ReplaceAll(b, []byte(`Session 1`), []byte(`Session 7`))
+		}, "the replay-local names of the sessions or the accounts do not count from 1 without a gap"},
+		{"a session of two accounts", "case/000003.json", func(b []byte) []byte {
+			return bytes.ReplaceAll(b, []byte(`Account 1`), []byte(`Account 2`))
+		}, "case/000003.json: Session 1 belongs to two accounts"},
+		{"a technique from the data", "views/000002.json", replace(`"techniques": []`,
+			`"techniques": [{"id": "T1078", "name": "Valid Accounts"}]`), "views/000002.json: techniques is not what the converter writes"},
+		{"an index of another kind of case", "index.json", replace(`"kind": "baseline_sign_in_failures"`, `"kind": "baseline_volume_surge"`),
+			"live/000001.json: case.title: not the title of the case's signal"},
+		{"an index with another time", "index.json", replace(`"started_at": "2026-12-30T09:00:00Z"`, `"started_at": "2026-12-30T08:00:00Z"`),
+			"index.json: started_at does not match the frames"},
+		{"a state that its icon does not tell", "case/000003.json", replace(`"state": "needs_human"`, `"state": "investigating"`),
+			"case/000003.json: state_icon is not what the converter writes"},
+		{"a repeated key", "views/000002.json", replace(`"case_id": "NW-42",`, `"case_id": "NW-42", "case_id": "NW-42",`),
+			"views/000002.json does not read into its public type"},
+		{"data after the value", "views/000002.json", func(b []byte) []byte { return append(b, '}') },
+			"views/000002.json does not read into its public type"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pub := publicFixture(t, fixtureRoutes)
+			tamper(t, pub, tt.file, tt.change)
+			_, err := RenderSite(pub, filepath.Join(t.TempDir(), "site"), SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes})
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("render = %v, want an error with %q", err, tt.want)
+			}
+			if strings.Contains(err.Error(), "zq") {
+				t.Errorf("the error repeats the data: %v", err)
+			}
+		})
+	}
+
+	// A manifest that lists a file twice, and a symlink in place of a file.
+	pub := publicFixture(t, fixtureRoutes)
+	tamper(t, pub, "public-manifest.json", func(b []byte) []byte {
+		var pm PublicManifest
+		if err := json.Unmarshal(b, &pm); err != nil {
+			t.Fatal(err)
+		}
+		pm.Files = append(pm.Files, pm.Files[0])
+		return mustJSON(pm)
+	})
+	if _, err := RenderSite(pub, filepath.Join(t.TempDir(), "site"), SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes}); err == nil ||
+		!strings.Contains(err.Error(), "twice") {
+		t.Errorf("render of a manifest that lists a file twice = %v", err)
+	}
+	pub = publicFixture(t, fixtureRoutes)
+	frame := filepath.Join(pub, "live", "000001.json")
+	moved := filepath.Join(t.TempDir(), "frame.json")
+	if err := os.Rename(frame, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(moved, frame); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RenderSite(pub, filepath.Join(t.TempDir(), "site"), SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes}); err == nil ||
+		!strings.Contains(err.Error(), "is a symlink") {
+		t.Errorf("render of a symlinked frame = %v", err)
+	}
+}
+
+// The site's frames give the page scripts what they read, with fixed
+// values: the case link built from the case ID, and empty lists and texts
+// where a public frame holds nothing. A route outside the list fails the
+// render, and the error never names the route.
+func TestSiteFramesHoldFixedValues(t *testing.T) {
+	pub := publicFixture(t, fixtureRoutes)
+	out := filepath.Join(t.TempDir(), "site")
+	if _, err := RenderSite(pub, out, SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes}); err != nil {
+		t.Fatal(err)
+	}
+	read := func(name string) map[string]any {
+		b, err := os.ReadFile(filepath.Join(out, filepath.FromSlash(name)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var v map[string]any
+		if err := json.Unmarshal(b, &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	live := read("live.json")
+	lc := live["case"].(map[string]any)
+	if lc["link"] != "/cases/NW-42" {
+		t.Errorf("live case link = %v", lc["link"])
+	}
+	hyp := lc["investigation"].(map[string]any)["handoff"].(map[string]any)["hypotheses"].([]any)[0].(map[string]any)
+	if hyp["text"] != "" {
+		t.Errorf("hypothesis text = %v, want empty", hyp["text"])
+	}
+	c := read("cases/NW-42/live.json")
+	for _, k := range []string{"gaps", "unknowns", "timeline"} {
+		if l, ok := c[k].([]any); !ok || len(l) != 0 {
+			t.Errorf("case frame %s = %v, want an empty list", k, c[k])
+		}
+	}
+	for _, k := range []string{"rationale", "impact", "next_step", "count_note"} {
+		if c[k] != "" {
+			t.Errorf("case frame %s = %v, want empty", k, c[k])
+		}
+	}
+	ev := c["evidence"].([]any)[0].(map[string]any)
+	if s, ok := ev["strict"].([]any); !ok || len(s) != 0 || ev["error_code"] != "" {
+		t.Errorf("evidence row = %v, want empty projections and no error code", ev)
+	}
+
+	routes, err := NewRoutes([]string{"GET /v1/records"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = RenderSite(pub, filepath.Join(t.TempDir(), "s"), SiteOptions{About: []byte(testAbout), Routes: routes})
+	if err == nil || !strings.Contains(err.Error(), "names an operation which the route list does not hold") {
+		t.Fatalf("render with a shorter route list = %v", err)
+	}
+	for _, r := range fixtureRoutes.Names() {
+		if strings.Contains(err.Error(), r) {
+			t.Errorf("the error names the route %s: %v", r, err)
+		}
+	}
+}
+
+// Two captures that differ only in private values, strings, numbers,
+// times, flags and the references of sessions and accounts, give the same
+// site, byte for byte: every page, frame, asset and site.json.
+func TestPrivateValuesCannotChangeTheSite(t *testing.T) {
+	build := func(tag string, variant int, sessions map[string]string) map[string][]byte {
+		live, caseLive, view := fixtureViews(t, newFixture(t, tag, variant))
+		swap := func(b []byte) []byte {
+			for from, to := range sessions {
+				b = bytes.ReplaceAll(b, []byte(from), []byte(to))
+			}
+			return b
+		}
+		c := newTestCapture(t, capture.Format)
+		c.save("frames", "/live.json", 200, swap(live), "")
+		c.save("views", "/v1/incidents/NW-42", 200, swap(view), "case")
+		c.save("frames", "/cases/NW-42/live.json", 200, swap(caseLive), "")
+		c.save("views", "/v1/incidents/NW-42", 200, swap(view), "end")
+		pub := filepath.Join(t.TempDir(), "public")
+		if _, _, err := Publish(c.write(), pub, publishNames, fixtureRoutes, PublishOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		out := filepath.Join(t.TempDir(), "site")
+		if _, err := RenderSite(pub, out, SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes}); err != nil {
+			t.Fatal(err)
+		}
+		files := map[string][]byte{}
+		for _, f := range listFiles(t, out) {
+			b, err := os.ReadFile(filepath.Join(out, f))
+			if err != nil {
+				t.Fatal(err)
+			}
+			files[f] = b
+		}
+		return files
+	}
+	a := build("zq", 1, nil)
+	b := build("zyx", 2, map[string]string{"sess-0000000000000010": "sess-00000000000000ab", "acct-0016": "acct-0042"})
+	if len(a) != len(b) {
+		t.Fatalf("the sites hold %d and %d files", len(a), len(b))
+	}
+	for name, data := range a {
+		if !bytes.Equal(data, b[name]) {
+			t.Errorf("%s changes with private values", name)
+		}
+		for _, ref := range []string{"sess-", "acct-"} {
+			if bytes.Contains(data, []byte(ref)) {
+				t.Errorf("%s holds %q", name, ref)
+			}
+		}
+	}
+}
+
+// An incomplete capture publishes only when the publisher allows it. The
+// site then says on every page that the capture is incomplete, and never
+// that the investigation finished.
+func TestIncompleteReplaySaysSo(t *testing.T) {
+	live, caseLive, view := fixtureViews(t, newFixture(t, "zq", 1))
+	held := bytes.Replace(caseLive, []byte(`"page":{"state":"accepted"`), []byte(`"page":{"state":"held"`), 1)
+	c := newTestCapture(t, capture.Format)
+	c.save("frames", "/live.json", 200, live, "")
+	c.save("views", "/v1/incidents/NW-42", 200, view, "case")
+	c.save("frames", "/cases/NW-42/live.json", 200, held, "")
+	c.m.StopReason = capture.StopInterrupted
+	dir := c.write()
+	if _, _, err := Publish(dir, filepath.Join(t.TempDir(), "p"), publishNames, fixtureRoutes, PublishOptions{}); !errors.Is(err, ErrIncomplete) {
+		t.Fatalf("publish of an interrupted capture = %v, want ErrIncomplete", err)
+	}
+	pub := filepath.Join(t.TempDir(), "public")
+	_, idx, err := Publish(dir, pub, publishNames, fixtureRoutes, PublishOptions{AllowIncomplete: true})
+	if err != nil || !idx.Incomplete {
+		t.Fatalf("publish with AllowIncomplete = %+v, %v", idx, err)
+	}
+	out := filepath.Join(t.TempDir(), "site")
+	if _, err := RenderSite(pub, out, SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes}); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"index.html", "live.html", "cases.html", "about.html", "cases/NW-42.html"} {
+		b, err := os.ReadFile(filepath.Join(out, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Contains(b, []byte(">Incomplete capture<")) || !bytes.Contains(b, []byte(incompleteText)) ||
+			bytes.Contains(b, []byte(endText)) {
+			t.Errorf("%s does not say that the capture is incomplete, or says that the investigation finished", f)
+		}
+	}
+	var tl Timeline
+	b, err := os.ReadFile(filepath.Join(out, "replay", "timeline.json"))
+	if err != nil || json.Unmarshal(b, &tl) != nil || !tl.Incomplete {
+		t.Errorf("timeline = %s, %v, want it incomplete", b, err)
+	}
+
+	// An index that calls the same run complete fails the render.
+	tamper(t, pub, "index.json", replace(`"incomplete": true`, `"incomplete": false`))
+	if _, err := RenderSite(pub, filepath.Join(t.TempDir(), "s"), SiteOptions{About: []byte(testAbout), Routes: fixtureRoutes}); err == nil ||
+		!strings.Contains(err.Error(), "calls the run complete") {
+		t.Errorf("render of an index that calls an open run complete = %v", err)
 	}
 }

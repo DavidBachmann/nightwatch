@@ -42,7 +42,7 @@ func renderRun(t *testing.T, dir string, names replay.Names, routes []string) re
 		t.Fatal(err)
 	}
 	pub := filepath.Join(t.TempDir(), "public")
-	if _, _, err := replay.Publish(dir, pub, names, r); err != nil {
+	if _, _, err := replay.Publish(dir, pub, names, r, replay.PublishOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	out := filepath.Join(t.TempDir(), "site")
@@ -198,7 +198,9 @@ func TestReplaySiteOfAVendorRun(t *testing.T) {
 // A captured sign-in case shows the sessions that started in the case
 // window, the ones that the investigator followed and the session to
 // review, with its new operation, its record count and Watchman's check.
-// The sign-in route stays private, because the route list leaves it out.
+// Sessions and accounts show only by replay-local names, which follow the
+// start order. The sign-in route stays private, because the route list
+// leaves it out.
 func TestReplaySiteOfASignInRun(t *testing.T) {
 	dir, planted, private := watchman.CaptureSignInRunForReplay(t)
 	routes := []string{watchman.SignInAccountOp, watchman.SignInExportOp}
@@ -207,14 +209,28 @@ func TestReplaySiteOfASignInRun(t *testing.T) {
 
 	casePage := string(rs.files["/cases/NW-42"])
 	for _, want := range []string{"Surge of failed sign-ins on Booking API", `id="sign-in-story"`, "16 sessions started in the case window.",
-		"Session to review", "847 distinct records", "Watchman checked", "acct-0016", watchman.SignInExportOp,
-		`id="inv-sessions"`, `data-session="sess-0000000000000010"`} {
+		"Session to review", "847 distinct records", "Watchman checked", `<strong class="data">Account 6</strong>`, watchman.SignInExportOp,
+		`id="inv-sessions"`, `data-session="Session 16" data-review="true"`, `id="session-mark-16"`} {
 		if !strings.Contains(casePage, want) {
 			t.Errorf("the case page lacks %q", want)
 		}
 	}
+	if n := strings.Count(casePage, `class="ss-mark"`); n != 16 {
+		t.Errorf("the case page shows %d session marks, want 16", n)
+	}
+	for _, followed := range []string{"Session 14", "Session 15", "Session 16"} {
+		if !strings.Contains(casePage, `class="tree-branch" data-session="`+followed+`"`) {
+			t.Errorf("the findings lack the followed %s", followed)
+		}
+	}
 	if strings.Contains(casePage, watchman.SignInLoginOp) {
 		t.Error("the case page names the sign-in route")
+	}
+	references := regexp.MustCompile(`sess-[0-9a-f]{16}|acct-[0-9]{4}`)
+	for p, b := range rs.files {
+		if m := references.Find(b); m != nil {
+			t.Errorf("%s holds the reference %s", p, m)
+		}
 	}
 	var frames bytes.Buffer
 	for p, b := range rs.files {
@@ -222,14 +238,14 @@ func TestReplaySiteOfASignInRun(t *testing.T) {
 			frames.Write(b)
 		}
 	}
-	for _, want := range []string{`"sessions": {`, `"tree": {`, `"session_ref": "sess-0000000000000010"`,
+	for _, want := range []string{`"sessions": {`, `"tree": {`, `"session_ref": "Session 16"`,
 		"used GET /v1/customers/export (new for the account, 847 distinct records) and GET /v1/account."} {
 		if !strings.Contains(frames.String(), want) {
 			t.Errorf("the frames lack %q", want)
 		}
 	}
 	act := string(rs.files["/live"])
-	for _, want := range []string{"failed from", "16 sessions started in the case window.", "Session to review: session 16, on acct-0016.",
+	for _, want := range []string{"failed from", "16 sessions started in the case window.", "Session to review: Session 16, on Account 6.",
 		`data-kind="required"`, `data-kind="chosen"`, "Followed 3 sessions."} {
 		if !strings.Contains(act, want) {
 			t.Errorf("Activity lacks %q", want)

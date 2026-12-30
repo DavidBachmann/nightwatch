@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/capture"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/offline"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 	"github.com/DavidBachmann/nightwatch/internal/site"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
@@ -47,19 +49,21 @@ type SiteOptions struct {
 // Watchman's. Segments cover the run from StartedAt to EndedAt in order,
 // each with the milliseconds that the player spends on it. Live, Case and
 // Views list the public frames and the case page snapshots by the time
-// from which each one stands.
+// from which each one stands. Incomplete marks a run whose investigation
+// had not finished when the capture ended.
 type Timeline struct {
-	Format    string    `json:"format"`
-	CaseID    string    `json:"case_id"`
-	CasePath  string    `json:"case_path"`
-	StartedAt string    `json:"started_at"`
-	EndedAt   string    `json:"ended_at"`
-	PlayMS    int64     `json:"play_ms"`
-	Shortened bool      `json:"shortened"`
-	Segments  []Segment `json:"segments"`
-	Live      []Cue     `json:"live"`
-	Case      []Cue     `json:"case"`
-	Views     []Cue     `json:"views"`
+	Format     string    `json:"format"`
+	CaseID     string    `json:"case_id"`
+	CasePath   string    `json:"case_path"`
+	StartedAt  string    `json:"started_at"`
+	EndedAt    string    `json:"ended_at"`
+	PlayMS     int64     `json:"play_ms"`
+	Shortened  bool      `json:"shortened"`
+	Incomplete bool      `json:"incomplete"`
+	Segments   []Segment `json:"segments"`
+	Live       []Cue     `json:"live"`
+	Case       []Cue     `json:"case"`
+	Views      []Cue     `json:"views"`
 }
 
 // Segment is a span of the run and the milliseconds that the player spends on it.
@@ -75,8 +79,12 @@ type Cue struct {
 	Path string `json:"path"`
 }
 
+// publicManifestName is the manifest of a public replay.
+const publicManifestName = "public-manifest.json"
+
 // public is a public replay, read back and checked.
 type public struct {
+	pm    PublicManifest
 	idx   Index
 	names Names
 	live  map[string]Live
@@ -86,16 +94,23 @@ type public struct {
 
 // RenderSite reads the public replay in publicDir and writes a static site
 // of it to siteDir, which must be new or empty, with its site.json. It
-// reads only the files that public-manifest.json lists, checks each against
-// its hash, and decodes each into its public type, refusing unknown
-// fields. The pages come from Watchman's templates, filled with values
-// from the public types alone. Every page and frame of the site names only
-// allowlisted operations.
+// reads only the files that public-manifest.json lists, as regular files
+// inside publicDir within fixed bounds, checks each against its hash, and
+// decodes each strictly into its public type. Then it checks every frame
+// and case view as the converters do, the index against the frames, and
+// that every frame shows the replay's case. The pages come from Watchman's
+// templates, filled with values from the public types alone. Every page
+// and frame of the site names only allowlisted operations.
 func RenderSite(publicDir, siteDir string, o SiteOptions) (site.Manifest, error) {
 	if err := checkOut(siteDir); err != nil {
 		return site.Manifest{}, err
 	}
-	p, err := readPublic(publicDir)
+	dir, err := offline.Open(publicDir, maxPublicBytes)
+	if err != nil {
+		return site.Manifest{}, fmt.Errorf("read the public replay: %w", err)
+	}
+	defer dir.Close()
+	p, err := loadPublic(dir.Read, o.Routes)
 	if err != nil {
 		return site.Manifest{}, err
 	}
@@ -103,105 +118,85 @@ func RenderSite(publicDir, siteDir string, o SiteOptions) (site.Manifest, error)
 	if err != nil {
 		return site.Manifest{}, err
 	}
-	if err := scanRoutes(files, p.names, o.Routes); err != nil {
+	if err := scanRoutes(files, o.Routes); err != nil {
 		return site.Manifest{}, err
 	}
 	return writeSite(siteDir, files, entries)
 }
 
-func readPublic(dir string) (public, error) {
+// loadPublic reads the files that public-manifest.json lists through read,
+// checks each against its hash, reads it strictly into its public type,
+// and verifies the whole replay against routes.
+func loadPublic(read func(name string, limit int64) ([]byte, error), routes Routes) (public, error) {
 	var pm PublicManifest
-	raw, err := readBounded(filepath.Join(dir, "public-manifest.json"))
+	raw, err := read(publicManifestName, maxFrame)
 	if err != nil {
 		return public{}, err
 	}
-	if err := decodeStrict(raw, &pm); err != nil || pm.Format != PublicFormat {
-		return public{}, errors.New("public-manifest.json is not the manifest of a public replay")
+	if err := offline.Decode(raw, &pm); err != nil || pm.Format != PublicFormat {
+		return public{}, errors.New("public-manifest.json is not the manifest of a public replay of this version")
 	}
-	p := public{live: map[string]Live{}, cases: map[string]CaseLive{}, views: map[string]Case{}}
-	seen := false
+	switch {
+	case pm.Notice != publicNotice:
+		return public{}, errors.New("public-manifest.json does not hold the notice of a public replay")
+	case len(pm.Files) > maxPublicFiles:
+		return public{}, fmt.Errorf("public-manifest.json lists more than %d files", maxPublicFiles)
+	case pm.Skipped < 0 || pm.Skipped > maxCount:
+		return public{}, errors.New("public-manifest.json holds a count of skipped answers that is not a count")
+	}
+	p := public{pm: pm, live: map[string]Live{}, cases: map[string]CaseLive{}, views: map[string]Case{}}
+	listed := map[string]bool{}
 	for _, f := range pm.Files {
-		if err := checkPublicName(f.File); err != nil {
-			return public{}, err
+		if !publicName.MatchString(f.File) {
+			return public{}, errors.New("public-manifest.json lists a file that is not a file of a public replay")
 		}
-		b, err := readBounded(filepath.Join(dir, filepath.FromSlash(f.File)))
+		if listed[f.File] {
+			return public{}, fmt.Errorf("public-manifest.json lists %s twice", f.File)
+		}
+		listed[f.File] = true
+		b, err := read(f.File, maxFrame)
 		if err != nil {
 			return public{}, err
 		}
 		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != f.SHA256 || len(b) != f.Bytes {
 			return public{}, fmt.Errorf("%s does not match its hash in public-manifest.json", f.File)
 		}
-		bad := func(err error) error { return fmt.Errorf("%s does not read into its public type: %w", f.File, err) }
+		if err := scanOperations(f.File, b, routes); err != nil {
+			return public{}, err
+		}
+		var into any
 		switch {
 		case f.File == "index.json":
-			if err := decodeStrict(b, &p.idx); err != nil {
-				return public{}, bad(err)
-			}
-			seen = true
+			into = &p.idx
 		case strings.HasPrefix(f.File, "live/"):
-			var v Live
-			if err := decodeStrict(b, &v); err != nil {
-				return public{}, bad(err)
-			}
-			p.live[f.File] = v
+			into = new(Live)
 		case strings.HasPrefix(f.File, "case/"):
-			var v CaseLive
-			if err := decodeStrict(b, &v); err != nil {
-				return public{}, bad(err)
-			}
-			p.cases[f.File] = v
+			into = new(CaseLive)
 		default:
-			var v Case
-			if err := decodeStrict(b, &v); err != nil {
-				return public{}, bad(err)
-			}
-			p.views[f.File] = v
+			into = new(Case)
+		}
+		if err := offline.Decode(b, into); err != nil {
+			return public{}, fmt.Errorf("%s does not read into its public type: %w", f.File, err)
+		}
+		switch v := into.(type) {
+		case *Live:
+			p.live[f.File] = *v
+		case *CaseLive:
+			p.cases[f.File] = *v
+		case *Case:
+			p.views[f.File] = *v
 		}
 	}
-	if !seen {
+	if !listed["index.json"] {
 		return public{}, errors.New("public-manifest.json lists no index.json")
 	}
-	p.names = Names{App: p.idx.App, Vendor: p.idx.Vendor}
-	if err := p.names.Check(); err != nil {
-		return public{}, fmt.Errorf("index.json: %w", err)
-	}
-	if !caseIDPattern.MatchString(p.idx.CaseID) {
-		return public{}, errors.New("index.json names no case")
+	if err := p.verify(routes); err != nil {
+		return public{}, err
 	}
 	return p, nil
 }
 
 var publicName = regexp.MustCompile(`^(index\.json|(live|case|views)/[0-9]{6}\.json)$`)
-
-func checkPublicName(name string) error {
-	if !publicName.MatchString(name) {
-		return fmt.Errorf("public-manifest.json lists %q, which is not a file of a public replay", name)
-	}
-	return nil
-}
-
-func readBounded(name string) ([]byte, error) {
-	b, err := os.ReadFile(name)
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > maxFrame {
-		return nil, fmt.Errorf("%s exceeds %d bytes", filepath.Base(name), maxFrame)
-	}
-	return b, nil
-}
-
-func decodeStrict(b []byte, v any) error {
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if err := d.Decode(v); err != nil {
-		return err
-	}
-	if d.More() {
-		return errors.New("trailing data")
-	}
-	return nil
-}
 
 // stamp writes a time for the player, in milliseconds, which every browser
 // parses.
@@ -264,7 +259,7 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 			if k := frameKey(l); k != liveKey {
 				liveKey = k
 				name := fmt.Sprintf("replay/frames/live-%06d.json", f.Seq)
-				add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(l)})
+				add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(siteLiveOf(l, idx.CaseID))})
 				liveCues = append(liveCues, Cue{At: stamp(f.At), Path: "/" + name})
 				moments = append(moments, moment{At: f.At, Live: &l})
 			}
@@ -281,13 +276,13 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 			if k := frameKey(c); k != caseKey {
 				caseKey = k
 				name := fmt.Sprintf("replay/frames/case-%06d.json", f.Seq)
-				add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(c)})
+				add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(siteCaseOf(c))})
 				caseCues = append(caseCues, Cue{At: stamp(f.At), Path: "/" + name})
 				moments = append(moments, moment{At: f.At, Case: &c})
 				events = append(events, f.At)
 			}
 		default:
-			return nil, nil, fmt.Errorf("index.json names the surface %q", f.Surface)
+			return nil, nil, errors.New("index.json names a surface that the replay does not know")
 		}
 	}
 	if lastLive == nil {
@@ -299,7 +294,13 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	if !ok {
 		return nil, nil, errors.New("index.json names a case view that public-manifest.json does not list")
 	}
-	activity := activityOf(moments, p.names, caseID, final.Title, idx.StartedAt, idx.EndedAt)
+	// The run counts as finished only when its final state says so, and
+	// verify has checked that the index agrees.
+	finished := !idx.Incomplete && lastCase != nil && capture.Final(lastCase.State, lastCase.Page.State) && finalView(final)
+	activity, err := activityOf(moments, p.names, caseID, final.Title, idx.StartedAt, idx.EndedAt, finished)
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, e := range activity {
 		events = append(events, e.At)
 	}
@@ -313,7 +314,7 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 		add(&siteFile{path: "/" + file, file: file, kind: strings.TrimPrefix(ext, "."), immutable: true, data: data})
 	}
 	ds := watchman.DemoSite{App: p.names.App, CaseID: caseID, Captured: idx.StartedAt, Now: idx.EndedAt, Links: o.Links,
-		Activity: activity, Pages: sitePages, Assets: assets}
+		Activity: activity, Pages: sitePages, Assets: assets, Incomplete: !finished}
 
 	render := func(name string, fn func(*bytes.Buffer) error) error {
 		var b bytes.Buffer
@@ -385,14 +386,14 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	}
 	// The last frames also stand at the paths that the page scripts ask
 	// for, so the pages show the end of the run without the player.
-	add(&siteFile{path: "/live.json", file: "live.json", kind: "json", data: mustJSON(*lastLive)})
+	add(&siteFile{path: "/live.json", file: "live.json", kind: "json", data: mustJSON(siteLiveOf(*lastLive, caseID))})
 	if lastCase != nil {
 		name := "cases/" + caseID + "/live.json"
-		add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(*lastCase)})
+		add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(siteCaseOf(*lastCase))})
 	}
 
 	tl := Timeline{Format: TimelineFormat, CaseID: caseID, CasePath: "/cases/" + caseID, StartedAt: stamp(idx.StartedAt),
-		EndedAt: stamp(idx.EndedAt), Live: liveCues, Case: caseCues, Views: viewCues}
+		EndedAt: stamp(idx.EndedAt), Incomplete: !finished, Live: liveCues, Case: caseCues, Views: viewCues}
 	if tl.Case == nil {
 		tl.Case = []Cue{}
 	}
@@ -432,15 +433,6 @@ func segments(events []time.Time, start, end time.Time) ([]Segment, int64, bool)
 		total += play.Milliseconds()
 	}
 	return out, total, shortened
-}
-
-func mustJSON(v any) []byte {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		// The public types hold only plain values, so this cannot fail.
-		panic(err)
-	}
-	return append(b, '\n')
 }
 
 // into copies a public value into the Watchman type with the same JSON
@@ -518,7 +510,7 @@ func demoCase(v Case, f *CaseLive, names Names) (watchman.DemoCase, error) {
 	dc := watchman.DemoCase{View: cv}
 	containment := v.Containment
 	if f != nil {
-		dc.CountSource, dc.CountEvidenceID, dc.CountNote, dc.Page = f.CountSource, f.CountEvidenceID, f.CountNote, f.Page.State
+		dc.CountSource, dc.CountEvidenceID, dc.Page = f.CountSource, f.CountEvidenceID, f.Page.State
 		for _, n := range f.Counts {
 			dc.Counts = append(dc.Counts, watchman.DemoCount{ID: n.ID, Value: n.Value, Label: n.Label, Tone: n.Tone})
 		}
@@ -664,23 +656,37 @@ var feedPills = map[string]string{
 	"receiving_requests":            "Receiving",
 }
 
-// operationText finds every "METHOD /path" in a page or a frame.
+// operationText finds a "METHOD /path" in a page or a frame.
 var operationText = regexp.MustCompile(`\b(GET|HEAD|POST|PUT|PATCH|DELETE) /[A-Za-z0-9/._~-]*`)
 
 // scanRoutes refuses a site whose pages or frames name an operation that
-// the route list does not hold. It reads the final bytes, so no template
-// or converter can add a route unseen.
-func scanRoutes(files map[string]*siteFile, names Names, routes Routes) error {
+// the route list does not hold. The structured checks keep every route
+// out already: a converter names an operation only when the route list
+// holds it, and the renderer checks each frame as the converters do. This
+// scan of the final bytes is an extra safeguard against a template or a
+// converter that adds a route by mistake. It finds only the plain form
+// METHOD /path, so it cannot prove a site free of routes by itself.
+func scanRoutes(files map[string]*siteFile, routes Routes) error {
 	for _, f := range files {
 		if f.kind != "html" && f.kind != "json" {
 			continue
 		}
-		for _, m := range operationText.FindAll(f.data, -1) {
-			// A sentence may end right after a path.
-			m = bytes.TrimRight(m, ".")
-			if !routes.Allows(string(m)) {
-				return fmt.Errorf("%s names the operation %q, which the route list does not hold", f.path, m)
-			}
+		if err := scanOperations(f.path, f.data, routes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// scanOperations refuses data that names an operation outside routes. The
+// error never names the operation, because a route outside the list is
+// private.
+func scanOperations(name string, data []byte, routes Routes) error {
+	for _, m := range operationText.FindAll(data, -1) {
+		// A sentence may end right after a path.
+		m = bytes.TrimRight(m, ".")
+		if !routes.Allows(string(m)) {
+			return fmt.Errorf("%s names an operation which the route list does not hold", name)
 		}
 	}
 	return nil

@@ -7,8 +7,11 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -16,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -681,11 +685,126 @@ func TestOptionsCheck(t *testing.T) {
 }
 
 func TestLogShowsOnlyPlainWords(t *testing.T) {
-	if shown("needs_human") != "needs_human" || shown("held\x1b[2J") != "unknown" || shown("") != "unknown" {
-		t.Error("shown lets a state with control characters into the log")
-	}
 	if shownCase("NW-12") != "NW-12" || shownCase("NW-1\x1b]0;x\x07") != "a case" {
 		t.Error("shownCase lets a case ID with control characters into the log")
+	}
+}
+
+// A case frame with a state outside the fixed sets changes nothing: the
+// log says so in fixed words, and neither the log nor the manifest holds
+// the state.
+func TestCaptureKeepsUnknownStatesOut(t *testing.T) {
+	f := newFakeWatchman(t)
+	f.set("/live.json", liveJSON(t0, "NW-12", t0))
+	f.set("/cases/NW-12/live.json", caseJSON(t0, "investigating", "held"))
+	dir := filepath.Join(t.TempDir(), "capture")
+	var log bytes.Buffer
+	s := startCapture(t, ctx(t), Options{BaseURL: f.srv.URL, Dir: dir, CaseID: "NW-12", Max: 4 * time.Second, Log: &log})
+	f.set("/cases/NW-12/live.json", caseJSON(t0.Add(time.Second), "zq_state\x1b[2J", "held"))
+	s.step()
+	f.set("/cases/NW-12/live.json", caseJSON(t0.Add(2*time.Second), "needs_human", "zq_page"))
+	s.step()
+	for s.step() {
+	}
+	m, err := s.wait(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(log.String(), "zq") || bytes.Contains(b, []byte("zq")) {
+		t.Errorf("an unknown state reached the log or the manifest:\n%s\n%s", log.String(), b)
+	}
+	if !strings.Contains(log.String(), "NW-12: the case frame holds a state that the capture does not know") {
+		t.Errorf("log:\n%s", log.String())
+	}
+	for _, p := range append(slices.Clone(m.Pages), m.Views...) {
+		if p.Reason == PageState {
+			t.Errorf("an unknown state saved the page %s", p.File)
+		}
+	}
+}
+
+// A request that fails logs a fixed category with the path, never the
+// error of the transport, which can quote the bytes of the answer.
+func TestCaptureLogsFixedWordsForFailedRequests(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				buf := make([]byte, 4096)
+				conn.Read(buf)
+				conn.Write([]byte("HTTP/1.1 zqbad\x1b[2J zq\r\n\r\n"))
+			}()
+		}
+	}()
+	dir := t.TempDir()
+	var log bytes.Buffer
+	s := startCapture(t, ctx(t), Options{BaseURL: "http://" + ln.Addr().String(), Dir: dir, Max: 2 * time.Second, Log: &log})
+	for s.step() {
+	}
+	m, err := s.wait(t)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(log.String(), "zq") || bytes.Contains(b, []byte("zq")) || strings.Contains(log.String(), "\x1b") {
+		t.Errorf("the log or the manifest repeats the answer:\n%s\n%s", log.String(), b)
+	}
+	if !strings.Contains(log.String(), "GET /live.json: the operator listener answered with a malformed response") || m.PollErrors == 0 {
+		t.Errorf("poll errors %d, log:\n%s", m.PollErrors, log.String())
+	}
+	for _, tt := range []struct {
+		err  error
+		want string
+	}{
+		{context.DeadlineExceeded, "did not answer in time"},
+		{fmt.Errorf("dial: %w", syscall.ECONNREFUSED), "refused the connection"},
+		{&net.DNSError{Err: "no such host zq", Name: "zq.example"}, "did not resolve"},
+		{fmt.Errorf("dial: %w", errNotLoopback), "not loopback"},
+		{io.ErrUnexpectedEOF, "closed the connection"},
+		{errors.New("zq anything zq"), "the request to the operator listener failed"},
+	} {
+		if got := requestProblem(tt.err); !strings.Contains(got, tt.want) || strings.Contains(got, "zq") {
+			t.Errorf("requestProblem(%v) = %q, want %q", tt.err, got, tt.want)
+		}
+	}
+}
+
+// The capture scans the manifest for the token before it writes it, as it
+// scans each answer.
+func TestManifestWithTheTokenIsNotWritten(t *testing.T) {
+	dir := t.TempDir()
+	base, err := checkBaseURL("http://127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := newCapture(Options{Token: testToken, Dir: dir}, base)
+	for _, stop := range []string{"stopped near " + testToken, "stopped near " + c.client.basic} {
+		if err := c.writeManifest(Manifest{Format: Format, StopError: stop}); err == nil ||
+			strings.Contains(err.Error(), testToken) || strings.Contains(err.Error(), c.client.basic) {
+			t.Errorf("writeManifest of a manifest with the token = %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "manifest.json")); !os.IsNotExist(err) {
+			t.Error("the manifest with the token was written")
+		}
+	}
+	if err := c.writeManifest(Manifest{Format: Format, StopError: "stopped"}); err != nil {
+		t.Errorf("writeManifest = %v", err)
 	}
 }
 
@@ -747,9 +866,44 @@ func TestReadManifest(t *testing.T) {
 		{"view in frames", map[string]any{"format": Format, "views": []any{map[string]any{"seq": 1, "file": "frames/000001-live.json"}}},
 			"outside views/"},
 		{"repeated seq", map[string]any{"format": Format, "frames": []any{frame, frame}}, "seq 1 twice"},
+		{"repeated file", map[string]any{"format": Format, "frames": []any{frame, map[string]any{"seq": 2,
+			"file": "frames/000001-live.json"}}}, "lists the file of seq 2 twice"},
+		{"unknown field", map[string]any{"format": Format, "zq_extra": "zq"}, "not a capture manifest"},
+		{"unknown reason", map[string]any{"format": Format, "views": []any{map[string]any{"seq": 2,
+			"file": "views/000002-end-v1-incidents-NW-12.json", "reason": "zq"}}}, "a reason that the capture does not know"},
+		{"unknown state", map[string]any{"format": Format, "pages": []any{map[string]any{"seq": 2, "file": "pages/000002-state-live.html",
+			"reason": "state", "case_state": "zq", "page_state": "held"}}}, "a state that the capture does not know"},
+		{"unknown stop", map[string]any{"format": Format, "stop_reason": "zq"}, "a stop reason that the capture does not know"},
 	} {
-		if _, err := ReadManifest(write(t, tt.m)); err == nil || !strings.Contains(err.Error(), tt.want) {
+		_, err := ReadManifest(write(t, tt.m))
+		if err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: error = %v, want %q", tt.name, err, tt.want)
 		}
+		if err != nil && strings.Contains(err.Error(), "zq") {
+			t.Errorf("%s: the error repeats the manifest: %v", tt.name, err)
+		}
+	}
+
+	// The manifest is read strictly and only as a regular file inside the
+	// capture.
+	dir := t.TempDir()
+	for name, body := range map[string]string{
+		"repeated key": `{"format": "` + Format + `", "format": "` + Format + `"}`,
+		"trailing":     `{"format": "` + Format + `"}}`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadManifest(dir); err == nil {
+			t.Errorf("%s: ReadManifest passed", name)
+		}
+	}
+	real := write(t, map[string]any{"format": Format})
+	linked := t.TempDir()
+	if err := os.Symlink(filepath.Join(real, "manifest.json"), filepath.Join(linked, "manifest.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadManifest(linked); err == nil || !strings.Contains(err.Error(), "symlink") {
+		t.Errorf("ReadManifest of a symlink = %v", err)
 	}
 }

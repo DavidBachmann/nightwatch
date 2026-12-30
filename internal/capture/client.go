@@ -3,6 +3,7 @@ package capture
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -69,7 +70,7 @@ func loopbackOnly(_, address string, _ syscall.RawConn) error {
 		return err
 	}
 	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
-		return fmt.Errorf("plain http goes only to a loopback address, and %s is not one", host)
+		return errNotLoopback
 	}
 	return nil
 }
@@ -135,7 +136,7 @@ func (c *client) send(ctx context.Context, path string, bearer bool) (answer, er
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
 	if err != nil {
-		return answer{}, fmt.Errorf("GET %s: %w", path, err)
+		return answer{}, fmt.Errorf("GET %s: the request could not be built", path)
 	}
 	if bearer {
 		req.Header.Set("Authorization", "Bearer "+c.token)
@@ -147,12 +148,7 @@ func (c *client) send(ctx context.Context, path string, bearer bool) (answer, er
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		// A url.Error repeats the whole URL. The path is enough.
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
-		return answer{}, fmt.Errorf("GET %s: %w", path, err)
+		return answer{}, fmt.Errorf("GET %s: %s", path, requestProblem(err))
 	}
 	defer resp.Body.Close()
 	switch {
@@ -165,16 +161,51 @@ func (c *client) send(ctx context.Context, path string, bearer bool) (answer, er
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {
-		return answer{}, fmt.Errorf("GET %s: read the answer: %w", path, err)
+		return answer{}, fmt.Errorf("GET %s: %s", path, requestProblem(err))
 	}
 	if len(body) > maxBody {
 		return answer{}, fmt.Errorf("GET %s: the answer exceeds %d bytes", path, maxBody)
 	}
-	if bytes.Contains(body, []byte(c.token)) || bytes.Contains(body, []byte(c.basic)) {
+	if c.holdsToken(body) {
 		return answer{}, &stopError{reason: StopError,
 			text: fmt.Sprintf("the answer to GET %s holds the operator token, so the capture does not save it", path)}
 	}
 	return answer{status: resp.StatusCode, body: body}, nil
 }
 
+// holdsToken reports bytes that hold the token or its HTTP Basic form.
+func (c *client) holdsToken(b []byte) bool {
+	return bytes.Contains(b, []byte(c.token)) || bytes.Contains(b, []byte(c.basic))
+}
+
 func (c *client) close() { c.http.CloseIdleConnections() }
+
+// errNotLoopback marks a dial that loopbackOnly refused.
+var errNotLoopback = errors.New("not a loopback address")
+
+// requestProblem describes a failed request in fixed words. The error of
+// a request can quote the remote end, such as the bytes of a malformed
+// answer, so its text never reaches a log line or the manifest.
+func requestProblem(err error) string {
+	var ne net.Error
+	var dns *net.DNSError
+	var cert *tls.CertificateVerificationError
+	var record tls.RecordHeaderError
+	switch {
+	case errors.Is(err, errNotLoopback):
+		return "the operator host resolved to an address that is not loopback, so plain http does not go there"
+	case errors.Is(err, context.DeadlineExceeded) || errors.As(err, &ne) && ne.Timeout():
+		return "the operator listener did not answer in time"
+	case errors.Is(err, syscall.ECONNREFUSED):
+		return "the operator listener refused the connection"
+	case errors.As(err, &dns):
+		return "the operator host name did not resolve"
+	case errors.As(err, &cert) || errors.As(err, &record):
+		return "the TLS handshake with the operator listener failed"
+	case strings.Contains(err.Error(), "malformed HTTP"):
+		return "the operator listener answered with a malformed response"
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET):
+		return "the operator listener closed the connection before the answer ended"
+	}
+	return "the request to the operator listener failed"
+}

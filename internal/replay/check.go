@@ -40,6 +40,12 @@ type Scope struct {
 	Names    Names
 	Routes   Routes
 	From, To time.Time
+	// refs maps the session and account references of a capture to
+	// replay-local names. Nil gives each conversion a mapping of its own.
+	refs *Refs
+	// local is set when the views hold replay-local names already: the
+	// site renderer converts the public frames again to check them.
+	local bool
 }
 
 // FieldError names the field of a view that a converter could not prove
@@ -56,13 +62,15 @@ var (
 	evidenceIDPattern = regexp.MustCompile(`^E[1-9][0-9]{0,8}$`)
 	clockPattern      = regexp.MustCompile(`^[0-2][0-9]:[0-5][0-9]:[0-5][0-9]$`)
 	leadValuePattern  = regexp.MustCompile(`^(-|[0-9]{1,3}(,[0-9]{3}){0,5})$`)
-	techniquePattern  = regexp.MustCompile(`^T[0-9]{4}(\.[0-9]{3})?$`)
-	techniqueName     = regexp.MustCompile(`^[A-Z][A-Za-z0-9 :/-]{0,63}$`)
 	distinctRecords   = regexp.MustCompile(`^[0-9]{1,3}(,[0-9]{3}){0,5} distinct records?$`)
-	// The session and account references of the demo app: synthetic
-	// values that name no person. Any other form stays private.
+	// The session and account references of the demo app. A converter
+	// refuses any other form, and never copies even these: a public frame
+	// names a session or an account only by its replay-local name.
 	sessionRefPattern = regexp.MustCompile(`^sess-[0-9a-f]{16}$`)
 	accountRefPattern = regexp.MustCompile(`^acct-[0-9]{4}$`)
+	// The replay-local names of sessions and accounts.
+	localSessionPattern = regexp.MustCompile(`^Session [1-9][0-9]{0,4}$`)
+	localAccountPattern = regexp.MustCompile(`^Account [1-9][0-9]{0,4}$`)
 )
 
 const (
@@ -71,10 +79,20 @@ const (
 	maxList  = 10000
 )
 
+// The signals of the cases that a replay can tell. Every other kind of
+// case stops the conversion: the templates know only these two stories.
+const (
+	volumeSignal = "baseline_volume_surge"
+	signInSignal = "baseline_sign_in_failures"
+)
+
+var signals = []string{volumeSignal, signInSignal}
+
 // conv converts one view. It keeps the first problem that it finds.
 type conv struct {
-	s   Scope
-	err *FieldError
+	s    Scope
+	refs *Refs
+	err  *FieldError
 }
 
 func newConv(s Scope) (*conv, error) {
@@ -84,7 +102,11 @@ func newConv(s Scope) (*conv, error) {
 	if s.From.IsZero() || s.To.IsZero() || !s.From.Before(s.To) {
 		return nil, errors.New("the time span of the replay is empty")
 	}
-	return &conv{s: s}, nil
+	c := &conv{s: s, refs: s.refs}
+	if c.refs == nil {
+		c.refs = newRefs()
+	}
+	return c, nil
 }
 
 func (c *conv) done() error {
@@ -244,7 +266,6 @@ var (
 	effectStates    = []string{"pending", "verified", "unverified", "failed"}
 	cstepNames      = []string{"approved", "accepted", "check", "others"}
 	cstepStates     = []string{"done", "active", "pending", "failed"}
-	signals         = []string{"baseline_new_operation", "baseline_volume_surge", "baseline_breadth", "baseline_new_caller", "baseline_caller_change", "baseline_sign_in_failures", "integration_read_surge", "unusual_integration_activity"}
 	severities      = []string{"critical", "moderate"}
 	confidences     = []string{"", "high", "medium", "low"}
 	decisions       = []string{"observe", "escalate", "insufficient_evidence"}

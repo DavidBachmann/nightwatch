@@ -1,9 +1,7 @@
 package watchman
 
 import (
-	"bytes"
 	_ "embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/offline"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
@@ -75,15 +74,18 @@ func DemoAssets() map[string][]byte {
 // content. App is the application's display name, Captured the day of the
 // run and Now the time in the top bar. Pages are the sidebar pages that
 // the site publishes, and Assets the public path of each static file.
+// Incomplete marks a run whose investigation had not finished when the
+// capture ended; the banner says so.
 type DemoSite struct {
-	App      string
-	CaseID   string
-	Captured time.Time
-	Now      time.Time
-	Links    []DemoLink
-	Activity []DemoEntry
-	Pages    []string
-	Assets   map[string]string
+	App        string
+	CaseID     string
+	Captured   time.Time
+	Now        time.Time
+	Links      []DemoLink
+	Activity   []DemoEntry
+	Pages      []string
+	Assets     map[string]string
+	Incomplete bool
 }
 
 // replayAction starts the replay. Without the player script, it opens the
@@ -92,7 +94,7 @@ var replayAction = DemoLink{Label: "Replay an incident", URL: "/live"}
 
 func (s DemoSite) shell(pageID, title string, crumbs ...crumb) shell {
 	d := &demoShell{App: s.App, Run: "Replay - " + s.CaseID, Links: s.Links, Activity: s.Activity, Pages: s.Pages, Assets: s.Assets,
-		Player: true, Banner: demoBanner{State: replayReady, Captured: s.Captured, Action: replayAction}}
+		Player: true, Banner: demoBanner{State: replayReady, Captured: s.Captured, Action: replayAction, Incomplete: s.Incomplete}}
 	sh := shell{Title: title, Page: pageID, Stylesheet: operatorAssets["nightwatch.css"], Crumbs: crumbs, Now: s.Now.UTC(), SignedIn: true}
 	if p, ok := s.Assets["nightwatch.css"]; ok {
 		sh.Stylesheet = p
@@ -114,18 +116,31 @@ func RenderDemoCases(w io.Writer, s DemoSite, rows []IncidentSummary) error {
 	return renderPage(w, "cases", s.shell("cases", "Cases", crumb{Label: "Cases"}), rows)
 }
 
+// The bounds of the About content.
+const (
+	MaxAboutBytes  = 256 << 10
+	maxAboutBlocks = 64
+	maxAboutItems  = 32
+)
+
 // RenderDemoAbout writes the About page from its content, a JSON object of
-// typed blocks. It refuses unknown fields and every link that is neither
-// https nor a public page.
+// typed blocks. It reads the content strictly, refuses content over its
+// bounds, and refuses every link that is neither https nor a public page.
 func RenderDemoAbout(w io.Writer, s DemoSite, content []byte) error {
+	if len(content) > MaxAboutBytes {
+		return fmt.Errorf("about: the content holds more than %d bytes", MaxAboutBytes)
+	}
 	var c aboutContent
-	d := json.NewDecoder(bytes.NewReader(content))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&c); err != nil {
+	if err := offline.Decode(content, &c); err != nil {
 		return fmt.Errorf("about: %w", err)
 	}
-	if d.More() {
-		return errors.New("about: data after the content")
+	if len(c.Blocks) > maxAboutBlocks {
+		return fmt.Errorf("about: the content holds more than %d blocks", maxAboutBlocks)
+	}
+	for i, b := range c.Blocks {
+		if len(b.Paragraphs) > maxAboutItems || len(b.Links) > maxAboutItems {
+			return fmt.Errorf("about: block %d holds more than %d paragraphs or links", i+1, maxAboutItems)
+		}
 	}
 	p, err := aboutPageOf(c)
 	if err != nil {

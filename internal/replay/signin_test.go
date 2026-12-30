@@ -1,6 +1,7 @@
 package replay
 
 import (
+	"bytes"
 	"errors"
 	"reflect"
 	"slices"
@@ -19,10 +20,10 @@ func fixtureLive(t *testing.T) watchman.LiveView {
 	return v
 }
 
-// The sign-in story reaches the public frame: the marks with the demo
-// app's references, the follow-up with what the session did, and the tree
-// with the new operation, its records and Watchman's check. Every text is
-// the replay's own, and the investigator's Sprite and model stay out.
+// The sign-in story reaches the public frame: the marks with replay-local
+// names, the follow-up with what the session did, and the tree with the
+// new operation, its records and Watchman's check. Every text is the
+// replay's own, and the investigator's Sprite and model stay out.
 func TestSignInStoryReachesThePublicFrame(t *testing.T) {
 	l, err := PublicLive(fixtureLive(t), fixtureScope)
 	if err != nil {
@@ -34,8 +35,8 @@ func TestSignInStoryReachesThePublicFrame(t *testing.T) {
 		t.Fatalf("investigation = %+v, want the sessions and the tree", inv)
 	}
 	m := s.Marks[0]
-	if m.SessionRef != "sess-0000000000000010" || m.AccountRef != "acct-0016" ||
-		m.Label != "Session 1: account acct-0016, 1 earlier session, followed, used an operation new for its account." {
+	if m.SessionRef != "Session 1" || m.AccountRef != "Account 1" ||
+		m.Label != "Session 1: Account 1, 1 earlier session, followed, used an operation new for its account." {
 		t.Errorf("mark = %+v", m)
 	}
 	if s.StartedText != "1 session started" || s.LimitText != "Up to 4 follow-ups" || s.EvidenceID != "E2" {
@@ -46,19 +47,50 @@ func TestSignInStoryReachesThePublicFrame(t *testing.T) {
 	}
 	b := s.Steps[0].Branches[0]
 	if b.Text != "used GET /v1/account and GET /v1/customers/export (new for the account, 847 distinct records)." ||
-		b.Earlier != "1 earlier session" || b.Account != "acct-0016" || b.SessionRef != "sess-0000000000000010" {
+		b.Earlier != "1 earlier session" || b.Account != "Account 1" || b.SessionRef != "Session 1" {
 		t.Errorf("branch = %+v", b)
 	}
 	if s.Chosen != "The investigator chose 1 session, on an account with 1 earlier session." {
 		t.Errorf("chosen = %q", s.Chosen)
 	}
 	tb := tr.Branches[0]
-	if tr.Title != "1 session followed" || tb.Account != "acct-0016" || !slices.Equal(tb.Did, []string{"GET /v1/account, as before"}) ||
+	if tr.Title != "1 session followed" || tb.Account != "Account 1" || tb.SessionRef != "Session 1" ||
+		!slices.Equal(tb.Did, []string{"GET /v1/account, as before"}) ||
 		tb.New[0].Operation != "GET /v1/customers/export" || tb.New[0].Beats[0] != (Beat{Kind: "records", Text: "847 distinct records"}) {
 		t.Errorf("tree = %+v", tr)
 	}
 	if l.Case.Operation != "POST /auth/login" || l.Operation != "GET /v1/records" {
 		t.Errorf("operations = %q and %q, want the allowlisted routes", l.Case.Operation, l.Operation)
+	}
+	if c := l.Case.Containment; c.SessionRef != "Session 1" || c.AccountRef != "Account 1" {
+		t.Errorf("containment = %q on %q, want the local names of the followed session", c.SessionRef, c.AccountRef)
+	}
+}
+
+// A session or an account reference never reaches a public frame, even in
+// the demo app's form: the frames name each by a replay-local name, which
+// counts up in the order in which the publisher first meets it. The
+// relations stay: one session keeps one name and one account everywhere.
+func TestRealReferencesNeverReachAFrame(t *testing.T) {
+	v := fixtureLive(t)
+	inv := v.Case.Investigation
+	second := inv.Sessions.Marks[0]
+	second.Position, second.SessionRef, second.AccountRef = 2, "sess-00000000000000aa", "acct-0099"
+	inv.Sessions.Marks = append(inv.Sessions.Marks, second)
+	l, err := PublicLive(v, fixtureScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := mustJSON(l)
+	for _, real := range []string{"sess-0000000000000010", "acct-0016", "sess-00000000000000aa", "acct-0099", "sess-", "acct-"} {
+		if bytes.Contains(b, []byte(real)) {
+			t.Errorf("the public frame holds %q", real)
+		}
+	}
+	marks := l.Case.Investigation.Sessions.Marks
+	if marks[0].SessionRef != "Session 1" || marks[1].SessionRef != "Session 2" || marks[1].AccountRef != "Account 2" ||
+		l.Case.Investigation.Tree.Branches[0].SessionRef != "Session 1" {
+		t.Errorf("marks = %+v, tree = %+v", marks, l.Case.Investigation.Tree.Branches)
 	}
 }
 
