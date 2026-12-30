@@ -185,7 +185,7 @@ The feed's `allowed_routes` also gain `/auth/login`, `/v1/account` and `/v1/cust
 
 A feed without `allowed_routes` takes the routes of its mapping, which setup cannot read on the detector Machine. Setup cannot add routes to such a feed, so it stops before it changes anything and says how to pair the feed again. A feed with a `sign_in` section of your own keeps that section as written, and setup does not stop for it. Without a paired feed of the demo app, as after a first run, the detector sees no sign-ins. Pair the feed as [Pair a live feed](#pair-a-live-feed) explains, with `-routes /v1/records,/v1/bookings,/auth/login,/v1/account,/v1/customers/export`, then run setup again. Pairing needs a saved mapping of the demo's logs, so this step stays manual.
 
-Every other key stays as your copy or the example has it. For example, the investigator's `activity_prompt` selects the prompt for a surge investigation: `expert.v5`, the default, or `expert.v6`, which lets the model choose some of its evidence calls. See [the design notes](design.md#security-recipe).
+Every other key stays as your copy or the example has it. For example, the investigator's `activity_prompt` selects the prompt for a surge investigation: `expert.v7`, the default, lets the model choose some of its evidence calls and works with and without job history. `expert.v6` lets it choose too, without the response pattern check, and `expert.v5` names every call. See [the design notes](design.md#security-recipe).
 
 ### Triage mode and deadline
 
@@ -686,34 +686,6 @@ The case page leads with the counts of the window, then the findings (`#sign-in-
 `session_prefix` is the start of the session refs that the app logs as `credential_ref` on the requests after a sign-in, such as `sess-`. It is 2 to 16 lowercase letters and digits that start with a letter and end with `-`. Every sign-in issues a new session ref, so the baseline leaves out every completion whose credential ref starts with the prefix. A new session therefore never opens a new-caller or caller-change case. The detector still stores those completions. Each part of the section is optional.
 
 With the demo, setup writes this section into the paired feed of the demo app; see [Values that setup supplies](#values-that-setup-supplies).
-
-## Tracing
-
-The detector can send a trace of every job attempt to an OpenTelemetry collector over OTLP/HTTP. Each trace has a root span for the attempt, a span for each model call and a span for each tool call, in the OpenTelemetry GenAI conventions v0.1.0. Tracing is off by default.
-
-To turn it on, first stage the collector's API key as a secret of the detector app. `fly secrets import` reads `NAME=VALUE` lines from standard input, so the key stays out of your shell history. Type `NIGHTWATCH_TRACING_KEY=` and the key, then press Ctrl-D:
-
-```sh
-fly secrets import --stage -a nightwatch-detector
-```
-
-Then add a `tracing` section to `deploy/detector.json` and run `nightwatch setup` again. The new config changes the image, so setup deploys the detector again.
-
-```json
-"tracing": {
-  "endpoint": "https://collector.example.com/v1/traces",
-  "headers_env": {"x-api-key": "NIGHTWATCH_TRACING_KEY"},
-  "service_name": "nightwatch-detector",
-  "model_provider": "openrouter"
-}
-```
-
-- `endpoint` is the full traces URL. A URL without a path gets `/v1/traces`.
-- `headers_env` maps each request header to the environment variable that holds its value. With headers, the endpoint must use https, unless its host is loopback or ends in `.internal` or `.flycast`.
-- `model_provider` must match `model.provider` in the investigator config.
-- The standard `OTEL_EXPORTER_OTLP_*` variables have no effect.
-
-Spans hold case IDs, job IDs, model and tool names, token counts, statuses and times. They never hold prompts, model output, tool arguments, tool results or evidence values. The detector follows no redirect from the collector, so the key reaches only the endpoint you name. A slow or failing collector never delays a page: the detector drops spans when its queue is full, and logs one warning for each failed export. The investigator records only the end of each step, so a span can be longer than its step; `nightwatch.span.timing` says `upper_bound`.
 
 ## Publish a public replay
 

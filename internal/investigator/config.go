@@ -32,7 +32,7 @@ const DefaultCostCapUSD = 1.00
 
 // DefaultActivityPrompt is the surge recipe's prompt when the config names
 // none.
-const DefaultActivityPrompt = PromptExpertV5
+const DefaultActivityPrompt = PromptExpertV7
 
 // ActivityPrompts lists the prompt versions that Config.ActivityPrompt may
 // select.
@@ -50,7 +50,7 @@ type Config struct {
 	// ActivityPrompt selects the prompt of the surge recipe. "expert.v5"
 	// names every evidence call in a fixed order. "expert.v6" enforces the
 	// required calls and lets the model choose get_deployment and
-	// get_identity_history. "expert.v7" is expert.v6 for an installation
+	// get_identity_history. "expert.v7" is expert.v6 that also works
 	// without job history, and adds compare_response_shape to the model's
 	// choices. Empty means DefaultActivityPrompt.
 	ActivityPrompt string `json:"activity_prompt"`

@@ -338,7 +338,6 @@ func (j *jobRun) traceModel(resp model.Response, err error) {
 		Kind:   TraceModel,
 		Name:   name,
 		Status: status,
-		// The detector's tracing parses the token counts from this exact format.
 		Detail: fmt.Sprintf("input_tokens=%d output_tokens=%d", resp.Usage.InputTokens, resp.Usage.OutputTokens),
 	})
 }

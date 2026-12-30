@@ -73,7 +73,7 @@ func TestVendorWithoutJobReceipts(t *testing.T) {
 	for _, cfg := range []Config{
 		{Scenarios: []Scenario{VendorNoReceipts, VendorNoReceiptsRulesOnly}},
 		{Scenarios: []Scenario{VendorNoReceipts}, Model: Off},
-		{Scenarios: []Scenario{VendorNoReceipts}, ActivityPrompt: investigator.PromptExpertV7},
+		{Scenarios: []Scenario{VendorNoReceipts}, ActivityPrompt: investigator.PromptExpertV5},
 	} {
 		var out bytes.Buffer
 		cfg.Out = &out
@@ -97,7 +97,7 @@ func TestVendorWithoutJobReceipts(t *testing.T) {
 			}
 			// Under expert.v7 the scripted model chooses the shape check, and
 			// its verified report states what the shape measured.
-			if cfg.ActivityPrompt == investigator.PromptExpertV7 {
+			if sc.ActivityPrompt == investigator.PromptExpertV7 && sc.Model == Scripted && r.Scenario == VendorNoReceipts {
 				rep := r.view.Report
 				if r.OptionalCalls[report.ToolCompareResponseShape] != 1 || r.Verification != "verified" || rep == nil ||
 					!slices.ContainsFunc(rep.Observations, func(o report.Observation) bool {

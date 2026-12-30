@@ -361,7 +361,6 @@ func (s *service) runJob(ctx context.Context, job Job) Result {
 	if s.provider == nil {
 		modelDetail = "model=none"
 	}
-	// The detector's tracing parses the model ID from this exact format.
 	j.addTrace(TraceEntry{Kind: TraceRecipe, Name: j.recipe.name, Status: "started",
 		Detail: "prompt_version=" + j.recipe.promptVersion + " " + modelDetail})
 

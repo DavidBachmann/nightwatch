@@ -15,7 +15,6 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/grant"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
-	"github.com/DavidBachmann/nightwatch/internal/tracing"
 )
 
 const (
@@ -237,8 +236,7 @@ func (w *Detector) runJob(ctx context.Context, c cases.JobClaim) {
 	job.Signal.SuccessfulSignIns = basis.successes
 	// The send time goes on record first: after a restart, it tells how
 	// long the investigator may still run this job.
-	sentAt := w.clock.Now()
-	switch err := w.store.MarkJobSent(ctx, c, sentAt); {
+	switch err := w.store.MarkJobSent(ctx, c, w.clock.Now()); {
 	case errors.Is(err, cases.ErrStaleFence):
 		w.log.Warn("job not sent: a later claim owns the job or it has finished", "case_id", c.CaseID(), "job_id", c.ID)
 		return
@@ -248,16 +246,10 @@ func (w *Detector) runJob(ctx context.Context, c cases.JobClaim) {
 	}
 	res, err := w.investigator.Run(runCtx, job)
 	if err != nil {
-		w.traceAttempt(c, job, sentAt, nil, "", runFailure(ctx, err))
 		w.attemptFailed(ctx, c, held, fmt.Errorf("run the job: %w", err))
 		return
 	}
 	if err := checkAnswer(job, res); err != nil {
-		failure := tracing.FailureInvalidAnswer
-		if res.Status == investigator.StatusFailed {
-			failure = tracing.FailureInvestigator
-		}
-		w.traceAttempt(c, job, sentAt, &res, "", failure)
 		w.attemptFailed(ctx, c, held, fmt.Errorf("run the job: %w", err))
 		return
 	}
@@ -271,7 +263,6 @@ func (w *Detector) runJob(ctx context.Context, c cases.JobClaim) {
 		outcome, _, err = w.checkResult(ctx, c, factsSignal(sig, evidenceID), res)
 	}
 	if err != nil {
-		w.traceAttempt(c, job, sentAt, &res, "", tracing.FailureCanceled)
 		w.jobFailed(ctx, c, err)
 		return
 	}
@@ -292,14 +283,6 @@ func (w *Detector) runJob(ctx context.Context, c cases.JobClaim) {
 	} else {
 		err = w.store.RecordJobResult(context.WithoutCancel(ctx), c, outcome, w.clock.Now())
 	}
-	failure := ""
-	switch {
-	case errors.Is(err, cases.ErrStaleFence):
-		failure = tracing.FailureDiscarded
-	case err != nil:
-		failure = tracing.FailureNotRecorded
-	}
-	w.traceAttempt(c, job, sentAt, &res, outcome.Verification, failure)
 	switch {
 	case errors.Is(err, cases.ErrStaleFence):
 		w.log.Warn("job result discarded: a later claim owns the job or it has finished", attrs...)
@@ -351,35 +334,6 @@ func (w *Detector) handToRule(ctx context.Context, c cases.JobClaim, cause error
 			append(attrs, "err", cause)...)
 		w.awaitRule(ctx, c)
 	}
-}
-
-// traceAttempt hands an attempt that reached the investigator to the
-// tracer, so every model and tool call is traced, whatever the outcome. res
-// is nil when the detector has no answer. failure is empty when the detector
-// recorded the result.
-func (w *Detector) traceAttempt(c cases.JobClaim, job investigator.Job, sentAt time.Time,
-	res *investigator.Result, v cases.Verification, failure string) {
-	a := tracing.Attempt{
-		CaseID: c.CaseID(), JobID: job.JobID, Attempt: c.Attempt, Role: job.Role, Recipe: job.Recipe,
-		Verification: string(v), Failure: failure, SentAt: sentAt, EndedAt: w.clock.Now(),
-	}
-	if res != nil {
-		a.Answered, a.Status, a.Trace, a.Usage = true, res.Status, res.Trace, res.Usage
-	}
-	w.tracer.RecordAttempt(a)
-}
-
-// runFailure names the reason the investigator call returned no answer.
-func runFailure(ctx context.Context, err error) string {
-	switch {
-	case ctx.Err() != nil:
-		return tracing.FailureCanceled
-	case jobRunning(err):
-		return tracing.FailureJobRunning
-	case errors.Is(err, context.DeadlineExceeded):
-		return tracing.FailureTimeout
-	}
-	return tracing.FailureNoResult
 }
 
 // jobSignal returns the signal of a job: the window and the counts that the

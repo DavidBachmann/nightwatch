@@ -41,7 +41,7 @@ operator commands (NIGHTWATCH_URL, default http://localhost:18081, and NIGHTWATC
   incidents     list the incidents
   coverage      show what the detector sees of each paired live feed, its gaps and its baseline
   history       send the approved completions of a log export as a feed's history: history import FILE -feed NAME -config FILE
-  inspect       show one case: inspect NW-42 [-json|-markdown|-ocsf]
+  inspect       show one case: inspect NW-42 [-json|-markdown]
   acknowledge   record that you have seen a case: acknowledge NW-42
   resolve       close a case: resolve NW-42 -reason "..."
   test-page     send one test page with a fixed text, and wait for the receipt

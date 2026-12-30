@@ -90,7 +90,7 @@ Review the plan before applying it. Then [pair your app](docs/deploy.md#pair-a-l
 <summary>Try the vendor case on your laptop</summary>
 
 ```sh
-go run ./cmd/nightwatch simulate -scenario vendor-no-receipts -activity-prompt expert.v7
+go run ./cmd/nightwatch simulate -scenario vendor-no-receipts
 ```
 
 The [simulator](docs/simulate.md) uses a scripted model and collects email locally. Look for the two ordinary reads inside the burst.

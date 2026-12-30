@@ -69,10 +69,10 @@ func (offline) Complete(context.Context, model.Request) (model.Response, error) 
 // model. For the activity recipe under expert.v5 it follows the steps of the
 // prompt: the scope tools, then the investigation tools for the signal
 // window, then a report built from the tool results in the conversation.
-// Under expert.v6 it chooses its optional calls from the results; see
-// nextV6Step. For the access recipe it plays the owner's flowchart. It keeps
-// no state, so each answer follows from the request and the prompt version
-// alone.
+// Under expert.v6 and expert.v7 it chooses its optional calls from the
+// results; see nextV6Step and nextV7Step. For the access recipe it plays the
+// owner's flowchart. It keeps no state, so each answer follows from the
+// request and the prompt version alone.
 type scripted struct {
 	// activityPrompt is the investigator's prompt for the activity recipe.
 	activityPrompt string

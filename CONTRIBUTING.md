@@ -30,7 +30,6 @@ CI runs `go mod tidy -diff` and then `make check`. To see the whole system work 
 | `internal/detect` | The rules that the detector runs: one-minute windows, fixed baselines, the two rules and their ATT&CK techniques |
 | `internal/cases` | The detector's SQLite records: incidents, jobs, the delivery outbox and the audit log |
 | `internal/feed` | The live log stream of a paired Fly app: the NATS client, the collector, gaps and coverage |
-| `internal/tracing` | The OpenTelemetry spans of each recorded job attempt and their export over OTLP/HTTP |
 | `internal/evidence` | The private evidence service, its tools and its strict and operator projections |
 | `internal/investigator` | The investigator on a Sprite: recipes, the bounded tool loop and the fallback |
 | `internal/report` | Facts, report validation, confidence and the rule-based report |

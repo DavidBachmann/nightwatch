@@ -115,6 +115,32 @@ func TestSurgeScenariosUnderV6(t *testing.T) {
 	}
 }
 
+// expert.v5 names every call, so its model makes the same six calls with and
+// without job history, and chooses none.
+func TestScenariosUnderV5(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts the whole system twice")
+	}
+	var out bytes.Buffer
+	sc, err := Run(context.Background(), Config{Scenarios: []Scenario{Attack, VendorNoReceipts},
+		ActivityPrompt: investigator.PromptExpertV5, Out: &out})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sc.Runs) != 2 || sc.Wrong() != 0 {
+		t.Fatalf("runs %d, wrong %d; want 2 correct runs\n%s", len(sc.Runs), sc.Wrong(), out.String())
+	}
+	for _, r := range sc.Runs {
+		if r.PromptVersion != investigator.PromptExpertV5 || r.EvidenceCalls != 6 || r.FallbackCalls != 0 || r.Fallbacks != 0 ||
+			len(r.OptionalCalls) != 0 || r.ReportSeconds <= 0 || r.ReportSource != "model" ||
+			r.ReportBeforePage != (r.Scenario == Attack) {
+			t.Errorf("%s: prompt %s, calls %d, fallback calls %d, fallbacks %d, optional %v, report %s after %.3fs, before the page %v; "+
+				"want expert.v5 with its 6 calls and no choice", r.Scenario, r.PromptVersion, r.EvidenceCalls, r.FallbackCalls,
+				r.Fallbacks, r.OptionalCalls, r.ReportSource, r.ReportSeconds, r.ReportBeforePage)
+		}
+	}
+}
+
 func TestDeploymentsFixture(t *testing.T) {
 	type doc struct {
 		Services []struct {
@@ -158,6 +184,8 @@ func TestScriptedChoices(t *testing.T) {
 		{Control, investigator.PromptExpertV6, nil, true},
 		{RecentDeployment, investigator.PromptExpertV6, []string{report.ToolGetDeployment, report.ToolIdentityHistory}, true},
 		{PartialCoverage, investigator.PromptExpertV6, nil, true},
+		{VendorNoReceipts, investigator.PromptExpertV7, []string{report.ToolCompareResponseShape}, true},
+		{VendorNoReceiptsRulesOnly, investigator.PromptExpertV7, nil, true},
 		{LateReceipt, investigator.PromptExpertV6, nil, false},
 		{UploadWorker, investigator.PromptExpertV6, nil, false},
 	} {

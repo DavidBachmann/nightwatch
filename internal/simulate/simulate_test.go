@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -43,6 +44,18 @@ func TestRun(t *testing.T) {
 		t.Fatalf("runs = %d, want %d", len(sc.Runs), runs)
 	}
 
+	deployment, identity, shape := report.ToolGetDeployment, report.ToolIdentityHistory, report.ToolCompareResponseShape
+	investigated := map[Scenario]struct {
+		calls    int
+		optional map[string]int
+	}{
+		Attack:                   {5, map[string]int{deployment: 1}},
+		LateReceipt:              {5, map[string]int{deployment: 1}},
+		RecentDeployment:         {6, map[string]int{deployment: 1, identity: 1}},
+		MissingDeploymentHistory: {6, map[string]int{deployment: 1, identity: 1}},
+		PartialCoverage:          {4, nil},
+		VendorNoReceipts:         {5, map[string]int{shape: 1}},
+	}
 	for _, r := range sc.Runs {
 		t.Run(string(r.Scenario), func(t *testing.T) {
 			if r.Error != "" {
@@ -114,7 +127,7 @@ func TestRun(t *testing.T) {
 				checkOutcome(t, r, RunResult{Assessment: "insufficient_evidence", State: "needs_human", Source: "model",
 					Recommendation: "preserve_evidence_and_escalate", Matched: 12, Unmatched: 847, Coverage: "partial"})
 			}
-			// expert.v5 names every call, so its model chooses none.
+			want := investigated[r.Scenario]
 			switch {
 			case accessScenario(r.Scenario):
 			case r.Scenario == InvestigatorDown || rulesOnly(r.Scenario) || r.Scenario == Control:
@@ -123,11 +136,11 @@ func TestRun(t *testing.T) {
 				}
 			case r.Scenario == VendorNoReceipts:
 				// The page goes out at detection, so the report follows it.
-				if r.PromptVersion != "expert.v5" || r.EvidenceCalls != 6 || r.ReportSource != "model" || r.ReportBeforePage ||
-					!r.PagedAtDetection || !r.ApprovalUnknown || r.ExcessClaims != 0 {
-					t.Errorf("vendor: prompt %s, calls %d, report %s before the page %v, at detection %v, approval unknown %v, "+
-						"excess claims %d", r.PromptVersion, r.EvidenceCalls, r.ReportSource, r.ReportBeforePage, r.PagedAtDetection,
-						r.ApprovalUnknown, r.ExcessClaims)
+				if r.PromptVersion != "expert.v7" || r.EvidenceCalls != want.calls || !maps.Equal(r.OptionalCalls, want.optional) ||
+					r.ReportSource != "model" || r.ReportBeforePage || !r.PagedAtDetection || !r.ApprovalUnknown || r.ExcessClaims != 0 {
+					t.Errorf("vendor: prompt %s, calls %d, optional %v, report %s before the page %v, at detection %v, "+
+						"approval unknown %v, excess claims %d", r.PromptVersion, r.EvidenceCalls, r.OptionalCalls, r.ReportSource,
+						r.ReportBeforePage, r.PagedAtDetection, r.ApprovalUnknown, r.ExcessClaims)
 				}
 			case r.Scenario == ModelOff:
 				if r.EvidenceCalls != 3 || r.FallbackCalls != 3 || r.Fallbacks != 1 || len(r.OptionalCalls) != 0 {
@@ -135,11 +148,11 @@ func TestRun(t *testing.T) {
 						r.EvidenceCalls, r.FallbackCalls, r.Fallbacks, r.OptionalCalls)
 				}
 			default:
-				if r.PromptVersion != "expert.v5" || r.EvidenceCalls != 6 || r.FallbackCalls != 0 || r.Fallbacks != 0 ||
-					len(r.OptionalCalls) != 0 || r.ReportSeconds <= 0 || r.ReportSource != "model" || !r.ReportBeforePage {
+				if r.PromptVersion != "expert.v7" || r.EvidenceCalls != want.calls || r.FallbackCalls != 0 || r.Fallbacks != 0 ||
+					!maps.Equal(r.OptionalCalls, want.optional) || r.ReportSeconds <= 0 || r.ReportSource != "model" || !r.ReportBeforePage {
 					t.Errorf("prompt %s: calls %d, fallback calls %d, fallbacks %d, optional %v, report after %.3fs; "+
-						"want expert.v5 with its 6 calls and no choice", r.PromptVersion, r.EvidenceCalls, r.FallbackCalls,
-						r.Fallbacks, r.OptionalCalls, r.ReportSeconds)
+						"want expert.v7 with %d calls and %v", r.PromptVersion, r.EvidenceCalls, r.FallbackCalls,
+						r.Fallbacks, r.OptionalCalls, r.ReportSeconds, want.calls, want.optional)
 				}
 			}
 

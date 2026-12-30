@@ -85,7 +85,6 @@ The spend limit stops the Sprite on its own when the cost reaches it. Whether a 
 - Each Sprite's egress policy denies every public domain and allows the connector gateway. A connector service that accepts uploads can still carry out data that a Sprite holds. For the investigator, that is the strict projection of the cases it serves.
 - A Resend key may be able to send from every domain in its Resend account. Give Nightwatch a separate Resend team with no domain of value, as [the connectors guide](connectors.md#resend) explains.
 - Evidence requests use plain HTTP on the Fly private network, which runs over WireGuard. Every request still carries a signed case grant.
-- When tracing is on, the operator's OpenTelemetry collector is a new destination. It receives case IDs, job IDs, model and tool names, token counts, statuses and times, and never case text or evidence values. The detector follows no redirect from it, and requires https when it sends an API key, except to loopback, `.internal` or `.flycast` hosts.
 - No cost cap spans several jobs. A credit limit on the provider key is the hard spending cap.
 - One operator token covers every operator action, the approval of a containment action too. Roles and single sign-on are on the roadmap.
 - With containment, the investigator and the responder share one network path, as [the section above](#one-network-path-for-two-sprites) explains. A flaw in the admin port's signature check, or in the evidence service's grant check, would be reachable from the other Sprite.

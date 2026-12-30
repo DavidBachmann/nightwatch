@@ -161,7 +161,10 @@ func newEnv(t *testing.T, st setup) *env {
 			GuardModel:  guardModel,
 			Prices:      testPrices(expertModel, guardModel),
 		},
-		StateDir: t.TempDir(),
+		// Most tests script all six tools in one turn, which only expert.v5
+		// allows.
+		ActivityPrompt: PromptExpertV5,
+		StateDir:       t.TempDir(),
 	}
 	if st.editConfig != nil {
 		st.editConfig(&cfg)

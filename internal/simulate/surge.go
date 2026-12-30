@@ -107,9 +107,13 @@ func SurgeScenarios() []Scenario {
 }
 
 // scriptedChoices returns the optional calls that the scripted model makes
-// in a surge scenario under a prompt version. ok is false for a scenario
-// whose choices no run checks.
+// in a surge scenario under a prompt version: none in rules-only mode, where
+// no investigator runs. ok is false for a scenario whose choices no run
+// checks.
 func scriptedChoices(s Scenario, prompt string) (choices []string, ok bool) {
+	if rulesOnly(s) {
+		return nil, true
+	}
 	if vendorScenario(s) {
 		return vendorChoices[prompt], true
 	}

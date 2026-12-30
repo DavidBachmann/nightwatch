@@ -6,7 +6,7 @@
 // Intake, evaluation, delivery and dispatch run in separate goroutines and
 // do bounded work per tick, so a slow notifier or investigator never blocks
 // intake. The package defines the interfaces it depends on (Clock, Store,
-// Notifier, Investigator, Evidence, Responder, Tracer).
+// Notifier, Investigator, Evidence, Responder).
 //
 // With a containment section, a containment loop offers the revoke of a
 // case's one credential once a checked report recommends it, or, for a
@@ -113,9 +113,6 @@
 // access investigation follows. The first attempt of a job chooses its
 // recipe and the request that its signal names, and every later attempt
 // reuses them.
-// Every attempt that reaches the investigator then goes to the Tracer,
-// which exports OpenTelemetry spans when tracing is on; see package
-// tracing.
 //
 // The operator view listens on its own address. It serves a JSON API, the
 // HTML case pages behind a sign-in page and, on resolution, queues the

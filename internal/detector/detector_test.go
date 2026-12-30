@@ -826,8 +826,6 @@ func TestServe(t *testing.T) {
 	defer notifierSrv.Close()
 	cfg := testConfig(notifierSrv.URL)
 	cfg.DatabasePath = filepath.Join(t.TempDir(), "nightwatch.db")
-	// No job runs, so the exporter never calls this endpoint.
-	cfg.Tracing = config.Tracing{Endpoint: "http://127.0.0.1:1/v1/traces", ServiceName: "detector-test", ModelProvider: "openrouter"}
 	logs := &syncBuffer{}
 	log := slog.New(slog.NewJSONHandler(io.MultiWriter(t.Output(), logs), nil))
 
@@ -878,9 +876,6 @@ func TestServe(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "detector stopped") {
 		t.Error("Serve did not log its shutdown")
-	}
-	if !strings.Contains(logs.String(), "job tracing on") || strings.Contains(logs.String(), "tracing shutdown") {
-		t.Error("Serve did not turn tracing on and shut it down cleanly")
 	}
 	if _, err := http.Get("http://" + addr + "/healthz"); err == nil {
 		t.Error("the listener still answers after shutdown")

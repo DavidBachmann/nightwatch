@@ -1,8 +1,8 @@
 package investigator
 
-// expertPromptV7 is expertPromptV6 for an installation that may have no
-// job history. A missing match_jobs answer leaves approval unknown and the
-// job goes on. compare_response_shape is one more optional tool; the prompt
+// expertPromptV7 is expertPromptV6 for an installation with or without job
+// history. A missing match_jobs answer leaves approval unknown and the job
+// goes on. compare_response_shape is one more optional tool; the prompt
 // says what it answers and never when to call it, so a call shows the
 // model's choice.
 const expertPromptV7 = `You are the Nightwatch investigator. You examine one security signal about an integration credential and write a report for the person on call. A person decides what to do; you only recommend.

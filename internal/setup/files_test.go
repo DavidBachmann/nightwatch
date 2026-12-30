@@ -43,7 +43,7 @@ func TestRenderFailsOnExampleValues(t *testing.T) {
 		}
 	}
 	// Setup keeps the surge prompt that the base names.
-	if want := `"activity_prompt": "expert.v5"`; !strings.Contains(string(out["investigator"]), want) {
+	if want := `"activity_prompt": "expert.v7"`; !strings.Contains(string(out["investigator"]), want) {
 		t.Errorf("investigator lacks %s:\n%s", want, out["investigator"])
 	}
 	writeFile(t, filepath.Join(repo, "deploy", "investigator.json"), []byte(`{"activity_prompt": "expert.v6", "model": {}}`))

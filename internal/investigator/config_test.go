@@ -15,7 +15,7 @@ func TestLoadConfigReadsTheExample(t *testing.T) {
 	if cfg.EvidenceBaseURL != "http://nightwatch-evidence.internal:8080" || cfg.Model.Provider != ProviderOpenRouter ||
 		cfg.Model.Connector != "openrouter" || cfg.Model.ExpertModel != "anthropic/claude-opus-5.5" ||
 		cfg.Model.GuardModel != "anthropic/claude-haiku-5.5" || cfg.CostCapUSD != 1.0 || cfg.StateDir != DefaultStateDir ||
-		cfg.ActivityPrompt != PromptExpertV5 {
+		cfg.ActivityPrompt != PromptExpertV7 {
 		t.Errorf("config = %+v", cfg)
 	}
 	for _, m := range []string{cfg.Model.ExpertModel, cfg.Model.GuardModel} {
@@ -36,7 +36,7 @@ func TestParseConfigFillsDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if cfg.ListenAddr != "0.0.0.0:8080" || cfg.Model.Provider != ProviderOpenRouter || cfg.Model.Connector != ProviderOpenRouter ||
-		cfg.CostCapUSD != DefaultCostCapUSD || cfg.StateDir != DefaultStateDir || cfg.ActivityPrompt != PromptExpertV5 {
+		cfg.CostCapUSD != DefaultCostCapUSD || cfg.StateDir != DefaultStateDir || cfg.ActivityPrompt != PromptExpertV7 {
 		t.Errorf("defaults = %+v", cfg)
 	}
 }

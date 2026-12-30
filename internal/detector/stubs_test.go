@@ -204,12 +204,6 @@ func (e *evidenceStub) setDown(down bool) {
 	e.down = down
 }
 
-func (e *evidenceStub) setListHook(hook func(*http.Request)) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.listHook = hook
-}
-
 func (e *evidenceStub) setListDown(down bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
