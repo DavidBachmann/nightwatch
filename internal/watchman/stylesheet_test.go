@@ -70,33 +70,44 @@ func offScale(value string) []string {
 	return bad
 }
 
-// Every padding, margin, gap, offset and font size of the stylesheet takes
-// a step of the spacing or type scale in :root, so pages share one rhythm.
-// A failure names the line and the value to replace.
+// The stylesheets in the order a page of the public demo loads them. Every
+// other page loads only the first.
+var stylesheets = []struct {
+	name string
+	css  []byte
+}{{"nightwatch.css", stylesheet}, {"demo.css", demoStylesheet}}
+
+// Every padding, margin, gap, offset and font size of the stylesheets
+// takes a step of the spacing or type scale in :root, so pages share one
+// rhythm. A failure names the file, the line and the value to replace.
 func TestStylesheetUsesTheScale(t *testing.T) {
-	for _, d := range cssDecls(string(stylesheet)) {
-		if !scaleProps.MatchString(d.prop) {
-			continue
-		}
-		for _, v := range offScale(d.value) {
-			t.Errorf("nightwatch.css:%d: %s: %s uses %s; use 0, auto, 1px, a percentage or a var() of the scale in :root",
-				d.line, d.prop, d.value, v)
+	for _, s := range stylesheets {
+		for _, d := range cssDecls(string(s.css)) {
+			if !scaleProps.MatchString(d.prop) {
+				continue
+			}
+			for _, v := range offScale(d.value) {
+				t.Errorf("%s:%d: %s: %s uses %s; use 0, auto, 1px, a percentage or a var() of the scale in :root",
+					s.name, d.line, d.prop, d.value, v)
+			}
 		}
 	}
 }
 
-// Every custom property that the stylesheet uses is defined in it. A
-// browser drops a declaration with an unknown token and says nothing, so a
-// mistyped step fails here instead.
+// Every custom property that a stylesheet uses is defined in it or in a
+// stylesheet that loads before it. A browser drops a declaration with an
+// unknown token and says nothing, so a mistyped step fails here instead.
 func TestStylesheetDefinesItsTokens(t *testing.T) {
-	css := cssComment.ReplaceAllString(string(stylesheet), "")
 	defined := map[string]bool{}
-	for _, m := range cssDefine.FindAllStringSubmatch(css, -1) {
-		defined[m[1]] = true
-	}
-	for _, m := range cssUse.FindAllStringSubmatch(css, -1) {
-		if !defined[m[1]] {
-			t.Errorf("nightwatch.css uses %s, which it does not define", m[1])
+	for _, s := range stylesheets {
+		css := cssComment.ReplaceAllString(string(s.css), "")
+		for _, m := range cssDefine.FindAllStringSubmatch(css, -1) {
+			defined[m[1]] = true
+		}
+		for _, m := range cssUse.FindAllStringSubmatch(css, -1) {
+			if !defined[m[1]] {
+				t.Errorf("%s uses %s, which neither it nor an earlier stylesheet defines", s.name, m[1])
+			}
 		}
 	}
 }

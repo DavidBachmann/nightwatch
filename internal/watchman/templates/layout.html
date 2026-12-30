@@ -7,7 +7,7 @@
 <title>{{with .Shell.Title}}{{.}} - {{end}}Nightwatch</title>
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <link rel="stylesheet" href="{{.Shell.Stylesheet}}">
-</head>
+{{block "shell-head" .}}{{end}}</head>
 <body class="page-{{.Shell.Page}}">
 {{template "icons"}}
 <a class="skip" href="#main">Skip to the content</a>
@@ -21,20 +21,20 @@
 {{end}}</ol>
 </nav>
 <div class="tb-cell tb-clock"><span class="tb-clock-label">Watchman</span><time id="clock" class="data" datetime="{{iso .Shell.Now}}">{{minute .Shell.Now}} UTC</time></div>
-{{with .Shell.FormToken}}<form class="tb-cell tb-signout" method="post" action="/sign-out">
+{{block "shell-account" .}}{{with .Shell.FormToken}}<form class="tb-cell tb-signout" method="post" action="/sign-out">
 <input type="hidden" name="{{formTokenField}}" value="{{.}}">
 <button id="sign-out" class="tb-button" type="submit">{{icon "signout"}}<span>Sign out</span></button>
 </form>
-{{end}}{{end}}</header>
+{{end}}{{end}}{{end}}</header>
 <div class="frame">
 {{if .Shell.SignedIn}}<aside class="sidebar">
 <p class="side-title">{{icon "feed"}}<span class="side-label data">{{.Shell.Installation}}</span></p>
 <nav class="side-nav" aria-label="Pages">
-{{range navGroups}}<p class="side-group">{{.Label}}</p>
+{{block "shell-nav" .}}{{range navGroups}}<p class="side-group">{{.Label}}</p>
 <ul>
 {{range .Items}}<li><a id="nav-{{.ID}}" href="{{.Path}}"{{if eq .ID $.Shell.Page}} aria-current="page"{{end}}>{{icon .Icon}}<span class="side-label">{{.Label}}</span></a></li>
 {{end}}</ul>
-{{end}}</nav>
+{{end}}{{end}}</nav>
 <p class="side-foot">Times are UTC.{{with .Shell.Version}} <span class="data">Nightwatch {{.}}</span>{{end}}</p>
 </aside>
 {{end}}<main id="main" tabindex="-1">

@@ -24,7 +24,7 @@
 <div id="case-actions" class="page-actions">
 {{if .Baseline}}<a id="open-live" class="button secondary" href="/live">{{icon "live"}}<span>Live view</span></a>
 {{end}}{{if not .Resolved}}{{template "case-forms" .}}{{end}}</div>
-{{if not .Resolved}}<p class="updated-item"><span class="updated-dot" aria-hidden="true"></span><span id="case-updated" class="updated">Updates every 2 seconds</span><a id="case-sign-in" class="updated-link" href="/sign-in?next=/cases/{{.CaseID}}" hidden>Sign in again</a><a id="report-ready" class="updated-link" href="/cases/{{.CaseID}}" hidden>Open the report</a></p>
+{{if not .Resolved}}<p class="updated-item"><span class="updated-dot" aria-hidden="true"></span><span id="case-updated" class="updated">Updates every 2 seconds</span>{{if public}}<span id="case-sign-in" hidden></span>{{else}}<a id="case-sign-in" class="updated-link" href="/sign-in?next=/cases/{{.CaseID}}" hidden>Sign in again</a>{{end}}<a id="report-ready" class="updated-link" href="/cases/{{.CaseID}}" hidden>Open the report</a></p>
 {{end}}</div>
 {{end}}<ul class="meta">
 <li><span class="meta-key">Case ID</span> <span class="data meta-value">{{.CaseID}}</span><button id="copy-case-id" class="copy" type="button" data-copy="{{.CaseID}}" aria-label="Copy the case ID">{{icon "copy"}}</button></li>
@@ -203,7 +203,7 @@
 <input type="hidden" name="{{formTokenField}}" value="{{.FormToken}}">
 <button id="acknowledge" class="button primary" type="submit">{{icon "check"}}<span>Acknowledge</span></button>
 </form>
-{{end}}{{else}}<p id="sign-in-to-act" class="act-hint"><a href="/sign-in?next=/cases/{{.CaseID}}">Sign in</a> to acknowledge or resolve this case.</p>
+{{end}}{{else if not public}}<p id="sign-in-to-act" class="act-hint"><a href="/sign-in?next=/cases/{{.CaseID}}">Sign in</a> to acknowledge or resolve this case.</p>
 {{end}}{{end}}
 
 {{define "story-watchman"}}<div id="story-watchman" class="story-watchman" data-unknowns="{{len .Unknowns}}" data-coverage="{{with .CoverageState}}{{.}}{{else}}complete{{end}}">

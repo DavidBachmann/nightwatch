@@ -1,0 +1,201 @@
+/* The public demo: the banner, the fixed viewer, the About page and the
+   Activity column. Only the demo's pages load this file, after the
+   stylesheet of every page, so a self-hosted Watchman never changes. It
+   uses the tokens and the scale of that stylesheet. */
+
+:root {
+  --banner: var(--space-10);         /* Height of the banner. */
+  --strip: var(--space-12);          /* Height of the narrow Activity strip. */
+  --rail: var(--space-12);           /* Width of the hidden Activity column. */
+  --banner-muted: #b4b4bb;           /* Secondary text on the dark banner. */
+  --banner-rule: #4a4a52;            /* Edges on the dark banner. */
+  --pulse: rgba(17, 17, 17, 0.28);   /* The one pulse of a navigation hint. */
+  --panel-shadow: rgba(17, 17, 17, 0.12);
+}
+
+/* Banner: what the demo is on the left, the links out and the one action
+   that fits the replay on the right. On a wide screen it stays in view
+   with the top bar, so the action is always at hand. */
+
+.demo-banner {
+  justify-content: flex-start; gap: var(--space-6);
+  height: var(--banner); min-height: 0; padding: 0 var(--space-3) 0 var(--space-5);
+  font-size: var(--type-md); white-space: nowrap;
+}
+.demo-banner :focus-visible { outline-color: var(--surface); }
+.banner-text { display: flex; align-items: center; gap: var(--space-3); min-width: 0; margin: 0 auto 0 0; }
+.banner-tag {
+  flex: none; padding: 0 var(--space-2); line-height: 20px;
+  font-family: var(--font-data); font-size: var(--type-xs); letter-spacing: 0.1em; text-transform: uppercase;
+  border: 1px solid var(--banner-rule); border-radius: 2px;
+}
+.banner-note { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--banner-muted); }
+.banner-links { display: flex; gap: var(--space-5); }
+.banner-links a { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--surface); }
+.banner-links .icon { width: 14px; height: 14px; color: var(--banner-muted); }
+.banner-state { display: inline-flex; align-items: center; gap: var(--space-2); margin: 0; color: var(--banner-muted); }
+.banner-state .icon { width: 14px; height: 14px; }
+.banner-action {
+  display: inline-flex; align-items: center; gap: var(--space-2); flex: none; height: 28px; padding: 0 var(--space-3);
+  color: var(--text); background: var(--surface); border-radius: 2px; font-weight: 500;
+}
+.banner-action:hover { text-decoration: none; background: var(--surface-hover); }
+.banner-action .icon { width: 14px; height: 14px; }
+
+@media (min-width: 1101px) {
+  .demo-banner { position: sticky; top: 0; z-index: 4; }
+  .topbar { top: var(--banner); }
+  .sidebar, .shell-aside.activity { top: calc(var(--banner) + var(--topbar)); height: calc(100vh - var(--banner) - var(--topbar)); }
+  html { scroll-padding-top: calc(var(--banner) + var(--topbar) + var(--space-6)); }
+}
+
+/* Top bar: the visitor is always Demo Viewer. There is no account menu. */
+
+.tb-viewer { gap: var(--space-2); border-right: 0; font-size: var(--type-md); }
+.viewer-mark {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  font-family: var(--font-data); font-size: var(--type-xs); color: var(--text); background: var(--surface-chip); border: 1px solid var(--rule);
+}
+
+/* Sidebar: About this demo sits below a thin rule after the pages. A hint
+   names the page with something new, with one pulse. The global rule for
+   reduced motion stops the pulse. */
+
+.side-demo { position: relative; margin-top: var(--space-4); padding-top: var(--space-4); }
+.side-demo::before { content: ""; position: absolute; top: 0; left: var(--space-6); right: var(--space-6); border-top: 1px solid var(--rule); }
+.nav-hint { position: relative; margin-left: auto; border-radius: 10px; color: var(--surface); background: var(--text); }
+.nav-hint-text { display: block; padding: 0 var(--space-2); font-family: var(--font-data); font-size: var(--type-xs); line-height: 20px; }
+.nav-hint::after { content: ""; position: absolute; inset: 0; border-radius: inherit; animation: nav-pulse 1600ms ease-out 400ms 1 both; }
+@keyframes nav-pulse {
+  from { box-shadow: 0 0 0 0 var(--pulse); }
+  to { box-shadow: 0 0 0 8px transparent; }
+}
+
+/* Activity: a column on the right, with its newest entry at the bottom.
+   The head stays while the entries scroll. A shape beside each entry
+   changes with its tone: a hollow dot for routine work, a dot, an amber
+   diamond for something worth following and a red square for a problem. */
+
+.shell-aside.activity { display: flex; flex-direction: column; overflow: hidden; }
+.activity-head {
+  position: relative; flex: none; display: flex; align-items: center; gap: var(--space-3);
+  height: var(--space-16); padding: 0 var(--space-3) 0 var(--space-6); border-bottom: 1px solid var(--rule);
+}
+.activity-title { font-size: var(--type-lg); font-weight: 500; }
+.activity-run { padding: 0 var(--space-2); font-size: var(--type-xs); line-height: 22px; white-space: nowrap; background: var(--surface-chip); border-radius: 2px; }
+.activity-latest { display: none; }
+.activity-toggle { flex: none; width: 32px; height: 32px; margin-left: auto; padding: 0; color: var(--text-muted); background: transparent; border: 0; }
+.activity-toggle:hover { color: var(--text); background: var(--surface-hover); }
+.activity-toggle .icon:last-of-type { display: none; }
+.activity-body { flex: 1; min-height: 0; overflow-y: auto; padding: 0 var(--space-6) var(--space-6); }
+.activity-empty { margin: var(--space-5) 0; font-size: var(--type-md); color: var(--text-muted); }
+
+.activity-item { position: relative; padding: var(--space-4) 0 var(--space-4) var(--space-6); border-bottom: 1px solid var(--rule); }
+.activity-item:last-child { border-bottom: 0; }
+.activity-item::before {
+  content: ""; position: absolute; left: 0; top: calc(var(--space-5) + var(--space-half)); width: 8px; height: 8px;
+  border-radius: 50%; background: var(--text);
+}
+.activity-item[data-tone="routine"]::before { background: transparent; border: 1.5px solid var(--rule-strong); }
+.activity-item[data-tone="follow"]::before { border-radius: 0; background: var(--gap); transform: rotate(45deg) scale(0.85); }
+.activity-item[data-tone="problem"]::before { border-radius: 0; background: var(--unexplained); }
+.activity-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); margin: 0 0 var(--space-1); line-height: 20px; }
+.activity-time { font-size: var(--type-xs); color: var(--text-muted); }
+.activity-source { font-family: var(--font-data); font-size: var(--type-xs); letter-spacing: 0.08em; text-transform: uppercase; }
+.activity-kind { padding: 0 var(--space-2); font-size: var(--type-xs); line-height: 18px; color: var(--text-muted); border: 1px solid var(--rule-strong); border-radius: 2px; }
+.activity-item[data-kind="chosen"] .activity-kind { color: var(--text); border-color: var(--text); }
+.activity-text { margin: 0; font-size: var(--type-md); line-height: var(--leading-snug); }
+.case-id { font-family: var(--font-data); font-size: var(--type-data); white-space: nowrap; }
+.activity-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: var(--space-2) 0 0; font-size: var(--type-md); }
+.activity-links a { display: inline-flex; align-items: center; gap: var(--space-1); }
+.activity-links .icon { width: 14px; height: 14px; }
+.activity-item[data-tone="routine"] .activity-text, .activity-item[data-tone="routine"] .activity-source { color: var(--text-muted); }
+.activity-item[data-tone="follow"] .activity-source { color: var(--gap); }
+.activity-item[data-tone="problem"] .activity-source { color: var(--unexplained-text); }
+
+/* A hidden column keeps a rail with the button and its name. */
+@media (min-width: 1101px) {
+  .shell-aside.activity[data-panel="closed"] { width: var(--rail); }
+  .activity[data-panel="closed"] .activity-head {
+    flex-direction: column-reverse; justify-content: flex-end; gap: var(--space-4); height: auto; padding: var(--space-3) 0; border-bottom: 0;
+  }
+  .activity[data-panel="closed"] .activity-title {
+    writing-mode: vertical-rl; font-family: var(--font-data); font-size: var(--type-xs); font-weight: 400; letter-spacing: 0.1em;
+    text-transform: uppercase; color: var(--text-muted);
+  }
+  .activity[data-panel="closed"] .activity-toggle { margin: 0; }
+  .activity[data-panel="closed"] .activity-run, .activity[data-panel="closed"] .activity-body { display: none; }
+}
+
+/* Narrow screens: a strip at the bottom shows the latest entry, and the
+   whole strip opens the panel above it. The page keeps room for the strip
+   below its last line. */
+@media (max-width: 1100px) {
+  .shell-aside.activity {
+    position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 5; width: auto; height: auto; max-height: 70vh;
+    border-top: 1px solid var(--rule-strong); box-shadow: 0 -8px 24px var(--panel-shadow);
+  }
+  .frame:has(> .activity) > main { padding-bottom: calc(var(--strip) + var(--space-6)); }
+  .activity-head { height: var(--strip); padding: 0 var(--space-2) 0 var(--space-5); }
+  .activity-title { font-size: var(--type-md); }
+  .activity-latest { display: flex; align-items: center; gap: var(--space-2); flex: 1; min-width: 0; margin: 0; font-size: var(--type-md); white-space: nowrap; }
+  .activity-latest time { color: var(--text-muted); font-size: var(--type-xs); }
+  .activity-latest .activity-source { flex: none; color: var(--text-muted); }
+  .activity-latest-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .activity-run { display: none; }
+  .activity-toggle::after { content: ""; position: absolute; inset: 0; }
+  .activity-toggle .icon:first-of-type { display: none; }
+  .activity-toggle .icon:last-of-type { display: block; transform: rotate(-90deg); }
+  .activity:not([data-panel="open"]) .activity-body { display: none; }
+  .activity[data-panel="open"] .activity-latest { display: none; }
+  .activity[data-panel="open"] .activity-run { display: inline-block; }
+  .activity[data-panel="open"] .activity-toggle .icon:last-of-type { transform: rotate(90deg); }
+  .activity-body { padding: 0 var(--space-5) var(--space-5); }
+  .banner-note { display: none; }
+  .side-demo::before { left: var(--space-4); right: var(--space-4); }
+  .side-nav a { position: relative; }
+  .nav-hint { position: absolute; top: var(--space-2); right: var(--space-2); width: 8px; height: 8px; }
+  .nav-hint-text { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
+@media (max-width: 720px) {
+  .tb-mark { flex: 1; }
+  .tb-clock { margin-left: 0; border-left: 0; }
+  .demo-banner { gap: var(--space-3); padding: 0 var(--space-2) 0 var(--space-4); }
+  .banner-links, .banner-state { display: none; }
+  .viewer-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .tb-viewer { padding: 0 var(--space-3); }
+  .activity-head { padding-left: var(--space-4); }
+  .activity-latest time { display: none; }
+}
+
+@media (max-width: 480px) {
+  .wordmark { display: none; }
+}
+
+/* About this demo: a column of prose, two links out, a question to try
+   and details that stay closed until opened. */
+
+.about { max-width: 70ch; }
+.about-intro { max-width: 52ch; font-size: var(--type-xl); line-height: var(--leading-snug); color: var(--text); }
+.about-heading { margin: var(--section-gap) 0 var(--heading-gap); }
+.about-p { margin: 0 0 var(--space-4); font-size: var(--type-lg); line-height: var(--leading-body); }
+.about-p a, .about-detail-body a, .about-question p:not(.about-question-links) a { text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.about-links { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-6) 0 var(--space-2); }
+.about-links .icon { width: 14px; height: 14px; }
+.about-question { margin: var(--space-6) 0; padding: var(--space-5) var(--space-6); background: var(--surface-side); border: 1px solid var(--rule); border-left: 3px solid var(--text); }
+.about-question-title { margin: 0 0 var(--space-2); font-size: var(--type-xl); font-weight: 500; }
+.about-question p { margin: 0 0 var(--space-3); }
+.about-question-links { display: flex; flex-wrap: wrap; gap: var(--space-4); margin: var(--space-4) 0 0; font-weight: 500; }
+.about-question-links a { display: inline-flex; align-items: center; gap: var(--space-1); }
+.about-question-links .icon { width: 14px; height: 14px; }
+.about-detail { margin-top: var(--space-4); border: 1px solid var(--rule); }
+.about-detail + .about-detail { margin-top: -1px; }
+.about-detail + :not(.about-detail) { margin-top: var(--space-6); }
+.about-detail summary { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3) var(--space-4); cursor: pointer; font-weight: 500; list-style: none; }
+.about-detail summary::-webkit-details-marker { display: none; }
+.about-detail summary:hover { background: var(--surface-side); }
+.about-detail[open] summary .icon { transform: rotate(90deg); }
+.about-detail-body { padding: 0 var(--space-5) var(--space-4) var(--space-10); }
+.about-detail-body p { margin: 0 0 var(--space-3); }
+.about-detail-body p:last-child { margin: 0; }

@@ -71,6 +71,10 @@ var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"liveContainment": func(token string) containmentCardData {
 		return containmentCardData{FormToken: token, Return: "live"}
 	},
+	// public is true only in the public demo's set, which replaces it, so
+	// a page can leave out a prompt that only an operator can act on.
+	// Where a page script expects the prompt's element, an empty one stays.
+	"public": func() bool { return false },
 }).ParseFS(templateFiles, "templates/*.html"))
 
 // templateCount writes a count of the page data for a person, as
@@ -284,9 +288,32 @@ func caseHeader(v CaseView, t func(string) string) string {
 		t(v.Service), t(v.Environment))
 }
 
-// renderPage writes the page template name inside the shared shell.
+// renderPage writes the page template name inside the shared shell. A
+// shell of the public demo renders in the demo's set, after a check of
+// what the demo adds.
 func renderPage(w io.Writer, name string, s shell, data any) error {
+	if s.Demo != nil {
+		return renderPublicPage(w, name, s, data)
+	}
 	return pageTemplates.ExecuteTemplate(w, name, page{Shell: s, Data: data})
+}
+
+// renderPublicPage refuses a page of the public demo that holds a form.
+// The demo's shell has no form token, but page data can carry one, such
+// as a case page built for a session; the page then fails instead.
+func renderPublicPage(w io.Writer, name string, s shell, data any) error {
+	if err := s.Demo.check(); err != nil {
+		return err
+	}
+	var b bytes.Buffer
+	if err := publicTemplates.ExecuteTemplate(&b, name, page{Shell: s, Data: data}); err != nil {
+		return err
+	}
+	if bytes.Contains(b.Bytes(), []byte("<form")) {
+		return fmt.Errorf("demo: the %s page holds a form", name)
+	}
+	_, err := w.Write(b.Bytes())
+	return err
 }
 
 // printable replaces control and format characters, so text from evidence

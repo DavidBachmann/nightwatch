@@ -1,0 +1,93 @@
+{{define "shell-head"}}<link rel="stylesheet" href="/assets/demo.css">
+<script src="/assets/demo.js" defer></script>
+{{end}}
+
+{{define "shell-banner"}}{{template "demo-icons"}}{{with .Shell.Demo}}<div id="demo-banner" class="shell-banner demo-banner" role="region" aria-label="Demo replay" data-replay="{{.Banner.State}}">
+<p class="banner-text"><span class="banner-tag">Read-only demo</span><span class="banner-note">Replays of real runs from {{day .Banner.Captured}}</span></p>
+{{with .Links}}<ul class="banner-links">
+{{range .}}<li><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}{{icon "open"}}</a></li>
+{{end}}</ul>
+{{end}}{{if eq .Banner.State "playing"}}<p class="banner-state">{{icon "working"}}<span>Replaying</span></p>
+{{else if eq .Banner.State "finished"}}<p class="banner-state">{{icon "check"}}<span>Replay finished</span></p>
+{{end}}<a id="demo-action" class="banner-action" href="{{.Banner.Action.URL}}">{{if eq .Banner.State "ready"}}{{demoIcon "replay"}}{{end}}<span>{{.Banner.Action.Label}}</span>{{if ne .Banner.State "ready"}}{{demoIcon "arrow"}}{{end}}</a>
+</div>
+{{end}}{{end}}
+
+{{define "shell-account"}}<div id="viewer" class="tb-cell tb-viewer"><span class="viewer-mark" aria-hidden="true">DV</span><span class="viewer-name">{{.Shell.Demo.Viewer}}</span></div>
+{{end}}
+
+{{define "shell-nav"}}{{$page := .Shell.Page}}{{$hint := .Shell.Demo.Hint}}{{range navGroups}}<p class="side-group">{{.Label}}</p>
+<ul>
+{{range .Items}}<li><a id="nav-{{.ID}}" href="{{.Path}}"{{if eq .ID $page}} aria-current="page"{{end}}>{{icon .Icon}}<span class="side-label">{{.Label}}</span>{{if eq .ID $hint.Page}}{{template "demo-nav-hint" $hint}}{{end}}</a></li>
+{{end}}</ul>
+{{end}}<ul class="side-demo">
+<li><a id="nav-about" href="/about"{{if eq $page "about"}} aria-current="page"{{end}}>{{demoIcon "info"}}<span class="side-label">About this demo</span>{{if eq $hint.Page "about"}}{{template "demo-nav-hint" $hint}}{{end}}</a></li>
+</ul>
+{{end}}
+
+{{define "demo-nav-hint"}}<span class="nav-hint"><span class="nav-hint-text"><span class="visually-hidden">, </span>{{.Label}}</span></span>{{end}}
+
+{{define "shell-aside"}}{{with .Shell.Demo}}<aside id="activity" class="shell-aside activity" aria-labelledby="activity-title" data-panel="auto">
+<div class="activity-head">
+<h2 id="activity-title" class="activity-title">Activity</h2>
+{{with .Run}}<span class="activity-run data">{{.}}</span>
+{{end}}{{with .Latest}}<p class="activity-latest"><time class="data" datetime="{{iso .At}}">{{clock .At}}</time><span class="activity-source">{{.Source}}</span><span class="activity-latest-text">{{template "demo-runs" .Runs}}</span></p>
+{{end}}<button id="activity-toggle" class="activity-toggle" type="button" aria-controls="activity-body" aria-expanded="true">{{demoIcon "panel"}}{{icon "chevron"}}<span class="visually-hidden">Hide activity</span></button>
+</div>
+<div id="activity-body" class="activity-body">
+{{if .Activity}}<ol class="activity-list">
+{{range .Activity}}{{template "demo-activity-item" .}}{{end}}</ol>
+{{else}}<p class="activity-empty">Nothing has happened in this replay yet.</p>
+{{end}}</div>
+</aside>
+{{end}}{{end}}
+
+{{define "demo-activity-item"}}<li class="activity-item" data-tone="{{with .Tone}}{{.}}{{else}}plain{{end}}"{{with .Kind}} data-kind="{{.}}"{{end}}>
+<p class="activity-meta"><time class="activity-time data" datetime="{{iso .At}}">{{clock .At}}</time><span class="activity-source">{{.Source}}</span>{{if eq .Kind "required"}}<span class="activity-kind">Required check</span>{{else if eq .Kind "chosen"}}<span class="activity-kind">Chosen</span>{{end}}</p>
+<p class="activity-text">{{template "demo-runs" .Runs}}</p>
+{{with .Links}}<p class="activity-links">{{range .}}{{template "demo-link" .}}{{end}}</p>
+{{end}}</li>
+{{end}}
+
+{{define "demo-runs"}}{{range .}}{{if .CaseID}}<span class="case-id">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{end}}
+
+{{define "demo-link"}}{{if .External}}<a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}{{icon "open"}}</a>{{else}}<a href="{{.URL}}">{{.Label}}{{demoIcon "arrow"}}</a>{{end}}{{end}}
+
+{{define "about"}}{{template "top" .}}{{with .Data}}
+<header class="page-head">
+<div class="page-head-main">
+<p class="type-label">{{demoIcon "info"}}<span>Demo</span></p>
+<div class="title-row"><h1>{{.Title}}</h1></div>
+{{with .Intro}}<p class="page-sub about-intro">{{template "demo-inline" .}}</p>
+{{end}}</div>
+</header>
+<article id="about" class="about">
+{{range .Blocks}}{{template "about-block" .}}{{end}}</article>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "about-block"}}{{if eq .Kind "heading"}}<h2 class="about-heading">{{template "demo-inline" .Text}}</h2>
+{{else if eq .Kind "paragraph"}}<p class="about-p">{{template "demo-inline" .Text}}</p>
+{{else if eq .Kind "links"}}<p class="about-links">{{range $i, $l := .Links}}<a class="button{{if not $i}} primary{{end}}" href="{{.URL}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}}><span>{{.Label}}</span>{{if .External}}{{icon "open"}}{{else}}{{demoIcon "arrow"}}{{end}}</a>{{end}}</p>
+{{else if eq .Kind "detail"}}<details class="about-detail">
+<summary>{{icon "chevron"}}<span>{{template "demo-inline" .Summary}}</span></summary>
+<div class="about-detail-body">
+{{range .Paragraphs}}<p>{{template "demo-inline" .}}</p>
+{{end}}</div>
+</details>
+{{else if eq .Kind "question"}}<section class="about-question">
+<p class="type-label">Question</p>
+<h3 class="about-question-title">{{template "demo-inline" .Text}}</h3>
+{{range .Paragraphs}}<p>{{template "demo-inline" .}}</p>
+{{end}}{{with .Links}}<p class="about-question-links">{{range .}}{{template "demo-link" .}}{{end}}</p>
+{{end}}</section>
+{{end}}{{end}}
+
+{{define "demo-inline"}}{{range .}}{{if .Href}}<a href="{{.Href}}"{{if .External}} target="_blank" rel="noopener noreferrer"{{end}}>{{if .Bold}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{if .External}}{{icon "open"}}{{end}}</a>{{else if .Bold}}<strong>{{.Text}}</strong>{{else}}{{.Text}}{{end}}{{end}}{{end}}
+
+{{define "demo-icons"}}<svg class="icon-set" aria-hidden="true" focusable="false">
+<symbol id="d-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.5v.5"/></symbol>
+<symbol id="d-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+<symbol id="d-panel" viewBox="0 0 24 24"><rect x="3.5" y="4.5" width="17" height="15"/><path d="M14.5 4.5v15"/></symbol>
+<symbol id="d-replay" viewBox="0 0 24 24"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4h4"/><path d="m10.5 9.5 4 2.5-4 2.5z"/></symbol>
+</svg>
+{{end}}

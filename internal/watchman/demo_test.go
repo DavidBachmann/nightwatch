@@ -1,0 +1,350 @@
+package watchman
+
+import (
+	"bytes"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
+)
+
+// testDemo is a public demo shell with neutral fixture words.
+func testDemo(state string) *demoShell {
+	at := time.Date(2026, 12, 28, 21, 30, 0, 0, time.UTC)
+	return &demoShell{App: "Example Store", Run: "Replay - NW-42",
+		Banner: demoBanner{State: state, Captured: at, Action: demoLink{Label: "Open the case", URL: "/cases/NW-42"}},
+		Links:  []demoLink{{Label: "Read the guide", URL: "https://example.com/guide"}},
+		Hint:   navHint{Page: "cases", Label: "1 new"},
+		Activity: []activityItem{
+			{At: at, Source: "Example Store", Tone: activityRoutine, Text: "A sync finished."},
+			{At: at.Add(time.Minute), Source: "Watchman", Tone: activityFollow, Text: "Opened NW-42.",
+				Links: []demoLink{{Label: "Open NW-42", URL: "/cases/NW-42#evidence"}}},
+			{At: at.Add(61 * time.Second), Source: "Investigator", Kind: activityRequired, Text: "Checked the usual volume."},
+			{At: at.Add(62 * time.Second), Source: "Investigator", Kind: activityChosen, Text: "Chose to compare sizes."},
+			{At: at.Add(63 * time.Second), Source: "Notifier", Tone: activityProblem, Text: "The provider refused the page.",
+				Links: []demoLink{{Label: "Read more", URL: "https://example.com/more"}}},
+		}}
+}
+
+func testAbout() aboutContent {
+	return aboutContent{Title: "About this fixture", Intro: "A line with <b>markup</b>.", Blocks: []aboutBlock{
+		{Kind: "paragraph", Text: "Plain <script>alert(1)</script> text, **bold words** and [a guide](https://example.com/a?b=1&c=2)."},
+		{Kind: "links", Links: []demoLink{{Label: "First", URL: "https://example.com/1"}, {Label: "Cases", URL: "/cases"}}},
+		{Kind: "heading", Text: "A heading"},
+		{Kind: "question", Text: "Which one?", Paragraphs: []string{"Look at [the case](/cases/NW-42#evidence)."},
+			Links: []demoLink{{Label: "Inspect it", URL: "/cases/NW-42"}}},
+		{Kind: "detail", Summary: "More", Paragraphs: []string{"One.", "Two with **bold**."}},
+	}}
+}
+
+// publicPages renders every page of a Watchman with a proposed key revoke
+// in the public demo's set: the case with its containment card, the live
+// view, the lists, Protection, Coverage and About.
+func publicPages(t *testing.T) map[string]string {
+	t.Helper()
+	h, _ := containmentHarness(t)
+	h.reportCase(*modelReport(), cases.Verified, "claude-opus-5-5")
+	h.w.runContainment(ctx)
+	d := testDemo(replayFinished)
+	render := func(name string, sh shell, data any) string {
+		t.Helper()
+		var b bytes.Buffer
+		if err := renderPage(&b, name, publicShell(sh, d), data); err != nil {
+			t.Fatalf("render %s: %v", name, err)
+		}
+		return b.String()
+	}
+	cp, err := h.w.casePageView(ctx, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := cp.ContainmentCard().View; c == nil || !c.CanApprove {
+		t.Fatalf("containment = %+v, want a proposal that an operator could approve", c)
+	}
+	ov, err := h.w.overview(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, err := h.w.incidentList(httptest.NewRequest("GET", "/cases", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prot, err := h.w.protectionResponse(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cov, err := h.w.coverage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	about, err := aboutPageOf(testAbout())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{
+		"case":       render("case", h.w.shell(nil, "cases", "NW-42", crumb{Label: "NW-42"}), cp),
+		"live":       render("live", h.w.shell(nil, "live", "Live", crumb{Label: "Live"}), liveStepNames),
+		"overview":   render("overview", h.w.shell(nil, "overview", "Overview"), ov),
+		"cases":      render("cases", h.w.shell(nil, "cases", "Cases"), list),
+		"protection": render("protection", h.w.shell(nil, "protection", "Protection"), newProtectionPage(prot, "")),
+		"coverage":   render("coverage", h.w.shell(nil, "coverage", "Coverage"), newCoveragePage(cov)),
+		"about":      render("about", h.w.aboutShell(d), about),
+	}
+}
+
+// No public page offers a form, a sign-in prompt or a way to act on a
+// case, and each shows the fixed viewer, the About link, the banner and
+// Activity. The same case page in the operator's set does show the
+// prompts, so the public set is what hides them.
+func TestPublicPagesShowNoOperatorControls(t *testing.T) {
+	pages := publicPages(t)
+	for name, page := range pages {
+		for _, bad := range []string{"<form", "/sign-in", "/sign-out", "Sign in", "Sign out", "sign-in-to-act", "containment-sign-in",
+			`id="acknowledge"`, `id="resolve"`, `id="containment-approve"`, `id="containment-cancel"`, `id="sign-out"`} {
+			if strings.Contains(page, bad) {
+				t.Errorf("the public %s page holds %q", name, bad)
+			}
+		}
+		for _, want := range []string{`id="viewer"`, ">Demo Viewer<", `<a id="nav-about" href="/about"`, `id="demo-banner"`,
+			`id="activity"`, `href="/assets/demo.css"`, `<span class="data">Example Store</span>`} {
+			if !strings.Contains(page, want) {
+				t.Errorf("the public %s page lacks %s", name, want)
+			}
+		}
+	}
+	if !strings.Contains(pages["about"], `<a id="nav-about" href="/about" aria-current="page">`) {
+		t.Error("About is not the current page of the About page")
+	}
+
+	h, _ := containmentHarness(t)
+	h.reportCase(*modelReport(), cases.Verified, "claude-opus-5-5")
+	h.w.runContainment(ctx)
+	status, _, operator := h.operatorCall("GET", "/cases/NW-42", "basic "+operatorToken, "")
+	if status != 200 {
+		t.Fatalf("GET /cases/NW-42 = %d", status)
+	}
+	for _, want := range []string{`id="sign-in-to-act"`, `id="containment-sign-in"`, `href="/sign-in?next=/cases/NW-42"`} {
+		if !strings.Contains(operator, want) {
+			t.Errorf("the operator's case page lacks %s", want)
+		}
+	}
+	for _, demo := range []string{"Demo Viewer", "nav-about", "demo-banner", "demo.css", `id="activity"`} {
+		if strings.Contains(operator, demo) {
+			t.Errorf("the operator's case page holds %q of the public demo", demo)
+		}
+	}
+}
+
+// A case page built for a session carries a form token. The public set
+// then refuses the page rather than show its forms.
+func TestPublicPageWithAFormFails(t *testing.T) {
+	h, _ := containmentHarness(t)
+	h.reportCase(*modelReport(), cases.Verified, "claude-opus-5-5")
+	h.w.runContainment(ctx)
+	cp, err := h.w.casePageView(ctx, 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp.FormToken = "token"
+	var b bytes.Buffer
+	err = renderPage(&b, "case", publicShell(h.w.shell(nil, "cases", "NW-42"), testDemo(replayReady)), cp)
+	if err == nil || !strings.Contains(err.Error(), "holds a form") || b.Len() > 0 {
+		t.Fatalf("render = %v with %d bytes, want a refusal and nothing written", err, b.Len())
+	}
+}
+
+// Links in the banner open in a new tab without access to this page.
+func TestBannerLinksOpenInANewTab(t *testing.T) {
+	page := publicPages(t)["overview"]
+	links := regexp.MustCompile(`<ul class="banner-links">\s*<li><a href="([^"]*)" target="_blank" rel="noopener noreferrer">Read the guide`)
+	if m := links.FindStringSubmatch(page); m == nil || m[1] != "https://example.com/guide" {
+		t.Errorf("banner link = %v, want the https guide in a new tab", m)
+	}
+	for _, d := range []*demoShell{
+		func() *demoShell { d := testDemo(replayReady); d.Links[0].URL = "http://example.com/guide"; return d }(),
+		func() *demoShell { d := testDemo(replayReady); d.Links[0].URL = "/about"; return d }(),
+		func() *demoShell {
+			d := testDemo(replayReady)
+			d.Banner.Action.URL = "https://example.com"
+			d.Links = nil
+			return d
+		}(),
+	} {
+		var b bytes.Buffer
+		if err := renderPage(&b, "live", publicShell(shell{Page: "live"}, d), liveStepNames); err == nil {
+			t.Errorf("links %v and action %v rendered, want a refusal", d.Links, d.Banner.Action)
+		}
+	}
+}
+
+// The banner names the replay's state, and its action fits the state.
+func TestBannerStates(t *testing.T) {
+	for state, want := range map[string][]string{
+		replayReady:    {`data-replay="ready"`, `#d-replay`, `<span>Open the case</span>`, "Replays of real runs from 28 Dec 2026"},
+		replayPlaying:  {`data-replay="playing"`, `class="spin"`, "<span>Replaying</span>", `#d-arrow`},
+		replayFinished: {`data-replay="finished"`, "<span>Replay finished</span>", `#d-arrow`},
+	} {
+		var b bytes.Buffer
+		if err := renderPage(&b, "live", publicShell(shell{Page: "live"}, testDemo(state)), liveStepNames); err != nil {
+			t.Fatal(err)
+		}
+		banner := b.String()[strings.Index(b.String(), `<div id="demo-banner"`):]
+		banner = banner[:strings.Index(banner, "</div>")]
+		for _, w := range want {
+			if !strings.Contains(banner, w) {
+				t.Errorf("%s banner lacks %s:\n%s", state, w, banner)
+			}
+		}
+	}
+}
+
+// Activity labels the run, names each source and keeps a required check
+// apart from a follow-up that the model chose. The tone sets a data
+// attribute, and the narrow strip repeats the newest entry.
+func TestActivityColumn(t *testing.T) {
+	var b bytes.Buffer
+	if err := renderPage(&b, "live", publicShell(shell{Page: "live"}, testDemo(replayPlaying)), liveStepNames); err != nil {
+		t.Fatal(err)
+	}
+	page := b.String()
+	for _, want := range []string{
+		`<span class="activity-run data">Replay - NW-42</span>`,
+		`<li class="activity-item" data-tone="routine">`,
+		`<span class="activity-source">Example Store</span>`,
+		`<li class="activity-item" data-tone="follow">`,
+		`Opened <span class="case-id">NW-42</span>.`,
+		`<a href="/cases/NW-42#evidence">Open NW-42`,
+		`data-kind="required">`, `<span class="activity-kind">Required check</span>`,
+		`data-kind="chosen">`, `<span class="activity-kind">Chosen</span>`,
+		`<li class="activity-item" data-tone="problem">`,
+		`<a href="https://example.com/more" target="_blank" rel="noopener noreferrer">Read more`,
+		`<p class="activity-latest"><time class="data" datetime="2026-12-28T21:31:03Z">21:31:03</time><span class="activity-source">Notifier</span>`,
+		`<a id="nav-cases" href="/cases">`, `<span class="nav-hint"><span class="nav-hint-text"><span class="visually-hidden">, </span>1 new</span></span>`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the page lacks %s", want)
+		}
+	}
+	if n := strings.Count(page, `class="nav-hint"`); n != 1 {
+		t.Errorf("%d navigation hints, want 1", n)
+	}
+	// The script that opens and closes the column finds its elements.
+	for _, id := range []string{"activity", "activity-toggle", "activity-body"} {
+		if !strings.Contains(string(demoScript), `getElementById("`+id+`")`) || !strings.Contains(page, `id="`+id+`"`) {
+			t.Errorf("the script and the page do not share the element %s", id)
+		}
+	}
+	if !strings.Contains(page, `<script src="/assets/demo.js" defer></script>`) {
+		t.Error("the page does not load the demo script")
+	}
+}
+
+// check refuses what Activity must not show: a source outside the fixed
+// list, a kind on any entry but the investigator's, an unknown tone, an
+// empty entry and a link outside the demo that is not https.
+func TestDemoShellCheck(t *testing.T) {
+	for name, edit := range map[string]func(*demoShell){
+		"unknown state":       func(d *demoShell) { d.Banner.State = "paused" },
+		"no capture date":     func(d *demoShell) { d.Banner.Captured = time.Time{} },
+		"no app":              func(d *demoShell) { d.App = " " },
+		"unknown source":      func(d *demoShell) { d.Activity[0].Source = "Model" },
+		"kind on watchman":    func(d *demoShell) { d.Activity[1].Kind = activityChosen },
+		"unknown kind":        func(d *demoShell) { d.Activity[2].Kind = "optional" },
+		"unknown tone":        func(d *demoShell) { d.Activity[0].Tone = "warning" },
+		"empty text":          func(d *demoShell) { d.Activity[0].Text = "" },
+		"no time":             func(d *demoShell) { d.Activity[0].At = time.Time{} },
+		"operator route":      func(d *demoShell) { d.Activity[1].Links[0].URL = "/v1/incidents" },
+		"javascript link":     func(d *demoShell) { d.Activity[1].Links[0].URL = "javascript:alert(1)" },
+		"hint on no page":     func(d *demoShell) { d.Hint.Page = "sign-in" },
+		"hint without label":  func(d *demoShell) { d.Hint.Label = "" },
+		"action without name": func(d *demoShell) { d.Banner.Action.Label = "" },
+	} {
+		d := testDemo(replayPlaying)
+		edit(d)
+		if err := d.check(); err == nil {
+			t.Errorf("%s: check passed", name)
+		}
+	}
+	if err := testDemo(replayPlaying).check(); err != nil {
+		t.Errorf("the fixture fails its check: %v", err)
+	}
+}
+
+// The About page escapes every word of its content and allows only bold
+// and links. Its details stay closed.
+func TestAboutPage(t *testing.T) {
+	page := publicPages(t)["about"]
+	for _, want := range []string{
+		"<h1>About this fixture</h1>",
+		`<p class="page-sub about-intro">A line with &lt;b&gt;markup&lt;/b&gt;.</p>`,
+		"Plain &lt;script&gt;alert(1)&lt;/script&gt; text, <strong>bold words</strong> and ",
+		`<a href="https://example.com/a?b=1&amp;c=2" target="_blank" rel="noopener noreferrer">a guide`,
+		`<a class="button primary" href="https://example.com/1" target="_blank" rel="noopener noreferrer"><span>First</span>`,
+		`<a class="button" href="/cases"><span>Cases</span>`,
+		`<h2 class="about-heading">A heading</h2>`,
+		`<h3 class="about-question-title">Which one?</h3>`,
+		`Look at <a href="/cases/NW-42#evidence">the case</a>.`,
+		`<details class="about-detail">`,
+		"<p>Two with <strong>bold</strong>.</p>",
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the About page lacks %s", want)
+		}
+	}
+	if strings.Contains(page, "<script>alert") || strings.Contains(page, "<b>markup") || strings.Contains(page, "<details class=\"about-detail\" open") {
+		t.Error("the About page holds raw markup or an open detail")
+	}
+}
+
+// aboutPageOf refuses a link that is neither https nor a public page,
+// unclosed bold and malformed blocks, so the export fails instead of
+// publishing them.
+func TestAboutContentRefusals(t *testing.T) {
+	para := func(text string) aboutContent {
+		return aboutContent{Title: "T", Blocks: []aboutBlock{{Kind: "paragraph", Text: text}}}
+	}
+	for name, c := range map[string]aboutContent{
+		"http link":          para("[x](http://example.com)"),
+		"javascript link":    para("[x](javascript:alert(1))"),
+		"data link":          para("[x](data:text/html,hi)"),
+		"protocol-relative":  para("[x](//example.com/a)"),
+		"backslash host":     para(`[x](/\example.com)`),
+		"sign-in":            para("[x](/sign-in)"),
+		"operator route":     para("[x](/v1/incidents/NW-1)"),
+		"asset":              para("[x](/assets/nightwatch.css)"),
+		"relative path":      para("[x](cases)"),
+		"query":              para("[x](/cases?next=//evil)"),
+		"user in host":       para("[x](https://user@example.com)"),
+		"open link":          para("[x](https://example.com"),
+		"empty label":        para("[](/cases)"),
+		"unclosed bold":      para("**bold"),
+		"no title":           {Blocks: []aboutBlock{{Kind: "paragraph", Text: "x"}}},
+		"unknown kind":       {Title: "T", Blocks: []aboutBlock{{Kind: "html", Text: "x"}}},
+		"empty paragraph":    {Title: "T", Blocks: []aboutBlock{{Kind: "paragraph"}}},
+		"detail without any": {Title: "T", Blocks: []aboutBlock{{Kind: "detail", Summary: "s"}}},
+		"links without any":  {Title: "T", Blocks: []aboutBlock{{Kind: "links"}}},
+		"http button":        {Title: "T", Blocks: []aboutBlock{{Kind: "links", Links: []demoLink{{Label: "x", URL: "http://example.com"}}}}},
+		"bad intro":          {Title: "T", Intro: "[x](ftp://example.com)"},
+	} {
+		if _, err := aboutPageOf(c); err == nil {
+			t.Errorf("%s: aboutPageOf accepted the content", name)
+		}
+	}
+	runs, err := parseInline("a [b] c and [d](/about#top) **e [f](https://example.com/g)**")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []inline{{Text: "a [b] c and "}, {Text: "d", Href: "/about#top"}, {Text: " "}, {Text: "e ", Bold: true},
+		{Text: "f", Bold: true, Href: "https://example.com/g", External: true}}
+	if len(runs) != len(want) {
+		t.Fatalf("runs = %+v, want %+v", runs, want)
+	}
+	for i := range want {
+		if runs[i] != want[i] {
+			t.Errorf("run %d = %+v, want %+v", i, runs[i], want[i])
+		}
+	}
+}

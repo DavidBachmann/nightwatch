@@ -83,7 +83,9 @@ type crumb struct {
 // shell is what the shared layout shows around a page. Page names the
 // current navigation item, and Installation the feed or app that
 // Watchman watches. FormToken is set only for a session, so a request
-// with HTTP Basic authentication gets no Sign out button.
+// with HTTP Basic authentication gets no Sign out button. Demo is set
+// only for a page of the public demo, which renders in its own template
+// set.
 type shell struct {
 	Title        string
 	Page         string
@@ -94,6 +96,7 @@ type shell struct {
 	Version      string
 	SignedIn     bool
 	FormToken    string
+	Demo         *demoShell
 }
 
 // page is the data of a page template.

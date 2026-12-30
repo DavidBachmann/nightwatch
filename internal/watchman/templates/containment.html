@@ -28,6 +28,6 @@
 <button id="containment-approve" class="button danger" type="submit">{{icon "key"}}<span id="containment-approve-label">{{if $c}}{{$c.ApproveText}}{{else}}Revoke this key{{end}}</span></button>
 </form>
 </div>
-{{else}}<p id="containment-sign-in" class="act-hint">Sign in to review this action.</p>
+{{else if not public}}<p id="containment-sign-in" class="act-hint">Sign in to review this action.</p>
 {{end}}</section>
 {{end}}

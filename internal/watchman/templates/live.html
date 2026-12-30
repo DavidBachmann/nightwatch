@@ -6,7 +6,7 @@
 <div class="title-row"><h1 id="name">Live</h1><span id="live-pill" class="pill tone-neutral" data-tone="none" data-icon="progress">{{icon "progress"}}{{icon "alert"}}{{icon "check-circle"}}{{icon "check"}}<span id="live-pill-text">No open case</span></span></div>
 <ul class="meta">
 <li>{{icon "route"}}<span id="operation" class="data">-</span></li>
-<li class="updated-item"><span class="updated-dot" aria-hidden="true"></span><span id="updated" class="updated" role="status">Waiting for the first update.</span><a id="sign-in-again" class="updated-link" href="/sign-in?next=/live" hidden>Sign in again</a></li>
+<li class="updated-item"><span class="updated-dot" aria-hidden="true"></span><span id="updated" class="updated" role="status">Waiting for the first update.</span>{{if public}}<span id="sign-in-again" hidden></span>{{else}}<a id="sign-in-again" class="updated-link" href="/sign-in?next=/live" hidden>Sign in again</a>{{end}}</li>
 </ul>
 </div>
 </header>
