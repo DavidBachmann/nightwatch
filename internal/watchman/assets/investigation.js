@@ -235,12 +235,45 @@ var nwInvestigation = (function () {
   // moreWords names the items that each line counts.
   var moreWords = { "topics-more": ["finding", "findings"], "tree-more": ["session followed", "sessions followed"] };
 
-  // fit counts the items of each findings list that the live view leaves
+  // fit keeps the lead finding whole, then counts what each findings list
+  // leaves out. The lead finding is the branch of the session to review.
+  // Without one, it is the first finding by topic, or else a followed
+  // session that used an operation new for its account. While it does not
+  // show whole, fit asks the region to drop one more part that matters
+  // less, and counts again. data-pin on the region's body holds the number
+  // of parts. The stylesheet drops them where they sit above the lead
+  // finding.
+  function fit() {
+    var lead = document.querySelector("#inv-tree .tree-branch[data-review='true']") || document.querySelector("#inv-topics .topic") ||
+      document.querySelector("#inv-sessions .ss-follow .ss-branch[data-new='true']");
+    var body = lead && lead.closest(".inv-body");
+    if (body) body.removeAttribute("data-pin");
+    tally();
+    for (var pin = 1; lead && !shows(lead) && pin <= pinParts; pin++) {
+      body.setAttribute("data-pin", pin);
+      tally();
+    }
+  }
+
+  var pinParts = 3;
+
+  // shows reports whether item shows whole in the box that holds it. It
+  // must start in the column that shows and end above the box's bottom
+  // edge. An item that the layout does not draw at all needs no room.
+  function shows(item) {
+    if (!item.getClientRects().length) return true;
+    var box = item.parentNode;
+    while (getComputedStyle(box).display === "contents") box = box.parentNode;
+    var b = box.getBoundingClientRect(), r = item.getBoundingClientRect();
+    return r.left < b.right - 1 && r.bottom <= b.bottom + 1;
+  }
+
+  // tally counts the items of each findings list that the live view leaves
   // out: an item that wraps to the column that the overflow hides, and one
   // that a short window hides. The line below the list names them, so no
   // finding drops out without a word. It counts without the line first,
   // because the line takes room that a last item may need.
-  function fit() {
+  function tally() {
     Object.keys(moreWords).forEach(function (id) {
       var line = document.getElementById(id), list = line && line.previousElementSibling, w = moreWords[id];
       if (!list) return;
@@ -650,8 +683,11 @@ var nwInvestigation = (function () {
   // sessions builds the choice of a sign-in investigation: every listed
   // session as a mark in start order, then each follow-up turn with one
   // branch per followed session. A followed mark keeps its place, so the
-  // marks that stay unexamined stay in view.
-  function sessions(s, base) {
+  // marks that stay unexamined stay in view. The live view shows what fits
+  // from the top. So there a turn lists first the sessions that used an
+  // operation new for their account, and the words on the choice follow
+  // the branches.
+  function sessions(s, base, live) {
     var box = withID(make("div", "inv-sessions"), "inv-sessions");
     box.setAttribute("data-started", s.started);
     var first = withID(make("div", "ss-step"), "inv-sessions-started");
@@ -680,9 +716,10 @@ var nwInvestigation = (function () {
       var step = withID(make("div", "ss-step ss-follow"), "inv-follow-" + i);
       if (st.turn) step.setAttribute("data-turn", st.turn);
       step.appendChild(stepHead(st.heading, st.at));
-      if (i === 0 && s.chosen) step.appendChild(withID(make("p", "ss-chosen", s.chosen), "ss-chosen"));
+      var chosen = i === 0 && s.chosen ? withID(make("p", "ss-chosen", s.chosen), "ss-chosen") : null;
+      if (chosen && !live) step.appendChild(chosen);
       var ul = make("ul", "ss-branches");
-      st.branches.forEach(function (b) {
+      (live ? newFirst(st.branches) : st.branches).forEach(function (b) {
         var li = withID(make("li", "ss-branch"), "follow-" + b.evidence_id), body = make("div", "ss-branch-body");
         li.setAttribute("data-position", b.position);
         li.setAttribute("data-session", b.session_ref);
@@ -703,6 +740,7 @@ var nwInvestigation = (function () {
         ul.appendChild(li);
       });
       step.appendChild(ul);
+      if (chosen && live) step.appendChild(chosen);
       if (i === 0 && s.by) {
         var by = withID(make("p", "ss-by"), "ss-by"), span = make("span");
         by.appendChild(icon("search"));
@@ -718,6 +756,10 @@ var nwInvestigation = (function () {
       box.appendChild(step);
     });
     return box;
+  }
+
+  function newFirst(branches) {
+    return branches.filter(function (b) { return b["new"]; }).concat(branches.filter(function (b) { return !b["new"]; }));
   }
 
   function stepHead(title, at) {
@@ -819,7 +861,7 @@ var nwInvestigation = (function () {
       src.appendChild(make("span", null, inv.source_text));
       main.appendChild(src);
     }
-    if (inv.sessions) main.appendChild(sessions(inv.sessions, base));
+    if (inv.sessions) main.appendChild(sessions(inv.sessions, base, !withRecord));
     var list = calls(inv, base);
     list.hidden = !!inv.sessions;
     main.appendChild(list);

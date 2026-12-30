@@ -19,38 +19,46 @@ import (
 // The states of the sign-in case that the view tests seed.
 const (
 	signInPending     = "pending"
+	signInFollowed    = "followed"
 	signInVerified    = "verified"
 	signInRejected    = "rejected"
 	signInInvalidated = "invalidated"
+	signInResolved    = "resolved"
 )
 
 // signInViewCase opens the sign-in case NW-42 with containment on for the
 // demo app's sessions, and brings it to state. Pending: the investigator
-// listed the sessions and has not answered. Verified: Watchman verified
-// the model's report and offers to invalidate the export session.
-// Rejected: the model's judgment states a number that no evidence states,
-// so the case shows the rule-based report and offers nothing. Invalidated: a person approved the
-// invalidation, the application accepted it, and Watchman's own count
-// verified the effect.
+// listed the sessions and has not answered. Followed: the investigator
+// also followed three sessions and has not answered. Verified: Watchman
+// verified the model's report and offers to invalidate the export
+// session. Rejected: the model's judgment states a number that no
+// evidence states, so the case shows the rule-based report and offers
+// nothing. Invalidated: a person approved the invalidation, the
+// application accepted it, and Watchman's own count verified the effect.
+// Resolved: an operator resolved the verified case.
 func signInViewCase(t *testing.T, state string) *signInHarness {
 	t.Helper()
 	s := newSignInHarness(t)
 	s.w.containment = sessionContainment(demoApp)
 	f := &fakeResponder{}
 	s.w.responder = f
-	openSignInCase(t, s)
+	inc := openSignInCase(t, s)
 	h := s.harness
 	rows := signInRows()
 	start := h.clock.Now()
 	for i := range rows {
 		rows[i].CollectedAt = start.Add(time.Duration(2+i) * time.Second)
 	}
-	if state == signInPending {
+	if state == signInPending || state == signInFollowed {
 		if _, ok, err := h.store.ClaimJob(ctx, start, h.w.dispatch.lease); err != nil || !ok {
 			t.Fatalf("ClaimJob = %v, %v", ok, err)
 		}
 		h.evidence.setRows(rows[:2])
 		h.clock.Set(start.Add(5 * time.Second))
+		if state == signInFollowed {
+			h.evidence.setRows(rows)
+			h.clock.Set(start.Add(12 * time.Second))
+		}
 		return s
 	}
 	h.evidence.setRows(rows)
@@ -66,6 +74,12 @@ func signInViewCase(t *testing.T, state string) *signInHarness {
 	h.dispatch()
 	h.w.deliverDue(ctx)
 	s.w.runContainment(ctx)
+	if state == signInResolved {
+		h.clock.Advance(20 * time.Second)
+		if _, err := s.w.resolve(ctx, inc.ID, webActor, "The owner confirmed the export."); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if state != signInInvalidated {
 		return s
 	}
@@ -330,22 +344,45 @@ func TestSignInLiveStates(t *testing.T) {
 // The live view shows the findings that fit its column, from the first,
 // and names the rest in one line below them. So the session that the
 // report names for review leads the findings in every state with a
-// report, and each branch cites the follow-up call of its own session.
+// report, resolved too. Each branch cites the follow-up call of its own
+// session. Before the report, the follow-up turn holds the export session
+// as a branch with an operation new for its account. The live view lists
+// that branch first.
 func TestLiveFindingsLeadWithTheSessionToReview(t *testing.T) {
-	for _, state := range []string{signInVerified, signInRejected, signInInvalidated} {
+	for _, state := range []string{signInFollowed, signInVerified, signInRejected, signInInvalidated, signInResolved} {
 		t.Run(state, func(t *testing.T) {
 			s := signInViewCase(t, state)
 			live, _ := s.liveJSON()
-			if live.Case == nil || live.Case.Investigation == nil || live.Case.Investigation.Tree == nil ||
-				live.Case.Investigation.Sessions == nil {
+			if live.Case == nil || live.Case.Investigation == nil || live.Case.Investigation.Sessions == nil {
 				t.Fatalf("live case = %+v", live.Case)
+			}
+			if want := map[string]string{signInFollowed: "investigating", signInResolved: "resolved"}[state]; want != "" &&
+				live.Case.State != want {
+				t.Fatalf("live case state = %s, want %s", live.Case.State, want)
 			}
 			inv := live.Case.Investigation
 			calls := map[string]string{}
+			var follow []string
 			for _, st := range inv.Sessions.Steps {
 				for _, b := range st.Branches {
 					calls[b.SessionRef] = b.EvidenceID
+					follow = append(follow, fmt.Sprintf("%d %s new=%t %s", b.Position, b.Account, b.New, b.EvidenceID))
 				}
+			}
+			if want := []string{"14 acct-0014 new=false E3", "15 acct-0015 new=false E4", "16 acct-0016 new=true E5"}; !slices.Equal(follow, want) {
+				t.Errorf("follow-up branches = %q, want %q", follow, want)
+			}
+			if m := inv.Sessions.Marks[signInExport-1]; !m.Followed || !m.New {
+				t.Errorf("mark of the session to review = %+v", m)
+			}
+			if state == signInFollowed {
+				if inv.Handoff != nil || inv.Tree != nil {
+					t.Errorf("before the report: handoff %+v, tree %+v", inv.Handoff, inv.Tree)
+				}
+				return
+			}
+			if inv.Handoff == nil || inv.Tree == nil {
+				t.Fatalf("handoff = %+v, tree = %+v", inv.Handoff, inv.Tree)
 			}
 			var got []string
 			for _, b := range inv.Tree.Branches {
@@ -358,8 +395,18 @@ func TestLiveFindingsLeadWithTheSessionToReview(t *testing.T) {
 			if !slices.Equal(got, want) {
 				t.Errorf("branches = %q, want %q", got, want)
 			}
-			if m := inv.Sessions.Marks[signInExport-1]; !m.Followed || !m.New {
-				t.Errorf("mark of the session to review = %+v", m)
+			var beats []string
+			for _, n := range inv.Tree.Branches[0].New {
+				for _, b := range n.Beats {
+					beats = append(beats, n.Operation+" "+b.Kind)
+				}
+			}
+			op, last := "GET "+customersExport, "checked"
+			if state == signInRejected {
+				last = "evidence"
+			}
+			if want := []string{op + " first", op + " records", op + " " + last}; !slices.Equal(beats, want) {
+				t.Errorf("beats of the session to review = %q, want %q", beats, want)
 			}
 		})
 	}

@@ -27,10 +27,10 @@ var (
 	cssDefine = regexp.MustCompile(`(?m)(?:^|[;{\s])(--[a-z0-9-]+)\s*:`)
 )
 
-// cssDecls returns the declarations of the stylesheet's rule bodies, with
-// the comments blanked so the line numbers stay true.
-func cssDecls(css string) []cssDecl {
-	css = cssComment.ReplaceAllStringFunc(css, func(c string) string {
+// blankComments blanks the comments of a stylesheet and keeps their line
+// breaks, so the line numbers stay true.
+func blankComments(css string) string {
+	return cssComment.ReplaceAllStringFunc(css, func(c string) string {
 		return strings.Map(func(r rune) rune {
 			if r == '\n' {
 				return r
@@ -38,6 +38,11 @@ func cssDecls(css string) []cssDecl {
 			return ' '
 		}, c)
 	})
+}
+
+// cssDecls returns the declarations of the stylesheet's rule bodies.
+func cssDecls(css string) []cssDecl {
+	css = blankComments(css)
 	var out []cssDecl
 	for _, m := range cssBody.FindAllStringSubmatchIndex(css, -1) {
 		at := m[2]
@@ -52,6 +57,47 @@ func cssDecls(css string) []cssDecl {
 		}
 	}
 	return out
+}
+
+// cssRule is one rule of a stylesheet: its selector list, its body and
+// the line that the selector ends on. A rule inside an at-rule keeps only
+// its own selector list.
+type cssRule struct {
+	line           int
+	selector, body string
+}
+
+var cssRuleText = regexp.MustCompile(`([^{}]*)\{([^{}]*)\}`)
+
+func cssRules(css string) []cssRule {
+	css = blankComments(css)
+	var out []cssRule
+	for _, m := range cssRuleText.FindAllStringSubmatchIndex(css, -1) {
+		out = append(out, cssRule{line: strings.Count(css[:m[3]], "\n") + 1,
+			selector: strings.TrimSpace(css[m[2]:m[3]]), body: css[m[4]:m[5]]})
+	}
+	return out
+}
+
+// selectors splits a selector list at its own commas, and keeps the commas
+// inside :is() and :has().
+func selectors(list string) []string {
+	var out []string
+	depth, from := 0, 0
+	for i, r := range list {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		case ',':
+			if depth == 0 {
+				out = append(out, strings.TrimSpace(list[from:i]))
+				from = i + 1
+			}
+		}
+	}
+	return append(out, strings.TrimSpace(list[from:]))
 }
 
 // offScale returns the raw lengths of a value that are not on the scale.
@@ -135,5 +181,33 @@ func TestOffScale(t *testing.T) {
 	}
 	if d := cssDecls(".a {\n  padding: 3px; /* x: 1 */\n  font: 12px/1 x;\n}"); fmt.Sprint(d) != "[{2 padding 3px} {3 font 12px/1 x}]" {
 		t.Errorf("cssDecls = %v", d)
+	}
+}
+
+var (
+	hidesBox = regexp.MustCompile(`(^|;)\s*display:\s*none\b`)
+	// findingsBox matches a selector whose subject is the findings by
+	// topic, the tree of the followed sessions or one of its branches.
+	findingsBox = regexp.MustCompile(`(\.inv-topics|#inv-topics|\.inv-tree|#inv-tree|\.tree|\.tree-branch(\[[^]]*\])?)$`)
+)
+
+// Once a report shows, every layout of the live view keeps the findings.
+// Below the full stage they take the place of the calls, under the
+// investigator's rows. A rule that hid them beside the handoff left out
+// the session to review in every page area up to 900 px wide. A laptop
+// window beside the Activity column of the public demo is such an area.
+func TestLiveStylesheetKeepsTheFindingsBesideTheHandoff(t *testing.T) {
+	for _, r := range cssRules(string(stylesheet)) {
+		if !hidesBox.MatchString(r.body) {
+			continue
+		}
+		for _, sel := range selectors(r.selector) {
+			if strings.Contains(sel, ".page-live") && strings.Contains(sel, ".handoff)") && findingsBox.MatchString(sel) {
+				t.Errorf("nightwatch.css:%d: %s hides the findings beside the handoff", r.line, sel)
+			}
+		}
+	}
+	if got := selectors(".a :is(.b, .c), .d:has(> .e, .f)"); fmt.Sprint(got) != "[.a :is(.b, .c) .d:has(> .e, .f)]" {
+		t.Errorf("selectors = %q", got)
 	}
 }
