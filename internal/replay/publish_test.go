@@ -131,7 +131,7 @@ func TestPublishWritesOnlyConvertedFiles(t *testing.T) {
 	c.save("views", "/v1/incidents/NW-42", 200, view, "end")
 	out := filepath.Join(t.TempDir(), "public")
 
-	pm, idx, err := Publish(c.write(), out, publishNames)
+	pm, idx, err := Publish(c.write(), out, publishNames, Routes{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestPublishRefusesTheWholeRun(t *testing.T) {
 			c := newTestCapture(t, capture.Format)
 			tt.build(c)
 			out := filepath.Join(t.TempDir(), "public")
-			_, _, err := Publish(c.write(), out, publishNames)
+			_, _, err := Publish(c.write(), out, publishNames, Routes{})
 			if err == nil || !strings.HasPrefix(err.Error(), tt.want) {
 				t.Fatalf("error = %v, want %q", err, tt.want)
 			}
@@ -243,27 +243,27 @@ func TestPublishChecksItsInputs(t *testing.T) {
 	if err := os.MkdirAll(out, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if pm, idx, err := Publish(dir, out, publishNames); err != nil || len(pm.Files) != 3 || idx.Kind != "" || len(idx.Views) != 0 {
+	if pm, idx, err := Publish(dir, out, publishNames, Routes{}); err != nil || len(pm.Files) != 3 || idx.Kind != "" || len(idx.Views) != 0 {
 		t.Errorf("a capture of the first format into an empty directory = %+v, %+v, %v", pm, idx, err)
 	}
-	if _, _, err := Publish(dir, out, publishNames); err == nil || !strings.Contains(err.Error(), "is not empty") {
+	if _, _, err := Publish(dir, out, publishNames, Routes{}); err == nil || !strings.Contains(err.Error(), "is not empty") {
 		t.Errorf("publish into a directory that is not empty = %v", err)
 	}
-	if _, _, err := Publish(dir, filepath.Join(t.TempDir(), "p"), Names{App: "Booking API", Vendor: ""}); err == nil {
+	if _, _, err := Publish(dir, filepath.Join(t.TempDir(), "p"), Names{App: "Booking API", Vendor: ""}, Routes{}); err == nil {
 		t.Error("publish took an empty vendor name")
 	}
 
 	if err := os.WriteFile(filepath.Join(dir, c.m.Frames[1].File), append(caseLive, ' '), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Publish(dir, filepath.Join(t.TempDir(), "p"), publishNames); err == nil ||
+	if _, _, err := Publish(dir, filepath.Join(t.TempDir(), "p"), publishNames, Routes{}); err == nil ||
 		!strings.Contains(err.Error(), "does not match its hash") {
 		t.Errorf("publish of a changed file = %v", err)
 	}
 
 	empty := newTestCapture(t, capture.Format)
 	empty.m.CaseID = ""
-	if _, _, err := Publish(empty.write(), filepath.Join(t.TempDir(), "p"), publishNames); err == nil ||
+	if _, _, err := Publish(empty.write(), filepath.Join(t.TempDir(), "p"), publishNames, Routes{}); err == nil ||
 		!strings.Contains(err.Error(), "follows no case") {
 		t.Errorf("publish of a capture without a case = %v", err)
 	}

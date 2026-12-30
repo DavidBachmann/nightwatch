@@ -1,6 +1,6 @@
 {{define "case"}}{{template "top" .}}{{with .Data}}{{template "case-body" .}}{{end}}
-<script src="/assets/nightwatch.js" defer></script>
-{{if not .Data.Resolved}}<script src="/assets/case.js" defer></script>
+<script src="{{.Shell.Asset "nightwatch.js"}}" defer></script>
+{{if .Data.Refresh}}<script src="{{.Shell.Asset "case.js"}}" defer></script>
 {{end}}{{template "bottom" .}}{{end}}
 
 {{define "case-missing"}}{{template "top" .}}
@@ -14,28 +14,28 @@
 {{template "bottom" .}}{{end}}
 
 {{define "case-body"}}{{$lead := .Lead}}{{$page := .Page}}{{$s := .Badge}}
-<article id="case" class="case" data-state="{{.State}}" data-case-id="{{.CaseID}}" data-page="{{$page}}"{{with .Verification}} data-verification="{{.}}"{{end}} data-acknowledged="{{if .Acknowledged}}true{{else}}false{{end}}" data-refresh="{{if .Resolved}}off{{else}}on{{end}}"{{if not .Resolved}} data-fresh="current"{{end}}>
+<article id="case" class="case" data-state="{{.State}}" data-case-id="{{.CaseID}}" data-page="{{$page}}"{{with .Verification}} data-verification="{{.}}"{{end}} data-acknowledged="{{if .Acknowledged}}true{{else}}false{{end}}" data-refresh="{{if .Refresh}}on{{else}}off{{end}}"{{if .Refresh}} data-fresh="current"{{end}}>
 <header class="page-head case-head">
 <div class="page-head-main">
 <p class="type-label">{{icon "layers"}}<span>{{caseKind .Signal}}</span></p>
 <div class="title-row"><h1 id="verdict">{{.Title}}</h1><span id="case-state" class="pill tone-{{$s.Tone}}">{{icon $s.Icon}}<span id="case-state-text">{{$s.Label}}</span></span></div>
 </div>
-{{if or .Baseline (not .Resolved)}}<div class="page-side">
+{{if or .Baseline .Refresh}}<div class="page-side">
 <div id="case-actions" class="page-actions">
 {{if .Baseline}}<a id="open-live" class="button secondary" href="/live">{{icon "live"}}<span>Live view</span></a>
 {{end}}{{if not .Resolved}}{{template "case-forms" .}}{{end}}</div>
-{{if not .Resolved}}<p class="updated-item"><span class="updated-dot" aria-hidden="true"></span><span id="case-updated" class="updated">Updates every 2 seconds</span>{{if public}}<span id="case-sign-in" hidden></span>{{else}}<a id="case-sign-in" class="updated-link" href="/sign-in?next=/cases/{{.CaseID}}" hidden>Sign in again</a>{{end}}<a id="report-ready" class="updated-link" href="/cases/{{.CaseID}}" hidden>Open the report</a></p>
+{{if .Refresh}}<p class="updated-item"><span class="updated-dot" aria-hidden="true"></span><span id="case-updated" class="updated">Updates every 2 seconds</span>{{if public}}<span id="case-sign-in" hidden></span>{{else}}<a id="case-sign-in" class="updated-link" href="/sign-in?next=/cases/{{.CaseID}}" hidden>Sign in again</a>{{end}}<a id="report-ready" class="updated-link" href="/cases/{{.CaseID}}" hidden>Open the report</a></p>
 {{end}}</div>
 {{end}}<ul class="meta">
 <li><span class="meta-key">Case ID</span> <span class="data meta-value">{{.CaseID}}</span><button id="copy-case-id" class="copy" type="button" data-copy="{{.CaseID}}" aria-label="Copy the case ID">{{icon "copy"}}</button></li>
 <li><span class="data">{{.Severity}} {{.Signal}}</span></li>
 {{with .Watch}}<li>{{icon "eye"}}<span class="data">watch {{.WatchID}}</span></li>
 <li>{{icon "route"}}<span class="data">{{.Operation}}</span></li>
-{{else}}{{with .Baseline}}<li>{{icon "feed"}}<span class="data">{{.Feed}}</span></li>
-{{if .SignIn}}<li>{{icon "shield"}}<span class="data">sign-in attempts</span></li>
+{{else}}{{with .Baseline}}{{with .Feed}}<li>{{icon "feed"}}<span class="data">{{.}}</span></li>
+{{end}}{{if .SignIn}}<li>{{icon "shield"}}<span class="data">sign-in attempts</span></li>
 {{else}}<li>{{icon "key"}}<span class="data">{{if .NoCredential}}no credential{{else if .CredentialRef}}{{.CredentialRef}}{{else}}any credential{{end}}</span></li>
-{{end}}<li>{{icon "route"}}<span class="data">{{.Operation}}</span></li>
-{{else}}<li>{{icon "feed"}}<span class="data">{{.IntegrationRef}}</span></li>
+{{end}}{{with .Operation}}<li>{{icon "route"}}<span class="data">{{.}}</span></li>
+{{end}}{{else}}<li>{{icon "feed"}}<span class="data">{{.IntegrationRef}}</span></li>
 <li>{{icon "key"}}<span class="data">{{.CredentialRef}}</span></li>
 {{end}}{{end}}<li><span class="meta-key">First seen</span> <span class="data">{{shortTime .FirstSeen}}</span></li>
 </ul>
@@ -61,8 +61,8 @@
 <h2 id="status-title">Page and next step</h2>
 <dl class="facts">
 <div class="fact"><dt>Page</dt><dd id="page-state" data-page="{{$page}}"><span id="page-pill" class="pill tone-{{pageTone $page}}">{{pageLabel $page}}</span> <span id="page-hold" class="fact-text"{{if not .PageHold}} hidden{{end}}>{{with .PageHold}}{{pageHold .}}{{end}}</span></dd></div>
-<div class="fact"><dt>Next step</dt><dd id="next-step"><strong id="next-step-text">{{.NextStep}}</strong> <span id="rationale" class="rationale"{{if not .Rationale}} hidden{{end}}>{{clip .Rationale}}</span></dd></div>
-<div class="fact"><dt>Impact</dt><dd id="impact">{{with .Impact}}{{clip .}}{{else}}Not known yet.{{end}}</dd></div>
+<div class="fact"{{if public}} hidden{{end}}><dt>Next step</dt><dd id="next-step"><strong id="next-step-text">{{.NextStep}}</strong> <span id="rationale" class="rationale"{{if not .Rationale}} hidden{{end}}>{{clip .Rationale}}</span></dd></div>
+<div class="fact"{{if public}} hidden{{end}}><dt>Impact</dt><dd id="impact">{{with .Impact}}{{clip .}}{{else}}Not known yet.{{end}}</dd></div>
 <div class="fact"><dt>First seen</dt><dd class="data">{{stamp .FirstSeen}}</dd></div>
 <div id="fact-acknowledged" class="fact"{{if not .Acknowledged}} hidden{{end}}><dt>Acknowledged</dt><dd>{{with .Acknowledged}}<span class="data">{{stamp .At}}</span> by {{.By}}{{end}}</dd></div>
 <div id="fact-resolved" class="fact"{{if not .Resolved}} hidden{{end}}><dt>Resolved</dt><dd>{{with .Resolved}}<span class="data">{{stamp .At}}</span> by {{.By}}: {{.Reason}}{{end}}</dd></div>
@@ -92,14 +92,14 @@
 <section id="report" class="block" aria-labelledby="report-title">
 <h2 id="report-title">Report</h2>
 <p class="byline" id="report-source" data-source="{{.Source}}">{{icon (sourceIcon "Investigator")}}<span>{{writtenBy .Source}}</span></p>
-<p class="summary">{{clip .Summary}}</p>
-{{if $.Access}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.Access.LinkText}}</p>{{else if $.SignIn}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.SignIn.Text}}</p>{{else}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. {{if $.JobSourceMissing}}{{approvalText}}{{else}}The report counts <span class="data">{{count .Attribution.MatchedRequests}}</span> requests that matched approved jobs and <span class="data">{{count .Attribution.UnmatchedRequests}}</span> that did not, with scheduler coverage <span class="data">{{.Attribution.Coverage}}</span>.{{end}}</p>{{end}}
+{{if or (not public) .Summary}}<p class="summary">{{clip .Summary}}</p>
+{{end}}{{if $.Access}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.Access.LinkText}}</p>{{else if $.SignIn}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.SignIn.Text}}</p>{{else}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. {{if $.JobSourceMissing}}{{approvalText}}{{else}}The report counts <span class="data">{{count .Attribution.MatchedRequests}}</span> requests that matched approved jobs and <span class="data">{{count .Attribution.UnmatchedRequests}}</span> that did not, with scheduler coverage <span class="data">{{.Attribution.Coverage}}</span>.{{end}}</p>{{end}}
 {{if $.Confidence}}<p class="muted">Confidence: {{confidenceNote}} {{join $.ConfidenceReasons " "}}</p>
-{{end}}<h3>Observations</h3>
+{{end}}{{if or (not public) .Observations}}<h3>Observations</h3>
 <ul class="observations">
 {{range .Observations}}<li><span>{{clip .Text}}</span> <span class="cites">{{template "refs" .Evidence}}</span></li>
 {{end}}</ul>
-{{if .Hypotheses}}<h3>Hypotheses</h3>
+{{end}}{{if and .Hypotheses (not public)}}<h3>Hypotheses</h3>
 <div class="table-wrap">
 <table class="grid-table">
 <thead><tr><th scope="col">Hypothesis</th><th scope="col">Status</th><th scope="col">Evidence</th><th scope="col">What would tell it apart</th></tr></thead>
@@ -122,11 +122,11 @@
 <div class="fact"><dt>Windows</dt><dd>{{breakWindows .}}</dd></div>
 <div class="fact"><dt>Members</dt><dd class="data">{{count .Members}}</dd></div>
 </dl>
-<details class="case-text">
+{{if .Text}}<details class="case-text">
 <summary>{{icon "chevron"}}<span>{{caseLabel .}}</span></summary>
 <pre>{{.Text}}</pre>
 </details>
-</section>
+{{end}}</section>
 {{end}}
 <section id="evidence" class="block" aria-labelledby="evidence-title">
 <h2 id="evidence-title">Evidence</h2>
@@ -150,7 +150,7 @@
 <p id="evidence-empty" class="empty"{{if or .Evidence .EvidenceError}} hidden{{end}}>No evidence yet.</p>
 </section>
 
-<section class="block" aria-labelledby="gaps-title">
+<section class="block" aria-labelledby="gaps-title"{{if public}} hidden{{end}}>
 <h2 id="gaps-title">Gaps and unknowns</h2>
 <ul id="gaps" class="gaps"{{if not (or .Gaps .Unknowns)}} hidden{{end}}>
 {{range .Gaps}}<li>{{icon "gap"}}<span><strong>Gap.</strong> {{.}}</span></li>
@@ -159,7 +159,7 @@
 <p id="gaps-empty" class="empty"{{if or .Gaps .Unknowns}} hidden{{end}}>None recorded.</p>
 </section>
 
-<section id="timeline" class="block" aria-labelledby="timeline-title">
+<section id="timeline" class="block" aria-labelledby="timeline-title"{{if public}} hidden{{end}}>
 <h2 id="timeline-title">Timeline <span id="timeline-count" class="count-badge data">{{len .Events}}</span></h2>
 <ol id="events" class="events">
 {{range .Events}}<li class="event" data-key="{{.Key}}"><span class="event-icon">{{icon .Icon}}</span><div class="event-body"><p class="event-line"><strong>{{.Source}}</strong> {{.Text}}{{with .EvidenceID}} <a class="ref" href="#{{.}}">{{.}}</a>{{end}}{{with .Status}} <span class="data muted">{{.}}</span>{{end}}</p><p class="event-time data">{{.Time}}</p></div></li>
@@ -174,7 +174,7 @@
 {{end}}</ul>
 </section>
 {{end}}
-<section id="deliveries" class="block" aria-labelledby="deliveries-title">
+<section id="deliveries" class="block" aria-labelledby="deliveries-title"{{if public}} hidden{{end}}>
 <h2 id="deliveries-title">Pages and exports</h2>
 {{if .Deliveries}}<div class="table-wrap">
 <table class="grid-table">
@@ -237,9 +237,9 @@
 <p class="story-label">Assessment</p>
 <p id="story-assessment" class="story-assessment"><span class="pill tone-{{.AssessmentTone}}">{{.AssessmentLabel}}</span></p>
 <p id="story-limit" class="story-limit">{{.Limit}}</p>
-{{if or .Unknowns .Coverage}}{{template "story-watchman" .}}{{end}}<p class="story-label">Recommended next step</p>
+{{if or .Unknowns .Coverage}}{{template "story-watchman" .}}{{end}}{{if or (not public) .NextStep}}<p class="story-label">Recommended next step</p>
 <p id="story-next-step" class="story-next">{{.NextStep}}</p>
-</div>
+{{end}}</div>
 </div>
 </section>
 {{end}}

@@ -42,6 +42,27 @@
 .banner-action:hover { text-decoration: none; background: var(--surface-hover); }
 .banner-action .icon { width: 14px; height: 14px; }
 
+/* The player of a replay site: one mark for the state, the playback time,
+   a note on shortened waits and the controls. The action starts the
+   replay with the replay mark, and later points at the next page with an
+   arrow. */
+
+.replay-mark { display: none; }
+.demo-banner[data-replay="playing"][data-paused="false"] .replay-mark-playing,
+.demo-banner[data-paused="true"] .replay-mark-paused,
+.demo-banner[data-replay="finished"] .replay-mark-finished { display: inline-flex; }
+.banner-state time { color: var(--surface); }
+.banner-quiet { margin: 0; color: var(--banner-muted); }
+.replay-controls { display: flex; gap: var(--space-2); }
+.replay-button {
+  height: 28px; padding: 0 var(--space-3); color: var(--surface); background: transparent;
+  border: 1px solid var(--banner-rule); border-radius: 2px; font: inherit; cursor: pointer;
+}
+.replay-button:hover { border-color: var(--banner-muted); }
+.demo-banner[data-replay="ready"] .action-go,
+.demo-banner:not([data-replay="ready"]) .action-start { display: none; }
+.action-start, .action-go { display: inline-flex; }
+
 @media (min-width: 1101px) {
   .demo-banner { position: sticky; top: 0; z-index: 4; }
   .topbar { top: var(--banner); }
@@ -113,6 +134,18 @@
 .activity-item[data-tone="follow"] .activity-source { color: var(--gap); }
 .activity-item[data-tone="problem"] .activity-source { color: var(--unexplained-text); }
 
+/* With the player, an entry shows once the playback passes its time. A
+   new entry fades in, unless the visitor asked for less motion. */
+.replay-js .activity-item:not([data-shown]) { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .replay-js .activity-item[data-shown] { animation: activity-in 240ms ease-out; }
+}
+@keyframes activity-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* A public case page shows no evidence data: both projections stay
+   private, so their columns go. */
+.evidence .proj { display: none; }
+
 /* A hidden column keeps a rail with the button and its name. */
 @media (min-width: 1101px) {
   .shell-aside.activity[data-panel="closed"] { width: var(--rail); }
@@ -130,6 +163,10 @@
 /* Narrow screens: a strip at the bottom shows the latest entry, and the
    whole strip opens the panel above it. The page keeps room for the strip
    below its last line. */
+@media (max-width: 1360px) {
+  .banner-quiet, .banner-state time { display: none; }
+}
+
 @media (max-width: 1100px) {
   .shell-aside.activity {
     position: fixed; left: 0; right: 0; bottom: 0; top: auto; z-index: 5; width: auto; height: auto; max-height: 70vh;

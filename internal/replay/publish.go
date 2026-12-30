@@ -107,8 +107,9 @@ var viewReasons = []string{capture.PageStart, capture.PageCase, capture.PageStat
 // to outDir, which must be new or empty. It converts every frame and case
 // view first, and writes nothing when one of them fails: the error names
 // the file and the field. outDir then holds only the files that the
-// converters produced, the index and public-manifest.json.
-func Publish(captureDir, outDir string, names Names) (PublicManifest, Index, error) {
+// converters produced, the index and public-manifest.json. routes lists
+// the operations that the frames may name.
+func Publish(captureDir, outDir string, names Names, routes Routes) (PublicManifest, Index, error) {
 	if err := names.Check(); err != nil {
 		return PublicManifest{}, Index{}, err
 	}
@@ -122,7 +123,7 @@ func Publish(captureDir, outDir string, names Names) (PublicManifest, Index, err
 	if err := checkOut(outDir); err != nil {
 		return PublicManifest{}, Index{}, err
 	}
-	p := publisher{dir: captureDir, m: m, names: names, files: map[string][]byte{}}
+	p := publisher{dir: captureDir, m: m, names: names, routes: routes, files: map[string][]byte{}}
 	if err := p.convert(); err != nil {
 		return PublicManifest{}, Index{}, err
 	}
@@ -148,6 +149,7 @@ type publisher struct {
 	dir     string
 	m       capture.Manifest
 	names   Names
+	routes  Routes
 	scope   Scope
 	index   Index
 	order   []string
@@ -179,6 +181,9 @@ func (p *publisher) convert() error {
 	livePath, casePath, viewPath := "/live.json", "/cases/"+p.m.CaseID+"/live.json", "/v1/incidents/"+p.m.CaseID
 	var last time.Time
 	var state, page string
+	// rules are the fixed rule's checks of the latest case view, which the
+	// case frames after it show as Watchman's frames do.
+	var rules *RuleComparison
 	for _, e := range entries {
 		s := e.saved
 		name := fmt.Sprintf("file %d (%s)", s.Seq, s.File)
@@ -207,7 +212,7 @@ func (p *publisher) convert() error {
 			if !slices.Contains(viewReasons, e.reason) {
 				return fmt.Errorf("%s: reason: not a known reason", name)
 			}
-			p.index.Kind = pub.Signal
+			p.index.Kind, rules = pub.Signal, pub.RuleComparison
 			file := fmt.Sprintf("views/%06d.json", seq)
 			p.index.Views = append(p.index.Views, IndexView{Seq: seq, Reason: e.reason, At: last, File: file})
 			p.add(file, pub)
@@ -235,6 +240,10 @@ func (p *publisher) convert() error {
 			}
 			if pub.CaseID != p.m.CaseID {
 				return fmt.Errorf("%s: case_id: not the case of the capture", name)
+			}
+			pub.Check.Rules, pub.Check.RuleNote = rules.texts(), ""
+			if len(pub.Check.Rules) > 0 {
+				pub.Check.RuleNote = ruleNoteText
 			}
 			last = pub.UpdatedAt
 			file := fmt.Sprintf("case/%06d.json", seq)
@@ -295,7 +304,7 @@ func (p *publisher) setScope() error {
 	if !watchmanTime {
 		return errors.New("no frame of the capture holds Watchman's time")
 	}
-	p.scope = Scope{Names: p.names, From: from.Add(-lookBack), To: to.Add(lookAhead)}
+	p.scope = Scope{Names: p.names, Routes: p.routes, From: from.Add(-lookBack), To: to.Add(lookAhead)}
 	return nil
 }
 

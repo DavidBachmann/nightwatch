@@ -763,6 +763,26 @@ func ruleCheckText(r RuleCheck, stage string) string {
 		thousands(r.Requests-r.Signed), thousands(r.Requests))
 }
 
+// ruleNoteText explains the fixed rule's checks on a case page, as
+// Watchman does.
+const ruleNoteText = "The fixed rule is Watchman's rule, and it decides the held page. The investigator's report never decides it. " +
+	"The check at the decision is the rule's last check before the page went out or was dropped."
+
+// texts are the texts of the checks, at detection first. A nil comparison
+// has none.
+func (r *RuleComparison) texts() []string {
+	out := []string{}
+	if r == nil {
+		return out
+	}
+	for _, c := range []*RuleCheck{r.AtDetection, r.AtDecision} {
+		if c != nil {
+			out = append(out, c.Text)
+		}
+	}
+	return out
+}
+
 func caseBaselineText(b CaseBaseline) string {
 	if b.SignIn {
 		return "Failed sign-ins passed the surge line in " + countOf(len(b.Windows), "window") + "."

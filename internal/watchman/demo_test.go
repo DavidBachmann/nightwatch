@@ -15,27 +15,27 @@ import (
 func testDemo(state string) *demoShell {
 	at := time.Date(2026, 12, 28, 21, 30, 0, 0, time.UTC)
 	return &demoShell{App: "Example Store", Run: "Replay - NW-42",
-		Banner: demoBanner{State: state, Captured: at, Action: demoLink{Label: "Open the case", URL: "/cases/NW-42"}},
-		Links:  []demoLink{{Label: "Read the guide", URL: "https://example.com/guide"}},
+		Banner: demoBanner{State: state, Captured: at, Action: DemoLink{Label: "Open the case", URL: "/cases/NW-42"}},
+		Links:  []DemoLink{{Label: "Read the guide", URL: "https://example.com/guide"}},
 		Hint:   navHint{Page: "cases", Label: "1 new"},
-		Activity: []activityItem{
-			{At: at, Source: "Example Store", Tone: activityRoutine, Text: "A sync finished."},
-			{At: at.Add(time.Minute), Source: "Watchman", Tone: activityFollow, Text: "Opened NW-42.",
-				Links: []demoLink{{Label: "Open NW-42", URL: "/cases/NW-42#evidence"}}},
-			{At: at.Add(61 * time.Second), Source: "Investigator", Kind: activityRequired, Text: "Checked the usual volume."},
-			{At: at.Add(62 * time.Second), Source: "Investigator", Kind: activityChosen, Text: "Chose to compare sizes."},
-			{At: at.Add(63 * time.Second), Source: "Notifier", Tone: activityProblem, Text: "The provider refused the page.",
-				Links: []demoLink{{Label: "Read more", URL: "https://example.com/more"}}},
+		Activity: []DemoEntry{
+			{At: at, Source: "Example Store", Tone: ActivityRoutine, Text: "A sync finished."},
+			{At: at.Add(time.Minute), Source: "Watchman", Tone: ActivityFollow, Text: "Opened NW-42.",
+				Links: []DemoLink{{Label: "Open NW-42", URL: "/cases/NW-42#evidence"}}},
+			{At: at.Add(61 * time.Second), Source: "Investigator", Kind: ActivityRequired, Text: "Checked the usual volume."},
+			{At: at.Add(62 * time.Second), Source: "Investigator", Kind: ActivityChosen, Text: "Chose to compare sizes."},
+			{At: at.Add(63 * time.Second), Source: "Notifier", Tone: ActivityProblem, Text: "The provider refused the page.",
+				Links: []DemoLink{{Label: "Read more", URL: "https://example.com/more"}}},
 		}}
 }
 
 func testAbout() aboutContent {
 	return aboutContent{Title: "About this fixture", Intro: "A line with <b>markup</b>.", Blocks: []aboutBlock{
 		{Kind: "paragraph", Text: "Plain <script>alert(1)</script> text, **bold words** and [a guide](https://example.com/a?b=1&c=2)."},
-		{Kind: "links", Links: []demoLink{{Label: "First", URL: "https://example.com/1"}, {Label: "Cases", URL: "/cases"}}},
+		{Kind: "links", Links: []DemoLink{{Label: "First", URL: "https://example.com/1"}, {Label: "Cases", URL: "/cases"}}},
 		{Kind: "heading", Text: "A heading"},
 		{Kind: "question", Text: "Which one?", Paragraphs: []string{"Look at [the case](/cases/NW-42#evidence)."},
-			Links: []demoLink{{Label: "Inspect it", URL: "/cases/NW-42"}}},
+			Links: []DemoLink{{Label: "Inspect it", URL: "/cases/NW-42"}}},
 		{Kind: "detail", Summary: "More", Paragraphs: []string{"One.", "Two with **bold**."}},
 	}}
 }
@@ -251,7 +251,7 @@ func TestDemoShellCheck(t *testing.T) {
 		"no capture date":     func(d *demoShell) { d.Banner.Captured = time.Time{} },
 		"no app":              func(d *demoShell) { d.App = " " },
 		"unknown source":      func(d *demoShell) { d.Activity[0].Source = "Model" },
-		"kind on watchman":    func(d *demoShell) { d.Activity[1].Kind = activityChosen },
+		"kind on watchman":    func(d *demoShell) { d.Activity[1].Kind = ActivityChosen },
 		"unknown kind":        func(d *demoShell) { d.Activity[2].Kind = "optional" },
 		"unknown tone":        func(d *demoShell) { d.Activity[0].Tone = "warning" },
 		"empty text":          func(d *demoShell) { d.Activity[0].Text = "" },
@@ -326,7 +326,7 @@ func TestAboutContentRefusals(t *testing.T) {
 		"empty paragraph":    {Title: "T", Blocks: []aboutBlock{{Kind: "paragraph"}}},
 		"detail without any": {Title: "T", Blocks: []aboutBlock{{Kind: "detail", Summary: "s"}}},
 		"links without any":  {Title: "T", Blocks: []aboutBlock{{Kind: "links"}}},
-		"http button":        {Title: "T", Blocks: []aboutBlock{{Kind: "links", Links: []demoLink{{Label: "x", URL: "http://example.com"}}}}},
+		"http button":        {Title: "T", Blocks: []aboutBlock{{Kind: "links", Links: []DemoLink{{Label: "x", URL: "http://example.com"}}}}},
 		"bad intro":          {Title: "T", Intro: "[x](ftp://example.com)"},
 	} {
 		if _, err := aboutPageOf(c); err == nil {
@@ -345,6 +345,78 @@ func TestAboutContentRefusals(t *testing.T) {
 	for i := range want {
 		if runs[i] != want[i] {
 			t.Errorf("run %d = %+v, want %+v", i, runs[i], want[i])
+		}
+	}
+}
+
+// A replay site's pages link only the sidebar pages that it publishes,
+// load each static file from its site path, and carry the player's
+// controls in a banner that starts ready.
+func TestReplaySitePages(t *testing.T) {
+	assets := map[string]string{}
+	for name := range DemoAssets() {
+		assets[name] = "/assets/x-" + name
+	}
+	s := DemoSite{App: "Example Store", CaseID: "NW-42", Captured: time.Date(2026, 12, 28, 21, 30, 0, 0, time.UTC),
+		Now: time.Date(2026, 12, 28, 21, 40, 0, 0, time.UTC), Pages: []string{"overview", "live", "cases"}, Assets: assets,
+		Activity: testDemo(replayReady).Activity}
+	var b bytes.Buffer
+	if err := RenderDemoLive(&b, s); err != nil {
+		t.Fatal(err)
+	}
+	page := b.String()
+	for _, want := range []string{`<a id="nav-live" href="/live" aria-current="page">`, `<a id="nav-cases" href="/cases">`,
+		`<script src="/assets/x-replay.js"></script>`, `<script src="/assets/x-live.js"></script>`, `href="/assets/x-nightwatch.css"`,
+		`href="/assets/x-favicon.svg"`, `data-replay="ready"`, `id="replay-pause"`, `id="replay-restart"`, `<span id="demo-action-text">Replay an incident</span>`,
+		`id="activity-empty" class="activity-empty" hidden`, "Quiet waits are shortened."} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the live page lacks %s", want)
+		}
+	}
+	for _, bad := range []string{"nav-protection", "nav-coverage", `"/live.js"`, `"/assets/demo.css"`} {
+		if strings.Contains(page, bad) {
+			t.Errorf("the live page holds %s", bad)
+		}
+	}
+	for name, edit := range map[string]func(*demoShell){
+		"unknown page":      func(d *demoShell) { d.Pages = []string{"sign-in"} },
+		"hint off the site": func(d *demoShell) { d.Pages = []string{"live"} },
+		"unknown asset":     func(d *demoShell) { d.Assets = map[string]string{"evil.js": "/assets/evil.js"} },
+		"asset elsewhere":   func(d *demoShell) { d.Assets = map[string]string{"case.js": "//evil.example/case.js"} },
+		"asset up a level":  func(d *demoShell) { d.Assets = map[string]string{"case.js": "/assets/../site.json"} },
+	} {
+		d := testDemo(replayReady)
+		edit(d)
+		if err := d.check(); err == nil {
+			t.Errorf("%s: check passed", name)
+		}
+	}
+}
+
+// A case page of a replay site keeps refreshing even when the case is
+// resolved, and hides the regions whose data stays private: the next
+// step, the impact, the gaps, the timeline and the deliveries.
+func TestReplaySiteCasePage(t *testing.T) {
+	at := time.Date(2026, 12, 28, 21, 30, 0, 0, time.UTC)
+	c := DemoCase{View: CaseView{CaseID: "NW-42", Title: "Request surge by the Example key", State: "resolved", Severity: "critical",
+		Signal: "baseline_volume_surge", FirstSeen: at, Resolved: &OperatorAction{By: "an operator", At: at},
+		Baseline: &BaselineCaseView{Kind: "volume_surge", CredentialRef: "Example", Period: "1h0m0s"}},
+		Counts: []DemoCount{{ID: "count-requests", Value: "700", Label: "requests in the case", Tone: "plain"}}, Page: "accepted"}
+	var b bytes.Buffer
+	if err := RenderDemoCase(&b, DemoSite{App: "Example Store", CaseID: "NW-42", Captured: at, Now: at}, c); err != nil {
+		t.Fatal(err)
+	}
+	page := b.String()
+	for _, want := range []string{`data-refresh="on"`, `<script src="/assets/case.js" defer></script>`, `<div class="fact" hidden><dt>Next step</dt>`,
+		`<div class="fact" hidden><dt>Impact</dt>`, `aria-labelledby="gaps-title" hidden>`, `aria-labelledby="timeline-title" hidden>`,
+		`aria-labelledby="deliveries-title" hidden>`, "volume_surge of credential Example</dd>"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the case page lacks %s", want)
+		}
+	}
+	for _, bad := range []string{"<form", `<details class="case-text">`, "feed </", `icon "route"`} {
+		if strings.Contains(page, bad) {
+			t.Errorf("the case page holds %s", bad)
 		}
 	}
 }

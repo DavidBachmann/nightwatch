@@ -1,0 +1,408 @@
+package replay
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/watchman"
+)
+
+// The Activity column of a public replay site: what happened during the
+// run, in fixed sentences filled with checked values from the public
+// frames. Each entry has Watchman's time of the frame that first showed
+// it. An entry never says why the investigator chose something: the
+// frames hold no reasoning.
+
+// The sources of an Activity entry, besides the app's display name.
+const (
+	sourceWatchman     = "Watchman"
+	sourceSprites      = "Sprites"
+	sourceInvestigator = "Investigator"
+	sourceEvidence     = "Evidence"
+	sourceNotifier     = "Notifier"
+	sourceDemo         = "Demo"
+)
+
+// The fixed sentences of the Activity column.
+const (
+	endText       = "Investigation finished. An operator would decide what to do."
+	spriteText    = "The investigator started on a Fly Sprite."
+	fallbackText  = "No checked model report shows. Watchman built a rule-based report from the evidence alone."
+	failedText    = "The investigation could not finish."
+	uncheckedText = "Watchman could not check the investigator's answer."
+)
+
+// moment is one public frame at Watchman's time: a frame of the live view
+// or of the case page.
+type moment struct {
+	At   time.Time
+	Live *Live
+	Case *CaseLive
+}
+
+// activity builds the entries of one run from its moments in time order.
+type activity struct {
+	app, caseID, title string
+	start, end         time.Time
+	entries            []watchman.DemoEntry
+
+	opened, traffic, acknowledged, started, sessions, pattern, handoff, tree bool
+	calls, branches, told                                                    map[string]bool
+	topics                                                                   map[string]string
+}
+
+// activityOf returns the Activity entries of a run. title is the case's
+// public title, and start and end bound the run.
+func activityOf(moments []moment, names Names, caseID, title string, start, end time.Time) []watchman.DemoEntry {
+	a := &activity{app: names.App, caseID: caseID, title: title, start: start, end: end, calls: map[string]bool{},
+		branches: map[string]bool{}, told: map[string]bool{}, topics: map[string]string{}}
+	for _, m := range moments {
+		a.moment(m)
+	}
+	a.add(end, end, sourceDemo, "", "", endText)
+	slices.SortStableFunc(a.entries, func(x, y watchman.DemoEntry) int { return x.At.Compare(y.At) })
+	return a.entries
+}
+
+// add appends an entry at the time at, which must not be later than the
+// frame that showed it nor earlier than the run.
+func (a *activity) add(at, frame time.Time, source, kind, tone, text string, links ...watchman.DemoLink) {
+	if at.IsZero() || at.After(frame) {
+		at = frame
+	}
+	if at.Before(a.start) {
+		at = a.start
+	}
+	a.entries = append(a.entries, watchman.DemoEntry{At: at, Source: source, Kind: kind, Tone: tone, Text: text, Links: links})
+}
+
+func (a *activity) caseLink() watchman.DemoLink {
+	return watchman.DemoLink{Label: "Open " + a.caseID, URL: "/cases/" + a.caseID}
+}
+
+func (a *activity) evidenceLink(id string) []watchman.DemoLink {
+	if id == "" {
+		return nil
+	}
+	return []watchman.DemoLink{{Label: "Evidence " + id, URL: "/cases/" + a.caseID + "#" + id}}
+}
+
+func (a *activity) sectionLink(label, section string) watchman.DemoLink {
+	return watchman.DemoLink{Label: label, URL: "/cases/" + a.caseID + "#" + section}
+}
+
+func (a *activity) moment(m moment) {
+	var lc *LiveCase
+	var inv *Investigation
+	state, page := "", ""
+	switch {
+	case m.Live != nil && m.Live.Case != nil:
+		lc, inv, state, page = m.Live.Case, m.Live.Case.Investigation, m.Live.Case.State, m.Live.Case.Page.State
+	case m.Case != nil:
+		inv, state, page = m.Case.Investigation, m.Case.State, m.Case.Page.State
+	default:
+		return
+	}
+	if lc != nil && !a.traffic {
+		a.trafficEntry(lc, m.At)
+	}
+	if !a.opened {
+		a.opened = true
+		opened := m.At
+		if lc != nil {
+			opened = lc.OpenedAt
+		}
+		a.add(opened, m.At, sourceWatchman, "", watchman.ActivityFollow, fmt.Sprintf("Watchman opened %s: %s.", a.caseID,
+			lowerFirst(a.title)), a.caseLink())
+	}
+	if m.Case != nil && m.Case.Acknowledged != nil && !a.acknowledged {
+		a.acknowledged = true
+		a.add(m.Case.Acknowledged.At, m.At, sourceWatchman, "", watchman.ActivityRoutine,
+			fmt.Sprintf("Watchman recorded that an operator acknowledged %s.", a.caseID))
+	}
+	if inv != nil {
+		a.investigation(inv, lc, m.At)
+	}
+	// The live view and the case page show the same case, so a state that
+	// one surface showed is told once, even when the other one shows it
+	// later.
+	if !a.told["page "+page] {
+		a.told["page "+page] = true
+		a.pageEntry(page, lc, inv, m.At)
+	}
+	if !a.told["state "+state] {
+		a.told["state "+state] = true
+		a.stateEntry(state, m)
+	}
+}
+
+// trafficEntry says what the app's traffic did in the case window, from
+// Watchman's counts on the live view.
+func (a *activity) trafficEntry(lc *LiveCase, at time.Time) {
+	w := lc.Window
+	if w == nil {
+		return
+	}
+	a.traffic = true
+	span := clockMinute(w.Start) + " to " + clockMinute(w.End) + " UTC"
+	usual := "The usual count was not known."
+	if lc.Usual != nil {
+		usual = "The usual count is " + thousands(*lc.Usual) + "."
+	}
+	text := fmt.Sprintf("%s successful requests from %s. %s", thousands(lc.Observed), span, usual)
+	if lc.Observed == 1 {
+		text = fmt.Sprintf("1 successful request from %s. %s", span, usual)
+	}
+	if w.SignIn {
+		text = fmt.Sprintf("%s failed from %s. %s", countOf(lc.Observed, "sign-in"), span, usual)
+	}
+	a.add(w.End, at, a.app, "", watchman.ActivityFollow, text)
+}
+
+func (a *activity) pageEntry(page string, lc *LiveCase, inv *Investigation, at time.Time) {
+	switch page {
+	case "held":
+		var until *time.Time
+		if lc != nil && lc.Page.Deadline != nil {
+			until = lc.Page.Deadline
+		} else if inv != nil {
+			until = inv.Hold.Until
+		}
+		text := "Watchman held the first page while it checks the requests."
+		if until != nil {
+			text = "Watchman held the first page until " + clock(*until) + " UTC, so a late signed receipt can still explain the requests."
+		}
+		a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, text)
+	case "sending":
+		a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, "Watchman released the first page to the notifier.")
+	case "not_sent":
+		a.add(at, at, sourceWatchman, "", watchman.ActivityRoutine, "Watchman dropped the first page: its check found no reason to page.")
+	case "accepted":
+		a.add(at, at, sourceNotifier, "", watchman.ActivityRoutine, "The notifier's provider accepted the page.")
+	case "failed":
+		a.add(at, at, sourceNotifier, "", watchman.ActivityProblem, "The page failed. No person got it.")
+	}
+}
+
+func (a *activity) stateEntry(state string, m moment) {
+	switch state {
+	case "needs_human":
+		a.add(m.At, m.At, sourceWatchman, "", watchman.ActivityFollow, fmt.Sprintf("Watchman marked %s for human review.", a.caseID),
+			a.caseLink())
+	case "reported":
+		a.add(m.At, m.At, sourceWatchman, "", watchman.ActivityRoutine,
+			fmt.Sprintf("Watchman marked %s as reported: the evidence explains it.", a.caseID), a.caseLink())
+	case "resolved":
+		at := m.At
+		if m.Case != nil && m.Case.Resolved != nil {
+			at = m.Case.Resolved.At
+		}
+		a.add(at, m.At, sourceWatchman, "", watchman.ActivityRoutine, fmt.Sprintf("Watchman recorded that an operator resolved %s.", a.caseID))
+	}
+}
+
+// callGroup is the new calls of one tool in one batch, which one entry
+// tells together.
+type callGroup struct {
+	batch Batch
+	tool  string
+	calls []Call
+}
+
+func (a *activity) investigation(inv *Investigation, lc *LiveCase, at time.Time) {
+	if !a.started && (inv.State == "dispatched" || inv.State == "running" || len(inv.Batches) > 0) {
+		a.started = true
+		a.add(at, at, sourceSprites, "", watchman.ActivityRoutine, spriteText)
+	}
+	var groups []*callGroup
+	for _, b := range inv.Batches {
+		if b.Earlier {
+			continue
+		}
+		for i, c := range b.Calls {
+			key := c.EvidenceID
+			if key == "" {
+				key = fmt.Sprintf("%s/%d/%s/%d", b.At.Format(time.RFC3339Nano), b.Turn, c.Tool, i)
+			}
+			if a.calls[key] {
+				continue
+			}
+			a.calls[key] = true
+			j := slices.IndexFunc(groups, func(g *callGroup) bool { return g.batch.At.Equal(b.At) && g.batch.Turn == b.Turn && g.tool == c.Tool })
+			if j < 0 {
+				groups = append(groups, &callGroup{batch: b, tool: c.Tool})
+				j = len(groups) - 1
+			}
+			groups[j].calls = append(groups[j].calls, c)
+		}
+	}
+	for _, g := range groups {
+		a.callEntry(g, at)
+	}
+	if s := inv.Sessions; s != nil {
+		if !a.sessions {
+			a.sessions = true
+			a.add(at, at, sourceEvidence, "", watchman.ActivityRoutine, countOf(s.Started, "session")+" started in the case window.",
+				a.evidenceLink(s.EvidenceID)...)
+		}
+		for _, st := range s.Steps {
+			for _, b := range st.Branches {
+				key := b.EvidenceID + "/" + b.SessionRef
+				if !b.New || a.branches[key] {
+					continue
+				}
+				a.branches[key] = true
+				a.add(at, at, sourceEvidence, "", watchman.ActivityFollow, sessionWords(b.Position, b.Account)+" "+b.Text,
+					a.evidenceLink(b.EvidenceID)...)
+			}
+		}
+	}
+	for _, t := range inv.Topics {
+		if t.Verdict == "Unknown" || a.topics[t.ID] == t.Verdict {
+			continue
+		}
+		a.topics[t.ID] = t.Verdict
+		tone := watchman.ActivityRoutine
+		if t.Tone == "unexplained" || t.Tone == "gap" {
+			tone = watchman.ActivityFollow
+		}
+		a.add(at, at, sourceEvidence, "", tone, t.Topic+": "+lowerFirst(t.Verdict)+".")
+	}
+	if p := inv.Pattern; p != nil && !a.pattern {
+		a.pattern = true
+		tone := watchman.ActivityRoutine
+		if p.Counts.NewResponses > 0 {
+			tone = watchman.ActivityFollow
+		}
+		a.add(at, at, sourceEvidence, "", tone, p.Text, a.evidenceLink(p.EvidenceID)...)
+	}
+	if t := inv.Tree; t != nil && !a.tree {
+		a.tree = true
+		if text, ev := reviewWords(t); text != "" {
+			a.add(at, at, sourceEvidence, "", watchman.ActivityFollow, text,
+				append(a.evidenceLink(ev), a.sectionLink("Findings", "sign-in-story"))...)
+		}
+	}
+	if h := inv.Handoff; h != nil && !a.handoff {
+		a.handoff = true
+		tone := watchman.ActivityRoutine
+		if h.Tone == "unexplained" || h.Tone == "gap" {
+			tone = watchman.ActivityFollow
+		}
+		text := "Assessment: " + lowerFirst(h.AssessmentLabel) + "."
+		if h.Checked != "" {
+			text += " " + h.Checked
+		}
+		a.add(at, at, sourceWatchman, "", tone, text, a.sectionLink("Investigation", "investigation-block"))
+	}
+	if !a.told["investigation "+inv.State] {
+		a.told["investigation "+inv.State] = true
+		switch inv.State {
+		case "fallback":
+			a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, fallbackText)
+		case "unchecked":
+			a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, uncheckedText)
+		case "failed":
+			a.add(at, at, sourceWatchman, "", watchman.ActivityProblem, failedText)
+		}
+	}
+}
+
+// callEntry tells a group of new calls. A required check and a follow-up
+// that the call record credits to the investigator get their own kinds.
+// Calls of the fixed rule are Watchman's.
+func (a *activity) callEntry(g *callGroup, at time.Time) {
+	source, kind := sourceInvestigator, ""
+	required, chosen, fixed := true, true, true
+	for _, c := range g.calls {
+		required = required && (c.Origin == "first" || c.Origin == "required")
+		chosen = chosen && c.Origin == "chosen" && c.Initiator == "investigator"
+		fixed = fixed && c.Origin == "fallback"
+	}
+	switch {
+	case fixed:
+		source = sourceWatchman
+	case required:
+		kind = watchman.ActivityRequired
+	case chosen:
+		kind = watchman.ActivityChosen
+	}
+	first := g.calls[0]
+	text := callLabel(first.Tool, first.Result) + "."
+	switch n := len(g.calls); {
+	case fixed && n == 1:
+		text = "Watchman's fixed rule ran a check: " + lowerFirst(callLabel(first.Tool, first.Result)) + "."
+	case fixed:
+		text = fmt.Sprintf("Watchman's fixed rule ran %d checks: %s.", n, lowerFirst(callLabel(first.Tool, first.Result)))
+	case first.Tool == "session_activity" && n > 1:
+		text = "Followed " + thousands(n) + " sessions."
+	case n > 1:
+		text = fmt.Sprintf("%s, in %d calls.", callLabel(first.Tool, first.Result), n)
+	}
+	a.add(at, at, source, kind, "", text, a.evidenceLink(first.EvidenceID)...)
+}
+
+// sessionWords names a listed session by its place in the list and its
+// account.
+func sessionWords(position int, account string) string {
+	switch {
+	case position > 0 && account != "":
+		return fmt.Sprintf("Session %d, on %s,", position, account)
+	case position > 0:
+		return fmt.Sprintf("Session %d", position)
+	case account != "":
+		return "A session on " + account + ","
+	}
+	return "A followed session"
+}
+
+// reviewWords tells the session that a shown sign-in report names for
+// review: its new operation, what the app returned and Watchman's check.
+func reviewWords(t *Tree) (text, evidence string) {
+	i := slices.IndexFunc(t.Branches, func(b TreeBranch) bool { return b.Review })
+	if i < 0 {
+		return "", ""
+	}
+	b := t.Branches[i]
+	if len(b.Evidence) > 0 {
+		evidence = b.Evidence[0]
+	}
+	name := "the session"
+	if b.Position > 0 {
+		name = fmt.Sprintf("session %d", b.Position)
+	}
+	text = "Session to review: " + name + ", on " + lowerFirst(b.Account) + "."
+	if len(b.New) == 0 {
+		return text, evidence
+	}
+	n := b.New[0]
+	var records, checked string
+	for _, bt := range n.Beats {
+		switch bt.Kind {
+		case "records":
+			records = lowerFirst(bt.Text)
+		case "checked", "evidence":
+			checked = bt.Text
+		}
+	}
+	text += " " + n.Operation + " was new for its account"
+	if records != "" {
+		text += ", with " + records
+	}
+	text += "."
+	if checked != "" {
+		text += " " + checked + "."
+	}
+	return text, evidence
+}
+
+// lowerFirst lowers the first letter of a fixed label, so it can follow a
+// colon in a sentence.
+func lowerFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToLower(s[:1]) + s[1:]
+}

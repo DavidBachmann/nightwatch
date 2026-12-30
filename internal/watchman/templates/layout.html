@@ -5,14 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
 <title>{{with .Shell.Title}}{{.}} - {{end}}Nightwatch</title>
-<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/svg+xml" href="{{.Shell.Asset "favicon.svg"}}">
 <link rel="stylesheet" href="{{.Shell.Stylesheet}}">
 {{block "shell-head" .}}{{end}}</head>
 <body class="page-{{.Shell.Page}}">
 {{template "icons"}}
 <a class="skip" href="#main">Skip to the content</a>
 {{block "shell-banner" .}}{{end}}<header class="topbar">
-<div class="tb-cell tb-mark"><img class="logo" src="/favicon.svg" alt="" width="24" height="24"><span class="wordmark">Nightwatch</span></div>
+<div class="tb-cell tb-mark"><img class="logo" src="{{.Shell.Asset "favicon.svg"}}" alt="" width="24" height="24"><span class="wordmark">Nightwatch</span></div>
 {{if .Shell.SignedIn}}<div class="tb-cell tb-install">{{icon "feed"}}<span class="data">{{.Shell.Installation}}</span></div>
 <nav class="tb-crumbs" aria-label="Breadcrumb">
 <ol>

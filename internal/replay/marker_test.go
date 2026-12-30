@@ -15,9 +15,17 @@ import (
 )
 
 var (
-	fixtureTime  = time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
-	fixtureScope = Scope{Names: Names{App: "Booking API", Vendor: "Acme Analytics"}, From: fixtureTime.Add(-24 * time.Hour),
-		To: fixtureTime.Add(24 * time.Hour)}
+	fixtureTime = time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)
+	// fixtureRoutes allowlists the operations of the table's examples.
+	fixtureRoutes = func() Routes {
+		r, err := NewRoutes([]string{"GET /v1/records", "POST /auth/login", "GET /v1/account", "GET /v1/customers/export"})
+		if err != nil {
+			panic(err)
+		}
+		return r
+	}()
+	fixtureScope = Scope{Names: Names{App: "Booking API", Vendor: "Acme Analytics"}, Routes: fixtureRoutes,
+		From: fixtureTime.Add(-24 * time.Hour), To: fixtureTime.Add(24 * time.Hour)}
 )
 
 // fixture fills operator views so that every field holds a value. A
@@ -159,7 +167,9 @@ func TestPrivateFieldsNeverReachPublicFrames(t *testing.T) {
 		"watchman.DeliveryView.Provider", "watchman.JobView.LastError", "watchman.ContainmentView.ErrorCode", "report.Report.Summary",
 		"report.Hypothesis.Text", "watchman.InvestigationHypothesis.Text", "watchman.Investigation.Model", "watchman.Investigation.Sprite",
 		"watchman.InvestigationPage.Sprite", "watchman.ContainmentView.ApprovedBy", "watchman.CaseLive.Rationale",
-		"watchman.caseEvent.Text", "watchman.LiveStep.Short", "investigator.Usage.Model"} {
+		"watchman.caseEvent.Text", "watchman.LiveStep.Short", "investigator.Usage.Model", "watchman.InvestigationSessions.Sprite",
+		"watchman.InvestigationSessions.By", "watchman.InvestigationSessions.Chosen", "watchman.SessionMark.Label",
+		"watchman.SignInTree.Title", "watchman.FollowUpStep.Heading"} {
 		if !held[key] {
 			t.Errorf("the fixture holds no marker in %s", key)
 		}

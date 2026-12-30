@@ -1,0 +1,730 @@
+package replay
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/report"
+	"github.com/DavidBachmann/nightwatch/internal/site"
+	"github.com/DavidBachmann/nightwatch/internal/watchman"
+)
+
+// TimelineFormat names the layout of the player's timeline.json.
+const TimelineFormat = "nightwatch-replay-1"
+
+// A quiet wait is a span of the run in which no public frame changes the
+// story. The player plays a wait longer than quietAfter in quietPlay.
+const (
+	quietAfter = 8 * time.Second
+	quietPlay  = 3 * time.Second
+)
+
+// sitePages are the sidebar pages that a site publishes, besides About.
+var sitePages = []string{"overview", "live", "cases"}
+
+// SiteOptions are what a site shows besides the public replay: the About
+// content as JSON of typed blocks, the links of the banner, and the
+// operations that a page may name.
+type SiteOptions struct {
+	About  []byte
+	Links  []watchman.DemoLink
+	Routes Routes
+}
+
+// Timeline is the player's map of a run, /replay/timeline.json. Times are
+// Watchman's. Segments cover the run from StartedAt to EndedAt in order,
+// each with the milliseconds that the player spends on it. Live, Case and
+// Views list the public frames and the case page snapshots by the time
+// from which each one stands.
+type Timeline struct {
+	Format    string    `json:"format"`
+	CaseID    string    `json:"case_id"`
+	CasePath  string    `json:"case_path"`
+	StartedAt string    `json:"started_at"`
+	EndedAt   string    `json:"ended_at"`
+	PlayMS    int64     `json:"play_ms"`
+	Shortened bool      `json:"shortened"`
+	Segments  []Segment `json:"segments"`
+	Live      []Cue     `json:"live"`
+	Case      []Cue     `json:"case"`
+	Views     []Cue     `json:"views"`
+}
+
+// Segment is a span of the run and the milliseconds that the player spends on it.
+type Segment struct {
+	From   string `json:"from"`
+	To     string `json:"to"`
+	PlayMS int64  `json:"play_ms"`
+}
+
+// Cue is one file of the site that stands from At on.
+type Cue struct {
+	At   string `json:"at"`
+	Path string `json:"path"`
+}
+
+// public is a public replay, read back and checked.
+type public struct {
+	idx   Index
+	names Names
+	live  map[string]Live
+	cases map[string]CaseLive
+	views map[string]Case
+}
+
+// RenderSite reads the public replay in publicDir and writes a static site
+// of it to siteDir, which must be new or empty, with its site.json. It
+// reads only the files that public-manifest.json lists, checks each against
+// its hash, and decodes each into its public type, refusing unknown
+// fields. The pages come from Watchman's templates, filled with values
+// from the public types alone. Every page and frame of the site names only
+// allowlisted operations.
+func RenderSite(publicDir, siteDir string, o SiteOptions) (site.Manifest, error) {
+	if err := checkOut(siteDir); err != nil {
+		return site.Manifest{}, err
+	}
+	p, err := readPublic(publicDir)
+	if err != nil {
+		return site.Manifest{}, err
+	}
+	files, entries, err := buildSite(p, o)
+	if err != nil {
+		return site.Manifest{}, err
+	}
+	if err := scanRoutes(files, p.names, o.Routes); err != nil {
+		return site.Manifest{}, err
+	}
+	return writeSite(siteDir, files, entries)
+}
+
+func readPublic(dir string) (public, error) {
+	var pm PublicManifest
+	raw, err := readBounded(filepath.Join(dir, "public-manifest.json"))
+	if err != nil {
+		return public{}, err
+	}
+	if err := decodeStrict(raw, &pm); err != nil || pm.Format != PublicFormat {
+		return public{}, errors.New("public-manifest.json is not the manifest of a public replay")
+	}
+	p := public{live: map[string]Live{}, cases: map[string]CaseLive{}, views: map[string]Case{}}
+	seen := false
+	for _, f := range pm.Files {
+		if err := checkPublicName(f.File); err != nil {
+			return public{}, err
+		}
+		b, err := readBounded(filepath.Join(dir, filepath.FromSlash(f.File)))
+		if err != nil {
+			return public{}, err
+		}
+		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != f.SHA256 || len(b) != f.Bytes {
+			return public{}, fmt.Errorf("%s does not match its hash in public-manifest.json", f.File)
+		}
+		bad := func(err error) error { return fmt.Errorf("%s does not read into its public type: %w", f.File, err) }
+		switch {
+		case f.File == "index.json":
+			if err := decodeStrict(b, &p.idx); err != nil {
+				return public{}, bad(err)
+			}
+			seen = true
+		case strings.HasPrefix(f.File, "live/"):
+			var v Live
+			if err := decodeStrict(b, &v); err != nil {
+				return public{}, bad(err)
+			}
+			p.live[f.File] = v
+		case strings.HasPrefix(f.File, "case/"):
+			var v CaseLive
+			if err := decodeStrict(b, &v); err != nil {
+				return public{}, bad(err)
+			}
+			p.cases[f.File] = v
+		default:
+			var v Case
+			if err := decodeStrict(b, &v); err != nil {
+				return public{}, bad(err)
+			}
+			p.views[f.File] = v
+		}
+	}
+	if !seen {
+		return public{}, errors.New("public-manifest.json lists no index.json")
+	}
+	p.names = Names{App: p.idx.App, Vendor: p.idx.Vendor}
+	if err := p.names.Check(); err != nil {
+		return public{}, fmt.Errorf("index.json: %w", err)
+	}
+	if !caseIDPattern.MatchString(p.idx.CaseID) {
+		return public{}, errors.New("index.json names no case")
+	}
+	return p, nil
+}
+
+var publicName = regexp.MustCompile(`^(index\.json|(live|case|views)/[0-9]{6}\.json)$`)
+
+func checkPublicName(name string) error {
+	if !publicName.MatchString(name) {
+		return fmt.Errorf("public-manifest.json lists %q, which is not a file of a public replay", name)
+	}
+	return nil
+}
+
+func readBounded(name string) ([]byte, error) {
+	b, err := os.ReadFile(name)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxFrame {
+		return nil, fmt.Errorf("%s exceeds %d bytes", filepath.Base(name), maxFrame)
+	}
+	return b, nil
+}
+
+func decodeStrict(b []byte, v any) error {
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(v); err != nil {
+		return err
+	}
+	if d.More() {
+		return errors.New("trailing data")
+	}
+	return nil
+}
+
+// stamp writes a time for the player, in milliseconds, which every browser
+// parses.
+func stamp(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
+
+// siteFile is one file of a site before it is written.
+type siteFile struct {
+	path, file, kind string
+	immutable        bool
+	data             []byte
+}
+
+// frameKey is a frame without its update time, so two frames that show
+// the same thing have the same key.
+func frameKey(v any) string {
+	switch f := v.(type) {
+	case Live:
+		f.UpdatedAt, f.UpdatedText = time.Time{}, ""
+		v = f
+	case CaseLive:
+		f.UpdatedAt = time.Time{}
+		v = f
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// storyKey is the part of a live frame that tells the case's story. The
+// window's counts change with ordinary traffic and do not count.
+func storyKey(l Live) string {
+	b, _ := json.Marshal(struct {
+		Case *LiveCase
+		Feed *Feed
+	}{l.Case, l.FeedState})
+	return string(b)
+}
+
+func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, error) {
+	idx := p.idx
+	if len(idx.Views) == 0 {
+		return nil, nil, errors.New("the public replay holds no case view")
+	}
+	files := map[string]*siteFile{}
+	add := func(f *siteFile) { files[f.path] = f }
+
+	var moments []moment
+	var liveCues, caseCues, viewCues []Cue
+	var events []time.Time
+	var lastLive *Live
+	var lastCase *CaseLive
+	liveKey, caseKey, story := "", "", ""
+	for _, f := range idx.Frames {
+		switch f.Surface {
+		case SurfaceLive:
+			l, ok := p.live[f.File]
+			if !ok {
+				return nil, nil, fmt.Errorf("index.json names %s, which public-manifest.json does not list", f.File)
+			}
+			lastLive = &l
+			if k := frameKey(l); k != liveKey {
+				liveKey = k
+				name := fmt.Sprintf("replay/frames/live-%06d.json", f.Seq)
+				add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(l)})
+				liveCues = append(liveCues, Cue{At: stamp(f.At), Path: "/" + name})
+				moments = append(moments, moment{At: f.At, Live: &l})
+			}
+			if k := storyKey(l); k != story {
+				story = k
+				events = append(events, f.At)
+			}
+		case SurfaceCase:
+			c, ok := p.cases[f.File]
+			if !ok {
+				return nil, nil, fmt.Errorf("index.json names %s, which public-manifest.json does not list", f.File)
+			}
+			lastCase = &c
+			if k := frameKey(c); k != caseKey {
+				caseKey = k
+				name := fmt.Sprintf("replay/frames/case-%06d.json", f.Seq)
+				add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(c)})
+				caseCues = append(caseCues, Cue{At: stamp(f.At), Path: "/" + name})
+				moments = append(moments, moment{At: f.At, Case: &c})
+				events = append(events, f.At)
+			}
+		default:
+			return nil, nil, fmt.Errorf("index.json names the surface %q", f.Surface)
+		}
+	}
+	if lastLive == nil {
+		return nil, nil, errors.New("the public replay holds no frame of the live view")
+	}
+
+	caseID := idx.CaseID
+	final, ok := p.views[idx.Views[len(idx.Views)-1].File]
+	if !ok {
+		return nil, nil, errors.New("index.json names a case view that public-manifest.json does not list")
+	}
+	activity := activityOf(moments, p.names, caseID, final.Title, idx.StartedAt, idx.EndedAt)
+	for _, e := range activity {
+		events = append(events, e.At)
+	}
+
+	assets := map[string]string{}
+	for name, data := range watchman.DemoAssets() {
+		ext := path.Ext(name)
+		sum := sha256.Sum256(data)
+		file := "assets/" + strings.TrimSuffix(name, ext) + "." + hex.EncodeToString(sum[:])[:12] + ext
+		assets[name] = "/" + file
+		add(&siteFile{path: "/" + file, file: file, kind: strings.TrimPrefix(ext, "."), immutable: true, data: data})
+	}
+	ds := watchman.DemoSite{App: p.names.App, CaseID: caseID, Captured: idx.StartedAt, Now: idx.EndedAt, Links: o.Links,
+		Activity: activity, Pages: sitePages, Assets: assets}
+
+	render := func(name string, fn func(*bytes.Buffer) error) error {
+		var b bytes.Buffer
+		if err := fn(&b); err != nil {
+			return fmt.Errorf("render %s: %w", name, err)
+		}
+		pagePath := "/" + strings.TrimSuffix(name, ".html")
+		if name == "index.html" {
+			pagePath = "/"
+		}
+		add(&siteFile{path: pagePath, file: name, kind: "html", data: b.Bytes()})
+		return nil
+	}
+	// frameAt returns the latest case frame at t, or the first one.
+	frameAt := func(t time.Time) *CaseLive {
+		var out *CaseLive
+		for _, f := range idx.Frames {
+			if f.Surface != SurfaceCase {
+				continue
+			}
+			c := p.cases[f.File]
+			if out == nil || !f.At.After(t) {
+				out = &c
+			}
+			if f.At.After(t) {
+				break
+			}
+		}
+		return out
+	}
+	for _, v := range idx.Views {
+		view, ok := p.views[v.File]
+		if !ok {
+			return nil, nil, fmt.Errorf("index.json names %s, which public-manifest.json does not list", v.File)
+		}
+		dc, err := demoCase(view, frameAt(v.At), p.names)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", v.File, err)
+		}
+		name := fmt.Sprintf("replay/case/%06d.html", v.Seq)
+		if err := render(name, func(b *bytes.Buffer) error { return watchman.RenderDemoCase(b, ds, dc) }); err != nil {
+			return nil, nil, err
+		}
+		viewCues = append(viewCues, Cue{At: stamp(v.At), Path: "/" + strings.TrimSuffix(name, ".html")})
+		events = append(events, v.At)
+	}
+	fc, err := demoCase(final, lastCase, p.names)
+	if err != nil {
+		return nil, nil, err
+	}
+	steps := []struct {
+		name string
+		fn   func(*bytes.Buffer) error
+	}{
+		{"index.html", func(b *bytes.Buffer) error {
+			return watchman.RenderDemoOverview(b, ds, overviewOf(*lastLive, final, lastCase, p.names))
+		}},
+		{"live.html", func(b *bytes.Buffer) error { return watchman.RenderDemoLive(b, ds) }},
+		{"cases.html", func(b *bytes.Buffer) error {
+			return watchman.RenderDemoCases(b, ds, []watchman.IncidentSummary{summaryOf(final, p.names)})
+		}},
+		{"about.html", func(b *bytes.Buffer) error { return watchman.RenderDemoAbout(b, ds, o.About) }},
+		{"cases/" + caseID + ".html", func(b *bytes.Buffer) error { return watchman.RenderDemoCase(b, ds, fc) }},
+	}
+	for _, s := range steps {
+		if err := render(s.name, s.fn); err != nil {
+			return nil, nil, err
+		}
+	}
+	// The last frames also stand at the paths that the page scripts ask
+	// for, so the pages show the end of the run without the player.
+	add(&siteFile{path: "/live.json", file: "live.json", kind: "json", data: mustJSON(*lastLive)})
+	if lastCase != nil {
+		name := "cases/" + caseID + "/live.json"
+		add(&siteFile{path: "/" + name, file: name, kind: "json", data: mustJSON(*lastCase)})
+	}
+
+	tl := Timeline{Format: TimelineFormat, CaseID: caseID, CasePath: "/cases/" + caseID, StartedAt: stamp(idx.StartedAt),
+		EndedAt: stamp(idx.EndedAt), Live: liveCues, Case: caseCues, Views: viewCues}
+	if tl.Case == nil {
+		tl.Case = []Cue{}
+	}
+	tl.Segments, tl.PlayMS, tl.Shortened = segments(events, idx.StartedAt, idx.EndedAt)
+	add(&siteFile{path: "/replay/timeline.json", file: "replay/timeline.json", kind: "json", data: mustJSON(tl)})
+
+	var entries []site.Entry
+	for _, f := range files {
+		entries = append(entries, site.Entry{Path: f.path, File: f.file, Type: f.kind, Immutable: f.immutable})
+	}
+	slices.SortFunc(entries, func(a, b site.Entry) int { return strings.Compare(a.Path, b.Path) })
+	return files, entries, nil
+}
+
+// segments splits the run at the times when the story changes. A span
+// longer than quietAfter plays in quietPlay; every other span plays in its
+// own time.
+func segments(events []time.Time, start, end time.Time) ([]Segment, int64, bool) {
+	cuts := []time.Time{start, end}
+	for _, t := range events {
+		if t.After(start) && t.Before(end) {
+			cuts = append(cuts, t)
+		}
+	}
+	slices.SortFunc(cuts, func(a, b time.Time) int { return a.Compare(b) })
+	cuts = slices.CompactFunc(cuts, func(a, b time.Time) bool { return a.Equal(b) })
+	out := []Segment{}
+	var total int64
+	shortened := false
+	for i := 1; i < len(cuts); i++ {
+		d := cuts[i].Sub(cuts[i-1])
+		play := d
+		if d > quietAfter {
+			play, shortened = quietPlay, true
+		}
+		out = append(out, Segment{From: stamp(cuts[i-1]), To: stamp(cuts[i]), PlayMS: play.Milliseconds()})
+		total += play.Milliseconds()
+	}
+	return out, total, shortened
+}
+
+func mustJSON(v any) []byte {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		// The public types hold only plain values, so this cannot fail.
+		panic(err)
+	}
+	return append(b, '\n')
+}
+
+// into copies a public value into the Watchman type with the same JSON
+// names. A Watchman field without a public counterpart stays zero.
+func into(dst, src any) error {
+	b, err := json.Marshal(src)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, dst)
+}
+
+// demoCase builds a case page from a public case view and the case frame
+// of the same moment, which may be nil.
+func demoCase(v Case, f *CaseLive, names Names) (watchman.DemoCase, error) {
+	cv := watchman.CaseView{CaseID: v.CaseID, Title: v.Title, State: v.State, StatusLabel: v.StatusLabel, Severity: v.Severity,
+		Signal: v.Signal, FirstSeen: v.FirstSeen, LastSeen: v.LastSeen, OpenedAt: v.OpenedAt, Assessment: v.Assessment,
+		Confidence: v.Confidence, Verification: v.Verification, JobSourceMissing: v.JobSourceMissing, EvidenceError: v.EvidenceError,
+		Techniques: []detect.Technique{}, Evidence: []watchman.EvidenceView{}}
+	for _, t := range v.Techniques {
+		cv.Techniques = append(cv.Techniques, detect.Technique{ID: t.ID, Name: t.Name})
+	}
+	step := func(s *OperatorStep) *watchman.OperatorAction {
+		if s == nil {
+			return nil
+		}
+		return &watchman.OperatorAction{By: s.By, At: s.At, Reason: s.Reason}
+	}
+	cv.Acknowledged, cv.Resolved = step(v.Acknowledged), step(v.Resolved)
+	if r := v.Report; r != nil {
+		rep := &report.Report{Assessment: report.Assessment(r.Assessment), Source: report.Source(r.Source),
+			RecommendedAction: report.Action{Type: report.ActionType(r.RecommendedAction)}}
+		if a := r.Attribution; a != nil {
+			rep.Attribution = report.Attribution{MatchedRequests: a.MatchedRequests, UnmatchedRequests: a.UnmatchedRequests,
+				Coverage: report.Coverage(a.Coverage)}
+		}
+		for _, h := range r.Hypotheses {
+			rep.Hypotheses = append(rep.Hypotheses, report.Hypothesis{Status: report.HypothesisStatus(h.Status), Evidence: h.Evidence})
+		}
+		cv.Report = rep
+	}
+	if t := v.Triage; t != nil {
+		cv.Triage = &report.Triage{Decision: report.Decision(t.Decision), Evidence: t.Evidence}
+	}
+	for _, e := range v.Evidence {
+		cv.Evidence = append(cv.Evidence, watchman.EvidenceView{EvidenceID: e.EvidenceID, Kind: e.Kind, Tool: e.Tool, Label: e.Label,
+			Status: e.Status, Coverage: e.Coverage, Truncated: e.Truncated, CollectedAt: e.CollectedAt})
+	}
+	if h := v.PageHold; h != nil {
+		cv.PageHold = &watchman.PageHoldView{UpdateNo: h.UpdateNo, State: h.State, Outcome: h.Outcome, Deadline: h.Deadline, Text: h.Text,
+			DecidedAt: h.DecidedAt, Evidence: h.Evidence}
+	}
+	if rc := v.RuleComparison; rc != nil {
+		check := func(r *RuleCheck) *watchman.RuleCheck {
+			if r == nil {
+				return nil
+			}
+			return &watchman.RuleCheck{Outcome: r.Outcome, Text: r.Text, EvidenceID: r.EvidenceID, Status: r.Status, Coverage: r.Coverage,
+				Requests: r.Requests, WithReceipt: r.WithReceipt, Signed: r.Signed, CheckedAt: r.CheckedAt}
+		}
+		cv.RuleComparison = &watchman.RuleComparison{AtDetection: check(rc.AtDetection), AtDecision: check(rc.AtDecision)}
+	}
+	if b := v.Baseline; b != nil {
+		bv := &watchman.BaselineCaseView{Kind: b.Kind, Operation: v.Operation, NoCredential: b.NoCredential, SignIn: b.SignIn,
+			Period: b.Period, Members: b.Members, Counted: b.Counted, Windows: []watchman.BaselineWindowView{}}
+		if !b.SignIn && !b.NoCredential {
+			bv.CredentialRef = names.Vendor
+		}
+		for _, w := range b.Windows {
+			bv.Windows = append(bv.Windows, watchman.BaselineWindowView{Start: w.Start, End: w.End, Kind: w.Kind, Partial: w.Partial,
+				Counted: w.Counted, Members: w.Members, RecordedAt: w.RecordedAt})
+		}
+		cv.Baseline = bv
+	}
+	dc := watchman.DemoCase{View: cv}
+	containment := v.Containment
+	if f != nil {
+		dc.CountSource, dc.CountEvidenceID, dc.CountNote, dc.Page = f.CountSource, f.CountEvidenceID, f.CountNote, f.Page.State
+		for _, n := range f.Counts {
+			dc.Counts = append(dc.Counts, watchman.DemoCount{ID: n.ID, Value: n.Value, Label: n.Label, Tone: n.Tone})
+		}
+		for _, n := range f.Check.Notes {
+			dc.CheckNotes = append(dc.CheckNotes, watchman.DemoNote{Label: n.Label, Text: n.Text})
+		}
+		if f.Investigation != nil {
+			dc.Investigation = &watchman.Investigation{}
+			if err := into(dc.Investigation, f.Investigation); err != nil {
+				return dc, fmt.Errorf("investigation: %w", err)
+			}
+		}
+		if f.Containment != nil {
+			containment = f.Containment
+		}
+	}
+	if containment != nil {
+		dc.View.Containment = &watchman.ContainmentView{}
+		if err := into(dc.View.Containment, containment); err != nil {
+			return dc, fmt.Errorf("containment: %w", err)
+		}
+	}
+	return dc, nil
+}
+
+// summaryOf is the case list's row of a public case view.
+func summaryOf(v Case, names Names) watchman.IncidentSummary {
+	s := watchman.IncidentSummary{CaseID: v.CaseID, Title: v.Title, State: v.State, StatusLabel: v.StatusLabel, Severity: v.Severity,
+		Signal: v.Signal, Assessment: v.Assessment, FirstSeen: v.FirstSeen, OpenedAt: v.OpenedAt}
+	if v.Acknowledged != nil {
+		at := v.Acknowledged.At
+		s.AcknowledgedAt = &at
+	}
+	if v.Resolved != nil {
+		at := v.Resolved.At
+		s.ResolvedAt = &at
+	}
+	if b := v.Baseline; b != nil {
+		s.Baseline = &watchman.BaselineSummary{Kind: b.Kind, Operation: v.Operation, NoCredential: b.NoCredential, SignIn: b.SignIn,
+			Period: b.Period, Windows: len(b.Windows), Members: b.Members}
+		if !b.SignIn && !b.NoCredential {
+			s.Baseline.CredentialRef = names.Vendor
+		}
+	}
+	return s
+}
+
+// overviewOf is the overview at the end of the run: the feed, the baseline,
+// the case's page and its investigator answer, and the followed key.
+func overviewOf(l Live, final Case, f *CaseLive, names Names) watchman.DemoOverview {
+	o := watchman.DemoOverview{Tone: "healthy", Icon: "check-circle", Label: "Healthy"}
+	feed := watchman.DemoCard{ID: "feed", Title: "Feed", Icon: "feed", Tone: "gap", Pill: "Not known", Value: "Not known"}
+	if fs := l.FeedState; fs != nil {
+		feed.Pill, feed.Value = feedPills[fs.State], fs.StateLabel
+		feed.Lines = []string{fs.Text}
+		if fs.Verified && fs.Gap == nil {
+			feed.Tone = "healthy"
+		}
+	}
+	base := watchman.DemoCard{ID: "baseline", Title: "Baseline", Icon: "layers", Tone: "neutral", Pill: "Off", Value: "Not running"}
+	if w := l.Window; w != nil && w.Baseline != nil {
+		b := w.Baseline
+		base.Lines = []string{b.Text}
+		if b.State == "ready" {
+			base.Tone, base.Pill, base.Value = "healthy", "Ready", fmt.Sprintf("%d of %d earlier windows ordinary", b.Ordinary, b.Priors)
+		} else {
+			base.Tone, base.Pill, base.Value = "gap", "Learning", fmt.Sprintf("%d of the %d ordinary earlier windows it needs", b.Ordinary,
+				b.Needed)
+		}
+	}
+	page := "none"
+	if f != nil {
+		page = f.Page.State
+	}
+	delivery := watchman.DemoCard{ID: "delivery", Title: "Delivery", Icon: "send", Tone: "neutral", Pill: "None yet", Value: "No page sent yet",
+		Lines: []string{"No page of " + final.CaseID + " went out."}}
+	switch page {
+	case "accepted":
+		delivery.Tone, delivery.Pill, delivery.Value = "healthy", "Delivered", "Page accepted"
+		delivery.Lines = []string{"The notifier's provider accepted the page for " + final.CaseID + "."}
+	case "failed":
+		delivery.Tone, delivery.Pill, delivery.Value = "unexplained", "Failed", "Page for "+final.CaseID+" failed"
+		delivery.Lines = []string{"No person got this page."}
+	case "not_sent":
+		delivery.Pill, delivery.Value = "Not sent", "No page needed"
+		delivery.Lines = []string{"Watchman's check found no reason to page for " + final.CaseID + "."}
+	case "held", "sending":
+		delivery.Pill, delivery.Value = "Waiting", "First page waits to go out"
+		delivery.Lines = []string{"The page for " + final.CaseID + " is held or sending."}
+	}
+	inv := watchman.DemoCard{ID: "investigator", Title: "Investigator", Icon: "search", Tone: "neutral", Pill: "None yet",
+		Value: "No answer yet", Lines: []string{"The investigator answers when a case needs an investigation."}}
+	switch final.Verification {
+	case "verified":
+		inv.Tone, inv.Pill, inv.Value = "healthy", "Verified", "Last answer verified"
+		inv.Lines = []string{"On " + final.CaseID + ".", "Watchman checked it against the evidence."}
+	case "rejected":
+		inv.Tone, inv.Pill, inv.Value = "gap", "Rejected", "Last answer rejected"
+		inv.Lines = []string{"On " + final.CaseID + ".", "Watchman showed the deterministic report instead."}
+	case "unverified":
+		inv.Tone, inv.Pill, inv.Value = "gap", "Unchecked", "Last answer unchecked"
+		inv.Lines = []string{"On " + final.CaseID + ".", "Watchman could not check it against the evidence."}
+	}
+	o.Cards = []watchman.DemoCard{feed, base, delivery, inv}
+	for _, c := range o.Cards {
+		switch {
+		case c.Tone == "unexplained":
+			o.Tone, o.Icon, o.Label = "unexplained", "alert", "Needs a person"
+		case c.Tone == "gap" && o.Tone == "healthy":
+			o.Tone, o.Icon, o.Label = "gap", "gap", "Cannot fully see"
+		}
+	}
+	o.Status = "Watching " + names.App + "."
+	if fs := l.FeedState; fs != nil {
+		o.Status = "Watching " + names.App + ". " + fs.StateLabel + "."
+	}
+	if final.State == "resolved" {
+		o.Status += " No open cases."
+	} else {
+		o.Cases = []watchman.IncidentSummary{summaryOf(final, names)}
+		if final.State == "needs_human" {
+			o.Status += " 1 open case needs a person."
+			o.Tone, o.Icon, o.Label = "unexplained", "alert", "Needs a person"
+		} else {
+			o.Status += " 1 open case."
+		}
+	}
+	if l.Configured && l.Window != nil {
+		o.Followed = &watchman.DemoFollowed{Name: l.Name, Operation: l.Operation, Window: &watchman.LiveWindow{}}
+		if err := into(o.Followed.Window, l.Window); err != nil {
+			o.Followed = nil
+		}
+	}
+	return o
+}
+
+// feedPills are the short pill labels of the feed states, as on Watchman.
+var feedPills = map[string]string{
+	"coverage_impaired":             "Impaired",
+	"missing_required_fields":       "Fields missing",
+	"waiting_for_first_request":     "Waiting",
+	"connected_activity_unverified": "Unverified",
+	"receiving_requests":            "Receiving",
+}
+
+// operationText finds every "METHOD /path" in a page or a frame.
+var operationText = regexp.MustCompile(`\b(GET|HEAD|POST|PUT|PATCH|DELETE) /[A-Za-z0-9/._~-]*`)
+
+// scanRoutes refuses a site whose pages or frames name an operation that
+// the route list does not hold. It reads the final bytes, so no template
+// or converter can add a route unseen.
+func scanRoutes(files map[string]*siteFile, names Names, routes Routes) error {
+	for _, f := range files {
+		if f.kind != "html" && f.kind != "json" {
+			continue
+		}
+		for _, m := range operationText.FindAll(f.data, -1) {
+			// A sentence may end right after a path.
+			m = bytes.TrimRight(m, ".")
+			if !routes.Allows(string(m)) {
+				return fmt.Errorf("%s names the operation %q, which the route list does not hold", f.path, m)
+			}
+		}
+	}
+	return nil
+}
+
+// writeSite writes the files into a new directory beside siteDir, writes
+// site.json, and renames the directory to siteDir, so siteDir never holds
+// a part of a site.
+func writeSite(siteDir string, files map[string]*siteFile, entries []site.Entry) (site.Manifest, error) {
+	parent := filepath.Dir(filepath.Clean(siteDir))
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return site.Manifest{}, fmt.Errorf("create the site directory: %w", err)
+	}
+	tmp, err := os.MkdirTemp(parent, ".site-*")
+	if err != nil {
+		return site.Manifest{}, fmt.Errorf("create the site directory: %w", err)
+	}
+	defer os.RemoveAll(tmp)
+	written := map[string]bool{}
+	for _, f := range files {
+		if written[f.file] {
+			continue
+		}
+		written[f.file] = true
+		p := filepath.Join(tmp, filepath.FromSlash(f.file))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			return site.Manifest{}, fmt.Errorf("write %s: %w", f.file, err)
+		}
+		if err := os.WriteFile(p, f.data, 0o644); err != nil {
+			return site.Manifest{}, fmt.Errorf("write %s: %w", f.file, err)
+		}
+	}
+	m, err := site.WriteManifest(tmp, entries)
+	if err != nil {
+		return site.Manifest{}, err
+	}
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		return site.Manifest{}, err
+	}
+	if err := os.Remove(siteDir); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return site.Manifest{}, fmt.Errorf("replace the empty site directory: %w", err)
+	}
+	if err := os.Rename(tmp, siteDir); err != nil {
+		return site.Manifest{}, fmt.Errorf("move the site into place: %w", err)
+	}
+	return m, nil
+}

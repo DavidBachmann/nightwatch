@@ -882,5 +882,9 @@ var nwInvestigation = (function () {
     if (node.textContent !== text) node.textContent = text;
   }
 
-  return { render: render, attrs: attrs, tick: tick, count: count };
+  // reset makes the next render draw again, after a public replay swapped
+  // the page for the snapshot of another moment.
+  function reset() { drawn = {}; }
+
+  return { render: render, attrs: attrs, tick: tick, count: count, reset: reset };
 })();

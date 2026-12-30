@@ -19,7 +19,7 @@ func PublicLive(v watchman.LiveView, s Scope) (Live, error) {
 }
 
 func (c *conv) live(v watchman.LiveView) Live {
-	l := Live{Configured: v.Configured, Name: c.s.Names.Vendor, Operation: c.s.Names.App, UpdatedAt: c.at("updated_at", v.UpdatedAt)}
+	l := Live{Configured: v.Configured, Name: c.s.Names.Vendor, Operation: c.routeOrApp(v.Operation), UpdatedAt: c.at("updated_at", v.UpdatedAt)}
 	l.UpdatedText = updatedText(l.UpdatedAt)
 	if !v.Configured {
 		l.Setup = setupText
@@ -129,7 +129,7 @@ func (c *conv) liveCase(f string, v *watchman.LiveCase) *LiveCase {
 	signIn := lc.Window != nil && lc.Window.SignIn
 	lc.Title, lc.StatusLabel, lc.CountText = caseTitle(signIn, c.s.Names), caseStateWords[lc.State][0], caseCountText(lc.Usual)
 	if signIn {
-		lc.Name, lc.Operation = signInName, c.s.Names.App
+		lc.Name, lc.Operation = signInName, c.routeOrApp(v.Operation)
 	}
 	lc.Investigation = c.investigation(f+".investigation", v.Investigation)
 	lc.Containment = c.containment(f+".containment", v.Containment)
@@ -276,6 +276,15 @@ func (c *conv) period(f, v string) string {
 		return ""
 	}
 	return v
+}
+
+// routeOrApp returns an allowlisted operation, and else the app's display
+// name, which the live view shows in its place.
+func (c *conv) routeOrApp(v string) string {
+	if op := c.operation(v); op != "" {
+		return op
+	}
+	return c.s.Names.App
 }
 
 // fixed returns v when it is one of the fixed labels in set. It is

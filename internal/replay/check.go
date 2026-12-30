@@ -34,9 +34,11 @@ func (n Names) Check() error {
 }
 
 // Scope is what each converter needs beside the view: the display names,
-// and the span that each time must fall in.
+// the allowlist of the operations that a frame may name, and the span that
+// each time must fall in.
 type Scope struct {
 	Names    Names
+	Routes   Routes
 	From, To time.Time
 }
 
@@ -57,6 +59,10 @@ var (
 	techniquePattern  = regexp.MustCompile(`^T[0-9]{4}(\.[0-9]{3})?$`)
 	techniqueName     = regexp.MustCompile(`^[A-Z][A-Za-z0-9 :/-]{0,63}$`)
 	distinctRecords   = regexp.MustCompile(`^[0-9]{1,3}(,[0-9]{3}){0,5} distinct records?$`)
+	// The session and account references of the demo app: synthetic
+	// values that name no person. Any other form stays private.
+	sessionRefPattern = regexp.MustCompile(`^sess-[0-9a-f]{16}$`)
+	accountRefPattern = regexp.MustCompile(`^acct-[0-9]{4}$`)
 )
 
 const (

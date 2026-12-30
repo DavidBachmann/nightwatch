@@ -41,9 +41,15 @@ type captureRun struct {
 // the capture's first round.
 func startCaptureRun(t *testing.T, p *pagingHarness, c context.Context, dir string) *captureRun {
 	t.Helper()
+	return startCaptureOf(t, p.w, c, dir)
+}
+
+// startCaptureOf is startCaptureRun for any Watchman of a harness.
+func startCaptureOf(t *testing.T, w *Watchman, c context.Context, dir string) *captureRun {
+	t.Helper()
 	r := &captureRun{clock: clock.NewFake(time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC)), rounds: make(chan struct{}),
 		next: make(chan struct{}), done: make(chan struct{}), auth: map[string]bool{}}
-	h := p.w.OperatorHandler()
+	h := w.OperatorHandler()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		r.requests = append(r.requests, req.Method+" "+req.URL.Path)

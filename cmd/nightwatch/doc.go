@@ -83,7 +83,8 @@
 //	nightwatch demo backfill-receipt -config demo-sync.json -job-id ID -minute MINUTE
 //	nightwatch demo advisory [-from TIME -to TIME]
 //	nightwatch demo capture -out DIR [-case NW-12] [-interval 1s] [-tail 30s] [-max 20m] [-force]
-//	nightwatch demo publish -capture DIR -out DIR -app-name NAME -vendor-name NAME
+//	nightwatch demo publish -capture DIR -out DIR -app-name NAME -vendor-name NAME [-routes FILE]
+//	nightwatch demo render -public DIR -site DIR -about FILE [-links FILE] [-routes FILE]
 //	nightwatch demo serve -site DIR [-listen :8080]
 //	nightwatch demo verify-site -site DIR -url https://ORIGIN
 //
@@ -95,6 +96,7 @@
 // later replay. It reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN like the
 // operator commands. The capture holds private case data and is not for
 // publishing. demo publish converts it into public frames that hold only
-// approved fields. demo serve runs the public replay site on its own Sprite,
+// approved fields. demo render turns the public frames into a static site
+// with a player. demo serve runs the public replay site on its own Sprite,
 // and demo verify-site checks from outside that the site is unchanged.
 package main

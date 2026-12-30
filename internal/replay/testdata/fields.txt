@@ -67,7 +67,7 @@ watchman.BaselineCaseView.Feed	private	feed name from the config
 watchman.BaselineCaseView.Kind	public	volume_surge
 watchman.BaselineCaseView.Members	public	
 watchman.BaselineCaseView.NoCredential	public	
-watchman.BaselineCaseView.Operation	private	operation from the config: a route of a private app
+watchman.BaselineCaseView.Operation	public	GET /v1/records
 watchman.BaselineCaseView.Period	public	1h0m0s
 watchman.BaselineCaseView.SignIn	public	
 watchman.BaselineCaseView.Text	private	text with names from the config
@@ -160,7 +160,7 @@ watchman.ContainmentStep.Label	private	label names the approver; the replay writ
 watchman.ContainmentStep.Name	public	approved
 watchman.ContainmentStep.State	public	done
 watchman.ContainmentStep.Text	private	text names the approver; the replay writes its own
-watchman.ContainmentView.AccountRef	private	account of a user of the app
+watchman.ContainmentView.AccountRef	public	acct-0016
 watchman.ContainmentView.Action	public	revoke_credential
 watchman.ContainmentView.ActionText	private	text names the key from the config; the replay names the vendor
 watchman.ContainmentView.Affects	public	One integration key. Every client that uses it.
@@ -178,14 +178,14 @@ watchman.ContainmentView.ExecutedAt	public
 watchman.ContainmentView.ExpiresAt	public	
 watchman.ContainmentView.Model	private	model ID
 watchman.ContainmentView.Note	public	This does not undo the reads that already happened.
-watchman.ContainmentView.Operation	private	operation from the config: a route of a private app
+watchman.ContainmentView.Operation	public	GET /v1/customers/export
 watchman.ContainmentView.OtherKeys	public	No change
 watchman.ContainmentView.OthersLabel	public	Other keys
 watchman.ContainmentView.ProposedBy	public	model
 watchman.ContainmentView.ProposedText	private	text names the model; the replay writes it from proposed_by
 watchman.ContainmentView.Result	public	accepted
 watchman.ContainmentView.Reversal	private	reversal text from the config
-watchman.ContainmentView.SessionRef	private	session reference of the app
+watchman.ContainmentView.SessionRef	public	sess-0000000000000010
 watchman.ContainmentView.State	public	done
 watchman.ContainmentView.StatusText	private	text names the approver and error codes; the replay writes its own
 watchman.ContainmentView.Steps	public	
@@ -221,19 +221,19 @@ watchman.EvidenceView.Status	public	ok
 watchman.EvidenceView.Strict	private	strict projection: service names, environments, integration and credential references
 watchman.EvidenceView.Tool	public	match_jobs
 watchman.EvidenceView.Truncated	public	
-watchman.FollowUpBranch.Account	private	inside Investigation.Sessions, which stays private
-watchman.FollowUpBranch.Chosen	private	inside Investigation.Sessions, which stays private
-watchman.FollowUpBranch.Earlier	private	inside Investigation.Sessions, which stays private
-watchman.FollowUpBranch.EvidenceID	private	inside Investigation.Sessions, which stays private
-watchman.FollowUpBranch.New	private	inside Investigation.Sessions, which stays private
-watchman.FollowUpBranch.Position	private	inside Investigation.Sessions, which stays private
-watchman.FollowUpBranch.Result	private	inside Investigation.Sessions, which stays private
-watchman.FollowUpBranch.SessionRef	private	inside Investigation.Sessions, which stays private
-watchman.FollowUpBranch.Text	private	inside Investigation.Sessions, which stays private
-watchman.FollowUpStep.At	private	inside Investigation.Sessions, which stays private
-watchman.FollowUpStep.Branches	private	inside Investigation.Sessions, which stays private
-watchman.FollowUpStep.Heading	private	inside Investigation.Sessions, which stays private
-watchman.FollowUpStep.Turn	private	inside Investigation.Sessions, which stays private
+watchman.FollowUpBranch.Account	public	acct-0016
+watchman.FollowUpBranch.Chosen	public	
+watchman.FollowUpBranch.Earlier	public	1 earlier session
+watchman.FollowUpBranch.EvidenceID	public	E5
+watchman.FollowUpBranch.New	public	
+watchman.FollowUpBranch.Position	public	
+watchman.FollowUpBranch.Result	public	ok
+watchman.FollowUpBranch.SessionRef	public	sess-0000000000000010
+watchman.FollowUpBranch.Text	public	used GET /v1/account and GET /v1/customers/export (new for the account, 847 distinct records).
+watchman.FollowUpStep.At	public	
+watchman.FollowUpStep.Branches	public	
+watchman.FollowUpStep.Heading	private	text; the replay uses the heading of the public batch
+watchman.FollowUpStep.Turn	public	
 watchman.GapReport.End	public	
 watchman.GapReport.Lost	public	
 watchman.GapReport.Reason	private	reason code of the gap; the public frame does not show it
@@ -257,7 +257,7 @@ watchman.Investigation.Question	public	Could a scheduled backfill explain the su
 watchman.Investigation.Rule	public	
 watchman.Investigation.Runner	public	LLM investigator on Fly Sprite
 watchman.Investigation.RunnerText	private	text with times; the replay writes it from the state
-watchman.Investigation.Sessions	private	choice of a sign-in investigation: session and account refs of the app; not in the public frames yet
+watchman.Investigation.Sessions	public	
 watchman.Investigation.Source	public	model
 watchman.Investigation.SourceText	private	text says why the model's report is missing; the replay shows a fixed sentence when it is set
 watchman.Investigation.Sprite	private	investigator Sprite name from the config
@@ -265,7 +265,7 @@ watchman.Investigation.State	public	reported
 watchman.Investigation.StatusLabel	private	label; the replay derives it from the state with its own table
 watchman.Investigation.StatusTone	private	tone; the replay derives it from the state with its own table
 watchman.Investigation.Topics	public	
-watchman.Investigation.Tree	private	what a sign-in report found: account names and operations; not in the public frames yet
+watchman.Investigation.Tree	public	
 watchman.Investigation.Watchman	private	text; the replay writes its own from the checked fields
 watchman.InvestigationBatch.At	public	
 watchman.InvestigationBatch.Calls	public	
@@ -298,7 +298,7 @@ watchman.InvestigationHandoff.Counts	public
 watchman.InvestigationHandoff.Coverage	private	session coverage in text; not in the public frames yet
 watchman.InvestigationHandoff.Differs	private	text; the replay shows a fixed sentence when it is set
 watchman.InvestigationHandoff.Hypotheses	public	
-watchman.InvestigationHandoff.Limit	private	Watchman's statement of a sign-in report; not in the public frames yet
+watchman.InvestigationHandoff.Limit	private	text; the replay shows the fixed statement of a sign-in report when it is set
 watchman.InvestigationHandoff.Pattern	private	text of the response pattern; the public pattern has its own
 watchman.InvestigationHandoff.Sentence	private	text; the replay writes its own from the checked fields
 watchman.InvestigationHandoff.State	public	paged
@@ -358,19 +358,19 @@ watchman.InvestigationPatternCounts.Responses	public
 watchman.InvestigationRule.State	public	held
 watchman.InvestigationRule.Text	private	text: names a triage reason in words; the replay writes its own from the state
 watchman.InvestigationRule.Until	public	
-watchman.InvestigationSessions.At	private	inside Investigation.Sessions, which stays private
-watchman.InvestigationSessions.By	private	inside Investigation.Sessions, which stays private
-watchman.InvestigationSessions.Chosen	private	inside Investigation.Sessions, which stays private
-watchman.InvestigationSessions.EvidenceID	private	inside Investigation.Sessions, which stays private
-watchman.InvestigationSessions.LimitText	private	inside Investigation.Sessions, which stays private
-watchman.InvestigationSessions.Marks	private	inside Investigation.Sessions, which stays private
-watchman.InvestigationSessions.Sprite	private	inside Investigation.Sessions, which stays private
-watchman.InvestigationSessions.Started	private	inside Investigation.Sessions, which stays private
-watchman.InvestigationSessions.StartedText	private	inside Investigation.Sessions, which stays private
-watchman.InvestigationSessions.Steps	private	inside Investigation.Sessions, which stays private
-watchman.InvestigationSessions.Unlisted	private	inside Investigation.Sessions, which stays private
-watchman.InvestigationSessions.UnlistedText	private	inside Investigation.Sessions, which stays private
-watchman.InvestigationSessions.Via	private	inside Investigation.Sessions, which stays private
+watchman.InvestigationSessions.At	public	
+watchman.InvestigationSessions.By	private	names the model; the replay shows a fixed sentence when it is set
+watchman.InvestigationSessions.Chosen	private	text; the replay writes its own from the marks and the branches
+watchman.InvestigationSessions.EvidenceID	public	E2
+watchman.InvestigationSessions.LimitText	private	text; the replay writes its own from the fixed limit
+watchman.InvestigationSessions.Marks	public	
+watchman.InvestigationSessions.Sprite	private	investigator Sprite name from the config
+watchman.InvestigationSessions.Started	public	
+watchman.InvestigationSessions.StartedText	private	text; the replay writes its own from the count
+watchman.InvestigationSessions.Steps	public	
+watchman.InvestigationSessions.Unlisted	public	
+watchman.InvestigationSessions.UnlistedText	private	text; the replay writes its own from the counts
+watchman.InvestigationSessions.Via	private	text; the replay shows a fixed sentence beside the fixed byline
 watchman.InvestigationTopic.ID	public	topic-backfill
 watchman.InvestigationTopic.Text	private	detail: the finding of a call, about the evidence data
 watchman.InvestigationTopic.Tone	public	unexplained
@@ -417,7 +417,7 @@ watchman.LiveCase.Link	private	link; the replay builds it from the case ID
 watchman.LiveCase.Name	private	head name of a sign-in case; the replay uses fixed words
 watchman.LiveCase.Observed	public	
 watchman.LiveCase.OpenedAt	public	
-watchman.LiveCase.Operation	private	operation of a sign-in case: a route of a private app; the replay shows the app display name
+watchman.LiveCase.Operation	public	POST /auth/login
 watchman.LiveCase.Page	public	
 watchman.LiveCase.State	public	needs_human
 watchman.LiveCase.StatusLabel	private	label; the replay derives it from the state with its own table
@@ -482,7 +482,7 @@ watchman.LiveView.CredentialRef	private	credential reference from the config
 watchman.LiveView.Feed	private	feed name from the config
 watchman.LiveView.FeedState	public	
 watchman.LiveView.Name	private	name of the live section of the config; the replay shows the vendor display name
-watchman.LiveView.Operation	private	operation from the config: a route of a private app; the replay shows the app display name
+watchman.LiveView.Operation	public	GET /v1/records
 watchman.LiveView.Refused	public	
 watchman.LiveView.Setup	private	setup text names sections of the config; the replay writes a fixed sentence
 watchman.LiveView.UpdatedAt	public	
@@ -525,25 +525,25 @@ watchman.RuleCheck.Text	private	text; the replay writes its own from the checked
 watchman.RuleCheck.WithReceipt	public	
 watchman.RuleComparison.AtDecision	public	
 watchman.RuleComparison.AtDetection	public	
-watchman.SessionMark.AccountRef	private	inside Investigation.Sessions, which stays private
-watchman.SessionMark.Earlier	private	inside Investigation.Sessions, which stays private
-watchman.SessionMark.Followed	private	inside Investigation.Sessions, which stays private
-watchman.SessionMark.Label	private	inside Investigation.Sessions, which stays private
-watchman.SessionMark.New	private	inside Investigation.Sessions, which stays private
-watchman.SessionMark.Position	private	inside Investigation.Sessions, which stays private
-watchman.SessionMark.SessionRef	private	inside Investigation.Sessions, which stays private
-watchman.SignInBeat.Kind	private	inside Investigation.Tree, which stays private
-watchman.SignInBeat.Text	private	inside Investigation.Tree, which stays private
-watchman.SignInBranch.Account	private	inside Investigation.Tree, which stays private
-watchman.SignInBranch.Did	private	inside Investigation.Tree, which stays private
-watchman.SignInBranch.Earlier	private	inside Investigation.Tree, which stays private
-watchman.SignInBranch.Evidence	private	inside Investigation.Tree, which stays private
-watchman.SignInBranch.New	private	inside Investigation.Tree, which stays private
-watchman.SignInBranch.Position	private	inside Investigation.Tree, which stays private
-watchman.SignInBranch.Review	private	inside Investigation.Tree, which stays private
-watchman.SignInBranch.SessionRef	private	inside Investigation.Tree, which stays private
-watchman.SignInNewOperation.Beats	private	inside Investigation.Tree, which stays private
-watchman.SignInNewOperation.Operation	private	inside Investigation.Tree, which stays private
+watchman.SessionMark.AccountRef	public	acct-0016
+watchman.SessionMark.Earlier	public	
+watchman.SessionMark.Followed	public	
+watchman.SessionMark.Label	private	text; the replay writes its own from the mark
+watchman.SessionMark.New	public	
+watchman.SessionMark.Position	public	
+watchman.SessionMark.SessionRef	public	sess-0000000000000010
+watchman.SignInBeat.Kind	public	records
+watchman.SignInBeat.Text	public	847 distinct records
+watchman.SignInBranch.Account	public	acct-0016
+watchman.SignInBranch.Did	public	GET /v1/account, as before
+watchman.SignInBranch.Earlier	public	1 earlier session
+watchman.SignInBranch.Evidence	public	E5
+watchman.SignInBranch.New	public	
+watchman.SignInBranch.Position	public	
+watchman.SignInBranch.Review	public	
+watchman.SignInBranch.SessionRef	public	sess-0000000000000010
+watchman.SignInNewOperation.Beats	public	
+watchman.SignInNewOperation.Operation	public	GET /v1/customers/export
 watchman.SignInOperationView.DistinctRecords	private	inside CaseView.SignIn, which stays private
 watchman.SignInOperationView.NewForAccount	private	inside CaseView.SignIn, which stays private
 watchman.SignInOperationView.Operation	private	inside CaseView.SignIn, which stays private
@@ -563,8 +563,8 @@ watchman.SignInSessionView.Evidence	private	inside CaseView.SignIn, which stays 
 watchman.SignInSessionView.Operations	private	inside CaseView.SignIn, which stays private
 watchman.SignInSessionView.Requests	private	inside CaseView.SignIn, which stays private
 watchman.SignInSessionView.SessionRef	private	inside CaseView.SignIn, which stays private
-watchman.SignInTree.Branches	private	inside Investigation.Tree, which stays private
-watchman.SignInTree.Title	private	inside Investigation.Tree, which stays private
+watchman.SignInTree.Branches	public	
+watchman.SignInTree.Title	private	text; the replay writes its own from the count of branches
 watchman.SignInUnknown.Code	private	inside InvestigationHandoff.Watchman and SignInView.WatchmanUnknowns, which stays private
 watchman.SignInUnknown.Text	private	inside InvestigationHandoff.Watchman and SignInView.WatchmanUnknowns, which stays private
 watchman.SignInView.Followed	private	inside CaseView.SignIn, which stays private

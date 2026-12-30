@@ -50,7 +50,14 @@ type casePage struct {
 	// SignInStory leads a sign-in case page in place of the report, and
 	// is nil for any other case.
 	SignInStory *signInStory
+	// replay marks a page of a public replay site, whose script keeps
+	// refreshing until the replay reaches the end of the run.
+	replay bool
 }
+
+// Refresh reports whether the page loads its script and refreshes: an open
+// case does, and so does every case page of a public replay site.
+func (p casePage) Refresh() bool { return p.Resolved == nil || p.replay }
 
 // casePageOf is the case page of a case, its view and its evidence rows,
 // with the investigation of its job.

@@ -375,6 +375,14 @@
     });
   }
 
+  // A public replay swaps the page's regions for a snapshot of another
+  // moment of the run. Every region then draws again from the next update.
+  document.addEventListener("nightwatch:redraw", function () {
+    drawn = {};
+    nwInvestigation.reset();
+    nwContainment.reset();
+  });
+
   setInterval(nwInvestigation.tick, 1000);
   setTimeout(poll, every);
 })();

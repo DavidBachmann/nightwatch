@@ -113,5 +113,5 @@ var nwContainment = (function () {
     show("containment-cancel-form", c.can_cancel);
   }
 
-  return { render: render };
+  return { render: render, reset: function () { drawnSteps = null; } };
 })();

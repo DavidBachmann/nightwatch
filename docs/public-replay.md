@@ -2,7 +2,54 @@
 
 A public replay is a read-only copy of Nightwatch's pages that replays a real run in the visitor's browser. It is a static site: HTML, CSS, JavaScript and JSON frames in one directory. A dedicated Fly Sprite serves it with `nightwatch demo serve`. That Sprite holds no secret and has no connection to your installation.
 
-This page describes the site format and the server. It then gives the steps to publish a site, check it from outside and shut it down.
+This page describes how to build a site, the site format and the server. It then gives the steps to publish a site, check it from outside and shut it down.
+
+## Build a site
+
+Three commands turn a run of your installation into a site. Each one reads only the output of the one before it.
+
+```sh
+nightwatch demo capture -out ./capture
+nightwatch demo publish -capture ./capture -out ./public -app-name "Booking API" -vendor-name "Acme Analytics" -routes routes.txt
+nightwatch demo render -public ./public -site ./site -about about.json -links links.json -routes routes.txt
+```
+
+`capture` saves what the operator pages show during one case. The capture holds private case data and stays on your computer.
+
+`publish` converts the capture into public frames. A public frame holds only approved fields: counts, times, states and labels from fixed sets, case IDs, evidence IDs and the two display names. Every sentence comes from a fixed template. The session and account references of a sign-in case are public only in the demo app's synthetic forms, `sess-` and 16 hex digits, and `acct-` and 4 digits. Any other form stops the run. An operation such as `GET /v1/records` is public only when `routes.txt` lists it, one per line. Every other operation shows as "another operation", or as the app's display name where the live view names the followed operation.
+
+`render` turns the public frames into the site. It reads only the files that `public-manifest.json` lists, checks each hash, and reads each file into its public type. It never reads the capture. It refuses a site whose pages or frames name an operation that `routes.txt` does not list. `about.json` holds the About page: a title, an intro and blocks of the kinds heading, paragraph, links, detail and question. Text may use `**bold**` and `[label](url)`. `links.json` is an array of `{"label", "url"}` for the banner, each an https address.
+
+The site has these paths:
+
+| Path | What it holds |
+| --- | --- |
+| `/` | The overview at the end of the run |
+| `/live` | The live view, which plays the run |
+| `/cases` | The case list at the end of the run |
+| `/cases/NW-n` | The case page at the end of the run |
+| `/about` | About this demo |
+| `/replay/case/<seq>` | The case page at each saved case view |
+| `/replay/frames/live-<seq>.json`, `/replay/frames/case-<seq>.json` | Each public frame that differs from the one before it |
+| `/replay/timeline.json` | The player's map of the run |
+| `/live.json`, `/cases/NW-n/live.json` | The last frames, so the pages show the end of the run without the player |
+| `/assets/<name>.<hash>.<ext>` | The stylesheets, the scripts and the logo, with the first 12 hex digits of their SHA-256 |
+
+The sidebar links only the pages that the site has. Protection and Coverage are not part of a site yet.
+
+### The player
+
+Each page loads a player script before the page scripts. Before the visitor starts a replay, every page shows the end of the run. The banner action **Replay an incident** starts a clock and opens the live view. The player then answers the page scripts' requests for `/live.json` and `/cases/NW-n/live.json` with the public frame of the playback moment, and with Watchman's time of that moment. On the case page, it swaps the page's regions for the case page of the latest case view at that moment. The Activity column shows each entry once the playback passes its time. The banner shows the state, the playback time, **Pause**, **Resume** and **Restart**.
+
+The clock is a start time and a pause state in the browser's session storage, so the replay goes on when the visitor opens another page in the same tab. Everything on a page comes from that one clock. A span of the run in which the story does not change, longer than 8 seconds, plays in 3 seconds, and the banner says "Quiet waits are shortened."
+
+### Activity
+
+The Activity column tells the run in fixed sentences, each with Watchman's time of the frame that first showed it: the app's traffic in the case window, the case that Watchman opened, the page decision, the investigator starting on a Fly Sprite, each evidence call, the results that change what we know, Watchman's check of the report, the stage of the page that the notifier reached, and the end. A call is a required check, or a follow-up that the investigator chose, only when its call record says so. Calls of one tool in one turn make one entry. No entry says why the investigator chose a call, because the frames hold no reasoning.
+
+### What a site leaves out
+
+A site shows no operator name, delivery destination, error text, model text, model ID, Sprite name, evidence data or name from Watchman's config. The case page hides the regions that hold only such data: the evidence projections, the gaps and unknowns, the timeline, the pages and exports, the next step and the impact. The report shows its checked assessment, counts and evidence IDs, but not the investigator's words.
 
 ## The site format
 

@@ -165,6 +165,7 @@ func (c *conv) caseView(v watchman.CaseView) Case {
 		}
 		pb.Text = caseBaselineText(*pb)
 		o.Baseline = pb
+		o.Operation = c.operation(b.Operation)
 	}
 	o.Containment = c.containment("containment", v.Containment)
 	return o

@@ -1,0 +1,306 @@
+package watchman
+
+import (
+	"bytes"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"regexp"
+	"slices"
+	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/report"
+)
+
+// The public replay site is a set of static pages of one captured run.
+// Package replay builds the values below from its public types, which hold
+// only approved fields, and calls the Render functions. This package owns
+// the templates and never imports replay. A field that the replay does not
+// set stays zero, and the templates hide its region.
+
+// replayScript plays a captured run in the visitor's browser. Only the
+// pages of a public replay site load it.
+//
+//go:embed assets/replay.js
+var replayScript []byte
+
+// operatorAssets are the static files that the pages load, by name, with
+// their paths on an operator's Watchman.
+var operatorAssets = map[string]string{
+	"nightwatch.css": "/assets/nightwatch.css",
+	"demo.css":       "/assets/demo.css",
+	"nightwatch.js":  "/assets/nightwatch.js",
+	"live.js":        "/live.js",
+	"case.js":        "/assets/case.js",
+	"demo.js":        "/assets/demo.js",
+	"replay.js":      "/assets/replay.js",
+	"favicon.svg":    "/favicon.svg",
+}
+
+// assetPath is the form of a static file's path on a replay site: one
+// file under /assets/, so no path can name another host.
+var assetPath = regexp.MustCompile(`^/assets/[A-Za-z0-9._-]{1,120}$`)
+
+// Asset returns the path of the static file name for this page: the
+// site's path on a public replay site, and else the operator's path.
+func (s shell) Asset(name string) string {
+	if s.Demo != nil {
+		if p, ok := s.Demo.Assets[name]; ok {
+			return p
+		}
+	}
+	return operatorAssets[name]
+}
+
+// DemoAssets returns the bytes of each static file that the pages of a
+// public replay site load, by the names that DemoSite.Assets uses. The live
+// page and the case page each load one script, as on Watchman.
+func DemoAssets() map[string][]byte {
+	return map[string][]byte{
+		"nightwatch.css": stylesheet,
+		"demo.css":       demoStylesheet,
+		"nightwatch.js":  pageScript,
+		"live.js":        slices.Concat(investigationScript, containmentScript, liveScript),
+		"case.js":        slices.Concat(investigationScript, containmentScript, caseScript),
+		"demo.js":        demoScript,
+		"replay.js":      replayScript,
+		"favicon.svg":    logo,
+	}
+}
+
+// DemoSite is what every page of a public replay site shows around its
+// content. App is the application's display name, Captured the day of the
+// run and Now the time in the top bar. Pages are the sidebar pages that
+// the site publishes, and Assets the public path of each static file.
+type DemoSite struct {
+	App      string
+	CaseID   string
+	Captured time.Time
+	Now      time.Time
+	Links    []DemoLink
+	Activity []DemoEntry
+	Pages    []string
+	Assets   map[string]string
+}
+
+// replayAction starts the replay. Without the player script, it opens the
+// live view.
+var replayAction = DemoLink{Label: "Replay an incident", URL: "/live"}
+
+func (s DemoSite) shell(pageID, title string, crumbs ...crumb) shell {
+	d := &demoShell{App: s.App, Run: "Replay - " + s.CaseID, Links: s.Links, Activity: s.Activity, Pages: s.Pages, Assets: s.Assets,
+		Player: true, Banner: demoBanner{State: replayReady, Captured: s.Captured, Action: replayAction}}
+	sh := shell{Title: title, Page: pageID, Stylesheet: operatorAssets["nightwatch.css"], Crumbs: crumbs, Now: s.Now.UTC(), SignedIn: true}
+	if p, ok := s.Assets["nightwatch.css"]; ok {
+		sh.Stylesheet = p
+	}
+	return publicShell(sh, d)
+}
+
+// RenderDemoLive writes the live view of a public replay site. Its script
+// draws the view from the frames.
+func RenderDemoLive(w io.Writer, s DemoSite) error {
+	return renderPage(w, "live", s.shell("live", "Live", crumb{Label: "Live"}), liveStepNames)
+}
+
+// RenderDemoCases writes the case list of a public replay site.
+func RenderDemoCases(w io.Writer, s DemoSite, rows []IncidentSummary) error {
+	if len(rows) == 0 {
+		return errors.New("demo: the case list holds no case")
+	}
+	return renderPage(w, "cases", s.shell("cases", "Cases", crumb{Label: "Cases"}), rows)
+}
+
+// RenderDemoAbout writes the About page from its content, a JSON object of
+// typed blocks. It refuses unknown fields and every link that is neither
+// https nor a public page.
+func RenderDemoAbout(w io.Writer, s DemoSite, content []byte) error {
+	var c aboutContent
+	d := json.NewDecoder(bytes.NewReader(content))
+	d.DisallowUnknownFields()
+	if err := d.Decode(&c); err != nil {
+		return fmt.Errorf("about: %w", err)
+	}
+	if d.More() {
+		return errors.New("about: data after the content")
+	}
+	p, err := aboutPageOf(c)
+	if err != nil {
+		return err
+	}
+	return renderPage(w, "about", s.shell("about", "About this demo", crumb{Label: "About this demo"}), p)
+}
+
+// DemoCount is one large number at the top of a case page.
+type DemoCount struct {
+	ID    string
+	Value string
+	Label string
+	Tone  string
+}
+
+// DemoNote is one note under Watchman's check.
+type DemoNote struct {
+	Label string
+	Text  string
+}
+
+// DemoCase is a case page of a public replay site at one moment. View
+// holds only approved fields. Counts and their source, Page and CheckNotes
+// come from the case frame of that moment, and Investigation from the same
+// frame.
+type DemoCase struct {
+	View            CaseView
+	Counts          []DemoCount
+	CountSource     string
+	CountEvidenceID string
+	CountNote       string
+	Page            string
+	CheckNotes      []DemoNote
+	Investigation   *Investigation
+}
+
+// RenderDemoCase writes a case page of a public replay site. The page loads
+// its script even for a resolved case, because the player moves it through
+// the earlier moments of the run.
+func RenderDemoCase(w io.Writer, s DemoSite, c DemoCase) error {
+	if !caseIDText.MatchString(c.View.CaseID) {
+		return errors.New("demo: the case page has no case ID")
+	}
+	p := demoCasePage(c)
+	sh := s.shell("cases", pageTitle(p.CaseID, p.Title), crumb{Label: "Cases", Path: "/cases"}, crumb{Label: p.CaseID})
+	return renderPage(w, "case", sh, p)
+}
+
+func demoCasePage(c DemoCase) casePage {
+	p := casePage{CaseView: c.View, Lead: caseLead{Source: c.CountSource, EvidenceID: c.CountEvidenceID, Note: c.CountNote},
+		Page: c.Page, Check: caseCheck{Verification: c.View.Verification, Rules: []string{}, Notes: []checkNote{}},
+		Events: []caseEvent{}, Investigation: c.Investigation, replay: true}
+	if p.Page == "" {
+		p.Page = pageNone
+	}
+	for _, n := range c.Counts {
+		p.Lead.Counts = append(p.Lead.Counts, leadCount(n))
+	}
+	p.Counts = p.Lead.Counts
+	if len(p.Counts) == 0 {
+		p.Counts = []leadCount{{ID: "count-none", Value: "-", Label: "no count yet", Tone: "plain"}}
+	}
+	if rc := c.View.RuleComparison; rc != nil {
+		p.Check.Rules, p.Check.RuleNote = rc.Texts(), ruleNote
+	}
+	for _, n := range c.CheckNotes {
+		p.Check.Notes = append(p.Check.Notes, checkNote{Label: n.Label, Text: n.Text})
+	}
+	if b := c.View.Baseline; b != nil && b.SignIn {
+		p.SignInStory = demoSignInStory(c.View, c.Investigation)
+	}
+	return p
+}
+
+// demoSignInStory is the top of a sign-in case page on a public replay
+// site. It reads the sessions and the tree from the investigation, and
+// leaves out Watchman's own unknowns and the session coverage, which the
+// public frames do not hold.
+func demoSignInStory(v CaseView, inv *Investigation) *signInStory {
+	st := &signInStory{Report: "none", Limit: report.SignInLimit, AssessmentState: "none", AssessmentLabel: "Not known yet",
+		AssessmentTone: toneNeutral, BylineIcon: "progress", BylineTone: "plain", StartedEvidence: []string{}}
+	r := v.Report
+	if r == nil {
+		st.Byline, st.Pending, st.PendingLabel = storyPending(inv)
+		if st.PendingLabel != storyPendingLabel {
+			st.BylineIcon, st.BylineTone = "gap", toneGap
+		}
+		st.Started = "Sessions that started in the case window"
+		st.Followed = fmt.Sprintf("Sessions that the investigator follows, up to %d, and what each did", report.MaxFollowedSessions)
+		return st
+	}
+	st.Report, st.BylineIcon, st.Byline = string(r.Source), sourceIcon("Investigator"), writtenBy(r.Source)
+	if r.Source != report.SourceModel {
+		st.BylineIcon, st.BylineTone, st.Byline = "gap", toneGap, "Rule-based report. This report comes from the evidence alone."
+		if v.Verification == string(cases.Verified) {
+			st.Byline = "Rule-based report. Watchman checked it against the evidence."
+		}
+	}
+	var s *InvestigationSessions
+	var t *SignInTree
+	if inv != nil {
+		s, t = inv.Sessions, inv.Tree
+	}
+	switch {
+	case s == nil:
+		st.Started = "The evidence does not show which sessions started in the case window."
+	case s.Started == 0:
+		st.Started, st.StartedEvidence = "No session started in the case window.", []string{s.EvidenceID}
+	default:
+		st.Started, st.StartedEvidence = countOf(s.Started, "session")+" started in the case window.", []string{s.EvidenceID}
+	}
+	st.Followed = countOf(0, "session") + " followed"
+	if t != nil {
+		st.Tree, st.Followed = t, t.Title
+	}
+	if s != nil {
+		st.Chosen = s.Chosen
+	}
+	st.AssessmentState, st.AssessmentLabel, st.AssessmentTone = string(r.Assessment), string(r.Assessment), toneGap
+	if a, ok := assessmentLabels[r.Assessment]; ok {
+		st.AssessmentLabel, st.AssessmentTone = a.label, a.tone
+	}
+	st.NextStep = actionLabels[r.RecommendedAction.Type]
+	return st
+}
+
+// DemoCard is one health card of the overview.
+type DemoCard struct {
+	ID    string
+	Title string
+	Icon  string
+	Tone  string
+	Pill  string
+	Value string
+	Lines []string
+}
+
+// DemoFollowed is the followed credential of the overview: its display
+// name, the operation or the app's display name, and its window.
+type DemoFollowed struct {
+	Name      string
+	Operation string
+	Window    *LiveWindow
+}
+
+// DemoOverview is the overview page of a public replay site. Tone, Icon
+// and Label sum up the page, as on Watchman.
+type DemoOverview struct {
+	Tone     string
+	Icon     string
+	Label    string
+	Status   string
+	Cards    []DemoCard
+	Cases    []IncidentSummary
+	Followed *DemoFollowed
+}
+
+var demoTones = []string{toneHealthy, toneGap, toneUnexplained, toneNeutral, toneExplained}
+
+// RenderDemoOverview writes the overview page of a public replay site.
+func RenderDemoOverview(w io.Writer, s DemoSite, o DemoOverview) error {
+	v := overviewView{Installation: s.App, Tone: o.Tone, Icon: o.Icon, Label: o.Label, Status: o.Status, Cases: o.Cases,
+		Setup: "This replay follows no credential."}
+	if !slices.Contains(demoTones, o.Tone) {
+		return fmt.Errorf("demo: overview tone %q", o.Tone)
+	}
+	for _, c := range o.Cards {
+		if !slices.Contains(demoTones, c.Tone) {
+			return fmt.Errorf("demo: card %s has the tone %q", c.ID, c.Tone)
+		}
+		v.Cards = append(v.Cards, healthCard(c))
+	}
+	if f := o.Followed; f != nil && f.Window != nil && f.Window.Baseline != nil && len(f.Window.Bars) > 0 {
+		v.Followed = &followedView{Name: f.Name, Operation: f.Operation, Window: f.Window, Chart: newMiniChart(f.Window)}
+	}
+	return renderPage(w, "overview", s.shell("overview", "Overview", crumb{Label: "Overview"}), v)
+}

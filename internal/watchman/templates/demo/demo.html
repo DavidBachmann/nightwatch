@@ -1,5 +1,6 @@
-{{define "shell-head"}}<link rel="stylesheet" href="/assets/demo.css">
-<script src="/assets/demo.js" defer></script>
+{{define "shell-head"}}<link rel="stylesheet" href="{{.Shell.Asset "demo.css"}}">
+{{if .Shell.Demo.Player}}<script src="{{.Shell.Asset "replay.js"}}"></script>
+{{end}}<script src="{{.Shell.Asset "demo.js"}}" defer></script>
 {{end}}
 
 {{define "shell-banner"}}{{template "demo-icons"}}{{with .Shell.Demo}}<div id="demo-banner" class="shell-banner demo-banner" role="region" aria-label="Demo replay" data-replay="{{.Banner.State}}">
@@ -7,19 +8,29 @@
 {{with .Links}}<ul class="banner-links">
 {{range .}}<li><a href="{{.URL}}" target="_blank" rel="noopener noreferrer">{{.Label}}{{icon "open"}}</a></li>
 {{end}}</ul>
-{{end}}{{if eq .Banner.State "playing"}}<p class="banner-state">{{icon "working"}}<span>Replaying</span></p>
+{{end}}{{if .Player}}{{template "demo-player" .}}{{else if eq .Banner.State "playing"}}<p class="banner-state">{{icon "working"}}<span>Replaying</span></p>
 {{else if eq .Banner.State "finished"}}<p class="banner-state">{{icon "check"}}<span>Replay finished</span></p>
-{{end}}<a id="demo-action" class="banner-action" href="{{.Banner.Action.URL}}">{{if eq .Banner.State "ready"}}{{demoIcon "replay"}}{{end}}<span>{{.Banner.Action.Label}}</span>{{if ne .Banner.State "ready"}}{{demoIcon "arrow"}}{{end}}</a>
-</div>
+{{end}}{{if .Player}}<a id="demo-action" class="banner-action" href="{{.Banner.Action.URL}}"><span class="action-start">{{demoIcon "replay"}}</span><span id="demo-action-text">{{.Banner.Action.Label}}</span><span class="action-go">{{demoIcon "arrow"}}</span></a>
+{{else}}<a id="demo-action" class="banner-action" href="{{.Banner.Action.URL}}">{{if eq .Banner.State "ready"}}{{demoIcon "replay"}}{{end}}<span>{{.Banner.Action.Label}}</span>{{if ne .Banner.State "ready"}}{{demoIcon "arrow"}}{{end}}</a>
+{{end}}</div>
 {{end}}{{end}}
+
+{{define "demo-player"}}<p id="replay-state" class="banner-state" hidden><span class="replay-mark replay-mark-playing">{{icon "working"}}</span><span class="replay-mark replay-mark-paused">{{icon "clock"}}</span><span class="replay-mark replay-mark-finished">{{icon "check"}}</span><span id="replay-state-text">Replaying</span><time id="replay-clock" class="data"></time></p>
+<p id="replay-quiet" class="banner-quiet" hidden>Quiet waits are shortened.</p>
+<div id="replay-controls" class="replay-controls" hidden>
+<button id="replay-pause" class="replay-button" type="button">Pause</button>
+<button id="replay-resume" class="replay-button" type="button" hidden>Resume</button>
+<button id="replay-restart" class="replay-button" type="button">Restart</button>
+</div>
+{{end}}
 
 {{define "shell-account"}}<div id="viewer" class="tb-cell tb-viewer"><span class="viewer-mark" aria-hidden="true">DV</span><span class="viewer-name">{{.Shell.Demo.Viewer}}</span></div>
 {{end}}
 
-{{define "shell-nav"}}{{$page := .Shell.Page}}{{$hint := .Shell.Demo.Hint}}{{range navGroups}}<p class="side-group">{{.Label}}</p>
+{{define "shell-nav"}}{{$page := .Shell.Page}}{{$demo := .Shell.Demo}}{{$hint := .Shell.Demo.Hint}}{{range navGroups}}<p class="side-group">{{.Label}}</p>
 <ul>
-{{range .Items}}<li><a id="nav-{{.ID}}" href="{{.Path}}"{{if eq .ID $page}} aria-current="page"{{end}}>{{icon .Icon}}<span class="side-label">{{.Label}}</span>{{if eq .ID $hint.Page}}{{template "demo-nav-hint" $hint}}{{end}}</a></li>
-{{end}}</ul>
+{{range .Items}}{{if $demo.Publishes .ID}}<li><a id="nav-{{.ID}}" href="{{.Path}}"{{if eq .ID $page}} aria-current="page"{{end}}>{{icon .Icon}}<span class="side-label">{{.Label}}</span>{{if eq .ID $hint.Page}}{{template "demo-nav-hint" $hint}}{{end}}</a></li>
+{{end}}{{end}}</ul>
 {{end}}<ul class="side-demo">
 <li><a id="nav-about" href="/about"{{if eq $page "about"}} aria-current="page"{{end}}>{{demoIcon "info"}}<span class="side-label">About this demo</span>{{if eq $hint.Page "about"}}{{template "demo-nav-hint" $hint}}{{end}}</a></li>
 </ul>
@@ -37,7 +48,7 @@
 <div id="activity-body" class="activity-body">
 {{if .Activity}}<ol class="activity-list">
 {{range .Activity}}{{template "demo-activity-item" .}}{{end}}</ol>
-{{else}}<p class="activity-empty">Nothing has happened in this replay yet.</p>
+{{end}}{{if or .Player (not .Activity)}}<p id="activity-empty" class="activity-empty"{{if .Activity}} hidden{{end}}>Nothing has happened in this replay yet.</p>
 {{end}}</div>
 </aside>
 {{end}}{{end}}

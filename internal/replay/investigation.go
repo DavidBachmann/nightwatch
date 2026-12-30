@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/DavidBachmann/nightwatch/internal/report"
 	"github.com/DavidBachmann/nightwatch/internal/watchman"
 )
 
@@ -56,6 +57,8 @@ func (c *conv) investigation(f string, v *watchman.Investigation) *Investigation
 		o.Topics = append(o.Topics, ot)
 	}
 	o.Pattern = c.pattern(f+".pattern", v.Pattern)
+	o.Sessions = c.sessions(f+".sessions", v.Sessions, o.Batches)
+	o.Tree = c.tree(f+".tree", v.Tree)
 	if pg := v.Page; pg != nil {
 		o.Page = &InvestigationPage{State: c.oneOf(f+".page.state", pg.State, pageStates), Tone: c.oneOf(f+".page.tone", pg.Tone, tones),
 			At: c.atPtr(f+".page.at", pg.At)}
@@ -168,6 +171,9 @@ func (c *conv) handoff(f string, h *watchman.InvestigationHandoff) *Handoff {
 	if h.Differs != "" {
 		o.Differs = differsText
 	}
+	if h.Limit != "" {
+		o.Limit = report.SignInLimit
+	}
 	return o
 }
 
@@ -183,7 +189,8 @@ func (c *conv) containment(f string, v *watchman.ContainmentView) *Containment {
 		return nil
 	}
 	o := &Containment{State: c.oneOf(f+".state", v.State, containStates), Action: c.oneOf(f+".action", v.Action, actionKinds),
-		Title: c.fixed(f+".title", v.Title, containTitles), Application: c.s.Names.App,
+		Title: c.fixed(f+".title", v.Title, containTitles), SessionRef: c.sessionRef(f+".session_ref", v.SessionRef, true),
+		AccountRef: c.accountRef(f+".account_ref", v.AccountRef), Operation: c.operation(v.Operation), Application: c.s.Names.App,
 		Affects: c.fixed(f+".affects", v.Affects, containAffects), OthersLabel: c.fixed(f+".others_label", v.OthersLabel, othersLabels),
 		OtherKeys: c.fixed(f+".other_keys", v.OtherKeys, otherKeys), ApproveText: c.fixed(f+".approve_text", v.ApproveText, approveTexts),
 		Note: c.fixed(f+".note", v.Note, containNotes), ProposedBy: c.oneOf(f+".proposed_by", v.ProposedBy, proposers),

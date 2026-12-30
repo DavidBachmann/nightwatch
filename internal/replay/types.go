@@ -207,6 +207,8 @@ type Investigation struct {
 	Topics      []Topic            `json:"topics"`
 	Findings    bool               `json:"findings"`
 	Pattern     *Pattern           `json:"pattern,omitempty"`
+	Sessions    *Sessions          `json:"sessions,omitempty"`
+	Tree        *Tree              `json:"tree,omitempty"`
 	Notes       []Note             `json:"notes"`
 	Page        *InvestigationPage `json:"page"`
 	Handoff     *Handoff           `json:"handoff"`
@@ -331,6 +333,7 @@ type Handoff struct {
 	Tone            string       `json:"tone"`
 	Counts          []Count      `json:"counts"`
 	Sentence        string       `json:"sentence,omitempty"`
+	Limit           string       `json:"limit,omitempty"`
 	Action          string       `json:"action,omitempty"`
 	ActionLabel     string       `json:"action_label,omitempty"`
 	Checked         string       `json:"checked"`
@@ -358,13 +361,102 @@ type Hypothesis struct {
 	Evidence    []string `json:"evidence"`
 }
 
+// Sessions is the choice of a sign-in investigation: every session that
+// started in the case window, in start order, and the follow-up calls by
+// model turn. Its texts come from the templates, with the counts.
+type Sessions struct {
+	EvidenceID   string     `json:"evidence_id"`
+	At           time.Time  `json:"at"`
+	Started      int        `json:"started"`
+	StartedText  string     `json:"started_text"`
+	LimitText    string     `json:"limit_text"`
+	Marks        []Mark     `json:"marks"`
+	Steps        []FollowUp `json:"steps"`
+	Unlisted     int        `json:"unlisted"`
+	UnlistedText string     `json:"unlisted_text,omitempty"`
+	Chosen       string     `json:"chosen,omitempty"`
+	By           string     `json:"by,omitempty"`
+	Via          string     `json:"via,omitempty"`
+}
+
+// Mark is one session that started in the case window. SessionRef and
+// AccountRef are the demo app's synthetic references.
+type Mark struct {
+	Position   int    `json:"position"`
+	SessionRef string `json:"session_ref"`
+	AccountRef string `json:"account_ref"`
+	Earlier    int    `json:"earlier_sessions"`
+	Followed   bool   `json:"followed"`
+	New        bool   `json:"new"`
+	Label      string `json:"label"`
+}
+
+// FollowUp is the follow-up calls of one model turn.
+type FollowUp struct {
+	Turn     int       `json:"turn,omitempty"`
+	At       time.Time `json:"at"`
+	Heading  string    `json:"heading"`
+	Branches []Branch  `json:"branches"`
+}
+
+// Branch is one follow-up call: the session that it followed and what the
+// session did. Text names only allowlisted operations.
+type Branch struct {
+	Position   int    `json:"position"`
+	SessionRef string `json:"session_ref"`
+	Account    string `json:"account"`
+	Earlier    string `json:"earlier"`
+	Text       string `json:"text"`
+	New        bool   `json:"new"`
+	Chosen     bool   `json:"chosen"`
+	Result     string `json:"result"`
+	EvidenceID string `json:"evidence_id,omitempty"`
+}
+
+// Tree is what a shown sign-in report found: the followed sessions, with
+// the session to review first.
+type Tree struct {
+	Title    string       `json:"title"`
+	Branches []TreeBranch `json:"branches"`
+}
+
+// TreeBranch is one followed session. Did lists the operations that were
+// not new for its account, and New those that were.
+type TreeBranch struct {
+	SessionRef string         `json:"session_ref"`
+	Account    string         `json:"account"`
+	Earlier    string         `json:"earlier"`
+	Position   int            `json:"position,omitempty"`
+	Review     bool           `json:"review"`
+	Did        []string       `json:"did"`
+	New        []NewOperation `json:"new"`
+	Evidence   []string       `json:"evidence"`
+}
+
+// NewOperation is an operation that was new for an account, with its
+// beats: first observed, what the app returned and Watchman's check.
+type NewOperation struct {
+	Operation string `json:"operation"`
+	Beats     []Beat `json:"beats"`
+}
+
+// Beat is one beat of a new operation.
+type Beat struct {
+	Kind string `json:"kind"`
+	Text string `json:"text"`
+}
+
 // Containment is the containment card of a case. The replay is read-only,
-// so CanApprove and CanCancel are always false.
+// so CanApprove and CanCancel are always false. SessionRef and AccountRef
+// are the demo app's synthetic references, and Operation is allowlisted.
 type Containment struct {
 	State        string            `json:"state"`
 	Action       string            `json:"action"`
 	ActionText   string            `json:"action_text"`
 	Title        string            `json:"title"`
+	SessionRef   string            `json:"session_ref,omitempty"`
+	AccountRef   string            `json:"account_ref,omitempty"`
+	Operation    string            `json:"operation,omitempty"`
 	Application  string            `json:"application"`
 	Affects      string            `json:"affects"`
 	OthersLabel  string            `json:"others_label"`
@@ -518,6 +610,7 @@ type Case struct {
 	StatusLabel      string          `json:"status_label"`
 	Severity         string          `json:"severity"`
 	Signal           string          `json:"signal"`
+	Operation        string          `json:"operation,omitempty"`
 	Credential       string          `json:"credential"`
 	Application      string          `json:"application"`
 	FirstSeen        time.Time       `json:"first_seen"`

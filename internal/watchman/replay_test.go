@@ -45,7 +45,7 @@ func readTree(t *testing.T, dir string) map[string][]byte {
 func TestPublishedReplayOfARealRunHoldsNoPrivateValue(t *testing.T) {
 	dir, planted, private := watchman.CaptureRunForReplay(t)
 	out := filepath.Join(t.TempDir(), "public")
-	pm, idx, err := replay.Publish(dir, out, replay.Names{App: "Booking API", Vendor: "Northwind Data"})
+	pm, idx, err := replay.Publish(dir, out, replay.Names{App: "Booking API", Vendor: "Northwind Data"}, replay.Routes{})
 	if err != nil {
 		t.Fatal(err)
 	}

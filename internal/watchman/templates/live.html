@@ -45,7 +45,7 @@
 <div class="live-foot"><span>Times are UTC.</span><span id="feed"></span><span id="baseline"></span><span id="now"></span></div>
 </div>
 </section>
-<script src="/live.js"></script>
+<script src="{{.Shell.Asset "live.js"}}"></script>
 {{template "bottom" .}}{{end}}
 
 {{define "live-step"}}<li id="step-{{.}}" class="step" data-state="pending" data-tone="plain" data-wait="false">

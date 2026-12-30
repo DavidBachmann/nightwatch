@@ -58,16 +58,16 @@ const (
 // application, amber for something worth following and red only for a
 // real problem. An entry without a tone is plain text.
 const (
-	activityRoutine = "routine"
-	activityFollow  = "follow"
-	activityProblem = "problem"
+	ActivityRoutine = "routine"
+	ActivityFollow  = "follow"
+	ActivityProblem = "problem"
 )
 
 // The kinds of an investigator entry. A required check and a follow-up
 // that the model chose get different labels.
 const (
-	activityRequired = "required"
-	activityChosen   = "chosen"
+	ActivityRequired = "required"
+	ActivityChosen   = "chosen"
 )
 
 // demoShell is what the public demo adds to the shell. It is nil on a
@@ -78,43 +78,56 @@ type demoShell struct {
 	App    string
 	Banner demoBanner
 	// Links open other sites in a new tab, such as the repository.
-	Links []demoLink
+	Links []DemoLink
 	// Run labels the run that Activity follows, such as "Replay - NW-51",
 	// so an entry of one case never looks like part of another.
 	Run      string
-	Activity []activityItem
+	Activity []DemoEntry
 	Hint     navHint
+	// Pages are the IDs of the sidebar's pages that the site publishes.
+	// Nil means every page, as on the demo of a live Watchman.
+	Pages []string
+	// Assets maps the name of each static file to its public path, such
+	// as a path with a hash. A missing name keeps the operator's path.
+	Assets map[string]string
+	// Player adds the replay's controls to the banner and loads the
+	// player script. The banner then starts ready, and the script moves
+	// it on.
+	Player bool
 }
+
+// Publishes reports whether the site has the sidebar page id.
+func (d *demoShell) Publishes(id string) bool { return d.Pages == nil || slices.Contains(d.Pages, id) }
 
 // demoBanner is the state of the replay and the one action that fits it.
 // Captured is the day the replayed run happened.
 type demoBanner struct {
 	State    string
 	Captured time.Time
-	Action   demoLink
+	Action   DemoLink
 }
 
-// demoLink is a link with its label. URL is an https address or the path
+// DemoLink is a link with its label. URL is an https address or the path
 // of a public page.
-type demoLink struct {
+type DemoLink struct {
 	Label string `json:"label"`
 	URL   string `json:"url"`
 }
 
 // External reports whether the link leaves the demo, so it opens in a new
 // tab.
-func (l demoLink) External() bool { return strings.HasPrefix(l.URL, "https:") }
+func (l DemoLink) External() bool { return strings.HasPrefix(l.URL, "https:") }
 
-// activityItem is one entry of the Activity column: a time, a source, one
+// DemoEntry is one entry of the Activity column: a time, a source, one
 // or two sentences and optional links. Kind is set only for the
 // investigator.
-type activityItem struct {
+type DemoEntry struct {
 	At     time.Time
 	Source string
 	Kind   string
 	Tone   string
 	Text   string
-	Links  []demoLink
+	Links  []DemoLink
 }
 
 // navHint points the visitor to a page of the sidebar, such as Cases with
@@ -134,7 +147,7 @@ type textRun struct {
 var caseIDText = regexp.MustCompile(`NW-[1-9][0-9]{0,17}`)
 
 // Runs splits the entry's text at the case IDs in it.
-func (a activityItem) Runs() []textRun {
+func (a DemoEntry) Runs() []textRun {
 	var out []textRun
 	at := 0
 	for _, m := range caseIDText.FindAllStringIndex(a.Text, -1) {
@@ -154,7 +167,7 @@ func (a activityItem) Runs() []textRun {
 func (d *demoShell) Viewer() string { return demoViewer }
 
 // Latest is the newest Activity entry, for the narrow strip.
-func (d *demoShell) Latest() *activityItem {
+func (d *demoShell) Latest() *DemoEntry {
 	if len(d.Activity) == 0 {
 		return nil
 	}
@@ -191,8 +204,18 @@ func (d *demoShell) check() error {
 		}
 	}
 	if h := d.Hint; h.Page != "" || h.Label != "" {
-		if !slices.Contains(demoPages(), h.Page) || strings.TrimSpace(h.Label) == "" {
+		if !slices.Contains(demoPages(), h.Page) || strings.TrimSpace(h.Label) == "" || !d.Publishes(h.Page) {
 			return fmt.Errorf("demo: navigation hint %q for page %q", h.Label, h.Page)
+		}
+	}
+	for _, id := range d.Pages {
+		if !slices.Contains(demoPages(), id) {
+			return fmt.Errorf("demo: unknown page %q", id)
+		}
+	}
+	for name, p := range d.Assets {
+		if _, ok := operatorAssets[name]; !ok || !assetPath.MatchString(p) || strings.Contains(p, "..") {
+			return fmt.Errorf("demo: asset %q at %q", name, p)
 		}
 	}
 	sources := []string{d.App, "Watchman", "Sprites", "Investigator", "Evidence", "Notifier", "Demo"}
@@ -202,9 +225,9 @@ func (d *demoShell) check() error {
 			return fmt.Errorf("demo: activity entry %d has no time or text", i+1)
 		case !slices.Contains(sources, a.Source):
 			return fmt.Errorf("demo: activity entry %d has the unknown source %q", i+1, a.Source)
-		case a.Kind != "" && (a.Source != "Investigator" || (a.Kind != activityRequired && a.Kind != activityChosen)):
+		case a.Kind != "" && (a.Source != "Investigator" || (a.Kind != ActivityRequired && a.Kind != ActivityChosen)):
 			return fmt.Errorf("demo: activity entry %d has the kind %q", i+1, a.Kind)
-		case a.Tone != "" && a.Tone != activityRoutine && a.Tone != activityFollow && a.Tone != activityProblem:
+		case a.Tone != "" && a.Tone != ActivityRoutine && a.Tone != ActivityFollow && a.Tone != ActivityProblem:
 			return fmt.Errorf("demo: activity entry %d has the tone %q", i+1, a.Tone)
 		}
 		for _, l := range a.Links {
@@ -234,7 +257,7 @@ var publicPage = regexp.MustCompile(`^/(live|cases|cases/NW-[1-9][0-9]{0,17}|pro
 
 // checkLink refuses a link without a label, and a URL that is neither an
 // https address nor the path of a public page.
-func checkLink(l demoLink) error {
+func checkLink(l DemoLink) error {
 	if strings.TrimSpace(l.Label) == "" {
 		return fmt.Errorf("the link to %q has no label", l.URL)
 	}
@@ -282,7 +305,7 @@ type aboutBlock struct {
 	Text       string     `json:"text,omitempty"`
 	Summary    string     `json:"summary,omitempty"`
 	Paragraphs []string   `json:"paragraphs,omitempty"`
-	Links      []demoLink `json:"links,omitempty"`
+	Links      []DemoLink `json:"links,omitempty"`
 }
 
 // inline is one run of text on the About page. A run with Href is a link.
@@ -306,7 +329,7 @@ type aboutView struct {
 	Text       []inline
 	Summary    []inline
 	Paragraphs [][]inline
-	Links      []demoLink
+	Links      []DemoLink
 }
 
 // aboutPageOf reads the content of the About page. It refuses an unknown
@@ -412,7 +435,7 @@ func parseInline(s string) ([]inline, error) {
 			return nil, err
 		}
 		flush()
-		out = append(out, inline{Text: label, Bold: bold, Href: raw, External: demoLink{URL: raw}.External()})
+		out = append(out, inline{Text: label, Bold: bold, Href: raw, External: DemoLink{URL: raw}.External()})
 		i += mid + 2 + end + 1
 	}
 	if bold {

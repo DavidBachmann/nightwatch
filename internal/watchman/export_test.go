@@ -84,3 +84,99 @@ func CaptureRunForReplay(t *testing.T) (dir string, planted, private []string) {
 		recordsRoute, demoRecordsOp, cred.CredentialRef, cred.IntegrationRef}
 	return dir, planted, private
 }
+
+// The routes of the sign-in run, as Watchman names its operations.
+const (
+	SignInLoginOp   = signInOp
+	SignInAccountOp = "GET " + accountRoute
+	SignInExportOp  = "GET " + customersExport
+	VendorRecordsOp = demoRecordsOp
+)
+
+// CaptureSignInRunForReplay captures a real sign-in case of Watchman into
+// a new directory: ordinary sign-ins, a surge of failed ones, the
+// investigator listing the sessions of the case window, then following
+// three of them, and its report, which names the session that exported
+// 847 records through an operation new for its account. An operator
+// acknowledges and resolves the case. planted and private are as for
+// CaptureRunForReplay; private also holds every route of the app.
+func CaptureSignInRunForReplay(t *testing.T) (dir string, planted, private []string) {
+	t.Helper()
+	const (
+		liveName    = "Zq sign-in key zq"
+		invSprite   = "zq-signin-investigator-zq"
+		notifSprite = "zq-signin-notifier-zq"
+		destination = "zq-signin-destination-zq"
+		model       = "zqmodel/zq-signin-model-zq"
+		actor       = "kim.zq@ops.example"
+		reason      = "zq sign-in reason of the operator zq"
+	)
+	s := newSignInHarnessWith(t, func(c *config.Config) {
+		c.Live.DisplayName = liveName
+		c.Investigator.Sprite, c.Notifier.Sprite = invSprite, notifSprite
+		c.Notifier.Destination = destination
+	})
+	h := s.harness
+	s.evaluateAt(atMinute(0).Add(30 * time.Second))
+	s.ordinary(0, 70)
+	s.burst(atMinute(70), time.Minute, 2844, 3)
+	s.load(s.keyReads(atMinute(70)))
+	s.evaluateAt(atMinute(70))
+	dir = filepath.Join(t.TempDir(), "capture")
+	r := startCaptureOf(t, s.w, ctx, dir)
+	r.step()
+
+	s.evaluateThrough(atMinute(72))
+	incs := s.baselineCases()
+	if len(incs) != 1 {
+		t.Fatalf("cases = %+v, want the sign-in case", incs)
+	}
+	id := incs[0].ID
+	r.step()
+	if _, _, err := s.w.acknowledge(ctx, id, actor); err != nil {
+		t.Fatal(err)
+	}
+	r.step()
+
+	rows := signInRows()
+	start := h.clock.Now()
+	for i := range rows {
+		rows[i].CollectedAt = start.Add(time.Duration(2+i) * time.Second)
+	}
+	result := signInAnswer(investigator.StatusReported, signInModelReport(t))
+	result["response_model"] = model
+	result["usage"].(map[string]any)["model"] = model
+	respond := answer(result)
+	h.investigator.setRespond(func(n int, job investigator.Job, w http.ResponseWriter, req *http.Request) {
+		h.evidence.setRows(rows[:2])
+		h.clock.Set(start.Add(5 * time.Second))
+		r.step()
+		h.clock.Set(start.Add(8 * time.Second))
+		r.step()
+		h.evidence.setRows(rows)
+		h.clock.Set(start.Add(11 * time.Second))
+		r.step()
+		h.clock.Set(start.Add(14 * time.Second))
+		r.step()
+		respond(n, job, w, req)
+	})
+	h.dispatch()
+	r.step()
+	h.w.deliverDue(ctx)
+	h.clock.Advance(3 * time.Second)
+	r.step()
+	h.clock.Advance(20 * time.Second)
+	r.step()
+	if _, err := s.w.resolve(ctx, id, actor, reason); err != nil {
+		t.Fatal(err)
+	}
+	for r.step() {
+	}
+	r.wait(t)
+	r.requireCaptureClean(t, dir)
+	planted = []string{liveName, invSprite, destination, model, actor, reason}
+	private = []string{notifSprite, operatorToken, feedPassword, spritesToken, evidenceToken, auditToken, demoApp, vendorCred,
+		recordsRoute, demoRecordsOp, signInRoute, accountRoute, customersExport, revokedCred, "anthropic/claude-opus-5.5", "fly-iad",
+		"signin-16", "request_ref", "region_ref"}
+	return dir, planted, private
+}

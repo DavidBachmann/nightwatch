@@ -236,10 +236,18 @@ func watchMatchesText(v WatchCaseView) string {
 }
 
 // baselineBreakText says what broke the baseline, such as "volume_surge of
-// credential cred_vendor on GET /v1/records, feed nw-demo".
+// credential cred_vendor on GET /v1/records, feed nw-demo". A public
+// replay leaves out an operation or a feed that it does not publish.
 func baselineBreakText(b *BaselineCaseView) string {
+	where := ""
+	if b.Operation != "" {
+		where = " on " + b.Operation
+	}
+	if b.Feed != "" {
+		where += ", feed " + b.Feed
+	}
 	if b.SignIn {
-		return fmt.Sprintf("failed sign-ins on %s, feed %s", b.Operation, b.Feed)
+		return "failed sign-ins" + where
 	}
 	who := "any credential"
 	switch {
@@ -248,7 +256,7 @@ func baselineBreakText(b *BaselineCaseView) string {
 	case b.NoCredential:
 		who = "completions without a credential"
 	}
-	return fmt.Sprintf("%s of %s on %s, feed %s", b.Kind, who, b.Operation, b.Feed)
+	return fmt.Sprintf("%s of %s%s", b.Kind, who, where)
 }
 
 // baselineCaseLabel heads the case of the latest window.
