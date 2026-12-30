@@ -776,6 +776,12 @@ func (r *reader) observe(app, env map[string]any, sh shape) (Observation, dispos
 		if v, f = get(app, ref.field, ref.path, false); f != nil {
 			return o, keep, f
 		}
+		// Many apps write an empty string for an unset field, such as the
+		// credential of a sign-in attempt. It means no value, as an absent
+		// field does. Refused, it hid every sign-in from the sign-in rule.
+		if s, isString := v.(string); isString && s == "" {
+			continue
+		}
 		if v != nil {
 			if *ref.dst, ok = parseRef(v); !ok {
 				return o, keep, invalid(ref.field, ref.path)

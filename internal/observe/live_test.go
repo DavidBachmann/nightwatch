@@ -85,6 +85,43 @@ func TestLineDecoderKeysWithoutConfirmedIDs(t *testing.T) {
 	}
 }
 
+// The demo app writes "credential_ref": "" on a sign-in attempt. The reader
+// refused those lines as an invalid field, so the sign-in rule never saw an
+// attempt. An empty ref is no value, as an absent field is; a malformed one
+// is still refused.
+func TestLineDecoderTakesAnEmptyRefAsNoValue(t *testing.T) {
+	m, err := ParseMapping([]byte(`{"version": 1, "source": "demo", "completed": {"field": "msg", "equals": "request.completed"},
+		"fields": {"time": "time", "request_id": "request_ref", "method": "method", "route_template": "route", "status": "status",
+		"credential_ref": "credential_ref"}, "time_unit": "rfc3339", "trusted_fields": ["credential_ref"], "allowed_routes": [],
+		"request_ids_unique": false}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := NewLineDecoder(m, Binding{FlyApp: kitApp, Environment: "production", Routes: []string{"/auth/login"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	line := func(credential any) []byte {
+		app := row{"time": "2026-12-30T10:35:12.942184861Z", "level": "INFO", "msg": "request.completed", "method": "POST",
+			"route": "/auth/login", "status": 401, "outcome": "denied", "credential_ref": credential, "region_ref": "fly-iad",
+			"request_ref": "83790f46-ef04-4c60-b5f9-b528b80d62dd", "records": 0, "duration_ms": 0}
+		env := kitEnvelope(row{"time": int64(0)})
+		env["timestamp"] = "2026-12-30T10:35:13.000Z"
+		env["message"] = string(mustJSON(app))
+		return mustJSON(env)
+	}
+	o, v := d.Decode(line(""))
+	if v.Kind != VerdictAccepted || o.CredentialRef != "" || o.Operation != "POST /auth/login" {
+		t.Errorf("empty credential: verdict %+v, credential %q, operation %q; want an accepted sign-in with no credential", v, o.CredentialRef, o.Operation)
+	}
+	if _, v := d.Decode(line("bad ref!")); v.Kind != VerdictRejected || v.Reason != ReasonInvalidField || v.Field != "credential_ref" {
+		t.Errorf("malformed credential: verdict %+v, want rejected as an invalid credential_ref", v)
+	}
+	if _, v := d.Decode(line(false)); v.Kind != VerdictRejected || v.Field != "credential_ref" {
+		t.Errorf("credential false: verdict %+v, want rejected", v)
+	}
+}
+
 func TestLineDecoderVerdicts(t *testing.T) {
 	m := kitMapping(t, "fly")
 	d := liveDecoder(t, m)
