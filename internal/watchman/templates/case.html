@@ -45,7 +45,7 @@
 {{end}}
 <section id="counts" class="counts" aria-label="Counts">
 <dl id="count-grid" class="count-grid">
-{{range .Counts}}<div id="{{.ID}}" class="count tone-{{.Tone}}"><dt>{{.Label}}</dt><dd class="data">{{.Value}}</dd></div>
+{{range .Counts}}<div id="{{.ID}}" class="count tone-{{.Tone}}"><dt>{{.Label}}</dt><dd class="{{countFace .Value}}">{{.Value}}</dd></div>
 {{end}}</dl>
 <p id="count-source" class="count-source">{{with $lead.Source}}{{.}} {{end}}{{with $lead.EvidenceID}}<a class="ref" href="#{{.}}">{{.}}</a> {{end}}{{with $lead.Note}}<span class="count-note">{{icon "gap"}}{{.}}</span>{{end}}</p>
 </section>

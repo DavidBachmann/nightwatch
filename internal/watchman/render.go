@@ -67,6 +67,7 @@ var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"pillIcon":       pillIcon,
 	"next":           func(i int) int { return i + 1 },
 	"count":          templateCount,
+	"countFace":      countFace,
 	"watchmanWords":  func() string { return watchmanWords },
 	"liveContainment": func(token string) containmentCardData {
 		return containmentCardData{FormToken: token, Return: "live"}
@@ -87,6 +88,17 @@ func templateCount(n any) (string, error) {
 		return cases.Thousands(n), nil
 	}
 	return "", fmt.Errorf("count: %T is not an int", n)
+}
+
+// countFace is the class of a value in a count tile. A value with a letter
+// and no digit, such as a coverage word, is a word. In the face of a number
+// it looked like a broken number. case.js applies the same rule.
+func countFace(v string) string {
+	letter := strings.ContainsFunc(v, func(r rune) bool { return r < utf8.RuneSelf && unicode.IsLetter(r) })
+	if letter && !strings.ContainsFunc(v, unicode.IsDigit) {
+		return "word"
+	}
+	return "data"
 }
 
 func stamp(t time.Time) string {

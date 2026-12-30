@@ -89,17 +89,24 @@
   function countNode(c) {
     var n = make("div");
     n.id = c.id;
-    var dt = make("dt"), dd = make("dd", "data");
+    var dt = make("dt"), dd = make("dd");
     n.appendChild(dt);
     n.appendChild(dd);
     updateCount(n, c);
     return n;
   }
+  // countFace is the rule of countFace in render.go: a value with a letter
+  // and no digit is a word, not a number.
+  function countFace(v) {
+    return /[A-Za-z]/.test(v) && !/[0-9]/.test(v) ? "word" : "data";
+  }
   function updateCount(n, c) {
     var cls = "count tone-" + c.tone;
     if (n.className !== cls) n.className = cls;
     setText(n.querySelector("dt"), c.label);
-    setText(n.querySelector("dd"), c.value);
+    var dd = n.querySelector("dd"), face = countFace(c.value);
+    if (dd.className !== face) dd.className = face;
+    setText(dd, c.value);
   }
 
   function drawCountSource(v) {

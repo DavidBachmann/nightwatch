@@ -211,3 +211,25 @@ func TestLiveStylesheetKeepsTheFindingsBesideTheHandoff(t *testing.T) {
 		t.Errorf("selectors = %q", got)
 	}
 }
+
+// The line under a row title stays on one line. Beside the Activity column
+// it once ran out of its cell and under the state of the case. The case
+// list scrolls sideways instead of squeezing its columns.
+func TestRowLinesStayInTheirCells(t *testing.T) {
+	want := map[string][]string{
+		".row-sub":               {"white-space: nowrap", "overflow: hidden", "text-overflow: ellipsis"},
+		".table-scroll":          {"overflow-x: auto"},
+		".table-scroll > .cases": {"min-width:"},
+	}
+	for _, r := range cssRules(string(stylesheet)) {
+		for _, decl := range want[r.selector] {
+			if !strings.Contains(r.body, decl) {
+				t.Errorf("nightwatch.css:%d: %s lacks %q", r.line, r.selector, decl)
+			}
+		}
+		delete(want, r.selector)
+	}
+	for sel := range want {
+		t.Errorf("nightwatch.css has no rule %s", sel)
+	}
+}

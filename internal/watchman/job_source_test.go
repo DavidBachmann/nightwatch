@@ -136,7 +136,7 @@ func TestNoJobSourcePagesAtDetection(t *testing.T) {
 	for _, want := range []string{
 		`<div id="count-requests" class="count tone-plain"><dt>successful reads in one minute</dt><dd class="data">859</dd>`,
 		`<div id="count-usual" class="count tone-plain"><dt>usual for one minute</dt><dd class="data">12</dd>`,
-		`<div id="count-approval" class="count tone-gap"><dt>approval</dt><dd class="data">unknown</dd>`,
+		`<div id="count-approval" class="count tone-gap"><dt>approval</dt><dd class="word">unknown</dd>`,
 		"Watchman&#39;s own count of the case window. " + report.ApprovalUnknown,
 		". " + report.ApprovalUnknown + "</p>",
 	} {

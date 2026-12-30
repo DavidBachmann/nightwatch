@@ -9,7 +9,7 @@
 
 <section id="coverage-counts" class="counts" aria-label="Summary">
 <dl class="count-grid coverage-grid">
-{{range .Counts}}<div id="{{.ID}}" class="count tone-{{.Tone}}"><dt>{{.Label}}</dt><dd class="data">{{.Value}}</dd></div>
+{{range .Counts}}<div id="{{.ID}}" class="count tone-{{.Tone}}"><dt>{{.Label}}</dt><dd class="{{countFace .Value}}">{{.Value}}</dd></div>
 {{end}}</dl>
 </section>
 

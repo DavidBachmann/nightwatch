@@ -348,7 +348,7 @@ pre {
 .count { display: flex; flex-direction: column-reverse; justify-content: flex-end; padding: var(--space-5) var(--space-6); border-left: 1px solid var(--rule); }
 .count:first-child { border-left: 0; }
 .count dd { margin: 0; height: 44px; font-size: var(--type-5xl); line-height: 44px; font-weight: 500; letter-spacing: -0.02em; white-space: nowrap; }
-#count-coverage dd { font-size: var(--type-3xl); letter-spacing: 0; }
+.count-grid .count dd.word { font-family: var(--font-sans); font-size: var(--type-3xl); letter-spacing: -0.01em; text-transform: capitalize; }
 .count dt { display: flex; align-items: center; gap: var(--space-2); margin-top: var(--space-2); font-size: var(--type-md); color: var(--text-muted); }
 .tone-unexplained dd { color: var(--unexplained-text); }
 .tone-explained dd { color: var(--explained-text); }
@@ -444,6 +444,10 @@ thead th {
 }
 .num { text-align: right; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--rule); }
+/* A narrow page area scrolls the case list sideways. Squeezed, the title
+   shrank to a few words and the line under it ran into the state. */
+.table-scroll { overflow-x: auto; }
+.table-scroll > .cases { min-width: 920px; }
 .grid-table thead th { background: var(--surface-side); }
 .grid-table tbody tr:last-child > * { border-bottom: 0; }
 tr:target { background: var(--link-tint); }
@@ -460,7 +464,7 @@ tr:target { background: var(--link-tint); }
 .row-icon.tone-explained { color: var(--explained); }
 .row-text { min-width: 0; }
 .row-title { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.row-sub { margin: var(--space-half) 0 0; font-size: var(--type-md); color: var(--text-muted); white-space: nowrap; }
+.row-sub { margin: var(--space-half) 0 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--type-md); color: var(--text-muted); white-space: nowrap; }
 .list tbody tr:hover { background: var(--surface-side); }
 
 table.kv { font-size: var(--type-xs); line-height: var(--leading-body); }
@@ -593,7 +597,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 @container page (max-width: 900px) {
   .count { padding: var(--space-4) var(--space-5); }
   .count dd { font-size: var(--type-4xl); }
-  #count-coverage dd { font-size: var(--type-2xl); }
+  .count-grid .count dd.word { font-size: var(--type-2xl); }
   .facts { grid-template-columns: 160px minmax(0, 1fr); }
 }
 
@@ -706,7 +710,6 @@ body.page-live { height: 100vh; overflow: hidden; }
 .coverage-table { min-width: 1040px; }
 .coverage-table td { white-space: nowrap; }
 .coverage-table .lead-cell { width: 26%; }
-.coverage-table .row-sub { overflow: hidden; text-overflow: ellipsis; }
 .coverage-table .sub-line { display: block; margin-top: var(--space-half); font-size: var(--type-sm); color: var(--text-muted); }
 .coverage-table .row-icon.tone-healthy { color: var(--healthy); }
 .coverage-table .row-icon.tone-gap { color: var(--gap); }
@@ -855,7 +858,6 @@ body.page-live { height: 100vh; overflow: hidden; }
 .section-head a { font-size: var(--type-md); }
 .overview-cases th:nth-child(n+4), .overview-cases td:nth-child(n+4) { display: none; }
 .overview-cases .lead-cell { width: 52%; }
-.overview-cases .row-sub { overflow: hidden; text-overflow: ellipsis; }
 .calm { display: flex; align-items: center; gap: var(--space-3); margin: 0; padding: var(--space-5) 0; border-top: 1px solid var(--rule-strong); border-bottom: 1px solid var(--rule); color: var(--text-muted); }
 .calm .icon { width: 18px; height: 18px; }
 
