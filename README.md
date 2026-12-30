@@ -126,4 +126,4 @@ Watchman compares each paired app with its own history after every window. A new
 
 The [Protection page](docs/deploy.md#protection) shows what each check does for your app, what it needs and where Nightwatch cannot see. Next for Hack-mas: the first live run of containment. The [roadmap](ROADMAP.md) also covers access after file uploads, the scraping check and sensitive data in logs.
 
-Read more in the [architecture](docs/design.md), the [threat model](docs/threat-model.md), the [security policy](SECURITY.md) and the [contributing guide](CONTRIBUTING.md). Nightwatch is licensed under [Apache 2.0](LICENSE).
+Read more in the [architecture](docs/design.md), the [threat model](docs/threat-model.md), the [public replay guide](docs/public-replay.md), the [security policy](SECURITY.md) and the [contributing guide](CONTRIBUTING.md). Nightwatch is licensed under [Apache 2.0](LICENSE).

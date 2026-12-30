@@ -29,6 +29,8 @@ jobs:
   advisory          post the fictional provider advisory to the evidence service
   capture           save what the operator pages show during one case, for a replay (private)
   publish           convert a capture into public frames for a read-only replay, to review before publishing
+  serve             serve a public replay site from its manifest, on the public Sprite
+  verify-site       check from outside that a public replay site serves exactly its manifest
 `
 
 const captureUsage = `usage: nightwatch demo capture -out DIR [-case NW-12] [flags]
@@ -119,6 +121,10 @@ func runDemo(args []string, stdout, stderr io.Writer) error {
 		return runDemoCapture(args[1:], stdout, stderr)
 	case "publish":
 		return runDemoPublish(args[1:], stdout, stderr)
+	case "serve":
+		return runDemoServe(args[1:], stdout, stderr)
+	case "verify-site":
+		return runDemoVerifySite(args[1:], stdout, stderr)
 	default:
 		fmt.Fprint(stderr, demoUsage)
 		return fmt.Errorf("demo: unknown job %q", args[0])

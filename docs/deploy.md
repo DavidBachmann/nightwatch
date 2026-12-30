@@ -708,6 +708,10 @@ Then add a `tracing` section to `deploy/watchman.json` and run `nightwatch setup
 
 Spans hold case IDs, job IDs, model and tool names, token counts, statuses and times. They never hold prompts, model output, tool arguments, tool results or evidence values. Watchman follows no redirect from the collector, so the key reaches only the endpoint you name. A slow or failing collector never delays a page: Watchman drops spans when its queue is full, and logs one warning for each failed export. The investigator records only the end of each step, so a span can be longer than its step; `nightwatch.span.timing` says `upper_bound`.
 
+## Publish a public replay
+
+A public replay is a static copy of the pages that replays a real run, on a Sprite of its own with a public URL. That Sprite holds no secret and reaches nothing. `nightwatch demo serve` serves the site from memory, and `nightwatch demo verify-site` checks the public copy from outside. The [public replay guide](public-replay.md) has the site format, the steps to publish and how to shut the site down at once.
+
 ## Cost
 
 Nightwatch aims for less than $3 a month to watch one small application. The current layout costs more, and the plan screen says by how much.
