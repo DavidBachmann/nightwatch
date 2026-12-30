@@ -1,0 +1,22 @@
+// Package capture saves what Watchman's operator pages show during one
+// case, for a later replay. nightwatch demo capture uses it on the
+// operator's computer.
+//
+// A capture polls /live.json and /cases/{id}/live.json. It saves an answer
+// as a frame only when the answer differs from the last saved answer of
+// its path. Watchman's own time of the view (updated_at and updated_text)
+// does not count as a difference. Each frame keeps the capture's time and
+// Watchman's updated_at. The capture saves the HTML of the live view and
+// the case page at the start, at each change of the case state or the
+// page state, and at the end. It saves the overview, the case list, the
+// protection page, its JSON and the coverage page at the start and at the
+// end. A manifest.json names every saved file in order.
+//
+// The capture sends only GET requests. It follows no redirect, uses no
+// proxy, and sends plain http only to a loopback address. It sends the
+// operator token only as the HTTP Basic password. It never writes the
+// token into a file, a log line or an error, and it refuses to save an
+// answer that holds the token.
+//
+// A capture holds private case data. It must never be published as it is.
+package capture

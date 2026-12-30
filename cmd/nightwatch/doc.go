@@ -82,8 +82,14 @@
 //	nightwatch demo backfill-plan
 //	nightwatch demo backfill-receipt -config demo-sync.json -job-id ID -minute MINUTE
 //	nightwatch demo advisory [-from TIME -to TIME]
+//	nightwatch demo capture -out DIR [-case NW-12] [-interval 1s] [-tail 30s] [-max 20m] [-force]
 //
 // The demo-app and demo subcommands run a small analytics API, its approved
 // sync job, a crawler for the attack and the approved backfill, and the
 // commands that sign the backfill and load a fictional advisory.
+//
+// demo capture saves what the operator pages show during one case, for a
+// later replay. It reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN like the
+// operator commands. The capture holds private case data and is not for
+// publishing.
 package main

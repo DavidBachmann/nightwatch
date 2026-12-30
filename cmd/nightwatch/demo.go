@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/capture"
 	"github.com/DavidBachmann/nightwatch/internal/clock"
 	"github.com/DavidBachmann/nightwatch/internal/demo"
 )
@@ -26,6 +27,30 @@ jobs:
   backfill-plan     print a fresh backfill job ID and run key
   backfill-receipt  sign and post the scheduler receipt for a backfill crawl
   advisory          post the fictional provider advisory to the evidence service
+  capture           save what the operator pages show during one case, for a replay (private)
+`
+
+const captureUsage = `usage: nightwatch demo capture -out DIR [-case NW-12] [flags]
+
+capture saves what Watchman's operator pages show during one case, for a
+later replay. It polls /live.json and /cases/ID/live.json, and saves each
+changed answer as a frame with Watchman's own time. It saves the HTML of
+the live view and the case page at the start and at the end. It saves them
+again when the case state or the page state changes. It saves the other
+pages at the start and at the end.
+
+Without -case, capture follows the next case that opens. It stops when the
+case reaches a final state and -tail has passed, at -max, or on Ctrl-C. It
+then writes manifest.json, which lists every saved file in order.
+
+capture reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN. It sends only GET
+requests and follows no redirect. Plain http goes only to a loopback
+address, such as the local end of fly proxy.
+
+The capture holds private case data. Keep it on this computer. It is not
+for publishing.
+
+flags:
 `
 
 const keysUsage = `usage: nightwatch keys generate [-app NAME]
@@ -88,6 +113,8 @@ func runDemo(args []string, stdout, stderr io.Writer) error {
 		return runDemoBackfillReceipt(args[1:], stdout, stderr)
 	case "advisory":
 		return runDemoAdvisory(args[1:], stdout, stderr)
+	case "capture":
+		return runDemoCapture(args[1:], stdout, stderr)
 	default:
 		fmt.Fprint(stderr, demoUsage)
 		return fmt.Errorf("demo: unknown job %q", args[0])
@@ -292,6 +319,64 @@ func parseOptionalTime(flagName, value string) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("demo advisory: %s %q is not an RFC 3339 time", flagName, value)
 	}
 	return t, nil
+}
+
+// captureStops says why a capture stopped.
+var captureStops = map[string]string{
+	capture.StopFinal:        "the case reached a final state and the tail passed",
+	capture.StopMax:          "it reached -max",
+	capture.StopInterrupted:  "a signal such as Ctrl-C ended it",
+	capture.StopUnauthorized: "Watchman answered 401",
+	capture.StopError:        "of an error",
+}
+
+func runDemoCapture(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("demo capture", stderr)
+	out := fs.String("out", "", "new or empty directory for the capture, created with mode 0700 (required)")
+	force := fs.Bool("force", false, "write into a directory that is not empty")
+	caseID := fs.String("case", "", "capture this case, such as NW-12 (default: the next case that opens)")
+	interval := fs.Duration("interval", time.Second, "time between polls")
+	tail := fs.Duration("tail", 30*time.Second, "how long to go on capturing after the case reaches a final state")
+	longest := fs.Duration("max", 20*time.Minute, "longest capture")
+	fs.Usage = func() {
+		fmt.Fprint(fs.Output(), captureUsage)
+		fs.PrintDefaults()
+	}
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		fs.Usage()
+		return fmt.Errorf("demo capture: unexpected argument %q", fs.Arg(0))
+	}
+	if *out == "" {
+		fs.Usage()
+		return errors.New("demo capture: -out is required")
+	}
+	base, token, err := operatorEnv()
+	if err != nil {
+		return fmt.Errorf("demo capture: %w", err)
+	}
+
+	ctx, stop := signalContext()
+	defer stop()
+	m, err := capture.Run(ctx, capture.Options{BaseURL: base, Token: token, Dir: *out, Force: *force, CaseID: *caseID,
+		Interval: *interval, Tail: *tail, Max: *longest, Log: stderr})
+	if m.StopReason != "" {
+		subject := m.CaseID
+		if subject == "" {
+			subject = "no case"
+		}
+		fmt.Fprintf(stdout, "Captured %s: %s and %s in %s. It stopped because %s. Do not publish the capture.\n",
+			subject, plural(m.FrameCount, "frame", "frames"), plural(m.PageCount, "page", "pages"), *out, captureStops[m.StopReason])
+	}
+	switch {
+	case err == nil:
+		return nil
+	case m.StopReason == capture.StopUnauthorized:
+		return fmt.Errorf("demo capture: %w; check NIGHTWATCH_TOKEN", err)
+	}
+	return fmt.Errorf("demo capture: %w", err)
 }
 
 func runKeys(args []string, stdout, stderr io.Writer) error {

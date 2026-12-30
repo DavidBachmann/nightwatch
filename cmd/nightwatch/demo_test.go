@@ -3,6 +3,11 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -85,5 +90,77 @@ func TestDemoOutputCommands(t *testing.T) {
 	if !strings.Contains(out, "# fly secrets import -a nightwatch-demo-crawl\nNIGHTWATCH_DEMO_INTEGRATION_TOKEN=") ||
 		strings.Contains(out, "nightwatch-watchman") || strings.Contains(out, "PRIVATE_KEY") {
 		t.Errorf("keys generate -app printed:\n%s", out)
+	}
+}
+
+// demo capture refuses bad flags and settings before it creates the
+// directory, and never prints the token.
+func TestDemoCaptureRefusals(t *testing.T) {
+	const token = "capture-cli-operator-token"
+	dir := filepath.Join(t.TempDir(), "capture")
+	for _, tt := range []struct {
+		name       string
+		url, token string
+		args       []string
+		want       string
+	}{
+		{"no -out", "", token, nil, "demo capture: -out is required"},
+		{"an argument", "", token, []string{"-out", dir, "NW-12"}, `demo capture: unexpected argument "NW-12"`},
+		{"a bad case ID", "", token, []string{"-out", dir, "-case", "12"}, `demo capture: case ID "12" must look like NW-42`},
+		{"no token", "", "", []string{"-out", dir}, "demo capture: set NIGHTWATCH_TOKEN to the operator token"},
+		{"plain http to another host", "http://watchman.test:8081", token, []string{"-out", dir},
+			"demo capture: plain http goes only to a loopback address such as 127.0.0.1, and watchman.test is not one; use https"},
+		{"a zero interval", "", token, []string{"-out", dir, "-interval", "0s"}, "demo capture: the interval must be more than 0"},
+	} {
+		t.Setenv("NIGHTWATCH_URL", tt.url)
+		t.Setenv("NIGHTWATCH_TOKEN", tt.token)
+		var stdout, stderr bytes.Buffer
+		err := run(append([]string{"demo", "capture"}, tt.args...), &stdout, &stderr)
+		if err == nil || err.Error() != tt.want {
+			t.Errorf("%s: error = %v, want %q", tt.name, err, tt.want)
+		}
+		if strings.Contains(stdout.String()+stderr.String()+fmt.Sprint(err), token) {
+			t.Errorf("%s: the output holds the token", tt.name)
+		}
+		if _, err := os.Stat(dir); !os.IsNotExist(err) {
+			t.Errorf("%s: the directory exists", tt.name)
+		}
+	}
+}
+
+// demo capture reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN, writes the
+// manifest, and prints a summary that says not to publish the capture.
+// With -max 1ns it stops after the start pages and saves the end pages.
+func TestDemoCaptureWritesAManifest(t *testing.T) {
+	const token = "capture-cli-operator-token"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, password, _ := r.BasicAuth(); password != token || r.Method != http.MethodGet {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.Write([]byte("<html></html>"))
+	}))
+	defer srv.Close()
+	t.Setenv("NIGHTWATCH_URL", srv.URL)
+	t.Setenv("NIGHTWATCH_TOKEN", token)
+	dir := filepath.Join(t.TempDir(), "capture")
+
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"demo", "capture", "-out", dir, "-max", "1ns"}, &stdout, &stderr); err != nil {
+		t.Fatalf("demo capture: %v\n%s", err, stderr.String())
+	}
+	want := fmt.Sprintf("Captured no case: 0 frames and 12 pages in %s. It stopped because it reached -max. Do not publish the capture.\n", dir)
+	if stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", stdout.String(), want)
+	}
+	if !strings.Contains(stderr.String(), "The capture holds private case data. Do not publish it.") {
+		t.Errorf("stderr does not warn about private data:\n%s", stderr.String())
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"stop_reason": "max"`) || strings.Contains(string(b)+stdout.String()+stderr.String(), token) {
+		t.Errorf("manifest.json:\n%s", b)
 	}
 }
