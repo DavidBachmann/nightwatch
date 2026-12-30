@@ -57,7 +57,9 @@ The detector runs continuously on a Fly Machine. It spots unusual activity, hand
 
 The investigator calls OpenRouter and a separate notifier sends email through Resend. [Sprites connectors](docs/connectors.md) keep both provider keys off the Sprites.
 
-[Ending a session or revoking a key](docs/deploy.md#contain-a-case) requires your approval and a private integration with your app. Setup wires this up for the demo API. A separate responder Sprite sends the approved instruction. The detector checks subsequent requests to see whether it worked.
+[Ending sessions or revoking a key](docs/deploy.md#contain-a-case) requires your approval and a private integration with your app. Setup wires this up for the demo API. A separate responder Sprite sends the approved instruction. The detector checks subsequent requests to see whether it worked.
+
+Ending one session leaves the password working, so whoever signed in can sign in again. If your app supports it, Nightwatch offers a stronger action instead: end every session of the account and require a password reset. The detector then checks that the old password is refused.
 
 ## Try it on your own logs first
 
