@@ -4,8 +4,9 @@ import (
 	"bytes"
 	"compress/gzip"
 	"fmt"
-	"os"
 	"slices"
+
+	"github.com/DavidBachmann/nightwatch/internal/offline"
 )
 
 const (
@@ -39,45 +40,67 @@ type entry struct {
 // checks each file's size and SHA-256 against the manifest. Any problem
 // refuses the whole site.
 func Load(dir string) (*Site, error) {
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, fmt.Errorf("open the site directory: %w", err)
-	}
-	defer root.Close()
-
-	raw, err := readFile(root, ManifestName, MaxManifestBytes)
+	c, err := readSite(dir)
 	if err != nil {
 		return nil, err
 	}
-	m, err := DecodeManifest(raw)
-	if err != nil {
-		return nil, err
+	s := &Site{files: make(map[string]*entry, len(c.manifest.Files))}
+	for _, data := range c.files {
+		s.bytes += int64(len(data))
 	}
-	s := &Site{files: make(map[string]*entry, len(m.Files))}
-	// Two paths may name the same file; it is read and held once.
-	bodies := make(map[string][]byte)
-	for _, f := range m.Files {
-		data, ok := bodies[f.File]
-		if !ok {
-			if data, err = readFile(root, f.File, MaxFileBytes); err != nil {
-				return nil, fmt.Errorf("path %s: %w", f.Path, err)
-			}
-			bodies[f.File] = data
-			s.bytes += int64(len(data))
-		}
-		if int64(len(data)) != f.Size {
-			return nil, fmt.Errorf("path %s: file %s holds %d bytes; the manifest says %d", f.Path, f.File, len(data), f.Size)
-		}
-		if got := hashOf(data); got != f.SHA256 {
-			return nil, fmt.Errorf("path %s: file %s has SHA-256 %s; the manifest says %s", f.Path, f.File, got, f.SHA256)
-		}
-		e, err := newEntry(f, data)
+	for _, f := range c.manifest.Files {
+		e, err := newEntry(f, c.files[f.File])
 		if err != nil {
 			return nil, fmt.Errorf("path %s: %w", f.Path, err)
 		}
 		s.files[f.Path] = e
 	}
 	return s, nil
+}
+
+// checkedSite is a site directory as readSite read and checked it. raw is
+// site.json byte for byte, and files maps each listed file name to its
+// bytes. Two paths may name the same file; it is read and held once.
+type checkedSite struct {
+	manifest Manifest
+	raw      []byte
+	files    map[string][]byte
+}
+
+// readSite reads dir's site.json and every file that it lists, and checks
+// each size and SHA-256 against the manifest.
+func readSite(dir string) (checkedSite, error) {
+	d, err := offline.Open(dir, MaxManifestBytes+MaxSiteBytes)
+	if err != nil {
+		return checkedSite{}, fmt.Errorf("open the site directory: %w", err)
+	}
+	defer d.Close()
+
+	raw, err := d.Read(ManifestName, MaxManifestBytes)
+	if err != nil {
+		return checkedSite{}, err
+	}
+	m, err := DecodeManifest(raw)
+	if err != nil {
+		return checkedSite{}, err
+	}
+	files := make(map[string][]byte)
+	for _, f := range m.Files {
+		data, ok := files[f.File]
+		if !ok {
+			if data, err = d.Read(f.File, MaxFileBytes); err != nil {
+				return checkedSite{}, fmt.Errorf("path %s: %w", f.Path, err)
+			}
+			files[f.File] = data
+		}
+		if int64(len(data)) != f.Size {
+			return checkedSite{}, fmt.Errorf("path %s: file %s holds %d bytes; the manifest says %d", f.Path, f.File, len(data), f.Size)
+		}
+		if got := hashOf(data); got != f.SHA256 {
+			return checkedSite{}, fmt.Errorf("path %s: file %s has SHA-256 %s; the manifest says %s", f.Path, f.File, got, f.SHA256)
+		}
+	}
+	return checkedSite{manifest: m, raw: raw, files: files}, nil
 }
 
 func newEntry(f File, data []byte) (*entry, error) {

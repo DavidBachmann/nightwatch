@@ -1,17 +1,16 @@
 package site
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"path"
 	"regexp"
 	"slices"
 	"strings"
+
+	"github.com/DavidBachmann/nightwatch/internal/offline"
 )
 
 // Format names the layout of site.json and the files it lists.
@@ -84,17 +83,13 @@ type File struct {
 	Immutable bool `json:"immutable,omitempty"`
 }
 
-// DecodeManifest parses site.json strictly: it refuses unknown fields,
-// trailing data and any file that breaks the rules of the format.
+// DecodeManifest parses site.json strictly: it refuses unknown fields, a
+// repeated key, trailing data and any file that breaks the rules of the
+// format.
 func DecodeManifest(data []byte) (Manifest, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
 	var m Manifest
-	if err := dec.Decode(&m); err != nil {
+	if err := offline.Decode(data, &m); err != nil {
 		return Manifest{}, fmt.Errorf("decode %s: %w", ManifestName, err)
-	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return Manifest{}, fmt.Errorf("decode %s: data after the manifest", ManifestName)
 	}
 	if err := m.check(); err != nil {
 		return Manifest{}, fmt.Errorf("%s: %w", ManifestName, err)
@@ -229,6 +224,14 @@ func WriteManifest(dir string, entries []Entry) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("open the site directory: %w", err)
 	}
 	defer root.Close()
+	// The sum below stops a site over its bound with a clearer error than
+	// the reader's own total bound, so that bound leaves room for one more
+	// file.
+	d, err := offline.Open(dir, MaxSiteBytes+MaxFileBytes)
+	if err != nil {
+		return Manifest{}, fmt.Errorf("open the site directory: %w", err)
+	}
+	defer d.Close()
 
 	m := Manifest{Format: Format, Files: make([]File, 0, len(entries))}
 	var total int64
@@ -236,7 +239,7 @@ func WriteManifest(dir string, entries []Entry) (Manifest, error) {
 		if err := checkFileName(e.File); err != nil {
 			return Manifest{}, fmt.Errorf("path %q: %w", e.Path, err)
 		}
-		data, err := readFile(root, e.File, MaxFileBytes)
+		data, err := d.Read(e.File, MaxFileBytes)
 		if err != nil {
 			return Manifest{}, fmt.Errorf("path %q: %w", e.Path, err)
 		}
@@ -266,51 +269,4 @@ func WriteManifest(dir string, entries []Entry) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("write %s: %w", ManifestName, err)
 	}
 	return m, nil
-}
-
-// readFile reads name from root. It refuses a symlink anywhere on the way
-// and anything other than a regular file. It also refuses a file of more
-// than limit bytes. The root already refuses names that leave the
-// directory.
-func readFile(root *os.Root, name string, limit int64) ([]byte, error) {
-	parts := strings.Split(name, "/")
-	for i := range parts {
-		p := strings.Join(parts[:i+1], "/")
-		fi, err := root.Lstat(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("file %s does not exist", name)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("file %s: %w", name, err)
-		}
-		if fi.Mode()&fs.ModeSymlink != 0 {
-			return nil, fmt.Errorf("file %s: %s is a symlink", name, p)
-		}
-		if i < len(parts)-1 && !fi.IsDir() {
-			return nil, fmt.Errorf("file %s: %s is not a directory", name, p)
-		}
-	}
-	f, err := root.Open(name)
-	if err != nil {
-		return nil, fmt.Errorf("file %s: %w", name, err)
-	}
-	defer f.Close()
-	fi, err := f.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("file %s: %w", name, err)
-	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("file %s is not a regular file", name)
-	}
-	if fi.Size() > limit {
-		return nil, fmt.Errorf("file %s holds %d bytes, more than %d", name, fi.Size(), limit)
-	}
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil {
-		return nil, fmt.Errorf("file %s: %w", name, err)
-	}
-	if int64(len(data)) > limit {
-		return nil, fmt.Errorf("file %s grew past %d bytes while it was read", name, limit)
-	}
-	return data, nil
 }

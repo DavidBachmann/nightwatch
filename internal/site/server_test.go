@@ -272,7 +272,11 @@ func TestCachingETagsAndGzip(t *testing.T) {
 		{"the plain ETag", []string{`If-None-Match: "` + live.sha256 + `"`}, http.StatusNotModified},
 		{"the gzip ETag", []string{`If-None-Match: "` + live.sha256 + `-gzip"`, "Accept-Encoding: gzip"}, http.StatusNotModified},
 		{"a weak ETag in a list", []string{`If-None-Match: "other", W/"` + live.sha256 + `"`}, http.StatusNotModified},
+		{"a weak gzip ETag", []string{`If-None-Match: W/"` + live.sha256 + `-gzip"`, "Accept-Encoding: gzip"}, http.StatusNotModified},
 		{"a star", []string{`If-None-Match: *`}, http.StatusNotModified},
+		{"a star with gzip", []string{`If-None-Match: *`, "Accept-Encoding: gzip"}, http.StatusNotModified},
+		{"the gzip ETag without gzip", []string{`If-None-Match: "` + live.sha256 + `-gzip"`}, http.StatusOK},
+		{"the plain ETag with gzip", []string{`If-None-Match: "` + live.sha256 + `"`, "Accept-Encoding: gzip"}, http.StatusOK},
 		{"another ETag", []string{`If-None-Match: "` + css.sha256 + `"`}, http.StatusOK},
 		{"an ETag without quotes", []string{`If-None-Match: ` + live.sha256}, http.StatusOK},
 	} {
@@ -327,10 +331,21 @@ func TestTheConcurrencyCapAnswers503(t *testing.T) {
 	s := loadTestSite(t)
 	entered := make(chan struct{}, 16)
 	release := make(chan struct{})
+	var mu sync.Mutex
+	waits := 0
 	opts := Options{
 		MaxConcurrent:  2,
 		BytesPerSecond: 1,
+		// Only the first two waits hold: the 503 waits for the cap too,
+		// and must go out.
 		sleep: func(ctx context.Context, _ time.Duration) error {
+			mu.Lock()
+			waits++
+			first := waits <= 2
+			mu.Unlock()
+			if !first {
+				return nil
+			}
 			entered <- struct{}{}
 			select {
 			case <-release:

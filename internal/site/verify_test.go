@@ -14,14 +14,15 @@ import (
 )
 
 // serveTLS serves h over TLS on loopback. It returns the origin, a client
-// that trusts the test certificate, and the request targets that arrived.
+// that trusts the test certificate, and the request targets that arrived,
+// each with its user agent after a space.
 func serveTLS(t *testing.T, h http.Handler) (string, *http.Client, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
 	var targets []string
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
-		targets = append(targets, r.RequestURI)
+		targets = append(targets, r.RequestURI+" "+r.UserAgent())
 		mu.Unlock()
 		h.ServeHTTP(w, r)
 	}))
@@ -54,6 +55,24 @@ func problemLines(r VerifyResult) []string {
 	return out
 }
 
+// asBoth returns the problem lines of the check's own client, and after
+// the lines of each path the same lines from the browser, in Verify's
+// order.
+func asBoth(lines ...string) []string {
+	var out, browser []string
+	last := ""
+	for _, line := range lines {
+		path, text, _ := strings.Cut(line, ": ")
+		if path != last {
+			out, browser = append(out, browser...), nil
+			last = path
+		}
+		out = append(out, line)
+		browser = append(browser, path+": browser: "+text)
+	}
+	return append(out, browser...)
+}
+
 func TestVerifyPassesAgainstTheRightSite(t *testing.T) {
 	s := loadTestSite(t)
 	origin, client, targets := serveTLS(t, Handler(s, Options{}))
@@ -61,7 +80,8 @@ func TestVerifyPassesAgainstTheRightSite(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
-	if len(r.Problems) != 0 || r.Paths != len(testEntries()) || r.Probes != len(probePaths) {
+	probes := append(slices.Clone(privateProbes), malformedProbes...)
+	if len(r.Problems) != 0 || r.Paths != len(testEntries()) || r.Probes != len(probes) {
 		t.Fatalf("Verify = %d paths, %d probes, problems:\n%s", r.Paths, r.Probes, strings.Join(problemLines(r), "\n"))
 	}
 
@@ -70,20 +90,40 @@ func TestVerifyPassesAgainstTheRightSite(t *testing.T) {
 	for _, target := range got {
 		count[target]++
 	}
-	for _, p := range s.Paths() {
-		want := 1
-		if s.files[p].gzipBody != nil {
-			want = 2
+	for _, c := range verifyClients {
+		for _, p := range s.Paths() {
+			want := 1
+			if s.files[p].gzipBody != nil {
+				want = 2
+			}
+			if n := count[p+" "+c.userAgent]; n != want {
+				t.Errorf("%s was fetched %d times as %q, want %d", p, n, c.userAgent, want)
+			}
 		}
-		if count[p] != want {
-			t.Errorf("%s was fetched %d times, want %d", p, count[p], want)
+		// The probes must arrive byte for byte, not decoded or cleaned.
+		for _, p := range probes {
+			if n := count[p+" "+c.userAgent]; n != 1 {
+				t.Errorf("probe %s arrived %d times as %q; the targets were %q", p, n, c.userAgent, got)
+			}
 		}
 	}
-	// The probes must arrive byte for byte, not decoded or cleaned.
-	for _, p := range probePaths {
-		if count[p] != 1 {
-			t.Errorf("probe %s arrived %d times; the targets were %q", p, count[p], got)
-		}
+}
+
+func TestVerifySkipsAProbeThatTheSiteServes(t *testing.T) {
+	files := testFiles()
+	files["case.json"] = `{"case":"NW-1"}`
+	dir := t.TempDir()
+	writeFiles(t, dir, files)
+	if _, err := WriteManifest(dir, append(testEntries(), Entry{Path: "/cases/NW-1/live.json", File: "case.json", Type: "json"})); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := verify(t, s, Handler(s, Options{}))
+	if len(r.Problems) != 0 || r.Probes != len(privateProbes)+len(malformedProbes)-1 {
+		t.Errorf("Verify = %d probes, problems:\n%s", r.Probes, strings.Join(problemLines(r), "\n"))
 	}
 }
 
@@ -116,14 +156,14 @@ func TestVerifyListsEachChangedFile(t *testing.T) {
 		"robots.txt": "User-agent: *\nDisallow: /\n",
 	}))
 
-	want := []string{
+	want := asBoth([]string{
 		"/live: header ETag is \"\\\"" + hashOf(live) + "\\\"\", want \"\\\"" + s.files["/live"].sha256 + "\\\"\"",
 		"/live: the body has SHA-256 " + hashOf(live)[:shortHash] + ", want " + s.files["/live"].sha256[:shortHash],
 		"/live: gzip: header ETag is \"\\\"" + hashOf(live) + "-gzip\\\"\", want \"\\\"" + s.files["/live"].sha256 + "-gzip\\\"\"",
 		"/live: gzip: the body has SHA-256 " + hashOf(live)[:shortHash] + ", want " + s.files["/live"].sha256[:shortHash],
 		"/robots.txt: the body is longer than 24 bytes",
 		"/robots.txt: header ETag is \"\\\"" + hashOf([]byte("User-agent: *\nDisallow: /\n")) + "\\\"\", want \"\\\"" + s.files["/robots.txt"].sha256 + "\\\"\"",
-	}
+	}...)
 	got := problemLines(r)
 	slices.Sort(want)
 	slices.Sort(got)
@@ -165,16 +205,16 @@ func (s headerSetter) WriteHeader(code int) {
 func TestVerifyListsAMissingHeader(t *testing.T) {
 	s := loadTestSite(t)
 	r := verify(t, s, dropHeader(Handler(s, Options{}), "/live", "Content-Security-Policy"))
-	want := []string{
+	want := asBoth(
 		"/live: header Content-Security-Policy is missing",
 		"/live: gzip: header Content-Security-Policy is missing",
-	}
+	)
 	if got := problemLines(r); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
 	r = verify(t, s, dropHeader(Handler(s, Options{}), "/v1/incidents", "X-Content-Type-Options"))
-	want = []string{"/v1/incidents: header X-Content-Type-Options is missing"}
+	want = asBoth("/v1/incidents: header X-Content-Type-Options is missing")
 	if got := problemLines(r); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -193,10 +233,10 @@ func TestVerifyListsAPrivateRouteThatAnswers(t *testing.T) {
 		}
 		w.Write([]byte("root:x:0:0\n"))
 	}))
-	want := []string{
+	want := asBoth(
 		"/sign-in: status 200, want 404",
 		"/%2e%2e/%2e%2e/etc/passwd: status 200, want 404",
-	}
+	)
 	if got := problemLines(r); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -216,7 +256,7 @@ func TestVerifyListsAForeign404Body(t *testing.T) {
 		}
 		site.ServeHTTP(w, r)
 	}))
-	want := []string{"/assets/: the 404 body is not the server's fixed body"}
+	want := asBoth("/assets/: the 404 body is not the server's fixed body")
 	if got := problemLines(r); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -235,10 +275,10 @@ func TestVerifyDoesNotFollowARedirect(t *testing.T) {
 		}
 		site.ServeHTTP(w, r)
 	}))
-	want := []string{
+	want := asBoth(
 		`/live: status 302, a redirect to "https://replay.invalid/live"; want 200`,
 		`/live: gzip: status 302, a redirect to "https://replay.invalid/live"; want 200`,
-	}
+	)
 	if got := problemLines(r); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
@@ -278,9 +318,10 @@ func TestVerifyQuotesHostileValues(t *testing.T) {
 			t.Errorf("a problem holds a control character: %q", line)
 		}
 	}
-	want := `/favicon.ico: header Referrer-Policy is "unsafe-url\u202e", want "no-referrer"`
-	if !slices.Contains(lines, want) || len(lines) != 2 || !strings.HasPrefix(lines[1], "/robots.txt: request failed: ") {
-		t.Errorf("problems:\n%s\nwant %s and a failed request for /robots.txt", strings.Join(lines, "\n"), want)
+	want := asBoth(`/favicon.ico: header Referrer-Policy is "unsafe-url\u202e", want "no-referrer"`)
+	if len(lines) != 4 || !slices.Equal(lines[:2], want) ||
+		!strings.HasPrefix(lines[2], "/robots.txt: request failed: ") || !strings.HasPrefix(lines[3], "/robots.txt: browser: request failed: ") {
+		t.Errorf("problems:\n%s\nwant %q and a failed request for /robots.txt from each client", strings.Join(lines, "\n"), want)
 	}
 }
 

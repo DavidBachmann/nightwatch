@@ -26,6 +26,11 @@ const (
 	// together, about 67 Mbit/s. A flood then cannot use the Sprite's
 	// whole network, and the bandwidth bill has a known peak.
 	DefaultBytesPerSecond = 8 << 20
+	// DefaultMaxConns caps the open connections. Each one holds a
+	// goroutine and its buffers, also while it is idle or waits for the
+	// bandwidth cap. A new connection waits in the kernel's queue until
+	// an open one closes.
+	DefaultMaxConns = 256
 )
 
 const (
@@ -48,9 +53,13 @@ const (
 	// waiting for one chunk at most, no request waits for long.
 	writeChunk    = 32 << 10
 	maxLoggedPath = 256
+	// maxLogLines caps the request lines of one second, so a flood cannot
+	// fill the Sprite's log or slow every answer down with log writes.
+	maxLogLines = 50
 
 	notFoundBody   = "not found\n"
 	methodBody     = "method not allowed\n"
+	badRequestBody = "bad request\n"
 	busyBody       = "busy, try again soon\n"
 	healthBody     = "ok\n"
 	allowedMethods = "GET, HEAD"
@@ -68,19 +77,34 @@ var securityHeaders = [][2]string{
 	{"Permissions-Policy", "accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(), geolocation=(), gyroscope=(), hid=(), magnetometer=(), microphone=(), midi=(), payment=(), picture-in-picture=(), publickey-credentials-get=(), screen-wake-lock=(), serial=(), usb=(), xr-spatial-tracking=()"},
 }
 
+// headerCost is what the bandwidth cap counts for the headers of one
+// answer: the security headers, and 256 bytes for the status line and the
+// other headers.
+var headerCost = func() int {
+	n := 256
+	for _, kv := range securityHeaders {
+		n += len(kv[0]) + len(kv[1]) + len(": \r\n")
+	}
+	return n
+}()
+
 // Clock gives the server the time for its log lines and the bandwidth cap.
 type Clock interface{ Now() time.Time }
 
 // Options set up the server. The zero value uses the defaults.
 type Options struct {
-	// Log gets one line for each request. Nil discards the lines.
+	// Log gets one line for each request, at most 50 lines a second. Nil
+	// discards the lines.
 	Log *slog.Logger
 	// MaxConcurrent caps the requests in progress; a request beyond it
-	// gets 503 at once. Zero means DefaultMaxConcurrent.
+	// gets 503. Zero means DefaultMaxConcurrent.
 	MaxConcurrent int
 	// BytesPerSecond caps the response bytes of all requests together.
 	// Zero means DefaultBytesPerSecond.
 	BytesPerSecond int64
+	// MaxConns caps the open connections of Serve. Zero means
+	// DefaultMaxConns.
+	MaxConns int
 	// Clock defaults to the system clock.
 	Clock Clock
 
@@ -94,6 +118,7 @@ type handler struct {
 	now   func() time.Time
 	slots chan struct{}
 	limit *byteLimiter
+	lines logBudget
 }
 
 // Handler returns the site's HTTP handler. It serves the exact paths of the
@@ -130,15 +155,14 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	start := h.now()
 	p := requestPath(r)
 	sw := &statusWriter{ResponseWriter: w}
-	defer func() {
-		h.log.Info("request",
-			"method", truncate(r.Method, 16),
-			"path", truncate(p, maxLoggedPath),
-			"status", sw.status,
-			"duration_ms", h.now().Sub(start).Milliseconds())
-	}()
+	defer func() { h.logRequest(r.Method, p, sw.status, start) }()
 	for _, kv := range securityHeaders {
 		w.Header().Set(kv[0], kv[1])
+	}
+	if hasBody(r) {
+		// Without this, net/http reads up to 256 KiB of the unread body
+		// before it sends the answer, to keep the connection open.
+		w.Header().Set("Connection", "close")
 	}
 	select {
 	case h.slots <- struct{}{}:
@@ -146,23 +170,27 @@ func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serve(sw, r, p)
 	default:
 		w.Header().Set("Retry-After", "5")
-		writeFixed(sw, r, http.StatusServiceUnavailable, busyBody)
+		h.writeFixed(sw, r, http.StatusServiceUnavailable, busyBody)
 	}
 }
 
 func (h *handler) serve(w *statusWriter, r *http.Request, p string) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", allowedMethods)
-		writeFixed(w, r, http.StatusMethodNotAllowed, methodBody)
+		h.writeFixed(w, r, http.StatusMethodNotAllowed, methodBody)
+		return
+	}
+	if hasBody(r) {
+		h.writeFixed(w, r, http.StatusBadRequest, badRequestBody)
 		return
 	}
 	if p == healthPath {
-		writeFixed(w, r, http.StatusOK, healthBody)
+		h.writeFixed(w, r, http.StatusOK, healthBody)
 		return
 	}
 	e := h.site.files[p]
 	if e == nil {
-		writeFixed(w, r, http.StatusNotFound, notFoundBody)
+		h.writeFixed(w, r, http.StatusNotFound, notFoundBody)
 		return
 	}
 
@@ -177,20 +205,26 @@ func (h *handler) serve(w *statusWriter, r *http.Request, p string) {
 		}
 	}
 	hdr.Set("ETag", etag)
-	if e.matches(r.Header.Values("If-None-Match")) {
+	ctx := r.Context()
+	if matchesETag(r.Header.Values("If-None-Match"), etag) {
 		hdr.Del("Content-Encoding")
-		w.WriteHeader(http.StatusNotModified)
+		if h.limit.wait(ctx, headerCost) == nil {
+			w.WriteHeader(http.StatusNotModified)
+		}
 		return
 	}
 	hdr.Set("Content-Type", e.contentType)
 	hdr.Set("Content-Length", strconv.Itoa(len(body)))
+	if h.limit.wait(ctx, headerCost) != nil {
+		return
+	}
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
 		return
 	}
 	for len(body) > 0 {
 		n := min(len(body), writeChunk)
-		if h.limit.wait(r.Context(), n) != nil {
+		if h.limit.wait(ctx, n) != nil {
 			return
 		}
 		if _, err := w.Write(body[:n]); err != nil {
@@ -198,6 +232,11 @@ func (h *handler) serve(w *statusWriter, r *http.Request, p string) {
 		}
 		body = body[n:]
 	}
+}
+
+// hasBody reports whether a request carries a body. No route reads one.
+func hasBody(r *http.Request) bool {
+	return r.ContentLength != 0 || len(r.TransferEncoding) > 0
 }
 
 // requestPath returns the path of the request target exactly as the client
@@ -208,25 +247,78 @@ func requestPath(r *http.Request) string {
 	return p
 }
 
-// writeFixed sends one of the server's fixed plain-text answers.
-func writeFixed(w http.ResponseWriter, r *http.Request, status int, body string) {
+// writeFixed sends one of the server's fixed plain-text answers. Its bytes
+// wait for the bandwidth cap as a site file's do.
+func (h *handler) writeFixed(w http.ResponseWriter, r *http.Request, status int, body string) {
 	hdr := w.Header()
 	hdr.Set("Content-Type", "text/plain; charset=utf-8")
 	hdr.Set("Content-Length", strconv.Itoa(len(body)))
 	hdr.Set("Cache-Control", "no-store")
+	cost := headerCost
+	if r.Method != http.MethodHead {
+		cost += len(body)
+	}
+	if h.limit.wait(r.Context(), cost) != nil {
+		return
+	}
 	w.WriteHeader(status)
 	if r.Method != http.MethodHead {
 		io.WriteString(w, body)
 	}
 }
 
-// matches reports whether an If-None-Match header names the entry, in
-// either representation. The comparison is weak, as RFC 9110 asks.
-func (e *entry) matches(values []string) bool {
+// logRequest writes the line of one request, within the budget of lines.
+// Status 0 means that the client left before the answer.
+func (h *handler) logRequest(method, p string, status int, start time.Time) {
+	now := h.now()
+	ok, left := h.lines.allow(now)
+	if left > 0 {
+		h.log.Info("requests not logged", "count", left)
+	}
+	if ok {
+		h.log.Info("request",
+			"method", truncate(method, 16),
+			"path", truncate(p, maxLoggedPath),
+			"status", status,
+			"duration_ms", now.Sub(start).Milliseconds())
+	}
+}
+
+// logBudget allows maxLogLines request lines in each second of the clock,
+// and counts the lines that it refuses.
+type logBudget struct {
+	mu     sync.Mutex
+	second int64
+	lines  int
+	left   int
+}
+
+// allow reports whether a request line may go out at now. left counts the
+// lines that earlier seconds left out and that no line reported yet; the
+// caller reports it once.
+func (b *logBudget) allow(now time.Time) (ok bool, left int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if s := now.Unix(); s != b.second {
+		b.second, b.lines = s, 0
+	}
+	if b.lines >= maxLogLines {
+		b.left++
+		return false, 0
+	}
+	b.lines++
+	left, b.left = b.left, 0
+	return true, left
+}
+
+// matchesETag reports whether an If-None-Match header names etag, the ETag
+// of the representation that the server selected, or is *. The comparison
+// is weak, as RFC 9110 asks for If-None-Match.
+func matchesETag(values []string, etag string) bool {
 	for _, v := range values {
 		for tag := range strings.SplitSeq(v, ",") {
-			tag = strings.TrimPrefix(strings.TrimSpace(tag), "W/")
-			if tag == "*" || tag == e.etag || (e.gzipETag != "" && tag == e.gzipETag) {
+			tag = strings.TrimSpace(tag)
+			if tag == "*" || strings.TrimPrefix(tag, "W/") == etag {
 				return true
 			}
 		}
@@ -320,7 +412,14 @@ func (l *byteLimiter) wait(ctx context.Context, n int) error {
 	if debt <= 0 {
 		return nil
 	}
-	return l.sleep(ctx, time.Duration(debt/l.rate*float64(time.Second)))
+	if err := l.sleep(ctx, time.Duration(debt/l.rate*float64(time.Second))); err != nil {
+		// The bytes never go out, so the next request may use them.
+		l.mu.Lock()
+		l.tokens = min(l.burst, l.tokens+float64(n))
+		l.mu.Unlock()
+		return err
+	}
+	return nil
 }
 
 func sleep(ctx context.Context, d time.Duration) error {
@@ -335,7 +434,12 @@ func sleep(ctx context.Context, d time.Duration) error {
 }
 
 // Serve serves the site on ln until ctx ends, then shuts down gracefully.
+// It keeps at most opts.MaxConns connections open.
 func Serve(ctx context.Context, ln net.Listener, s *Site, opts Options) error {
+	maxConns := opts.MaxConns
+	if maxConns <= 0 {
+		maxConns = DefaultMaxConns
+	}
 	srv := &http.Server{
 		Handler:           newHandler(s, opts),
 		ReadHeaderTimeout: readHeaderTimeout,
@@ -351,7 +455,7 @@ func Serve(ctx context.Context, ln net.Listener, s *Site, opts Options) error {
 		ErrorLog: log.New(io.Discard, "", 0),
 	}
 	served := make(chan error, 1)
-	go func() { served <- srv.Serve(ln) }()
+	go func() { served <- srv.Serve(newLimitListener(ln, maxConns)) }()
 	select {
 	case <-ctx.Done():
 	case err := <-served:
@@ -362,6 +466,63 @@ func Serve(ctx context.Context, ln net.Listener, s *Site, opts Options) error {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		srv.Close()
 		return fmt.Errorf("shutdown: %w", err)
+	}
+	return nil
+}
+
+// limitListener keeps at most cap(slots) accepted connections open.
+// Accept waits while the cap is reached, so new connections wait in the
+// kernel's queue.
+type limitListener struct {
+	net.Listener
+	slots  chan struct{}
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newLimitListener(ln net.Listener, n int) *limitListener {
+	return &limitListener{Listener: ln, slots: make(chan struct{}, n), closed: make(chan struct{})}
+}
+
+func (l *limitListener) Accept() (net.Conn, error) {
+	select {
+	case l.slots <- struct{}{}:
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+	c, err := l.Listener.Accept()
+	if err != nil {
+		<-l.slots
+		return nil, err
+	}
+	return &limitConn{Conn: c, release: func() { <-l.slots }}, nil
+}
+
+// Close also ends an Accept that waits for a free slot.
+func (l *limitListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return l.Listener.Close()
+}
+
+// limitConn gives its slot back once, on the first Close.
+type limitConn struct {
+	net.Conn
+	once    sync.Once
+	release func()
+}
+
+func (c *limitConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
+}
+
+// CloseWrite lets net/http close its sending side first, as it does on a
+// plain TCP connection. A client that is still sending then gets the
+// answer before the reset of the full close.
+func (c *limitConn) CloseWrite() error {
+	if cw, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return cw.CloseWrite()
 	}
 	return nil
 }

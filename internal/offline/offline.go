@@ -1,6 +1,6 @@
-// Package offline reads the files of a private capture and of a public
-// replay on the operator's computer: nightwatch demo publish and nightwatch
-// demo render use it.
+// Package offline reads the files of a private capture, of a public replay
+// and of a site: nightwatch demo publish and nightwatch demo render use it
+// on the operator's computer, and internal/site uses it to load a site.
 //
 // A Dir reads only inside its directory. It follows no symlink, opens only
 // regular files, and checks the size of a file before it reads it. It also
@@ -62,8 +62,9 @@ func ReadPath(path string, limit int64) ([]byte, error) {
 	return readFile(root, filepath.Base(path), limit)
 }
 
-// readFile mirrors the reader of internal/site: the root refuses a name
-// that leaves the directory, and the walk refuses a symlink on the way.
+// readFile reads for this package and for internal/site: the root refuses
+// a name that leaves the directory, and the walk refuses a symlink on the
+// way.
 func readFile(root *os.Root, name string, limit int64) ([]byte, error) {
 	parts := strings.Split(name, "/")
 	for i := range parts {

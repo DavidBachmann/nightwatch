@@ -30,8 +30,10 @@ jobs:
   capture           save what the operator pages show during one case, for a replay (private)
   publish           convert a capture into public frames for a read-only replay, to review before publishing
   render            turn public frames into a static replay site with a player
-  serve            serve a public replay site from its manifest, on the public Sprite
+  pack              build the upload archive of a public replay site from its manifest alone
+  serve             serve a public replay site from its manifest, on the public Sprite
   verify-site       check from outside that a public replay site serves exactly its manifest
+  check-sprite      check through the Sprites API that the public replay Sprite stands alone
 `
 
 const captureUsage = `usage: nightwatch demo capture -out DIR [-case NW-12] [flags]
@@ -128,10 +130,14 @@ func runDemo(args []string, stdout, stderr io.Writer) error {
 		return runDemoPublish(args[1:], stdout, stderr)
 	case "render":
 		return runDemoRender(args[1:], stdout, stderr)
+	case "pack":
+		return runDemoPack(args[1:], stdout, stderr)
 	case "serve":
 		return runDemoServe(args[1:], stdout, stderr)
 	case "verify-site":
 		return runDemoVerifySite(args[1:], stdout, stderr)
+	case "check-sprite":
+		return runDemoCheckSprite(args[1:], stdout, stderr)
 	default:
 		fmt.Fprint(stderr, demoUsage)
 		return fmt.Errorf("demo: unknown job %q", args[0])

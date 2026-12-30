@@ -36,8 +36,35 @@ With containment on, the investigator and the responder share the one Fly privat
 | The Watchman Machine | Everything that Watchman does: mint grants, sign wake requests, read the operator projection, page through the notifier and decide which report operators see. With containment, sign a revoke of any credential, or an invalidation of any session, that the demo API knows, with no person's approval. **This is the main trust root.** | Read connector keys. They exist only in the Sprites gateway. Choose page recipients, which the notifier config fixes. |
 | The operator token | Read every case, including the operator projection. Acknowledge and resolve cases, and send test pages. A resolution sends the case file to the configured recipients. With containment, approve or cancel the revoke or the session invalidation that a case proposes. | Change rules, evidence, recipients or reports. Approve an action on a target that the case does not propose: a credential that the containment config does not list, or a session of a feed whose sessions no application lists. Undo a revoke or an invalidation through Nightwatch. |
 | A model provider, or a model that writes hostile text | See the strict projection of each case it serves. Return a wrong report. A report that recommends a review of suspension makes the case offer the revoke of its own credential. A sign-in report that names a session for review, and passes Watchman's check, makes the case offer the invalidation of that session. | Get a report shown that cites unknown evidence, contradicts the scheduler counts or claims proof. Links and hidden characters fail too. The investigator and Watchman both check every report. Put text in a page email, because pages use fixed texts. Close a case. Name a credential, a session of another feed, or an application, or make anything happen without a person: Watchman builds the action from the case and its config, and a person approves it. |
-| The public replay Sprite | Change what the public site shows, or replace its server. Read what visitors send. Answer `nightwatch demo verify-site` with the right files and show other files to other visitors. Use the Sprite's CPU and bandwidth until its spend limit stops it. | Read a secret: it holds none. Reach the installation, a connector or the internet: it has no labels, no connector and an egress policy that denies everything. Change the expected hashes, which stay on the owner's computer. Stop the owner from destroying the Sprite. See the [public replay guide](public-replay.md). |
+| The public replay Sprite | Change what the public site shows, or replace its server. Read what visitors send. Answer `nightwatch demo verify-site` with the right files and show other files to other visitors. Use the Sprite's CPU and bandwidth until its spend limit stops it. See [the section below](#if-the-public-replay-sprite-is-compromised). | Read a secret: it holds none. Change its egress policy, its spend limit or the expected hashes. Stop the owner from making its URL private or destroying it. While `nightwatch demo check-sprite` passes, reach the installation, a connector, another Sprite or the internet: no connector, grant or private network connection admits it, and its egress policy denies everything. See the [public replay guide](public-replay.md#isolate-the-sprite). |
 | A field in an event or receipt | Nothing beyond its own value. | Reach the model as free text. A field reaches the model only as a count or as a short identifier. An identifier has at most 128 letters, digits and `.:/-_` characters. |
+
+## If the public replay Sprite is compromised
+
+The public replay Sprite serves anyone on the internet, so it is the part that an attacker reaches most easily. Someone who runs code on it can still do harm in two ways:
+
+- **Defacement.** They can serve other pages, scripts or downloads from its URL, under the Nightwatch name. The pages can mislead visitors, ask for credentials, or attack their browsers. The site's own security headers no longer hold, because the attacker's server sends its own.
+- **Cloaking against the checker.** They can answer `nightwatch demo verify-site` with the right files and show other files to everyone else. They can pick the checker out by its address, its user agent, its times or its pattern of requests. The check fetches every path also as a browser, but a careful attacker still beats it.
+
+While the isolation in the [public replay guide](public-replay.md#isolate-the-sprite) holds, they cannot reach the installation or read a secret. The spend limit caps what they can cost.
+
+The owner notices an attack in these ways:
+
+- verify-site on a schedule, from a machine outside the owner's network, exits with an error. A different body or a new header proves a change.
+- The site looks different in a browser on another network, such as a phone on mobile data.
+- `nightwatch demo check-sprite` shows a new service, an environment variable or a public URL for another service. Only the owner's account should change these.
+- The spend estimate in check-sprite, or in `fly sprites spend-limit public-replay`, grows faster than the visits explain.
+- The server's log stops, or shows starts that no wake explains.
+
+None of these proves that the Sprite is clean. An attacker who cloaks well and stays quiet can go unnoticed.
+
+The owner stops an attack from their own computer, with their own Fly account:
+
+1. Make the URL private with `fly sprites config update -o <org> <sprite> --url-auth sprite`. A request to the URL then needs a Sprites token.
+2. Destroy the Sprite with `fly sprites destroy -o <org> <sprite>`. Do not clean it and reuse it.
+3. Find out how the attacker got in before you publish again. Then publish on a new Sprite with a new release, and run every check of the guide again.
+
+The spend limit stops the Sprite on its own when the cost reaches it. Whether a program inside the Sprite can make the URL public again after the owner makes it private was not checked. Destroying the Sprite ends that question.
 
 ## Built-in limits
 

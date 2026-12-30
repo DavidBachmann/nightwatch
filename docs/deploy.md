@@ -710,7 +710,7 @@ Spans hold case IDs, job IDs, model and tool names, token counts, statuses and t
 
 ## Publish a public replay
 
-A public replay is a static copy of the pages that replays a real run, on a Sprite of its own with a public URL. That Sprite holds no secret and reaches nothing. `nightwatch demo serve` serves the site from memory, and `nightwatch demo verify-site` checks the public copy from outside. The [public replay guide](public-replay.md) has the site format, the steps to publish and how to shut the site down at once.
+A public replay is a static copy of the pages that replays a real run, on a Sprite of its own with a public URL. Before the URL goes public, `nightwatch demo check-sprite` checks that the Sprite holds no secret and that no connector, grant or network policy lets it reach anything; the guide recommends an organization of its own. `nightwatch demo serve` serves the site from memory, and `nightwatch demo verify-site` checks the public copy from outside. The [public replay guide](public-replay.md) has the site format, the steps to publish and how to shut the site down at once.
 
 ## Cost
 

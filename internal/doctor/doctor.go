@@ -236,7 +236,11 @@ func (r Report) Failed() bool { return r.Count(Fail) > 0 }
 // can quote text from the platform.
 func (r Report) WriteText(w io.Writer) error {
 	var b strings.Builder
-	fmt.Fprintf(&b, "nightwatch doctor -role %s\n", r.Role)
+	if r.Role == RolePublicSprite {
+		b.WriteString("nightwatch demo check-sprite\n")
+	} else {
+		fmt.Fprintf(&b, "nightwatch doctor -role %s\n", r.Role)
+	}
 	for _, c := range r.Checks {
 		fmt.Fprintf(&b, "%-4s  %s: %s\n", c.Status, printable(c.Name), printable(c.Detail))
 		if c.NextStep != "" {

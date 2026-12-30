@@ -27,6 +27,13 @@
 //     nightwatch setup writes. With the demo, the demo app has a Flycast
 //     address and no public IP address.
 //
+// CheckPublicSprite is not a role of nightwatch doctor. nightwatch demo
+// check-sprite runs it on the owner's computer, and it reads only the
+// Sprites API: the public replay Sprite belongs to the given organization,
+// carries no label, has a spend limit and runs only its http service. No
+// connector, Fly private network connection or service grant admits it,
+// and its egress policy denies every domain.
+//
 // With containment, the investigator and the responder share one network
 // path, so the investigator role also checks that the admin port refuses
 // its unsigned action, and the notifier role that it does not reach the

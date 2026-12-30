@@ -30,8 +30,8 @@ commands:
   investigator  run the investigator service on its Sprite
   responder     run the responder service on its Sprite
   demo-app      run the demo analytics API
-  demo          run a demo job: sync, crawl, backfill-plan, backfill-receipt, advisory, capture,
-                publish, or serve and verify-site for the public replay
+  demo          run a demo job: sync, crawl, backfill-plan, backfill-receipt, advisory, and for the
+                public replay capture, publish, render, pack, serve, verify-site and check-sprite
   simulate      run the whole system on this machine, with no Fly account
   keys          print fresh secrets for every app: keys generate
   doctor        check that a role reaches only what it should: doctor -role NAME

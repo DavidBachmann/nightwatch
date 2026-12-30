@@ -167,9 +167,10 @@ func TestDecodeManifestRefuses(t *testing.T) {
 	tests := []struct {
 		name, manifest, want string
 	}{
-		{"unknown top-level field", `{"format":"nightwatch-site-1","files":[],"extra":1}`, "unknown field"},
-		{"unknown file field", manifestJSON(t, field("mode", "0644")), "unknown field"},
-		{"trailing data", manifestJSON(t, func(map[string]any) {}) + `{}`, "data after the manifest"},
+		{"unknown top-level field", `{"format":"nightwatch-site-1","files":[],"extra":1}`, "a field that the type does not have"},
+		{"unknown file field", manifestJSON(t, field("mode", "0644")), "a field that the type does not have"},
+		{"repeated key", `{"format":"nightwatch-site-1","format":"nightwatch-site-1","files":[]}`, "the same key twice"},
+		{"trailing data", manifestJSON(t, func(map[string]any) {}) + `{}`, "data after the JSON value"},
 		{"other format", `{"format":"nightwatch-capture-1","files":[]}`, "format"},
 		{"no files", `{"format":"nightwatch-site-1","files":[]}`, "lists no files"},
 		{"not JSON", `format: nightwatch-site-1`, "decode"},
@@ -329,7 +330,7 @@ func TestLoadRefuses(t *testing.T) {
 			if err := os.Truncate(filepath.Join(dir, "robots.txt"), MaxFileBytes+1); err != nil {
 				t.Fatal(err)
 			}
-		}, "more than 16777216"},
+		}, "more than the 16777216"},
 		{"a file outside the directory", func(t *testing.T, dir string) {
 			rewriteManifest(t, dir, func(m *Manifest) { m.Files[0].File = "../outside.html" })
 		}, `segment ".."`},
