@@ -14,28 +14,33 @@ import (
 )
 
 // The kinds of action. An action's CredentialRef names its target: an
-// integration credential for KindRevokeCredential, and a session ref for
-// KindInvalidateSession.
+// integration credential for KindRevokeCredential, a session ref for
+// KindInvalidateSession, and an account ref for KindResetAccount.
 const (
 	// KindRevokeCredential revokes one integration credential of the
 	// application.
 	KindRevokeCredential = "revoke_credential"
 	// KindInvalidateSession invalidates one session of the application.
 	KindInvalidateSession = "invalidate_session"
+	// KindResetAccount ends every session of one account and makes the
+	// account set a new password before its next sign-in.
+	KindResetAccount = "reset_account"
 )
 
 // The routes of an application's admin port. Each takes an Envelope as
-// the request body. PathRevoke and PathInvalidate each carry out one kind,
-// and PathState reads the target of either kind.
+// the request body. PathRevoke, PathInvalidate and PathReset each carry out
+// one kind, and PathState reads the target of any kind.
 const (
 	PathRevoke     = "/v1/actions/revoke"
 	PathInvalidate = "/v1/actions/invalidate"
+	PathReset      = "/v1/actions/reset"
 	PathState      = "/v1/actions/state"
 )
 
-// ValidKind reports whether kind is one of the two kinds.
+// ValidKind reports whether kind is one of the three kinds.
 func ValidKind(kind string) bool {
-	return kind == KindRevokeCredential || kind == KindInvalidateSession
+	_, ok := ActionPath(kind)
+	return ok
 }
 
 // ActionPath returns the admin route that carries out an action of kind,
@@ -46,6 +51,8 @@ func ActionPath(kind string) (string, bool) {
 		return PathRevoke, true
 	case KindInvalidateSession:
 		return PathInvalidate, true
+	case KindResetAccount:
+		return PathReset, true
 	}
 	return "", false
 }
@@ -88,8 +95,8 @@ var rawURL = base64.RawURLEncoding.Strict()
 // ValidApp reports whether s can name an application: a Fly app name.
 func ValidApp(s string) bool { return appPattern.MatchString(s) }
 
-// ValidRef reports whether s can be a credential ref or a session ref in an
-// action.
+// ValidRef reports whether s can be a credential ref, a session ref or an
+// account ref in an action.
 func ValidRef(s string) bool { return refPattern.MatchString(s) }
 
 // ValidApprovalID reports whether s has the form of an approval ID.

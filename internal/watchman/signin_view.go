@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/DavidBachmann/nightwatch/internal/actionsig"
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
@@ -347,6 +348,37 @@ func ownerText(ref string) string {
 	return "the owner of account " + ref
 }
 
+// offersReset reports whether the case's card offers the account reset.
+// The report's recommendation then names that action instead of ending
+// one session, so the text matches the card. The model's choice does not
+// change.
+func offersReset(c *cases.Containment) bool {
+	return c != nil && c.Kind == actionsig.KindResetAccount
+}
+
+// The words of a sign-in recommendation when the card offers the reset.
+const (
+	resetRecommendation = "reviewing whether to end all sessions of the account and require a password reset, and contacting its owner"
+	resetActionLabel    = "Review ending all sessions of the account and requiring a password reset, and contact its owner."
+)
+
+// recommendationText is the thread's recommendation for a case.
+func recommendationText(rec cases.CaseRecord, t report.ActionType) string {
+	if t == report.ActionReviewSessionInvalidation && offersReset(rec.Containment) {
+		return resetRecommendation
+	}
+	return recommendations[t]
+}
+
+// actionLabelOf is the investigation's action label for a case.
+func actionLabelOf(c *cases.Containment, t report.ActionType) (string, bool) {
+	if t == report.ActionReviewSessionInvalidation && offersReset(c) {
+		return resetActionLabel, true
+	}
+	label, ok := actionLabels[t]
+	return label, ok
+}
+
 // signInWaitStep is the next step of a sign-in case while its
 // investigation runs.
 const signInWaitStep = "Wait for the investigator's report on the sessions that started during the surge. " +
@@ -358,6 +390,10 @@ const signInWaitStep = "Wait for the investigator's report on the sessions that 
 func signInNextStep(v CaseView, rec cases.CaseRecord, answered bool) string {
 	switch {
 	case v.SignIn != nil && v.Report != nil && v.Report.RecommendedAction.Type == report.ActionReviewSessionInvalidation:
+		if r := v.SignIn.Review; r != nil && offersReset(rec.Containment) {
+			return fmt.Sprintf("Review ending all sessions of %s and requiring a password reset, and contact its owner. "+
+				"Nightwatch cannot tell who started session %s.", accountText(r.AccountRef), r.SessionRef)
+		}
 		if r := v.SignIn.Review; r != nil {
 			return fmt.Sprintf("Review ending session %s, and contact %s. Nightwatch cannot tell who started the session.",
 				r.SessionRef, ownerText(r.AccountRef))

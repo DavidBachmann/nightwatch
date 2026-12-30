@@ -388,7 +388,7 @@ func TestContainmentKindUpgrade(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Back to the schema of version 23.
-	for _, column := range []string{"kind", "account_ref", "operation"} {
+	for _, column := range []string{"kind", "account_ref", "operation", "session_ref"} {
 		if _, err := s.db.Exec(`ALTER TABLE containment DROP COLUMN ` + column); err != nil {
 			t.Fatal(err)
 		}
@@ -404,8 +404,12 @@ func TestContainmentKindUpgrade(t *testing.T) {
 	defer s.Close()
 	c, err := containmentOf(ctx, s.db, 42)
 	if err != nil || c == nil || c.Kind != actionsig.KindRevokeCredential || c.CredentialRef != "cred-17" || c.AccountRef != "" ||
-		c.State != ContainmentProposed {
+		c.SessionRef != "" || c.State != ContainmentProposed || c.ApprovalID != "" {
 		t.Errorf("containment after the upgrade = %+v, %v", c, err)
+	}
+	// The upgraded table accepts the account reset.
+	if _, err := s.db.Exec(`UPDATE containment SET kind = 'reset_account' WHERE incident_id = 42`); err != nil {
+		t.Errorf("the upgraded table refuses an account reset: %v", err)
 	}
 }
 

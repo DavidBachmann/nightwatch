@@ -78,7 +78,7 @@ func signInAction(j SignInJudgment, f Facts) Action {
 		return Action{
 			Type:      ActionReviewSessionInvalidation,
 			Rationale: "The session used an operation new for its account, and the app returned records to it.",
-			Impact:    "Ending the session signs its holder out. The account owner must sign in again.",
+			Impact:    "Ending the session signs its holder out. Without a password reset, the holder can sign in again with the same password.",
 			Evidence:  evidence,
 		}
 	case AssessmentNoUnusualSessions:

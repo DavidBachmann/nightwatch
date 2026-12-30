@@ -210,6 +210,62 @@ func TestEachKindReachesItsOwnRoute(t *testing.T) {
 	}
 }
 
+const accountRef = "acct-0006"
+
+func accountAction(approvalID string) actionsig.Action {
+	a := action(approvalID)
+	a.Kind, a.CredentialRef = actionsig.KindResetAccount, accountRef
+	return a
+}
+
+// An account reset goes to the reset route only. When its answer does not
+// settle, the state read settles it with the reset's own time, and the
+// answer of an invalidation never does.
+func TestAnAccountResetReachesTheResetRoute(t *testing.T) {
+	reset := actionsig.Answer{CredentialRef: accountRef, State: actionsig.StateReset, Outcome: actionsig.OutcomeReset, ResetAt: &revokedAt,
+		ApprovalUsed: true}
+	h := newHarness(t, func(path string, n int, w http.ResponseWriter, r *http.Request) {
+		switch {
+		case path == actionsig.PathReset && n == 1:
+			answer(w, http.StatusOK, reset)
+		case path == actionsig.PathReset:
+			hang(w, r)
+		case path == actionsig.PathState:
+			answer(w, http.StatusOK, actionsig.Answer{CredentialRef: accountRef, State: actionsig.StateReset, ResetAt: &revokedAt,
+				ApprovalUsed: true})
+		default:
+			answer(w, http.StatusOK, sessionApplied)
+		}
+	})
+	_, res, _ := h.run(wakesig.AudienceResponder, watchmanSK, accountAction(approval))
+	if res.Result != actionsig.ResultAccepted || res.Outcome != actionsig.OutcomeReset || res.ResetAt == nil || !res.ResetAt.Equal(revokedAt) ||
+		res.InvalidatedAt != nil || res.RevokedAt != nil || res.Attempts != 1 || !res.ValidFor(actionsig.KindResetAccount) {
+		t.Errorf("reset result = %+v", res)
+	}
+	if h.admin.count(actionsig.PathReset) != 1 || h.admin.count(actionsig.PathInvalidate) != 0 || h.admin.count(actionsig.PathRevoke) != 0 {
+		t.Errorf("calls after the reset = %v", h.admin.calls)
+	}
+
+	_, res, _ = h.run(wakesig.AudienceResponder, watchmanSK, accountAction("ap-11111111111111111111111111111111"))
+	if res.Result != actionsig.ResultAccepted || !res.StateRead || res.ResetAt == nil || !res.ValidFor(actionsig.KindResetAccount) {
+		t.Errorf("reset after a timeout = %+v, want accepted from the state read", res)
+	}
+
+	// A session answer on the reset route leaves the reset unknown.
+	other := newHarness(t, func(path string, n int, w http.ResponseWriter, r *http.Request) {
+		if path == actionsig.PathState {
+			answer(w, http.StatusOK, actionsig.Answer{CredentialRef: accountRef, State: actionsig.StateInvalidated, InvalidatedAt: &revokedAt,
+				ApprovalUsed: true})
+			return
+		}
+		answer(w, http.StatusOK, sessionApplied)
+	})
+	_, res, _ = other.run(wakesig.AudienceResponder, watchmanSK, accountAction(approval))
+	if res.Result != actionsig.ResultUnknown || res.ResetAt != nil || res.InvalidatedAt != nil || res.Outcome != "" {
+		t.Errorf("reset with a session answer = %+v, want unknown", res)
+	}
+}
+
 // An answer in the words of the other kind never settles an action: a
 // session action that the admin port answers as a revoke ends unknown,
 // with no time of either kind.

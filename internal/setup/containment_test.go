@@ -286,10 +286,11 @@ func TestRenderWithoutContainment(t *testing.T) {
 	}
 }
 
-// With containment, the demo app offers its sessions when its feed has a
-// sign_in section with a session prefix. Setup adds the demo's section to
-// a feed without one, and then sets sessions. A feed whose sign_in section
-// names no prefix, or a config without a demo feed, leaves sessions out.
+// With containment, the demo app offers its sessions and its account reset
+// when its feed has a sign_in section with a session prefix. Setup adds the
+// demo's section to a feed without one, and then sets sessions and
+// account_reset. A feed whose sign_in section names no prefix, or a config
+// without a demo feed, leaves both out, also when the copy had them.
 func TestRenderContainmentSessions(t *testing.T) {
 	for _, tt := range []struct {
 		name     string
@@ -307,6 +308,8 @@ func TestRenderContainmentSessions(t *testing.T) {
 			if tt.feed != nil {
 				base["feeds"] = []any{tt.feed}
 			}
+			copied := base["containment"].(map[string]any)["apps"].([]any)[0].(map[string]any)
+			copied["sessions"], copied["account_reset"] = true, true
 			writeJSON(t, repo+"/deploy/watchman.json", base)
 			out, err := renderConfigs(repo, containmentValues(true))
 			if err != nil {
@@ -317,8 +320,10 @@ func TestRenderContainmentSessions(t *testing.T) {
 				t.Fatal(err)
 			}
 			app := w["containment"].(map[string]any)["apps"].([]any)[0].(map[string]any)
-			if got, has := app["sessions"]; has != tt.sessions || has && got != true {
-				t.Errorf("containment app = %v, want sessions %v", app, tt.sessions)
+			for _, key := range []string{"sessions", "account_reset"} {
+				if got, has := app[key]; has != tt.sessions || has && got != true {
+					t.Errorf("containment app = %v, want %s %v", app, key, tt.sessions)
+				}
 			}
 		})
 	}

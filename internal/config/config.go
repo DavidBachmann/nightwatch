@@ -117,6 +117,15 @@ type FeedSignIn struct {
 	SessionPrefix string `json:"session_prefix,omitempty"`
 }
 
+// NamesAccounts reports whether the feed's mapping reads tenant_ref from a
+// field that the owner trusts. Watchman reads that field as the account of
+// a sign-in or a session request when it counts the effect of an account
+// reset.
+func (f Feed) NamesAccounts() bool {
+	p := f.Mapping.Fields.TenantRef
+	return p != "" && slices.Contains(f.Mapping.TrustedFields, p)
+}
+
 // signInRoute is the route template of the sign-in operation.
 func (s FeedSignIn) signInRoute() string {
 	_, route, _ := strings.Cut(s.Operation, " ")

@@ -13,10 +13,11 @@
 // Synthetic accounts sign in at POST /auth/login. A sign-in starts a
 // session with a secret token, which the client sends in the session
 // cookie, and an opaque session ref, which the app logs and records. A
-// sign-in log line names no credential. A session route logs the session
-// ref, or no credential when the request names no known session. A session
-// lasts 30 minutes, and the app knows at most 10,000 sessions; when full,
-// it forgets the oldest. The app sends each started session, and each
+// sign-in log line names no credential. It names the account in
+// account_ref only when the password was right. A session route logs the
+// session ref and its account, or neither when the request names no known
+// session. A session lasts 30 minutes, and the app knows at most 10,000
+// sessions; when full, it forgets the oldest. The app sends each started session, and each
 // request that names a known session, to the evidence service as session
 // records, through a queue like the receipt queue. Each batch carries a
 // delivery mark: the app has sent every session record from delivered_from
@@ -30,14 +31,19 @@
 // config, the sync job also signs in about 14 times a minute, once a
 // minute with a wrong password, and reads the account after each sign-in.
 //
-// An optional admin port revokes one credential or invalidates one session
-// in memory, but only on an action that Watchman signed for this app
-// (package actionsig), and only once per approval ID. It serves a revoke
-// of a configured credential, an invalidation of a session that it still
-// knows, and a state read, and nothing else. A revoked credential or an
-// invalidated session gets 401 from the next request on, and its log line
-// still names it. A restart restores every credential and ends every
-// session.
+// An optional admin port revokes one credential, invalidates one session or
+// resets one account in memory, but only on an action that Watchman signed
+// for this app (package actionsig), and only once per approval ID. It
+// serves a revoke of a configured credential, an invalidation of a session
+// that it still knows, a reset of a configured account, and a state read,
+// and nothing else. A revoked credential or an invalidated session gets 401
+// from the next request on, and its log line still names it. A reset ends
+// every session of the account in the same way. The account's old password
+// then gets 403 with the code password_reset_required, which the log line
+// names as its outcome, with the account. A wrong password still gets the
+// answer of any wrong password. The demo has no route that sets a new
+// password. A restart restores every credential, ends every session and
+// lets a reset account sign in with its old password again.
 //
 // The crawler sends the same traffic for the attack and for the approved
 // backfill. Only the backfill sends request IDs.

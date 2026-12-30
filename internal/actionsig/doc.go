@@ -8,12 +8,14 @@
 // responder nor the application holds a secret that could sign an action.
 //
 // An action names one kind, the application, the target, the case, the
-// approval and a short lifetime. There are two kinds: revoke_credential
+// approval and a short lifetime. There are three kinds. revoke_credential
 // revokes one integration credential, and invalidate_session invalidates
-// one session. Both put the target in credential_ref: the credential ref,
-// or the session ref. The admin port carries out each kind on its own
-// route, and reads the target of either kind on the state route. On the
-// wire an action travels as an Envelope:
+// one session. reset_account ends every session of one account and makes
+// the account set a new password before its next sign-in. Each kind puts
+// the target in credential_ref: the credential ref, the session ref or the
+// account ref. The admin port carries out each kind on its own route, and
+// reads the target of any kind on the state route. On the wire an action
+// travels as an Envelope:
 //
 //	{"key_id": "watchman-1", "payload": "<base64url of the action JSON>",
 //	 "signature": "<base64url Ed25519 signature>"}

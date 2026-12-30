@@ -110,6 +110,47 @@ func TestContainmentSessions(t *testing.T) {
 	}
 }
 
+// An application with sessions may offer the account reset too. Its feed
+// names accounts only when the mapping trusts a tenant_ref field.
+func TestContainmentAccountReset(t *testing.T) {
+	section := `{"responder": {"url": "https://nightwatch-responder-abc.sprites.app", "token_env": "NIGHTWATCH_SPRITES_TOKEN"},
+		"apps": [{"app": "nightwatch-demo", "name": "Demo analytics API", "feed": "api", "reversal": "Issue a new key",
+			"sessions": true, "account_reset": true, "credentials": []}]}`
+	env := feedEnv(map[string]string{"NIGHTWATCH_SPRITES_TOKEN": "sprites-secret"})
+	cfg, err := parse([]byte(sessionsConfig(t, section)), env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if app, ok := cfg.Containment.SessionApp(cfg.Feeds, "api", "sess-0123456789abcdef"); !ok || !app.AccountReset {
+		t.Errorf("SessionApp = %+v, %v; want the application with account_reset", app, ok)
+	}
+	if cfg.Feeds[0].NamesAccounts() {
+		t.Error("a feed whose mapping has no tenant_ref names accounts")
+	}
+
+	for name, c := range map[string]struct {
+		change func(string) string
+		want   bool
+	}{
+		"a trusted tenant_ref": {func(m string) string {
+			m = strings.Replace(m, `"credential_ref": "keyId"`, `"credential_ref": "keyId", "tenant_ref": "account_ref"`, 1)
+			return strings.Replace(m, `"trusted_fields": ["keyId"]`, `"trusted_fields": ["keyId", "account_ref"]`, 1)
+		}, true},
+		"an untrusted tenant_ref": {func(m string) string {
+			return strings.Replace(m, `"credential_ref": "keyId"`, `"credential_ref": "keyId", "tenant_ref": "account_ref"`, 1)
+		}, false},
+	} {
+		feeds := `[` + signInEntry(writeMapping(t, c.change), `{"operation": "POST /auth/login", "session_prefix": "sess-"}`) + `]`
+		cfg, err := parse([]byte(strings.Replace(feedConfig(feeds), "{", `{"containment": `+section+`,`, 1)), env)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if got := cfg.Feeds[0].NamesAccounts(); got != c.want {
+			t.Errorf("%s: NamesAccounts = %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 func TestContainmentSessionsRejects(t *testing.T) {
 	responder := `"responder": {"url": "https://nightwatch-responder-abc.sprites.app", "token_env": "NIGHTWATCH_SPRITES_TOKEN"}`
 	env := feedEnv(map[string]string{"NIGHTWATCH_SPRITES_TOKEN": "sprites-secret"})
@@ -133,6 +174,10 @@ func TestContainmentSessionsRejects(t *testing.T) {
 		{"no credential without sessions", sessionsConfig(t, `{`+responder+`, "apps": [{"app": "nightwatch-demo", "name": "Demo",
 			"feed": "api", "reversal": "Issue a new key", "credentials": []}]}`),
 			"containment.apps[0].credentials must list 1 to 32 credentials"},
+		{"an account reset without sessions", sessionsConfig(t, `{`+responder+`, "apps": [{"app": "nightwatch-demo", "name": "Demo",
+			"feed": "api", "reversal": "Issue a new key", "account_reset": true,
+			"credentials": [{"credential_ref": "cred-17", "name": "vendor key"}]}]}`),
+			"containment.apps[0].account_reset needs sessions set to true"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if _, err := parse([]byte(c.doc), env); err == nil || !strings.Contains(err.Error(), c.want) {

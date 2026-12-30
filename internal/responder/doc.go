@@ -2,15 +2,16 @@
 // Sprite.
 //
 // A person approves one containment action in Watchman: the revoke of one
-// integration credential, or the invalidation of one session. Watchman
-// then wakes this service with a signed request that carries the action,
-// which Watchman signed too (package actionsig). The service checks both
-// signatures, looks up the application's admin URL in its own config, and
-// forwards the signed action over the Fly private network to the admin
-// route of the action's kind: /v1/actions/revoke for revoke_credential and
-// /v1/actions/invalidate for invalidate_session. It refuses any other
-// kind, and it never sends an action to the route of the other kind. It
-// runs one action per wake and answers with the application's answer.
+// integration credential, the invalidation of one session, or the reset of
+// one account. Watchman then wakes this service with a signed request that
+// carries the action, which Watchman signed too (package actionsig). The
+// service checks both signatures, looks up the application's admin URL in
+// its own config, and forwards the signed action over the Fly private
+// network to the admin route of the action's kind: /v1/actions/revoke for
+// revoke_credential, /v1/actions/invalidate for invalidate_session and
+// /v1/actions/reset for reset_account. It refuses any other kind, and it
+// never sends an action to the route of another kind. It runs one action
+// per wake and answers with the application's answer.
 //
 // Routes:
 //

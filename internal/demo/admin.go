@@ -13,21 +13,24 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/wakesig"
 )
 
-// revocation is one revoked credential or invalidated session: when, and
-// under which approval.
+// revocation is one revoked credential, invalidated session or reset
+// account: when, and under which approval.
 type revocation struct {
 	at       time.Time
 	approval string
 }
 
-// revocations holds the revoked credentials, the invalidated sessions and
-// the approval IDs that the admin port used. All live in memory only, so a
-// restart of the app restores every credential. One lock covers them, so a
-// check and a use of an approval ID happen together.
+// revocations holds the revoked credentials, the invalidated sessions, the
+// reset accounts and the approval IDs that the admin port used. All live
+// in memory only, as the app's sessions do. So a restart of the app
+// restores every credential and lets a reset account sign in with its old
+// password again. One lock covers them, so a check and a use of an
+// approval ID happen together.
 type revocations struct {
 	mu          sync.Mutex
 	revoked     map[string]revocation
 	invalidated map[string]revocation
+	reset       map[string]revocation
 	// used maps each used approval ID to the expiry of its action. An
 	// expired action fails the signature check anyway, so an entry can go
 	// after its expiry.
@@ -35,7 +38,8 @@ type revocations struct {
 }
 
 func newRevocations() *revocations {
-	return &revocations{revoked: map[string]revocation{}, invalidated: map[string]revocation{}, used: map[string]time.Time{}}
+	return &revocations{revoked: map[string]revocation{}, invalidated: map[string]revocation{}, reset: map[string]revocation{},
+		used: map[string]time.Time{}}
 }
 
 // has reports whether the admin port revoked the credential.
@@ -55,18 +59,31 @@ func (r *revocations) sessionInvalidated(sessionRef string) bool {
 	return ok
 }
 
+// accountReset reports whether the admin port reset the account. A reset
+// account has no session that works, and its old password no longer signs
+// it in.
+func (r *revocations) accountReset(accountRef string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.reset[accountRef]
+	return ok
+}
+
 // targetsLocked returns the map of the action's kind: the revoked
-// credentials or the invalidated sessions.
+// credentials, the invalidated sessions or the reset accounts.
 func (r *revocations) targetsLocked(a actionsig.Action) map[string]revocation {
-	if a.Kind == actionsig.KindInvalidateSession {
+	switch a.Kind {
+	case actionsig.KindInvalidateSession:
 		return r.invalidated
+	case actionsig.KindResetAccount:
+		return r.reset
 	}
 	return r.revoked
 }
 
 // apply applies an action once. A second use of its approval ID changes
-// nothing and answers 409. A target that is already revoked or invalidated
-// stays as it is, and the approval counts as used.
+// nothing and answers 409. A target that is already revoked, invalidated
+// or reset stays as it is, and the approval counts as used.
 func (r *revocations) apply(a actionsig.Action, now time.Time) (actionsig.Answer, int) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -82,8 +99,11 @@ func (r *revocations) apply(a actionsig.Action, now time.Time) (actionsig.Answer
 	}
 	r.used[a.ApprovalID] = a.ExpiresAt
 	outcome, already := actionsig.OutcomeRevoked, actionsig.OutcomeAlreadyRevoked
-	if a.Kind == actionsig.KindInvalidateSession {
+	switch a.Kind {
+	case actionsig.KindInvalidateSession:
 		outcome, already = actionsig.OutcomeInvalidated, actionsig.OutcomeAlreadyInvalidated
+	case actionsig.KindResetAccount:
+		outcome, already = actionsig.OutcomeReset, actionsig.OutcomeAlreadyReset
 	}
 	targets := r.targetsLocked(a)
 	if _, was := targets[a.CredentialRef]; was {
@@ -109,9 +129,12 @@ func (r *revocations) answerLocked(a actionsig.Action) actionsig.Answer {
 	if rv, ok := r.targetsLocked(a)[a.CredentialRef]; ok {
 		at := rv.at
 		ans.State = actionsig.AppliedState(a.Kind)
-		if a.Kind == actionsig.KindInvalidateSession {
+		switch a.Kind {
+		case actionsig.KindInvalidateSession:
 			ans.InvalidatedAt = &at
-		} else {
+		case actionsig.KindResetAccount:
+			ans.ResetAt = &at
+		default:
 			ans.RevokedAt = &at
 		}
 	}
@@ -119,13 +142,14 @@ func (r *revocations) answerLocked(a actionsig.Action) actionsig.Answer {
 }
 
 // adminHandler serves the admin port: exactly POST /v1/actions/revoke,
-// POST /v1/actions/invalidate and POST /v1/actions/state. Each request
-// must carry an action that Watchman signed for this app, within its
-// lifetime. The port takes no other input, so the private network route
-// alone authorizes nothing. The revoke route takes only revoke_credential
-// for a configured credential, and the invalidate route only
-// invalidate_session for a session ref that the app still knows. The state
-// route reads the target of either kind.
+// POST /v1/actions/invalidate, POST /v1/actions/reset and POST
+// /v1/actions/state. Each request must carry an action that Watchman
+// signed for this app, within its lifetime. The port accepts no other input,
+// so the private network route alone authorizes nothing. The revoke route
+// accepts only revoke_credential for a configured credential, the invalidate
+// route only invalidate_session for a session ref that the app still
+// knows, and the reset route only reset_account for a configured account.
+// The state route reads the target of any kind.
 func (a *app) adminHandler() http.Handler {
 	keys := map[string]ed25519.PublicKey{}
 	if cfg := a.cfg.Admin; cfg != nil {
@@ -140,6 +164,7 @@ func (a *app) adminHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+actionsig.PathRevoke, route(actionsig.KindRevokeCredential))
 	mux.HandleFunc("POST "+actionsig.PathInvalidate, route(actionsig.KindInvalidateSession))
+	mux.HandleFunc("POST "+actionsig.PathReset, route(actionsig.KindResetAccount))
 	mux.HandleFunc("POST "+actionsig.PathState, route(""))
 	return mux
 }
@@ -163,6 +188,9 @@ func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request, keys map[strin
 		status, code = http.StatusBadRequest, actionsig.CodeWrongKind
 	case act.Kind == actionsig.KindInvalidateSession && !a.sessions.known(act.CredentialRef, now):
 		status, code = http.StatusNotFound, actionsig.CodeUnknownSession
+	case act.Kind == actionsig.KindResetAccount &&
+		!slices.ContainsFunc(a.cfg.Accounts, func(acct AppAccount) bool { return acct.AccountRef == act.CredentialRef }):
+		status, code = http.StatusNotFound, actionsig.CodeUnknownAccount
 	case act.Kind == actionsig.KindRevokeCredential &&
 		!slices.ContainsFunc(a.creds, func(c credentialEntry) bool { return c.credentialRef == act.CredentialRef }):
 		status, code = http.StatusNotFound, actionsig.CodeUnknownCredential
@@ -173,6 +201,8 @@ func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request, keys map[strin
 		route = "revoke"
 	case actionsig.KindInvalidateSession:
 		route = "invalidate"
+	case actionsig.KindResetAccount:
+		route = "reset"
 	}
 	if code != "" {
 		// The codes are fixed words, and the kind and the refs come from a
@@ -194,6 +224,8 @@ func (a *app) handleAdmin(w http.ResponseWriter, r *http.Request, keys map[strin
 		a.log.Warn("admin.credential_revoked", attrs...)
 	case actionsig.OutcomeInvalidated:
 		a.log.Warn("admin.session_invalidated", attrs...)
+	case actionsig.OutcomeReset:
+		a.log.Warn("admin.account_reset", append(attrs, "sessions_ended", a.sessions.liveOf(act.CredentialRef, now))...)
 	default:
 		a.log.Info("admin."+route+"_answered", attrs...)
 	}

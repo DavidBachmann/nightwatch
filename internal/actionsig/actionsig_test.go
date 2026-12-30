@@ -47,20 +47,32 @@ func TestOpenAcceptsASignedAction(t *testing.T) {
 	}
 }
 
-// Both kinds sign and open the same way, and each has its own route.
-func TestBothKinds(t *testing.T) {
+// Every kind signs and opens the same way, and each has its own route.
+func TestEveryKind(t *testing.T) {
 	session := action()
 	session.Kind, session.CredentialRef = KindInvalidateSession, "sess-0123456789abcdef"
-	for _, a := range []Action{action(), session} {
+	account := action()
+	account.Kind, account.CredentialRef = KindResetAccount, "acct-0006"
+	for _, a := range []Action{action(), session, account} {
 		got, err := Open(sign(t, a), keys, now.Add(time.Minute))
 		if err != nil || got != a {
 			t.Errorf("Open of %s = %+v, %v", a.Kind, got, err)
 		}
 	}
-	for kind, want := range map[string]string{KindRevokeCredential: PathRevoke, KindInvalidateSession: PathInvalidate, "restore_credential": ""} {
+	for kind, want := range map[string]string{KindRevokeCredential: PathRevoke, KindInvalidateSession: PathInvalidate,
+		KindResetAccount: PathReset, "restore_credential": ""} {
 		if got, ok := ActionPath(kind); got != want || ok != (want != "") || ValidKind(kind) != ok {
 			t.Errorf("ActionPath(%q) = %q, %v", kind, got, ok)
 		}
+	}
+	// No route carries out two kinds, and the state route carries out none.
+	routes := map[string]string{}
+	for _, kind := range []string{KindRevokeCredential, KindInvalidateSession, KindResetAccount} {
+		path, _ := ActionPath(kind)
+		if other, dup := routes[path]; dup || path == PathState {
+			t.Errorf("%s shares the route %s with %q", kind, path, other)
+		}
+		routes[path] = kind
 	}
 
 	// An action of an unknown kind fails Open even with a good signature.
@@ -74,7 +86,8 @@ func TestBothKinds(t *testing.T) {
 }
 
 func TestOutcomesPerKind(t *testing.T) {
-	if AppliedState(KindRevokeCredential) != StateRevoked || AppliedState(KindInvalidateSession) != StateInvalidated || AppliedState("x") != "" {
+	if AppliedState(KindRevokeCredential) != StateRevoked || AppliedState(KindInvalidateSession) != StateInvalidated ||
+		AppliedState(KindResetAccount) != StateReset || AppliedState("x") != "" {
 		t.Error("AppliedState does not map each kind to its state")
 	}
 	for _, c := range []struct {
@@ -88,6 +101,12 @@ func TestOutcomesPerKind(t *testing.T) {
 		{KindInvalidateSession, OutcomeInvalidated, true},
 		{KindInvalidateSession, OutcomeAlreadyInvalidated, true},
 		{KindInvalidateSession, OutcomeRevoked, false},
+		{KindInvalidateSession, OutcomeReset, false},
+		{KindResetAccount, "", true},
+		{KindResetAccount, OutcomeReset, true},
+		{KindResetAccount, OutcomeAlreadyReset, true},
+		{KindResetAccount, OutcomeInvalidated, false},
+		{KindResetAccount, OutcomeRevoked, false},
 		{"restore_credential", "", false},
 	} {
 		if got := ValidOutcome(c.kind, c.outcome); got != c.want {
@@ -116,6 +135,50 @@ func TestOutcomesPerKind(t *testing.T) {
 	ans := Answer{RevokedAt: &at}
 	if ans.AppliedAt(KindRevokeCredential) != &at || ans.AppliedAt(KindInvalidateSession) != nil {
 		t.Error("Answer.AppliedAt does not follow the kind")
+	}
+
+	// An account reset carries its own time, and no result of another kind
+	// passes for it.
+	reset := Result{Result: ResultAccepted, AppStatus: 200, Outcome: OutcomeReset, ResetAt: &at, Attempts: 1}
+	if !reset.ValidFor(KindResetAccount) || reset.ValidFor(KindInvalidateSession) || reset.ValidFor(KindRevokeCredential) ||
+		invalidated.ValidFor(KindResetAccount) || revoked.ValidFor(KindResetAccount) {
+		t.Error("ValidFor mixes an account reset with another kind")
+	}
+	for _, mixed := range []Result{
+		{Result: ResultAccepted, Outcome: OutcomeReset, ResetAt: &at, InvalidatedAt: &at},
+		{Result: ResultAccepted, Outcome: OutcomeReset, ResetAt: &at, RevokedAt: &at},
+		{Result: ResultAccepted, Outcome: OutcomeInvalidated, ResetAt: &at},
+	} {
+		if mixed.ValidFor(KindResetAccount) || mixed.ValidFor(KindInvalidateSession) {
+			t.Errorf("%+v passes for a kind", mixed)
+		}
+	}
+	var rr Result
+	rr.SetAppliedAt(KindResetAccount, &at)
+	if rr.ResetAt != &at || rr.InvalidatedAt != nil || rr.RevokedAt != nil || rr.AppliedAt(KindResetAccount) != &at ||
+		rr.AppliedAt(KindInvalidateSession) != nil {
+		t.Errorf("SetAppliedAt for an account = %+v", rr)
+	}
+	if (Answer{ResetAt: &at}).AppliedAt(KindResetAccount) != &at || (Answer{InvalidatedAt: &at}).AppliedAt(KindResetAccount) != nil {
+		t.Error("Answer.AppliedAt does not follow the account kind")
+	}
+}
+
+// An account reset needs an account ref of the usual shape as its target.
+func TestAResetRefusesABadTarget(t *testing.T) {
+	for _, ref := range []string{"", "acct 0006", "acct-0006\n", strings.Repeat("a", 129)} {
+		a := action()
+		a.Kind, a.CredentialRef = KindResetAccount, ref
+		if _, err := Sign("watchman-1", private, a); !errors.Is(err, ErrMalformed) {
+			t.Errorf("Sign of a reset of %q = %v, want ErrMalformed", ref, err)
+		}
+	}
+	bad := Envelope{KeyID: "watchman-1", Payload: rawURL.EncodeToString([]byte(`{"v":1,"kind":"reset_account","app":"nightwatch-demo",` +
+		`"credential_ref":"acct 0006","case_id":"NW-42","approval_id":"ap-0123456789abcdef0123456789abcdef",` +
+		`"issued_at":"2026-12-29T14:03:00Z","expires_at":"2026-12-29T14:05:00Z"}`))}
+	bad.Signature = rawURL.EncodeToString(ed25519.Sign(private, message(bad.Payload)))
+	if _, err := Open(bad, keys, now); !errors.Is(err, ErrMalformed) {
+		t.Errorf("Open of a reset with a bad target = %v, want ErrMalformed", err)
 	}
 }
 
@@ -221,6 +284,9 @@ func TestResultValid(t *testing.T) {
 	}
 	if session := (Result{Result: ResultAccepted, AppStatus: 200, Outcome: OutcomeAlreadyInvalidated, Attempts: 1}); !session.Valid() {
 		t.Error("a session's acceptance is not valid")
+	}
+	if account := (Result{Result: ResultAccepted, AppStatus: 200, Outcome: OutcomeAlreadyReset, Attempts: 1}); !account.Valid() {
+		t.Error("an account's acceptance is not valid")
 	}
 	for _, bad := range []Result{
 		{Result: "success"},

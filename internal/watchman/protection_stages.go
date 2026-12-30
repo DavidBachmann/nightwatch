@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/actionsig"
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
@@ -41,14 +42,15 @@ type ProtectionStage struct {
 	NextStep string `json:"next_step"`
 }
 
-// ProtectionAction is the last containment action of one kind that ended:
+// ProtectionAction is the last containment action of a stage that ended:
 // its case, its state (done or failed), what happened in fixed words, and
-// when it ended.
+// when it ended. Label names the fact, such as "Last ended session".
 type ProtectionAction struct {
 	CaseID     string    `json:"case_id"`
 	State      string    `json:"state"`
 	Text       string    `json:"text"`
 	FinishedAt time.Time `json:"finished_at"`
+	Label      string    `json:"label"`
 }
 
 // What the operator connects for each stage of sign-in protection.
@@ -313,22 +315,34 @@ func sourceRecords(src signInSource) (ProtectionInput, string, string, string) {
 }
 
 // containmentStage is assisted containment of a session: a person approves
-// the invalidation in a sign-in case, the responder Sprite carries it out
-// through the application's private route, and Watchman checks the effect
-// in the paired feed. It never acts alone, so its intent is observe.
+// ending the session in a sign-in case, the responder Sprite carries it
+// out through the application's private route, and Watchman checks the
+// effect in the paired feed. On an application with account_reset, the
+// case offers to end every session of the account and require a password
+// reset instead, and Watchman needs the account in the feed to check it.
+// It never acts alone, so its intent is observe.
 func containmentStage(f protectionFacts) Protection {
 	p := Protection{ID: "invalidate_session", Name: "End sessions on approval", Intent: IntentObserve,
 		Question: "Can a person end a session from a sign-in case, and see that it ended?"}
-	if c := f.lastInvalidation; c != nil {
+	if c := f.lastSessionAction; c != nil {
+		label := "Last ended session"
+		if c.Kind == actionsig.KindResetAccount {
+			label = "Last account reset"
+		}
 		p.LastAction = &ProtectionAction{CaseID: cases.CaseID(c.IncidentID), State: string(c.State), Text: actionText(*c),
-			FinishedAt: c.FinishedAt}
+			FinishedAt: c.FinishedAt, Label: label}
 		p.LastEvaluated = optionalTime(c.FinishedAt)
 	}
 	var apps []config.ContainmentApp
+	resets := false
 	for _, a := range f.containment.Apps {
 		if a.Sessions {
 			apps = append(apps, a)
+			resets = resets || a.AccountReset
 		}
+	}
+	if resets {
+		p.Question = "Can a person end every session of an account and require a password reset from a sign-in case, and see the effect?"
 	}
 	switch {
 	case !f.containment.Enabled():
@@ -345,7 +359,7 @@ func containmentStage(f protectionFacts) Protection {
 		return staged(p, 4, connectsContainment, StageNotSetUp, "No responder Sprite is configured, so the detector cannot end a session "+
 			"that a person approved.", "Rerun nightwatch setup -containment to create the responder Sprite.")
 	}
-	var ready, missing []string
+	var ready, missing, uncounted []string
 	for _, a := range apps {
 		in := ProtectionInput{Name: "Sessions of " + a.Name, State: inputOK}
 		switch prefix := f.prefixes[a.Feed]; {
@@ -353,6 +367,9 @@ func containmentStage(f protectionFacts) Protection {
 			in.State, in.Text = inputMissing, "No paired feed names the sessions of this application."
 		case prefix == "":
 			in.State, in.Text = inputMissing, "Feed "+a.Feed+" names no session_prefix in its sign_in section, so no session matches."
+		case a.AccountReset:
+			in.Text = "A sign-in case of feed " + a.Feed + " can name a session whose ref starts with " + prefix + ". The case offers " +
+				"to end every session of its account and require a password reset."
 		default:
 			in.Text = "A sign-in case of feed " + a.Feed + " can name a session whose ref starts with " + prefix + "."
 		}
@@ -362,6 +379,16 @@ func containmentStage(f protectionFacts) Protection {
 			missing = append(missing, a.Name)
 		}
 		p.Inputs = append(p.Inputs, in)
+		if a.AccountReset && in.State == inputOK {
+			acct := ProtectionInput{Name: "Accounts in feed " + a.Feed, State: inputOK,
+				Text: "The feed names the account of each sign-in and session request, so the detector can count the effect of a reset."}
+			if !f.accounts[a.Feed] {
+				acct.State, acct.Text = inputMissing, "The mapping of feed "+a.Feed+" names no account, so the detector cannot count the "+
+					"effect of a reset."
+				uncounted = append(uncounted, a.Name)
+			}
+			p.Inputs = append(p.Inputs, acct)
+		}
 	}
 	if len(missing) > 0 {
 		if len(ready) > 0 {
@@ -380,8 +407,18 @@ func containmentStage(f protectionFacts) Protection {
 		return staged(p, 4, connectsContainment, StageMissingEvidence, "No sign-in case can name a session to end, "+
 			"because session investigation is not set up.", "Set up session investigation first.")
 	}
-	p.Reason = fmt.Sprintf("A person can approve ending a session in a sign-in case. The detector checks the effect in the paired feed "+
-		"of %s.", andList(ready))
+	if len(uncounted) > 0 {
+		p.StillWorks = "A person can still approve the reset, and the case shows the application's answer."
+		return staged(p, 4, connectsContainment, StageMissingEvidence, fmt.Sprintf("The detector cannot count the effect of a reset "+
+			"on %s, because the mapping of its feed names no account.", andList(uncounted)),
+			"Add a trusted tenant_ref field with the account to the mapping of the application's feed, and pair the feed again.")
+	}
+	action := "ending a session"
+	if resets {
+		action = "ending every session of an account and requiring a password reset"
+	}
+	p.Reason = fmt.Sprintf("A person can approve %s in a sign-in case. The detector checks the effect in the paired feed of %s.", action,
+		andList(ready))
 	return staged(p, 4, connectsContainment, StageWorks, "", "")
 }
 

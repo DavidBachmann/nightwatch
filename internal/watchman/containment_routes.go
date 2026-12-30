@@ -11,8 +11,9 @@ import (
 )
 
 // ContainmentResponse answers an approval or a cancellation of a case's
-// containment action. Kind is revoke_credential or invalidate_session, and
-// CredentialRef is the target: the credential ref, or the session ref.
+// containment action. Kind is revoke_credential, invalidate_session or
+// reset_account, and CredentialRef is the target: the credential ref, the
+// session ref or the account ref.
 type ContainmentResponse struct {
 	CaseID        string     `json:"case_id"`
 	State         string     `json:"state"`
@@ -107,6 +108,7 @@ func (w *Watchman) handleContainmentAPI(approve bool) http.HandlerFunc {
 const (
 	doneContainmentApproved  = "containment-approved"
 	doneSessionApproved      = "containment-session-approved"
+	doneAccountApproved      = "containment-account-approved"
 	doneContainmentCancelled = "containment-cancelled"
 )
 
@@ -126,8 +128,11 @@ func (w *Watchman) handleContainmentForm(approve bool) pageHandler {
 			var c cases.Containment
 			c, err = w.approveContainment(r.Context(), id, webActor, r.PostFormValue("credential_ref"))
 			done = doneContainmentApproved
-			if c.Kind == actionsig.KindInvalidateSession {
+			switch c.Kind {
+			case actionsig.KindInvalidateSession:
 				done = doneSessionApproved
+			case actionsig.KindResetAccount:
+				done = doneAccountApproved
 			}
 		} else {
 			_, err = w.cancelContainment(r.Context(), id, webActor)

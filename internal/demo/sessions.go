@@ -176,6 +176,19 @@ func (s *sessionStore) known(ref string, now time.Time) bool {
 	return ok
 }
 
+// liveOf counts the sessions of an account that have not expired.
+func (s *sessionStore) liveOf(accountRef string, now time.Time) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, sess := range s.order {
+		if sess.account.ref == accountRef && now.Before(sess.expiresAt) {
+			n++
+		}
+	}
+	return n
+}
+
 // counts returns the sessions that the store knows and the sessions that it
 // forgot early because it was full.
 func (s *sessionStore) counts() (known int, evicted int64) {
@@ -459,9 +472,16 @@ type sessionJSON struct {
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
+// resetRequired is the error code of a sign-in to an account that the
+// admin port reset.
+const resetRequired = "password_reset_required"
+
 // handleLogin signs an account in. A wrong password and an unknown
-// username get the same answer. The log line names no credential, because
-// a sign-in attempt has none.
+// username get the same answer. The right password of a reset account gets
+// 403 with the code password_reset_required, and no session. The log line
+// names no credential, because a sign-in attempt has none. It names the
+// account only when the password was right, so the log never ties a wrong
+// password to an account.
 func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
 	delivery, start := a.delivery.begin()
 	queued := false
@@ -473,7 +493,7 @@ func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
 	requestRef := a.requestRef(r.Header.Get("X-Request-Id"), start)
 	w.Header().Set("X-Request-Id", requestRef)
 	region := regionRef(r.Header.Get("Fly-Region"))
-	status, outcome := http.StatusOK, outcomeSuccess
+	status, outcome, accountRef := http.StatusOK, outcomeSuccess, ""
 	login, err := readLogin(w, r)
 	switch {
 	case err != nil:
@@ -486,6 +506,13 @@ func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
 			writeError(w, status, "the username or the password is wrong")
 			break
 		}
+		accountRef = acct.ref
+		if a.revoked.accountReset(acct.ref) {
+			status, outcome = http.StatusForbidden, resetRequired
+			writeJSON(w, status, map[string]string{"error": "the account must set a new password before it can sign in",
+				"error_code": resetRequired})
+			break
+		}
 		token, sess := a.sessions.start(acct, start)
 		a.queueSessionRecord(delivery, sessionRecord{started: &sessionStartedJSON{
 			SessionRef: sess.ref, AccountRef: acct.ref, RequestRef: requestRef, RegionRef: region, StartedAt: start,
@@ -495,7 +522,7 @@ func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
 			HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
 		writeJSON(w, status, sessionJSON{SessionToken: token, SessionRef: sess.ref, ExpiresAt: sess.expiresAt.UTC()})
 	}
-	a.logCompleted(r, start, status, outcome, "", region, requestRef, 0)
+	a.logAccountCompleted(r, start, status, outcome, "", accountRef, region, requestRef, 0)
 }
 
 // readLogin reads a sign-in body: one JSON object with a username and a
@@ -568,9 +595,11 @@ func (a *app) handleExport(w http.ResponseWriter, r *http.Request) {
 // serveSession runs serve for a request with an active session. serve
 // writes the answer and returns its status and the range of the records it
 // returned. A request without a token or with an unknown one gets 401 and
-// logs no credential. A request with an expired or invalidated session gets
-// 401 and logs the session's ref. Every request that names a known session
-// gets a session request record.
+// logs no credential. A session has ended when it expired, when the admin
+// port invalidated it, or when the admin port reset its account. A request
+// with an ended session gets 401 and logs the session's ref. A request
+// with a known session logs its account too, and gets a session request
+// record.
 func (a *app) serveSession(w http.ResponseWriter, r *http.Request, serve func(session) (status, first, count int)) {
 	// The mux sends HEAD to GET routes. A HEAD request returns no records,
 	// so it must not produce a record.
@@ -593,12 +622,15 @@ func (a *app) serveSession(w http.ResponseWriter, r *http.Request, serve func(se
 		token = c.Value
 	}
 	sess, known := a.sessions.lookup(token, start)
-	status, outcome, credentialRef := http.StatusUnauthorized, outcomeDenied, ""
+	status, outcome, credentialRef, accountRef := http.StatusUnauthorized, outcomeDenied, "", ""
 	first, count := 0, 0
+	if known {
+		accountRef = sess.account.ref
+	}
 	switch {
 	case !known:
 		writeError(w, status, "sign in first")
-	case !start.Before(sess.expiresAt) || a.revoked.sessionInvalidated(sess.ref):
+	case !start.Before(sess.expiresAt) || a.revoked.sessionInvalidated(sess.ref) || a.revoked.accountReset(sess.account.ref):
 		credentialRef = sess.ref
 		writeError(w, status, "the session has ended; sign in again")
 	default:
@@ -612,5 +644,5 @@ func (a *app) serveSession(w http.ResponseWriter, r *http.Request, serve func(se
 		}})
 		queued = true
 	}
-	a.logCompleted(r, start, status, outcome, credentialRef, regionRef(r.Header.Get("Fly-Region")), requestRef, count)
+	a.logAccountCompleted(r, start, status, outcome, credentialRef, accountRef, regionRef(r.Header.Get("Fly-Region")), requestRef, count)
 }

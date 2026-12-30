@@ -252,7 +252,8 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 // example's. The demo app's feed is the paired feed of the demo app, when
 // the config pairs one; without it, Watchman checks no effect of a revoke.
 // When that feed's sign_in section names a session_prefix, the demo app
-// offers its sessions too, so a sign-in failure case can invalidate one.
+// offers its sessions and its account reset too, so a sign-in failure case
+// can end every session of an account and require a password reset.
 func renderContainment(doc, example map[string]any, v renderValues) {
 	n := v.names
 	if !n.containment {
@@ -274,6 +275,7 @@ func renderContainment(doc, example map[string]any, v renderValues) {
 	set(a, n.app("demo"), "app")
 	delete(a, "feed")
 	delete(a, "sessions")
+	delete(a, "account_reset")
 	feeds, _ := doc["feeds"].([]any)
 	for _, f := range feeds {
 		if m, ok := f.(map[string]any); ok && m["fly_app"] == n.app("demo") {
@@ -281,7 +283,7 @@ func renderContainment(doc, example map[string]any, v renderValues) {
 				a["feed"] = name
 				signIn, _ := m["sign_in"].(map[string]any)
 				if prefix, _ := signIn["session_prefix"].(string); prefix != "" {
-					a["sessions"] = true
+					a["sessions"], a["account_reset"] = true, true
 				}
 			}
 			break

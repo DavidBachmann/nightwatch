@@ -996,7 +996,7 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 	if a, ok := assessmentLabels[r.Assessment]; ok {
 		h.AssessmentLabel, h.Tone = a.label, a.tone
 	}
-	if label, ok := actionLabels[r.RecommendedAction.Type]; ok {
+	if label, ok := actionLabelOf(rec.Containment, r.RecommendedAction.Type); ok {
 		h.Action, h.ActionLabel = string(r.RecommendedAction.Type), label
 	}
 	switch {

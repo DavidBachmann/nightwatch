@@ -105,7 +105,7 @@ type Protection struct {
 	// protection that names it.
 	LastCase *ProtectionCase `json:"last_case,omitempty"`
 	// Stage is set for a stage of sign-in protection, and LastAction for
-	// the stage that ends a session: its last invalidation.
+	// the stage that ends sessions: its last action that ended.
 	Stage      *ProtectionStage  `json:"stage,omitempty"`
 	LastAction *ProtectionAction `json:"last_action,omitempty"`
 }
@@ -152,13 +152,15 @@ type protectionFacts struct {
 	responder   bool
 	// signIns are the feeds with a sign-in operation, sources the session
 	// source of each of them, and prefixes the session prefix of each feed
-	// that names one. lastInvalidation is the newest invalidate_session
-	// action that ended, or nil.
-	signIns          []protectionSignIn
-	sources          []signInSource
-	prefixes         map[string]string
-	lastInvalidation *cases.Containment
-	now              time.Time
+	// that names one. accounts holds the feeds whose mapping names the
+	// account of a request. lastSessionAction is the newest
+	// invalidate_session or reset_account action that ended, or nil.
+	signIns           []protectionSignIn
+	sources           []signInSource
+	prefixes          map[string]string
+	accounts          map[string]bool
+	lastSessionAction *cases.Containment
+	now               time.Time
 }
 
 // protectionSignIn is the sign-in rule of one feed: how it saw the last
@@ -1081,7 +1083,7 @@ func (w *Watchman) protectionFacts(ctx context.Context) (protectionFacts, error)
 	if err != nil {
 		return f, err
 	}
-	f.prefixes = map[string]string{}
+	f.prefixes, f.accounts = map[string]string{}, map[string]bool{}
 	var incs []cases.Incident
 	for i, fc := range cov.Feeds {
 		cfg := w.feeds[i]
@@ -1094,6 +1096,7 @@ func (w *Watchman) protectionFacts(ctx context.Context) (protectionFacts, error)
 		if cfg.SignIn.SessionPrefix != "" {
 			f.prefixes[cfg.Name] = cfg.SignIn.SessionPrefix
 		}
+		f.accounts[cfg.Name] = cfg.NamesAccounts()
 		if cfg.SignIn.Operation == "" {
 			continue
 		}
@@ -1141,10 +1144,14 @@ func (w *Watchman) protectionFacts(ctx context.Context) (protectionFacts, error)
 	if f.shape, err = w.lastShapeCheck(ctx, now); err != nil {
 		return f, err
 	}
-	if c, found, err := w.store.LastContainment(ctx, actionsig.KindInvalidateSession); err != nil {
-		return f, err
-	} else if found {
-		f.lastInvalidation = &c
+	for _, kind := range []string{actionsig.KindInvalidateSession, actionsig.KindResetAccount} {
+		c, found, err := w.store.LastContainment(ctx, kind)
+		if err != nil {
+			return f, err
+		}
+		if found && (f.lastSessionAction == nil || c.FinishedAt.After(f.lastSessionAction.FinishedAt)) {
+			f.lastSessionAction = &c
+		}
 	}
 	return f, nil
 }

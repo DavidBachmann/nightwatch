@@ -136,9 +136,10 @@ type app struct {
 	clock clockReader
 	log   *slog.Logger
 	creds []credentialEntry
-	// revoked holds the credentials that the admin port revoked and the
-	// sessions that it invalidated. It lives in memory only, so a restart
-	// restores every credential.
+	// revoked holds the credentials that the admin port revoked, the
+	// sessions that it invalidated and the accounts that it reset. It
+	// lives in memory only, so a restart restores every credential and
+	// every old password.
 	revoked *revocations
 	// events is nil when the app sends no access events.
 	events   *emitter[eventJSON]
@@ -397,18 +398,27 @@ func (a *app) handleRecords(w http.ResponseWriter, r *http.Request) {
 // method and the route template are separate fields, as in common request
 // logs. r.Pattern holds both, such as "GET /v1/records".
 func (a *app) logCompleted(r *http.Request, start time.Time, status int, outcome, credentialRef, region, requestRef string, records int) {
+	a.logRequest(r, start, status, outcome, region, requestRef, records, "credential_ref", credentialRef)
+}
+
+// logAccountCompleted is logCompleted for the sign-in and session routes,
+// whose lines also name account_ref: the account that the app
+// authenticated for the request. That is the account of a session that the
+// app knows, also an ended one, or of a sign-in with the right password.
+// It is empty for every other request.
+func (a *app) logAccountCompleted(r *http.Request, start time.Time, status int, outcome, credentialRef, accountRef, region,
+	requestRef string, records int) {
+	a.logRequest(r, start, status, outcome, region, requestRef, records, "credential_ref", credentialRef, "account_ref", accountRef)
+}
+
+// logRequest writes the completion line, with the ref attributes refs
+// after the outcome.
+func (a *app) logRequest(r *http.Request, start time.Time, status int, outcome, region, requestRef string, records int, refs ...any) {
 	_, route, _ := strings.Cut(r.Pattern, " ")
-	a.log.Info("request.completed",
-		"method", r.Method,
-		"route", route,
-		"status", status,
-		"outcome", outcome,
-		"credential_ref", credentialRef,
-		"region_ref", region,
-		"request_ref", requestRef,
-		"records", records,
-		"duration_ms", a.clock.Now().Sub(start).Milliseconds(),
-	)
+	attrs := append([]any{"method", r.Method, "route", route, "status", status, "outcome", outcome}, refs...)
+	attrs = append(attrs, "region_ref", region, "request_ref", requestRef, "records", records,
+		"duration_ms", a.clock.Now().Sub(start).Milliseconds())
+	a.log.Info("request.completed", attrs...)
 }
 
 // requestRef returns the ref for a request. It accepts a well-formed client

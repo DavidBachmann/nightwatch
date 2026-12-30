@@ -6,6 +6,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/actionsig"
+	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/feed"
@@ -251,6 +253,43 @@ func TestSignInStageStates(t *testing.T) {
 		if p.Intent != IntentOff {
 			t.Errorf("without a feed or containment, stage %s = %+v, want off", p.ID, p)
 		}
+	}
+}
+
+// With account_reset, the containment stage says that a case ends every
+// session of the account and requires a password reset. It works only
+// when the feed names accounts, because only then can the detector count
+// the effect. Its last action names the kind.
+func TestSignInStageAccountReset(t *testing.T) {
+	f := stageFacts(currentSource(stageNow))
+	f.containment.Apps[0].AccountReset = true
+	f.accounts = map[string]bool{"api": true}
+	p := stageRows(f)["invalidate_session"]
+	if p.Stage == nil || p.Stage.State != StageWorks || !strings.Contains(p.Question, "require a password reset") ||
+		!strings.Contains(p.Reason, "ending every session of an account and requiring a password reset") {
+		t.Fatalf("stage with the reset = %+v", p)
+	}
+	if i := slices.IndexFunc(p.Inputs, func(in ProtectionInput) bool { return in.Name == "Accounts in feed api" }); i < 0 ||
+		p.Inputs[i].State != inputOK {
+		t.Errorf("inputs = %+v, want the accounts of feed api", p.Inputs)
+	}
+
+	f.accounts = map[string]bool{}
+	p = stageRows(f)["invalidate_session"]
+	if p.Stage == nil || p.Stage.State != StageMissingEvidence || !strings.Contains(p.Stage.Missing, "cannot count the effect of a reset on Demo") ||
+		!strings.Contains(p.Stage.NextStep, "tenant_ref") || p.StillWorks == "" {
+		t.Errorf("stage without accounts in the feed = %+v", p.Stage)
+	}
+
+	f.lastSessionAction = &cases.Containment{IncidentID: 42, Kind: actionsig.KindResetAccount, State: cases.ContainmentDone,
+		Outcome: actionsig.OutcomeReset, FinishedAt: stageNow}
+	if a := stageRows(f)["invalidate_session"].LastAction; a == nil || a.Label != "Last account reset" ||
+		a.Text != "The application accepted it: all sessions ended and a password reset required." {
+		t.Errorf("last action = %+v", a)
+	}
+	f.lastSessionAction.Kind, f.lastSessionAction.Outcome = actionsig.KindInvalidateSession, actionsig.OutcomeInvalidated
+	if a := stageRows(f)["invalidate_session"].LastAction; a == nil || a.Label != "Last ended session" {
+		t.Errorf("last action of an invalidation = %+v", a)
 	}
 }
 

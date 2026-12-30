@@ -16,8 +16,10 @@ import (
 // A case may then offer one narrow action on an application listed here:
 // the revoke of the integration credential that it names, or, for a
 // sign-in failure case, the invalidation of the session that its checked
-// report names. A person approves the action on the case page, and the
-// responder Sprite carries it out. An empty section offers no action.
+// report names. On an application with account_reset, a sign-in failure
+// case offers the reset of that session's account instead. A person
+// approves the action on the case page, and the responder Sprite carries
+// it out. An empty section offers no action.
 type Containment struct {
 	Responder Responder        `json:"responder"`
 	Apps      []ContainmentApp `json:"apps"`
@@ -41,7 +43,8 @@ type Responder struct {
 }
 
 // ContainmentApp is one application with an admin port that revokes a
-// credential or invalidates a session on a signed action.
+// credential, invalidates a session or resets an account on a signed
+// action.
 type ContainmentApp struct {
 	// App is the application's Fly name. A signed action names it, and the
 	// responder's config maps it to the admin URL.
@@ -62,6 +65,14 @@ type ContainmentApp struct {
 	// with the session_prefix of the feed's sign_in section. Sessions are
 	// dynamic, so the config lists none of them.
 	Sessions bool `json:"sessions,omitempty"`
+	// AccountReset says that the admin port also resets an account: it
+	// ends every session of the account and refuses the old password until
+	// the account sets a new one. A sign-in failure case then offers that
+	// reset for the account of the session that its checked report names,
+	// instead of ending the one session. It needs Sessions. Watchman counts
+	// its effect only when Feed's mapping trusts a tenant_ref field that
+	// names the account.
+	AccountReset bool `json:"account_reset,omitempty"`
 }
 
 // ContainmentCredential is one credential that a revoke may target, with
@@ -175,6 +186,9 @@ func (c Config) containmentProblems() []error {
 		}
 		if !plainText(a.Reversal, maxReversalRunes) {
 			add("%s.reversal must be 1 to %d characters, without control or format characters", field, maxReversalRunes)
+		}
+		if a.AccountReset && !a.Sessions {
+			add("%s.account_reset needs sessions set to true", field)
 		}
 		prefix := ""
 		if a.Sessions {

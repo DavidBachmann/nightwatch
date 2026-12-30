@@ -463,8 +463,8 @@ func decisionText(rec cases.CaseRecord, page cases.Delivery, decidedAt time.Time
 	}
 	text := title(assessment, rec.Incident.Fingerprint.Signal) + "."
 	switch {
-	case shown.report != nil && recommendations[shown.report.RecommendedAction.Type] != "":
-		return text + " I recommend " + recommendations[shown.report.RecommendedAction.Type] + "."
+	case shown.report != nil && recommendationText(rec, shown.report.RecommendedAction.Type) != "":
+		return text + " I recommend " + recommendationText(rec, shown.report.RecommendedAction.Type) + "."
 	case shown.triage != nil && triageLabels[shown.triage.Decision] != "":
 		return text + " " + triageLabels[shown.triage.Decision]
 	case page.TriageHold == cases.TriageReleased && page.TriageReason == cases.TriageNoJobSource:
@@ -503,7 +503,7 @@ func signInFinding(rec cases.CaseRecord, decidedAt time.Time) (time.Time, string
 		text += "The detector rejected the investigator's report, so this comes from the evidence alone. "
 	}
 	text += shown.signIn.Finding()
-	if r := recommendations[shown.report.RecommendedAction.Type]; r != "" {
+	if r := recommendationText(rec, shown.report.RecommendedAction.Type); r != "" {
 		text += " I recommend " + r + "."
 	}
 	return latest.Result.ReceivedAt, text, true

@@ -135,6 +135,7 @@ type Store interface {
 		liveOnly bool) (cases.SignInCount, error)
 	CredentialRefusals(ctx context.Context, feed, credential string, after time.Time) (cases.Refusals, error)
 	CountContainmentEffect(ctx context.Context, feed, credential, sessionPrefix string, since, until time.Time) (cases.ContainmentEffect, error)
+	CountAccountEffect(ctx context.Context, feed, account, signIn string, since, until time.Time) (cases.AccountEffect, error)
 	BaselineObservations(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool, limit int) ([]cases.BaselineObservation, error)
 	BaselineCoverage(ctx context.Context, sc cases.BaselineScope, from, to time.Time) (cases.BaselineCoverage, error)
 	BaselineGroupCounts(ctx context.Context, sc cases.BaselineScope, from, to time.Time, liveOnly bool) ([]cases.BaselineGroupCount, int64, error)

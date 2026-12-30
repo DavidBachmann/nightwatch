@@ -69,10 +69,12 @@ var (
 )
 
 // Containment is the containment action of one case. Kind is
-// actionsig.KindRevokeCredential or actionsig.KindInvalidateSession.
-// CredentialRef is the target: the credential ref, or the session ref.
-// AccountRef and Operation are set for a session: its account, and the
-// operation that was new for that account.
+// actionsig.KindRevokeCredential, actionsig.KindInvalidateSession or
+// actionsig.KindResetAccount. CredentialRef is the target: the credential
+// ref, the session ref or the account ref. AccountRef and Operation are set
+// for a session and for an account: the account, and the operation that
+// was new for that account. SessionRef is set for an account: the session
+// that the case's checked report names.
 type Containment struct {
 	IncidentID    int64
 	State         ContainmentState
@@ -82,6 +84,7 @@ type Containment struct {
 	TargetName    string
 	AccountRef    string
 	Operation     string
+	SessionRef    string
 	// ProposedBy is model or rule: who wrote the checked report that
 	// recommended the action. Model is the model's name, or empty.
 	ProposedBy  string
@@ -115,13 +118,14 @@ type ContainmentProposal struct {
 	TargetName    string
 	AccountRef    string
 	Operation     string
+	SessionRef    string
 	ProposedBy    string
 	Model         string
 }
 
 // ContainmentApproval is a person's approval of the proposed action.
-// CredentialRef is the target that the person saw: the credential ref, or
-// the session ref.
+// CredentialRef is the target that the person saw: the credential ref, the
+// session ref or the account ref.
 type ContainmentApproval struct {
 	ApprovalID    string
 	Actor         string
@@ -149,7 +153,7 @@ type ContainmentCandidate struct {
 
 const containmentColumns = `incident_id, state, kind, app, credential_ref, target_name, account_ref, operation, proposed_by, model,
 	proposed_at, approval_id, approved_by, approved_at, case_version, expires_at, cancelled_by, cancelled_at, executed_at,
-	finished_at, result, app_status, outcome, error_code, revoked_at, state_read, attempts`
+	finished_at, result, app_status, outcome, error_code, revoked_at, state_read, attempts, session_ref`
 
 func scanContainment(row rowScanner) (Containment, error) {
 	var (
@@ -162,7 +166,7 @@ func scanContainment(row rowScanner) (Containment, error) {
 	if err := row.Scan(&c.IncidentID, &state, &c.Kind, &c.App, &c.CredentialRef, &c.TargetName, &c.AccountRef, &c.Operation,
 		&c.ProposedBy, &c.Model, &proposed, &approval, &c.ApprovedBy, &approved, &c.CaseVersion, &expires, &c.CancelledBy,
 		&cancelled, &executed, &done, &c.Result, &c.AppStatus, &c.Outcome, &c.ErrorCode, &revoked, &c.StateRead,
-		&c.Attempts); err != nil {
+		&c.Attempts, &c.SessionRef); err != nil {
 		return Containment{}, err
 	}
 	c.State, c.ApprovalID = ContainmentState(state), approval.String
@@ -256,12 +260,13 @@ func (s *Store) OfferContainment(ctx context.Context, id, resultID int64, p *Con
 			return nil
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO containment (incident_id, state, basis_result, kind, app, credential_ref,
-				target_name, account_ref, operation, proposed_by, model, proposed_at) VALUES (?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+				target_name, account_ref, operation, session_ref, proposed_by, model, proposed_at)
+				VALUES (?, 'proposed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (incident_id) DO UPDATE SET state = 'proposed', basis_result = excluded.basis_result, kind = excluded.kind,
 				app = excluded.app, credential_ref = excluded.credential_ref, target_name = excluded.target_name,
-				account_ref = excluded.account_ref, operation = excluded.operation, proposed_by = excluded.proposed_by,
-				model = excluded.model, proposed_at = excluded.proposed_at`,
-			id, resultID, p.Kind, p.App, p.CredentialRef, p.TargetName, p.AccountRef, p.Operation, p.ProposedBy, p.Model,
+				account_ref = excluded.account_ref, operation = excluded.operation, session_ref = excluded.session_ref,
+				proposed_by = excluded.proposed_by, model = excluded.model, proposed_at = excluded.proposed_at`,
+			id, resultID, p.Kind, p.App, p.CredentialRef, p.TargetName, p.AccountRef, p.Operation, p.SessionRef, p.ProposedBy, p.Model,
 			formatTime(now)); err != nil {
 			return fmt.Errorf("propose containment for %s: %w", inc.CaseID(), err)
 		}
@@ -271,8 +276,11 @@ func (s *Store) OfferContainment(ctx context.Context, id, resultID int64, p *Con
 			by += " " + p.Model
 		}
 		text := actionText(p.Kind, p.CredentialRef, p.App, false)
-		if p.Kind == actionsig.KindInvalidateSession {
+		switch p.Kind {
+		case actionsig.KindInvalidateSession:
 			text += fmt.Sprintf(", account %s, new operation %s", p.AccountRef, p.Operation)
+		case actionsig.KindResetAccount:
+			text += fmt.Sprintf(", session %s, new operation %s", p.SessionRef, p.Operation)
 		}
 		return appendAudit(ctx, tx, now, AuditContainmentProposed, inc.CaseID(), text+", proposed by "+by)
 	})
@@ -280,21 +288,27 @@ func (s *Store) OfferContainment(ctx context.Context, id, resultID int64, p *Con
 }
 
 // actionText names an action for the audit log, such as "revoke cred-17
-// on nightwatch-demo" or "end session sess-0123456789abcdef on
-// nightwatch-demo". applied words a session action after the application
-// accepted it.
+// on nightwatch-demo", "end session sess-0123456789abcdef on
+// nightwatch-demo" or "end all sessions of acct-0006 and require a password
+// reset on nightwatch-demo". applied words a session or account action
+// after the application accepted it.
 func actionText(kind, target, app string, applied bool) string {
-	if kind != actionsig.KindInvalidateSession {
-		return fmt.Sprintf("revoke %s on %s", target, app)
+	switch kind {
+	case actionsig.KindInvalidateSession:
+		if applied {
+			return fmt.Sprintf("ended session %s on %s", target, app)
+		}
+		return fmt.Sprintf("end session %s on %s", target, app)
+	case actionsig.KindResetAccount:
+		if applied {
+			return fmt.Sprintf("ended all sessions of %s and required a password reset on %s", target, app)
+		}
+		return fmt.Sprintf("end all sessions of %s and require a password reset on %s", target, app)
 	}
-	verb := "end"
-	if applied {
-		verb = "ended"
-	}
-	return fmt.Sprintf("%s session %s on %s", verb, target, app)
+	return fmt.Sprintf("revoke %s on %s", target, app)
 }
 
-// OutcomeWord returns the word that a reader sees for an outcome whose
+// OutcomeWord returns the words that a reader sees for an outcome whose
 // code names the action otherwise, such as ended for invalidated. It
 // reports false for every other outcome.
 func OutcomeWord(outcome string) (string, bool) {
@@ -303,16 +317,20 @@ func OutcomeWord(outcome string) (string, bool) {
 		return "ended", true
 	case actionsig.OutcomeAlreadyInvalidated:
 		return "already ended", true
+	case actionsig.OutcomeReset:
+		return "all sessions ended and a password reset required", true
+	case actionsig.OutcomeAlreadyReset:
+		return "already reset", true
 	}
 	return "", false
 }
 
 // targetHolds reports whether the case still allows the target of c: its
-// own credential for a revoke, and for a session a sign-in failure case,
-// which names no credential. Watchman checks the session itself against
-// the case's checked report.
+// own credential for a revoke, and for a session or an account a sign-in
+// failure case, which names no credential. Watchman checks the session
+// and its account against the case's checked report.
 func targetHolds(inc Incident, c Containment) bool {
-	if c.Kind == actionsig.KindInvalidateSession {
+	if c.Kind == actionsig.KindInvalidateSession || c.Kind == actionsig.KindResetAccount {
 		return inc.Fingerprint.Signal == detect.BaselineSignInFailures && inc.Fingerprint.Key.CredentialRef == ""
 	}
 	return inc.Fingerprint.Key.CredentialRef == c.CredentialRef
@@ -385,8 +403,11 @@ func (s *Store) CancelContainment(ctx context.Context, id int64, actor string, n
 			return fmt.Errorf("cancel containment for %s: %w", inc.CaseID(), err)
 		}
 		result := "cancelled the revoke of " + cur.CredentialRef
-		if cur.Kind == actionsig.KindInvalidateSession {
+		switch cur.Kind {
+		case actionsig.KindInvalidateSession:
 			result = "cancelled ending session " + cur.CredentialRef
+		case actionsig.KindResetAccount:
+			result = "cancelled the reset of account " + cur.CredentialRef
 		}
 		if cur.ApprovalID != "" && cur.State == ContainmentApproved {
 			result += ", approval " + cur.ApprovalID
@@ -513,8 +534,9 @@ func finishContainment(ctx context.Context, tx *sql.Tx, inc Incident, cur Contai
 // running. Watchman is the only writer, so none of them still runs, and
 // nobody knows whether its action landed. Each one fails with the code
 // interrupted, and a person may approve the action again: the application
-// treats a repeated revoke of a revoked credential, and a repeated
-// invalidation of an invalidated session, as done.
+// treats a repeated revoke of a revoked credential, a repeated
+// invalidation of an invalidated session, and a repeated reset of a reset
+// account, as done.
 func (s *Store) ReleaseContainments(ctx context.Context, now time.Time) (int, error) {
 	n := 0
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
@@ -601,6 +623,60 @@ func (s *Store) CountContainmentEffect(ctx context.Context, feed, credential, se
 		}
 		if *f.to, err = parseTime(f.from.String); err != nil {
 			return ContainmentEffect{}, err
+		}
+	}
+	return e, nil
+}
+
+// AccountEffect is what the paired feed shows after an account reset. The
+// feed's tenant_ref names the account of a request. SessionRefused and
+// SessionSucceeded count the account's requests on every operation but the
+// sign-in that got 401 or 403, or a 2xx. SignInRefused counts the
+// account's sign-ins that got 403, which is the answer to the old
+// password, and SignInSucceeded those with a 2xx. OthersOK counts the 2xx
+// requests of every other credential or session, of another account or of
+// none. FirstRefused and FirstSucceeded are zero without such a request.
+type AccountEffect struct {
+	SessionRefused   int64
+	SessionSucceeded int64
+	SignInRefused    int64
+	SignInSucceeded  int64
+	OthersOK         int64
+	FirstRefused     time.Time
+	FirstSucceeded   time.Time
+}
+
+// CountAccountEffect counts the live observations of the feed that
+// completed from since up to until, for the account and the feed's sign-in
+// operation signIn. History and conflicted observations do not count.
+func (s *Store) CountAccountEffect(ctx context.Context, feed, account, signIn string, since, until time.Time) (AccountEffect, error) {
+	var (
+		e                  AccountEffect
+		refused, succeeded sql.NullString
+	)
+	err := s.db.QueryRowContext(ctx, `SELECT
+			COALESCE(SUM(tenant_ref = ?1 AND operation <> ?2 AND status IN (401, 403)), 0),
+			COALESCE(SUM(tenant_ref = ?1 AND operation <> ?2 AND outcome = 'success'), 0),
+			COALESCE(SUM(tenant_ref = ?1 AND operation = ?2 AND status = 403), 0),
+			COALESCE(SUM(tenant_ref = ?1 AND operation = ?2 AND outcome = 'success'), 0),
+			COALESCE(SUM(tenant_ref <> ?1 AND credential_ref <> '' AND outcome = 'success'), 0),
+			MIN(CASE WHEN tenant_ref = ?1 AND (status = 403 OR (operation <> ?2 AND status = 401)) THEN completed_at END),
+			MIN(CASE WHEN tenant_ref = ?1 AND outcome = 'success' THEN completed_at END)
+		FROM observations WHERE feed = ?3 AND completed_at >= ?4 AND completed_at <= ?5 AND conflict = 0 AND history_id IS NULL`,
+		account, signIn, feed, formatTime(since), formatTime(until)).Scan(
+		&e.SessionRefused, &e.SessionSucceeded, &e.SignInRefused, &e.SignInSucceeded, &e.OthersOK, &refused, &succeeded)
+	if err != nil {
+		return AccountEffect{}, fmt.Errorf("count the effect of an account reset: %w", err)
+	}
+	for _, f := range []struct {
+		from sql.NullString
+		to   *time.Time
+	}{{refused, &e.FirstRefused}, {succeeded, &e.FirstSucceeded}} {
+		if !f.from.Valid {
+			continue
+		}
+		if *f.to, err = parseTime(f.from.String); err != nil {
+			return AccountEffect{}, err
 		}
 	}
 	return e, nil
