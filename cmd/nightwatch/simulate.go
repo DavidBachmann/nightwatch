@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"slices"
 	"strings"
 
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
@@ -50,8 +49,6 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 		fs.PrintDefaults()
 	}
 	scenario := fs.String("scenario", "all", simulate.ScenarioNames()+", surge, variants, "+signInScenario+", "+watchScenario+" or all")
-	activityPrompt := fs.String("activity-prompt", investigator.DefaultActivityPrompt,
-		"the investigator's prompt for a surge: "+strings.Join(investigator.ActivityPrompts(), ", "))
 	modelMode := fs.String("model", string(simulate.Scripted), "who plays the investigator's model: scripted, off, openrouter or anthropic")
 	expert := fs.String("expert-model", "", "expert model ID for a real provider (default from -investigator-config)")
 	guard := fs.String("guard-model", "", "guard model ID for a real provider (default from -investigator-config)")
@@ -78,11 +75,7 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 	if *triageDeadline < 0 {
 		return errors.New("simulate: -triage-deadline must not be negative")
 	}
-	cfg := simulate.Config{Model: simulate.ModelMode(*modelMode), Repeat: *repeat, OutDir: *outDir, ActivityPrompt: *activityPrompt,
-		TriageDeadline: *triageDeadline}
-	if !slices.Contains(investigator.ActivityPrompts(), *activityPrompt) {
-		return fmt.Errorf("simulate: unknown activity prompt %q: use %s", *activityPrompt, strings.Join(investigator.ActivityPrompts(), ", "))
-	}
+	cfg := simulate.Config{Model: simulate.ModelMode(*modelMode), Repeat: *repeat, OutDir: *outDir, TriageDeadline: *triageDeadline}
 	experiment := *scenario == signInScenario || *scenario == watchScenario
 	switch {
 	case experiment:

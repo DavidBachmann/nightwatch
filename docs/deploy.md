@@ -190,7 +190,7 @@ The feed's `allowed_routes` also gain `/auth/login`, `/v1/account` and `/v1/cust
 
 A feed without `allowed_routes` takes the routes of its mapping, which setup cannot read on the detector Machine. Setup cannot add routes to such a feed, so it stops before it changes anything and says how to pair the feed again. A feed with a `sign_in` section of your own keeps that section as written, and setup does not stop for it. Without a paired feed of the demo app, as after a first run, the detector sees no sign-ins. Pair the feed as [Pair a live feed](#pair-a-live-feed) explains, with `-routes /v1/records,/v1/bookings,/auth/login,/v1/account,/v1/customers/export`, then run setup again. Pairing needs a saved mapping of the demo's logs, so this step stays manual.
 
-Every other key stays as your copy or the example has it. For example, the investigator's `activity_prompt` selects the prompt for a surge investigation: `expert.v7`, the default, lets the model choose some of its evidence calls and works with and without job history. `expert.v6` lets it choose too, without the response pattern check, and `expert.v5` names every call. See [the design notes](design.md#security-recipe).
+Every other key stays as your copy or the example has it. Setup stops before it changes anything when a config has a key that its service does not know, and names the file and the key. If your `deploy/investigator.json` has `activity_prompt`, delete that line: the surge investigation has one prompt. If your `deploy/detector.json` has a `tracing` section, delete it. See [the design notes](design.md#security-recipe).
 
 ### Triage mode and deadline
 

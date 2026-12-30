@@ -75,7 +75,7 @@ func asBoth(lines ...string) []string {
 
 func TestVerifyPassesAgainstTheRightSite(t *testing.T) {
 	s := loadTestSite(t)
-	origin, client, targets := serveTLS(t, Handler(s, Options{}))
+	origin, client, targets := serveTLS(t, newHandler(s, Options{}))
 	r, err := Verify(context.Background(), s, VerifyOptions{URL: origin + "/", Client: client})
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
@@ -121,7 +121,7 @@ func TestVerifySkipsAProbeThatTheSiteServes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := verify(t, s, Handler(s, Options{}))
+	r := verify(t, s, newHandler(s, Options{}))
 	if len(r.Problems) != 0 || r.Probes != len(privateProbes)+len(malformedProbes)-1 {
 		t.Errorf("Verify = %d probes, problems:\n%s", r.Probes, strings.Join(problemLines(r), "\n"))
 	}
@@ -144,7 +144,7 @@ func changedSite(t *testing.T, changes map[string]string) http.Handler {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return Handler(s, Options{})
+	return newHandler(s, Options{})
 }
 
 func TestVerifyListsEachChangedFile(t *testing.T) {
@@ -204,7 +204,7 @@ func (s headerSetter) WriteHeader(code int) {
 
 func TestVerifyListsAMissingHeader(t *testing.T) {
 	s := loadTestSite(t)
-	r := verify(t, s, dropHeader(Handler(s, Options{}), "/live", "Content-Security-Policy"))
+	r := verify(t, s, dropHeader(newHandler(s, Options{}), "/live", "Content-Security-Policy"))
 	want := asBoth(
 		"/live: header Content-Security-Policy is missing",
 		"/live: gzip: header Content-Security-Policy is missing",
@@ -213,7 +213,7 @@ func TestVerifyListsAMissingHeader(t *testing.T) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 
-	r = verify(t, s, dropHeader(Handler(s, Options{}), "/v1/incidents", "X-Content-Type-Options"))
+	r = verify(t, s, dropHeader(newHandler(s, Options{}), "/v1/incidents", "X-Content-Type-Options"))
 	want = asBoth("/v1/incidents: header X-Content-Type-Options is missing")
 	if got := problemLines(r); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -222,7 +222,7 @@ func TestVerifyListsAMissingHeader(t *testing.T) {
 
 func TestVerifyListsAPrivateRouteThatAnswers(t *testing.T) {
 	s := loadTestSite(t)
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	r := verify(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.RequestURI != "/sign-in" && r.RequestURI != "/%2e%2e/%2e%2e/etc/passwd" {
 			site.ServeHTTP(w, r)
@@ -244,7 +244,7 @@ func TestVerifyListsAPrivateRouteThatAnswers(t *testing.T) {
 
 func TestVerifyListsAForeign404Body(t *testing.T) {
 	s := loadTestSite(t)
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	r := verify(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.RequestURI == "/assets/" {
 			for _, kv := range securityHeaders {
@@ -266,7 +266,7 @@ func TestVerifyListsAForeign404Body(t *testing.T) {
 
 func TestVerifyChecksTheTypeAndCacheOfA404(t *testing.T) {
 	s := loadTestSite(t)
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	for _, tt := range []struct {
 		name, header, value string
 		lines               []string
@@ -294,7 +294,7 @@ func TestVerifyChecksTheTypeAndCacheOfA404(t *testing.T) {
 
 func TestVerifyDoesNotFollowARedirect(t *testing.T) {
 	s := loadTestSite(t)
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	r := verify(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.RequestURI == "/live" {
 			for _, kv := range securityHeaders {
@@ -316,7 +316,7 @@ func TestVerifyDoesNotFollowARedirect(t *testing.T) {
 
 func TestVerifyAcceptsAProxyThatRefusesAPathTrick(t *testing.T) {
 	s := loadTestSite(t)
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	r := verify(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.RequestURI, "%2") || strings.HasPrefix(r.RequestURI, "//") {
 			http.Error(w, "bad request", http.StatusBadRequest)
@@ -331,7 +331,7 @@ func TestVerifyAcceptsAProxyThatRefusesAPathTrick(t *testing.T) {
 
 func TestVerifyPrintsNoRemoteValue(t *testing.T) {
 	s := loadTestSite(t)
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	r := verify(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.RequestURI {
 		case "/robots.txt":
@@ -375,7 +375,7 @@ func TestVerifyPrintsNoRemoteValue(t *testing.T) {
 
 func TestVerifyListsInformationalAnswers(t *testing.T) {
 	s := loadTestSite(t)
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	early := func(n int) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.RequestURI == "/robots.txt" || r.RequestURI == "/v1/incidents" {
@@ -406,7 +406,7 @@ func TestVerifyListsInformationalAnswers(t *testing.T) {
 
 func TestVerifyListsInformationalAnswersOverHTTP2(t *testing.T) {
 	s := loadTestSite(t)
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	var mu sync.Mutex
 	protos := map[int]int{}
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -442,7 +442,7 @@ func TestVerifyListsInformationalAnswersOverHTTP2(t *testing.T) {
 
 func TestVerifyBoundsTheHeadersOfInformationalAnswers(t *testing.T) {
 	s := loadTestSite(t)
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	r := verify(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.RequestURI == "/robots.txt" {
 			// Each answer stays under the bound for one answer.

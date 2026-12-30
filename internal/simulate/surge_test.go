@@ -13,14 +13,14 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
-// Under expert.v6 the scripted model chooses its optional calls from what
-// the opening showed, and the scorecard counts them.
-func TestSurgeScenariosUnderV6(t *testing.T) {
+// The scripted model chooses its optional calls from what the opening
+// showed, and the scorecard counts them.
+func TestSurgeScenarios(t *testing.T) {
 	if testing.Short() {
 		t.Skip("starts the whole system ten times")
 	}
 	var out bytes.Buffer
-	sc, err := Run(context.Background(), Config{Scenarios: SurgeScenarios(), Repeat: 2, ActivityPrompt: investigator.PromptExpertV6, Out: &out})
+	sc, err := Run(context.Background(), Config{Scenarios: SurgeScenarios(), Repeat: 2, Out: &out})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +46,7 @@ func TestSurgeScenariosUnderV6(t *testing.T) {
 		if r.Error != "" || !r.Correct || !r.PageCheck {
 			t.Errorf("%s run %d: error %q, correct %v, page check %v", r.Scenario, r.Run, r.Error, r.Correct, r.PageCheck)
 		}
-		if r.PromptVersion != investigator.PromptExpertV6 || r.EvidenceCalls != w.calls || !maps.Equal(r.OptionalCalls, w.optional) ||
+		if r.PromptVersion != investigator.PromptExpert || r.EvidenceCalls != w.calls || !maps.Equal(r.OptionalCalls, w.optional) ||
 			r.Fallbacks != 0 || r.FallbackCalls != 0 || (r.ReportSeconds <= 0) != (r.Scenario == Control) {
 			t.Errorf("%s run %d: prompt %s, calls %d, optional %v, fallbacks %d, report after %.3fs; want %d calls and %v",
 				r.Scenario, r.Run, r.PromptVersion, r.EvidenceCalls, r.OptionalCalls, r.Fallbacks, r.ReportSeconds, w.calls, w.optional)
@@ -90,7 +90,7 @@ func TestSurgeScenariosUnderV6(t *testing.T) {
 	if err := json.Unmarshal(raw, &parsed); err != nil {
 		t.Fatal(err)
 	}
-	if s := parsed.Scenarios[2]; parsed.ActivityPrompt != "expert.v6" || s.Scenario != "recent-deployment" || s.EvidenceCallsMean != 6 ||
+	if s := parsed.Scenarios[2]; parsed.ActivityPrompt != "expert.v7" || s.Scenario != "recent-deployment" || s.EvidenceCallsMean != 6 ||
 		s.OptionalCalls[deployment] != 2 || s.Fallbacks == nil || s.ReportMeanSeconds <= 0 || s.CostMeanUSD == nil {
 		t.Errorf("scorecard JSON = %s", raw)
 	}
@@ -104,7 +104,7 @@ func TestSurgeScenariosUnderV6(t *testing.T) {
 	if err := sc.WriteTable(&table); err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"Investigations with the prompt expert.v6:", "get_deployment 2, get_identity_history 2",
+	for _, s := range []string{"Investigations with the prompt expert.v7:", "get_deployment 2, get_identity_history 2",
 		"optional get_deployment+get_identity_history"} {
 		if !strings.Contains(table.String(), s) {
 			t.Errorf("table lacks %q:\n%s", s, table.String())
@@ -112,32 +112,6 @@ func TestSurgeScenariosUnderV6(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "calls  5, optional get_deployment 1  correct") {
 		t.Errorf("run lines:\n%s", out.String())
-	}
-}
-
-// expert.v5 names every call, so its model makes the same six calls with and
-// without job history, and chooses none.
-func TestScenariosUnderV5(t *testing.T) {
-	if testing.Short() {
-		t.Skip("starts the whole system twice")
-	}
-	var out bytes.Buffer
-	sc, err := Run(context.Background(), Config{Scenarios: []Scenario{Attack, VendorNoReceipts},
-		ActivityPrompt: investigator.PromptExpertV5, Out: &out})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sc.Runs) != 2 || sc.Wrong() != 0 {
-		t.Fatalf("runs %d, wrong %d; want 2 correct runs\n%s", len(sc.Runs), sc.Wrong(), out.String())
-	}
-	for _, r := range sc.Runs {
-		if r.PromptVersion != investigator.PromptExpertV5 || r.EvidenceCalls != 6 || r.FallbackCalls != 0 || r.Fallbacks != 0 ||
-			len(r.OptionalCalls) != 0 || r.ReportSeconds <= 0 || r.ReportSource != "model" ||
-			r.ReportBeforePage != (r.Scenario == Attack) {
-			t.Errorf("%s: prompt %s, calls %d, fallback calls %d, fallbacks %d, optional %v, report %s after %.3fs, before the page %v; "+
-				"want expert.v5 with its 6 calls and no choice", r.Scenario, r.PromptVersion, r.EvidenceCalls, r.FallbackCalls,
-				r.Fallbacks, r.OptionalCalls, r.ReportSource, r.ReportSeconds, r.ReportBeforePage)
-		}
 	}
 }
 
@@ -175,29 +149,27 @@ func TestDeploymentsFixture(t *testing.T) {
 func TestScriptedChoices(t *testing.T) {
 	for _, tt := range []struct {
 		scenario Scenario
-		prompt   string
 		want     []string
 		ok       bool
 	}{
-		{Attack, investigator.PromptExpertV6, []string{report.ToolGetDeployment}, true},
-		{Attack, investigator.PromptExpertV5, nil, true},
-		{Control, investigator.PromptExpertV6, nil, true},
-		{RecentDeployment, investigator.PromptExpertV6, []string{report.ToolGetDeployment, report.ToolIdentityHistory}, true},
-		{PartialCoverage, investigator.PromptExpertV6, nil, true},
-		{VendorNoReceipts, investigator.PromptExpertV7, []string{report.ToolCompareResponseShape}, true},
-		{VendorNoReceiptsRulesOnly, investigator.PromptExpertV7, nil, true},
-		{LateReceipt, investigator.PromptExpertV6, nil, false},
-		{UploadWorker, investigator.PromptExpertV6, nil, false},
+		{Attack, []string{report.ToolGetDeployment}, true},
+		{Control, nil, true},
+		{RecentDeployment, []string{report.ToolGetDeployment, report.ToolIdentityHistory}, true},
+		{PartialCoverage, nil, true},
+		{VendorNoReceipts, []string{report.ToolCompareResponseShape}, true},
+		{VendorNoReceiptsRulesOnly, nil, true},
+		{LateReceipt, nil, false},
+		{UploadWorker, nil, false},
 	} {
-		got, ok := scriptedChoices(tt.scenario, tt.prompt)
+		got, ok := scriptedChoices(tt.scenario)
 		if ok != tt.ok || strings.Join(got, ",") != strings.Join(tt.want, ",") {
-			t.Errorf("%s under %s = %v, %v; want %v, %v", tt.scenario, tt.prompt, got, ok, tt.want, tt.ok)
+			t.Errorf("%s = %v, %v; want %v, %v", tt.scenario, got, ok, tt.want, tt.ok)
 		}
 	}
-	// Every choice is an optional tool of expert.v6, in the need table's
+	// Every choice is an optional tool of the prompt, in the need table's
 	// order, so a run's optionalTools can match it.
 	for _, v := range surgeVariants {
-		r := RunResult{PromptVersion: investigator.PromptExpertV6, OptionalCalls: map[string]int{}}
+		r := RunResult{PromptVersion: investigator.PromptExpert, OptionalCalls: map[string]int{}}
 		for _, tool := range v.choices {
 			r.OptionalCalls[tool] = 1
 		}

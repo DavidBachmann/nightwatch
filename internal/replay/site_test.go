@@ -381,7 +381,7 @@ func TestSiteFramesHoldFixedValues(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "names an operation which the route list does not hold") {
 		t.Fatalf("render with a shorter route list = %v", err)
 	}
-	for _, r := range fixtureRoutes.Names() {
+	for _, r := range fixtureRoutes.names {
 		if strings.Contains(err.Error(), r) {
 			t.Errorf("the error names the route %s: %v", r, err)
 		}

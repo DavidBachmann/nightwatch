@@ -242,14 +242,13 @@ For each scenario the command prints, in time order:
 
 Times count from the moment the detector accepted the events. With `-repeat`, each run is one line with the time to the page or to the explanation, both rule outcomes and the time to the case-closed email.
 
-By default a fixed script plays the investigator's model, and the output says so. The script calls the scope tools, then the investigation tools, and writes its report from the tool results it gets back. It must pass the same checks as a model's report. No language model runs.
+By default a fixed script plays the investigator's model, and the output says so. In a surge the script calls `match_jobs` and `compare_activity`, then `summarize_exposure` and `check_advisory`. It adds `get_deployment`, `get_identity_history` or, without job history, `compare_response_shape` when the first answers make them worth it. It writes its report from the tool results it gets back. It must pass the same checks as a model's report. No language model runs.
 
 ## Flags
 
 | Flag | Meaning |
 | --- | --- |
 | `-scenario NAME` | One scenario from the tables, `surge` for the attack, the control and the three surge scenarios, `variants` for V0 to V6, C1 and C2, `sign-in-variants` for the sign-in experiment, `watch-variants` for the watch experiment, or `all` (default): the thirteen scenarios. With `-model off`, the default is the variants. |
-| `-activity-prompt VERSION` | The surge investigator's prompt. `expert.v7` (default, as in a new installation) lets the model choose `get_deployment`, `get_identity_history` and `compare_response_shape`, and works with and without job history. `expert.v6` offers only the first two choices, and `expert.v5` names every call. Under `expert.v7` the scripted model plays `expert.v6` while job history is connected; in `vendor-no-receipts` it calls `compare_response_shape` beside the required checks and reports what the shape measured. |
 | `-repeat N` | Run each scenario N times and print one line per run. |
 | `-triage-deadline D` | How long the detector holds the first page of a critical case, such as `10s` or `2m`. The default is `20s` with the scripted or the off model, and `2m` with a real model. The late receipt arrives a quarter of it after detection at the earliest. |
 | `-json` | Print the scorecard as JSON on standard output, and the rest on standard error. |

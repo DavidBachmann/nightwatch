@@ -69,7 +69,7 @@ type gatheredEvidence struct {
 }
 
 func (s *service) newJobRun(job Job) *jobRun {
-	rec, modelID := activityRecipe(s.cfg.ActivityPrompt), s.cfg.Model.ExpertModel
+	rec, modelID := activityRecipe(), s.cfg.Model.ExpertModel
 	switch {
 	case job.Role == RoleGuard:
 		rec, modelID = triageRecipe(), s.cfg.Model.GuardModel

@@ -24,11 +24,11 @@ const leakMarker = "LEAKMARK-"
 func TestNoOperatorOnlyValueReachesTheModel(t *testing.T) {
 	for name, script := range map[string]func(e *env) []fake.Step{
 		"model report": func(e *env) []fake.Step {
-			return []fake.Step{e.gatherAll(), submit("s1", attackSubmission())}
+			return e.gather(submit("s1", attackSubmission()))
 		},
 		"fallback after outage": func(e *env) []fake.Step {
 			outage := fake.Step{Err: &model.Error{Kind: model.ErrUnavailable}}
-			return []fake.Step{e.gatherAll(), outage, outage, outage}
+			return e.gather(outage, outage, outage)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -87,12 +87,6 @@ func isFlyProvider(p string) bool {
 	return strings.Contains(b.String(), "fly")
 }
 
-// checkFlyConnection decides about the connection of an installation
-// without containment.
-func checkFlyConnection(list ConnectionList, saved savedConnection, host string) (Status, string) {
-	return checkConnectionShape(list, saved, connectionShape{label: LabelInvestigator, host: host})
-}
-
 // checkConnectionShape decides about the Fly private network connection.
 // Fly allows one per organization, and its destination list applies to
 // every Sprite it admits, so setup fails closed: it creates one only when

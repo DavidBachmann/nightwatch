@@ -2,13 +2,14 @@ package detector_test
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"html"
 	"io"
+	"net"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -55,11 +56,23 @@ func renderRun(t *testing.T, dir string, names replay.Names, routes []string) re
 	if err != nil {
 		t.Fatalf("the rendered site does not load: %v", err)
 	}
-	srv := httptest.NewServer(site.Handler(s, site.Options{}))
-	defer srv.Close()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	served := make(chan error, 1)
+	go func() { served <- site.Serve(ctx, ln, s, site.Options{}) }()
+	defer func() {
+		http.DefaultClient.CloseIdleConnections()
+		stop()
+		if err := <-served; err != nil {
+			t.Errorf("serve the site: %v", err)
+		}
+	}()
 	rs := renderedSite{dir: out, site: s, files: map[string][]byte{}}
 	for _, p := range s.Paths() {
-		resp, err := http.Get(srv.URL + p)
+		resp, err := http.Get("http://" + ln.Addr().String() + p)
 		if err != nil {
 			t.Fatal(err)
 		}

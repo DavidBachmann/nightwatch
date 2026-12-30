@@ -7,16 +7,13 @@
 //
 //   - integration-activity.v1 (the Expert) lets a model choose evidence
 //     queries within fixed limits: five model calls, twelve tool calls, the
-//     job deadline and a cost cap. The model must gather match_jobs,
-//     summarize_exposure and check_advisory for the signal window before
-//     submit_report, and the report must pass report.Validate. One repair
-//     round is allowed. Config.ActivityPrompt selects the prompt: expert.v5
-//     names every call, and expert.v6 enforces match_jobs and
-//     compare_activity first and leaves get_deployment and
-//     get_identity_history to the model. expert.v7, the default, is
-//     expert.v6 that also works without job history: a missing match_jobs
-//     answer leaves approval unknown and the job goes on. It offers
-//     compare_response_shape as one more tool that the model may choose.
+//     job deadline and a cost cap. match_jobs and compare_activity must
+//     answer for the signal window before any other evidence tool, and
+//     summarize_exposure and check_advisory before submit_report. The model
+//     chooses whether to call get_deployment, get_identity_history and
+//     compare_response_shape. The report must pass report.Validate, with
+//     one repair round. A missing match_jobs answer, as without job
+//     history, leaves approval unknown and the job goes on.
 //   - integration-triage.v1 (the Guard) lets a smaller model make one
 //     evidence query and submit a triage.
 //   - access.v1 (the Expert) investigates one unexpected access within five

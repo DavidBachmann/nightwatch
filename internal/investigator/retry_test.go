@@ -32,8 +32,6 @@ func failWith(status int, retryAfter string) routerStep {
 	return routerStep{status: status, retryAfter: retryAfter}
 }
 
-func replyWith(s fake.Step) routerStep { return routerStep{reply: s} }
-
 // fakeRouter answers OpenRouter chat completions from a script, so that
 // the real adapter reads each status and Retry-After header.
 type fakeRouter struct {
@@ -70,6 +68,13 @@ func (f *fakeRouter) push(steps ...routerStep) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.steps = append(f.steps, steps...)
+}
+
+// reply pushes one reply for each scripted turn.
+func (f *fakeRouter) reply(turns ...fake.Step) {
+	for _, s := range turns {
+		f.push(routerStep{reply: s})
+	}
 }
 
 func (f *fakeRouter) count() int {
@@ -136,22 +141,23 @@ func wantModelReport(t *testing.T, res Result, raw []byte) {
 // another model call of the recipe, and the 429 costs nothing.
 func TestRateLimitedCallIsRetried(t *testing.T) {
 	e, router := newRouterEnv(t, setup{})
-	router.push(failWith(http.StatusTooManyRequests, "1"), replyWith(e.gatherAll()), replyWith(submit("s1", attackSubmission())))
+	router.push(failWith(http.StatusTooManyRequests, "1"))
+	router.reply(e.gather(submit("s1", attackSubmission()))...)
 
 	res, raw := e.run(e.job("job-429-once", RoleExpert))
 
 	wantModelReport(t, res, raw)
-	wantModelTrace(t, res, "rate_limited", "retry", "tool_use", "tool_use")
+	wantModelTrace(t, res, "rate_limited", "retry", "tool_use", "tool_use", "tool_use")
 	wantWaits(t, e, time.Second)
 	if retry := entries(res, TraceModel)[1]; retry.Name != expertModel || retry.Detail != "wait_ms=1000" {
 		t.Errorf("retry entry = %+v", retry)
 	}
-	want := testPrices(expertModel, guardModel)[expertModel].Cost(2000, 400)
-	if u := res.Usage; u.ModelCalls != 2 || u.InputTokens != 2000 || u.OutputTokens != 400 || math.Abs(u.CostUSD-want) > 1e-12 {
-		t.Errorf("usage = %+v, want 2 model calls that cost $%f", u, want)
+	want := testPrices(expertModel, guardModel)[expertModel].Cost(3000, 600)
+	if u := res.Usage; u.ModelCalls != 3 || u.InputTokens != 3000 || u.OutputTokens != 600 || math.Abs(u.CostUSD-want) > 1e-12 {
+		t.Errorf("usage = %+v, want 3 model calls that cost $%f", u, want)
 	}
-	if n := router.count(); n != 3 {
-		t.Errorf("router got %d requests, want 3", n)
+	if n := router.count(); n != 4 {
+		t.Errorf("router got %d requests, want 4", n)
 	}
 	if logs := e.logs.String(); !strings.Contains(logs, `msg="retrying model call"`) || strings.Contains(logs, `msg="model call failed"`) {
 		t.Errorf("logs = %s", logs)
@@ -185,7 +191,8 @@ func TestRateLimitsRunOut(t *testing.T) {
 
 func TestRetryWaitIsCapped(t *testing.T) {
 	e, router := newRouterEnv(t, setup{})
-	router.push(failWith(http.StatusTooManyRequests, "120"), replyWith(e.gatherAll()), replyWith(submit("s1", attackSubmission())))
+	router.push(failWith(http.StatusTooManyRequests, "120"))
+	router.reply(e.gather(submit("s1", attackSubmission()))...)
 
 	res, raw := e.run(e.job("job-429-capped", RoleExpert))
 
@@ -233,15 +240,16 @@ func TestSecondRetryStopsAtTheFallbackTime(t *testing.T) {
 
 func TestUnavailableIsRetried(t *testing.T) {
 	e, router := newRouterEnv(t, setup{})
-	router.push(failWith(http.StatusServiceUnavailable, ""), replyWith(e.gatherAll()), replyWith(submit("s1", attackSubmission())))
+	router.push(failWith(http.StatusServiceUnavailable, ""))
+	router.reply(e.gather(submit("s1", attackSubmission()))...)
 
 	res, raw := e.run(e.job("job-503-once", RoleExpert))
 
 	wantModelReport(t, res, raw)
-	wantModelTrace(t, res, "unavailable", "retry", "tool_use", "tool_use")
+	wantModelTrace(t, res, "unavailable", "retry", "tool_use", "tool_use", "tool_use")
 	wantWaits(t, e, 2*time.Second)
-	if res.Usage.ModelCalls != 2 {
-		t.Errorf("usage = %+v, want 2 model calls", res.Usage)
+	if res.Usage.ModelCalls != 3 {
+		t.Errorf("usage = %+v, want 3 model calls", res.Usage)
 	}
 }
 
@@ -249,7 +257,8 @@ func TestRejectedCallsAreNotRetried(t *testing.T) {
 	for _, status := range []int{http.StatusBadRequest, http.StatusUnauthorized} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			e, router := newRouterEnv(t, setup{})
-			router.push(failWith(status, "1"), replyWith(e.gatherAll()))
+			router.push(failWith(status, "1"))
+			router.reply(e.gather()...)
 
 			res, _ := e.run(e.job("job-rejected", RoleExpert))
 
@@ -302,7 +311,8 @@ func TestRetryWaitEndsWithTheContext(t *testing.T) {
 		return ctx.Err()
 	}
 	e, router := newRouterEnv(t, setup{sleep: untilDone})
-	router.push(failWith(http.StatusTooManyRequests, "1"), replyWith(e.gatherAll()))
+	router.push(failWith(http.StatusTooManyRequests, "1"))
+	router.reply(e.gather()...)
 	job := e.job("job-429-cut", RoleExpert)
 	job.DeadlineSeconds = 4
 
@@ -331,7 +341,8 @@ func TestSleepContextEndsWithTheContext(t *testing.T) {
 // A stand-in provider that never recovers turns retries off.
 func TestNoModelRetry(t *testing.T) {
 	e, router := newRouterEnv(t, setup{noModelRetry: true})
-	router.push(failWith(http.StatusServiceUnavailable, ""), replyWith(e.gatherAll()))
+	router.push(failWith(http.StatusServiceUnavailable, ""))
+	router.reply(e.gather()...)
 
 	res, _ := e.run(e.job("job-no-retry", RoleExpert))
 

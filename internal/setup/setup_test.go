@@ -832,3 +832,45 @@ func TestPrefixNamesEverything(t *testing.T) {
 		t.Errorf("second prefix made calls: %q", evs[before:])
 	}
 }
+
+// A key that a service no longer knows stops setup before any change, also
+// when an earlier release already rendered it.
+func TestUnknownConfigKeyStopsSetupEarly(t *testing.T) {
+	for role, c := range map[string]struct{ key, value string }{
+		"investigator": {"activity_prompt", "expert.v6"},
+		"detector":     {"tracing", "x"},
+		"evidence":     {"gone", "x"},
+	} {
+		h := withConnectors(newHarness(t))
+		if out, err := h.run(context.Background(), yes, Auto{}); err != nil {
+			t.Fatalf("first run: %v\n%s", err, out)
+		}
+		for _, dir := range []string{"deploy", "deploy/generated"} {
+			path := filepath.Join(h.repo, dir, role+".json")
+			b, err := os.ReadFile(path)
+			if err != nil {
+				b, err = os.ReadFile(filepath.Join(h.repo, "deploy/generated", role+".json"))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			var doc map[string]any
+			if err := json.Unmarshal(b, &doc); err != nil {
+				t.Fatal(err)
+			}
+			doc[c.key] = c.value
+			b, _ = json.MarshalIndent(doc, "", "  ")
+			writeFile(t, path, append(b, '\n'))
+		}
+		before := len(h.fly.mutations())
+		for range 2 {
+			out, err := h.run(context.Background(), yes, Auto{})
+			if err == nil || !strings.Contains(out, "/deploy/"+role+`.json: json: unknown field "`+c.key+`"`) {
+				t.Errorf("%s: err = %v\n%s", role, err, out)
+			}
+		}
+		if n := len(h.fly.mutations()) - before; n != 0 {
+			t.Errorf("%s: setup made %d changes", role, n)
+		}
+	}
+}

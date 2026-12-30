@@ -525,7 +525,7 @@ func RunSignIn(ctx context.Context, cfg Config) (SignInScorecard, error) {
 // investigator in an experiment.
 func experimentStack(cfg Config, remote model.Provider, variant, inv string, n int) stackOptions {
 	opts := stackOptions{costCap: cfg.CostCapUSD, deadline: experimentDeadline(cfg), triageDeadline: cfg.TriageDeadline,
-		log: cfg.Log.With("variant", variant, "investigator", inv, "run", n), activityPrompt: cfg.ActivityPrompt, historyWait: cfg.historyWait}
+		log: cfg.Log.With("variant", variant, "investigator", inv, "run", n), historyWait: cfg.historyWait}
 	switch {
 	case inv == investigatorRule:
 		opts.provider, opts.models = offline{}, standInModels(offlineModelID)
@@ -533,7 +533,7 @@ func experimentStack(cfg Config, remote model.Provider, variant, inv string, n i
 		opts.provider, opts.modelRetry = remote, true
 		opts.models = investigator.ModelConfig{Provider: string(cfg.Model), ExpertModel: cfg.ExpertModel, GuardModel: cfg.GuardModel, Prices: cfg.Prices}
 	default:
-		opts.provider, opts.models = scripted{activityPrompt: cfg.ActivityPrompt}, standInModels(scriptedModelID)
+		opts.provider, opts.models = scripted{}, standInModels(scriptedModelID)
 		if cfg.stubModel != nil {
 			opts.provider = cfg.stubModel
 		}

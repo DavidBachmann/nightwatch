@@ -299,7 +299,7 @@ func TestFlyCLIMetaNeverLeaves(t *testing.T) {
 	if err := metaPaths.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if templates := SuggestTemplates(sample, metaPaths); len(templates) != 0 {
+	if templates := suggestTemplates(sample, metaPaths); len(templates) != 0 {
 		t.Errorf("the suggester read meta: %v", templates)
 	}
 

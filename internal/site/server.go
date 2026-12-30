@@ -121,10 +121,8 @@ type handler struct {
 	lines logBudget
 }
 
-// Handler returns the site's HTTP handler. It serves the exact paths of the
-// site and /healthz, and nothing else.
-func Handler(s *Site, opts Options) http.Handler { return newHandler(s, opts) }
-
+// newHandler returns the site's HTTP handler. It serves the exact paths of
+// the site and /healthz, and nothing else.
 func newHandler(s *Site, opts Options) *handler {
 	if opts.Log == nil {
 		opts.Log = slog.New(slog.DiscardHandler)

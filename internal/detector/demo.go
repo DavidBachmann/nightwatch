@@ -581,11 +581,6 @@ func AboutText(content []byte) (string, error) {
 	return b.String(), nil
 }
 
-// aboutShell is the shell of the About page.
-func (w *Detector) aboutShell(d *demoShell) shell {
-	return publicShell(w.shell(nil, "about", "About this demo", crumb{Label: "About this demo"}), d)
-}
-
 // demoIcons are the symbols that only the public demo's icon set has.
 var demoIcons = map[string]bool{"info": true, "arrow": true, "panel": true, "replay": true, "mail": true}
 

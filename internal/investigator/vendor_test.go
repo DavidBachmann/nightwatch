@@ -3,8 +3,6 @@ package investigator
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -19,8 +17,6 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/model/fake"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
-
-func withV7(c *Config) { c.ActivityPrompt = PromptExpertV7 }
 
 // The vendor key's minute: 22 reads of 20 records beside 49 single-record
 // reads from second 20 to second 29. The minute before holds 12 reads of 20
@@ -132,12 +128,12 @@ func vendorSubmission() submission {
 	}
 }
 
-// TestV7InvestigatesASurgeWithoutJobHistory: match_jobs answers that no job
+// TestInvestigatesASurgeWithoutJobHistory: match_jobs answers that no job
 // source is connected. The job goes on, the model chooses the shape
 // comparison, and its report states only measured numbers.
-func TestV7InvestigatesASurgeWithoutJobHistory(t *testing.T) {
+func TestInvestigatesASurgeWithoutJobHistory(t *testing.T) {
 	p := fake.New()
-	e := newEnv(t, setup{provider: p, editConfig: withV7, evidenceHTTP: &http.Client{Transport: noJobSource{}}})
+	e := newEnv(t, setup{provider: p, evidenceHTTP: &http.Client{Transport: noJobSource{}}})
 	e.seedVendor()
 	w := e.window()
 	p.Push(toolTurn(call("c1", toolMatchJobs, w), call("c2", toolCompareActivity, w)),
@@ -145,7 +141,7 @@ func TestV7InvestigatesASurgeWithoutJobHistory(t *testing.T) {
 		toolTurn(call("c5", toolCompareResponseShape, w)),
 		submit("s1", vendorSubmission()))
 
-	res, raw := e.run(e.vendorJob("job-v7-vendor"))
+	res, raw := e.run(e.vendorJob("job-vendor"))
 
 	if res.Status != StatusReported || res.Report == nil || res.Report.Assessment != report.AssessmentInsufficientEvidence ||
 		res.Report.Source != report.SourceModel {
@@ -155,8 +151,8 @@ func TestV7InvestigatesASurgeWithoutJobHistory(t *testing.T) {
 		t.Errorf("fallback = %+v; a missing job source is not a failure", fb)
 	}
 	reqs := p.Requests()
-	if reqs[0].System != expertPromptV7 {
-		t.Error("the v7 job did not get the v7 prompt")
+	if reqs[0].System != expertPrompt {
+		t.Error("the job did not get the expert prompt")
 	}
 	for _, r := range lastResults(t, reqs[1]) {
 		if r.CallID == "c1" && !strings.Contains(string(r.Content), `"error_code":"job_source_not_connected"`) {
@@ -169,23 +165,23 @@ func TestV7InvestigatesASurgeWithoutJobHistory(t *testing.T) {
 		t.Errorf("shape result = %+v", shape)
 	}
 	want := map[string]client.Origin{
-		toolMatchJobs:            modelCall(1, needRequired, PromptExpertV7),
-		toolCompareActivity:      modelCall(1, needRequired, PromptExpertV7),
-		toolSummarizeExposure:    modelCall(2, needRequired, PromptExpertV7),
-		toolCheckAdvisory:        modelCall(2, needRequired, PromptExpertV7),
-		toolCompareResponseShape: modelCall(3, needOptional, PromptExpertV7),
+		toolMatchJobs:            modelCall(1, needRequired, PromptExpert),
+		toolCompareActivity:      modelCall(1, needRequired, PromptExpert),
+		toolSummarizeExposure:    modelCall(2, needRequired, PromptExpert),
+		toolCheckAdvisory:        modelCall(2, needRequired, PromptExpert),
+		toolCompareResponseShape: modelCall(3, needOptional, PromptExpert),
 	}
 	if got := origins(t, e.ledger(caseID)); !mapsEqual(got, want) {
 		t.Errorf("origins = %+v, want %+v", got, want)
 	}
 }
 
-// TestV7RejectsTheUsualCountSubtracted: 71 reads against a usual 12 do not
+// TestRejectsTheUsualCountSubtracted: 71 reads against a usual 12 do not
 // make 59 unusual reads. The checker names the number, and the repaired
 // report passes.
-func TestV7RejectsTheUsualCountSubtracted(t *testing.T) {
+func TestRejectsTheUsualCountSubtracted(t *testing.T) {
 	p := fake.New()
-	e := newEnv(t, setup{provider: p, editConfig: withV7, evidenceHTTP: &http.Client{Transport: noJobSource{}}})
+	e := newEnv(t, setup{provider: p, evidenceHTTP: &http.Client{Transport: noJobSource{}}})
 	e.seedVendor()
 	w := e.window()
 	wrong := vendorSubmission()
@@ -195,7 +191,7 @@ func TestV7RejectsTheUsualCountSubtracted(t *testing.T) {
 		toolTurn(call("c5", toolCompareResponseShape, w)),
 		submit("s1", wrong), submit("s2", vendorSubmission()))
 
-	res, raw := e.run(e.vendorJob("job-v7-subtract"))
+	res, raw := e.run(e.vendorJob("job-subtract"))
 
 	if res.Status != StatusReported || res.Report == nil || res.Report.Summary != vendorSubmission().Summary {
 		t.Fatalf("result = %s", raw)
@@ -207,51 +203,19 @@ func TestV7RejectsTheUsualCountSubtracted(t *testing.T) {
 	}
 }
 
-// expertV6Digest pins the v6 prompt and its submit description. A change
-// to either needs a new prompt version.
-const expertV6Digest = "987db26683242ec9ce33e2b9b3f98d9495b1c12c1b9c300cb6173e3ca186b009"
-
-func TestV7RecipeLeavesTheShapeComparisonToTheModel(t *testing.T) {
-	sum := sha256.Sum256([]byte(expertPromptV6 + "\x00" + submitReportDescriptionV6))
-	if got := hex.EncodeToString(sum[:]); got != expertV6Digest {
-		t.Errorf("the expert.v6 prompt changed: digest %s", got)
-	}
-	for _, v := range []string{PromptExpertV5, PromptExpertV6} {
-		if activityRecipe(v).allows(toolCompareResponseShape) {
-			t.Errorf("%s offers compare_response_shape", v)
-		}
-	}
-	r := activityRecipe(PromptExpertV7)
-	if r.promptVersion != PromptExpertV7 || r.system != expertPromptV7 || !r.allows(toolCompareResponseShape) ||
-		!slices.Equal(r.opening, []string{toolMatchJobs, toolCompareActivity}) ||
-		!slices.Equal(r.required, activityRecipe(PromptExpertV6).required) {
-		t.Errorf("v7 recipe = %+v", r)
-	}
-	if got := OptionalTools(PromptExpertV7); !slices.Equal(got, []string{toolGetDeployment, toolIdentityHistory, toolCompareResponseShape}) {
-		t.Errorf("v7 optional tools = %v", got)
+func TestShapeComparisonIsTheModelsChoice(t *testing.T) {
+	if r := activityRecipe(); !r.allows(toolCompareResponseShape) || !slices.Equal(r.opening, []string{toolMatchJobs, toolCompareActivity}) {
+		t.Errorf("recipe = %+v", r)
 	}
 	// The prompt says what the comparison answers, never that the model
 	// must call it.
-	for _, line := range strings.Split(expertPromptV7, "\n") {
+	for _, line := range strings.Split(expertPrompt, "\n") {
 		if strings.Contains(line, "Call compare_response_shape") || strings.Contains(line, "call compare_response_shape") {
-			t.Errorf("the v7 prompt prescribes the comparison: %q", line)
+			t.Errorf("the prompt prescribes the comparison: %q", line)
 		}
 	}
-	if !strings.Contains(expertPromptV7, "job_source_not_connected") {
-		t.Error("the v7 prompt does not explain a missing job source")
-	}
-}
-
-func TestParseConfigAcceptsV7(t *testing.T) {
-	cfg, err := parseConfig([]byte(`{
-		"evidence_base_url": "http://nightwatch-evidence.internal:8080",
-		"wake_signing": {"key_id": "detector-1", "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="},
-		"model": {"expert_model": "e", "guard_model": "g",
-			"prices": {"e": {"input_per_mtok": 4, "output_per_mtok": 20}, "g": {"input_per_mtok": 0.1, "output_per_mtok": 0.5}}},
-		"activity_prompt": "expert.v7"
-	}`))
-	if err != nil || cfg.ActivityPrompt != PromptExpertV7 {
-		t.Fatalf("config = %+v, %v", cfg, err)
+	if !strings.Contains(expertPrompt, "job_source_not_connected") {
+		t.Error("the prompt does not explain a missing job source")
 	}
 }
 

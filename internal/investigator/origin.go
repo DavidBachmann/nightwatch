@@ -4,17 +4,13 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 )
 
-// The prompt versions of the recipes. The activity recipe runs
-// PromptExpertV5, PromptExpertV6 or PromptExpertV7, as Config.ActivityPrompt
-// selects.
+// The prompt versions of the recipes.
 const (
-	PromptExpertV5 = "expert.v5"
-	PromptExpertV6 = "expert.v6"
-	PromptExpertV7 = "expert.v7"
-	PromptSignIn   = "signin.v2"
-	PromptWatch    = "watch.v1"
-	promptAccess   = "access.v4"
-	promptGuard    = "guard.v4"
+	PromptExpert = "expert.v7"
+	PromptSignIn = "signin.v2"
+	PromptWatch  = "watch.v1"
+	promptAccess = "access.v4"
+	promptGuard  = "guard.v4"
 	// promptSignInV1 is the sign-in prompt whose model copied every count.
 	// Evidence rows of earlier jobs still name it.
 	promptSignInV1 = "signin.v1"
@@ -22,12 +18,10 @@ const (
 
 // The needs of an evidence tool in a recipe, as an evidence call's origin
 // names them. A required tool must answer before the recipe accepts a
-// submission. The prompt names a prescribed call, but nothing enforces it.
-// The model chooses an optional call.
+// submission. The model chooses an optional call.
 const (
-	needRequired   = "required"
-	needPrescribed = "prescribed"
-	needOptional   = "optional"
+	needRequired = "required"
+	needOptional = "optional"
 )
 
 // The initiators of an evidence call.
@@ -46,23 +40,7 @@ type toolNeed struct {
 // evidence call's origin and OptionalTools, so they always agree. Required
 // tools come in the order that a submission before them lists them.
 var toolNeeds = map[string][]toolNeed{
-	PromptExpertV5: {
-		{toolMatchJobs, needRequired},
-		{toolSummarizeExposure, needRequired},
-		{toolCheckAdvisory, needRequired},
-		{toolIdentityHistory, needPrescribed},
-		{toolCompareActivity, needPrescribed},
-		{toolGetDeployment, needPrescribed},
-	},
-	PromptExpertV6: {
-		{toolMatchJobs, needRequired},
-		{toolCompareActivity, needRequired},
-		{toolSummarizeExposure, needRequired},
-		{toolCheckAdvisory, needRequired},
-		{toolGetDeployment, needOptional},
-		{toolIdentityHistory, needOptional},
-	},
-	PromptExpertV7: {
+	PromptExpert: {
 		{toolMatchJobs, needRequired},
 		{toolCompareActivity, needRequired},
 		{toolSummarizeExposure, needRequired},

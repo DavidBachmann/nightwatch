@@ -28,31 +28,36 @@ func (e *env) emptyWindow() windowArgs {
 	return windowArgs{WindowStart: e.minute.Add(50 * time.Second), WindowEnd: e.minute.Add(time.Minute)}
 }
 
-// gatherWith calls match_jobs for w and the other required tools for the
-// signal window.
-func (e *env) gatherWith(w windowArgs) fake.Step {
-	return toolTurn(
-		call("w1", toolMatchJobs, w),
-		call("w2", toolSummarizeExposure, e.window()),
-		call("w3", toolCheckAdvisory, e.window()),
-	)
+// openWith calls match_jobs for w and compare_activity for the signal
+// window, and then asks for the other required tools.
+func (e *env) openWith(w windowArgs) []fake.Step {
+	return []fake.Step{
+		toolTurn(call("w1", toolMatchJobs, w), call("w2", toolCompareActivity, e.window())),
+		toolTurn(call("w3", toolSummarizeExposure, e.window()), call("w4", toolCheckAdvisory, e.window())),
+	}
 }
 
-// wantMissingMatchJobs checks that the submission was refused because
-// match_jobs has not answered for the signal window.
-func wantMissingMatchJobs(t *testing.T, p *fake.Provider) {
+// wantClosedOpening checks that match_jobs has not answered for the signal
+// window: the recipe refuses the turn after the opening, and then the
+// submission.
+func wantClosedOpening(t *testing.T, p *fake.Provider) {
 	t.Helper()
 	reqs := p.Requests()
-	if len(reqs) < 3 {
-		t.Fatalf("model got %d requests, want at least 3", len(reqs))
+	if len(reqs) < 4 {
+		t.Fatalf("model got %d requests, want at least 4", len(reqs))
 	}
-	results := lastResults(t, reqs[2])
+	for _, r := range lastResults(t, reqs[2]) {
+		if !r.IsError || !strings.Contains(string(r.Content), "first_tool_required") {
+			t.Errorf("call %s after the opening = %s", r.CallID, r.Content)
+		}
+	}
+	results := lastResults(t, reqs[3])
 	var msg struct {
 		Error   string   `json:"error"`
 		Missing []string `json:"missing"`
 	}
-	if len(results) != 1 || json.Unmarshal(results[0].Content, &msg) != nil ||
-		msg.Error != "required_evidence_missing" || !slices.Equal(msg.Missing, []string{toolMatchJobs}) {
+	if len(results) != 1 || json.Unmarshal(results[0].Content, &msg) != nil || msg.Error != "required_evidence_missing" ||
+		!slices.Equal(msg.Missing, []string{toolMatchJobs, toolSummarizeExposure, toolCheckAdvisory}) {
 		t.Errorf("submission answer = %+v", results)
 	}
 }
@@ -76,11 +81,11 @@ func TestNarrowWindowCannotAttributeTheCrawl(t *testing.T) {
 	s.Summary = "Signed job receipts account for every request."
 	s.RecommendedAction.Type = report.ActionReviewProviderGuidance
 	s.Attribution = report.Attribution{MatchedRequests: 4, Coverage: report.CoverageComplete}
-	p.Push(e.gatherWith(e.syncOnlyWindow()), submit("s1", s))
+	p.Push(append(e.openWith(e.syncOnlyWindow()), submit("s1", s))...)
 
 	res, _ := e.run(e.job("job-narrow", RoleExpert))
 
-	wantMissingMatchJobs(t, p)
+	wantClosedOpening(t, p)
 	wantFallback(t, res, reasonModelError)
 	wantSignalAttribution(t, res)
 }
@@ -89,14 +94,14 @@ func TestNarrowWindowThenOutageFetchesTheSignalWindow(t *testing.T) {
 	p := fake.New()
 	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
-	p.Push(e.gatherWith(e.syncOnlyWindow()), fake.Step{Err: errUnavailable()})
+	p.Push(append(e.openWith(e.syncOnlyWindow()), fake.Step{Err: errUnavailable()})...)
 
 	res, _ := e.run(e.job("job-narrow-outage", RoleExpert))
 
 	wantFallback(t, res, reasonModelError)
 	wantSignalAttribution(t, res)
-	if res.Usage.ToolCalls != 4 {
-		t.Errorf("tool calls = %d; the fallback must fetch match_jobs for the signal window and reuse the rest", res.Usage.ToolCalls)
+	if res.Usage.ToolCalls != 5 {
+		t.Errorf("tool calls = %d, want the opening pair and the fallback's 3, match_jobs for the signal window among them", res.Usage.ToolCalls)
 	}
 }
 
@@ -109,11 +114,11 @@ func TestEmptyWindowCannotClearTheSignal(t *testing.T) {
 	s.Summary = "The evidence shows no requests in the window."
 	s.RecommendedAction.Type = report.ActionReviewProviderGuidance
 	s.Attribution = report.Attribution{Coverage: report.CoverageComplete}
-	p.Push(e.gatherWith(e.emptyWindow()), submit("s1", s))
+	p.Push(append(e.openWith(e.emptyWindow()), submit("s1", s))...)
 
 	res, _ := e.run(e.job("job-empty", RoleExpert))
 
-	wantMissingMatchJobs(t, p)
+	wantClosedOpening(t, p)
 	wantFallback(t, res, reasonModelError)
 	wantSignalAttribution(t, res)
 }
@@ -123,15 +128,15 @@ func TestClampedWindowIsNotAFact(t *testing.T) {
 	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
 	wide := windowArgs{WindowStart: e.minute.Add(-time.Minute), WindowEnd: e.minute.Add(2 * time.Minute)}
-	p.Push(e.gatherWith(wide), fake.Step{Err: errUnavailable()})
+	p.Push(append(e.openWith(wide), fake.Step{Err: errUnavailable()})...)
 
 	res, _ := e.run(e.job("job-clamped", RoleExpert))
 
 	// The grant clamps the wide window to the signal window, but the
 	// envelope only says it clamped, so the fallback asks again.
 	wantSignalAttribution(t, res)
-	if res.Usage.ToolCalls != 4 {
-		t.Errorf("tool calls = %d, want 4", res.Usage.ToolCalls)
+	if res.Usage.ToolCalls != 5 {
+		t.Errorf("tool calls = %d, want 5", res.Usage.ToolCalls)
 	}
 }
 
@@ -158,11 +163,11 @@ func TestShortfallRefusesAttributedAndObserve(t *testing.T) {
 	s.Summary = "Signed job receipts account for every request."
 	s.RecommendedAction.Type = report.ActionObserve
 	s.Attribution = report.Attribution{MatchedRequests: 12, Coverage: report.CoverageComplete}
-	p.Push(e.gatherAll(), submit("s1", s))
+	p.Push(e.gather(submit("s1", s))...)
 
 	res, _ := e.run(e.job("job-short-model", RoleExpert))
 
-	results := lastResults(t, p.Requests()[2])
+	results := lastResults(t, p.Requests()[3])
 	if len(results) != 1 || !strings.Contains(string(results[0].Content),
 		`"field":"assessment","message":"must be insufficient_evidence, because the evidence for the signal window holds fewer requests than the signal counted"`) {
 		t.Errorf("rejection = %+v", results)
@@ -195,13 +200,11 @@ func TestUnavailableStoreIsNotAnAnswer(t *testing.T) {
 	p := fake.New()
 	e := newEnv(t, setup{provider: p, evidenceHTTP: &http.Client{Transport: tr}})
 	e.seedAttack()
-	w := e.window()
-	p.Push(toolTurn(call("c1", toolMatchJobs, w), call("c2", toolSummarizeExposure, w), call("c3", toolCheckAdvisory, w)),
-		submit("s1", attackSubmission()))
+	p.Push(append(e.openWith(e.window()), submit("s1", attackSubmission()))...)
 
 	res, _ := e.run(e.job("job-store-down", RoleExpert))
 
-	wantMissingMatchJobs(t, p)
+	wantClosedOpening(t, p)
 	wantFallback(t, res, reasonModelError)
 	wantSignalAttribution(t, res)
 	if n := tr.matchJobs.Load(); n != 2 {

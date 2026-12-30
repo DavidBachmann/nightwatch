@@ -16,8 +16,6 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
-func withV6(c *Config) { c.ActivityPrompt = PromptExpertV6 }
-
 // ledger reads every evidence row of a case as the detector does.
 func (e *env) ledger(caseID string) []client.OperatorEvidence {
 	e.t.Helper()
@@ -80,31 +78,6 @@ func noOriginInResults(t *testing.T, reqs []model.Request) {
 	}
 }
 
-func TestV5CallsCarryTheirOrigin(t *testing.T) {
-	p := fake.New()
-	e := newEnv(t, setup{provider: p})
-	e.seedAttack()
-	p.Push(e.gatherAll(), submit("s1", attackSubmission()))
-
-	res, raw := e.run(e.job("job-origin-v5", RoleExpert))
-
-	if res.Status != StatusReported {
-		t.Fatalf("result = %s", raw)
-	}
-	want := map[string]client.Origin{
-		toolMatchJobs:         modelCall(1, needRequired, PromptExpertV5),
-		toolSummarizeExposure: modelCall(1, needRequired, PromptExpertV5),
-		toolCheckAdvisory:     modelCall(1, needRequired, PromptExpertV5),
-		toolCompareActivity:   modelCall(1, needPrescribed, PromptExpertV5),
-		toolIdentityHistory:   modelCall(1, needPrescribed, PromptExpertV5),
-		toolGetDeployment:     modelCall(1, needPrescribed, PromptExpertV5),
-	}
-	if got := origins(t, e.ledger(caseID)); !mapsEqual(got, want) {
-		t.Errorf("origins = %+v, want %+v", got, want)
-	}
-	noOriginInResults(t, p.Requests())
-}
-
 func mapsEqual(a, b map[string]client.Origin) bool {
 	if len(a) != len(b) {
 		return false
@@ -117,29 +90,36 @@ func mapsEqual(a, b map[string]client.Origin) bool {
 	return true
 }
 
+// allAtOnce asks for the opening pair and four more tools in one turn.
+func (e *env) allAtOnce() fake.Step {
+	turns := e.gather()
+	turns[0].Response.ToolCalls = append(turns[0].Response.ToolCalls, turns[1].Response.ToolCalls...)
+	return turns[0]
+}
+
 // A model that asks for all six tools at once gets the opening pair and a
 // clear refusal for the rest, and finishes on the next turns.
-func TestV6RefusesEveryCallBeforeTheOpeningPair(t *testing.T) {
+func TestEveryCallBeforeTheOpeningPairIsRefused(t *testing.T) {
 	p := fake.New()
-	e := newEnv(t, setup{provider: p, editConfig: withV6})
+	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
 	w := e.window()
-	p.Push(e.gatherAll(),
+	p.Push(e.allAtOnce(),
 		toolTurn(call("d1", toolSummarizeExposure, w), call("d2", toolCheckAdvisory, w),
 			call("d3", toolGetDeployment, map[string]any{"at": e.minute})),
 		submit("s1", attackSubmission()))
 
-	res, raw := e.run(e.job("job-v6-all", RoleExpert))
+	res, raw := e.run(e.job("job-surge-all", RoleExpert))
 
 	if res.Status != StatusReported || res.Report.Assessment != report.AssessmentSuspectedMisuse {
 		t.Fatalf("result = %s", raw)
 	}
 	reqs := p.Requests()
-	if reqs[0].System != expertPromptV6 || !strings.Contains(reqs[0].Tools[len(reqs[0].Tools)-1].Description, "compare_activity, summarize_exposure") {
-		t.Errorf("the v6 job did not get the v6 prompt and submit description")
+	if reqs[0].System != expertPrompt || !strings.Contains(reqs[0].Tools[len(reqs[0].Tools)-1].Description, "compare_activity, summarize_exposure") {
+		t.Errorf("the job did not get the expert prompt and submit description")
 	}
 	for _, r := range lastResults(t, reqs[1]) {
-		refused := r.CallID != "c1" && r.CallID != "c4"
+		refused := r.CallID != "c1" && r.CallID != "c2"
 		if refused != r.IsError {
 			t.Errorf("result %s: error %t: %s", r.CallID, r.IsError, r.Content)
 		}
@@ -150,11 +130,11 @@ func TestV6RefusesEveryCallBeforeTheOpeningPair(t *testing.T) {
 	}
 	// Refused calls never reach the evidence service, but they count.
 	want := map[string]client.Origin{
-		toolMatchJobs:         modelCall(1, needRequired, PromptExpertV6),
-		toolCompareActivity:   modelCall(1, needRequired, PromptExpertV6),
-		toolSummarizeExposure: modelCall(2, needRequired, PromptExpertV6),
-		toolCheckAdvisory:     modelCall(2, needRequired, PromptExpertV6),
-		toolGetDeployment:     modelCall(2, needOptional, PromptExpertV6),
+		toolMatchJobs:         modelCall(1, needRequired, PromptExpert),
+		toolCompareActivity:   modelCall(1, needRequired, PromptExpert),
+		toolSummarizeExposure: modelCall(2, needRequired, PromptExpert),
+		toolCheckAdvisory:     modelCall(2, needRequired, PromptExpert),
+		toolGetDeployment:     modelCall(2, needOptional, PromptExpert),
 	}
 	if got := origins(t, e.ledger(caseID)); !mapsEqual(got, want) {
 		t.Errorf("origins = %+v, want %+v", got, want)
@@ -162,7 +142,7 @@ func TestV6RefusesEveryCallBeforeTheOpeningPair(t *testing.T) {
 	if res.Usage.ToolCalls != 5 {
 		t.Errorf("usage = %+v, want 5 evidence calls", res.Usage)
 	}
-	if rec := entries(res, TraceRecipe); len(rec) != 1 || !strings.Contains(rec[0].Detail, "prompt_version=expert.v6") {
+	if rec := entries(res, TraceRecipe); len(rec) != 1 || !strings.Contains(rec[0].Detail, "prompt_version=expert.v7") {
 		t.Errorf("recipe trace = %+v", rec)
 	}
 	noOriginInResults(t, reqs)
@@ -170,9 +150,9 @@ func TestV6RefusesEveryCallBeforeTheOpeningPair(t *testing.T) {
 
 // On approved work the model still runs the required checks: a submission
 // right after the opening names them.
-func TestV6SubmitWaitsForTheRequiredChecks(t *testing.T) {
+func TestSubmitWaitsForTheRequiredChecks(t *testing.T) {
 	p := fake.New()
-	e := newEnv(t, setup{provider: p, editConfig: withV6})
+	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
 	e.addBackfill()
 	w := e.window()
@@ -190,7 +170,7 @@ func TestV6SubmitWaitsForTheRequiredChecks(t *testing.T) {
 		toolTurn(call("c3", toolSummarizeExposure, w), call("c4", toolCheckAdvisory, w)),
 		submit("s2", s))
 
-	res, raw := e.run(e.job("job-v6-backfill", RoleExpert))
+	res, raw := e.run(e.job("job-surge-backfill", RoleExpert))
 
 	if res.Status != StatusReported || res.Report.Assessment != report.AssessmentAttributed {
 		t.Fatalf("result = %s", raw)
@@ -214,24 +194,24 @@ func TestV6SubmitWaitsForTheRequiredChecks(t *testing.T) {
 		t.Errorf("missing after the opening = %v", got)
 	}
 	got := origins(t, e.ledger(caseID))
-	if len(got) != 4 || got[toolSummarizeExposure] != modelCall(4, needRequired, PromptExpertV6) {
+	if len(got) != 4 || got[toolSummarizeExposure] != modelCall(4, needRequired, PromptExpert) {
 		t.Errorf("origins = %+v; the backfill path chooses no optional call", got)
 	}
 }
 
 // Refused calls count against the 12 tool calls, and a turn of calls over
 // the limit ends in the fallback report.
-func TestV6KeepsTheToolCallLimit(t *testing.T) {
+func TestRefusedCallsCountAgainstTheLimit(t *testing.T) {
 	p := fake.New()
-	e := newEnv(t, setup{provider: p, editConfig: withV6})
+	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
-	again := e.gatherAll()
+	again := e.allAtOnce()
 	for i := range again.Response.ToolCalls {
 		again.Response.ToolCalls[i].ID += "-again"
 	}
-	p.Push(e.gatherAll(), again, toolTurn(call("z1", toolGetDeployment, map[string]any{"at": e.minute})))
+	p.Push(e.allAtOnce(), again, toolTurn(call("z1", toolGetDeployment, map[string]any{"at": e.minute})))
 
-	res, _ := e.run(e.job("job-v6-limit", RoleExpert))
+	res, _ := e.run(e.job("job-surge-limit", RoleExpert))
 
 	wantFallback(t, res, reasonToolCallLimit)
 	results := lastResults(t, p.Requests()[2])
@@ -245,18 +225,18 @@ func TestV6KeepsTheToolCallLimit(t *testing.T) {
 	}
 }
 
-func TestV6FallbackSendsFallbackOrigins(t *testing.T) {
+func TestFallbackSendsFallbackOrigins(t *testing.T) {
 	p := fake.New(fake.Step{Err: &model.Error{Kind: model.ErrUnavailable, Provider: "openrouter", StatusCode: 503}})
-	e := newEnv(t, setup{provider: p, editConfig: withV6})
+	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
 
-	res, _ := e.run(e.job("job-v6-outage", RoleExpert))
+	res, _ := e.run(e.job("job-surge-outage", RoleExpert))
 
 	wantFallback(t, res, reasonModelError)
 	want := map[string]client.Origin{
-		toolMatchJobs:         fallbackCall(PromptExpertV6),
-		toolSummarizeExposure: fallbackCall(PromptExpertV6),
-		toolCheckAdvisory:     fallbackCall(PromptExpertV6),
+		toolMatchJobs:         fallbackCall(PromptExpert),
+		toolSummarizeExposure: fallbackCall(PromptExpert),
+		toolCheckAdvisory:     fallbackCall(PromptExpert),
 	}
 	if got := origins(t, e.ledger(caseID)); !mapsEqual(got, want) {
 		t.Errorf("origins = %+v, want %+v", got, want)
@@ -296,41 +276,25 @@ func TestAccessModelCallsCarryTheirNeed(t *testing.T) {
 	}
 }
 
-// expertV5Digest pins the v5 prompt and its submit description. A change
+// expertDigest pins the surge prompt and its submit description. A change
 // to either needs a new prompt version.
-const expertV5Digest = "4e2e72e30ec0066b1644e2718b8e62155e0d5621bc19463076a47fa64942d317"
+const expertDigest = "ef0b33173d1648a5af6c618fc1f49245700ab28106a1f81399761227133113e3"
 
-func TestV5StaysAsItIs(t *testing.T) {
-	sum := sha256.Sum256([]byte(expertPrompt + "\x00" + submitReportDescription))
-	if got := hex.EncodeToString(sum[:]); got != expertV5Digest {
-		t.Errorf("the expert.v5 prompt changed: digest %s", got)
-	}
-	r := activityRecipe(PromptExpertV5)
-	if r.promptVersion != PromptExpertV5 || r.system != expertPrompt || r.terminal.Description != submitReportDescription ||
-		len(r.opening) != 0 || !slices.Equal(r.required, report.RequiredTools()) {
-		t.Errorf("v5 recipe = %+v", r)
-	}
-	if got := OptionalTools(PromptExpertV5); len(got) != 0 {
-		t.Errorf("v5 optional tools = %v, want none", got)
-	}
-	if got := toolsWithNeed(PromptExpertV5, needPrescribed); !slices.Equal(got, []string{toolIdentityHistory, toolCompareActivity, toolGetDeployment}) {
-		t.Errorf("v5 prescribed tools = %v", got)
-	}
-	// An unknown version falls back to v5, which config validation never
-	// lets through.
-	if activityRecipe("").promptVersion != PromptExpertV5 {
-		t.Error("an empty prompt version did not give v5")
+func TestExpertPromptStaysAsItIs(t *testing.T) {
+	r := activityRecipe()
+	sum := sha256.Sum256([]byte(r.system + "\x00" + r.terminal.Description))
+	if got := hex.EncodeToString(sum[:]); got != expertDigest || r.promptVersion != "expert.v7" {
+		t.Errorf("the prompt of %s changed: digest %s", r.promptVersion, got)
 	}
 }
 
 // The need table, the recipes and OptionalTools agree for every recipe.
 func TestNeedTableMatchesTheRecipes(t *testing.T) {
-	for _, r := range []recipe{activityRecipe(PromptExpertV5), activityRecipe(PromptExpertV6), activityRecipe(PromptExpertV7),
-		triageRecipe(), accessRecipe(), watchRecipe()} {
+	for _, r := range []recipe{activityRecipe(), triageRecipe(), accessRecipe(), watchRecipe()} {
 		var table []string
 		for _, tn := range toolNeeds[r.promptVersion] {
 			table = append(table, tn.tool)
-			if tn.need != needRequired && tn.need != needPrescribed && tn.need != needOptional {
+			if tn.need != needRequired && tn.need != needOptional {
 				t.Errorf("%s: %s has need %q", r.promptVersion, tn.tool, tn.need)
 			}
 		}
@@ -351,19 +315,19 @@ func TestNeedTableMatchesTheRecipes(t *testing.T) {
 			}
 		}
 	}
-	if got := OptionalTools(PromptExpertV6); !slices.Equal(got, []string{toolGetDeployment, toolIdentityHistory}) {
-		t.Errorf("v6 optional tools = %v", got)
+	if got := OptionalTools(PromptExpert); !slices.Equal(got, []string{toolGetDeployment, toolIdentityHistory, toolCompareResponseShape}) {
+		t.Errorf("optional tools = %v", got)
 	}
-	if got := activityRecipe(PromptExpertV6).required; !slices.Equal(got,
+	if got := activityRecipe().required; !slices.Equal(got,
 		[]string{toolMatchJobs, toolCompareActivity, toolSummarizeExposure, toolCheckAdvisory}) {
-		t.Errorf("v6 required tools = %v", got)
+		t.Errorf("required tools = %v", got)
 	}
 	if got := OptionalTools("expert.v99"); got != nil {
 		t.Errorf("unknown version = %v", got)
 	}
 	// The returned list is a copy.
-	OptionalTools(PromptExpertV6)[0] = "x"
-	if OptionalTools(PromptExpertV6)[0] != toolGetDeployment {
+	OptionalTools(PromptExpert)[0] = "x"
+	if OptionalTools(PromptExpert)[0] != toolGetDeployment {
 		t.Error("OptionalTools returned the table itself")
 	}
 }

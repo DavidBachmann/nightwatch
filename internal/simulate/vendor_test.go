@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
-	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
@@ -68,12 +67,11 @@ func TestExcessPattern(t *testing.T) {
 // story or scorecard line counts the 500 reads above the usual.
 func TestVendorWithoutJobReceipts(t *testing.T) {
 	if testing.Short() {
-		t.Skip("starts the whole system three times")
+		t.Skip("starts the whole system twice")
 	}
 	for _, cfg := range []Config{
 		{Scenarios: []Scenario{VendorNoReceipts, VendorNoReceiptsRulesOnly}},
 		{Scenarios: []Scenario{VendorNoReceipts}, Model: Off},
-		{Scenarios: []Scenario{VendorNoReceipts}, ActivityPrompt: investigator.PromptExpertV5},
 	} {
 		var out bytes.Buffer
 		cfg.Out = &out
@@ -95,15 +93,14 @@ func TestVendorWithoutJobReceipts(t *testing.T) {
 			if r.PageSeconds <= 0 || r.PageSeconds >= r.triage.Seconds()/2 {
 				t.Errorf("model %s, %s: page after %.3fs, want well before the %s deadline", sc.Model, r.Scenario, r.PageSeconds, r.triage)
 			}
-			// Under expert.v7 the scripted model chooses the shape check, and
-			// its verified report states what the shape measured.
-			if sc.ActivityPrompt == investigator.PromptExpertV7 && sc.Model == Scripted && r.Scenario == VendorNoReceipts {
+			// The scripted model chooses the shape check, and its verified report states what the shape measured.
+			if sc.Model == Scripted && r.Scenario == VendorNoReceipts {
 				rep := r.view.Report
 				if r.OptionalCalls[report.ToolCompareResponseShape] != 1 || r.Verification != "verified" || rep == nil ||
 					!slices.ContainsFunc(rep.Observations, func(o report.Observation) bool {
 						return strings.HasPrefix(o.Text, "Beside the 12 usual responses of 20 rows, 500 responses of 1 row")
 					}) {
-					t.Errorf("expert.v7: optional %v, verification %s, report %+v; want the shape check and its finding",
+					t.Errorf("optional %v, verification %s, report %+v; want the shape check and its finding",
 						r.OptionalCalls, r.Verification, rep)
 				}
 			}

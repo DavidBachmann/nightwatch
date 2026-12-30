@@ -36,19 +36,19 @@ func TestVerifyListsHeadersThatChangeTheBrowser(t *testing.T) {
 		h     http.Handler
 		lines []string
 	}{
-		{"a cookie", addHeader(Handler(s, Options{}), onPath("/robots.txt"), "Set-Cookie", "visitor=1"),
+		{"a cookie", addHeader(newHandler(s, Options{}), onPath("/robots.txt"), "Set-Cookie", "visitor=1"),
 			asBoth(`/robots.txt: header Set-Cookie is set, want none`)},
-		{"a refresh", addHeader(Handler(s, Options{}), onPath("/robots.txt"), "Refresh", "0; url=https://replay.invalid/"),
+		{"a refresh", addHeader(newHandler(s, Options{}), onPath("/robots.txt"), "Refresh", "0; url=https://replay.invalid/"),
 			asBoth(`/robots.txt: header Refresh is set, want none`)},
-		{"a download on the gzip copy", addHeader(Handler(s, Options{}), gzipOnly, "Content-Disposition", "attachment"),
+		{"a download on the gzip copy", addHeader(newHandler(s, Options{}), gzipOnly, "Content-Disposition", "attachment"),
 			asBoth(`/live: gzip: header Content-Disposition is set, want none`)},
-		{"a location on a 200", addHeader(Handler(s, Options{}), onPath("/robots.txt"), "Location", "https://replay.invalid/"),
+		{"a location on a 200", addHeader(newHandler(s, Options{}), onPath("/robots.txt"), "Location", "https://replay.invalid/"),
 			asBoth(`/robots.txt: header Location is set, want none`)},
-		{"an open frame", addHeader(Handler(s, Options{}), onPath(frame), "Access-Control-Allow-Origin", "*"),
+		{"an open frame", addHeader(newHandler(s, Options{}), onPath(frame), "Access-Control-Allow-Origin", "*"),
 			asBoth(frame+`: header Access-Control-Allow-Origin is set, want none`, frame+`: gzip: header Access-Control-Allow-Origin is set, want none`)},
-		{"a link on a 404", addHeader(Handler(s, Options{}), onPath("/sign-in"), "Link", "</evil.js>; rel=preload"),
+		{"a link on a 404", addHeader(newHandler(s, Options{}), onPath("/sign-in"), "Link", "</evil.js>; rel=preload"),
 			asBoth(`/sign-in: header Link is set, want none`)},
-		{"cleared data on a probe", addHeader(Handler(s, Options{}), onPath("/v1/incidents"), "Clear-Site-Data", `"*"`),
+		{"cleared data on a probe", addHeader(newHandler(s, Options{}), onPath("/v1/incidents"), "Clear-Site-Data", `"*"`),
 			asBoth(`/v1/incidents: header Clear-Site-Data is set, want none`)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -72,11 +72,11 @@ func TestVerifyChecksTheCachingHeadersOfBothCopies(t *testing.T) {
 		h     http.Handler
 		lines []string
 	}{
-		{"Cache-Control on the gzip copy", addHeader(Handler(s, Options{}), gzipOnly, "Cache-Control", "public, max-age=86400"),
+		{"Cache-Control on the gzip copy", addHeader(newHandler(s, Options{}), gzipOnly, "Cache-Control", "public, max-age=86400"),
 			asBoth(`/live: gzip: header Cache-Control has another value, want "no-cache"`)},
-		{"Vary on the plain copy", addHeader(Handler(s, Options{}), plainOnly, "Vary", "User-Agent"),
+		{"Vary on the plain copy", addHeader(newHandler(s, Options{}), plainOnly, "Vary", "User-Agent"),
 			asBoth(`/live: header Vary has another value, want "Accept-Encoding"`)},
-		{"Vary on a file without gzip", addHeader(Handler(s, Options{}), onPath("/favicon.ico"), "Vary", "Cookie"),
+		{"Vary on a file without gzip", addHeader(newHandler(s, Options{}), onPath("/favicon.ico"), "Vary", "Cookie"),
 			asBoth(`/favicon.ico: header Vary is set, want none`)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -89,7 +89,7 @@ func TestVerifyChecksTheCachingHeadersOfBothCopies(t *testing.T) {
 
 func TestVerifyAcceptsA400OnlyForAMalformedPath(t *testing.T) {
 	s := loadTestSite(t)
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	r := verify(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.RequestURI == "/v1/incidents" || r.RequestURI == "//etc/passwd" {
 			http.Error(w, "bad request", http.StatusBadRequest)
@@ -111,7 +111,7 @@ func TestVerifyAcceptsA400OnlyForAMalformedPath(t *testing.T) {
 
 func TestVerifyChecksAProxy400ForAMalformedPath(t *testing.T) {
 	s := loadTestSite(t)
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	refuse := func(header, value string, body []byte) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.RequestURI != "//etc/passwd" {
@@ -149,7 +149,7 @@ func TestVerifyChecksAProxy400ForAMalformedPath(t *testing.T) {
 func TestVerifyFindsAnswersOnlyForABrowser(t *testing.T) {
 	s := loadTestSite(t)
 	other := changedSite(t, map[string]string{"index.html": "<p>defaced</p>\n"})
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	r := verify(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.UserAgent(), "Mozilla/") {
 			other.ServeHTTP(w, r)
@@ -202,7 +202,7 @@ func TestTheProblemBudgetBoundsEachLineAndTheTotal(t *testing.T) {
 
 func TestVerifyBoundsTheHeadersOfAnAnswer(t *testing.T) {
 	s := loadTestSite(t)
-	site := Handler(s, Options{})
+	site := newHandler(s, Options{})
 	origin, testClient, _ := serveTLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.RequestURI == "/robots.txt" {
 			w.Header().Set("X-Padding", strings.Repeat("a", 100<<10))

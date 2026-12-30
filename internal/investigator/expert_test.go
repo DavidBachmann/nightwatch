@@ -79,7 +79,7 @@ func TestResultNamesTheResponseModel(t *testing.T) {
 		e.seedAttack()
 		last := submit("s1", attackSubmission())
 		last.Response.Model = tt.served
-		p.Push(e.gatherAll(), last)
+		p.Push(e.gather(last)...)
 		res, raw := e.run(e.job("job-model", RoleExpert))
 		if res.Status != StatusReported || res.ResponseModel != tt.want {
 			t.Errorf("served %q: result = %s, want response_model %q", tt.served, raw, tt.want)
@@ -91,7 +91,7 @@ func TestAttackScenarioReportsSuspectedMisuse(t *testing.T) {
 	p := fake.New()
 	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
-	p.Push(e.gatherAll(), submit("s1", attackSubmission()))
+	p.Push(e.gather(submit("s1", attackSubmission()))...)
 
 	res, raw := e.run(e.job("job-attack", RoleExpert))
 
@@ -111,16 +111,16 @@ func TestAttackScenarioReportsSuspectedMisuse(t *testing.T) {
 	if res.ResponseModel != expertModel {
 		t.Errorf("response model = %q, want %q", res.ResponseModel, expertModel)
 	}
-	if res.Usage.ModelCalls != 2 || res.Usage.ToolCalls != 6 || res.Usage.InputTokens != 2000 || res.Usage.OutputTokens != 400 ||
+	if res.Usage.ModelCalls != 3 || res.Usage.ToolCalls != 6 || res.Usage.InputTokens != 3000 || res.Usage.OutputTokens != 600 ||
 		res.Usage.Model != expertModel {
 		t.Errorf("usage = %+v", res.Usage)
 	}
-	if want := 2 * (1000*4.0 + 200*20.0) / 1e6; res.Usage.CostUSD < want-1e-12 || res.Usage.CostUSD > want+1e-12 {
+	if want := 3 * (1000*4.0 + 200*20.0) / 1e6; res.Usage.CostUSD < want-1e-12 || res.Usage.CostUSD > want+1e-12 {
 		t.Errorf("cost = %v, want %v", res.Usage.CostUSD, want)
 	}
 
 	rec := entries(res, TraceRecipe)
-	if len(rec) != 1 || rec[0].Name != RecipeActivity || !strings.Contains(rec[0].Detail, "prompt_version=expert.v5") {
+	if len(rec) != 1 || rec[0].Name != RecipeActivity || !strings.Contains(rec[0].Detail, "prompt_version=expert.v7") {
 		t.Errorf("recipe trace = %+v", rec)
 	}
 	tools := entries(res, TraceTool)
@@ -137,14 +137,14 @@ func TestAttackScenarioReportsSuspectedMisuse(t *testing.T) {
 	if got := statuses(entries(res, TraceValidation)); !slices.Equal(got, []string{"accepted"}) {
 		t.Errorf("validation trace = %v", got)
 	}
-	if got := entries(res, TraceModel); len(got) != 2 || got[0].Status != "tool_use" || got[0].Name != expertModel ||
+	if got := entries(res, TraceModel); len(got) != 3 || got[0].Status != "tool_use" || got[0].Name != expertModel ||
 		got[0].Detail != "input_tokens=1000 output_tokens=200" {
 		t.Errorf("model trace = %+v", got)
 	}
 
 	reqs := p.Requests()
-	if len(reqs) != 2 {
-		t.Fatalf("model got %d requests, want 2", len(reqs))
+	if len(reqs) != 3 {
+		t.Fatalf("model got %d requests, want 3", len(reqs))
 	}
 	first := reqs[0]
 	if first.Model != expertModel || first.MaxOutputTokens != expertMaxOutputTokens || first.System != expertPrompt {
@@ -154,7 +154,7 @@ func TestAttackScenarioReportsSuspectedMisuse(t *testing.T) {
 	for _, tl := range first.Tools {
 		names = append(names, tl.Name)
 	}
-	if want := append(slices.Clone(allTools), toolSubmitReport); !slices.Equal(names, want) {
+	if want := append(slices.Clone(allTools), toolCompareResponseShape, toolSubmitReport); !slices.Equal(names, want) {
 		t.Errorf("tools = %v, want %v", names, want)
 	}
 	var opening struct {
@@ -166,12 +166,15 @@ func TestAttackScenarioReportsSuspectedMisuse(t *testing.T) {
 		t.Errorf("first message = %+v, %v", opening, err)
 	}
 
-	second := reqs[1]
-	turn := second.Messages[1]
-	if turn.Role != model.RoleAssistant || string(turn.Replay.Data) != replayData || turn.Replay.Provider != "fake" || len(turn.Parts) != 6 {
-		t.Errorf("assistant turn was not passed back unchanged: %+v", turn)
+	var results []model.ToolResult
+	for i, calls := range []int{2, 4} {
+		next := reqs[i+1]
+		turn := next.Messages[2*i+1]
+		if turn.Role != model.RoleAssistant || string(turn.Replay.Data) != replayData || turn.Replay.Provider != "fake" || len(turn.Parts) != calls {
+			t.Errorf("assistant turn %d was not passed back unchanged: %+v", i+1, turn)
+		}
+		results = append(results, lastResults(t, next)...)
 	}
-	results := lastResults(t, second)
 	if len(results) != 6 {
 		t.Fatalf("got %d tool results, want 6", len(results))
 	}
@@ -211,7 +214,7 @@ func TestControlScenarioAttributesToApprovedJob(t *testing.T) {
 	s.RecommendedAction = report.Action{Type: report.ActionReviewProviderGuidance, Rationale: "An advisory overlaps the window.",
 		Impact: "No change to the integration.", Evidence: []string{"E2", "E4"}}
 	s.Attribution = report.Attribution{MatchedRequests: 42, Coverage: report.CoverageComplete}
-	p.Push(e.gatherAll(), submit("s1", s))
+	p.Push(e.gather(submit("s1", s))...)
 
 	res, raw := e.run(e.job("job-control", RoleExpert))
 
@@ -227,7 +230,7 @@ func TestInventedEvidenceIDIsRepaired(t *testing.T) {
 	e.seedAttack()
 	bad := attackSubmission()
 	bad.Observations[0].Evidence = []string{"E1", "E99"}
-	p.Push(e.gatherAll(), submit("s1", bad), submit("s2", attackSubmission()))
+	p.Push(e.gather(submit("s1", bad), submit("s2", attackSubmission()))...)
 
 	res, raw := e.run(e.job("job-repair", RoleExpert))
 
@@ -238,7 +241,7 @@ func TestInventedEvidenceIDIsRepaired(t *testing.T) {
 		t.Errorf("validation trace = %v", got)
 	}
 	reqs := p.Requests()
-	results := lastResults(t, reqs[2])
+	results := lastResults(t, reqs[3])
 	if len(results) != 1 || !results[0].IsError || !strings.Contains(string(results[0].Content), "E99 does not exist in this case") ||
 		!strings.Contains(string(results[0].Content), "observations[0].evidence[1]") {
 		t.Errorf("repair message = %+v", results)
@@ -253,12 +256,12 @@ func TestTwoInvalidReportsEndDeterministic(t *testing.T) {
 	bad.Observations[0].Evidence = []string{"E99"}
 	worse := attackSubmission()
 	worse.Unknowns = nil
-	p.Push(e.gatherAll(), submit("s1", bad), submit("s2", worse))
+	p.Push(e.gather(submit("s1", bad), submit("s2", worse))...)
 
 	res, _ := e.run(e.job("job-invalid", RoleExpert))
 
 	wantFallback(t, res, reasonValidation)
-	if res.Report.Assessment != report.AssessmentSuspectedMisuse || res.Usage.ModelCalls != 3 {
+	if res.Report.Assessment != report.AssessmentSuspectedMisuse || res.Usage.ModelCalls != 4 {
 		t.Errorf("assessment %s, usage %+v", res.Report.Assessment, res.Usage)
 	}
 	if res.Usage.ToolCalls != 6 {
@@ -275,7 +278,7 @@ func TestAttributedWithUnmatchedRequestsIsRejected(t *testing.T) {
 	e.seedAttack()
 	s := attackSubmission()
 	s.Assessment = report.AssessmentAttributed
-	p.Push(e.gatherAll(), submit("s1", s))
+	p.Push(e.gather(submit("s1", s))...)
 
 	res, _ := e.run(e.job("job-misattributed", RoleExpert))
 
@@ -284,14 +287,14 @@ func TestAttributedWithUnmatchedRequestsIsRejected(t *testing.T) {
 		t.Fatalf("validation trace = %+v", v)
 	}
 	reqs := p.Requests()
-	if len(reqs) != 3 {
-		t.Fatalf("model got %d requests, want 3", len(reqs))
+	if len(reqs) != 4 {
+		t.Fatalf("model got %d requests, want 4", len(reqs))
 	}
-	results := lastResults(t, reqs[2])
+	results := lastResults(t, reqs[3])
 	if len(results) != 1 || !strings.Contains(string(results[0].Content), `"field":"assessment","message":"must be suspected_misuse or insufficient_evidence`) {
 		t.Errorf("rejection = %+v", results)
 	}
-	// The script ends, so the third call fails and the job falls back.
+	// The script ends, so the fourth call fails and the job falls back.
 	wantFallback(t, res, reasonModelError)
 	if res.Report.Assessment != report.AssessmentSuspectedMisuse {
 		t.Errorf("fallback assessment = %s", res.Report.Assessment)
@@ -302,7 +305,8 @@ func TestSubmitBeforeEvidenceIsToldWhatIsMissing(t *testing.T) {
 	p := fake.New()
 	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
-	p.Push(submit("s0", attackSubmission()), e.gatherAll(), submit("s1", attackSubmission()))
+	p.Push(submit("s0", attackSubmission()))
+	p.Push(e.gather(submit("s1", attackSubmission()))...)
 
 	res, raw := e.run(e.job("job-early", RoleExpert))
 
@@ -318,7 +322,7 @@ func TestSubmitBeforeEvidenceIsToldWhatIsMissing(t *testing.T) {
 		Missing []string `json:"missing"`
 	}
 	if err := json.Unmarshal(results[0].Content, &msg); err != nil || msg.Error != "required_evidence_missing" ||
-		!slices.Equal(msg.Missing, []string{toolMatchJobs, toolSummarizeExposure, toolCheckAdvisory}) {
+		!slices.Equal(msg.Missing, []string{toolMatchJobs, toolCompareActivity, toolSummarizeExposure, toolCheckAdvisory}) {
 		t.Errorf("missing message = %s (%v)", results[0].Content, err)
 	}
 	if got := statuses(entries(res, TraceValidation)); !slices.Equal(got, []string{"missing_evidence", "accepted"}) {
@@ -474,16 +478,16 @@ func TestEndTurnGetsOneNudge(t *testing.T) {
 	p := fake.New()
 	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
-	p.Push(e.gatherAll(),
+	p.Push(e.gather(
 		fake.Step{Response: model.Response{Text: "I have enough evidence.", StopReason: model.StopEndTurn}},
-		submit("s1", attackSubmission()))
+		submit("s1", attackSubmission()))...)
 
 	res, raw := e.run(e.job("job-nudge", RoleExpert))
 
 	if res.Status != StatusReported {
 		t.Fatalf("result = %s", raw)
 	}
-	nudge := p.Requests()[2].Messages[4]
+	nudge := p.Requests()[3].Messages[6]
 	if txt, ok := nudge.Parts[0].(model.Text); !ok || txt.Text != "Call submit_report now." {
 		t.Errorf("nudge = %+v", nudge)
 	}

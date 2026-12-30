@@ -97,7 +97,7 @@ func publicPages(t *testing.T) map[string]string {
 		"cases":      render("cases", h.w.shell(nil, "cases", "Cases"), list),
 		"protection": render("protection", h.w.shell(nil, "protection", "Protection"), newProtectionPage(prot, "")),
 		"coverage":   render("coverage", h.w.shell(nil, "coverage", "Coverage"), newCoveragePage(cov)),
-		"about":      render("about", h.w.aboutShell(d), about),
+		"about":      render("about", publicShell(h.w.shell(nil, "about", "About this demo", crumb{Label: "About this demo"}), d), about),
 	}
 }
 

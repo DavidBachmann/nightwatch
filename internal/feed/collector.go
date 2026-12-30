@@ -156,7 +156,7 @@ func New(cfg Config, store Store, clk Clock, log *slog.Logger) (*Collector, erro
 		return nil, errors.New("feed: fly_app must be a Fly app name")
 	}
 	b := observe.Binding{FlyApp: cfg.FlyApp, Environment: cfg.Environment, Routes: cfg.Routes}
-	decoder, err := observe.NewLineDecoderWith(cfg.Mapping, b, observe.LiveOptions{KeepUnapprovedRoutes: cfg.NewRoutes})
+	decoder, err := observe.NewLineDecoder(cfg.Mapping, b, observe.LiveOptions{KeepUnapprovedRoutes: cfg.NewRoutes})
 	if err != nil {
 		return nil, fmt.Errorf("feed: %w", err)
 	}

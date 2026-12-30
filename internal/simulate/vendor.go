@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
-	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/model"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
@@ -47,20 +46,11 @@ const (
 
 func vendorScenario(s Scenario) bool { return s == VendorNoReceipts || s == VendorNoReceiptsRulesOnly }
 
-// vendorChoices are the scripted model's optional calls in the vendor
-// scenarios, by prompt version.
-var vendorChoices = map[string][]string{investigator.PromptExpertV7: {report.ToolCompareResponseShape}}
-
-// nextV7Step plays expert.v7. With job history connected it plays
-// expert.v6. When match_jobs answers that no job source is connected, it
-// adds compare_response_shape to the required checks of its second turn,
-// then submits vendorDraft.
-func (c conversation) nextV7Step(window windowArgs) (model.Response, error) {
-	f := c.facts()
-	switch {
-	case !f.JobSourceMissing:
-		return c.nextV6Step(window)
-	case !c.called(report.ToolSummarizeExposure):
+// nextVendorStep plays the activity recipe after the opening pair, without
+// job history. It adds compare_response_shape to the required checks, then
+// submits vendorDraft.
+func (c conversation) nextVendorStep(f report.Facts, window windowArgs) (model.Response, error) {
+	if !c.called(report.ToolSummarizeExposure) {
 		return c.toolUse(call{report.ToolSummarizeExposure, window}, call{report.ToolCheckAdvisory, window},
 			call{report.ToolCompareResponseShape, window})
 	}

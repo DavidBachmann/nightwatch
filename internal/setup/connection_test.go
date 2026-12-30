@@ -74,7 +74,7 @@ func TestFlyConnectionFailsClosed(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			st, detail := checkFlyConnection(listFrom(t, tt.body), savedConnection{ID: tt.saved, Host: host}, host)
+			st, detail := checkConnectionShape(listFrom(t, tt.body), savedConnection{ID: tt.saved, Host: host}, connectionShape{label: LabelInvestigator, host: host})
 			if st != tt.want {
 				t.Fatalf("status = %s, want %s; detail:\n%s", st, tt.want, detail)
 			}
@@ -95,7 +95,7 @@ func TestNestedPagingFieldStops(t *testing.T) {
 		`{"connections": [], "data": {"page": {"next_page_token": "t"}}}`: "data.page.next_page_token",
 		`{"connections": [], "has_more": true}`:                           "has_more",
 	} {
-		st, detail := checkFlyConnection(listFrom(t, body), savedConnection{}, "acme-evidence.internal")
+		st, detail := checkConnectionShape(listFrom(t, body), savedConnection{}, connectionShape{label: LabelInvestigator, host: "acme-evidence.internal"})
 		if st != Stop || !strings.Contains(detail, `paging field "`+field+`"`) {
 			t.Errorf("%s: status %s, detail:\n%s", body, st, detail)
 		}
@@ -211,12 +211,12 @@ func TestSavedConnectionMustLeadToThisPrefix(t *testing.T) {
 		"other prefix": {ID: "conn_1", Host: "nightwatch-evidence.internal"},
 		"no host":      {ID: "conn_1"},
 	} {
-		st, detail := checkFlyConnection(list, saved, host)
+		st, detail := checkConnectionShape(list, saved, connectionShape{label: LabelInvestigator, host: host})
 		if st != Stop || !strings.Contains(detail, "leads to") || !strings.Contains(detail, "never changes it") {
 			t.Errorf("%s: status %s, detail:\n%s", name, st, detail)
 		}
 	}
-	if st, detail := checkFlyConnection(list, savedConnection{ID: "conn_1", Host: host}, host); st != Exists {
+	if st, detail := checkConnectionShape(list, savedConnection{ID: "conn_1", Host: host}, connectionShape{label: LabelInvestigator, host: host}); st != Exists {
 		t.Errorf("matching host: status %s, detail:\n%s", st, detail)
 	}
 }

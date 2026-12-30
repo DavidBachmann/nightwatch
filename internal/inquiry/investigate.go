@@ -162,45 +162,6 @@ func (s *Store) Investigate(ctx context.Context, snapshot int64, q Question) (*C
 	return c, nil
 }
 
-// AddSubset records a further subset of a case from a selector: the case
-// window and any filters on operation, credential, tenant or region. It
-// records the subset's facts and appends the subset and the facts to c. It
-// refuses a selector with another window and a case that differs from the
-// store.
-func (s *Store) AddSubset(ctx context.Context, c *Case, sel Selector) (Subset, error) {
-	if !sel.Window.equal(c.Window) {
-		return Subset{}, errors.New("add subset: a subset must use the case window")
-	}
-	subsets, facts := len(c.Subsets), len(c.Facts)
-	var sub Subset
-	err := inTx(ctx, s.db, func(tx *sql.Tx) error {
-		stored, err := loadCase(ctx, tx, c.ID)
-		if err != nil {
-			return err
-		}
-		if !stored.matches(c) {
-			return fmt.Errorf("case %s differs from the store", c.ID)
-		}
-		sn, err := loadSnapshot(ctx, tx, c.Snapshot)
-		if err != nil {
-			return err
-		}
-		b := &builder{ctx: ctx, tx: tx, c: c, sn: sn, nextFact: len(c.Facts)}
-		if err := b.observe(); err != nil {
-			return err
-		}
-		if sub, err = b.subset(sel.in(c.Window)); err != nil {
-			return err
-		}
-		return b.facts(sub.Ref, headlineMetrics, false)
-	})
-	if err != nil {
-		c.Subsets, c.Facts = c.Subsets[:subsets], c.Facts[:facts]
-		return Subset{}, fmt.Errorf("add subset: %w", err)
-	}
-	return sub, nil
-}
-
 // SubsetMembers returns the members of a case's subset as positions in the
 // slice that Import stored: an observation's position is its seq.
 func (s *Store) SubsetMembers(ctx context.Context, c *Case, ref string) ([]int64, error) {
@@ -221,15 +182,6 @@ func (s *Store) SubsetMembers(ctx context.Context, c *Case, ref string) ([]int64
 		out = append(out, seq)
 	}
 	return out, rows.Err()
-}
-
-// PriorCoverage returns, from the case's facts, how many prior windows are
-// fully observed and whether the case window is only partly observed.
-func (c *Case) PriorCoverage() (full int64, partial bool, err error) {
-	r := newReader(c)
-	full = r.fullyObserved()
-	partial = r.fact(windowSubset, MetricObservations).Coverage == CoveragePartial
-	return full, partial, r.err
 }
 
 // storedCase is a case row: what the case was asked.
@@ -263,13 +215,6 @@ func loadCase(ctx context.Context, q querier, id string) (storedCase, error) {
 		return storedCase{}, fmt.Errorf("read case %s: %w", id, err)
 	}
 	return sc, nil
-}
-
-func (sc storedCase) matches(c *Case) bool {
-	return sc.snapshot == c.Snapshot && sc.scope == c.Scope && sc.start == dbTime(c.Window.From) &&
-		sc.end == dbTime(c.Window.To) && sc.period == periodSeconds(c.period()) && sc.surge == c.Surge &&
-		sc.breadth == c.Breadth && sc.lead == c.lead() && sc.focus == c.Focus && sc.focusCredential == c.FocusCredential &&
-		sc.operator == c.Operator && sc.rules == rulesJSON(c.Rules)
 }
 
 func periodSeconds(p time.Duration) int64 { return int64(p / time.Second) }

@@ -147,12 +147,7 @@ type LiveOptions struct {
 }
 
 // NewLineDecoder returns a decoder for m bound to b. See Bind.
-func NewLineDecoder(m Mapping, b Binding) (*LineDecoder, error) {
-	return NewLineDecoderWith(m, b, LiveOptions{})
-}
-
-// NewLineDecoderWith is NewLineDecoder with options.
-func NewLineDecoderWith(m Mapping, b Binding, o LiveOptions) (*LineDecoder, error) {
+func NewLineDecoder(m Mapping, b Binding, o LiveOptions) (*LineDecoder, error) {
 	bound, err := Bind(m, b)
 	if err != nil {
 		return nil, err

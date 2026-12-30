@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -67,8 +68,16 @@ func (pt *peakTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestEvidenceCallsRunConcurrently(t *testing.T) {
 	for name, steps := range map[string]func(e *env) []fake.Step{
-		"model turn": func(e *env) []fake.Step { return []fake.Step{e.gatherAll(), submit("s1", attackSubmission())} },
-		"fallback":   func(e *env) []fake.Step { return []fake.Step{{Err: errUnavailable()}} },
+		// The second turn asks for more calls than may run at once.
+		"model turn": func(e *env) []fake.Step {
+			steps := e.gather(submit("s1", attackSubmission()))
+			for i := range maxConcurrentTools {
+				steps[1].Response.ToolCalls = append(steps[1].Response.ToolCalls,
+					call(fmt.Sprintf("d%d", i), toolCompareActivity, e.window()))
+			}
+			return steps
+		},
+		"fallback": func(e *env) []fake.Step { return []fake.Step{{Err: errUnavailable()}} },
 	} {
 		t.Run(name, func(t *testing.T) {
 			pt := &peakTransport{}
@@ -93,11 +102,9 @@ func TestDeniedRequiredToolDoesNotCount(t *testing.T) {
 	p := fake.New()
 	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
-	w := e.window()
-	p.Push(toolTurn(call("c1", toolMatchJobs, w), call("c2", toolSummarizeExposure, w), call("c3", toolCheckAdvisory, w)),
-		submit("s1", attackSubmission()))
+	p.Push(e.openingTurn(), submit("s1", attackSubmission()))
 	job := e.job("job-denied", RoleExpert)
-	job.Grant = e.grant("job-denied", []string{toolSummarizeExposure, toolCheckAdvisory})
+	job.Grant = e.grant("job-denied", []string{toolCompareActivity, toolSummarizeExposure, toolCheckAdvisory})
 
 	res, _ := e.run(job)
 
@@ -105,7 +112,7 @@ func TestDeniedRequiredToolDoesNotCount(t *testing.T) {
 	var msg struct {
 		Missing []string `json:"missing"`
 	}
-	if len(results) != 1 || json.Unmarshal(results[0].Content, &msg) != nil || !slices.Equal(msg.Missing, []string{toolMatchJobs}) {
+	if len(results) != 1 || json.Unmarshal(results[0].Content, &msg) != nil || !slices.Equal(msg.Missing, []string{toolMatchJobs, toolSummarizeExposure, toolCheckAdvisory}) {
 		t.Errorf("submission answer = %+v", results)
 	}
 	wantFallback(t, res, reasonModelError)
@@ -243,10 +250,10 @@ func TestFallbackModelDoublesTheReservationAndPricesHigh(t *testing.T) {
 		t.Errorf("reserve = %v, want %v + %v", got, primary, fallback)
 	}
 
-	p.Push(e.gatherAll(), submit("s1", attackSubmission()))
+	p.Push(e.gather(submit("s1", attackSubmission()))...)
 	res, _ := e.run(e.job("job-fallback-price", RoleExpert))
 	// Each call reports 1000 input and 200 output tokens without a cost.
-	if want := 2 * (1000*5.0 + 200*25.0) / 1e6; res.Usage.CostUSD < want-1e-12 || res.Usage.CostUSD > want+1e-12 {
+	if want := 3 * (1000*5.0 + 200*25.0) / 1e6; res.Usage.CostUSD < want-1e-12 || res.Usage.CostUSD > want+1e-12 {
 		t.Errorf("cost = %v, want %v at the fallback model's higher price", res.Usage.CostUSD, want)
 	}
 }
@@ -255,7 +262,7 @@ func TestReplayedRequestAfterRestartIsRefused(t *testing.T) {
 	p := fake.New()
 	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
-	p.Push(e.gatherAll(), submit("s1", attackSubmission()))
+	p.Push(e.gather(submit("s1", attackSubmission()))...)
 	body := mustJSON(t, e.job("job-replay", RoleExpert))
 	req, err := http.NewRequest(http.MethodPost, e.inv.URL+"/v1/jobs/run", bytes.NewReader(body))
 	if err != nil {

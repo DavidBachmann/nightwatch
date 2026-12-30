@@ -91,7 +91,7 @@ func TestRepeatedJobIDReturnsStoredResult(t *testing.T) {
 	p := fake.New()
 	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
-	p.Push(e.gatherAll(), submit("s1", attackSubmission()))
+	p.Push(e.gather(submit("s1", attackSubmission()))...)
 	job := e.job("job-repeat", RoleExpert)
 
 	first, firstRaw := e.run(job)
@@ -102,7 +102,7 @@ func TestRepeatedJobIDReturnsStoredResult(t *testing.T) {
 	if first.Status != StatusReported || !bytes.Equal(firstRaw, secondRaw) {
 		t.Errorf("first %s\nsecond %s", firstRaw, secondRaw)
 	}
-	if second.Usage.ModelCalls != 2 || len(p.Requests()) != 2 {
+	if second.Usage.ModelCalls != 3 || len(p.Requests()) != 3 {
 		t.Errorf("the repeat ran the job again: %d model requests", len(p.Requests()))
 	}
 

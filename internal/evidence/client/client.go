@@ -153,11 +153,11 @@ type Origin struct {
 	Turn int `json:"turn"`
 	// Initiator is "model", or "fallback" for the deterministic report.
 	Initiator string `json:"initiator"`
-	// Need is "required" when the recipe enforces the tool, "prescribed" when
-	// the prompt names the call but nothing enforces it, and "optional" when
-	// the model chose it.
+	// Need is "required" when the recipe enforces the tool and "optional"
+	// when the model chose it. Stored rows of an earlier prompt also hold
+	// "prescribed": the prompt named the call, but nothing enforced it.
 	Need string `json:"need"`
-	// Prompt is the prompt version of the job, such as "expert.v6".
+	// Prompt is the prompt version of the job, such as "expert.v7".
 	Prompt string `json:"prompt"`
 }
 

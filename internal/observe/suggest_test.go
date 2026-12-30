@@ -19,6 +19,15 @@ func expressProposal(t *testing.T) Mapping {
 	return m
 }
 
+// suggestTemplates runs a Suggester over sample.
+func suggestTemplates(sample [][]byte, m Mapping) []string {
+	s := NewSuggester(m)
+	for _, line := range sample {
+		s.Add(line)
+	}
+	return s.Templates()
+}
+
 func TestSuggestTemplatesExpress(t *testing.T) {
 	data := strings.TrimSpace(string(kitOnce()["express"]))
 	var sample [][]byte
@@ -26,7 +35,7 @@ func TestSuggestTemplatesExpress(t *testing.T) {
 		sample = append(sample, []byte(line))
 	}
 	m := expressProposal(t)
-	got := SuggestTemplates(sample, m)
+	got := suggestTemplates(sample, m)
 	want := []string{"/api/v1/hotels/:param1/guests", "/api/v1/hotels/:param1/guests/export.csv"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("suggestions %q, want %q", got, want)
@@ -77,7 +86,7 @@ func TestSuggestTemplatesValues(t *testing.T) {
 		[]byte(`{"msg":"request aborted","req":{"url":"/aborted/path"}}`),
 		[]byte(`{"msg":"request completed","req":{"url":7}}`),
 		[]byte(`not json`))
-	got := SuggestTemplates(sample, m)
+	got := suggestTemplates(sample, m)
 	want := []string{"/u/:param1", "/ip/:param1", "/users/:param1", "/", "/:param1/token",
 		"/api/v2/orders/:param1/items", "/files/:param1/raw"}
 	if !reflect.DeepEqual(got, want) {
@@ -89,7 +98,7 @@ func TestSuggestTemplatesValues(t *testing.T) {
 			t.Errorf("a suggestion holds %q: %q", value, got)
 		}
 	}
-	if SuggestTemplates(sample, Mapping{Completed: m.Completed}) != nil {
+	if suggestTemplates(sample, Mapping{Completed: m.Completed}) != nil {
 		t.Error("suggested templates without a raw URL field")
 	}
 }
@@ -104,7 +113,7 @@ func TestSuggestTemplatesBound(t *testing.T) {
 			sample = append(sample, []byte(`{"msg":"request completed","req":{"url":"`+url+`"}}`))
 		}
 	}
-	got := SuggestTemplates(sample, m)
+	got := suggestTemplates(sample, m)
 	if len(got) != maxSuggestions {
 		t.Fatalf("%d suggestions, want %d", len(got), maxSuggestions)
 	}
@@ -171,7 +180,7 @@ func TestSuggestTemplatesMergesSlugs(t *testing.T) {
 		"/api/orders/search": 1,
 		"/settings/billing":  1,
 	})
-	got := SuggestTemplates(sample, m)
+	got := suggestTemplates(sample, m)
 	want := []string{
 		"/u/:param1",
 		"/api/v1/customers/:param1/guests",
@@ -198,15 +207,6 @@ func TestSuggestTemplatesMergesSlugs(t *testing.T) {
 			t.Errorf("a suggestion holds %q", slug)
 		}
 	}
-
-	// Batches give the same result only when one Suggester sees them all.
-	s := NewSuggester(m)
-	for _, line := range sample {
-		s.Add(line)
-	}
-	if !reflect.DeepEqual(s.Templates(), got) {
-		t.Error("a Suggester fed line by line differs from SuggestTemplates")
-	}
 }
 
 // With merged templates approved, a path that matches two of them is
@@ -224,7 +224,7 @@ func TestSuggestTemplatesApproved(t *testing.T) {
 	if m.Fields.RawURL != "req.url" || len(questions) != 1 || questions[0].Kind != QuestionRoutes {
 		t.Fatalf("proposal %+v, questions %q", m.Fields, kinds(questions))
 	}
-	m.Source, m.AllowedRoutes = "api", SuggestTemplates(sample, m)
+	m.Source, m.AllowedRoutes = "api", suggestTemplates(sample, m)
 	if !reflect.DeepEqual(m.AllowedRoutes, []string{"/api/v1/customers/:param1/guests", "/api/v1/customers/me/guests"}) {
 		t.Fatalf("suggestions %q", m.AllowedRoutes)
 	}

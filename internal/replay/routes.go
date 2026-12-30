@@ -66,9 +66,6 @@ func ReadRoutes(rd io.Reader) (Routes, error) {
 // Allows reports whether the list holds name.
 func (r Routes) Allows(name string) bool { return slices.Contains(r.names, name) }
 
-// Names returns the allowlisted operations in their order.
-func (r Routes) Names() []string { return slices.Clone(r.names) }
-
 // shown returns name when the list holds it, and else the fixed word.
 func (r Routes) shown(name string) string {
 	if r.Allows(name) {

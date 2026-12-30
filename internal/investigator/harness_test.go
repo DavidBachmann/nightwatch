@@ -161,10 +161,7 @@ func newEnv(t *testing.T, st setup) *env {
 			GuardModel:  guardModel,
 			Prices:      testPrices(expertModel, guardModel),
 		},
-		// Most tests script all six tools in one turn, which only expert.v5
-		// allows.
-		ActivityPrompt: PromptExpertV5,
-		StateDir:       t.TempDir(),
+		StateDir: t.TempDir(),
 	}
 	if st.editConfig != nil {
 		st.editConfig(&cfg)
@@ -520,21 +517,26 @@ func toolTurn(calls ...model.ToolCall) fake.Step {
 	}}
 }
 
-// gatherAll calls every evidence tool for the signal window in one turn.
-func (e *env) gatherAll() fake.Step {
+// openingTurn calls the opening pair for the signal window.
+func (e *env) openingTurn() fake.Step {
 	w := e.window()
-	return toolTurn(
-		call("c1", toolMatchJobs, w),
-		call("c2", toolSummarizeExposure, w),
-		call("c3", toolCheckAdvisory, w),
-		call("c4", toolCompareActivity, w),
-		call("c5", toolIdentityHistory, map[string]any{}),
-		call("c6", toolGetDeployment, map[string]any{"at": e.minute.Add(30 * time.Second)}),
-	)
+	return toolTurn(call("c1", toolMatchJobs, w), call("c2", toolCompareActivity, w))
 }
 
-// attackSubmission is a valid report for the attack minute after gatherAll,
-// which creates E2 to E7.
+// gather calls six evidence tools for the signal window in the two turns
+// that the recipe needs, and then takes the given steps.
+func (e *env) gather(then ...fake.Step) []fake.Step {
+	w := e.window()
+	return append([]fake.Step{e.openingTurn(), toolTurn(
+		call("c3", toolSummarizeExposure, w),
+		call("c4", toolCheckAdvisory, w),
+		call("c5", toolIdentityHistory, map[string]any{}),
+		call("c6", toolGetDeployment, map[string]any{"at": e.minute.Add(30 * time.Second)}),
+	)}, then...)
+}
+
+// attackSubmission is a valid report for the attack minute after gather,
+// which creates E2 to E7. E2 and E3 are the opening pair in either order.
 func attackSubmission() submission {
 	return submission{
 		Assessment: report.AssessmentSuspectedMisuse,

@@ -14,7 +14,7 @@ import (
 // own routes.
 func liveDecoder(t *testing.T, m Mapping) *LineDecoder {
 	t.Helper()
-	d, err := NewLineDecoder(m, Binding{FlyApp: kitApp, Environment: "production"})
+	d, err := NewLineDecoder(m, Binding{FlyApp: kitApp, Environment: "production"}, LiveOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +97,7 @@ func TestLineDecoderTakesAnEmptyRefAsNoValue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := NewLineDecoder(m, Binding{FlyApp: kitApp, Environment: "production", Routes: []string{"/auth/login"}})
+	d, err := NewLineDecoder(m, Binding{FlyApp: kitApp, Environment: "production", Routes: []string{"/auth/login"}}, LiveOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestBindPairsAnUneditedSavedMapping(t *testing.T) {
 		t.Errorf("binding changed the saved mapping: %+v", m)
 	}
 
-	d, err := NewLineDecoder(m, Binding{FlyApp: kitApp, Environment: "production", Routes: []string{kitExportRoute}})
+	d, err := NewLineDecoder(m, Binding{FlyApp: kitApp, Environment: "production", Routes: []string{kitExportRoute}}, LiveOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestBindPairsAnUneditedSavedMapping(t *testing.T) {
 func TestLineDecoderUnapprovedRoutes(t *testing.T) {
 	m := kitMapping(t, "fly")
 	plain := liveDecoder(t, m)
-	keep, err := NewLineDecoderWith(m, Binding{FlyApp: kitApp, Environment: "production"}, LiveOptions{KeepUnapprovedRoutes: true})
+	keep, err := NewLineDecoder(m, Binding{FlyApp: kitApp, Environment: "production"}, LiveOptions{KeepUnapprovedRoutes: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,7 +345,7 @@ func TestBindRefuses(t *testing.T) {
 			if _, err := Bind(m, tc.b); err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Errorf("Bind error = %v, want %q", err, tc.want)
 			}
-			if _, err := NewLineDecoder(m, tc.b); err == nil {
+			if _, err := NewLineDecoder(m, tc.b, LiveOptions{}); err == nil {
 				t.Error("NewLineDecoder accepted what Bind refuses")
 			}
 		})

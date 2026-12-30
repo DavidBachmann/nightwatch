@@ -36,15 +36,6 @@ func (i Interval) Prior(k int, period time.Duration) Interval {
 	return Interval{From: i.From.Add(-d), To: i.To.Add(-d)}
 }
 
-// priors are the comparison windows, one period back first.
-func (i Interval) priors(period time.Duration) []Interval {
-	out := make([]Interval, PriorDays)
-	for k := range out {
-		out[k] = i.Prior(k+1, period)
-	}
-	return out
-}
-
 // overlaps reports whether i and j share an instant.
 func (i Interval) overlaps(j Interval) bool { return i.From.Before(j.To) && j.From.Before(i.To) }
 
@@ -222,27 +213,6 @@ func windowObserved(ctx context.Context, q querier, snapshot int64, scope Scope,
 	return true, nil
 }
 
-// OutcomeCounts counts the observations of a window by outcome.
-type OutcomeCounts struct {
-	Observations int64
-	Success      int64
-	Denied       int64
-	ClientError  int64
-	ServerError  int64
-}
-
-// Outcomes counts the scope's observations in w by outcome.
-func (s *Store) Outcomes(ctx context.Context, snapshot int64, scope Scope, w Interval) (OutcomeCounts, error) {
-	if _, err := s.checkScope(ctx, snapshot, scope); err != nil {
-		return OutcomeCounts{}, err
-	}
-	st, err := selectorStats(ctx, s.db, snapshot, scope, Selector{Window: w.utc()})
-	if err != nil {
-		return OutcomeCounts{}, err
-	}
-	return OutcomeCounts{st.observations, st.successes, st.denied, st.clientErrors, st.serverErrors}, nil
-}
-
 // OperationCount is one operation's successful count in a window.
 // Credential is set when every successful completion carried that one
 // credential. The caller headline does not use it: it compares each
@@ -262,7 +232,7 @@ func (c OperationCount) Selector(w Interval) Selector {
 // Operations breaks the scope's successful completions in w down by
 // operation, most first. The operation name breaks ties.
 func (s *Store) Operations(ctx context.Context, snapshot int64, scope Scope, w Interval) ([]OperationCount, error) {
-	if _, err := s.checkScope(ctx, snapshot, scope); err != nil {
+	if err := s.checkScope(ctx, snapshot, scope); err != nil {
 		return nil, err
 	}
 	return operations(ctx, s.db, snapshot, scope, w.utc())
@@ -374,98 +344,17 @@ func callerCounts(ctx context.Context, q querier, snapshot int64, scope Scope, w
 	return out, nil
 }
 
-// PriorWindow is one comparison window. Successful is meaningful only when
-// Observed is true. A partial window holds the snapshot's first or last
-// observation time, or a gap of a feed snapshot overlaps it.
-type PriorWindow struct {
-	Window     Interval
-	Observed   bool
-	Partial    bool
-	Successful int64
-}
-
-// Comparison applies one selector to each of the earlier windows, one
-// comparison period apart.
-type Comparison struct {
-	Current  int64
-	Windows  []PriorWindow
-	Observed int
-	// Partial counts the observed prior windows that are partial.
-	Partial int
-	// Successful sums the observed prior windows. It is nil when no prior
-	// window is observed.
-	Successful *int64
-}
-
-// Usable reports whether enough prior windows are fully observed for a
-// novelty claim.
-func (c Comparison) Usable() bool { return c.Observed-c.Partial >= MinPriorWindows }
-
-// New reports whether the selector has successful completions now and none
-// in every observed prior window, with enough history to say so.
-func (c Comparison) New() bool {
-	return c.Usable() && c.Current > 0 && c.Successful != nil && *c.Successful == 0
-}
-
-// Compare counts the selector's successful completions in its window and in
-// each of the seven earlier windows, one period apart. A zero period is
-// DefaultPeriod.
-func (s *Store) Compare(ctx context.Context, snapshot int64, scope Scope, sel Selector, period time.Duration) (Comparison, error) {
-	sn, err := s.checkScope(ctx, snapshot, scope)
-	if err != nil {
-		return Comparison{}, err
-	}
-	if period == 0 {
-		period = DefaultPeriod
-	}
-	sel.Window = sel.Window.utc()
-	return compare(ctx, s.db, snapshot, sn, scope, sel, period)
-}
-
-func compare(ctx context.Context, q querier, snapshot int64, sn snapshot, scope Scope, sel Selector, period time.Duration) (Comparison, error) {
-	cur, err := selectorStats(ctx, q, snapshot, scope, sel)
-	if err != nil {
-		return Comparison{}, err
-	}
-	c := Comparison{Current: cur.successes}
-	for _, w := range sel.Window.priors(period) {
-		pw := PriorWindow{Window: w}
-		if pw.Observed, err = windowObserved(ctx, q, snapshot, scope, w); err != nil {
-			return Comparison{}, err
-		}
-		if pw.Observed {
-			st, err := selectorStats(ctx, q, snapshot, scope, sel.in(w))
-			if err != nil {
-				return Comparison{}, err
-			}
-			pw.Successful = st.successes
-			pw.Partial = sn.partial(w)
-			c.Observed++
-			if pw.Partial {
-				c.Partial++
-			}
-			sum := pw.Successful
-			if c.Successful != nil {
-				sum += *c.Successful
-			}
-			c.Successful = &sum
-		}
-		c.Windows = append(c.Windows, pw)
-	}
-	return c, nil
-}
-
 // checkScope confirms that the snapshot is sealed and comes from the
 // scope's source.
-func (s *Store) checkScope(ctx context.Context, id int64, scope Scope) (snapshot, error) {
+func (s *Store) checkScope(ctx context.Context, id int64, scope Scope) error {
 	sn, err := loadSnapshot(ctx, s.db, id)
 	if err != nil {
-		return sn, err
+		return err
 	}
 	if sn.source != scope.Source {
-		return sn, fmt.Errorf("snapshot %d does not come from the scope's source", id)
+		return fmt.Errorf("snapshot %d does not come from the scope's source", id)
 	}
-	return sn, nil
+	return nil
 }
 
 // storedObservation is the part of an observation that facts depend on.

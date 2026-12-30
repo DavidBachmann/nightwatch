@@ -10,7 +10,6 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
-	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
@@ -53,11 +52,11 @@ var answers = map[string]any{
 }
 
 func v6(turn int, need string) *client.Origin {
-	return &client.Origin{Turn: turn, Initiator: "model", Need: need, Prompt: investigator.PromptExpertV6}
+	return &client.Origin{Turn: turn, Initiator: "model", Need: need, Prompt: promptExpertV6}
 }
 
 func v5(turn int, need string) *client.Origin {
-	return &client.Origin{Turn: turn, Initiator: "model", Need: need, Prompt: investigator.PromptExpertV5}
+	return &client.Origin{Turn: turn, Initiator: "model", Need: need, Prompt: promptExpertV5}
 }
 
 func byRule() *client.Origin {

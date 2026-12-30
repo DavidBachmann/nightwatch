@@ -438,7 +438,6 @@ func TestConfigChecks(t *testing.T) {
 		{"real model without a guard", Config{Model: Anthropic, APIKey: "k", ExpertModel: "a", Prices: priced}, "needs an expert and a guard model"},
 		{"unpriced model", Config{Model: OpenRouter, APIKey: "k", ExpertModel: "a", GuardModel: "c", Prices: priced}, `no pinned price for model "c"`},
 		{"off model on the crawl", Config{Model: Off, Scenarios: []Scenario{Attack}}, "runs only the access and vendor scenarios"},
-		{"unknown activity prompt", Config{ActivityPrompt: "expert.v4"}, `unknown activity prompt "expert.v4"`},
 		{"triage deadline too long", Config{TriageDeadline: 11 * time.Minute}, "the triage deadline must be between 1s and 10m"},
 		{"triage deadline too short", Config{TriageDeadline: time.Millisecond}, "the triage deadline must be between 1s and 10m"},
 	} {

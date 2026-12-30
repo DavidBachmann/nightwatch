@@ -139,8 +139,6 @@ type stackOptions struct {
 	changes bool
 	// historyWait is the evidence service's history wait.
 	historyWait time.Duration
-	// activityPrompt is the investigator's prompt for the surge recipe.
-	activityPrompt string
 	// release adds a release of the case service at this time to the
 	// deployment history, and noDeployments leaves the case service out of
 	// it.
@@ -298,7 +296,6 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		EvidenceBaseURL: st.evidenceURL,
 		WakeSigning:     investigator.WakeSigning{KeyID: wakeKeyID, PublicKey: wakePublic},
 		Model:           o.models,
-		ActivityPrompt:  o.activityPrompt,
 		CostCapUSD:      o.costCap,
 		StateDir:        filepath.Join(dir, "investigator"),
 	}

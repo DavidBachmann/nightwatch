@@ -188,15 +188,6 @@ func reviewPositions(template string) []int {
 	return positions
 }
 
-// SuggestTemplates runs a Suggester over sample. See Suggester.Templates.
-func SuggestTemplates(sample [][]byte, m Mapping) []string {
-	s := NewSuggester(m)
-	for _, line := range sample {
-		s.Add(line)
-	}
-	return s.Templates()
-}
-
 // render writes shape segments as a template, numbering the placeholders.
 func render(segments []string) string {
 	var b strings.Builder

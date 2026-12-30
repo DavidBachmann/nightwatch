@@ -315,8 +315,8 @@ func TestUseTextRebuildsTheWords(t *testing.T) {
 // A route list holds only HTTP methods with plain paths.
 func TestRouteList(t *testing.T) {
 	r, err := ReadRoutes(strings.NewReader("# routes\n\nGET /v1/records\n  POST /auth/login  \nGET /v1/records\n"))
-	if err != nil || !slices.Equal(r.Names(), []string{"GET /v1/records", "POST /auth/login"}) {
-		t.Fatalf("routes = %q, %v", r.Names(), err)
+	if err != nil || !slices.Equal(r.names, []string{"GET /v1/records", "POST /auth/login"}) {
+		t.Fatalf("routes = %q, %v", r.names, err)
 	}
 	for _, bad := range []string{"get /a", "GET a", "GET /a b", "GET /a<script>", "GET  /a", "CONNECT /a"} {
 		if _, err := NewRoutes([]string{bad}); err == nil {

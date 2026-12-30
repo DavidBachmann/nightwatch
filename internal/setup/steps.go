@@ -37,8 +37,6 @@ type step struct {
 	detail string
 }
 
-func (s *step) Name() string { return s.name }
-
 // Check reports what the step would do, without changing anything.
 func (s *step) Check(ctx context.Context) (Status, string) { return s.check(ctx) }
 

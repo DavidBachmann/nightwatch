@@ -11,7 +11,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/DavidBachmann/nightwatch/internal/config"
+	"github.com/DavidBachmann/nightwatch/internal/demo"
+	"github.com/DavidBachmann/nightwatch/internal/evidence"
+	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/model"
+	"github.com/DavidBachmann/nightwatch/internal/notifier"
+	"github.com/DavidBachmann/nightwatch/internal/responder"
 )
 
 // configRoles are the rendered configs. The first four go into the image;
@@ -131,9 +137,33 @@ func renderConfigs(repo string, v renderValues) (map[string][]byte, error) {
 					c.role, line, path, c.role)
 			}
 		}
+		if err := checkKeys(c.role, b.Bytes()); err != nil {
+			return nil, fmt.Errorf("%s: %w; correct or delete it and run setup again", path, err)
+		}
 		out[c.role] = b.Bytes()
 	}
 	return out, nil
+}
+
+// checkKeys reports the first key that the service of a role would refuse
+// at its start. Setup runs it on every plan, so a config with a key from an
+// older release stops setup before it changes anything.
+func checkKeys(role string, data []byte) error {
+	into, ok := map[string]any{
+		"detector":     &config.Config{},
+		"evidence":     &evidence.Config{},
+		"demo-app":     &demo.AppConfig{},
+		"demo-sync":    &demo.SyncConfig{},
+		"investigator": &investigator.Config{},
+		"notifier":     &notifier.Config{},
+		"responder":    &responder.Config{},
+	}[role]
+	if !ok {
+		return fmt.Errorf("no service reads the config %q", role)
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode(into)
 }
 
 // renderDoc renders the config of one role in memory and returns it with

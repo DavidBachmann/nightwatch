@@ -9,7 +9,6 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
@@ -30,14 +29,6 @@ const DefaultStateDir = "/home/sprite/nightwatch/state"
 // no cap.
 const DefaultCostCapUSD = 1.00
 
-// DefaultActivityPrompt is the surge recipe's prompt when the config names
-// none.
-const DefaultActivityPrompt = PromptExpertV7
-
-// ActivityPrompts lists the prompt versions that Config.ActivityPrompt may
-// select.
-func ActivityPrompts() []string { return []string{PromptExpertV5, PromptExpertV6, PromptExpertV7} }
-
 // Config is the investigator configuration. It holds no secrets: the
 // connector gateway adds the model credential, each job brings its own case
 // grant, and checking a wake signature needs only the detector's public key.
@@ -47,13 +38,6 @@ type Config struct {
 	EvidenceBaseURL string      `json:"evidence_base_url"`
 	WakeSigning     WakeSigning `json:"wake_signing"`
 	Model           ModelConfig `json:"model"`
-	// ActivityPrompt selects the prompt of the surge recipe. "expert.v5"
-	// names every evidence call in a fixed order. "expert.v6" enforces the
-	// required calls and lets the model choose get_deployment and
-	// get_identity_history. "expert.v7" is expert.v6 that also works
-	// without job history, and adds compare_response_shape to the model's
-	// choices. Empty means DefaultActivityPrompt.
-	ActivityPrompt string `json:"activity_prompt"`
 	// CostCapUSD bounds the model spend of one job. It is not a monthly
 	// cap. Zero means DefaultCostCapUSD.
 	CostCapUSD float64 `json:"cost_cap_usd"`
@@ -109,9 +93,6 @@ func (c Config) withDefaults() Config {
 	}
 	if c.CostCapUSD == 0 {
 		c.CostCapUSD = DefaultCostCapUSD
-	}
-	if c.ActivityPrompt == "" {
-		c.ActivityPrompt = DefaultActivityPrompt
 	}
 	if c.StateDir == "" {
 		c.StateDir = DefaultStateDir
@@ -212,9 +193,6 @@ func (c Config) validate() error {
 		checkModel("fallbacks["+from+"]", to)
 	}
 
-	if !slices.Contains(ActivityPrompts(), c.ActivityPrompt) {
-		add("activity_prompt %q is unknown: use %s", c.ActivityPrompt, strings.Join(ActivityPrompts(), ", "))
-	}
 	if c.CostCapUSD < 0 || math.IsNaN(c.CostCapUSD) || math.IsInf(c.CostCapUSD, 0) {
 		add("cost_cap_usd must be a finite number of zero or more")
 	}

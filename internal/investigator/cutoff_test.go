@@ -105,18 +105,18 @@ func TestCutOffLimits(t *testing.T) {
 		wantTrace []string
 	}{
 		"second cut-off": {
-			steps:     func(e *env) []fake.Step { return []fake.Step{e.gatherAll(), cutOffTurn(), cutOffTurn()} },
-			calls:     3,
+			steps:     func(e *env) []fake.Step { return e.gather(cutOffTurn(), cutOffTurn()) },
+			calls:     4,
 			reason:    reasonModelStopped,
-			wantTrace: []string{"tool_use", "max_tokens", "cut_off", "max_tokens"},
+			wantTrace: []string{"tool_use", "tool_use", "max_tokens", "cut_off", "max_tokens"},
 		},
 		"no model call left": {
 			steps: func(e *env) []fake.Step {
-				return []fake.Step{e.gatherAll(), endTurn(), endTurn(), endTurn(), cutOffTurn(), submit("s1", attackSubmission())}
+				return e.gather(endTurn(), endTurn(), cutOffTurn(), submit("s1", attackSubmission()))
 			},
 			calls:     5,
 			reason:    reasonModelCallLimit,
-			wantTrace: []string{"tool_use", "end_turn", "end_turn", "end_turn", "max_tokens", "cut_off"},
+			wantTrace: []string{"tool_use", "tool_use", "end_turn", "end_turn", "max_tokens", "cut_off"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -273,19 +273,22 @@ func TestCutOffRequestSuitsBothAdapters(t *testing.T) {
 			}
 			e := newEnv(t, setup{provider: p})
 			e.seedAttack()
-			api.replies = []string{tt.turn(1, e.gatherAll()), tt.cutOff, tt.turn(3, submit("s1", attackSubmission()))}
+			for i, s := range e.gather() {
+				api.replies = append(api.replies, tt.turn(i+1, s))
+			}
+			api.replies = append(api.replies, tt.cutOff, tt.turn(4, submit("s1", attackSubmission())))
 
 			res, raw := e.run(e.job("job-cut-off-"+name, RoleExpert))
 
 			wantModelReport(t, res, raw)
-			wantModelTrace(t, res, "tool_use", "max_tokens", "cut_off", "tool_use")
+			wantModelTrace(t, res, "tool_use", "tool_use", "max_tokens", "cut_off", "tool_use")
 			bodies := api.requests()
-			if len(bodies) != 3 {
-				t.Fatalf("the API got %d requests, want 3", len(bodies))
+			if len(bodies) != 4 {
+				t.Fatalf("the API got %d requests, want 4", len(bodies))
 			}
 			for _, marker := range []string{cutOffMark, "call_cut", "toolu_cut", "sig-cut"} {
-				if bytes.Contains(bodies[2], []byte(marker)) {
-					t.Errorf("the request after the cut-off carries %q: %s", marker, bodies[2])
+				if bytes.Contains(bodies[3], []byte(marker)) {
+					t.Errorf("the request after the cut-off carries %q: %s", marker, bodies[3])
 				}
 			}
 			tt.check(t, bodies)
@@ -362,7 +365,7 @@ func checkRouterBodies(t *testing.T, bodies [][]byte) {
 		}
 	}
 
-	before, after := bodyMessages(t, bodies[1]), bodyMessages(t, bodies[2])
+	before, after := bodyMessages(t, bodies[2]), bodyMessages(t, bodies[3])
 	if len(after) != len(before)+1 {
 		t.Fatalf("the request after the cut-off has %d messages, want %d", len(after), len(before)+1)
 	}
@@ -454,7 +457,7 @@ func checkAnthropicBodies(t *testing.T, bodies [][]byte) {
 		}
 	}
 
-	before, after := bodyMessages(t, bodies[1]), bodyMessages(t, bodies[2])
+	before, after := bodyMessages(t, bodies[2]), bodyMessages(t, bodies[3])
 	if len(after) != len(before) {
 		t.Fatalf("the request after the cut-off has %d messages, want %d", len(after), len(before))
 	}
@@ -464,8 +467,8 @@ func checkAnthropicBodies(t *testing.T, bodies [][]byte) {
 			t.Errorf("message %d changed after the cut-off:\n%s\n%s", i, before[i], after[i])
 		}
 	}
-	lastBefore, _ := decode(1, before[n:])
-	lastAfter, blocksAfter := decode(2, after[n:])
+	lastBefore, _ := decode(2, before[n:])
+	lastAfter, blocksAfter := decode(3, after[n:])
 	got, want := lastAfter[0].Content, lastBefore[0].Content
 	if len(got) != len(want)+1 {
 		t.Fatalf("last message has %d blocks, want %d", len(got), len(want)+1)

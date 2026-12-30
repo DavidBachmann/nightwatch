@@ -40,9 +40,19 @@ const (
 	maxOriginTurn = 32
 )
 
+// The surge prompts that only evidence rows of earlier cases name.
+// promptExpertV5 named every call and left none to the model.
+const (
+	promptExpertV5 = "expert.v5"
+	promptExpertV6 = "expert.v6"
+)
+
+// expertV6Choices are the tools that promptExpertV6 left to the model.
+var expertV6Choices = []string{report.ToolGetDeployment, report.ToolIdentityHistory}
+
 // originPrompts are the prompt versions that an origin may name.
 var originPrompts = map[string]bool{
-	investigator.PromptExpertV5: true, investigator.PromptExpertV6: true, investigator.PromptExpertV7: true,
+	promptExpertV5: true, promptExpertV6: true, investigator.PromptExpert: true,
 	"guard.v4": true, "access.v4": true, investigator.PromptSignIn: true, "signin.v1": true, investigator.PromptWatch: true,
 }
 
@@ -72,7 +82,11 @@ func checkedOrigin(o *client.Origin) (callOrigin, bool) {
 // chosenByModel reports a call that the model chose: an optional call of a
 // tool that the prompt version leaves to the model.
 func chosenByModel(o callOrigin, tool string) bool {
-	return o.initiator == initiatorModel && o.need == needOptional && slices.Contains(investigator.OptionalTools(o.prompt), tool)
+	choices := investigator.OptionalTools(o.prompt)
+	if o.prompt == promptExpertV6 {
+		choices = expertV6Choices
+	}
+	return o.initiator == initiatorModel && o.need == needOptional && slices.Contains(choices, tool)
 }
 
 // callQuestions are the fixed questions that each evidence tool answers.
@@ -510,7 +524,7 @@ func batchHeading(b InvestigationBatch) string {
 		return "Checks by the fixed rule"
 	case b.Kind != batchTurn:
 		return "Checks"
-	case b.Turn == 1 && b.prompt == investigator.PromptExpertV5:
+	case b.Turn == 1 && b.prompt == promptExpertV5:
 		return "Checks the recipe names"
 	case b.Turn == 1:
 		return "First checks"

@@ -48,8 +48,8 @@ type surgeVariant struct {
 	// assessment is the outcome under the detector's rules. Every variant pages
 	// with the checked finding.
 	assessment report.Assessment
-	// choices are the optional calls that the scripted model makes under
-	// expert.v6, in the order of the need table.
+	// choices are the optional calls that the scripted model makes, in the
+	// order of the need table.
 	choices []string
 }
 
@@ -70,9 +70,9 @@ var surgeVariants = []surgeVariant{
 	},
 }
 
-// attackChoices are the scripted model's optional calls under expert.v6 in
-// the attack and the control: the attack leaves unmatched requests to
-// explain, and in the control approved jobs account for every request.
+// attackChoices are the scripted model's optional calls in the attack and
+// the control: the attack leaves unmatched requests to explain, and in the
+// control approved jobs account for every request.
 var attackChoices = map[Scenario][]string{
 	Attack:  {report.ToolGetDeployment},
 	Control: nil,
@@ -96,8 +96,7 @@ func attackTraffic(s Scenario) bool {
 	return s == Attack || s == ModelOff
 }
 
-// SurgeScenarios returns the attack, the control and the surge variants: the
-// scenarios that compare the activity prompts.
+// SurgeScenarios returns the attack, the control and the surge variants.
 func SurgeScenarios() []Scenario {
 	out := []Scenario{Attack, Control}
 	for _, v := range surgeVariants {
@@ -107,35 +106,31 @@ func SurgeScenarios() []Scenario {
 }
 
 // scriptedChoices returns the optional calls that the scripted model makes
-// in a surge scenario under a prompt version: none in rules-only mode, where
-// no investigator runs. ok is false for a scenario whose choices no run
-// checks.
-func scriptedChoices(s Scenario, prompt string) (choices []string, ok bool) {
+// in a surge scenario: none in rules-only mode, where no investigator runs.
+// ok is false for a scenario whose choices no run checks.
+func scriptedChoices(s Scenario) (choices []string, ok bool) {
 	if rulesOnly(s) {
 		return nil, true
 	}
 	if vendorScenario(s) {
-		return vendorChoices[prompt], true
+		return []string{report.ToolCompareResponseShape}, true
 	}
 	if v, found := lookupSurgeVariant(s); found {
-		choices, ok = v.choices, true
-	} else {
-		choices, ok = attackChoices[s]
+		return v.choices, true
 	}
-	if prompt == investigator.PromptExpertV5 {
-		// expert.v5 names every call, so its model chooses none. Under
-		// expert.v7 the scripted model plays expert.v6 when job history
-		// is connected.
-		choices = nil
-	}
+	choices, ok = attackChoices[s]
 	return choices, ok
 }
 
-// nextV6Step plays expert.v6: the opening pair, then the required checks
-// with the optional calls that the opening makes worth it, then the
-// report.
-func (c conversation) nextV6Step(window windowArgs) (model.Response, error) {
+// nextActivityStep plays the activity recipe: the opening pair, then the
+// required checks with the optional calls that the opening makes worth it,
+// then the report. When match_jobs answers that no job source is connected,
+// nextVendorStep goes on from there.
+func (c conversation) nextActivityStep(window windowArgs) (model.Response, error) {
 	f := c.facts()
+	if f.JobSourceMissing {
+		return c.nextVendorStep(f, window)
+	}
 	switch {
 	case len(c.calls) == 0:
 		return c.toolUse(call{report.ToolMatchJobs, window}, call{report.ToolCompareActivity, window})

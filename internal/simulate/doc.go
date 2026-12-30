@@ -32,10 +32,8 @@
 // the control, late-receipt and the surge
 // variants, a scripted provider plays the investigator's model by default:
 // it follows the expert recipe and writes its report from the tool results,
-// and no language model runs. Config.ActivityPrompt selects the recipe's
-// prompt, and under expert.v6 and expert.v7 the scripted model chooses its
-// optional calls from what the first calls showed. A real provider can take
-// its place.
+// and no language model runs. It chooses its optional calls from what the
+// first calls showed. A real provider can take its place.
 //
 // RunSignIn runs the sign-in experiment. Each variant seeds the evidence
 // service with session records. The rule-based investigator and the model

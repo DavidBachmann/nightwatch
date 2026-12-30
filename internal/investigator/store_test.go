@@ -190,7 +190,7 @@ func TestRepeatedJobAfterRestartReturnsStoredResult(t *testing.T) {
 	p := fake.New()
 	e := newEnv(t, setup{provider: p})
 	e.seedAttack()
-	p.Push(e.gatherAll(), submit("s1", attackSubmission()))
+	p.Push(e.gather(submit("s1", attackSubmission()))...)
 	job := e.job("job-restart", RoleExpert)
 	first, firstRaw := e.run(job)
 	if first.Status != StatusReported {

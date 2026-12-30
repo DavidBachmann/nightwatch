@@ -297,7 +297,7 @@ func TestKeepDeliveringSendsMarks(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(&logs, nil))
 	st, err := startStack(context.Background(), stackOptions{provider: offline{}, models: standInModels(offlineModelID),
 		costCap: cfg.CostCapUSD, deadline: scriptedDeadline, triageDeadline: cfg.TriageDeadline, log: log,
-		activityPrompt: cfg.ActivityPrompt, historyWait: cfg.historyWait})
+		historyWait: cfg.historyWait})
 	if err != nil {
 		t.Fatal(err)
 	}

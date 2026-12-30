@@ -66,19 +66,13 @@ func (offline) Complete(context.Context, model.Request) (model.Response, error) 
 }
 
 // scripted is a model.Provider that plays the expert without a language
-// model. For the activity recipe under expert.v5 it follows the steps of the
-// prompt: the scope tools, then the investigation tools for the signal
-// window, then a report built from the tool results in the conversation.
-// Under expert.v6 and expert.v7 it chooses its optional calls from the
-// results; see nextV6Step and nextV7Step. For the access recipe it plays the
-// owner's flowchart. It keeps no state, so each answer follows from the
-// request and the prompt version alone.
-type scripted struct {
-	// activityPrompt is the investigator's prompt for the activity recipe.
-	activityPrompt string
-}
+// model. For the activity recipe it chooses its optional calls from the
+// results; see nextActivityStep. For the access recipe it plays the owner's
+// flowchart. It keeps no state, so each answer follows from the request
+// alone.
+type scripted struct{}
 
-func (s scripted) Complete(ctx context.Context, req model.Request) (model.Response, error) {
+func (scripted) Complete(ctx context.Context, req model.Request) (model.Response, error) {
 	if err := req.Validate(); err != nil {
 		return model.Response{}, err
 	}
@@ -104,33 +98,12 @@ func (s scripted) Complete(ctx context.Context, req model.Request) (model.Respon
 	case watch:
 		return c.nextWatchStep()
 	}
-	window := windowArgs{Start: c.signal.WindowStart.UTC(), End: c.signal.WindowEnd.UTC()}
-	switch {
-	case c.rejected:
+	if c.rejected {
 		// The draft passed report.Validate here, so the investigator saw
 		// other facts. A second draft would fail the same way.
 		return refuse("the investigator rejected the scripted report")
-	case s.activityPrompt == investigator.PromptExpertV6:
-		return c.nextV6Step(window)
-	case s.activityPrompt == investigator.PromptExpertV7:
-		return c.nextV7Step(window)
-	case len(c.calls) == 0:
-		return c.toolUse(
-			call{report.ToolIdentityHistory, struct{}{}},
-			call{report.ToolCompareActivity, window},
-			call{report.ToolGetDeployment, struct {
-				At time.Time `json:"at"`
-			}{window.Start}},
-		)
-	case !c.called(report.ToolMatchJobs):
-		return c.toolUse(
-			call{report.ToolMatchJobs, window},
-			call{report.ToolSummarizeExposure, window},
-			call{report.ToolCheckAdvisory, window},
-		)
-	default:
-		return c.toolUse(call{toolSubmitReport, draftReport(c.facts(), c.signal.IntegrationRef)})
 	}
+	return c.nextActivityStep(windowArgs{Start: c.signal.WindowStart.UTC(), End: c.signal.WindowEnd.UTC()})
 }
 
 type windowArgs struct {

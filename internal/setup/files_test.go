@@ -42,16 +42,6 @@ func TestRenderFailsOnExampleValues(t *testing.T) {
 			t.Errorf("detector lacks %s", want)
 		}
 	}
-	// Setup keeps the surge prompt that the base names.
-	if want := `"activity_prompt": "expert.v7"`; !strings.Contains(string(out["investigator"]), want) {
-		t.Errorf("investigator lacks %s:\n%s", want, out["investigator"])
-	}
-	writeFile(t, filepath.Join(repo, "deploy", "investigator.json"), []byte(`{"activity_prompt": "expert.v6", "model": {}}`))
-	if out, err := renderConfigs(repo, v); err != nil || !strings.Contains(string(out["investigator"]), `"activity_prompt": "expert.v6"`) {
-		t.Errorf("an operator's expert.v6 did not survive rendering: %v\n%s", err, out["investigator"])
-	}
-	os.Remove(filepath.Join(repo, "deploy", "investigator.json"))
-
 	// A notifier base without a resend section is refused.
 	writeFile(t, filepath.Join(repo, "deploy", "notifier.json"), []byte(`{"primary": "slack"}`))
 	if _, err := renderConfigs(repo, v); err == nil || !strings.Contains(err.Error(), "has no resend section") {

@@ -402,46 +402,6 @@ func checkMetrics(t *testing.T, c *Case, subset string, want map[Metric]*int64, 
 	}
 }
 
-// A further subset binds to the case window, records its own membership
-// and facts, and passes Verify. A stale copy of the case cannot add one.
-func TestAddSubset(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-	k := example().scaled(60, 7)
-	obs := fly(k.observations())
-	s := newStore(t)
-	c := investigate(t, s, obs, Question{Window: k.window(), Focus: k.changed})
-	stale := clone(c)
-
-	var want int64
-	for _, o := range obs {
-		if k.window().contains(o.Time) && o.Operation == k.changed && o.TenantRef == "hotel_073" && o.Outcome == observe.OutcomeSuccess {
-			want++
-		}
-	}
-	sub, err := s.AddSubset(ctx, c, Selector{Window: c.Window, Operation: k.changed, Tenant: "hotel_073", Region: "fra"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sub.Ref != fmt.Sprintf("S%d", len(stale.Subsets)+1) {
-		t.Errorf("ref = %s", sub.Ref)
-	}
-	checkMetrics(t, c, sub.Ref, map[Metric]*int64{MetricSuccessful: i64(want), MetricDistinctTenants: i64(1)}, CoverageComplete)
-	if err := s.Verify(ctx, c); err != nil {
-		t.Fatal(err)
-	}
-
-	if _, err := s.AddSubset(ctx, stale, Selector{Window: c.Window, Tenant: "hotel_042"}); err == nil {
-		t.Error("a stale copy of the case added a subset")
-	}
-	if len(stale.Subsets) != len(c.Subsets)-1 || len(stale.Facts) != len(c.Facts)-len(headlineMetrics)-PriorDays-1 {
-		t.Errorf("a refused subset changed the case: %d subsets, %d facts", len(stale.Subsets), len(stale.Facts))
-	}
-	if _, err := s.AddSubset(ctx, c, Selector{Window: c.prior(1), Operation: k.changed}); err == nil {
-		t.Error("added a subset with another window")
-	}
-}
-
 // Without approval evidence every request is unknown, and none counts as
 // unapproved.
 func TestAuthorizationWithoutReceipts(t *testing.T) {
@@ -520,8 +480,9 @@ func TestQuestionValidation(t *testing.T) {
 	}
 }
 
-// The query methods answer the same questions the case asks.
-func TestQueries(t *testing.T) {
+// Operations gives the counts that the case shows, and refuses a scope from
+// another source.
+func TestOperations(t *testing.T) {
 	t.Parallel()
 	k := example()
 	s, c := exampleCase(t, "app", true)
@@ -529,29 +490,17 @@ func TestQueries(t *testing.T) {
 	// The same instants in another zone select the same observations.
 	zone := time.FixedZone("UTC-7", -7*3600)
 	local := Interval{From: k.window().From.In(zone), To: k.window().To.In(zone)}
-	out, err := s.Outcomes(ctx, c.Snapshot, c.Scope, local)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if out != (OutcomeCounts{Observations: 861, Success: 859, Denied: 2}) {
-		t.Errorf("outcomes = %+v", out)
-	}
-	ops, err := s.Operations(ctx, c.Snapshot, c.Scope, k.window())
-	if err != nil {
-		t.Fatal(err)
-	}
 	want := []OperationCount{{k.usual, 812, k.credential}, {k.changed, 47, k.credential}}
-	if !slices.Equal(ops, want) {
-		t.Errorf("operations = %+v", ops)
+	for _, w := range []Interval{k.window(), local} {
+		ops, err := s.Operations(ctx, c.Snapshot, c.Scope, w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(ops, want) {
+			t.Errorf("operations = %+v", ops)
+		}
 	}
-	cmp, err := s.Compare(ctx, c.Snapshot, c.Scope, ops[1].Selector(local), 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !cmp.New() || cmp.Current != 47 || cmp.Observed != 7 || cmp.Partial != 1 || !sameValue(cmp.Successful, i64(0)) {
-		t.Errorf("comparison = %+v", cmp)
-	}
-	if _, err := s.Outcomes(ctx, c.Snapshot, Scope{Source: "another"}, k.window()); err == nil {
+	if _, err := s.Operations(ctx, c.Snapshot, Scope{Source: "another"}, k.window()); err == nil {
 		t.Error("a scope from another source: no error")
 	}
 }

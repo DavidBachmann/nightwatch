@@ -20,7 +20,6 @@ func TestSimulateFlagErrors(t *testing.T) {
 		{"unknown model", []string{"-model", "local"}, `unknown model "local"`},
 		{"no runs", []string{"-repeat", "0"}, "-repeat must be at least 1"},
 		{"negative triage deadline", []string{"-triage-deadline", "-1s"}, "-triage-deadline must not be negative"},
-		{"unknown activity prompt", []string{"-activity-prompt", "expert.v4"}, `unknown activity prompt "expert.v4"`},
 		{"sign-in without a model", []string{"-scenario", "sign-in-variants", "-model", "off"}, "runs the rule-based investigator beside a model"},
 		{"watch without a model", []string{"-scenario", "watch-variants", "-model", "off"}, "watch-variants runs the rule-based investigator beside a model"},
 		{"stray argument", []string{"attack"}, `unexpected argument "attack"`},

@@ -9,6 +9,7 @@ import (
 	"text/tabwriter"
 
 	"github.com/DavidBachmann/nightwatch/internal/detector"
+	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
@@ -86,7 +87,7 @@ type ScenarioScore struct {
 }
 
 func newScorecard(cfg Config, runs []RunResult) Scorecard {
-	sc := Scorecard{Model: cfg.Model, ActivityPrompt: cfg.ActivityPrompt, Runs: runs}
+	sc := Scorecard{Model: cfg.Model, ActivityPrompt: investigator.PromptExpert, Runs: runs}
 	if cfg.realModel() {
 		sc.ExpertModel, sc.GuardModel = cfg.ExpertModel, cfg.GuardModel
 	}

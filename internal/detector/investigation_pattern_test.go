@@ -15,7 +15,7 @@ import (
 )
 
 func v7(turn int, need string) *client.Origin {
-	return &client.Origin{Turn: turn, Initiator: "model", Need: need, Prompt: investigator.PromptExpertV7}
+	return &client.Origin{Turn: turn, Initiator: "model", Need: need, Prompt: investigator.PromptExpert}
 }
 
 func perSecondOf(offsets []int) [][2]int {

@@ -164,10 +164,6 @@ type Config struct {
 	// CostCapUSD bounds the model spend of one job. Zero means the
 	// investigator's default.
 	CostCapUSD float64
-	// ActivityPrompt is the investigator's prompt for the surge recipe,
-	// one of investigator.ActivityPrompts. Empty means the investigator's
-	// default.
-	ActivityPrompt string
 	// APIKey is the key of a real model provider.
 	APIKey string
 	// ModelBaseURL replaces the provider's API base URL, and ModelHTTPClient
@@ -262,12 +258,6 @@ func (c Config) withDefaults() (Config, error) {
 	}
 	if c.CostCapUSD == 0 {
 		c.CostCapUSD = investigator.DefaultCostCapUSD
-	}
-	if c.ActivityPrompt == "" {
-		c.ActivityPrompt = investigator.DefaultActivityPrompt
-	}
-	if prompts := investigator.ActivityPrompts(); !slices.Contains(prompts, c.ActivityPrompt) {
-		return c, fmt.Errorf("unknown activity prompt %q: use %s", c.ActivityPrompt, strings.Join(prompts, ", "))
 	}
 	if c.Out == nil {
 		c.Out = io.Discard
@@ -458,7 +448,7 @@ type expectation struct {
 
 func expected(s Scenario, cfg Config) expectation {
 	e := expectedOutcome(s, cfg.Model)
-	if choices, ok := scriptedChoices(s, cfg.ActivityPrompt); ok && cfg.Model == Scripted {
+	if choices, ok := scriptedChoices(s); ok && cfg.Model == Scripted {
 		e.choices, e.checkChoices = choices, true
 	}
 	return e
@@ -620,14 +610,14 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 	opts := stackOptions{costCap: cfg.CostCapUSD, deadline: scriptedDeadline, triageDeadline: cfg.TriageDeadline,
 		log:              cfg.Log.With("scenario", string(s), "run", n),
 		investigatorDown: s == InvestigatorDown, rulesOnly: rulesOnly(s), noScheduler: vendorScenario(s),
-		activityPrompt: cfg.ActivityPrompt, noDeployments: surge.noDeployments}
+		noDeployments: surge.noDeployments}
 	if surge.releaseAt > 0 {
 		opts.release = res.minute.Add(surge.releaseAt)
 	}
 	variant, access := lookupVariant(s)
 	res.Variant = variant.id
 	if !access {
-		res.PromptVersion = cfg.ActivityPrompt
+		res.PromptVersion = investigator.PromptExpert
 	}
 	opts.workerRegions, opts.changes = variant.evidenceRegions, variant.history
 	opts.historyWait = cfg.historyWait
@@ -646,7 +636,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		}
 		opts.deadline, timeout = realDeadline, realTimeout
 	default:
-		opts.provider = scripted{activityPrompt: cfg.ActivityPrompt}
+		opts.provider = scripted{}
 		opts.models = standInModels(scriptedModelID)
 	}
 	// Every unexplained case waits for the deadline.
