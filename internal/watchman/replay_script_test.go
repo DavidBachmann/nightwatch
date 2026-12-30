@@ -185,6 +185,67 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   e.advance(10000);
   expect("a frame that never answers", (await settle(p)).startsWith("error"), true);
 
+  // The banner shows the play's position and its total in minutes and
+  // seconds while the replay plays or is paused. A finished replay says
+  // so, and its note on shortened waits goes.
+  {
+    const long = JSON.stringify(Object.assign({}, timeline, {play_ms: 65500, shortened: true,
+      segments: [{from: start, to: end, play_ms: 65500}]}));
+    const longRun = "NW-42 " + start + " 65500";
+    const clockAt = (ms) => JSON.stringify({run: longRun, base: ms, anchor: now, paused: true});
+    for (const [name, clock, state, progress, quiet] of [
+      ["a replay that has not started", null, "", "", false],
+      ["the first moment", JSON.stringify({run: longRun, base: 0, anchor: now, paused: false}), "Replaying", "0:00 of 1:05", true],
+      ["a paused replay", clockAt(32999), "Paused", "0:32 of 1:05", true],
+      ["a finished replay", clockAt(10 * 60000), "Replay finished", "1:05 of 1:05", false],
+    ]) {
+      const ids = {};
+      for (const id of ["demo-banner", "replay-state-text", "replay-progress", "replay-quiet"]) ids[id] = node({id});
+      ids["replay-progress"].hidden = ids["replay-quiet"].hidden = true;
+      env(clock ? {"nightwatch-replay": clock} : {}, [], {ids}, {"/replay/timeline.json": long}).listeners.DOMContentLoaded();
+      await pause(20);
+      expect(name + ": state", ids["replay-state-text"].textContent, state);
+      expect(name + ": progress", ids["replay-progress"].textContent, progress);
+      expect(name + ": progress shown", !ids["replay-progress"].hidden, !!clock);
+      expect(name + ": note on shortened waits", !ids["replay-quiet"].hidden, quiet);
+    }
+  }
+
+  // Until the first live frame that holds the case, the live view shows a
+  // notice in place of its card: before the case's first frame, and while
+  // the live view has not caught up with it. A live frame without the case
+  // after it, and the end of the run, show the card.
+  {
+    const pausedAt = (ms) => JSON.stringify({run, base: ms, anchor: now, paused: true});
+    const unopened = JSON.stringify(Object.assign({}, timeline, {opened_at: "2026-12-30T09:00:20.000Z",
+      live: [{at: start, path: "/replay/frames/live-000001.json"}, {at: "2026-12-30T09:00:30.000Z", path: "/replay/frames/live-000002.json"},
+        {at: "2026-12-30T09:00:50.000Z", path: "/replay/frames/live-000003.json"}]}));
+    const frames = {"/replay/timeline.json": unopened, "/replay/frames/live-000002.json": "{\"n\": 2, \"case\": {\"case_id\": \"NW-42\"}}",
+      "/replay/frames/live-000003.json": "{\"n\": 3}"};
+    for (const [name, clock, answer, want] of [
+      ["before the case opens", pausedAt(10000), "answer 1", true],
+      ["before the live view holds the case", pausedAt(25000), "answer 1", true],
+      ["once the live view holds the case", pausedAt(40000), "answer 2", false],
+      ["a live frame without the case after it", pausedAt(55000), "answer 3", false],
+      ["the end of the run", pausedAt(10 * 60000), "answer 3", false],
+      ["before a replay", null, "answer 3", false],
+    ]) {
+      const live = node({id: "live"});
+      const e = env(clock ? {"nightwatch-replay": clock} : {}, [], {ids: {live}}, frames);
+      expect(name + ": frame", await settle(e.window.fetch("/live.json")), answer);
+      const note = live.children.find((n) => n.id === "replay-live-unopened");
+      expect(name + ": marked", live.getAttribute("data-replay"), want ? "unopened" : null);
+      expect(name + ": notice", !!note && !note.hidden, want);
+      if (want && note) expect(name + ": notice text", note.children[0] && note.children[0].textContent, "No case is open yet.");
+    }
+    // Before the case's first frame, the notice shows once the page loads,
+    // before the live view's first answer.
+    const live = node({id: "live"});
+    env({"nightwatch-replay": pausedAt(10000)}, [], {ids: {live}}, frames).listeners.DOMContentLoaded();
+    await pause(20);
+    expect("a page that loads before the case: marked", live.getAttribute("data-replay"), "unopened");
+  }
+
   // Before the case's first frame, the case page hides its regions behind
   // a fixed notice. After it, the page shows no such notice.
   const opening = JSON.stringify(Object.assign({}, timeline, {opened_at: "2026-12-30T09:00:30.000Z",

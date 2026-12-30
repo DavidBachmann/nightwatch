@@ -370,7 +370,8 @@ func TestReplaySitePages(t *testing.T) {
 	page := b.String()
 	for _, want := range []string{`<a id="nav-live" href="/live" aria-current="page">`, `<a id="nav-cases" href="/cases">`,
 		`<script src="/assets/x-replay.js"></script>`, `<script src="/assets/x-live.js"></script>`, `href="/assets/x-nightwatch.css"`,
-		`href="/assets/x-favicon.svg"`, `data-replay="ready"`, `id="replay-pause"`, `id="replay-restart"`, `<span id="demo-action-text">Replay an incident</span>`,
+		`href="/assets/x-favicon.svg"`, `data-replay="ready"`, `id="replay-pause"`, `id="replay-restart"`, `id="replay-progress"`,
+		`<span id="demo-action-text">Replay an incident</span>`,
 		`id="activity-empty" class="activity-empty" hidden`, "Quiet waits are shortened."} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the live page lacks %s", want)

@@ -43,23 +43,29 @@
 .banner-action:hover { text-decoration: none; background: var(--surface-hover); }
 .banner-action .icon { width: 14px; height: 14px; }
 
-/* The player of a replay site: one mark for the state, the playback time,
-   a note on shortened waits and the controls. The action starts the
-   replay with the replay mark, and later points at the next page with an
-   arrow. */
+/* The player of a replay site: one mark for the state, Watchman's time of
+   the playback moment, the progress of the play, a note on shortened waits
+   and the controls. A finished replay says so in the banner's bright text.
+   The action starts the replay with the replay mark, and later points at
+   the next page with an arrow. */
 
 .replay-mark { display: none; }
 .demo-banner[data-replay="playing"][data-paused="false"] .replay-mark-playing,
 .demo-banner[data-paused="true"] .replay-mark-paused,
 .demo-banner[data-replay="finished"] .replay-mark-finished { display: inline-flex; }
 .banner-state time { color: var(--surface); }
+.demo-banner[data-replay="finished"] .banner-state { color: var(--surface); font-weight: 500; }
+.banner-progress {
+  flex: none; margin: 0; padding: 0 var(--space-2); line-height: 20px; font-size: var(--type-xs);
+  border: 1px solid var(--banner-rule); border-radius: 2px;
+}
 .banner-quiet { margin: 0; color: var(--banner-muted); }
 .replay-controls { display: flex; gap: var(--space-2); }
 .replay-button {
   height: 28px; padding: 0 var(--space-3); color: var(--surface); background: transparent;
   border: 1px solid var(--banner-rule); border-radius: 2px; font: inherit; cursor: pointer;
 }
-.replay-button:hover { border-color: var(--banner-muted); }
+.replay-button:hover { border-color: var(--banner-muted); background: transparent; }
 /* Once a replay starts, the controls need the room, so the banner keeps the
    day of the run and leaves out its sentence. The player marks a paused
    replay as playing too. The sentence shows before the first replay. */
@@ -73,6 +79,11 @@
    moment. Until the player puts it in place, the page hides what could
    show a later state. */
 .replay-pending #main, .replay-pending #clock { visibility: hidden; }
+
+/* Until the first live frame that holds the case, the live view in a
+   replay shows the player's notice in place of its card, which follows
+   one credential that the case may not concern. */
+#live[data-replay="unopened"] .title-row, #live[data-replay="unopened"] .meta, #live[data-replay="unopened"] #data { display: none; }
 
 @media (min-width: 1101px) {
   .demo-banner { position: sticky; top: 0; z-index: 4; }
@@ -210,7 +221,7 @@
   .tb-mark { flex: 1; }
   .tb-clock { margin-left: 0; border-left: 0; }
   .demo-banner { gap: var(--space-3); padding: 0 var(--space-2) 0 var(--space-4); }
-  .banner-links, .banner-state { display: none; }
+  .banner-links, .banner-state, .banner-progress { display: none; }
   .viewer-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .tb-viewer { padding: 0 var(--space-3); }
   .activity-head { padding-left: var(--space-4); }

@@ -77,6 +77,7 @@ The sidebar links only the pages that the site has. Protection and Coverage are 
 Each page loads a player script before the page scripts. Before the visitor starts a replay, every page shows the end of the run. The banner action **Replay an incident** starts a clock and opens the live view. From then on, every page shows the run at the playback moment:
 
 - The live view and the case page get their frames from the player. It answers the page scripts' requests for `/live.json` and `/cases/NW-n/live.json` with the public frame of the playback moment, and with Watchman's time of that moment.
+- Until the first live frame that holds the case, the live view says "No case is open yet." in place of its card. That card follows one credential, which the case may not concern.
 - The case page swaps its regions for the case page of the latest case view at that moment. Before the case's first frame, it says "This case has not opened yet in the replay."
 - The overview and the case list swap their content for the snapshot of that moment. Before the case opens, they show what a Watchman without cases shows: "No open cases." and "No cases yet". Then they show the case with the state, the open time and the acknowledgement of that moment.
 - The Activity column shows each entry once the playback passes its time.
@@ -87,9 +88,11 @@ While a page with a running or paused replay loads, it hides its content and the
 
 A replay shows a run that has ended, so its case page never promises a refresh. During the replay, it shows the playback time of its last frame, such as "Updated 01:22:05 UTC". Before a replay starts and at its end, it shows the time of the last frame of the run. Watchman's own case page keeps "Updates every 2 seconds".
 
-The banner shows the sentence of [`about.json`](#build-a-site), the day of the run, the state, the playback time, **Pause**, **Resume** and **Restart**. Once a replay starts, the controls need the room, so the banner leaves out the sentence and keeps the day of the run. The sentence shows before the first replay.
+The banner shows the sentence of [`about.json`](#build-a-site), the day of the run, the state, the playback time, the position in the replay and its length, such as "0:32 of 0:59", **Pause**, **Resume** and **Restart**. Once a replay starts, the controls need the room, so the banner leaves out the sentence and keeps the day of the run. The sentence shows before the first replay. At the end, the banner says "Replay finished" in bright text, and the note on shortened waits goes.
 
-The clock is a start time and a pause state in the browser's session storage, so the replay goes on when the visitor opens another page in the same tab. Everything on a page comes from that one clock. A span of the run in which the story does not change, longer than 8 seconds, plays in 3 seconds, and the banner says "Quiet waits are shortened."
+The clock is a start time and a pause state in the browser's session storage, so the replay goes on when the visitor opens another page in the same tab. Everything on a page comes from that one clock. A span of the run in which the story does not change, longer than 8 seconds, plays in 3 seconds, and the banner says "Quiet waits are shortened." When an operator's action ends such a span, the span plays in 8 seconds. An action is an approved containment, an acknowledgement or a resolution. So the visitor sees that the case waits for a person.
+
+A count that grows with ordinary traffic does not change the story. These counts are the window's counts and the containment's count of requests by other sessions and keys that succeeded. Update times do not change it either. A change of the case state, a step, the findings, the assessment, the containment state, the refused count or the effect changes the story.
 
 ### Activity
 

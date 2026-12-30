@@ -26,10 +26,13 @@ import (
 const TimelineFormat = "nightwatch-replay-1"
 
 // A quiet wait is a span of the run in which no public frame changes the
-// story. The player plays a wait longer than quietAfter in quietPlay.
+// story. The player plays a wait longer than quietAfter in quietPlay. A
+// wait that ends in an operator's action plays in decisionPlay, so the
+// visitor sees that the case waits for a person.
 const (
-	quietAfter = 8 * time.Second
-	quietPlay  = 3 * time.Second
+	quietAfter   = 8 * time.Second
+	quietPlay    = 3 * time.Second
+	decisionPlay = 8 * time.Second
 )
 
 // sitePages are the sidebar pages that a site publishes, besides About.
@@ -253,13 +256,65 @@ func frameKey(v any) string {
 }
 
 // storyKey is the part of a live frame that tells the case's story. The
-// window's counts change with ordinary traffic and do not count.
+// window's counts and the containment's count of other sessions and keys
+// change with ordinary traffic and do not count. Neither does the time
+// when Watchman last read the evidence, which no page shows.
 func storyKey(l Live) string {
+	var c *LiveCase
+	if l.Case != nil {
+		lc := *l.Case
+		lc.Investigator.EvidenceAt = nil
+		lc.Containment = storyContainment(lc.Containment)
+		c = &lc
+	}
 	b, _ := json.Marshal(struct {
 		Case *LiveCase
 		Feed *Feed
-	}{l.Case, l.FeedState})
+	}{c, l.FeedState})
 	return string(b)
+}
+
+// caseStoryKey is the part of a case frame that tells the case's story:
+// all of it but its update time and the containment's count of other
+// sessions and keys.
+func caseStoryKey(c CaseLive) string {
+	c.UpdatedAt = time.Time{}
+	c.Containment = storyContainment(c.Containment)
+	b, _ := json.Marshal(c)
+	return string(b)
+}
+
+// storyContainment is a copy of c without the count of other sessions and
+// keys that succeeded, which grows with ordinary traffic. It also leaves
+// out the words of the effect, the status and the steps. Publish writes
+// them from the fields that stay and from that count.
+func storyContainment(c *Containment) *Containment {
+	if c == nil {
+		return nil
+	}
+	s := *c
+	s.Effect.OthersOK, s.Effect.Text, s.StatusText = 0, "", ""
+	s.Steps = slices.Clone(c.Steps)
+	for i := range s.Steps {
+		s.Steps[i].Label, s.Steps[i].Text = "", ""
+	}
+	return &s
+}
+
+// operatorActs are the times of the operator's actions that a frame or a
+// case view shows: an acknowledgement, a resolution and an approved
+// containment.
+func operatorActs(ack, res *OperatorStep, c *Containment) []time.Time {
+	var out []time.Time
+	for _, s := range []*OperatorStep{ack, res} {
+		if s != nil {
+			out = append(out, s.At)
+		}
+	}
+	if c != nil && c.ApprovedAt != nil {
+		out = append(out, *c.ApprovedAt)
+	}
+	return out
 }
 
 // siteFiles collects the files of a site within its budget.
@@ -291,13 +346,13 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 
 	var moments []moment
 	var liveCues, caseCues, viewCues []Cue
-	var events []time.Time
+	var events, acts []time.Time
 	var lastLive *Live
 	var lastCase *CaseLive
 	// opened is the time of the first frame that shows the case. Before
 	// it, the player shows the case page as not opened yet.
 	var opened time.Time
-	liveKey, caseKey, story := "", "", ""
+	liveKey, caseKey, story, caseStory := "", "", "", ""
 	for _, f := range idx.Frames {
 		switch f.Surface {
 		case SurfaceLive:
@@ -322,6 +377,9 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 				story = k
 				events = append(events, f.At)
 			}
+			if l.Case != nil {
+				acts = append(acts, operatorActs(nil, nil, l.Case.Containment)...)
+			}
 		case SurfaceCase:
 			c, ok := p.cases[f.File]
 			if !ok {
@@ -339,8 +397,12 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 				}
 				caseCues = append(caseCues, Cue{At: stamp(f.At), Path: "/" + name})
 				moments = append(moments, moment{At: f.At, Case: &c})
+			}
+			if k := caseStoryKey(c); k != caseStory {
+				caseStory = k
 				events = append(events, f.At)
 			}
+			acts = append(acts, operatorActs(c.Acknowledged, c.Resolved, c.Containment)...)
 		default:
 			return nil, nil, errors.New("index.json names a surface that the replay does not know")
 		}
@@ -434,6 +496,7 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 		}
 		viewCues = append(viewCues, Cue{At: stamp(v.At), Path: "/" + strings.TrimSuffix(name, ".html")})
 		events = append(events, v.At)
+		acts = append(acts, operatorActs(view.Acknowledged, view.Resolved, view.Containment)...)
 	}
 	// The overview and the case list at each moment when what they show
 	// changes. The last moment is the end of the run, which the pages at
@@ -500,7 +563,7 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	if tl.Case == nil {
 		tl.Case = []Cue{}
 	}
-	tl.Segments, tl.PlayMS, tl.Shortened = segments(events, idx.StartedAt, idx.EndedAt)
+	tl.Segments, tl.PlayMS, tl.Shortened = segments(events, acts, idx.StartedAt, idx.EndedAt)
 	if err := add(&siteFile{path: "/replay/timeline.json", file: "replay/timeline.json", kind: "json", data: mustJSON(tl)}); err != nil {
 		return nil, nil, err
 	}
@@ -513,12 +576,13 @@ func buildSite(p public, o SiteOptions) (map[string]*siteFile, []site.Entry, err
 	return sf.files, entries, nil
 }
 
-// segments splits the run at the times when the story changes. A span
-// longer than quietAfter plays in quietPlay; every other span plays in its
-// own time.
-func segments(events []time.Time, start, end time.Time) ([]Segment, int64, bool) {
+// segments splits the run at the times when the story changes and at the
+// operator's actions, acts. A span longer than quietAfter plays in
+// quietPlay, or in decisionPlay when an action ends it; every other span
+// plays in its own time.
+func segments(events, acts []time.Time, start, end time.Time) ([]Segment, int64, bool) {
 	cuts := []time.Time{start, end}
-	for _, t := range events {
+	for _, t := range slices.Concat(events, acts) {
 		if t.After(start) && t.Before(end) {
 			cuts = append(cuts, t)
 		}
@@ -533,6 +597,9 @@ func segments(events []time.Time, start, end time.Time) ([]Segment, int64, bool)
 		play := d
 		if d > quietAfter {
 			play, shortened = quietPlay, true
+			if slices.ContainsFunc(acts, cuts[i].Equal) {
+				play = min(d, decisionPlay)
+			}
 		}
 		out = append(out, Segment{From: stamp(cuts[i-1]), To: stamp(cuts[i]), PlayMS: play.Milliseconds()})
 		total += play.Milliseconds()

@@ -36,6 +36,11 @@
     var d = new Date(ms);
     return two(d.getUTCHours()) + ":" + two(d.getUTCMinutes()) + ":" + two(d.getUTCSeconds());
   }
+  // mss writes milliseconds of play as minutes and seconds, such as 0:32.
+  function mss(ms) {
+    var s = Math.floor(ms / 1000);
+    return Math.floor(s / 60) + ":" + two(s % 60);
+  }
 
   // get reads the site's file at path as text. It gives up after
   // requestTimeout, so a request that never ends cannot stall the page.
@@ -151,9 +156,11 @@
     return t.end;
   }
 
+  // moment is the phase, Watchman's time and the milliseconds of play.
   function moment(t, now) {
-    var ph = phase(t, now);
-    return { phase: ph, at: ph === "playing" || ph === "paused" ? watchmanAt(t, played(t, clockState(), now)) : t.end };
+    var ph = phase(t, now), live = ph === "playing" || ph === "paused";
+    var p = live ? played(t, clockState(), now) : ph === "finished" ? t.play_ms : 0;
+    return { phase: ph, at: live ? watchmanAt(t, p) : t.end, played: p };
   }
 
   // stepAt returns the last step at or before at, or the first one.
@@ -193,6 +200,53 @@
     });
   }
 
+  // liveOpening finds the time of the first live frame that holds the case.
+  // No frame before the case's first frame holds it, so the search starts
+  // there. When no live frame holds the case, or a frame fails to load,
+  // the case's first frame stands in.
+  function liveOpening(t) {
+    if (!t.liveOpening) {
+      var cues = t.live.filter(function (c) { return c.at_ms >= t.opened; });
+      var next = function (i) {
+        if (i >= cues.length) return t.opened;
+        return frame(cues[i].path).then(function (body) { return JSON.parse(body)["case"] ? cues[i].at_ms : next(i + 1); });
+      };
+      t.liveOpening = Promise.resolve(next(0)).catch(function () {
+        t.liveOpening = null;
+        return t.opened;
+      });
+    }
+    return t.liveOpening;
+  }
+
+  // liveUnopened shows a notice in place of the live view's card until the
+  // first live frame that holds the case. Before it, the live view follows
+  // one credential, which the case may not concern. The page script still
+  // draws into the hidden card.
+  function liveUnopened(on) {
+    var live = byId("live");
+    if (!live) return;
+    var note = byId("replay-live-unopened");
+    if (on && !note) {
+      note = document.createElement("section");
+      note.id = "replay-live-unopened";
+      note.className = "empty-state";
+      note.setAttribute("role", "status");
+      var title = document.createElement("p");
+      title.className = "empty-title";
+      title.textContent = "No case is open yet.";
+      note.appendChild(title);
+      var line = document.createElement("p");
+      line.className = "empty";
+      line.textContent = "The live view shows the case once it opens.";
+      note.appendChild(line);
+      live.insertBefore(note, byId("data"));
+    }
+    show("replay-live-unopened", on);
+    if (on && live.getAttribute("data-replay") !== "unopened") live.setAttribute("data-replay", "unopened");
+    else if (!on && live.hasAttribute("data-replay")) live.removeAttribute("data-replay");
+  }
+
   var livePath = /^\/(live|cases\/NW-[1-9][0-9]*\/live)\.json$/;
 
   // The page scripts ask for their JSON through this shim. Each answer is
@@ -218,7 +272,17 @@
         var v = JSON.parse(body), iso = new Date(m.at).toISOString();
         v.updated_at = iso;
         if ("updated_text" in v) v.updated_text = "Updated " + hhmmss(m.at) + " UTC";
-        return new Response(JSON.stringify(v), { status: 200, headers: { "Content-Type": "application/json" } });
+        var answer = new Response(JSON.stringify(v), { status: 200, headers: { "Content-Type": "application/json" } });
+        if (list !== t.live) return answer;
+        // The notice changes with the frame that the live view draws.
+        if (m.phase !== "playing" && m.phase !== "paused") {
+          liveUnopened(false);
+          return answer;
+        }
+        return liveOpening(t).then(function (from) {
+          liveUnopened(!v["case"] && m.at < from);
+          return answer;
+        });
       });
     }, function () { return realFetch(input, init); }), signal);
   };
@@ -302,7 +366,8 @@
     var live = m.phase !== "ready";
     show("replay-state", live);
     show("replay-controls", live);
-    show("replay-quiet", live && t.shortened);
+    show("replay-progress", live);
+    show("replay-quiet", live && m.phase !== "finished" && t.shortened);
     show("replay-pause", m.phase === "playing");
     show("replay-resume", m.phase === "paused");
     // The replay of an incomplete capture ends, but its investigation
@@ -314,6 +379,7 @@
       text(clock, live ? hhmmss(m.at) + " UTC" : "");
       clock.setAttribute("datetime", new Date(m.at).toISOString());
     }
+    text(byId("replay-progress"), live ? mss(m.played) + " of " + mss(t.play_ms) : "");
     var action = byId("demo-action"), label = "Replay an incident", href = "/live";
     if (live && window.location.pathname === "/live") {
       label = "Open the case";
@@ -411,6 +477,10 @@
     var m = moment(timeline, Date.now());
     banner(timeline, m);
     reveal(m);
+    // The live view's answers move the notice on Live. Before the case's
+    // first frame it shows at once, and outside a replay it goes.
+    if (m.phase !== "playing" && m.phase !== "paused") liveUnopened(false);
+    else if (m.at < timeline.opened) liveUnopened(true);
     if (swap(timeline, m)) settled();
   }
 
