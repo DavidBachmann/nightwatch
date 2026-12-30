@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/actionsig"
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
@@ -273,6 +274,12 @@ func demoSignInStory(v CaseView, inv *Investigation) *signInStory {
 		st.AssessmentLabel, st.AssessmentTone = a.label, a.tone
 	}
 	st.NextStep = actionLabels[r.RecommendedAction.Type]
+	// The public card stands in for the stored containment that
+	// actionLabelOf reads on Watchman.
+	if r.RecommendedAction.Type == report.ActionReviewSessionInvalidation && v.Containment != nil &&
+		v.Containment.Action == actionsig.KindResetAccount {
+		st.NextStep = resetActionLabel
+	}
 	return st
 }
 

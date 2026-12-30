@@ -92,11 +92,12 @@ type activity struct {
 	checked   bool
 	// emailed marks a run whose first page has its own email entry.
 	emailed bool
-	// base is the count of the effect entry of each effect state, counted
+	// base is the effect of the effect entry of each effect state, counted
 	// the last count of that state that a frame showed, and grew each later
 	// count, at the frame that first showed it.
-	base, counted map[string]int64
-	grew          []growth
+	base    map[string]ContainmentEffect
+	counted map[string]int64
+	grew    []growth
 	// contain and liveContain are the containments of the last case frame
 	// and of the last live frame. The case page shows the first.
 	contain, liveContain *Containment
@@ -117,7 +118,8 @@ type activity struct {
 func activityOf(moments []moment, names Names, caseID, title string, start, end time.Time, ending string,
 	deliveries []Delivery) ([]watchman.DemoEntry, error) {
 	a := &activity{app: names.App, vendor: names.Vendor, caseID: caseID, title: title, start: start, end: end, calls: map[string]bool{},
-		branches: map[string]bool{}, told: map[string]bool{}, topics: map[string]string{}, base: map[string]int64{}, counted: map[string]int64{}}
+		branches: map[string]bool{}, told: map[string]bool{}, topics: map[string]string{}, base: map[string]ContainmentEffect{},
+		counted: map[string]int64{}}
 	a.checkSpan, _, a.checked = detectionToCheck(moments)
 	var emails []Delivery
 	for _, d := range deliveries {
@@ -144,9 +146,15 @@ func activityOf(moments []moment, names Names, caseID, title string, start, end 
 	}
 	// After a verified end of a session, the run closes with what stays
 	// true: the session's refused requests, and a password that still
-	// works.
-	if ending == endContainVerified && c != nil && c.Action == "invalidate_session" {
+	// works. After a verified reset, it closes with the ended sessions and
+	// what the application refused.
+	switch {
+	case ending != endContainVerified || c == nil:
+	case c.Action == "invalidate_session":
 		text = stillTrue(a.containTarget(c), c.Effect.Refused)
+	case c.Action == resetKind:
+		requests, signIns := effectParts(c.Effect)
+		text = resetTrue(a.containTarget(c), requests, signIns)
 	}
 	if ok {
 		a.add(end, end, sourceDemo, "", "", text)
@@ -397,16 +405,17 @@ func (a *activity) containment(c *Containment, at time.Time) {
 		a.told["contain approved"] = true
 		approvedAt := when(c.ApprovedAt, stepTime("approved"))
 		a.add(approvedAt, at, sourceWatchman, "", watchman.ActivityFollow,
-			"An operator approved "+w.approvedOn+target+".", a.sectionLink("Containment", "containment"))
+			"An operator approved "+fmt.Sprintf(w.approvedOn, target)+".", a.sectionLink("Containment", "containment"))
 		// The player shows the visitor's words after the visitor approved.
 		if !a.full {
-			v := "You approved " + w.visitorOn + target + ". In the live run, an operator approved at " + clock(approvedAt) + " UTC."
+			v := "You approved " + fmt.Sprintf(w.visitorOn, target) + ". In the live run, an operator approved at " + clock(approvedAt) +
+				" UTC."
 			a.size += len(v)
 			a.entries[len(a.entries)-1].Visitor = v
 		}
 	}
 	answered := when(stepTime("accepted"), c.ExecutedAt)
-	act := w.actOn + target
+	act := fmt.Sprintf(w.actOn, target)
 	switch {
 	case c.State == "done" && !a.told["contain accepted"]:
 		a.told["contain accepted"] = true
@@ -434,7 +443,7 @@ func (a *activity) containment(c *Containment, at time.Time) {
 		return
 	}
 	a.told["effect "+e.State] = true
-	a.base[e.State], a.counted[e.State] = effectCount(e), effectCount(e)
+	a.base[e.State], a.counted[e.State] = e, effectCount(e)
 	var text, tone string
 	switch e.State {
 	case "verified":
@@ -446,6 +455,9 @@ func (a *activity) containment(c *Containment, at time.Time) {
 	default:
 		text, tone = fmt.Sprintf("The detector saw no request with %s after %s, so it cannot verify the effect yet.", target, w.since),
 			watchman.ActivityFollow
+	}
+	if c.Action == resetKind {
+		text = resetEffectEntry(e, target)
 	}
 	// The card shows the count of other requests. It grows with ordinary
 	// traffic, so Activity names no number that the card would contradict.
@@ -465,12 +477,21 @@ type growth struct {
 
 // effectCount is the count that an effect's state tells: the refused
 // requests of a verified effect, and the ones that succeeded after a failed
-// one.
+// one. After a reset, the count holds the account's sign-ins too.
 func effectCount(e ContainmentEffect) int64 {
 	if e.State == "failed" {
 		return e.SucceededAfter
 	}
 	return e.Refused
+}
+
+// effectParts splits the count of an effect's state into the requests and
+// the sign-ins. Only a reset counts sign-ins.
+func effectParts(e ContainmentEffect) (requests, signIns int64) {
+	if e.State == "failed" {
+		return e.SucceededAfter - e.SignInsSucceeded, e.SignInsSucceeded
+	}
+	return e.Refused - e.SignInsRefused, e.SignInsRefused
 }
 
 // maxGrowth bounds the later counts that Activity tells for each state of
@@ -495,9 +516,14 @@ func (a *activity) tellGrowth() {
 		}
 		before := a.base[state]
 		for _, g := range told {
+			if g.c.Action == resetKind {
+				a.tellResetGrowth(g, before)
+				before = g.c.Effect
+				continue
+			}
 			w, count := containKinds[g.c.Action], effectCount(g.c.Effect)
-			n, more := count-before, moreRequests(g.c.Action, g.target, count-before)
-			before = count
+			n, more := count-effectCount(before), moreRequests(g.c.Action, g.target, count-effectCount(before))
+			before = g.c.Effect
 			if state == "failed" {
 				they := "they"
 				if n == 1 {
@@ -517,14 +543,69 @@ func (a *activity) tellGrowth() {
 	}
 }
 
-// containTarget names what an action acts on: the session by its
-// replay-local name, or the followed key by the vendor's display name.
+// resetEffectEntry tells the first count of a state of the effect of a
+// reset: the requests with the account's sessions and its sign-ins apart.
+func resetEffectEntry(e ContainmentEffect, account string) string {
+	requests, signIns := effectParts(e)
+	switch e.State {
+	case "verified":
+		return fmt.Sprintf("After the application reset %s, the detector saw %s refused, and none succeeded.", account,
+			accountCounts(requests, signIns, "its sessions", " with the old password"))
+	case "failed":
+		return fmt.Sprintf("After the application reset %s, the detector saw %s still succeed.", account,
+			accountCounts(requests, signIns, "its sessions", ""))
+	}
+	return "The detector saw no request or sign-in of " + account + " after the application reset it, so it cannot verify the effect yet."
+}
+
+// tellResetGrowth tells a later count of the effect of a reset, from the
+// effect before it: more requests with the account's sessions, and each
+// more sign-in in a line of its own.
+func (a *activity) tellResetGrowth(g growth, before ContainmentEffect) {
+	w := containKinds[resetKind]
+	requests, signIns := effectParts(g.c.Effect)
+	wasRequests, wasSignIns := effectParts(before)
+	n, more := requests-wasRequests, moreRequests(resetKind, g.target, requests-wasRequests)
+	failed := g.c.Effect.State == "failed"
+	switch {
+	case n > 0 && failed:
+		they := "they"
+		if n == 1 {
+			they = "it"
+		}
+		a.add(g.at, g.at, sourceWatchman, "", watchman.ActivityProblem, fmt.Sprintf("%s, and %s succeeded. %s with its sessions succeeded "+
+			"since %s.", more, they, countOf(requests, "request"), w.ended))
+	case n > 0:
+		them := "them"
+		if n == 1 {
+			them = "it"
+		}
+		a.add(g.at, g.at, sourceWatchman, "", watchman.ActivitySuccess, fmt.Sprintf("%s. The application refused %s. %s with its sessions "+
+			"refused since %s.", more, them, countOf(requests, "request"), w.ended))
+	}
+	switch k := signIns - wasSignIns; {
+	case k > 0 && failed:
+		a.add(g.at, g.at, sourceWatchman, "", watchman.ActivityProblem, succeededSignIns(g.target, k))
+	case k > 0:
+		a.add(g.at, g.at, sourceWatchman, "", watchman.ActivitySuccess, refusedSignIns(g.target, k))
+	}
+}
+
+// containTarget names what an action acts on: the session or the account
+// by its replay-local name, or the followed key by the vendor's display
+// name.
 func (a *activity) containTarget(c *Containment) string {
-	if c.Action == "invalidate_session" {
+	switch c.Action {
+	case "invalidate_session":
 		if c.SessionRef != "" {
 			return c.SessionRef
 		}
 		return "the session"
+	case resetKind:
+		if c.AccountRef != "" {
+			return c.AccountRef
+		}
+		return "the account"
 	}
 	return "the " + a.vendor + " key"
 }

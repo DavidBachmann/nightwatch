@@ -356,6 +356,20 @@ var topicLabels = map[string]string{
 
 var hypothesisLabels = map[string]string{"supported": "Supported", "contradicted": "Contradicted", "open": "Open"}
 
+// resetActionLabel names the recommendation of a sign-in report when the
+// case's card offers the account reset, as Watchman does.
+const resetActionLabel = "Review ending all sessions of the account and requiring a password reset, and contact its owner."
+
+// recommendation names the recommended action of a case with the
+// containment cont: a sign-in report that asks to review ending the
+// session names the reset of its account when the card offers that.
+func recommendation(action string, cont *Containment) string {
+	if action == "review_session_invalidation" && cont != nil && cont.Action == resetKind {
+		return resetActionLabel
+	}
+	return actionLabels[action]
+}
+
 // actionLabels name each recommended action.
 var actionLabels = map[string]string{
 	"review_suspension_and_rotation":    "Review suspending and rotating the credential.",
@@ -595,7 +609,7 @@ const differsText = "The detector's fixed rule dropped the page, while the shown
 // containWords are the words of one kind of action. target is what the
 // action changes, noun names the action that the application accepts or
 // refuses, approval is what an operator approves, and since and ended name
-// the moment after the action. approvedOn and actOn come before the name
+// the moment after the action. approvedOn and actOn hold %s for the name
 // of the target, as in "approved ending Session 3", and so does visitorOn
 // in the visitor's words, as in "You approved revoking the Acme key".
 // others names the other clients, and another one of them. reversal is the
@@ -604,29 +618,93 @@ type containWords struct {
 	target, noun, approval, since, ended, approvedOn, actOn, visitorOn, others, another, reversal string
 }
 
+// resetKind is the action that ends every session of an account and
+// requires a password reset. Its effect counts the account's sign-ins
+// apart from the requests with its sessions.
+const resetKind = "reset_account"
+
 var containKinds = map[string]containWords{
 	"revoke_credential": {target: "key", noun: "revoke", approval: "the revoke", since: "the revoke", ended: "the revoke",
-		approvedOn: "the proposed revoke of ", actOn: "the revoke of ", visitorOn: "revoking ", others: "Other keys", another: "another key",
-		reversal: "Issue a new key."},
+		approvedOn: "the proposed revoke of %s", actOn: "the revoke of %s", visitorOn: "revoking %s", others: "Other keys",
+		another: "another key", reversal: "Issue a new key."},
 	"invalidate_session": {target: "session", noun: "instruction to end the session", approval: "ending the session",
-		since: "the application ended it", ended: "the session ended", approvedOn: "ending ", actOn: "the instruction to end ",
-		visitorOn: "ending ", others: "Other sessions and keys", another: "another session or key",
+		since: "the application ended it", ended: "the session ended", approvedOn: "ending %s", actOn: "the instruction to end %s",
+		visitorOn: "ending %s", others: "Other sessions and keys", another: "another session or key",
 		reversal: "The account can sign in again."},
+	resetKind: {target: "account", noun: "instruction to end all sessions and require a password reset",
+		approval: "ending all sessions and requiring a password reset", since: "the application reset it", ended: "the reset",
+		approvedOn: "ending all sessions of %s and requiring a password reset",
+		actOn:      "the instruction to end all sessions of %s and require a password reset",
+		visitorOn:  "ending all sessions of %s and requiring a password reset", others: "Other sessions and keys",
+		another: "another session or key", reversal: "The account owner sets a new password."},
 }
 
 // moreRequests says that n more requests came with the target of an
-// action after it, such as "Session 3 made another request".
+// action after it, such as "Session 3 made another request". After a
+// reset, the requests came with the sessions of the account.
 func moreRequests(action, target string, n int64) string {
 	switch {
 	case action == "invalidate_session" && n == 1:
 		return target + " made another request"
 	case action == "invalidate_session":
 		return target + " made " + thousands(n) + " more requests"
+	case action == resetKind && n == 1:
+		return "A session of " + target + " made another request"
+	case action == resetKind:
+		return "The sessions of " + target + " made " + thousands(n) + " more requests"
 	case n == 1:
 		return "Another request came with " + target
 	}
 	return thousands(n) + " more requests came with " + target
 }
+
+// accountCounts names the session requests and the sign-ins of an
+// account, such as "2 requests with its sessions and 1 sign-in with the
+// old password", as Watchman's card does. sessions names whose sessions
+// they are, and signIn follows the sign-ins. A zero count is left out,
+// unless both are zero.
+func accountCounts(requests, signIns int64, sessions, signIn string) string {
+	var parts []string
+	if requests > 0 || signIns == 0 {
+		parts = append(parts, countOf(requests, "request")+" with "+sessions)
+	}
+	if signIns > 0 {
+		parts = append(parts, countOf(signIns, "sign-in")+signIn)
+	}
+	return strings.Join(parts, " and ")
+}
+
+// refusedSignIns says that n more sign-ins to an account with its old
+// password were refused after a reset. It never says who signed in: the
+// replay cannot know.
+func refusedSignIns(account string, n int64) string {
+	if n == 1 {
+		return "A sign-in to " + account + " with the old password was refused: the password must be reset."
+	}
+	return thousands(n) + " sign-ins to " + account + " with the old password were refused: the password must be reset."
+}
+
+// succeededSignIns says that n more sign-ins to an account succeeded
+// after a reset.
+func succeededSignIns(account string, n int64) string {
+	if n == 1 {
+		return "A sign-in to " + account + " succeeded after the reset."
+	}
+	return thousands(n) + " sign-ins to " + account + " succeeded after the reset."
+}
+
+// resetTrue says what is true after the detector verified that the
+// application reset an account: its sessions ended, the refused requests
+// and sign-ins, and that the reads before the action stay done.
+func resetTrue(account string, requests, signIns int64) string {
+	return "Every session of " + account + " ended. The application refused " +
+		accountCounts(requests, signIns, "its sessions", " with the old password") +
+		". The reads before the action already happened. The case stays open for review."
+}
+
+// resetOpenText is the last step of the live view after a verified reset
+// of an account: the short form of resetTrue.
+const resetOpenText = "The old password no longer works. The case stays open for review."
 
 // stillTrue says what stays true after the detector verified that the
 // application ended a session: the session's refused requests, and that
@@ -681,28 +759,39 @@ func elapsed(d time.Duration) string {
 // The fixed labels of the containment card that a frame may copy.
 var (
 	containTitles  = []string{"Review containment", "Containment running", "Containment accepted", "Containment failed"}
-	containAffects = []string{"One integration key. Every client that uses it.", "Every request with this session's token."}
-	othersLabels   = []string{"Other keys", "Other sessions and keys"}
-	otherKeys      = []string{"No change"}
-	containNotes   = []string{"This does not undo the reads that already happened."}
+	containAffects = []string{"One integration key. Every client that uses it.", "Every request with this session's token.",
+		"Every session of this account, and its password."}
+	othersLabels = []string{"Other keys", "Other sessions and keys"}
+	otherKeys    = []string{"No change"}
+	containNotes = []string{"This does not undo the reads that already happened."}
 )
+
+// resetText is the approve button and the action of a reset of an
+// account.
+const resetText = "End all sessions and require a password reset"
 
 // approveTexts are the approve buttons that a frame may hold. Watchman
 // once labelled the session button "Invalidate this session", so a frame
 // of an older capture holds that label. The replay shows the label of
 // the action's kind: see approveText.
-var approveTexts = []string{"Revoke this key", "End this session", "Invalidate this session"}
+var approveTexts = []string{"Revoke this key", "End this session", "Invalidate this session", resetText}
 
 func approveText(kind string) string {
-	if kind == "invalidate_session" {
+	switch kind {
+	case "invalidate_session":
 		return "End this session"
+	case resetKind:
+		return resetText
 	}
 	return "Revoke this key"
 }
 
 func actionText(kind string, n Names) string {
-	if kind == "invalidate_session" {
+	switch kind {
+	case "invalidate_session":
 		return "End one session"
+	case resetKind:
+		return resetText
 	}
 	return "Revoke the " + n.Vendor + " key"
 }
@@ -741,6 +830,9 @@ func containStatusText(c Containment) string {
 }
 
 func effectText(c Containment) string {
+	if c.Action == resetKind {
+		return resetEffectText(c)
+	}
 	w, e := containKinds[c.Action], c.Effect
 	switch e.State {
 	case "verified":
@@ -750,6 +842,27 @@ func effectText(c Containment) string {
 		return "Effect failed: " + countOf(e.SucceededAfter, "request") + " with this " + w.target + " still succeeded."
 	case "unverified":
 		return "Effect unverified: no request with this " + w.target + " since " + w.since + "."
+	}
+	if c.State == "done" {
+		return "The detector counts the effect once the grace is over."
+	}
+	return ""
+}
+
+// resetEffectText is effectText for a reset of an account. Its counts
+// name the requests with the account's sessions and its sign-ins apart,
+// as Watchman's card does.
+func resetEffectText(c Containment) string {
+	w, e := containKinds[resetKind], c.Effect
+	switch e.State {
+	case "verified":
+		return "Effect verified: " + accountCounts(e.Refused-e.SignInsRefused, e.SignInsRefused, "this account's sessions",
+			" with the old password") + " got refused since " + w.since + ", and none succeeded."
+	case "failed":
+		return "Effect failed: " + accountCounts(e.SucceededAfter-e.SignInsSucceeded, e.SignInsSucceeded, "this account's sessions",
+			" to this account") + " still succeeded."
+	case "unverified":
+		return "Effect unverified: no request or sign-in of this account since " + w.since + "."
 	}
 	if c.State == "done" {
 		return "The detector counts the effect once the grace is over."
@@ -786,6 +899,9 @@ func containStepWords(c Containment, s ContainmentStep) (label, text string) {
 			return "This " + w.target + " still works", effectText(c)
 		case "pending":
 			return "Not verified yet", effectText(c)
+		}
+		if c.Action == resetKind {
+			return "The detector counts", "The detector counts the requests and sign-ins of this account."
 		}
 		return "The detector counts", "The detector counts the requests with this " + w.target + "."
 	}

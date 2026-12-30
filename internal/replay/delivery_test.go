@@ -142,7 +142,8 @@ func TestTheCardShowsTheFixedReversal(t *testing.T) {
 	newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
 	local := fixtureScope
 	local.local = true
-	for kind, want := range map[string]string{"revoke_credential": "Issue a new key.", "invalidate_session": "The account can sign in again."} {
+	for kind, want := range map[string]string{"revoke_credential": "Issue a new key.", "invalidate_session": "The account can sign in again.",
+		"reset_account": "The account owner sets a new password."} {
 		v.Containment.Action = kind
 		cl, err := PublicCaseLive(v, fixtureScope)
 		if err != nil {
@@ -158,7 +159,8 @@ func TestTheCardShowsTheFixedReversal(t *testing.T) {
 		if _, err := PublicCaseLive(back, local); err != nil {
 			t.Errorf("%s: the frame read back fails: %v", kind, err)
 		}
-		for _, other := range []string{"", "Issue a new key", "The account can sign in again.", "Issue a new key.", "zq private zq"} {
+		for _, other := range []string{"", "Issue a new key", "The account can sign in again.", "Issue a new key.",
+			"The account owner sets a new password.", "zq private zq"} {
 			if other == want {
 				continue
 			}

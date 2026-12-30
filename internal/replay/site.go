@@ -85,8 +85,8 @@ type Timeline struct {
 // player hands to the visitor. The player stops at At, the last story
 // moment before ApprovedAt, PlayMS milliseconds into the play, and goes on
 // when the visitor clicks Label or the wait runs out. Nothing is sent.
-// Target names what the action changes, such as "Session 11", and Href is
-// the containment card on the case page.
+// Target names what the action changes, such as "Session 11" or
+// "Account 7", and Href is the containment card on the case page.
 type Decision struct {
 	At         string `json:"at"`
 	ApprovedAt string `json:"approved_at"`
@@ -651,7 +651,8 @@ func decisionOf(c *Containment, proposed time.Time, events []time.Time) (at, app
 }
 
 // decisionTarget names what the action c changes, in the words of the
-// Activity: the session by its replay-local name, or the vendor's key.
+// Activity: the session or the account by its replay-local name, or the
+// vendor's key.
 func decisionTarget(c *Containment, vendor string) string {
 	a := activity{vendor: vendor}
 	return a.containTarget(c)

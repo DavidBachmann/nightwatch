@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/actionsig"
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/report"
 )
 
 // testDemo is a public demo shell with neutral fixture words. Its
@@ -595,5 +597,30 @@ func TestSelfHostedCasePageKeepsItsRefreshText(t *testing.T) {
 	}
 	if !strings.Contains(b.String(), `<span id="case-updated" class="updated">Updates every 2 seconds</span>`) {
 		t.Error("the self-hosted case page no longer says that it updates every 2 seconds")
+	}
+}
+
+// The next step of a sign-in case page on a replay site names the reset
+// of the account when the page's card offers it, as the operator's page
+// does. With a card that ends one session, or no card, it names ending
+// the session.
+func TestReplaySignInStoryNamesTheActionOfTheCard(t *testing.T) {
+	v := CaseView{CaseID: "NW-42", Signal: "baseline_sign_in_failures", Baseline: &BaselineCaseView{SignIn: true},
+		Report: &report.Report{Source: report.SourceModel, Assessment: report.AssessmentPossibleTakeover,
+			RecommendedAction: report.Action{Type: report.ActionReviewSessionInvalidation}}}
+	session := actionLabels[report.ActionReviewSessionInvalidation]
+	for _, tt := range []struct {
+		name string
+		card *ContainmentView
+		want string
+	}{
+		{"reset", &ContainmentView{Action: actionsig.KindResetAccount}, resetActionLabel},
+		{"one session", &ContainmentView{Action: actionsig.KindInvalidateSession}, session},
+		{"no card", nil, session},
+	} {
+		v.Containment = tt.card
+		if got := demoSignInStory(v, nil).NextStep; got != tt.want {
+			t.Errorf("%s: next step %q, want %q", tt.name, got, tt.want)
+		}
 	}
 }

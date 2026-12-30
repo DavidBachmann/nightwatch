@@ -259,7 +259,7 @@ var (
 	topicIDs        = []string{"topic-backfill", "topic-activity", "topic-pattern", "topic-deployment", "topic-permissions", "topic-records", "topic-notice"}
 	evidenceKinds   = []string{"tool", "signal", "check"}
 	evidenceStates  = []string{"ok", "missing", "denied", "ambiguous", "timeout", "invalid", "no_answer", "not_connected"}
-	actionKinds     = []string{"revoke_credential", "invalidate_session"}
+	actionKinds     = []string{"revoke_credential", "invalidate_session", resetKind}
 	containStates   = []string{"proposed", "approved", "running", "done", "failed"}
 	containResults  = []string{"", "accepted", "refused", "unknown", "not_run", "no_answer"}
 	proposers       = []string{"model", "rule"}

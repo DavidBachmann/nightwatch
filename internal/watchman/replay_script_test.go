@@ -377,6 +377,8 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const deciding = JSON.stringify(Object.assign({}, timeline, {decision}));
     const keyed = JSON.stringify(Object.assign({}, timeline, {decision: Object.assign({}, decision, {label: "Revoke this key",
       target: "the Acme Analytics key"})}));
+    const reset = JSON.stringify(Object.assign({}, timeline, {decision: Object.assign({}, decision,
+      {label: "End all sessions and require a password reset", target: "Account 7"})}));
     const t0 = 1.8e12;
     const visitor = "You approved ending Session 3. In the live run, an operator approved at 09:00:30 UTC.";
     // decisionPage is a page with the banner, the containment card, the
@@ -493,6 +495,12 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     const keyNotice = r.p.ids.activity.children.find((n) => n.id === "replay-decide");
     expect("a key's notice", keyNotice && keyNotice.children[0].children[1].textContent,
       " The investigator recommends revoking the Acme Analytics key. Review the evidence, then decide.");
+    // An account's decision names the reset, and its button says so.
+    r = await open(clockAt(20000), false, reset);
+    const resetNotice = r.p.ids.activity.children.find((n) => n.id === "replay-decide");
+    expect("an account's notice", resetNotice && resetNotice.children[0].children[1].textContent,
+      " The investigator recommends ending all sessions of Account 7 and requiring a password reset. Review the evidence, then decide.");
+    expect("an account's button", r.p.ids["containment-decide-label"].textContent, "End all sessions and require a password reset");
 
     // A clock without the new fields stays and waits; a decision or a
     // wait of another shape is discarded.

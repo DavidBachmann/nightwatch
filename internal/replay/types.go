@@ -494,6 +494,11 @@ type ContainmentEffect struct {
 	Since          *time.Time `json:"since"`
 	Text           string     `json:"text"`
 	At             *time.Time `json:"at,omitempty"`
+	// SignInsRefused and SignInsSucceeded are the sign-ins of a reset
+	// account, within Refused and SucceededAfter. Every other action has
+	// none.
+	SignInsRefused   int64 `json:"sign_ins_refused,omitempty"`
+	SignInsSucceeded int64 `json:"sign_ins_succeeded,omitempty"`
 }
 
 // ContainmentStep is one step of an approved action.

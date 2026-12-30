@@ -132,6 +132,7 @@ func (c *conv) liveCase(f string, v *watchman.LiveCase) *LiveCase {
 	}
 	lc.Investigation = c.investigation(f+".investigation", v.Investigation)
 	lc.Containment = c.containment(f+".containment", v.Containment)
+	withRecommendation(lc.Investigation, lc.Containment)
 	lc.Steps = c.steps(f+".steps", v.Steps, lc)
 	return lc
 }
@@ -200,8 +201,13 @@ func (c *conv) steps(f string, steps []watchman.LiveStep, lc *LiveCase) []Step {
 
 func stepText(s Step, lc *LiveCase) (text, short string) {
 	if s.Name == "resolution" && s.State == "pending" && approved(lc.Containment) {
-		if lc.Containment.Action == "invalidate_session" {
+		switch {
+		case lc.Containment.Action == "invalidate_session":
 			return sessionOpenText, "open"
+		// Only a verified effect shows that the old password no longer
+		// works: the application's acceptance does not prove it.
+		case lc.Containment.Action == resetKind && containEnd(lc.Containment) == endContainVerified:
+			return resetOpenText, "open"
 		}
 		return "Open. The case stays open for review after the approved containment.", "open"
 	}

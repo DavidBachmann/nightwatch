@@ -34,6 +34,7 @@ func (c *conv) caseLive(v watchman.CaseLive) CaseLive {
 		HasReport: v.HasReport, Evidence: []EvidenceRow{}, UpdatedAt: c.at("updated_at", v.UpdatedAt)}
 	o.Investigation = c.investigation("investigation", v.Investigation)
 	o.Containment = c.containment("containment", v.Containment)
+	withRecommendation(o.Investigation, o.Containment)
 	w := caseStateWords[o.State]
 	o.StateLabel, o.StateTone, o.StateIcon = w[0], w[1], w[2]
 	if o.State == "investigating" && o.Investigation != nil && o.Investigation.State == "dispatched" {
@@ -124,7 +125,7 @@ func (c *conv) caseView(v watchman.CaseView) Case {
 			Attribution: &Attribution{MatchedRequests: c.countInt("report.attribution.matched_requests", r.Attribution.MatchedRequests),
 				UnmatchedRequests: c.countInt("report.attribution.unmatched_requests", r.Attribution.UnmatchedRequests),
 				Coverage:          c.oneOf("report.attribution.coverage", string(r.Attribution.Coverage), coverages)}}
-		pr.ActionLabel, pr.WrittenBy = actionLabels[pr.RecommendedAction], writtenBy(pr.Source)
+		pr.WrittenBy = writtenBy(pr.Source)
 		for i, h := range list(c, "report.hypotheses", r.Hypotheses) {
 			tone := "plain"
 			if h.Status == "open" {
@@ -173,6 +174,9 @@ func (c *conv) caseView(v watchman.CaseView) Case {
 		o.Operation = c.operation(b.Operation)
 	}
 	o.Containment = c.containment("containment", v.Containment)
+	if o.Report != nil {
+		o.Report.ActionLabel = recommendation(o.Report.RecommendedAction, o.Containment)
+	}
 	o.Deliveries = c.deliveries("deliveries", v.Deliveries, v.Timeline, o.Severity)
 	return o
 }

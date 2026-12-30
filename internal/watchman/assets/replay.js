@@ -580,6 +580,17 @@
     show("containment-decide", deciding || done);
   }
 
+  // recommends names the action of the decision d by its button: revoke a
+  // key, end every session of an account and require a password reset, or
+  // end one session.
+  function recommends(d) {
+    if (d.label === "Revoke this key") return "revoking " + d.target;
+    if (d.label === "End all sessions and require a password reset") {
+      return "ending all sessions of " + d.target + " and requiring a password reset";
+    }
+    return "ending " + d.target;
+  }
+
   // notice says above the Activity list that the replay waits for the
   // visitor, with a link to the card. It is not an entry of the run.
   function notice(t, m) {
@@ -592,8 +603,7 @@
       n.className = "activity-decide";
       lead.textContent = "Waiting for you.";
       p.appendChild(lead);
-      p.appendChild(document.createTextNode(" The investigator recommends " + (d.label === "Revoke this key" ? "revoking " : "ending ") +
-        d.target + ". Review the evidence, then decide."));
+      p.appendChild(document.createTextNode(" The investigator recommends " + recommends(d) + ". Review the evidence, then decide."));
       n.appendChild(p);
       link.setAttribute("href", d.href);
       link.textContent = "Go to the decision";

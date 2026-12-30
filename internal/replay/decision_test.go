@@ -114,6 +114,8 @@ func TestAnApprovedContainmentWaitsForTheVisitor(t *testing.T) {
 		{"invalidate_session", "End this session", "Session 1", "You approved ending Session 1. In the live run, an operator approved at 09:00:50 UTC."},
 		{"revoke_credential", "Revoke this key", "the Acme Analytics key",
 			"You approved revoking the Acme Analytics key. In the live run, an operator approved at 09:00:50 UTC."},
+		{"reset_account", "End all sessions and require a password reset", "Account 1", "You approved ending all sessions of Account 1 " +
+			"and requiring a password reset. In the live run, an operator approved at 09:00:50 UTC."},
 	} {
 		t.Run(tc.action, func(t *testing.T) {
 			tl, out := decisionSite(t, tc.action, true)

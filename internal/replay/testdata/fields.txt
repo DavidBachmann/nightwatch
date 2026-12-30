@@ -152,8 +152,8 @@ watchman.CaseView.Watch	private	watch case: service, environment, operation and 
 watchman.ContainmentEffect.At	public	
 watchman.ContainmentEffect.OthersOK	public	
 watchman.ContainmentEffect.Refused	public
-watchman.ContainmentEffect.SignInsRefused	private	count; the replay does not show the reset's sign-ins yet
-watchman.ContainmentEffect.SignInsSucceeded	private	count; the replay does not show the reset's sign-ins yet
+watchman.ContainmentEffect.SignInsRefused	public	0
+watchman.ContainmentEffect.SignInsSucceeded	public	0
 watchman.ContainmentEffect.Since	public	
 watchman.ContainmentEffect.State	public	verified
 watchman.ContainmentEffect.SucceededAfter	public	

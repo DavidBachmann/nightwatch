@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -294,4 +295,91 @@ func CaptureSessionContainmentForReplay(t *testing.T) (dir string, pages, answer
 	r.wait(t)
 	r.requireCaptureClean(t, dir)
 	return dir, pages, answers
+}
+
+// CaptureAccountResetForReplay captures a real sign-in case on an
+// application with account_reset: Watchman proposes to end every session
+// of the export session's account and require a password reset, an
+// operator approves the account, the application accepts the reset, and
+// Watchman's own count of the feed verifies the effect. The count grows
+// in three steps: a refused request with the export session, a refused
+// sign-in with the old password, and one more refused request. card holds
+// the operator's card of the case page at the end, as /live.json of the
+// case serves it.
+func CaptureAccountResetForReplay(t *testing.T) (dir string, card *ContainmentView) {
+	t.Helper()
+	s := newSignInHarnessWith(t, func(c *config.Config) {
+		m := &c.Feeds[0].Mapping
+		m.Fields.TenantRef = "account_ref"
+		m.TrustedFields = append(slices.Clone(m.TrustedFields), "account_ref")
+	})
+	s.w.containment = resetContainment(demoApp)
+	f := &fakeResponder{}
+	s.w.responder = f
+	h := s.harness
+	s.evaluateAt(atMinute(0).Add(30 * time.Second))
+	s.ordinary(0, 70)
+	s.burst(atMinute(70), time.Minute, 2844, 3)
+	s.load(s.keyReads(atMinute(70)))
+	s.evaluateAt(atMinute(70))
+	dir = filepath.Join(t.TempDir(), "capture")
+	r := startCaptureOf(t, s.w, ctx, dir)
+	r.step()
+
+	s.evaluateThrough(atMinute(72))
+	if incs := s.baselineCases(); len(incs) != 1 || incs[0].CaseID() != "NW-42" {
+		t.Fatalf("cases = %+v, want the sign-in case NW-42", incs)
+	}
+	r.step()
+	rows := signInRows()
+	start := h.clock.Now()
+	for i := range rows {
+		rows[i].CollectedAt = start.Add(time.Duration(2+i) * time.Second)
+	}
+	h.evidence.setRows(rows)
+	respond := answer(signInAnswer(investigator.StatusReported, signInModelReport(t)))
+	h.investigator.setRespond(func(n int, job investigator.Job, w http.ResponseWriter, req *http.Request) {
+		h.clock.Set(start.Add(9 * time.Second))
+		respond(n, job, w, req)
+	})
+	h.dispatch()
+	s.w.runContainment(ctx)
+	r.step()
+
+	session, account := signInSessionRef(signInExport), signInAccountOf(signInExport)
+	h.clock.Advance(20 * time.Second)
+	if status, body := s.approveTarget("NW-42", account); status != http.StatusOK {
+		t.Fatalf("approve = %d %s", status, body)
+	}
+	r.step()
+	h.clock.Advance(2 * time.Second)
+	at := h.clock.Now()
+	f.result = actionsig.Result{Result: actionsig.ResultAccepted, AppStatus: 200, Outcome: actionsig.OutcomeReset, ResetAt: &at, Attempts: 1}
+	s.w.runContainment(ctx)
+	r.step()
+	since := h.clock.Now().Add(effectGrace)
+	s.load([]observe.Observation{s.accountCompletion("GET "+accountRoute, "sess-00000000000b0001", "acct-0001", 200, since.Add(time.Second))})
+	for i, o := range []observe.Observation{
+		s.accountCompletion("GET "+customersExport, session, account, 401, since.Add(2*time.Second)),
+		s.accountCompletion(signInOp, "", account, 403, since.Add(5*time.Second)),
+		s.accountCompletion("GET "+customersExport, session, account, 401, since.Add(8*time.Second)),
+	} {
+		s.load([]observe.Observation{o})
+		h.clock.Set(since.Add(time.Duration(3*i+3) * time.Second))
+		r.step()
+	}
+
+	_, cookie := s.signIn("")
+	status, body := s.sessionPage("/cases/NW-42/live.json", cookie)
+	var v CaseLive
+	if err := json.Unmarshal([]byte(body), &v); status != http.StatusOK || err != nil || v.Containment == nil {
+		t.Fatalf("/cases/NW-42/live.json = %d %s, %v", status, body, err)
+	}
+	h.w.deliverDue(ctx)
+	h.clock.Advance(3 * time.Second)
+	for r.step() {
+	}
+	r.wait(t)
+	r.requireCaptureClean(t, dir)
+	return dir, v.Containment
 }

@@ -161,6 +161,8 @@ func (c *conv) handoff(f string, h *watchman.InvestigationHandoff) *Handoff {
 		o.Counts = append(o.Counts, Count{ID: c.oneOf(p+".id", n.ID, countIDs), Value: c.countInt(p+".value", n.Value),
 			Label: c.fixed(p+".label", n.Label, countLabels), Tone: c.oneOf(p+".tone", n.Tone, tones)})
 	}
+	// The caller words the action again once it knows the case's card;
+	// see withRecommendation.
 	o.Sentence, o.ActionLabel = handoffSentence(o.Counts), actionLabels[o.Action]
 	if h.Checked != "" {
 		o.Checked = c.fixed(f+".checked", currentWords(h.Checked), checkedTexts)
@@ -176,6 +178,14 @@ func (c *conv) handoff(f string, h *watchman.InvestigationHandoff) *Handoff {
 		o.Limit = report.SignInLimit
 	}
 	return o
+}
+
+// withRecommendation words the action of the investigation's handoff as
+// the case's card cont offers it; see recommendation.
+func withRecommendation(inv *Investigation, cont *Containment) {
+	if inv != nil && inv.Handoff != nil {
+		inv.Handoff.ActionLabel = recommendation(inv.Handoff.Action, cont)
+	}
 }
 
 func (c *conv) hypothesis(f, status, tone string, evidence []string) Hypothesis {
@@ -216,7 +226,17 @@ func (c *conv) containment(f string, v *watchman.ContainmentView) *Containment {
 	e, p := v.Effect, f+".effect"
 	o.Effect = ContainmentEffect{State: c.oneOf(p+".state", e.State, effectStates), Refused: c.count(p+".refused", e.Refused),
 		SucceededAfter: c.count(p+".succeeded_after", e.SucceededAfter), OthersOK: c.count(p+".others_ok", e.OthersOK),
-		Since: c.atPtr(p+".since", e.Since), At: c.atPtr(p+".at", e.At)}
+		Since: c.atPtr(p+".since", e.Since), At: c.atPtr(p+".at", e.At),
+		SignInsRefused: c.count(p+".sign_ins_refused", e.SignInsRefused), SignInsSucceeded: c.count(p+".sign_ins_succeeded", e.SignInsSucceeded)}
+	// The words of a reset subtract the sign-ins from their totals.
+	switch oe := o.Effect; {
+	case o.Action != resetKind && (oe.SignInsRefused > 0 || oe.SignInsSucceeded > 0):
+		c.fail(p+".sign_ins_refused", "a count of sign-ins for an action that resets no account")
+	case oe.SignInsRefused > oe.Refused:
+		c.fail(p+".sign_ins_refused", "more than the refused requests and sign-ins")
+	case oe.SignInsSucceeded > oe.SucceededAfter:
+		c.fail(p+".sign_ins_succeeded", "more than the requests and sign-ins that succeeded")
+	}
 	o.Effect.Text, o.StatusText = effectText(*o), containStatusText(*o)
 	for i, s := range list(c, f+".steps", v.Steps) {
 		p := fmt.Sprintf("%s.steps[%d]", f, i)
