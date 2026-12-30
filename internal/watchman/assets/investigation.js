@@ -194,7 +194,9 @@ var nwInvestigation = (function () {
     return p;
   }
 
-  function topics(inv) {
+  // topics builds the findings by topic. On the live view, base links the
+  // case page, which shows every topic.
+  function topics(inv, base) {
     var box = withID(make("div", "inv-topics"), "inv-topics"), dl = make("dl", "topics");
     box.appendChild(make("p", "inv-sub", "Findings"));
     if (!inv.topics.length) {
@@ -214,7 +216,74 @@ var nwInvestigation = (function () {
       dl.appendChild(d);
     });
     box.appendChild(dl);
+    if (base != null) box.appendChild(more("topics-more", base + "#inv-topics"));
     return box;
+  }
+
+  // more is the line below a findings list on the live view. It names the
+  // items that the column leaves out and links the list on the case page.
+  // fit fills it.
+  function more(id, href) {
+    var p = withID(make("p", "inv-more"), id), a = make("a", null, "see the case");
+    a.href = href;
+    p.appendChild(make("span"));
+    p.appendChild(a);
+    p.hidden = true;
+    return p;
+  }
+
+  // moreWords names the items that each line counts.
+  var moreWords = { "topics-more": ["finding", "findings"], "tree-more": ["session followed", "sessions followed"] };
+
+  // fit counts the items of each findings list that the live view leaves
+  // out: an item that wraps to the column that the overflow hides, and one
+  // that a short window hides. The line below the list names them, so no
+  // finding drops out without a word. It counts without the line first,
+  // because the line takes room that a last item may need.
+  function fit() {
+    Object.keys(moreWords).forEach(function (id) {
+      var line = document.getElementById(id), list = line && line.previousElementSibling, w = moreWords[id];
+      if (!list) return;
+      line.hidden = true;
+      var n = left(list);
+      if (n === 0) return;
+      line.hidden = false;
+      n = left(list);
+      line.firstChild.textContent = n + " more " + (n === 1 ? w[0] : w[1]) + " - ";
+    });
+  }
+
+  // left counts the items of list that do not show.
+  function left(list) {
+    var edge = list.getBoundingClientRect().right - 1, n = 0;
+    Array.prototype.forEach.call(list.children, function (item) {
+      var r = item.getClientRects();
+      if (!r.length || r[0].left >= edge) n++;
+    });
+    return n;
+  }
+
+  // watchFit runs fit now, once more when the current update is done,
+  // because the live page draws the containment card above the region
+  // after the region, and again before the next paint whenever the column
+  // of a findings list or one of its items changes size, such as when the
+  // window or a font changes. It watches the column and not the list,
+  // because the line that fit shows or hides changes the size of the
+  // list, and a change inside the callback would only wait for the next
+  // frame.
+  var fitter = null;
+  function watchFit() {
+    if (fitter) fitter.disconnect();
+    fit();
+    setTimeout(fit, 0);
+    if (!window.ResizeObserver) return;
+    fitter = fitter || new ResizeObserver(fit);
+    Object.keys(moreWords).forEach(function (id) {
+      var line = document.getElementById(id), list = line && line.previousElementSibling;
+      if (!list) return;
+      fitter.observe(line.parentNode);
+      Array.prototype.forEach.call(list.children, function (item) { fitter.observe(item); });
+    });
   }
 
   function line(id, iconName, node) {
@@ -660,9 +729,9 @@ var nwInvestigation = (function () {
   }
 
   // tree builds what the shown sign-in report found: one branch per
-  // followed session, and for an operation that was new for its account,
-  // its beats in order. Only the live page shows it; the case page shows
-  // the same tree in its findings.
+  // followed session, the session to review first, and for an operation
+  // that was new for its account, its beats in order. Only the live page
+  // shows it; the case page shows the same tree in its findings.
   function tree(t, base) {
     var box = withID(make("div", "inv-topics inv-tree"), "inv-tree");
     box.appendChild(make("p", "inv-sub", "Findings"));
@@ -700,6 +769,7 @@ var nwInvestigation = (function () {
       ul.appendChild(li);
     });
     box.appendChild(ul);
+    box.appendChild(more("tree-more", base + "#story-tree"));
     return box;
   }
 
@@ -756,7 +826,7 @@ var nwInvestigation = (function () {
     body.appendChild(main);
     body.appendChild(patternBlock(inv, base));
     if (inv.pending) body.appendChild(pending(inv));
-    if (inv.findings) body.appendChild(topics(inv));
+    if (inv.findings) body.appendChild(topics(inv, withRecord ? null : base));
     if (inv.tree && !withRecord) body.appendChild(tree(inv.tree, base));
     if (inv.handoff) body.appendChild(handoff(inv, base));
     var out = [head(inv, base), body, notes(inv)];
@@ -795,6 +865,7 @@ var nwInvestigation = (function () {
       if (inv) build(inv, base, withRecord).forEach(function (n) { root.appendChild(n); });
       drawn[root.id] = s;
       draw(inv && inv.pattern);
+      watchFit();
     }
     tick();
   }

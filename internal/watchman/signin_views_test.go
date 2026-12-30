@@ -1,6 +1,7 @@
 package watchman
 
 import (
+	"fmt"
 	"html"
 	"net/http"
 	"regexp"
@@ -164,7 +165,7 @@ func TestSignInCasePageStates(t *testing.T) {
 				signInWaitStep, "16 sessions started", "Up to 4 follow-ups"}},
 		{signInVerified,
 			[]string{`data-report="model"`, `data-assessment="possible_account_takeover"`,
-				`id="story-branch-3" class="tree-branch" data-session="` + exportSession + `" data-review="true" data-position="16"`,
+				`id="story-branch-1" class="tree-branch" data-session="` + exportSession + `" data-review="true" data-position="16"`,
 				`data-beat="first"`, `data-beat="records"`, `data-beat="checked"`, `data-containment="proposed"`,
 				`<span id="containment-approve-label">Invalidate this session</span>`,
 				`id="session-mark-16" class="ss-mark" data-position="16" data-followed="true" data-new="true"`,
@@ -291,7 +292,7 @@ func TestSignInLiveStates(t *testing.T) {
 			if state == signInRejected {
 				checked = "evidence: From the evidence alone"
 			}
-			export := tree.Branches[2]
+			export := tree.Branches[0]
 			if !export.Review || export.Position != signInExport || len(export.New) != 1 || export.New[0].Operation != "GET "+customersExport ||
 				!slices.Equal(export.Did, []string{"GET " + accountRoute + ", as before"}) {
 				t.Errorf("export branch = %+v", export)
@@ -322,6 +323,44 @@ func TestSignInLiveStates(t *testing.T) {
 				}
 			}
 			requireNoCredentialWords(t, "live view", texts...)
+		})
+	}
+}
+
+// The live view shows the findings that fit its column, from the first,
+// and names the rest in one line below them. So the session that the
+// report names for review leads the findings in every state with a
+// report, and each branch cites the follow-up call of its own session.
+func TestLiveFindingsLeadWithTheSessionToReview(t *testing.T) {
+	for _, state := range []string{signInVerified, signInRejected, signInInvalidated} {
+		t.Run(state, func(t *testing.T) {
+			s := signInViewCase(t, state)
+			live, _ := s.liveJSON()
+			if live.Case == nil || live.Case.Investigation == nil || live.Case.Investigation.Tree == nil ||
+				live.Case.Investigation.Sessions == nil {
+				t.Fatalf("live case = %+v", live.Case)
+			}
+			inv := live.Case.Investigation
+			calls := map[string]string{}
+			for _, st := range inv.Sessions.Steps {
+				for _, b := range st.Branches {
+					calls[b.SessionRef] = b.EvidenceID
+				}
+			}
+			var got []string
+			for _, b := range inv.Tree.Branches {
+				got = append(got, fmt.Sprintf("%d %s review=%t %s", b.Position, b.Account, b.Review, strings.Join(b.Evidence, " ")))
+				if len(b.Evidence) == 0 || b.Evidence[0] != calls[b.SessionRef] {
+					t.Errorf("branch %s cites %q, its follow-up call is %s", b.Account, b.Evidence, calls[b.SessionRef])
+				}
+			}
+			want := []string{"16 acct-0016 review=true E5", "14 acct-0014 review=false E3", "15 acct-0015 review=false E4"}
+			if !slices.Equal(got, want) {
+				t.Errorf("branches = %q, want %q", got, want)
+			}
+			if m := inv.Sessions.Marks[signInExport-1]; !m.Followed || !m.New {
+				t.Errorf("mark of the session to review = %+v", m)
+			}
 		})
 	}
 }

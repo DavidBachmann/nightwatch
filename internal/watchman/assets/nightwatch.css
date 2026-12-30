@@ -1134,19 +1134,25 @@ body.page-live { height: 100vh; overflow: hidden; }
   .handoff-hyps, .handoff-hyps > ol) > * { flex: none; width: 100%; }
 .page-live #investigation .inv-batch-head { margin-top: var(--space-4); }
 .page-live #investigation .inv-batch[data-earlier] :is(.inv-batch-head, .inv-call) { opacity: 0.6; }
-.page-live #investigation .topics > .topic:first-child { border-top: 1px solid var(--rule); }
 .page-live #investigation .handoff-hyps > .handoff-label { margin-top: var(--space-4); }
+/* A findings list wraps on its own, inside its column. Its heading stays
+   above it, and the line below it names the items that the list leaves
+   out and links the case page, so no finding drops out without a word. */
+.page-live #investigation .inv-topics { flex-wrap: nowrap; }
+.page-live #investigation .inv-topics > :is(.topics, .tree) {
+  display: flex; flex: 0 1 auto; flex-flow: column wrap; align-content: flex-start; column-gap: var(--space-16); min-height: 0; overflow: hidden;
+}
+.inv-more { margin: var(--space-2) 0 0; font-size: var(--type-sm); color: var(--text-muted); }
 /* A heading keeps its first item: the heading's bottom margin needs
    --keep, the room of a typical first item, and that item takes the room
    back with a negative top margin. So a heading without room for an item
    below it wraps away with its items, and no heading stays alone at the
    edge. */
 .page-live #investigation { --keep: calc(2 * var(--space-12)); }
-.page-live #investigation :is(.inv-sub, .inv-batch-head, .handoff-hyps > .handoff-label) { margin-bottom: var(--keep); }
+.page-live #investigation :is(.inv-batch-head, .handoff-hyps > .handoff-label) { margin-bottom: var(--keep); }
 .page-live #investigation :is(.inv-batch-head + .inv-batch-calls > :first-child, .inv-batch-head + .ss-branches > :first-child,
   .handoff-label + ol > :first-child) { margin-top: calc(var(--space-half) - var(--keep)); }
-.page-live #investigation :is(.inv-batch-head + .ss-counts, .inv-batch-head + .ss-chosen, .inv-sub + .topics > :first-child,
-  .inv-sub + .tree-title, .inv-sub + .inv-none) { margin-top: calc(var(--space-2) - var(--keep)); }
+.page-live #investigation :is(.inv-batch-head + .ss-counts, .inv-batch-head + .ss-chosen) { margin-top: calc(var(--space-2) - var(--keep)); }
 /* The lines that say what Watchman checked and where the page went come
    before the explanations, so a short column keeps them. */
 .page-live #investigation .handoff > :is(#handoff-differs, #handoff-checked, #handoff-page) { order: 1; }
@@ -1163,7 +1169,12 @@ body.page-live { height: 100vh; overflow: hidden; }
    keeps one line of text, so all seven steps fit. An earlier turn keeps
    only its heading line, so the current turn shows whole. Once a report
    shows, the findings take the place of the calls, below the
-   investigator's rows, and the handoff takes the whole right column. */
+   investigator's rows, and the handoff takes the whole right column. A
+   sign-in case keeps the counts and the marks of the sessions that
+   started above its findings, so the marks show the followed sessions
+   and the session to review among all that started. To give the session
+   to review its whole branch, the head drops the usual count, which the
+   chart beside it shows, and the tree's title stands without its label. */
 @container page (min-width: 901px) and (min-height: 541px) and (not ((min-width: 1400px) and (min-height: 760px))) {
   .page-live .inv-batch:not(:last-child) .inv-call { display: none; }
   .page-live #investigation .inv-batch:not(:last-child) .inv-batch-head { margin: var(--space-2) 0 0; border-bottom-color: transparent; }
@@ -1176,7 +1187,14 @@ body.page-live { height: 100vh; overflow: hidden; }
   .has-investigation .steps { padding: var(--space-1) 0; }
   .has-investigation .step-text { -webkit-line-clamp: 1; height: 17px; }
   .has-investigation .chips { height: 17px; }
-  .page-live #investigation:has(.handoff) :is(.inv-calls, .inv-sessions) { display: none; }
+  .page-live #investigation:has(.handoff) :is(.inv-calls, .ss-follow, #inv-sessions-started > .inv-batch-head, .inv-usual, .inv-tree > .inv-sub) {
+    display: none;
+  }
+  .page-live #investigation:has(.handoff) #inv-sessions-started > .ss-counts { margin-top: var(--space-2); }
+  .page-live #investigation:has(.inv-tree) .inv-main { padding-bottom: var(--space-1); }
+  .page-live #investigation .inv-tree { padding-bottom: var(--space-2); }
+  .page-live #investigation .inv-tree > .inv-more { margin-top: var(--space-1); }
+  .page-live .tree-beats { flex-direction: row; flex-wrap: wrap; gap: 0 var(--space-3); }
   .page-live #investigation:has(.handoff) .inv-main { grid-row: 1; }
   .page-live #investigation:has(.handoff) .inv-topics { grid-column: 1; grid-row: 2; border-right: 1px solid var(--rule); }
   .page-live #investigation .handoff { grid-row: 1 / span 2; }
@@ -1243,10 +1261,12 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .handoff-line { margin-top: var(--space-1); font-size: var(--type-md); }
   .page-live .handoff-line + .handoff-line { margin-top: var(--space-half); }
   /* With a report, the handoff takes the right column, and the findings
-     move below the investigator's rows in place of the calls. */
-  .page-live #investigation:has(.handoff) .inv-calls, .page-live #investigation:has(.handoff) .inv-sessions { display: none; }
+     move below the investigator's rows in place of the calls. A sign-in
+     case keeps the counts and the marks of the sessions that started. */
+  .page-live #investigation:has(.handoff) :is(.inv-calls, .ss-follow, #inv-sessions-started > .inv-batch-head) { display: none; }
+  .page-live #investigation:has(.handoff) #inv-sessions-started > .ss-counts { margin-top: var(--space-1); }
   .page-live .inv-sessions { gap: var(--space-1); padding-top: var(--space-1); }
-  .page-live .inv-sessions > .ss-step:not(:last-child) { display: none; }
+  .page-live #investigation:not(:has(.handoff)) .inv-sessions > .ss-step:not(:last-child) { display: none; }
   .page-live .ss-counts { margin: var(--space-1) 0; font-size: var(--type-sm); }
   .page-live .ss-chosen, .page-live .ss-by { display: none; }
   .page-live .ss-branch { padding: var(--space-half) 0; }
@@ -1262,8 +1282,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .tree:has([data-review="true"]) .tree-branch[data-review="false"],
   .page-live .inv-body:has(.inv-tree) .handoff-sentence, .page-live .inv-tree .inv-sub,
   .page-live .inv-body:has(.inv-tree) #inv-runner, .page-live .inv-body:has(.inv-tree) #handoff-page { display: none; }
-  /* The tree's label is hidden here, so its title keeps no room for it. */
-  .page-live #investigation .inv-tree > .inv-sub + .tree-title { margin-top: 0; }
+  .page-live .inv-more { margin-top: var(--space-1); font-size: var(--type-xs); }
   .page-live .tree-beats { flex-direction: row; flex-wrap: wrap; gap: 0 var(--space-3); }
   .page-live .tree-branch::before, .page-live .tree-branch::after { left: var(--space-1); }
   .page-live .tree-branch::after { top: var(--space-3); }
@@ -1363,6 +1382,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .tree-did, .page-live .tree-op, .page-live .tree-beat { font-size: var(--type-lg); }
   .page-live .tree-branch:last-child::before { height: calc(var(--space-5) + var(--space-half)); }
   .page-live .tree-branch::after { top: calc(var(--space-5) + var(--space-half)); }
+  .page-live .inv-more { font-size: var(--type-base); }
   .page-live .inv-notes .icon { width: 16px; height: 16px; margin-top: var(--space-half); }
 
   .page-live .handoff { padding: var(--space-5) var(--space-8); border-bottom: 0; }

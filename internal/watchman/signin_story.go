@@ -306,7 +306,7 @@ func sessionUse(a report.SessionActivity, names map[string]string) (text string,
 // SignInTree is what the shown sign-in report found, as a small tree: the
 // followed sessions, what each did, and for each operation that was new
 // for an account, its beats. Position is the session's place in the list
-// of the choice, or 0.
+// of the choice, or 0. The session to review comes first.
 type SignInTree struct {
 	Title    string         `json:"title"`
 	Branches []SignInBranch `json:"branches"`
@@ -394,6 +394,12 @@ func signInTree(s SignInView, verified bool, rows []client.OperatorEvidence, cho
 			}
 		}
 		t.Branches = append(t.Branches, b)
+	}
+	// The live view shows the branches that fit, from the first, so the
+	// session to review leads and is never the branch that it leaves out.
+	if i := slices.IndexFunc(t.Branches, func(b SignInBranch) bool { return b.Review }); i > 0 {
+		b := t.Branches[i]
+		t.Branches = slices.Insert(slices.Delete(t.Branches, i, i+1), 0, b)
 	}
 	return t
 }
