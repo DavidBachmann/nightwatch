@@ -43,6 +43,13 @@
 // the same session call limit and job deadline. The detector's own check
 // verifies each answer, and the scorecard credits a tie to the rule.
 //
+// RunWatch runs the watch experiment. Each variant stores a fixed copy of
+// requests in the evidence service and asks a question about one match. The
+// rule-based investigator and the model answer it, each on its own
+// installation. The scorecard compares the assessments and the facts that
+// the reports name with a table that is fixed in code, and it counts missed
+// concerns apart. The detector takes no part.
+//
 // The package makes no network call outside loopback, except to a real
 // model provider that the caller names.
 package simulate

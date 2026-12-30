@@ -105,6 +105,25 @@
 // RuleSignInJudgment writes a judgment from the facts alone, and
 // DeterministicSignIn builds the report from it.
 //
+// A WatchReport covers a match of an operator's watch. BuildWatchFacts
+// reads the ok answers of summarize_requests and compare_periods, each
+// with the arguments that it answers. An investigator submits a
+// WatchJudgment, and BuildWatch adds the fixed text of the next step.
+// ValidateWatch checks the assessment. needs_attention needs a finding
+// that cites a tool result. matches_history needs a cited comparison of
+// successful requests that shows the watched operation, by the watched
+// caller when the watch names one, in at least requestset.MinPriorPeriods
+// complete earlier periods. Without a watched caller it must compare by
+// caller, and leave no caller of the minute unknown. The assessment fails
+// while any comparison by operation, caller, outcome or status, cited or
+// not, marks a group as new. cannot_tell is always allowed. Every number
+// in the text must be one that the signal or an answer states, or a count
+// of earlier periods. The rule sets aside times, dates, routes, regions
+// and refs that the evidence names, and then checks every digit.
+// DeterministicWatch says what happened in the minute and whether it is
+// new. It never says matches_history. No assessment closes a case or stops
+// a page.
+//
 // Confidence rates how far the facts carry a report's assessment: high,
 // medium or low, with fixed reasons. High needs complete coverage, counts
 // that match the signal exactly, a full result from every other tool, and

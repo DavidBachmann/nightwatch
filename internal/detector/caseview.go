@@ -65,7 +65,9 @@ var traceNames = map[string]bool{
 	report.ToolMatchJobs: true, report.ToolSummarizeExposure: true, report.ToolCheckAdvisory: true,
 	report.ToolLinkRequest: true, report.ToolJobActivity: true, report.ToolOwnershipHistory: true, report.ToolCompareResponseShape: true,
 	report.ToolSessionsStarted: true, report.ToolSessionActivity: true,
+	report.ToolSummarizeRequests: true, report.ToolComparePeriods: true,
 	investigator.RecipeActivity: true, investigator.RecipeTriage: true, investigator.RecipeAccess: true, investigator.RecipeSignIn: true,
+	investigator.RecipeWatch: true, "submit_watch_report": true,
 	"submit_report": true, "submit_triage": true, "submit_access_report": true, "submit_sign_in_report": true, "rejected_calls": true,
 	"deterministic": true, "insufficient_evidence": true,
 }
@@ -88,6 +90,8 @@ var toolLabels = map[string]string{
 	report.ToolCompareResponseShape: "Response pattern",
 	report.ToolSessionsStarted:      "Session records",
 	report.ToolSessionActivity:      "Session records",
+	report.ToolSummarizeRequests:    "Request logs",
+	report.ToolComparePeriods:       "Request logs",
 }
 
 // CaseView is one incident as operators see it. GET /v1/incidents/{id}
@@ -141,6 +145,9 @@ type CaseView struct {
 	// SignIn holds the sessions of a sign-in report. Report then holds the
 	// report's text, and its attribution stays empty.
 	SignIn *SignInView `json:"sign_in,omitempty"`
+	// WatchReport holds what a watch report has beside its text. Report
+	// then holds the text, and its attribution stays empty.
+	WatchReport *WatchReportView `json:"watch_report,omitempty"`
 	// Access holds the link of an access report. Report then holds the
 	// report's text, and its attribution stays empty.
 	Access        *AccessView     `json:"access,omitempty"`
@@ -320,6 +327,13 @@ const baselineNextStep = "Check the facts of the break against what the app and 
 // the app, not case times, and they include matches that later conflicted.
 type WatchCaseView struct {
 	WatchID string `json:"watch_id"`
+	// Name is the operator's name for the watch, or "". Question is what
+	// the operator asked when the case opened, or "" for a case without an
+	// investigation. NoInvestigation says why a watch with a question
+	// started none, or is "".
+	Name            string `json:"name,omitempty"`
+	Question        string `json:"question,omitempty"`
+	NoInvestigation string `json:"no_investigation,omitempty"`
 	// Status is the watch's status now: observe_only, enabled, paused or
 	// disconnected.
 	Status        string `json:"status"`
@@ -338,7 +352,15 @@ type WatchCaseView struct {
 	LastMatchAt     time.Time `json:"last_match_at"`
 }
 
-// watchNextStep is the next step of an open watch case.
+// Label names the watch: its ID, and its name when it has one.
+func (v WatchCaseView) Label() string {
+	if v.Name == "" {
+		return v.WatchID
+	}
+	return v.WatchID + " (" + v.Name + ")"
+}
+
+// watchNextStep is the next step of an open watch case without a report.
 const watchNextStep = "Check who made the matching requests and whether they were expected. " +
 	"Resolve the case when you know. The next match then opens a new case."
 
@@ -518,8 +540,8 @@ func summarizeBaseline(s *IncidentSummary, inc cases.Incident, sum cases.Baselin
 
 // caseView reads the case and fetches its evidence live. When the evidence
 // service does not answer, the view says so and holds everything else. A
-// watch case has no evidence in the evidence service, and neither has a
-// baseline case without a job: their facts are in the store.
+// watch case or a baseline case without a job has no evidence in the
+// evidence service: its facts are in the store.
 func (w *Detector) caseView(ctx context.Context, id int64) (CaseView, error) {
 	rec, err := w.store.CaseRecord(ctx, id)
 	if err != nil {
@@ -570,6 +592,7 @@ func (w *Detector) caseFile(ctx context.Context, id int64) (file []byte, evidenc
 }
 
 func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenceDown bool) CaseView {
+	rows = ownAnswers(rec, rows)
 	inc := rec.Incident
 	v := CaseView{
 		CaseID:         inc.CaseID(),
@@ -640,11 +663,16 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		v.Verification = string(shown.verification)
 		v.Problems = append(v.Problems, shown.problems...)
 		v.Report, v.Triage, v.Access, v.SignIn = shown.report, shown.triage, shown.access, shown.signIn
+		if v.WatchReport = shown.watch; v.WatchReport != nil {
+			v.WatchReport.addQueries(watchQueries(rows))
+		}
 		switch {
 		case slices.Contains(shown.problems, problemLinkChanged):
 			v.Notice = linkChangedNotice
 		case shown.uncheckedSignIn:
 			v.Notice = signInUnchecked
+		case shown.uncheckedWatch:
+			v.Notice = watchUnchecked
 		case shown.uncheckedAccess:
 			v.Notice = accessUnchecked
 		case shown.verification == cases.Unverified:
@@ -676,9 +704,14 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 			WatchID: wa.WatchID(), Status: watchStatus(*wa), Source: wa.Rule.Source, Service: wa.Rule.Service,
 			Environment: wa.Rule.Environment, Operation: wa.Rule.Operation, CredentialRef: wa.Rule.CredentialRef,
 			RouteOnly: wa.Rule.RouteOnly(), Matches: inc.WatchMatches, LaterConflicted: inc.WatchConflicted,
-			FirstMatchAt: inc.FirstSeen, LastMatchAt: inc.LastSeen,
+			FirstMatchAt: inc.FirstSeen, LastMatchAt: inc.LastSeen, Name: wa.Words.Name, Question: askedQuestion(rec),
+			NoInvestigation: noInvestigationNote(rec),
 		}
-		if inc.State != cases.StateResolved {
+		switch {
+		case inc.State == cases.StateResolved || shown.uncheckedWatch:
+		case v.WatchReport != nil:
+			v.NextStep = v.WatchReport.NextStep + " " + watchResolve
+		default:
 			v.NextStep = watchNextStep
 		}
 		held := *wa
@@ -728,20 +761,22 @@ func baselineCaseView(inc cases.Incident, findings []cases.BaselineFinding) *Bas
 }
 
 // shownAnswer is the part of the investigator's answer that a view may show.
-// confidence and reasons belong to report. uncheckedAccess and
-// uncheckedSignIn mark an access or sign-in answer that the detector could not
-// check.
+// confidence and reasons belong to report. uncheckedAccess, uncheckedSignIn
+// and uncheckedWatch mark an access, sign-in or watch answer that the
+// detector could not check.
 type shownAnswer struct {
 	report          *report.Report
 	triage          *report.Triage
 	access          *AccessView
 	signIn          *SignInView
+	watch           *WatchReportView
 	verification    cases.Verification
 	problems        []string
 	confidence      report.Level
 	reasons         []string
 	uncheckedAccess bool
 	uncheckedSignIn bool
+	uncheckedWatch  bool
 }
 
 // answerToShow returns what a view may show of the stored answer. An answer
@@ -753,7 +788,8 @@ type shownAnswer struct {
 // Guard job never shows a report, and an Expert job never shows a triage.
 // An access answer shows the report that the detector stored when it checked
 // the answer, and nothing when it stored none: the detector never checks an
-// access answer again. Neither does it check a sign-in answer again.
+// access answer again. Neither does it check a sign-in or a watch answer
+// again.
 func answerToShow(j cases.JobRecord, facts *report.Facts) shownAnswer {
 	r := j.Result
 	if signInRecord(j) {
@@ -763,6 +799,13 @@ func answerToShow(j cases.JobRecord, facts *report.Facts) shownAnswer {
 		}
 		v := signInSessions(*d)
 		return shownAnswer{report: signInText(*d, v), signIn: v, verification: r.Verification, problems: r.Problems}
+	}
+	if watchRecord(j) {
+		d := decodeWatchDisplay(r.DisplayedReport)
+		if d == nil {
+			return shownAnswer{verification: r.Verification, problems: r.Problems, uncheckedWatch: true}
+		}
+		return shownAnswer{report: watchReportText(*d), watch: watchReportView(*d), verification: r.Verification, problems: r.Problems}
 	}
 	// Only the detector's own output tells an access answer apart. The
 	// investigator can give any report an access assessment. The activity
@@ -801,6 +844,7 @@ func answerToShow(j cases.JobRecord, facts *report.Facts) shownAnswer {
 	}
 	a := shownAnswer{verification: cases.Rejected, problems: []string{"report"}}
 	if rep := decodeReport(r.Report); rep != nil {
+		*rep = ownRuleReport(*rep, *facts)
 		problems := report.Validate(*rep, *facts)
 		if problems == nil {
 			a.report, a.verification, a.problems = rep, cases.Verified, nil
@@ -976,6 +1020,10 @@ func evidenceView(r client.OperatorEvidence) EvidenceView {
 	case label == "":
 		label = r.Tool
 	}
+	strict := r.Strict
+	if r.Kind != evidenceKindTool && !ownCheckRow(r) {
+		strict = signalSeen(r)
+	}
 	gaps := r.Gaps
 	if gaps == nil {
 		gaps = []client.Gap{}
@@ -983,16 +1031,17 @@ func evidenceView(r client.OperatorEvidence) EvidenceView {
 	return EvidenceView{
 		EvidenceID: r.EvidenceID, Kind: r.Kind, Tool: r.Tool, Label: label, Status: r.Status, Coverage: r.Coverage,
 		Truncated: r.Truncated, ErrorCode: r.ErrorCode, Gaps: gaps, CollectedAt: r.CollectedAt,
-		Strict: r.Strict, Operator: r.Operator,
+		Strict: strict, Operator: r.Operator,
 	}
 }
 
 // viewFacts builds the facts of the case from the live evidence and the
 // job's frozen signal, the same way the dispatcher does. It returns nil
-// without a signal row.
+// without a signal row, and for a watch case, whose report has facts of its
+// own.
 func viewFacts(caseID string, rows []client.OperatorEvidence, signal *cases.JobSignal) *report.Facts {
 	s, ok := factsSignalOf(rows, signal)
-	if !ok {
+	if !ok || signal.Signal == detect.WatchMatch {
 		return nil
 	}
 	f := report.BuildFacts(s, caseItems(caseID, rows, signal))
@@ -1115,6 +1164,12 @@ func title(assessment string, signal detect.Signal) string {
 		return "No unusual session activity after a sign-in surge"
 	case report.AssessmentSessionsUnknown:
 		return "Session activity after a sign-in surge unknown"
+	case report.AssessmentNeedsAttention:
+		return "Watch matched and needs attention"
+	case report.AssessmentMatchesHistory:
+		return "Watch matched use that fits its history"
+	case report.AssessmentCannotTell:
+		return "Watch matched, and the logs cannot say why"
 	}
 	switch signal {
 	case detect.ReadSurge:
@@ -1189,6 +1244,8 @@ func leadText(state cases.State, a shownAnswer, answered bool) (impact, next, ra
 		return "", accessUncheckedStep, ""
 	case a.uncheckedSignIn:
 		return "", signInUncheckedStep, ""
+	case a.uncheckedWatch:
+		return "", watchUncheckedStep, ""
 	case a.verification == cases.Unverified:
 		return "", "Reload this page once the evidence service responds. Until then, review the evidence by hand.", ""
 	case state == cases.StateNeedsHuman && !answered:
@@ -1227,6 +1284,8 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 		e, ok := auditEntry(a, kinds)
 		switch {
 		case !ok:
+		case a.Action == cases.AuditJobClaimed && slices.ContainsFunc(rec.Jobs, matchConflicted):
+			// The claim found no match, so it woke no investigator.
 		case a.Action == cases.AuditRuleRecheck:
 			recheck = append(recheck, e)
 		default:
@@ -1254,6 +1313,12 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 		if text == "" && e.Kind == evidenceKindTool && e.Status == statusOK && sessionTool(e.Tool) {
 			text = sessionFinding(client.OperatorEvidence{EvidenceID: e.EvidenceID, Kind: e.Kind, Tool: e.Tool, Status: e.Status,
 				Truncated: e.Truncated, Strict: e.Strict, Operator: e.Operator})
+		}
+		if e.Status == statusDiffers {
+			text = answerDiffers
+		}
+		if e.Kind == evidenceKindTool && e.Status == statusOK && requestTool(e.Tool) {
+			text, _ = requestFinding(client.OperatorEvidence{Tool: e.Tool, Coverage: e.Coverage, Strict: e.Strict})
 		}
 		switch {
 		case text != "":
@@ -1308,6 +1373,8 @@ func auditEntry(a cases.AuditEntry, deliveries map[string]cases.Delivery) (Timel
 		e.Text = "Updated the case: " + a.Result + "."
 	case cases.AuditJobQueued:
 		e.Text = "Queued the " + a.Result + " job."
+	case cases.AuditJobSkipped:
+		e.Text = "Started " + a.Result + "."
 	case cases.AuditJobClaimed:
 		e.Text = "Woke the investigator: " + a.Result + "."
 	case cases.AuditJobResult:

@@ -42,6 +42,7 @@ var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"watchStatus":    WatchStatusText,
 	"watchRule":      watchRuleText,
 	"watchMatches":   watchMatchesText,
+	"watchAsked":     func() string { return watchAsked },
 	"pageHold":       PageHoldText,
 	"ruleNote":       func() string { return ruleNote },
 	"deliveryStatus": deliveryStatus,
@@ -420,9 +421,15 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 	}
 	if wa := v.Watch; wa != nil {
 		p("\n## Watch\n\n")
-		p("- **Watch:** %s, %s\n", md(wa.WatchID), md(WatchStatusText(wa.Status)))
+		p("- **Watch:** %s, %s\n", md(wa.Label()), md(WatchStatusText(wa.Status)))
 		p("- **When:** %s\n", md(watchRuleText(*wa)))
 		p("- **Matches:** %s\n", md(watchMatchesText(*wa)))
+		if wa.Question != "" {
+			p("- **%s:** %s\n", watchAsked, md(wa.Question))
+		}
+		if wa.NoInvestigation != "" {
+			p("- **Investigation:** %s\n", md(wa.NoInvestigation))
+		}
 	}
 	if b := v.Baseline; b != nil {
 		p("\n## Baseline\n\n")
@@ -443,6 +450,8 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 			p("Assessment %s. %s Written by: %s.\n\n", md(string(r.Assessment)), md(a.LinkText()), md(string(r.Source)))
 		} else if si := v.SignIn; si != nil {
 			p("Assessment %s. %s Written by: %s.\n\n", md(string(r.Assessment)), md(si.Text()), md(string(r.Source)))
+		} else if wr := v.WatchReport; wr != nil {
+			p("Assessment %s. %s Written by: %s.\n\n", md(string(r.Assessment)), md(wr.Text()), md(string(r.Source)))
 		} else if v.JobSourceMissing {
 			p("Assessment %s%s. Attribution: %s Written by: %s.\n\n", md(string(r.Assessment)), confidenceClause(v.Confidence),
 				report.ApprovalUnknown, md(string(r.Source)))
@@ -457,6 +466,15 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 		p("### Observations\n\n")
 		for _, o := range r.Observations {
 			p("- Observation (%s): %s\n", md(strings.Join(o.Evidence, ", ")), mdClip(o.Text))
+			if v.WatchReport == nil {
+				continue
+			}
+			for _, q := range v.WatchReport.Cited(o.Evidence) {
+				p("  - %s: %s\n", md(q.EvidenceID), md(q.Question))
+				for _, r := range q.Rows {
+					p("    - %s: %s\n", md(r.Key), md(r.Value))
+				}
+			}
 		}
 		if len(r.Hypotheses) > 0 {
 			p("\n### Hypotheses\n\n")
@@ -464,6 +482,12 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 		for _, h := range r.Hypotheses {
 			p("- Hypothesis, %s (%s): %s What would tell it apart: %s\n", md(string(h.Status)),
 				md(strings.Join(h.Evidence, ", ")), mdClip(h.Text), mdClip(h.WouldDistinguish))
+		}
+	}
+	if wr := v.WatchReport; wr != nil && len(wr.Queries) > 0 {
+		p("\n### Queries that the investigator chose\n\n")
+		for _, q := range wr.Queries {
+			p("- %s: %s %s\n", md(q.EvidenceID), md(q.Question), md(q.Finding))
 		}
 	}
 	if t := v.Triage; t != nil {
@@ -641,6 +665,28 @@ func RenderTerminal(w io.Writer, v CaseView) {
 	if si := v.SignIn; si != nil {
 		block("Sessions", si.Text())
 	}
+	if wr := v.WatchReport; wr != nil {
+		block("Report", v.Report.Summary, wr.Text())
+		for i, o := range v.Report.Observations {
+			label := "Findings"
+			if i > 0 {
+				label = ""
+			}
+			block(label, o.Text+" ("+strings.Join(o.Evidence, ", ")+")")
+			for _, q := range wr.Cited(o.Evidence) {
+				for _, r := range q.Rows {
+					block("", "- "+q.EvidenceID+", "+r.Key+": "+r.Value)
+				}
+			}
+		}
+		for i, q := range wr.Queries {
+			label := "Queries"
+			if i > 0 {
+				label = ""
+			}
+			block(label, q.EvidenceID+": "+q.Question+" "+q.Finding)
+		}
+	}
 	if v.Confidence != "" {
 		block("Confidence", confidenceNote+" "+strings.Join(v.ConfidenceReasons, " "))
 	}
@@ -648,8 +694,14 @@ func RenderTerminal(w io.Writer, v CaseView) {
 		block("Unknown", v.Unknowns...)
 	}
 	if wa := v.Watch; wa != nil {
-		block("Watch", wa.WatchID+", "+WatchStatusText(wa.Status)+": "+watchRuleText(*wa))
+		block("Watch", wa.Label()+", "+WatchStatusText(wa.Status)+": "+watchRuleText(*wa))
 		block("Matches", watchMatchesText(*wa))
+		if wa.Question != "" {
+			block("Question", watchAsked+": "+wa.Question)
+		}
+		if wa.NoInvestigation != "" {
+			block("Inquiry", wa.NoInvestigation)
+		}
 	}
 	if b := v.Baseline; b != nil {
 		block("Break", baselineBreakText(b))

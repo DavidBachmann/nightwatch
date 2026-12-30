@@ -213,6 +213,13 @@ func (c *OperatorClient) WatchTestPage(ctx context.Context, watchID, route, acto
 	return out, c.watchAction(ctx, watchID, "test-page", watchActionRequest{Actor: actor, Route: route}, &out)
 }
 
+// SetWatchQuestion sets or replaces the watch's question, or removes it when
+// question is "".
+func (c *OperatorClient) SetWatchQuestion(ctx context.Context, watchID, question, actor string) (WatchView, error) {
+	var out WatchView
+	return out, c.watchAction(ctx, watchID, "question", watchActionRequest{Actor: actor, Question: question}, &out)
+}
+
 // SetWatchMode moves the watch to observe_only, enabled or paused. For
 // enabled, release also sends the held pages and case files on under the
 // new approval.

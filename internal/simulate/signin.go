@@ -473,9 +473,9 @@ func (st *stack) runJob(ctx context.Context, job investigator.Job, timeout time.
 	return res, nil
 }
 
-// signInDeadline is the job deadline of both investigators: the same time
-// budget for the model and for the rule.
-func signInDeadline(cfg Config) time.Duration {
+// experimentDeadline is the job deadline of both investigators of an
+// experiment: the same time budget for the model and for the rule.
+func experimentDeadline(cfg Config) time.Duration {
 	if cfg.realModel() {
 		return realDeadline
 	}
@@ -502,8 +502,8 @@ func RunSignIn(ctx context.Context, cfg Config) (SignInScorecard, error) {
 		}
 	}
 	variants := signInVariants
-	if len(cfg.signInOnly) > 0 {
-		variants = slices.DeleteFunc(slices.Clone(variants), func(v signInVariant) bool { return !slices.Contains(cfg.signInOnly, v.id) })
+	if len(cfg.onlyVariants) > 0 {
+		variants = slices.DeleteFunc(slices.Clone(variants), func(v signInVariant) bool { return !slices.Contains(cfg.onlyVariants, v.id) })
 	}
 	var runs []SignInRun
 	for _, v := range variants {
@@ -521,15 +521,11 @@ func RunSignIn(ctx context.Context, cfg Config) (SignInScorecard, error) {
 	return newSignInScorecard(cfg, variants, runs), nil
 }
 
-// runSignInOnce runs one investigator on one variant, on a fresh
-// installation. It plays the detector's part around the job: it registers the
-// signal, mints the grant, wakes the investigator and checks the answer
-// against the evidence rows with the detector's own check.
-func runSignInOnce(ctx context.Context, cfg Config, remote model.Provider, v signInVariant, inv string, n int) (r SignInRun) {
-	r = SignInRun{Variant: v.id, Run: n, Investigator: inv, Calls: []SignInCall{}}
-	deadline := signInDeadline(cfg)
-	opts := stackOptions{costCap: cfg.CostCapUSD, deadline: deadline, triageDeadline: cfg.TriageDeadline,
-		log: cfg.Log.With("variant", v.id, "investigator", inv, "run", n), activityPrompt: cfg.ActivityPrompt, historyWait: cfg.historyWait}
+// experimentStack returns the options of the installation for one run of an
+// investigator in an experiment.
+func experimentStack(cfg Config, remote model.Provider, variant, inv string, n int) stackOptions {
+	opts := stackOptions{costCap: cfg.CostCapUSD, deadline: experimentDeadline(cfg), triageDeadline: cfg.TriageDeadline,
+		log: cfg.Log.With("variant", variant, "investigator", inv, "run", n), activityPrompt: cfg.ActivityPrompt, historyWait: cfg.historyWait}
 	switch {
 	case inv == investigatorRule:
 		opts.provider, opts.models = offline{}, standInModels(offlineModelID)
@@ -538,10 +534,21 @@ func runSignInOnce(ctx context.Context, cfg Config, remote model.Provider, v sig
 		opts.models = investigator.ModelConfig{Provider: string(cfg.Model), ExpertModel: cfg.ExpertModel, GuardModel: cfg.GuardModel, Prices: cfg.Prices}
 	default:
 		opts.provider, opts.models = scripted{activityPrompt: cfg.ActivityPrompt}, standInModels(scriptedModelID)
-		if cfg.signInModel != nil {
-			opts.provider = cfg.signInModel
+		if cfg.stubModel != nil {
+			opts.provider = cfg.stubModel
 		}
 	}
+	return opts
+}
+
+// runSignInOnce runs one investigator on one variant, on a fresh
+// installation. It plays the detector's part around the job: it registers the
+// signal, mints the grant, wakes the investigator and checks the answer
+// against the evidence rows with the detector's own check.
+func runSignInOnce(ctx context.Context, cfg Config, remote model.Provider, v signInVariant, inv string, n int) (r SignInRun) {
+	r = SignInRun{Variant: v.id, Run: n, Investigator: inv, Calls: []SignInCall{}}
+	deadline := experimentDeadline(cfg)
+	opts := experimentStack(cfg, remote, v.id, inv, n)
 	own := sourceModel
 	if inv == investigatorRule {
 		own = sourceRule

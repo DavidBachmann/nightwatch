@@ -47,6 +47,9 @@ type Options struct {
 	// and no investigator runs for it. The job claims of such cases leave
 	// no audit row; the rule's checks record what happened.
 	RulesOnly bool
+	// Lateness is how long after a minute ends its late events may still
+	// arrive. The investigation of a watch match waits that long.
+	Lateness time.Duration
 }
 
 // Store is the SQLite store. It is safe for concurrent use.
@@ -147,7 +150,7 @@ var schemaTables = []string{
 	"observation_conflicts", "watches", "watch_cursor", "incident_observations", "feeds", "feed_gaps",
 	"scheduler_checks",
 	"history_imports", "history_spans", "baseline_cursor", "baseline_findings", "baseline_pairings",
-	"watch_health", "containment",
+	"watch_health", "containment", "watch_questions", "job_request_sets",
 }
 
 // checkTables refuses a database that carries the latest version number but
@@ -216,6 +219,7 @@ const (
 	AuditJobClaimed           = "job.claimed"
 	AuditJobResult            = "job.result"
 	AuditJobCancelled         = "job.cancelled"
+	AuditJobSkipped           = "job.skipped"
 	AuditReportRejected       = "report.rejected"
 	AuditPageQueued           = "page.queued"
 	AuditPageTriage           = "page.triage"
@@ -232,6 +236,7 @@ const (
 	AuditWatchDisconnected    = "watch.disconnected"
 	AuditWatchApprovalRefused = "watch.approval_refused"
 	AuditWatchCaseFiles       = "watch.case_files"
+	AuditWatchQuestion        = "watch.question"
 	AuditDeliveryReleased     = "delivery.released"
 	AuditNoticeQueued         = "notice.queued"
 	AuditHistoryImported      = "history.imported"

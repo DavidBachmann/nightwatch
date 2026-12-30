@@ -97,6 +97,24 @@
 // A session ties to its requests only through the application's own
 // session record; no tool ties failed sign-ins to a session.
 //
+// A match of an operator's watch (code watch_match) opens a watch case.
+// Its signal names the watched operation, and the watched caller unless
+// the watch matches any caller. It names no integration, and the caller
+// need not be in this service's config. Such a case has exactly one
+// signal. The detector stores one copy of requests for it: PUT
+// /v1/cases/{case_id}/request-set takes a requestset.Set about the case's
+// own minute, operation and caller. The first copy stays, the same copy
+// again changes nothing, and another copy is refused. summarize_requests
+// and compare_periods answer from that copy only, and only a watch case
+// may call them. A watch case refuses every other tool, so no query can
+// match rows by its missing credential. Both strict projections are the
+// answers of package requestset, unchanged, so the detector can compute
+// them again. They show approved operations, plain region codes, counts
+// and times, with callers and tenants as refs such as C1 and T1. The
+// operator projection adds the real values behind those refs. An answer
+// cannot be clamped, so a grant whose window does not hold every period of
+// the copy is refused.
+//
 // A case starts with its first signal, which is always evidence E1. Every
 // later tool call for the case produces one evidence row with two
 // projections. The strict projection goes to the investigator. It holds
@@ -120,11 +138,12 @@
 // deletes. Retention therefore means exporting the database file and
 // starting a new one. That rotation is future work.
 //
-// The service must never return raw records, region names, job IDs,
-// approvers, advisory text, release digests, record refs, request IDs,
-// principals, job and upload references, operations or the installation name
-// to a grant holder. It never receives a username or a session token. It
-// must never log tokens, grants, request bodies or any of those
-// operator-only values. It must never accept a scheduler receipt or job
-// record that fails signature verification.
+// The service must never return raw records, job IDs, approvers, advisory
+// text, release digests, record refs, request IDs, principals, job and
+// upload references or the installation name to a grant holder. It returns
+// region names and operations only from the request copy of a watch case.
+// It never receives a username or a session token. It must never log
+// tokens, grants, request bodies or any of those operator-only values. It
+// must never accept a scheduler receipt or job record that fails signature
+// verification.
 package evidence

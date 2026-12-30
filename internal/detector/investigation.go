@@ -35,8 +35,9 @@ type Investigation struct {
 	State       string `json:"state"`
 	StatusLabel string `json:"status_label"`
 	StatusTone  string `json:"status_tone"`
-	// Question is the fixed question of the case, and the detector says what
-	// the detector's own counts found.
+	// Question is the fixed question of the case, or for a watch case the
+	// one that the operator wrote. Detector says what the detector's own
+	// counts found.
 	Question string `json:"question"`
 	Detector string `json:"detector"`
 	// Head is the case's count, frozen by its job.
@@ -265,7 +266,8 @@ type InvestigationNote struct {
 // accepted its page, and report when no person must act, as after a drop.
 // Counts and Sentence are the detector's own, from its scheduler check of this
 // case. Hypotheses are the report's first ones, Unknown its first unknown,
-// and Words says whose words they are. Differs is set when the detector's rule
+// and Words says whose words they are. Summary is the summary of a watch
+// report, in the same words. Differs is set when the detector's rule
 // dropped the page while the shown report asks for a person: the case
 // shows the disagreement, and no page goes out. Pattern is the fixed text
 // of the case's response pattern, when the evidence holds one. Limit is
@@ -280,6 +282,7 @@ type InvestigationHandoff struct {
 	AssessmentLabel string                    `json:"assessment_label"`
 	Tone            string                    `json:"tone"`
 	Counts          []InvestigationCount      `json:"counts"`
+	Summary         string                    `json:"summary,omitempty"`
 	Sentence        string                    `json:"sentence,omitempty"`
 	Limit           string                    `json:"limit,omitempty"`
 	Detector        []SignInUnknown           `json:"detector_unknowns,omitempty"`
@@ -399,6 +402,8 @@ var callLabels = map[string]callWords{
 	report.ToolCompareResponseShape: {"Compared the timing and size of responses", "No responses to compare"},
 	report.ToolSessionsStarted:      {"Listed the sessions that started", "No session records available"},
 	report.ToolSessionActivity:      {"Followed one session", "No session records available"},
+	report.ToolSummarizeRequests:    {"Counted the requests of one period", "No copy of the requests available"},
+	report.ToolComparePeriods:       {"Compared the match with earlier periods", "No copy of the requests available"},
 }
 
 // callLabel names one finished call by its tool and status. A tool that
@@ -450,6 +455,9 @@ var assessmentLabels = map[report.Assessment]struct{ label, tone string }{
 	report.AssessmentPossibleTakeover:     {"Possible account takeover", toneUnexplained},
 	report.AssessmentNoUnusualSessions:    {"No unusual session activity", toneGap},
 	report.AssessmentSessionsUnknown:      {"Session activity unknown", toneGap},
+	report.AssessmentNeedsAttention:       {"Needs attention", toneUnexplained},
+	report.AssessmentMatchesHistory:       {"Fits the history", toneExplained},
+	report.AssessmentCannotTell:           {"Cannot tell", toneGap},
 }
 
 // actionLabels name each recommended action.
@@ -465,6 +473,9 @@ var actionLabels = map[report.ActionType]string{
 // caseHead is the head of an investigation from the case's job: the
 // frozen count of its window, and the usual count when the job froze one.
 func caseHead(rec cases.CaseRecord) InvestigationHead {
+	if watchInvestigation(rec) {
+		return watchHead(rec)
+	}
 	for _, j := range rec.Jobs {
 		if s := j.Signal; s != nil {
 			var usual *int
@@ -533,10 +544,11 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	if len(rec.Jobs) == 0 {
 		return nil
 	}
+	rows = ownAnswers(rec, rows)
 	access := v.Access != nil || slices.ContainsFunc(rows, func(r client.OperatorEvidence) bool {
 		return r.Kind == evidenceKindTool && slices.Contains(accessTools, r.Tool)
 	})
-	signIn := signInCaseRecord(rec)
+	signIn, watch := signInCaseRecord(rec), watchInvestigation(rec)
 	check := liveCheck(rec)
 	inv := &Investigation{Question: caseQuestion(rec, access), Detector: detectorCount(head, check), Head: head,
 		Hold: investigationHold(rec), Rule: investigationRule(rec), Runner: investigatorRunner, Sprite: sprites.investigator, Batches: []InvestigationBatch{},
@@ -561,7 +573,9 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	setInvestigationState(inv, rec, j, v, answered)
 	var missing []string
 	noSource := check != nil && check.NotConnected
-	if b.known {
+	if watch {
+		missing = watchMissing(current)
+	} else if b.known {
 		f := report.BuildFacts(b.signal, caseItems(rec.Incident.CaseID(), current, caseSignal(rec)))
 		missing = f.Missing
 		if signIn {
@@ -627,10 +641,12 @@ func checksCompleted(n int) string {
 	return fmt.Sprintf("%d checks completed", n)
 }
 
-// caseQuestion is the fixed question that the investigation of a case
-// tries to answer.
+// caseQuestion is the question that the investigation of a case tries to
+// answer: the operator's for a watch case, and else a fixed one.
 func caseQuestion(rec cases.CaseRecord, access bool) string {
 	switch {
+	case rec.Watch != nil:
+		return askedQuestion(rec)
 	case access:
 		return "Can a scheduled job account for this request?"
 	case rec.Incident.Fingerprint.Signal == detect.BaselineSignInFailures:
@@ -722,6 +738,9 @@ func setInvestigationState(inv *Investigation, rec cases.CaseRecord, j cases.Job
 		case last == nil:
 			inv.State, inv.RunnerText, inv.Pending = InvestigationDispatched, "Queued", queuedText
 			inv.PendingIcon = "circle"
+			if rec.Watch != nil {
+				inv.Pending, inv.PendingIcon = watchQueued, "clock"
+			}
 		case last.Action == cases.AuditJobResult:
 			inv.State, inv.RunnerText = InvestigationWaiting, "Next attempt due"
 			inv.Pending, inv.PendingIcon = "No answer yet. The detector runs the next attempt when it is due.", "clock"
@@ -731,6 +750,9 @@ func setInvestigationState(inv *Investigation, rec cases.CaseRecord, j cases.Job
 		default:
 			inv.State, inv.RunnerText = InvestigationRunning, "Working since "+clockSecond(last.At)+" UTC"
 		}
+	case matchConflicted(j):
+		inv.State, inv.RunnerText = InvestigationFailed, "Not woken"
+		inv.SourceText = capitalized(matchConflictText)
 	case j.Status == cases.JobFailed:
 		inv.State, inv.RunnerText = InvestigationFailed, "Could not finish"
 	case j.Status == cases.JobCancelled:
@@ -895,6 +917,8 @@ func investigationHold(rec cases.CaseRecord) InvestigationHold {
 	switch {
 	case !ok:
 		return InvestigationHold{State: "none", Label: "No page is queued"}
+	case watchPageHeld(rec):
+		return InvestigationHold{State: "not_held", Label: "The page waits for a new approval of its recipients", Text: "held"}
 	case checkingJobSource(rec, d):
 		return InvestigationHold{State: "checking", Label: "The detector checks for job history", Text: "in progress"}
 	case d.TriageHold == cases.TriageHeld:
@@ -1002,6 +1026,8 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 		h.Action, h.ActionLabel = string(r.RecommendedAction.Type), label
 	}
 	switch {
+	case v.WatchReport != nil:
+		watchHandoff(h, v, head)
 	case v.SignIn != nil:
 		h.Counts = signInCounts(head, *v.SignIn)
 		h.Sentence, h.Limit = v.SignIn.Finding(), v.SignIn.Limit
@@ -1037,7 +1063,10 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 	}
 	switch cases.Verification(v.Verification) {
 	case cases.Verified:
-		h.Checked, h.CheckedTone = "The detector independently verified the findings.", toneHealthy
+		h.CheckedTone = toneHealthy
+		if h.Checked == "" {
+			h.Checked = "The detector independently verified the findings."
+		}
 	case cases.Rejected:
 		h.Checked, h.CheckedTone = "The detector rejected the model's answer. This report comes from the evidence alone.", toneGap
 	default:
@@ -1100,6 +1129,8 @@ func investigationPage(rec cases.CaseRecord, notifier string) *InvestigationPage
 	switch {
 	case !ok:
 		return &InvestigationPage{State: pageNone, Text: "No page is queued.", Tone: "plain"}
+	case watchPageHeld(rec):
+		return &InvestigationPage{State: pageHeld, Text: "The page waits for a new approval of its recipients.", Tone: "plain"}
 	case d.TriageHold == cases.TriageHeld:
 		return &InvestigationPage{State: pageHeld, Text: "Paging on-call when the hold ends.", Tone: "plain"}
 	case d.TriageHold == cases.TriageDropped && explainedDrop(d):

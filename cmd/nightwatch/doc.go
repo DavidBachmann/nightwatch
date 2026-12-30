@@ -59,7 +59,7 @@
 //
 // The tools:
 //
-//	nightwatch simulate [-scenario NAME|variants|sign-in-variants|all] [-model scripted|off|openrouter|anthropic] [-repeat N] [-json]
+//	nightwatch simulate [-scenario NAME|variants|sign-in-variants|watch-variants|all] [-model scripted|off|openrouter|anthropic] [-repeat N] [-json]
 //	nightwatch doctor -role investigator|notifier|responder|detector|org
 //	nightwatch keys generate [-app NAME]
 //	nightwatch version
@@ -67,7 +67,8 @@
 // The simulate subcommand runs the whole system on one machine, with no Fly
 // account, and prints each case and a scorecard. With -scenario
 // sign-in-variants it compares the sign-in investigation of a model with the
-// rule-based investigator on the same evidence. The doctor subcommand checks
+// rule-based investigator on the same evidence, and with watch-variants the
+// investigation of a match of a watch. The doctor subcommand checks
 // that each role reaches only what it should. The keys subcommand prints fresh
 // secrets in the format of fly secrets import.
 //

@@ -1,6 +1,7 @@
 package cases
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -50,7 +51,8 @@ const (
 type WatchExistsError struct{ ID int64 }
 
 func (e *WatchExistsError) Error() string {
-	return "watch " + WatchID(e.ID) + " already holds this rule"
+	return fmt.Sprintf(`watch %s already holds this rule; to change its question, run nightwatch watch question %s "TEXT"`,
+		WatchID(e.ID), WatchID(e.ID))
 }
 
 // WatchMode is what a watch does when it matches.
@@ -110,7 +112,10 @@ type Watch struct {
 	HeldSince time.Time
 	// LastInScopeAt is the completion time of the latest observation from
 	// the watch's app and environment, of any operation and outcome.
-	LastInScopeAt  time.Time
+	LastInScopeAt time.Time
+	// Words are the operator's words for the watch. They change neither
+	// what it matches nor its approvals.
+	Words          WatchWords
 	DisconnectedBy string
 	DisconnectedAt time.Time
 	// OpenCase is the watch's active case, and Conflicts counts the
@@ -299,18 +304,20 @@ type Approval struct {
 const watchColumns = `id, source, service, environment, operation, credential_ref, mapping_version, mode, start_after,
 	pages_after, created_by, created_at, test_page_id, enabled_test_page_id, enabled_by, enabled_at, last_in_scope_at,
 	disconnected_by, disconnected_at, approved_route, approved_version, approval_refused, files_test_page_id,
-	files_version, files_refused, held_since`
+	files_version, files_refused, held_since, ` + watchWordsColumns
 
 func scanWatch(row scanner) (Watch, error) {
 	var (
 		w                                                        Watch
 		mode, created, enabled, inScope, disconnected, heldSince string
 		testPage, enabledTestPage, filesTestPage                 sql.NullInt64
+		asked                                                    string
 	)
 	if err := row.Scan(&w.ID, &w.Rule.Source, &w.Rule.Service, &w.Rule.Environment, &w.Rule.Operation,
 		&w.Rule.CredentialRef, &w.MappingVersion, &mode, &w.StartAfter, &w.PagesAfter, &w.CreatedBy, &created, &testPage,
 		&enabledTestPage, &w.EnabledBy, &enabled, &inScope, &w.DisconnectedBy, &disconnected, &w.ApprovedRoute,
-		&w.ApprovedVersion, &w.ApprovalRefused, &filesTestPage, &w.FilesVersion, &w.FilesRefused, &heldSince); err != nil {
+		&w.ApprovedVersion, &w.ApprovalRefused, &filesTestPage, &w.FilesVersion, &w.FilesRefused, &heldSince,
+		&w.Words.Name, &w.Words.Question, &w.Words.Route, &w.Words.UpdatedBy, &asked); err != nil {
 		return Watch{}, err
 	}
 	w.Mode = WatchMode(mode)
@@ -324,6 +331,7 @@ func scanWatch(row scanner) (Watch, error) {
 		{inScope, &w.LastInScopeAt},
 		{disconnected, &w.DisconnectedAt},
 		{heldSince, &w.HeldSince},
+		{asked, &w.Words.UpdatedAt},
 	} {
 		if f.from == "" {
 			continue
@@ -648,6 +656,15 @@ func (s *Store) RefuseApproval(ctx context.Context, id int64, route, version, co
 // after the latest stored observation, so observations from before it
 // never match it.
 func (s *Store) AddWatch(ctx context.Context, rule detect.Watch, mappingVersion int, actor string, now time.Time) (Watch, error) {
+	return s.AddWatchWithWords(ctx, rule, mappingVersion, WatchWords{}, actor, now)
+}
+
+// AddWatchWithWords is AddWatch with the operator's words for the watch.
+func (s *Store) AddWatchWithWords(ctx context.Context, rule detect.Watch, mappingVersion int, words WatchWords, actor string,
+	now time.Time) (Watch, error) {
+	if err := words.check(); err != nil {
+		return Watch{}, err
+	}
 	var w Watch
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		var existing int64
@@ -671,6 +688,9 @@ func (s *Store) AddWatch(ctx context.Context, rule detect.Watch, mappingVersion 
 			actor, formatTime(now), formatTime(now)).Scan(&id); err != nil {
 			return fmt.Errorf("insert watch: %w", err)
 		}
+		if err := saveWatchWords(ctx, tx, id, words, actor, now); err != nil {
+			return err
+		}
 		if w, err = watchByID(ctx, tx, id); err != nil {
 			return err
 		}
@@ -693,8 +713,9 @@ func callerText(r detect.Watch) string {
 
 // QueueWatchTestPage queues a test page through the outbox, as
 // QueueTestPage does, and records it as the watch's latest test page.
-// route names the notifier route to test, or "" for the primary route. A
-// test page on ExportRoute can approve the watch's case files.
+// route names the notifier route to test, or "" for the route in the
+// watch's words, and without one for the primary route. A test page on
+// ExportRoute can approve the watch's case files.
 func (s *Store) QueueWatchTestPage(ctx context.Context, id int64, route, actor string, now time.Time) (Watch, Delivery, error) {
 	var (
 		w Watch
@@ -708,6 +729,7 @@ func (s *Store) QueueWatchTestPage(ctx context.Context, id int64, route, actor s
 		if !w.Connected() {
 			return ErrWatchDisconnected
 		}
+		route := cmp.Or(route, w.Words.Route)
 		if d, err = s.queueTestPage(ctx, tx, route, now); err != nil {
 			return err
 		}
@@ -1194,6 +1216,15 @@ type WatchPreview struct {
 	// and ExcludedTotal counts them all.
 	Excluded      []OperationCount
 	ExcludedTotal int
+	// Past are the stored observations that the rule would have matched.
+	Past PastMatches
+}
+
+// PastMatches counts the live observations that a rule matches, and the UTC
+// days that hold one. First and Last are zero without a match.
+type PastMatches struct {
+	Matches, Days int
+	First, Last   time.Time
 }
 
 // PreviewWatch reports what rule meets in the store: an equal watch, the
@@ -1212,6 +1243,23 @@ func (s *Store) PreviewWatch(ctx context.Context, rule detect.Watch) (WatchPrevi
 		rule.Source, rule.Service, rule.Environment, rule.Operation, rule.CredentialRef).Scan(&p.Existing)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return WatchPreview{}, fmt.Errorf("find an equal watch: %w", err)
+	}
+
+	var first, last sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(DISTINCT substr(completed_at, 1, 10)), MIN(completed_at), MAX(completed_at)
+		FROM observations WHERE source = ? AND service = ? AND environment = ? AND operation = ? AND (? = '' OR credential_ref = ?)
+			AND outcome = 'success' AND conflict = 0 AND history_id IS NULL AND unapproved = 0`,
+		rule.Source, rule.Service, rule.Environment, rule.Operation, rule.CredentialRef, rule.CredentialRef).
+		Scan(&p.Past.Matches, &p.Past.Days, &first, &last); err != nil {
+		return WatchPreview{}, fmt.Errorf("count the past matches: %w", err)
+	}
+	if first.Valid {
+		if p.Past.First, err = parseTime(first.String); err == nil {
+			p.Past.Last, err = parseTime(last.String)
+		}
+		if err != nil {
+			return WatchPreview{}, err
+		}
 	}
 
 	// A watch never matches history or an unapproved route, so neither
@@ -1473,7 +1521,9 @@ func activeWatches(ctx context.Context, q querier) ([]Watch, error) {
 
 // recordWatchMatches opens the watch's case or updates the active one with
 // the matched observations, and queues the case's page when the watch is
-// enabled and the case has none under the watch's current approval yet.
+// enabled and the case has none under the watch's current approval yet. A
+// new case of a watch with a question also gets an investigation, and the
+// page never waits for it.
 func (s *Store) recordWatchMatches(ctx context.Context, tx *sql.Tx, w Watch, matched []StoredObservation, now time.Time) (WatchResult, error) {
 	res := WatchResult{Watch: w}
 	first, last := matched[0].Time, matched[0].Time
@@ -1520,6 +1570,9 @@ func (s *Store) recordWatchMatches(ctx context.Context, tx *sql.Tx, w Watch, mat
 		}
 		if err := appendAudit(ctx, tx, now, AuditIncidentOpened, CaseID(id),
 			fmt.Sprintf("%s %s, watch %s", severity, detect.WatchMatch, w.WatchID())); err != nil {
+			return WatchResult{}, err
+		}
+		if err := s.queueWatchInvestigation(ctx, tx, w, id, first, now); err != nil {
 			return WatchResult{}, err
 		}
 		inc.ID, res.Opened = id, true

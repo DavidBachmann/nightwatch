@@ -178,7 +178,12 @@ func CheckSignInAnswer(caseID string, sig client.Signal, evidenceID string, succ
 		OperationNames: map[string]string{}, Unknowns: signInUnknowns(facts, ev, scope)}
 	if r != nil {
 		built := *r
-		if r.Judgment != nil {
+		switch {
+		case r.Source == report.SourceDeterministic:
+			// Nobody can sign free text as rule-based: the detector writes
+			// that report itself.
+			built = out.Shown
+		case r.Judgment != nil:
 			built = report.BuildSignIn(*r.Judgment, facts, r.Source)
 		}
 		switch problems := report.ValidateSignIn(built, facts); {

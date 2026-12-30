@@ -234,6 +234,7 @@ func newHarness(t *testing.T, respond func(int, http.ResponseWriter, *http.Reque
 		CaseLinkBase:   cfg.Notifier.CaseLinkBase,
 		TriageDeadline: time.Duration(cfg.Notifier.TriageDeadline),
 		RulesOnly:      cfg.Notifier.TriageMode == config.TriageModeRulesOnly,
+		Lateness:       time.Duration(cfg.Lateness),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -133,6 +133,7 @@ func (s *service) handler() http.Handler {
 	mux.HandleFunc("POST /v1/gateway/records", s.requireToken(callerGateway, s.handleGatewayRecords))
 	mux.HandleFunc("POST /v1/changes", s.requireToken(callerChanges, s.handleChangeRecord))
 	mux.HandleFunc("POST /v1/cases/{case_id}/signals", s.requireToken(callerDetector, s.handleSignal))
+	mux.HandleFunc("PUT /v1/cases/{case_id}/request-set", s.requireToken(callerDetector, s.handleRequestSet))
 	mux.HandleFunc("POST /v1/cases/{case_id}/request-check", s.requireToken(callerDetector, s.handleRequestCheck))
 	mux.HandleFunc("POST /v1/cases/{case_id}/link-check", s.requireToken(callerDetector, s.handleLinkCheck))
 	mux.HandleFunc("POST /v1/advisories", s.requireToken(callerDetector, s.handleAdvisory))

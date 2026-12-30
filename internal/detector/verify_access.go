@@ -121,6 +121,12 @@ func (w *Detector) checkAccessResult(ctx context.Context, caseID string, sig cli
 	if res.AccessReport == nil {
 		return c, nil
 	}
+	if res.AccessReport.Source == report.SourceDeterministic {
+		// Nobody can sign free text as rule-based: the detector's own report
+		// stays.
+		c.Verification, c.Problems = cases.Verified, nil
+		return c, nil
+	}
 	if problems := report.ValidateAccess(*res.AccessReport, facts); problems != nil {
 		c.Problems = problemFields(problems)
 		return c, nil

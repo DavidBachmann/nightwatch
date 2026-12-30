@@ -39,6 +39,14 @@
 //     successful_sign_ins, the detector's count from the logs, which the facts
 //     compare with the sessions that arrived. The detector sends it for a case
 //     of baseline_sign_in_failures.
+//   - watch.v1 (the Expert) answers an operator's question about a match of
+//     a watch, within six model calls and ten tool calls. The model chooses
+//     every query over the case's request copy with compare_periods and
+//     summarize_requests, and compare_periods must answer once before the
+//     report. The report must pass report.ValidateWatch, with one repair
+//     round. The question goes to the model provider in its own field of
+//     the first message, and never into the system prompt. The message says
+//     whether a caller is watched, as C1, and never names the caller.
 //
 // Facts come from report.BuildFacts, the same function the detector uses. A
 // result for a window other than the signal window stays citable, but it is
@@ -54,7 +62,9 @@
 // report.DeterministicAccess. For sign-in.v1 it follows the listed sessions
 // with a new operation first, then those whose accounts have the fewest
 // earlier sessions, with the session calls that the job has left, and
-// builds the report from report.RuleSignInJudgment. When the
+// builds the report from report.RuleSignInJudgment. For watch.v1 it asks the
+// fixed questions of report.WatchRuleQueries and returns
+// report.DeterministicWatch. When the
 // model connector is not connected,
 // every job runs that way.
 //

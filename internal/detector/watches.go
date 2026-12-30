@@ -15,6 +15,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/notify"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 var watchIDPath = regexp.MustCompile(`^W-([1-9][0-9]{0,17})$`)
@@ -48,6 +49,15 @@ func watchStatus(w cases.Watch) string {
 // WatchView is one watch as operators see it.
 type WatchView struct {
 	WatchID string `json:"watch_id"`
+	// Name is the operator's name for the watch, or "". Question is what
+	// the investigator answers when the watch opens a case, or "" for a
+	// watch without an investigation, and QuestionBy who last set the
+	// watch's words. Notify is the notifier route of a test page when the
+	// operator names none, or "" for the primary route.
+	Name       string `json:"name,omitempty"`
+	Question   string `json:"question,omitempty"`
+	QuestionBy string `json:"question_by,omitempty"`
+	Notify     string `json:"notify,omitempty"`
 	// Status is observe_only, enabled, paused or disconnected.
 	Status         string     `json:"status"`
 	Source         string     `json:"source"`
@@ -263,6 +273,9 @@ func optionalTime(t time.Time) *time.Time {
 func watchView(w cases.Watch) WatchView {
 	v := WatchView{
 		WatchID:          w.WatchID(),
+		Name:             w.Words.Name,
+		Question:         w.Words.Question,
+		Notify:           w.Words.Route,
 		Status:           watchStatus(w),
 		Source:           w.Rule.Source,
 		Service:          w.Rule.Service,
@@ -287,6 +300,9 @@ func watchView(w cases.Watch) WatchView {
 		RecipientVersion: w.ApprovedVersion,
 		CaseFileVersion:  w.FilesVersion,
 		DeliveryWarning:  deliveryWarning(w, w.DeliveryWarning(), heldCounts{w.HeldPages, w.HeldCaseFiles, w.HeldNotices}),
+	}
+	if v.Question != "" {
+		v.QuestionBy = w.Words.UpdatedBy
 	}
 	if c := w.OpenCase; c != nil {
 		ref := watchCaseRef(*c)
@@ -375,6 +391,16 @@ type AddWatchRequest struct {
 	RouteOnly      bool   `json:"route_only"`
 	Outcome        string `json:"outcome"`
 	MappingVersion int    `json:"mapping_version"`
+	// Name, Question and Notify are the operator's words for the watch, and
+	// each may be empty. Question goes to the model provider when the watch
+	// opens a case. Notify names the notifier route of a test page.
+	Name     string `json:"name,omitempty"`
+	Question string `json:"question,omitempty"`
+	Notify   string `json:"notify,omitempty"`
+}
+
+func (req AddWatchRequest) words() cases.WatchWords {
+	return cases.WatchWords{Name: req.Name, Question: req.Question, Route: req.Notify}
 }
 
 // problem returns why the rule is invalid, or "". A live watch names its
@@ -397,6 +423,16 @@ func (req AddWatchRequest) problem() string {
 		return "outcome must be \"success\""
 	case req.MappingVersion < 1:
 		return "mapping_version must be 1 or more"
+	case req.Notify != "" && !notify.ValidRoute(req.Notify):
+		return "notify must be empty for the primary route, resend, slack or the name of a channel"
+	}
+	if err := cases.CheckWatchName(req.Name); err != nil {
+		return err.Error()
+	}
+	if req.Question != "" {
+		if err := requestset.CheckQuestion(req.Question); err != nil {
+			return err.Error()
+		}
 	}
 	return ""
 }
@@ -438,6 +474,22 @@ type WatchPreviewResponse struct {
 	// at most 20. ExcludedTotal counts them all.
 	Excluded      []OperationView `json:"excluded_operations"`
 	ExcludedTotal int             `json:"excluded_total"`
+	// Past are the stored observations that the rule would have matched.
+	Past PastMatchesView `json:"past_matches"`
+	// DailyLimit is how many investigations one watch may start in one UTC
+	// day, or 0 when the detector runs in rules-only mode and starts none.
+	DailyLimit int `json:"daily_investigations"`
+	// DailyLimitAll is the same limit for all watches together.
+	DailyLimitAll int `json:"daily_investigations_all"`
+}
+
+// PastMatchesView counts the matches of a rule before the watch exists,
+// and the UTC days that hold one. Both times are null without a match.
+type PastMatchesView struct {
+	Matches int        `json:"matches"`
+	Days    int        `json:"days"`
+	FirstAt *time.Time `json:"first_at"`
+	LastAt  *time.Time `json:"last_at"`
 }
 
 // ScopeView is one app and environment with its stored observations.
@@ -466,7 +518,11 @@ func (w *Detector) handlePreviewWatch(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := WatchPreviewResponse{Scopes: []ScopeView{}, InScope: p.InScope, WatchedSeen: p.WatchedSeen,
-		Excluded: []OperationView{}, ExcludedTotal: p.ExcludedTotal}
+		Excluded: []OperationView{}, ExcludedTotal: p.ExcludedTotal,
+		Past: PastMatchesView{Matches: p.Past.Matches, Days: p.Past.Days, FirstAt: optionalTime(p.Past.First), LastAt: optionalTime(p.Past.Last)}}
+	if !w.rulesOnly {
+		out.DailyLimit, out.DailyLimitAll = cases.MaxWatchInvestigations, cases.MaxDailyInvestigations
+	}
 	if p.Existing != 0 {
 		out.Existing = cases.WatchID(p.Existing)
 	}
@@ -485,7 +541,7 @@ func (w *Detector) handleAddWatch(rw http.ResponseWriter, r *http.Request) {
 		return
 	}
 	actor := req.Actor
-	wa, err := w.store.AddWatch(r.Context(), rule, req.MappingVersion, actor, w.clock.Now())
+	wa, err := w.store.AddWatchWithWords(r.Context(), rule, req.MappingVersion, req.words(), actor, w.clock.Now())
 	if !w.watchError(rw, 0, err) {
 		return
 	}
@@ -519,6 +575,7 @@ func (w *Detector) checkWatchRoute(rw http.ResponseWriter, rule detect.Watch) bo
 // true sends what the new approval covers of the held pages, case files and
 // evidence notices on under it, and false keeps them private. Pages,
 // CaseFiles and Notices are for a release and name the kinds that it sends.
+// Question is for a change of the watch's question, and "" removes it.
 type watchActionRequest struct {
 	Actor     string `json:"actor"`
 	Mode      string `json:"mode"`
@@ -527,6 +584,7 @@ type watchActionRequest struct {
 	Pages     bool   `json:"pages"`
 	CaseFiles bool   `json:"case_files"`
 	Notices   bool   `json:"notices"`
+	Question  string `json:"question,omitempty"`
 }
 
 // readWatchAction reads the watch ID from the path and the optional body.
@@ -571,6 +629,26 @@ func (w *Detector) handleWatchTestPage(rw http.ResponseWriter, r *http.Request) 
 	}
 	w.log.Info("watch test page queued", "watch_id", wa.WatchID(), "delivery_id", d.ID, "status", d.Status)
 	writeJSON(rw, http.StatusAccepted, WatchTestPageResponse{WatchID: wa.WatchID(), TestPageResponse: testPageResponse(d)})
+}
+
+// handleWatchQuestion sets, replaces or removes the question of a watch.
+func (w *Detector) handleWatchQuestion(rw http.ResponseWriter, r *http.Request) {
+	id, req, ok := readWatchAction(rw, r)
+	if !ok {
+		return
+	}
+	if req.Question != "" {
+		if err := requestset.CheckQuestion(req.Question); err != nil {
+			writeError(rw, http.StatusUnprocessableEntity, err.Error())
+			return
+		}
+	}
+	wa, err := w.store.SetWatchQuestion(r.Context(), id, req.Question, req.Actor, w.clock.Now())
+	if !w.watchError(rw, id, err) {
+		return
+	}
+	w.log.Info("watch question set", "watch_id", wa.WatchID(), "asks", wa.Words.Question != "", "actor", req.Actor)
+	writeJSON(rw, http.StatusOK, watchView(wa))
 }
 
 // WatchReceipt answers a mode change or a disconnect: the watch after the

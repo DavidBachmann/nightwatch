@@ -33,6 +33,7 @@ CI runs `go mod tidy -diff` and then `make check`. To see the whole system work 
 | `internal/evidence` | The private evidence service, its tools and its strict and operator projections |
 | `internal/investigator` | The investigator on a Sprite: recipes, the bounded tool loop and the fallback |
 | `internal/report` | Facts, report validation, confidence and the rule-based report |
+| `internal/requestset` | The bounded copy of requests of a watch investigation, and the answers that the evidence service and the detector both compute from it |
 | `internal/model` | The model interface and the OpenRouter and Anthropic adapters |
 | `internal/notifier` | The notifier on a Sprite: fixed templates and connector delivery |
 | `internal/notify` | The detector's client for the notifier |

@@ -22,7 +22,7 @@ import (
 // A model's choice appears only as the fixed label of its enum. The one
 // exception is the pattern follow-up: its counts come from the evidence
 // service, as on the case page, so it shows only while that service
-// answers.
+// answers. A watch case also shows the question that an operator wrote.
 //
 // A chat adapter posts a decision to the channel. Progress messages and
 // the follow-up stay in the thread.
@@ -188,7 +188,11 @@ func buildThread(rec cases.CaseRecord, refused cases.Refusals, opts threadOption
 	if opts.progress {
 		if len(rec.Jobs) > 0 {
 			j := rec.Jobs[0]
-			add("investigating", ThreadProgress, j.CreatedAt, investigatingText(opts.keyName, j.Signal, counted), nil)
+			text := investigatingText(opts.keyName, j.Signal, counted)
+			if rec.Watch != nil {
+				text = fmt.Sprintf("I'm investigating a match of watch %s. %s: %s", rec.Watch.WatchID(), watchAsked, askedQuestion(rec))
+			}
+			add("investigating", ThreadProgress, j.CreatedAt, text, nil)
 		}
 		if check != nil && !joined {
 			add("receipts", ThreadProgress, check.CheckedAt, checkText, nil)
@@ -213,6 +217,9 @@ func buildThread(rec cases.CaseRecord, refused cases.Refusals, opts threadOption
 		if at, finding, ok := signInFinding(rec, decidedAt); ok {
 			add("finding", ThreadFollowUp, at, finding, nil)
 		}
+		if at, finding, ok := watchFinding(rec); ok {
+			add("finding", ThreadFollowUp, laterTime(at, decidedAt), finding, nil)
+		}
 		if at, ok := patternCheckedAt(rec, opts.pattern); ok && !at.Before(decidedAt) {
 			add("pattern", ThreadFollowUp, at, patternThreadText(*opts.pattern), nil)
 		}
@@ -223,6 +230,10 @@ func buildThread(rec cases.CaseRecord, refused cases.Refusals, opts threadOption
 			add("refused", ThreadFollowUp, refused.First, refusedThreadText(refused), nil)
 		}
 	}
+	if at, finding, ok := watchFinding(rec); ok && !decided && opts.progress {
+		// A case that paged nobody has no decision to follow.
+		add("finding", ThreadProgress, at, finding, nil)
+	}
 	slices.SortStableFunc(t.Messages, func(a, b ThreadMessage) int {
 		if c := a.At.Compare(b.At); c != 0 {
 			return c
@@ -230,6 +241,13 @@ func buildThread(rec cases.CaseRecord, refused cases.Refusals, opts threadOption
 		return slices.Index(threadSlots, slotOf(a.ID)) - slices.Index(threadSlots, slotOf(b.ID))
 	})
 	return t
+}
+
+func laterTime(a, b time.Time) time.Time {
+	if b.After(a) {
+		return b
+	}
+	return a
 }
 
 func slotOf(id string) string {

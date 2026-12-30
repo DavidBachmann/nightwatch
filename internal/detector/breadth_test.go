@@ -146,10 +146,10 @@ func TestBaselineBreadthPagesWhenTriageCannotFinish(t *testing.T) {
 	b.investigator.setRespond(func(_ int, _ investigator.Job, w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 	})
-	for attempt := 1; attempt <= maxJobAttempts; attempt++ {
+	for attempt := 1; attempt <= MaxJobAttempts; attempt++ {
 		b.dispatch()
 		b.w.deliverDue(ctx)
-		if attempt < maxJobAttempts && len(b.pages()) != 0 {
+		if attempt < MaxJobAttempts && len(b.pages()) != 0 {
 			t.Fatalf("pages after attempt %d = %v, want none before the triage ends", attempt, b.pages())
 		}
 		b.clock.Advance(2 * jobRetryBase)

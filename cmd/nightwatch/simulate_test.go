@@ -22,6 +22,7 @@ func TestSimulateFlagErrors(t *testing.T) {
 		{"negative triage deadline", []string{"-triage-deadline", "-1s"}, "-triage-deadline must not be negative"},
 		{"unknown activity prompt", []string{"-activity-prompt", "expert.v4"}, `unknown activity prompt "expert.v4"`},
 		{"sign-in without a model", []string{"-scenario", "sign-in-variants", "-model", "off"}, "runs the rule-based investigator beside a model"},
+		{"watch without a model", []string{"-scenario", "watch-variants", "-model", "off"}, "watch-variants runs the rule-based investigator beside a model"},
 		{"stray argument", []string{"attack"}, `unexpected argument "attack"`},
 	} {
 		var stdout, stderr bytes.Buffer
@@ -170,5 +171,25 @@ func TestSimulateSignInJSON(t *testing.T) {
 		if !strings.Contains(stderr.String(), want) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr.String())
 		}
+	}
+}
+
+// The watch experiment tells the operator what a real provider gets, and
+// asks before it spends.
+func TestSimulateWatchSpendNotice(t *testing.T) {
+	prices := filepath.Join(t.TempDir(), "investigator.json")
+	if err := os.WriteFile(prices, []byte(`{"model": {"provider": "anthropic", "expert_model": "x-expert", "guard_model": "x-guard",
+		"prices": {"x-expert": {"input_per_mtok": 1, "output_per_mtok": 2}, "x-guard": {"input_per_mtok": 0.1, "output_per_mtok": 0.2}}},
+		"cost_cap_usd": 0.25}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	err := simulateCommand(context.Background(), []string{"-scenario", "watch-variants", "-model", "anthropic", "-investigator-config", prices, "-repeat", "2"},
+		strings.NewReader("no\n"), &stdout, &stderr, func(string) string { return "test-key" })
+	if err == nil || !strings.Contains(err.Error(), "the answer was not yes") {
+		t.Errorf("err = %v", err)
+	}
+	if !strings.Contains(stderr.String(), "synthetic questions") || !strings.Contains(stderr.String(), "for each of 16 jobs") {
+		t.Errorf("notice = %q", stderr.String())
 	}
 }

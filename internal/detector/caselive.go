@@ -139,10 +139,10 @@ func (c *caseEvidenceCache) entry(id int64, now time.Time) *cachedEvidence {
 }
 
 // readsEvidence reports whether a case's evidence is in the evidence
-// service. A watch case keeps its facts in the store, and so does a
-// baseline case without a job.
+// service. A watch case and a baseline case without a job keep their facts
+// in the store.
 func readsEvidence(rec cases.CaseRecord) bool {
-	return rec.Watch == nil && !(rec.Incident.Baseline() && len(rec.Jobs) == 0)
+	return len(rec.Jobs) > 0 || rec.Watch == nil && !rec.Incident.Baseline()
 }
 
 func jobRuns(rec cases.CaseRecord) bool {

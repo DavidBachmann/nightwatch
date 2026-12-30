@@ -89,12 +89,16 @@ type caseScope struct {
 	Environment    string
 	IntegrationRef string
 	CredentialRef  string
+	// Watch reports a case that a watch opened. It may name no credential.
+	Watch bool
 }
 
 func (s *service) loadCase(ctx context.Context, caseID string) (caseScope, bool, error) {
 	cs := caseScope{CaseID: caseID}
-	err := s.store.read.QueryRowContext(ctx, `SELECT service, environment, integration_ref, credential_ref FROM cases WHERE case_id = ?`, caseID).
-		Scan(&cs.Service, &cs.Environment, &cs.IntegrationRef, &cs.CredentialRef)
+	err := s.store.read.QueryRowContext(ctx, `SELECT service, environment, integration_ref, credential_ref,
+		EXISTS (SELECT 1 FROM signals s WHERE s.case_id = c.case_id AND json_extract(s.payload, '$.code') = ?)
+		FROM cases c WHERE case_id = ?`, signalWatchMatch, caseID).
+		Scan(&cs.Service, &cs.Environment, &cs.IntegrationRef, &cs.CredentialRef, &cs.Watch)
 	if errors.Is(err, sql.ErrNoRows) {
 		return caseScope{}, false, nil
 	}

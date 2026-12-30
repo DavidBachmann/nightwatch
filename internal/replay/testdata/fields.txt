@@ -163,6 +163,7 @@ detector.CaseView.Triage	public
 detector.CaseView.Unknowns	private	model text and the detector's unknowns
 detector.CaseView.Verification	public	verified
 detector.CaseView.Watch	private	watch case: service, environment, operation and credential from the config
+detector.CaseView.WatchReport	private	the report on a watch match; the replay shows no watch case
 detector.ContainmentEffect.At	public	
 detector.ContainmentEffect.OthersOK	public	
 detector.ContainmentEffect.Refused	public
@@ -320,6 +321,7 @@ detector.InvestigationHandoff.Limit	private	text; the replay shows the fixed sta
 detector.InvestigationHandoff.Pattern	private	text of the response pattern; the public pattern has its own
 detector.InvestigationHandoff.Sentence	private	text; the replay writes its own from the checked fields
 detector.InvestigationHandoff.State	public	paged
+detector.InvestigationHandoff.Summary	private	model text: the summary of a watch report
 detector.InvestigationHandoff.Title	public	Investigator assessment
 detector.InvestigationHandoff.Tone	public	unexplained
 detector.InvestigationHandoff.Unknown	private	model text: the first unknown of the report
@@ -613,12 +615,31 @@ detector.WatchCaseView.FirstMatchAt	private	inside CaseView.Watch, which stays p
 detector.WatchCaseView.LastMatchAt	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.LaterConflicted	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.Matches	private	inside CaseView.Watch, which stays private
+detector.WatchCaseView.Name	private	inside CaseView.Watch, which stays private
+detector.WatchCaseView.NoInvestigation	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.Operation	private	inside CaseView.Watch, which stays private
+detector.WatchCaseView.Question	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.RouteOnly	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.Service	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.Source	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.Status	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.WatchID	private	inside CaseView.Watch, which stays private
+detector.WatchCheck.Answers	private	inside CaseView.WatchReport, which stays private
+detector.WatchCheck.Copied	private	inside CaseView.WatchReport, which stays private
+detector.WatchCheck.Counted	private	inside CaseView.WatchReport, which stays private
+detector.WatchCheck.Different	private	inside CaseView.WatchReport, which stays private
+detector.WatchCheck.TextRefused	private	inside CaseView.WatchReport, which stays private
+detector.WatchQuery.EvidenceID	private	inside CaseView.WatchReport, which stays private
+detector.WatchQuery.Finding	private	inside CaseView.WatchReport, which stays private
+detector.WatchQuery.Question	private	inside CaseView.WatchReport, which stays private
+detector.WatchQuery.Rows	private	inside CaseView.WatchReport, which stays private
+detector.WatchRow.Key	private	inside CaseView.WatchReport, which stays private
+detector.WatchRow.Value	private	inside CaseView.WatchReport, which stays private
+detector.WatchReportView.AssessmentText	private	inside CaseView.WatchReport, which stays private
+detector.WatchReportView.Check	private	inside CaseView.WatchReport, which stays private
+detector.WatchReportView.CheckText	private	inside CaseView.WatchReport, which stays private
+detector.WatchReportView.NextStep	private	inside CaseView.WatchReport, which stays private
+detector.WatchReportView.Queries	private	inside CaseView.WatchReport, which stays private
 detector.caseCheck.Notes	private	notes in text, with the fields of a failed check as data
 detector.caseCheck.RuleNote	private	text
 detector.caseCheck.Rules	private	texts of the fixed rule's comparison; the public case view has the checks as numbers

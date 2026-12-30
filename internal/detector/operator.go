@@ -49,6 +49,7 @@ var (
 //	POST /v1/watches
 //	POST /v1/watches/preview
 //	POST /v1/watches/{id}/test-page
+//	POST /v1/watches/{id}/question
 //	POST /v1/watches/{id}/mode
 //	POST /v1/watches/{id}/disconnection
 //	GET  /v1/coverage
@@ -96,6 +97,7 @@ func (w *Detector) OperatorHandler() http.Handler {
 	}))
 	mux.HandleFunc("/v1/watches/preview", w.requireBearer(http.MethodPost, w.handlePreviewWatch))
 	mux.HandleFunc("/v1/watches/{id}/test-page", w.requireBearer(http.MethodPost, w.handleWatchTestPage))
+	mux.HandleFunc("/v1/watches/{id}/question", w.requireBearer(http.MethodPost, w.handleWatchQuestion))
 	mux.HandleFunc("/v1/watches/{id}/mode", w.requireBearer(http.MethodPost, w.handleWatchMode))
 	mux.HandleFunc("/v1/watches/{id}/case-files", w.requireBearer(http.MethodPost, w.handleWatchCaseFiles))
 	mux.HandleFunc("/v1/watches/{id}/release", w.requireBearer(http.MethodPost, w.handleWatchRelease))

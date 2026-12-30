@@ -123,6 +123,10 @@ func lookupEvidenceTool(name string) (evidenceTool, bool) {
 }`,
 			parseArgs: parseSessionRefArgs,
 		}, true
+	case toolSummarizeRequests:
+		return evidenceTool{description: summarizeRequestsDescription, schema: summarizeRequestsSchema, parseArgs: parseSummarizeArgs}, true
+	case toolComparePeriods:
+		return evidenceTool{description: comparePeriodsDescription, schema: comparePeriodsSchema, parseArgs: parseCompareArgs}, true
 	}
 	return evidenceTool{}, false
 }
@@ -326,6 +330,8 @@ type envelopeView struct {
 	Data       any      `json:"data"`
 	Gaps       []string `json:"gaps"`
 	ErrorCode  string   `json:"error_code"`
+	// Message is fixed text that says how to repair a refused call.
+	Message string `json:"message,omitempty"`
 }
 
 // toolResultFor re-filters an envelope through the tool's allowlist and
@@ -352,6 +358,9 @@ func toolResultFor(callID, tool string, env client.Envelope) model.ToolResult {
 		if d, ok := dataView(tool, env.Data); ok {
 			v.Data = d
 		}
+	}
+	if v.Status == envInvalid {
+		v.Message = requestToolHelp(tool, v.ErrorCode)
 	}
 	content, err := json.Marshal(v)
 	if err != nil {
@@ -522,6 +531,10 @@ func dataView(tool string, data json.RawMessage) (any, bool) {
 		}
 		v.Operations, v.EarlierOperations = ops, earlier
 		return v, true
+	case toolSummarizeRequests:
+		return summaryView(data)
+	case toolComparePeriods:
+		return comparisonView(data)
 	}
 	return nil, false
 }

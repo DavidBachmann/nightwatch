@@ -230,7 +230,11 @@ func (c *checker) add(field, format string, args ...any) {
 
 // prose checks a required free-text field: its length, its characters and
 // the proof words.
-func (c *checker) prose(field, s string, limit int) {
+func (c *checker) prose(field, s string, limit int) { c.proseNaming(field, s, s, limit) }
+
+// proseNaming is prose for a text that may name a route, whose own words
+// claim nothing: claims is the text without its route names.
+func (c *checker) proseNaming(field, s, claims string, limit int) {
 	switch {
 	case blank(s):
 		c.add(field, "is empty")
@@ -245,7 +249,7 @@ func (c *checker) prose(field, s string, limit int) {
 	if hasControl(s) {
 		c.add(field, "contains a control, format or line separator character")
 	}
-	if w := proofWord(s); w != "" {
+	if w := proofWord(claims); w != "" {
 		c.add(field, "must not say %q; the evidence cannot prove misuse (\"not %s\" is fine)", w, w)
 	}
 	if hasLink(s) {

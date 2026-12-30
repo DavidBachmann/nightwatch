@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
@@ -15,6 +16,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/ingest"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/notify"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // Work bounds per loop tick.
@@ -28,6 +30,10 @@ const (
 	// maxRunningJobs bounds the jobs that wait on the investigator at once,
 	// so one slow job never holds up the jobs of other cases.
 	maxRunningJobs = 4
+	// maxWatchJobs is how many of them may investigate a watch. No page
+	// waits for such a job, and the held page of another case needs a slot
+	// for its receipt check.
+	maxWatchJobs = 2
 )
 
 // Clock tells the detector the time.
@@ -46,7 +52,9 @@ type Store interface {
 
 	// Watches.
 	EvaluateWatches(ctx context.Context, now time.Time, limit int) (cases.WatchEvaluation, error)
-	AddWatch(ctx context.Context, rule detect.Watch, mappingVersion int, actor string, now time.Time) (cases.Watch, error)
+	AddWatchWithWords(ctx context.Context, rule detect.Watch, mappingVersion int, words cases.WatchWords, actor string, now time.Time) (cases.Watch, error)
+	SetWatchQuestion(ctx context.Context, id int64, question, actor string, now time.Time) (cases.Watch, error)
+	Watch(ctx context.Context, id int64) (cases.Watch, error)
 	Watches(ctx context.Context) ([]cases.Watch, error)
 	PreviewWatch(ctx context.Context, rule detect.Watch) (cases.WatchPreview, error)
 	WatchProgress(ctx context.Context) (cases.WatchProgress, error)
@@ -75,11 +83,13 @@ type Store interface {
 
 	// Dispatch.
 	ClaimJob(ctx context.Context, now time.Time, lease time.Duration) (cases.JobClaim, bool, error)
+	ClaimOtherJob(ctx context.Context, now time.Time, lease time.Duration) (cases.JobClaim, bool, error)
 	RecordJobResult(ctx context.Context, c cases.JobClaim, o cases.JobOutcome, now time.Time) error
 	RecordInvestigation(ctx context.Context, c cases.JobClaim, o cases.JobOutcome, now time.Time) error
 	HandJobToRule(ctx context.Context, c cases.JobClaim, reason string, counted bool, now time.Time) error
 	ScheduleJobRetry(ctx context.Context, c cases.JobClaim, reason string, nextTry, now time.Time) error
 	FailJob(ctx context.Context, c cases.JobClaim, reason, symptom string, now time.Time) error
+	EndJob(ctx context.Context, c cases.JobClaim, reason, symptom string, now time.Time) error
 	MarkJobSent(ctx context.Context, c cases.JobClaim, now time.Time) error
 	DeferJob(ctx context.Context, c cases.JobClaim, reason string, dueAt, now time.Time) error
 	ReleaseJob(ctx context.Context, c cases.JobClaim, reason string, dueAt, now time.Time) error
@@ -88,6 +98,10 @@ type Store interface {
 	CaseRequests(ctx context.Context, incidentID int64) (cases.CaseMembership, error)
 	CaseSubject(ctx context.Context, incidentID int64) (cases.CaseSubject, bool, error)
 	FreezeJobRecipe(ctx context.Context, c cases.JobClaim, recipe string, subject cases.CaseSubject, now time.Time) error
+	MatchFeed(ctx context.Context, incidentID int64) (string, error)
+	RequestCopy(ctx context.Context, sc cases.RequestScope, periods []requestset.Period) (set requestset.Set, matches int, err error)
+	FreezeRequestSet(ctx context.Context, c cases.JobClaim, set requestset.Set, matches int, now time.Time) error
+	FrozenRequestSet(ctx context.Context, jobID int64) (requestset.Set, bool, error)
 	FinishRuleJob(ctx context.Context, c cases.JobClaim, d cases.PageDecision, check *cases.SchedulerCheck, state cases.State, now time.Time) error
 	RecheckRuleJob(ctx context.Context, c cases.JobClaim, w cases.RuleWait, now time.Time) error
 	SettleAtDetection(ctx context.Context, c cases.JobClaim, d cases.PageDecision, check cases.SchedulerCheck, now time.Time) (bool, bool, error)
@@ -169,6 +183,7 @@ type Investigator interface {
 // own token.
 type Evidence interface {
 	Signal(ctx context.Context, caseID string, s client.Signal) (string, error)
+	RequestSet(ctx context.Context, caseID string, set requestset.Set) error
 	Evidence(ctx context.Context, caseID string) ([]client.OperatorEvidence, error)
 	CheckRequests(ctx context.Context, caseID string, rc client.RequestCheck) (client.RequestCheckResult, error)
 	CheckLink(ctx context.Context, caseID string, lc client.LinkCheck) (client.LinkCheckResult, error)
@@ -263,10 +278,12 @@ type Detector struct {
 	// process has logged. Only the evaluation loop touches it.
 	uncoveredLogged map[detect.CredentialKey]bool
 
-	// jobSlots holds one token per running job. running tracks those jobs,
-	// so Run can wait for them to record their outcome.
-	jobSlots chan struct{}
-	running  sync.WaitGroup
+	// jobSlots holds one token per running job, and watchJobs counts the
+	// watch jobs among them. running tracks those jobs, so Run can wait for
+	// them to record their outcome.
+	jobSlots  chan struct{}
+	watchJobs atomic.Int32
+	running   sync.WaitGroup
 }
 
 // New returns a detector for a validated config.
@@ -414,8 +431,9 @@ func (w *Detector) evaluateWindows(ctx context.Context) {
 }
 
 // evaluateWatches applies the watches to new observations in ID order,
-// until it catches up or reaches the bound of one tick. A watch case needs
-// no model and no job: its page goes out from the outbox alone.
+// until it catches up or reaches the bound of one tick. The page of a
+// watch case goes out from the outbox alone, and never waits for the
+// investigation that a watch with a question starts.
 func (w *Detector) evaluateWatches(ctx context.Context) {
 	for range maxWatchBatches {
 		if ctx.Err() != nil {

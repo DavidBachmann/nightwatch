@@ -125,6 +125,12 @@ func newWatchAPI(t *testing.T) *watchAPI {
 				json.NewEncoder(w).Encode(detector.WatchReceipt{Watch: paused, PreviousMode: "enabled", Changed: true,
 					By: "sara", At: at("10:00:00"), Cases: cases, PendingPages: 1, LateMatches: 1})
 			}
+		case "POST /v1/watches/W-1/question":
+			var req struct{ Question string }
+			json.Unmarshal(b, &req)
+			v := exportWatchView("enabled")
+			v.Question = req.Question
+			json.NewEncoder(w).Encode(v)
 		case "POST /v1/watches/W-1/disconnection":
 			gone := exportWatchView("disconnected")
 			json.NewEncoder(w).Encode(detector.WatchReceipt{Watch: gone, PreviousMode: "observe_only", Changed: true,
@@ -598,5 +604,54 @@ func TestFailedTestPageSaysWhy(t *testing.T) {
 	c := &setup.TestPageClient{HTTP: noRedirectClient(), Base: srv.URL, Token: "t"}
 	if _, err := c.Wait(context.Background(), 12, time.Second); err == nil || !strings.Contains(err.Error(), "failed after 1 attempt: the notifier config has no route pager") {
 		t.Errorf("Wait() = %v", err)
+	}
+}
+
+// The question may stand before or after the flags. -remove takes no text.
+func TestWatchQuestion(t *testing.T) {
+	api := newWatchAPI(t)
+	const path = "/v1/watches/W-1/question"
+	out, err := runWatchCLI(t, "question", "W-1", "Why now?", "-by", "sara")
+	if err != nil || !strings.Contains(out, "W-1 asks: Why now?") || !strings.Contains(out, "goes to the model provider") {
+		t.Errorf("question = %q, %v", out, err)
+	}
+	if out, err = runWatchCLI(t, "question", "-remove", "W-1"); err != nil || !strings.Contains(out, "W-1 has no question") {
+		t.Errorf("remove = %q, %v", out, err)
+	}
+	if got := api.body(path); len(got) != 2 || !strings.Contains(got[0], `"actor":"sara"`) || !strings.Contains(got[0], `"question":"Why now?"`) ||
+		strings.Contains(got[1], "question") {
+		t.Errorf("bodies = %q", got)
+	}
+	for _, args := range [][]string{{"question", "W-1"}, {"question", "W-1", "Why?", "-remove"}, {"question", "W-1", "two", "texts"},
+		{"question", "W-1", "a\nb"}, {"question"}} {
+		if _, err := runWatchCLI(t, args...); err == nil {
+			t.Errorf("%q passed", args)
+		}
+	}
+	if n := len(api.body(path)); n != 2 {
+		t.Errorf("a refused command reached the detector: %d requests", n)
+	}
+}
+
+// The preview shows what a question starts, what it may cost and where it
+// goes.
+func TestWatchPreviewShowsTheQuestion(t *testing.T) {
+	first, last := at("03:41:00"), at("03:42:00")
+	p := detector.WatchPreviewResponse{DailyLimit: 10, DailyLimitAll: 20, Past: detector.PastMatchesView{Matches: 4, Days: 2, FirstAt: &first, LastAt: &last}}
+	req := detector.AddWatchRequest{Service: "my-api", Environment: "production", Operation: exportOperation, CredentialRef: "k",
+		Name: "Guest export", Question: "Why now?", Notify: "oncall"}
+	var b bytes.Buffer
+	printWatchPreview(&b, "watch.json", 1, inquiry.Rule{}, req, p)
+	for _, want := range []string{"would have matched 4 requests on 2 days", "Goes to route oncall", "Why now?", "model provider",
+		"At most 10 investigations", "$1.00", "$30.00", "20 for all watches together", "$60.00", "Guest export"} {
+		if !strings.Contains(b.String(), want) {
+			t.Errorf("the preview lacks %q:\n%s", want, b.String())
+		}
+	}
+	b.Reset()
+	p.DailyLimit = 0
+	printWatchPreview(&b, "watch.json", 1, inquiry.Rule{}, req, p)
+	if !strings.Contains(b.String(), "rules-only mode") || strings.Contains(b.String(), "At most") {
+		t.Errorf("the rules-only preview =\n%s", b.String())
 	}
 }

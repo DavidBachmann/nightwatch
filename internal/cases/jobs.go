@@ -123,6 +123,10 @@ type JobClaim struct {
 	// attempt. Answered reports that the job has a recorded answer.
 	RuleClaim bool
 	Answered  bool
+	// WatchID is the watch of a watch case's job, and 0 for any other.
+	// Question is what its watch asked when the case opened.
+	WatchID  int64
+	Question string
 }
 
 // PageHeld reports that a page of the incident waited under the triage hold
@@ -208,6 +212,16 @@ func (s *Store) PendingJobs(ctx context.Context, limit int) ([]Job, error) {
 // A job never waits for a page. The first page of a critical case waits for
 // the job under the triage hold instead.
 func (s *Store) ClaimJob(ctx context.Context, now time.Time, lease time.Duration) (JobClaim, bool, error) {
+	return s.claimJob(ctx, now, lease, false)
+}
+
+// ClaimOtherJob is ClaimJob for the jobs of every case except the watch
+// cases.
+func (s *Store) ClaimOtherJob(ctx context.Context, now time.Time, lease time.Duration) (JobClaim, bool, error) {
+	return s.claimJob(ctx, now, lease, true)
+}
+
+func (s *Store) claimJob(ctx context.Context, now time.Time, lease time.Duration, skipWatches bool) (JobClaim, bool, error) {
 	var (
 		c     JobClaim
 		found bool
@@ -232,17 +246,18 @@ func (s *Store) ClaimJob(ctx context.Context, now time.Time, lease time.Duration
 				EXISTS (SELECT 1 FROM scheduler_checks k WHERE k.incident_id = j.incident_id AND k.stage = 'detection'
 					AND k.status = ?),
 				j.recipe, j.subject_request_ref, j.subject_operation, j.rule_decides,
-				EXISTS (SELECT 1 FROM job_results r WHERE r.job_id = j.id)
+				EXISTS (SELECT 1 FROM job_results r WHERE r.job_id = j.id), COALESCE(i.watch_id, 0), j.question
 			FROM jobs j
 			JOIN incidents i ON i.id = j.incident_id
 			LEFT JOIN windows w ON w.id = j.window_id
-			WHERE j.status = 'pending' AND j.lease_until <= ?
+			WHERE j.status = 'pending' AND j.lease_until <= ? AND NOT (? AND i.watch_id IS NOT NULL)
 			ORDER BY j.lease_until, j.id
-			LIMIT 1`, CheckNotConnected, formatTime(now)).Scan(&c.ID, &c.IncidentID, &step, &created, &c.Attempt, &c.Fence, &lastSent,
+			LIMIT 1`, CheckNotConnected, formatTime(now), skipWatches).Scan(&c.ID, &c.IncidentID, &step, &created, &c.Attempt, &c.Fence, &lastSent,
 			&c.Signal.Reads, &c.Signal.Regions, &c.Signal.ExpectedRequests, &c.Signal.ExpectedRegions,
 			&signal, &severity, &c.Signal.Key.Service, &c.Signal.Key.Environment,
 			&c.Signal.Key.IntegrationRef, &c.Signal.Key.CredentialRef, &minute, &windowSeconds, &c.Signal.Operation,
-			&heldUntil, &c.CheckedAtDetection, &c.CheckedAtDecision, &c.NoJobSource, &c.Recipe, &c.Subject.RequestRef, &c.Subject.Operation, &c.RuleClaim, &c.Answered)
+			&heldUntil, &c.CheckedAtDetection, &c.CheckedAtDecision, &c.NoJobSource, &c.Recipe, &c.Subject.RequestRef, &c.Subject.Operation, &c.RuleClaim, &c.Answered,
+			&c.WatchID, &c.Question)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -522,12 +537,21 @@ func (s *Store) ScheduleJobRetry(ctx context.Context, c JobClaim, reason string,
 // needs_human and the next page says so, in the same transaction. A page
 // under the triage hold goes out at once with that text.
 func (s *Store) FailJob(ctx context.Context, c JobClaim, reason, symptom string, now time.Time) error {
+	return s.endJob(ctx, c, fmt.Sprintf("attempt %d failed, no attempts left: %s", c.Attempt, reason), reason, symptom, now)
+}
+
+// EndJob is FailJob for a job that another attempt could not help. The
+// audit gives the reason alone.
+func (s *Store) EndJob(ctx context.Context, c JobClaim, reason, symptom string, now time.Time) error {
+	return s.endJob(ctx, c, "ended: "+reason, reason, symptom, now)
+}
+
+func (s *Store) endJob(ctx context.Context, c JobClaim, result, reason, symptom string, now time.Time) error {
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		if err := finishJob(ctx, tx, c, JobFailed, reason, now); err != nil {
 			return err
 		}
-		if err := appendAudit(ctx, tx, now, AuditJobResult, c.CaseID(),
-			fmt.Sprintf("attempt %d failed, no attempts left: %s", c.Attempt, reason)); err != nil {
+		if err := appendAudit(ctx, tx, now, AuditJobResult, c.CaseID(), result); err != nil {
 			return err
 		}
 		st, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal.Signal,
@@ -643,7 +667,8 @@ func updateFenced(ctx context.Context, tx *sql.Tx, c JobClaim, update string, ar
 
 // reportIncident moves the job's incident to state, stores the assessment
 // when there is one and queues the page. A resolved incident keeps its
-// state and gets no page.
+// state and gets no page. The page of a watch case goes through the
+// approval of its watch; see watchUpdate.
 func (s *Store) reportIncident(ctx context.Context, tx *sql.Tx, c JobClaim, state State, assessment, symptom string, now time.Time) error {
 	inc, err := incidentByID(ctx, tx, c.IncidentID)
 	if err != nil {
@@ -676,13 +701,15 @@ func (s *Store) reportIncident(ctx context.Context, tx *sql.Tx, c JobClaim, stat
 	if symptom == "" {
 		return nil
 	}
-	return s.queueDelivery(ctx, tx, inc, queuedDelivery{
-		kind:        KindPage,
-		destination: s.opts.Destination,
-		severity:    inc.Severity,
-		symptom:     symptom,
-		observedAt:  c.Signal.WindowEnd(),
-	}, now)
+	q := queuedDelivery{kind: KindPage, severity: inc.Severity, symptom: symptom}
+	if inc.Fingerprint.WatchID != 0 {
+		var ok bool
+		if q, ok, err = watchUpdate(ctx, tx, inc, symptom); err != nil || !ok {
+			return err
+		}
+	}
+	q.destination, q.observedAt = s.opts.Destination, c.Signal.WindowEnd()
+	return s.queueDelivery(ctx, tx, inc, q, now)
 }
 
 // failureReason is the triage reason of a failed attempt: in rules-only

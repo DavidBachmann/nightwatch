@@ -363,6 +363,7 @@ var nwInvestigation = (function () {
     top.appendChild(make("p", "handoff-title", h.title));
     top.appendChild(withID(make("span", "pill tone-" + h.tone, h.assessment_label), "handoff-assessment"));
     box.appendChild(top);
+    if (h.summary) box.appendChild(withID(make("p", "handoff-sentence", h.summary), "handoff-summary"));
     if (h.sentence) box.appendChild(withID(make("p", "handoff-sentence", h.sentence), "handoff-sentence"));
     if (h.limit) box.appendChild(withID(make("p", "handoff-limit", h.limit), "handoff-limit"));
     var found = h.detector_unknowns || [];

@@ -64,7 +64,7 @@ func (w *Detector) checkResult(ctx context.Context, c cases.JobClaim, signal rep
 		return o, &facts, nil
 	}
 
-	shown := *res.Report
+	shown := ownRuleReport(*res.Report, facts)
 	o.Verification, o.State = cases.Verified, cases.StateNeedsHuman
 	if problems := report.Validate(shown, facts); problems != nil {
 		shown = report.Deterministic(facts)
@@ -78,6 +78,15 @@ func (w *Detector) checkResult(ctx context.Context, c cases.JobClaim, signal rep
 	o.Confidence, o.ConfidenceReasons = string(level), reasons
 	o.Symptom = reportSymptom(shown.Assessment, level, o.State, o.Verification)
 	return o, &facts, nil
+}
+
+// ownRuleReport returns r, or the detector's own rule-based report when r
+// claims to be one. So nobody can sign free text with that source.
+func ownRuleReport(r report.Report, f report.Facts) report.Report {
+	if r.Source == report.SourceDeterministic {
+		return report.Deterministic(f)
+	}
+	return r
 }
 
 // needsPerson reports the assessments that a person must act on, even when
@@ -102,6 +111,9 @@ func evidenceItems(rows []client.OperatorEvidence) []report.EvidenceItem {
 		if r.Kind == evidenceKindTool {
 			it.Tool = r.Tool
 			it.WindowStart, it.WindowEnd = effectiveWindow(r.Request)
+			if requestTool(r.Tool) {
+				it.Args = callArgs(r)
+			}
 		}
 		items = append(items, it)
 	}

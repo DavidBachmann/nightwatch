@@ -101,6 +101,10 @@ func (s *service) handleRequestCheck(w http.ResponseWriter, r *http.Request, cal
 		writeError(w, http.StatusNotFound, codeCaseNotFound, "no such case")
 		return
 	}
+	if cs.Watch {
+		writeError(w, http.StatusUnprocessableEntity, codeCaseIsWatch, "a watch opened the case, so the request check does not apply")
+		return
+	}
 	if cs.CredentialRef == "" {
 		writeError(w, http.StatusUnprocessableEntity, codeCaseWithoutCredential,
 			"the case is about failed sign-ins and names no credential, so the request check does not apply")

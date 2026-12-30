@@ -326,7 +326,7 @@ func TestV5StaysAsItIs(t *testing.T) {
 // The need table, the recipes and OptionalTools agree for every recipe.
 func TestNeedTableMatchesTheRecipes(t *testing.T) {
 	for _, r := range []recipe{activityRecipe(PromptExpertV5), activityRecipe(PromptExpertV6), activityRecipe(PromptExpertV7),
-		triageRecipe(), accessRecipe()} {
+		triageRecipe(), accessRecipe(), watchRecipe()} {
 		var table []string
 		for _, tn := range toolNeeds[r.promptVersion] {
 			table = append(table, tn.tool)

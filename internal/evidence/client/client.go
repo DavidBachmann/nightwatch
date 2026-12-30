@@ -12,6 +12,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // DefaultTimeout bounds one call. The evidence service bounds its own work
@@ -101,7 +103,7 @@ func directTransport() *http.Transport {
 }
 
 // WithToken returns a copy of c that sends token as its bearer token: a case
-// grant for Tool, or the detector token for Signal and Evidence.
+// grant for Tool, or the detector token for Signal, RequestSet and Evidence.
 func (c *Client) WithToken(token string) *Client {
 	copied := *c
 	copied.token = token
@@ -244,6 +246,27 @@ func (c *Client) Signal(ctx context.Context, caseID string, s Signal) (string, e
 		return "", errors.New("evidence client: signal response has no evidence_id")
 	}
 	return out.EvidenceID, nil
+}
+
+// RequestSet stores the frozen copy of requests of a watch case. Sending
+// the same set again succeeds. Another set for the case is a *StatusError
+// with the code request_set_conflict.
+func (c *Client) RequestSet(ctx context.Context, caseID string, set requestset.Set) error {
+	if err := checkCaseID(caseID); err != nil {
+		return err
+	}
+	body, err := json.Marshal(set)
+	if err != nil {
+		return fmt.Errorf("evidence client: encode request set: %w", err)
+	}
+	status, raw, err := c.do(ctx, http.MethodPut, "/v1/cases/"+caseID+"/request-set", body)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusNoContent {
+		return statusError(status, raw)
+	}
+	return nil
 }
 
 // RequestCheck is the body of POST /v1/cases/{case_id}/request-check: the
@@ -417,19 +440,24 @@ func (c *Client) call(ctx context.Context, method, path string, body []byte, dst
 		return err
 	}
 	if status != http.StatusOK {
-		var e struct {
-			Code string `json:"code"`
-		}
-		_ = json.Unmarshal(raw, &e)
-		if !errorCodePattern.MatchString(e.Code) {
-			e.Code = ""
-		}
-		return &StatusError{StatusCode: status, Code: e.Code}
+		return statusError(status, raw)
 	}
 	if err := json.Unmarshal(raw, dst); err != nil {
 		return fmt.Errorf("evidence client: decode %s response: %w", path, err)
 	}
 	return nil
+}
+
+// statusError keeps only a plain error code of an answer.
+func statusError(status int, raw []byte) *StatusError {
+	var e struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(raw, &e)
+	if !errorCodePattern.MatchString(e.Code) {
+		e.Code = ""
+	}
+	return &StatusError{StatusCode: status, Code: e.Code}
 }
 
 // do sends one request and returns the status and the body. A redirect is a

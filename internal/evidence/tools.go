@@ -76,6 +76,10 @@ func lookupTool(name string) (toolFunc, bool) {
 		return runSessionsStarted, true
 	case toolSessionActivity:
 		return runSessionActivity, true
+	case toolSummarizeRequests:
+		return runSummarizeRequests, true
+	case toolComparePeriods:
+		return runComparePeriods, true
 	}
 	return nil, false
 }
@@ -86,7 +90,7 @@ func lookupTool(name string) (toolFunc, bool) {
 // A tool that is not listed here needs one.
 func needsCredential(tool string) bool {
 	switch tool {
-	case "get_deployment", toolSessionsStarted, toolSessionActivity:
+	case "get_deployment", toolSessionsStarted, toolSessionActivity, toolSummarizeRequests, toolComparePeriods:
 		return false
 	}
 	return true
@@ -273,6 +277,12 @@ func (s *service) decide(ctx context.Context, c toolCall, cs caseScope) toolResu
 		r := invalid(codeUnknownTool)
 		r.httpStatus = http.StatusNotFound
 		return r
+	}
+	switch watch := readsRequestSet(c.tool); {
+	case watch && !cs.Watch:
+		return denied(codeCaseNotWatch)
+	case cs.Watch && !watch:
+		return denied(codeCaseIsWatch)
 	}
 	if cs.CredentialRef == "" && needsCredential(c.tool) {
 		return denied(codeCaseWithoutCredential)

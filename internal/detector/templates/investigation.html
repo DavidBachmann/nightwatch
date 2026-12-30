@@ -28,7 +28,8 @@
 {{end}}</dl>{{else}}<p class="inv-none">No finding yet.</p>{{end}}</div>
 {{end}}{{with .Handoff}}<div id="handoff" class="handoff" data-handoff="{{.State}}" data-tone="{{.Tone}}">
 <div class="handoff-top"><p class="handoff-title">{{.Title}}</p><span id="handoff-assessment" class="pill tone-{{.Tone}}">{{.AssessmentLabel}}</span></div>
-{{with .Sentence}}<p id="handoff-sentence" class="handoff-sentence">{{.}}</p>
+{{with .Summary}}<p id="handoff-summary" class="handoff-sentence">{{.}}</p>
+{{end}}{{with .Sentence}}<p id="handoff-sentence" class="handoff-sentence">{{.}}</p>
 {{end}}{{with .Limit}}<p id="handoff-limit" class="handoff-limit">{{.}}</p>
 {{end}}{{if or .Detector .Coverage}}<div id="handoff-detector" class="handoff-detector" data-unknowns="{{len .Detector}}"><p class="handoff-label">The detector found</p><ul class="detector-found">{{with .Coverage}}<li id="handoff-coverage" data-code="session_coverage">{{icon "gap"}}<span>{{.}}</span></li>{{end}}{{range $i, $u := .Detector}}<li id="handoff-detector-{{next $i}}" data-code="{{.Code}}">{{icon "gap"}}<span>{{.Text}}</span></li>{{end}}</ul><p class="detector-words">{{.DetectorWords}}</p></div>
 {{end}}{{with .Pattern}}<p id="handoff-pattern" class="handoff-pattern">{{.}}</p>

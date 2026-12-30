@@ -70,6 +70,11 @@ type Signal struct {
 	// of a sign-in case, from the detector's logs. Nil means that nobody
 	// counted them.
 	SuccessfulSignIns *int
+	// Operation is the watched operation of a watch case. CallerWatched
+	// reports that the watch names a caller, whose ref is then C1.
+	// BuildWatchFacts reads both.
+	Operation     string
+	CallerWatched bool
 }
 
 // Jobs is a match_jobs result: how many requests signed job receipts account
@@ -140,6 +145,9 @@ type EvidenceItem struct {
 	// ErrorCode is the result's error code. BuildAccessFacts reads it to
 	// see that job_activity withheld a job because its link changed.
 	ErrorCode string
+	// Args are the arguments of the call. BuildWatchFacts reads them,
+	// because an answer of a request tool does not name its filter.
+	Args json.RawMessage
 	// Data is the strict projection of the result.
 	Data json.RawMessage
 }

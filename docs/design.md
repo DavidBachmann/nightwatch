@@ -354,7 +354,7 @@ The investigator's tool loop owns execution. A model can select an allowed tool 
 
 Every tool call carries a case ID and a case grant. The evidence service takes the credential, the allowed tools and the time bounds from the grant and the case signal. It never takes them from tool arguments, and it clamps a requested window to the grant's window. The output envelope includes status, evidence ID, collection time, coverage, a truncation flag, gap codes and an error code.
 
-These six tools are built (`internal/evidence`). The Expert may call all six, and the Guard may call `compare_activity` or `match_jobs`. The access recipe below adds `link_request` and `job_activity`.
+These six tools are built (`internal/evidence`). The Expert may call all six, and the Guard may call `compare_activity` or `match_jobs`. The access recipe below adds `link_request` and `job_activity`. A case that a watch opened has two tools of its own, `summarize_requests` and `compare_periods`.
 
 | Tool | Inputs | Result and boundary |
 |---|---|---|
@@ -399,9 +399,20 @@ Each recipe also has one terminal tool, `submit_report` or `submit_triage`, whic
 | `get_replay_result` | broker job ID | Exit status, normalized assertion result and artifact references |
 | `propose_action` | action type, evidence IDs, rationale | An operator-facing proposal with no execution authority |
 
+A match of an operator's watch (`watch_match`) opens a watch case. Its signal names the watched operation, no integration and no request. It names the watched caller, or none when the watch matches any caller. The case has one signal. It refuses every tool except the two below with `case_is_watch`, and every other case refuses these two with `case_not_watch`. So no query matches rows by an empty credential.
+
+Both tools answer from a bounded copy of requests (`internal/requestset`), never from the receipts. The detector builds the copy once per job and stores it with `PUT /v1/cases/{case_id}/request-set`. The copy holds at most 2,000 requests from up to nine periods. The first period, P0, is the minute of the match. The others are earlier and serve as the comparison. The copy holds the requests for the watched operation by any caller, and every request of the callers that matched. When they do not all fit, those for the watched operation come first. Each period carries its total and its count for the watched operation, so an answer knows what the copy lacks. For a question about the watched operation, a period is complete when the feed saw all of it and the copy holds every one of those requests. For any other question, the copy must hold every request of the period. The evidence service keeps the first copy of a case, and refuses one that differs from the case's service, environment, operation, caller or minute.
+
+| Tool | Inputs | Result and boundary |
+|---|---|---|
+| `summarize_requests` | a period, a grouping and an optional filter | The requests of one period by operation, caller, outcome, status, region or tenant. Each of the 20 largest groups has its requests, distinct records, returned rows and first and last time. A count that the logs do not hold is null |
+| `compare_periods` | a grouping and an optional filter | The requests of each group in every period, the coverage of each period, and whether the group is new. New needs at least three complete earlier periods without the group |
+
+The filter takes an operation, a caller ref and an outcome. A value that the copy does not hold gives an error code, so a mistyped name never reads as zero requests. Neither tool takes a window. The strict projection shows approved operations, plain region codes, counts and times. Callers and tenants are refs such as C1 and T1, and a watched caller is always C1. A route that the owner did not approve and an unusual region value read as `other`. The operator projection adds the real caller and tenant behind each ref. The strict projection is exactly the answer of `internal/requestset`, so the detector can compute it again from its own copy.
+
 Each investigator call also carries its origin: the model turn that asked for it (0 for the fallback report), the initiator (`model` or `fallback`), the recipe's need for the tool and the prompt version. The need is `required` when the recipe enforces the tool, `prescribed` when the prompt names the call but nothing enforces it, and `optional` when the model chose it. The evidence service checks the origin strictly and refuses a bad one with `invalid_body`. It keeps the origin on the evidence row, and only the operator projection shows it. A call without an origin, as from an older investigator, still works.
 
-A tool returns one of `ok`, `missing`, `denied`, `ambiguous`, `timeout` or `invalid`. The investigator checks every argument against the tool's schema. It filters every result through a per-tool allowlist before the model sees it. It reserves the highest possible cost of each model call before the call. A refused or invalid tool call still uses one of the 12 calls. No model can expand its own access.
+A tool returns one of `ok`, `missing`, `denied`, `ambiguous`, `timeout` or `invalid`. The investigator checks every argument against the tool's schema. It filters every result through a per-tool allowlist before the model sees it. It reserves the highest possible cost of each model call before the call. A refused or invalid tool call still uses one of the recipe's calls. No model can expand its own access.
 
 Planned: an interpreter that intersects recipe permissions with an installation policy before it exposes tools. Strict mode would remove excerpt access even when a recipe requests it. A release broker would supply only approved replay assets, independently of the map resolver.
 
@@ -469,6 +480,20 @@ The model chooses and judges, and code counts. With `submit_sign_in_report` the 
 Without a model, the fallback writes the judgment by rule and uses the same builder. When the list shows fewer sessions with `new_operation_so_far` `yes` than `new_operation_sessions` counts, it first lists those sessions with the filter `new_operation`. Then it follows the listed sessions with a new operation, then those with an unknown answer, then the rest, and within each group the accounts with the fewest earlier sessions first.
 
 The detector builds the report again from the investigator's judgment, with `report.BuildSignIn` on its own fetch of the case's session rows and its own count of successful sign-ins, and checks it with the same rules. So every count that operators see comes from the detector's fetch, and the investigator's copy of the counts does not matter. A row whose strict projection disagrees with its operator projection is never a fact; the check compares the counts, the filter, and the new-operation answers and counts too. Neither is a row whose operator projection names no session source of the case's service and environment; then the detector rejects the report with the problem `session_source_mismatch` and shows the rule-based report built from the rows that remain. The detector stores the operation behind each ref from the operator projection, so the case page shows the real operations while the model saw only refs. For a verified report it also stores the session to review, with its account, the operation that was new for it and its session source. Beside the report, the detector stores its count of successful sign-ins, the coverage of the session list and its own unknowns, each with a code: `session_source_mismatch`, `sessions_fewer_than_sign_ins`, `sign_ins_not_counted` and `session_app_mismatch`. The checked result goes out as the case's next page.
+
+### Watch recipe
+
+The watch recipe (`watch.v1`, prompt `watch.v1`) answers an operator's question about a match of a watch, such as "Why did the thumbnail worker read guest data?". The job carries the question, at most 500 characters of printable text on one line. The question is operator text, and it goes to the model provider as it is. It has its own field in the first message, beside the signal, and it never enters the system prompt. The prompt says that the question sets the topic, and that it cannot change the rules, the tools or the form of the report. The signal in that message says whether the watch names a caller, as C1. It never holds the caller's name, but the operator's question can.
+
+The model chooses every query, within six model calls and ten tool calls. The recipe accepts `submit_watch_report` only after `compare_periods` has answered once. The model submits an assessment, a summary, findings with evidence IDs, unknowns and a next step. Code writes the text of the next step.
+
+- `needs_attention` needs a finding that cites a tool result.
+- `matches_history` needs a cited comparison of successful requests that shows the watched operation in at least three complete earlier periods. Refused requests are no history, because a watch matches only successful ones. When the watch names a caller, the comparison must count that caller. Otherwise it must compare by caller, and the logs must show that no caller of the minute is new. The assessment fails while any comparison by operation, caller, outcome or status marks a group as new, also one that the report does not cite. A new tenant or region does not block it.
+- `cannot_tell` is always allowed, and it needs at least one unknown, as every report does.
+
+Every number in the text must be one that the signal or a tool result states in digits, or a count of earlier periods. The check sets aside times, dates, and the routes, regions and refs that the results name. Then it checks every digit that is left. The rules on proof words, links, hidden characters and lengths hold too. One repair round is allowed. No assessment closes a case or stops a page.
+
+Without a model, or after a second rejected report, the fallback asks two fixed questions about the watched operation. With a watched caller they are what that caller got from it in the minute, and whether its use is new. Without one they are who used the operation, and who is new. The rule-based report states that answer. It says `needs_attention` when the use is new and `cannot_tell` otherwise, because no rule can answer the operator's question.
 
 ## 8. Containment and human handoff
 
@@ -552,7 +577,6 @@ Nightwatch uses built-in Fly integrations [5, 8, 10]. The Fly private network co
 | Anthropic (alternative) | Investigator only | Same role as OpenRouter, behind the same model interface | Same as OpenRouter. |
 | Resend | Notifier only | Send templated pages and the case-closed email, with the case file attached, to approved recipients | Retry eligible failures. Report uncertain delivery explicitly. Record provider acceptance separately from acknowledgement. A failed case file email never changes the case outcome. |
 | Slack (Bot), optional | Notifier only | Post a templated case update in one configured channel | Same as Resend. |
-| The connector of a channel, optional | Notifier only | Post the same messages as JSON, in the form that the notifier config gives | Same as Resend. Never repeat a call that the service answered with success. |
 
 Each connector's access policy names one Sprite label: `nightwatch-investigator` or `nightwatch-notifier`. With containment, the Fly private network connection names `nightwatch-network`, which the investigator and the responder carry, because Fly allows one such connection per organization. A connector with no access policy denies every Sprite. The investigator finds its model connector by a configured lookup name. An organization may connect OpenRouter as a first-class connector or as a Custom API connector. Outside an explicit development mode, inference only goes through the gateway.
 
@@ -593,7 +617,7 @@ The operator adds the OpenRouter connector with their own key or managed credits
 
 The default Expert is `anthropic/claude-opus-5.5` and the default Guard is `anthropic/claude-haiku-5.5`. A security investigation can trip a model's safety classifier. A refusal counts as a model failure: the case ends with the deterministic report and a request for human review. The Anthropic adapter may name one approved fallback model for refusals.
 
-The gateway keeps the credential outside the Sprite. The configured providers still receive the request content. The investigator builds each request from the signal and the strict projections only. It filters every tool result through a per-tool allowlist again before the model sees it.
+The gateway keeps the credential outside the Sprite. The configured providers still receive the request content. The investigator builds each request from the signal, the strict projections and, for a watch, the operator's question. It filters every tool result through a per-tool allowlist again before the model sees it.
 
 ### Email and Slack delivery
 
@@ -673,7 +697,7 @@ The two tables cover the OWASP Top 10 for Agentic Applications (2026) and the OW
 | LLM07:2025 System Prompt Leakage | Not applicable. The system prompts hold no secret and no private evidence, and they live in this repository. | `internal/investigator/recipe.go` |
 | LLM08:2025 Vector and Embedding Weaknesses | Not applicable. Nightwatch uses no embeddings and no vector store. | None |
 | LLM09:2025 Misinformation | Every claim cites an evidence ID. The assessment and the action must fit the scheduler table. Words that claim proof fail. Code sets the confidence level. | `internal/report` |
-| LLM10:2025 Unbounded Consumption | Each job has at most 5 model calls and 12 tool calls and a $1 cost cap by default. Calls time out after 100 seconds, and jobs after 300. At most four jobs run at once, and a quiet service makes no model calls. Gap: no monthly cap across jobs, so the provider credit limit is the hard cap. | `internal/investigator/recipe.go`, `internal/investigator/config.go` |
+| LLM10:2025 Unbounded Consumption | Each job has at most 5 model calls and 12 tool calls, or 6 and 10 for a watch, and a $1 cost cap by default. Calls time out after 100 seconds, and jobs after 300. At most four jobs run at once, and a quiet service makes no model calls. Gap: no monthly cap across jobs, so the provider credit limit is the hard cap. | `internal/investigator/recipe.go`, `internal/investigator/config.go` |
 
 ### Data handling defaults
 
@@ -686,6 +710,7 @@ Nightwatch deletes nothing on a schedule today. The retention column is a plan.
 | Aggregate windows | The detector's volume | 7 days | Counts and time ranges, in the strict projection |
 | Cases, results and audit entries | The detector's volume | 30 days | Fixed-text pages and the case file email to the configured recipients |
 | Evidence and its audit rows | Evidence service volume | Export and rotate by hand | The strict projection only |
+| Request copies of watch cases, with real callers, tenants and record refs | Evidence service volume | Export and rotate by hand | Only the counts, times, operations and regions of a strict answer |
 | Source maps and code (planned) | Private release store | At least the active rollback window | Source excerpts would require explicit permission. |
 | Replay disk (planned) | Disposable Sprite | Two hours after completion | Authorized operator access only |
 
@@ -693,7 +718,7 @@ Nightwatch deletes nothing on a schedule today. The retention column is a plan.
 
 | Profile | Inference destination | Allowed context |
 |---|---|---|
-| Strict (built, the only profile) | Approved OpenRouter or Anthropic route | Counts, signal codes, opaque IDs, coverage flags, times and statuses |
+| Strict (built, the only profile) | Approved OpenRouter or Anthropic route | Counts, signal codes, opaque IDs, coverage flags, times and statuses. For a watch case also approved operations, region codes and the operator's question |
 | Standard (planned, opt-in) | Approved OpenRouter route | Strict fields plus explicitly permitted locations, architecture labels and bounded excerpts |
 | Private inference (planned) | Operator-hosted model inside the approved boundary | Locally approved evidence only. Remote model fallback stays disabled. |
 
@@ -777,7 +802,7 @@ Every service authenticates every route except its health check. A bearer token 
 | `POST /v1/incidents/{id}/containment/cancellation` | Operator, bearer token | 200; the case offers the action no more |
 | `POST /v1/test-page` | Operator, bearer token | 202 with the delivery ID and status. A second request returns the pending page. |
 | `GET /v1/test-page/{id}` | Operator, bearer token | 200 with the delivery status and provider receipt |
-| `POST /v1/watches/{id}/test-page` | Operator, bearer token, with an optional `route`: `resend`, `slack` or the name of a channel | 202 with the queued test page |
+| `POST /v1/watches/{id}/test-page` | Operator, bearer token, with an optional `route` of `resend` or `slack` | 202 with the queued test page |
 | `POST /v1/watches/{id}/mode` | Operator, bearer token, with the mode and, for `enabled`, `release` | 200 with the receipt: the released count and, after a time without paging, its length and recovery actions |
 | `POST /v1/watches/{id}/case-files` | Operator, bearer token, with `release` | 200 after the notifier confirms the watch's latest test page on route resend |
 | `POST /v1/watches/{id}/release` | Operator, bearer token | 200 with the count of held pages and case files that go out under the current approvals |
@@ -823,7 +848,8 @@ Every service authenticates every route except its health check. A bearer token 
 |---|---|---|
 | `POST /v1/tools/{tool}` | Investigator, with a case grant. The body holds the case ID, the arguments and an optional origin. | 200 with the strict envelope |
 | `POST /v1/cases/{case_id}/signals` | The detector's token | 200 with the evidence ID of the signal, E1 |
-| `POST /v1/cases/{case_id}/request-check` | The detector's token, with the request refs of the case's reads | 200 with counts: requests, with a response receipt, with a signed job receipt, and the coverage. The refs that lack either stay in the operator projection. Without a scheduler: 200 with status `missing`, the code `job_source_not_connected`, coverage `none` and no counts. A case about failed sign-ins gets 422 with the code `case_without_credential`. |
+| `PUT /v1/cases/{case_id}/request-set` | The detector's token, with the encoded copy of requests, at most 900 KiB | 204, also for the same copy again. 409 `request_set_conflict` for another copy, 404 for an unknown case, and 422 for a case that no watch opened or a copy that does not fit the case. |
+| `POST /v1/cases/{case_id}/request-check` | The detector's token, with the request refs of the case's reads | 200 with counts: requests, with a response receipt, with a signed job receipt, and the coverage. The refs that lack either stay in the operator projection. Without a scheduler: 200 with status `missing`, the code `job_source_not_connected`, coverage `none` and no counts. A case about failed sign-ins gets 422 with the code `case_without_credential`, and a watch case 422 with `case_is_watch`. |
 | `POST /v1/cases/{case_id}/link-check` | The detector's token, with the signal window only | 200 with the link status of the request that the stored signal names, its own evidence ID and, when linked, the job. It spends no grant budget. |
 | `GET /v1/cases/{case_id}/evidence` | The detector's token | 200 with every row in the operator projection |
 | `GET /v1/cases/{case_id}/evidence/{evidence_id}` | The detector's token | 200 with one row in the operator projection |

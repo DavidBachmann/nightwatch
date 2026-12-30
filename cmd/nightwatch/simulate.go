@@ -23,8 +23,10 @@ investigator, the notifier and a stand-in for Resend, on loopback with fresh
 keys. Each scenario sends one minute of demo traffic, waits for the case and
 prints it. -scenario sign-in-variants instead seeds the evidence service with
 session records and runs the sign-in investigation of each variant twice: with
-the rule-based investigator and with the model. Nothing leaves this machine
-unless -model names a real provider.
+the rule-based investigator and with the model. -scenario watch-variants does
+the same for a watch: each variant asks a question about one match over a
+fixed copy of requests, and the scorecard counts missed concerns. Nothing
+leaves this machine unless -model names a real provider.
 
 flags:
 `
@@ -47,7 +49,7 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 		fmt.Fprint(stderr, simulateUsage)
 		fs.PrintDefaults()
 	}
-	scenario := fs.String("scenario", "all", simulate.ScenarioNames()+", surge, variants, "+signInScenario+" or all")
+	scenario := fs.String("scenario", "all", simulate.ScenarioNames()+", surge, variants, "+signInScenario+", "+watchScenario+" or all")
 	activityPrompt := fs.String("activity-prompt", investigator.DefaultActivityPrompt,
 		"the investigator's prompt for a surge: "+strings.Join(investigator.ActivityPrompts(), ", "))
 	modelMode := fs.String("model", string(simulate.Scripted), "who plays the investigator's model: scripted, off, openrouter or anthropic")
@@ -81,11 +83,11 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 	if !slices.Contains(investigator.ActivityPrompts(), *activityPrompt) {
 		return fmt.Errorf("simulate: unknown activity prompt %q: use %s", *activityPrompt, strings.Join(investigator.ActivityPrompts(), ", "))
 	}
-	signIn := *scenario == signInScenario
+	experiment := *scenario == signInScenario || *scenario == watchScenario
 	switch {
-	case signIn:
+	case experiment:
 		if cfg.Model == simulate.Off {
-			return errors.New("simulate: " + signInScenario + " runs the rule-based investigator beside a model: use -model scripted, openrouter or anthropic")
+			return errors.New("simulate: " + *scenario + " runs the rule-based investigator beside a model: use -model scripted, openrouter or anthropic")
 		}
 	case *scenario == "all":
 	case *scenario == "variants":
@@ -95,7 +97,7 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 	case simulate.KnownScenario(simulate.Scenario(*scenario)):
 		cfg.Scenarios = []simulate.Scenario{simulate.Scenario(*scenario)}
 	default:
-		return fmt.Errorf("simulate: unknown scenario %q: use %s, surge, variants, %s or all", *scenario, simulate.ScenarioNames(), signInScenario)
+		return fmt.Errorf("simulate: unknown scenario %q: use %s, surge, variants, %s, %s or all", *scenario, simulate.ScenarioNames(), signInScenario, watchScenario)
 	}
 	switch cfg.Model {
 	case simulate.Scripted, simulate.Off:
@@ -103,11 +105,15 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 		if err := realModel(&cfg, *investigatorConfig, *expert, *guard, getenv); err != nil {
 			return err
 		}
-		jobs := modelJobs(cfg)
-		if signIn {
+		jobs, sends := modelJobs(cfg), "strict-projection evidence (counts, refs and times, no records)"
+		switch *scenario {
+		case signInScenario:
 			jobs = len(simulate.SignInVariantIDs()) * cfg.Repeat
+		case watchScenario:
+			jobs = len(simulate.WatchVariantIDs()) * cfg.Repeat
+			sends = "synthetic questions and strict-projection evidence (counts, refs, times, routes and regions, no records)"
 		}
-		if err := confirmSpend(cfg, jobs, *yes, stdin, stderr); err != nil {
+		if err := confirmSpend(cfg, jobs, sends, *yes, stdin, stderr); err != nil {
 			return err
 		}
 	default:
@@ -126,20 +132,27 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 		sc   scorecard
 		runs int
 	)
-	if signIn {
+	switch *scenario {
+	case signInScenario:
 		s, err := simulate.RunSignIn(ctx, cfg)
 		if err != nil {
 			return fmt.Errorf("simulate: %w", err)
 		}
 		sc, runs = s, len(s.Runs)
-	} else {
+	case watchScenario:
+		s, err := simulate.RunWatch(ctx, cfg)
+		if err != nil {
+			return fmt.Errorf("simulate: %w", err)
+		}
+		sc, runs = s, len(s.Runs)
+	default:
 		s, err := simulate.Run(ctx, cfg)
 		if err != nil {
 			return fmt.Errorf("simulate: %w", err)
 		}
 		sc, runs = s, len(s.Runs)
 	}
-	if *repeat > 1 || signIn {
+	if *repeat > 1 || experiment {
 		fmt.Fprintln(human)
 	}
 	if err := sc.WriteTable(human); err != nil {
@@ -162,7 +175,10 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 // rule-based investigator and with the model.
 const signInScenario = "sign-in-variants"
 
-// scorecard is the outcome of simulate.Run or simulate.RunSignIn.
+// watchScenario runs the watch experiment in the same way.
+const watchScenario = "watch-variants"
+
+// scorecard is the outcome of simulate.Run, RunSignIn or RunWatch.
 type scorecard interface {
 	WriteTable(io.Writer) error
 	Wrong() int
@@ -226,7 +242,7 @@ func modelJobs(cfg simulate.Config) int {
 // confirmSpend prints what a real provider run sends and may cost, and asks
 // for a yes unless yes is set. It returns nil at once when no job calls the
 // model.
-func confirmSpend(cfg simulate.Config, jobs int, yes bool, stdin io.Reader, stderr io.Writer) error {
+func confirmSpend(cfg simulate.Config, jobs int, sends string, yes bool, stdin io.Reader, stderr io.Writer) error {
 	if jobs == 0 {
 		return nil
 	}
@@ -234,8 +250,8 @@ func confirmSpend(cfg simulate.Config, jobs int, yes bool, stdin io.Reader, stde
 	if costCap == 0 {
 		costCap = investigator.DefaultCostCapUSD
 	}
-	fmt.Fprintf(stderr, "simulate: this sends strict-projection evidence (counts, refs and times, no records) to %s and costs money: up to $%.2f for each of %d jobs.\n",
-		cfg.Model, costCap, jobs)
+	fmt.Fprintf(stderr, "simulate: this sends %s to %s and costs money: up to $%.2f for each of %d jobs.\n",
+		sends, cfg.Model, costCap, jobs)
 	if yes {
 		return nil
 	}

@@ -43,7 +43,7 @@ const (
 // originPrompts are the prompt versions that an origin may name.
 var originPrompts = map[string]bool{
 	investigator.PromptExpertV5: true, investigator.PromptExpertV6: true, investigator.PromptExpertV7: true,
-	"guard.v4": true, "access.v4": true, investigator.PromptSignIn: true, "signin.v1": true,
+	"guard.v4": true, "access.v4": true, investigator.PromptSignIn: true, "signin.v1": true, investigator.PromptWatch: true,
 }
 
 // callOrigin is an origin that passed checkedOrigin.
@@ -90,6 +90,8 @@ var callQuestions = map[string]string{
 	report.ToolCompareResponseShape: "Did the usual reads stop, or did a second pattern appear beside them?",
 	report.ToolSessionsStarted:      "Which sessions started during the surge?",
 	report.ToolSessionActivity:      "What did this session do, and is it new for its account?",
+	report.ToolSummarizeRequests:    "What happened in one period?",
+	report.ToolComparePeriods:       "What is new against the earlier periods?",
 }
 
 // accessTools are the tools of the access recipe.
@@ -158,6 +160,8 @@ func statusFinding(tool, status string) (finding, result string) {
 		return "The evidence service refused the query.", "failed"
 	case "timeout":
 		return "The query timed out.", "failed"
+	case statusDiffers:
+		return answerDiffers, "failed"
 	}
 	return "The query got no usable answer.", "failed"
 }
@@ -173,6 +177,12 @@ func rowFinding(r client.OperatorEvidence, b findingBasis) (finding, result stri
 	_, result = callLabel(r.Tool, r.Status, r.Coverage)
 	if sessionTool(r.Tool) {
 		if finding = sessionFinding(r); finding == "" {
+			return "The answer could not be read.", "failed"
+		}
+		return finding, result
+	}
+	if requestTool(r.Tool) {
+		if finding, result = requestFinding(r); finding == "" {
 			return "The answer could not be read.", "failed"
 		}
 		return finding, result
@@ -369,7 +379,8 @@ func lastAttemptAudit(rec cases.CaseRecord, j cases.JobRecord) *cases.AuditEntry
 // asked for them. Calls without an origin keep the grouping by time, and
 // never count as a choice. Only the current attempt credits choices, and
 // only the first call of a tool in it, so a retry is never a choice. Each
-// session that session_activity follows is a choice of its own.
+// session that session_activity follows is a choice of its own, and so is
+// each different query of a request tool.
 func attemptBatches(rows []client.OperatorEvidence, b findingBasis, current bool, observed int) ([]InvestigationBatch, int) {
 	var batches []InvestigationBatch
 	byKey := map[string]int{}
@@ -419,9 +430,12 @@ func attemptBatches(rows []client.OperatorEvidence, b findingBasis, current bool
 	return batches, chosen
 }
 
-// choiceKey names what a call chose: its tool, and for session_activity
-// also the session that it followed.
+// choiceKey names what a call chose: its tool, for session_activity also
+// the session that it followed, and for a request tool also its query.
 func choiceKey(r client.OperatorEvidence) string {
+	if requestTool(r.Tool) {
+		return r.Tool + " " + string(callArgs(r))
+	}
 	if r.Tool != report.ToolSessionActivity {
 		return r.Tool
 	}
@@ -438,7 +452,11 @@ func choiceKey(r client.OperatorEvidence) string {
 func investigationCall(r client.OperatorEvidence, b findingBasis, observed int) InvestigationCall {
 	label, _ := callLabel(r.Tool, r.Status, r.Coverage)
 	finding, result := rowFinding(r, b)
-	return InvestigationCall{Tool: r.Tool, Label: label, Question: callQuestion(r.Tool, observed), Finding: finding,
+	question := callQuestion(r.Tool, observed)
+	if requestTool(r.Tool) {
+		question = requestQuestion(r, nil)
+	}
+	return InvestigationCall{Tool: r.Tool, Label: label, Question: question, Finding: finding,
 		Result: result, EvidenceID: r.EvidenceID, At: r.CollectedAt, Origin: originUnknown, Need: "not recorded",
 		Initiator: "not recorded"}
 }

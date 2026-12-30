@@ -156,15 +156,7 @@ func (r *SignInRun) fill(v signInVariant, res investigator.Result, check detecto
 	default:
 		r.Source = sourceRule
 	}
-	r.RejectedDrafts = []string{}
-	for _, t := range res.Trace {
-		switch {
-		case t.Kind == investigator.TraceFallback && r.Investigator != investigatorRule:
-			r.FallbackReason = t.Status
-		case t.Kind == investigator.TraceValidation && t.Status == "rejected":
-			r.RejectedDrafts = append(r.RejectedDrafts, t.Detail)
-		}
-	}
+	r.FallbackReason, r.RejectedDrafts = traceOutcome(res, r.Investigator)
 	r.ModelCalls, r.InputTokens, r.OutputTokens, r.CostUSD = res.Usage.ModelCalls, res.Usage.InputTokens, res.Usage.OutputTokens, res.Usage.CostUSD
 	if res.SignInReport != nil {
 		r.Judgment = res.SignInReport.Judgment
@@ -216,6 +208,21 @@ func (r *SignInRun) fill(v signInVariant, res investigator.Result, check detecto
 	if r.Investigator != investigatorRule {
 		r.FirstChange = firstChange(listed, r.Calls)
 	}
+}
+
+// traceOutcome reads why a model run fell back, and the problem fields of
+// each draft that the investigator's own check rejected.
+func traceOutcome(res investigator.Result, inv string) (fallback string, drafts []string) {
+	drafts = []string{}
+	for _, t := range res.Trace {
+		switch {
+		case t.Kind == investigator.TraceFallback && inv != investigatorRule:
+			fallback = t.Status
+		case t.Kind == investigator.TraceValidation && t.Status == "rejected":
+			drafts = append(drafts, t.Detail)
+		}
+	}
+	return fallback, drafts
 }
 
 // startedList reads a sessions_started result: the sessions that started,
@@ -376,7 +383,7 @@ type SignInVariantScore struct {
 }
 
 func newSignInScorecard(cfg Config, variants []signInVariant, runs []SignInRun) SignInScorecard {
-	sc := SignInScorecard{Model: cfg.Model, DeadlineSeconds: int(signInDeadline(cfg) / time.Second),
+	sc := SignInScorecard{Model: cfg.Model, DeadlineSeconds: int(experimentDeadline(cfg) / time.Second),
 		SessionCalls: report.MaxFollowedSessions, Runs: runs}
 	if cfg.realModel() {
 		sc.ExpertModel = cfg.ExpertModel
@@ -412,10 +419,12 @@ func newSignInScorecard(cfg Config, variants []signInVariant, runs []SignInRun) 
 // rule's is not. A tie goes to the rule, and so does a model run that fell
 // back: its report is the rule's.
 func credit(rule, m SignInRun) string {
-	modelRight := m.Right && m.Source == sourceModel && m.Error == ""
-	ruleRight := rule.Right && rule.Error == "" || m.Right && m.Source != sourceModel && m.Error == ""
+	return creditFor(rule.Right && rule.Error == "", m.Right && m.Error == "", m.Source)
+}
+
+func creditFor(ruleRight, modelRight bool, modelSource string) string {
 	switch {
-	case ruleRight:
+	case ruleRight, modelRight && modelSource != sourceModel:
 		return creditRule
 	case modelRight:
 		return creditModel

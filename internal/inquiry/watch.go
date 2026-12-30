@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/DavidBachmann/nightwatch/internal/observe"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // Rule is an exact-operation watch: a successful request of one operation
@@ -49,6 +50,13 @@ type WatchPreview struct {
 	Rule   Rule
 	Subset string
 	Mode   WatchMode
+	// Name, Investigate and Notify are the operator's words in a watch file.
+	// Each is optional, and only LoadWatch sets them. Investigate is the
+	// question that a match asks the investigator, and Notify the notifier
+	// route of the watch's test page.
+	Name        string
+	Investigate string
+	Notify      string
 }
 
 // WatchText renders the preview of the proposed watch, or says why the case
@@ -120,9 +128,13 @@ func noWatchReason(r *reader, c *Case) string {
 }
 
 // savedWatch is the file SaveWatch writes: the rule's scope, the mapping
-// version and the rule. It holds no history and no customer IDs.
+// version and the rule. It holds no history and no customer IDs. An
+// operator may add name, investigate and notify.
 type savedWatch struct {
 	Version        int            `json:"version"`
+	Name           string         `json:"name,omitempty"`
+	Investigate    string         `json:"investigate,omitempty"`
+	Notify         string         `json:"notify,omitempty"`
 	MappingVersion int            `json:"mapping_version"`
 	Scope          savedScope     `json:"scope"`
 	Rule           savedWatchRule `json:"rule"`
@@ -240,7 +252,13 @@ func parseWatch(data []byte) (WatchPreview, int, error) {
 	case r.CredentialRef != "" && !observe.ValidRef(r.CredentialRef):
 		return WatchPreview{}, 0, errors.New("rule.credential_ref is not a valid credential ref")
 	}
+	if s.Investigate != "" {
+		if err := requestset.CheckQuestion(s.Investigate); err != nil {
+			return WatchPreview{}, 0, fmt.Errorf("investigate: %w", err)
+		}
+	}
 	return WatchPreview{
+		Name: s.Name, Investigate: s.Investigate, Notify: s.Notify,
 		Rule: Rule{Source: s.Scope.Source, Service: s.Scope.Service, Environment: s.Scope.Environment,
 			Operation: r.Operation, Credential: r.CredentialRef, Outcome: observe.OutcomeSuccess},
 		Mode: r.Mode,

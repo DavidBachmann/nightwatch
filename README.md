@@ -40,6 +40,8 @@ Suppose your thumbnail worker reads the guest list. Once is enough. [Save a watc
 
 Start in observe-only mode. Nightwatch opens a case quietly. If it's worth waking up for, test the alert and enable paging. You'll get one page per case. Setup uses email by default. You can [switch to Slack](docs/connectors.md#slack-bot-optional) or [your own channel](docs/connectors.md#your-own-channel) and keep case files in email.
 
+You can also [give the watch a question](docs/deploy.md#ask-a-question-about-a-match), such as "Why did the thumbnail worker read guest data?". A match then wakes the investigator, which looks for an answer in your request logs. The page doesn't wait for it.
+
 ## What can Nightwatch see?
 
 | Connect | Nightwatch can answer |

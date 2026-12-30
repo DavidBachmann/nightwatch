@@ -162,6 +162,15 @@ func TestLoadWatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	asked := filepath.Join(t.TempDir(), "asked.json")
+	words := `{"name": "Guest export", "investigate": "Why now?", "notify": "oncall",`
+	if err := os.WriteFile(asked, []byte(words+strings.TrimPrefix(string(saved), "{")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if w, _, err := LoadWatch(asked); err != nil || w.Name != "Guest export" || w.Investigate != "Why now?" || w.Notify != "oncall" ||
+		w.Rule != c.Watch.Rule {
+		t.Errorf("LoadWatch with words = %+v, %v", w, err)
+	}
 	for name, edit := range map[string]func(map[string]any){
 		"route only with a credential": func(d map[string]any) { d["rule"].(map[string]any)["route_only"] = true },
 		"a lost credential":            func(d map[string]any) { delete(d["rule"].(map[string]any), "credential_ref") },
@@ -170,6 +179,7 @@ func TestLoadWatch(t *testing.T) {
 		"another match":                func(d map[string]any) { d["rule"].(map[string]any)["match"] = "volume" },
 		"a raw path":                   func(d map[string]any) { d["rule"].(map[string]any)["operation"] = "GET /api/v1/hotels/42/guests" },
 		"an unknown field":             func(d map[string]any) { d["history"] = 47 },
+		"a question on two lines":      func(d map[string]any) { d["investigate"] = "a\nb" },
 		"no source":                    func(d map[string]any) { d["scope"].(map[string]any)["source"] = "" },
 	} {
 		var doc map[string]any

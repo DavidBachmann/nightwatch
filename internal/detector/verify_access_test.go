@@ -25,6 +25,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/receipt"
 	"github.com/DavidBachmann/nightwatch/internal/report"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 const (
@@ -616,6 +617,10 @@ func (t tamperedEvidence) CheckLink(c context.Context, caseID string, lc client.
 	return t.inner.CheckLink(c, caseID, lc)
 }
 
+func (t tamperedEvidence) RequestSet(c context.Context, caseID string, set requestset.Set) error {
+	return t.inner.RequestSet(c, caseID, set)
+}
+
 func (t tamperedEvidence) SessionSource(c context.Context, service, environment string) (client.SessionSource, error) {
 	return t.inner.SessionSource(c, service, environment)
 }
@@ -703,6 +708,10 @@ func (downEvidence) CheckRequests(context.Context, string, client.RequestCheck) 
 
 func (downEvidence) CheckLink(context.Context, string, client.LinkCheck) (client.LinkCheckResult, error) {
 	return client.LinkCheckResult{}, errors.New("connection refused")
+}
+
+func (downEvidence) RequestSet(context.Context, string, requestset.Set) error {
+	return errors.New("connection refused")
 }
 
 func (downEvidence) SessionSource(context.Context, string, string) (client.SessionSource, error) {

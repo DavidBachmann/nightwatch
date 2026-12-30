@@ -86,7 +86,7 @@ func knownCoverage(c report.Coverage) bool {
 // evidence service refuses a request check for a case without a
 // credential. It returns the check, or nil when it did not run.
 func (w *Detector) checkAtDetection(ctx context.Context, c cases.JobClaim) *cases.SchedulerCheck {
-	if c.Step != cases.StepInvestigate || c.CheckedAtDetection || signInJob(c) {
+	if c.Step != cases.StepInvestigate || c.CheckedAtDetection || !checksScheduler(c) {
 		return nil
 	}
 	check := w.checkScheduler(ctx, c, cases.StageDetection)

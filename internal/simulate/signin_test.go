@@ -225,7 +225,7 @@ func (f *failAfter) Complete(ctx context.Context, req model.Request) (model.Resp
 // report, it misses the expectation for the model, and the rule gets the
 // credit. The calls keep who asked for each.
 func TestSignInFallbackKeepsAttribution(t *testing.T) {
-	sc, err := RunSignIn(context.Background(), Config{signInOnly: []string{"V1"}, signInModel: &failAfter{p: scripted{}, n: 2}})
+	sc, err := RunSignIn(context.Background(), Config{onlyVariants: []string{"V1"}, stubModel: &failAfter{p: scripted{}, n: 2}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestSignInRealModelUsesTheStub(t *testing.T) {
 	sc, err := RunSignIn(context.Background(), Config{
 		Model: Anthropic, APIKey: "test-key", ExpertModel: "stub-expert", GuardModel: "stub-guard",
 		Prices:       model.PriceTable{"stub-expert": {InputPerMTok: 1, OutputPerMTok: 2}, "stub-guard": {}},
-		ModelBaseURL: stub.URL, ModelHTTPClient: stub.Client(), signInOnly: []string{"V1"},
+		ModelBaseURL: stub.URL, ModelHTTPClient: stub.Client(), onlyVariants: []string{"V1"},
 	})
 	if err != nil {
 		t.Fatal(err)

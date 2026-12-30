@@ -191,10 +191,11 @@ type Config struct {
 	lateDelay    time.Duration
 	releaseDelay time.Duration
 	historyWait  time.Duration
-	// signInOnly runs only these variants of the sign-in experiment, and
-	// signInModel replaces the scripted model there. Tests set them.
-	signInOnly  []string
-	signInModel model.Provider
+	// onlyVariants runs only these variants of the sign-in or the watch
+	// experiment, and stubModel replaces the scripted model there. Tests
+	// set them.
+	onlyVariants []string
+	stubModel    model.Provider
 }
 
 func (c Config) realModel() bool { return c.Model == OpenRouter || c.Model == Anthropic }

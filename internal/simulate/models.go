@@ -88,8 +88,8 @@ func (s scripted) Complete(ctx context.Context, req model.Request) (model.Respon
 	offers := func(name string) bool {
 		return slices.ContainsFunc(req.Tools, func(t model.Tool) bool { return t.Name == name })
 	}
-	access, signIn := offers(toolSubmitAccessReport), offers(toolSubmitSignInReport)
-	if !access && !signIn && !offers(toolSubmitReport) {
+	access, signIn, watch := offers(toolSubmitAccessReport), offers(toolSubmitSignInReport), offers(toolSubmitWatchReport)
+	if !access && !signIn && !watch && !offers(toolSubmitReport) {
 		return refuse("the scripted investigator plays only the expert recipes")
 	}
 	c, err := readConversation(req.Messages)
@@ -101,6 +101,8 @@ func (s scripted) Complete(ctx context.Context, req model.Request) (model.Respon
 		return c.nextAccessStep()
 	case signIn:
 		return c.nextSignInStep()
+	case watch:
+		return c.nextWatchStep()
 	}
 	window := windowArgs{Start: c.signal.WindowStart.UTC(), End: c.signal.WindowEnd.UTC()}
 	switch {
@@ -151,7 +153,11 @@ type answered struct {
 }
 
 type conversation struct {
-	signal   investigator.Signal
+	signal investigator.Signal
+	// callerWatched reports a watch signal that names a caller.
+	callerWatched bool
+	// matching is the count of a watch signal, under its own name.
+	matching int
 	calls    []answered
 	rejected bool
 }
@@ -171,6 +177,15 @@ func readConversation(msgs []model.Message) (conversation, error) {
 		return c, errors.New("the first message holds no signal")
 	}
 	c.signal = opening.Signal
+	var watch struct {
+		Signal struct {
+			WatchedCaller    string `json:"watched_caller"`
+			MatchingRequests int    `json:"matching_requests"`
+		} `json:"signal"`
+	}
+	if json.Unmarshal([]byte(first.Text), &watch) == nil {
+		c.callerWatched, c.matching = watch.Signal.WatchedCaller == report.WatchedCallerRef, watch.Signal.MatchingRequests
+	}
 
 	pending := map[string]model.ToolCall{}
 	for _, m := range msgs[1:] {
@@ -181,7 +196,7 @@ func readConversation(msgs []model.Message) (conversation, error) {
 			case model.ToolResult:
 				tc := pending[p.CallID]
 				c.calls = append(c.calls, answered{tool: tc.Name, args: tc.Arguments, content: p.Content, isError: p.IsError})
-				if (tc.Name == toolSubmitReport || tc.Name == toolSubmitAccessReport || tc.Name == toolSubmitSignInReport) && p.IsError {
+				if slices.Contains([]string{toolSubmitReport, toolSubmitAccessReport, toolSubmitSignInReport, toolSubmitWatchReport}, tc.Name) && p.IsError {
 					c.rejected = true
 				}
 			}

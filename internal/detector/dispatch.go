@@ -18,7 +18,8 @@ import (
 )
 
 const (
-	maxJobAttempts = 3
+	// MaxJobAttempts is how often the detector may run one job.
+	MaxJobAttempts = 3
 	// The backoff outlasts a restart of the evidence service or of the
 	// investigator's service, so a short outage does not fail a case. The
 	// second try waits 30 to 60 seconds, the third 60 to 120 seconds.
@@ -70,6 +71,8 @@ func grantTools(recipe string) []string {
 		return []string{report.ToolLinkRequest, report.ToolJobActivity, report.ToolCompareActivity, report.ToolOwnershipHistory}
 	case investigator.RecipeSignIn:
 		return []string{report.ToolSessionsStarted, report.ToolSessionActivity}
+	case investigator.RecipeWatch:
+		return []string{report.ToolSummarizeRequests, report.ToolComparePeriods}
 	}
 	return []string{report.ToolIdentityHistory, report.ToolCompareActivity, report.ToolGetDeployment,
 		report.ToolMatchJobs, report.ToolSummarizeExposure, report.ToolCheckAdvisory, report.ToolCompareResponseShape}
@@ -100,20 +103,34 @@ func recipeRole(recipe string) string {
 // credential, and no receipt can explain its failed sign-ins.
 func signInJob(c cases.JobClaim) bool { return c.Signal.Signal == detect.BaselineSignInFailures }
 
+// watchJob reports a job of a watch case.
+func watchJob(c cases.JobClaim) bool { return c.Signal.Signal == detect.WatchMatch }
+
+// checksScheduler reports whether the detector's own scheduler check has a
+// say about the job's case. A receipt explains neither a failed sign-in
+// nor a match that an operator asked about.
+func checksScheduler(c cases.JobClaim) bool { return !signInJob(c) && !watchJob(c) }
+
 // chooseRecipe returns the job's recipe and the request that its signal
 // names. The first attempt chooses them from the case as it is then and
 // freezes them on the job. Every later attempt reuses them, so a read that
 // joins the case between two attempts changes neither the recipe nor the
 // signal that the detector registers, which the evidence service would refuse
 // for a window that it holds already. A sign-in failure case gets the
-// sign-in recipe, and its signal names no request.
+// sign-in recipe, and a watch case the watch recipe. Neither signal names a
+// request.
 func (w *Detector) chooseRecipe(ctx context.Context, c cases.JobClaim) (string, cases.CaseSubject, error) {
 	if c.Recipe != "" {
 		return c.Recipe, c.Subject, nil
 	}
 	var subject cases.CaseSubject
-	recipe := investigator.RecipeSignIn
-	if !signInJob(c) {
+	var recipe string
+	switch {
+	case signInJob(c):
+		recipe = investigator.RecipeSignIn
+	case watchJob(c):
+		recipe = investigator.RecipeWatch
+	default:
 		s, ok, err := w.store.CaseSubject(ctx, c.IncidentID)
 		if err != nil {
 			return "", cases.CaseSubject{}, fmt.Errorf("read the case's request: %w", err)
@@ -139,7 +156,11 @@ func (w *Detector) dispatchDue(ctx context.Context) {
 		default:
 			return
 		}
-		c, ok, err := w.store.ClaimJob(ctx, w.clock.Now(), w.dispatch.lease)
+		claim := w.store.ClaimJob
+		if w.watchJobs.Load() >= maxWatchJobs {
+			claim = w.store.ClaimOtherJob
+		}
+		c, ok, err := claim(ctx, w.clock.Now(), w.dispatch.lease)
 		if err != nil || !ok {
 			<-w.jobSlots
 			if err != nil && ctx.Err() == nil {
@@ -148,9 +169,17 @@ func (w *Detector) dispatchDue(ctx context.Context) {
 			return
 		}
 		w.running.Add(1)
+		if watchJob(c) {
+			w.watchJobs.Add(1)
+		}
 		go func() {
 			defer w.running.Done()
-			defer func() { <-w.jobSlots }()
+			defer func() {
+				if watchJob(c) {
+					w.watchJobs.Add(-1)
+				}
+				<-w.jobSlots
+			}()
 			w.runJob(ctx, c)
 		}()
 	}
@@ -182,6 +211,10 @@ func (w *Detector) runJob(ctx context.Context, c cases.JobClaim) {
 		return
 	case err != nil:
 		w.jobFailed(ctx, c, err)
+		return
+	}
+	if watchJob(c) {
+		w.runWatchJob(ctx, c, recipe)
 		return
 	}
 	sig := jobSignal(c, subject)
@@ -228,29 +261,19 @@ func (w *Detector) runJob(ctx context.Context, c cases.JobClaim) {
 	if recipe == investigator.RecipeSignIn {
 		basis = w.signInBasisOf(ctx, c)
 	}
-	job, err := w.newJob(c, sig, evidenceID, recipe, deadline)
+	grantFrom, grantTo := sig.WindowStart.Add(-grantLookback), sig.WindowEnd.Add(grantLookahead)
+	job, err := w.newJob(c, sig, evidenceID, recipe, deadline, grantFrom, grantTo)
 	if err != nil {
 		w.attemptFailed(ctx, c, held, err)
 		return
 	}
 	job.Signal.SuccessfulSignIns = basis.successes
-	// The send time goes on record first: after a restart, it tells how
-	// long the investigator may still run this job.
-	switch err := w.store.MarkJobSent(ctx, c, w.clock.Now()); {
-	case errors.Is(err, cases.ErrStaleFence):
-		w.log.Warn("job not sent: a later claim owns the job or it has finished", "case_id", c.CaseID(), "job_id", c.ID)
+	res, sent, err := w.sendJob(ctx, runCtx, c, job)
+	switch {
+	case !sent:
 		return
 	case err != nil:
-		w.attemptFailed(ctx, c, held, fmt.Errorf("record the send: %w", err))
-		return
-	}
-	res, err := w.investigator.Run(runCtx, job)
-	if err != nil {
-		w.attemptFailed(ctx, c, held, fmt.Errorf("run the job: %w", err))
-		return
-	}
-	if err := checkAnswer(job, res); err != nil {
-		w.attemptFailed(ctx, c, held, fmt.Errorf("run the job: %w", err))
+		w.attemptFailed(ctx, c, held, err)
 		return
 	}
 	var outcome cases.JobOutcome
@@ -266,7 +289,7 @@ func (w *Detector) runJob(ctx context.Context, c cases.JobClaim) {
 		w.jobFailed(ctx, c, err)
 		return
 	}
-	if !held && c.Step == cases.StepInvestigate && !c.CheckedAtDecision && !signInJob(c) {
+	if !held && c.Step == cases.StepInvestigate && !c.CheckedAtDecision && checksScheduler(c) {
 		// The case shows what a fixed rule would do at the time of the
 		// answer.
 		check := w.checkScheduler(ctx, c, cases.StageDecision)
@@ -275,33 +298,61 @@ func (w *Detector) runJob(ctx context.Context, c cases.JobClaim) {
 		}
 	}
 
-	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID, "attempt", c.Attempt, "status", res.Status,
+	if w.recordOutcome(ctx, c, outcome, held) && held {
+		c.Answered = true
+		w.awaitRule(ctx, c)
+	}
+}
+
+// sendJob sends the job to the investigator and returns its usable answer.
+// runCtx bounds the call. sent is false when a later claim owns the job or
+// it has finished, and then the attempt is over.
+func (w *Detector) sendJob(ctx, runCtx context.Context, c cases.JobClaim, job investigator.Job) (res investigator.Result, sent bool, err error) {
+	// The send time goes on record first: after a restart, it tells how
+	// long the investigator may still run this job.
+	switch err := w.store.MarkJobSent(ctx, c, w.clock.Now()); {
+	case errors.Is(err, cases.ErrStaleFence):
+		w.log.Warn("job not sent: a later claim owns the job or it has finished", "case_id", c.CaseID(), "job_id", c.ID)
+		return investigator.Result{}, false, nil
+	case err != nil:
+		return investigator.Result{}, true, fmt.Errorf("record the send: %w", err)
+	}
+	if res, err = w.investigator.Run(runCtx, job); err == nil {
+		err = checkAnswer(job, res)
+	}
+	if err != nil {
+		return investigator.Result{}, true, fmt.Errorf("run the job: %w", err)
+	}
+	return res, true, nil
+}
+
+// recordOutcome records the checked answer of an attempt, and reports
+// whether the store took it. held says that the case's first page waited
+// under the triage hold.
+func (w *Detector) recordOutcome(ctx context.Context, c cases.JobClaim, outcome cases.JobOutcome, held bool) bool {
+	attrs := []any{"case_id", c.CaseID(), "job_id", c.ID, "attempt", c.Attempt, "status", outcome.Status,
 		"verification", outcome.Verification, "state", outcome.State}
 	// The result is in hand, so it is recorded even during shutdown.
+	record := w.store.RecordJobResult
 	if held {
-		err = w.store.RecordInvestigation(context.WithoutCancel(ctx), c, outcome, w.clock.Now())
-	} else {
-		err = w.store.RecordJobResult(context.WithoutCancel(ctx), c, outcome, w.clock.Now())
+		record = w.store.RecordInvestigation
 	}
-	switch {
+	switch err := record(context.WithoutCancel(ctx), c, outcome, w.clock.Now()); {
 	case errors.Is(err, cases.ErrStaleFence):
 		w.log.Warn("job result discarded: a later claim owns the job or it has finished", attrs...)
-		return
+		return false
 	case err != nil:
 		// The lease runs out and a later attempt gets the stored result
 		// from the investigator.
 		w.log.Error("record job result", append(attrs, "err", err)...)
-		return
+		return false
 	case outcome.Verification == cases.Rejected:
 		w.log.Warn("investigator report rejected by the detector's check; the deterministic report replaces it",
 			append(attrs, "problems", len(outcome.Problems))...)
 	default:
 		w.log.Info("job result recorded", attrs...)
 	}
-	if held {
-		c.Answered = true
-		w.awaitRule(ctx, c)
-	}
+	return true
 }
 
 // attemptFailed records a failed attempt after the detector registered the
@@ -378,9 +429,10 @@ func factsSignal(s client.Signal, evidenceID string) report.Signal {
 }
 
 // newJob mints a fresh grant for this attempt and builds the request body,
-// with the job deadline that the investigator enforces itself. The job ID
-// stays the same across attempts.
-func (w *Detector) newJob(c cases.JobClaim, sig client.Signal, evidenceID, recipe string, deadline time.Duration) (investigator.Job, error) {
+// with the job deadline that the investigator enforces itself. The grant
+// covers from up to to. The job ID stays the same across attempts.
+func (w *Detector) newJob(c cases.JobClaim, sig client.Signal, evidenceID, recipe string, deadline time.Duration,
+	from, to time.Time) (investigator.Job, error) {
 	jti, err := newJTI()
 	if err != nil {
 		return investigator.Job{}, err
@@ -390,8 +442,8 @@ func (w *Detector) newJob(c cases.JobClaim, sig client.Signal, evidenceID, recip
 		CaseID:      c.CaseID(),
 		Role:        grantRole,
 		Tools:       grantTools(recipe),
-		WindowStart: sig.WindowStart.Add(-grantLookback),
-		WindowEnd:   grantWindowEnd(recipe, sig, expires),
+		WindowStart: from,
+		WindowEnd:   grantWindowEnd(recipe, to, expires),
 		ExpiresAt:   expires,
 		JTI:         jti,
 	})
@@ -427,8 +479,7 @@ func (w *Detector) newJob(c cases.JobClaim, sig client.Signal, evidenceID, recip
 // counts a session's requests up to the time of the call, such as an export
 // a minute after the window. So the window of a sign-in grant runs at least
 // to the grant's expiry, and the signal window is never clamped.
-func grantWindowEnd(recipe string, sig client.Signal, expires time.Time) time.Time {
-	end := sig.WindowEnd.Add(grantLookahead)
+func grantWindowEnd(recipe string, end, expires time.Time) time.Time {
 	if recipe == investigator.RecipeSignIn && expires.After(end) {
 		return expires
 	}
@@ -462,6 +513,8 @@ func checkAnswer(job investigator.Job, res investigator.Result) error {
 		return errors.New("the result has no triage")
 	case job.Recipe == investigator.RecipeSignIn && res.SignInReport == nil:
 		return errors.New("the result has no sign-in report")
+	case job.Recipe == investigator.RecipeWatch && res.WatchReport == nil:
+		return errors.New("the result has no watch report")
 	}
 	return nil
 }
@@ -493,9 +546,13 @@ func (w *Detector) jobFailed(ctx context.Context, c cases.JobClaim, cause error)
 		if err = w.store.DeferJob(ctx, c, reason, runEnd, now); err == nil {
 			w.log.Warn("investigator still runs the job, attempt not counted", append(attrs, "next_try", runEnd)...)
 		}
-	case c.Attempt >= maxJobAttempts:
+	case c.Attempt >= MaxJobAttempts:
 		counted = true
-		if err = w.store.FailJob(ctx, c, reason, failureSymptom(c.Step), now); err == nil {
+		symptom := failureSymptom(c.Step)
+		if watchJob(c) {
+			symptom = w.watchFailureSymptom(ctx, c)
+		}
+		if err = w.store.FailJob(ctx, c, reason, symptom, now); err == nil {
 			w.log.Error("job failed: it used up its attempts, so the case needs a human", append(attrs, "err", cause)...)
 		}
 	default:
@@ -512,7 +569,7 @@ func (w *Detector) jobFailed(ctx context.Context, c cases.JobClaim, cause error)
 		w.log.Error("record job failure", append(attrs, "err", err)...)
 	case counted:
 		w.logPageDecision(c, cases.PageDecision{Reason: cases.TriageJobFailed})
-		if c.Step == cases.StepInvestigate && !c.CheckedAtDecision && !signInJob(c) {
+		if c.Step == cases.StepInvestigate && !c.CheckedAtDecision && checksScheduler(c) {
 			w.recordRuleCheck(ctx, c)
 		}
 	}
@@ -542,7 +599,7 @@ func failureReason(cause error) string {
 // answer stays off the record while a later attempt can check again.
 func (w *Detector) recordRuleCheck(ctx context.Context, c cases.JobClaim) {
 	check := w.checkScheduler(ctx, c, cases.StageDecision)
-	if check.Status == cases.CheckNoAnswer && c.Attempt < maxJobAttempts {
+	if check.Status == cases.CheckNoAnswer && c.Attempt < MaxJobAttempts {
 		return
 	}
 	if err := w.store.RecordSchedulerCheck(ctx, c.IncidentID, check, w.clock.Now()); err != nil {
@@ -586,6 +643,12 @@ func assessmentPhrase(a report.Assessment) string {
 		return "no followed session used an operation that is new for its account"
 	case report.AssessmentSessionsUnknown:
 		return "what the sessions that started during the sign-in surge did is unknown"
+	case report.AssessmentNeedsAttention:
+		return "the match needs a person's attention"
+	case report.AssessmentMatchesHistory:
+		return "the match fits the earlier use in the logs"
+	case report.AssessmentCannotTell:
+		return "the logs cannot answer the question"
 	}
 	return "the case needs review"
 }

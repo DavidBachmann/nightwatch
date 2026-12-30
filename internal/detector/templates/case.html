@@ -97,21 +97,25 @@
 <section class="block" aria-labelledby="watch-title">
 <h2 id="watch-title">Watch</h2>
 <dl class="facts">
-<div class="fact"><dt>Watch</dt><dd>{{.WatchID}}, {{watchStatus .Status}}</dd></div>
+<div class="fact"><dt>Watch</dt><dd>{{.Label}}, {{watchStatus .Status}}</dd></div>
 <div class="fact"><dt>When</dt><dd>{{watchRule .}}</dd></div>
 <div class="fact"><dt>Matches</dt><dd>{{watchMatches .}}</dd></div>
-</dl>
+{{with .Question}}<div class="fact"><dt>Question</dt><dd id="watch-question">{{.}} <span class="muted">{{watchAsked}}.</span></dd></div>
+{{end}}{{with .NoInvestigation}}<div class="fact"><dt>Investigation</dt><dd id="watch-no-investigation">{{.}}</dd></div>
+{{end}}</dl>
 </section>
 {{end}}{{if not .SignInStory}}{{with .Report}}
 <section id="report" class="block" aria-labelledby="report-title">
 <h2 id="report-title">Report</h2>
 <p class="byline" id="report-source" data-source="{{.Source}}">{{icon (sourceIcon "Investigator")}}<span>{{writtenBy .Source}}</span></p>
 {{if or (not public) .Summary}}<p class="summary">{{clip .Summary}}</p>
-{{end}}{{if $.Access}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.Access.LinkText}}</p>{{else if $.SignIn}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.SignIn.Text}}</p>{{else}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. {{if $.JobSourceMissing}}{{approvalText}}{{else}}The report counts <span class="data">{{count .Attribution.MatchedRequests}}</span> requests that matched approved jobs and <span class="data">{{count .Attribution.UnmatchedRequests}}</span> that did not, with scheduler coverage <span class="data">{{.Attribution.Coverage}}</span>.{{end}}</p>{{end}}
+{{end}}{{if $.Access}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.Access.LinkText}}</p>{{else if $.SignIn}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.SignIn.Text}}</p>{{else if $.WatchReport}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>. {{$.WatchReport.Text}}</p>{{else}}<p class="muted">Assessment <span class="data">{{.Assessment}}</span>{{with $.Confidence}}, confidence <strong>{{.}}</strong>{{end}}. {{if $.JobSourceMissing}}{{approvalText}}{{else}}The report counts <span class="data">{{count .Attribution.MatchedRequests}}</span> requests that matched approved jobs and <span class="data">{{count .Attribution.UnmatchedRequests}}</span> that did not, with scheduler coverage <span class="data">{{.Attribution.Coverage}}</span>.{{end}}</p>{{end}}
 {{if $.Confidence}}<p class="muted">Confidence: {{confidenceNote}} {{join $.ConfidenceReasons " "}}</p>
 {{end}}{{if or (not public) .Observations}}<h3>Observations</h3>
 <ul class="observations">
-{{range .Observations}}<li><span>{{clip .Text}}</span> <span class="cites">{{template "refs" .Evidence}}</span></li>
+{{range .Observations}}<li><span>{{clip .Text}}</span> <span class="cites">{{template "refs" .Evidence}}</span>{{if $.WatchReport}}{{range $.WatchReport.Cited .Evidence}}
+<p class="muted"><a class="ref" href="#{{.EvidenceID}}">{{.EvidenceID}}</a> {{.Question}}</p>
+{{template "fields" .Rows}}{{end}}{{end}}</li>
 {{end}}</ul>
 {{end}}{{if and .Hypotheses (not public)}}<h3>Hypotheses</h3>
 <div class="table-wrap">

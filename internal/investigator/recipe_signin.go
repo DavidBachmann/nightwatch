@@ -46,9 +46,12 @@ type signInSignalView struct {
 
 // signalMessage is the first message of the model conversation: the case
 // and its signal. A sign-in.v1 job shows the failed sign-ins in place of
-// request counts.
+// request counts, and a watch.v1 job adds the operator's question.
 func (j *jobRun) signalMessage() ([]byte, error) {
 	s := j.job.Signal
+	if j.recipe.name == RecipeWatch {
+		return j.watchMessage()
+	}
 	if j.recipe.name != RecipeSignIn {
 		return json.Marshal(struct {
 			CaseID string `json:"case_id"`

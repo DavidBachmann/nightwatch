@@ -453,7 +453,7 @@ func TestJobUsesUpAttemptsThenNeedsHuman(t *testing.T) {
 	h.investigator.setRespond(func(_ int, _ investigator.Job, w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusBadGateway)
 	})
-	for attempt := 1; attempt <= maxJobAttempts; attempt++ {
+	for attempt := 1; attempt <= MaxJobAttempts; attempt++ {
 		h.dispatch()
 		j := h.record(42).Jobs[0]
 		if j.Attempts != attempt {
@@ -474,8 +474,8 @@ func TestJobUsesUpAttemptsThenNeedsHuman(t *testing.T) {
 		t.Errorf("deliveries = %+v, want update 2: %q", rec.Deliveries, want)
 	}
 	h.dispatch()
-	if n := len(h.investigator.received()); n != maxJobAttempts {
-		t.Errorf("investigator calls = %d, want %d", n, maxJobAttempts)
+	if n := len(h.investigator.received()); n != MaxJobAttempts {
+		t.Errorf("investigator calls = %d, want %d", n, MaxJobAttempts)
 	}
 }
 

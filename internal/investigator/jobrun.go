@@ -53,6 +53,7 @@ type jobRun struct {
 	triage   *report.Triage
 	access   *report.AccessReport
 	signIn   *report.SignInReport
+	watch    *report.WatchReport
 	// responseModel is the served model of the turn whose submission was
 	// accepted.
 	responseModel string
@@ -60,6 +61,7 @@ type jobRun struct {
 
 type gatheredEvidence struct {
 	tool string
+	args json.RawMessage
 	// window is the window the tool used. It is zero for a tool without a
 	// window, and when the service clamped the requested window.
 	window windowArgs
@@ -75,6 +77,8 @@ func (s *service) newJobRun(job Job) *jobRun {
 		rec = accessRecipe()
 	case job.Recipe == RecipeSignIn:
 		rec = signInRecipe()
+	case job.Recipe == RecipeWatch:
+		rec = watchRecipe()
 	}
 	// Config validation has checked that every model and every fallback
 	// model has a price.
@@ -116,13 +120,14 @@ func (j *jobRun) addTrace(e TraceEntry) {
 }
 
 func (j *jobRun) accepted() bool {
-	return j.report != nil || j.triage != nil || j.access != nil || j.signIn != nil
+	return j.report != nil || j.triage != nil || j.access != nil || j.signIn != nil || j.watch != nil
 }
 
 func (j *jobRun) result(status string) Result {
 	r := Result{JobID: j.job.JobID, Status: status, Trace: j.trace, Usage: j.usage}
 	if status != StatusFailed {
 		r.Report, r.Triage, r.AccessReport, r.SignInReport = j.report, j.triage, j.access, j.signIn
+		r.WatchReport = j.watch
 		r.ResponseModel = j.responseModel
 	}
 	return r
@@ -188,7 +193,7 @@ func (j *jobRun) record(f fetched) {
 			w = windowArgs{}
 		}
 	}
-	j.gathered = append(j.gathered, gatheredEvidence{tool: f.tool, window: w, env: f.env})
+	j.gathered = append(j.gathered, gatheredEvidence{tool: f.tool, args: f.args, window: w, env: f.env})
 	status := oneOf(f.env.Status, envOK, envMissing, envDenied, envAmbiguous, envTimeout, envInvalid)
 	if status == "" {
 		status = envInvalid
@@ -214,6 +219,12 @@ func (j *jobRun) accessFacts() report.AccessFacts {
 	return report.BuildAccessFacts(j.factsInput())
 }
 
+// watchFacts decides what the gathered evidence establishes about a match
+// of a watch, with the same rules that the detector applies.
+func (j *jobRun) watchFacts() report.WatchFacts {
+	return report.BuildWatchFacts(j.factsInput())
+}
+
 // factsInput returns the signal and the gathered evidence as report input.
 func (j *jobRun) factsInput() (report.Signal, []report.EvidenceItem) {
 	s := j.job.Signal
@@ -227,6 +238,8 @@ func (j *jobRun) factsInput() (report.Signal, []report.EvidenceItem) {
 		RegionsObserved:   s.RegionsObserved,
 		RegionsExpected:   s.RegionsExpected,
 		SuccessfulSignIns: s.SuccessfulSignIns,
+		Operation:         s.Operation,
+		CallerWatched:     j.job.Recipe == RecipeWatch && s.CredentialRef != "",
 	}
 	items := make([]report.EvidenceItem, len(j.gathered))
 	for i, g := range j.gathered {
@@ -239,6 +252,7 @@ func (j *jobRun) factsInput() (report.Signal, []report.EvidenceItem) {
 			Coverage:    g.env.Coverage,
 			Truncated:   g.env.Truncated,
 			ErrorCode:   g.env.ErrorCode,
+			Args:        g.args,
 			Data:        g.env.Data,
 		}
 	}

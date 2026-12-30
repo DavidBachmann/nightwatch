@@ -525,6 +525,61 @@ Until then, and after the Resend recipients change, the watch's case files stay 
 
 `nightwatch watch pause W-1` stops matching, and `nightwatch watch disconnect W-1` stops the watch for good. Matches stored before the change still count in the mode the watch had. Both commands print what stopped and what data stays. A disconnect cancels the pages and case files that wait, because a disconnected watch cannot get a new approval. `nightwatch watch list` shows each watch, the other alert rules and the evaluation progress.
 
+### Ask a question about a match
+
+A watch covers one operation in HTTP request logs. It sees no database query, no background job and no file access that the app does not log as a request. You can give it a question. When it opens a case, the AI investigator answers the question from the request logs, and the detector checks every number in the answer.
+
+Put the question in the watch file. `name`, `investigate` and `notify` are optional, and the rest is what `nightwatch investigate -save-watch` writes:
+
+```json
+{
+  "version": 1,
+  "name": "Thumbnail worker reads guests",
+  "investigate": "Why did the thumbnail worker read guest data?",
+  "notify": "oncall",
+  "mapping_version": 1,
+  "scope": {"source": "my-api", "service": "my-api", "environment": "production"},
+  "rule": {
+    "match": "exact_operation",
+    "operation": "GET /api/v1/hotels/:hotelId/guests",
+    "credential_ref": "key_thumbnails",
+    "route_only": false,
+    "outcome": "success",
+    "mode": "observe_only"
+  }
+}
+```
+
+- `name` is at most 60 characters. It shows in the case and in the update message.
+- `investigate` is the question, on one line of at most 500 characters. **It goes to the model provider**, with bounded facts from the request logs. Put no secret and no customer data in it.
+- `notify` is the notifier route that `nightwatch watch test` uses when you pass no `-route`: `resend`, `slack` or the name of a channel. It approves nothing. Only an accepted test page does.
+
+Add the file with `nightwatch watch add`. The preview also shows how often the rule would have matched so far, the test page's route and the limits. To change the question of a watch that you already have, or to take it away:
+
+```sh
+nightwatch watch question W-1 "Is this read new for the thumbnail worker?"
+nightwatch watch question W-1 -remove
+```
+
+A case that is open keeps the question that it opened with.
+
+To test it, leave the watch in observe-only mode, send one request that matches, and open the new case. The investigation starts when the minute of the match is over and the detector's `lateness` has passed, which is 10 seconds by default. The case page then shows the question, the queries that the investigator chose, its answer with links to the evidence, and what the detector checked. For another test, resolve the case first: later matches join an open case and start no second investigation.
+
+The page never waits for the answer. An enabled watch pages at the match, as before. After the investigation, the same recipients get one update with the detector's count, the watch's name, a fixed sentence and the case link. It holds no text of the model. The update follows the approval of the case's page, so a change of recipients holds it too. An observe-only watch stores the answer in the case and sends nothing.
+
+The investigator works from a copy of at most 2,000 requests, which the detector takes once per case:
+
+- The periods are the minute of the first match, the hour before it, and the 61 minutes that end at the same clock time on each of the 7 days before.
+- The copy holds every request for the watched operation, and every other request of the callers that matched. An operation that you did not approve shows only as "other".
+- The copy takes the requests for the watched operation first: those of the minute, and then those of the other periods. Other requests of the callers fill what is left, so a busy caller does not hide whether the match is new.
+- The model sees times, counts, approved operations, outcomes, statuses and regions. It sees callers and tenants as refs such as C1 and T1, and it never sees a record ID. The case page shows you the real names.
+- Beside each finding, the case page and the case file show the query that it cites and the largest groups of its answer. Compare the two: the detector can check that a number is real, but not that the sentence uses it for the right thing.
+- A period with a gap in the feed counts as partial. The investigator calls something new only when at least 3 earlier periods are complete, so a feed that you paired today cannot say much yet.
+
+The answer is one of three: the match needs attention, it fits the earlier use, or the logs cannot tell. The logs show requests, not reasons, so expect facts that narrow the question down. Before you see an answer, the detector computes each query again from its own copy. If one number differs, it rejects the report and shows a rule-based one. No answer closes a case.
+
+One watch starts at most 10 investigations in one UTC day, and all watches together at most 20. After that, cases open and page as before, and each one says which limit stopped its investigation. One run of an investigation spends at most `cost_cap_usd` of the investigator's config, which is $1.00 by default. A run that fails or is lost can start again, up to 3 runs, so the worst case with the default is $30.00 per watch and $60.00 for all watches in one day. In rules-only mode, a question starts nothing.
+
 ### Check that a watch can still see a match
 
 A healthy feed is not enough. A watch for one credential matches only when the logs name the caller, so the detector also checks the evidence that each watch needs. It does this for every watch in observe-only or enabled mode. It keeps a window of the latest 20 successful requests to the watch's operation, in arrival order, and counts those that lack caller identity. The first check fills the window from the requests that the detector already holds, so a watch whose logs already lack identity shows it at once.

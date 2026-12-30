@@ -17,10 +17,14 @@ const (
 	RecipeTriage   = "integration-triage.v1"
 	RecipeAccess   = "access.v1"
 	RecipeSignIn   = "sign-in.v1"
+	RecipeWatch    = "watch.v1"
 )
 
 // signInSignal is the code of the signal that a sign-in.v1 job follows.
 const signInSignal = "baseline_sign_in_failures"
+
+// watchSignal is the code of the signal that a watch.v1 job explains.
+const watchSignal = "watch_match"
 
 // The job statuses.
 const (
@@ -56,6 +60,9 @@ type Job struct {
 	Role   string `json:"role"`
 	Recipe string `json:"recipe"`
 	Signal Signal `json:"signal"`
+	// Question is the operator's question about a match of a watch. A
+	// watch.v1 job needs one, and every other job refuses it.
+	Question string `json:"question,omitempty"`
 	// Grant is the case grant, the bearer token for every tool call.
 	Grant string `json:"grant"`
 	// DeadlineSeconds bounds the job. Zero, or more than 300, means 300.
@@ -80,6 +87,9 @@ type Signal struct {
 	// the window of a sign-in.v1 job, from the logs. It is absent for every
 	// other recipe, and when the detector could not count them.
 	SuccessfulSignIns *int `json:"successful_sign_ins,omitempty"`
+	// Operation is the watched operation of a watch.v1 job. Every other job
+	// refuses it.
+	Operation string `json:"operation,omitempty"`
 }
 
 // Result is the response to a job.
@@ -95,8 +105,10 @@ type Result struct {
 	AccessReport *report.AccessReport `json:"access_report,omitempty"`
 	// SignInReport is set for a sign-in.v1 job unless the status is failed.
 	SignInReport *report.SignInReport `json:"sign_in_report,omitempty"`
-	Trace        []TraceEntry         `json:"trace"`
-	Usage        Usage                `json:"usage"`
+	// WatchReport is set for a watch.v1 job unless the status is failed.
+	WatchReport *report.WatchReport `json:"watch_report,omitempty"`
+	Trace       []TraceEntry        `json:"trace"`
+	Usage       Usage               `json:"usage"`
 	// ResponseModel is the model that the provider named in the response
 	// whose submission the investigator accepted. It is empty for a
 	// fallback answer, and when the provider named no plain model ID.
@@ -159,12 +171,12 @@ func (j Job) validate() error {
 		add("case_id must be 1 to 64 letters, digits, '-' or '_'")
 	}
 	switch {
-	case j.Role == RoleExpert && (j.Recipe == RecipeActivity || j.Recipe == RecipeAccess || j.Recipe == RecipeSignIn):
+	case j.Role == RoleExpert && (j.Recipe == RecipeActivity || j.Recipe == RecipeAccess || j.Recipe == RecipeSignIn || j.Recipe == RecipeWatch):
 	case j.Role == RoleGuard && j.Recipe == RecipeTriage:
 	case j.Role != RoleExpert && j.Role != RoleGuard:
 		add("role must be expert or guard")
 	default:
-		add("recipe must be %s, %s or %s for the expert and %s for the guard", RecipeActivity, RecipeAccess, RecipeSignIn, RecipeTriage)
+		add("recipe must be %s, %s, %s or %s for the expert and %s for the guard", RecipeActivity, RecipeAccess, RecipeSignIn, RecipeWatch, RecipeTriage)
 	}
 	switch {
 	case j.Grant == "":
@@ -187,8 +199,16 @@ func (j Job) validate() error {
 	}
 	refs := []struct{ name, value string }{{"service", s.Service}, {"environment", s.Environment}}
 	// A case about failed sign-ins names no credential and no integration.
-	signIn := j.Recipe == RecipeSignIn
+	signIn, watch := j.Recipe == RecipeSignIn, j.Recipe == RecipeWatch
 	switch {
+	case watch:
+		// A watch that matches any caller names none.
+		if s.CredentialRef != "" {
+			refs = append(refs, struct{ name, value string }{"credential_ref", s.CredentialRef})
+		}
+		for _, err := range j.watchProblems() {
+			add("%w", err)
+		}
 	case signIn && s.Code != signInSignal:
 		add("signal.code must be %s for %s", signInSignal, RecipeSignIn)
 	case signIn && (s.IntegrationRef != "" || s.CredentialRef != ""):
@@ -213,6 +233,12 @@ func (j Job) validate() error {
 		add("signal.successful_sign_ins is only for %s", RecipeSignIn)
 	case n != nil && *n < 0:
 		add("signal counts must not be negative")
+	}
+	if !watch && j.Question != "" {
+		add("question is only for %s", RecipeWatch)
+	}
+	if !watch && s.Operation != "" {
+		add("signal.operation is only for %s", RecipeWatch)
 	}
 
 	if len(problems) > 0 {

@@ -286,6 +286,8 @@ func (j *jobRun) runTurn(ctx context.Context, turn int, calls []model.ToolCall) 
 			res = j.submitAccessReport(calls[i])
 		case toolSubmitSignInReport:
 			res = j.submitSignInReport(calls[i])
+		case toolSubmitWatchReport:
+			res = j.submitWatchReport(calls[i])
 		default:
 			res = j.submitTriage(calls[i])
 		}

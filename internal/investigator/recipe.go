@@ -24,6 +24,9 @@ const (
 
 	toolSessionsStarted = report.ToolSessionsStarted
 	toolSessionActivity = report.ToolSessionActivity
+
+	toolSummarizeRequests = report.ToolSummarizeRequests
+	toolComparePeriods    = report.ToolComparePeriods
 )
 
 // The terminal tools, which end a job instead of calling the evidence
@@ -33,6 +36,7 @@ const (
 	toolSubmitTriage       = "submit_triage"
 	toolSubmitAccessReport = "submit_access_report"
 	toolSubmitSignInReport = "submit_sign_in_report"
+	toolSubmitWatchReport  = "submit_watch_report"
 )
 
 // Output bounds per model call. The model's reasoning counts against them.

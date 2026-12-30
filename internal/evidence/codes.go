@@ -65,6 +65,18 @@ const (
 	codeSessionDeliveryInterrupted = "session_delivery_interrupted"
 	// Whether a session used an operation that is new for its account.
 	codeNewOperationUnknown = "new_operation_unknown"
+	// The request tools answer only a case that a watch opened, and such a
+	// case answers no other tool.
+	codeCaseNotWatch      = "case_not_watch"
+	codeCaseIsWatch       = "case_is_watch"
+	codeRequestSetMissing = "request_set_missing"
+	codeRequestsMissing   = "requests_missing"
+	// The errors of a requestset question, by their fixed text.
+	codeUnknownPeriod    = "unknown_period"
+	codeUnknownGroupBy   = "unknown_group_by"
+	codeUnknownOperation = "unknown_operation"
+	codeUnknownCaller    = "unknown_caller"
+	codeUnknownOutcome   = "unknown_outcome"
 )
 
 func gapFor(code string) gap { return gap{Code: code, Detail: gapDetail(code)} }
@@ -173,6 +185,24 @@ func gapDetail(code string) string {
 		return "The session source restarted without a clean stop or lost records during this time range, so some session records may be missing."
 	case codeNewOperationUnknown:
 		return "Whether some operations are new for their account is unknown. One delivery run must cover the account's sessions from its first session, and none does."
+	case codeCaseNotWatch:
+		return "Only a case that a watch opened may use this tool."
+	case codeCaseIsWatch:
+		return "A watch opened the case. It answers only summarize_requests and compare_periods."
+	case codeRequestSetMissing:
+		return "The detector has stored no copy of the requests for this case, so no request can be counted."
+	case codeRequestsMissing:
+		return "The copy may lack requests of a period whose coverage is not complete. A count of zero in such a period does not show that nothing happened."
+	case codeUnknownPeriod:
+		return "period names no period of the copy. compare_periods lists them all."
+	case codeUnknownGroupBy:
+		return "group_by must be operation, caller, outcome, status, region or tenant."
+	case codeUnknownOperation:
+		return "The copy holds no request for filter.operation. Use a key from an answer that groups by operation."
+	case codeUnknownCaller:
+		return "The copy has no caller with the ref in filter.caller. Use a key from an answer that groups by caller."
+	case codeUnknownOutcome:
+		return "filter.outcome must be success, denied, client_error or server_error."
 	case codeRequestNotFound:
 		return "No response receipt in the window names the case's request for the case credential, so the request has no link."
 	}

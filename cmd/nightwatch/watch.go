@@ -16,8 +16,10 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
+	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
 	"github.com/DavidBachmann/nightwatch/internal/notify"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 	"github.com/DavidBachmann/nightwatch/internal/setup"
 )
 
@@ -25,7 +27,11 @@ const watchUsage = `usage: nightwatch watch <command> [flags]
 
 commands:
   add FILE        bind the rule that investigate -save-watch wrote to the live app, preview it
-                  and add it in observe-only mode: add FILE -app NAME -environment NAME
+                  and add it in observe-only mode: add FILE -app NAME -environment NAME.
+                  The file may also hold name, investigate (a question) and notify (a route)
+  question W-3 "TEXT"
+                  set or replace the question that the investigator answers when the watch
+                  opens a case; -remove takes it away
   list            show the watches, the other alert rules that are on, and the evaluation
   test W-3        send one test page for the watch, and wait for the receipt; -route resend
                   tests the email recipients of case files, and -route NAME tests a channel
@@ -55,6 +61,8 @@ func runWatch(args []string, stdout, stderr io.Writer) error {
 		return nil
 	case "add":
 		return runWatchAdd(args[1:], stdout, stderr)
+	case "question":
+		return runWatchQuestion(args[1:], stdout, stderr)
 	case "list":
 		return runWatchList(args[1:], stdout, stderr)
 	case "test":
@@ -109,6 +117,7 @@ func watchAdd(args []string, s session, stdout, stderr io.Writer) error {
 	req := detector.AddWatchRequest{
 		Actor: *by, Source: file.Source, Service: file.Service, Environment: file.Environment, Operation: file.Operation,
 		CredentialRef: file.Credential, RouteOnly: file.RouteOnly(), Outcome: string(file.Outcome), MappingVersion: mappingVersion,
+		Name: w.Name, Question: w.Investigate, Notify: w.Notify,
 	}
 	switch {
 	case *app != "":
@@ -137,7 +146,8 @@ func watchAdd(args []string, s session, stdout, stderr io.Writer) error {
 	}
 	printWatchPreview(stdout, path, mappingVersion, file, req, p)
 	if p.Existing != "" {
-		return fmt.Errorf("watch add: watch %s already holds this rule", p.Existing)
+		return fmt.Errorf(`watch add: watch %s already holds this rule; to change its question, run nightwatch watch question %s "TEXT"`,
+			p.Existing, p.Existing)
 	}
 	switch {
 	case *yes:
@@ -221,7 +231,91 @@ func printWatchPreview(w io.Writer, path string, mappingVersion int, file inquir
 	default:
 		labelLine(w, "Feed", "No observation yet. The watch matches once the feed delivers one.")
 	}
+	labelLine(w, "Past", pastMatchesText(p.Past))
+	route := "the notifier's primary route"
+	if req.Notify != "" {
+		route = "route " + req.Notify
+	}
+	labelLine(w, "Test page", "Goes to "+route+", unless watch test names another one with -route.")
+	if req.Name != "" {
+		labelLine(w, "Name", req.Name)
+	}
+	if req.Question != "" {
+		printQuestionPreview(w, req.Question, p.DailyLimit, p.DailyLimitAll)
+	}
 	labelLine(w, "Mode", "Observe only. The first match opens a case, later matches update it, and nothing pages until a test page succeeds and you enable the watch.")
+}
+
+// pastMatchesText says how often the rule would have matched before.
+func pastMatchesText(p detector.PastMatchesView) string {
+	if p.Matches == 0 || p.FirstAt == nil || p.LastAt == nil {
+		return "The rule would have matched nothing that the feed delivered so far."
+	}
+	return fmt.Sprintf("The rule would have matched %s on %s, from %s to %s.", plural(p.Matches, "request", "requests"),
+		plural(p.Days, "day", "days"), clockText(*p.FirstAt), clockText(*p.LastAt))
+}
+
+// printQuestionPreview says what a question starts, what it may cost and
+// where it goes. A limit of 0 means rules-only mode. The cost cap is in
+// the investigator's own config, so only its default is known here.
+func printQuestionPreview(w io.Writer, question string, limit, all int) {
+	labelLine(w, "Question", question)
+	if limit == 0 {
+		labelLine(w, "", "The detector runs in rules-only mode, so no investigation answers it.")
+		return
+	}
+	labelLine(w, "", "A match that opens a case starts one investigation. The page does not wait for it.")
+	labelLine(w, "", "The question goes to the model provider with bounded facts from the request logs. Put no secret in it.")
+	labelLine(w, "Limits", fmt.Sprintf("At most %d investigations per watch and %d for all watches together in one UTC day. One run spends at most cost_cap_usd of "+
+		"the investigator's config, which is $%.2f unless you set it. A lost or failed run can start again, up to %d runs. "+
+		"So the worst case with the default is $%.2f per watch and $%.2f for all watches in one day.", limit, all,
+		investigator.DefaultCostCapUSD, detector.MaxJobAttempts, float64(limit*detector.MaxJobAttempts)*investigator.DefaultCostCapUSD,
+		float64(all*detector.MaxJobAttempts)*investigator.DefaultCostCapUSD))
+}
+
+func runWatchQuestion(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("watch question", stderr)
+	remove := fs.Bool("remove", false, "take the question away, so a match starts no investigation")
+	by := fs.String("by", "", "your name in the audit log (default operator)")
+	// Flags may stand before, between or after the ID and the question.
+	var rest []string
+	for left := args; ; {
+		if err := fs.Parse(left); err != nil {
+			return err
+		}
+		if fs.NArg() == 0 {
+			break
+		}
+		rest, left = append(rest, fs.Arg(0)), fs.Args()[1:]
+	}
+	question := ""
+	switch {
+	case *remove && len(rest) == 1:
+	case !*remove && len(rest) == 2:
+		question = rest[1]
+		if err := requestset.CheckQuestion(question); err != nil {
+			return fmt.Errorf("watch question: %w", err)
+		}
+	default:
+		fs.Usage()
+		return errors.New(`watch question: pass a watch ID such as W-3 and the question in quotes, or the watch ID and -remove`)
+	}
+	c, err := operatorClient()
+	if err != nil {
+		return err
+	}
+	v, err := c.SetWatchQuestion(context.Background(), rest[0], question, *by)
+	if err != nil {
+		return err
+	}
+	if v.Question == "" {
+		fmt.Fprintf(stdout, "%s has no question. A match opens a case without an investigation.\n", v.WatchID)
+		return nil
+	}
+	fmt.Fprintf(stdout, "%s asks: %s\n", v.WatchID, v.Question)
+	labelLine(stdout, "From", "The next case of the watch. A case that is open keeps the question that it opened with.")
+	labelLine(stdout, "Privacy", "The question goes to the model provider with bounded facts from the request logs.")
+	return nil
 }
 
 // scopeText names an app and environment as the views do.
@@ -268,6 +362,20 @@ func runWatchList(args []string, stdout, stderr io.Writer) error {
 		}
 		if err := tw.Flush(); err != nil {
 			return err
+		}
+		for _, v := range list.Watches {
+			if v.Name == "" && v.Question == "" {
+				continue
+			}
+			label := v.WatchID
+			if v.Name != "" {
+				label += " (" + v.Name + ")"
+			}
+			if v.Question == "" {
+				fmt.Fprintf(stdout, "\n%s has no question.\n", label)
+				continue
+			}
+			fmt.Fprintf(stdout, "\n%s asks: %s\n", label, v.Question)
 		}
 		for _, v := range list.Watches {
 			if dw := v.DeliveryWarning; dw != nil {
@@ -334,7 +442,7 @@ func runWatchTest(args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("watch test", stderr)
 	wait := fs.Duration("wait", 3*time.Minute, "how long to wait for the delivery receipt")
 	configPath := fs.String("notifier-config", "", "notifier config that names the sender and recipients (default: deploy/generated/notifier.json in this checkout)")
-	route := fs.String("route", "", "the notifier route to test: resend, slack or the name of a channel (default: the primary route)")
+	route := fs.String("route", "", "the notifier route to test: resend, slack or the name of a channel (default: notify in the watch file, or else the primary route)")
 	by := fs.String("by", "", "your name in the audit log (default operator)")
 	id, err := parseOneArg(fs, args, watchIDExample)
 	if err != nil {
@@ -354,6 +462,13 @@ func runWatchTest(args []string, stdout, stderr io.Writer) error {
 	}
 	ctx, stop := signalContext()
 	defer stop()
+	if *route == "" {
+		v, err := watchOf(ctx, c, id)
+		if err != nil {
+			return fmt.Errorf("watch test: %w", err)
+		}
+		*route = v.Notify
+	}
 	if *route == "" {
 		fmt.Fprintf(stdout, "Asking the detector to send one test page for %s through the notifier's primary route:\n", id)
 	} else {

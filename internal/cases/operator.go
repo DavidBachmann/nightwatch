@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // Errors of the operator actions.
@@ -36,6 +37,9 @@ type JobRecord struct {
 	LastError string
 	// Signal is nil when the job has no signal window.
 	Signal *JobSignal
+	// Question is what the watch of a watch case asked when the case
+	// opened, and "" for any other job.
+	Question string
 	// Result is nil until the investigator answered.
 	Result *JobResult
 }
@@ -98,6 +102,9 @@ type CaseRecord struct {
 	Incident Incident
 	// Watch is the watch of a watch case, and nil for any other case.
 	Watch *Watch
+	// RequestSet is the frozen copy of requests of a watch case's
+	// investigation, or nil before its job stored one.
+	RequestSet *requestset.Set
 	// Findings are the windows of a baseline case, oldest first, and nil
 	// for any other case.
 	Findings   []BaselineFinding
@@ -244,6 +251,15 @@ func (s *Store) CaseRecord(ctx context.Context, id int64) (CaseRecord, error) {
 	if rec.Jobs, err = jobRecords(ctx, tx, id); err != nil {
 		return CaseRecord{}, err
 	}
+	if rec.Watch != nil && len(rec.Jobs) > 0 {
+		set, found, err := frozenRequestSet(ctx, tx, rec.Jobs[0].ID)
+		if err != nil {
+			return CaseRecord{}, err
+		}
+		if found {
+			rec.RequestSet = &set
+		}
+	}
 	if rec.Deliveries, err = s.queryDeliveries(ctx, tx,
 		`SELECT `+deliveryColumns+` FROM deliveries WHERE incident_id = ? ORDER BY id`, id); err != nil {
 		return CaseRecord{}, err
@@ -268,7 +284,7 @@ func jobRecords(ctx context.Context, q querier, incidentID int64) ([]JobRecord, 
 			j.signal_reads, j.signal_regions, j.signal_expected_requests, j.signal_expected_regions, i.signal,
 			`+jobSignalSQL+`,
 			r.attempt, r.status, r.report, r.triage, r.trace, r.usage, r.displayed_report, r.verification, r.problems,
-			r.confidence, r.confidence_reasons, r.received_at, r.response_model
+			r.confidence, r.confidence_reasons, r.received_at, r.response_model, j.question
 		FROM jobs j
 		JOIN incidents i ON i.id = j.incident_id
 		LEFT JOIN windows w ON w.id = j.window_id
@@ -297,7 +313,7 @@ func jobRecords(ctx context.Context, q querier, incidentID int64) ([]JobRecord, 
 		if err := rows.Scan(&j.ID, &j.IncidentID, &step, &status, &created, &j.Attempts, &j.LastError,
 			&reads, &regions, &expReqs, &expRegions, &signal, &service, &env, &integration, &credential, &minute,
 			&windowSeconds, &operation, &attempt, &resStatus, &rep, &tri, &trace, &usage, &disp, &verification, &problems,
-			&confidence, &reasons, &received, &responseModel); err != nil {
+			&confidence, &reasons, &received, &responseModel, &j.Question); err != nil {
 			return nil, fmt.Errorf("scan job: %w", err)
 		}
 		j.Step, j.Status = Step(step), JobStatus(status)

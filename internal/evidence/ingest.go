@@ -427,12 +427,16 @@ type signalOperator struct {
 }
 
 // signalSignInFailures is the code of a baseline break in failed sign-ins.
-// Failed sign-ins name no credential, so its signal names none, and its case
-// is the only kind of case without a credential.
+// Failed sign-ins name no credential, so its signal names none.
 const signalSignInFailures = "baseline_sign_in_failures"
 
+// signalWatchMatch is the code of a match of an operator's watch. Its
+// credential_ref is the watched caller, or "" when the watch matches any
+// caller.
+const signalWatchMatch = "watch_match"
+
 func (sg signalJSON) validate(now time.Time) error {
-	signIn := sg.Code == signalSignInFailures
+	signIn, watch := sg.Code == signalSignInFailures, sg.Code == signalWatchMatch
 	for _, f := range []struct {
 		name, value string
 		required    bool
@@ -440,8 +444,8 @@ func (sg signalJSON) validate(now time.Time) error {
 		{"code", sg.Code, true},
 		{"service", sg.Service, true},
 		{"environment", sg.Environment, true},
-		{"integration_ref", sg.IntegrationRef, !signIn},
-		{"credential_ref", sg.CredentialRef, !signIn},
+		{"integration_ref", sg.IntegrationRef, !signIn && !watch},
+		{"credential_ref", sg.CredentialRef, !signIn && !watch},
 	} {
 		if err := checkField(f.name, f.value, f.required); err != nil {
 			return err
@@ -457,6 +461,16 @@ func (sg signalJSON) validate(now time.Time) error {
 		return fmt.Errorf("a %s signal needs operation", signalSignInFailures)
 	case signIn && sg.RequestRef != "":
 		return fmt.Errorf("a %s signal names no request_ref", signalSignInFailures)
+	case watch && sg.IntegrationRef != "":
+		return fmt.Errorf("a %s signal names no integration_ref", signalWatchMatch)
+	case watch && sg.Operation == "":
+		return fmt.Errorf("a %s signal needs operation", signalWatchMatch)
+	case watch && sg.RequestRef != "":
+		return fmt.Errorf("a %s signal names no request_ref", signalWatchMatch)
+	case watch && (sg.ObservedRequests < 1 || sg.ExpectedRequests != 0 || sg.RegionsObserved != 0 || sg.RegionsExpected != 0):
+		return fmt.Errorf("a %s signal counts at least one observed request and nothing else", signalWatchMatch)
+	case watch && (!sg.WindowStart.Equal(sg.WindowStart.Truncate(time.Minute)) || sg.WindowEnd.Sub(sg.WindowStart) != time.Minute):
+		return fmt.Errorf("the window of a %s signal is one full minute", signalWatchMatch)
 	case sg.RequestRef != "" && sg.Operation == "":
 		return errors.New("request_ref needs operation")
 	}
@@ -478,6 +492,7 @@ func (sg signalJSON) validate(now time.Time) error {
 var (
 	errCaseConflict   = errors.New("case conflict")
 	errSignalConflict = errors.New("signal conflict")
+	errWatchCase      = errors.New("a watch case has one signal")
 )
 
 func (s *service) handleSignal(w http.ResponseWriter, r *http.Request, caller string) {
@@ -496,7 +511,7 @@ func (s *service) handleSignal(w http.ResponseWriter, r *http.Request, caller st
 		s.rejectIngest(w, r, caller, http.StatusUnprocessableEntity, codeInvalidSignal, err.Error())
 		return
 	}
-	if _, ok := s.cfg.credential(sg.CredentialRef); !ok && sg.Code != signalSignInFailures {
+	if _, ok := s.cfg.credential(sg.CredentialRef); !ok && sg.Code != signalSignInFailures && sg.Code != signalWatchMatch {
 		s.rejectIngest(w, r, caller, http.StatusUnprocessableEntity, codeCredentialNotConfig, "credential_ref is not configured on the evidence service")
 		return
 	}
@@ -549,6 +564,9 @@ func (s *service) handleSignal(w http.ResponseWriter, r *http.Request, caller st
 			if err := ensureCase(r.Context(), tx, caseID, sg, now); err != nil {
 				return err
 			}
+			if err := checkOneWatchSignal(r.Context(), tx, caseID, sg.Code); err != nil {
+				return err
+			}
 			if seq, err = nextSeq(r.Context(), tx, caseID); err != nil {
 				return err
 			}
@@ -578,6 +596,10 @@ func (s *service) handleSignal(w http.ResponseWriter, r *http.Request, caller st
 		s.rejectIngest(w, r, caller, http.StatusConflict, codeSignalConflict,
 			"the case already has a different signal for this window")
 		return
+	case errors.Is(err, errWatchCase):
+		s.rejectIngest(w, r, caller, http.StatusConflict, codeSignalConflict,
+			"a case that a watch opened has one signal and no other")
+		return
 	case err != nil:
 		s.log.Error("store signal", "case_id", caseID, "err", err)
 		writeError(w, http.StatusServiceUnavailable, codeStorageUnavailable, "storage unavailable")
@@ -606,6 +628,21 @@ func ensureCase(ctx context.Context, tx *sql.Tx, caseID string, sg signalJSON, n
 	_, err = tx.ExecContext(ctx, `INSERT INTO cases (case_id, service, environment, integration_ref, credential_ref, created_at)
 		VALUES (?, ?, ?, ?, ?, ?)`, caseID, sg.Service, sg.Environment, sg.IntegrationRef, sg.CredentialRef, dbTime(now))
 	return err
+}
+
+// checkOneWatchSignal keeps a watch case to its one signal. A second signal
+// could make it a case of another kind, or leave its request copy without
+// one minute to belong to.
+func checkOneWatchSignal(ctx context.Context, tx *sql.Tx, caseID, code string) error {
+	var signals, watches int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(CASE WHEN json_extract(payload, '$.code') = ? THEN 1 END)
+		FROM signals WHERE case_id = ?`, signalWatchMatch, caseID).Scan(&signals, &watches); err != nil {
+		return err
+	}
+	if watches > 0 || (signals > 0 && code == signalWatchMatch) {
+		return errWatchCase
+	}
+	return nil
 }
 
 type advisoryJSON struct {
