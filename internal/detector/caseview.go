@@ -14,6 +14,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // Fixed notes for the views.
@@ -344,6 +345,11 @@ type WatchCaseView struct {
 	CredentialRef string `json:"credential_ref"`
 	// RouteOnly means the watch matches any caller.
 	RouteOnly bool `json:"route_only"`
+	// Outcome, Count and Within are what opened the case. All three are
+	// missing for a watch on one successful request.
+	Outcome string             `json:"outcome,omitempty"`
+	Count   *int               `json:"count,omitempty"`
+	Within  requestset.Minutes `json:"within,omitzero"`
 	// Matches leaves out the matches whose observation later turned out to
 	// conflict, which LaterConflicted counts.
 	Matches         int       `json:"matches"`
@@ -360,9 +366,8 @@ func (v WatchCaseView) Label() string {
 	return v.WatchID + " (" + v.Name + ")"
 }
 
-// watchNextStep is the next step of an open watch case without a report.
-const watchNextStep = "Check who made the matching requests and whether they were expected. " +
-	"Resolve the case when you know. The next match then opens a new case."
+// watchCheck starts the next step of an open watch case without a report.
+const watchCheck = "Check who made the matching requests and whether they were expected. "
 
 // OperatorAction is an acknowledgement or a resolution.
 type OperatorAction struct {
@@ -664,7 +669,7 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 		v.Problems = append(v.Problems, shown.problems...)
 		v.Report, v.Triage, v.Access, v.SignIn = shown.report, shown.triage, shown.access, shown.signIn
 		if v.WatchReport = shown.watch; v.WatchReport != nil {
-			v.WatchReport.addQueries(watchQueries(rows))
+			v.WatchReport.addQueries(watchQueries(rows, watchTrigger(rec)))
 		}
 		switch {
 		case slices.Contains(shown.problems, problemLinkChanged):
@@ -707,12 +712,15 @@ func buildCaseView(rec cases.CaseRecord, rows []client.OperatorEvidence, evidenc
 			FirstMatchAt: inc.FirstSeen, LastMatchAt: inc.LastSeen, Name: wa.Words.Name, Question: askedQuestion(rec),
 			NoInvestigation: noInvestigationNote(rec),
 		}
+		if wa.Rule.Trigger != (requestset.Trigger{}) {
+			v.Watch.Outcome, v.Watch.Count, v.Watch.Within = wa.Rule.Fields()
+		}
 		switch {
 		case inc.State == cases.StateResolved || shown.uncheckedWatch:
 		case v.WatchReport != nil:
-			v.NextStep = v.WatchReport.NextStep + " " + watchResolve
+			v.NextStep = v.WatchReport.NextStep + " " + resolveStep(wa.Rule.Trigger)
 		default:
-			v.NextStep = watchNextStep
+			v.NextStep = watchCheck + resolveStep(wa.Rule.Trigger)
 		}
 		held := *wa
 		held.HeldPages, held.HeldCaseFiles, held.HeldNotices = 0, 0, 0
@@ -1318,7 +1326,7 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 			text = answerDiffers
 		}
 		if e.Kind == evidenceKindTool && e.Status == statusOK && requestTool(e.Tool) {
-			text, _ = requestFinding(client.OperatorEvidence{Tool: e.Tool, Coverage: e.Coverage, Strict: e.Strict})
+			text, _ = requestFinding(client.OperatorEvidence{Tool: e.Tool, Coverage: e.Coverage, Strict: e.Strict}, watchTrigger(rec))
 		}
 		switch {
 		case text != "":

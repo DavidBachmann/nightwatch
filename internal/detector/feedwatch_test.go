@@ -133,14 +133,15 @@ type liveFeed struct {
 }
 
 // startLiveFeed runs a collector for f on store, as the detector runs one for
-// each paired feed, with a short ping and flush for the test.
+// each paired feed, with a short flush for the test. A shorter ping makes the
+// collector reconnect on a busy machine, and a line sent then reaches nobody.
 func startLiveFeed(t *testing.T, srv *natstest.Server, store *cases.Store, f config.Feed) *liveFeed {
 	t.Helper()
 	c, err := feed.New(feed.Config{
 		Name: f.Name, FlyApp: f.FlyApp, Environment: f.Environment, Routes: f.AllowedRoutes, Mapping: f.Mapping,
 		NewRoutes: f.DetectNewRoutes,
 		NATS: feed.NATSOptions{Server: f.ServerURL, User: f.OrgSlug, Password: f.Token,
-			PingInterval: 20 * time.Millisecond, MinBackoff: 5 * time.Millisecond, MaxBackoff: 20 * time.Millisecond},
+			PingInterval: 500 * time.Millisecond, MinBackoff: 5 * time.Millisecond, MaxBackoff: 20 * time.Millisecond},
 		FlushInterval: 10 * time.Millisecond,
 	}, store, clock.System{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {

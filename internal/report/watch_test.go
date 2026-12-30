@@ -375,3 +375,60 @@ func TestWatchBusyCaller(t *testing.T) {
 		}
 	}
 }
+
+// With a count, the hour before the minute holds a part of the match. So a
+// caller that only those two hold is new, and the hour is no history.
+func TestWatchCountReachesIntoTheHourBefore(t *testing.T) {
+	op := "GET /v1/" + strings.Repeat("x", 72)
+	copyOf := func(historyDays int) requestset.Set {
+		s := requestset.Set{Service: "app", Environment: "production", Operation: op, Periods: []requestset.Period{
+			{Start: watchMinute, End: watchMinute.Add(time.Minute)}, {Start: watchMinute.Add(-time.Hour), End: watchMinute}}}
+		for d := 1; d <= 4; d++ {
+			s.Periods = append(s.Periods, requestset.Period{Start: watchMinute.AddDate(0, 0, -d), End: watchMinute.AddDate(0, 0, -d).Add(time.Minute)})
+		}
+		for p := range s.Periods {
+			s.Periods[p].Coverage = requestset.Complete
+			n := map[int]int{0: 1, 1: 4}[p]
+			if p > 1 && p-1 <= historyDays {
+				n = 1
+			}
+			for range n {
+				s.Rows = append(s.Rows, requestset.Row{Period: p, At: s.Periods[p].Start, Operation: op, Caller: "partner", Outcome: "client_error", Status: 404})
+				s.Periods[p].Total++
+				s.Periods[p].Watched++
+			}
+		}
+		return s
+	}
+	for _, watched := range []bool{true, false} {
+		sig := watchSignal(watched)
+		sig.Operation, sig.Rule = op, requestset.Trigger{Outcome: "client_error", Count: 5, Within: 10}
+		compare, summarize := WatchRuleQueries(sig)
+		if compare.Filter.Outcome != "client_error" {
+			t.Fatalf("query = %+v", compare)
+		}
+		for days, want := range map[int]string{0: "in no earlier period", 2: "matches_history needs", 3: ""} {
+			set := copyOf(days)
+			if watched {
+				set.Caller = "partner"
+			}
+			f := BuildWatchFacts(sig, []EvidenceItem{compared(t, "E2", set, compare), summarized(t, "E3", set, summarize)})
+			j := judgment(AssessmentMatchesHistory, "E2")
+			j.Findings[0].Text = "C1 got 5 client errors within 10 minutes."
+			if got := watchProblems(j, f); want == "" && got != "" || !strings.Contains(got, want) {
+				t.Errorf("watched %t, %d days of history: problems = %q, want %q", watched, days, got, want)
+			}
+			r := DeterministicWatch(f)
+			if ps := ValidateWatch(r, f); ps != nil {
+				t.Errorf("watched %t, %d days: the rule-based report breaks a rule: %v", watched, days, ps)
+			}
+			wantAssessment := AssessmentCannotTell
+			if days == 0 {
+				wantAssessment = AssessmentNeedsAttention
+			}
+			if r.Assessment != wantAssessment || !strings.Contains(r.Findings[0].Text, "5 requests with a client error within 10 minutes") {
+				t.Errorf("watched %t, %d days: report = %+v", watched, days, r)
+			}
+		}
+	}
+}

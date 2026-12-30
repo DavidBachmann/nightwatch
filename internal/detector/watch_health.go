@@ -40,17 +40,21 @@ func (w *Detector) monitorWatches(ctx context.Context) {
 func (w *Detector) sendWatchNotice(ctx context.Context, d cases.Delivery, n cases.WatchNotice) (notify.Receipt, error) {
 	return w.notifier.Deliver(ctx, d.Key(), notify.Message{Kind: notify.KindNotice, DeliveryID: d.ID, Route: d.ApprovedRoute,
 		RecipientVersion: d.ApprovedVersion, Watch: &notify.WatchNotice{WatchID: n.WatchID, Operation: n.Operation, State: n.State,
-			Missing: n.Missing, Window: n.Window, At: n.At, SinceApproval: n.SinceApproval}})
+			Outcome: n.Outcome, Missing: n.Missing, Window: n.Window, At: n.At, SinceApproval: n.SinceApproval}})
 }
 
 // WatchEvidenceReport is what the evidence monitor found for one watch in
-// observe-only or enabled mode. It holds the watch ID, the operation
+// observe-only or enabled mode. It counts the requests with the outcome of
+// the watch's rule. It holds the watch ID, the operation
 // template and counts, never a credential or another log value.
 type WatchEvidenceReport struct {
 	WatchID string `json:"watch_id"`
 	// Status is observe_only or enabled.
 	Status    string `json:"status"`
 	Operation string `json:"operation"`
+	// Outcome is the outcome of the requests that count. It is missing for the
+	// default rule, which counts successful ones.
+	Outcome string `json:"outcome,omitempty"`
 	// State is ok, gap, degraded or unknown: the worst state of the checks.
 	State  string                `json:"state"`
 	Checks []EvidenceCheckReport `json:"checks"`
@@ -62,11 +66,11 @@ type WatchEvidenceReport struct {
 // EvidenceCheckReport is the state of one condition for one watch.
 type EvidenceCheckReport struct {
 	// Condition is caller_identity. State is ok, gap, degraded or unknown.
-	// A gap shows from the first successful request without caller
+	// A gap shows from the first request that counts without caller
 	// identity, while the watch is not degraded, and sends no notice.
 	Condition string `json:"condition"`
 	State     string `json:"state"`
-	// Missing counts the successful requests without caller identity
+	// Missing counts the requests without caller identity
 	// among the last Window, and MissingPercent is their share of the
 	// window, rounded. Window grows to WindowSize as requests arrive.
 	Missing        int `json:"missing"`
@@ -88,12 +92,12 @@ type EvidenceCheckReport struct {
 	LastGapEnd   *time.Time `json:"last_gap_end"`
 	Gaps         int        `json:"gaps"`
 	// MissingStart and MissingEnd bound the latest time in which the
-	// window held a successful request without caller identity: from that
+	// window held a request without caller identity: from that
 	// first request until the window held none again. MissingEnd is null
 	// while it lasts. Both are null for a watch that needs no identity.
 	MissingStart *time.Time `json:"missing_start"`
 	MissingEnd   *time.Time `json:"missing_end"`
-	// GapMissing counts the successful requests without caller identity in
+	// GapMissing counts the requests without caller identity in
 	// the latest gap. Later requests never lower it: those requests stay
 	// unattributed.
 	GapMissing int `json:"gap_missing"`
@@ -110,7 +114,7 @@ func (w *Detector) watchEvidence(ctx context.Context) ([]WatchEvidenceReport, er
 	}
 	out := make([]WatchEvidenceReport, 0, len(list))
 	for _, e := range list {
-		r := WatchEvidenceReport{WatchID: e.Watch.WatchID(), Status: watchStatus(e.Watch), Operation: e.Watch.Rule.Operation,
+		r := WatchEvidenceReport{WatchID: e.Watch.WatchID(), Status: watchStatus(e.Watch), Operation: e.Watch.Rule.Operation, Outcome: e.Watch.Rule.Outcome,
 			State: string(e.State()), Checks: []EvidenceCheckReport{}, HeldNotices: e.HeldNotices}
 		for _, rec := range e.Records {
 			c := EvidenceCheckReport{Condition: rec.Condition, State: string(e.StateOf(rec)), Missing: rec.Missing, Window: rec.Window,
@@ -138,16 +142,17 @@ func percent(part, whole int) int {
 
 // evidenceText says what one condition found for w, with counts only.
 func evidenceText(w cases.Watch, c EvidenceCheckReport) string {
-	op := w.Rule.Operation
+	op, noun := w.Rule.Operation, w.Rule.Noun
+	window := windowText(op, c, noun)
 	switch {
 	case c.State == string(cases.EvidenceUnknown):
-		return fmt.Sprintf("No successful request to %s has arrived yet, so the detector cannot tell whether the logs name the caller.", op)
+		return fmt.Sprintf("No %s to %s has arrived yet, so the detector cannot tell whether the logs name the caller.", noun(1), op)
 	case !c.NeedsIdentity:
-		return windowText(op, c) + " The watch matches any caller, so it needs no caller identity."
+		return window + " The watch matches any caller, so it needs no caller identity."
 	case c.State == string(cases.EvidenceDegraded):
 		return fmt.Sprintf("%s The feed is connected, but this watch cannot tell whether the watched credential made those requests. "+
 			"Check the application's authentication logging. The warning threshold clears at %d or fewer of the last %d.",
-			windowText(op, c), c.RecoveredMissing, c.WindowSize)
+			window, c.RecoveredMissing, c.WindowSize)
 	case c.State == string(cases.EvidenceGap):
 		made := "made that request"
 		if c.Missing > 1 {
@@ -161,15 +166,15 @@ func evidenceText(w cases.Watch, c EvidenceCheckReport) string {
 		// The recovery notice of an episode in this gap says the same.
 		if c.LastGapEnd != nil && c.MissingStart != nil && !c.LastGapEnd.Before(*c.MissingStart) {
 			return fmt.Sprintf("The warning threshold cleared at %s, but %s Those requests stay unattributed: "+
-				"this watch cannot tell whether the watched credential %s.%s%s", minuteUTC(*c.LastGapEnd), windowText(op, c),
+				"this watch cannot tell whether the watched credential %s.%s%s", minuteUTC(*c.LastGapEnd), window,
 				made, started, closes)
 		}
 		return fmt.Sprintf("%s%s This watch cannot tell whether the watched credential %s. "+
 			"Check the application's authentication logging now. The detector sends a notice at %d of the last %d.%s",
-			windowText(op, c), started, made, c.DegradedMissing, c.WindowSize, closes)
+			window, started, made, c.DegradedMissing, c.WindowSize, closes)
 	}
 	text := fmt.Sprintf("%s A gap shows at the first request without caller identity. The watch is degraded at %d of the last %d.",
-		windowText(op, c), c.DegradedMissing, c.WindowSize)
+		window, c.DegradedMissing, c.WindowSize)
 	if c.MissingStart != nil && c.MissingEnd != nil && c.GapMissing > 0 {
 		held := thousands(c.GapMissing) + " requests without caller identity. They stay"
 		if c.GapMissing == 1 {
@@ -183,16 +188,16 @@ func evidenceText(w cases.Watch, c EvidenceCheckReport) string {
 
 func minuteUTC(t time.Time) string { return t.UTC().Format("2006-01-02 15:04") + " UTC" }
 
-// windowText says how many successful requests of the window lack caller
-// identity, and their share.
-func windowText(op string, c EvidenceCheckReport) string {
+// windowText says how many requests of the window lack caller identity, and
+// their share. noun names the requests that the watch counts.
+func windowText(op string, c EvidenceCheckReport, noun func(int) string) string {
 	switch {
 	case c.Missing == 0:
-		return fmt.Sprintf("None of the last %d successful requests to %s lack caller identity.", c.Window, op)
+		return fmt.Sprintf("None of the last %d %s to %s lack caller identity.", c.Window, noun(2), op)
 	case c.Missing == 1:
-		return fmt.Sprintf("1 of the last %d successful requests to %s lacks caller identity (%d%%).", c.Window, op, c.MissingPercent)
+		return fmt.Sprintf("1 of the last %d %s to %s lacks caller identity (%d%%).", c.Window, noun(2), op, c.MissingPercent)
 	}
-	return fmt.Sprintf("%d of the last %d successful requests to %s lack caller identity (%d%%).", c.Missing, c.Window, op,
+	return fmt.Sprintf("%d of the last %d %s to %s lack caller identity (%d%%).", c.Missing, c.Window, noun(2), op,
 		c.MissingPercent)
 }
 

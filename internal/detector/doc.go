@@ -38,8 +38,8 @@
 //
 // The evidence monitor checks that each watch in observe-only or enabled
 // mode can still see a match. Its table holds one condition today: caller
-// identity. It counts the successful completions of the watch's operation
-// that lack caller identity in a window of the latest ones. A watch that
+// identity. It counts the completions of the watch's operation with the
+// outcome of its rule that lack caller identity in a window of the latest ones. A watch that
 // names a credential is degraded at watch_health.degraded_missing of them,
 // and it recovers only at watch_health.recovered_missing or fewer. An
 // enabled watch that becomes degraded sends one notice through its page

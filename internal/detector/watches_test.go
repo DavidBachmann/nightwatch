@@ -137,7 +137,8 @@ func TestWatchMeetPoint(t *testing.T) {
 				v.Watch.RouteOnly || v.Watch.Service != watchApp || v.Watch.Environment != "production" {
 				t.Errorf("case view watch = %+v", v.Watch)
 			}
-			if v.EvidenceError != "" || v.NextStep != watchNextStep || v.Title != "Watch matched" {
+			if v.EvidenceError != "" || v.NextStep != "Check who made the matching requests and whether they were expected. "+
+				"Resolve the case when you know. The next match then opens a new case." || v.Title != "Watch matched" {
 				t.Errorf("case view = evidence error %q, next step %q, title %q", v.EvidenceError, v.NextStep, v.Title)
 			}
 			if calls := h.investigator.received(); len(calls) != 0 {
@@ -256,7 +257,11 @@ func TestAddWatchChecksTheRule(t *testing.T) {
 		"no credential, not route only": {addWatchBody(func(b map[string]any) { b["credential_ref"] = "" }), http.StatusUnprocessableEntity},
 		"a raw path":                    {addWatchBody(func(b map[string]any) { b["operation"] = "GET /api/v1/hotels/42/guests" }), http.StatusUnprocessableEntity},
 		"a lower-case method":           {addWatchBody(func(b map[string]any) { b["operation"] = "get /items" }), http.StatusUnprocessableEntity},
-		"a failed outcome":              {addWatchBody(func(b map[string]any) { b["outcome"] = "denied" }), http.StatusUnprocessableEntity},
+		"an unknown outcome":            {addWatchBody(func(b map[string]any) { b["outcome"] = "refused" }), http.StatusUnprocessableEntity},
+		"a count without a time":        {addWatchBody(func(b map[string]any) { b["count"] = 5 }), http.StatusUnprocessableEntity},
+		"a time without a count":        {addWatchBody(func(b map[string]any) { b["within"] = "10m" }), http.StatusUnprocessableEntity},
+		"a count of zero":               {addWatchBody(func(b map[string]any) { b["count"] = 0 }), http.StatusUnprocessableEntity},
+		"a time in seconds":             {addWatchBody(func(b map[string]any) { b["count"], b["within"] = 5, "90s" }), http.StatusUnprocessableEntity},
 		"no mapping version":            {addWatchBody(func(b map[string]any) { b["mapping_version"] = 0 }), http.StatusUnprocessableEntity},
 		"a bad actor":                   {addWatchBody(func(b map[string]any) { b["actor"] = "jon doe" }), http.StatusUnprocessableEntity},
 		"a source with a newline":       {addWatchBody(func(b map[string]any) { b["source"] = "api\n" }), http.StatusUnprocessableEntity},

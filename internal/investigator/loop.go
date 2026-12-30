@@ -50,7 +50,7 @@ func (j *jobRun) modelLoop(ctx context.Context) string {
 		return reasonModelError
 	}
 	msgs := []model.Message{{Role: model.RoleUser, Parts: []model.Part{model.Text{Text: string(signal)}}}}
-	tools := j.recipe.modelTools()
+	tools := toolsForRule(j.recipe.modelTools(), j.job.Signal.Rule)
 	cutOff := false
 
 	for {

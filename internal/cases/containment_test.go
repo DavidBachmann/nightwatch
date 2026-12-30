@@ -393,7 +393,7 @@ func TestContainmentKindUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.db.Exec(`DROP TABLE watch_questions; DROP TABLE job_request_sets;
+	if _, err := s.db.Exec(undoWatchTriggers + `DROP TABLE watch_questions; DROP TABLE job_request_sets;
 		ALTER TABLE jobs DROP COLUMN question; PRAGMA user_version = 23`); err != nil {
 		t.Fatal(err)
 	}

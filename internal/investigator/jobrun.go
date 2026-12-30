@@ -79,6 +79,7 @@ func (s *service) newJobRun(job Job) *jobRun {
 		rec = signInRecipe()
 	case job.Recipe == RecipeWatch:
 		rec = watchRecipe()
+		rec.system = ruleTexts(job.Signal.Rule).Replace(rec.system)
 	}
 	// Config validation has checked that every model and every fallback
 	// model has a price.
@@ -240,6 +241,7 @@ func (j *jobRun) factsInput() (report.Signal, []report.EvidenceItem) {
 		SuccessfulSignIns: s.SuccessfulSignIns,
 		Operation:         s.Operation,
 		CallerWatched:     j.job.Recipe == RecipeWatch && s.CredentialRef != "",
+		Rule:              s.Rule,
 	}
 	items := make([]report.EvidenceItem, len(j.gathered))
 	for i, g := range j.gathered {

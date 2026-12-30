@@ -188,7 +188,7 @@ func TestSimulateWatchSpendNotice(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "the answer was not yes") {
 		t.Errorf("err = %v", err)
 	}
-	if !strings.Contains(stderr.String(), "synthetic questions") || !strings.Contains(stderr.String(), "for each of 16 jobs") {
+	if !strings.Contains(stderr.String(), "synthetic questions") || !strings.Contains(stderr.String(), "for each of 18 jobs") {
 		t.Errorf("notice = %q", stderr.String())
 	}
 }

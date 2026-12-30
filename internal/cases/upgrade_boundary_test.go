@@ -72,7 +72,7 @@ func TestUpgradeWithholdsCountsThatNoBoundaryChecked(t *testing.T) {
 	if _, err := s.db.Exec(`ALTER TABLE jobs DROP COLUMN rule_decides`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.Exec(`DROP TABLE containment; DROP TABLE watch_questions; DROP TABLE job_request_sets;
+	if _, err := s.db.Exec(undoWatchTriggers + `DROP TABLE containment; DROP TABLE watch_questions; DROP TABLE job_request_sets;
 		ALTER TABLE jobs DROP COLUMN question`); err != nil {
 		t.Fatal(err)
 	}

@@ -328,3 +328,35 @@ func TestRequestToolRefusals(t *testing.T) {
 		t.Errorf("a grant for the minute alone = %s", res.Raw)
 	}
 }
+
+// A watch signal keeps the rule that opened the case, in the strict form
+// too. No other signal has one.
+func TestWatchSignalRule(t *testing.T) {
+	h := newHarness(t)
+	post := func(caseID string, edit func(*signalJSON)) (int, string) {
+		sg := watchSignal("worker")
+		edit(&sg)
+		status, body := h.do("POST", "/v1/cases/"+caseID+"/signals", testDetectorToken, sg)
+		return status, string(body)
+	}
+	five := requestset.Trigger{Outcome: "denied", Count: 5, Within: 10}
+	if status, body := post("NW-75", func(s *signalJSON) { s.Rule = five }); status != http.StatusOK {
+		t.Fatalf("a count = %d %s", status, body)
+	}
+	if status, body := post("NW-75", func(*signalJSON) {}); status != http.StatusConflict {
+		t.Errorf("another rule for the same case = %d %s, want 409", status, body)
+	}
+	for name, edit := range map[string]func(*signalJSON){
+		"a count without a time": func(s *signalJSON) { s.Rule = requestset.Trigger{Outcome: "denied", Count: 5} },
+		"an unknown outcome":     func(s *signalJSON) { s.Rule = requestset.Trigger{Outcome: "refused", Count: 1} },
+	} {
+		if status, body := post("NW-76", edit); status != http.StatusUnprocessableEntity || !strings.Contains(body, "rule") {
+			t.Errorf("%s = %d %s, want 422", name, status, body)
+		}
+	}
+	signIn := signInSignal(demoMinute)
+	signIn.Rule = five
+	if status, body := h.do("POST", "/v1/cases/NW-77/signals", testDetectorToken, signIn); status != http.StatusUnprocessableEntity {
+		t.Errorf("a sign-in signal with a rule = %d %s, want 422", status, body)
+	}
+}

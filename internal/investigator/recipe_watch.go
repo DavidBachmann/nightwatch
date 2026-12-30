@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -42,6 +43,56 @@ func watchRecipe() recipe {
 	}
 }
 
+// ruleTexts changes the texts of the prompt and of the tools, which are about
+// one successful request, to texts about rule r. It changes nothing for the
+// default rule.
+func ruleTexts(r requestset.Trigger) *strings.Replacer {
+	if r == (requestset.Trigger{}) {
+		return strings.NewReplacer()
+	}
+	with, set := "with filter.outcome "+r.Filter(), "filter.outcome "+r.Filter()
+	example := `,"outcome":"` + r.Filter() + `"}} shows`
+	then := "Then query success, to see whether requests got through."
+	switch r.Filter() {
+	case "":
+		with, set, example = "without filter.outcome", "no filter.outcome", "}} shows"
+		then = "Then group by outcome, to see how the requests ended."
+	case "success":
+		then = "Then query denied, to see earlier refusals."
+	}
+	const (
+		callers = "all requests of the callers that matched in P0"
+		settled = "every caller with requests in P0 must have new no."
+	)
+	hour, callersNow, settledNow := "", callers, settled
+	if r.Several() {
+		hour = " The rule needs several requests. P0 holds the one that reached the count, and P1 can hold the others. " +
+			"So P1 is part of the match and no history. A group that only P0 and P1 have is new with the match, also when the result says new no."
+		callersNow = "all requests of the callers whose requests reached the count, in P0 or in P1"
+		settledNow = "every caller with requests in P0 or P1 must have requests in P2 or later. P1 is not one of the " +
+			strconv.Itoa(requestset.MinPriorPeriods) + " earlier periods."
+	}
+	const matched = " matched in the minute from window_start to window_end."
+	return strings.NewReplacer(
+		"successful requests"+matched, r.Noun(2)+matched+" rule says what opened the case: count requests with this outcome, within this time.",
+		"- P1: the hour before P0.", "- P1: the hour before P0."+hour,
+		callers, callersNow, settled, settledNow,
+		"with filter.outcome success", with,
+		"filter.outcome success", set,
+		"Set filter.outcome to success, because the watch matches only successful requests. Then query denied, to see earlier refusals.",
+		report.OutcomeAdvice(r)+" "+then,
+		`,"outcome":"success"}} shows`, example)
+}
+
+// toolsForRule gives the tools of a watch.v1 job their descriptions for rule r.
+func toolsForRule(tools []model.Tool, r requestset.Trigger) []model.Tool {
+	texts := ruleTexts(r)
+	for i := range tools {
+		tools[i].Description = texts.Replace(tools[i].Description)
+	}
+	return tools
+}
+
 // watchProblems lists what is wrong with the fields that only a watch.v1
 // job has.
 func (j Job) watchProblems() []error {
@@ -55,6 +106,9 @@ func (j Job) watchProblems() []error {
 	}
 	if !plainText(s.Operation) {
 		out = append(out, fmt.Errorf("signal.operation must be 1 to %d bytes of printable text for %s", maxOperationBytes, RecipeWatch))
+	}
+	if err := s.Rule.Check(); err != nil {
+		out = append(out, fmt.Errorf("signal.rule: %w", err))
 	}
 	if err := requestset.CheckQuestion(j.Question); err != nil {
 		out = append(out, errors.New("question: "+err.Error()))
@@ -87,6 +141,8 @@ type watchSignalView struct {
 	WindowStart      time.Time `json:"window_start"`
 	WindowEnd        time.Time `json:"window_end"`
 	MatchingRequests int       `json:"matching_requests"`
+	// Rule is what opened the case, when it was not one successful request.
+	Rule requestset.Trigger `json:"rule,omitzero"`
 }
 
 func watchSignalOf(s Signal) watchSignalView {
@@ -95,7 +151,7 @@ func watchSignalOf(s Signal) watchSignalView {
 		caller = report.WatchedCallerRef
 	}
 	return watchSignalView{Code: s.Code, EvidenceID: s.EvidenceID, Operation: s.Operation, WatchedCaller: caller,
-		WindowStart: s.WindowStart, WindowEnd: s.WindowEnd, MatchingRequests: s.ObservedRequests}
+		WindowStart: s.WindowStart, WindowEnd: s.WindowEnd, MatchingRequests: s.ObservedRequests, Rule: s.Rule}
 }
 
 // WatchSignalSeen is the signal of a watch.v1 job exactly as the first

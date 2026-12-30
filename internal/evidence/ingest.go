@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DavidBachmann/nightwatch/internal/receipt"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // Ingest limits.
@@ -395,6 +396,9 @@ type signalJSON struct {
 	// are optional and private: no strict projection holds them.
 	RequestRef string `json:"request_ref"`
 	Operation  string `json:"operation"`
+	// Rule is what opened a watch case, when it was not one successful
+	// request.
+	Rule requestset.Trigger `json:"rule"`
 }
 
 // signalSubject is the request that a signal is about.
@@ -416,6 +420,8 @@ type signalStrict struct {
 	ExpectedRequests int       `json:"expected_requests"`
 	RegionsObserved  int       `json:"regions_observed"`
 	RegionsExpected  int       `json:"regions_expected"`
+
+	Rule requestset.Trigger `json:"rule,omitzero"`
 }
 
 type signalOperator struct {
@@ -471,6 +477,10 @@ func (sg signalJSON) validate(now time.Time) error {
 		return fmt.Errorf("a %s signal counts at least one observed request and nothing else", signalWatchMatch)
 	case watch && (!sg.WindowStart.Equal(sg.WindowStart.Truncate(time.Minute)) || sg.WindowEnd.Sub(sg.WindowStart) != time.Minute):
 		return fmt.Errorf("the window of a %s signal is one full minute", signalWatchMatch)
+	case !watch && sg.Rule != (requestset.Trigger{}):
+		return fmt.Errorf("only a %s signal names a rule", signalWatchMatch)
+	case sg.Rule.Check() != nil:
+		return fmt.Errorf("rule: %w", sg.Rule.Check())
 	case sg.RequestRef != "" && sg.Operation == "":
 		return errors.New("request_ref needs operation")
 	}
@@ -528,6 +538,7 @@ func (s *service) handleSignal(w http.ResponseWriter, r *http.Request, caller st
 		ExpectedRequests: sg.ExpectedRequests,
 		RegionsObserved:  sg.RegionsObserved,
 		RegionsExpected:  sg.RegionsExpected,
+		Rule:             sg.Rule,
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "encode signal")

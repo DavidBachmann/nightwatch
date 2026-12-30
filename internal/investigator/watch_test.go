@@ -279,3 +279,77 @@ func TestWatchJobValidation(t *testing.T) {
 		}
 	}
 }
+
+// The default rule leaves the prompt, the tool texts and the first message
+// as they are. Any other rule changes every text that is about one
+// successful request.
+func TestWatchTextsFollowTheRule(t *testing.T) {
+	texts := func(r requestset.Trigger) string {
+		rec := watchRecipe()
+		out := ruleTexts(r).Replace(rec.system)
+		for _, tl := range toolsForRule(rec.modelTools(), r) {
+			out += "\n" + tl.Description
+		}
+		return out
+	}
+	plain := texts(requestset.Trigger{})
+	if want := watchPrompt + "\n" + comparePeriodsDescription + "\n" + summarizeRequestsDescription + "\n" + submitWatchReportDescription; plain != want {
+		t.Error("the default rule changes a text")
+	}
+	sig := Signal{Code: watchSignal, EvidenceID: "E1", Operation: watchedOp, ObservedRequests: 1}
+	if raw, err := WatchSignalSeen(sig); err != nil || strings.Contains(string(raw), "rule") {
+		t.Errorf("the default signal = %s, %v", raw, err)
+	}
+
+	const (
+		calls = "filter.operation set to the watched operation and "
+		hour  = "So P1 is part of the match and no history."
+		both  = "every caller with requests in P0 or P1 must have requests in P2 or later. P1 is not one of the 3 earlier periods."
+	)
+	for _, tc := range []struct {
+		rule        requestset.Trigger
+		signal      string
+		wants, less []string
+	}{
+		{requestset.Trigger{Outcome: "denied", Count: 5, Within: 10}, `"rule":{"outcome":"denied","count":5,"within":"10m"}`,
+			[]string{calls + "filter.outcome denied.", "how many denied requests matched", "matches only denied requests. Then query success",
+				"with filter.outcome denied that shows", `"outcome":"denied"}} shows whether`, hour, both,
+				"the callers whose requests reached the count, in P0 or in P1. For"},
+			[]string{"must have new no", "matched in P0", "filter.outcome success", "filter.outcome to success", "successful requests"}},
+		{requestset.Trigger{Outcome: "any", Count: 1}, `"rule":{"outcome":"any","count":1}`,
+			[]string{calls + "no filter.outcome.", "how many requests matched", "Leave filter.outcome out", "without filter.outcome that shows",
+				`"caller":"C1"}} shows whether`}, []string{"filter.outcome success", "filter.outcome to success", "successful requests", hour}},
+		{requestset.Trigger{Outcome: "success", Count: 5, Within: 10}, `"rule":{"outcome":"success","count":5,"within":"10m"}`,
+			[]string{calls + "filter.outcome success.", "how many successful requests matched", "Then query denied, to see earlier refusals.", hour, both}, nil},
+	} {
+		got := texts(tc.rule)
+		sig.Rule = tc.rule
+		raw, err := WatchSignalSeen(sig)
+		if err != nil || !strings.Contains(string(raw), tc.signal) {
+			t.Errorf("signal = %s, %v, want %s", raw, err, tc.signal)
+		}
+		for _, want := range tc.wants {
+			if !strings.Contains(got, want) {
+				t.Errorf("%+v: the texts lack %q", tc.rule, want)
+			}
+		}
+		for _, wrong := range tc.less {
+			if strings.Contains(got, wrong) {
+				t.Errorf("%+v: the texts still hold %q", tc.rule, wrong)
+			}
+		}
+	}
+}
+
+func TestSignalRuleIsForWatches(t *testing.T) {
+	e := newEnv(t, setup{})
+	job := e.watchJob("job-rule", "", "Why?")
+	job.Signal.Rule = requestset.Trigger{Outcome: "denied", Count: 5}
+	if err := job.validate(); err == nil || !strings.Contains(err.Error(), "signal.rule") {
+		t.Errorf("a count without a time = %v", err)
+	}
+	job.Signal.Rule.Within = 10
+	if err := job.validate(); err != nil {
+		t.Error(err)
+	}
+}

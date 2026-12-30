@@ -9,6 +9,9 @@
 // get refs such as C1 and T1 from their order in the set, so both sides
 // name them alike. No answer holds a record ref, a request ID or an
 // instance.
+//
+// A Trigger says which requests a watch counts and how many of them open a
+// case. It builds the words for that rule, so every text agrees.
 package requestset
 
 import (
@@ -101,7 +104,8 @@ type Set struct {
 	// "" when the watch matches any caller.
 	Operation string `json:"operation"`
 	Caller    string `json:"caller"`
-	// Periods[0] is the minute of the first match. The others are earlier
+	// Periods[0] is the minute of the first match, or of the one that reached
+	// the count of the watch. The others are earlier
 	// and serve as the comparison.
 	Periods []Period `json:"periods"`
 	Rows    []Row    `json:"rows"`
@@ -583,4 +587,28 @@ func (c Comparison) newInFirst(key string, n []int) string {
 		return Unknown
 	}
 	return Yes
+}
+
+// ForRule is c as a watch with rule t reads it. With a count, the first
+// period holds the match that reached it, and the hour before can hold the
+// others. So that hour joins the first period and is no earlier period. The
+// groups keep their order.
+func (c Comparison) ForRule(t Trigger) Comparison {
+	if !t.Several() || len(c.Periods) < 2 || !c.Periods[1].End.Equal(c.Periods[0].Start) {
+		return c
+	}
+	hour := c.Periods[1]
+	c.Periods = slices.Delete(slices.Clone(c.Periods), 1, 2)
+	c.Periods[0].Start = hour.Start
+	c.Periods[0].Requests += hour.Requests
+	if hour.Coverage == Complete {
+		c.CompletePrior--
+	}
+	c.Groups = slices.Clone(c.Groups)
+	for i, g := range c.Groups {
+		n := slices.Delete(slices.Clone(g.Requests), 1, 2)
+		n[0] += g.Requests[1]
+		c.Groups[i] = ComparedGroup{Key: g.Key, Requests: n, New: c.newInFirst(g.Key, n)}
+	}
+	return c
 }

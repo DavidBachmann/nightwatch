@@ -44,10 +44,12 @@
 // watch add binds it to the app and environment that the live feed names,
 // previews the binding with the operation and the operations it leaves
 // out, and stores it in observe-only mode once you confirm: a match opens
-// or updates a case, and nothing pages. watch enable needs an accepted
-// test page from watch test, and then the first match of each case pages
-// the approved recipients once. After an approval of new recipients, an
-// open case pages them once more, about the matches since the approval.
+// or updates a case, and nothing pages. The rule in the file can also name
+// another outcome, and how many requests within what time open a case.
+// watch enable needs an accepted test page from watch test, and then the
+// match that opens a case pages the approved recipients once. After an
+// approval of new recipients, an open case pages them once more, about the
+// matches since the approval.
 // watch case-files lets the watch's case files go by email after a test
 // page on route resend. When pages or case files wait from before a new
 // approval, enable and case-files show each kind with its count and route,

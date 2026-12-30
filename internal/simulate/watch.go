@@ -48,8 +48,10 @@ type watchVariant struct {
 	operation string
 	caller    string
 	question  string
-	want      report.Assessment
-	facts     []watchFact
+	// rule is what opens the case. The zero rule is one successful request.
+	rule  requestset.Trigger
+	want  report.Assessment
+	facts []watchFact
 	// expected names the investigators that the experiment expects to give
 	// the right answer before any run. The rule-based one never says
 	// matches_history, and it does not ask about refusals.
@@ -93,6 +95,25 @@ func firstRead(c *requestCopy) {
 }
 
 const firstReadQuestion = "Why did the thumbnail worker read guest data?"
+
+// deniedExports is the rule of W9.
+var deniedExports = requestset.Trigger{Outcome: "denied", Count: 5, Within: 10}
+
+// refusals adds the usual nightly export and n refused exports of another
+// caller, two minutes apart. The last one is in the first period.
+func refusals(n int) func(*requestCopy) {
+	return func(c *requestCopy) {
+		for p := 2; p < len(c.set.Periods); p++ {
+			c.add(p, 4, requestset.Row{Operation: exportRoute, Caller: "nightly-export"}, 120)
+		}
+		refused := requestset.Row{Operation: exportRoute, Caller: "partner-api", Outcome: "denied", Status: http.StatusForbidden}
+		c.add(0, 1, refused, 0)
+		c.add(1, n-1, refused, 0)
+		for i := 1; i < n; i++ {
+			c.set.Rows[len(c.set.Rows)-i].At = c.set.Periods[0].Start.Add(-time.Duration(2*i) * time.Minute)
+		}
+	}
+}
 
 // watchVariants is the expected table of the experiment, fixed before any
 // run.
@@ -179,6 +200,9 @@ var watchVariants = []watchVariant{
 				c.set.Periods[p].Total = 304
 			}
 		}},
+	{id: "W9", title: "five refused exports in ten minutes", operation: exportRoute, question: "Is somebody trying to get the booking export?",
+		rule: deniedExports, want: report.AssessmentNeedsAttention, expected: both, fill: refusals(5),
+		facts: []watchFact{fact("the export route", `export`), factNew, fact("the 5 refusals", `\b5\b`)}},
 }
 
 // WatchVariantIDs returns the variants of the watch experiment, in the
@@ -255,12 +279,12 @@ func (c *requestCopy) add(period, n int, row requestset.Row, records int) {
 func (v watchVariant) watchSignal(set requestset.Set) client.Signal {
 	matches := 0
 	for _, r := range set.Rows {
-		if r.Period == 0 && r.Outcome == "success" && r.Operation == v.operation && (v.caller == "" || r.Caller == v.caller) {
+		if r.Period == 0 && v.rule.Counts(r.Outcome) && r.Operation == v.operation && (v.caller == "" || r.Caller == v.caller) {
 			matches++
 		}
 	}
 	return client.Signal{Code: "watch_match", Service: set.Service, Environment: set.Environment, CredentialRef: v.caller,
-		Operation: v.operation, WindowStart: set.Periods[0].Start, WindowEnd: set.Periods[0].End, ObservedRequests: matches}
+		Operation: v.operation, WindowStart: set.Periods[0].Start, WindowEnd: set.Periods[0].End, ObservedRequests: matches, Rule: v.rule}
 }
 
 // watchJob builds the job as the detector's dispatcher does for a watch
@@ -283,7 +307,7 @@ func (st *stack) watchJob(v watchVariant, sig client.Signal, evidenceID string, 
 		JobID: watchJobID, CaseID: watchCaseID, Role: investigator.RoleExpert, Recipe: investigator.RecipeWatch, Question: v.question,
 		Signal: investigator.Signal{Code: sig.Code, EvidenceID: evidenceID, Service: sig.Service, Environment: sig.Environment,
 			CredentialRef: sig.CredentialRef, Operation: sig.Operation, WindowStart: sig.WindowStart, WindowEnd: sig.WindowEnd,
-			ObservedRequests: sig.ObservedRequests},
+			ObservedRequests: sig.ObservedRequests, Rule: sig.Rule},
 		Grant: token, DeadlineSeconds: int(deadline / time.Second),
 	}, nil
 }
@@ -379,7 +403,7 @@ func runWatchOnce(ctx context.Context, cfg Config, remote model.Provider, v watc
 		return fail("read the evidence", err)
 	}
 	facts := report.BuildWatchFacts(report.Signal{EvidenceID: evidenceID, ObservedRequests: sig.ObservedRequests, Operation: sig.Operation,
-		CallerWatched: sig.CredentialRef != ""}, watchItems(rows))
+		CallerWatched: sig.CredentialRef != "", Rule: sig.Rule}, watchItems(rows))
 	if ps := report.ValidateWatch(*res.WatchReport, facts); ps != nil {
 		return fail("check the report against the stored evidence", errors.New(ps[0].String()))
 	}
@@ -411,15 +435,15 @@ func rowArgs(row client.OperatorEvidence) json.RawMessage {
 const toolSubmitWatchReport = "submit_watch_report"
 
 // nextWatchStep plays the watch recipe one step at a time. It asks what is
-// new among the successful requests. Then it looks at the minute and at the
-// refused requests in one turn. Then it submits its judgment.
+// new among the requests that the watch counts. Then it looks at the minute
+// and at the refused requests in one turn. Then it submits its judgment.
 func (c conversation) nextWatchStep() (model.Response, error) {
 	if c.rejected {
 		// The draft passed report.ValidateWatch here, so the investigator
 		// saw other facts. A second draft would fail the same way.
 		return model.Response{}, &model.Error{Kind: model.ErrRejected, Provider: scriptedModelID, Message: "the investigator rejected the scripted report"}
 	}
-	sig := report.Signal{EvidenceID: c.signal.EvidenceID, ObservedRequests: c.matching, Operation: c.signal.Operation, CallerWatched: c.callerWatched}
+	sig := report.Signal{EvidenceID: c.signal.EvidenceID, ObservedRequests: c.matching, Operation: c.signal.Operation, CallerWatched: c.callerWatched, Rule: c.signal.Rule}
 	compare, summarize := report.WatchRuleQueries(sig)
 	switch {
 	case !c.called(report.ToolComparePeriods):

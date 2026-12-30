@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/observe"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // watchNoticeRequest is the evidence of one watch in a watch notice, as
@@ -19,6 +20,7 @@ type watchNoticeRequest struct {
 	WatchID       string    `json:"watch_id"`
 	Operation     string    `json:"operation"`
 	State         string    `json:"state"`
+	Outcome       string    `json:"outcome,omitempty"`
 	Missing       int       `json:"missing"`
 	Window        int       `json:"window"`
 	At            time.Time `json:"at,omitzero"`
@@ -37,9 +39,11 @@ const maxWatchWindow = 1_000_000
 // the title and the operation for Slack's formatting; an email shows them
 // as plain text.
 type watchNotice struct {
-	WatchID       string
-	Operation     string
-	Degraded      bool
+	WatchID   string
+	Operation string
+	Degraded  bool
+	// Requests names the requests that the counts are about.
+	Requests      string
 	Missing       int
 	Window        int
 	At            string
@@ -68,12 +72,12 @@ This notice leaves out the counts and times from before your approval.
 {{- end -}}
 
 {{- define "requests" -}}
-{{if .SinceApproval}}the {{.Window}} successful requests to {{template "operation" .}} since your approval{{else}}the last {{.Window}} successful requests to {{template "operation" .}}{{end}}
+{{if .SinceApproval}}the {{.Window}} {{.Requests}} to {{template "operation" .}} since your approval{{else}}the last {{.Window}} {{.Requests}} to {{template "operation" .}}{{end}}
 {{- end -}}
 
 {{- define "degraded" -}}
-{{if eq .Window 0}}This watch is degraded: recent successful requests to {{template "operation" .}} lack caller identity. {{template "withheld" .}}
-{{- else if and (eq .Missing .Window) (not .SinceApproval)}}The last {{.Window}} successful requests to {{template "operation" .}} lack caller identity.
+{{if eq .Window 0}}This watch is degraded: recent {{.Requests}} to {{template "operation" .}} lack caller identity. {{template "withheld" .}}
+{{- else if and (eq .Missing .Window) (not .SinceApproval)}}The last {{.Window}} {{.Requests}} to {{template "operation" .}} lack caller identity.
 {{- else}}{{.Missing}} of {{template "requests" .}} {{if eq .Missing 1}}lacks{{else}}lack{{end}} caller identity.
 {{- end}} The feed is connected, but this watch cannot tell whether the watched credential made those requests. Check the application's authentication logging.
 {{- end -}}
@@ -161,7 +165,8 @@ func (s *service) deliverWatchNotice(w http.ResponseWriter, r *http.Request, req
 // path with its values never reaches a message.
 func validWatchNotice(req deliverRequest) (watchNotice, string) {
 	wn := req.Watch
-	n := watchNotice{WatchID: wn.WatchID, Operation: wn.Operation, Missing: wn.Missing, Window: wn.Window,
+	counted, err := requestset.NewTrigger(wn.Outcome, nil, 0)
+	n := watchNotice{WatchID: wn.WatchID, Operation: wn.Operation, Requests: counted.Noun(2), Missing: wn.Missing, Window: wn.Window,
 		SinceApproval: wn.SinceApproval}
 	// Only a notice that keeps to the approval's boundary may leave out its
 	// counts or its time.
@@ -178,6 +183,8 @@ func validWatchNotice(req deliverRequest) (watchNotice, string) {
 		return watchNotice{}, "invalid_watch_id"
 	case !observe.ValidOperation(wn.Operation):
 		return watchNotice{}, "invalid_operation"
+	case err != nil:
+		return watchNotice{}, "invalid_outcome"
 	case wn.Window < minWindow || wn.Window > maxWatchWindow || wn.Missing < 0 || wn.Missing > wn.Window:
 		return watchNotice{}, "invalid_counts"
 	case wn.At.IsZero() && !wn.SinceApproval:

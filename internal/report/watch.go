@@ -114,7 +114,9 @@ type WatchSummary struct {
 type WatchComparison struct {
 	EvidenceID string
 	Args       requestset.CompareArgs
-	Answer     requestset.Comparison
+	// Answer is what the tool gave, as the rule of the watch reads it, and
+	// Stated is the answer unchanged.
+	Answer, Stated requestset.Comparison
 }
 
 // BuildWatchFacts reads the answers of summarize_requests and
@@ -148,7 +150,8 @@ func BuildWatchFacts(signal Signal, items []EvidenceItem) WatchFacts {
 			}
 		case ToolComparePeriods:
 			c := WatchComparison{EvidenceID: it.EvidenceID}
-			if decodeExact(it.Args, &c.Args) && decodeExact(it.Data, &c.Answer) && c.valid() {
+			if decodeExact(it.Args, &c.Args) && decodeExact(it.Data, &c.Stated) && c.valid() {
+				c.Answer = c.Stated.ForRule(signal.Rule)
 				cite(it.EvidenceID)
 				f.Comparisons = append(f.Comparisons, c)
 			}
@@ -168,21 +171,22 @@ func (s WatchSummary) valid() bool {
 }
 
 func (c WatchComparison) valid() bool {
-	n := len(c.Answer.Periods)
-	return n > 0 && c.Answer.GroupBy == c.Args.GroupBy &&
-		!slices.ContainsFunc(c.Answer.Groups, func(g requestset.ComparedGroup) bool { return len(g.Requests) != n })
+	n := len(c.Stated.Periods)
+	return n > 0 && c.Stated.GroupBy == c.Args.GroupBy &&
+		!slices.ContainsFunc(c.Stated.Groups, func(g requestset.ComparedGroup) bool { return len(g.Requests) != n })
 }
 
-// watchedUse returns the successful requests for the watched operation in
-// each period, by the watched caller when the watch names one. ok is false
-// when the comparison does not cover them. A watch matches only successful
-// requests, so a count that may hold refusals is no history of a match.
+// watchedUse returns the requests that the watch counts in each period, by
+// the watched caller when the watch names one. ok is false when the
+// comparison does not cover them. A watch matches only requests with the
+// outcome of its rule, so a count that may hold others is no history of a
+// match.
 // Without a watched caller, only a comparison by caller covers the watch,
 // because any other one can hide a new caller.
 func (c WatchComparison) watchedUse(s Signal) (counts []int, ok bool) {
 	f := c.Args.Filter
 	oneOperation := f.Operation == s.Operation
-	if s.Operation == "" || f.Outcome != outcomeSuccess || (f.Operation != "" && !oneOperation) {
+	if s.Operation == "" || f.Outcome != s.Rule.Filter() || (f.Operation != "" && !oneOperation) {
 		return nil, false
 	}
 	key := ""
@@ -209,8 +213,6 @@ func (c WatchComparison) watchedUse(s Signal) (counts []int, ok bool) {
 	return nil, false
 }
 
-const outcomeSuccess = "success"
-
 // showsHistory reports that the comparison has the watched use in at least
 // requestset.MinPriorPeriods complete earlier periods.
 func (c WatchComparison) showsHistory(s Signal) bool {
@@ -230,14 +232,14 @@ func (c WatchComparison) showsHistory(s Signal) bool {
 // unsettled reports that the comparison leaves open whether some group of
 // the minute is new. The groups with requests in the minute come first, so
 // a group that the answer leaves out can be one of them only when the last
-// listed one is.
-func (c WatchComparison) unsettled() bool {
+// listed one is. With a count, it can also be one of the hour before.
+func (c WatchComparison) unsettled(s Signal) bool {
 	gs := c.Answer.Groups
 	return slices.ContainsFunc(gs, func(g requestset.ComparedGroup) bool { return g.New == requestset.Unknown && g.Requests[0] > 0 }) ||
-		(c.Answer.OtherGroups > 0 && len(gs) > 0 && gs[len(gs)-1].Requests[0] > 0)
+		(c.Answer.OtherGroups > 0 && len(gs) > 0 && (s.Rule.Several() || gs[len(gs)-1].Requests[0] > 0))
 }
 
-// newKeys lists the groups that the comparison marks as new. A new tenant
+// newKeys lists the groups that are new with the match. A new tenant
 // or region is normal in many jobs, such as a daily export for each
 // customer, so only the other groupings count.
 func (c WatchComparison) newKeys() []string {
@@ -258,6 +260,9 @@ func (c WatchComparison) newKeys() []string {
 // are complete and have requests of a group.
 func (f WatchFacts) numbers() map[int]bool {
 	out := map[int]bool{f.Signal.ObservedRequests: true, requestset.MinPriorPeriods: true}
+	if r := f.Signal.Rule; r.Several() {
+		out[r.Count], out[int(r.Within)] = true, true
+	}
 	add := func(ns ...int) {
 		for _, n := range ns {
 			out[n] = true
@@ -280,17 +285,21 @@ func (f WatchFacts) numbers() map[int]bool {
 			}
 		}
 	}
+	var answers []requestset.Comparison
 	for _, c := range f.Comparisons {
-		add(c.Answer.CompletePrior, c.Answer.OtherGroups, len(c.Answer.Periods)-1)
-		for _, p := range c.Answer.Periods {
+		answers = append(answers, c.Stated, c.Answer)
+	}
+	for _, c := range answers {
+		add(c.CompletePrior, c.OtherGroups, len(c.Periods)-1)
+		for _, p := range c.Periods {
 			add(p.Requests)
 			// The daily periods reach back 7 days.
-			if back := c.Answer.Periods[0].Start.Sub(p.Start); back >= 7*24*time.Hour && back < 8*24*time.Hour {
+			if back := c.Periods[0].Start.Sub(p.Start); back >= 7*24*time.Hour && back < 8*24*time.Hour {
 				add(7)
 			}
 		}
-		for _, g := range c.Answer.Groups {
-			key(c.Answer.GroupBy, g.Key)
+		for _, g := range c.Groups {
+			key(c.GroupBy, g.Key)
 			add(g.Requests...)
 			used := 0
 			for _, n := range g.Requests[1:] {
@@ -420,7 +429,7 @@ func (c *checker) watchAssessment(r WatchReport, f WatchFacts) {
 		history, unsettled := false, ""
 		for _, cmp := range f.Comparisons {
 			if cited(cmp.EvidenceID) && cmp.showsHistory(f.Signal) {
-				if !f.Signal.CallerWatched && cmp.unsettled() {
+				if !f.Signal.CallerWatched && cmp.unsettled(f.Signal) {
 					unsettled = cmp.EvidenceID
 				} else {
 					history = true
@@ -429,7 +438,11 @@ func (c *checker) watchAssessment(r WatchReport, f WatchFacts) {
 			// An uncited comparison counts too, so a report cannot hide
 			// what is new by leaving it out.
 			if keys := cmp.newKeys(); len(keys) > 0 {
-				c.add("assessment", "must not be matches_history, because the comparison %s marks %s as new; use needs_attention or cannot_tell", cmp.EvidenceID, strings.Join(keys, ", "))
+				marks := "marks %s as new"
+				if f.Signal.Rule.Several() {
+					marks = "shows %s in the minute or the hour before it, and in no earlier period"
+				}
+				c.add("assessment", "must not be matches_history, because the comparison %s "+marks+"; use needs_attention or cannot_tell", cmp.EvidenceID, strings.Join(keys, ", "))
 			}
 		}
 		switch {
@@ -441,21 +454,34 @@ func (c *checker) watchAssessment(r WatchReport, f WatchFacts) {
 			if f.Signal.CallerWatched {
 				how = "filter.operation set to the watched operation and filter.caller C1"
 			}
-			c.add("assessment", "matches_history needs a finding that cites a compare_periods result with %s, and with requests in at least %d earlier periods with complete coverage. Set filter.outcome to success, because the watch matches only successful requests. Otherwise use cannot_tell or needs_attention",
-				how, requestset.MinPriorPeriods)
+			except := ""
+			if f.Signal.Rule.Several() {
+				except = ", not counting the hour before the minute"
+			}
+			c.add("assessment", "matches_history needs a finding that cites a compare_periods result with %s, and with requests in at least %d earlier periods with complete coverage%s. %s Otherwise use cannot_tell or needs_attention",
+				how, requestset.MinPriorPeriods, except, OutcomeAdvice(f.Signal.Rule))
 		}
 	default:
 		c.add("assessment", "must be needs_attention, matches_history or cannot_tell")
 	}
 }
 
+// OutcomeAdvice tells a model which filter.outcome selects the requests that
+// a rule counts.
+func OutcomeAdvice(r requestset.Trigger) string {
+	if r.Filter() == "" {
+		return "Leave filter.outcome out, because the watch matches requests with any outcome."
+	}
+	return fmt.Sprintf("Set filter.outcome to %s, because the watch matches only %s.", r.Filter(), r.Noun(2))
+}
+
 // WatchRuleQueries are the fixed questions of the rule-based investigator.
 // They ask about the watched operation alone, because the copy keeps its
 // requests first and so has its most complete history. With a watched
 // caller they count that caller. Without one they ask who used the
-// operation. Both count only successful requests, as the watch does.
+// operation. Both count only requests with the outcome of the watch's rule.
 func WatchRuleQueries(s Signal) (requestset.CompareArgs, requestset.SummarizeArgs) {
-	by, filter := requestset.ByCaller, requestset.Filter{Operation: s.Operation, Outcome: outcomeSuccess}
+	by, filter := requestset.ByCaller, requestset.Filter{Operation: s.Operation, Outcome: s.Rule.Filter()}
 	if s.CallerWatched {
 		by, filter.Caller = requestset.ByOperation, WatchedCallerRef
 	}
@@ -479,6 +505,11 @@ func DeterministicWatch(f WatchFacts) WatchReport {
 			"Why the requests were sent. The logs show requests, not reasons.",
 		},
 		NextStep: StepReviewCaller,
+	}
+
+	if r := f.Signal.Rule; r.Several() {
+		j.Findings = append(j.Findings, WatchFinding{Evidence: []string{f.Signal.EvidenceID},
+			Text: fmt.Sprintf("The minute holds the match that reached the count of the watch: %s.", r.Reach())})
 	}
 
 	// about is the group that the last finding describes: the new one, or
@@ -518,14 +549,18 @@ func DeterministicWatch(f WatchFacts) WatchReport {
 // WatchRuleQueries, and returns the key of the group that is new, if any.
 func (f WatchFacts) newness(c WatchComparison, operation string) (text, newKey string) {
 	earlier := fmt.Sprintf("Earlier periods with complete logs: %d.", c.Answer.CompletePrior)
-	gs := c.Answer.Groups
+	gs, rule := c.Answer.Groups, f.Signal.Rule
+	when := "in that minute"
+	if rule.Several() {
+		when = "in that minute or the hour before,"
+	}
 	if !f.Signal.CallerWatched {
 		if keys := c.newKeys(); len(keys) > 0 {
 			key := keys[0]
-			return fmt.Sprintf("Caller %s had successful requests for %s in that minute and in no earlier period of the copy. %s", key, operation, earlier), key
+			return fmt.Sprintf("Caller %s had %s for %s %s and in no earlier period of the copy. %s", key, rule.Noun(2), operation, when, earlier), key
 		}
-		if len(gs) > 0 && gs[0].Requests[0] > 0 && !c.unsettled() {
-			return "Every caller with a successful request for the operation in that minute also had one in an earlier period. " + earlier, ""
+		if len(gs) > 0 && gs[0].Requests[0] > 0 && !c.unsettled(f.Signal) {
+			return fmt.Sprintf("Every caller with a %s for the operation %s also had one in an earlier period. %s", rule.Noun(1), when, earlier), ""
 		}
 		return "The logs do not show whether a caller of the operation is new. " + earlier, ""
 	}
@@ -535,9 +570,9 @@ func (f WatchFacts) newness(c WatchComparison, operation string) (text, newKey s
 		}
 		switch {
 		case g.New == requestset.Yes:
-			return fmt.Sprintf("The watched caller had successful requests for %s in that minute and in no earlier period of the copy. %s", operation, earlier), g.Key
+			return fmt.Sprintf("The watched caller had %s for %s %s and in no earlier period of the copy. %s", rule.Noun(2), operation, when, earlier), g.Key
 		case g.New == requestset.No && g.Requests[0] > 0:
-			return fmt.Sprintf("The watched caller also had successful requests for %s in an earlier period. %s", operation, earlier), ""
+			return fmt.Sprintf("The watched caller also had %s for %s in an earlier period. %s", rule.Noun(2), operation, earlier), ""
 		}
 	}
 	return "The logs do not show whether this use is new for the watched caller. " + earlier, ""
@@ -552,7 +587,7 @@ func (f WatchFacts) returned(s WatchSummary, operation, key string) string {
 		return ""
 	}
 	g := s.Answer.Groups[i]
-	count := countWords(g.Requests, "successful request")
+	count := f.Signal.Rule.Requests(g.Requests)
 	switch {
 	case f.Signal.CallerWatched:
 		return fmt.Sprintf("The watched caller had %s for %s in that minute.%s", count, operation, returnedSentence(g))

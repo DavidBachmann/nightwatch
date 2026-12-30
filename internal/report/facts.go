@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // The evidence tools, as the evidence service names them.
@@ -75,6 +77,8 @@ type Signal struct {
 	// BuildWatchFacts reads both.
 	Operation     string
 	CallerWatched bool
+	// Rule is what opened the case of a watch.
+	Rule requestset.Trigger
 }
 
 // Jobs is a match_jobs result: how many requests signed job receipts account

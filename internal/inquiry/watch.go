@@ -14,8 +14,9 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
-// Rule is an exact-operation watch: a successful request of one operation
-// in one app and environment, by one credential when the logs name it.
+// Rule is an exact-operation watch: a request of one operation in one app
+// and environment, by one credential when the logs name it. A proposed rule
+// is about successful requests.
 type Rule struct {
 	Source      string
 	Service     string
@@ -57,6 +58,9 @@ type WatchPreview struct {
 	Name        string
 	Investigate string
 	Notify      string
+	// Trigger is what opens a case, which only LoadWatch reads. A proposed
+	// rule has the default, so no stored case holds the field.
+	Trigger requestset.Trigger `json:"-"`
 }
 
 // WatchText renders the preview of the proposed watch, or says why the case
@@ -129,7 +133,8 @@ func noWatchReason(r *reader, c *Case) string {
 
 // savedWatch is the file SaveWatch writes: the rule's scope, the mapping
 // version and the rule. It holds no history and no customer IDs. An
-// operator may add name, investigate and notify.
+// operator may add name, investigate and notify, and to the rule count and
+// within.
 type savedWatch struct {
 	Version        int            `json:"version"`
 	Name           string         `json:"name,omitempty"`
@@ -147,12 +152,16 @@ type savedScope struct {
 }
 
 type savedWatchRule struct {
-	Match         string    `json:"match"`
-	Operation     string    `json:"operation"`
-	CredentialRef string    `json:"credential_ref,omitempty"`
-	RouteOnly     bool      `json:"route_only"`
-	Outcome       string    `json:"outcome"`
-	Mode          WatchMode `json:"mode"`
+	Match         string `json:"match"`
+	Operation     string `json:"operation"`
+	CredentialRef string `json:"credential_ref,omitempty"`
+	RouteOnly     bool   `json:"route_only"`
+	Outcome       string `json:"outcome"`
+	// Count and Within open a case only at that many requests within that
+	// time, such as 5 and 10m.
+	Count  *int               `json:"count,omitempty"`
+	Within requestset.Minutes `json:"within,omitzero"`
+	Mode   WatchMode          `json:"mode"`
 }
 
 // SaveWatch writes the proposed rule to path as private JSON. It writes
@@ -235,8 +244,6 @@ func parseWatch(data []byte) (WatchPreview, int, error) {
 		return WatchPreview{}, 0, errors.New("mapping_version must be 1 or more")
 	case r.Match != "exact_operation":
 		return WatchPreview{}, 0, fmt.Errorf("rule.match %q is not exact_operation", r.Match)
-	case r.Outcome != string(observe.OutcomeSuccess):
-		return WatchPreview{}, 0, errors.New("rule.outcome must be success")
 	case r.Mode != WatchObserveOnly:
 		return WatchPreview{}, 0, fmt.Errorf("rule.mode %q is not observe_only; a watch starts in observe-only mode", r.Mode)
 	case r.RouteOnly != (r.CredentialRef == ""):
@@ -252,15 +259,19 @@ func parseWatch(data []byte) (WatchPreview, int, error) {
 	case r.CredentialRef != "" && !observe.ValidRef(r.CredentialRef):
 		return WatchPreview{}, 0, errors.New("rule.credential_ref is not a valid credential ref")
 	}
+	trigger, err := requestset.NewTrigger(r.Outcome, r.Count, r.Within)
+	if err != nil {
+		return WatchPreview{}, 0, fmt.Errorf("rule: %w", err)
+	}
 	if s.Investigate != "" {
 		if err := requestset.CheckQuestion(s.Investigate); err != nil {
 			return WatchPreview{}, 0, fmt.Errorf("investigate: %w", err)
 		}
 	}
 	return WatchPreview{
-		Name: s.Name, Investigate: s.Investigate, Notify: s.Notify,
+		Name: s.Name, Investigate: s.Investigate, Notify: s.Notify, Trigger: trigger,
 		Rule: Rule{Source: s.Scope.Source, Service: s.Scope.Service, Environment: s.Scope.Environment,
-			Operation: r.Operation, Credential: r.CredentialRef, Outcome: observe.OutcomeSuccess},
+			Operation: r.Operation, Credential: r.CredentialRef, Outcome: observe.Outcome(trigger.Filter())},
 		Mode: r.Mode,
 	}, s.MappingVersion, nil
 }

@@ -3,8 +3,8 @@ package config
 import "fmt"
 
 // WatchHealth configures the evidence monitor of the watches, in the
-// "watch_health" section. The monitor judges the latest Window successful
-// completions of a watch's operation. A watch that names a credential is
+// "watch_health" section. The monitor judges the latest Window
+// completions of a watch's operation with the outcome of its rule. A watch that names a credential is
 // degraded once DegradedMissing of them lack caller identity, and it
 // recovers only once RecoveredMissing or fewer lack it.
 type WatchHealth struct {

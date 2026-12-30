@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
@@ -53,7 +54,11 @@ func (w *Detector) runWatchJob(ctx context.Context, c cases.JobClaim, recipe str
 		}
 		return
 	}
-	set, err := w.watchRequests(ctx, &c)
+	wa, err := w.store.Watch(ctx, c.WatchID)
+	var set requestset.Set
+	if err == nil {
+		set, err = w.watchRequests(ctx, &c, wa.Rule)
+	}
 	switch {
 	case errors.Is(err, errMatchConflict):
 		w.log.Warn("no match is left to investigate", "case_id", c.CaseID(), "job_id", c.ID)
@@ -70,6 +75,7 @@ func (w *Detector) runWatchJob(ctx context.Context, c cases.JobClaim, recipe str
 		return
 	}
 	sig := jobSignal(c, cases.CaseSubject{})
+	sig.Rule = wa.Rule.Trigger
 	evidenceID, err := w.evidence.Signal(ctx, c.CaseID(), sig)
 	if err != nil {
 		w.jobFailed(ctx, c, fmt.Errorf("register the signal: %w", err))
@@ -90,7 +96,7 @@ func (w *Detector) runWatchJob(ctx context.Context, c cases.JobClaim, recipe str
 		w.jobFailed(ctx, c, err)
 		return
 	}
-	job.Question, job.Signal.Operation = c.Question, sig.Operation
+	job.Question, job.Signal.Operation, job.Signal.Rule = c.Question, sig.Operation, sig.Rule
 	res, sent, err := w.sendJob(ctx, ctx, c, job)
 	switch {
 	case !sent:
@@ -107,23 +113,20 @@ func (w *Detector) runWatchJob(ctx context.Context, c cases.JobClaim, recipe str
 	w.recordOutcome(ctx, c, outcome, false)
 }
 
-// watchRequests returns the frozen copy of requests of the job, and sets
+// watchRequests returns the frozen copy of requests of the job of a watch
+// with this rule, and sets
 // the signal's count to the number of matches in its first period. The
 // first call builds the copy and freezes it.
-func (w *Detector) watchRequests(ctx context.Context, c *cases.JobClaim) (requestset.Set, error) {
+func (w *Detector) watchRequests(ctx context.Context, c *cases.JobClaim, rule detect.Watch) (requestset.Set, error) {
 	set, found, err := w.store.FrozenRequestSet(ctx, c.ID)
 	if err != nil || found {
 		return set, err
 	}
-	wa, err := w.store.Watch(ctx, c.WatchID)
+	feed, err := w.store.MatchFeed(ctx, c.IncidentID, c.Signal.WindowStart)
 	if err != nil {
 		return requestset.Set{}, err
 	}
-	feed, err := w.store.MatchFeed(ctx, c.IncidentID)
-	if err != nil {
-		return requestset.Set{}, err
-	}
-	sc := cases.RequestScope{Rule: wa.Rule, Feed: feed}
+	sc := cases.RequestScope{Rule: rule, Feed: feed, IncidentID: c.IncidentID}
 	periods := watchPeriods(c.Signal.WindowStart)
 	if err := w.coverPeriods(ctx, &sc, periods); err != nil {
 		return requestset.Set{}, err
@@ -360,7 +363,7 @@ func CheckWatchAnswer(caseID string, sig client.Signal, evidenceID string, set r
 // report read it.
 func watchFactsSignal(sig client.Signal, evidenceID string) report.Signal {
 	s := factsSignal(sig, evidenceID)
-	s.Operation, s.CallerWatched = sig.Operation, sig.CredentialRef != ""
+	s.Operation, s.CallerWatched, s.Rule = sig.Operation, sig.CredentialRef != "", sig.Rule
 	return s
 }
 
@@ -516,13 +519,18 @@ func (w *Detector) checkWatch(ctx context.Context, c cases.JobClaim, sig client.
 // watch with the name that the operator gave it, the detector's own count
 // and a fixed finding. It holds no model text and no text of the question.
 func (w *Detector) watchSymptom(ctx context.Context, c cases.JobClaim, finding string) string {
-	name := cases.WatchID(c.WatchID)
-	if wa, err := w.store.Watch(ctx, c.WatchID); err == nil && wa.Words.Name != "" {
-		name += " (" + wa.Words.Name + ")"
+	name, minute := cases.WatchID(c.WatchID), "the first minute"
+	if wa, err := w.store.Watch(ctx, c.WatchID); err == nil {
+		if wa.Words.Name != "" {
+			name += " (" + wa.Words.Name + ")"
+		}
+		if wa.Rule.Several() {
+			minute = wa.Rule.FirstMinute()
+		}
 	}
 	counted := ""
 	if n := c.Signal.Reads; n > 0 {
-		counted = fmt.Sprintf(" with %s in the first minute", matchWord(n))
+		counted = fmt.Sprintf(" with %s in %s", matchWord(n), minute)
 	}
 	return fmt.Sprintf("Investigation of watch %s%s: %s", name, counted, finding)
 }

@@ -98,7 +98,7 @@ type Store interface {
 	CaseRequests(ctx context.Context, incidentID int64) (cases.CaseMembership, error)
 	CaseSubject(ctx context.Context, incidentID int64) (cases.CaseSubject, bool, error)
 	FreezeJobRecipe(ctx context.Context, c cases.JobClaim, recipe string, subject cases.CaseSubject, now time.Time) error
-	MatchFeed(ctx context.Context, incidentID int64) (string, error)
+	MatchFeed(ctx context.Context, incidentID int64, from time.Time) (string, error)
 	RequestCopy(ctx context.Context, sc cases.RequestScope, periods []requestset.Period) (set requestset.Set, matches int, err error)
 	FreezeRequestSet(ctx context.Context, c cases.JobClaim, set requestset.Set, matches int, now time.Time) error
 	FrozenRequestSet(ctx context.Context, jobID int64) (requestset.Set, bool, error)

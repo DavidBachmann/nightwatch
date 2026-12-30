@@ -54,6 +54,7 @@ func TestWatchNoticeSendsFixedText(t *testing.T) {
 			watch["state"], watch["missing"], watch["window"], watch["since_approval"] = "recovered", 0, 0, true
 			delete(watch, "at")
 		},
+		func(m, watch map[string]any) { watch["outcome"] = "denied" },
 	} {
 		key := "inst/notice/" + string(rune('a'+i)) + "/primary"
 		status, resp := h.deliver(watchNoticeBody(t, ProviderResend, version, change), key)
@@ -63,8 +64,8 @@ func TestWatchNoticeSendsFixedText(t *testing.T) {
 	}
 
 	calls := h.gateway.recorded()
-	if len(calls) != 9 {
-		t.Fatalf("gateway calls = %d, want 9", len(calls))
+	if len(calls) != 10 {
+		t.Fatalf("gateway calls = %d, want 10", len(calls))
 	}
 	if got := calls[0].header.Get("Idempotency-Key"); got != "inst/notice/a/primary/"+version {
 		t.Errorf("Idempotency-Key = %q, want the key with the version", got)
@@ -95,6 +96,8 @@ func TestWatchNoticeSendsFixedText(t *testing.T) {
 			"This notice leaves out requests from before your approval." + gapOpen},
 		{"Warning threshold cleared - W-1", "Warning threshold cleared - W-1\n\nThe warning threshold has cleared for GET /v1/records. " +
 			withheld + gapOpen},
+		{"Monitoring degraded - W-1", "Monitoring degraded - W-1\n\n10 of the last 20 denied requests to GET /v1/records " +
+			"lack caller identity." + degraded},
 	} {
 		var fields map[string]json.RawMessage
 		var e resendEmail
@@ -254,6 +257,7 @@ func TestWatchNoticeRejectsBadFields(t *testing.T) {
 		"since the approval, missing without a window": {func(_, w map[string]any) {
 			w["missing"], w["window"], w["since_approval"] = 1, 0, true
 		}, "invalid_counts"},
+		"unknown outcome": {func(_, w map[string]any) { w["outcome"] = "refused" }, "invalid_outcome"},
 		"unknown state":   {func(_, w map[string]any) { w["state"] = "ok" }, "invalid_state"},
 		"malformed route": {func(m, _ map[string]any) { m["route"] = "Pager" }, "invalid_route"},
 	} {

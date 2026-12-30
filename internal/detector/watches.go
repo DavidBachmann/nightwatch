@@ -59,20 +59,24 @@ type WatchView struct {
 	QuestionBy string `json:"question_by,omitempty"`
 	Notify     string `json:"notify,omitempty"`
 	// Status is observe_only, enabled, paused or disconnected.
-	Status         string     `json:"status"`
-	Source         string     `json:"source"`
-	Service        string     `json:"service"`
-	Environment    string     `json:"environment"`
-	Operation      string     `json:"operation"`
-	CredentialRef  string     `json:"credential_ref"`
-	RouteOnly      bool       `json:"route_only"`
-	Outcome        string     `json:"outcome"`
-	MappingVersion int        `json:"mapping_version"`
-	AddedBy        string     `json:"added_by"`
-	AddedAt        time.Time  `json:"added_at"`
-	TestPage       int64      `json:"test_page_id,omitempty"`
-	EnabledBy      string     `json:"enabled_by,omitempty"`
-	EnabledAt      *time.Time `json:"enabled_at,omitempty"`
+	Status        string `json:"status"`
+	Source        string `json:"source"`
+	Service       string `json:"service"`
+	Environment   string `json:"environment"`
+	Operation     string `json:"operation"`
+	CredentialRef string `json:"credential_ref"`
+	RouteOnly     bool   `json:"route_only"`
+	Outcome       string `json:"outcome"`
+	// Count is how many matches within Within open a case. Both are missing
+	// for a watch that one match opens a case of.
+	Count          *int               `json:"count,omitempty"`
+	Within         requestset.Minutes `json:"within,omitzero"`
+	MappingVersion int                `json:"mapping_version"`
+	AddedBy        string             `json:"added_by"`
+	AddedAt        time.Time          `json:"added_at"`
+	TestPage       int64              `json:"test_page_id,omitempty"`
+	EnabledBy      string             `json:"enabled_by,omitempty"`
+	EnabledAt      *time.Time         `json:"enabled_at,omitempty"`
 	// TestPageRoute is the notifier route that the receipt of the latest
 	// test page named, or "" before a receipt. An enabling with that test
 	// page approves this route.
@@ -283,7 +287,6 @@ func watchView(w cases.Watch) WatchView {
 		Operation:        w.Rule.Operation,
 		CredentialRef:    w.Rule.CredentialRef,
 		RouteOnly:        w.Rule.RouteOnly(),
-		Outcome:          string(observe.OutcomeSuccess),
 		MappingVersion:   w.MappingVersion,
 		AddedBy:          w.CreatedBy,
 		AddedAt:          w.CreatedAt,
@@ -301,6 +304,7 @@ func watchView(w cases.Watch) WatchView {
 		CaseFileVersion:  w.FilesVersion,
 		DeliveryWarning:  deliveryWarning(w, w.DeliveryWarning(), heldCounts{w.HeldPages, w.HeldCaseFiles, w.HeldNotices}),
 	}
+	v.Outcome, v.Count, v.Within = w.Rule.Fields()
 	if v.Question != "" {
 		v.QuestionBy = w.Words.UpdatedBy
 	}
@@ -387,10 +391,15 @@ type AddWatchRequest struct {
 	Operation   string `json:"operation"`
 	// CredentialRef is empty for a route-only rule. RouteOnly must say so,
 	// so a lost credential never widens a rule unnoticed.
-	CredentialRef  string `json:"credential_ref"`
-	RouteOnly      bool   `json:"route_only"`
-	Outcome        string `json:"outcome"`
-	MappingVersion int    `json:"mapping_version"`
+	CredentialRef string `json:"credential_ref"`
+	RouteOnly     bool   `json:"route_only"`
+	// Outcome is success, denied, client_error, server_error or any, and
+	// success when it is missing. Count is how many matches within Within,
+	// such as 10m, open a case. A count of 1 needs no Within.
+	Outcome        string             `json:"outcome,omitempty"`
+	Count          *int               `json:"count,omitempty"`
+	Within         requestset.Minutes `json:"within,omitzero"`
+	MappingVersion int                `json:"mapping_version"`
 	// Name, Question and Notify are the operator's words for the watch, and
 	// each may be empty. Question goes to the model provider when the watch
 	// opens a case. Notify names the notifier route of a test page.
@@ -419,8 +428,6 @@ func (req AddWatchRequest) problem() string {
 		return "credential_ref must be empty or 1 to 128 letters, digits, '.', ':', '/', '-' or '_'"
 	case req.RouteOnly != (req.CredentialRef == ""):
 		return "route_only must be true exactly when credential_ref is empty"
-	case req.Outcome != string(observe.OutcomeSuccess):
-		return "outcome must be \"success\""
 	case req.MappingVersion < 1:
 		return "mapping_version must be 1 or more"
 	case req.Notify != "" && !notify.ValidRoute(req.Notify):
@@ -452,15 +459,23 @@ func readAddWatch(rw http.ResponseWriter, r *http.Request) (detect.Watch, AddWat
 		writeError(rw, http.StatusUnprocessableEntity, msg)
 		return detect.Watch{}, req, false
 	}
+	trigger, err := requestset.NewTrigger(req.Outcome, req.Count, req.Within)
+	if err != nil {
+		writeError(rw, http.StatusUnprocessableEntity, err.Error())
+		return detect.Watch{}, req, false
+	}
 	return detect.Watch{Source: req.Source, Service: req.Service, Environment: req.Environment,
-		Operation: req.Operation, CredentialRef: req.CredentialRef}, req, true
+		Operation: req.Operation, CredentialRef: req.CredentialRef, Trigger: trigger}, req, true
 }
 
 // WatchPreviewResponse answers POST /v1/watches/preview: what the rule
 // meets in the store. The preview stores nothing.
 type WatchPreviewResponse struct {
-	// Existing is the connected watch that holds the same rule.
-	Existing string `json:"existing,omitempty"`
+	// Existing is the connected watch that matches the same requests.
+	// ExistingCounts names the requests that it counts when its rule is not
+	// the same one.
+	Existing       string `json:"existing,omitempty"`
+	ExistingCounts string `json:"existing_counts,omitempty"`
 	// Scopes are the apps and environments that the feeds delivered, most
 	// observations first, at most 20.
 	Scopes []ScopeView `json:"scopes"`
@@ -476,6 +491,10 @@ type WatchPreviewResponse struct {
 	ExcludedTotal int             `json:"excluded_total"`
 	// Past are the stored observations that the rule would have matched.
 	Past PastMatchesView `json:"past_matches"`
+	// CallerWarning says that most requests without success that the rule
+	// counts name no caller, so a watch for one credential misses them. It is
+	// missing when most of them do.
+	CallerWarning string `json:"caller_warning,omitempty"`
 	// DailyLimit is how many investigations one watch may start in one UTC
 	// day, or 0 when the detector runs in rules-only mode and starts none.
 	DailyLimit int `json:"daily_investigations"`
@@ -485,9 +504,12 @@ type WatchPreviewResponse struct {
 
 // PastMatchesView counts the matches of a rule before the watch exists,
 // and the UTC days that hold one. Both times are null without a match.
+// Reached is how often the matches reached a count of more than 1, when each
+// one counts once.
 type PastMatchesView struct {
 	Matches int        `json:"matches"`
 	Days    int        `json:"days"`
+	Reached int        `json:"reached,omitempty"`
 	FirstAt *time.Time `json:"first_at"`
 	LastAt  *time.Time `json:"last_at"`
 }
@@ -519,12 +541,17 @@ func (w *Detector) handlePreviewWatch(rw http.ResponseWriter, r *http.Request) {
 	}
 	out := WatchPreviewResponse{Scopes: []ScopeView{}, InScope: p.InScope, WatchedSeen: p.WatchedSeen,
 		Excluded: []OperationView{}, ExcludedTotal: p.ExcludedTotal,
-		Past: PastMatchesView{Matches: p.Past.Matches, Days: p.Past.Days, FirstAt: optionalTime(p.Past.First), LastAt: optionalTime(p.Past.Last)}}
+		Past: PastMatchesView{Matches: p.Past.Matches, Days: p.Past.Days, Reached: p.Past.Reached, FirstAt: optionalTime(p.Past.First), LastAt: optionalTime(p.Past.Last)}}
 	if !w.rulesOnly {
 		out.DailyLimit, out.DailyLimitAll = cases.MaxWatchInvestigations, cases.MaxDailyInvestigations
 	}
-	if p.Existing != 0 {
-		out.Existing = cases.WatchID(p.Existing)
+	if e := p.Existing; e != nil {
+		out.Existing, out.ExistingCounts = cases.WatchID(e.ID), e.Counts
+	}
+	if 2*p.Unnamed > p.Failed {
+		out.CallerWarning = fmt.Sprintf("So far, %s of %s that this rule counts and that did not succeed name no caller, and this watch "+
+			"matches only requests that name its credential. To count them too, set route_only to true and leave credential_ref out.",
+			thousands(p.Unnamed), countText(p.Failed, "request", "requests"))
 	}
 	for _, c := range p.Scopes {
 		out.Scopes = append(out.Scopes, ScopeView{Source: c.Source, Service: c.Service, Environment: c.Environment, Observations: c.Observations})
@@ -695,14 +722,18 @@ type AlertingView struct {
 
 // alerting describes the messages of the enabled watch wa.
 func (w *Detector) alerting(wa cases.Watch) *AlertingView {
-	v := &AlertingView{Wakes: []string{"A match pages the approved recipients once per case."}}
+	pages := "A match pages"
+	if wa.Rule.Several() {
+		pages = capitalized(wa.Rule.Reach()) + " page"
+	}
+	v := &AlertingView{Wakes: []string{pages + " the approved recipients once per case."}}
 	if wa.Rule.RouteOnly() {
 		v.Wakes = append(v.Wakes, "The watch matches any caller, so missing caller identity sends nothing.")
 		return v
 	}
-	v.Wakes = append(v.Wakes, fmt.Sprintf("A notice goes to them when %d of the last %d successful requests to %s lack caller identity.",
-		w.health.DegradedMissing, w.health.Window, wa.Rule.Operation))
-	v.Check = "A gap from the first successful request without caller identity sends no message. " +
+	v.Wakes = append(v.Wakes, fmt.Sprintf("A notice goes to them when %d of the last %d %s to %s lack caller identity.",
+		w.health.DegradedMissing, w.health.Window, wa.Rule.Noun(2), wa.Rule.Operation))
+	v.Check = "A gap from the first " + wa.Rule.Noun(1) + " without caller identity sends no message. " +
 		"Check nightwatch coverage for it."
 	return v
 }

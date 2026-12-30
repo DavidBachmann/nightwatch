@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 	"github.com/DavidBachmann/nightwatch/internal/setup"
 )
 
@@ -654,4 +656,70 @@ func TestWatchPreviewShowsTheQuestion(t *testing.T) {
 	if !strings.Contains(b.String(), "rules-only mode") || strings.Contains(b.String(), "At most") {
 		t.Errorf("the rules-only preview =\n%s", b.String())
 	}
+}
+
+// Every watch file in the deploy guide loads, so a reader can copy it.
+func TestWatchFilesInTheGuide(t *testing.T) {
+	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "deploy.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rules []requestset.Trigger
+	for _, block := range strings.Split(string(guide), "```json\n")[1:] {
+		text, _, _ := strings.Cut(block, "```")
+		if !strings.Contains(text, `"exact_operation"`) {
+			continue
+		}
+		path := filepath.Join(t.TempDir(), "watch.json")
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		w, _, err := inquiry.LoadWatch(path)
+		if err != nil {
+			t.Errorf("%v\n%s", err, text)
+		}
+		rules = append(rules, w.Trigger)
+	}
+	if want := []requestset.Trigger{{Outcome: "denied", Count: 5, Within: 10}, {}}; !slices.Equal(rules, want) {
+		t.Errorf("the guide shows the rules %+v, want %+v", rules, want)
+	}
+}
+
+// watch add sends the outcome, the count and the time of the file, and the
+// preview says what they mean.
+func TestWatchAddWithACount(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "watch.json")
+	file := `{"version": 1, "mapping_version": 1, "scope": {"source": "my-api", "service": "my-api", "environment": "production"},
+		"rule": {"match": "exact_operation", "operation": "GET /v1/export", "route_only": true, "outcome": "denied", "count": 5, "within": "10m", "mode": "observe_only"}}`
+	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	api := newWatchAPI(t)
+	out, err := runWatchCLI(t, "add", path, "-yes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body := api.body("/v1/watches")[0]; !strings.Contains(body, `"outcome":"denied","count":5,"within":"10m"`) {
+		t.Errorf("request = %s", body)
+	}
+	wantLines(t, out, "When       any caller (route only) calls GET /v1/export and is denied, 5 times within 10 minutes",
+		"Requests of all callers count together.", "Excluded   Requests that the rule does not count, and every other app",
+		"The match that reaches the count opens a case")
+
+	first, last := at("03:41:00"), at("03:42:00")
+	p := detector.WatchPreviewResponse{CallerWarning: "No names.",
+		Past: detector.PastMatchesView{Matches: 14, Days: 1, Reached: 2, FirstAt: &first, LastAt: &last}}
+	count := 5
+	req := detector.AddWatchRequest{Service: "my-api", Environment: "production", Operation: "GET /v1/export", CredentialRef: "k",
+		Outcome: "denied", Count: &count, Within: 10}
+	var b bytes.Buffer
+	printWatchPreview(&b, "watch.json", 1, inquiry.Rule{}, req, p)
+	wantLines(t, b.String(), "They reached 5 denied requests within 10 minutes 2 times, when each request counts once.", "Warning    No names.",
+		"Excluded   Other credentials, requests that the rule does not count, and every other app and environment.")
+
+	b.Reset()
+	printWatchReceipt(&b, detector.WatchReceipt{Changed: true, Watch: detector.WatchView{WatchID: "W-1", Status: "enabled", Service: "my-api",
+		Operation: "GET /v1/export", Outcome: "denied", Count: &count, Within: 10}})
+	wantLines(t, b.String(), "When       any caller (route only) calls GET /v1/export on my-api and is denied, 5 times within 10 minutes",
+		"The match that reaches the count pages the approved recipients once.")
 }

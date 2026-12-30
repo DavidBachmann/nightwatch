@@ -116,9 +116,10 @@ func watchAdd(args []string, s session, stdout, stderr io.Writer) error {
 	file := w.Rule
 	req := detector.AddWatchRequest{
 		Actor: *by, Source: file.Source, Service: file.Service, Environment: file.Environment, Operation: file.Operation,
-		CredentialRef: file.Credential, RouteOnly: file.RouteOnly(), Outcome: string(file.Outcome), MappingVersion: mappingVersion,
+		CredentialRef: file.Credential, RouteOnly: file.RouteOnly(), MappingVersion: mappingVersion,
 		Name: w.Name, Question: w.Investigate, Notify: w.Notify,
 	}
+	req.Outcome, req.Count, req.Within = w.Trigger.Fields()
 	switch {
 	case *app != "":
 		req.Source, req.Service = *app, *app
@@ -146,8 +147,7 @@ func watchAdd(args []string, s session, stdout, stderr io.Writer) error {
 	}
 	printWatchPreview(stdout, path, mappingVersion, file, req, p)
 	if p.Existing != "" {
-		return fmt.Errorf(`watch add: watch %s already holds this rule; to change its question, run nightwatch watch question %s "TEXT"`,
-			p.Existing, p.Existing)
+		return errors.New("watch add: " + cases.WatchExistsText(p.Existing, p.ExistingCounts))
 	}
 	switch {
 	case *yes:
@@ -188,9 +188,15 @@ func printWatchPreview(w io.Writer, path string, mappingVersion int, file inquir
 	if req.RouteOnly {
 		caller = "any caller (route only)"
 	}
-	labelLine(w, "When", caller+" successfully calls "+req.Operation)
+	// watchAdd read the rule from a valid file.
+	rule, _ := requestset.NewTrigger(req.Outcome, req.Count, req.Within)
+	labelLine(w, "When", rule.Sentence(caller, req.Operation))
 	if req.RouteOnly {
-		labelLine(w, "Scope", "Route only. The rule matches every caller, also one that the logs do not name.")
+		scope := "Route only. The rule matches every caller, also one that the logs do not name."
+		if rule.Several() {
+			scope += " Requests of all callers count together."
+		}
+		labelLine(w, "Scope", scope)
 	}
 
 	var others []string
@@ -202,10 +208,14 @@ func printWatchPreview(w io.Writer, path string, mappingVersion int, file inquir
 			others = append(others, fmt.Sprintf("%s (%d)", scopeText(sc.Service, sc.Environment), sc.Observations))
 		}
 	}
-	excluded := "Failed requests, and every other app and environment"
-	if !req.RouteOnly {
-		excluded = "Other credentials, failed requests, and every other app and environment"
+	excluded := "failed requests"
+	if rule.Filter() != "success" {
+		excluded = "requests that the rule does not count"
 	}
+	if !req.RouteOnly {
+		excluded = "other credentials, " + excluded
+	}
+	excluded = capitalize(excluded) + ", and every other app and environment"
 	if len(others) > 0 {
 		excluded += ", such as " + strings.Join(others, ", ")
 	}
@@ -231,7 +241,10 @@ func printWatchPreview(w io.Writer, path string, mappingVersion int, file inquir
 	default:
 		labelLine(w, "Feed", "No observation yet. The watch matches once the feed delivers one.")
 	}
-	labelLine(w, "Past", pastMatchesText(p.Past))
+	labelLine(w, "Past", pastMatchesText(p.Past, rule))
+	if p.CallerWarning != "" {
+		labelLine(w, "Warning", p.CallerWarning)
+	}
 	route := "the notifier's primary route"
 	if req.Notify != "" {
 		route = "route " + req.Notify
@@ -243,16 +256,24 @@ func printWatchPreview(w io.Writer, path string, mappingVersion int, file inquir
 	if req.Question != "" {
 		printQuestionPreview(w, req.Question, p.DailyLimit, p.DailyLimitAll)
 	}
-	labelLine(w, "Mode", "Observe only. The first match opens a case, later matches update it, and nothing pages until a test page succeeds and you enable the watch.")
+	opens := "The first match opens"
+	if rule.Several() {
+		opens = "The match that reaches the count opens"
+	}
+	labelLine(w, "Mode", "Observe only. "+opens+" a case, later matches update it, and nothing pages until a test page succeeds and you enable the watch.")
 }
 
 // pastMatchesText says how often the rule would have matched before.
-func pastMatchesText(p detector.PastMatchesView) string {
+func pastMatchesText(p detector.PastMatchesView, rule requestset.Trigger) string {
 	if p.Matches == 0 || p.FirstAt == nil || p.LastAt == nil {
 		return "The rule would have matched nothing that the feed delivered so far."
 	}
-	return fmt.Sprintf("The rule would have matched %s on %s, from %s to %s.", plural(p.Matches, "request", "requests"),
+	text := fmt.Sprintf("The rule would have matched %s on %s, from %s to %s.", plural(p.Matches, "request", "requests"),
 		plural(p.Days, "day", "days"), clockText(*p.FirstAt), clockText(*p.LastAt))
+	if rule.Several() {
+		text += fmt.Sprintf(" They reached %s %s, when each request counts once.", rule.Reach(), plural(p.Reached, "time", "times"))
+	}
+	return text
 }
 
 // printQuestionPreview says what a question starts, what it may cost and
@@ -889,8 +910,12 @@ func printWatchReceipt(w io.Writer, r detector.WatchReceipt) {
 	wasPaging := r.PreviousMode == detector.WatchStatusEnabled
 	switch v.Status {
 	case detector.WatchStatusEnabled:
-		labelLine(w, "Paging", "On. The first match of a case pages the approved recipients once. Later matches update the case. "+
-			"After an approval of new recipients, the next match pages them once, about the matches since then.")
+		first, then := "The first match of a case", "the next match pages them once, about the matches since then."
+		if v.Count != nil {
+			first, then = "The match that reaches the count", "they get one page once the matches since then reach the count."
+		}
+		labelLine(w, "Paging", "On. "+first+" pages the approved recipients once. Later matches update the case. "+
+			"After an approval of new recipients, "+then)
 		if a := r.Alerting; a != nil {
 			labelLine(w, "Wakes you", strings.Join(a.Wakes, " "))
 			if a.Check != "" {

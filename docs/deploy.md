@@ -487,7 +487,7 @@ When the detector stops answering, the page dims its data and says "Not current"
 
 ## Watch for this again
 
-A watch pages you when one exact operation happens again: one app, one environment, one operation, a successful outcome and, when the logs name it, one credential. `nightwatch investigate` proposes the rule from a case. Save it with `-save-watch watch.json`, or with the watch action at the end of the case.
+A watch pages you when one exact operation happens again: one app, one environment, one operation, a successful outcome and, when the logs name it, one credential. It can also wait for [refusals, errors or a number of requests](#watch-for-refusals-errors-or-a-number-of-requests). `nightwatch investigate` proposes the rule from a case. Save it with `-save-watch watch.json`, or with the watch action at the end of the case.
 
 Bind it to the live app and environment, and add it:
 
@@ -508,7 +508,7 @@ Your consent covers only the recipients that the test page reached. If you chang
 
 When you enable again and pages wait, `nightwatch watch enable` shows each kind that waits and its count: pages, case files and evidence notices (see below). For each kind it names the route a release would use and the test page that approved its recipients. It also prints the recipients that your local notifier config names for that route. Then it asks whether the waiting ones go to the new recipients too. Answer no, or pass `-keep-private`, to resume future pages only: what waits stays private, and the watch shows it. Pass `-release` to send it now. An enabling covers the waiting pages and evidence notices, and the waiting case files only when its test page went by email. Without a backlog, enabling asks nothing.
 
-After an approval of new recipients, a case that is still open pages them once more at its next match. That page counts only the matches since the approval. Later matches update the case without paging, as before.
+After an approval of new recipients, a case that is still open pages them once more at its next match, or, for a watch with a count, once the matches since the approval reach the count. That page counts only the matches since the approval. Later matches update the case without paging, as before.
 
 `nightwatch watch release W-1` sends a backlog later, one kind at a time. It shows each kind with its count and route first. Pass `-pages`, `-case-files`, `-notices` or a mix, or answer its questions in a terminal. A release sends only what a current approval of its kind covers. Evidence notices go under the page approval.
 
@@ -524,6 +524,40 @@ nightwatch watch case-files W-1
 Until then, and after the Resend recipients change, the watch's case files stay private, and the watch shows them. `nightwatch watch case-files` asks whether the waiting case files go to the tested email recipients. It never sends a waiting page: those need `nightwatch watch enable` or `nightwatch watch release -pages`. The pages and case files of the built-in alert rules need no test page, so they keep going to the configured recipients, as before.
 
 `nightwatch watch pause W-1` stops matching, and `nightwatch watch disconnect W-1` stops the watch for good. Matches stored before the change still count in the mode the watch had. Both commands print what stopped and what data stays. A disconnect cancels the pages and case files that wait, because a disconnected watch cannot get a new approval. `nightwatch watch list` shows each watch, the other alert rules and the evaluation progress.
+
+### Watch for refusals, errors or a number of requests
+
+One successful request opens a case by default. Three fields of `rule` in the watch file change that. This file opens a case when callers are denied the export five times within ten minutes:
+
+```json
+{
+  "version": 1,
+  "name": "Refused exports",
+  "mapping_version": 1,
+  "scope": {"source": "my-api", "service": "my-api", "environment": "production"},
+  "rule": {
+    "match": "exact_operation",
+    "operation": "GET /v1/items/:id/export.csv",
+    "route_only": true,
+    "outcome": "denied",
+    "count": 5,
+    "within": "10m",
+    "mode": "observe_only"
+  }
+}
+```
+
+- `outcome` is `success` (2xx), `denied` (401 or 403), `client_error` (any other 4xx), `server_error` (5xx) or `any`. Without it, the rule counts successful requests.
+- `count` is how many such requests open a case, from 1 to 1000. Without it, one is enough.
+- `within` is the time in which they complete, in whole minutes from `1m` to `60m`. A count of more than 1 needs it, and a count of 1 refuses it.
+
+Change `scope`, `operation` and `mapping_version` to yours, and add the file with `nightwatch watch add`. The preview says how often your stored requests would have reached the count.
+
+The count includes requests of every caller that the rule matches. To count one caller, set `route_only` to `false` and add its `credential_ref`. An app often logs no caller for a request that it denied, and such a watch then misses the request. The preview warns you when most of the stored requests that count and did not succeed name no caller.
+
+The detector counts by completion time, so neither late log lines nor a restart change which requests the case holds. The case holds every request of the span that reached the count and every later match. A request belongs to at most one case of a watch: after you resolve the case, the count starts again. It also starts again when you enable or pause the watch, or set it to observe only. An enabled watch pages when the requests since the enabling reach the count.
+
+One app can have several watches on the same operation and caller when their outcomes differ. `any` covers every outcome, so it stands alone. The detector refuses a second watch that would match the same requests, also when its count differs.
 
 ### Ask a question about a match
 
@@ -563,14 +597,14 @@ nightwatch watch question W-1 -remove
 
 A case that is open keeps the question that it opened with.
 
-To test it, leave the watch in observe-only mode, send one request that matches, and open the new case. The investigation starts when the minute of the match is over and the detector's `lateness` has passed, which is 10 seconds by default. The case page then shows the question, the queries that the investigator chose, its answer with links to the evidence, and what the detector checked. For another test, resolve the case first: later matches join an open case and start no second investigation.
+To test it, leave the watch in observe-only mode, send one request that matches, and open the new case. The investigation starts when the minute of the match is over (with a count, the match that reached it) and the detector's `lateness` has passed, which is 10 seconds by default. The case page then shows the question, the queries that the investigator chose, its answer with links to the evidence, and what the detector checked. For another test, resolve the case first: later matches join an open case and start no second investigation.
 
 The page never waits for the answer. An enabled watch pages at the match, as before. After the investigation, the same recipients get one update with the detector's count, the watch's name, a fixed sentence and the case link. It holds no text of the model. The update follows the approval of the case's page, so a change of recipients holds it too. An observe-only watch stores the answer in the case and sends nothing.
 
 The investigator works from a copy of at most 2,000 requests, which the detector takes once per case:
 
-- The periods are the minute of the first match, the hour before it, and the 61 minutes that end at the same clock time on each of the 7 days before.
-- The copy holds every request for the watched operation, and every other request of the callers that matched. An operation that you did not approve shows only as "other".
+- The periods are the minute of the first match (with a count, of the match that reached it), the hour before it, and the 61 minutes that end at the same clock time on each of the 7 days before.
+- The copy holds every request for the watched operation, and every other request of the callers that matched (with a count, of every caller whose requests reached it). An operation that you did not approve shows only as "other".
 - The copy takes the requests for the watched operation first: those of the minute, and then those of the other periods. Other requests of the callers fill what is left, so a busy caller does not hide whether the match is new.
 - The model sees times, counts, approved operations, outcomes, statuses and regions. It sees callers and tenants as refs such as C1 and T1, and it never sees a record ID. The case page shows you the real names.
 - Beside each finding, the case page and the case file show the query that it cites and the largest groups of its answer. Compare the two: the detector can check that a number is real, but not that the sentence uses it for the right thing.
@@ -582,7 +616,7 @@ One watch starts at most 10 investigations in one UTC day, and all watches toget
 
 ### Check that a watch can still see a match
 
-A healthy feed is not enough. A watch for one credential matches only when the logs name the caller, so the detector also checks the evidence that each watch needs. It does this for every watch in observe-only or enabled mode. It keeps a window of the latest 20 successful requests to the watch's operation, in arrival order, and counts those that lack caller identity. The first check fills the window from the requests that the detector already holds, so a watch whose logs already lack identity shows it at once.
+A healthy feed is not enough. A watch for one credential matches only when the logs name the caller, so the detector also checks the evidence that each watch needs. It does this for every watch in observe-only or enabled mode. It keeps a window of the latest 20 successful requests to the watch's operation, in arrival order, and counts those that lack caller identity. For a watch on another outcome, the window holds the requests with that outcome, and every text below names them, such as "denied requests". The first check fills the window from the requests that the detector already holds, so a watch whose logs already lack identity shows it at once.
 
 A watch for one credential has a gap from the first successful request without caller identity. A watch installed to catch one rare read cannot wait for ten of them, so the gap shows in `nightwatch coverage` at once, as "1 of the last 1", with the time it started. It tells you to check the application's authentication logging. A gap sends no email. It closes when none of the last 20 requests lacks caller identity, so one request without identity stays visible until 20 more requests arrive. Coverage keeps the latest gap, from when to when, until the next one opens.
 

@@ -483,7 +483,7 @@ func TestWatchInvestigationViews(t *testing.T) {
 	h.matchNow(3)
 	h.w.deliverDue(ctx)
 	page := h.mustOperatorPage("/cases/NW-42")
-	for _, want := range []string{watchQueued, `data-status="dispatched"`} {
+	for _, want := range []string{"The investigation starts when the minute of the first match is over.", `data-status="dispatched"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the page before the investigation lacks %q", want)
 		}
@@ -905,5 +905,158 @@ func TestNoInvestigationNoteNamesTheLimit(t *testing.T) {
 		if got := noInvestigationNote(rec); !strings.HasPrefix(got, want) {
 			t.Errorf("note = %q, want %q", got, want)
 		}
+	}
+}
+
+// refusedAt returns one refused export of a caller per offset from the
+// minute of the match.
+func (h *watchHarness) refusedAt(caller string, offsets ...time.Duration) []observe.Observation {
+	var out []observe.Observation
+	for _, d := range offsets {
+		o := runObservations("refused"+d.String(), 1, exportOp, caller, h.minute.Add(d))[0]
+		o.Status, o.Outcome = http.StatusForbidden, observe.OutcomeDenied
+		out = append(out, o)
+	}
+	return out
+}
+
+// Five refusals in ten minutes open one case, page once and wake the
+// investigator about the minute of the fifth. Every text that a person or
+// the investigator reads tells of refusals, and the new caller counts as
+// new although the hour before the minute holds its first four requests.
+func TestWatchOnACountOfRefusals(t *testing.T) {
+	h := newWatchHarness(t, "")
+	body := addWatchBody(asks(whyExport), func(m map[string]any) {
+		m["outcome"], m["count"], m["within"], m["credential_ref"], m["route_only"] = "denied", 5, "10m", "", true
+	})
+	var added WatchView
+	if err := json.Unmarshal([]byte(h.mustOperator(http.MethodPost, "/v1/watches", body, http.StatusCreated)), &added); err != nil {
+		t.Fatal(err)
+	}
+	const rule = "any caller (route only) calls " + exportOp + " on fictionalco-api in production and is denied, 5 times within 10 minutes"
+	if added.WatchID != "W-2" || added.RuleText() != rule {
+		t.Fatalf("watch = %+v, reads %q", added, added.RuleText())
+	}
+	h.mustOperator(http.MethodPost, "/v1/watches/W-2/test-page", `{"actor":"jon"}`, http.StatusAccepted)
+	h.w.deliverDue(ctx)
+	var receipt WatchReceipt
+	if err := json.Unmarshal([]byte(h.mustOperator(http.MethodPost, "/v1/watches/W-2/mode", `{"actor":"jon","mode":"enabled"}`, http.StatusOK)), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if got := receipt.Alerting.Wakes[0]; got != "5 denied requests within 10 minutes page the approved recipients once per case." {
+		t.Errorf("wakes = %q", got)
+	}
+	h.feed(h.refusedAt("cred-new", -6*time.Minute, -4*time.Minute, -2*time.Minute))
+	h.feed(h.refusedAt("cred-early", -8*time.Minute))
+	h.feed(runObservations("other", 1, "GET /api/v1/hotels/:hotelId/guests", "cred-early", h.minute.Add(-3*time.Minute)))
+	h.w.evaluateWatches(ctx)
+	if ids, err := h.store.Incidents(ctx); err != nil || len(ids) != 0 {
+		t.Fatalf("cases below the count = %+v, %v", ids, err)
+	}
+	h.feed(h.refusedAt("cred-new", 20*time.Second))
+	h.w.evaluateWatches(ctx)
+	h.w.deliverDue(ctx)
+
+	h.investigator.setRespond(func(_ int, job investigator.Job, w http.ResponseWriter, _ *http.Request) {
+		h.jobs = append(h.jobs, job)
+		c, err := client.New(client.Config{BaseURL: h.evidenceURL})
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		compare, summarize := report.WatchRuleQueries(report.Signal{Operation: exportOp, Rule: job.Signal.Rule})
+		var ids []string
+		for i, args := range []any{compare, summarize} {
+			tool := []string{report.ToolComparePeriods, report.ToolSummarizeRequests}[i]
+			env, err := c.WithToken(job.Grant).ToolWithOrigin(ctx, tool, job.CaseID, rawJSON(args), &client.Origin{Turn: 1,
+				Initiator: "model", Need: "required", Prompt: investigator.PromptWatch})
+			if err != nil || env.Status != "ok" {
+				t.Errorf("%s = %+v, %v", tool, env, err)
+				return
+			}
+			ids = append(ids, env.EvidenceID)
+		}
+		rep := report.BuildWatch(report.WatchJudgment{Assessment: report.AssessmentNeedsAttention, Summary: "New callers got 5 refusals within 10 minutes.",
+			Findings: []report.WatchFinding{{Text: "C1 is new.", Evidence: ids[:1]}}, Unknowns: []string{"Who it is."}, NextStep: report.StepReviewCaller},
+			report.WatchFacts{}, report.SourceModel)
+		json.NewEncoder(w).Encode(investigator.Result{JobID: job.JobID, Status: investigator.StatusReported, WatchReport: &rep})
+	})
+	h.toDue()
+	h.dispatch()
+	if r := h.onlyResult(); r.Verification != cases.Verified {
+		t.Fatalf("result = %s, problems %v", r.Verification, r.Problems)
+	}
+	sig := h.jobs[0].Signal
+	if sig.Rule != (requestset.Trigger{Outcome: "denied", Count: 5, Within: 10}) || sig.ObservedRequests != 1 || !sig.WindowStart.Equal(h.minute) {
+		t.Errorf("signal = %+v", sig)
+	}
+	rec := h.record(42)
+	// The first caller made no request in the minute, and the copy still holds
+	// what else it did.
+	if set, _, err := h.store.FrozenRequestSet(ctx, rec.Jobs[0].ID); err != nil || set.Periods[1].Total != 5 || set.Periods[1].Watched != 4 {
+		t.Errorf("frozen periods = %+v, %v", set.Periods, err)
+	}
+	window := h.minute.Add(-8 * time.Minute).Format("15:04:05")
+	if len(rec.Deliveries) != 2 || !strings.HasPrefix(rec.Deliveries[0].Symptom, "Watch W-2: 5 denied requests for "+exportOp+" on fictionalco-api (production), from "+window) ||
+		rec.Deliveries[1].Symptom != "Investigation of watch W-2 (Guest export) with 1 match in the minute that reached the count: "+
+			"the match needs a person's attention. Human review needed." {
+		t.Errorf("deliveries = %+v", rec.Deliveries)
+	}
+
+	v := h.caseJSON("/v1/incidents/NW-42")
+	var md, term strings.Builder
+	RenderMarkdown(&md, v)
+	RenderTerminal(&term, v)
+	const next = "The next 5 denied requests within 10 minutes then open a new case."
+	wants := []string{rule, "What happened in the minute that reached the count, by caller?", "3 in the hour before", "New.", next}
+	for name, text := range map[string]string{
+		"page":     h.mustOperatorPage("/cases/NW-42"),
+		"markdown": md.String(),
+		"terminal": strings.Join(strings.Fields(term.String()), " "),
+	} {
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("the %s lacks %q", name, want)
+			}
+		}
+		for _, wrong := range []string{"successful", "Not new.", "first match is", "minute of the first match", "The next match"} {
+			if strings.Contains(text, wrong) {
+				t.Errorf("the %s holds %q, which is not true for this rule", name, wrong)
+			}
+		}
+	}
+}
+
+// The preview warns that a watch for one credential misses refusals that
+// name no caller, and counts how often the rule was reached.
+func TestWatchPreviewOfRefusals(t *testing.T) {
+	h := newWatchHarness(t, "")
+	h.feed(h.refusedAt("", 0, time.Minute, 2*time.Minute, 3*time.Minute))
+	h.feed(h.refusedAt(vendorKey, 4*time.Minute, 5*time.Minute, 6*time.Minute))
+	preview := func(edits ...func(map[string]any)) (p WatchPreviewResponse) {
+		t.Helper()
+		if err := json.Unmarshal([]byte(h.mustOperator(http.MethodPost, "/v1/watches/preview", addWatchBody(edits...), http.StatusOK)), &p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	denied := func(m map[string]any) { m["outcome"], m["count"], m["within"] = "denied", 3, "5m" }
+	p := preview(denied)
+	if p.Past.Matches != 3 || p.Past.Reached != 1 || !strings.HasPrefix(p.CallerWarning,
+		"So far, 4 of 7 requests that this rule counts and that did not succeed name no caller, ") {
+		t.Errorf("preview = %+v", p)
+	}
+	p = preview(denied, func(m map[string]any) { m["credential_ref"], m["route_only"] = "", true })
+	if p.Past.Matches != 7 || p.Past.Reached != 2 || p.CallerWarning != "" {
+		t.Errorf("route-only preview = %+v", p)
+	}
+	// The successes name their caller, and the refusals decide.
+	h.feed(runObservations("ok", 10, exportOp, vendorKey, h.match))
+	p = preview(func(m map[string]any) { m["outcome"] = "any" })
+	if !strings.HasPrefix(p.CallerWarning, "So far, 4 of 7 requests that this rule counts and that did not succeed name no caller, ") {
+		t.Errorf("preview for any outcome = %+v", p)
+	}
+	if p = preview(); p.Past.Reached != 0 || p.CallerWarning != "" {
+		t.Errorf("default preview = %+v", p)
 	}
 }

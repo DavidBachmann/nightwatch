@@ -10,6 +10,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/report"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // The origins of a call, as the data-origin hook of the views names them.
@@ -133,6 +134,8 @@ type findingBasis struct {
 	known  bool
 	window time.Duration
 	noun   string
+	// opened is what opened the case of a watch.
+	opened requestset.Trigger
 }
 
 // span names the signal window in a finding: "minute" or "window".
@@ -196,7 +199,7 @@ func rowFinding(r client.OperatorEvidence, b findingBasis) (finding, result stri
 		return finding, result
 	}
 	if requestTool(r.Tool) {
-		if finding, result = requestFinding(r); finding == "" {
+		if finding, result = requestFinding(r, b.opened); finding == "" {
 			return "The answer could not be read.", "failed"
 		}
 		return finding, result
@@ -468,7 +471,7 @@ func investigationCall(r client.OperatorEvidence, b findingBasis, observed int) 
 	finding, result := rowFinding(r, b)
 	question := callQuestion(r.Tool, observed)
 	if requestTool(r.Tool) {
-		question = requestQuestion(r, nil)
+		question = requestQuestion(r, nil, b.opened)
 	}
 	return InvestigationCall{Tool: r.Tool, Label: label, Question: question, Finding: finding,
 		Result: result, EvidenceID: r.EvidenceID, At: r.CollectedAt, Origin: originUnknown, Need: "not recorded",

@@ -116,7 +116,8 @@ type BaselineNotice struct {
 }
 
 // WatchNotice says whether one watch can tell who calls its operation.
-// State is degraded or recovered. Missing counts the successful requests
+// State is degraded or recovered. Outcome is the outcome of the requests that
+// the counts are about, or "" for successful ones. Missing counts those
 // without caller identity among the last Window, as they stood when the
 // request at At completed. It names no credential and holds no case data.
 // SinceApproval means that the counts cover only requests after the
@@ -126,6 +127,7 @@ type WatchNotice struct {
 	WatchID       string    `json:"watch_id"`
 	Operation     string    `json:"operation"`
 	State         string    `json:"state"`
+	Outcome       string    `json:"outcome,omitempty"`
 	Missing       int       `json:"missing"`
 	Window        int       `json:"window"`
 	At            time.Time `json:"at,omitzero"`

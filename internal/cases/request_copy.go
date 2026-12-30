@@ -18,9 +18,12 @@ import (
 // Baseline is what a baseline of that feed reads, or nil when the config
 // no longer pairs the feed. Then only live observations count.
 type RequestScope struct {
-	Rule     detect.Watch
-	Feed     string
-	Baseline *BaselineScope
+	Rule detect.Watch
+	Feed string
+	// IncidentID is the watch case. Its matches from before the first period
+	// name callers too, when they can belong to the count.
+	IncidentID int64
+	Baseline   *BaselineScope
 }
 
 // where returns the SQL condition and arguments that select the scope's
@@ -41,12 +44,13 @@ func (sc RequestScope) where(p requestset.Period, first bool) (string, []any) {
 	return cond + ` AND ` + sub, append(args, more...)
 }
 
-// MatchFeed returns the feed that delivered the first match of a watch
-// case.
-func (s *Store) MatchFeed(ctx context.Context, incidentID int64) (string, error) {
+// MatchFeed returns the feed that delivered the first match of a watch case
+// at from or later, which is the start of the minute that the case's job
+// investigates.
+func (s *Store) MatchFeed(ctx context.Context, incidentID int64, from time.Time) (string, error) {
 	var feed string
 	if err := s.db.QueryRowContext(ctx, `SELECT o.feed FROM incident_observations io JOIN observations o ON o.id = io.observation_id
-		WHERE io.incident_id = ? ORDER BY o.completed_at, o.id LIMIT 1`, incidentID).Scan(&feed); err != nil {
+		WHERE io.incident_id = ? AND o.completed_at >= ? ORDER BY o.completed_at, o.id LIMIT 1`, incidentID, formatTime(from)).Scan(&feed); err != nil {
 		return "", fmt.Errorf("find the feed of %s: %w", CaseID(incidentID), err)
 	}
 	return feed, nil
@@ -61,7 +65,9 @@ var copiedColumns = fmt.Sprintf(`completed_at, CASE WHEN unapproved = 1 OR lengt
 
 // RequestCopy builds the copy of requests of a watch investigation:
 // every request for the watched operation, by any caller, and every request
-// of the callers that matched the watch in periods[0]. The caller gives the
+// of the callers that matched the watch in periods[0]. With a count, the
+// callers of the case's earlier matches in that count's time belong to them.
+// The caller gives the
 // bounds and the coverage of each period, and RequestCopy counts its total
 // in SQL. The copy holds at most requestset.MaxRows rows and
 // requestset.MaxBytes encoded bytes. The watched operation comes first, in
@@ -83,12 +89,17 @@ func (s *Store) RequestCopy(ctx context.Context, sc RequestScope, periods []requ
 	defer tx.Rollback()
 
 	matchCond, matchArgs := sc.where(periods[0], true)
-	matchCond += ` AND unapproved = 0 AND outcome = 'success' AND operation = ? AND (? = '' OR credential_ref = ?)`
-	matchArgs = append(matchArgs, sc.Rule.Operation, sc.Rule.CredentialRef, sc.Rule.CredentialRef)
+	ruleCond, ruleArgs := matchSQL(sc.Rule)
+	matchCond, matchArgs = matchCond+` AND `+ruleCond, append(matchArgs, ruleArgs...)
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM observations WHERE `+matchCond, matchArgs...).Scan(&matches); err != nil {
 		return requestset.Set{}, 0, fmt.Errorf("count the matches: %w", err)
 	}
-	callers, err := matchedCallers(ctx, tx, matchCond, matchArgs)
+	span := periods[0]
+	span.Start = span.Start.Add(-sc.Rule.Span())
+	callerCond, callerArgs := sc.where(span, true)
+	callers, err := matchedCallers(ctx, tx, callerCond+` AND `+ruleCond+` AND (completed_at >= ?
+		OR id IN (SELECT observation_id FROM incident_observations WHERE incident_id = ?))`,
+		append(append(callerArgs, ruleArgs...), formatTime(periods[0].Start), sc.IncidentID))
 	if err != nil {
 		return requestset.Set{}, 0, err
 	}

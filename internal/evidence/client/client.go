@@ -224,6 +224,9 @@ type Signal struct {
 	// holds them, and link_request links only the request of RequestRef.
 	RequestRef string `json:"request_ref,omitempty"`
 	Operation  string `json:"operation,omitempty"`
+	// Rule is what opened a watch case. It is missing for one successful
+	// request, and for every other case.
+	Rule requestset.Trigger `json:"rule,omitzero"`
 }
 
 // Signal registers a case signal and returns its evidence ID. The first

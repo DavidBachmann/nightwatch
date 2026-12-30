@@ -8,6 +8,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/detector"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // writeEvidenceWarnings prints one line per degraded check and per gap of
@@ -43,6 +44,7 @@ func writeEvidenceTable(out io.Writer, list []detector.WatchEvidenceReport) erro
 	tw := tabwriter.NewWriter(out, 0, 4, 3, ' ', 0)
 	fmt.Fprintln(tw, "WATCH\tSTATUS\tOPERATION\tEVIDENCE\tWITHOUT CALLER IDENTITY\tLAST GAP\tLAST DEGRADED")
 	var rule *detector.EvidenceCheckReport
+	counted := "successful request"
 	for _, e := range list {
 		missing, gap, degraded := "-", "-", "-"
 		for _, c := range e.Checks {
@@ -52,7 +54,10 @@ func writeEvidenceTable(out io.Writer, list []detector.WatchEvidenceReport) erro
 			if c.NeedsIdentity && rule == nil {
 				rule = &c
 			}
-			missing, gap, degraded = missingText(c), gapText(c), spanText(c.LastGapStart, c.LastGapEnd)
+			if c.NeedsIdentity && e.Outcome != "" {
+				counted = "request that it counts"
+			}
+			missing, gap, degraded = missingText(c, e.Outcome), gapText(c), spanText(c.LastGapStart, c.LastGapEnd)
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.WatchID, e.Status, e.Operation, e.State, missing, gap, degraded)
 	}
@@ -60,17 +65,18 @@ func writeEvidenceTable(out io.Writer, list []detector.WatchEvidenceReport) erro
 		return err
 	}
 	if rule != nil {
-		fmt.Fprintf(out, "A watch for one credential shows a gap at its first successful request without caller identity. "+
+		fmt.Fprintf(out, "A watch for one credential shows a gap at its first %s without caller identity. "+
 			"The gap closes when none of its last %d lacks it. The watch is degraded at %d of its last %d, "+
-			"and its warning threshold clears at %d or fewer.\n", rule.WindowSize, rule.DegradedMissing, rule.WindowSize, rule.RecoveredMissing)
+			"and its warning threshold clears at %d or fewer.\n", counted, rule.WindowSize, rule.DegradedMissing, rule.WindowSize, rule.RecoveredMissing)
 	}
 	return nil
 }
 
-// missingText gives the share of the window without caller identity.
-func missingText(c detector.EvidenceCheckReport) string {
+// missingText gives the share of the window without caller identity. The
+// window holds the requests with the watch's outcome.
+func missingText(c detector.EvidenceCheckReport, outcome string) string {
 	if c.State == string(cases.EvidenceUnknown) {
-		return "no successful request yet"
+		return "no " + requestset.Trigger{Outcome: outcome}.Noun(1) + " yet"
 	}
 	text := fmt.Sprintf("%d of the last %d (%d%%)", c.Missing, c.Window, c.MissingPercent)
 	if !c.NeedsIdentity {

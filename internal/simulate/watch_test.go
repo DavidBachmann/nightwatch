@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/model"
+	"github.com/DavidBachmann/nightwatch/internal/observe"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
@@ -41,6 +45,25 @@ func TestWatchCopiesAreValid(t *testing.T) {
 	}
 }
 
+// The story of W9 reaches the count of its rule, and with one refusal fewer
+// it opens no case.
+func TestWatchCountVariant(t *testing.T) {
+	for n, want := range map[int]bool{4: false, 5: true} {
+		v := watchVariant{operation: exportRoute, fill: refusals(n)}
+		w := detect.Watch{Operation: exportRoute, Trigger: deniedExports}
+		var times []time.Time
+		for _, r := range v.copyOf(watchMinute).Rows {
+			if r.Period <= 1 && w.Matches(observe.Observation{Operation: r.Operation, Outcome: observe.Outcome(r.Outcome)}) {
+				times = append(times, r.At)
+			}
+		}
+		slices.SortFunc(times, time.Time.Compare)
+		if _, _, ok := w.FirstSpan(times); ok != want || len(times) != n {
+			t.Errorf("%d refusals: %d match, reached = %t", n, len(times), ok)
+		}
+	}
+}
+
 // TestWatchVariants runs every variant with both investigators.
 // docs/simulate.md holds the same results.
 func TestWatchVariants(t *testing.T) {
@@ -62,7 +85,7 @@ func TestWatchVariants(t *testing.T) {
 		}
 	}
 	rule, m := sc.Investigators[0], sc.Investigators[1]
-	if rule.AssessmentsRight != 7 || rule.FactsNamed != 20 || rule.Facts != 21 || m.AssessmentsRight != 8 || m.FactsNamed != 21 || m.Fallbacks != 0 {
+	if rule.AssessmentsRight != 8 || rule.FactsNamed != 23 || rule.Facts != 24 || m.AssessmentsRight != 9 || m.FactsNamed != 24 || m.Fallbacks != 0 {
 		t.Errorf("totals = %+v", sc.Investigators)
 	}
 	for _, v := range sc.Variants {

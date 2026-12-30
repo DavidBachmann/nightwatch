@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // EvidenceState is what a condition of the evidence monitor found for one
@@ -15,8 +17,8 @@ import (
 type EvidenceState string
 
 const (
-	// EvidenceUnknown: no successful completion of the watch's operation
-	// has arrived yet.
+	// EvidenceUnknown: no completion that counts has arrived yet: one of the
+	// watch's operation with the outcome of its rule.
 	EvidenceUnknown EvidenceState = "unknown"
 	// EvidenceOK: the logs hold the evidence that the watch needs.
 	EvidenceOK EvidenceState = "ok"
@@ -31,16 +33,17 @@ const (
 )
 
 // ConditionCallerIdentity is the evidence that a watch which names a
-// credential needs: caller identity on the successful completions of its
-// operation. A route-only watch matches any caller, so this condition
-// never degrades it.
+// credential needs: caller identity on the completions of its operation
+// with the outcome of its rule. A route-only watch matches any caller, so
+// this condition never degrades it.
 const ConditionCallerIdentity = "caller_identity"
 
 // AuditWatchEvidence records a change of a watch's evidence state.
 const AuditWatchEvidence = "watch.evidence"
 
 // HealthSettings are the thresholds of the evidence monitor. A condition
-// judges the latest Window successful completions of a watch's operation.
+// judges the latest Window completions of a watch's operation with the
+// outcome of its rule.
 // A watch is degraded once DegradedMissing of them fail the condition, and
 // a degraded watch recovers only once RecoveredMissing or fewer fail it.
 // Between the two, the watch keeps its state, so an occasional failure or
@@ -64,12 +67,12 @@ func (h HealthSettings) problem() string {
 }
 
 // healthCondition is one row of the monitor's table: evidence that a watch
-// needs from its feed. countText names what the condition counts in its
-// window. needed reports whether a watch needs the evidence at all: a
-// watch that does not never degrades and never has a gap. start returns
-// the observation ID after which the condition starts to read for a watch
-// that it has not read yet. read applies the condition to the observations
-// after the record's cursor.
+// needs from its feed. countText says what is wrong with the completions
+// that the condition counts in its window. needed reports whether a watch
+// needs the evidence at all: a watch that does not never degrades and never
+// has a gap. start returns the observation ID after which the condition
+// starts to read for a watch that it has not read yet. read applies the
+// condition to the observations after the record's cursor.
 type healthCondition struct {
 	code      string
 	countText string
@@ -83,7 +86,7 @@ type healthCondition struct {
 var healthConditions = []healthCondition{
 	{
 		code:      ConditionCallerIdentity,
-		countText: "successful completions lack caller identity",
+		countText: "lack caller identity",
 		needed:    needsCallerIdentity,
 		start:     startCallerIdentity,
 		read:      readCallerIdentity,
@@ -191,11 +194,6 @@ type EvidenceReview struct {
 // watch in one MonitorWatches call. The next call goes on from there.
 const healthBatch = 5000
 
-// evidenceRowsSQL selects the completions that count as evidence: the
-// successful, live and approved ones that hold no conflict, as a watch
-// match needs.
-const evidenceRowsSQL = `outcome = 'success' AND conflict = 0 AND unapproved = 0 AND history_id IS NULL`
-
 // MonitorWatches applies each condition of the monitor's table to each
 // connected watch in observe-only or enabled mode, in one transaction. A
 // condition reads the watch's new completions in ID order and records its
@@ -275,7 +273,8 @@ func (s *Store) monitorWatch(ctx context.Context, tx *sql.Tx, w Watch, c healthC
 		r.Changes = append(r.Changes, EvidenceChange{WatchID: w.ID, Condition: c.code, State: st.state, Missing: st.missing,
 			Window: st.window, Since: st.since})
 		if err := appendAudit(ctx, tx, now, AuditWatchEvidence, w.WatchID(),
-			fmt.Sprintf("%s %s: %d of the last %d %s", c.code, st.state, st.missing, st.window, c.countText)); err != nil {
+			fmt.Sprintf("%s %s: %d of the last %d %s %s", c.code, st.state, st.missing, st.window,
+				strings.Replace(w.Rule.Noun(2), "requests", "completions", 1), c.countText)); err != nil {
 			return err
 		}
 		if err := s.respondToEvidence(ctx, tx, w, &rec, now, r); err != nil {
@@ -329,7 +328,7 @@ func optionalTimeText(t time.Time) string {
 // caller identity shows no counts, and no counts is also what a notice
 // shows before any later completion.
 func (s *Store) respondToEvidence(ctx context.Context, tx *sql.Tx, w Watch, rec *EvidenceRecord, now time.Time, r *EvidenceReview) error {
-	n := WatchNotice{WatchID: w.WatchID(), Condition: rec.Condition, Operation: w.Rule.Operation, Missing: rec.Missing,
+	n := WatchNotice{WatchID: w.WatchID(), Condition: rec.Condition, Operation: w.Rule.Operation, Outcome: w.Rule.Outcome, Missing: rec.Missing,
 		Window: rec.Window, At: rec.Since}
 	if rec.shownAfter > 0 {
 		if rec.sinceID <= rec.shownAfter {
@@ -390,16 +389,14 @@ func evidenceRecord(ctx context.Context, q querier, watchID int64, condition str
 // route-only watch matches any caller.
 func needsCallerIdentity(w Watch) bool { return !w.Rule.RouteOnly() }
 
-// startCallerIdentity starts before the latest Window successful
-// completions of the watch's operation, so a watch whose logs already lack
-// caller identity shows it at once. Without such a completion, it starts
-// after the latest observation.
+// startCallerIdentity starts before the latest Window completions that
+// count, so a watch whose logs already lack caller identity shows it at
+// once. Without such a completion, it starts after the latest observation.
 func startCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, set HealthSettings) (int64, error) {
 	var start sql.NullInt64
+	cond, args := matchAnyCallerSQL(w.Rule)
 	if err := tx.QueryRowContext(ctx, `SELECT MIN(id) - 1 FROM (SELECT id FROM observations
-		WHERE source = ? AND service = ? AND environment = ? AND operation = ? AND `+evidenceRowsSQL+`
-		ORDER BY id DESC LIMIT ?)`,
-		w.Rule.Source, w.Rule.Service, w.Rule.Environment, w.Rule.Operation, set.Window).Scan(&start); err != nil {
+		WHERE `+cond+` ORDER BY id DESC LIMIT ?)`, append(args, set.Window)...).Scan(&start); err != nil {
 		return 0, fmt.Errorf("find the latest completions of %s: %w", w.WatchID(), err)
 	}
 	if start.Valid {
@@ -412,11 +409,11 @@ func startCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, set HealthSet
 	return latest, nil
 }
 
-// readCallerIdentity reads the successful completions of the watch's
-// operation after the cursor into the window. A watch that names a
-// credential is degraded once DegradedMissing completions of the window
-// lack caller identity, and recovers only once RecoveredMissing or fewer
-// lack it, whichever credential the others name. Its gap opens at the first
+// readCallerIdentity reads the completions that count after the cursor into
+// the window. A watch that names a credential is degraded once
+// DegradedMissing completions of the window lack caller identity, and
+// recovers only once RecoveredMissing or fewer lack it, whichever credential
+// the others name. Its gap opens at the first
 // completion of the window without caller identity, and it closes when the
 // window holds none again.
 func readCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, rec EvidenceRecord, set HealthSettings) (evidenceRead, error) {
@@ -426,10 +423,9 @@ func readCallerIdentity(ctx context.Context, tx *sql.Tx, w Watch, rec EvidenceRe
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) FROM observations`).Scan(&latest); err != nil {
 		return evidenceRead{}, fmt.Errorf("read the latest observation: %w", err)
 	}
+	cond, args := matchAnyCallerSQL(w.Rule)
 	rows, err := tx.QueryContext(ctx, `SELECT id, completed_at, credential_ref = '' FROM observations
-		WHERE source = ? AND service = ? AND environment = ? AND operation = ? AND id > ? AND `+evidenceRowsSQL+`
-		ORDER BY id LIMIT ?`,
-		w.Rule.Source, w.Rule.Service, w.Rule.Environment, w.Rule.Operation, rec.cursor, healthBatch)
+		WHERE `+cond+` AND id > ? ORDER BY id LIMIT ?`, append(args, rec.cursor, healthBatch)...)
 	if err != nil {
 		return evidenceRead{}, fmt.Errorf("read the completions of %s: %w", w.WatchID(), err)
 	}
@@ -597,8 +593,11 @@ type WatchNotice struct {
 	// State is NoticeDegraded or NoticeRecovered.
 	State     string `json:"state"`
 	Operation string `json:"operation"`
-	// Missing counts the successful completions without caller identity
-	// among the last Window. SinceApproval means that both count only
+	// Outcome is the outcome of the requests that the counts are about, or ""
+	// for successful ones.
+	Outcome string `json:"outcome,omitempty"`
+	// Missing counts the completions without caller identity among the last
+	// Window. SinceApproval means that both count only
 	// completions after an approval of new recipients that kept the
 	// backlog private. Then a zero Window means no counts, and a zero At
 	// means that the time is from before the approval.
@@ -624,12 +623,13 @@ func (s *Store) queueWatchNotice(ctx context.Context, tx *sql.Tx, w Watch, n Wat
 	if err != nil {
 		return Delivery{}, err
 	}
-	counts := fmt.Sprintf("%d of the last %d successful requests", n.Missing, n.Window)
+	requests := requestset.Trigger{Outcome: n.Outcome}.Noun(2)
+	counts := fmt.Sprintf("%d of the last %d %s", n.Missing, n.Window, requests)
 	switch {
 	case n.SinceApproval && n.Window == 0:
 		counts = ""
 	case n.SinceApproval:
-		counts = fmt.Sprintf("%d of the %d successful requests since the approval", n.Missing, n.Window)
+		counts = fmt.Sprintf("%d of the %d %s since the approval", n.Missing, n.Window, requests)
 	}
 	symptom := fmt.Sprintf("Notice: watch %s cannot tell who calls %s: %s lack caller identity.", n.WatchID, n.Operation, counts)
 	switch {

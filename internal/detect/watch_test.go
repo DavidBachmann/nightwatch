@@ -2,8 +2,10 @@ package detect
 
 import (
 	"testing"
+	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/observe"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 func TestWatchMatches(t *testing.T) {
@@ -48,5 +50,54 @@ func TestWatchMatches(t *testing.T) {
 	}
 	if WatchMatch.Techniques() != nil {
 		t.Errorf("the watch names techniques: %v", WatchMatch.Techniques())
+	}
+}
+
+func TestWatchOutcomes(t *testing.T) {
+	for outcome, want := range map[string]map[observe.Outcome]bool{
+		"":             {observe.OutcomeSuccess: true},
+		"denied":       {observe.OutcomeDenied: true},
+		"client_error": {observe.OutcomeClientError: true},
+		"server_error": {observe.OutcomeServerError: true},
+		"any": {observe.OutcomeSuccess: true, observe.OutcomeDenied: true, observe.OutcomeClientError: true,
+			observe.OutcomeServerError: true},
+	} {
+		w := Watch{Operation: "GET /x", Trigger: requestset.Trigger{Outcome: outcome}}
+		for _, o := range requestset.Outcomes {
+			o := observe.Outcome(o)
+			if got := w.Matches(observe.Observation{Operation: "GET /x", Outcome: o}); got != want[o] {
+				t.Errorf("a rule for %q matches %s = %t", outcome, o, got)
+			}
+		}
+	}
+}
+
+func TestWatchFirstSpan(t *testing.T) {
+	at := time.Date(2026, 12, 30, 3, 0, 0, 0, time.UTC)
+	times := func(offsets ...time.Duration) (out []time.Time) {
+		for _, d := range offsets {
+			out = append(out, at.Add(d))
+		}
+		return out
+	}
+	three := Watch{Trigger: requestset.Trigger{Outcome: "denied", Count: 3, Within: 10}}
+	const m = time.Minute
+	for name, tc := range map[string]struct {
+		w           Watch
+		times       []time.Time
+		first, last int
+		ok          bool
+	}{
+		"one match":            {Watch{}, times(0, m), 0, 0, true},
+		"no match":             {Watch{}, nil, 0, 0, false},
+		"below the count":      {three, times(0, m), 0, 0, false},
+		"the exact time":       {three, times(0, m, 10*m), 0, 2, true},
+		"just past the time":   {three, times(0, m, 10*m+time.Millisecond), 0, 0, false},
+		"a stray one before":   {three, times(0, 30*m, 31*m, 32*m, 33*m), 1, 3, true},
+		"all at the same time": {three, times(0, 0, 0), 0, 2, true},
+	} {
+		if first, last, ok := tc.w.FirstSpan(tc.times); first != tc.first || last != tc.last || ok != tc.ok {
+			t.Errorf("%s = %d, %d, %t", name, first, last, ok)
+		}
 	}
 }

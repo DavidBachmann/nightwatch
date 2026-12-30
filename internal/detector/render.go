@@ -16,6 +16,7 @@ import (
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
 	"github.com/DavidBachmann/nightwatch/internal/report"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 //go:embed templates/*.html
@@ -210,16 +211,16 @@ func WatchStatusText(status string) string {
 
 // RuleText says what the watch matches.
 func (v WatchView) RuleText() string {
-	return ruleText(v.Source, v.Service, v.Environment, v.Operation, v.CredentialRef)
+	return ruleText(v.Source, v.Service, v.Environment, v.Operation, v.CredentialRef, v.Outcome, v.Count, v.Within)
 }
 
 func watchRuleText(v WatchCaseView) string {
-	return ruleText(v.Source, v.Service, v.Environment, v.Operation, v.CredentialRef)
+	return ruleText(v.Source, v.Service, v.Environment, v.Operation, v.CredentialRef, v.Outcome, v.Count, v.Within)
 }
 
 // ruleText says what a watch rule matches. An empty credential makes the
 // rule route-only, and the text says so.
-func ruleText(source, service, environment, operation, credential string) string {
+func ruleText(source, service, environment, operation, credential, outcome string, count *int, within requestset.Minutes) string {
 	caller := "credential " + credential
 	if credential == "" {
 		caller = "any caller (route only)"
@@ -231,7 +232,9 @@ func ruleText(source, service, environment, operation, credential string) string
 	if environment != "" {
 		app += " in " + environment
 	}
-	return fmt.Sprintf("%s successfully calls %s on %s", caller, operation, app)
+	// The detector made these fields from a valid rule.
+	trigger, _ := requestset.NewTrigger(outcome, count, within)
+	return trigger.Sentence(caller, operation+" on "+app)
 }
 
 // watchMatchesText gives the stored match count with the completion times

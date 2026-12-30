@@ -18,6 +18,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
 	"github.com/DavidBachmann/nightwatch/internal/report"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // The intents of a protection: what it is set to do.
@@ -993,7 +994,10 @@ func watchQuestion(w cases.Watch) string {
 	if w.Rule.RouteOnly() {
 		who = "any caller"
 	}
-	return fmt.Sprintf("Does %s successfully call %s again?", who, w.Rule.Operation)
+	if w.Rule.Trigger == (requestset.Trigger{}) {
+		return fmt.Sprintf("Does %s successfully call %s again?", who, w.Rule.Operation)
+	}
+	return fmt.Sprintf("Does %s send %s to %s again?", who, w.Rule.Reach(), w.Rule.Operation)
 }
 
 func watchProtection(wa protectionWatch) Protection {

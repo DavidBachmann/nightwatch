@@ -99,7 +99,8 @@
 //
 // A match of an operator's watch (code watch_match) opens a watch case.
 // Its signal names the watched operation, and the watched caller unless
-// the watch matches any caller. It names no integration, and the caller
+// the watch matches any caller. Its rule says what opened the case, when
+// that was not one successful request. It names no integration, and the caller
 // need not be in this service's config. Such a case has exactly one
 // signal. The detector stores one copy of requests for it: PUT
 // /v1/cases/{case_id}/request-set takes a requestset.Set about the case's

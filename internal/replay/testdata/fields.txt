@@ -609,6 +609,7 @@ detector.TraceView.EvidenceID	private	inside CaseView.Jobs, which stays private
 detector.TraceView.Kind	private	inside CaseView.Jobs, which stays private
 detector.TraceView.Name	private	inside CaseView.Jobs, which stays private
 detector.TraceView.Status	private	inside CaseView.Jobs, which stays private
+detector.WatchCaseView.Count	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.CredentialRef	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.Environment	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.FirstMatchAt	private	inside CaseView.Watch, which stays private
@@ -618,12 +619,14 @@ detector.WatchCaseView.Matches	private	inside CaseView.Watch, which stays privat
 detector.WatchCaseView.Name	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.NoInvestigation	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.Operation	private	inside CaseView.Watch, which stays private
+detector.WatchCaseView.Outcome	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.Question	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.RouteOnly	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.Service	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.Source	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.Status	private	inside CaseView.Watch, which stays private
 detector.WatchCaseView.WatchID	private	inside CaseView.Watch, which stays private
+detector.WatchCaseView.Within	private	inside CaseView.Watch, which stays private
 detector.WatchCheck.Answers	private	inside CaseView.WatchReport, which stays private
 detector.WatchCheck.Copied	private	inside CaseView.WatchReport, which stays private
 detector.WatchCheck.Counted	private	inside CaseView.WatchReport, which stays private

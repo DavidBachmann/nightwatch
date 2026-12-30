@@ -463,7 +463,7 @@ func TestFreezeRequestSet(t *testing.T) {
 	if _, found, err := s.FrozenRequestSet(ctx, c.ID); err != nil || found {
 		t.Fatalf("before the freeze: %t, %v", found, err)
 	}
-	if feed, err := s.MatchFeed(ctx, c.IncidentID); err != nil || feed != "fictionalco-feed" {
+	if feed, err := s.MatchFeed(ctx, c.IncidentID, c.Signal.WindowStart); err != nil || feed != "fictionalco-feed" {
 		t.Errorf("MatchFeed = %q, %v", feed, err)
 	}
 	set, matches, err := s.RequestCopy(ctx, RequestScope{Rule: exportRule, Feed: "fictionalco-feed"}, exportPeriods())

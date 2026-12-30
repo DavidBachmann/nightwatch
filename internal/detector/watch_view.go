@@ -23,13 +23,22 @@ const (
 	watchUnchecked = "The investigator answered, but the detector could not check its report: the evidence service did not answer. " +
 		"The detector checks a watch report only when it arrives, so this case shows no report."
 	watchUncheckedStep = "Answer the question by hand from the request logs. The detector does not check this answer again."
-	// watchResolve ends the next step of an open watch case with a report.
-	watchResolve = "Resolve the case when you know. The next match then opens a new case."
 	// watchAsked says who wrote the question of a watch case.
 	watchAsked = "Question from the operator"
-	// watchQueued is what the job waits for before its first attempt.
-	watchQueued = "The investigation starts when the minute of the first match is over."
 )
+
+// resolveStep ends the next step of an open watch case.
+func resolveStep(t requestset.Trigger) string {
+	return "Resolve the case when you know. " + t.Reopens()
+}
+
+// watchTrigger is what opened the case of a watch.
+func watchTrigger(rec cases.CaseRecord) requestset.Trigger {
+	if rec.Watch == nil {
+		return requestset.Trigger{}
+	}
+	return rec.Watch.Rule.Trigger
+}
 
 // maxShownKeys bounds the groups that the finding of one query names.
 const maxShownKeys = 3
@@ -181,19 +190,19 @@ func watchReportText(d watchDisplay) *report.Report {
 
 // watchQueries are the answered queries of the investigator, in evidence
 // order, from rows that ownAnswers returned.
-func watchQueries(rows []client.OperatorEvidence) []WatchQuery {
+func watchQueries(rows []client.OperatorEvidence, t requestset.Trigger) []WatchQuery {
 	out := []WatchQuery{}
 	for _, r := range rows {
 		if r.Kind != evidenceKindTool || !requestTool(r.Tool) {
 			continue
 		}
 		if r.Status == statusDiffers {
-			out = append(out, WatchQuery{EvidenceID: r.EvidenceID, Question: requestQuestion(r, nil), Finding: answerDiffers, Rows: []WatchRow{}})
+			out = append(out, WatchQuery{EvidenceID: r.EvidenceID, Question: requestQuestion(r, nil, t), Finding: answerDiffers, Rows: []WatchRow{}})
 		}
 		if r.Status == statusOK {
-			finding, _ := requestFinding(r)
+			finding, _ := requestFinding(r, t)
 			names := requestNames(r)
-			out = append(out, WatchQuery{EvidenceID: r.EvidenceID, Question: requestQuestion(r, names), Finding: finding, Rows: requestRows(r, names)})
+			out = append(out, WatchQuery{EvidenceID: r.EvidenceID, Question: requestQuestion(r, names, t), Finding: finding, Rows: requestRows(r, names, t)})
 		}
 	}
 	return out
@@ -237,13 +246,13 @@ func askedQuestion(rec cases.CaseRecord) string {
 }
 
 // watchHead is the head of a watch investigation: the matches in the
-// minute of the first match, or the matches so far while the job has not
-// counted that minute.
+// minute that the job investigates, or the matches so far while the job has
+// not counted that minute.
 func watchHead(rec cases.CaseRecord) InvestigationHead {
 	h := InvestigationHead{Observed: rec.Incident.WatchMatches, Text: "matches so far", UsualText: watchAsked, window: time.Minute}
 	when := " so far"
 	if s := caseSignal(rec); s != nil && s.Reads > 0 {
-		h.Observed, when = s.Reads, " in the minute of the first match"
+		h.Observed, when = s.Reads, " in "+rec.Watch.Rule.FirstMinute()
 	}
 	h.Text = "matches" + when
 	if h.Observed == 1 {
@@ -293,13 +302,13 @@ var groupWords = map[string]string{
 }
 
 // periodWords names a period of the copy of requests, such as P0.
-func periodWords(name string) string {
+func periodWords(name string, t requestset.Trigger) string {
 	n, err := strconv.Atoi(strings.TrimPrefix(name, "P"))
 	switch {
 	case err != nil || n < 0:
 		return "one period"
 	case n == 0:
-		return "the minute of the first match"
+		return t.FirstMinute()
 	case n == 1:
 		return "the hour before the match"
 	case n == 2:
@@ -329,14 +338,15 @@ func filterWords(f requestset.Filter, names map[string]string) string {
 
 // requestQuestion words the query of a request tool from its stored
 // arguments. The evidence service accepted them for an answer with status
-// ok; any other call gets the fixed question of its tool. names may be nil.
-func requestQuestion(r client.OperatorEvidence, names map[string]string) string {
+// ok; any other call gets the fixed question of its tool. names may be nil,
+// and t is what opened the case.
+func requestQuestion(r client.OperatorEvidence, names map[string]string, t requestset.Trigger) string {
 	args := callArgs(r)
 	switch r.Tool {
 	case report.ToolSummarizeRequests:
 		var a requestset.SummarizeArgs
 		if json.Unmarshal(args, &a) == nil && groupWords[a.GroupBy] != "" {
-			return fmt.Sprintf("What happened in %s, by %s?%s", periodWords(a.Period), groupWords[a.GroupBy], filterWords(a.Filter, names))
+			return fmt.Sprintf("What happened in %s, by %s?%s", periodWords(a.Period, t), groupWords[a.GroupBy], filterWords(a.Filter, names))
 		}
 	case report.ToolComparePeriods:
 		var a requestset.CompareArgs
@@ -369,7 +379,7 @@ const maxShownRows = 5
 
 // requestRows are the largest groups of an answer with their counts, each
 // with its unit.
-func requestRows(r client.OperatorEvidence, names map[string]string) []WatchRow {
+func requestRows(r client.OperatorEvidence, names map[string]string, t requestset.Trigger) []WatchRow {
 	out := []WatchRow{}
 	left := 0
 	switch r.Tool {
@@ -387,7 +397,9 @@ func requestRows(r client.OperatorEvidence, names map[string]string) []WatchRow 
 		if json.Unmarshal(r.Strict, &c) != nil {
 			return out
 		}
-		for _, g := range c.Groups[:min(len(c.Groups), maxShownRows)] {
+		judged := c.ForRule(t)
+		for i, g := range c.Groups[:min(len(c.Groups), maxShownRows)] {
+			g.New = judged.Groups[i].New
 			out = append(out, WatchRow{Key: named(g.Key, names), Value: comparedCounts(g, c.Periods)})
 		}
 		left = len(c.Groups) + c.OtherGroups - len(out)
@@ -448,7 +460,7 @@ func comparedCounts(g requestset.ComparedGroup, periods []requestset.PeriodCount
 
 // requestFinding words the answer of a request tool. It is empty when the
 // answer could not be read.
-func requestFinding(r client.OperatorEvidence) (finding, result string) {
+func requestFinding(r client.OperatorEvidence, t requestset.Trigger) (finding, result string) {
 	result = "ok"
 	if r.Coverage != requestset.Complete {
 		result = "partial"
@@ -465,7 +477,7 @@ func requestFinding(r client.OperatorEvidence) (finding, result string) {
 		if json.Unmarshal(r.Strict, &c) != nil || len(c.Periods) == 0 {
 			return "", "failed"
 		}
-		finding = comparisonWords(c)
+		finding = comparisonWords(c.ForRule(t))
 	}
 	return finding, result
 }

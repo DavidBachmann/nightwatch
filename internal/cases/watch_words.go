@@ -139,11 +139,12 @@ var (
 )
 
 // queueWatchInvestigation queues the investigation of a new case of w,
-// whose first match completed at first. It does nothing for a watch
-// without a question and in rules-only mode. The job waits until the
-// minute of the first match is over and its late events had time to
-// arrive.
-func (s *Store) queueWatchInvestigation(ctx context.Context, tx *sql.Tx, w Watch, incidentID int64, first, now time.Time) error {
+// whose rule was met by the match that completed at reached. It does nothing
+// for a watch without a question and in rules-only mode. The job is about
+// the minute of that match. A count takes at most 60 minutes, so the hour
+// before the minute holds the other matches. The job waits until the minute
+// is over and its late events had time to arrive.
+func (s *Store) queueWatchInvestigation(ctx context.Context, tx *sql.Tx, w Watch, incidentID int64, reached, now time.Time) error {
 	if w.Words.Question == "" || s.opts.RulesOnly {
 		return nil
 	}
@@ -161,7 +162,7 @@ func (s *Store) queueWatchInvestigation(ctx context.Context, tx *sql.Tx, w Watch
 	case all >= MaxDailyInvestigations:
 		return appendAudit(ctx, tx, now, AuditJobSkipped, CaseID(incidentID), DailyLimitReached)
 	}
-	minute := first.UTC().Truncate(time.Minute)
+	minute := reached.UTC().Truncate(time.Minute)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO jobs (incident_id, step, created_at, updated_at, lease_until,
 		signal_window_start, signal_window_seconds, signal_operation, question) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		incidentID, StepInvestigate, formatTime(now), formatTime(now), formatTime(minute.Add(time.Minute+s.opts.Lateness)),

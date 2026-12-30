@@ -111,10 +111,12 @@
 // WatchJudgment, and BuildWatch adds the fixed text of the next step.
 // ValidateWatch checks the assessment. needs_attention needs a finding
 // that cites a tool result. matches_history needs a cited comparison of
-// successful requests that shows the watched operation, by the watched
-// caller when the watch names one, in at least requestset.MinPriorPeriods
-// complete earlier periods. Without a watched caller it must compare by
-// caller, and leave no caller of the minute unknown. The assessment fails
+// the requests that the watch counts, by default the successful ones. It
+// must show the watched operation, by the watched caller when the watch
+// names one, in at least requestset.MinPriorPeriods complete earlier
+// periods. For a watch on a count, the hour before the minute is part of
+// the match and no earlier period. Without a watched caller it must compare
+// by caller, and leave no caller of the minute unknown. The assessment fails
 // while any comparison by operation, caller, outcome or status, cited or
 // not, marks a group as new. cannot_tell is always allowed. Every number
 // in the text must be one that the signal or an answer states, or a count

@@ -934,7 +934,7 @@ func TestPreviewWatch(t *testing.T) {
 		t.Errorf("preview = %+v, want %+v", p, want)
 	}
 	w := addWatch(t, s, exportRule)
-	if p, err = s.PreviewWatch(ctx, exportRule); err != nil || p.Existing != w.ID {
+	if p, err = s.PreviewWatch(ctx, exportRule); err != nil || p.Existing == nil || *p.Existing != (WatchExistsError{ID: w.ID}) {
 		t.Errorf("preview after adding = %+v, %v; want the existing watch", p, err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/report"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // The roles and their recipes.
@@ -90,6 +91,9 @@ type Signal struct {
 	// Operation is the watched operation of a watch.v1 job. Every other job
 	// refuses it.
 	Operation string `json:"operation,omitempty"`
+	// Rule is what opened the case of a watch.v1 job. It is missing for one
+	// successful request. Every other job refuses it.
+	Rule requestset.Trigger `json:"rule,omitzero"`
 }
 
 // Result is the response to a job.
@@ -239,6 +243,9 @@ func (j Job) validate() error {
 	}
 	if !watch && s.Operation != "" {
 		add("signal.operation is only for %s", RecipeWatch)
+	}
+	if !watch && s.Rule != (requestset.Trigger{}) {
+		add("signal.rule is only for %s", RecipeWatch)
 	}
 
 	if len(problems) > 0 {

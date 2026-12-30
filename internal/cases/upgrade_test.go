@@ -50,6 +50,11 @@ func legacyDatabase(t *testing.T, n int) (string, *sql.DB) {
 	return path, db
 }
 
+// undoWatchTriggers takes migration 0027 back, as far as it must before the
+// migration can run again.
+const undoWatchTriggers = `DROP INDEX observations_matchable; ALTER TABLE watches DROP COLUMN trigger_count;
+	ALTER TABLE watches DROP COLUMN trigger_minutes; `
+
 // latestVersion is the number of the newest migration.
 func latestVersion(t *testing.T) int {
 	t.Helper()

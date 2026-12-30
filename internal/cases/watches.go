@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // Errors of the watch actions.
@@ -47,12 +49,23 @@ const (
 	WarningHeldBacklog = "held_backlog"
 )
 
-// WatchExistsError means that a connected watch already holds the rule.
-type WatchExistsError struct{ ID int64 }
+// WatchExistsError means that a connected watch already matches requests
+// that the new rule would match. Counts is "" when it holds the same rule,
+// and else names the requests that it counts.
+type WatchExistsError struct {
+	ID     int64
+	Counts string
+}
 
-func (e *WatchExistsError) Error() string {
-	return fmt.Sprintf(`watch %s already holds this rule; to change its question, run nightwatch watch question %s "TEXT"`,
-		WatchID(e.ID), WatchID(e.ID))
+func (e *WatchExistsError) Error() string { return WatchExistsText(WatchID(e.ID), e.Counts) }
+
+// WatchExistsText is the text of a WatchExistsError.
+func WatchExistsText(id, counts string) string {
+	if counts != "" {
+		return fmt.Sprintf("watch %s already counts %s for this operation and caller, and a request may match only one of them; "+
+			"disconnect it first with nightwatch watch disconnect %s", id, counts, id)
+	}
+	return fmt.Sprintf(`watch %s already holds this rule; to change its question, run nightwatch watch question %s "TEXT"`, id, id)
 }
 
 // WatchMode is what a watch does when it matches.
@@ -304,21 +317,26 @@ type Approval struct {
 const watchColumns = `id, source, service, environment, operation, credential_ref, mapping_version, mode, start_after,
 	pages_after, created_by, created_at, test_page_id, enabled_test_page_id, enabled_by, enabled_at, last_in_scope_at,
 	disconnected_by, disconnected_at, approved_route, approved_version, approval_refused, files_test_page_id,
-	files_version, files_refused, held_since, ` + watchWordsColumns
+	files_version, files_refused, held_since, outcome, trigger_count, trigger_minutes, ` + watchWordsColumns
 
 func scanWatch(row scanner) (Watch, error) {
 	var (
 		w                                                        Watch
 		mode, created, enabled, inScope, disconnected, heldSince string
 		testPage, enabledTestPage, filesTestPage                 sql.NullInt64
-		asked                                                    string
+		asked, outcome                                           string
+		count, minutes                                           int
 	)
 	if err := row.Scan(&w.ID, &w.Rule.Source, &w.Rule.Service, &w.Rule.Environment, &w.Rule.Operation,
 		&w.Rule.CredentialRef, &w.MappingVersion, &mode, &w.StartAfter, &w.PagesAfter, &w.CreatedBy, &created, &testPage,
 		&enabledTestPage, &w.EnabledBy, &enabled, &inScope, &w.DisconnectedBy, &disconnected, &w.ApprovedRoute,
 		&w.ApprovedVersion, &w.ApprovalRefused, &filesTestPage, &w.FilesVersion, &w.FilesRefused, &heldSince,
-		&w.Words.Name, &w.Words.Question, &w.Words.Route, &w.Words.UpdatedBy, &asked); err != nil {
+		&outcome, &count, &minutes, &w.Words.Name, &w.Words.Question, &w.Words.Route, &w.Words.UpdatedBy, &asked); err != nil {
 		return Watch{}, err
+	}
+	var err error
+	if w.Rule.Trigger, err = requestset.NewTrigger(outcome, &count, requestset.Minutes(minutes)); err != nil {
+		return Watch{}, fmt.Errorf("stored rule of %s: %w", w.WatchID(), err)
 	}
 	w.Mode = WatchMode(mode)
 	w.TestPageID, w.EnabledTestPageID, w.FilesTestPageID = testPage.Int64, enabledTestPage.Int64, filesTestPage.Int64
@@ -662,30 +680,27 @@ func (s *Store) AddWatch(ctx context.Context, rule detect.Watch, mappingVersion 
 // AddWatchWithWords is AddWatch with the operator's words for the watch.
 func (s *Store) AddWatchWithWords(ctx context.Context, rule detect.Watch, mappingVersion int, words WatchWords, actor string,
 	now time.Time) (Watch, error) {
-	if err := words.check(); err != nil {
+	if err := errors.Join(words.check(), rule.Check()); err != nil {
 		return Watch{}, err
 	}
 	var w Watch
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
-		var existing int64
-		err := tx.QueryRowContext(ctx, `SELECT id FROM watches
-			WHERE source = ? AND service = ? AND environment = ? AND operation = ? AND credential_ref = ?
-				AND disconnected_at = ''`,
-			rule.Source, rule.Service, rule.Environment, rule.Operation, rule.CredentialRef).Scan(&existing)
-		switch {
-		case err == nil:
-			return &WatchExistsError{ID: existing}
-		case !errors.Is(err, sql.ErrNoRows):
-			return fmt.Errorf("find an equal watch: %w", err)
+		existing, err := overlappingWatch(ctx, tx, rule)
+		if err != nil {
+			return err
+		}
+		if existing != nil {
+			return existing
 		}
 		var id int64
+		outcome, _, _ := rule.Fields()
 		if err := tx.QueryRowContext(ctx, `
-			INSERT INTO watches (source, service, environment, operation, credential_ref, outcome, mapping_version,
-				mode, start_after, created_by, created_at, updated_at)
-			VALUES (?, ?, ?, ?, ?, 'success', ?, 'observe_only', (SELECT COALESCE(MAX(id), 0) FROM observations), ?, ?, ?)
+			INSERT INTO watches (source, service, environment, operation, credential_ref, outcome, trigger_count, trigger_minutes,
+				mapping_version, mode, start_after, created_by, created_at, updated_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'observe_only', (SELECT COALESCE(MAX(id), 0) FROM observations), ?, ?, ?)
 			RETURNING id`,
-			rule.Source, rule.Service, rule.Environment, rule.Operation, rule.CredentialRef, mappingVersion,
-			actor, formatTime(now), formatTime(now)).Scan(&id); err != nil {
+			rule.Source, rule.Service, rule.Environment, rule.Operation, rule.CredentialRef,
+			outcome, max(rule.Count, 1), int(rule.Within), mappingVersion, actor, formatTime(now), formatTime(now)).Scan(&id); err != nil {
 			return fmt.Errorf("insert watch: %w", err)
 		}
 		if err := saveWatchWords(ctx, tx, id, words, actor, now); err != nil {
@@ -694,13 +709,59 @@ func (s *Store) AddWatchWithWords(ctx context.Context, rule detect.Watch, mappin
 		if w, err = watchByID(ctx, tx, id); err != nil {
 			return err
 		}
+		counts := ""
+		if rule.Trigger != (requestset.Trigger{}) {
+			counts = ", " + rule.Reach()
+		}
 		return appendAuditAs(ctx, tx, now, actor, AuditWatchAdded, w.WatchID(),
-			fmt.Sprintf("%s in observe_only mode, %s, mapping version %d", rule.Operation, callerText(rule), mappingVersion))
+			fmt.Sprintf("%s in observe_only mode, %s%s, mapping version %d", rule.Operation, callerText(rule), counts, mappingVersion))
 	})
 	if err != nil {
 		return Watch{}, err
 	}
 	return w, nil
+}
+
+// overlappingWatch returns the connected watch that can match a request that
+// rule matches too, or nil. Two rules for the same operation and caller are
+// apart only when their outcomes are.
+func overlappingWatch(ctx context.Context, q querier, rule detect.Watch) (*WatchExistsError, error) {
+	outcome, _, _ := rule.Fields()
+	w, err := scanWatch(q.QueryRowContext(ctx, `SELECT `+watchColumns+` FROM watches
+		WHERE source = ? AND service = ? AND environment = ? AND operation = ? AND credential_ref = ? AND disconnected_at = ''
+			AND (outcome = ? OR 'any' IN (outcome, ?)) ORDER BY id LIMIT 1`,
+		rule.Source, rule.Service, rule.Environment, rule.Operation, rule.CredentialRef, outcome, outcome))
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("find an equal watch: %w", err)
+	case w.Rule == rule:
+		return &WatchExistsError{ID: w.ID}, nil
+	}
+	return &WatchExistsError{ID: w.ID, Counts: w.Rule.Noun(2)}, nil
+}
+
+// matchSQL is Watch.Matches in SQL, for the observations that may match a
+// watch: live ones on an approved route without a conflict.
+func matchSQL(r detect.Watch) (string, []any) {
+	outcomes := []string{r.Filter()}
+	if r.Outcome == requestset.Any {
+		outcomes = requestset.Outcomes
+	}
+	cond := `source = ? AND service = ? AND environment = ? AND operation = ? AND outcome IN ('` + strings.Join(outcomes, "', '") + `')
+		AND conflict = 0 AND history_id IS NULL AND unapproved = 0`
+	args := []any{r.Source, r.Service, r.Environment, r.Operation}
+	if !r.RouteOnly() {
+		cond, args = cond+` AND credential_ref = ?`, append(args, r.CredentialRef)
+	}
+	return cond, args
+}
+
+// matchAnyCallerSQL is matchSQL for the rule without its credential.
+func matchAnyCallerSQL(r detect.Watch) (string, []any) {
+	r.CredentialRef = ""
+	return matchSQL(r)
 }
 
 // callerText names who a rule matches, without the credential ref.
@@ -1201,8 +1262,8 @@ type OperationCount struct {
 // WatchPreview is what a rule meets in the store before an operator adds
 // it as a watch.
 type WatchPreview struct {
-	// Existing is the connected watch that holds the same rule, or 0.
-	Existing int64
+	// Existing is the connected watch that matches the same requests, or nil.
+	Existing *WatchExistsError
 	// Scopes are the apps and environments that the feeds delivered, most
 	// observations first.
 	Scopes []ScopeCount
@@ -1218,13 +1279,19 @@ type WatchPreview struct {
 	ExcludedTotal int
 	// Past are the stored observations that the rule would have matched.
 	Past PastMatches
+	// Failed counts the stored observations without success that a rule for
+	// one credential would have matched from any caller, and Unnamed those
+	// among them that name no caller.
+	Failed, Unnamed int
 }
 
 // PastMatches counts the live observations that a rule matches, and the UTC
-// days that hold one. First and Last are zero without a match.
+// days that hold one. First and Last are zero without a match. Reached is
+// how often they reached a count of more than 1, when each match counts
+// once.
 type PastMatches struct {
-	Matches, Days int
-	First, Last   time.Time
+	Matches, Days, Reached int
+	First, Last            time.Time
 }
 
 // PreviewWatch reports what rule meets in the store: an equal watch, the
@@ -1238,18 +1305,14 @@ func (s *Store) PreviewWatch(ctx context.Context, rule detect.Watch) (WatchPrevi
 	}
 	defer tx.Rollback()
 
-	err = tx.QueryRowContext(ctx, `SELECT id FROM watches
-		WHERE source = ? AND service = ? AND environment = ? AND operation = ? AND credential_ref = ? AND disconnected_at = ''`,
-		rule.Source, rule.Service, rule.Environment, rule.Operation, rule.CredentialRef).Scan(&p.Existing)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return WatchPreview{}, fmt.Errorf("find an equal watch: %w", err)
+	if p.Existing, err = overlappingWatch(ctx, tx, rule); err != nil {
+		return WatchPreview{}, err
 	}
 
 	var first, last sql.NullString
+	cond, args := matchSQL(rule)
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(DISTINCT substr(completed_at, 1, 10)), MIN(completed_at), MAX(completed_at)
-		FROM observations WHERE source = ? AND service = ? AND environment = ? AND operation = ? AND (? = '' OR credential_ref = ?)
-			AND outcome = 'success' AND conflict = 0 AND history_id IS NULL AND unapproved = 0`,
-		rule.Source, rule.Service, rule.Environment, rule.Operation, rule.CredentialRef, rule.CredentialRef).
+		FROM observations WHERE `+cond, args...).
 		Scan(&p.Past.Matches, &p.Past.Days, &first, &last); err != nil {
 		return WatchPreview{}, fmt.Errorf("count the past matches: %w", err)
 	}
@@ -1259,6 +1322,18 @@ func (s *Store) PreviewWatch(ctx context.Context, rule detect.Watch) (WatchPrevi
 		}
 		if err != nil {
 			return WatchPreview{}, err
+		}
+	}
+	if rule.Several() {
+		if p.Past.Reached, err = timesReached(ctx, tx, rule); err != nil {
+			return WatchPreview{}, err
+		}
+	}
+	if !rule.RouteOnly() && rule.Filter() != "success" {
+		cond, args = matchAnyCallerSQL(rule)
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(credential_ref = ''), 0) FROM observations
+			WHERE outcome <> 'success' AND `+cond, args...).Scan(&p.Failed, &p.Unnamed); err != nil {
+			return WatchPreview{}, fmt.Errorf("count the requests without a caller: %w", err)
 		}
 	}
 
@@ -1312,6 +1387,39 @@ func (s *Store) PreviewWatch(ctx context.Context, rule detect.Watch) (WatchPrevi
 	return p, nil
 }
 
+// timesReached counts how often the stored matches of rule reached its
+// count, when each match counts once. It holds one count of times at most.
+func timesReached(ctx context.Context, q querier, rule detect.Watch) (int, error) {
+	cond, args := matchSQL(rule)
+	rows, err := q.QueryContext(ctx, `SELECT completed_at FROM observations WHERE `+cond+` ORDER BY completed_at`, args...)
+	if err != nil {
+		return 0, fmt.Errorf("read the past matches: %w", err)
+	}
+	defer rows.Close()
+	reached := 0
+	var open []time.Time
+	for rows.Next() {
+		var completed string
+		if err := rows.Scan(&completed); err != nil {
+			return 0, fmt.Errorf("read the past matches: %w", err)
+		}
+		at, err := parseTime(completed)
+		if err != nil {
+			return 0, err
+		}
+		if open = append(open, at); len(open) > rule.Count {
+			open = open[1:]
+		}
+		if _, _, ok := rule.FirstSpan(open); ok {
+			reached, open = reached+1, open[:0]
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("read the past matches: %w", err)
+	}
+	return reached, nil
+}
+
 // WatchProgress tells how far the watch evaluation has read.
 type WatchProgress struct {
 	// Cursor is the ID of the last observation that the evaluation read.
@@ -1357,7 +1465,9 @@ type WatchEvaluation struct {
 // transaction records the matches, opens or updates the cases, queues any
 // page and moves the cursor, so a restart neither repeats nor skips an
 // observation. A watch evaluates only observations after its StartAfter.
-// An observation that holds a conflict never matches.
+// An observation that holds a conflict never matches. A rule with a count
+// opens a case once that many stored matches complete within its time, in
+// whatever order and in whatever batches they arrive.
 //
 // A watch case pages at most once per page approval: when its watch is
 // enabled, the case has no page under the watch's current route and
@@ -1454,7 +1564,9 @@ func (s *Store) applyWatches(ctx context.Context, tx *sql.Tx, watches []Watch, o
 		if err != nil {
 			return nil, err
 		}
-		results = append(results, res)
+		if res.Matched > 0 {
+			results = append(results, res)
+		}
 	}
 	return results, nil
 }
@@ -1519,37 +1631,136 @@ func activeWatches(ctx context.Context, q querier) ([]Watch, error) {
 	return out, nil
 }
 
-// recordWatchMatches opens the watch's case or updates the active one with
-// the matched observations, and queues the case's page when the watch is
-// enabled and the case has none under the watch's current approval yet. A
-// new case of a watch with a question also gets an investigation, and the
-// page never waits for it.
-func (s *Store) recordWatchMatches(ctx context.Context, tx *sql.Tx, w Watch, matched []StoredObservation, now time.Time) (WatchResult, error) {
-	res := WatchResult{Watch: w}
-	first, last := matched[0].Time, matched[0].Time
-	var (
-		consented                 int
-		consentFirst, consentLast time.Time
-	)
-	for _, o := range matched {
-		first, last = minTime(first, o.Time), maxTime(last, o.Time)
-		if o.ID <= w.PagesAfter {
+// storedMatch is a stored match of a watch. caseID is the case of the watch
+// that holds it, or 0.
+type storedMatch struct {
+	id, caseID int64
+	at         time.Time
+}
+
+// watchMatchesSQL is the query of watchMatches. The + keeps SQLite on the
+// index by completion time, and away from every stored request for the
+// operation.
+func watchMatchesSQL(cond string) string {
+	return `SELECT id, completed_at, COALESCE((SELECT i.id FROM incident_observations l
+			JOIN incidents i ON i.id = l.incident_id WHERE l.observation_id = observations.id AND i.watch_id = ?), 0)
+		FROM observations WHERE ` + cond + ` AND completed_at >= ? AND +id <= ? ORDER BY completed_at, id`
+}
+
+// watchMatches returns the stored matches of w that completed at from or
+// later, up to the observation ID upto, oldest first. It leaves out those
+// that do not count for the case openCase, or for a new one when it is 0:
+// the matches of another case of w, and those from before its start.
+func watchMatches(ctx context.Context, q querier, w Watch, openCase int64, from time.Time, upto int64) ([]storedMatch, error) {
+	cond, args := matchSQL(w.Rule)
+	rows, err := q.QueryContext(ctx, watchMatchesSQL(cond),
+		append(append([]any{w.ID}, args...), formatTime(from), upto)...)
+	if err != nil {
+		return nil, fmt.Errorf("read the matches of %s: %w", w.WatchID(), err)
+	}
+	defer rows.Close()
+	var out []storedMatch
+	for rows.Next() {
+		var (
+			m         storedMatch
+			completed string
+		)
+		if err := rows.Scan(&m.id, &completed, &m.caseID); err != nil {
+			return nil, fmt.Errorf("read the matches of %s: %w", w.WatchID(), err)
+		}
+		if m.caseID != openCase && m.caseID != 0 || m.caseID == 0 && m.id <= w.StartAfter {
 			continue
 		}
-		if consented == 0 || o.Time.Before(consentFirst) {
-			consentFirst = o.Time
+		if m.at, err = parseTime(completed); err != nil {
+			return nil, err
 		}
-		if consented == 0 || o.Time.After(consentLast) {
-			consentLast = o.Time
-		}
-		consented++
+		out = append(out, m)
 	}
-	pages := w.Mode == WatchEnabled && consented > 0
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read the matches of %s: %w", w.WatchID(), err)
+	}
+	return out, nil
+}
 
+// firstSpan is Watch.FirstSpan of matches, oldest first.
+func firstSpan(rule detect.Watch, matches []storedMatch) (first, last int, ok bool) {
+	times := make([]time.Time, len(matches))
+	for i, m := range matches {
+		times[i] = m.at
+	}
+	return rule.FirstSpan(times)
+}
+
+// recordWatchMatches handles the new matches of a watch, in ID order. It
+// opens the watch's case once stored matches reach the count of its rule,
+// or updates the active one. The result is zero when it did neither. The
+// case holds every match from the first one of the earliest span that
+// reached the count. So a late match from before that span joins only when
+// it makes an earlier span. The function queues the case's page when the
+// watch is enabled, the case has none under the watch's current approval
+// yet, and the matches since that approval reach the count. A new case of a
+// watch with a question also gets an investigation, and the page never waits
+// for it.
+func (s *Store) recordWatchMatches(ctx context.Context, tx *sql.Tx, w Watch, matched []StoredObservation, now time.Time) (WatchResult, error) {
+	res := WatchResult{Watch: w}
 	inc, found, err := activeWatchIncident(ctx, tx, w.ID)
 	if err != nil {
 		return WatchResult{}, err
 	}
+	mayPage := w.Mode == WatchEnabled
+	if mayPage && found {
+		var paged bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM deliveries
+			WHERE incident_id = ? AND kind = 'page' AND approved_route = ? AND approved_version = ?)`,
+			inc.ID, w.ApprovedRoute, w.ApprovedVersion).Scan(&paged); err != nil {
+			return WatchResult{}, fmt.Errorf("find the page of %s: %w", inc.CaseID(), err)
+		}
+		mayPage = !paged
+	}
+
+	matches := make([]storedMatch, len(matched))
+	for i, o := range matched {
+		matches[i] = storedMatch{id: o.ID, at: o.Time}
+	}
+	slices.SortStableFunc(matches, func(a, b storedMatch) int { return a.at.Compare(b.at) })
+	// A single match opens, joins and pages alone. For a count, one that
+	// completes later than its time after the case's start can make no earlier
+	// span, so it only joins.
+	if w.Rule.Several() && (!found || mayPage || matches[0].at.Before(inc.FirstSeen.Add(w.Rule.Span()))) {
+		if matches, err = watchMatches(ctx, tx, w, inc.ID, matches[0].at.Add(-w.Rule.Span()), matched[len(matched)-1].ID); err != nil {
+			return WatchResult{}, err
+		}
+	}
+	start := inc.FirstSeen
+	var reached time.Time
+	if i, j, ok := firstSpan(w.Rule, matches); ok && (!found || matches[i].at.Before(start)) {
+		start, reached = matches[i].at, matches[j].at
+	} else if !found {
+		return WatchResult{}, nil
+	}
+	// joined are the matches that the case gets now, and told those that its
+	// page may tell of.
+	var joined, told []storedMatch
+	for _, m := range matches {
+		if m.caseID == 0 && m.at.Before(start) {
+			continue
+		}
+		if m.caseID == 0 {
+			joined = append(joined, m)
+		}
+		if mayPage && m.id > w.PagesAfter {
+			told = append(told, m)
+		}
+	}
+	if len(joined) == 0 {
+		return WatchResult{}, nil
+	}
+	first, last := joined[0].at, joined[len(joined)-1].at
+	pages := false
+	if i, _, ok := firstSpan(w.Rule, told); ok {
+		pages, told = true, told[i:]
+	}
+
 	if !found {
 		var next int64
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) + 1 FROM incidents`).Scan(&next); err != nil {
@@ -1572,7 +1783,7 @@ func (s *Store) recordWatchMatches(ctx context.Context, tx *sql.Tx, w Watch, mat
 			fmt.Sprintf("%s %s, watch %s", severity, detect.WatchMatch, w.WatchID())); err != nil {
 			return WatchResult{}, err
 		}
-		if err := s.queueWatchInvestigation(ctx, tx, w, id, first, now); err != nil {
+		if err := s.queueWatchInvestigation(ctx, tx, w, id, reached, now); err != nil {
 			return WatchResult{}, err
 		}
 		inc.ID, res.Opened = id, true
@@ -1584,8 +1795,8 @@ func (s *Store) recordWatchMatches(ctx context.Context, tx *sql.Tx, w Watch, mat
 		return WatchResult{}, fmt.Errorf("prepare match link: %w", err)
 	}
 	defer link.Close()
-	for _, o := range matched {
-		r, err := link.ExecContext(ctx, inc.ID, o.ID)
+	for _, m := range joined {
+		r, err := link.ExecContext(ctx, inc.ID, m.id)
 		if err != nil {
 			return WatchResult{}, fmt.Errorf("link match to case: %w", err)
 		}
@@ -1615,42 +1826,34 @@ func (s *Store) recordWatchMatches(ctx context.Context, tx *sql.Tx, w Watch, mat
 	}
 
 	if pages {
-		var paged bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM deliveries
-			WHERE incident_id = ? AND kind = 'page' AND approved_route = ? AND approved_version = ?)`,
-			inc.ID, w.ApprovedRoute, w.ApprovedVersion).Scan(&paged); err != nil {
-			return WatchResult{}, fmt.Errorf("find the page of %s: %w", inc.CaseID(), err)
-		}
-		if !paged {
-			if inc.Severity != detect.Critical {
-				// The case opened without consent to page: in observe-only
-				// mode, or from a match stored before the enabling. The page
-				// that it now sends is critical.
-				if _, err := tx.ExecContext(ctx, `UPDATE incidents SET severity = 'critical' WHERE id = ?`, inc.ID); err != nil {
-					return WatchResult{}, fmt.Errorf("raise the severity of %s: %w", inc.CaseID(), err)
-				}
-				if err := appendAudit(ctx, tx, now, AuditIncidentUpdated, inc.CaseID(),
-					fmt.Sprintf("severity %s to critical: watch %s is enabled and matched after the enabling",
-						inc.Severity, w.WatchID())); err != nil {
-					return WatchResult{}, err
-				}
-				inc.Severity = detect.Critical
+		if inc.Severity != detect.Critical {
+			// The case opened without consent to page: in observe-only
+			// mode, or from a match stored before the enabling. The page
+			// that it now sends is critical.
+			if _, err := tx.ExecContext(ctx, `UPDATE incidents SET severity = 'critical' WHERE id = ?`, inc.ID); err != nil {
+				return WatchResult{}, fmt.Errorf("raise the severity of %s: %w", inc.CaseID(), err)
 			}
-			// The page tells only of the matches since the enabling, which
-			// its approval covers. The case keeps the earlier ones.
-			if err := s.queueDelivery(ctx, tx, inc, queuedDelivery{
-				kind:            KindPage,
-				destination:     s.opts.Destination,
-				severity:        detect.Critical,
-				symptom:         watchSymptom(w, consented, consentFirst, consentLast),
-				observedAt:      consentLast,
-				approvedRoute:   w.ApprovedRoute,
-				approvedVersion: w.ApprovedVersion,
-			}, now); err != nil {
+			if err := appendAudit(ctx, tx, now, AuditIncidentUpdated, inc.CaseID(),
+				fmt.Sprintf("severity %s to critical: watch %s is enabled and matched after the enabling",
+					inc.Severity, w.WatchID())); err != nil {
 				return WatchResult{}, err
 			}
-			res.Paged = true
+			inc.Severity = detect.Critical
 		}
+		// The page tells only of the matches since the enabling, which
+		// its approval covers. The case keeps the earlier ones.
+		if err := s.queueDelivery(ctx, tx, inc, queuedDelivery{
+			kind:            KindPage,
+			destination:     s.opts.Destination,
+			severity:        detect.Critical,
+			symptom:         watchSymptom(w, len(told), told[0].at, told[len(told)-1].at),
+			observedAt:      told[len(told)-1].at,
+			approvedRoute:   w.ApprovedRoute,
+			approvedVersion: w.ApprovedVersion,
+		}, now); err != nil {
+			return WatchResult{}, err
+		}
+		res.Paged = true
 	}
 	res.Incident = inc
 	return res, nil
@@ -1675,13 +1878,6 @@ func minTime(a, b time.Time) time.Time {
 	return a
 }
 
-func maxTime(a, b time.Time) time.Time {
-	if b.After(a) {
-		return b
-	}
-	return a
-}
-
 // maxSymptomRunes is the notifier's limit on the page text.
 const maxSymptomRunes = 300
 
@@ -1691,7 +1887,10 @@ const maxSymptomRunes = 300
 // notifier's limit, it drops the app, then the operation.
 func watchSymptom(w Watch, count int, first, last time.Time) string {
 	matches := "1 match"
-	if count != 1 {
+	switch {
+	case w.Rule.Trigger != (requestset.Trigger{}):
+		matches = w.Rule.Requests(count)
+	case count != 1:
 		matches = fmt.Sprintf("%d matches", count)
 	}
 	app := w.Rule.Service

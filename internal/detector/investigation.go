@@ -710,7 +710,7 @@ func findingBasisOf(rec cases.CaseRecord, rows []client.OperatorEvidence, head I
 			signal = j.Signal
 		}
 	}
-	b := findingBasis{window: head.window, noun: "activity"}
+	b := findingBasis{window: head.window, noun: "activity", opened: watchTrigger(rec)}
 	if rec.Incident.Baseline() {
 		b.noun = "surge"
 	}
@@ -739,7 +739,7 @@ func setInvestigationState(inv *Investigation, rec cases.CaseRecord, j cases.Job
 			inv.State, inv.RunnerText, inv.Pending = InvestigationDispatched, "Queued", queuedText
 			inv.PendingIcon = "circle"
 			if rec.Watch != nil {
-				inv.Pending, inv.PendingIcon = watchQueued, "clock"
+				inv.Pending, inv.PendingIcon = "The investigation starts when "+watchTrigger(rec).FirstMinute()+" is over.", "clock"
 			}
 		case last.Action == cases.AuditJobResult:
 			inv.State, inv.RunnerText = InvestigationWaiting, "Next attempt due"
