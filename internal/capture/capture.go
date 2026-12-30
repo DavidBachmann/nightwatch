@@ -20,7 +20,12 @@ import (
 )
 
 // Format names the layout of manifest.json and the files it lists.
-const Format = "nightwatch-capture-1"
+// FormatV1 is the layout from before the capture saved the case view.
+// ReadManifest reads both.
+const (
+	Format   = "nightwatch-capture-2"
+	FormatV1 = "nightwatch-capture-1"
+)
 
 // notice heads every manifest, so a reader of the files sees it first.
 const notice = "Private capture of a Nightwatch operator view. It holds case data. Do not publish it."
@@ -56,6 +61,9 @@ const (
 
 const (
 	livePath = "/live.json"
+	// viewPath is the operator API's case view. Watchman reads the token
+	// there from a bearer header, not from the HTTP Basic password.
+	viewPath = "/v1/incidents/"
 	// endTimeout bounds the pages at the end together, also after the
 	// context ended.
 	endTimeout = 30 * time.Second
@@ -138,11 +146,16 @@ type Manifest struct {
 	StopError  string     `json:"stop_error,omitempty"`
 	FrameCount int        `json:"frame_count"`
 	PageCount  int        `json:"page_count"`
+	ViewCount  int        `json:"view_count"`
 	// PollErrors counts the requests that got no answer, or one over the
 	// size bound.
 	PollErrors int     `json:"poll_errors"`
 	Frames     []Saved `json:"frames"`
 	Pages      []Page  `json:"pages"`
+	// Views are the saves of the case view, GET /v1/incidents/{id}. The
+	// capture saves it each time that it saves the case page. A manifest
+	// of FormatV1 has none.
+	Views []Page `json:"views"`
 }
 
 // Saved is one saved answer. UpdatedAt is Watchman's updated_at from the
@@ -158,9 +171,9 @@ type Saved struct {
 	File       string     `json:"file"`
 }
 
-// Page is a saved page. Reason is start, case (the capture began to follow
-// the case), state or end. CaseState and PageState are the case's states
-// that made a state page.
+// Page is a saved page or case view. Reason is start, case (the capture
+// began to follow the case), state or end. CaseState and PageState are the
+// case's states that made a state page.
 type Page struct {
 	Saved
 	Reason    string `json:"reason"`
@@ -223,11 +236,11 @@ func Run(ctx context.Context, o Options) (Manifest, error) {
 	if runErr != nil {
 		m.StopError = runErr.Error()
 	}
-	m.FrameCount, m.PageCount = len(m.Frames), len(m.Pages)
+	m.FrameCount, m.PageCount, m.ViewCount = len(m.Frames), len(m.Pages), len(m.Views)
 	if err := c.writeManifest(m); err != nil {
 		return m, errors.Join(runErr, err)
 	}
-	c.logf("stopped (%s) with %d frames and %d pages", reason, m.FrameCount, m.PageCount)
+	c.logf("stopped (%s) with %d frames, %d pages and %d case views", reason, m.FrameCount, m.PageCount, m.ViewCount)
 	return m, runErr
 }
 
@@ -270,7 +283,7 @@ func newCapture(o Options, base *url.URL) *capture {
 	}
 	c.m = Manifest{Format: Format, Notice: notice, StartedAt: c.now().UTC(), Mode: mode, CaseID: o.CaseID,
 		IntervalMS: o.Interval.Milliseconds(), TailMS: o.Tail.Milliseconds(), MaxMS: o.Max.Milliseconds(),
-		Frames: []Saved{}, Pages: []Page{}}
+		Frames: []Saved{}, Pages: []Page{}, Views: []Page{}}
 	return c
 }
 
@@ -452,6 +465,9 @@ func (c *capture) pages(ctx context.Context, reason string, paths []string) erro
 	return nil
 }
 
+// page saves the page at path. After the case page, it saves the case view
+// too. So the view follows the case at the start, when the capture begins
+// to follow it, at each change of state, and at the end.
 func (c *capture) page(ctx context.Context, reason, path string, st caseState) error {
 	a, ok, err := c.get(ctx, path)
 	if !ok {
@@ -466,6 +482,24 @@ func (c *capture) page(ctx context.Context, reason, path string, st caseState) e
 		return err
 	}
 	c.m.Pages = append(c.m.Pages, Page{Saved: s, Reason: reason, CaseState: st.Case, PageState: st.Page})
+	if c.caseID == "" || path != "/cases/"+c.caseID {
+		return nil
+	}
+	return c.view(ctx, reason, st)
+}
+
+// view saves the case view of the followed case.
+func (c *capture) view(ctx context.Context, reason string, st caseState) error {
+	path := viewPath + c.caseID
+	a, ok, err := c.getBearer(ctx, path)
+	if !ok {
+		return err
+	}
+	s, err := c.save(path, "views", fmt.Sprintf("%06d-%s-%s.json", c.seq+1, reason, slug(path)), a)
+	if err != nil {
+		return err
+	}
+	c.m.Views = append(c.m.Views, Page{Saved: s, Reason: reason, CaseState: st.Case, PageState: st.Page})
 	return nil
 }
 
@@ -474,6 +508,16 @@ func (c *capture) page(ctx context.Context, reason, path string, st caseState) e
 // and skips.
 func (c *capture) get(ctx context.Context, path string) (answer, bool, error) {
 	a, err := c.client.get(ctx, path)
+	return c.answer(ctx, a, err)
+}
+
+// getBearer is get for a path of the operator API.
+func (c *capture) getBearer(ctx context.Context, path string) (answer, bool, error) {
+	a, err := c.client.getBearer(ctx, path)
+	return c.answer(ctx, a, err)
+}
+
+func (c *capture) answer(ctx context.Context, a answer, err error) (answer, bool, error) {
 	if err == nil {
 		return a, true, nil
 	}
@@ -588,8 +632,8 @@ func slug(path string) string {
 	return strings.ReplaceAll(s, "/", "-")
 }
 
-// prepareDir creates dir and its frames and pages directories with mode
-// 0700. A directory that is not empty needs force.
+// prepareDir creates dir and its frames, pages and views directories with
+// mode 0700. A directory that is not empty needs force.
 func prepareDir(dir string, force bool) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create the output directory: %w", err)
@@ -601,7 +645,7 @@ func prepareDir(dir string, force bool) error {
 	if len(entries) > 0 && !force {
 		return fmt.Errorf("%s is not empty: choose a new directory, or pass -force", dir)
 	}
-	for _, d := range []string{dir, filepath.Join(dir, "frames"), filepath.Join(dir, "pages")} {
+	for _, d := range []string{dir, filepath.Join(dir, "frames"), filepath.Join(dir, "pages"), filepath.Join(dir, "views")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return fmt.Errorf("create the output directory: %w", err)
 		}

@@ -44,6 +44,7 @@ CI runs `go mod tidy -diff` and then `make check`. To see the whole system work 
 | `internal/simulate` | `nightwatch simulate`: the whole system on one machine |
 | `internal/demo` | The demo API, sync job, crawl and advisory |
 | `internal/capture` | `nightwatch demo capture`: the private capture of the operator pages during one case, for a replay |
+| `internal/replay` | `nightwatch demo publish`: public frames of a capture, which hold only approved fields, for a read-only replay |
 | `internal/config`, `internal/clock` | Watchman's config and the injected clock |
 
 Each package has a `doc.go` that says what it owns and what it must never do. Read it before you change the package.

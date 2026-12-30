@@ -149,7 +149,8 @@ func TestDemoCaptureWritesAManifest(t *testing.T) {
 	if err := run([]string{"demo", "capture", "-out", dir, "-max", "1ns"}, &stdout, &stderr); err != nil {
 		t.Fatalf("demo capture: %v\n%s", err, stderr.String())
 	}
-	want := fmt.Sprintf("Captured no case: 0 frames and 12 pages in %s. It stopped because it reached -max. Do not publish the capture.\n", dir)
+	want := fmt.Sprintf("Captured no case: 0 frames, 12 pages and 0 case views in %s. It stopped because it reached -max. "+
+		"Do not publish the capture.\n", dir)
 	if stdout.String() != want {
 		t.Errorf("stdout = %q, want %q", stdout.String(), want)
 	}

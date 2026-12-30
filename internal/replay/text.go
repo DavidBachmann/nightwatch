@@ -1,0 +1,771 @@
+package replay
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Every sentence of a public frame comes from this file. A template uses
+// only typed values that a converter checked, and display names.
+
+func clock(t time.Time) string       { return t.UTC().Format("15:04:05") }
+func clockMinute(t time.Time) string { return t.UTC().Format("15:04") }
+
+// thousands writes n with a comma between groups of three digits, such as
+// 2,844.
+func thousands[T int | int64](n T) string {
+	s := strconv.FormatInt(int64(n), 10)
+	neg := strings.HasPrefix(s, "-")
+	s = strings.TrimPrefix(s, "-")
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	if neg {
+		return "-" + s
+	}
+	return s
+}
+
+// countOf writes a count with its noun, such as "1 request" or "3
+// requests".
+func countOf[T int | int64](n T, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return thousands(n) + " " + noun + "s"
+}
+
+const (
+	setupText     = "Watchman follows no key yet."
+	impairedText  = "the feed did not observe all of it"
+	signInName    = "Failed sign-ins"
+	operatorWord  = "an operator"
+	reasonPrivate = "The reason stays private in the replay."
+	evidenceDown  = "The evidence service did not answer, so this view holds no evidence."
+)
+
+func updatedText(t time.Time) string { return "Updated " + clock(t) + " UTC" }
+
+var feedLabels = map[string]string{
+	"coverage_impaired":             "Coverage impaired",
+	"missing_required_fields":       "Watch missing required fields",
+	"waiting_for_first_request":     "Waiting for first verified request",
+	"connected_activity_unverified": "Connected, activity unverified",
+	"receiving_requests":            "Receiving requests",
+}
+
+func feedText(f Feed) string {
+	s := "Feed: " + f.StateLabel + "."
+	if f.Verified {
+		s = "Feed: " + f.StateLabel + ", verified by read-back."
+	}
+	switch g := f.Gap; {
+	case g == nil:
+	case g.End == nil:
+		s += " Open gap since " + clock(g.Start) + " UTC."
+	default:
+		s += " Gap from " + clock(g.Start) + " to " + clock(*g.End) + " UTC."
+	}
+	return s
+}
+
+func windowLabel(w Window) string {
+	span := clockMinute(w.Start) + " to " + clockMinute(w.End) + " UTC"
+	switch {
+	case w.State == "closed":
+		return "requests " + span + ", closed"
+	case w.State == "case" && w.SignIn:
+		return "failed sign-ins, case window " + span
+	case w.State == "case":
+		return "successful, case window " + span
+	}
+	return "requests " + span + ", so far"
+}
+
+func successText(requests, successful int64) string {
+	switch {
+	case requests == 0:
+		return "No requests yet."
+	case requests == successful:
+		return "All " + thousands(requests) + " got a 2xx answer."
+	}
+	return thousands(successful) + " of " + thousands(requests) + " got a 2xx answer."
+}
+
+func evaluatesText(at time.Time) string {
+	return "Watchman compares this window at " + clock(at) + " UTC."
+}
+
+// barLabel names a window by its start: the clock time, or the date when
+// the periods are a day or longer.
+func barLabel(start time.Time, period time.Duration) string {
+	if period >= 24*time.Hour {
+		return start.UTC().Format("Jan 2")
+	}
+	return clockMinute(start)
+}
+
+func baselineText(b Baseline) string {
+	if b.State == "learning" {
+		return fmt.Sprintf("Baseline learning: %d of the %d ordinary earlier windows it needs. A surge needs %s.", b.Ordinary, b.Needed,
+			thousands(b.Threshold))
+	}
+	return fmt.Sprintf("Baseline ready: %d of %d earlier windows are ordinary. A surge needs %s.", b.Ordinary, b.Priors,
+		thousands(b.Threshold))
+}
+
+func usualText(usual *int64) string {
+	if usual == nil {
+		return "The usual count is not known yet."
+	}
+	return "Usually " + thousands(*usual) + " in this window."
+}
+
+func refusedText(r Refused) string {
+	which := "this window"
+	if r.Window == "last" {
+		which = "the last window"
+	}
+	where := fmt.Sprintf("in %s, %s to %s UTC", which, clockMinute(r.Start), clockMinute(r.End))
+	if len(r.Statuses) == 1 {
+		return fmt.Sprintf("%s got %d %s.", countOf(r.Requests, "request"), r.Statuses[0].Status, where)
+	}
+	parts := make([]string, len(r.Statuses))
+	for i, s := range r.Statuses {
+		parts[i] = fmt.Sprintf("%s got %d", thousands(s.Requests), s.Status)
+	}
+	return fmt.Sprintf("%s got no 2xx answer %s: %s.", countOf(r.Requests, "request"), where, strings.Join(parts, ", "))
+}
+
+// caseTitle names a case by its kind, with the display names.
+func caseTitle(signIn bool, n Names) string {
+	if signIn {
+		return "Surge of failed sign-ins on " + n.App
+	}
+	return "Request surge by the " + n.Vendor + " key"
+}
+
+func caseCountText(usual *int) string {
+	if usual == nil {
+		return "Usually: not known, because the baseline was still learning."
+	}
+	return "Usually " + thousands(*usual) + " in this window."
+}
+
+// caseStateWords are the label, tone and icon of each case state, as the
+// pages name them.
+var caseStateWords = map[string][3]string{
+	"detected":      {"Detected", "neutral", "progress"},
+	"triaging":      {"Triaging", "neutral", "progress"},
+	"investigating": {"Investigating", "neutral", "progress"},
+	"reported":      {"Reported", "explained", "check-circle"},
+	"needs_human":   {"Human review", "unexplained", "alert"},
+	"resolved":      {"Resolved", "neutral", "check"},
+}
+
+const investigatorDispatched = "Investigator dispatched"
+
+func livePageText(p LivePage) string {
+	switch p.State {
+	case "held":
+		if p.Deadline != nil {
+			return "Held until " + clock(*p.Deadline) + " UTC, so a late receipt can still explain the requests."
+		}
+		return "Held while Watchman checks whether job history is connected."
+	case "not_sent":
+		return "Not sent. Watchman's check found no reason to page."
+	case "accepted":
+		return "Sent. The notifier's provider accepted the page."
+	case "failed":
+		return "The page failed. No person got it."
+	case "sending":
+		return "Released. The notifier is sending the page."
+	}
+	return "No page is queued."
+}
+
+func investigatorText(li LiveInvestigator) string {
+	switch li.State {
+	case "done":
+		if li.Since != nil && li.Verification != "" {
+			return "Answered at " + clock(*li.Since) + " UTC. Watchman's check of the answer: " + li.Verification + "."
+		}
+		return "Done without an answer from the investigator."
+	case "failed":
+		return "Failed. The investigation could not finish."
+	case "cancelled":
+		return "Cancelled, because the case was resolved."
+	case "queued":
+		return "Queued. The investigator has not started."
+	case "running":
+		if li.Since != nil {
+			return "Running since " + clock(*li.Since) + " UTC."
+		}
+		return "Running."
+	case "waiting":
+		return "No answer yet. Watchman runs the next attempt when it is due."
+	}
+	return "No investigation runs for this case."
+}
+
+// toolLabels name each evidence tool by the source that it reads.
+var toolLabels = map[string]string{
+	"get_identity_history":   "Identity audit",
+	"compare_activity":       "Activity",
+	"get_deployment":         "Deployment history",
+	"match_jobs":             "Scheduler",
+	"summarize_exposure":     "Access ledger",
+	"check_advisory":         "Provider notice",
+	"link_request":           "Gateway and scheduler",
+	"job_activity":           "Job activity",
+	"ownership_history":      "Change source",
+	"compare_response_shape": "Response pattern",
+	"sessions_started":       "Session records",
+	"session_activity":       "Session records",
+	"link_check":             "Watchman's link check",
+	"match_requests":         "Watchman's scheduler check",
+}
+
+func evidenceLabel(kind, tool string) string {
+	if kind == "signal" {
+		return "Signal"
+	}
+	if l, ok := toolLabels[tool]; ok {
+		return l
+	}
+	return "Evidence query"
+}
+
+func checkText(c LiveCheck) string {
+	stage := "At detection"
+	if c.Stage == "decision" {
+		stage = "At the decision"
+	}
+	switch {
+	case c.NotConnected:
+		return stage + ": no job history is connected, so approval of the requests is unknown."
+	case !c.Answered:
+		return stage + ", Watchman's check got no answer."
+	}
+	matched := thousands(c.Matched) + " match signed scheduler receipts."
+	if c.Matched == 1 {
+		matched = "1 matches a signed scheduler receipt."
+	}
+	unexplained := thousands(c.Unexplained) + " are unexplained."
+	if c.Unexplained == 1 {
+		unexplained = "1 is unexplained."
+	}
+	s := stage + ": " + matched + " " + unexplained
+	if c.Unchecked > 0 {
+		s += " Watchman could not check " + thousands(c.Unchecked) + " of them by request ID."
+	}
+	return s
+}
+
+// stepWords are the text and the short words of a step in one state, for
+// the steps whose words need no count.
+var stepWords = map[string]map[string][2]string{
+	"hold": {
+		"pending": {"", "-"}, "active": {"Held while Watchman checks.", "held"},
+		"done": {"The hold ended.", "ended"}, "failed": {"The hold ended without a decision.", "ended"},
+	},
+	"investigator": {
+		"pending": {"", "-"}, "active": {"The investigator works on the case.", "working"},
+		"done": {"The investigator answered.", "answered"}, "failed": {"The investigation could not finish.", "failed"},
+	},
+	"page": {
+		"pending": {"", "-"}, "active": {"The page goes out.", "sending"},
+		"done": {"The page is decided.", "decided"}, "failed": {"The page failed. No person got it.", "failed"},
+	},
+	"resolution": {
+		"pending": {"", "-"}, "active": {"The case waits for a person.", "open"},
+		"done": {"The case is resolved.", "resolved"}, "failed": {"", "-"},
+	},
+	"check": {
+		"pending": {"", "-"}, "active": {"Watchman checks the requests against signed receipts.", "checking"},
+		"done": {"Watchman checked the requests.", "checked"}, "failed": {"Watchman's check got no answer.", "no answer"},
+	},
+}
+
+// statusWords are the label and tone of each investigation state.
+var statusWords = map[string][2]string{
+	"none":       {"", ""},
+	"dispatched": {"Dispatched", "neutral"},
+	"running":    {"Investigating", "neutral"},
+	"waiting":    {"Next attempt due", "gap"},
+	"reported":   {"Reported", "healthy"},
+	"fallback":   {"Rule-based", "gap"},
+	"unchecked":  {"Not checked", "gap"},
+	"failed":     {"Failed", "unexplained"},
+}
+
+// runnerWords say what the job does in each investigation state.
+var runnerWords = map[string]string{
+	"none": "", "dispatched": "Dispatched", "running": "Working", "waiting": "Next attempt due", "reported": "Model report",
+	"fallback": "No model report", "unchecked": "Answer not checked", "failed": "Could not finish",
+}
+
+// The fixed labels of the investigation region that a frame may copy.
+var (
+	questions = []string{"Can a scheduled job account for this request?", signInQuestion,
+		"Could a scheduled backfill explain the surge?", "Could approved work explain this activity?"}
+	holdLabels = []string{"No page is queued", "Watchman checks for job history", "Watchman holds the page",
+		"Watchman released the page", "Watchman dropped the page", "The page was not held"}
+	runners       = []string{"LLM investigator on Fly Sprite"}
+	handoffTitles = []string{"Investigator assessment", "Rule-based assessment", "Unusual use of an integration key"}
+	assessLabels  = []string{"Needs review", "Suspected misuse", "Approved job explains it", "Evidence cannot settle it",
+		"No issue observed", "Linked to a job, cause unknown", "No verified link to a job", "Possible account takeover",
+		"No unusual session activity", "Session activity unknown"}
+	countLabels  = []string{"requests", "matched", "unexplained", "failed sign-ins", "sessions started", "followed", "to review"}
+	checkedTexts = []string{"Watchman independently verified the findings.",
+		"Watchman rejected the model's answer. This report comes from the evidence alone.",
+		"Watchman could not check the findings.", "Watchman verified the request counts and the findings."}
+	verdicts = []string{"Unknown", "No requests to explain", "Explains every request", "Not settled", "Does not explain the surge",
+		"Does not explain the activity", "Only partly explains the surge", "Only partly explains the activity", "Above the usual",
+		"Within the usual", "No release near the window", "Released near the window", "No change recorded",
+		"Changed near the window", "Not fully known", "No new response size", "Nothing earlier to compare",
+		"A second pattern beside the usual reads", "New reads without the usual ones", "Several may apply", "A notice applies",
+		"None applies"}
+)
+
+const signInQuestion = "What did the successful sign-ins during the surge do next?"
+
+var topicLabels = map[string]string{
+	"topic-backfill": "Scheduled backfill", "topic-activity": "Usual activity", "topic-pattern": "Response pattern",
+	"topic-deployment": "Recent deployment", "topic-permissions": "Credential permissions", "topic-records": "Data returned",
+	"topic-notice": "Provider notice",
+}
+
+var hypothesisLabels = map[string]string{"supported": "Supported", "contradicted": "Contradicted", "open": "Open"}
+
+// actionLabels name each recommended action.
+var actionLabels = map[string]string{
+	"review_suspension_and_rotation":    "Review suspending and rotating the credential.",
+	"review_provider_guidance":          "Review the provider's guidance for the credential.",
+	"preserve_evidence_and_escalate":    "Preserve the evidence and escalate the case.",
+	"observe":                           "Keep watching the credential. No action is needed now.",
+	"review_permissions_and_job_access": "Review the job's permissions and access.",
+	"investigate_credential_use":        "Investigate the use of the credential.",
+	"review_session_invalidation":       "Review invalidating the session, and contact the owner of its account.",
+	"review_sign_in_activity":           "Review the sign-ins of the case window.",
+}
+
+func headText(observed int, signIn bool) string {
+	if signIn {
+		if observed == 1 {
+			return "failed sign-in"
+		}
+		return "failed sign-ins"
+	}
+	if observed == 1 {
+		return "successful request"
+	}
+	return "successful requests"
+}
+
+func headUsualText(usual *int) string {
+	if usual == nil {
+		return "Usual not known"
+	}
+	return "Usual " + thousands(*usual)
+}
+
+func watchmanText(h Head) string {
+	return "Watchman found " + thousands(h.Observed) + " " + h.Text + "."
+}
+
+func holdText(h Hold) string {
+	switch h.State {
+	case "checking":
+		return "in progress"
+	case "held":
+		if h.Until != nil {
+			return "until " + clock(*h.Until) + " UTC"
+		}
+	case "released", "dropped":
+		if h.At != nil {
+			return "at " + clock(*h.At) + " UTC"
+		}
+	case "not_held":
+		return "sent at once"
+	}
+	return ""
+}
+
+func ruleText(r Rule) string {
+	switch r.State {
+	case "held":
+		if r.Until != nil {
+			return "Watchman holds the page until " + clock(*r.Until) + " UTC, so a late signed receipt can still explain the requests."
+		}
+		return "Watchman holds the page, so a late signed receipt can still explain the requests."
+	case "checking":
+		return "Watchman holds the page while it checks whether job history is connected."
+	case "released":
+		return "The page went out with Watchman's counts."
+	case "dropped":
+		return "Watchman's receipt check explained every request. No page went out."
+	case "detection":
+		return "Watchman's receipt check explains every request, so no investigation ran."
+	}
+	return "No job history is connected, so the page went out at once."
+}
+
+func sourceText(source string) string {
+	switch source {
+	case "deterministic":
+		return "Rule-based report: Watchman built it from the evidence alone."
+	case "model":
+		return "The model's report shows."
+	}
+	return "No model report shows. Watchman's fixed rule decided."
+}
+
+func pendingText(inv Investigation) string {
+	switch {
+	case inv.Awaiting == "next":
+		return checksCompleted(inv.Calls) + " - Waiting for the investigator's next step"
+	case inv.Awaiting == "assessment":
+		return checksCompleted(inv.Calls) + " - Awaiting investigator assessment"
+	case inv.State == "dispatched":
+		return "Queued. The investigator has not started."
+	case inv.State == "waiting":
+		return "Waiting for the next attempt."
+	}
+	return "Working."
+}
+
+func checksCompleted(n int) string {
+	if n == 1 {
+		return "1 check completed"
+	}
+	return thousands(n) + " checks completed"
+}
+
+func batchHeading(b Batch) string {
+	chosen := 0
+	for _, c := range b.Calls {
+		if c.Origin == "chosen" {
+			chosen++
+		}
+	}
+	h := "Further checks"
+	switch {
+	case b.Kind == "fallback":
+		h = "Checks by the fixed rule"
+	case b.Kind != "turn":
+		h = "Checks"
+	case b.Turn == 1:
+		h = "First checks"
+	case chosen > 0:
+		h = fmt.Sprintf("Follow-up - %d chosen by the investigator", chosen)
+	}
+	if b.Earlier {
+		return "Earlier attempt - " + h
+	}
+	return h
+}
+
+// callWords are the plain words of a tool: when it answered, and when it
+// answered without the evidence.
+var callWords = map[string][2]string{
+	"get_identity_history":   {"Checked credential history", "No credential history available"},
+	"compare_activity":       {"Compared recent activity", "No earlier activity to compare"},
+	"get_deployment":         {"Checked deployment history", "No deployment history available"},
+	"match_jobs":             {"Matched requests to scheduled jobs", "No job history is connected"},
+	"summarize_exposure":     {"Checked what the requests returned", "No access ledger available"},
+	"check_advisory":         {"Checked provider notices", "No provider notice available"},
+	"link_request":           {"Linked the request to a job", "No gateway or scheduler record available"},
+	"job_activity":           {"Checked the job's activity", "No job activity available"},
+	"ownership_history":      {"Checked who changed the code", "No change history available"},
+	"compare_response_shape": {"Compared the timing and size of responses", "No responses to compare"},
+	"sessions_started":       {"Listed the sessions that started", "No session records available"},
+	"session_activity":       {"Followed one session", "No session records available"},
+}
+
+func callLabel(tool, result string) string {
+	w, ok := callWords[tool]
+	if !ok {
+		w = [2]string{"Ran an evidence query", "An evidence query found no evidence"}
+	}
+	switch result {
+	case "ok", "partial", "other":
+		return w[0]
+	case "missing":
+		return w[1]
+	}
+	return evidenceLabel("tool", tool) + ": no usable answer"
+}
+
+var callQuestions = map[string]string{
+	"compare_activity":       "How unusual is this?",
+	"get_deployment":         "Could a deployment explain the change?",
+	"get_identity_history":   "Did the credential's permissions change?",
+	"summarize_exposure":     "What did the responses return?",
+	"check_advisory":         "Does a provider notice apply?",
+	"link_request":           "Which job, if any, sent the request?",
+	"job_activity":           "What else did the job do?",
+	"ownership_history":      "Who changed the job's code?",
+	"compare_response_shape": "Did the usual reads stop, or did a second pattern appear beside them?",
+	"sessions_started":       "Which sessions started during the surge?",
+	"session_activity":       "What did this session do, and is it new for its account?",
+}
+
+func callQuestion(tool string, observed int) string {
+	switch {
+	case tool == "match_jobs" && observed == 1:
+		return "Could an approved job explain the request?"
+	case tool == "match_jobs" && observed > 1:
+		return "Could approved jobs explain all " + thousands(observed) + " requests?"
+	case tool == "match_jobs":
+		return "Could approved jobs explain the requests?"
+	}
+	if q, ok := callQuestions[tool]; ok {
+		return q
+	}
+	return "Ran an evidence query"
+}
+
+func patternText(p Pattern) string {
+	c := p.Counts
+	if c.NewResponses == 0 {
+		return fmt.Sprintf("%s in the window. None has a new size.", countOf(c.Responses, "response"))
+	}
+	return fmt.Sprintf("%s in the window: %s of the usual size, and %s of a new size within %s.", countOf(c.Responses, "response"),
+		thousands(c.RegularCurrent), thousands(c.NewResponses), countOf(c.NewSpanSeconds, "second"))
+}
+
+const patternPartial = "The comparison covers only part of the window."
+
+func invPageText(p InvestigationPage) string {
+	switch p.State {
+	case "held":
+		return "Paging on-call when the hold ends."
+	case "not_sent":
+		return "No page sent."
+	case "accepted":
+		if p.At != nil {
+			return "Page accepted " + clock(*p.At) + " UTC"
+		}
+		return "Page accepted"
+	case "failed":
+		return "The page failed. No person got it."
+	case "sending":
+		return "Sending page"
+	}
+	return "No page is queued."
+}
+
+// handoffSentence words Watchman's own counts of a handoff.
+func handoffSentence(counts []Count) string {
+	by := map[string]int{}
+	for _, c := range counts {
+		by[c.ID] = c.Value
+	}
+	requests, okR := by["handoff-requests"]
+	matched, okM := by["handoff-matched"]
+	unexplained, okU := by["handoff-unexplained"]
+	if !okR || !okM || !okU {
+		return ""
+	}
+	return fmt.Sprintf("Watchman's own check: %s of %s requests match signed scheduler receipts, and %s remain unexplained.",
+		thousands(matched), thousands(requests), thousands(unexplained))
+}
+
+const differsText = "Watchman's fixed rule dropped the page, while the shown report asks for a person. No page went out."
+
+// containWords are the words of one kind of action.
+type containWords struct{ target, noun, others, another string }
+
+var containKinds = map[string]containWords{
+	"revoke_credential":  {"key", "revoke", "Other keys", "another key"},
+	"invalidate_session": {"session", "invalidation", "Other sessions and keys", "another session or key"},
+}
+
+// The fixed labels of the containment card that a frame may copy.
+var (
+	containTitles  = []string{"Review containment", "Containment running", "Containment accepted", "Containment failed"}
+	containAffects = []string{"One integration key. Every client that uses it.", "Every request with this session's token."}
+	othersLabels   = []string{"Other keys", "Other sessions and keys"}
+	otherKeys      = []string{"No change"}
+	approveTexts   = []string{"Revoke this key", "Invalidate this session"}
+	containNotes   = []string{"This does not undo the reads that already happened."}
+)
+
+func actionText(kind string, n Names) string {
+	if kind == "invalidate_session" {
+		return "Invalidate one session"
+	}
+	return "Revoke the " + n.Vendor + " key"
+}
+
+func proposedText(by string) string {
+	if by == "model" {
+		return "Proposed by the AI investigator"
+	}
+	return "Proposed by the rule-based report"
+}
+
+func containStatusText(c Containment) string {
+	w := containKinds[c.Action]
+	approved := ""
+	if c.ApprovedAt != nil {
+		approved = "Approved at " + clock(*c.ApprovedAt) + " UTC. "
+	}
+	switch c.State {
+	case "proposed":
+		return ""
+	case "approved":
+		return approved + "Waiting for the responder."
+	case "running":
+		return approved + "The responder is carrying out the " + w.noun + "."
+	case "done":
+		return approved + "The application accepted the " + w.noun + ". Acceptance does not prove the effect. " +
+			"Watchman counts the effect below."
+	}
+	switch c.Result {
+	case "not_run":
+		return approved + "Not carried out. Nothing went out."
+	case "refused":
+		return approved + "Failed: the " + w.noun + " was refused. The " + w.target + " is unchanged."
+	}
+	return approved + "Outcome unknown. Check the " + w.target + " before you approve again."
+}
+
+func effectText(c Containment) string {
+	w, e := containKinds[c.Action], c.Effect
+	switch e.State {
+	case "verified":
+		return "Effect verified: " + countOf(e.Refused, "request") + " with this " + w.target + " got refused since the " + w.noun +
+			", and none succeeded."
+	case "failed":
+		return "Effect failed: " + countOf(e.SucceededAfter, "request") + " with this " + w.target + " still succeeded."
+	case "unverified":
+		return "Effect unverified: no request with this " + w.target + " since the " + w.noun + "."
+	}
+	if c.State == "done" {
+		return "Watchman counts the effect once the grace is over."
+	}
+	return ""
+}
+
+var cstepIcons = map[string]string{"done": "check-circle", "active": "working", "pending": "circle", "failed": "x-circle"}
+
+func containStepWords(c Containment, s ContainmentStep) (label, text string) {
+	w := containKinds[c.Action]
+	switch s.Name {
+	case "approved":
+		if s.At != nil {
+			return "Approved", "An operator approved the " + w.noun + " at " + clock(*s.At) + " UTC."
+		}
+		return "Approved", "An operator approved the " + w.noun + "."
+	case "accepted":
+		switch s.State {
+		case "done":
+			return "Application accepted", "The application accepted the " + w.noun + "."
+		case "failed":
+			return "Not accepted", containStatusText(Containment{Action: c.Action, State: "failed", Result: c.Result})
+		}
+		if c.State == "running" {
+			return "Responder running", "The responder is carrying out the " + w.noun + "."
+		}
+		return "Waiting for the responder", "Waiting for the responder."
+	case "check":
+		switch s.State {
+		case "done":
+			return "This " + w.target + " refused", effectText(c)
+		case "failed":
+			return "This " + w.target + " still works", effectText(c)
+		case "pending":
+			return "Not verified yet", effectText(c)
+		}
+		return "Watchman counts", "Watchman counts the requests with this " + w.target + "."
+	}
+	switch {
+	case s.State == "done" && c.Effect.OthersOK > 0:
+		return fmt.Sprintf("%s: %s succeeded", w.others, thousands(c.Effect.OthersOK)),
+			fmt.Sprintf("Requests of %s still succeed: %s.", strings.ToLower(w.others), countOf(c.Effect.OthersOK, "request"))
+	case c.Effect.State == "pending":
+		return w.others, "Watchman counts them once the grace is over."
+	}
+	return w.others, "No request by " + w.another + " since then."
+}
+
+// pageWords are the label and tone of each state of a case's first page.
+var pageWords = map[string][2]string{
+	"none": {"No page", "neutral"}, "held": {"Held", "neutral"}, "sending": {"Sending", "neutral"},
+	"accepted": {"Sent", "healthy"}, "failed": {"Failed", "unexplained"}, "not_sent": {"Not sent", "explained"},
+}
+
+// leadLabels name each lead count of a case page.
+var leadLabels = map[string]string{
+	"count-requests": "requests in the case", "count-matched": "match signed scheduler receipts", "count-unexplained": "unexplained",
+	"count-coverage": "scheduler coverage", "count-matches": "matches", "count-failed": "failed sign-ins", "count-usual": "usual",
+	"count-succeeded": "successful sign-ins", "count-attempts": "sign-in attempts", "count-approval": "approval",
+	"count-none": "no count yet",
+}
+
+// leadWords are the values of a lead count that are words, not numbers.
+var leadWords = []string{"unknown", "complete", "partial", "none", "not_applicable"}
+
+const (
+	rejectedLabel = "Rejected."
+	rejectedText  = "Watchman rejected the investigator's answer, because it does not match the evidence. " +
+		"This page shows the deterministic report, built from the evidence alone."
+	leadSourceText = "Watchman's own counts."
+)
+
+func caseKind(signal string) string {
+	switch {
+	case signal == "watch_match":
+		return "Watch case"
+	case strings.HasPrefix(signal, "baseline_"):
+		return "Baseline case"
+	}
+	return "Rule case"
+}
+
+func writtenBy(source string) string {
+	if source == "deterministic" {
+		return "Written by the deterministic fallback, from the evidence alone."
+	}
+	return "Written by the investigator. Watchman checked it against the evidence."
+}
+
+func pageHoldText(p PageHold) string {
+	switch p.State {
+	case "held":
+		return "The page waits so that a late receipt can still explain the requests, until " + clock(p.Deadline) + " UTC at the latest."
+	case "released":
+		return "Watchman released the page."
+	}
+	return "Watchman dropped the page: its check found no reason to page."
+}
+
+func ruleCheckText(r RuleCheck, stage string) string {
+	switch {
+	case r.Outcome == "no_page":
+		return fmt.Sprintf("%s, a fixed rule would not page: all %s case requests have a response receipt and a signed job receipt, "+
+			"with complete scheduler coverage.", stage, thousands(r.Requests))
+	case r.Status == "not_connected":
+		return stage + ", a fixed rule would page: no job history is connected, so approval of the case requests is unknown."
+	case r.Status != "ok":
+		return stage + ", a fixed rule would page: Watchman's check got no answer."
+	case r.Coverage != "complete":
+		return stage + ", a fixed rule would page: scheduler coverage is " + r.Coverage + "."
+	case r.WithReceipt < r.Requests:
+		return fmt.Sprintf("%s, a fixed rule would page: %s of %s case requests have no response receipt.", stage,
+			thousands(r.Requests-r.WithReceipt), thousands(r.Requests))
+	}
+	return fmt.Sprintf("%s, a fixed rule would page: %s of %s case requests have no signed job receipt.", stage,
+		thousands(r.Requests-r.Signed), thousands(r.Requests))
+}
+
+func caseBaselineText(b CaseBaseline) string {
+	if b.SignIn {
+		return "Failed sign-ins passed the surge line in " + countOf(len(b.Windows), "window") + "."
+	}
+	return "The key's successful requests passed the surge line in " + countOf(len(b.Windows), "window") + "."
+}

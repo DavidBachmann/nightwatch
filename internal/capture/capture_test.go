@@ -50,7 +50,14 @@ func (f *fakeWatchman) serve(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.requests = append(f.requests, r.Method+" "+r.URL.Path)
-	if _, password, ok := r.BasicAuth(); !ok || password != f.token {
+	// The operator API reads the token from a bearer header, and the pages
+	// from the HTTP Basic password.
+	authorized := r.Header.Get("Authorization") == "Bearer "+f.token
+	if !strings.HasPrefix(r.URL.Path, "/v1/") {
+		_, password, ok := r.BasicAuth()
+		authorized = ok && password == f.token
+	}
+	if !authorized {
 		w.WriteHeader(http.StatusUnauthorized)
 		w.Write([]byte(`{"error":"sign in"}`))
 		return
@@ -346,11 +353,23 @@ func TestCaptureOfAKnownCase(t *testing.T) {
 	if got := reasons(m.Pages); !slices.Equal(got, wantPages) || m.PageCount != len(wantPages) {
 		t.Errorf("pages = %q, want %q", got, wantPages)
 	}
+	wantViews := []string{"start /v1/incidents/NW-12", "state /v1/incidents/NW-12 needs_human/held",
+		"state /v1/incidents/NW-12 needs_human/accepted", "end /v1/incidents/NW-12"}
+	if got := reasons(m.Views); !slices.Equal(got, wantViews) || m.ViewCount != len(wantViews) {
+		t.Errorf("case views = %q, want %q", got, wantViews)
+	}
+	if v := m.Views[0]; v.File != "views/000003-start-v1-incidents-NW-12.json" || v.Status != http.StatusOK {
+		t.Errorf("first case view = %+v, want it right after the case page", v)
+	}
 
-	// Seq counts frames and pages together, in the order of the files.
+	// Seq counts frames, pages and case views together, in the order of
+	// the files.
 	var all []Saved
 	for _, p := range m.Pages {
 		all = append(all, p.Saved)
+	}
+	for _, v := range m.Views {
+		all = append(all, v.Saved)
 	}
 	all = append(all, m.Frames...)
 	slices.SortFunc(all, func(a, b Saved) int { return a.Seq - b.Seq })
@@ -366,14 +385,14 @@ func TestCaptureOfAKnownCase(t *testing.T) {
 			t.Errorf("%s: sha256 does not match the file", s.File)
 		}
 	}
-	if f0 := m.Frames[0]; f0.File != "frames/000008-live.json" || f0.UpdatedAt == nil || !f0.UpdatedAt.Equal(t0) ||
+	if f0 := m.Frames[0]; f0.File != "frames/000009-live.json" || f0.UpdatedAt == nil || !f0.UpdatedAt.Equal(t0) ||
 		!f0.CapturedAt.Equal(t0.Add(-time.Hour)) {
 		t.Errorf("first frame = %+v, want Watchman's updated_at beside the capture's time", f0)
 	}
 	if f3 := m.Frames[3]; f3.UpdatedAt != nil || !strings.HasSuffix(f3.File, "-live.json") {
 		t.Errorf("503 frame = %+v, want no updated_at", f3)
 	}
-	if p := m.Pages[5]; p.Path != "/protection.json" || p.File != "pages/000006-start-protection.json" || p.UpdatedAt == nil {
+	if p := m.Pages[5]; p.Path != "/protection.json" || p.File != "pages/000007-start-protection.json" || p.UpdatedAt == nil {
 		t.Errorf("protection JSON page = %+v", p)
 	}
 	if p := m.Pages[1]; p.File != "pages/000002-start-cases-NW-12.html" {
@@ -388,7 +407,7 @@ func TestCaptureOfAKnownCase(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"NW-12: case investigating, page held", "NW-12 reached a final state. The capture stops in 3s.",
-		"GET /live.json answered 503", "stopped (final) with 6 frames and 18 pages", "Do not publish it."} {
+		"GET /live.json answered 503", "stopped (final) with 6 frames, 18 pages and 4 case views", "Do not publish it."} {
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("log does not say %q:\n%s", want, log.String())
 		}
@@ -475,6 +494,10 @@ func TestCaptureFollowsTheNextCase(t *testing.T) {
 		"end /live", "end /cases/NW-12", "end /", "end /cases", "end /protection", "end /protection.json", "end /coverage"}
 	if !slices.Equal(got, want) {
 		t.Errorf("pages = %q, want %q", got, want)
+	}
+	wantViews := []string{"case /v1/incidents/NW-12", "state /v1/incidents/NW-12 reported/held", "end /v1/incidents/NW-12"}
+	if got := reasons(m.Views); !slices.Equal(got, wantViews) {
+		t.Errorf("case views = %q, want %q", got, wantViews)
 	}
 	for _, r := range f.seen() {
 		if strings.Contains(r, "NW-10") || strings.Contains(r, "NW-11") {
@@ -680,6 +703,53 @@ func TestChangeKeyIgnoresOnlyWatchmansTime(t *testing.T) {
 	} {
 		if changeKey(other) == changeKey(a) {
 			t.Errorf("%d %s has the same key as %s", other.status, other.body, a.body)
+		}
+	}
+}
+
+// ReadManifest reads both formats. It refuses an unknown format, a file
+// outside the directory of its kind, and a seq that repeats.
+func TestReadManifest(t *testing.T) {
+	write := func(t *testing.T, m map[string]any) string {
+		t.Helper()
+		dir := t.TempDir()
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), b, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	frame := map[string]any{"seq": 1, "path": "/live.json", "status": 200, "file": "frames/000001-live.json"}
+	view := map[string]any{"seq": 2, "path": "/v1/incidents/NW-12", "status": 200, "file": "views/000002-end-v1-incidents-NW-12.json",
+		"reason": "end"}
+
+	m, err := ReadManifest(write(t, map[string]any{"format": FormatV1, "case_id": "NW-12", "frames": []any{frame}}))
+	if err != nil || m.Format != FormatV1 || len(m.Frames) != 1 || m.Views == nil || len(m.Views) != 0 {
+		t.Errorf("version 1 = %+v, %v, want its frame and no case views", m, err)
+	}
+	m, err = ReadManifest(write(t, map[string]any{"format": Format, "frames": []any{frame}, "views": []any{view}}))
+	if err != nil || len(m.Views) != 1 || m.Views[0].Reason != "end" {
+		t.Errorf("version 2 = %+v, %v, want its case view", m, err)
+	}
+
+	for _, tt := range []struct {
+		name string
+		m    map[string]any
+		want string
+	}{
+		{"unknown format", map[string]any{"format": "nightwatch-capture-9"}, "unknown format"},
+		{"bad case ID", map[string]any{"format": Format, "case_id": "../NW-1"}, "does not look like NW-42"},
+		{"file outside", map[string]any{"format": Format, "frames": []any{map[string]any{"seq": 1, "file": "../secret.json"}}},
+			"outside frames/"},
+		{"view in frames", map[string]any{"format": Format, "views": []any{map[string]any{"seq": 1, "file": "frames/000001-live.json"}}},
+			"outside views/"},
+		{"repeated seq", map[string]any{"format": Format, "frames": []any{frame, frame}}, "seq 1 twice"},
+	} {
+		if _, err := ReadManifest(write(t, tt.m)); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: error = %v, want %q", tt.name, err, tt.want)
 		}
 	}
 }

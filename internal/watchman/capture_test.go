@@ -290,6 +290,18 @@ func TestCaptureFollowsARunThroughEveryStage(t *testing.T) {
 			t.Errorf("page %s answered %d", pg.Path, pg.Status)
 		}
 	}
+	view := "/v1/incidents/" + caseID
+	wantViews := []string{"case " + view, "state " + view + " needs_human/held", "state " + view + " needs_human/accepted", "end " + view}
+	if got := pageReasons(capture.Manifest{Pages: m.Views}); !slices.Equal(got, wantViews) {
+		t.Errorf("case views = %q, want %q", got, wantViews)
+	}
+	for _, cv := range m.Views {
+		var v CaseView
+		b, err := os.ReadFile(filepath.Join(dir, cv.File))
+		if err != nil || cv.Status != http.StatusOK || json.Unmarshal(b, &v) != nil || v.CaseID != caseID {
+			t.Errorf("case view %s = %d %.200s, %v, want the case view of %s", cv.File, cv.Status, b, err, caseID)
+		}
+	}
 	if b, err := os.ReadFile(filepath.Join(dir, m.Pages[len(m.Pages)-6].File)); err != nil ||
 		!strings.Contains(string(b), caseID) || !strings.Contains(string(b), "<html") {
 		t.Errorf("end case page = %.200s, %v", b, err)
@@ -371,8 +383,12 @@ func requireSameManifest(t *testing.T, dir string, m capture.Manifest) {
 	for _, p := range m.Pages {
 		listed[p.File] = true
 	}
-	if m.FrameCount != len(m.Frames) || m.PageCount != len(m.Pages) {
-		t.Errorf("counts %d and %d, lists %d and %d", m.FrameCount, m.PageCount, len(m.Frames), len(m.Pages))
+	for _, v := range m.Views {
+		listed[v.File] = true
+	}
+	if m.FrameCount != len(m.Frames) || m.PageCount != len(m.Pages) || m.ViewCount != len(m.Views) {
+		t.Errorf("counts %d, %d and %d, lists %d, %d and %d", m.FrameCount, m.PageCount, m.ViewCount, len(m.Frames), len(m.Pages),
+			len(m.Views))
 	}
 	n := 0
 	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {

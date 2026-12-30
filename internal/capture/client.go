@@ -117,18 +117,32 @@ type answer struct {
 	body   []byte
 }
 
-// get sends one GET request. A redirect, a 401 and an answer that holds
-// the token return a stopError. A failed request or a body over maxBody
-// returns another error.
+// get sends one GET request with the token as the HTTP Basic password. A
+// redirect, a 401 and an answer that holds the token return a stopError.
+// A failed request or a body over maxBody returns another error.
 func (c *client) get(ctx context.Context, path string) (answer, error) {
+	return c.send(ctx, path, false)
+}
+
+// getBearer is get for the operator API. It sends the token as a bearer
+// token and asks for JSON.
+func (c *client) getBearer(ctx context.Context, path string) (answer, error) {
+	return c.send(ctx, path, true)
+}
+
+func (c *client) send(ctx context.Context, path string, bearer bool) (answer, error) {
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
 	if err != nil {
 		return answer{}, fmt.Errorf("GET %s: %w", path, err)
 	}
-	req.SetBasicAuth(basicUser, c.token)
-	if strings.HasSuffix(path, ".json") {
+	if bearer {
+		req.Header.Set("Authorization", "Bearer "+c.token)
+	} else {
+		req.SetBasicAuth(basicUser, c.token)
+	}
+	if bearer || strings.HasSuffix(path, ".json") {
 		req.Header.Set("Accept", "application/json")
 	}
 	resp, err := c.http.Do(req)

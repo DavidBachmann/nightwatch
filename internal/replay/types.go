@@ -1,0 +1,640 @@
+package replay
+
+import "time"
+
+// The JSON names of the public types are the names that Watchman's views
+// use, so the page scripts can read a public frame as they read a view. A
+// field that a script reads and that the public type leaves out reads as
+// undefined there.
+
+// Live is one public frame of the live view, GET /live.json.
+type Live struct {
+	Configured  bool      `json:"configured"`
+	Setup       string    `json:"setup,omitempty"`
+	Name        string    `json:"name"`
+	Operation   string    `json:"operation"`
+	UpdatedAt   time.Time `json:"updated_at"`
+	UpdatedText string    `json:"updated_text"`
+	FeedState   *Feed     `json:"feed_state"`
+	Window      *Window   `json:"window"`
+	Closed      *Window   `json:"closed"`
+	Case        *LiveCase `json:"case"`
+	Refused     *Refused  `json:"refused"`
+}
+
+// Feed is the state of the paired feed.
+type Feed struct {
+	State      string `json:"state"`
+	StateLabel string `json:"state_label"`
+	Verified   bool   `json:"verified"`
+	Gap        *Gap   `json:"gap"`
+	Text       string `json:"text"`
+}
+
+// Gap is a period in which the feed may have lost lines. End is nil while
+// the gap is open, and Lost is nil when the count is unknown.
+type Gap struct {
+	Start time.Time  `json:"start"`
+	End   *time.Time `json:"end"`
+	Lost  *int64     `json:"lost"`
+}
+
+// Window is one baseline window with the same window of each earlier
+// period.
+type Window struct {
+	State         string     `json:"state"`
+	Start         time.Time  `json:"start"`
+	End           time.Time  `json:"end"`
+	Requests      int64      `json:"requests"`
+	Successful    int64      `json:"successful"`
+	SignIn        bool       `json:"sign_in,omitempty"`
+	Failed        int64      `json:"failed,omitempty"`
+	EvaluatesAt   *time.Time `json:"evaluates_at,omitempty"`
+	Bars          []Bar      `json:"bars"`
+	Baseline      *Baseline  `json:"baseline"`
+	Label         string     `json:"label"`
+	SuccessText   string     `json:"success_text"`
+	EvaluatesText string     `json:"evaluates_text,omitempty"`
+}
+
+// Bar is one window of a Window. PeriodsBack is 0 for the window itself.
+type Bar struct {
+	Start       time.Time `json:"start"`
+	End         time.Time `json:"end"`
+	PeriodsBack int       `json:"periods_back"`
+	Observed    bool      `json:"observed"`
+	Partial     bool      `json:"partly_observed"`
+	Ordinary    bool      `json:"ordinary"`
+	Requests    int64     `json:"requests"`
+	Successful  int64     `json:"successful"`
+	Failed      int64     `json:"failed,omitempty"`
+	Label       string    `json:"label"`
+}
+
+// Baseline is the surge baseline of one window. Usual is nil while it
+// learns. Impaired is a fixed sentence when the last evaluated window was
+// impaired, and else empty.
+type Baseline struct {
+	State     string `json:"state"`
+	Ordinary  int64  `json:"ordinary_priors"`
+	Needed    int    `json:"needed_priors"`
+	Priors    int    `json:"prior_windows"`
+	Usual     *int64 `json:"usual"`
+	Threshold int64  `json:"surge_threshold"`
+	Impaired  string `json:"impaired,omitempty"`
+	Text      string `json:"text"`
+	UsualText string `json:"usual_text"`
+}
+
+// Refused counts the requests of one window that got no 2xx answer.
+type Refused struct {
+	Window   string    `json:"window"`
+	Start    time.Time `json:"start"`
+	End      time.Time `json:"end"`
+	Requests int64     `json:"requests"`
+	Statuses []Status  `json:"statuses"`
+	Text     string    `json:"text"`
+}
+
+// Status counts the requests that got one HTTP status.
+type Status struct {
+	Status   int   `json:"status"`
+	Requests int64 `json:"requests"`
+}
+
+// LiveCase is the case of the live view. Name and Operation head the view
+// while it shows a case of failed sign-ins.
+type LiveCase struct {
+	CaseID        string           `json:"case_id"`
+	Link          string           `json:"link"`
+	Title         string           `json:"title"`
+	State         string           `json:"state"`
+	StatusLabel   string           `json:"status_label"`
+	OpenedAt      time.Time        `json:"opened_at"`
+	Observed      int              `json:"observed"`
+	Usual         *int             `json:"usual"`
+	CountText     string           `json:"count_text"`
+	Window        *Window          `json:"window"`
+	Page          LivePage         `json:"page"`
+	Investigator  LiveInvestigator `json:"investigator"`
+	Check         *LiveCheck       `json:"check"`
+	Unexplained   *int             `json:"unexplained"`
+	Steps         []Step           `json:"steps"`
+	Investigation *Investigation   `json:"investigation"`
+	Containment   *Containment     `json:"containment"`
+	Name          string           `json:"name,omitempty"`
+	Operation     string           `json:"operation,omitempty"`
+}
+
+// LivePage is the first page of the case.
+type LivePage struct {
+	State    string     `json:"state"`
+	Deadline *time.Time `json:"deadline,omitempty"`
+	Text     string     `json:"text"`
+}
+
+// LiveInvestigator is the job of the case and its evidence calls.
+type LiveInvestigator struct {
+	State         string     `json:"state"`
+	Since         *time.Time `json:"since,omitempty"`
+	Verification  string     `json:"verification,omitempty"`
+	Text          string     `json:"text"`
+	Queries       []Query    `json:"queries"`
+	QueriesFrom   string     `json:"queries_from,omitempty"`
+	EvidenceAt    *time.Time `json:"evidence_at,omitempty"`
+	EvidenceError string     `json:"evidence_error,omitempty"`
+}
+
+// Query is one evidence call, without its arguments or data.
+type Query struct {
+	At         time.Time `json:"at"`
+	Tool       string    `json:"tool"`
+	Label      string    `json:"label"`
+	Status     string    `json:"status"`
+	EvidenceID string    `json:"evidence_id"`
+}
+
+// LiveCheck is Watchman's own scheduler check of the case.
+type LiveCheck struct {
+	Stage        string    `json:"stage"`
+	CheckedAt    time.Time `json:"checked_at"`
+	Answered     bool      `json:"answered"`
+	EvidenceID   string    `json:"evidence_id,omitempty"`
+	Coverage     string    `json:"coverage,omitempty"`
+	Requests     int       `json:"requests"`
+	Matched      int       `json:"matched"`
+	Unexplained  int       `json:"unexplained"`
+	Unchecked    int       `json:"unchecked"`
+	Text         string    `json:"text"`
+	NotConnected bool      `json:"not_connected,omitempty"`
+}
+
+// Step is one step of a case on the live view, from detection to
+// resolution.
+type Step struct {
+	Name  string     `json:"name"`
+	State string     `json:"state"`
+	Tone  string     `json:"tone"`
+	Label string     `json:"label"`
+	At    *time.Time `json:"at,omitempty"`
+	Until *time.Time `json:"until,omitempty"`
+	Text  string     `json:"text"`
+	Short string     `json:"short"`
+}
+
+// Investigation is the investigator's work on one case: its states, its
+// evidence calls by turn, Watchman's checked counts, and the structured
+// choices of a shown report. It holds no text of the investigator.
+type Investigation struct {
+	State       string             `json:"state"`
+	StatusLabel string             `json:"status_label"`
+	StatusTone  string             `json:"status_tone"`
+	Question    string             `json:"question"`
+	Watchman    string             `json:"watchman"`
+	Head        Head               `json:"head"`
+	Hold        Hold               `json:"hold"`
+	Rule        *Rule              `json:"rule"`
+	Runner      string             `json:"runner"`
+	RunnerText  string             `json:"runner_text"`
+	Source      string             `json:"source,omitempty"`
+	SourceText  string             `json:"source_text,omitempty"`
+	Batches     []Batch            `json:"batches"`
+	Calls       int                `json:"calls"`
+	Chosen      int                `json:"chosen"`
+	Pending     string             `json:"pending,omitempty"`
+	PendingIcon string             `json:"pending_icon,omitempty"`
+	Awaiting    string             `json:"awaiting,omitempty"`
+	Topics      []Topic            `json:"topics"`
+	Findings    bool               `json:"findings"`
+	Pattern     *Pattern           `json:"pattern,omitempty"`
+	Notes       []Note             `json:"notes"`
+	Page        *InvestigationPage `json:"page"`
+	Handoff     *Handoff           `json:"handoff"`
+}
+
+// Head is the count that opened the case, and its usual count.
+type Head struct {
+	Observed  int    `json:"observed"`
+	Text      string `json:"text"`
+	Usual     *int   `json:"usual"`
+	UsualText string `json:"usual_text"`
+}
+
+// Hold is the triage hold of the case's first page.
+type Hold struct {
+	State string     `json:"state"`
+	Label string     `json:"label"`
+	Until *time.Time `json:"until,omitempty"`
+	At    *time.Time `json:"at,omitempty"`
+	Text  string     `json:"text"`
+}
+
+// Rule is what Watchman's fixed rule does with the held page.
+type Rule struct {
+	State string     `json:"state"`
+	Text  string     `json:"text"`
+	Until *time.Time `json:"until,omitempty"`
+}
+
+// Batch is the evidence calls of one model turn, of the fixed rule, or of
+// calls without a checked origin that arrived together. Earlier marks a
+// batch of an earlier attempt.
+type Batch struct {
+	At      time.Time `json:"at"`
+	Kind    string    `json:"kind"`
+	Turn    int       `json:"turn,omitempty"`
+	Heading string    `json:"heading"`
+	Earlier bool      `json:"earlier,omitempty"`
+	Calls   []Call    `json:"calls"`
+}
+
+// Call is one finished evidence call: its tool, its fixed question, its
+// result and its origin.
+type Call struct {
+	Tool       string    `json:"tool"`
+	Label      string    `json:"label"`
+	Question   string    `json:"question"`
+	Result     string    `json:"result"`
+	EvidenceID string    `json:"evidence_id,omitempty"`
+	At         time.Time `json:"at"`
+	Origin     string    `json:"origin"`
+	Turn       int       `json:"turn"`
+	Need       string    `json:"need"`
+	Initiator  string    `json:"initiator"`
+}
+
+// Topic is one finding by topic.
+type Topic struct {
+	ID      string `json:"id"`
+	Topic   string `json:"topic"`
+	Verdict string `json:"verdict"`
+	Tone    string `json:"tone"`
+}
+
+// Note is one limit of the evidence.
+type Note struct {
+	Tone string `json:"tone"`
+	Text string `json:"text"`
+}
+
+// Pattern is the checked response pattern of a case: offsets in seconds
+// and counts. Credential is the vendor's display name.
+type Pattern struct {
+	EvidenceID      string        `json:"evidence_id"`
+	IntervalSeconds int           `json:"interval_seconds"`
+	BucketSeconds   int           `json:"bucket_seconds"`
+	RegularRows     *int          `json:"regular_rows"`
+	NewRows         *int          `json:"new_rows"`
+	EarlierRegular  []int         `json:"earlier_regular"`
+	CurrentRegular  []int         `json:"current_regular"`
+	NewPerSecond    [][2]int      `json:"new_per_second"`
+	Counts          PatternCounts `json:"counts"`
+	Text            string        `json:"text"`
+	Partial         bool          `json:"partial"`
+	Verified        bool          `json:"verified"`
+	PartialText     string        `json:"partial_text,omitempty"`
+	WindowStart     time.Time     `json:"window_start"`
+	Credential      string        `json:"credential,omitempty"`
+}
+
+// PatternCounts are the checked counts of a pattern.
+type PatternCounts struct {
+	Responses               int   `json:"responses"`
+	EarlierResponses        int   `json:"earlier_responses"`
+	RegularEarlier          int   `json:"regular_earlier"`
+	RegularCurrent          int   `json:"regular_current"`
+	NewResponses            int   `json:"new_responses"`
+	NewFirstOffset          *int  `json:"new_first_offset"`
+	NewLastOffset           *int  `json:"new_last_offset"`
+	NewSpanSeconds          int   `json:"new_span_seconds"`
+	RegularInNewSpan        *int  `json:"regular_in_new_span"`
+	RegularInNewSpanOffsets []int `json:"regular_in_new_span_offsets"`
+}
+
+// InvestigationPage is the case's first page as the investigation shows
+// it.
+type InvestigationPage struct {
+	State string     `json:"state"`
+	Text  string     `json:"text"`
+	Tone  string     `json:"tone"`
+	At    *time.Time `json:"at,omitempty"`
+}
+
+// Handoff is the outcome of a shown report: the checked assessment and
+// recommended action, and Watchman's own counts. Hypotheses hold only
+// their statuses and evidence IDs, never their text.
+type Handoff struct {
+	State           string       `json:"state"`
+	Title           string       `json:"title"`
+	Assessment      string       `json:"assessment"`
+	AssessmentLabel string       `json:"assessment_label"`
+	Tone            string       `json:"tone"`
+	Counts          []Count      `json:"counts"`
+	Sentence        string       `json:"sentence,omitempty"`
+	Action          string       `json:"action,omitempty"`
+	ActionLabel     string       `json:"action_label,omitempty"`
+	Checked         string       `json:"checked"`
+	CheckedTone     string       `json:"checked_tone"`
+	Hypotheses      []Hypothesis `json:"hypotheses"`
+	Differs         string       `json:"differs,omitempty"`
+}
+
+// Count is one count of a handoff.
+type Count struct {
+	ID    string `json:"id"`
+	Value int    `json:"value"`
+	Label string `json:"label"`
+	Tone  string `json:"tone"`
+}
+
+// Hypothesis is the status of one explanation of a shown report and the
+// evidence IDs that it cites. Text stays empty: the explanation is the
+// investigator's words.
+type Hypothesis struct {
+	Text        string   `json:"text"`
+	Status      string   `json:"status"`
+	StatusLabel string   `json:"status_label"`
+	Tone        string   `json:"tone"`
+	Evidence    []string `json:"evidence"`
+}
+
+// Containment is the containment card of a case. The replay is read-only,
+// so CanApprove and CanCancel are always false.
+type Containment struct {
+	State        string            `json:"state"`
+	Action       string            `json:"action"`
+	ActionText   string            `json:"action_text"`
+	Title        string            `json:"title"`
+	Application  string            `json:"application"`
+	Affects      string            `json:"affects"`
+	OthersLabel  string            `json:"others_label"`
+	OtherKeys    string            `json:"other_keys"`
+	ApproveText  string            `json:"approve_text"`
+	Note         string            `json:"note"`
+	ProposedBy   string            `json:"proposed_by"`
+	ProposedText string            `json:"proposed_text"`
+	ApprovedAt   *time.Time        `json:"approved_at"`
+	ExpiresAt    *time.Time        `json:"expires_at"`
+	ExecutedAt   *time.Time        `json:"executed_at"`
+	AppStatus    *int              `json:"app_status"`
+	Result       string            `json:"result"`
+	StatusText   string            `json:"status_text"`
+	CanApprove   bool              `json:"can_approve"`
+	CanCancel    bool              `json:"can_cancel"`
+	Effect       ContainmentEffect `json:"effect"`
+	Steps        []ContainmentStep `json:"steps"`
+}
+
+// ContainmentEffect is Watchman's own count of the feed after an action.
+type ContainmentEffect struct {
+	State          string     `json:"state"`
+	Refused        int64      `json:"refused"`
+	SucceededAfter int64      `json:"succeeded_after"`
+	OthersOK       int64      `json:"others_ok"`
+	Since          *time.Time `json:"since"`
+	Text           string     `json:"text"`
+	At             *time.Time `json:"at,omitempty"`
+}
+
+// ContainmentStep is one step of an approved action.
+type ContainmentStep struct {
+	Name  string     `json:"name"`
+	State string     `json:"state"`
+	Icon  string     `json:"icon"`
+	Label string     `json:"label"`
+	Text  string     `json:"text"`
+	At    *time.Time `json:"at,omitempty"`
+}
+
+// CaseLive is one public frame of a case page, GET /cases/{id}/live.json.
+type CaseLive struct {
+	CaseID          string         `json:"case_id"`
+	State           string         `json:"state"`
+	StateLabel      string         `json:"state_label"`
+	StateTone       string         `json:"state_tone"`
+	StateIcon       string         `json:"state_icon"`
+	Acknowledged    *OperatorStep  `json:"acknowledged"`
+	Resolved        *OperatorStep  `json:"resolved"`
+	Counts          []LeadCount    `json:"counts"`
+	CountSource     string         `json:"count_source"`
+	CountEvidenceID string         `json:"count_evidence_id"`
+	CountNote       string         `json:"count_note"`
+	Page            CasePageState  `json:"page"`
+	NextStep        string         `json:"next_step"`
+	Rationale       string         `json:"rationale"`
+	Impact          string         `json:"impact"`
+	Check           CaseCheck      `json:"check"`
+	HasReport       bool           `json:"has_report"`
+	Gaps            []string       `json:"gaps"`
+	Unknowns        []string       `json:"unknowns"`
+	Timeline        []Event        `json:"timeline"`
+	EvidenceError   string         `json:"evidence_error"`
+	Evidence        []EvidenceRow  `json:"evidence"`
+	UpdatedAt       time.Time      `json:"updated_at"`
+	Investigation   *Investigation `json:"investigation"`
+	Containment     *Containment   `json:"containment"`
+}
+
+// OperatorStep is an acknowledgement or a resolution. By and Reason are
+// fixed words: the operator's name and reason stay private.
+type OperatorStep struct {
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason,omitempty"`
+}
+
+// LeadCount is one large number at the top of a case page.
+type LeadCount struct {
+	ID    string `json:"id"`
+	Value string `json:"value"`
+	Label string `json:"label"`
+	Tone  string `json:"tone"`
+}
+
+// CasePageState is the state of the case's first page.
+type CasePageState struct {
+	State string `json:"state"`
+	Label string `json:"label"`
+	Tone  string `json:"tone"`
+	Hold  string `json:"hold"`
+}
+
+// CaseCheck is Watchman's check of a case as the case page shows it.
+type CaseCheck struct {
+	Verification string      `json:"verification"`
+	Rules        []string    `json:"rules"`
+	RuleNote     string      `json:"rule_note"`
+	Notes        []CheckNote `json:"notes"`
+}
+
+// CheckNote is one warning under the check.
+type CheckNote struct {
+	Label string `json:"label"`
+	Text  string `json:"text"`
+	Data  string `json:"data,omitempty"`
+}
+
+// Event is one timeline entry of a case page. The public frames hold
+// none yet: Watchman's timeline text holds operator names and delivery
+// details.
+type Event struct {
+	Key        string `json:"key"`
+	Time       string `json:"time"`
+	Source     string `json:"source"`
+	Icon       string `json:"icon"`
+	Text       string `json:"text"`
+	EvidenceID string `json:"evidence_id,omitempty"`
+	Status     string `json:"status,omitempty"`
+}
+
+// EvidenceRow is one evidence row of a case page. Strict and Operator are
+// always empty: the projections hold the evidence data.
+type EvidenceRow struct {
+	EvidenceID string  `json:"evidence_id"`
+	Label      string  `json:"label"`
+	Tool       string  `json:"tool"`
+	Collected  string  `json:"collected"`
+	Status     string  `json:"status"`
+	Coverage   string  `json:"coverage"`
+	Truncated  bool    `json:"truncated"`
+	ErrorCode  string  `json:"error_code"`
+	Strict     []Field `json:"strict"`
+	Operator   []Field `json:"operator"`
+}
+
+// Field is one key and value of an evidence projection.
+type Field struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+}
+
+// Case is the public case view, from GET /v1/incidents/{id}: what a public
+// case page shows that its frames do not.
+type Case struct {
+	CaseID           string          `json:"case_id"`
+	Title            string          `json:"title"`
+	Kind             string          `json:"kind"`
+	State            string          `json:"state"`
+	StatusLabel      string          `json:"status_label"`
+	Severity         string          `json:"severity"`
+	Signal           string          `json:"signal"`
+	Credential       string          `json:"credential"`
+	Application      string          `json:"application"`
+	FirstSeen        time.Time       `json:"first_seen"`
+	LastSeen         time.Time       `json:"last_seen"`
+	OpenedAt         time.Time       `json:"opened_at"`
+	Assessment       string          `json:"assessment"`
+	Confidence       string          `json:"confidence"`
+	Techniques       []Technique     `json:"techniques"`
+	Verification     string          `json:"verification"`
+	Acknowledged     *OperatorStep   `json:"acknowledged"`
+	Resolved         *OperatorStep   `json:"resolved"`
+	Report           *Report         `json:"report"`
+	JobSourceMissing bool            `json:"job_source_missing,omitempty"`
+	Triage           *Triage         `json:"triage"`
+	Evidence         []Evidence      `json:"evidence"`
+	EvidenceError    string          `json:"evidence_error"`
+	PageHold         *PageHold       `json:"page_hold"`
+	RuleComparison   *RuleComparison `json:"rule_comparison"`
+	Baseline         *CaseBaseline   `json:"baseline"`
+	Containment      *Containment    `json:"containment"`
+}
+
+// Technique is a MITRE ATT&CK technique that the rule which opened the
+// case watches for.
+type Technique struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Report is the structured part of the report that the case shows: the
+// checked enums, the counts and the evidence IDs. Its text stays private.
+type Report struct {
+	Assessment        string       `json:"assessment"`
+	RecommendedAction string       `json:"recommended_action"`
+	ActionLabel       string       `json:"action_label"`
+	Hypotheses        []Hypothesis `json:"hypotheses"`
+	Attribution       *Attribution `json:"attribution"`
+	Source            string       `json:"source"`
+	WrittenBy         string       `json:"written_by"`
+}
+
+// Attribution is the report's count of matched and unmatched requests.
+type Attribution struct {
+	MatchedRequests   int    `json:"matched_requests"`
+	UnmatchedRequests int    `json:"unmatched_requests"`
+	Coverage          string `json:"coverage"`
+}
+
+// Triage is the decision of a triage answer and the evidence it cites.
+type Triage struct {
+	Decision string   `json:"decision"`
+	Evidence []string `json:"evidence"`
+}
+
+// Evidence is one evidence row of the case view, without its projections.
+type Evidence struct {
+	EvidenceID  string    `json:"evidence_id"`
+	Kind        string    `json:"kind"`
+	Tool        string    `json:"tool"`
+	Label       string    `json:"label"`
+	Status      string    `json:"status"`
+	Coverage    string    `json:"coverage"`
+	Truncated   bool      `json:"truncated"`
+	CollectedAt time.Time `json:"collected_at"`
+}
+
+// PageHold is the triage hold of the case's first page and Watchman's
+// decision about it.
+type PageHold struct {
+	UpdateNo  int        `json:"update_no"`
+	State     string     `json:"state"`
+	Outcome   string     `json:"outcome"`
+	Deadline  time.Time  `json:"deadline"`
+	Text      string     `json:"text"`
+	DecidedAt *time.Time `json:"decided_at"`
+	Evidence  []string   `json:"evidence"`
+}
+
+// RuleComparison is what a fixed rule would have done with Watchman's own
+// scheduler check, at detection and at the decision.
+type RuleComparison struct {
+	AtDetection *RuleCheck `json:"at_detection"`
+	AtDecision  *RuleCheck `json:"at_decision"`
+}
+
+// RuleCheck is one scheduler check of the fixed rule.
+type RuleCheck struct {
+	Outcome     string    `json:"outcome"`
+	Text        string    `json:"text"`
+	EvidenceID  string    `json:"evidence_id"`
+	Status      string    `json:"status"`
+	Coverage    string    `json:"coverage"`
+	Requests    int       `json:"requests"`
+	WithReceipt int       `json:"with_receipt"`
+	Signed      int       `json:"signed"`
+	CheckedAt   time.Time `json:"checked_at"`
+}
+
+// CaseBaseline is the break of a baseline case.
+type CaseBaseline struct {
+	Kind         string           `json:"kind"`
+	NoCredential bool             `json:"no_credential,omitempty"`
+	SignIn       bool             `json:"sign_in,omitempty"`
+	Period       string           `json:"period"`
+	Members      int              `json:"members"`
+	Windows      []BaselineWindow `json:"windows"`
+	Text         string           `json:"text"`
+	Counted      bool             `json:"counted,omitempty"`
+}
+
+// BaselineWindow is one window of a baseline case.
+type BaselineWindow struct {
+	Start      time.Time `json:"start"`
+	End        time.Time `json:"end"`
+	Kind       string    `json:"kind"`
+	Partial    bool      `json:"partly_observed"`
+	Counted    bool      `json:"counted,omitempty"`
+	Members    int       `json:"members"`
+	RecordedAt time.Time `json:"recorded_at"`
+}

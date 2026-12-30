@@ -28,6 +28,7 @@ jobs:
   backfill-receipt  sign and post the scheduler receipt for a backfill crawl
   advisory          post the fictional provider advisory to the evidence service
   capture           save what the operator pages show during one case, for a replay (private)
+  publish           convert a capture into public frames for a read-only replay, to review before publishing
 `
 
 const captureUsage = `usage: nightwatch demo capture -out DIR [-case NW-12] [flags]
@@ -36,8 +37,9 @@ capture saves what Watchman's operator pages show during one case, for a
 later replay. It polls /live.json and /cases/ID/live.json, and saves each
 changed answer as a frame with Watchman's own time. It saves the HTML of
 the live view and the case page at the start and at the end. It saves them
-again when the case state or the page state changes. It saves the other
-pages at the start and at the end.
+again when the case state or the page state changes. With each case page,
+it saves the case view of the operator API, /v1/incidents/ID. It saves the
+other pages at the start and at the end.
 
 Without -case, capture follows the next case that opens. It stops when the
 case reaches a final state and -tail has passed, at -max, or on Ctrl-C. It
@@ -48,7 +50,7 @@ requests and follows no redirect. Plain http goes only to a loopback
 address, such as the local end of fly proxy.
 
 The capture holds private case data. Keep it on this computer. It is not
-for publishing.
+for publishing: nightwatch demo publish converts it into public frames.
 
 flags:
 `
@@ -115,6 +117,8 @@ func runDemo(args []string, stdout, stderr io.Writer) error {
 		return runDemoAdvisory(args[1:], stdout, stderr)
 	case "capture":
 		return runDemoCapture(args[1:], stdout, stderr)
+	case "publish":
+		return runDemoPublish(args[1:], stdout, stderr)
 	default:
 		fmt.Fprint(stderr, demoUsage)
 		return fmt.Errorf("demo: unknown job %q", args[0])
@@ -367,8 +371,9 @@ func runDemoCapture(args []string, stdout, stderr io.Writer) error {
 		if subject == "" {
 			subject = "no case"
 		}
-		fmt.Fprintf(stdout, "Captured %s: %s and %s in %s. It stopped because %s. Do not publish the capture.\n",
-			subject, plural(m.FrameCount, "frame", "frames"), plural(m.PageCount, "page", "pages"), *out, captureStops[m.StopReason])
+		fmt.Fprintf(stdout, "Captured %s: %s, %s and %s in %s. It stopped because %s. Do not publish the capture.\n",
+			subject, plural(m.FrameCount, "frame", "frames"), plural(m.PageCount, "page", "pages"),
+			plural(m.ViewCount, "case view", "case views"), *out, captureStops[m.StopReason])
 	}
 	switch {
 	case err == nil:

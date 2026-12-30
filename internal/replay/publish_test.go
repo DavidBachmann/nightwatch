@@ -1,0 +1,270 @@
+package replay
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/DavidBachmann/nightwatch/internal/capture"
+	"github.com/DavidBachmann/nightwatch/internal/watchman"
+)
+
+var publishNames = Names{App: "Booking API", Vendor: "Acme Analytics"}
+
+// testCapture writes a capture directory from saved answers.
+type testCapture struct {
+	t   *testing.T
+	dir string
+	m   capture.Manifest
+}
+
+func newTestCapture(t *testing.T, format string) *testCapture {
+	dir := filepath.Join(t.TempDir(), "capture")
+	for _, d := range []string{"frames", "pages", "views"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &testCapture{t: t, dir: dir, m: capture.Manifest{Format: format, CaseID: "NW-42", Frames: []capture.Saved{},
+		Pages: []capture.Page{}, Views: []capture.Page{}}}
+}
+
+func (c *testCapture) save(kind, path string, status int, body []byte, reason string) {
+	c.t.Helper()
+	seq := len(c.m.Frames) + len(c.m.Pages) + len(c.m.Views) + 1
+	ext := ".json"
+	if kind == "pages" {
+		ext = ".html"
+	}
+	file := fmt.Sprintf("%s/%06d-x%s", kind, seq, ext)
+	if err := os.WriteFile(filepath.Join(c.dir, file), body, 0o600); err != nil {
+		c.t.Fatal(err)
+	}
+	sum := sha256.Sum256(body)
+	s := capture.Saved{Seq: seq, CapturedAt: fixtureTime, Path: path, Status: status, SHA256: hex.EncodeToString(sum[:]), File: file}
+	if kind == "frames" && status == 200 {
+		at := fixtureTime
+		s.UpdatedAt = &at
+	}
+	switch kind {
+	case "frames":
+		c.m.Frames = append(c.m.Frames, s)
+	case "pages":
+		c.m.Pages = append(c.m.Pages, capture.Page{Saved: s, Reason: reason})
+	default:
+		c.m.Views = append(c.m.Views, capture.Page{Saved: s, Reason: reason})
+	}
+}
+
+func (c *testCapture) write() string {
+	c.t.Helper()
+	b, err := json.Marshal(c.m)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(c.dir, "manifest.json"), b, 0o600); err != nil {
+		c.t.Fatal(err)
+	}
+	return c.dir
+}
+
+// fixtureViews fills the three operator views from one fixture.
+func fixtureViews(t *testing.T, fx *fixture) (live, caseLive, view []byte) {
+	t.Helper()
+	var l watchman.LiveView
+	var cl watchman.CaseLive
+	var cv watchman.CaseView
+	for _, v := range []any{&l, &cl, &cv} {
+		fx.fill(reflect.ValueOf(v).Elem(), "")
+	}
+	enc := func(v any) []byte {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	return enc(l), enc(cl), enc(cv)
+}
+
+// listFiles returns the files under dir, as slash paths.
+func listFiles(t *testing.T, dir string) []string {
+	t.Helper()
+	var out []string
+	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, path)
+		out = append(out, filepath.ToSlash(rel))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// Publish converts every 200 frame and case view of a capture, skips the
+// other answers and every page, and writes only what the converters
+// produced: the public frames, the public case views, the index and the
+// public manifest. No private marker reaches a file.
+func TestPublishWritesOnlyConvertedFiles(t *testing.T) {
+	fx := newFixture(t, "zq", 1)
+	live, caseLive, view := fixtureViews(t, fx)
+	c := newTestCapture(t, capture.Format)
+	c.save("pages", "/live", 200, []byte("<html>zqpagezq</html>"), "start")
+	c.save("frames", "/live.json", 200, live, "")
+	c.save("views", "/v1/incidents/NW-42", 200, view, "case")
+	c.save("frames", "/cases/NW-42/live.json", 200, caseLive, "")
+	c.save("frames", "/live.json", 503, []byte(`{"error":"zqerrorzq"}`), "")
+	c.save("views", "/v1/incidents/NW-42", 200, view, "end")
+	out := filepath.Join(t.TempDir(), "public")
+
+	pm, idx, err := Publish(c.write(), out, publishNames)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"case/000003.json", "index.json", "live/000001.json", "public-manifest.json", "views/000002.json", "views/000004.json"}
+	if got := listFiles(t, out); !slices.Equal(got, want) {
+		t.Fatalf("files = %q, want %q", got, want)
+	}
+	if pm.Format != PublicFormat || pm.CaseID != "NW-42" || pm.Skipped != 1 || len(pm.Files) != 5 {
+		t.Errorf("public manifest = %+v", pm)
+	}
+	for _, f := range pm.Files {
+		b, err := os.ReadFile(filepath.Join(out, f.File))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != f.SHA256 || len(b) != f.Bytes {
+			t.Errorf("%s does not match the public manifest", f.File)
+		}
+	}
+	if idx.CaseID != "NW-42" || idx.Kind != "baseline_volume_surge" || idx.App != "Booking API" || len(idx.Frames) != 2 ||
+		len(idx.Views) != 2 || idx.Views[1].Reason != "end" || len(idx.Changes) != 1 || idx.Changes[0].State != "needs_human" ||
+		!idx.StartedAt.Equal(fixtureTime) {
+		t.Errorf("index = %+v", idx)
+	}
+	for _, f := range listFiles(t, out) {
+		b, err := os.ReadFile(filepath.Join(out, f))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(b, []byte("zq")) {
+			t.Errorf("%s holds a private marker", f)
+		}
+	}
+	var pub Live
+	b, _ := os.ReadFile(filepath.Join(out, "live", "000001.json"))
+	if err := json.Unmarshal(b, &pub); err != nil || pub.Case == nil || pub.Case.CaseID != "NW-42" {
+		t.Errorf("live frame = %s, %v", b, err)
+	}
+}
+
+// One value that a converter cannot prove safe refuses the whole run. The
+// error names the file and the field, and the output directory never
+// appears.
+func TestPublishRefusesTheWholeRun(t *testing.T) {
+	fx := newFixture(t, "zq", 1)
+	live, caseLive, view := fixtureViews(t, fx)
+	var bad watchman.CaseLive
+	if err := json.Unmarshal(caseLive, &bad); err != nil {
+		t.Fatal(err)
+	}
+	bad.Page.State = "zqunknownzq"
+	badJSON, _ := json.Marshal(bad)
+	other := bytes.Replace(caseLive, []byte(`"case_id":"NW-42"`), []byte(`"case_id":"NW-43"`), 1)
+
+	for _, tt := range []struct {
+		name  string
+		build func(c *testCapture)
+		want  string
+	}{
+		{"unknown page state", func(c *testCapture) {
+			c.save("frames", "/live.json", 200, live, "")
+			c.save("frames", "/cases/NW-42/live.json", 200, badJSON, "")
+		}, "file 2 (frames/000002-x.json): page.state: not a known value"},
+		{"another case", func(c *testCapture) {
+			c.save("frames", "/live.json", 200, live, "")
+			c.save("frames", "/cases/NW-42/live.json", 200, other, "")
+		}, "file 2 (frames/000002-x.json): case_id: not the case of the capture"},
+		{"unknown path", func(c *testCapture) { c.save("frames", "/protection.json", 200, []byte(`{}`), "") },
+			"file 1 (frames/000001-x.json): a path that the replay does not know"},
+		{"not JSON", func(c *testCapture) { c.save("frames", "/live.json", 200, []byte("<html>zq</html>"), "") },
+			"file 1 (frames/000001-x.json): not a live view"},
+		{"case view of a frame path", func(c *testCapture) {
+			c.save("frames", "/live.json", 200, live, "")
+			c.save("views", "/live.json", 200, view, "end")
+		}, "file 2 (views/000002-x.json): a path that the replay does not know"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newTestCapture(t, capture.Format)
+			tt.build(c)
+			out := filepath.Join(t.TempDir(), "public")
+			_, _, err := Publish(c.write(), out, publishNames)
+			if err == nil || !strings.HasPrefix(err.Error(), tt.want) {
+				t.Fatalf("error = %v, want %q", err, tt.want)
+			}
+			if strings.Contains(err.Error(), "zq") {
+				t.Errorf("the error repeats a value: %v", err)
+			}
+			if _, err := os.Stat(out); !os.IsNotExist(err) {
+				t.Errorf("the output directory exists after a refused run")
+			}
+			if entries, _ := os.ReadDir(filepath.Dir(out)); len(entries) != 0 {
+				t.Errorf("a refused run left %d entries beside the output directory", len(entries))
+			}
+		})
+	}
+}
+
+// Publish checks the files against the manifest and the output directory
+// before it writes, and reads a capture of the first format.
+func TestPublishChecksItsInputs(t *testing.T) {
+	fx := newFixture(t, "zq", 1)
+	live, caseLive, _ := fixtureViews(t, fx)
+
+	c := newTestCapture(t, capture.FormatV1)
+	c.save("frames", "/live.json", 200, live, "")
+	c.save("frames", "/cases/NW-42/live.json", 200, caseLive, "")
+	dir := c.write()
+	out := filepath.Join(t.TempDir(), "public")
+	if err := os.MkdirAll(out, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if pm, idx, err := Publish(dir, out, publishNames); err != nil || len(pm.Files) != 3 || idx.Kind != "" || len(idx.Views) != 0 {
+		t.Errorf("a capture of the first format into an empty directory = %+v, %+v, %v", pm, idx, err)
+	}
+	if _, _, err := Publish(dir, out, publishNames); err == nil || !strings.Contains(err.Error(), "is not empty") {
+		t.Errorf("publish into a directory that is not empty = %v", err)
+	}
+	if _, _, err := Publish(dir, filepath.Join(t.TempDir(), "p"), Names{App: "Booking API", Vendor: ""}); err == nil {
+		t.Error("publish took an empty vendor name")
+	}
+
+	if err := os.WriteFile(filepath.Join(dir, c.m.Frames[1].File), append(caseLive, ' '), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Publish(dir, filepath.Join(t.TempDir(), "p"), publishNames); err == nil ||
+		!strings.Contains(err.Error(), "does not match its hash") {
+		t.Errorf("publish of a changed file = %v", err)
+	}
+
+	empty := newTestCapture(t, capture.Format)
+	empty.m.CaseID = ""
+	if _, _, err := Publish(empty.write(), filepath.Join(t.TempDir(), "p"), publishNames); err == nil ||
+		!strings.Contains(err.Error(), "follows no case") {
+		t.Errorf("publish of a capture without a case = %v", err)
+	}
+}
