@@ -74,7 +74,7 @@ func TestExampleConfigsLoad(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sync.DatasetScope != "analytics.records" || sync.Token != integrationToken || sync.Evidence.Token != "scheduler-token" ||
+	if sync.TargetURL != "http://nightwatch-demo.flycast" || sync.DatasetScope != "analytics.records" || sync.Token != integrationToken || sync.Evidence.Token != "scheduler-token" ||
 		!sync.SchedulerKey.Equal(testSchedulerKey()) || sync.BookingTokenEnv != envDemoBookingToken || sync.BookingToken != otherToken {
 		t.Errorf("sync config = %+v", sync)
 	}
@@ -368,5 +368,23 @@ func TestAppConfigWithoutWatchman(t *testing.T) {
 	}
 	if cfg.Watchman != nil {
 		t.Errorf("watchman = %+v, want none", cfg.Watchman)
+	}
+}
+
+// The traffic generators reach the demo app at its Flycast address, which
+// serves plain HTTP on the private network.
+func TestCheckBaseURLAcceptsTheFlycastAddress(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		"http://nightwatch-demo.flycast":      true,
+		"http://nw-demo.flycast/":             true,
+		"https://nightwatch-demo.fly.dev":     true,
+		"nightwatch-demo.flycast":             false,
+		"ftp://nightwatch-demo.flycast":       false,
+		"http://nightwatch-demo.flycast?x=1":  false,
+		"http://nightwatch-demo.flycast#page": false,
+	} {
+		if err := checkBaseURL(raw); (err == nil) != ok {
+			t.Errorf("checkBaseURL(%q) = %v, want ok %v", raw, err, ok)
+		}
 	}
 }

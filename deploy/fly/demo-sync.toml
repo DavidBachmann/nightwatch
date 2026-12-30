@@ -1,11 +1,12 @@
-# The approved sync job of the demo. It calls the public demo API every
-# minute and posts a signed scheduler receipt for its own requests.
+# The approved sync job of the demo. It calls the demo API at its Flycast
+# address every minute and posts a signed scheduler receipt for its own
+# requests.
 #
-# It is its own app, so the scheduler's private key never sits on the
-# public demo app's Machines. Run exactly one Machine: deploy with
-# --ha=false and never scale it, because a second Machine would sign a
-# second receipt with the same sync-<minute> job ID. It serves no HTTP, so
-# it has no health check.
+# It is its own app, so the scheduler's private key never sits on the demo
+# app's Machines, which serve the traffic that Nightwatch watches. Run
+# exactly one Machine: deploy with --ha=false and never scale it, because a
+# second Machine would sign a second receipt with the same sync-<minute> job
+# ID. It serves no HTTP, so it has no health check.
 
 app = "nightwatch-demo-sync"
 primary_region = "iad"

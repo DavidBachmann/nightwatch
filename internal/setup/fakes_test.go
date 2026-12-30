@@ -17,6 +17,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/doctor"
 )
 
 // events is the shared log of every change that the fakes see, in order,
@@ -50,6 +52,8 @@ type fakeFly struct {
 	volumes  map[string][]string
 	secrets  map[string]map[string]string
 	machines map[string]int
+	// ips maps an app to its IP addresses.
+	ips map[string][]doctor.IPAddress
 	// args records the arguments of every call, to prove that no secret
 	// reaches argv.
 	args      []string
@@ -72,7 +76,7 @@ func newFakeFly(ev *events) *fakeFly {
 		ev: ev, version: "0.5.42", loggedIn: true, orgs: []string{"personal"},
 		apps: map[string]bool{}, taken: map[string]bool{}, volumes: map[string][]string{},
 		secrets: map[string]map[string]string{}, machines: map[string]int{},
-		find: map[string]string{},
+		ips: map[string][]doctor.IPAddress{}, find: map[string]string{},
 		doctor: map[string]string{"watchman": pass("watchman"), "investigator": pass("investigator"), "notifier": pass("notifier"),
 			"responder": pass("responder")},
 		proxyBase: "http://watchman.test",
@@ -197,8 +201,18 @@ func (f *fakeFly) BuildImage(_ context.Context, r BuildRequest) (string, error) 
 
 func (f *fakeFly) Deploy(_ context.Context, r DeployRequest) error {
 	f.record("deploy", r.App, r.Image, r.Config)
+	toml, err := os.ReadFile(r.Config)
+	if err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// CLI.Deploy passes --flycast. With it, fly gives an app a Flycast
+	// address on its first deploy, when the app has a Fly service and no
+	// address yet.
+	if f.machines[r.App] == 0 && len(f.ips[r.App]) == 0 && bytes.Contains(toml, []byte("[http_service]")) {
+		f.ips[r.App] = []doctor.IPAddress{{Address: "fdaa:0:1a2b:0:1::7", Type: "private_v6"}}
+	}
 	f.machines[r.App] = 1
 	f.ev.add("fly deploy --app %s --image %s --config %s", r.App, r.Image, filepath.Base(r.Config))
 	return nil
@@ -209,6 +223,16 @@ func (f *fakeFly) AppMachines(_ context.Context, app string) (int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.machines[app], nil
+}
+
+func (f *fakeFly) IPs(_ context.Context, app string) ([]doctor.IPAddress, error) {
+	f.record("ips list", app)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.apps[app] {
+		return nil, fmt.Errorf("app %s not found", app)
+	}
+	return slices.Clone(f.ips[app]), nil
 }
 
 func (f *fakeFly) SpriteExec(_ context.Context, org, sprite string, argv ...string) ([]byte, error) {

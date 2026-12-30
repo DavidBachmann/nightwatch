@@ -41,6 +41,10 @@ func (r *run) runDoctor(ctx context.Context) error {
 		sprites = append(sprites, "-responder-sprite", r.n.responder)
 	}
 
+	demoApp := ""
+	if r.demo {
+		demoApp = r.n.app("demo")
+	}
 	r.say("\n-- org")
 	report := doctor.Run(ctx, doctor.Options{
 		Role:               doctor.RoleOrg,
@@ -50,8 +54,10 @@ func (r *run) runDoctor(ctx context.Context) error {
 		EvidenceAddr:       evidenceAddr,
 		ResponderSprite:    responderSprite,
 		AdminAddr:          adminAddr,
+		DemoApp:            demoApp,
 	}, doctor.Deps{
 		HTTP: r.deps.HTTP,
+		IPs:  r.deps.Fly,
 		// The org checks read the Sprites token from here, and setup may
 		// have it from a hidden prompt instead of the environment.
 		Getenv: func(k string) string {

@@ -116,7 +116,7 @@ go install ./cmd/nightwatch
 nightwatch setup
 ```
 
-Setup shows a plan and its monthly cost before creating resources, runs `nightwatch doctor` and asks before sending a test email. We aim for less than $3 a month to watch one small application. Today's layout costs about $4.86 before model calls, and the [roadmap](ROADMAP.md) says how we close the gap. To try Nightwatch on a public demo API with synthetic data, run `nightwatch setup -demo`. The demo adds two always-on Machines. Without the demo, setup deploys no job scheduler; with it, `-job-receipts=false` leaves the scheduler out.
+Setup shows a plan and its monthly cost before creating resources, runs `nightwatch doctor` and asks before sending a test email. We aim for less than $3 a month to watch one small application. Today's layout costs about $4.86 before model calls, and the [roadmap](ROADMAP.md) says how we close the gap. To try Nightwatch on a private demo API with synthetic data, run `nightwatch setup -demo`. The demo adds two always-on Machines. Without the demo, setup deploys no job scheduler; with it, `-job-receipts=false` leaves the scheduler out.
 
 **Data and permissions.** Watchman and the evidence service run in your Fly organization. The read-only log token covers the organization, even though Watchman subscribes only to the paired app. The model sees counts, coverage flags and opaque references. The delivery provider handles alerts and emailed case files. [Sprites connectors](docs/connectors.md) keep provider keys out of the Sprites.
 

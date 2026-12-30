@@ -6,6 +6,7 @@ import (
 	"runtime"
 
 	"github.com/DavidBachmann/nightwatch/internal/doctor"
+	"github.com/DavidBachmann/nightwatch/internal/setup"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -31,6 +32,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) error {
 	afterSleep := fs.Bool("after-sleep", false, "watchman role: the Sprites had no traffic for 45 seconds, so the wake checks meet cold Sprites")
 	responderSprite := fs.String("responder-sprite", "", "watchman and org roles: the responder Sprite's name, when containment is on")
 	adminAddr := fs.String("admin-addr", "", "investigator role: the admin host:port that must refuse an unsigned action; notifier role: the admin host:port that must not answer; org role: the host that the responder's egress policy allows")
+	demoApp := fs.String("demo-app", "", "org role: the demo's Fly app, which must have a Flycast address and no public IP address; empty skips the check")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -46,6 +48,10 @@ func runDoctor(args []string, stdout, stderr io.Writer) error {
 
 	ctx, stop := signalContext()
 	defer stop()
+	deps := doctor.SystemDeps()
+	// Only the org role lists IP addresses, on the operator's computer,
+	// where fly is installed.
+	deps.IPs = &setup.CLI{Path: "fly"}
 	report := doctor.Run(ctx, doctor.Options{
 		Role:               r,
 		ConfigPath:         *configPath,
@@ -55,7 +61,8 @@ func runDoctor(args []string, stdout, stderr io.Writer) error {
 		AfterSleep:         *afterSleep,
 		ResponderSprite:    *responderSprite,
 		AdminAddr:          *adminAddr,
-	}, doctor.SystemDeps())
+		DemoApp:            *demoApp,
+	}, deps)
 
 	write := report.WriteText
 	if *asJSON {

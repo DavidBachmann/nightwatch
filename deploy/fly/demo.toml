@@ -1,13 +1,20 @@
-# The demo analytics API, public at https://nightwatch-demo.fly.dev. It sends
-# response receipts to the evidence service, and access events to Watchman
-# when its config names Watchman, over the private network. Run exactly one
-# Machine: deploy with --ha=false. The admin port keeps its revocations in
-# memory, so a second Machine would still accept a key that the first one
-# revoked.
+# The demo analytics API. It has no public IP address: the traffic
+# generators reach it over the Fly private network at
+# http://nightwatch-demo.flycast, a Flycast address that routes through the
+# Fly proxy. A public address would let anyone send it requests that
+# Nightwatch treats as evidence. Deploy with --no-public-ips --flycast, and
+# check with fly ips list that the app has only a private_v6 address.
+#
+# It sends response receipts to the evidence service, and access events to
+# Watchman when its config names Watchman, over the private network. Run
+# exactly one Machine: deploy with --ha=false. The admin port keeps its
+# revocations in memory, so a second Machine would still accept a key that
+# the first one revoked.
 #
 # With containment on, the admin port listens on 8081. No service below
-# names that port, so it has no public address; only the Fly private
-# network reaches it, and it acts only on an action that Watchman signed.
+# names that port, so the Fly proxy never routes to it; only a direct
+# connection over the private network, to nightwatch-demo.internal:8081,
+# reaches it, and it acts only on an action that Watchman signed.
 
 app = "nightwatch-demo"
 primary_region = "iad"
@@ -18,9 +25,12 @@ kill_timeout = 20
 [processes]
   app = "/usr/local/bin/nightwatch demo-app -config /etc/nightwatch/demo-app.json"
 
+# The Fly proxy serves this service at the Flycast address. Flycast has no
+# TLS certificate and carries plain HTTP only, so a redirect to HTTPS would
+# break every request.
 [http_service]
   internal_port = 8080
-  force_https = true
+  force_https = false
   # The Machine must stay up during a demo, or the first crawl minute would
   # wait for a cold start.
   auto_stop_machines = "off"

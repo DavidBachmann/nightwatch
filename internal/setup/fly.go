@@ -8,11 +8,14 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/netip"
 	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/doctor"
 )
 
 // Fly runs the fly CLI. Every method that lists something tolerates the
@@ -42,6 +45,9 @@ type Fly interface {
 	Deploy(ctx context.Context, req DeployRequest) error
 	// AppMachines counts the app's Machines in the process group app.
 	AppMachines(ctx context.Context, app string) (int, error)
+	// IPs lists the app's IP addresses with the type that fly ips list
+	// prints, such as shared_v4 or private_v6.
+	IPs(ctx context.Context, app string) ([]doctor.IPAddress, error)
 	// SpriteExec runs argv inside a Sprite and returns its standard output,
 	// also when the command fails.
 	SpriteExec(ctx context.Context, org, sprite string, argv ...string) ([]byte, error)
@@ -264,9 +270,14 @@ func (c *CLI) BuildImage(ctx context.Context, r BuildRequest) (string, error) {
 	return "registry.fly.io/" + r.App + ":" + r.Label, nil
 }
 
+// Deploy never gives an app a public IP address. fly allocates addresses
+// only on the first deploy of an app with a Fly service, and only the demo
+// app has one. With both flags, fly gives that app one Flycast address,
+// which the traffic generators use; --no-public-ips alone would give it
+// none.
 func (c *CLI) Deploy(ctx context.Context, r DeployRequest) error {
 	_, err := c.run(ctx, runOpts{stream: true}, "deploy", r.Repo, "--app", r.App, "--config", r.Config,
-		"--image", r.Image, "--ha=false", "--yes")
+		"--image", r.Image, "--ha=false", "--no-public-ips", "--flycast", "--yes")
 	return err
 }
 
@@ -276,6 +287,14 @@ func (c *CLI) AppMachines(ctx context.Context, app string) (int, error) {
 		return 0, err
 	}
 	return countAppMachines(out)
+}
+
+func (c *CLI) IPs(ctx context.Context, app string) ([]doctor.IPAddress, error) {
+	out, err := c.run(ctx, runOpts{}, "ips", "list", "--app", app, "--json")
+	if err != nil {
+		return nil, err
+	}
+	return parseIPs(out)
 }
 
 func (c *CLI) SpriteExec(ctx context.Context, org, sprite string, argv ...string) ([]byte, error) {
@@ -428,6 +447,26 @@ func countAppMachines(out []byte) (int, error) {
 		}
 	}
 	return n, nil
+}
+
+// parseIPs reads fly ips list --json, which renders fly-go's IPAddress
+// struct without JSON tags, so its keys are Address and Type. It refuses an
+// address that is not an IP, because the doctor prints each one inside a
+// command for the operator to run.
+func parseIPs(out []byte) ([]doctor.IPAddress, error) {
+	list, err := jsonList(out, "fly ips list")
+	if err != nil {
+		return nil, err
+	}
+	var ips []doctor.IPAddress
+	for _, e := range list {
+		ip := doctor.IPAddress{Address: field(e, "Address", "address"), Type: field(e, "Type", "type")}
+		if _, err := netip.ParseAddr(ip.Address); err != nil {
+			return nil, fmt.Errorf("fly ips list printed %q, which is not an IP address", printable(ip.Address, false))
+		}
+		ips = append(ips, ip)
+	}
+	return ips, nil
 }
 
 func parseOrgToken(out []byte) (string, error) {

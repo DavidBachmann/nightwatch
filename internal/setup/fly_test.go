@@ -8,6 +8,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/DavidBachmann/nightwatch/internal/doctor"
 )
 
 func TestFlyJSONParsing(t *testing.T) {
@@ -51,6 +53,28 @@ func TestFlyJSONParsing(t *testing.T) {
 	}
 	if n, err := countAppMachines([]byte("null")); err != nil || n != 0 {
 		t.Errorf("countAppMachines(null) = %d, %v", n, err)
+	}
+
+	// fly ips list --json renders fly-go's IPAddress struct, which has no
+	// JSON tags.
+	ips, err := parseIPs([]byte(`[
+		{"ID": "", "Address": "66.241.124.10", "Type": "shared_v4", "Region": "global", "CreatedAt": "2026-12-20T10:00:00Z", "ServiceName": "", "Network": null},
+		{"ID": "", "Address": "fdaa:0:1a2b:0:1::7", "Type": "private_v6", "Region": "global", "Network": {"Name": "", "Organization": {"Slug": "personal"}}},
+		{"address": "2a09:8280:1::6:9f2", "type": "v6"}
+	]`))
+	wantIPs := []doctor.IPAddress{{Address: "66.241.124.10", Type: "shared_v4"}, {Address: "fdaa:0:1a2b:0:1::7", Type: "private_v6"}, {Address: "2a09:8280:1::6:9f2", Type: "v6"}}
+	if err != nil || !slices.Equal(ips, wantIPs) {
+		t.Errorf("parseIPs = %v, %v", ips, err)
+	}
+	for _, out := range []string{"null", "[]", ""} {
+		if ips, err := parseIPs([]byte(out)); err != nil || len(ips) != 0 {
+			t.Errorf("parseIPs(%q) = %v, %v", out, ips, err)
+		}
+	}
+	for _, out := range []string{`[{"Type": "v6"}]`, `[{"Address": "1.2.3.4; rm -rf ~", "Type": "v4"}]`, "Error: app not found"} {
+		if _, err := parseIPs([]byte(out)); err == nil {
+			t.Errorf("parseIPs(%q) has no error", out)
+		}
 	}
 
 	tok, err := parseOrgToken([]byte("Your token:\nFlyV1 fm2_abc,def\n\nKeep it safe.\n"))
@@ -142,6 +166,7 @@ func TestCLIArgs(t *testing.T) {
 	cli.BuildImage(ctx, BuildRequest{Repo: "/r", App: "acme-watchman", Config: "/r/deploy/fly/watchman.toml", Dockerfile: "/r/Dockerfile", Label: "nightwatch-1", Version: "v1"})
 	cli.Deploy(ctx, DeployRequest{Repo: "/r", App: "acme-evidence", Config: "/r/deploy/fly/evidence.toml", Image: "registry.fly.io/acme-watchman:nightwatch-1"})
 	cli.SSH(ctx, "acme-watchman", "/usr/local/bin/nightwatch doctor -role watchman")
+	cli.IPs(ctx, "acme-demo")
 	got, _ := os.ReadFile(filepath.Join(dir, "argv"))
 	want := []string{
 		"sprites exec --sprite acme-notifier --org personal --no-stdin -- sprite-env connectors find resend",
@@ -149,8 +174,9 @@ func TestCLIArgs(t *testing.T) {
 		"sprites services register --sprite acme-notifier --org personal http --port 8080 --restart always --description Nightwatch notifier -- /home/sprite/nightwatch/current/nightwatch notifier",
 		"sprites services restart --sprite acme-notifier --org personal --yes http",
 		"deploy /r --app acme-watchman --config /r/deploy/fly/watchman.toml --dockerfile /r/Dockerfile --remote-only --build-only --push --image-label nightwatch-1 --build-arg VERSION=v1 --yes",
-		"deploy /r --app acme-evidence --config /r/deploy/fly/evidence.toml --image registry.fly.io/acme-watchman:nightwatch-1 --ha=false --yes",
+		"deploy /r --app acme-evidence --config /r/deploy/fly/evidence.toml --image registry.fly.io/acme-watchman:nightwatch-1 --ha=false --no-public-ips --flycast --yes",
 		"ssh console --app acme-watchman --command /usr/local/bin/nightwatch doctor -role watchman",
+		"ips list --app acme-demo --json",
 	}
 	if lines := strings.Split(strings.TrimSpace(string(got)), "\n"); !slices.Equal(lines, want) {
 		t.Errorf("argv:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))

@@ -24,7 +24,8 @@
 //     Nightwatch Sprite is one that Sprite's role uses, and it admits that
 //     Sprite alone. Connectors that admit no Nightwatch Sprite stay out of
 //     the report. Each Nightwatch Sprite has the egress policy that
-//     nightwatch setup writes.
+//     nightwatch setup writes. With the demo, the demo app has a Flycast
+//     address and no public IP address.
 //
 // With containment, the investigator and the responder share one network
 // path, so the investigator role also checks that the admin port refuses

@@ -1,6 +1,6 @@
 # Deploying Nightwatch
 
-One command takes a Fly.io organization to a working Nightwatch: the Fly apps, the two Sprites, the connectors, a doctor report and a test email in your inbox. With the demo, you also get a public analytics API, an attack from three regions, and a case page that explains it.
+One command takes a Fly.io organization to a working Nightwatch: the Fly apps, the two Sprites, the connectors, a doctor report and a test email in your inbox. With the demo, you also get a private analytics API with synthetic data, an attack from three regions, and a case page that explains it.
 
 ```sh
 go install ./cmd/nightwatch
@@ -19,14 +19,16 @@ One checkout holds one deployment. Setup refuses a prefix other than the one it 
 | --- | --- | --- |
 | Watchman | Fly app `nightwatch-watchman`, one Machine in iad, volume at `/data` | The evidence service over the private network; both Sprites through their URLs |
 | Evidence service | Fly app `nightwatch-evidence`, one Machine in iad, volume at `/data` | Nothing |
-| Demo API | Fly app `nightwatch-demo`, public at `https://nightwatch-demo.fly.dev` | Watchman and the evidence service |
+| Demo API | Fly app `nightwatch-demo`, private at `http://nightwatch-demo.flycast` | Watchman and the evidence service |
 | Approved sync job | Fly app `nightwatch-demo-sync`, one Machine | The demo API and the evidence service |
 | Crawl shards | Fly app `nightwatch-demo-crawl`, short-lived Machines only | The demo API |
 | Investigator | Sprite `nightwatch-investigator`, label `nightwatch-investigator` | The OpenRouter connector and the evidence service |
 | Notifier | Sprite `nightwatch-notifier`, label `nightwatch-notifier` | The Resend connector |
 | Responder, only with containment | Sprite `nightwatch-responder`, labels `nightwatch-responder` and `nightwatch-network` | The demo API's admin port, `nightwatch-demo.internal:8081` |
 
-Watchman and the evidence service have no public address. Each Sprite's egress policy denies every public domain and allows the connector gateway; see [the connectors guide](connectors.md#egress-policy). Every name starts with the app prefix, `nightwatch` by default. With the prefix `acme`, the apps are `acme-watchman` and so on, the evidence service is `acme-evidence.internal`, and the Sprites are `acme-investigator` and `acme-notifier`. The three demo apps exist only with the demo.
+Watchman, the evidence service and the demo API have no public address. Each Sprite's egress policy denies every public domain and allows the connector gateway; see [the connectors guide](connectors.md#egress-policy). Every name starts with the app prefix, `nightwatch` by default. With the prefix `acme`, the apps are `acme-watchman` and so on, the evidence service is `acme-evidence.internal`, and the Sprites are `acme-investigator` and `acme-notifier`. The three demo apps exist only with the demo.
+
+The demo API has only a Flycast address: a private address that routes through the Fly proxy, so the sync job and the crawl shards reach it over the private network. A public address would let anyone send it requests that Nightwatch treats as evidence, and enough failed sign-ins would open a real case and page you. To check it, run `fly ips list -a nightwatch-demo`. It must list one `private_v6` address and nothing else. The doctor checks the same.
 
 ## Before you start
 
@@ -77,9 +79,9 @@ These flags have no question:
 7. **Watchman's Sprites token.** It mints a token with only the `proxy` action (and `start` if you pass it), only on the Nightwatch Sprites, and only for service port 8080. It stores the token as the Watchman secret `NIGHTWATCH_SPRITES_TOKEN`. When you turn containment on later, the token does not cover the responder yet, so setup mints a new one and asks you to revoke the old one.
 8. **Fly private network connection.** See the next section.
 9. **Configs.** It renders `deploy/generated/*.json` from the examples, with your values in place. They hold no secrets, and setup makes sure that everyone may read them.
-10. **Evidence service.** It builds the image once and deploys it to the evidence app with `fly deploy --app <prefix>-evidence --ha=false`. The evidence service goes first because it refuses fields that it does not know. An older evidence service would refuse what a new investigator or Watchman sends.
+10. **Evidence service.** It builds the image once and deploys it to the evidence app with `fly deploy --app <prefix>-evidence --ha=false --no-public-ips --flycast`. The evidence service goes first because it refuses fields that it does not know. An older evidence service would refuse what a new investigator or Watchman sends.
 11. **Sprite services.** It copies the Linux binary and the role's config into a new release directory on each Sprite, switches one symlink to it, and registers the Sprite's `http` service on port 8080. It keeps the three newest releases. The Sprites update before Watchman, because a new Watchman can expect fields from the notifier.
-12. **Other deploys.** It deploys the same image to Watchman and the demo apps. Each app must run exactly one Machine.
+12. **Other deploys.** It deploys the same image to Watchman and the demo apps. Each app must run exactly one Machine. No deploy allocates a public address. The demo API is the only app with a Fly service, so its first deploy gives it a Flycast address instead.
 13. **Connectors.** See below.
 14. **Doctor.** See below.
 15. **Test email.** It prints the exact sender and recipient and asks before it sends. Watchman queues one test page through its normal outbox, and setup waits for Resend's delivery receipt. The test page has a fixed text, opens no case and wakes no investigator.
@@ -126,7 +128,7 @@ The dashboard sets access as a name prefix, so setup offers to switch that prefi
 
 Setup runs the doctor in this order:
 
-1. On your computer: each connector that admits a Nightwatch Sprite names exactly that Sprite's label, no connector allows every Sprite, and each Sprite has exactly the egress policy that setup writes.
+1. On your computer: each connector that admits a Nightwatch Sprite names exactly that Sprite's label, no connector allows every Sprite, and each Sprite has exactly the egress policy that setup writes. With the demo, the demo API has a Flycast address and no public address.
 2. A 45-second wait with no Sprite traffic, so both Sprites go to sleep.
 3. On Watchman: the Sprites token wakes each cold Sprite through its URL but cannot run commands, each Sprite refuses a request signed for the other one, and the evidence service accepts Watchman's token.
 4. In the investigator Sprite: the model connector is connected, the model list answers, the evidence service answers over the private network, a public name and a public address are out of reach, and the model connector still answers through the gateway.
@@ -134,7 +136,7 @@ Setup runs the doctor in this order:
 
 With containment, the checks grow, in this order of importance: the investigator still reaches the evidence service; the admin port refuses the investigator's unsigned action with 401 (`admin port refuses this Sprite`); in the responder Sprite, the evidence service refuses a tool call without a case grant (`evidence refuses this Sprite`), the admin port answers and refuses an unsigned action (`admin route to <app>`), no connector but the Fly private network admits it, and a public host is out of reach; the notifier reaches neither port (`no admin route`). The org role expects the connection's label `nightwatch-network` with two Sprites and the responder's egress policy, and the watchman role checks that its token wakes the responder.
 
-`NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT=1` skips the wait; the wake checks then warn that they did not test a cold wake. To run the doctor again later, run `scripts/doctor.sh` in the same checkout. It reads the prefix, the Sprite names and the organization from `deploy/generated/setup-state.json`. `NIGHTWATCH_APP_PREFIX`, `NIGHTWATCH_INVESTIGATOR_SPRITE`, `NIGHTWATCH_NOTIFIER_SPRITE` and `NIGHTWATCH_FLY_ORG` override them.
+`NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT=1` skips the wait; the wake checks then warn that they did not test a cold wake. To run the doctor again later, run `scripts/doctor.sh` in the same checkout. It reads the prefix, the Sprite names, the organization and whether setup deployed the demo from `deploy/generated/setup-state.json`. `NIGHTWATCH_APP_PREFIX`, `NIGHTWATCH_INVESTIGATOR_SPRITE`, `NIGHTWATCH_NOTIFIER_SPRITE` and `NIGHTWATCH_FLY_ORG` override them.
 
 These results need a follow-up:
 
@@ -143,6 +145,8 @@ These results need a follow-up:
 - `notifier wakes` or `investigator wakes` FAIL with another status: the token may not wake a cold Sprite with the `proxy` action alone. Run `nightwatch setup -rotate-sprites-token -sprites-token-actions proxy,start`, then revoke the old token in the Sprites dashboard.
 - `no public egress` WARN: the lookup of `example.com` or the request to `https://1.1.1.1/` got no definite answer, which proves nothing. Run the doctor again. The org role's `egress policy of <sprite>` check reads the stored policy and settles it.
 - `no public egress` FAIL, or `egress policy of <sprite>` FAIL with no rules: the Sprite has no egress policy. Run `nightwatch setup`, which sets it.
+- `demo app flycast address` FAIL: the demo API has no Flycast address, so the sync job and the crawl shards cannot reach it. Run `fly ips allocate-v6 --private -a <prefix>-demo`. A redeploy does not add one, because fly allocates addresses only on an app's first deploy.
+- `demo app public addresses` FAIL: the demo API still has the public addresses that an older setup gave it on its first deploy. Release each one with the `fly ips release` command that the check prints, then run `fly ips list -a <prefix>-demo` again. Setup and the doctor never release an address for you.
 
 ### Values that setup supplies
 
@@ -161,7 +165,7 @@ Each config starts from your `deploy/<role>.json`, or else from the example. Git
 | `http://localhost:18081/cases` | Watchman `notifier.case_link_base`, notifier `case_link_base` |
 | `http://<prefix>-evidence.internal:8080` | Investigator `evidence_base_url`; `evidence.url` of Watchman, the demo API and the sync job |
 | `http://<prefix>-watchman.internal:8080` | Demo API `watchman.url` |
-| `https://<prefix>-demo.fly.dev` | Sync job `target_url` |
+| `http://<prefix>-demo.flycast` | Sync job `target_url` |
 | `["fly-iad"]` | Watchman `baselines[].expected_regions`, only in a baseline that has none |
 | `/data/nightwatch.db`, `/data/evidence.db` | `database_path` of Watchman and the evidence service |
 | `/etc/nightwatch/fixtures/evidence` | Evidence `fixtures_dir`, only with the demo. Without the demo, setup removes the key. |

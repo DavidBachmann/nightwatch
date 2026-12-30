@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Run nightwatch doctor for every role. The order matters:
-#   1. org, on this computer: the connector access policies and the
-#      Sprites' egress policies.
+#   1. org, on this computer: the connector access policies, the Sprites'
+#      egress policies and, when setup deployed the demo, the demo app's IP
+#      addresses: a Flycast address and no public one.
 #   2. A 45-second wait with no Sprite traffic, so both Sprites sleep.
 #   3. watchman, on the Watchman Machine: its first request to each Sprite
 #      must wake a cold Sprite, or the wake check proves nothing.
@@ -46,6 +47,10 @@ responder_sprite=""
 if [[ -f $state ]] && grep -q '"containment": true' "$state"; then
 	responder_sprite=${NIGHTWATCH_RESPONDER_SPRITE:-$(saved responder_sprite)}
 	responder_sprite=${responder_sprite:-$prefix-responder}
+fi
+demo_args=()
+if [[ -f $state ]] && grep -q '"demo": true' "$state"; then
+	demo_args=(-demo-app "$prefix-demo")
 fi
 admin_addr="$prefix-demo.internal:8081"
 notifier_config=${NIGHTWATCH_NOTIFIER_CONFIG:-$repo/deploy/generated/notifier.json}
@@ -95,7 +100,7 @@ fi
 # Word splitting of $sprites is wanted: it holds flags and their values.
 # shellcheck disable=SC2086
 check org "$tmp/nightwatch" doctor -role org -config "$notifier_config" $sprites -evidence-addr "$prefix-evidence.internal:8080" \
-	${admin_args[@]+"${admin_args[@]}"}
+	${admin_args[@]+"${admin_args[@]}"} ${demo_args[@]+"${demo_args[@]}"}
 
 after_sleep=""
 if [[ ${NIGHTWATCH_DOCTOR_SKIP_COLD_WAIT:-} == 1 ]]; then

@@ -70,3 +70,32 @@ func TestDoctorExitAndJSON(t *testing.T) {
 		t.Error("the doctor created the config file")
 	}
 }
+
+// The org role lists the demo app's addresses with the fly on PATH. A stub
+// stands in for fly, and PATH holds nothing else, so the real fly never runs.
+func TestDoctorOrgChecksTheDemoAppAddresses(t *testing.T) {
+	dir := t.TempDir()
+	stub := "#!/bin/sh\n" +
+		`[ "$*" = "ips list --app acme-demo --json" ] || exit 2` + "\n" +
+		`echo '[{"Address": "fdaa:0:1a2b:0:1::7", "Type": "private_v6"}, {"Address": "66.241.124.10", "Type": "shared_v4"}]'` + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "fly"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("SPRITES_TOKEN", "")
+	var out, errOut bytes.Buffer
+	notifierConfig := filepath.Join("..", "..", "deploy", "notifier.example.json")
+	err := run([]string{"doctor", "-role", "org", "-config", notifierConfig, "-demo-app", "acme-demo"}, &out, &errOut)
+	if err == nil || err.Error() != "doctor: 2 of 3 checks failed" {
+		t.Errorf("err = %v, want the token and the public address to fail", err)
+	}
+	for _, want := range []string{
+		"PASS  demo app flycast address: the traffic generators reach acme-demo at http://acme-demo.flycast (fdaa:0:1a2b:0:1::7)\n",
+		"FAIL  demo app public addresses: acme-demo has the public IP addresses 66.241.124.10 (shared_v4)",
+		"next: check them with fly ips list -a acme-demo, then release each one: fly ips release 66.241.124.10 -a acme-demo\n",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("report lacks %q:\n%s", want, out.String())
+		}
+	}
+}

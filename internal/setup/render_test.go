@@ -188,7 +188,8 @@ func TestRenderKeepsAnOperatorsBookingCredential(t *testing.T) {
 }
 
 // An operator's copy of the sync config without booking_token_env gets it,
-// with job receipts on and off, so the sync job books.
+// with job receipts on and off, so the sync job books. Its old public
+// target_url becomes the demo app's Flycast address.
 func TestRenderAddsTheBookingTokenToASyncCopy(t *testing.T) {
 	for _, receipts := range []bool{true, false} {
 		repo := testRepo(t)
@@ -197,7 +198,7 @@ func TestRenderAddsTheBookingTokenToASyncCopy(t *testing.T) {
 		v := containmentValues(false)
 		v.jobReceipts = receipts
 		got, rendered := renderRole(t, repo, v, "demo-sync")
-		if got["booking_token_env"] != "NIGHTWATCH_DEMO_BOOKING_TOKEN" || got["target_url"] != "https://acme-demo.fly.dev" {
+		if got["booking_token_env"] != "NIGHTWATCH_DEMO_BOOKING_TOKEN" || got["target_url"] != "http://acme-demo.flycast" {
 			t.Errorf("job receipts %v: rendered demo-sync.json = %s", receipts, rendered)
 		}
 	}

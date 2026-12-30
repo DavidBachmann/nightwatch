@@ -224,7 +224,13 @@ func (n names) evidenceURL() string {
 func (n names) watchmanURL() string {
 	return fmt.Sprintf("http://%s.internal:%d", n.watchman(), servicePort)
 }
-func (n names) demoURL() string  { return "https://" + n.app("demo") + ".fly.dev" }
+
+// demoURL is the demo app's Flycast address. The app has no public address,
+// so only the traffic generators on the private network reach it. Unlike a
+// direct .internal connection, Flycast keeps the Fly proxy in the path: it
+// adds its request headers, applies the concurrency limits and starts a
+// stopped Machine.
+func (n names) demoURL() string  { return "http://" + n.app("demo") + ".flycast" }
 func (n names) demoHost() string { return n.app("demo") + ".internal" }
 func (n names) adminURL() string {
 	return fmt.Sprintf("http://%s:%d", n.demoHost(), adminPort)

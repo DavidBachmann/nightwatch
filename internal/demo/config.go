@@ -98,7 +98,8 @@ type Endpoint struct {
 // backfill-receipt command reads it too, because it signs with the same
 // scheduler key.
 type SyncConfig struct {
-	// TargetURL is the public base URL of the analytics API.
+	// TargetURL is the base URL of the analytics API. In a deploy, it is the
+	// demo app's Flycast address, because the app has no public address.
 	TargetURL     string `json:"target_url"`
 	TokenEnv      string `json:"token_env"`
 	CredentialRef string `json:"credential_ref"`
@@ -343,7 +344,7 @@ func (c AppConfig) validate() error {
 		case a.ListenAddr == "":
 			p.add("admin.listen_addr is required")
 		case portOf(a.ListenAddr) == portOf(c.ListenAddr):
-			p.add("admin.listen_addr must use another port than listen_addr, which is public")
+			p.add("admin.listen_addr must use another port than listen_addr, which the Fly proxy serves")
 		}
 		if !actionsig.ValidApp(a.App) {
 			p.add("admin.app must be the app's Fly name: lower-case letters, digits and dashes")

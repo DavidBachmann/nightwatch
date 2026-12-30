@@ -43,6 +43,8 @@ type orgRun struct {
 	vars     map[string]string
 	patch    map[string]any
 	options  Options
+	// ips lists the demo app's addresses when options names a demo app.
+	ips IPLister
 }
 
 func (o orgRun) run(t *testing.T) (Report, *fakeHTTP) {
@@ -86,7 +88,9 @@ func (o orgRun) run(t *testing.T) (Report, *fakeHTTP) {
 	}
 	opts.Role = RoleOrg
 	opts.ConfigPath = exampleConfig(t, "notifier", o.patch)
-	return Run(context.Background(), opts, testDeps(nil, h, fakeDialer{}, vars)), h
+	deps := testDeps(nil, h, fakeDialer{}, vars)
+	deps.IPs = o.ips
+	return Run(context.Background(), opts, deps), h
 }
 
 // replace swaps the connector with the same ID, or adds c.

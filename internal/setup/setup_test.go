@@ -129,6 +129,8 @@ func TestFullRunThenNoOp(t *testing.T) {
 		"Then open http://localhost:18081/cases.",
 		filepath.Join(h.config, "nightwatch", "nightwatch.operator-token"),
 		"NIGHTWATCH_APP_PREFIX=nightwatch scripts/demo-attack.sh",
+		"PASS  demo app flycast address: the traffic generators reach nightwatch-demo at http://nightwatch-demo.flycast",
+		"PASS  demo app public addresses: nightwatch-demo has no public IP address",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q", want)
@@ -251,7 +253,7 @@ func checkRendered(t *testing.T, h *harness) {
 	if read("demo-app")["watchman"].(map[string]any)["url"] != "http://nightwatch-watchman.internal:8080" {
 		t.Error("demo-app watchman URL is wrong")
 	}
-	if read("demo-sync")["target_url"] != "https://nightwatch-demo.fly.dev" {
+	if read("demo-sync")["target_url"] != "http://nightwatch-demo.flycast" {
 		t.Error("demo-sync target URL is wrong")
 	}
 	r := read("notifier")["resend"].(map[string]any)

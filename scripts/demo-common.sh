@@ -31,7 +31,9 @@ crawl_app=$prefix-demo-crawl
 demo_app=$prefix-demo
 sync_app=$prefix-demo-sync
 watchman_app=$prefix-watchman
-target=https://$prefix-demo.fly.dev
+# The demo app has no public address. The crawl Machines reach it over the
+# Fly private network through its Flycast address, which serves plain HTTP.
+target=http://$prefix-demo.flycast
 # Fly deprecated ams and gru; these regions take new Machines.
 regions="fra sin sjc"
 # 843 pages and 4 retries make 847 requests, the number in the README.

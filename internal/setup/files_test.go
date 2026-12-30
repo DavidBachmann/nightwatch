@@ -28,7 +28,7 @@ func TestRenderFailsOnExampleValues(t *testing.T) {
 	for role, want := range map[string]string{
 		"watchman":     `"url": "http://acme-evidence.internal:8080"`,
 		"demo-app":     `"url": "http://acme-watchman.internal:8080"`,
-		"demo-sync":    `"target_url": "https://acme-demo.fly.dev"`,
+		"demo-sync":    `"target_url": "http://acme-demo.flycast"`,
 		"investigator": `"evidence_base_url": "http://acme-evidence.internal:8080"`,
 		"notifier":     `"from": "Nightwatch <onboarding@resend.dev>"`,
 	} {

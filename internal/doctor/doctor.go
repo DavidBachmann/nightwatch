@@ -128,6 +128,9 @@ type Options struct {
 	// investigator must not get it to act, and the notifier must not reach
 	// it. The org role expects its host in the responder's egress policy.
 	AdminAddr string
+	// DemoApp names the demo's Fly app, whose IP addresses the org role
+	// checks. Empty checks a deployment without the demo.
+	DemoApp string
 }
 
 func (o Options) withDefaults() Options {
@@ -162,6 +165,18 @@ type HostResolver interface {
 	LookupHost(ctx context.Context, host string) ([]string, error)
 }
 
+// IPAddress is one IP address of a Fly app. Type is the type that fly ips
+// list prints, such as shared_v4, v6 or private_v6.
+type IPAddress struct {
+	Address string
+	Type    string
+}
+
+// IPLister lists the IP addresses of a Fly app.
+type IPLister interface {
+	IPs(ctx context.Context, app string) ([]IPAddress, error)
+}
+
 // Deps holds everything the checks use to reach the outside world.
 type Deps struct {
 	Connectors connector.Resolver
@@ -170,11 +185,16 @@ type Deps struct {
 	DNS        HostResolver
 	Getenv     func(string) string
 	Clock      wakesig.Clock
+	// IPs runs the fly CLI, so only the org role on the operator's
+	// computer uses it.
+	IPs IPLister
 }
 
 // SystemDeps returns the real dependencies. HTTP requests skip any proxy
 // from the environment, because gateway and private network requests must
-// never pass through one, and follow no redirects.
+// never pass through one, and follow no redirects. IPs stays nil: the
+// caller sets it, because the fly runner lives in package setup, which
+// imports this package.
 func SystemDeps() Deps {
 	return Deps{
 		Connectors: connector.SpriteEnv{},
@@ -290,12 +310,12 @@ func Run(ctx context.Context, opts Options, deps Deps) Report {
 		}
 		r.watchman(cfg)
 	case RoleOrg:
-		cfg, err := notifier.LoadConfig(opts.ConfigPath)
-		if err != nil {
+		if cfg, err := notifier.LoadConfig(opts.ConfigPath); err != nil {
 			r.configFailed(err)
-			break
+		} else {
+			r.org(cfg)
 		}
-		r.org(cfg)
+		r.demoAddresses()
 	default:
 		r.fail("role", fmt.Sprintf("unknown role %q", opts.Role), "pass -role investigator, notifier, responder, watchman or org")
 	}

@@ -1,5 +1,5 @@
 {
-  "target_url": "https://nightwatch-demo.fly.dev",
+  "target_url": "http://nightwatch-demo.flycast",
   "token_env": "NIGHTWATCH_DEMO_INTEGRATION_TOKEN",
   "credential_ref": "cred-17",
   "dataset_scope": "analytics.records",
