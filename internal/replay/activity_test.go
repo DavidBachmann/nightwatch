@@ -299,7 +299,7 @@ func TestActivityTellsTheContainment(t *testing.T) {
 		"11:25:14 Detector success The detector saw 1 request with Session 16 refused after the application ended it, and none succeeded. " +
 			"Requests of other sessions and keys still succeed.",
 		"11:26:00 Nightwatch  Session 16 made one request after it ended. The application refused it. The password still works. " +
-			"Contact the account owner and reset it. The case stays open for review.",
+			"Reset it, then tell the account owner. The case stays open for review.",
 	} {
 		if !slices.Contains(got, want) {
 			t.Errorf("entries lack %q:\n%s", want, strings.Join(got, "\n"))
@@ -407,7 +407,7 @@ func TestActivityFollowsTheEffectCount(t *testing.T) {
 	failed := func(n int64) ContainmentEffect {
 		return ContainmentEffect{State: "failed", Refused: 1, SucceededAfter: n, At: &at}
 	}
-	const rest = " The password still works. Contact the account owner and reset it. The case stays open for review."
+	const rest = " The password still works. Reset it, then tell the account owner. The case stays open for review."
 	for _, tt := range []struct {
 		name    string
 		effects []ContainmentEffect
@@ -584,7 +584,7 @@ func TestEndingWords(t *testing.T) {
 			t.Errorf("elapsed(%s) = %q, want %q", d, got, want)
 		}
 	}
-	const rest = "The password still works. Contact the account owner and reset it. The case stays open for review."
+	const rest = "The password still works. Reset it, then tell the account owner. The case stays open for review."
 	for n, want := range map[int64]string{0: rest, 3: "Session 2 made three requests after it ended. The application refused all three. " + rest,
 		12: "Session 2 made 12 requests after it ended. The application refused all 12. " + rest} {
 		if got := stillTrue("Session 2", n); got != want {

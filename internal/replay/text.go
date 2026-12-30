@@ -726,7 +726,7 @@ const resetOpenText = "The old password no longer works. The case stays open for
 // count is the total since the session ended, which the Activity entries
 // before it already told, so the words never say "more".
 func stillTrue(session string, refused int64) string {
-	const rest = "The password still works. Contact the account owner and reset it. The case stays open for review."
+	const rest = "The password still works. Reset it, then tell the account owner. The case stays open for review."
 	var them string
 	switch {
 	case refused <= 0:
