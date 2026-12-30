@@ -5,12 +5,16 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"net/textproto"
 	"net/url"
 	"slices"
 	"strings"
@@ -27,11 +31,13 @@ const (
 	maxProbeBody = 64 << 10
 	// shortHash is how many hex digits of a SHA-256 a problem shows.
 	shortHash = 16
-	// maxShownValue bounds a header value that a problem quotes.
-	maxShownValue = 160
 	// maxResponseHeaderBytes bounds the headers of one answer. The
 	// server's own headers are about 1 KiB.
 	maxResponseHeaderBytes = 64 << 10
+	// maxInformational bounds the 1xx answers before one final answer,
+	// and maxResponseHeaderBytes bounds their headers in all. With a
+	// Got1xxResponse hook, net/http leaves both bounds to the caller.
+	maxInformational = 4
 	// maxProblemText bounds one problem line.
 	maxProblemText = 512
 	// MaxProblems and maxProblemBytes bound the problems that Verify
@@ -39,6 +45,13 @@ const (
 	// first ones show how.
 	MaxProblems     = 500
 	maxProblemBytes = 128 << 10
+)
+
+// The server's fixed answers, such as its 404, carry this type and this
+// cache policy.
+const (
+	fixedContentType  = "text/plain; charset=utf-8"
+	fixedCacheControl = "no-store"
 )
 
 // ErrProblemLimit means that Verify stopped at its bound of problems. The
@@ -140,10 +153,16 @@ type verifier struct {
 // itself and once as a common browser. It compares each body, plain and
 // gzip, with the local file's SHA-256. On each answer it checks the
 // status, the type, the caching headers and the security headers, and that
-// no header changes what a browser does, such as Set-Cookie or Refresh. It
-// then checks that each probe path answers 404 with the security headers
-// and the server's 404 body. Only a malformed probe may get a proxy's 400
-// instead.
+// no header changes what a browser does, such as Set-Cookie or Refresh. An
+// informational 1xx answer before the final answer is a problem too. It
+// then checks that each probe path answers 404 with the security headers,
+// the server's type, cache policy and 404 body. Only a malformed probe may
+// get a proxy's 400 instead, and that 400 must still set no such header
+// and fit its bound.
+//
+// A problem names headers and kinds of failure, never a value from the
+// remote site, so a hostile answer cannot put a cookie, a redirect
+// destination or other text of its choice into the owner's output.
 //
 // Verify returns an error when it cannot check, and ErrProblemLimit when
 // it stops at its bound of problems. Every other difference goes into the
@@ -285,14 +304,27 @@ func (b *problemBudget) reached() bool {
 	return b.full
 }
 
-var errTooLong = errors.New("too long")
+var (
+	errTooLong       = errors.New("too long")
+	errInformational = errors.New("too many informational answers")
+)
+
+// answer is what one GET got: the informational answers, then the final
+// answer and its body.
+type answer struct {
+	early []string
+	resp  *http.Response
+	body  []byte
+}
 
 // fetch sends one GET for rawPath as c and reads at most limit bytes of
 // the body.
-func (v *verifier) fetch(ctx context.Context, c client, rawPath, acceptEncoding string, limit int64) (*http.Response, []byte, error) {
+func (v *verifier) fetch(ctx context.Context, c client, rawPath, acceptEncoding string, limit int64) (answer, error) {
+	in := &informational{}
+	ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{Got1xxResponse: in.got})
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, v.origin+rawPath, nil)
 	if err != nil {
-		return nil, nil, err
+		return answer{}, err
 	}
 	req.Header.Set("Accept-Encoding", acceptEncoding)
 	req.Header.Set("User-Agent", c.userAgent)
@@ -301,18 +333,103 @@ func (v *verifier) fetch(ctx context.Context, c client, rawPath, acceptEncoding 
 		req.Header.Set("Accept-Language", c.language)
 	}
 	resp, err := v.client.Do(req)
+	early, over := in.result()
+	a := answer{early: early, resp: resp}
+	if err != nil && over {
+		// HTTP/2 turns the hook's error into a protocol error.
+		return a, errInformational
+	}
 	if err != nil {
-		return nil, nil, err
+		return a, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
 	if err != nil {
-		return resp, nil, err
+		return a, err
 	}
 	if int64(len(body)) > limit {
-		return resp, nil, errTooLong
+		return a, errTooLong
 	}
-	return resp, body, nil
+	a.body = body
+	return a, nil
+}
+
+// informational keeps a problem for each 1xx answer of one request. The
+// server sends none, and a 103 Early Hints answer can make a browser
+// preload what its Link header names.
+type informational struct {
+	mu    sync.Mutex
+	count int
+	bytes int
+	lines []string
+	over  bool
+}
+
+// got stops the request with errInformational beyond maxInformational
+// answers or maxResponseHeaderBytes of their headers.
+func (in *informational) got(code int, h textproto.MIMEHeader) error {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	in.count++
+	for name, values := range h {
+		for _, v := range values {
+			in.bytes += len(name) + len(v)
+		}
+	}
+	if in.count > maxInformational || in.bytes > maxResponseHeaderBytes {
+		in.over = true
+		return errInformational
+	}
+	names := slices.Sorted(maps.Keys(h))
+	line := fmt.Sprintf("an informational answer %d came before the final answer; want none", code)
+	if len(names) > 0 {
+		line = fmt.Sprintf("an informational answer %d with the headers %s came before the final answer; want none", code, strings.Join(names, ", "))
+	}
+	in.lines = append(in.lines, line)
+	return nil
+}
+
+// result returns a problem for each informational answer, and whether got
+// stopped the request.
+func (in *informational) result() ([]string, bool) {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	return slices.Clone(in.lines), in.over
+}
+
+// failure names the kind of a failed request. net/http errors can quote
+// the remote answer, so the text comes from a fixed set.
+func failure(err error) string {
+	var dnsErr *net.DNSError
+	var certErr *tls.CertificateVerificationError
+	var recordErr tls.RecordHeaderError
+	var alert tls.AlertError
+	var netErr net.Error
+	var opErr *net.OpError
+	// net/http has no error value for a header bound; both texts are
+	// fixed and quote nothing of the answer.
+	msg := err.Error()
+	switch {
+	case errors.Is(err, errInformational):
+		return fmt.Sprintf("more than %d informational answers, or more than %d KiB of their headers", maxInformational, maxResponseHeaderBytes>>10)
+	case errors.Is(err, context.Canceled):
+		return "the check stopped the request"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
+		return "the request timed out"
+	case errors.As(err, &dnsErr):
+		return "the host name does not resolve"
+	case errors.As(err, &certErr):
+		return "the TLS certificate does not verify"
+	case errors.As(err, &recordErr), errors.As(err, &alert):
+		return "the TLS handshake failed"
+	case strings.Contains(msg, "server response headers exceeded"), strings.Contains(msg, "header list too large"):
+		return "the response headers exceeded the bound"
+	case errors.As(err, &opErr) && opErr.Op == "dial":
+		return "the connection failed"
+	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+		return "the connection closed before the answer ended"
+	}
+	return "the answer is not valid HTTP, or the connection broke"
 }
 
 // checkFile fetches one path as each client, plain and, when the server
@@ -344,18 +461,18 @@ func (v *verifier) checkCopy(ctx context.Context, c client, e *entry, gz bool) [
 	if gz {
 		accept, limit, etag, encoding = "gzip", gzipLimit(len(e.body)), e.gzipETag, "gzip"
 	}
-	var out []string
-	resp, body, err := v.fetch(ctx, c, e.path, accept, limit)
+	a, err := v.fetch(ctx, c, e.path, accept, limit)
+	out := a.early
+	resp, body := a.resp, a.body
 	switch {
+	case resp == nil:
+		return append(out, "request failed: "+failure(err))
 	case errors.Is(err, errTooLong):
 		if resp.StatusCode == http.StatusOK {
 			out = append(out, fmt.Sprintf("the body is longer than %d bytes", limit))
 		}
 	case err != nil:
-		out = append(out, "request failed: "+err.Error())
-	}
-	if resp == nil {
-		return out
+		out = append(out, "reading the body failed: "+failure(err))
 	}
 	out = append(out, responseProblems(resp, http.StatusOK)...)
 	if resp.StatusCode != http.StatusOK {
@@ -377,7 +494,7 @@ func (v *verifier) checkCopy(ctx context.Context, c client, e *entry, gz bool) [
 		case errors.Is(err, errTooLong):
 			return append(out, fmt.Sprintf("the body unpacks to more than %d bytes", len(e.body)))
 		case err != nil:
-			return append(out, "the body does not unpack: "+err.Error())
+			return append(out, "the body is not valid gzip")
 		}
 		body = plain
 	}
@@ -396,81 +513,108 @@ func gzipLimit(n int) int64 { return int64(n) + int64(n)/8 + 1024 }
 func (v *verifier) checkProbe(ctx context.Context, p string, malformed bool) []Problem {
 	var out []Problem
 	for _, c := range verifyClients {
-		add := func(t string) { out = append(out, Problem{Path: p, Text: c.label + t}) }
-		resp, body, err := v.fetch(ctx, c, p, "identity", maxProbeBody)
+		add := func(ts ...string) {
+			for _, t := range ts {
+				out = append(out, Problem{Path: p, Text: c.label + t})
+			}
+		}
+		a, err := v.fetch(ctx, c, p, "identity", maxProbeBody)
+		add(a.early...)
+		resp := a.resp
 		switch {
 		case resp == nil:
-			add("request failed: " + err.Error())
-			continue
+			add("request failed: " + failure(err))
 		case malformed && resp.StatusCode == http.StatusBadRequest:
-			continue
-		}
-		for _, t := range responseProblems(resp, http.StatusNotFound) {
-			add(t)
-		}
-		if resp.StatusCode == http.StatusNotFound && (err != nil || string(body) != notFoundBody) {
-			add("the 404 body is not the server's fixed body")
+			// A proxy's 400 carries none of the server's headers, but it
+			// still must not change what a browser does.
+			add(activeHeaderProblems(resp)...)
+			add(bodyProblems(err, "400")...)
+		default:
+			add(responseProblems(resp, http.StatusNotFound)...)
+			if resp.StatusCode != http.StatusNotFound {
+				continue
+			}
+			add(headerProblems(resp, [][2]string{{"Content-Type", fixedContentType}, {"Cache-Control", fixedCacheControl}})...)
+			if bp := bodyProblems(err, "404"); len(bp) > 0 {
+				add(bp...)
+			} else if string(a.body) != notFoundBody {
+				add("the 404 body is not the server's fixed body")
+			}
 		}
 	}
 	return out
+}
+
+// bodyProblems names a probe body that did not fit maxProbeBody or did
+// not arrive whole.
+func bodyProblems(err error, status string) []string {
+	switch {
+	case errors.Is(err, errTooLong):
+		return []string{fmt.Sprintf("the %s body is longer than %d bytes", status, maxProbeBody)}
+	case err != nil:
+		return []string{"reading the body failed: " + failure(err)}
+	}
+	return nil
 }
 
 // responseProblems checks the status, the security headers, which every
 // answer of the server carries, and the headers that no answer carries.
 func responseProblems(resp *http.Response, want int) []string {
 	var out []string
-	redirect := resp.StatusCode >= 300 && resp.StatusCode < 400
 	switch {
-	case redirect:
-		out = append(out, fmt.Sprintf("status %d, a redirect to %s; want %d", resp.StatusCode, shown(resp.Header.Get("Location")), want))
+	case isRedirect(resp.StatusCode):
+		out = append(out, fmt.Sprintf("status %d, a redirect; want %d", resp.StatusCode, want))
 	case resp.StatusCode != want:
 		out = append(out, fmt.Sprintf("status %d, want %d", resp.StatusCode, want))
 	}
 	out = append(out, headerProblems(resp, securityHeaders)...)
+	return append(out, activeHeaderProblems(resp)...)
+}
+
+func isRedirect(status int) bool { return status >= 300 && status < 400 }
+
+// activeHeaderProblems names each header that changes what a browser does.
+// A redirect fails on its status, so its Location is no second problem.
+func activeHeaderProblems(resp *http.Response) []string {
 	var names []string
 	for name := range resp.Header {
-		if (activeHeaders[name] || strings.HasPrefix(name, "Access-Control-")) && !(redirect && name == "Location") {
+		if (activeHeaders[name] || strings.HasPrefix(name, "Access-Control-")) && !(isRedirect(resp.StatusCode) && name == "Location") {
 			names = append(names, name)
 		}
 	}
 	slices.Sort(names)
-	for _, name := range names {
-		out = append(out, fmt.Sprintf("header %s is %s, want none", name, shown(strings.Join(resp.Header.Values(name), ", "))))
+	out := make([]string, len(names))
+	for i, name := range names {
+		out[i] = fmt.Sprintf("header %s is set, want none", name)
 	}
 	return out
 }
 
 // headerProblems compares each header with its exact value. An empty
-// value means that the header must be absent.
+// value means that the header must be absent. A problem quotes only the
+// expected value, which comes from the local site.
 func headerProblems(resp *http.Response, want [][2]string) []string {
 	var out []string
 	for _, kv := range want {
 		got := resp.Header.Values(kv[0])
 		switch {
 		case kv[1] == "" && len(got) > 0:
-			out = append(out, fmt.Sprintf("header %s is %s, want none", kv[0], shown(strings.Join(got, ", "))))
+			out = append(out, fmt.Sprintf("header %s is set, want none", kv[0]))
 		case kv[1] == "":
 		case len(got) == 0:
 			out = append(out, fmt.Sprintf("header %s is missing", kv[0]))
-		case len(got) > 1 || got[0] != kv[1]:
-			out = append(out, fmt.Sprintf("header %s is %s, want %q", kv[0], shown(strings.Join(got, ", ")), kv[1]))
+		case len(got) > 1:
+			out = append(out, fmt.Sprintf("header %s appears %d times, want once with %q", kv[0], len(got), kv[1]))
+		case got[0] != kv[1]:
+			out = append(out, fmt.Sprintf("header %s has another value, want %q", kv[0], kv[1]))
 		}
 	}
 	return out
 }
 
-// shown quotes a value from the remote site, so a hostile answer cannot
-// put control characters into the owner's terminal.
-func shown(s string) string {
-	if len(s) > maxShownValue {
-		return fmt.Sprintf("%q...", s[:maxShownValue])
-	}
-	return fmt.Sprintf("%q", s)
-}
-
 // clip replaces each character that a terminal does not print with '?',
-// then cuts the text to maxProblemText bytes. net/http errors can quote
-// the remote answer.
+// then cuts the text to maxProblemText bytes. A problem can still name a
+// header that the remote site chose.
 func clip(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsPrint(r) {

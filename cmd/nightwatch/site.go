@@ -53,13 +53,17 @@ It fetches every path of DIR/site.json from the URL, as itself and as a
 common browser. It compares each body, plain and gzip, with its SHA-256.
 It checks the status, the type, the caching headers and the security
 headers, and that no header sets a cookie, navigates or opens the site
-to other origins. It checks that private routes such as /v1/incidents
-and /sign-in answer 404. Only a malformed path may get a proxy's 400.
+to other origins. An informational 1xx answer, such as 103 Early Hints,
+is a difference too. It checks that private routes such as /v1/incidents
+and /sign-in answer 404 with the server's type, cache policy and body.
+Only a malformed path may get a proxy's 400, and that 400 must set no
+such header either.
 
 It sends only GET requests, uses https only and follows no redirect. It
 prints one line for each difference and exits with an error when there is
-any. It stops after 500 differences. It holds no secret, so it is safe to
-run from a laptop or a schedule.
+any. A line names headers and kinds of failure, never a header value, a
+cookie or a redirect destination. It stops after 500 differences. It
+holds no secret, so it is safe to run from a laptop or a schedule.
 
 flags:
 `
@@ -77,6 +81,10 @@ organization ORG, and runs nothing inside the Sprite. It checks that:
   - no service grant names it, and the platform lists nothing that it
     may call
   - its egress policy denies every domain and allows nothing
+
+Each condition needs explicit evidence. A list that may have more pages,
+a policy that the check cannot read, a missing field or an API that does
+not answer leaves the condition unverified, and its check fails.
 
 It warns when ORG holds other Sprites. It only reads. Run it before the
 URL goes public, and again after every change to the organization's

@@ -15,6 +15,9 @@ import (
 // is a route's body; an empty field answers with the healthy body.
 type publicAPI struct {
 	sprite, sprites, connections, grants, discovery, policy string
+	// connectionsNext answers a connector list request that has a query,
+	// as a second page would.
+	connectionsNext string
 	// status answers every route with this status when it is set.
 	status int
 }
@@ -75,6 +78,8 @@ func (a publicAPI) run(t *testing.T, vars map[string]string) (Report, *fakeHTTP)
 			w.WriteHeader(http.StatusNotFound)
 		case a.status != 0:
 			w.WriteHeader(a.status)
+		case r.URL.Path == "/v1/oauth/connections" && r.URL.RawQuery != "" && a.connectionsNext != "":
+			writeJSON(w, http.StatusOK, a.connectionsNext)
 		default:
 			writeJSON(w, http.StatusOK, body)
 		}
@@ -189,6 +194,131 @@ func TestPublicSpriteFailsItsOwnSettings(t *testing.T) {
 			"egress policy", Fail, "example.com"},
 		{"an address rule", publicAPI{policy: `{"rules":[{"domain":"*","action":"deny"},{"address":"10.0.0.0/8","protocol":"tcp","port":443}]}`},
 			"egress policy", Fail, "10.0.0.0/8"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, _ := tt.api.run(t, nil)
+			wantStatus(t, r, allBut(map[string]Status{tt.check: tt.status}))
+			if d := byName(t, r)[tt.check].Detail; !strings.Contains(d, tt.detail) {
+				t.Errorf("%s: %q, want %q", tt.check, d, tt.detail)
+			}
+		})
+	}
+}
+
+func TestPublicSpriteFailsAPagedConnectorList(t *testing.T) {
+	page2 := mustJSON(t, map[string]any{"connections": []any{conn("conn_or", "openrouter", map[string]any{"allow_all": true})}})
+	for _, tt := range []struct{ name, page1, field string }{
+		{"a continuation token", `{"connections":[],"next_continuation_token":"p2"}`, "next_continuation_token"},
+		{"has more", `{"connections":[],"has_more":true}`, "has_more"},
+		{"a nested next link", `{"connections":[],"meta":{"next":"/v1/oauth/connections?cursor=p2"}}`, "meta.next"},
+		{"a truncation flag", `{"connections":[],"truncated":true}`, "truncated"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, _ := publicAPI{connections: tt.page1, connectionsNext: page2}.run(t, nil)
+			wantStatus(t, r, allBut(map[string]Status{"connectors": Fail, "private network": Fail}))
+			c := byName(t, r)["connectors"]
+			if !strings.HasPrefix(c.Detail, "unverified: ") || !strings.Contains(c.Detail, `paging field "`+tt.field+`"`) || !strings.Contains(c.NextStep, "Sprites dashboard") {
+				t.Errorf("connectors = %+v", c)
+			}
+			if d := byName(t, r)["private network"].Detail; !strings.HasPrefix(d, "unverified: ") {
+				t.Errorf("private network: %q", d)
+			}
+		})
+	}
+	t.Run("paging fields that say no more", func(t *testing.T) {
+		r, _ := publicAPI{connections: `{"connections":[],"next_continuation_token":null,"has_more":false,"meta":{"next":""}}`, connectionsNext: page2}.run(t, nil)
+		wantStatus(t, r, allBut(nil))
+	})
+}
+
+func TestPublicSpriteSettlesAPolicyItCannotReadOnlyByCount(t *testing.T) {
+	conns := func(c ...map[string]any) string { return mustJSON(t, map[string]any{"connections": c}) }
+	endpointsOnly := map[string]any{"allowed_endpoints": []string{"/x"}}
+	unknownField := map[string]any{"name_prefix": "zz-", "sprite_names": []string{"public-replay"}}
+	others := `{"sprites":[{"name":"public-replay"},{"name":"other"}],"has_more":false}`
+	for _, tt := range []struct {
+		name          string
+		api           publicAPI
+		check, detail string
+		status        Status
+	}{
+		{"no selection, other Sprites", publicAPI{connections: conns(conn("conn_odd", "slack", endpointsOnly)), sprites: others},
+			"connectors", "unverified: the check cannot tell whether these connectors admit public-replay: slack conn_odd has an access policy that names neither", Fail},
+		{"no selection, no count", publicAPI{connections: conns(withCount(conn("conn_odd", "slack", endpointsOnly), nil))},
+			"connectors", "did not say how many Sprites it admits", Fail},
+		{"no selection, count 0, other Sprites", publicAPI{connections: conns(withCount(conn("conn_odd", "slack", endpointsOnly), 0)), sprites: others},
+			"connectors", "none of the organization's 1 connectors admits", Pass},
+		{"an unknown field, alone", publicAPI{connections: conns(conn("conn_new", "github", unknownField))},
+			"connectors", "these connectors admit public-replay: github conn_new admits 1 Sprites by the API's count", Fail},
+		{"an unknown field, other Sprites", publicAPI{connections: conns(withCount(conn("conn_new", "github", unknownField), 2)), sprites: others},
+			"connectors", "the fields [sprite_names], which this check does not know, and it admits 2 Sprites", Fail},
+		{"an unknown field, no count", publicAPI{connections: conns(withCount(conn("conn_new", "github", unknownField), nil))},
+			"connectors", "[sprite_names]", Fail},
+		{"an unknown field, count 0", publicAPI{connections: conns(withCount(conn("conn_new", "github", unknownField), 0))},
+			"connectors", "none of the organization's 1 connectors admits", Pass},
+		{"the private network with no selection", publicAPI{connections: conns(withCount(conn("conn_fly", "fly", endpointsOnly), nil))},
+			"private network", "unverified: the check cannot tell whether these connectors admit public-replay: fly conn_fly", Fail},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, _ := tt.api.run(t, nil)
+			want := map[string]Status{tt.check: tt.status}
+			if tt.api.sprites == others {
+				want["organization of its own"] = Warn
+			}
+			wantStatus(t, r, allBut(want))
+			if d := byName(t, r)[tt.check].Detail; !strings.Contains(d, tt.detail) {
+				t.Errorf("%s: %q, want %q", tt.check, d, tt.detail)
+			}
+		})
+	}
+	t.Run("labels while the Sprite did not load", func(t *testing.T) {
+		r, _ := publicAPI{sprite: `{"name":"public-replay"}`, connections: conns(conn("conn_gh", "github", labels("other-team"))), sprites: others}.run(t, nil)
+		c := byName(t, r)["connectors"]
+		if c.Status != Fail || !strings.Contains(c.Detail, "the Sprite's own labels did not load") {
+			t.Errorf("connectors = %+v", c)
+		}
+	})
+}
+
+func TestPublicSpriteNeedsExplicitEvidence(t *testing.T) {
+	process := func(p map[string]any) string {
+		return spriteWith(t, map[string]any{"services": map[string]any{"http": map[string]any{"process": p}}})
+	}
+	argv := []string{"/home/sprite/replay/nightwatch", "demo", "serve"}
+	for _, tt := range []struct {
+		name   string
+		api    publicAPI
+		check  string
+		status Status
+		detail string
+	}{
+		{"an http service without a process", publicAPI{sprite: spriteWith(t, map[string]any{"services": map[string]any{"http": map[string]any{}}})},
+			"services", Fail, "unverified: the http service shows no process"},
+		{"a null process", publicAPI{sprite: process(nil)}, "services", Fail, "shows no process"},
+		{"a process without its environment", publicAPI{sprite: process(map[string]any{"argv": argv})},
+			"services", Fail, "unverified: the http service does not show its environment variables"},
+		{"a process without a program", publicAPI{sprite: process(map[string]any{"env": map[string]string{}})},
+			"services", Fail, "unverified: the http service shows no program to run"},
+		{"an environment of another form", publicAPI{sprite: process(map[string]any{"argv": argv, "env": []string{"A=1"}})},
+			"services", Fail, "in a form that this check does not know"},
+		{"a null environment", publicAPI{sprite: process(map[string]any{"argv": argv, "env": nil})},
+			"services", Pass, "runs only the http service"},
+		{"a shell program", publicAPI{sprite: process(map[string]any{"shell": "exec ./nightwatch demo serve", "env": map[string]string{}})},
+			"services", Pass, "runs only the http service"},
+		{"a discovery without its truncation flag", publicAPI{discovery: `{"data":{"service_grants":[],"sprite":{"name":"public-replay"}}}`},
+			"discovery", Fail, "unverified: the Sprites API did not answer with a discovery that has service_grants and service_grants_truncated"},
+		{"a discovery without its grants", publicAPI{discovery: `{"data":{"service_grants_truncated":false}}`},
+			"discovery", Fail, "unverified"},
+		{"a discovery with a paging field", publicAPI{discovery: `{"data":{"service_grants":[],"service_grants_truncated":false,"next":"p2"}}`},
+			"discovery", Fail, `unverified: the discovery has the paging field "data.next"`},
+		{"grants with a paging field", publicAPI{grants: `{"data":{"source":[],"target":[]},"next_continuation_token":"p2"}`},
+			"service grants", Fail, `unverified: the answer has the paging field "next_continuation_token"`},
+		{"grants with a cut list", publicAPI{grants: `{"data":{"source":[],"target":[],"target_truncated":true}}`},
+			"service grants", Fail, `"data.target_truncated"`},
+		{"a grant and a paging field", publicAPI{grants: `{"data":{"source":[{"id":"g1","service_name":"http"}],"target":[]},"has_more":true}`},
+			"service grants", Fail, "may call the services http (g1); unverified"},
+		{"a Sprite list without has_more", publicAPI{sprites: `{"sprites":[{"name":"public-replay"}]}`},
+			"organization of its own", Warn, "unverified"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			r, _ := tt.api.run(t, nil)

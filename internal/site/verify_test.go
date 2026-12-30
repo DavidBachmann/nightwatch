@@ -157,12 +157,12 @@ func TestVerifyListsEachChangedFile(t *testing.T) {
 	}))
 
 	want := asBoth([]string{
-		"/live: header ETag is \"\\\"" + hashOf(live) + "\\\"\", want \"\\\"" + s.files["/live"].sha256 + "\\\"\"",
+		"/live: header ETag has another value, want \"\\\"" + s.files["/live"].sha256 + "\\\"\"",
 		"/live: the body has SHA-256 " + hashOf(live)[:shortHash] + ", want " + s.files["/live"].sha256[:shortHash],
-		"/live: gzip: header ETag is \"\\\"" + hashOf(live) + "-gzip\\\"\", want \"\\\"" + s.files["/live"].sha256 + "-gzip\\\"\"",
+		"/live: gzip: header ETag has another value, want \"\\\"" + s.files["/live"].sha256 + "-gzip\\\"\"",
 		"/live: gzip: the body has SHA-256 " + hashOf(live)[:shortHash] + ", want " + s.files["/live"].sha256[:shortHash],
 		"/robots.txt: the body is longer than 24 bytes",
-		"/robots.txt: header ETag is \"\\\"" + hashOf([]byte("User-agent: *\nDisallow: /\n")) + "\\\"\", want \"\\\"" + s.files["/robots.txt"].sha256 + "\\\"\"",
+		"/robots.txt: header ETag has another value, want \"\\\"" + s.files["/robots.txt"].sha256 + "\\\"\"",
 	}...)
 	got := problemLines(r)
 	slices.Sort(want)
@@ -250,6 +250,8 @@ func TestVerifyListsAForeign404Body(t *testing.T) {
 			for _, kv := range securityHeaders {
 				w.Header().Set(kv[0], kv[1])
 			}
+			w.Header().Set("Content-Type", fixedContentType)
+			w.Header().Set("Cache-Control", fixedCacheControl)
 			w.WriteHeader(http.StatusNotFound)
 			w.Write([]byte("<h1>owned</h1>"))
 			return
@@ -260,6 +262,34 @@ func TestVerifyListsAForeign404Body(t *testing.T) {
 	if got := problemLines(r); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+}
+
+func TestVerifyChecksTheTypeAndCacheOfA404(t *testing.T) {
+	s := loadTestSite(t)
+	site := Handler(s, Options{})
+	for _, tt := range []struct {
+		name, header, value string
+		lines               []string
+	}{
+		{"an HTML 404", "Content-Type", "text/html; charset=utf-8",
+			asBoth(`/sign-in: header Content-Type has another value, want "text/plain; charset=utf-8"`)},
+		{"a cached 404", "Cache-Control", "public, max-age=86400",
+			asBoth(`/sign-in: header Cache-Control has another value, want "no-store"`)},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r := verify(t, s, addHeader(site, onPath("/sign-in"), tt.header, tt.value))
+			if got := problemLines(r); !slices.Equal(got, tt.lines) {
+				t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tt.lines, "\n"))
+			}
+		})
+	}
+	t.Run("no cache policy", func(t *testing.T) {
+		r := verify(t, s, dropHeader(site, "/sign-in", "Cache-Control"))
+		want := asBoth("/sign-in: header Cache-Control is missing")
+		if got := problemLines(r); !slices.Equal(got, want) {
+			t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+	})
 }
 
 func TestVerifyDoesNotFollowARedirect(t *testing.T) {
@@ -276,8 +306,8 @@ func TestVerifyDoesNotFollowARedirect(t *testing.T) {
 		site.ServeHTTP(w, r)
 	}))
 	want := asBoth(
-		`/live: status 302, a redirect to "https://replay.invalid/live"; want 200`,
-		`/live: gzip: status 302, a redirect to "https://replay.invalid/live"; want 200`,
+		`/live: status 302, a redirect; want 200`,
+		`/live: gzip: status 302, a redirect; want 200`,
 	)
 	if got := problemLines(r); !slices.Equal(got, want) {
 		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -299,29 +329,139 @@ func TestVerifyAcceptsAProxyThatRefusesAPathTrick(t *testing.T) {
 	}
 }
 
-func TestVerifyQuotesHostileValues(t *testing.T) {
+func TestVerifyPrintsNoRemoteValue(t *testing.T) {
 	s := loadTestSite(t)
 	site := Handler(s, Options{})
 	r := verify(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.RequestURI {
 		case "/robots.txt":
 			// net/http refuses this header line, and its error quotes it.
-			w = headerSetter{w, "Referrer-Policy", "unsafe-url\x1b[2J"}
+			w = headerSetter{w, "Referrer-Policy", "secret-1\x1b[2J"}
 		case "/favicon.ico":
-			w = headerSetter{w, "Referrer-Policy", "unsafe-url\u202e"}
+			w = headerSetter{w, "Referrer-Policy", "secret-2\u202e"}
+		case "/live":
+			http.Redirect(w, r, "https://replay.invalid/?token=secret-3", http.StatusFound)
+			return
+		case "/sign-in":
+			w = headerSetter{w, "Set-Cookie", "session=secret-4"}
+		case "/assets/":
+			w = headerSetter{w, "Cache-Control", "max-age=1, secret-5"}
+		case "/frames/":
+			w.Header().Set("Link", "<https://replay.invalid/secret-6.js>; rel=preload")
+			w.WriteHeader(http.StatusEarlyHints)
+			w.Header().Del("Link")
 		}
 		site.ServeHTTP(w, r)
 	}))
 	lines := problemLines(r)
 	for _, line := range lines {
-		if strings.ContainsAny(line, "\x1b\u202e") {
-			t.Errorf("a problem holds a control character: %q", line)
+		if strings.Contains(line, "secret-") || strings.ContainsAny(line, "\x1b\u202e") {
+			t.Errorf("a problem holds a remote value: %q", line)
 		}
 	}
-	want := asBoth(`/favicon.ico: header Referrer-Policy is "unsafe-url\u202e", want "no-referrer"`)
-	if len(lines) != 4 || !slices.Equal(lines[:2], want) ||
-		!strings.HasPrefix(lines[2], "/robots.txt: request failed: ") || !strings.HasPrefix(lines[3], "/robots.txt: browser: request failed: ") {
-		t.Errorf("problems:\n%s\nwant %q and a failed request for /robots.txt from each client", strings.Join(lines, "\n"), want)
+	for _, want := range []string{
+		"/robots.txt: request failed: the answer is not valid HTTP, or the connection broke",
+		`/favicon.ico: header Referrer-Policy has another value, want "no-referrer"`,
+		"/live: status 302, a redirect; want 200",
+		"/sign-in: header Set-Cookie is set, want none",
+		`/assets/: header Cache-Control has another value, want "no-store"`,
+		"/frames/: an informational answer 103 with the headers Link came before the final answer; want none",
+	} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("problems:\n%s\nwant the line %q", strings.Join(lines, "\n"), want)
+		}
+	}
+}
+
+func TestVerifyListsInformationalAnswers(t *testing.T) {
+	s := loadTestSite(t)
+	site := Handler(s, Options{})
+	early := func(n int) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.RequestURI == "/robots.txt" || r.RequestURI == "/v1/incidents" {
+				for range n {
+					w.Header().Set("Link", "</assets/app.js>; rel=preload")
+					w.WriteHeader(http.StatusEarlyHints)
+				}
+				w.Header().Del("Link")
+			}
+			site.ServeHTTP(w, r)
+		})
+	}
+	hint := "an informational answer 103 with the headers Link came before the final answer; want none"
+	if got, want := problemLines(verify(t, s, early(1))), asBoth("/robots.txt: "+hint, "/v1/incidents: "+hint); !slices.Equal(got, want) {
+		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	limit := "request failed: more than 4 informational answers, or more than 64 KiB of their headers"
+	var got []string
+	for _, line := range problemLines(verify(t, s, early(maxInformational+1))) {
+		if !strings.HasSuffix(line, hint) {
+			got = append(got, line)
+		}
+	}
+	if want := asBoth("/robots.txt: "+limit, "/v1/incidents: "+limit); !slices.Equal(got, want) {
+		t.Errorf("problems beside the hints:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestVerifyListsInformationalAnswersOverHTTP2(t *testing.T) {
+	s := loadTestSite(t)
+	site := Handler(s, Options{})
+	var mu sync.Mutex
+	protos := map[int]int{}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		protos[r.ProtoMajor]++
+		mu.Unlock()
+		if r.RequestURI == "/robots.txt" {
+			for range maxInformational + 1 {
+				w.Header().Set("Link", "</assets/app.js>; rel=preload")
+				w.WriteHeader(http.StatusEarlyHints)
+			}
+			w.Header().Del("Link")
+		}
+		site.ServeHTTP(w, r)
+	}))
+	srv.EnableHTTP2 = true
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	r, err := Verify(context.Background(), s, VerifyOptions{URL: srv.URL, Client: srv.Client()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hint := "/robots.txt: an informational answer 103 with the headers Link came before the final answer; want none"
+	limit := "/robots.txt: request failed: more than 4 informational answers, or more than 64 KiB of their headers"
+	want := asBoth(hint, hint, hint, hint, limit)
+	mu.Lock()
+	defer mu.Unlock()
+	if got := problemLines(r); !slices.Equal(got, want) || protos[1] != 0 || protos[2] == 0 {
+		t.Errorf("requests by HTTP version %v; problems:\n%s\nwant:\n%s", protos, strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestVerifyBoundsTheHeadersOfInformationalAnswers(t *testing.T) {
+	s := loadTestSite(t)
+	site := Handler(s, Options{})
+	r := verify(t, s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.RequestURI == "/robots.txt" {
+			// Each answer stays under the bound for one answer.
+			for range 3 {
+				w.Header().Set("X-Padding", strings.Repeat("a", 30<<10))
+				w.WriteHeader(http.StatusEarlyHints)
+			}
+			w.Header().Del("X-Padding")
+		}
+		site.ServeHTTP(w, r)
+	}))
+	lines := problemLines(r)
+	want := asBoth(
+		"/robots.txt: an informational answer 103 with the headers X-Padding came before the final answer; want none",
+		"/robots.txt: an informational answer 103 with the headers X-Padding came before the final answer; want none",
+		"/robots.txt: request failed: more than 4 informational answers, or more than 64 KiB of their headers",
+	)
+	if !slices.Equal(lines, want) {
+		t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 }
 

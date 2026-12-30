@@ -1,6 +1,7 @@
 package site
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -36,19 +37,19 @@ func TestVerifyListsHeadersThatChangeTheBrowser(t *testing.T) {
 		lines []string
 	}{
 		{"a cookie", addHeader(Handler(s, Options{}), onPath("/robots.txt"), "Set-Cookie", "visitor=1"),
-			asBoth(`/robots.txt: header Set-Cookie is "visitor=1", want none`)},
+			asBoth(`/robots.txt: header Set-Cookie is set, want none`)},
 		{"a refresh", addHeader(Handler(s, Options{}), onPath("/robots.txt"), "Refresh", "0; url=https://replay.invalid/"),
-			asBoth(`/robots.txt: header Refresh is "0; url=https://replay.invalid/", want none`)},
+			asBoth(`/robots.txt: header Refresh is set, want none`)},
 		{"a download on the gzip copy", addHeader(Handler(s, Options{}), gzipOnly, "Content-Disposition", "attachment"),
-			asBoth(`/live: gzip: header Content-Disposition is "attachment", want none`)},
+			asBoth(`/live: gzip: header Content-Disposition is set, want none`)},
 		{"a location on a 200", addHeader(Handler(s, Options{}), onPath("/robots.txt"), "Location", "https://replay.invalid/"),
-			asBoth(`/robots.txt: header Location is "https://replay.invalid/", want none`)},
+			asBoth(`/robots.txt: header Location is set, want none`)},
 		{"an open frame", addHeader(Handler(s, Options{}), onPath(frame), "Access-Control-Allow-Origin", "*"),
-			asBoth(frame+`: header Access-Control-Allow-Origin is "*", want none`, frame+`: gzip: header Access-Control-Allow-Origin is "*", want none`)},
+			asBoth(frame+`: header Access-Control-Allow-Origin is set, want none`, frame+`: gzip: header Access-Control-Allow-Origin is set, want none`)},
 		{"a link on a 404", addHeader(Handler(s, Options{}), onPath("/sign-in"), "Link", "</evil.js>; rel=preload"),
-			asBoth(`/sign-in: header Link is "</evil.js>; rel=preload", want none`)},
+			asBoth(`/sign-in: header Link is set, want none`)},
 		{"cleared data on a probe", addHeader(Handler(s, Options{}), onPath("/v1/incidents"), "Clear-Site-Data", `"*"`),
-			asBoth(`/v1/incidents: header Clear-Site-Data is "\"*\"", want none`)},
+			asBoth(`/v1/incidents: header Clear-Site-Data is set, want none`)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := problemLines(verify(t, s, tt.h)); !slices.Equal(got, tt.lines) {
@@ -72,11 +73,11 @@ func TestVerifyChecksTheCachingHeadersOfBothCopies(t *testing.T) {
 		lines []string
 	}{
 		{"Cache-Control on the gzip copy", addHeader(Handler(s, Options{}), gzipOnly, "Cache-Control", "public, max-age=86400"),
-			asBoth(`/live: gzip: header Cache-Control is "public, max-age=86400", want "no-cache"`)},
+			asBoth(`/live: gzip: header Cache-Control has another value, want "no-cache"`)},
 		{"Vary on the plain copy", addHeader(Handler(s, Options{}), plainOnly, "Vary", "User-Agent"),
-			asBoth(`/live: header Vary is "User-Agent", want "Accept-Encoding"`)},
+			asBoth(`/live: header Vary has another value, want "Accept-Encoding"`)},
 		{"Vary on a file without gzip", addHeader(Handler(s, Options{}), onPath("/favicon.ico"), "Vary", "Cookie"),
-			asBoth(`/favicon.ico: header Vary is "Cookie", want none`)},
+			asBoth(`/favicon.ico: header Vary is set, want none`)},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			if got := problemLines(verify(t, s, tt.h)); !slices.Equal(got, tt.lines) {
@@ -105,6 +106,43 @@ func TestVerifyAcceptsA400OnlyForAMalformedPath(t *testing.T) {
 	want := asBoth("/v1/incidents: status 400, want 404")
 	if !slices.Equal(got, want) {
 		t.Errorf("status lines:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestVerifyChecksAProxy400ForAMalformedPath(t *testing.T) {
+	s := loadTestSite(t)
+	site := Handler(s, Options{})
+	refuse := func(header, value string, body []byte) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.RequestURI != "//etc/passwd" {
+				site.ServeHTTP(w, r)
+				return
+			}
+			if header != "" {
+				w.Header().Set(header, value)
+			}
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write(body)
+		})
+	}
+	for _, tt := range []struct {
+		name  string
+		h     http.Handler
+		lines []string
+	}{
+		{"a cookie", refuse("Set-Cookie", "proxy=1", []byte("bad request\n")),
+			asBoth("//etc/passwd: header Set-Cookie is set, want none")},
+		{"a refresh", refuse("Refresh", "0; url=https://replay.invalid/", []byte("bad request\n")),
+			asBoth("//etc/passwd: header Refresh is set, want none")},
+		{"a long body", refuse("", "", bytes.Repeat([]byte("a"), maxProbeBody+1)),
+			asBoth("//etc/passwd: the 400 body is longer than 65536 bytes")},
+		{"a plain refusal", refuse("", "", []byte("bad request\n")), nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := problemLines(verify(t, s, tt.h)); !slices.Equal(got, tt.lines) {
+				t.Errorf("problems:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tt.lines, "\n"))
+			}
+		})
 	}
 }
 

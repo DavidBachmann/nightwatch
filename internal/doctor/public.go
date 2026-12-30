@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -34,6 +35,8 @@ var orgNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 // maxListed bounds the names that one check line lists.
 const maxListed = 5
 
+const apiChanged = "report this to the Nightwatch project; the Sprites API may have changed"
+
 // CheckPublicSprite reads the public replay Sprite and its organization
 // from the Sprites API with SPRITES_TOKEN, and checks that the Sprite
 // stands alone: it belongs to the organization, carries no label, has a
@@ -42,6 +45,11 @@ const maxListed = 5
 // neither, no service grant names it, the platform's discovery lists
 // nothing that it may call, and its egress policy denies every domain. It
 // also says whether the organization holds any other Sprite.
+//
+// Each condition needs explicit evidence. A list that may have more
+// pages, a policy that the check cannot read, a missing field or an API
+// that does not answer leaves the condition unverified, and its check
+// fails.
 //
 // It only reads, and runs nothing inside the Sprite, so a program that
 // controls the Sprite cannot change the answers.
@@ -101,16 +109,44 @@ type spriteInfo struct {
 			Auth string `json:"auth"`
 		} `json:"services"`
 	} `json:"url_settings"`
-	Services map[string]struct {
-		Process *struct {
-			Env map[string]string `json:"env"`
-		} `json:"process"`
-	} `json:"services"`
+	Services   map[string]spriteService `json:"services"`
 	SpendLimit *struct {
 		AmountCents     *int64 `json:"amount_cents"`
 		MonthSpendCents *int64 `json:"month_spend_cents"`
 		Reached         bool   `json:"reached"`
 	} `json:"spend_limit"`
+}
+
+type spriteService struct {
+	Process *struct {
+		Argv  []string `json:"argv"`
+		Shell string   `json:"shell"`
+		// Env stays raw, so that the check can tell null, which the docs
+		// allow, from a missing field.
+		Env json.RawMessage `json:"env"`
+	} `json:"process"`
+}
+
+// envNames returns the names of the environment variables that the http
+// service sets. It also returns a reason when the API does not show the
+// whole process: what runs and its environment.
+func (svc spriteService) envNames() ([]string, string) {
+	p := svc.Process
+	if p == nil {
+		return nil, "the http service shows no process, so the check cannot see what it runs or which environment variables it sets"
+	}
+	var env map[string]string
+	switch {
+	case len(p.Env) == 0:
+		return nil, "the http service does not show its environment variables"
+	case json.Unmarshal(p.Env, &env) != nil:
+		return nil, "the http service shows its environment in a form that this check does not know"
+	}
+	names := slices.Sorted(maps.Keys(env))
+	if len(p.Argv) == 0 && p.Shell == "" {
+		return names, "the http service shows no program to run"
+	}
+	return names, ""
 }
 
 // publicSpriteInfo checks the Sprite's own settings and returns its
@@ -193,12 +229,14 @@ func (r *run) publicServices(s spriteInfo, o PublicSpriteOptions) {
 	if len(others) > 0 {
 		problems = append(problems, fmt.Sprintf("it runs the services [%s] beside http", listed(others)))
 	}
-	if svc, ok := s.Services["http"]; ok && svc.Process != nil && len(svc.Process.Env) > 0 {
+	svc, hasHTTP := s.Services["http"]
+	var unverified string
+	if hasHTTP {
 		var names []string
-		for k := range svc.Process.Env {
-			names = append(names, k)
+		names, unverified = svc.envNames()
+		if len(names) > 0 {
+			problems = append(problems, fmt.Sprintf("the http service sets the environment variables [%s], and the server reads none", listed(names)))
 		}
-		problems = append(problems, fmt.Sprintf("the http service sets the environment variables [%s], and the server reads none", listed(names)))
 	}
 	if s.URLSettings != nil {
 		var public []string
@@ -211,11 +249,19 @@ func (r *run) publicServices(s spriteInfo, o PublicSpriteOptions) {
 			problems = append(problems, fmt.Sprintf("the services [%s] have public URLs", listed(public)))
 		}
 	}
-	_, hasHTTP := s.Services["http"]
+	if unverified != "" {
+		unverified = "unverified: " + unverified
+	}
 	switch {
 	case len(problems) > 0:
+		if unverified != "" {
+			problems = append(problems, unverified)
+		}
 		r.fail("services", strings.Join(problems, "; "),
 			fmt.Sprintf("register only the server as the http service, with no environment variable, as docs/public-replay.md shows; if you did not add the others, destroy %s", o.Sprite))
+	case unverified != "":
+		r.fail("services", unverified,
+			"register the server as the http service again, as docs/public-replay.md shows, and run the check again; if this stays, "+apiChanged)
 	case !hasHTTP:
 		r.warn("services", o.Sprite+" runs no service yet", "register the server as the http service, as docs/public-replay.md shows")
 	default:
@@ -246,13 +292,13 @@ func (r *run) aloneInOrg(token string, o PublicSpriteOptions) bool {
 		Sprites []struct {
 			Name string `json:"name"`
 		} `json:"sprites"`
-		HasMore bool `json:"has_more"`
+		HasMore *bool `json:"has_more"`
 	}
-	if err := json.Unmarshal(body, &list); err != nil || list.Sprites == nil {
-		r.warn(name, "the Sprites API did not answer with a list of Sprites", "report this to the Nightwatch project; the Sprites API may have changed")
+	if err := json.Unmarshal(body, &list); err != nil || list.Sprites == nil || list.HasMore == nil {
+		r.warn(name, "unverified: the Sprites API did not answer with a list of Sprites that says whether more follow", apiChanged)
 		return false
 	}
-	if len(list.Sprites) == 1 && list.Sprites[0].Name == o.Sprite && !list.HasMore {
+	if len(list.Sprites) == 1 && list.Sprites[0].Name == o.Sprite && !*list.HasMore {
 		r.pass(name, fmt.Sprintf("%s holds no Sprite but %s", o.Org, o.Sprite))
 		return true
 	}
@@ -267,56 +313,110 @@ func (r *run) aloneInOrg(token string, o PublicSpriteOptions) bool {
 func (r *run) publicConnectors(token string, s nightwatchSprite, alone bool) {
 	conns, err := r.listConnections(token)
 	if err != nil {
-		r.fail("connectors", err.Error(), "check SPRITES_TOKEN and run the check again")
-		r.fail("private network", "the connector list did not load", "fix the connectors check first")
+		r.fail("connectors", err.Error(), listFix(err, "run the check again"))
+		r.fail("private network", "unverified: the connector list did not load", "fix the connectors check first")
 		return
 	}
-	var other, network []string
+	// Each connector that admits the Sprite, or may admit it, gets a line.
+	var other, otherMaybe, network, networkMaybe []string
 	for _, c := range conns {
-		why := admits(c, s, alone)
-		if why == "" {
-			continue
-		}
+		verdict, why := admits(c, s, alone)
 		line := fmt.Sprintf("%s %s %s", c.Provider, c.ID, why)
-		if c.Provider == "fly" {
+		fly := c.Provider == "fly"
+		switch {
+		case verdict == keepsOut:
+		case verdict == letsIn && fly:
 			network = append(network, line)
-		} else {
+		case verdict == letsIn:
 			other = append(other, line)
+		case fly:
+			networkMaybe = append(networkMaybe, line)
+		default:
+			otherMaybe = append(otherMaybe, line)
 		}
 	}
 	fix := fmt.Sprintf("change the access of each one so that it no longer admits %s: no allow all, no name prefix that matches its name and no label that it carries; "+
-		"better, move the public replay to an organization of its own", s.name)
-	if len(other) > 0 {
-		r.fail("connectors", fmt.Sprintf("these connectors admit %s: %s", s.name, strings.Join(other, "; ")), fix)
+		"a policy that this check cannot read needs a name prefix or labels instead; better, move the public replay to an organization of its own", s.name)
+	if d := admitted(s.name, other, otherMaybe, ""); d != "" {
+		r.fail("connectors", d, fix)
 	} else {
 		r.pass("connectors", fmt.Sprintf("none of the organization's %d connectors admits %s", len(conns), s.name))
 	}
-	if len(network) > 0 {
-		r.fail("private network", fmt.Sprintf("%s, so %s reaches the private network's destinations, which its egress policy does not cover", strings.Join(network, "; "), s.name), fix)
+	after := fmt.Sprintf(", so %s reaches the private network's destinations, which its egress policy does not cover", s.name)
+	if d := admitted(s.name, network, networkMaybe, after); d != "" {
+		r.fail("private network", d, fix)
 	} else {
 		r.pass("private network", fmt.Sprintf("no Fly private network connector admits %s", s.name))
 	}
 }
 
-// admits says why a connector admits the Sprite, or returns empty. A
-// connector whose policy the API does not show counts as admitting it. In
-// an organization that holds only this Sprite, the API's count of admitted
-// Sprites settles a policy that this check does not understand.
-func admits(c orgConnection, s nightwatchSprite, alone bool) string {
-	p := c.AccessPolicy
+// admitted words the connectors that admit the Sprite, and the ones that
+// may admit it, for one check. It returns empty when there are none.
+func admitted(sprite string, in, maybe []string, after string) string {
+	var parts []string
+	if len(in) > 0 {
+		parts = append(parts, fmt.Sprintf("these connectors admit %s: %s%s", sprite, strings.Join(in, "; "), after))
+	}
+	if len(maybe) > 0 {
+		parts = append(parts, fmt.Sprintf("unverified: the check cannot tell whether these connectors admit %s: %s", sprite, strings.Join(maybe, "; ")))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// admission is what the evidence says about one connector and the Sprite.
+type admission int
+
+const (
+	keepsOut admission = iota
+	letsIn
+	unverified
+)
+
+// admits says whether a connector admits the Sprite, and why. A connector
+// whose policy the API does not show counts as admitting it. Only the
+// API's count of admitted Sprites settles a policy that this check cannot
+// read: one with no name prefix and no label, one with a field that the
+// docs do not name, or one with labels while the Sprite's own labels did
+// not load. A count of 0 keeps the Sprite out. In an organization that
+// holds only this Sprite, a count above 0 lets it in. Anything else is
+// unverified.
+func admits(c orgConnection, s nightwatchSprite, alone bool) (admission, string) {
+	p, count := c.AccessPolicy, c.SpriteCount
 	switch {
 	case p == nil:
-		return "shows no access policy, so it may admit every Sprite"
+		return letsIn, "shows no access policy, so it may admit every Sprite"
 	case p.AllowAll:
-		return "allows every Sprite in the organization"
-	case len(reaches(p, []nightwatchSprite{s})) > 0 && len(p.SpriteLabels) > 0:
-		return fmt.Sprintf("admits the labels [%s]", listed(p.SpriteLabels))
-	case len(reaches(p, []nightwatchSprite{s})) > 0:
-		return fmt.Sprintf("admits each name that starts with %q", p.NamePrefix)
-	case alone && c.SpriteCount != nil && *c.SpriteCount > 0:
-		return fmt.Sprintf("admits %d Sprites by the API's count, and the organization holds no Sprite but %s", *c.SpriteCount, s.name)
+		return letsIn, "allows every Sprite in the organization"
 	}
-	return ""
+	byCount := func() string {
+		return fmt.Sprintf("admits %d Sprites by the API's count, and the organization holds no Sprite but %s", *count, s.name)
+	}
+	var why string
+	switch {
+	case len(p.unknown) > 0:
+		why = fmt.Sprintf("has an access policy with the fields [%s], which this check does not know", listed(p.unknown))
+	case p.NamePrefix == "" && len(p.SpriteLabels) == 0:
+		why = "has an access policy that names neither a name prefix nor labels"
+	case len(p.SpriteLabels) > 0 && s.labels == nil:
+		why = fmt.Sprintf("admits the labels [%s], and the Sprite's own labels did not load", listed(p.SpriteLabels))
+	case len(reaches(p, []nightwatchSprite{s})) > 0 && len(p.SpriteLabels) > 0:
+		return letsIn, fmt.Sprintf("admits the labels [%s]", listed(p.SpriteLabels))
+	case len(reaches(p, []nightwatchSprite{s})) > 0:
+		return letsIn, fmt.Sprintf("admits each name that starts with %q", p.NamePrefix)
+	case alone && count != nil && *count > 0:
+		return letsIn, byCount()
+	default:
+		return keepsOut, ""
+	}
+	switch {
+	case count != nil && *count == 0:
+		return keepsOut, ""
+	case alone && count != nil && *count > 0:
+		return letsIn, byCount()
+	case count == nil:
+		return unverified, why + ", and the API did not say how many Sprites it admits"
+	}
+	return unverified, fmt.Sprintf("%s, and it admits %d Sprites by the API's count in an organization that may hold others", why, *count)
 }
 
 type serviceGrant struct {
@@ -333,7 +433,8 @@ func grantNames(gs []serviceGrant) string {
 }
 
 // publicGrants checks that no service grant names the Sprite, as a caller
-// or as a target.
+// or as a target. The Sprites API docs name no paging for these lists, so
+// a paging or truncation field leaves them unverified.
 func (r *run) publicGrants(token string, o PublicSpriteOptions) {
 	const name = "service grants"
 	body, err := r.apiGet(token, "/sprites/"+url.PathEscape(o.Sprite)+"/service-grants", maxBody)
@@ -341,14 +442,15 @@ func (r *run) publicGrants(token string, o PublicSpriteOptions) {
 		r.fail(name, err.Error(), "run the check again once the Sprites API answers")
 		return
 	}
+	var top map[string]json.RawMessage
 	var list struct {
 		Data *struct {
 			Source []serviceGrant `json:"source"`
 			Target []serviceGrant `json:"target"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(body, &list); err != nil || list.Data == nil || list.Data.Source == nil || list.Data.Target == nil {
-		r.fail(name, "the Sprites API did not answer with the grants that name the Sprite", "report this to the Nightwatch project; the Sprites API may have changed")
+	if json.Unmarshal(body, &top) != nil || json.Unmarshal(body, &list) != nil || list.Data == nil || list.Data.Source == nil || list.Data.Target == nil {
+		r.fail(name, "unverified: the Sprites API did not answer with the grants that name the Sprite", apiChanged)
 		return
 	}
 	var problems []string
@@ -358,16 +460,25 @@ func (r *run) publicGrants(token string, o PublicSpriteOptions) {
 	if dst := list.Data.Target; len(dst) > 0 {
 		problems = append(problems, fmt.Sprintf("other Sprites may call %s through %s", o.Sprite, grantNames(dst)))
 	}
-	if len(problems) > 0 {
+	f := pagingField(top, "", 2)
+	switch {
+	case len(problems) > 0:
+		if f != "" {
+			problems = append(problems, fmt.Sprintf("unverified: the answer has the paging field %q, so the lists may leave grants out", f))
+		}
 		r.fail(name, strings.Join(problems, "; "),
 			fmt.Sprintf("delete each grant with fly sprites grants delete -o %s <grant> --service <service>, or change its labels so that it no longer names %s", o.Org, o.Sprite))
-		return
+	case f != "":
+		r.fail(name, fmt.Sprintf("unverified: the answer has the paging field %q, so the lists may leave grants out", f), apiChanged)
+	default:
+		r.pass(name, "no service grant names "+o.Sprite)
 	}
-	r.pass(name, "no service grant names "+o.Sprite)
 }
 
 // publicDiscovery reads what the platform says the Sprite may call: the
-// same answer that sprite-env discover gives inside it.
+// same answer that sprite-env discover gives inside it. The docs mark no
+// field of the answer as required, so the check requires the grant list
+// and its truncation flag itself.
 func (r *run) publicDiscovery(token, sprite string) {
 	const name = "discovery"
 	body, err := r.apiGet(token, "/sprites/"+url.PathEscape(sprite)+"/discovery", maxBody)
@@ -375,22 +486,29 @@ func (r *run) publicDiscovery(token, sprite string) {
 		r.fail(name, err.Error(), "run the check again once the Sprites API answers")
 		return
 	}
+	var top map[string]json.RawMessage
 	var d struct {
 		Data *struct {
 			ServiceGrants []json.RawMessage `json:"service_grants"`
-			Truncated     bool              `json:"service_grants_truncated"`
+			Truncated     *bool             `json:"service_grants_truncated"`
 		} `json:"data"`
 	}
-	if err := json.Unmarshal(body, &d); err != nil || d.Data == nil || d.Data.ServiceGrants == nil {
-		r.fail(name, "the Sprites API did not answer with a discovery", "report this to the Nightwatch project; the Sprites API may have changed")
+	if json.Unmarshal(body, &top) != nil || json.Unmarshal(body, &d) != nil || d.Data == nil || d.Data.ServiceGrants == nil || d.Data.Truncated == nil {
+		r.fail(name, "unverified: the Sprites API did not answer with a discovery that has service_grants and service_grants_truncated", apiChanged)
 		return
 	}
-	if n := len(d.Data.ServiceGrants); n > 0 || d.Data.Truncated {
-		r.fail(name, fmt.Sprintf("the platform says that %s may call through %d service grants", sprite, n),
-			"delete the grants that the service grants check lists, then run the check again")
-		return
+	fix := "delete the grants that the service grants check lists, then run the check again"
+	n := len(d.Data.ServiceGrants)
+	switch f := pagingField(top, "", 2); {
+	case *d.Data.Truncated:
+		r.fail(name, fmt.Sprintf("the platform lists %d service grants that %s may call through, and says that it cut the list", n, sprite), fix)
+	case n > 0:
+		r.fail(name, fmt.Sprintf("the platform says that %s may call through %d service grants", sprite, n), fix)
+	case f != "":
+		r.fail(name, fmt.Sprintf("unverified: the discovery has the paging field %q, so it may leave grants out", f), apiChanged)
+	default:
+		r.pass(name, fmt.Sprintf("the platform lists nothing that %s may call", sprite))
 	}
-	r.pass(name, fmt.Sprintf("the platform lists nothing that %s may call", sprite))
 }
 
 func (r *run) publicEgress(token string, o PublicSpriteOptions) {

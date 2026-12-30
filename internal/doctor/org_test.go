@@ -3,6 +3,7 @@ package doctor
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
 	"testing"
@@ -37,6 +38,8 @@ func healthyOrg() []map[string]any {
 
 type orgRun struct {
 	conns []map[string]any
+	// top adds fields beside connections to the connector list.
+	top map[string]any
 	// policies maps a Sprite to the body of its network policy route. A
 	// Sprite that it does not name has the policy that setup writes.
 	policies map[string]string
@@ -49,7 +52,9 @@ type orgRun struct {
 
 func (o orgRun) run(t *testing.T) (Report, *fakeHTTP) {
 	t.Helper()
-	body, err := json.Marshal(map[string]any{"connections": o.conns})
+	list := map[string]any{"connections": o.conns}
+	maps.Copy(list, o.top)
+	body, err := json.Marshal(list)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,6 +344,20 @@ func TestOrgAPIErrors(t *testing.T) {
 			t.Errorf("checks = %+v", r.Checks)
 		}
 		wantStatus(t, r, map[string]Status{"egress policy of nightwatch-investigator": Fail, "egress policy of nightwatch-notifier": Fail})
+	})
+	t.Run("a paged list", func(t *testing.T) {
+		r, _ := orgRun{conns: healthyOrg(), top: map[string]any{"has_more": true, "next_continuation_token": "p2"}}.run(t)
+		c := byName(t, r)["list connectors"]
+		if c.Status != Fail || !strings.HasPrefix(c.Detail, "unverified: ") || !strings.Contains(c.Detail, `paging field "has_more"`) ||
+			!strings.Contains(c.NextStep, "Sprites dashboard") || len(r.Checks) != 3 {
+			t.Errorf("checks = %+v", r.Checks)
+		}
+	})
+	t.Run("paging fields that say no more", func(t *testing.T) {
+		r, _ := orgRun{conns: healthyOrg(), top: map[string]any{"has_more": false, "next_continuation_token": nil}}.run(t)
+		if r.Failed() {
+			t.Errorf("checks = %+v", r.Checks)
+		}
 	})
 	t.Run("not a list", func(t *testing.T) {
 		h := &fakeHTTP{hosts: map[string]http.HandlerFunc{apiHost: func(w http.ResponseWriter, r *http.Request) {

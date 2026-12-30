@@ -2,8 +2,9 @@ package doctor
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"net/http"
+	"maps"
 	"slices"
 	"strings"
 
@@ -24,6 +25,80 @@ type accessPolicy struct {
 	AllowAll     bool     `json:"allow_all"`
 	NamePrefix   string   `json:"name_prefix"`
 	SpriteLabels []string `json:"sprite_labels"`
+	// unknown lists the fields that the Sprites API docs do not name. Such
+	// a field may change which Sprites the policy admits.
+	unknown []string
+}
+
+// policyFields are the access policy fields of the Sprites API docs. The
+// endpoint lists limit what a connector may call, not which Sprites may
+// use it.
+var policyFields = []string{"allow_all", "name_prefix", "sprite_labels", "allowed_endpoints", "blocked_endpoints"}
+
+func (p *accessPolicy) UnmarshalJSON(b []byte) error {
+	type fields accessPolicy
+	var v fields
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	var all map[string]json.RawMessage
+	if err := json.Unmarshal(b, &all); err != nil {
+		return err
+	}
+	for k := range all {
+		if !slices.Contains(policyFields, k) {
+			v.unknown = append(v.unknown, k)
+		}
+	}
+	*p = accessPolicy(v)
+	return nil
+}
+
+// errUnverified marks an answer of the Sprites API that does not prove
+// what a check needs: a list that may have more pages, or a body without
+// the expected fields.
+var errUnverified = errors.New("unverified")
+
+// pagingFields are the keys, without case, dashes or underscores, that
+// would mean that a list has more pages. nightwatch setup stops on the
+// same keys in the connector list.
+var pagingFields = []string{"next", "cursor", "hasmore", "nextpage", "nextcontinuationtoken",
+	"nextcursor", "nextpagetoken", "pagetoken", "continuationtoken"}
+
+// pagingField returns the path of the first field in obj that says that
+// the answer is not the whole list: a paging field such as "next" or
+// "meta.next", or a field whose name ends in "truncated". It looks into
+// nested objects up to depth levels. A field whose value is null, false,
+// 0, "", [] or {} says that nothing more follows.
+func pagingField(obj map[string]json.RawMessage, prefix string, depth int) string {
+	keys := slices.Sorted(maps.Keys(obj))
+	for _, k := range keys {
+		norm := strings.NewReplacer("_", "", "-", "").Replace(strings.ToLower(k))
+		if (slices.Contains(pagingFields, norm) || strings.HasSuffix(norm, "truncated")) && !noMorePages(obj[k]) {
+			return prefix + k
+		}
+	}
+	if depth <= 1 {
+		return ""
+	}
+	for _, k := range keys {
+		var nested map[string]json.RawMessage
+		if json.Unmarshal(obj[k], &nested) != nil {
+			continue
+		}
+		if f := pagingField(nested, prefix+k+".", depth-1); f != "" {
+			return f
+		}
+	}
+	return ""
+}
+
+func noMorePages(v json.RawMessage) bool {
+	switch strings.Join(strings.Fields(string(v)), "") {
+	case "null", "false", "0", `""`, "[]", "{}":
+		return true
+	}
+	return false
 }
 
 // nightwatchSprite is a Nightwatch Sprite, its own label and every label
@@ -148,7 +223,7 @@ func (r *run) org(cfg notifier.Config) {
 	}
 	conns, err := r.listConnections(token)
 	if err != nil {
-		r.fail("list connectors", err.Error(), "check SPRITES_TOKEN and run the doctor again")
+		r.fail("list connectors", err.Error(), listFix(err, "run the doctor again"))
 		r.egressPolicies(token)
 		return
 	}
@@ -193,26 +268,34 @@ func (r *run) org(cfg notifier.Config) {
 	r.egressPolicies(token)
 }
 
+// listConnections reads the organization's connectors. The Sprites API
+// docs name no paging for this list, so an answer with a paging field may
+// leave connectors out, and the list counts as unverified.
 func (r *run) listConnections(token string) ([]orgConnection, error) {
 	u := spritesAPI + "/oauth/connections"
-	rep, err := r.send(apiTimeout, http.MethodGet, u, nil, 4<<20, withHeaders(map[string]string{
-		"Authorization":       "Bearer " + token,
-		"Sprites-Api-Version": spritesAPIVersion,
-		"Accept":              "application/json",
-	}))
+	body, err := r.apiGet(token, "/oauth/connections", 4<<20)
 	if err != nil {
-		return nil, fmt.Errorf("GET %s: %w", u, err)
+		return nil, err
 	}
-	if rep.status != http.StatusOK {
-		return nil, fmt.Errorf("GET %s answered HTTP %d", u, rep.status)
-	}
+	var top map[string]json.RawMessage
 	var list struct {
 		Connections []orgConnection `json:"connections"`
 	}
-	if err := json.Unmarshal(rep.body, &list); err != nil || list.Connections == nil {
-		return nil, fmt.Errorf("GET %s did not answer with a connections list", u)
+	if json.Unmarshal(body, &top) != nil || json.Unmarshal(body, &list) != nil || list.Connections == nil {
+		return nil, fmt.Errorf("%w: GET %s did not answer with a connections list", errUnverified, u)
+	}
+	if f := pagingField(top, "", 3); f != "" {
+		return nil, fmt.Errorf("%w: GET %s answered with the paging field %q, so the list may leave connectors out", errUnverified, u, f)
 	}
 	return list.Connections, nil
+}
+
+// listFix is the next step after the connector list failed to load.
+func listFix(err error, again string) string {
+	if errors.Is(err, errUnverified) {
+		return "check the connectors in the Sprites dashboard, and report this to the Nightwatch project; the Sprites API may have changed"
+	}
+	return "check SPRITES_TOKEN and " + again
 }
 
 func connectionName(c orgConnection) string {

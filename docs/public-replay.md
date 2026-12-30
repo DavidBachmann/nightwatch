@@ -2,7 +2,21 @@
 
 A public replay is a read-only copy of Nightwatch's pages that replays a real run in the visitor's browser. It is a static site: HTML, CSS, JavaScript and JSON frames in one directory. A dedicated Fly Sprite serves it with `nightwatch demo serve`. That Sprite must hold no secret and reach nothing of your installation. [Isolate the Sprite](#isolate-the-sprite) shows how to get evidence of both.
 
-This page describes how to build a site, the site format and the server. It then gives the steps to isolate the Sprite, publish a site, check it from outside and shut it down.
+This page describes what a replay reveals, how to build a site, the site format and the server. It then gives the steps to isolate the Sprite, publish a site, check it from outside and shut it down.
+
+## What a replay reveals
+
+Publish a replay only from a dedicated installation that holds synthetic data. Never publish one from an installation that sees real users or real traffic.
+
+A replay shows one incident as it happened: its counts, the order of its events and its times. Replay-local names such as "Session 1" and "Account 1" are pseudonyms, not anonymity. Someone who knows the app's accounts can match a name by its counts, its order and its times. For example, the export size of a session, or the number of sessions before it, can belong to one account only.
+
+The checks of publish and render keep private fields out, but they cannot tell whether a value that they allow points to a real person. So review the incident that you approve for release, before the URL goes public:
+
+- the counts: requests, sessions, sign-ins, exports and window totals
+- the timestamps, and what they say about when people worked
+- the identifiers: case IDs, evidence IDs and the replay-local names
+- the routes that `routes.txt` makes public
+- the traffic that the replay keeps: the window counts, the session list and the feed states
 
 ## Build a site
 
@@ -22,11 +36,13 @@ Publish replays two kinds of case only: a request surge of the followed key (a v
 
 Every frame must show the captured case, or no case. A frame of the live view from before the captured case appeared loses any earlier case. It keeps its window and its feed. A live view that shows another case after the captured case appeared stops the run.
 
-A session or an account of a sign-in case shows only by a replay-local name, such as "Session 3" or "Account 1". The names count up in the order of the session list, so no part of a reference shapes its name. The mapping stays with publish, and Watchman's session and account references never reach a public file. An operation such as `GET /v1/records` is public only when `routes.txt` lists it, one per line. Every other operation shows as "another operation", or as the app's display name where a page names the followed operation.
+A session or an account of a sign-in case shows only by a replay-local name, such as "Session 3" or "Account 1". The names count up in the order of the session list, so no part of a reference shapes its name. The mapping stays with publish, and Watchman's session and account references never reach a public file. The names are pseudonyms, not anonymity: the counts, the order and the times beside them can still match a known account, as [What a replay reveals](#what-a-replay-reveals) explains. An operation such as `GET /v1/records` is public only when `routes.txt` lists it, one per line. Every other operation shows as "another operation", or as the app's display name where a page names the followed operation.
 
 The capture must have stopped because the case reached a final state. Its last case frame and case view must show that state. Otherwise publish refuses the capture. With `-allow-incomplete`, it converts a capture that stopped earlier, and the replay is labelled incomplete. The banner of every page then shows "Incomplete capture". The Activity ends with "The capture ended before the investigation finished. This replay is incomplete." The player ends with "Replay ended - incomplete capture". An incomplete replay never says that the investigation finished.
 
-`render` turns the public frames into the site. It reads only the files that `public-manifest.json` lists, as regular files inside the directory within fixed bounds. It checks each hash and reads each file strictly into its public type. It then checks every value again. It converts each frame and case view as publish does, and refuses one that the converter would not write byte for byte. It also checks the index against the frames, the case of every frame and the sign-in story. It never reads the capture. It refuses a site whose pages or frames name an operation that `routes.txt` does not list.
+`render` turns the public frames into the site. It reads only the files that `public-manifest.json` lists, as regular files inside the directory within fixed bounds. It checks each hash and reads each file strictly into its public type. It then checks every value again. It converts each frame and case view as publish does, and refuses one that the converter would not write byte for byte. It also checks the index against the frames, the case of every frame and the sign-in story. It never reads the capture.
+
+The structured checks keep private routes out: a converter writes an operation only when `routes.txt` lists it. After them, render scans the bytes of each page and frame as an extra safeguard. The scan finds only the plain form `METHOD /path`, such as `GET /v1/records`, and refuses one that `routes.txt` does not list. It misses other forms, such as a method and a path that markup splits, so it cannot prove by itself that a site names no private route.
 
 `about.json` holds the About page: a title, an intro and blocks of the kinds heading, paragraph, links, detail and question. It holds at most 256 KiB and 64 blocks, and each block at most 32 paragraphs or links. Text may use `**bold**` and `[label](url)`. Each link is an https address or the path of a public page, such as `/live` or `/cases/NW-12`. `links.json` is an array of at most 8 `{"label", "url"}` objects for the banner. Each has a label and an https address.
 
@@ -182,18 +198,26 @@ SPRITES_TOKEN=... nightwatch demo check-sprite -sprite public-replay -org replay
 
 `SPRITES_TOKEN` is an organization token of the organization that holds the Sprite, from the Fly.io dashboard. Keep it on your computer, and never put it on the Sprite. Each check ends as PASS, WARN or FAIL, and a FAIL makes the command exit with an error. Keep the URL private until every check passes.
 
+Each condition needs explicit evidence. When the API does not give it, the check fails with a detail that starts with `unverified:`. That happens for a list that may have more pages, a policy that the check cannot read, a missing field, or a route that does not answer. A paging or truncation field in the connector list or the grant lists counts as a list with more pages, because the docs name no paging for these routes.
+
 | Condition | Evidence | Check |
 | --- | --- | --- |
-| 1. No connector admits the Sprite, and none admits every Sprite | No connector has `allow_all`, a name prefix that matches the Sprite's name, or a label that the Sprite carries. In an organization that holds only this Sprite, no connector has a `sprite_count` above 0. The Sprite carries no label. | `connectors`, `labels` |
-| 2. No grant opens another Sprite or service to it | No service grant names the Sprite as a caller or as a target. The platform's discovery for the Sprite lists nothing that it may call. | `service grants`, `discovery` |
+| 1. No connector admits the Sprite, and none admits every Sprite | No connector has `allow_all`, a name prefix that matches the Sprite's name, or a label that the Sprite carries. In an organization that holds only this Sprite, no connector has a `sprite_count` above 0. A policy that names neither a name prefix nor labels, or that has a field that the docs do not name, passes only with a `sprite_count` of 0. The Sprite carries no label. | `connectors`, `labels` |
+| 2. No grant opens another Sprite or service to it | No service grant names the Sprite as a caller or as a target. The platform's discovery for the Sprite lists nothing that it may call, and its `service_grants_truncated` is `false`. | `service grants`, `discovery` |
 | 3. No private network membership or destinations | No Fly private network connector admits the Sprite. That connection is outside the egress policy, so its destinations would be open to the Sprite whatever the policy says. | `private network` |
 | 4. No access to installation services | Your installation's services are reachable only through its connectors, its private network connection, grants or the internet. Conditions 1, 2, 3 and 5 close each of them. | follows from the others |
 | 5. Effective deny-all egress | The egress policy is exactly `{"rules":[{"domain":"*","action":"deny"}]}`: no allow rule, no address rule and no preset. | `egress policy` |
-| 6. No secret, deploy or management credential in the Sprite | The Sprite runs only its `http` service, which sets no environment variable, and no other service has a public URL. The API shows no other place for secrets. Files inside the Sprite have no outside check; see below. | `services` |
+| 6. No secret, deploy or management credential in the Sprite | The Sprite runs only its `http` service, and no other service has a public URL. The `http` service shows its process: the program to run, and an environment that is empty or `null`. The API shows no other place for secrets. Files inside the Sprite have no outside check; see below. | `services` |
 
 The command also confirms the spend limit on the right Sprite in the right organization (`organization`, `spend limit`). It shows the URL setting (`url`). It warns when the organization holds other Sprites (`organization of its own`).
 
-Files are the one part of condition 6 that no outside check sees. So start from a fresh Sprite, and copy only the binary and the archive onto it, as the steps below do. Never log in to Fly, GitHub or any other service inside the Sprite, and never pass a token to `fly sprites exec`. Before the URL goes public, nothing else has run on the Sprite. So you may look inside it once, for example with `fly sprites exec -o replay-org -s public-replay -- sh -c 'env; ls -la ~'`. After it goes public, trust only outside checks.
+Files are the one part of condition 6 that no outside check sees. So start from a fresh Sprite, and copy only the binary and the archive onto it, as the steps below do. Never log in to Fly, GitHub or any other service inside the Sprite, and never pass a token to `fly sprites exec`. Before the URL goes public, nothing else has run on the Sprite. So you may look inside it once. This command prints only names: the names of the environment variables, then the names of the files in the home directory. It prints no value:
+
+```sh
+fly sprites exec -o replay-org -s public-replay -- sh -c 'awk "BEGIN { for (k in ENVIRON) print k }" | sort; ls -A ~'
+```
+
+Look for names such as `SPRITES_TOKEN`, `FLY_API_TOKEN` or `GITHUB_TOKEN`, and for any name with `TOKEN`, `KEY`, `SECRET` or `PASSWORD`. Do not print the values to check them; a value in your terminal or a log is a copy of the secret. Whether the Sprite's image has `awk` was not checked. After the URL goes public, trust only outside checks.
 
 ### Platform facts
 
@@ -203,9 +227,12 @@ Each fact below was checked against the Fly.io Sprites docs on 2026-12-30, unles
 - A separate organization sets up its own connectors. Checked: [connectors](https://docs.fly.io/sprites/sprites-2/connectors.md). Service grants have the one scope `org`. Checked: [list service grants](https://docs.fly.io/sprites/api/2026-12-01/service-grants/list-service-grants.md). That nothing of one organization can admit a Sprite of another is inferred from these; no page says it as a rule.
 - The Fly private network connection is governed only by its access policy and destinations, not by the egress policy. An organization has one such connection. No Sprite has access until the policy grants it. Checked: [Fly private network](https://docs.fly.io/sprites/sprites-2/fly-private-network.md).
 - By default, Sprites cannot reach each other. A grant opens one service to Sprites with certain labels, and grants can also open lifecycle capabilities such as `sprite.exec`. Checked: [internal network](https://docs.fly.io/sprites/sprites-2/internal-network.md).
-- `GET /v1/sprites/{name}/service-grants` lists the grants through which the Sprite may call (`source`) and through which others may call it (`target`). Checked: [grants naming a Sprite](https://docs.fly.io/sprites/api/2026-12-01/service-grants/list-grants-naming-a-sprite.md).
-- `GET /v1/sprites/{name}/discovery` gives the same view that `sprite-env discover` prints inside the Sprite. The docs call `discover` the source of truth for what a Sprite may reach. Checked: [discover](https://docs.fly.io/sprites/api/2026-12-01/service-grants/discover-what-a-sprite-may-call.md).
-- `GET /v1/sprites/{name}` shows the organization, the labels, the URL settings, the services with their environment, and the spend limit. It has no field for secrets. Checked: [get a Sprite](https://docs.fly.io/sprites/api/2026-12-01/sprites/get-a-sprite.md).
+- `GET /v1/oauth/connections` names no paging: no query for a page, no continuation token and no `has_more`. Its `sprite_count` is optional. Its access policy has five fields: `allow_all`, `name_prefix`, `sprite_labels`, `allowed_endpoints` and `blocked_endpoints`; the endpoint lists limit what the connector may call. Checked: [list connectors](https://docs.fly.io/sprites/api/2026-12-01/connectors/list-connectors.md).
+- `GET /v1/sprites/{name}/service-grants` lists the grants through which the Sprite may call (`source`) and through which others may call it (`target`). Both lists are required, and the route names no paging or truncation. Checked: [grants naming a Sprite](https://docs.fly.io/sprites/api/2026-12-01/service-grants/list-grants-naming-a-sprite.md).
+- `GET /v1/sprites/{name}/discovery` gives the same view that `sprite-env discover` prints inside the Sprite. The docs call `discover` the source of truth for what a Sprite may reach. Its schema marks no field as required, also not `service_grants` and `service_grants_truncated`, and does not say when it cuts the list. Checked: [discover](https://docs.fly.io/sprites/api/2026-12-01/service-grants/discover-what-a-sprite-may-call.md).
+- `GET /v1/sprites` requires `has_more` in its answer. Checked: [list Sprites](https://docs.fly.io/sprites/api/2026-12-01/sprites/list-sprites.md).
+- `GET /v1/sprites/{name}` shows the organization, the labels, the URL settings, the services with their process, and the spend limit. A service's `process` holds `argv` or `shell`, and `env`. The docs allow `null` for `process` and for `env`, and mark none of their fields as required. The API has no field for secrets. Checked: [get a Sprite](https://docs.fly.io/sprites/api/2026-12-01/sprites/get-a-sprite.md).
+- Whether the API answers `null` or leaves `env` out for a service with no environment variable: not checked on a live Sprite. check-sprite accepts `null` and an empty object, and fails a missing `env` as unverified.
 - A deny-all egress policy is `{"rules":[{"domain":"*","action":"deny"}]}`. Only DNS, HTTP and HTTPS go through the policy proxy; everything else, QUIC too, is blocked unless an address rule allows it. The first rules cold-restart the Sprite. A Sprite cannot change its own policy: `sprite-env` gets `403 network_policy_read_only`. Checked: [egress policies](https://docs.fly.io/sprites/sprites-2/egress-policies.md).
 - A spend limit applies to one Sprite. At the limit, the Sprite stops, and requests to its URLs get 503 "Sprite is unavailable". Only organization admins and tokens with full access can change it. Checked: [spend limits](https://docs.fly.io/sprites/sprites-2/spend-limits.md).
 - Whether a program inside the Sprite can change its own URL setting or spend limit: not checked on a live Sprite. The docs name only token-holding routes for both.
@@ -221,7 +248,7 @@ Each Sprites command below was checked against the Fly.io Sprites docs on 2026-1
 
 The steps are the pre-launch checklist. Run them in order, and stop at the first one that fails.
 
-1. **Check the site on your computer.** Run the server and open `http://127.0.0.1:8080/` in a browser. Review every page.
+1. **Check the site on your computer.** Run the server and open `http://127.0.0.1:8080/` in a browser. Review every page. Review the data too: the counts, timestamps, identifiers, routes and kept traffic of the approved incident, as [What a replay reveals](#what-a-replay-reveals) lists. Stop here if the site comes from an installation with real data.
 
    ```sh
    nightwatch demo serve -site ./site -listen 127.0.0.1:8080
@@ -315,11 +342,13 @@ nightwatch demo verify-site -site ./site -url https://public-replay-abcd.sprites
 
 It loads and checks the local site first. Then it fetches every path of `site.json` twice: as itself, with the user agent `nightwatch-verify-site`, and as a common desktop browser. Each time it fetches the path plain, and once more with gzip when the server keeps a gzip copy. Each answer must match the manifest on its own, so the two clients must also match each other. A server that answers browsers otherwise shows itself in lines that start with `browser:`.
 
-On each answer it checks the status and the SHA-256 of the body. It checks `Content-Type`, `Cache-Control`, `ETag`, `Content-Encoding`, `Vary` and the security headers, on the plain and the gzip copy alike. It refuses every header that changes what a browser does: `Refresh`, `Set-Cookie`, `Set-Cookie2`, `Link`, `Content-Disposition`, `Clear-Site-Data`, `Service-Worker-Allowed`, `Content-Security-Policy-Report-Only`, `Report-To`, `Reporting-Endpoints`, `NEL`, any `Access-Control-` header, and `Location` outside a redirect. A redirect fails anyway.
+On each answer it checks the status and the SHA-256 of the body. It checks `Content-Type`, `Cache-Control`, `ETag`, `Content-Encoding`, `Vary` and the security headers, on the plain and the gzip copy alike. It refuses every header that changes what a browser does: `Refresh`, `Set-Cookie`, `Set-Cookie2`, `Link`, `Content-Disposition`, `Clear-Site-Data`, `Service-Worker-Allowed`, `Content-Security-Policy-Report-Only`, `Report-To`, `Reporting-Endpoints`, `NEL`, any `Access-Control-` header, and `Location` outside a redirect. A redirect fails anyway. The server never sends an informational answer, so a 1xx answer before the final answer is a difference too. An example is 103 Early Hints, whose `Link` header can make a browser preload a script.
 
-It also fetches paths that must answer 404. Valid paths come first. They are Watchman's operator routes such as `/v1/incidents`, `/sign-in` and `/sign-out`, Watchman's own scripts and stylesheets, `/protection`, `/coverage`, `/protection.json`, `/live.json/` and `/cases/NW-1/live.json`, `/site.json` and directory paths such as `/assets/`. It skips one that the manifest lists. Each must answer 404, with the security headers and the server's fixed body. Then come four malformed paths, such as `/%2e%2e/%2e%2e/etc/passwd` and `//etc/passwd`. A proxy may refuse those with 400 before the server sees them, so 400 passes there and nowhere else. It sends each path byte for byte.
+It also fetches paths that must answer 404. Valid paths come first. They are Watchman's operator routes such as `/v1/incidents`, `/sign-in` and `/sign-out`, Watchman's own scripts and stylesheets, `/protection`, `/coverage`, `/protection.json`, `/live.json/` and `/cases/NW-1/live.json`, `/site.json` and directory paths such as `/assets/`. It skips one that the manifest lists. Each must answer 404 with the security headers, `Content-Type: text/plain; charset=utf-8`, `Cache-Control: no-store` and the server's fixed body. Then come four malformed paths, such as `/%2e%2e/%2e%2e/etc/passwd` and `//etc/passwd`. A proxy may refuse those with 400 before the server sees them, so 400 passes there and nowhere else. Such a 400 carries none of the server's headers, but it must still carry no header that changes what a browser does, and its body must fit in 64 KiB. It sends each path byte for byte.
 
-It sends only GET requests, uses https only, uses no proxy and follows no redirect. Each request has a 30-second limit, and `-timeout` limits the whole check (default 5 minutes). It reads at most 64 KiB of the headers of an answer. It reads at most the expected size of each plain body. Of a gzip body, it reads at most the file's size, an eighth more and 1 KiB. It holds at most 500 differences, each cut to 512 bytes, and 128 KiB of them in all. At either bound it stops and says so. It prints one line for each difference and exits with an error when there is any:
+A line names the path, the header and the kind of difference. It never quotes a value from the remote site: no header value, no cookie, no redirect destination and no text of an error that net/http reports. A line may show the expected value, which comes from your site directory.
+
+It sends only GET requests, uses https only, uses no proxy and follows no redirect. Each request has a 30-second limit, and `-timeout` limits the whole check (default 5 minutes). It reads at most 64 KiB of the headers of an answer. It accepts at most 4 informational answers before one final answer, with at most 64 KiB of headers in all. It reads at most the expected size of each plain body. Of a gzip body, it reads at most the file's size, an eighth more and 1 KiB. Of a probe body, it reads at most 64 KiB. It holds at most 500 differences, each cut to 512 bytes, and 128 KiB of them in all. At either bound it stops and says so. It prints one line for each difference and exits with an error when there is any:
 
 ```text
 /live: the body has SHA-256 06ae4abb8bb1f09b, want 5b9a2c2980d022b0
