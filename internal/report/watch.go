@@ -304,6 +304,30 @@ func (f WatchFacts) numbers() map[int]bool {
 	return out
 }
 
+// dates lists every date that a report may state: those of the signal, of
+// the periods and of the requests in the answers, in UTC.
+func (f WatchFacts) dates() map[string]bool {
+	out := map[string]bool{}
+	add := func(ts ...time.Time) {
+		for _, t := range ts {
+			out[t.UTC().Format(time.DateOnly)] = true
+		}
+	}
+	add(f.Signal.WindowStart, f.Signal.WindowEnd)
+	for _, s := range f.Summaries {
+		add(s.Answer.Start, s.Answer.End)
+		for _, g := range s.Answer.Groups {
+			add(g.FirstAt, g.LastAt)
+		}
+	}
+	for _, c := range f.Comparisons {
+		for _, p := range c.Answer.Periods {
+			add(p.Start, p.End)
+		}
+	}
+	return out
+}
+
 // BuildWatch builds the report from a judgment. The next step decides the
 // action, whose text is fixed. The investigator and the detector both call
 // it, and ValidateWatch then checks the report against the facts of each.

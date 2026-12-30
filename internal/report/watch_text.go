@@ -19,10 +19,12 @@ type watchNames struct {
 	regions map[string]bool
 	refs    map[string]bool
 	numbers map[int]bool
+	// dates holds each date of the evidence, in the form 2006-01-02.
+	dates map[string]bool
 }
 
 func (f WatchFacts) names() watchNames {
-	n := watchNames{regions: map[string]bool{}, refs: map[string]bool{}, numbers: f.numbers()}
+	n := watchNames{regions: map[string]bool{}, refs: map[string]bool{}, numbers: f.numbers(), dates: f.dates()}
 	for _, id := range f.EvidenceIDs {
 		n.refs[id] = true
 	}
@@ -103,6 +105,9 @@ func (n watchNames) check(s string) []string {
 	s = datePattern.ReplaceAllStringFunc(s, func(m string) string {
 		if _, err := time.Parse(time.DateOnly, m[:len(time.DateOnly)]); err != nil {
 			return m
+		}
+		if day := m[:len(time.DateOnly)]; !n.dates[day] {
+			out = append(out, fmt.Sprintf("names the date %s, but neither the signal nor a tool result holds that date. Copy dates from the results", day))
 		}
 		return " date "
 	})

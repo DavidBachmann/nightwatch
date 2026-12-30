@@ -208,6 +208,8 @@ func TestWatchNumbersAndNames(t *testing.T) {
 		"Some 50-60 records.":                                        "states 60",
 		"Some 99/100 records.":                                       "states 99",
 		"At 99:99.":                                                  "states 99",
+		"On 2025-12-30.":                                             "names the date 2025-12-30",
+		"At 2025-12-30T03:41:00Z.":                                   "names the date 2025-12-30",
 		"On 2026-99-99.":                                             "states 2026",
 		"Some 9\u0669 or \u00bd records.":                            "digits 0 to 9",
 		"C9 did it.":                                                 "names C9",
