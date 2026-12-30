@@ -23,7 +23,7 @@ case view, into public types. A public type holds only counts, times,
 states from fixed sets, case IDs, evidence IDs, fixed labels and the two
 display names below. Every sentence comes from a fixed template. No
 operator name, delivery destination, error text, model text, model ID,
-Sprite name, evidence data or name from Watchman's config is copied. A
+Sprite name, evidence data or name from the detector's config is copied. A
 value that publish cannot prove safe stops the whole run, and the error
 names the file and the field. Answers other than 200 and the saved HTML
 pages are left out. publish replays only two kinds of case: a request
@@ -54,7 +54,7 @@ replay says on every page that it is incomplete.
 
 A session or an account of a sign-in case shows only by a replay-local
 name, such as "Session 3" and "Account 1", which counts up in the order
-of the session list. Watchman's references never reach a file. An
+of the session list. The detector's references never reach a file. An
 operation such as GET /v1/records is public only when the -routes file
 lists it, one per line. Every other operation shows as "another
 operation", or as the app's display name where a page names the

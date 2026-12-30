@@ -73,7 +73,7 @@ When the logs list record refs, the case also compares how many distinct records
 | --- | --- |
 | `-markdown FILE` | The case as Markdown. |
 | `-reconcile FILE` | A private list for the headline requests: request IDs and times when the IDs are unique, otherwise time ranges and counts. You decide whom to share it with. |
-| `-save-watch FILE` | The proposed watch rule, in observe-only mode. It pages nobody. Add it to Watchman with `nightwatch watch add`, as the [deploy guide](deploy.md#watch-for-this-again) explains. Watchman sees requests only from a paired log feed. |
+| `-save-watch FILE` | The proposed watch rule, in observe-only mode. It pages nobody. Add it to the detector with `nightwatch watch add`, as the [deploy guide](deploy.md#watch-for-this-again) explains. The detector sees requests only from a paired log feed. |
 | `-save-mapping FILE` | The approved mapping: field paths and rules, never values. |
 
 All files are written with mode 0600.

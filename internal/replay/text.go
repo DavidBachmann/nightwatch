@@ -38,7 +38,7 @@ func countOf[T int | int64](n T, noun string) string {
 }
 
 const (
-	setupText     = "Watchman follows no key yet."
+	setupText     = "The detector follows no key yet."
 	impairedText  = "the feed did not observe all of it"
 	signInName    = "Failed sign-ins"
 	operatorWord  = "an operator"
@@ -95,7 +95,7 @@ func successText(requests, successful int64) string {
 }
 
 func evaluatesText(at time.Time) string {
-	return "Watchman compares this window at " + clock(at) + " UTC."
+	return "The detector compares this window at " + clock(at) + " UTC."
 }
 
 // barLabel names a window by its start: the clock time, or the date when
@@ -173,9 +173,9 @@ func livePageText(p LivePage) string {
 		if p.Deadline != nil {
 			return "Held until " + clock(*p.Deadline) + " UTC, so a late receipt can still explain the requests."
 		}
-		return "Held while Watchman checks whether job history is connected."
+		return "Held while the detector checks whether job history is connected."
 	case "not_sent":
-		return "Not sent. Watchman's check found no reason to page."
+		return "Not sent. The detector's check found no reason to page."
 	case "accepted":
 		return "Sent. The notifier's provider accepted the page."
 	case "failed":
@@ -190,7 +190,7 @@ func investigatorText(li LiveInvestigator) string {
 	switch li.State {
 	case "done":
 		if li.Since != nil && li.Verification != "" {
-			return "Answered at " + clock(*li.Since) + " UTC. Watchman's check of the answer: " + li.Verification + "."
+			return "Answered at " + clock(*li.Since) + " UTC. The detector's check of the answer: " + li.Verification + "."
 		}
 		return "Done without an answer from the investigator."
 	case "failed":
@@ -205,7 +205,7 @@ func investigatorText(li LiveInvestigator) string {
 		}
 		return "Running."
 	case "waiting":
-		return "No answer yet. Watchman runs the next attempt when it is due."
+		return "No answer yet. The detector runs the next attempt when it is due."
 	}
 	return "No investigation runs for this case."
 }
@@ -224,8 +224,8 @@ var toolLabels = map[string]string{
 	"compare_response_shape": "Response pattern",
 	"sessions_started":       "Session records",
 	"session_activity":       "Session records",
-	"link_check":             "Watchman's link check",
-	"match_requests":         "Watchman's scheduler check",
+	"link_check":             "The detector's link check",
+	"match_requests":         "The detector's scheduler check",
 }
 
 func evidenceLabel(kind, tool string) string {
@@ -247,7 +247,7 @@ func checkText(c LiveCheck) string {
 	case c.NotConnected:
 		return stage + ": no job history is connected, so approval of the requests is unknown."
 	case !c.Answered:
-		return stage + ", Watchman's check got no answer."
+		return stage + ", the detector's check got no answer."
 	}
 	matched := thousands(c.Matched) + " match signed scheduler receipts."
 	if c.Matched == 1 {
@@ -259,7 +259,7 @@ func checkText(c LiveCheck) string {
 	}
 	s := stage + ": " + matched + " " + unexplained
 	if c.Unchecked > 0 {
-		s += " Watchman could not check " + thousands(c.Unchecked) + " of them by request ID."
+		s += " The detector could not check " + thousands(c.Unchecked) + " of them by request ID."
 	}
 	return s
 }
@@ -268,7 +268,7 @@ func checkText(c LiveCheck) string {
 // the steps whose words need no count.
 var stepWords = map[string]map[string][2]string{
 	"hold": {
-		"pending": {"", "-"}, "active": {"Held while Watchman checks.", "held"},
+		"pending": {"", "-"}, "active": {"Held while the detector checks.", "held"},
 		"done": {"The hold ended.", "ended"}, "failed": {"The hold ended without a decision.", "ended"},
 	},
 	"investigator": {
@@ -284,8 +284,8 @@ var stepWords = map[string]map[string][2]string{
 		"done": {"The case is resolved.", "resolved"}, "failed": {"", "-"},
 	},
 	"check": {
-		"pending": {"", "-"}, "active": {"Watchman checks the requests against signed receipts.", "checking"},
-		"done": {"Watchman checked the requests.", "checked"}, "failed": {"Watchman's check got no answer.", "no answer"},
+		"pending": {"", "-"}, "active": {"The detector checks the requests against signed receipts.", "checking"},
+		"done": {"The detector checked the requests.", "checked"}, "failed": {"The detector's check got no answer.", "no answer"},
 	},
 }
 
@@ -311,17 +311,17 @@ var runnerWords = map[string]string{
 var (
 	questions = []string{"Can a scheduled job account for this request?", signInQuestion,
 		"Could a scheduled backfill explain the surge?", "Could approved work explain this activity?"}
-	holdLabels = []string{"No page is queued", "Watchman checks for job history", "Watchman holds the page",
-		"Watchman released the page", "Watchman dropped the page", "The page was not held"}
+	holdLabels = []string{"No page is queued", "The detector checks for job history", "The detector holds the page",
+		"The detector released the page", "The detector dropped the page", "The page was not held"}
 	runners       = []string{"LLM investigator on Fly Sprite"}
 	handoffTitles = []string{"Investigator assessment", "Rule-based assessment", "Unusual use of an integration key"}
 	assessLabels  = []string{"Needs review", "Suspected misuse", "Approved job explains it", "Evidence cannot settle it",
 		"No issue observed", "Linked to a job, cause unknown", "No verified link to a job", "Possible account takeover",
 		"No unusual session activity", "Session activity unknown"}
 	countLabels  = []string{"requests", "matched", "unexplained", "failed sign-ins", "sessions started", "followed", "to review"}
-	checkedTexts = []string{"Watchman independently verified the findings.",
-		"Watchman rejected the model's answer. This report comes from the evidence alone.",
-		"Watchman could not check the findings.", "Watchman verified the request counts and the findings."}
+	checkedTexts = []string{"The detector independently verified the findings.",
+		"The detector rejected the model's answer. This report comes from the evidence alone.",
+		"The detector could not check the findings.", "The detector verified the request counts and the findings."}
 	verdicts = []string{"Unknown", "No requests to explain", "Explains every request", "Not settled", "Does not explain the surge",
 		"Does not explain the activity", "Only partly explains the surge", "Only partly explains the activity", "Above the usual",
 		"Within the usual", "No release near the window", "Released near the window", "No change recorded",
@@ -329,6 +329,17 @@ var (
 		"A second pattern beside the usual reads", "New reads without the usual ones", "Several may apply", "A notice applies",
 		"None applies"}
 )
+
+// currentWords gives a fixed label of an older capture in the words of the
+// current pages. The pages once named the detector Watchman, as in
+// "Watchman holds the page", so a frame of an older capture holds that
+// label. The replay shows "The detector holds the page".
+func currentWords(label string) string {
+	if rest, ok := strings.CutPrefix(label, "Watchman "); ok {
+		return "The detector " + rest
+	}
+	return label
+}
 
 const signInQuestion = "What did the successful sign-ins during the surge do next?"
 
@@ -373,7 +384,7 @@ func headUsualText(usual *int) string {
 }
 
 func watchmanText(h Head) string {
-	return "Watchman found " + thousands(h.Observed) + " " + h.Text + "."
+	return "The detector found " + thousands(h.Observed) + " " + h.Text + "."
 }
 
 func holdText(h Hold) string {
@@ -398,17 +409,17 @@ func ruleText(r Rule) string {
 	switch r.State {
 	case "held":
 		if r.Until != nil {
-			return "Watchman holds the page until " + clock(*r.Until) + " UTC, so a late signed receipt can still explain the requests."
+			return "The detector holds the page until " + clock(*r.Until) + " UTC, so a late signed receipt can still explain the requests."
 		}
-		return "Watchman holds the page, so a late signed receipt can still explain the requests."
+		return "The detector holds the page, so a late signed receipt can still explain the requests."
 	case "checking":
-		return "Watchman holds the page while it checks whether job history is connected."
+		return "The detector holds the page while it checks whether job history is connected."
 	case "released":
-		return "The page went out with Watchman's counts."
+		return "The page went out with the detector's counts."
 	case "dropped":
-		return "Watchman's receipt check explained every request. No page went out."
+		return "The detector's receipt check explained every request. No page went out."
 	case "detection":
-		return "Watchman's receipt check explains every request, so no investigation ran."
+		return "The detector's receipt check explains every request, so no investigation ran."
 	}
 	return "No job history is connected, so the page went out at once."
 }
@@ -416,11 +427,11 @@ func ruleText(r Rule) string {
 func sourceText(source string) string {
 	switch source {
 	case "deterministic":
-		return "Rule-based report: Watchman built it from the evidence alone."
+		return "Rule-based report: the detector built it from the evidence alone."
 	case "model":
 		return "The model's report shows."
 	}
-	return "No model report shows. Watchman's fixed rule decided."
+	return "No model report shows. The detector's fixed rule decided."
 }
 
 func pendingText(inv Investigation) string {
@@ -570,11 +581,11 @@ func handoffSentence(counts []Count) string {
 	if !okR || !okM || !okU {
 		return ""
 	}
-	return fmt.Sprintf("Watchman's own check: %s of %s requests match signed scheduler receipts, and %s remain unexplained.",
+	return fmt.Sprintf("The detector's own check: %s of %s requests match signed scheduler receipts, and %s remain unexplained.",
 		thousands(matched), thousands(requests), thousands(unexplained))
 }
 
-const differsText = "Watchman's fixed rule dropped the page, while the shown report asks for a person. No page went out."
+const differsText = "The detector's fixed rule dropped the page, while the shown report asks for a person. No page went out."
 
 // containWords are the words of one kind of action. target is what the
 // action changes, noun names the action that the application accepts or
@@ -644,7 +655,7 @@ func containStatusText(c Containment) string {
 		return approved + "The responder is carrying out the " + w.noun + "."
 	case "done":
 		return approved + "The application accepted the " + w.noun + ". Acceptance does not prove the effect. " +
-			"Watchman counts the effect below."
+			"The detector counts the effect below."
 	}
 	switch c.Result {
 	case "not_run":
@@ -667,7 +678,7 @@ func effectText(c Containment) string {
 		return "Effect unverified: no request with this " + w.target + " since " + w.since + "."
 	}
 	if c.State == "done" {
-		return "Watchman counts the effect once the grace is over."
+		return "The detector counts the effect once the grace is over."
 	}
 	return ""
 }
@@ -702,14 +713,14 @@ func containStepWords(c Containment, s ContainmentStep) (label, text string) {
 		case "pending":
 			return "Not verified yet", effectText(c)
 		}
-		return "Watchman counts", "Watchman counts the requests with this " + w.target + "."
+		return "The detector counts", "The detector counts the requests with this " + w.target + "."
 	}
 	switch {
 	case s.State == "done" && c.Effect.OthersOK > 0:
 		return fmt.Sprintf("%s: %s succeeded", w.others, thousands(c.Effect.OthersOK)),
 			fmt.Sprintf("Requests of %s still succeed: %s.", strings.ToLower(w.others), countOf(c.Effect.OthersOK, "request"))
 	case c.Effect.State == "pending":
-		return w.others, "Watchman counts them once the grace is over."
+		return w.others, "The detector counts them once the grace is over."
 	}
 	return w.others, "No request by " + w.another + " since then."
 }
@@ -733,9 +744,9 @@ var leadWords = []string{"unknown", "complete", "partial", "none", "not_applicab
 
 const (
 	rejectedLabel = "Rejected."
-	rejectedText  = "Watchman rejected the investigator's answer, because it does not match the evidence. " +
+	rejectedText  = "The detector rejected the investigator's answer, because it does not match the evidence. " +
 		"This page shows the deterministic report, built from the evidence alone."
-	leadSourceText = "Watchman's own counts."
+	leadSourceText = "The detector's own counts."
 )
 
 func caseKind(signal string) string {
@@ -752,7 +763,7 @@ func writtenBy(source string) string {
 	if source == "deterministic" {
 		return "Written by the deterministic fallback, from the evidence alone."
 	}
-	return "Written by the investigator. Watchman checked it against the evidence."
+	return "Written by the investigator. The detector checked it against the evidence."
 }
 
 func pageHoldText(p PageHold) string {
@@ -760,9 +771,9 @@ func pageHoldText(p PageHold) string {
 	case "held":
 		return "The page waits so that a late receipt can still explain the requests, until " + clock(p.Deadline) + " UTC at the latest."
 	case "released":
-		return "Watchman released the page."
+		return "The detector released the page."
 	}
-	return "Watchman dropped the page: its check found no reason to page."
+	return "The detector dropped the page: its check found no reason to page."
 }
 
 func ruleCheckText(r RuleCheck, stage string) string {
@@ -773,7 +784,7 @@ func ruleCheckText(r RuleCheck, stage string) string {
 	case r.Status == "not_connected":
 		return stage + ", a fixed rule would page: no job history is connected, so approval of the case requests is unknown."
 	case r.Status != "ok":
-		return stage + ", a fixed rule would page: Watchman's check got no answer."
+		return stage + ", a fixed rule would page: the detector's check got no answer."
 	case r.Coverage != "complete":
 		return stage + ", a fixed rule would page: scheduler coverage is " + r.Coverage + "."
 	case r.WithReceipt < r.Requests:
@@ -786,7 +797,7 @@ func ruleCheckText(r RuleCheck, stage string) string {
 
 // ruleNoteText explains the fixed rule's checks on a case page, as
 // Watchman does.
-const ruleNoteText = "The fixed rule is Watchman's rule, and it decides the held page. The investigator's report never decides it. " +
+const ruleNoteText = "The fixed rule is the detector's rule, and it decides the held page. The investigator's report never decides it. " +
 	"The check at the decision is the rule's last check before the page went out or was dropped."
 
 // texts are the texts of the checks, at detection first. A nil comparison

@@ -103,7 +103,7 @@ func TestNoJobSourcePagesAtDetection(t *testing.T) {
 	}
 
 	inv := h.caseInvestigation()
-	if inv.Rule == nil || inv.Rule.State != RuleNoJobSource || inv.Rule.Text != "No job history is connected. Watchman paged at detection." {
+	if inv.Rule == nil || inv.Rule.State != RuleNoJobSource || inv.Rule.Text != "No job history is connected. The detector paged at detection." {
 		t.Errorf("rule = %+v, want the no-job-source line", inv.Rule)
 	}
 	if inv.Page == nil || inv.Page.State != pageAccepted {
@@ -137,7 +137,7 @@ func TestNoJobSourcePagesAtDetection(t *testing.T) {
 		`<div id="count-requests" class="count tone-plain"><dt>successful reads in one minute</dt><dd class="data">859</dd>`,
 		`<div id="count-usual" class="count tone-plain"><dt>usual for one minute</dt><dd class="data">12</dd>`,
 		`<div id="count-approval" class="count tone-gap"><dt>approval</dt><dd class="word">unknown</dd>`,
-		"Watchman&#39;s own count of the case window. " + report.ApprovalUnknown,
+		"The detector&#39;s own count of the case window. " + report.ApprovalUnknown,
 		". " + report.ApprovalUnknown + "</p>",
 	} {
 		if !strings.Contains(page, want) {

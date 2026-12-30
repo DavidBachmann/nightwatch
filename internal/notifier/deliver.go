@@ -57,8 +57,8 @@ const maxBaselineWindow = 168 * time.Hour
 // baselineReasons gives each reason of a baseline notice its fixed text.
 var baselineReasons = map[string]string{
 	"verify_failed":   "a case of the window failed its check, so it opened no case",
-	"too_many_rows":   "the window held more rows than one evaluation may copy, so Watchman counted it in SQL and checked no caller",
-	"too_many_breaks": "the window held more breaks than one window opens cases for, so Watchman dropped some of them",
+	"too_many_rows":   "the window held more rows than one evaluation may copy, so the detector counted it in SQL and checked no caller",
+	"too_many_breaks": "the window held more breaks than one window opens cases for, so the detector dropped some of them",
 }
 
 // deliverRequest is the body of POST /v1/deliver. Decoding drops every other
@@ -146,7 +146,7 @@ Nightwatch test page
 
 {{- define "test_text" -}}
 Nightwatch test page. No incident.
-Watchman, the notifier and the provider delivered this message. Nothing needs your attention.
+The detector, the notifier and the provider delivered this message. Nothing needs your attention.
 {{- end -}}
 
 {{- define "notice_subject" -}}

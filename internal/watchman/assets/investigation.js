@@ -1,14 +1,14 @@
-// The investigation region of the live page and the case page. Watchman
+// The investigation region of the live page and the case page. The detector
 // serves this script in front of each page's own script. It builds the
 // region from the investigation in the page's JSON, with textContent only,
 // so no value becomes markup. It rebuilds the region only when the JSON
-// changes. The countdown of a held page ticks every second from Watchman's
+// changes. The countdown of a held page ticks every second from the detector's
 // clock at the last update, so a skewed browser clock does not change it.
 "use strict";
 
 var nwInvestigation = (function () {
   var svgNS = "http://www.w3.org/2000/svg";
-  // clock maps the browser's time to Watchman's: Watchman's time at the
+  // clock maps the browser's time to the detector's: the detector's time at the
   // last update, and the browser's time when it arrived.
   var clock = null;
   // drawn holds the JSON that each region shows, by the region's ID.
@@ -48,11 +48,11 @@ var nwInvestigation = (function () {
   }
   function hhmmss(iso) { return new Date(iso).toISOString().slice(11, 19); }
   // count writes a count for a person, with a comma between groups of
-  // three digits, such as 2,844, as Watchman writes counts in its texts.
+  // three digits, such as 2,844, as the detector writes counts in its texts.
   function count(n) { return typeof n === "number" ? n.toLocaleString("en-US") : n; }
   function callIcon(result) { return result === "ok" ? "check" : result === "failed" ? "x-circle" : "gap"; }
   // holdIcon is the symbol of a hold's state, as InvestigationHold.Icon
-  // picks it: the ring while Watchman checks, the clock until a deadline.
+  // picks it: the ring while the detector checks, the clock until a deadline.
   var holdIcons = { checking: "working", held: "clock", released: "send", not_held: "send", dropped: "check-circle" };
   function holdIcon(state) { return holdIcons[state] || "circle"; }
 
@@ -129,8 +129,8 @@ var nwInvestigation = (function () {
     return ul;
   }
 
-  // rule says what Watchman's fixed rule does with the held page. While
-  // Watchman checks for job history, the hold row above shows the work,
+  // rule says what the detector's fixed rule does with the held page. While
+  // the detector checks for job history, the hold row above shows the work,
   // so the rule shows the hollow circle of a wait.
   function rule(r) {
     var p = withID(make("p", "inv-rule"), "inv-rule");
@@ -334,7 +334,7 @@ var nwInvestigation = (function () {
     return d;
   }
 
-  // watchmanFound lists what Watchman found itself when it checked a
+  // watchmanFound lists what the detector found itself when it checked a
   // sign-in answer: the session coverage when it is not complete, and its
   // own unknowns. No model wrote them.
   function watchmanFound(h, found) {
@@ -349,7 +349,7 @@ var nwInvestigation = (function () {
     }
     if (h.coverage) item("handoff-coverage", "session_coverage", h.coverage);
     found.forEach(function (u, i) { item("handoff-watchman-" + (i + 1), u.code, u.text); });
-    box.appendChild(make("p", "handoff-label", "Watchman found"));
+    box.appendChild(make("p", "handoff-label", "The detector found"));
     box.appendChild(ul);
     box.appendChild(make("p", "watchman-words", h.watchman_words));
     return box;
@@ -900,7 +900,7 @@ var nwInvestigation = (function () {
   }
 
   // render fills root from inv, or empties it for none. base is the case
-  // page's path that evidence links lead to, and updatedAt Watchman's time
+  // page's path that evidence links lead to, and updatedAt the detector's time
   // of the update. withRecord adds the record of the calls.
   function render(root, inv, base, updatedAt, withRecord) {
     clock = { server: Date.parse(updatedAt), local: Date.now() };

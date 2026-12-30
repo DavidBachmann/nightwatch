@@ -306,9 +306,9 @@ func printUpgradeCost(w io.Writer, watches []watchman.WatchView) {
 	if len(affected) == 1 {
 		subject, gets = "This watch does", "it gets"
 	}
-	fmt.Fprintf(w, "\nNo recorded recipients: %s. %s not page under a Watchman with recipient checks until %s a new "+
+	fmt.Fprintf(w, "\nNo recorded recipients: %s. %s not page under a detector with recipient checks until %s a new "+
 		"test page and enabling: nightwatch watch test W-n, then nightwatch watch enable W-n. That is %s. "+
-		"Paging stays off for each watch from the start of that Watchman until its enabling.\n",
+		"Paging stays off for each watch from the start of that detector until its enabling.\n",
 		strings.Join(affected, ", "), subject, gets, plural(2*len(affected), "command", "commands"))
 }
 
@@ -353,9 +353,9 @@ func runWatchTest(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signalContext()
 	defer stop()
 	if *route == "" {
-		fmt.Fprintf(stdout, "Asking Watchman to send one test page for %s through the notifier's primary route:\n", id)
+		fmt.Fprintf(stdout, "Asking the detector to send one test page for %s through the notifier's primary route:\n", id)
 	} else {
-		fmt.Fprintf(stdout, "Asking Watchman to send one test page for %s through the notifier's %s route:\n", id, *route)
+		fmt.Fprintf(stdout, "Asking the detector to send one test page for %s through the notifier's %s route:\n", id, *route)
 	}
 	for _, line := range describeNamedRoute(*configPath, *route) {
 		fmt.Fprintln(stdout, line)
@@ -364,7 +364,7 @@ func runWatchTest(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("watch test: %w", err)
 	}
-	fmt.Fprintf(stdout, "Watchman queued test page %d for %s; waiting for the delivery receipt\n", tp.DeliveryID, tp.WatchID)
+	fmt.Fprintf(stdout, "The detector queued test page %d for %s; waiting for the delivery receipt\n", tp.DeliveryID, tp.WatchID)
 	waiter := &setup.TestPageClient{HTTP: noRedirectClient(), Base: base, Token: token}
 	got, err := waiter.Wait(ctx, tp.DeliveryID, *wait)
 	if err != nil {

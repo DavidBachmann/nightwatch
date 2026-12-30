@@ -11,7 +11,7 @@
 {{range .Columns}}<div class="prot-column">
 {{range .}}{{template "protection-section" .}}{{end}}</div>
 {{end}}</div>
-<p class="prot-foot">{{.Note}} Watchman reads this page from its own records when it loads.</p>
+<p class="prot-foot">{{.Note}} the detector reads this page from its own records when it loads.</p>
 {{end}}{{template "bottom" .}}{{end}}
 
 {{define "protection-section"}}<section id="section-{{.ID}}" class="prot-section" aria-labelledby="section-{{.ID}}-title">

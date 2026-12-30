@@ -228,8 +228,8 @@ func (s Scorecard) WriteTable(w io.Writer) error {
 	case s.Model == Off:
 		model = "off, the rule-based fallback answered every case"
 	}
-	_, err := fmt.Fprintf(w, "\nModel: %s. Watchman's fixed rule decides every page; the investigator never does. "+
-		"False alarms on approved work: Watchman %d, a fixed rule at detection %d. Missed attacks: %d. Total cost: $%.4f.\n",
+	_, err := fmt.Fprintf(w, "\nModel: %s. The detector's fixed rule decides every page; the investigator never does. "+
+		"False alarms on approved work: the detector %d, a fixed rule at detection %d. Missed attacks: %d. Total cost: $%.4f.\n",
 		model, s.FalseAlarms, s.RuleFalseAlarmsAtDetection, s.MissedAttacks, s.TotalCostUSD)
 	return err
 }
@@ -340,7 +340,7 @@ const (
 // was asked and answered, when a held change record arrived, when the
 // investigator stopped, and the Sprite time that held calls added.
 func (s Scorecard) writeTimingTable(w io.Writer) error {
-	fmt.Fprintln(w, "\nTiming, in seconds after Watchman accepted the access event. The evidence service, not the investigator, "+
+	fmt.Fprintln(w, "\nTiming, in seconds after the detector accepted the access event. The evidence service, not the investigator, "+
 		"holds a repeated ownership_history call; the held time keeps the investigator's Sprite awake.")
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "VARIANT\tPOLICY\tRUN\tEVIDENCE CALLS (ASKED-ANSWERED)\tCHANGE RECORD\tSTOPPED\tADDED SPRITE TIME")

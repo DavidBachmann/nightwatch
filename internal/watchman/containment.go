@@ -601,7 +601,7 @@ func containmentStatus(c cases.Containment) (title, text string) {
 	case cases.ContainmentRunning:
 		return "Containment running", approved + result
 	case cases.ContainmentDone:
-		return "Containment accepted", approved + result + " Acceptance does not prove the effect. Watchman counts the effect below."
+		return "Containment accepted", approved + result + " Acceptance does not prove the effect. The detector counts the effect below."
 	}
 	return "Containment failed", approved + result
 }
@@ -649,16 +649,16 @@ func containmentResult(c cases.Containment) string {
 	case c.Result == cases.ContainmentNotRun && c.ErrorCode == cases.CodeApprovalExpired:
 		text += "Not carried out: the approval expired before the action ran. Nothing went out."
 	case c.Result == cases.ContainmentNotRun && c.ErrorCode == codeCheckFailed:
-		text += "Not carried out: Watchman could not read the case to check the target. Nothing went out."
+		text += "Not carried out: the detector could not read the case to check the target. Nothing went out."
 	case c.Result == cases.ContainmentNotRun:
-		text += "Not carried out: Watchman could not sign the action. Nothing went out."
+		text += "Not carried out: the detector could not sign the action. Nothing went out."
 	case c.Result == cases.ContainmentRefused:
 		text += fmt.Sprintf("Failed: the %s was refused%s with %s. The %s is unchanged.", words.noun, status, c.ErrorCode,
 			words.target)
 	case c.ErrorCode == cases.CodeInterrupted:
-		text += "Outcome unknown: Watchman restarted while the action ran. Check the " + words.target + " before you approve again."
+		text += "Outcome unknown: the detector restarted while the action ran. Check the " + words.target + " before you approve again."
 	case c.Result == cases.ContainmentNoAnswer:
-		text += fmt.Sprintf("Outcome unknown: the responder gave Watchman no usable answer (%s). Check the %s before you approve again.",
+		text += fmt.Sprintf("Outcome unknown: the responder gave the detector no usable answer (%s). Check the %s before you approve again.",
 			c.ErrorCode, words.target)
 	default:
 		text += fmt.Sprintf("Outcome unknown: the responder could not learn whether the application %s the %s%s. "+
@@ -734,13 +734,13 @@ func containmentSteps(c cases.Containment, v *ContainmentView) []ContainmentStep
 	case EffectUnverified:
 		step("check", StepPending, "Not verified yet", e.Text, nil)
 	default:
-		step("check", StepActive, "Watchman counts", e.Text, nil)
+		step("check", StepActive, "The detector counts", e.Text, nil)
 	}
 	switch {
 	case e.State == EffectPending || e.Since == nil:
-		step("others", StepPending, words.others, "Watchman counts them once the grace is over.", nil)
+		step("others", StepPending, words.others, "The detector counts them once the grace is over.", nil)
 	case noFeed:
-		step("others", StepPending, words.others, "Not counted: Watchman reads no paired feed of this application.", nil)
+		step("others", StepPending, words.others, "Not counted: the detector reads no paired feed of this application.", nil)
 	case e.OthersOK > 0:
 		step("others", StepDone, fmt.Sprintf("%s: %s succeeded", words.others, cases.Thousands(e.OthersOK)),
 			fmt.Sprintf("Requests of %s still succeed: %s since %s UTC.", strings.ToLower(words.others), countOf(int(e.OthersOK), "request"),
@@ -774,12 +774,12 @@ func (w *Watchman) containmentEffect(ctx context.Context, rec cases.CaseRecord, 
 	}
 	if feed == "" {
 		v.Effect.State = EffectUnverified
-		v.Effect.Text = "Effect unverified: Watchman reads no paired feed of this application, so it cannot count requests after the " +
+		v.Effect.Text = "Effect unverified: the detector reads no paired feed of this application, so it cannot count requests after the " +
 			words.noun + "."
 		return nil
 	}
 	if now.Before(since) {
-		v.Effect.Text = fmt.Sprintf("Watchman counts the requests with this %s from %s UTC on.", words.target, clockSecond(since))
+		v.Effect.Text = fmt.Sprintf("The detector counts the requests with this %s from %s UTC on.", words.target, clockSecond(since))
 		return nil
 	}
 	prefix := w.sessionPrefix(feed)
@@ -895,5 +895,5 @@ func containmentTimeline(v *ContainmentView) []TimelineEntry {
 	if v == nil || v.Effect.At == nil {
 		return nil
 	}
-	return []TimelineEntry{{At: *v.Effect.At, Source: "Watchman", Text: v.Effect.Text}}
+	return []TimelineEntry{{At: *v.Effect.At, Source: "Detector", Text: v.Effect.Text}}
 }

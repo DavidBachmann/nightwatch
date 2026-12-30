@@ -249,8 +249,8 @@ func (w *Watchman) logRuleError(err error, attrs []any) {
 func countsSymptom(check cases.SchedulerCheck) string {
 	const failed = "The investigation could not finish."
 	if check.Status != statusOK {
-		return failed + " Watchman's receipt check got no answer. Human review needed."
+		return failed + " The detector's receipt check got no answer. Human review needed."
 	}
-	return fmt.Sprintf("%s Watchman's receipt check: signed job receipts account for %s of %s case requests. Human review needed.",
+	return fmt.Sprintf("%s The detector's receipt check: signed job receipts account for %s of %s case requests. Human review needed.",
 		failed, thousands(check.Signed), thousands(check.Requests))
 }

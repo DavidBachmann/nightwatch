@@ -20,7 +20,7 @@
 {{range $i, $c := .Shell.Crumbs}}<li>{{icon "chevron"}}{{if .Path}}<a href="{{.Path}}">{{.Label}}</a>{{else}}<span aria-current="page">{{.Label}}</span>{{end}}</li>
 {{end}}</ol>
 </nav>
-<div class="tb-cell tb-clock"><span class="tb-clock-label">Watchman</span><time id="clock" class="data" datetime="{{iso .Shell.Now}}">{{minute .Shell.Now}} UTC</time></div>
+<div class="tb-cell tb-clock"><span class="tb-clock-label">Detector</span><time id="clock" class="data" datetime="{{iso .Shell.Now}}">{{minute .Shell.Now}} UTC</time></div>
 {{block "shell-account" .}}{{with .Shell.FormToken}}<form class="tb-cell tb-signout" method="post" action="/sign-out">
 <input type="hidden" name="{{formTokenField}}" value="{{.}}">
 <button id="sign-out" class="tb-button" type="submit">{{icon "signout"}}<span>Sign out</span></button>

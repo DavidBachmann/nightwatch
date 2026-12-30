@@ -18,7 +18,7 @@ import (
 
 // The sources of an Activity entry, besides the app's display name.
 const (
-	sourceWatchman     = "Watchman"
+	sourceWatchman     = "Detector"
 	sourceSprites      = "Sprites"
 	sourceInvestigator = "Investigator"
 	sourceEvidence     = "Evidence"
@@ -29,9 +29,9 @@ const (
 // The fixed sentences of the Activity column.
 const (
 	spriteText    = "The investigator started on a Fly Sprite."
-	fallbackText  = "No checked model report shows. Watchman built a rule-based report from the evidence alone."
+	fallbackText  = "No checked model report shows. The detector built a rule-based report from the evidence alone."
 	failedText    = "The investigation could not finish."
-	uncheckedText = "Watchman could not check the investigator's answer."
+	uncheckedText = "The detector could not check the investigator's answer."
 )
 
 // closingTexts end the Activity of a finished run, one for each way that
@@ -39,16 +39,16 @@ const (
 // how far it got, so it never says that an operator would still decide
 // on an action that worked.
 var closingTexts = map[string]string{
-	"reported":    "Investigation finished. Watchman reported the case: the evidence explains it.",
+	"reported":    "Investigation finished. The detector reported the case: the evidence explains it.",
 	"needs_human": "Investigation finished. The case waits for human review, and an operator would decide what to do.",
 	"resolved":    "An operator resolved the case. The replay ends here.",
 	"failed":      "The investigation did not finish. An operator would decide what to do with the case.",
 	endContainPending: "Investigation finished. An operator approved the containment. " +
-		"The capture ended before Watchman counted its effect.",
-	endContainVerified: "Investigation finished. An operator approved the containment, and Watchman verified its effect. " +
+		"The capture ended before the detector counted its effect.",
+	endContainVerified: "Investigation finished. An operator approved the containment, and the detector verified its effect. " +
 		"The replay ends here.",
 	endContainUnverified: "Investigation finished. An operator approved the containment, but no request came after it, " +
-		"so Watchman could not verify its effect.",
+		"so the detector could not verify its effect.",
 	endContainFailed: "Investigation finished. An operator approved the containment, but requests still succeeded after it. " +
 		"An operator would decide what to do next.",
 	endContainRefused: "Investigation finished. An operator approved the containment, but the application did not confirm it. " +
@@ -112,32 +112,13 @@ func activityOf(moments []moment, names Names, caseID, title string, start, end 
 		a.add(end, end, sourceDemo, "", watchman.ActivityFollow, incompleteText)
 	}
 	slices.SortStableFunc(a.entries, func(x, y watchman.DemoEntry) int { return x.At.Compare(y.At) })
-	// A visitor may not know the name, so the first entry of Watchman says
-	// what it is.
-	if i := slices.IndexFunc(a.entries, func(e watchman.DemoEntry) bool { return e.Source == sourceWatchman }); i >= 0 {
-		text := defineWatchman(a.entries[i].Text)
-		a.size += len(text) - len(a.entries[i].Text)
-		a.entries[i].Text = text
-	}
-	if a.full || a.size > limits.activityBytes {
+	if a.full {
 		return nil, fmt.Errorf("activity: the run tells more than %d entries or %d bytes", limits.activityEntries, limits.activityBytes)
 	}
 	// The column shows the newest entry first. The entries of one moment
 	// turn around too, so the last step of that moment comes first.
 	slices.Reverse(a.entries)
 	return a.entries, nil
-}
-
-// watchmanIs says what Watchman is, for a visitor who meets the name for
-// the first time.
-const watchmanIs = "the part of Nightwatch that always runs"
-
-// defineWatchman adds what Watchman is to the text of an entry.
-func defineWatchman(text string) string {
-	if rest, ok := strings.CutPrefix(text, sourceWatchman+" "); ok {
-		return sourceWatchman + ", " + watchmanIs + ", " + rest
-	}
-	return sourceWatchman + " is " + watchmanIs + ". " + text
 }
 
 // add appends an entry at the time at, which must not be later than the
@@ -198,13 +179,13 @@ func (a *activity) moment(m moment) {
 		if lc != nil {
 			opened = lc.OpenedAt
 		}
-		a.add(opened, m.At, sourceWatchman, "", watchman.ActivityFollow, fmt.Sprintf("Watchman opened %s: %s.", a.caseID,
+		a.add(opened, m.At, sourceWatchman, "", watchman.ActivityFollow, fmt.Sprintf("The detector opened %s: %s.", a.caseID,
 			lowerFirst(a.title)), a.caseLink())
 	}
 	if m.Case != nil && m.Case.Acknowledged != nil && !a.acknowledged {
 		a.acknowledged = true
 		a.add(m.Case.Acknowledged.At, m.At, sourceWatchman, "", watchman.ActivityRoutine,
-			fmt.Sprintf("Watchman recorded that an operator acknowledged %s.", a.caseID))
+			fmt.Sprintf("The detector recorded that an operator acknowledged %s.", a.caseID))
 	}
 	if inv != nil {
 		a.investigation(inv, lc, m.At)
@@ -257,15 +238,15 @@ func (a *activity) pageEntry(page string, lc *LiveCase, inv *Investigation, at t
 		} else if inv != nil {
 			until = inv.Hold.Until
 		}
-		text := "Watchman held the first page while it checks the requests."
+		text := "The detector held the first page while it checks the requests."
 		if until != nil {
-			text = "Watchman held the first page until " + clock(*until) + " UTC, so a late signed receipt can still explain the requests."
+			text = "The detector held the first page until " + clock(*until) + " UTC, so a late signed receipt can still explain the requests."
 		}
 		a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, text)
 	case "sending":
-		a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, "Watchman released the first page to the notifier.")
+		a.add(at, at, sourceWatchman, "", watchman.ActivityFollow, "The detector released the first page to the notifier.")
 	case "not_sent":
-		a.add(at, at, sourceWatchman, "", watchman.ActivityRoutine, "Watchman dropped the first page: its check found no reason to page.")
+		a.add(at, at, sourceWatchman, "", watchman.ActivityRoutine, "The detector dropped the first page: its check found no reason to page.")
 	case "accepted":
 		a.add(at, at, sourceNotifier, "", watchman.ActivityRoutine, "The notifier's provider accepted the page.")
 	case "failed":
@@ -276,17 +257,17 @@ func (a *activity) pageEntry(page string, lc *LiveCase, inv *Investigation, at t
 func (a *activity) stateEntry(state string, m moment) {
 	switch state {
 	case "needs_human":
-		a.add(m.At, m.At, sourceWatchman, "", watchman.ActivityFollow, fmt.Sprintf("Watchman marked %s for human review.", a.caseID),
+		a.add(m.At, m.At, sourceWatchman, "", watchman.ActivityFollow, fmt.Sprintf("The detector marked %s for human review.", a.caseID),
 			a.caseLink())
 	case "reported":
 		a.add(m.At, m.At, sourceWatchman, "", watchman.ActivityRoutine,
-			fmt.Sprintf("Watchman marked %s as reported: the evidence explains it.", a.caseID), a.caseLink())
+			fmt.Sprintf("The detector marked %s as reported: the evidence explains it.", a.caseID), a.caseLink())
 	case "resolved":
 		at := m.At
 		if m.Case != nil && m.Case.Resolved != nil {
 			at = m.Case.Resolved.At
 		}
-		a.add(at, m.At, sourceWatchman, "", watchman.ActivityRoutine, fmt.Sprintf("Watchman recorded that an operator resolved %s.", a.caseID))
+		a.add(at, m.At, sourceWatchman, "", watchman.ActivityRoutine, fmt.Sprintf("The detector recorded that an operator resolved %s.", a.caseID))
 	}
 }
 
@@ -352,13 +333,13 @@ func (a *activity) containment(c *Containment, at time.Time) {
 	var text, tone string
 	switch e.State {
 	case "verified":
-		text, tone = fmt.Sprintf("Watchman saw %s with %s refused after %s, and none succeeded.", countOf(e.Refused, "request"), target,
+		text, tone = fmt.Sprintf("The detector saw %s with %s refused after %s, and none succeeded.", countOf(e.Refused, "request"), target,
 			w.since), watchman.ActivitySuccess
 	case "failed":
-		text, tone = fmt.Sprintf("Watchman saw %s with %s still succeed after the %s.", countOf(e.SucceededAfter, "request"), target,
+		text, tone = fmt.Sprintf("The detector saw %s with %s still succeed after the %s.", countOf(e.SucceededAfter, "request"), target,
 			w.noun), watchman.ActivityProblem
 	default:
-		text, tone = fmt.Sprintf("Watchman saw no request with %s after %s, so it cannot verify the effect yet.", target, w.since),
+		text, tone = fmt.Sprintf("The detector saw no request with %s after %s, so it cannot verify the effect yet.", target, w.since),
 			watchman.ActivityFollow
 	}
 	if e.OthersOK > 0 {
@@ -532,9 +513,9 @@ func (a *activity) callEntry(g *callGroup, at time.Time) {
 	text := callLabel(first.Tool, first.Result) + "."
 	switch n := len(g.calls); {
 	case fixed && n == 1:
-		text = "Watchman's fixed rule ran a check: " + lowerFirst(callLabel(first.Tool, first.Result)) + "."
+		text = "The detector's fixed rule ran a check: " + lowerFirst(callLabel(first.Tool, first.Result)) + "."
 	case fixed:
-		text = fmt.Sprintf("Watchman's fixed rule ran %d checks: %s.", n, lowerFirst(callLabel(first.Tool, first.Result)))
+		text = fmt.Sprintf("The detector's fixed rule ran %d checks: %s.", n, lowerFirst(callLabel(first.Tool, first.Result)))
 	case first.Tool == "session_activity" && n > 1:
 		text = "Followed " + thousands(n) + " sessions."
 	case n > 1:

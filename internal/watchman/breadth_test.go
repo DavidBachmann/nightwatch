@@ -247,7 +247,7 @@ func TestBaselineBreadthOverTheRowCap(t *testing.T) {
 	}
 	v := b.caseJSON("/v1/incidents/" + incs[0].CaseID())
 	for _, want := range []string{
-		"Watchman counted this window in SQL: it and its seven prior windows hold 480 rows, more than baseline.max_rows (400).",
+		"The detector counted this window in SQL: it and its seven prior windows hold 480 rows, more than baseline.max_rows (400).",
 		"60 successful requests for GET /v1/records from credential cred_vendor read 60 distinct records, at or above the breadth threshold of 50.",
 		"The breadth rule compares the distinct records that credential cred_vendor on GET /v1/records read:",
 		"2026-12-20 01:10  6 back   3 distinct records",

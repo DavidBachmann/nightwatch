@@ -34,7 +34,7 @@ func demoCase() watchman.CaseView {
 		Verification: "verified",
 		Report:       &report.Report{Assessment: report.AssessmentSuspectedMisuse, Summary: "Summary."},
 		Timeline: []watchman.TimelineEntry{
-			{At: at("03:42:10"), Source: "Watchman", Text: "Opened the case: critical integration_read_surge."},
+			{At: at("03:42:10"), Source: "Detector", Text: "Opened the case: critical integration_read_surge."},
 			{At: at("03:42:12"), Source: "Notifier", Text: "Page 1: accepted by slack."},
 			{At: at("03:43:06"), Source: "analytics-sync", EvidenceID: "E1", Status: "ok",
 				Text: "analytics-sync made 859 requests in the signal window against a baseline of 12, from 3 regions against 1 expected."},
@@ -85,7 +85,7 @@ func TestInspect(t *testing.T) {
 	want := `NW-42   Suspected integration credential misuse          HUMAN REVIEW
         critical integration_read_surge on analytics-sync (cred-17), analytics/demo
 
-03:42   Watchman             Opened the case: critical integration_read_surge.
+03:42   Detector             Opened the case: critical integration_read_surge.
         Notifier             Page 1: accepted by slack.
 03:43   analytics-sync       E1 analytics-sync made 859 requests in the signal
                              window against a baseline of 12, from 3 regions

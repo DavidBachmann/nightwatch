@@ -52,7 +52,7 @@ func TestExcessPattern(t *testing.T) {
 		"No approved job accounts for the 500 unapproved requests.":    true,
 		"Unauthorized use: 500 requests above the usual.":              true,
 		"500 reads returned one row each.":                             false,
-		"Watchman found 512 successful requests in one minute.":        false,
+		"The detector found 512 successful requests in one minute.":    false,
 		"Approval unknown. No job history connected.":                  false,
 		"The 500 reads came in 10 seconds. 12 requests are unmatched.": false,
 	} {

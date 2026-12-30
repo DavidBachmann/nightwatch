@@ -230,7 +230,7 @@ func TestDeterministicNamesAShortfall(t *testing.T) {
 	f := attackFacts()
 	f.Jobs = &Jobs{EvidenceID: "E2", Matched: 12, Coverage: CoverageComplete}
 	r := Deterministic(f)
-	if !strings.Contains(r.Summary, "The evidence service holds fewer requests than Watchman counted through analytics-sync: 12 against 859.") {
+	if !strings.Contains(r.Summary, "The evidence service holds fewer requests than the detector counted through analytics-sync: 12 against 859.") {
 		t.Errorf("summary = %q", r.Summary)
 	}
 }

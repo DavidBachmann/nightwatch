@@ -109,8 +109,8 @@ func TestAfterSignatureCodes(t *testing.T) {
 
 var allWatchmanChecks = []string{
 	"wake key",
-	"notifier wakes", "notifier checks signatures", "notifier knows Watchman's key", "token cannot exec on nightwatch-notifier",
-	"investigator wakes", "investigator checks signatures", "investigator knows Watchman's key", "token cannot exec on nightwatch-investigator",
+	"notifier wakes", "notifier checks signatures", "notifier knows the detector's key", "token cannot exec on nightwatch-notifier",
+	"investigator wakes", "investigator checks signatures", "investigator knows the detector's key", "token cannot exec on nightwatch-investigator",
 	"evidence answers",
 }
 
@@ -254,7 +254,7 @@ func TestWatchmanSignatures(t *testing.T) {
 		s.noSignatureCheck = true
 		w.http.hosts[notifierHost] = s.handler(t)
 		r := w.run(t)
-		wantStatus(t, r, map[string]Status{"notifier checks signatures": Fail, "notifier knows Watchman's key": Pass})
+		wantStatus(t, r, map[string]Status{"notifier checks signatures": Fail, "notifier knows the detector's key": Pass})
 	})
 	t.Run("sprite holds another key", func(t *testing.T) {
 		w := newWatchmanWorld(t)
@@ -263,8 +263,8 @@ func TestWatchmanSignatures(t *testing.T) {
 		s.key = other
 		w.http.hosts[investigatorHost] = s.handler(t)
 		r := w.run(t)
-		wantStatus(t, r, map[string]Status{"investigator checks signatures": Pass, "investigator knows Watchman's key": Fail})
-		if c := byName(t, r)["investigator knows Watchman's key"]; !strings.Contains(c.NextStep, "NIGHTWATCH_WAKE_SIGNING_KEY") {
+		wantStatus(t, r, map[string]Status{"investigator checks signatures": Pass, "investigator knows the detector's key": Fail})
+		if c := byName(t, r)["investigator knows the detector's key"]; !strings.Contains(c.NextStep, "NIGHTWATCH_WAKE_SIGNING_KEY") {
 			t.Errorf("next step = %q", c.NextStep)
 		}
 	})
@@ -289,7 +289,7 @@ func TestWatchmanSignatures(t *testing.T) {
 		s := w.sprite(wakesig.AudienceNotifier, "/v1/deliver")
 		s.rejectCode = "body_too_large"
 		w.http.hosts[notifierHost] = s.handler(t)
-		c := byName(t, w.run(t))["notifier knows Watchman's key"]
+		c := byName(t, w.run(t))["notifier knows the detector's key"]
 		if c.Status != Fail || !strings.Contains(c.Detail, "body_too_large") {
 			t.Errorf("knows Watchman's key = %+v", c)
 		}

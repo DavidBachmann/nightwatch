@@ -34,7 +34,7 @@ func (w *Watchman) checkScheduler(ctx context.Context, c cases.JobClaim, stage c
 	m, err := w.store.CaseRequests(ctx, c.IncidentID)
 	check.Requests, check.Reads, check.Version = len(m.Refs), m.Reads, m.Version
 	if err != nil || len(m.Refs) == 0 {
-		w.log.Warn("scheduler check has no case requests, so Watchman cannot drop the page", "case_id", c.CaseID(), "err", err)
+		w.log.Warn("scheduler check has no case requests, so the detector cannot drop the page", "case_id", c.CaseID(), "err", err)
 		check.CheckedAt = w.clock.Now()
 		return check
 	}
@@ -43,7 +43,7 @@ func (w *Watchman) checkScheduler(ctx context.Context, c cases.JobClaim, stage c
 	})
 	check.CheckedAt = w.clock.Now()
 	if err != nil {
-		w.log.Warn("scheduler check got no answer, so Watchman cannot drop the page",
+		w.log.Warn("scheduler check got no answer, so the detector cannot drop the page",
 			"case_id", c.CaseID(), "stage", stage, "err", err)
 		return check
 	}
@@ -167,7 +167,7 @@ func (w *Watchman) releaseHolds(ctx context.Context) {
 	case err != nil:
 		w.log.Error("release pages at startup whose triage deadline passed", "err", err)
 	case n > 0:
-		w.log.Warn("released pages whose triage deadline passed while Watchman was down", "pages", n)
+		w.log.Warn("released pages whose triage deadline passed while the detector was down", "pages", n)
 	}
 }
 

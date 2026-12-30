@@ -528,7 +528,7 @@ func TestCaptureStopsEarly(t *testing.T) {
 		want   string
 	}{
 		{"401", func(f *fakeWatchman) { f.token = "rotated-operator-token" }, StopUnauthorized,
-			"GET /live.json answered 401: Watchman refused the operator token"},
+			"GET /live.json answered 401: the detector refused the operator token"},
 		{"redirect", func(f *fakeWatchman) {
 			f.statuses["/live.json"] = http.StatusFound
 			f.headers["/live.json"] = http.Header{"Location": {other.URL + "/collect"}}

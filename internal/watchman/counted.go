@@ -164,7 +164,7 @@ func countedBreadth(windows [inquiry.PriorDays + 1]inquiry.CountedWindow, rule i
 // count of each window and how the surge and breadth rules saw them.
 func (c countedCase) text() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Watchman counted this window in SQL: it and its seven prior windows hold %s rows, more than "+
+	fmt.Fprintf(&b, "The detector counted this window in SQL: it and its seven prior windows hold %s rows, more than "+
 		"baseline.max_rows (%s). No checked case stands behind these counts, and no caller check ran.\n\n", thousands(c.Rows), thousands(c.MaxRows))
 	who := ""
 	switch {

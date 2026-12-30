@@ -500,7 +500,7 @@ func signInFinding(rec cases.CaseRecord, decidedAt time.Time) (time.Time, string
 	}
 	text := "The investigation finished. "
 	if shown.verification != cases.Verified {
-		text += "Watchman rejected the investigator's report, so this comes from the evidence alone. "
+		text += "The detector rejected the investigator's report, so this comes from the evidence alone. "
 	}
 	text += shown.signIn.Finding()
 	if r := recommendations[shown.report.RecommendedAction.Type]; r != "" {

@@ -59,7 +59,7 @@ func containmentProblem(err error) (status int, text string, ok bool) {
 	case errors.Is(err, cases.ErrTargetChanged):
 		return http.StatusConflict, "the target is not the one that the case proposes", true
 	case errors.Is(err, errContainmentOff):
-		return http.StatusConflict, "containment is off in the Watchman config", true
+		return http.StatusConflict, "containment is off in the detector config", true
 	}
 	return http.StatusServiceUnavailable, "the action could not be stored", false
 }
@@ -162,7 +162,7 @@ func containmentFormProblem(err error) string {
 	case errors.Is(err, cases.ErrTargetChanged):
 		return "The target changed since the page loaded. Nothing changed. Review the card again."
 	case errors.Is(err, errContainmentOff):
-		return "Containment is off in the Watchman config. Nothing changed."
+		return "Containment is off in the detector config. Nothing changed."
 	}
 	return "Nightwatch could not store the action. Try again."
 }

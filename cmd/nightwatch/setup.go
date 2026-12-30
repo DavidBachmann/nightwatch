@@ -38,9 +38,9 @@ func runSetup(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&o.ExpertModel, "expert-model", "", "OpenRouter model of the Expert (default: from deploy/investigator.example.json)")
 	fs.StringVar(&o.GuardModel, "guard-model", "", "OpenRouter model of the Guard (default: from deploy/investigator.example.json)")
 	fs.BoolVar(&o.RotateKeys, "rotate-keys", false, "replace every generated secret, then deploy and install again")
-	fs.BoolVar(&o.RotateSpritesToken, "rotate-sprites-token", false, "mint a new Sprites token for Watchman")
+	fs.BoolVar(&o.RotateSpritesToken, "rotate-sprites-token", false, "mint a new Sprites token for the detector")
 	fs.BoolVar(&o.Reinstall, "reinstall", false, "install the current release on both Sprites again, also when nothing changed")
-	actions := fs.String("sprites-token-actions", setup.DefaultTokenActions, "actions of Watchman's Sprites token: proxy, or proxy,start")
+	actions := fs.String("sprites-token-actions", setup.DefaultTokenActions, "actions of the detector's Sprites token: proxy, or proxy,start")
 	fs.BoolVar(&o.Yes, "yes", false, "ask no questions: take every answer from a flag, the last run or a default")
 	fs.BoolVar(&o.TestEmail, "test-email", false, "send a test email at the end; with -yes, the only way to send one")
 	if err := fs.Parse(args); err != nil {
@@ -157,7 +157,7 @@ func runTestPage(args []string, stdout, stderr io.Writer) error {
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	fmt.Fprintln(stdout, "Asking Watchman to send one test page through the notifier's primary route:")
+	fmt.Fprintln(stdout, "Asking the detector to send one test page through the notifier's primary route:")
 	for _, line := range describeRoute(*configPath) {
 		fmt.Fprintln(stdout, line)
 	}
@@ -197,7 +197,7 @@ func sendTestPage(ctx context.Context, c *setup.TestPageClient, wait time.Durati
 	if err != nil {
 		return fmt.Errorf("test-page: %w", err)
 	}
-	fmt.Fprintf(stdout, "Watchman queued test page %d; waiting for the delivery receipt\n", tp.DeliveryID)
+	fmt.Fprintf(stdout, "The detector queued test page %d; waiting for the delivery receipt\n", tp.DeliveryID)
 	if tp, err = c.Wait(ctx, tp.DeliveryID, wait); err != nil {
 		return fmt.Errorf("test-page: %w", err)
 	}

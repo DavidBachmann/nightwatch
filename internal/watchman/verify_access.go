@@ -170,14 +170,14 @@ func accessSymptom(ac accessCheck) string {
 	case slices.Contains(ac.Problems, problemLinkChanged):
 		return "Investigation finished, but the link of the read to a job changed after the report. Human review needed."
 	case ac.Displayed == nil:
-		return "Investigation finished, but Watchman could not check the report. Human review needed."
+		return "Investigation finished, but the detector could not check the report. Human review needed."
 	}
 	text := "Investigation finished: " + assessmentPhrase(ac.Displayed.Assessment) + "."
 	if missing := ac.Displayed.MissingEvidence; len(missing) > 0 {
 		text += " Missing evidence: " + strings.Join(missing[:min(len(missing), maxSymptomCodes)], ", ") + "."
 	}
 	if ac.Verification == cases.Rejected {
-		text += " Watchman did not accept the investigator's report."
+		text += " The detector did not accept the investigator's report."
 	}
 	return text + " Human review needed."
 }

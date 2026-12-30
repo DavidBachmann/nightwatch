@@ -541,7 +541,7 @@ func (c *checker) noSameActor(field, s string) {
 	ws := wordsOf(s)
 	for i := 0; i+1 < len(ws); i++ {
 		if ws[i].lower == "same" && slices.Contains(actorWords, ws[i+1].lower) {
-			c.add(field, "must not say whether the failed sign-ins and a session came from the same %s: the evidence cannot tell, and Watchman states that itself", ws[i+1].lower)
+			c.add(field, "must not say whether the failed sign-ins and a session came from the same %s: the evidence cannot tell, and the detector states that itself", ws[i+1].lower)
 			return
 		}
 	}

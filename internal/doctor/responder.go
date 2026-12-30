@@ -59,7 +59,7 @@ func (r *run) adminAnswers(a responder.App) {
 			"check the app's admin section and that it listens on "+port)
 	case status != http.StatusUnauthorized:
 		r.fail(name, fmt.Sprintf("the admin port answered an unsigned action with HTTP %d, want 401", status),
-			"the admin port must refuse every action that Watchman did not sign; check the app's admin section")
+			"the admin port must refuse every action that the detector did not sign; check the app's admin section")
 	default:
 		r.pass(name, fmt.Sprintf("TCP to %s opens, and the admin port refuses an unsigned action with 401", addr))
 	}
@@ -81,7 +81,7 @@ func (r *run) adminRefuses(addr string) {
 			"run the doctor again; the admin port must answer an unsigned action with 401")
 	case status != http.StatusUnauthorized:
 		r.fail(name, fmt.Sprintf("the admin port at %s answered an unsigned revoke with HTTP %d, want 401", addr, status),
-			"the admin port must refuse every action that Watchman did not sign; check the app's admin section")
+			"the admin port must refuse every action that the detector did not sign; check the app's admin section")
 	default:
 		r.pass(name, fmt.Sprintf("this Sprite reaches %s over the shared private network path, and the admin port refuses an unsigned revoke with 401", addr))
 	}

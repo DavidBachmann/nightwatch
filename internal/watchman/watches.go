@@ -152,13 +152,13 @@ var warningReasons = map[string]string{
 	cases.WarningRecipientsChanged: "The recipients of route %s changed after the accepted test page, " +
 		"so the notifier refuses the pages of this watch.",
 	cases.WarningRouteNotConfigured: "Route %s is no longer in the notifier config, so the notifier refuses the pages of this watch.",
-	cases.WarningNoRecipientVersion: "The watch was enabled before Watchman recorded which recipients a test page reached, " +
+	cases.WarningNoRecipientVersion: "The watch was enabled before the detector recorded which recipients a test page reached, " +
 		"so it does not page.",
 	cases.WarningCaseFilesUnapproved: "No email test page approved the recipients of this watch's case files, " +
 		"so they stay private.",
 	cases.WarningCaseFilesRefused: "The Resend recipients changed after the case-file test page, so the case files " +
 		"of this watch stay private.",
-	cases.WarningHeldBacklog: "Pages, case files and evidence notices that Watchman queued before the watch's current approval " +
+	cases.WarningHeldBacklog: "Pages, case files and evidence notices that the detector queued before the watch's current approval " +
 		"stay private.",
 }
 
@@ -190,7 +190,7 @@ func deliveryWarning(w cases.Watch, code string, held heldCounts) *DeliveryWarni
 		}
 	}
 	if !w.Connected() {
-		next = "The watch is disconnected, so Watchman cancels what waits."
+		next = "The watch is disconnected, so the detector cancels what waits."
 	}
 	waiting := heldText(held)
 	if code == cases.WarningHeldBacklog {

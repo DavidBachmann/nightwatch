@@ -707,7 +707,7 @@ func (p *publisher) setScope() error {
 		widen(&capturedFrom, &capturedTo, v.CapturedAt)
 	}
 	if from.IsZero() {
-		return errors.New("no frame of the capture holds Watchman's time")
+		return errors.New("no frame of the capture holds the detector's time")
 	}
 	p.capturedFrom, p.capturedTo = capturedFrom.UTC(), capturedTo.UTC()
 	p.scope = Scope{Names: p.names, Routes: p.routes, refs: p.refs}

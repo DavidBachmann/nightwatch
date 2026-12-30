@@ -718,7 +718,7 @@ func TestBaselineWindowOverTheRowCap(t *testing.T) {
 	}
 	v := b.caseJSON("/v1/incidents/" + incs[0].CaseID())
 	for _, want := range []string{
-		"Watchman counted this window in SQL: it and its seven prior windows hold 1,069 rows, more than baseline.max_rows (400).",
+		"The detector counted this window in SQL: it and its seven prior windows hold 1,069 rows, more than baseline.max_rows (400).",
 		"859 successful requests for GET /v1/records from credential cred_vendor, at or above the surge threshold of 500.",
 		"7 prior windows are ordinary, and their median is 30.",
 	} {

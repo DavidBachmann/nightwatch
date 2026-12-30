@@ -1,6 +1,6 @@
 /* The public demo: the banner, the fixed viewer, the About page and the
    Activity column. Only the demo's pages load this file, after the
-   stylesheet of every page, so a self-hosted Watchman never changes. It
+   stylesheet of every page, so a self-hosted detector never changes. It
    uses the tokens and the scale of that stylesheet. */
 
 :root {
@@ -43,7 +43,7 @@
 .banner-action:hover { text-decoration: none; background: var(--surface-hover); }
 .banner-action .icon { width: 14px; height: 14px; }
 
-/* The player of a replay site: one mark for the state, Watchman's time of
+/* The player of a replay site: one mark for the state, the detector's time of
    the playback moment, the progress of the play, a note on shortened waits
    and the controls. A finished replay says so in the banner's bright text.
    The action starts the replay with the replay mark, and later points at
@@ -123,7 +123,7 @@
    head stays while the entries scroll. A shape beside each entry changes
    with its tone: a hollow dot for routine work, a dot, an amber diamond
    for something worth following, a red square for a problem and a green
-   check for an effect that Watchman verified. */
+   check for an effect that the detector verified. */
 
 .shell-aside.activity { display: flex; flex-direction: column; overflow: hidden; }
 .activity-head {

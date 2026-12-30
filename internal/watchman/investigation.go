@@ -608,7 +608,7 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	}
 	if r := inv.Rule; r != nil && r.State == RuleReleased && inv.Handoff == nil {
 		if d, _ := firstPage(rec.Deliveries); d.TriageReason == cases.TriageDeadline {
-			r.Text = "The page went out at the deadline with Watchman's counts."
+			r.Text = "The page went out at the deadline with the detector's counts."
 		}
 	}
 	return inv
@@ -644,7 +644,7 @@ func caseQuestion(rec cases.CaseRecord, access bool) string {
 // watchmanCount says what Watchman's own counts found: the head of the
 // case, and its scheduler check once that answered.
 func watchmanCount(head InvestigationHead, check *LiveCheck) string {
-	s := fmt.Sprintf("Watchman found %s %s.", thousands(head.Observed), head.Text)
+	s := fmt.Sprintf("The detector found %s %s.", thousands(head.Observed), head.Text)
 	if check != nil && check.NotConnected {
 		return s + " " + report.ApprovalUnknown
 	}
@@ -722,7 +722,7 @@ func setInvestigationState(inv *Investigation, rec cases.CaseRecord, j cases.Job
 			inv.PendingIcon = "circle"
 		case last.Action == cases.AuditJobResult:
 			inv.State, inv.RunnerText = InvestigationWaiting, "Next attempt due"
-			inv.Pending, inv.PendingIcon = "No answer yet. Watchman runs the next attempt when it is due.", "clock"
+			inv.Pending, inv.PendingIcon = "No answer yet. The detector runs the next attempt when it is due.", "clock"
 		case inv.Calls == 0:
 			inv.State, inv.RunnerText = InvestigationDispatched, "Dispatched at "+clockSecond(last.At)+" UTC"
 			inv.Pending, inv.PendingIcon = "Waiting for the first evidence call.", "working"
@@ -745,7 +745,7 @@ func setAnsweredState(inv *Investigation, v CaseView, answered *cases.JobResult)
 	switch {
 	case answered == nil:
 		inv.State, inv.RunnerText = InvestigationFallback, "Not woken"
-		inv.SourceText = "Rules-only mode: Watchman decided by its fixed rule. No model ran."
+		inv.SourceText = "Rules-only mode: the detector decided by its fixed rule. No model ran."
 	case v.Report != nil && v.Report.Source == report.SourceModel && v.Verification == string(cases.Verified):
 		inv.State, inv.Source, inv.RunnerText = InvestigationReported, string(report.SourceModel), "Model report"
 		inv.Model = creditedModel(answered.ResponseModel)
@@ -763,7 +763,7 @@ func setAnsweredState(inv *Investigation, v CaseView, answered *cases.JobResult)
 		inv.SourceText = "Rule-based triage: " + fallbackReason(v, answered) + "."
 	default:
 		inv.State, inv.RunnerText = InvestigationUnchecked, "Answer not checked"
-		inv.SourceText = "Watchman could not check the answer, so this view shows no report."
+		inv.SourceText = "The detector could not check the answer, so this view shows no report."
 	}
 }
 
@@ -783,7 +783,7 @@ func fallbackStatus(r *cases.JobResult) string {
 
 func fallbackReason(v CaseView, r *cases.JobResult) string {
 	if v.Verification == string(cases.Rejected) {
-		return "Watchman rejected the model's answer"
+		return "the detector rejected the model's answer"
 	}
 	if reason, ok := fallbackReasons[fallbackStatus(r)]; ok {
 		return reason
@@ -858,16 +858,16 @@ func investigationRule(rec cases.CaseRecord) *InvestigationRule {
 			return &InvestigationRule{State: RuleChecking, Text: ruleCheckingText}
 		}
 		return &InvestigationRule{State: RuleHeld, Until: optionalTime(d.TriageUntil),
-			Text: "Watchman holds the page until " + clockSecond(d.TriageUntil) +
+			Text: "The detector holds the page until " + clockSecond(d.TriageUntil) +
 				" UTC, so a late receipt can still explain the requests."}
 	case cases.TriageReleased:
 		switch d.TriageReason {
 		case cases.TriageDeadline:
 			return &InvestigationRule{State: RuleReleased, Text: "The page went out at the deadline with these findings."}
 		case cases.TriageNoJobSource:
-			text := "No job history is connected. Watchman paged without waiting for the deadline."
+			text := "No job history is connected. The detector paged without waiting for the deadline."
 			if k := rec.DetectionCheck; k != nil && k.Status == cases.CheckNotConnected {
-				text = "No job history is connected. Watchman paged at detection."
+				text = "No job history is connected. The detector paged at detection."
 			}
 			return &InvestigationRule{State: RuleNoJobSource, Text: text}
 		}
@@ -877,10 +877,10 @@ func investigationRule(rec cases.CaseRecord) *InvestigationRule {
 		switch {
 		case d.TriageReason == cases.TriageRuleExplained && k != nil && k.Accounted():
 			return &InvestigationRule{State: RuleDetection,
-				Text: "Watchman's receipt check explains every request, so no investigation ran."}
+				Text: "The detector's receipt check explains every request, so no investigation ran."}
 		case explainedDrop(d):
 			return &InvestigationRule{State: RuleDropped,
-				Text: "A signed receipt arrived, and Watchman's receipt check explained every request. No page went out."}
+				Text: "A signed receipt arrived, and the detector's receipt check explained every request. No page went out."}
 		}
 		return &InvestigationRule{State: RuleDropped, Text: "No page went out. " + cases.TriageText(d.TriageReason)}
 	}
@@ -894,15 +894,15 @@ func investigationHold(rec cases.CaseRecord) InvestigationHold {
 	case !ok:
 		return InvestigationHold{State: "none", Label: "No page is queued"}
 	case checkingJobSource(rec, d):
-		return InvestigationHold{State: "checking", Label: "Watchman checks for job history", Text: "in progress"}
+		return InvestigationHold{State: "checking", Label: "The detector checks for job history", Text: "in progress"}
 	case d.TriageHold == cases.TriageHeld:
-		return InvestigationHold{State: "held", Label: "Watchman holds the page", Until: optionalTime(d.TriageUntil),
+		return InvestigationHold{State: "held", Label: "The detector holds the page", Until: optionalTime(d.TriageUntil),
 			Text: "until " + clockSecond(d.TriageUntil) + " UTC"}
 	case d.TriageHold == cases.TriageReleased:
-		return InvestigationHold{State: "released", Label: "Watchman released the page", At: optionalTime(d.TriageDecidedAt),
+		return InvestigationHold{State: "released", Label: "The detector released the page", At: optionalTime(d.TriageDecidedAt),
 			Text: "at " + clockSecond(d.TriageDecidedAt) + " UTC"}
 	case d.TriageHold == cases.TriageDropped:
-		return InvestigationHold{State: "dropped", Label: "Watchman dropped the page", At: optionalTime(d.TriageDecidedAt),
+		return InvestigationHold{State: "dropped", Label: "The detector dropped the page", At: optionalTime(d.TriageDecidedAt),
 			Text: "at " + clockSecond(d.TriageDecidedAt) + " UTC"}
 	}
 	return InvestigationHold{State: "not_held", Label: "The page was not held", Text: "sent at once"}
@@ -945,7 +945,7 @@ func investigationNotes(v CaseView, check *LiveCheck, head InvestigationHead, ba
 	case check.NotConnected:
 		gap("No job history is connected, so no request can be checked against approved jobs. Approval is unknown.")
 	case !check.Answered:
-		gap("Watchman's scheduler check got no answer, so no request is checked yet.")
+		gap("The detector's scheduler check got no answer, so no request is checked yet.")
 	case check.Unchecked > 0:
 		gap(fmt.Sprintf("%s checked and matched no signed receipt. %s never checked by request ID.",
 			requestCount(check.Unexplained-check.Unchecked, "was", "were"), requestCount(check.Unchecked, "was", "were")))
@@ -970,9 +970,9 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 	r := v.Report
 	h := &InvestigationHandoff{State: HandoffReport, Title: "Investigator assessment", Assessment: string(r.Assessment),
 		AssessmentLabel: "Needs review", Tone: toneGap, Hypotheses: []InvestigationHypothesis{},
-		Words: "The investigator's words, checked by Watchman."}
+		Words: "The investigator's words, checked by the detector."}
 	if r.Source == report.SourceDeterministic {
-		h.Title, h.Words = "Rule-based assessment", "Watchman's rule-based text, built from the evidence."
+		h.Title, h.Words = "Rule-based assessment", "The detector's rule-based text, built from the evidence."
 	}
 	for i, hy := range r.Hypotheses[:min(len(r.Hypotheses), maxHypotheses)] {
 		limit := maxHypothesisRunes
@@ -1035,11 +1035,11 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 	}
 	switch cases.Verification(v.Verification) {
 	case cases.Verified:
-		h.Checked, h.CheckedTone = "Watchman independently verified the findings.", toneHealthy
+		h.Checked, h.CheckedTone = "The detector independently verified the findings.", toneHealthy
 	case cases.Rejected:
-		h.Checked, h.CheckedTone = "Watchman rejected the model's answer. This report comes from the evidence alone.", toneGap
+		h.Checked, h.CheckedTone = "The detector rejected the model's answer. This report comes from the evidence alone.", toneGap
 	default:
-		h.Checked, h.CheckedTone = "Watchman could not check the findings.", toneGap
+		h.Checked, h.CheckedTone = "The detector could not check the findings.", toneGap
 	}
 	d, _ := firstPage(rec.Deliveries)
 	switch {
@@ -1052,7 +1052,7 @@ func investigationHandoff(rec cases.CaseRecord, v CaseView, check *LiveCheck, he
 		}
 	}
 	if explainedDrop(d) && needsPerson(r.Assessment) {
-		h.Differs = "The investigator's assessment differs. Watchman's receipt check explained every request, so no page went out."
+		h.Differs = "The investigator's assessment differs. The detector's receipt check explained every request, so no page went out."
 	}
 	return h
 }

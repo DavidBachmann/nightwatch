@@ -123,7 +123,7 @@ func TestAttackPagesAtTheDeadlineWithTheFinding(t *testing.T) {
 	}
 	inv := h.caseInvestigation()
 	if inv.Handoff == nil || inv.Handoff.State != HandoffWaiting || inv.Rule == nil || inv.Rule.State != RuleHeld ||
-		inv.Rule.Text != "Watchman holds the page until 03:44:10 UTC, so a late receipt can still explain the requests." ||
+		inv.Rule.Text != "The detector holds the page until 03:44:10 UTC, so a late receipt can still explain the requests." ||
 		inv.Rule.Until == nil || !inv.Rule.Until.Equal(triageDeadline) || inv.Hold.State != "held" {
 		t.Errorf("investigation = handoff %+v, rule %+v, hold %+v; want the handoff waiting under the hold", inv.Handoff, inv.Rule, inv.Hold)
 	}
@@ -202,7 +202,7 @@ func TestApprovedBackfillDropsAtDetection(t *testing.T) {
 	}
 	inv := h.caseInvestigation()
 	if inv.Rule == nil || inv.Rule.State != RuleDetection ||
-		inv.Rule.Text != "Watchman's receipt check explains every request, so no investigation ran." || inv.Handoff != nil {
+		inv.Rule.Text != "The detector's receipt check explains every request, so no investigation ran." || inv.Handoff != nil {
 		t.Errorf("investigation = rule %+v, handoff %+v; want the drop at detection", inv.Rule, inv.Handoff)
 	}
 	if health := h.health(); health["failed_deliveries"] != float64(0) {
@@ -323,7 +323,7 @@ func TestInvestigatorOutagePagesAtTheDeadline(t *testing.T) {
 	h.requireNoPageSent("after the failed wake")
 	h.nextGridCheck()
 	rec := h.record(42)
-	counts := "An integration exceeded its normal read volume. The investigation could not finish. Watchman's receipt check: " +
+	counts := "An integration exceeded its normal read volume. The investigation could not finish. The detector's receipt check: " +
 		"signed job receipts account for 12 of 859 case requests. Human review needed."
 	if d := rec.Deliveries[0]; d.TriageHold != cases.TriageHeld || d.Symptom != counts {
 		t.Fatalf("first page = %+v, want it held with Watchman's counts", d)
@@ -337,7 +337,7 @@ func TestInvestigatorOutagePagesAtTheDeadline(t *testing.T) {
 		t.Errorf("investigator calls = %d, want 1 during the hold", n)
 	}
 	inv := h.caseInvestigation()
-	if inv.Rule == nil || inv.Rule.State != RuleReleased || inv.Rule.Text != "The page went out at the deadline with Watchman's counts." {
+	if inv.Rule == nil || inv.Rule.State != RuleReleased || inv.Rule.Text != "The page went out at the deadline with the detector's counts." {
 		t.Errorf("rule = %+v, want the release with Watchman's counts", inv.Rule)
 	}
 
@@ -415,7 +415,7 @@ func TestReportThatDisagreesWithADropIsShown(t *testing.T) {
 		rec.Incident.State != cases.StateResolved {
 		t.Errorf("incident = %+v, result = %+v; want the checked report kept on the resolved case", rec.Incident, r)
 	}
-	want := "The investigator's assessment differs. Watchman's receipt check explained every request, so no page went out."
+	want := "The investigator's assessment differs. The detector's receipt check explained every request, so no page went out."
 	inv := h.caseInvestigation()
 	if inv.Handoff == nil || inv.Handoff.State != HandoffReport || inv.Handoff.Differs != want || inv.Rule == nil ||
 		inv.Rule.State != RuleDropped {
@@ -641,7 +641,7 @@ func TestRestartReleasesPageAfterDeadline(t *testing.T) {
 	}
 	stop()
 	<-done
-	if !strings.Contains(h.logs.String(), "released pages whose triage deadline passed while Watchman was down") {
+	if !strings.Contains(h.logs.String(), "released pages whose triage deadline passed while the detector was down") {
 		t.Error("the release at startup was not logged")
 	}
 	d := h.record(42).Deliveries[0]

@@ -437,7 +437,7 @@ func writeAccessTraffic(w io.Writer, cfg Config, r RunResult) {
 	}
 	fmt.Fprintf(w, "  jobs       the scheduler creates job 1 for upload 1 and job 2 for upload 2 in the same second, in signed job records\n")
 	fmt.Fprintf(w, "  job work   each job reads its upload and writes a thumbnail, with a gateway record for every request\n")
-	fmt.Fprintf(w, "  read       one guest record goes to the %s credential from %s, outside Watchman's baseline\n", workerIntegration, workerReadRegion)
+	fmt.Fprintf(w, "  read       one guest record goes to the %s credential from %s, outside the detector's baseline\n", workerIntegration, workerReadRegion)
 	if v.evidenceRegions != nil {
 		fmt.Fprintf(w, "  baseline   the evidence service's baseline for the credential lists %s\n", strings.Join(v.evidenceRegions, " and "))
 	}
@@ -462,7 +462,7 @@ func writeAccessTraffic(w io.Writer, cfg Config, r RunResult) {
 			case c.late:
 				what += ", sent only after the first ownership_history answer"
 			case c.timed:
-				what += fmt.Sprintf(", sent %s after Watchman accepted the access event", cfg.releaseDelay)
+				what += fmt.Sprintf(", sent %s after the detector accepted the access event", cfg.releaseDelay)
 			case c.withheld:
 				what += ", never sent"
 			}

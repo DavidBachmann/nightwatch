@@ -218,7 +218,7 @@ func TestUncheckedAccessAnswerSaysWhatHappens(t *testing.T) {
 			strings.Contains(all, "once the evidence service") {
 			t.Errorf("evidence down %v: notice %q, next step %q; want the access notice and step, without a reload", down, v.Notice, v.NextStep)
 		}
-		if !strings.Contains(all, "Watchman checks an access report only when it arrives") || !strings.Contains(all, "Watchman does not check this answer again") {
+		if !strings.Contains(all, "The detector checks an access report only when it arrives") || !strings.Contains(all, "The detector does not check this answer again") {
 			t.Errorf("evidence down %v: a view lacks the access notice or its next step", down)
 		}
 	}

@@ -96,7 +96,7 @@ func Deterministic(f Facts) Report {
 	case f.shortfall():
 		held, _ := f.heldRequests()
 		r.Assessment = AssessmentInsufficientEvidence
-		r.Summary = fmt.Sprintf("The evidence service holds fewer requests than Watchman counted through %s: %d against %d. A person must review the case.",
+		r.Summary = fmt.Sprintf("The evidence service holds fewer requests than the detector counted through %s: %d against %d. A person must review the case.",
 			b.integration, held, f.Signal.ObservedRequests)
 		r.Hypotheses = []Hypothesis{
 			{
@@ -109,7 +109,7 @@ func Deterministic(f Facts) Report {
 		}
 		r.RecommendedAction = Action{
 			Type:      ActionPreserveAndEscalate,
-			Rationale: "The evidence service holds fewer requests than Watchman counted, so the evidence cannot account for every request.",
+			Rationale: "The evidence service holds fewer requests than the detector counted, so the evidence cannot account for every request.",
 			Impact:    escalateImpact,
 			Evidence:  cites(signalID, jobsID),
 		}

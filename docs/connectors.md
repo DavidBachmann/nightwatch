@@ -100,18 +100,18 @@ This connector gives the investigator a route to one host and one port: `<prefix
 
 The Fly token that creates the connection can expire later; the connection stays up.
 
-With containment, the investigator and the responder share this one connection, because Fly allows no second one. Its policy then names the label `nightwatch-network` alone, and its destinations are the evidence host on port 8080 and `<prefix>-demo.internal` on port 8081. The file holds the admin host on its third line. [The deploy guide](deploy.md#the-fly-private-network-connection) gives the order in which setup changes an existing connection. The network path no longer separates the two Sprites from the two ports; the signatures do. The admin port acts only on an action that Watchman signed, and the evidence service answers only a signed case grant.
+With containment, the investigator and the responder share this one connection, because Fly allows no second one. Its policy then names the label `nightwatch-network` alone, and its destinations are the evidence host on port 8080 and `<prefix>-demo.internal` on port 8081. The file holds the admin host on its third line. [The deploy guide](deploy.md#the-fly-private-network-connection) gives the order in which setup changes an existing connection. The network path no longer separates the two Sprites from the two ports; the signatures do. The admin port acts only on an action that the detector signed, and the evidence service answers only a signed case grant.
 
 ## Responder
 
-The responder runs only with containment. It holds no model key, no write credential and no connector but the Fly private network. Its config holds Watchman's public wake key and the admin URL of each application, such as `http://nightwatch-demo.internal:8081`.
+The responder runs only with containment. It holds no model key, no write credential and no connector but the Fly private network. Its config holds the detector's public wake key and the admin URL of each application, such as `http://nightwatch-demo.internal:8081`.
 
-Watchman wakes it through its Sprite URL with the Sprites token, and signs the request for the audience `responder`. The request carries the approved action, which Watchman signed with the same key under its own version line, so a wake signature never passes as an action. The responder checks both signatures, finds the application's admin URL in its own config, and forwards the action unchanged. It runs one action per wake:
+The detector wakes it through its Sprite URL with the Sprites token, and signs the request for the audience `responder`. The request carries the approved action, which the detector signed with the same key under its own version line, so a wake signature never passes as an action. The responder checks both signatures, finds the application's admin URL in its own config, and forwards the action unchanged. It runs one action per wake:
 
 1. It records the approval ID in a journal on the Sprite's disk before the first request.
 2. It posts the action to the admin route of its kind: `/v1/actions/revoke` for `revoke_credential`, and `/v1/actions/invalidate`, the route that ends a session, for `invalidate_session`. It refuses any other kind, and it never sends an action to the route of the other kind.
 3. When the answer is a timeout, a broken connection or HTTP 500 and above, it posts the same action to the state route, which never uses the approval. When the state shows the approval applied, the result is accepted. Only when it shows the approval unused does the responder send the action once more. When the state read fails, the result is unknown, and nothing more goes out. An answer in the words of the other kind, such as `revoked` for a session, never counts as applied.
-4. It records the result and answers Watchman with the application's status.
+4. It records the result and answers the detector with the application's status.
 
 A wake for an approval that the journal holds as done gets the stored result. A wake for one that a lost run started reads the state first. The admin port refuses a second use of an approval ID, so even a repeated request cannot act twice.
 
@@ -133,9 +133,9 @@ Use a key that cannot send as anyone who matters. If your Resend account holds a
 
 The notifier posts with `chat.postMessage` to that one channel.
 
-## The Watchman token
+## The detector token
 
-Watchman runs on a Fly Machine, so it cannot use connectors. It reaches the Sprites through their service URLs with a scoped Sprites token that `nightwatch setup` creates. The token allows only the `proxy` action, only on the Nightwatch Sprites, and only on port 8080. It can send an HTTP request that wakes a Sprite, but it cannot run a command on one. Every request also carries Watchman's signature, and each Sprite holds only the public key.
+The detector runs on a Fly Machine, so it cannot use connectors. It reaches the Sprites through their service URLs with a scoped Sprites token that `nightwatch setup` creates. The token allows only the `proxy` action, only on the Nightwatch Sprites, and only on port 8080. It can send an HTTP request that wakes a Sprite, but it cannot run a command on one. Every request also carries the detector's signature, and each Sprite holds only the public key.
 
 ## Check it
 
@@ -147,7 +147,7 @@ The script runs `nightwatch doctor` for each role:
 
 1. The organization check reads every connector's access policy and each Sprite's egress policy.
 2. The script waits 45 seconds, so the Sprites fall asleep.
-3. The Watchman check confirms that its token can wake a sleeping Sprite but cannot run a command on one.
+3. The detector check confirms that its token can wake a sleeping Sprite but cannot run a command on one.
 4. Inside each Sprite, the doctor checks that the Sprite reaches only its own connectors, that a public name and a public address are out of reach, and that its connectors still answer through the gateway. With containment, it also checks that the investigator still reaches the evidence service and gets no action from the admin port, that the responder reaches the admin port and gets nothing from the evidence service, and that the notifier reaches neither.
 
 `nightwatch setup` runs the same checks at the end.

@@ -63,7 +63,7 @@ func TestOverviewWithoutAFeed(t *testing.T) {
 	requireCard(t, cards, "baseline", toneNeutral, "Not running")
 	requireCard(t, cards, "delivery", toneNeutral, "No page sent yet", "nightwatch test-page")
 	requireCard(t, cards, "investigator", toneNeutral, "No answer yet")
-	for _, want := range []string{`id="overall" class="pill tone-gap"`, "Cannot fully see", "Watchman watches no paired feed yet. No open cases.",
+	for _, want := range []string{`id="overall" class="pill tone-gap"`, "Cannot fully see", "The detector watches no paired feed yet. No open cases.",
 		`id="no-open-cases"`, `id="followed" class="card followed" aria-labelledby="followed-title" data-configured="false"`,
 		`Add a &#34;live&#34; section`, `id="nav-overview" href="/" aria-current="page"`} {
 		if !strings.Contains(page, want) {

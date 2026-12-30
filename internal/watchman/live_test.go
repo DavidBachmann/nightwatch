@@ -260,7 +260,7 @@ func TestLiveViewFollowsTheBaselineCase(t *testing.T) {
 	}
 	// Watchman's own lines keep Watchman's counts. Only the findings of the
 	// investigator's calls word the evidence service's answers.
-	if inv := c.Investigation; inv == nil || inv.Watchman != "Watchman found 660 successful requests in 5 minutes. "+
+	if inv := c.Investigation; inv == nil || inv.Watchman != "The detector found 660 successful requests in 5 minutes. "+
 		"60 matched signed receipts. 600 remain unexplained." || strings.Contains(body, `"matched":660`) {
 		t.Error("the live view shows the investigator's counts as Watchman's")
 	}
@@ -342,10 +342,10 @@ func TestLiveCheck(t *testing.T) {
 				Requests: 10, Reads: 12, WithReceipt: 10, Signed: 1}},
 			LiveCheck{Stage: "decision", CheckedAt: at, Answered: true, Coverage: "partial", Requests: 12, Matched: 1, Unexplained: 11,
 				Unchecked: 2, Text: "At the decision: 1 matches a signed scheduler receipt. 11 are unexplained. " +
-					"Watchman could not check 2 of them by request ID."}, false},
+					"The detector could not check 2 of them by request ID."}, false},
 		{"no answer", cases.CaseRecord{DecisionCheck: &cases.SchedulerCheck{Stage: cases.StageDecision, CheckedAt: at,
 			Status: cases.CheckNoAnswer, Requests: 512, Reads: 512}},
-			LiveCheck{Stage: "decision", CheckedAt: at, Text: "At the decision, Watchman's check got no answer."}, false},
+			LiveCheck{Stage: "decision", CheckedAt: at, Text: "At the decision, the detector's check got no answer."}, false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

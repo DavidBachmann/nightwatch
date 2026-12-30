@@ -81,7 +81,7 @@ func TestRun(t *testing.T) {
 					Recommendation: "review_suspension_and_rotation", Matched: 12, Unmatched: 847, Coverage: "complete"})
 			case InvestigatorDown:
 				if r.Assessment != "" || !r.Paged || r.PageFinding || r.ModelCalls != 0 ||
-					!strings.Contains(r.view.Deliveries[0].Symptom, "Watchman's receipt check: signed job receipts account for") {
+					!strings.Contains(r.view.Deliveries[0].Symptom, "The detector's receipt check: signed job receipts account for") {
 					t.Errorf("investigator down: assessment %q, paged %v, finding %v, page %+v; want the page with Watchman's counts",
 						r.Assessment, r.Paged, r.PageFinding, r.view.Deliveries[0])
 				}
@@ -239,7 +239,7 @@ func TestRun(t *testing.T) {
 		"Investigation finished: suspected misuse",
 		"Page: the first page reached the email stand-in",
 		"when the 20s triage hold ended, with the checked finding.",
-		"Rule: a fixed rule at detection: page; Watchman's fixed rule after the hold: page. "+
+		"Rule: a fixed rule at detection: page; the detector's fixed rule after the hold: page. "+
 			"Investigator: model report, ready before the page decision.",
 		"Case view, as nightwatch inspect NW-42 shows it:",
 		"Suspected integration credential misuse",
@@ -254,8 +254,8 @@ func TestRun(t *testing.T) {
 		"rules-only mode",
 		"the signed backfill receipt reached the evidence service",
 		"page dropped: Explained, no page sent",
-		"Page: none. Watchman explained the activity",
-		"Rule: a fixed rule at detection: page; Watchman's fixed rule after the hold: no page. Investigator: no report.",
+		"Page: none. The detector explained the activity",
+		"Rule: a fixed rule at detection: page; the detector's fixed rule after the hold: no page. Investigator: no report.",
 	)
 
 	story.Reset()
@@ -584,7 +584,7 @@ func TestCount(t *testing.T) {
 func TestAccessFinished(t *testing.T) {
 	answered := []watchman.JobView{{Result: &watchman.JobResultView{}}}
 	paged := []watchman.DeliveryView{{Kind: "page", Status: "accepted",
-		Symptom: "Investigation finished, but Watchman could not check the report. Human review needed."}}
+		Symptom: "Investigation finished, but the detector could not check the report. Human review needed."}}
 	for _, c := range []struct {
 		name string
 		v    watchman.CaseView

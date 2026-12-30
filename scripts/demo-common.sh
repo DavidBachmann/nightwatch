@@ -111,8 +111,8 @@ demo_image() {
 	echo "$image"
 }
 
-# load_advisory posts the fictional provider advisory from the Watchman
-# Machine, which holds Watchman's evidence token. Its incident window runs
+# load_advisory posts the fictional provider advisory from the detector
+# Machine, which holds the detector's evidence token. Its incident window runs
 # from 30 minutes ago to 30 minutes from now, and loading it again replaces
 # the old one.
 load_advisory() {
@@ -177,7 +177,7 @@ show_crawl_logs() {
 case_page_hint() {
 	cat <<EOF
 
-Watchman pages within about a minute of the crawl. To open the case page, run
+The detector pages within about a minute of the crawl. To open the case page, run
   fly proxy 18081:8081 -a $watchman_app
 and open http://localhost:18081/cases. The browser asks for a login: type any
 user name, and the operator token as the password. Setup keeps the token in

@@ -38,9 +38,9 @@ jobs:
 
 const captureUsage = `usage: nightwatch demo capture -out DIR [-case NW-12] [flags]
 
-capture saves what Watchman's operator pages show during one case, for a
+capture saves what the detector's operator pages show during one case, for a
 later replay. It polls /live.json and /cases/ID/live.json, and saves each
-changed answer as a frame with Watchman's own time. It saves the HTML of
+changed answer as a frame with the detector's own time. It saves the HTML of
 the live view and the case page at the start and at the end. It saves them
 again when the case state or the page state changes. With each case page,
 it saves the case view of the operator API, /v1/incidents/ID. It saves the
@@ -306,7 +306,7 @@ func runDemoBackfillReceipt(args []string, stdout, stderr io.Writer) error {
 func runDemoAdvisory(args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("demo advisory", stderr)
 	evidenceURL := fs.String("evidence", "http://nightwatch-evidence.internal:8080", "base URL of the evidence service")
-	tokenEnv := fs.String("token-env", "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN", "environment variable that holds Watchman's evidence token")
+	tokenEnv := fs.String("token-env", "NIGHTWATCH_EVIDENCE_WATCHMAN_TOKEN", "environment variable that holds the detector's evidence token")
 	from := fs.String("from", "", "start of the incident window, RFC 3339 (default 30 minutes ago)")
 	to := fs.String("to", "", "end of the incident window, RFC 3339 (default 30 minutes from now)")
 	if err := fs.Parse(args); err != nil {
@@ -351,7 +351,7 @@ var captureStops = map[string]string{
 	capture.StopFinal:        "the case reached a final state and the tail passed",
 	capture.StopMax:          "it reached -max",
 	capture.StopInterrupted:  "a signal such as Ctrl-C ended it",
-	capture.StopUnauthorized: "Watchman answered 401",
+	capture.StopUnauthorized: "the detector answered 401",
 	capture.StopError:        "of an error",
 }
 

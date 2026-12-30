@@ -232,7 +232,7 @@ func demoSignInStory(v CaseView, inv *Investigation) *signInStory {
 	if r.Source != report.SourceModel {
 		st.BylineIcon, st.BylineTone, st.Byline = "gap", toneGap, "Rule-based report. This report comes from the evidence alone."
 		if v.Verification == string(cases.Verified) {
-			st.Byline = "Rule-based report. Watchman checked it against the evidence."
+			st.Byline = "Rule-based report. The detector checked it against the evidence."
 		}
 	}
 	var s *InvestigationSessions

@@ -30,7 +30,7 @@
 <div class="handoff-top"><p class="handoff-title">{{.Title}}</p><span id="handoff-assessment" class="pill tone-{{.Tone}}">{{.AssessmentLabel}}</span></div>
 {{with .Sentence}}<p id="handoff-sentence" class="handoff-sentence">{{.}}</p>
 {{end}}{{with .Limit}}<p id="handoff-limit" class="handoff-limit">{{.}}</p>
-{{end}}{{if or .Watchman .Coverage}}<div id="handoff-watchman" class="handoff-watchman" data-unknowns="{{len .Watchman}}"><p class="handoff-label">Watchman found</p><ul class="watchman-found">{{with .Coverage}}<li id="handoff-coverage" data-code="session_coverage">{{icon "gap"}}<span>{{.}}</span></li>{{end}}{{range $i, $u := .Watchman}}<li id="handoff-watchman-{{next $i}}" data-code="{{.Code}}">{{icon "gap"}}<span>{{.Text}}</span></li>{{end}}</ul><p class="watchman-words">{{.WatchmanWords}}</p></div>
+{{end}}{{if or .Watchman .Coverage}}<div id="handoff-watchman" class="handoff-watchman" data-unknowns="{{len .Watchman}}"><p class="handoff-label">The detector found</p><ul class="watchman-found">{{with .Coverage}}<li id="handoff-coverage" data-code="session_coverage">{{icon "gap"}}<span>{{.}}</span></li>{{end}}{{range $i, $u := .Watchman}}<li id="handoff-watchman-{{next $i}}" data-code="{{.Code}}">{{icon "gap"}}<span>{{.Text}}</span></li>{{end}}</ul><p class="watchman-words">{{.WatchmanWords}}</p></div>
 {{end}}{{with .Pattern}}<p id="handoff-pattern" class="handoff-pattern">{{.}}</p>
 {{end}}<dl id="handoff-counts" class="handoff-counts">
 {{range .Counts}}<div id="{{.ID}}" class="hc tone-{{.Tone}}"><dt>{{.Label}}</dt><dd class="data">{{count .Value}}</dd></div>

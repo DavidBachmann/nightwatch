@@ -53,11 +53,11 @@ Start in observe-only mode. Nightwatch opens a case quietly. If it's worth wakin
 
 ## How the agent works
 
-Watchman runs continuously on a Fly Machine. It spots unusual activity, handles paging and gives the investigator temporary, read-only access to evidence for one case. The investigator queries the evidence and recommends what to do. Watchman checks the reported counts independently.
+The detector runs continuously on a Fly Machine. It spots unusual activity, handles paging and gives the investigator temporary, read-only access to evidence for one case. The investigator queries the evidence and recommends what to do. The detector checks the reported counts independently.
 
 The investigator calls OpenRouter and a separate notifier sends email through Resend. [Sprites connectors](docs/connectors.md) keep both provider keys off the Sprites.
 
-[Ending a session or revoking a key](docs/deploy.md#contain-a-case) requires your approval and a private integration with your app. Setup wires this up for the demo API. A separate responder Sprite sends the approved instruction. Watchman checks subsequent requests to see whether it worked.
+[Ending a session or revoking a key](docs/deploy.md#contain-a-case) requires your approval and a private integration with your app. Setup wires this up for the demo API. A separate responder Sprite sends the approved instruction. The detector checks subsequent requests to see whether it worked.
 
 ## Try it on your own logs first
 

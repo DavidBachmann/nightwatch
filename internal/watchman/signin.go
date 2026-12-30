@@ -139,7 +139,7 @@ func (w *Watchman) signInBreak(ctx context.Context, f config.Feed, p baselinePai
 func (c signInCase) text() string {
 	var b strings.Builder
 	cur := c.Windows[0]
-	fmt.Fprintf(&b, "Watchman counted the sign-ins on %s in SQL. No checked case stands behind these counts.\n\n", c.Operation)
+	fmt.Fprintf(&b, "The detector counted the sign-ins on %s in SQL. No checked case stands behind these counts.\n\n", c.Operation)
 	fmt.Fprintf(&b, "%s of %s sign-in attempts failed in the window, at or above the threshold of %s. %s\n\n", cases.Thousands(cur.Failed),
 		cases.Thousands(cur.Attempts), cases.Thousands(c.Threshold), signInsSucceeded(cur.Successful))
 	for _, w := range c.Windows {

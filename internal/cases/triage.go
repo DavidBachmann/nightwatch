@@ -50,26 +50,26 @@ const (
 )
 
 var triageTexts = map[string]string{
-	TriageExplained: "Explained, no page sent: the checked report and Watchman's own scheduler check agree " +
+	TriageExplained: "Explained, no page sent: the checked report and the detector's own scheduler check agree " +
 		"that approved, signed work accounts for every request.",
 	TriageRuleExplained: "Explained, no page sent: the fixed rule found every case request accounted for by a response " +
 		"receipt and a signed job receipt. No model ran.",
 	TriageRecheckExplained: "Explained, no page sent: before the deadline, a later check of the fixed rule found every case " +
 		"request accounted for by a response receipt and a signed job receipt.",
-	TriageDeadline:           "The deadline passed before Watchman's receipt check accounted for every request.",
+	TriageDeadline:           "The deadline passed before the detector's receipt check accounted for every request.",
 	TriageNotExplained:       "The checked report does not attribute every request to an approved job.",
 	TriageRuleBased:          "The model gave no usable answer, so the rule-based report took over.",
-	TriageRejected:           "Watchman did not accept the investigator's report.",
-	TriageUnverified:         "Watchman could not check the investigator's answer.",
-	TriageCheckShort:         "Watchman's own scheduler check does not account for every request.",
+	TriageRejected:           "The detector did not accept the investigator's report.",
+	TriageUnverified:         "The detector could not check the investigator's answer.",
+	TriageCheckShort:         "The detector's own scheduler check does not account for every request.",
 	TriageJobFailed:          "The investigator did not wake, or it gave no usable answer.",
-	TriageCheckFailed:        "Watchman could not run its rule check: the evidence service gave no usable answer.",
+	TriageCheckFailed:        "The detector could not run its rule check: the evidence service gave no usable answer.",
 	TriageResolvedByOperator: "An operator resolved the case before the page went out.",
-	TriageCaseChanging: "New windows kept joining the case while Watchman checked it, so Watchman could not confirm " +
+	TriageCaseChanging: "New windows kept joining the case while the detector checked it, so the detector could not confirm " +
 		"every request before a drop.",
 	TriageAccessCase: "The case is about one unexpected read. Receipts can show which job made a read, never why, " +
 		"so the fixed rule never explains it away.",
-	TriageCounted: "A window of this case held more rows than baseline.max_rows, so Watchman counted it in SQL. No checked " +
+	TriageCounted: "A window of this case held more rows than baseline.max_rows, so the detector counted it in SQL. No checked " +
 		"case stands behind its members, so nothing explains the case away.",
 	TriageNoJobSource: "No job history is connected, so no signed job receipt can explain the requests. The fixed rule " +
 		"paged without waiting for the deadline.",
@@ -91,7 +91,7 @@ const (
 // ErrCaseChanged refuses a drop whose scheduler check saw an older version
 // of the incident, such as before a later window joined the case. Watchman
 // checks again.
-var ErrCaseChanged = errors.New("the case changed after Watchman's scheduler check")
+var ErrCaseChanged = errors.New("the case changed after the detector's scheduler check")
 
 // PageDecision is Watchman's decision about a page under the triage hold.
 // Drop is set only when Watchman's own check found that approved, signed

@@ -1,8 +1,8 @@
-// An open case page asks Watchman for its live.json every two seconds and
+// An open case page asks the detector for its live.json every two seconds and
 // changes in place. Each value goes in with textContent, so no value
 // becomes markup. Rows that the page already shows stay where they are,
 // and new timeline and evidence rows join in their place. A refresh never
-// touches the resolve form, so a reason being typed stays. When Watchman
+// touches the resolve form, so a reason being typed stays. When the detector
 // stops answering, the page says "Not current". Polling stops once the
 // case is resolved. Data attributes on #case carry the states, so
 // assistive tools and test scripts can wait for a state.
@@ -159,7 +159,7 @@
   }
 
   // drawForms hides the actions that no longer apply. An open resolve
-  // form stays, so its text is never lost; Watchman answers its POST.
+  // form stays, so its text is never lost; the detector answers its POST.
   function drawForms(v) {
     var ack = byId("acknowledge-form");
     if (ack && (v.acknowledged || v.resolved)) ack.hidden = true;
@@ -183,7 +183,7 @@
     var report = fact("Report");
     if (c.verification) {
       report.appendChild(make("span", "data", c.verification));
-      report.appendChild(document.createTextNode(" by Watchman"));
+      report.appendChild(document.createTextNode(" by the detector"));
     } else {
       report.textContent = "No answer from the investigator yet.";
     }
@@ -337,7 +337,7 @@
       return false;
     }
     if (Date.now() - lastOK > staleAfter) {
-      fresh("stale", lastAt ? "Not current. Last update at " + clock(lastAt) + " UTC" : "Not current. Watchman did not answer.");
+      fresh("stale", lastAt ? "Not current. Last update at " + clock(lastAt) + " UTC" : "Not current. The detector did not answer.");
     }
     return true;
   }

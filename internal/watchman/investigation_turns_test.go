@@ -417,7 +417,7 @@ func TestInvestigationHead(t *testing.T) {
 	rec.DetectionCheck = &cases.SchedulerCheck{Stage: cases.StageDetection, CheckedAt: invAt, Status: statusOK, Coverage: "complete",
 		Requests: 512, Reads: 512, WithReceipt: 12, Signed: 12}
 	inv := investigationOf(rec, CaseView{}, nil, surgeHead(), spriteNames{})
-	if inv.Question != "Could a scheduled backfill explain the surge?" || inv.Watchman != "Watchman found 512 successful requests "+
+	if inv.Question != "Could a scheduled backfill explain the surge?" || inv.Watchman != "The detector found 512 successful requests "+
 		"in one minute. 12 matched signed receipts. 500 remain unexplained." || inv.StatusLabel != "Dispatched" {
 		t.Errorf("head = %q, %q, %q", inv.Question, inv.Watchman, inv.StatusLabel)
 	}

@@ -310,3 +310,29 @@ func TestOlderSessionButtonSaysEnd(t *testing.T) {
 		t.Errorf("an approve label outside the fixed set: error = %v", err)
 	}
 }
+
+// A frame of an older capture names the detector Watchman in the labels
+// that it may copy, such as "Watchman holds the page". It still converts,
+// and the public frame says "The detector". A label outside the fixed set
+// still fails, with the old name or the new one.
+func TestOlderLabelsNameTheDetector(t *testing.T) {
+	var v watchman.CaseLive
+	newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
+	v.Investigation.Hold.Label = "Watchman holds the page"
+	v.Investigation.Handoff.Checked = "Watchman independently verified the findings."
+	cl, err := PublicCaseLive(v, fixtureScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inv := cl.Investigation
+	if inv.Hold.Label != "The detector holds the page" || inv.Handoff.Checked != "The detector independently verified the findings." {
+		t.Errorf("hold label %q and check %q, want both in the words of the detector", inv.Hold.Label, inv.Handoff.Checked)
+	}
+	for _, label := range []string{"Watchman sleeps", "The detector sleeps"} {
+		v.Investigation.Hold.Label = label
+		var fe *FieldError
+		if _, err := PublicCaseLive(v, fixtureScope); !errors.As(err, &fe) || fe.Field != "investigation.hold.label" {
+			t.Errorf("the hold label %q: error = %v", label, err)
+		}
+	}
+}

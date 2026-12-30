@@ -15,7 +15,7 @@ import (
 // live view hold the visitor's button and no form, and the approval entry
 // carries the visitor's words.
 func TestReplayHandsTheApprovalToTheVisitor(t *testing.T) {
-	dir, _ := watchman.CaptureSessionContainmentForReplay(t)
+	dir, _, _ := watchman.CaptureSessionContainmentForReplay(t)
 	routes := []string{watchman.SignInAccountOp, watchman.SignInExportOp}
 	rs := renderRun(t, dir, replay.Names{App: "Booking API", Vendor: "Northwind Data"}, routes)
 	d := rs.tl.Decision

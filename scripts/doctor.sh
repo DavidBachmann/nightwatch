@@ -4,7 +4,7 @@
 #      egress policies and, when setup deployed the demo, the demo app's IP
 #      addresses: a Flycast address and no public one.
 #   2. A 45-second wait with no Sprite traffic, so both Sprites sleep.
-#   3. watchman, on the Watchman Machine: its first request to each Sprite
+#   3. watchman, on the detector Machine: its first request to each Sprite
 #      must wake a cold Sprite, or the wake check proves nothing.
 #   4. investigator and notifier, inside their Sprites, and the responder
 #      when setup turned containment on.

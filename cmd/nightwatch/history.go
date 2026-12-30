@@ -29,7 +29,7 @@ earlier windows to compare with. The export stays on this computer: the
 command reads it with the feed's approved mapping and routes, shows what it
 will send, and after you confirm it sends only the approved observations.
 
-Watchman keeps only the time before the feed's first live observation, and
+The detector keeps only the time before the feed's first live observation, and
 refuses an export that overlaps history that the feed already holds. History
 counts for the baseline only: it never opens a case, matches a watch or
 verifies the feed.
@@ -51,7 +51,7 @@ func runHistory(args []string, stdout, stderr io.Writer) error {
 	}
 	var f historyFlags
 	fs.StringVar(&f.feed, "feed", "", "the name of the paired feed (required)")
-	fs.StringVar(&f.configPath, "config", "", "the Watchman config that pairs the feed (required)")
+	fs.StringVar(&f.configPath, "config", "", "the detector config that pairs the feed (required)")
 	fs.StringVar(&f.mappingPath, "mapping", "", "the feed's approved mapping on this computer (default the feed's mapping_path)")
 	fs.StringVar(&f.by, "by", "", "your name in the audit log (default operator)")
 	fs.BoolVar(&f.yes, "yes", false, "send without asking, after the preview")
@@ -242,7 +242,7 @@ func (p historyPlan) text() string {
 	if label != "" {
 		fmt.Fprintf(tw, "Exclude\tno line\n")
 	}
-	fmt.Fprintf(tw, "History\tWatchman keeps only the completions before the feed's first live observation.\n")
+	fmt.Fprintf(tw, "History\tThe detector keeps only the completions before the feed's first live observation.\n")
 	fmt.Fprintf(tw, "\tIt counts for the baseline only and never opens a case, matches a watch or verifies the feed.\n")
 	fmt.Fprintln(tw)
 	tw.Flush()

@@ -92,8 +92,8 @@ func (r *run) watchman(cfg watchmanConfig) {
 		path: "/v1/deliver", audience: wakesig.AudienceNotifier, wrong: wakesig.AudienceInvestigator,
 	}, key)
 	if cfg.Investigator == nil {
-		r.fail("investigator", "the config has no investigator section, so Watchman cannot wake the investigator",
-			"render the Watchman config again with nightwatch setup")
+		r.fail("investigator", "the config has no investigator section, so the detector cannot wake the investigator",
+			"render the detector config again with nightwatch setup")
 	} else {
 		r.sprite(spriteTarget{
 			role: "investigator", sprite: r.opts.InvestigatorSprite, url: cfg.Investigator.URL, tokenEnv: cfg.Investigator.TokenEnv,
@@ -111,7 +111,7 @@ func (r *run) watchman(cfg watchmanConfig) {
 
 func (r *run) privateWakeKey(keyID, env string) *signingKey {
 	const name = "wake key"
-	next := "import the nightwatch-watchman block of nightwatch keys generate into the Watchman app, and set wake_signing.key_id to its key ID"
+	next := "import the nightwatch-watchman block of nightwatch keys generate into the detector app, and set wake_signing.key_id to its key ID"
 	if err := wakesig.CheckKeyID(keyID); err != nil {
 		r.fail(name, "wake_signing.key_id: "+err.Error(), next)
 		return nil
@@ -146,7 +146,7 @@ func (r *run) sprite(t spriteTarget, key *signingKey) {
 	}
 	token := r.deps.Getenv(t.tokenEnv)
 	if token == "" {
-		r.fail(t.role+" token", fmt.Sprintf("environment variable %s is unset or empty", t.tokenEnv), "store the Sprites token as a Watchman secret: run nightwatch setup")
+		r.fail(t.role+" token", fmt.Sprintf("environment variable %s is unset or empty", t.tokenEnv), "store the Sprites token as a detector secret: run nightwatch setup")
 		return
 	}
 	t.url = strings.TrimSuffix(t.url, "/")
@@ -239,7 +239,7 @@ func (r *run) refusesWrongAudience(t spriteTarget, token string, key *signingKey
 // signature check and is then refused for its empty body. Without it, a 401
 // in refusesWrongAudience could come from a key that does not match.
 func (r *run) acceptsWakeKey(t spriteTarget, token string, key *signingKey) {
-	name := t.role + " knows Watchman's key"
+	name := t.role + " knows the detector's key"
 	rep, err := r.probe(t, token, key, t.audience)
 	code, rejected := rejection(rep.body)
 	switch {
@@ -316,7 +316,7 @@ func (r *run) watchmanEvidence(ep *endpoint) {
 	}
 	app := appName(host)
 	// Fly sets FLY_APP_NAME on every Machine.
-	watchmanApp := cmp.Or(r.deps.Getenv("FLY_APP_NAME"), "the Watchman app")
+	watchmanApp := cmp.Or(r.deps.Getenv("FLY_APP_NAME"), "the detector app")
 	sameToken := fmt.Sprintf("import the same %s into %s and %s", tokenEnv, watchmanApp, app)
 	token := r.deps.Getenv(tokenEnv)
 	if token == "" {

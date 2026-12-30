@@ -529,7 +529,7 @@ func TestRejectedAnswerStaysRejected(t *testing.T) {
 	if r := rec.Jobs[0].Result; r == nil || r.Verification != cases.Rejected {
 		t.Fatalf("result = %+v, want rejected: E5 did not exist", r)
 	}
-	want := "Investigation finished: the evidence cannot settle the case, confidence low. Watchman did not accept the investigator's report. Human review needed."
+	want := "Investigation finished: the evidence cannot settle the case, confidence low. The detector did not accept the investigator's report. Human review needed."
 	if rec.Incident.Assessment != "insufficient_evidence" || rec.Deliveries[1].Symptom != want {
 		t.Fatalf("incident %q, update 2 %q", rec.Incident.Assessment, rec.Deliveries[1].Symptom)
 	}

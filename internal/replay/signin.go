@@ -49,7 +49,7 @@ var (
 	// operation new for its account, and empty for a list without them.
 	flagSet     = []string{"", report.AnswerYes, report.AnswerNo, report.AnswerUnknown}
 	beatKindSet = []string{"first", "records", "checked", "evidence"}
-	beatTexts   = map[string]string{"first": "First observed for this account", "checked": "Watchman checked",
+	beatTexts   = map[string]string{"first": "First observed for this account", "checked": "The detector checked",
 		"evidence": "From the evidence alone"}
 )
 

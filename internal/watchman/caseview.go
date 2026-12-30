@@ -21,22 +21,22 @@ const (
 	evidenceUnavailable = "The evidence service did not answer, so this view holds no evidence. Everything else is current."
 	// evidenceMissingFromFile takes the place of evidenceUnavailable in a
 	// case file, which is a copy and not a live view.
-	evidenceMissingFromFile = "The evidence service did not answer when Watchman wrote this file. " +
+	evidenceMissingFromFile = "The evidence service did not answer when the detector wrote this file. " +
 		"The evidence is missing from this file."
-	answerUnchecked = "The investigator answered, but Watchman could not check the answer: the evidence service did not respond. " +
+	answerUnchecked = "The investigator answered, but the detector could not check the answer: the evidence service did not respond. " +
 		"The case page shows the checked report once the evidence service is back."
 	// accessUnchecked takes the place of answerUnchecked for an access
 	// answer, which Watchman checks only when it arrives.
-	accessUnchecked = "The investigator answered, but Watchman could not check its access report. " +
-		"The evidence service or Watchman's link check did not answer. " +
-		"Watchman checks an access report only when it arrives, so this case shows no report. " +
-		"The pages of this case use only Watchman's own text."
+	accessUnchecked = "The investigator answered, but the detector could not check its access report. " +
+		"The evidence service or the detector's link check did not answer. " +
+		"The detector checks an access report only when it arrives, so this case shows no report. " +
+		"The pages of this case use only the detector's own text."
 	accessUncheckedStep = "Check by hand whether the gateway and scheduler records link the read to a job. " +
-		"Watchman does not check this answer again."
-	linkChangedNotice = "Watchman checked the link of the read again after the report, and the gateway and scheduler records no longer agree with it. " +
+		"The detector does not check this answer again."
+	linkChangedNotice = "The detector checked the link of the read again after the report, and the gateway and scheduler records no longer agree with it. " +
 		"The rule-based report below shows the change."
 	// linkCheckLabel labels the evidence row of Watchman's own link check.
-	linkCheckLabel = "Watchman's link check"
+	linkCheckLabel = "The detector's link check"
 )
 
 // Patterns for the trace entries the investigator sends. Entries that do
@@ -267,9 +267,9 @@ const (
 
 // Fixed notes about the rule comparison and Watchman's own check.
 const (
-	ruleNote = "The fixed rule is Watchman's rule, and it decides the held page. The investigator's report never decides it. " +
+	ruleNote = "The fixed rule is the detector's rule, and it decides the held page. The investigator's report never decides it. " +
 		"The check at the decision is the rule's last check before the page went out or was dropped."
-	ownCheckLabel = "Watchman's scheduler check"
+	ownCheckLabel = "The detector's scheduler check"
 )
 
 // BaselineCaseView is the break of a baseline case: the feed, the break, the
@@ -840,7 +840,7 @@ func pageHoldView(rec cases.CaseRecord) *PageHoldView {
 			p.Text = "The page waits so that a late receipt can still explain the requests, until " + stamp(d.TriageUntil) +
 				" at the latest."
 			if checkingJobSource(rec, d) {
-				p.Text = "The page waits while Watchman checks whether job history is connected."
+				p.Text = "The page waits while the detector checks whether job history is connected."
 			}
 		case cases.TriageReleased:
 			p.Outcome = OutcomePage
@@ -881,7 +881,7 @@ func ruleCheck(c *cases.SchedulerCheck, when string) *RuleCheck {
 	case c.Status == cases.CheckNotConnected:
 		r.Text = page + "no job history is connected, so approval of the case requests is unknown."
 	case c.Status != statusOK:
-		r.Text = page + "Watchman's check got no answer."
+		r.Text = page + "The detector's check got no answer."
 	case c.Coverage != string(report.CoverageComplete):
 		r.Text = page + fmt.Sprintf("scheduler coverage is %s.", c.Coverage)
 	case c.WithReceipt < c.Requests:
@@ -1183,7 +1183,7 @@ func leadText(state cases.State, a shownAnswer, answered bool) (impact, next, ra
 	case state == cases.StateNeedsHuman && !answered:
 		return "", "Review the evidence by hand. The investigation could not finish.", ""
 	case state == cases.StateNeedsHuman:
-		return "", "Review the case. Watchman could not use the investigator's answer.", ""
+		return "", "Review the case. The detector could not use the investigator's answer.", ""
 	}
 	return "", "Wait for the investigation. The evidence so far is below.", ""
 }
@@ -1247,11 +1247,11 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 		switch {
 		case text != "":
 		case e.Label == linkCheckLabel:
-			text = "Watchman linked the case's request again: " + linkCheckStatus(e) + "."
+			text = "The detector linked the case's request again: " + linkCheckStatus(e) + "."
 		default:
 			text = fmt.Sprintf("%s answered %s", e.Tool, e.Status)
 			if e.Kind != evidenceKindTool {
-				text = "Watchman registered the signal"
+				text = "The detector registered the signal"
 			}
 			if e.ErrorCode != "" {
 				text += " (" + e.ErrorCode + ")"
@@ -1289,7 +1289,7 @@ func linkCheckStatus(e EvidenceView) string {
 // auditEntry turns an audit row into a timeline entry. Claims, queued
 // deliveries and attempts are left out: the results tell the story.
 func auditEntry(a cases.AuditEntry, deliveries map[string]cases.Delivery) (TimelineEntry, bool) {
-	e := TimelineEntry{At: a.At, Source: "Watchman"}
+	e := TimelineEntry{At: a.At, Source: "Detector"}
 	switch a.Action {
 	case cases.AuditIncidentOpened:
 		e.Text = "Opened the case: " + a.Result + "."
@@ -1335,9 +1335,9 @@ func auditEntry(a cases.AuditEntry, deliveries map[string]cases.Delivery) (Timel
 	case cases.AuditSchedulerCheck:
 		e.Text = "Checked the scheduler itself: " + a.Result + "."
 	case cases.AuditRuleRecheck:
-		e.Source, e.Text = "Watchman's rule", "Rule check "+a.Result+"."
+		e.Source, e.Text = "Detector rule", "Rule check "+a.Result+"."
 	case cases.AuditRuleDecision:
-		e.Source, e.Text = "Watchman's rule", "Decided: "+a.Result+"."
+		e.Source, e.Text = "Detector rule", "Decided: "+a.Result+"."
 	case cases.AuditContainmentProposed:
 		e.Text = "Proposed containment: " + a.Result + "."
 	case cases.AuditContainmentApproved:

@@ -280,7 +280,7 @@ func TestProtectionApprovedJobsStates(t *testing.T) {
 		CheckedAt: protectionNow, Coverage: "none"}}
 	p = approvedJobsProtection(protectionFacts{route: "primary", scheduler: &check})
 	requireState(t, "no scheduler", p, IntentPage, EvidenceUnavailable)
-	if p.Reason != "No job history is connected. Connect a scheduler that signs receipts to let Watchman drop a page for approved work." {
+	if p.Reason != "No job history is connected. Connect a scheduler that signs receipts to let the detector drop a page for approved work." {
 		t.Errorf("reason = %q", p.Reason)
 	}
 	if !p.CanPage || p.Route != "primary" || p.StillWorks == "" || len(p.ImprovesWith) != 1 || !p.LastEvaluated.Equal(protectionNow) {

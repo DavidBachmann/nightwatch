@@ -67,7 +67,7 @@ func TestTestPage(t *testing.T) {
 	}
 	for _, want := range []string{
 		"  From: Nightwatch <onboarding@resend.dev>\n  To:   you@example.com\n",
-		"Watchman queued test page 12", "resend accepted the test page (delivery 12, receipt re_9)",
+		"The detector queued test page 12", "resend accepted the test page (delivery 12, receipt re_9)",
 	} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())

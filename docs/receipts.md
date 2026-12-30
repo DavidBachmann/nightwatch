@@ -1,8 +1,8 @@
 # Signed job receipts
 
-Nightwatch investigates unusual activity from the logs your application already writes. Signed job receipts are an optional, advanced integration. Use them when an independent scheduler can account for the exact requests that approved jobs make. Then Watchman can drop a critical page when every request in the case belongs to approved work.
+Nightwatch investigates unusual activity from the logs your application already writes. Signed job receipts are an optional, advanced integration. Use them when an independent scheduler can account for the exact requests that approved jobs make. Then the detector can drop a critical page when every request in the case belongs to approved work.
 
-Most installations start without receipts. When no scheduler is connected, Watchman pages a critical case at detection. The investigator works on the case at the same time, and its checked findings update the case. The report says that approval is unknown.
+Most installations start without receipts. When no scheduler is connected, the detector pages a critical case at detection. The investigator works on the case at the same time, and its checked findings update the case. The report says that approval is unknown.
 
 ## Who can supply receipts
 
@@ -20,17 +20,17 @@ The [intake contract](design.md#intake-contract) describes the first two records
 
 ## The scheduler reports its coverage
 
-A single job can list its own requests. It cannot speak for other jobs. So each receipt also states `coverage_through`: the time through which the scheduler has reported every approval. Watchman treats a request without a receipt as unexplained only for the part of the window that the scheduler covers. Partial coverage never counts as an explanation.
+A single job can list its own requests. It cannot speak for other jobs. So each receipt also states `coverage_through`: the time through which the scheduler has reported every approval. The detector treats a request without a receipt as unexplained only for the part of the window that the scheduler covers. Partial coverage never counts as an explanation.
 
-## How Watchman checks a surge with receipts
+## How the detector checks a surge with receipts
 
-Watchman holds the first page of a critical case until the triage deadline, two minutes by default. The rule waits for late receipts. The investigator uses the wait.
+The detector holds the first page of a critical case until the triage deadline, two minutes by default. The rule waits for late receipts. The investigator uses the wait.
 
-Watchman's fixed rule checks the case's request IDs against signed receipts at detection, every 10 seconds during the hold, and once more five seconds before the deadline. A receipt counts when it arrives before that final check. If a check finds a receipt for every request, Watchman drops the page and resolves the case. Otherwise the page goes out at the deadline. The investigator's answer never changes whether or when the page goes out.
+The detector's fixed rule checks the case's request IDs against signed receipts at detection, every 10 seconds during the hold, and once more five seconds before the deadline. A receipt counts when it arrives before that final check. If a check finds a receipt for every request, the detector drops the page and resolves the case. Otherwise the page goes out at the deadline. The investigator's answer never changes whether or when the page goes out.
 
 ```mermaid
 sequenceDiagram
-    participant W as Watchman
+    participant W as Detector
     participant N as Notifier
     participant I as Investigator
     participant E as Evidence service
@@ -55,7 +55,7 @@ sequenceDiagram
     end
 ```
 
-Watchman cuts the investigation before the rule's final check. If the model fails, a rule-based report takes over, and the page still waits for the rule. When the check at detection already finds a receipt for every request, Watchman drops the page at once and no investigation runs.
+The detector cuts the investigation before the rule's final check. If the model fails, a rule-based report takes over, and the page still waits for the rule. When the check at detection already finds a receipt for every request, the detector drops the page at once and no investigation runs.
 
 ## An example: the same surge twice
 
@@ -72,8 +72,8 @@ Both runs paged before the investigation began. Under the current rule, the appr
 
 A verified signature tells you what the configured signing authority attested to. If that authority or its approval process is compromised, a valid receipt cannot establish benign intent. A grant to run a job also cannot establish that the job should have read a particular record.
 
-Watchman keeps some cases from a drop, even with receipts. A case about one unexpected read always pages: a receipt can show which job made the read, never why that job needed it. Missing IDs, duplicate IDs, conflicting evidence or a case that changed after the check also keep the page.
+The detector keeps some cases from a drop, even with receipts. A case about one unexpected read always pages: a receipt can show which job made the read, never why that job needed it. Missing IDs, duplicate IDs, conflicting evidence or a case that changed after the check also keep the page.
 
 ## Set it up
 
-With the demo, setup configures a scheduler key, so the demo's sync job signs a receipt each minute. `nightwatch setup -job-receipts=false` deploys without a scheduler, and an installation without the demo leaves it out by default. For your own scheduler, see [what setup asks](deploy.md#what-setup-asks) and the [receipt contract](../internal/receipt/doc.go). Keep the signing key out of the workers whose requests it attests. A process that signs its own receipts gives Watchman no independent approval.
+With the demo, setup configures a scheduler key, so the demo's sync job signs a receipt each minute. `nightwatch setup -job-receipts=false` deploys without a scheduler, and an installation without the demo leaves it out by default. For your own scheduler, see [what setup asks](deploy.md#what-setup-asks) and the [receipt contract](../internal/receipt/doc.go). Keep the signing key out of the workers whose requests it attests. A process that signs its own receipts gives the detector no independent approval.

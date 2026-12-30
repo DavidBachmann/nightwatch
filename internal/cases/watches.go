@@ -1084,7 +1084,7 @@ func (s *Store) acceptedTestPage(ctx context.Context, tx *sql.Tx, w Watch) (Deli
 	case d.Status != DeliveryAccepted:
 		return Delivery{}, fmt.Errorf("%w: test page %d is %s", ErrNoTestPage, d.ID, d.Status)
 	case d.Route == "" || d.RecipientVersion == "":
-		return Delivery{}, fmt.Errorf("%w: the receipt of test page %d names no recipient version, so Watchman cannot tell "+
+		return Delivery{}, fmt.Errorf("%w: the receipt of test page %d names no recipient version, so the detector cannot tell "+
 			"which recipients it reached; send a new test page, and update the notifier if this repeats", ErrNoTestPage, d.ID)
 	}
 	return d, nil

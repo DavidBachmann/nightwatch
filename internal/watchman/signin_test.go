@@ -231,7 +231,7 @@ func TestSignInFailuresOpenOneCase(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"Watchman counted the sign-ins on POST /auth/login in SQL. No checked case stands behind these counts.",
+		"The detector counted the sign-ins on POST /auth/login in SQL. No checked case stands behind these counts.",
 		"2,844 of 2,847 sign-in attempts failed in the window, at or above the threshold of 500. 3 sign-ins succeeded.",
 		"  window   2,847 attempts, 2,844 failed, 3 successful\n",
 		"7 prior windows are ordinary, and their median is 1 failed sign-in. The threshold is 10 times the median and at " +
@@ -280,7 +280,7 @@ func TestSignInFailuresOpenOneCase(t *testing.T) {
 
 	live, body := s.liveJSON()
 	// JSON fields keep their numbers. Only the texts for a person carry commas.
-	for _, want := range []string{`"observed":2844`, `"requests":2847`, `"failed":2844`, `Watchman found 2,844 failed sign-ins`} {
+	for _, want := range []string{`"observed":2844`, `"requests":2847`, `"failed":2844`, `The detector found 2,844 failed sign-ins`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("live JSON lacks %s", want)
 		}
@@ -306,7 +306,7 @@ func TestSignInFailuresOpenOneCase(t *testing.T) {
 	}
 	if inv := lc.Investigation; inv == nil || inv.Head.Text != "failed sign-ins in one minute" || inv.Head.Observed != 2844 ||
 		inv.Hold.State != "not_held" || inv.Hold.Until != nil || inv.Rule != nil ||
-		inv.Watchman != "Watchman found 2,844 failed sign-ins in one minute." {
+		inv.Watchman != "The detector found 2,844 failed sign-ins in one minute." {
 		t.Errorf("live investigation = %+v", inv)
 	}
 }

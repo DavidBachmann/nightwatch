@@ -202,14 +202,21 @@ func captureSignInRun(t *testing.T, resolve bool) (dir string, planted, private 
 // shows, by their names in pages.
 var SessionContainmentStates = []string{ContainmentProposed, ContainmentApproved, ContainmentDone, EffectVerified}
 
+// OperatorPaths are the pages and JSON answers of the operator listener
+// that CaptureSessionContainmentForReplay saves in each state.
+var OperatorPaths = []string{"/", "/live", "/live.json", "/cases", "/cases/NW-42", "/cases/NW-42/live.json", "/coverage", "/protection",
+	"/protection.json"}
+
 // CaptureSessionContainmentForReplay captures a real sign-in case whose
 // containment passes through every state: Watchman proposes to end the
 // export session, an operator approves it, the application accepts it,
 // and Watchman's own count verifies the effect. pages holds the visible
 // text of the operator's case page in each state of
-// SessionContainmentStates. The first page goes out only after the
-// effect, so the capture follows the containment to its end.
-func CaptureSessionContainmentForReplay(t *testing.T) (dir string, pages map[string]string) {
+// SessionContainmentStates. answers holds the body of each path of
+// OperatorPaths in each state, under the state, a space and the path.
+// The first page goes out only after the effect, so the capture follows
+// the containment to its end.
+func CaptureSessionContainmentForReplay(t *testing.T) (dir string, pages, answers map[string]string) {
 	t.Helper()
 	s := newSignInHarness(t)
 	s.w.containment = sessionContainment(demoApp)
@@ -245,11 +252,18 @@ func CaptureSessionContainmentForReplay(t *testing.T) (dir string, pages map[str
 	s.w.runContainment(ctx)
 
 	_, cookie := s.signIn("")
-	pages = map[string]string{}
+	pages, answers = map[string]string{}, map[string]string{}
 	show := func(state string) {
 		r.step()
 		_, page := s.sessionPage("/cases/NW-42", cookie)
 		pages[state] = visibleText(page)
+		for _, p := range OperatorPaths {
+			status, body := s.sessionPage(p, cookie)
+			if status != http.StatusOK {
+				t.Fatalf("%s while the containment is %s = %d %s", p, state, status, body)
+			}
+			answers[state+" "+p] = body
+		}
 	}
 	show(ContainmentProposed)
 	session := signInSessionRef(signInExport)
@@ -279,5 +293,5 @@ func CaptureSessionContainmentForReplay(t *testing.T) (dir string, pages map[str
 	}
 	r.wait(t)
 	r.requireCaptureClean(t, dir)
-	return dir, pages
+	return dir, pages, answers
 }

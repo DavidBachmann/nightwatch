@@ -53,7 +53,7 @@ const (
 
 // noJobHistory is the reason of the approved-work protection without a
 // scheduler. The evidence service answers job_source_not_connected then.
-const noJobHistory = "No job history is connected. Connect a scheduler that signs receipts to let Watchman drop a page for " +
+const noJobHistory = "No job history is connected. Connect a scheduler that signs receipts to let the detector drop a page for " +
 	"approved work."
 
 // ProtectionResponse answers GET /protection.json: each question that
@@ -333,7 +333,7 @@ func baselineAssessment(pf protectionFeed) assessment {
 	case fc.State == string(feed.StateMissingFields):
 		return assessment{EvidenceDegraded, fmt.Sprintf("Feed %s gets lines that lack mapped fields.", fc.Name)}
 	case b.State == BaselineImpaired:
-		return assessment{EvidenceDegraded, fmt.Sprintf("Feed %s: Watchman could not fully check the last window (%s).", fc.Name,
+		return assessment{EvidenceDegraded, fmt.Sprintf("Feed %s: the detector could not fully check the last window (%s).", fc.Name,
 			codeText(b.Reason))}
 	case b.State == BaselineComparing:
 		return assessment{EvidenceSufficient, fmt.Sprintf("Feed %s compares each window with %d ordinary earlier windows.", fc.Name,
@@ -511,10 +511,10 @@ func newOperationProtection(f protectionFacts) Protection {
 	for _, pf := range f.feeds {
 		p.Inputs = append(p.Inputs, baselineInput(pf))
 		routes := ProtectionInput{Name: "New routes of feed " + pf.coverage.Name, State: inputOK,
-			Text: "Watchman stores requests on routes outside the approved list, marked as unapproved."}
+			Text: "The detector stores requests on routes outside the approved list, marked as unapproved."}
 		if !pf.newRoutes {
 			routes.State = inputMissing
-			routes.Text = fmt.Sprintf("Watchman drops requests on routes outside the approved list (%s so far), so only an approved "+
+			routes.Text = fmt.Sprintf("The detector drops requests on routes outside the approved list (%s so far), so only an approved "+
 				"route can count as new.", cases.Thousands(pf.coverage.Counts.Excluded))
 			p.ImprovesWith = append(p.ImprovesWith, "Turn on detect_new_routes for feed "+pf.coverage.Name+
 				", so a request on an unknown route counts.")
@@ -527,7 +527,7 @@ func newOperationProtection(f protectionFacts) Protection {
 	return detector(p)
 }
 
-const triageNote = "A triage runs first. Watchman pages unless a checked triage finds approved work."
+const triageNote = "A triage runs first. The detector pages unless a checked triage finds approved work."
 
 func newCallerProtection(f protectionFacts) Protection {
 	p := Protection{ID: "new_caller", Name: "New caller", Intent: IntentPage, CanPage: true, Route: f.route,
@@ -552,7 +552,7 @@ func newCallerProtection(f protectionFacts) Protection {
 		p.Inputs = append(p.Inputs, in, baselineInput(pf))
 	}
 	if a.state != EvidenceUnavailable {
-		p.StillWorks = "When an earlier request names no caller, Watchman opens a weaker caller-change case. " + triageNote
+		p.StillWorks = "When an earlier request names no caller, the detector opens a weaker caller-change case. " + triageNote
 	}
 	p.ImprovesWith = append(p.ImprovesWith, feedImprovements(f)...)
 	p.LastEvaluated = feedEvaluated(f)
@@ -653,15 +653,15 @@ func workerAccessProtection(f protectionFacts) Protection {
 	p.Inputs = []ProtectionInput{request, gateway, scheduler}
 	switch {
 	case request.State == inputMissing:
-		p.Evidence, p.Reason = EvidenceUnavailable, "Watchman cannot name the one request of a case."
+		p.Evidence, p.Reason = EvidenceUnavailable, "The detector cannot name the one request of a case."
 	case gateway.State == inputMissing:
 		p.Evidence, p.Reason = EvidenceUnavailable, "No gateway is connected, so no read can link to a job."
 	case scheduler.State == inputMissing:
 		p.Evidence, p.Reason = EvidenceUnavailable, "No job history is connected, so no read can link to a job."
 	case gateway.State == inputUnknown:
-		p.Evidence, p.Reason = EvidenceUnknown, "Watchman does not know whether a gateway is connected. "+gateway.Text
+		p.Evidence, p.Reason = EvidenceUnknown, "The detector does not know whether a gateway is connected. "+gateway.Text
 	case scheduler.State == inputUnknown:
-		p.Evidence, p.Reason = EvidenceUnknown, "Watchman does not know whether a scheduler is connected. "+scheduler.Text
+		p.Evidence, p.Reason = EvidenceUnknown, "The detector does not know whether a scheduler is connected. "+scheduler.Text
 	case request.State == inputUnknown:
 		p.Evidence, p.Reason = EvidenceUnknown, request.Text
 	default:
@@ -749,9 +749,9 @@ func secondPatternProtection(f protectionFacts) Protection {
 	case s.call.Status != statusOK:
 		rows.Text = fmt.Sprintf("The last check, on %s, %s.", s.call.CaseID(), toolStatusText(s.call.Status))
 	case s.down:
-		rows.Text = "The evidence service did not answer, so Watchman could not read the last check, on " + s.call.CaseID() + "."
+		rows.Text = "The evidence service did not answer, so the detector could not read the last check, on " + s.call.CaseID() + "."
 	case !s.read:
-		rows.Text = "Watchman could not find the result of the last check, on " + s.call.CaseID() + "."
+		rows.Text = "The detector could not find the result of the last check, on " + s.call.CaseID() + "."
 	case s.responses == 0:
 		rows.Text = "The last check, on " + s.call.CaseID() + ", found no responses."
 	case s.withoutRows == s.responses:
@@ -765,7 +765,7 @@ func secondPatternProtection(f protectionFacts) Protection {
 			s.call.CaseID())
 	}
 	p.Inputs = []ProtectionInput{rows,
-		{Name: "Response receipts", State: inputUnknown, Text: "Watchman keeps no copy. The check reads them in the evidence service."}}
+		{Name: "Response receipts", State: inputUnknown, Text: "The detector keeps no copy. The check reads them in the evidence service."}}
 	switch {
 	case rows.State == inputOK:
 		p.Evidence, p.Reason = EvidenceSufficient, rows.Text
@@ -828,7 +828,7 @@ func callerIdentityProtection(f protectionFacts) Protection {
 			in.State = inputMissing
 			in.Text = "Some requests lack caller identity."
 			if c != nil {
-				in.Text = fmt.Sprintf("%d of the last %d requests lack caller identity. Watchman sends a notice at %d.", c.Missing,
+				in.Text = fmt.Sprintf("%d of the last %d requests lack caller identity. The detector sends a notice at %d.", c.Missing,
 					c.Window, c.DegradedMissing)
 			}
 			a = assessment{EvidenceDegraded, e.WatchID + ": " + lowerFirst(in.Text)}
@@ -841,7 +841,7 @@ func callerIdentityProtection(f protectionFacts) Protection {
 	}
 	if len(as) == 0 {
 		p.Evidence, p.Reason = EvidenceUnavailable, "No watch is in observe-only or enabled mode, so there is nothing to check."
-		p.ImprovesWith = []string{"Add a watch with nightwatch watch, so Watchman checks that its requests name their caller."}
+		p.ImprovesWith = []string{"Add a watch with nightwatch watch, so the detector checks that its requests name their caller."}
 		return p
 	}
 	a := worst(as...)
@@ -856,9 +856,9 @@ func callerIdentityProtection(f protectionFacts) Protection {
 
 func feedCoverageProtection(f protectionFacts) Protection {
 	p := Protection{ID: "feed_coverage", Name: "Feed coverage", Intent: IntentObserve,
-		Question: "Does Watchman see every request of the paired app?"}
+		Question: "Does the detector see every request of the paired app?"}
 	if len(f.feeds) == 0 {
-		p.Evidence, p.Reason = EvidenceUnavailable, noFeed+" Watchman sees no request of the app."
+		p.Evidence, p.Reason = EvidenceUnavailable, noFeed+" The detector sees no request of the app."
 		p.Inputs = []ProtectionInput{{Name: "Paired feed", State: inputMissing, Text: noFeed}}
 		p.ImprovesWith = []string{pairFeed}
 		return p
@@ -870,7 +870,7 @@ func feedCoverageProtection(f protectionFacts) Protection {
 	for _, pf := range f.feeds {
 		fc := pf.coverage
 		in := ProtectionInput{Name: "Feed " + fc.Name, State: inputOK, Text: fc.StateLabel + ". " + gapText(fc.Gaps)}
-		a := assessment{EvidenceSufficient, fmt.Sprintf("Feed %s receives requests, and Watchman verified one by read-back.", fc.Name)}
+		a := assessment{EvidenceSufficient, fmt.Sprintf("Feed %s receives requests, and the detector verified one by read-back.", fc.Name)}
 		switch feed.State(fc.State) {
 		case feed.StateImpaired, feed.StateMissingFields:
 			in.State = inputMissing
@@ -890,7 +890,7 @@ func feedCoverageProtection(f protectionFacts) Protection {
 	a := worst(as...)
 	p.Evidence, p.Reason = a.state, a.reason
 	if a.state == EvidenceDegraded {
-		p.StillWorks = "Watchman still checks the requests that it receives. During a gap, an empty case list proves nothing."
+		p.StillWorks = "The detector still checks the requests that it receives. During a gap, an empty case list proves nothing."
 	}
 	p.LastEvaluated = latest(checks...)
 	return p
@@ -905,10 +905,10 @@ func approvedJobsProtection(f protectionFacts) Protection {
 	switch {
 	case c == nil:
 		p.Evidence = EvidenceUnknown
-		p.Reason = "No case has asked the evidence service yet, so Watchman does not know whether a scheduler is connected."
+		p.Reason = "No case has asked the evidence service yet, so the detector does not know whether a scheduler is connected."
 	case c.Status == cases.CheckNotConnected:
 		p.Evidence, p.Reason = EvidenceUnavailable, noJobHistory
-		p.StillWorks = "Watchman pages a critical surge at detection and says that approval is unknown."
+		p.StillWorks = "The detector pages a critical surge at detection and says that approval is unknown."
 		p.ImprovesWith = []string{"Connect a scheduler that signs receipts."}
 	case c.Coverage == string(report.CoverageComplete):
 		p.Evidence, p.Reason = EvidenceSufficient, fmt.Sprintf("The last check, on %s, found complete scheduler coverage.", c.CaseID)
@@ -945,9 +945,9 @@ func revokeKeyProtection(f protectionFacts) Protection {
 			withoutFeed = append(withoutFeed, a.Name)
 		}
 	}
-	p.Inputs = []ProtectionInput{{Name: "Responder Sprite", State: "ok", Text: "Watchman can wake the responder."}}
+	p.Inputs = []ProtectionInput{{Name: "Responder Sprite", State: "ok", Text: "The detector can wake the responder."}}
 	if !f.responder {
-		p.Inputs[0] = ProtectionInput{Name: "Responder Sprite", State: "missing", Text: "Watchman has no responder to wake."}
+		p.Inputs[0] = ProtectionInput{Name: "Responder Sprite", State: "missing", Text: "The detector has no responder to wake."}
 	}
 	switch {
 	case !f.responder:
@@ -956,12 +956,12 @@ func revokeKeyProtection(f protectionFacts) Protection {
 		p.ImprovesWith = []string{"Rerun nightwatch setup -containment to create the responder Sprite."}
 	case len(withoutFeed) > 0:
 		p.Evidence = EvidenceDegraded
-		p.Reason = fmt.Sprintf("No paired feed for %s, so Watchman cannot check that a revoked key is refused there.", strings.Join(withoutFeed, ", "))
+		p.Reason = fmt.Sprintf("No paired feed for %s, so the detector cannot check that a revoked key is refused there.", strings.Join(withoutFeed, ", "))
 		p.StillWorks = "A person can still approve the revoke, and the case shows the application's answer."
-		p.ImprovesWith = []string{"Pair the application's log stream, so Watchman can check the effect."}
+		p.ImprovesWith = []string{"Pair the application's log stream, so the detector can check the effect."}
 	default:
 		p.Evidence = EvidenceSufficient
-		p.Reason = fmt.Sprintf("A person can approve the revoke in the case. Watchman checks the effect in the paired feed of %s.", strings.Join(withFeed, ", "))
+		p.Reason = fmt.Sprintf("A person can approve the revoke in the case. The detector checks the effect in the paired feed of %s.", strings.Join(withFeed, ", "))
 	}
 	return p
 }
@@ -1014,7 +1014,7 @@ func watchProtection(wa protectionWatch) Protection {
 	}
 	e := wa.evidence
 	if e == nil {
-		p.Evidence, p.Reason = EvidenceUnknown, "The watch is paused, so Watchman neither evaluates it nor checks its evidence."
+		p.Evidence, p.Reason = EvidenceUnknown, "The watch is paused, so the detector neither evaluates it nor checks its evidence."
 		return p
 	}
 	in := ProtectionInput{Name: "Caller identity", State: inputOK, Text: "Not needed: the watch matches any caller."}

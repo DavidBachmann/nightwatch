@@ -28,7 +28,7 @@ import (
 const (
 	sourceModel    = "model"
 	sourceRule     = "rule-based"
-	sourceWatchman = "rule-based by Watchman"
+	sourceWatchman = "rule-based by the detector"
 )
 
 // The credits of a variant.
@@ -631,7 +631,7 @@ func rejectedText(r SignInRun) string {
 		parts = append(parts, fmt.Sprintf("%d drafts (%s)", n, strings.Join(r.RejectedDrafts, "; ")))
 	}
 	if len(r.WatchmanProblems) > 0 {
-		parts = append(parts, "Watchman: "+strings.Join(r.WatchmanProblems, ", "))
+		parts = append(parts, "Detector: "+strings.Join(r.WatchmanProblems, ", "))
 	}
 	if len(parts) == 0 {
 		return "-"
@@ -645,6 +645,6 @@ func writeSignInRunLine(w io.Writer, r SignInRun) {
 		fmt.Fprintf(w, "%s %s run %d: error: %s\n", r.Variant, r.Investigator, r.Run, r.Error)
 		return
 	}
-	fmt.Fprintf(w, "%s %s run %d: %s; %s by %s, %s by Watchman; %.2f s\n", r.Variant, r.Investigator, r.Run, callsText(r),
+	fmt.Fprintf(w, "%s %s run %d: %s; %s by %s, %s by the detector; %.2f s\n", r.Variant, r.Investigator, r.Run, callsText(r),
 		answerText(r), sourceText(r), r.Verification, r.AnswerSeconds)
 }

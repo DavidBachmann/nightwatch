@@ -36,7 +36,7 @@ func runCoverage(args []string, stdout, stderr io.Writer) error {
 	}
 	writeEvidenceWarnings(stdout, resp.WatchEvidence)
 	if len(resp.Feeds) == 0 {
-		fmt.Fprintln(stdout, "No live feed is paired. Watchman sees no application logs, so an empty case list proves nothing.")
+		fmt.Fprintln(stdout, "No live feed is paired. The detector sees no application logs, so an empty case list proves nothing.")
 		return nil
 	}
 	fmt.Fprintln(stdout)
@@ -122,7 +122,7 @@ func runCoverage(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(stdout)
-	fmt.Fprintln(stdout, "An empty case list is not proof of safety. Watchman sees only what these feeds deliver, and nothing during a gap.")
+	fmt.Fprintln(stdout, "An empty case list is not proof of safety. The detector sees only what these feeds deliver, and nothing during a gap.")
 	return nil
 }
 
@@ -156,7 +156,7 @@ func writeBaselineNotes(out io.Writer, name string, b watchman.BaselineReport) {
 	case cases.BaselineVerifyFailed:
 		fmt.Fprintf(out, "Baseline of %s is impaired: the case of its last window failed its check, so it opened no case.\n", name)
 	case cases.BaselineTooManyRows:
-		fmt.Fprintf(out, "Baseline of %s is impaired: its last window held more rows than baseline.max_rows, so Watchman counted it "+
+		fmt.Fprintf(out, "Baseline of %s is impaired: its last window held more rows than baseline.max_rows, so the detector counted it "+
 			"in SQL. Its cases have no checked case, and no caller check ran.\n", name)
 	case cases.BaselineTooManyBreaks:
 		fmt.Fprintf(out, "Baseline of %s is impaired: its last window held %d more breaks than one window opens cases for.\n",
@@ -199,7 +199,7 @@ func writeBaselineNotes(out io.Writer, name string, b watchman.BaselineReport) {
 			lack = "1 completion carries"
 		}
 		fmt.Fprintf(out, "Breadth of %s was last unknown in %s for %s: %s no record refs, "+
-			"so Watchman could not compare distinct records.\n", name,
+			"so the detector could not compare distinct records.\n", name,
 			windowLabel(inquiry.Interval{From: u.WindowStart, To: u.WindowEnd}), who, lack)
 	}
 	if b.Warning != "" {

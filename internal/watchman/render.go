@@ -384,7 +384,7 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 	p("- **Impact:** %s\n", impact)
 	status := md(v.StatusLabel)
 	if v.Verification != "" {
-		status += ", report " + md(v.Verification) + " by Watchman"
+		status += ", report " + md(v.Verification) + " by the detector"
 	}
 	p("- **Status:** %s\n", status)
 	p("- **Next step:** %s", md(v.NextStep))
@@ -405,7 +405,7 @@ func RenderMarkdown(w io.Writer, v CaseView) {
 		p("- **Rule comparison:** %s %s\n", md(strings.Join(r.Texts(), " ")), ruleNote)
 	}
 	if v.Verification == "rejected" {
-		p("\nWatchman rejected the investigator's answer, because it does not match the evidence. "+
+		p("\nThe detector rejected the investigator's answer, because it does not match the evidence. "+
 			"This file shows the deterministic report, built from the evidence alone. Fields that failed: %s.\n",
 			md(strings.Join(v.Problems, ", ")))
 	}
@@ -549,7 +549,7 @@ func PageHoldText(ph PageHoldView) string {
 // Fixed texts that the case file and the terminal view share with the case
 // page template.
 const (
-	confidenceNote = "Watchman sets it from the evidence, not the model."
+	confidenceNote = "The detector sets it from the evidence, not the model."
 	mappingNote    = "The rule that opened this case watches for these techniques. " +
 		"The mapping describes what the rule looks for. It is not a finding about this case."
 )
@@ -627,7 +627,7 @@ func RenderTerminal(w io.Writer, v CaseView) {
 		block("Delivery", dw.Text)
 	}
 	if v.Verification == "rejected" {
-		block("Check", "Watchman rejected the investigator's answer and shows the deterministic report.")
+		block("Check", "The detector rejected the investigator's answer and shows the deterministic report.")
 	}
 	if v.Notice != "" {
 		block("Check", v.Notice)

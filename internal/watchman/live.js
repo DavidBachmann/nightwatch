@@ -1,6 +1,6 @@
-// The live page asks Watchman for /live.json every two seconds and puts
+// The live page asks the detector for /live.json every two seconds and puts
 // each value in place with textContent, so no value becomes markup. When
-// Watchman stops answering, the page dims its data and names the time of
+// the detector stops answering, the page dims its data and names the time of
 // the last update, so old numbers never look current. Data attributes on
 // #live carry the states of the window, the case, its page, the
 // investigator, the investigation region and each step of the case
@@ -14,7 +14,7 @@
   var svgNS = "http://www.w3.org/2000/svg";
   var stepNames = ["surge", "hold", "investigator", "evidence", "check", "page", "resolution"];
   // hold counts down to the deadline of a held page. It measures from
-  // Watchman's clock at the last update, so a skewed browser clock does
+  // the detector's clock at the last update, so a skewed browser clock does
   // not change it.
   var hold = null;
 
@@ -37,7 +37,7 @@
       text("updated", "Not current. The session ended.");
       return;
     }
-    text("updated", lastAt ? "Not current. Last update at " + clock(lastAt) + " UTC." : "Watchman did not answer. No data yet.");
+    text("updated", lastAt ? "Not current. Last update at " + clock(lastAt) + " UTC." : "The detector did not answer. No data yet.");
   }
 
   function svg(name, attrs, content) {
@@ -166,7 +166,7 @@
     hold = null;
     stepNames.forEach(function (n) {
       var s = byName[n] || { state: "pending", tone: "plain", label: stepLabels[n], text: "", short: "-" };
-      if (!c && n === "surge") s.text = "No case is open. Watchman opens one when a window passes the surge line.";
+      if (!c && n === "surge") s.text = "No case is open. The detector opens one when a window passes the surge line.";
       var li = el("step-" + n), at = el(n + "-at");
       li.setAttribute("data-state", s.state);
       li.setAttribute("data-tone", s.tone);

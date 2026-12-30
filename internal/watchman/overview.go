@@ -142,7 +142,7 @@ func (w *Watchman) overview(ctx context.Context) (overviewView, error) {
 		return v, err
 	}
 	v.Cards = []healthCard{feedCard(fc), w.baselineCard(fc), delivery, investigatorCard(answer, found)}
-	v.Status = "Watchman watches no paired feed yet."
+	v.Status = "The detector watches no paired feed yet."
 	if fc != nil {
 		v.Status = fmt.Sprintf("Watching %s. %s.", fc.FlyApp, feedStateText(*fc))
 	}
@@ -186,7 +186,7 @@ func feedCard(fc *FeedCoverage) healthCard {
 	c := healthCard{ID: "feed", Title: "Feed", Icon: "feed"}
 	if fc == nil {
 		c.Tone, c.Pill, c.Value = toneGap, "No feed", "No paired feed"
-		c.Lines = []string{"Pair a feed with nightwatch pair-feed, then restart Watchman."}
+		c.Lines = []string{"Pair a feed with nightwatch pair-feed, then restart the detector."}
 		return c
 	}
 	c.Tone, c.Pill, c.Value = toneGap, feedPills[fc.State], fc.StateLabel
@@ -325,13 +325,13 @@ func investigatorCard(a cases.LastAnswer, found bool) healthCard {
 	switch a.Verification {
 	case cases.Verified:
 		c.Tone, c.Pill, c.Value = toneHealthy, "Verified", "Last answer verified"
-		c.Lines = []string{on, "Watchman checked it against the evidence."}
+		c.Lines = []string{on, "The detector checked it against the evidence."}
 	case cases.Rejected:
 		c.Tone, c.Pill, c.Value = toneGap, "Rejected", "Last answer rejected"
-		c.Lines = []string{on, "Watchman showed the deterministic report instead."}
+		c.Lines = []string{on, "The detector showed the deterministic report instead."}
 	default:
 		c.Tone, c.Pill, c.Value = toneGap, "Unchecked", "Last answer unchecked"
-		c.Lines = []string{on, "Watchman could not check it against the evidence."}
+		c.Lines = []string{on, "The detector could not check it against the evidence."}
 	}
 	return c
 }
@@ -358,7 +358,7 @@ func (w *Watchman) followed(ctx context.Context, now time.Time) (*followedView, 
 	}
 	i := slices.IndexFunc(w.feeds, func(f config.Feed) bool { return f.Name == l.Feed })
 	if i < 0 {
-		return nil, "The live section names a feed that Watchman does not pair. " + liveSetup, nil
+		return nil, "The live section names a feed that the detector does not pair. " + liveSetup, nil
 	}
 	_, _, win, err := w.liveOpenWindow(ctx, w.feeds[i], now)
 	if err != nil {

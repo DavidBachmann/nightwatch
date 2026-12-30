@@ -40,7 +40,7 @@ func TestSignInViewsShowWatchmansUnknowns(t *testing.T) {
 	page := s.get("/cases/" + inc.CaseID())
 	for _, want := range []string{`data-unknowns="2"`, `<div id="story-watchman" class="story-watchman" data-unknowns="2" data-coverage="complete">`,
 		`<li id="story-unknown-1" data-code="session_source_mismatch">`, `<li id="story-unknown-2" data-code="sessions_fewer_than_sign_ins">`,
-		"For the same reason, Watchman did not use 3 more evidence rows.",
+		"For the same reason, the detector did not use 3 more evidence rows.",
 		"Evidence E2 holds sessions of the session source bookings-app for nw-bookings in production", html.EscapeString(watchmanWords),
 		"<strong>Gap.</strong> No usable sessions_started result for the signal window."} {
 		if !strings.Contains(page, want) {
@@ -64,7 +64,7 @@ func TestSignInViewsShowWatchmansUnknowns(t *testing.T) {
 		codes = append(codes, u.Code)
 	}
 	if !slices.Equal(codes, []string{unknownSessionSource, unknownFewerSessions}) || ho.WatchmanWords != watchmanWords ||
-		!strings.HasSuffix(ho.Watchman[0].Text, "For the same reason, Watchman did not use 3 more evidence rows.") {
+		!strings.HasSuffix(ho.Watchman[0].Text, "For the same reason, the detector did not use 3 more evidence rows.") {
 		t.Errorf("handoff unknowns = %+v", ho.Watchman)
 	}
 	if fewer := si.WatchmanUnknowns[4].Text; ho.Unknown == fewer || ho.Watchman[1].Text != fewer {

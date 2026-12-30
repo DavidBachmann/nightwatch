@@ -15,8 +15,8 @@ In one sentence: Nightwatch notices when an integration's credential starts to a
 Three beats, always in this order:
 
 1. **It notices.** It watches how credentials are used, not your code.
-2. **It wakes you only when it must.** Watchman holds a critical page for at most two minutes while it checks. It drops the page only when its own check finds a signed receipt for every request. A model outage, an unsure investigator or the deadline all page you.
-3. **It shows its evidence.** Every claim cites an evidence ID, Watchman checks the counts and citations, and the report says where the evidence ends.
+2. **It wakes you only when it must.** The detector holds a critical page for at most two minutes while it checks. It drops the page only when its own check finds a signed receipt for every request. A model outage, an unsure investigator or the deadline all page you.
+3. **It shows its evidence.** Every claim cites an evidence ID, the detector checks the counts and citations, and the report says where the evidence ends.
 
 The punchline is the pair of runs. The same spike happens twice. In the first run, nothing explains it, and Nightwatch wakes you with suspected misuse. In the second, a signed receipt from an approved backfill explains every request, and Nightwatch lets you sleep. No other picture shows judgment as clearly.
 
@@ -103,7 +103,7 @@ A small map works best: about six services, so that one anomaly stands out among
 2. **What happens.** Five short steps, in time with the map.
 3. **Two runs, two answers.** The attack run and the approved backfill, side by side.
 4. **What it never does.** No repository access, no changes, no pull requests, no keys in any Sprite.
-5. **How it runs on Fly.io.** Watchman on a Machine, two Sprites that sleep between cases, and three connectors (a model provider, email, and a one-way route to the evidence service). One small diagram.
+5. **How it runs on Fly.io.** The detector on a Machine, two Sprites that sleep between cases, and three connectors (a model provider, email, and a one-way route to the evidence service). One small diagram.
 6. **Try it.** `nightwatch simulate` needs no account. `nightwatch setup` installs it in your own organization.
 7. **What comes next.** Notify-only is the default. Opt-in response modes may come later, and a person always approves a change.
 8. **Footer.** The code, the design document, the security policy and the roadmap.

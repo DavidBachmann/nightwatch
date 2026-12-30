@@ -868,7 +868,7 @@ func overviewOf(l Live, c *caseNow, caseID string, names Names) watchman.DemoOve
 		delivery.Lines = []string{"No person got this page."}
 	case "not_sent":
 		delivery.Pill, delivery.Value = "Not sent", "No page needed"
-		delivery.Lines = []string{"Watchman's check found no reason to page for " + caseID + "."}
+		delivery.Lines = []string{"The detector's check found no reason to page for " + caseID + "."}
 	case "held", "sending":
 		delivery.Pill, delivery.Value = "Waiting", "First page waits to go out"
 		delivery.Lines = []string{"The page for " + caseID + " is held or sending."}
@@ -878,13 +878,13 @@ func overviewOf(l Live, c *caseNow, caseID string, names Names) watchman.DemoOve
 	switch verification {
 	case "verified":
 		inv.Tone, inv.Pill, inv.Value = "healthy", "Verified", "Last answer verified"
-		inv.Lines = []string{"On " + caseID + ".", "Watchman checked it against the evidence."}
+		inv.Lines = []string{"On " + caseID + ".", "The detector checked it against the evidence."}
 	case "rejected":
 		inv.Tone, inv.Pill, inv.Value = "gap", "Rejected", "Last answer rejected"
-		inv.Lines = []string{"On " + caseID + ".", "Watchman showed the deterministic report instead."}
+		inv.Lines = []string{"On " + caseID + ".", "The detector showed the deterministic report instead."}
 	case "unverified":
 		inv.Tone, inv.Pill, inv.Value = "gap", "Unchecked", "Last answer unchecked"
-		inv.Lines = []string{"On " + caseID + ".", "Watchman could not check it against the evidence."}
+		inv.Lines = []string{"On " + caseID + ".", "The detector could not check it against the evidence."}
 	}
 	o.Cards = []watchman.DemoCard{feed, base, delivery, inv}
 	for _, c := range o.Cards {

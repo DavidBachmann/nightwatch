@@ -424,7 +424,7 @@ func observations(f report.Facts) []report.Observation {
 		out = append(out, report.Observation{Text: fmt.Sprintf(format, args...), Evidence: ids(id)})
 	}
 	s := f.Signal
-	add(s.EvidenceID, "Watchman counted %s requests from %d regions in the signal window, against a baseline of %s requests from %d.",
+	add(s.EvidenceID, "The detector counted %s requests from %d regions in the signal window, against a baseline of %s requests from %d.",
 		count(s.ObservedRequests), s.RegionsObserved, count(s.ExpectedRequests), s.RegionsExpected)
 	if a := f.Activity; a != nil {
 		add(a.EvidenceID, "The evidence service counted %s requests from %d regions on the credential, against %s from %d expected.",

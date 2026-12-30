@@ -77,9 +77,9 @@ func (c *TestPageClient) do(ctx context.Context, method, path string, body []byt
 	}
 	switch {
 	case resp.StatusCode == http.StatusNotFound && method == http.MethodPost:
-		return TestPage{}, fmt.Errorf("POST %s answered HTTP 404: this Watchman has no test page route yet; deploy a newer Nightwatch", path)
+		return TestPage{}, fmt.Errorf("POST %s answered HTTP 404: this detector has no test page route yet; deploy a newer Nightwatch", path)
 	case resp.StatusCode == http.StatusUnauthorized:
-		return TestPage{}, fmt.Errorf("%s %s answered HTTP 401: Watchman refused the operator token", method, path)
+		return TestPage{}, fmt.Errorf("%s %s answered HTTP 401: the detector refused the operator token", method, path)
 	case resp.StatusCode/100 != 2:
 		return TestPage{}, &APIError{Method: method, Path: path, Status: resp.StatusCode, Code: errorCode(data)}
 	}
@@ -114,7 +114,7 @@ func (c *TestPageClient) Wait(ctx context.Context, id int64, deadline time.Durat
 		case "accepted":
 			return tp, nil
 		case "failed":
-			return tp, fmt.Errorf("the test page failed after %d attempts; read the reason in the Watchman logs", tp.Attempts)
+			return tp, fmt.Errorf("the test page failed after %d attempts; read the reason in the detector logs", tp.Attempts)
 		}
 		if err := sleep(ctx, testPagePoll); err != nil {
 			if errors.Is(err, context.DeadlineExceeded) {
@@ -170,7 +170,7 @@ func (r *run) testEmail(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("setup: test email: %w", err)
 	}
-	r.say("Watchman queued test page %d; waiting for the delivery receipt", tp.DeliveryID)
+	r.say("The detector queued test page %d; waiting for the delivery receipt", tp.DeliveryID)
 	if tp, err = c.Wait(ctx, tp.DeliveryID, testPageDeadline); err != nil {
 		return fmt.Errorf("setup: test email: %w", err)
 	}

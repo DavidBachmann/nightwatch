@@ -227,7 +227,7 @@ func TestSessionContainmentEndToEnd(t *testing.T) {
 	c = s.caseJSON("/v1/incidents/" + id).Containment
 	if c.State != ContainmentDone || !strings.Contains(c.StatusText, "The application accepted the instruction to end the session at") ||
 		strings.Contains(c.StatusText, "revoke") || c.Effect.State != EffectPending || c.Effect.Since == nil ||
-		!strings.HasPrefix(c.Effect.Text, "Watchman counts the requests with this session from") {
+		!strings.HasPrefix(c.Effect.Text, "The detector counts the requests with this session from") {
 		t.Fatalf("done card = %+v", c)
 	}
 	since := *c.Effect.Since
@@ -369,7 +369,7 @@ func TestSessionContainmentRefusesARevokeResult(t *testing.T) {
 	s.w.runContainment(ctx)
 	c := s.caseJSON("/v1/incidents/" + id).Containment
 	if c == nil || c.State != ContainmentFailed || c.Result != cases.ContainmentNoAnswer || c.ErrorCode != "wrong_kind" ||
-		c.StatusText != "Approved by sara at "+clockSecond(*c.ApprovedAt)+" UTC. Outcome unknown: the responder gave Watchman no usable "+
+		c.StatusText != "Approved by sara at "+clockSecond(*c.ApprovedAt)+" UTC. Outcome unknown: the responder gave the detector no usable "+
 			"answer (wrong_kind). Check the session before you approve again." {
 		t.Errorf("card = %+v", c)
 	}

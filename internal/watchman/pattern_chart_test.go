@@ -148,7 +148,7 @@ func TestCaseHeaderWithoutJobHistory(t *testing.T) {
 	}
 	if strings.Join(ids, " ") != "count-requests=512 count-usual=12 count-approval=unknown" ||
 		strings.Join(labels, ", ") != "successful reads in one minute, usual for one minute, approval" ||
-		p.Lead.Source != "Watchman's own count of the case window. "+report.ApprovalUnknown || p.Lead.Note != "" {
+		p.Lead.Source != "The detector's own count of the case window. "+report.ApprovalUnknown || p.Lead.Note != "" {
 		t.Errorf("lead = %+v", p.Lead)
 	}
 	if !p.JobSourceMissing {

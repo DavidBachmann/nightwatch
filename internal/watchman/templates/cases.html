@@ -3,11 +3,11 @@
 <div class="page-head-main">
 <p class="type-label">{{icon "cases"}}<span>Monitor</span></p>
 <div class="title-row"><h1>Cases</h1></div>
-<p class="page-sub">Every case that Watchman opened, newest first.</p>
+<p class="page-sub">Every case that the detector opened, newest first.</p>
 </div>
 </header>
 {{with .Data}}<div class="table-scroll">{{template "case-table" .}}</div>
-{{else}}<div id="no-cases" class="empty-state"><p class="empty-title">No cases yet</p><p class="empty">Watchman opens a case when a rule, a watch or the baseline finds activity to check.{{if .Shell.Publishes "coverage"}} The <a href="/coverage">coverage page</a> shows what Watchman can see.{{end}}</p></div>
+{{else}}<div id="no-cases" class="empty-state"><p class="empty-title">No cases yet</p><p class="empty">The detector opens a case when a rule, a watch or the baseline finds activity to check.{{if .Shell.Publishes "coverage"}} The <a href="/coverage">coverage page</a> shows what the detector can see.{{end}}</p></div>
 {{end}}{{template "bottom" .}}{{end}}
 
 {{define "case-table"}}<table id="cases" class="list cases">

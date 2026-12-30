@@ -141,7 +141,7 @@ func evidenceText(w cases.Watch, c EvidenceCheckReport) string {
 	op := w.Rule.Operation
 	switch {
 	case c.State == string(cases.EvidenceUnknown):
-		return fmt.Sprintf("No successful request to %s has arrived yet, so Watchman cannot tell whether the logs name the caller.", op)
+		return fmt.Sprintf("No successful request to %s has arrived yet, so the detector cannot tell whether the logs name the caller.", op)
 	case !c.NeedsIdentity:
 		return windowText(op, c) + " The watch matches any caller, so it needs no caller identity."
 	case c.State == string(cases.EvidenceDegraded):
@@ -165,7 +165,7 @@ func evidenceText(w cases.Watch, c EvidenceCheckReport) string {
 				made, started, closes)
 		}
 		return fmt.Sprintf("%s%s This watch cannot tell whether the watched credential %s. "+
-			"Check the application's authentication logging now. Watchman sends a notice at %d of the last %d.%s",
+			"Check the application's authentication logging now. The detector sends a notice at %d of the last %d.%s",
 			windowText(op, c), started, made, c.DegradedMissing, c.WindowSize, closes)
 	}
 	text := fmt.Sprintf("%s A gap shows at the first request without caller identity. The watch is degraded at %d of the last %d.",

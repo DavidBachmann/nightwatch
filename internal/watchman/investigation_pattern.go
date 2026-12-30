@@ -12,7 +12,7 @@ import (
 
 // patternChecked is the handoff's check line when Watchman's check passed
 // a model report that rests on a compare_response_shape result.
-const patternChecked = "Watchman verified the request counts and the findings."
+const patternChecked = "The detector verified the request counts and the findings."
 
 // InvestigationPattern is the response pattern of the case window beside
 // the window of the same length before it, as /live.json and the case page

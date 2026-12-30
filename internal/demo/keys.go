@@ -106,7 +106,7 @@ func GenerateKeys(w io.Writer, app string) error {
 	}
 	if app == "" || app == "nightwatch-watchman" {
 		b.WriteString("\n# Config values, not secrets.\n")
-		fmt.Fprintf(&b, "# Watchman, notifier and investigator: wake_signing.key_id = %s\n", wakeKeyID)
+		fmt.Fprintf(&b, "# The detector, notifier and investigator: wake_signing.key_id = %s\n", wakeKeyID)
 		fmt.Fprintf(&b, "# Notifier and investigator: wake_signing.public_key = %s\n", std(wakePub))
 	}
 	_, err = io.WriteString(w, b.String())

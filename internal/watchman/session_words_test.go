@@ -65,7 +65,7 @@ func readerTexts(t *testing.T, path string, b []byte) []string {
 // run. No text says invalidate; only the enum value invalidate_session
 // stays in the data, where no reader sees it.
 func TestSessionContainmentSaysEnd(t *testing.T) {
-	dir, pages := watchman.CaptureSessionContainmentForReplay(t)
+	dir, pages, _ := watchman.CaptureSessionContainmentForReplay(t)
 	shows := map[string]string{
 		watchman.ContainmentProposed: "End this session",
 		watchman.ContainmentApproved: "sara approved ending the session at",
@@ -94,7 +94,7 @@ func TestSessionContainmentSaysEnd(t *testing.T) {
 	act := html.UnescapeString(string(rs.files["/"]))
 	for _, want := range []string{"An operator approved ending Session 16.",
 		"The application accepted the instruction to end Session 16. Acceptance does not prove the effect.",
-		"Watchman saw 4 requests with Session 16 refused after the application ended it, and none succeeded."} {
+		"The detector saw 4 requests with Session 16 refused after the application ended it, and none succeeded."} {
 		if !strings.Contains(act, want) {
 			t.Errorf("Activity lacks %q", want)
 		}

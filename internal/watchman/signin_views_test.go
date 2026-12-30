@@ -192,17 +192,17 @@ func TestSignInCasePageStates(t *testing.T) {
 				`id="session-mark-13" class="ss-mark" data-position="13" data-followed="false" data-new="false"`,
 				`data-session="` + exportSession + `" data-flagged="yes"`, `<p id="ss-listed" class="ss-listed">` + listedLine + `</p>`,
 				`id="follow-E5" class="ss-branch" data-position="16"`},
-			[]string{"Written by the investigator (Claude Opus 5.5). Watchman checked it against the evidence.",
+			[]string{"Written by the investigator (Claude Opus 5.5). The detector checked it against the evidence.",
 				"16 sessions started in the case window.", "3 sessions followed", chosenLine, listedLine, "GET /v1/customers/export",
-				"First observed for this account", "847 distinct records", "Watchman checked", "GET /v1/account, as before",
+				"First observed for this account", "847 distinct records", "The detector checked", "GET /v1/account, as before",
 				"Possible account takeover", "Review ending session " + exportSession + ", and contact the owner of account " +
 					"acct-0016. Nightwatch cannot tell who started the session.",
 				"Chosen by the investigator (Claude Opus 5.5) on Fly Sprite", sessionsVia}},
 		{signInRejected,
 			[]string{`data-report="deterministic"`, `data-containment="none"`},
-			[]string{"Rule-based report: Watchman rejected the model's answer. This report comes from the evidence alone.",
+			[]string{"Rule-based report: the detector rejected the model's answer. This report comes from the evidence alone.",
 				"From the evidence alone", "Review session " + exportSession + " by hand, and contact the owner of account acct-0016. " +
-					"Watchman offers no way to end the session, because it did not verify the investigator's report."}},
+					"The detector offers no way to end the session, because it did not verify the investigator's report."}},
 		{signInInvalidated,
 			[]string{`data-containment="done"`, `id="containment-step-approved" class="cstep" data-step="approved" data-state="done"`,
 				`id="containment-step-accepted" class="cstep" data-step="accepted" data-state="done"`,
@@ -332,7 +332,7 @@ func TestSignInLiveStates(t *testing.T) {
 			if slices.ContainsFunc(inv.Notes, func(n InvestigationNote) bool { return n.Text == report.SignInLimit }) {
 				t.Error("the notes repeat the fixed statement that the handoff holds")
 			}
-			checked := "checked: Watchman checked"
+			checked := "checked: The detector checked"
 			if state == signInRejected {
 				checked = "evidence: From the evidence alone"
 			}
@@ -456,7 +456,7 @@ func TestSignInListAndThread(t *testing.T) {
 	}{
 		{signInPending, []string{decision}},
 		{signInVerified, []string{decision, "NW-42/finding follow_up The investigation finished. " + exportFinding + recommend}},
-		{signInRejected, []string{decision, "NW-42/finding follow_up The investigation finished. Watchman rejected the investigator's " +
+		{signInRejected, []string{decision, "NW-42/finding follow_up The investigation finished. The detector rejected the investigator's " +
 			"report, so this comes from the evidence alone. " + exportFinding + recommend}},
 	} {
 		t.Run(tc.state, func(t *testing.T) {

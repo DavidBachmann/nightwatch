@@ -339,7 +339,7 @@ func (r *run) answer(ctx context.Context) error {
 	}
 	if o.Containment == nil && r.demo && r.p.Interactive() {
 		r.say("\nAssisted containment lets a person approve, from a case, the revoke of the demo key that the case names.")
-		r.say("A third Sprite, the responder, carries it out, and Watchman checks the effect. No model takes part.")
+		r.say("A third Sprite, the responder, carries it out, and the detector checks the effect. No model takes part.")
 		var err error
 		if r.containment, err = r.p.Confirm(ctx, "Turn on assisted containment for the demo app?", r.containment); err != nil {
 			return err
@@ -715,11 +715,11 @@ func (r *run) nextSteps() {
 	case r.demo:
 		// The approved backfill needs a signed receipt, so it needs job
 		// receipts.
-		r.say("  Run the demo attack. No job history is connected, so Watchman pages at detection:")
+		r.say("  Run the demo attack. No job history is connected, so the detector pages at detection:")
 		r.say("    NIGHTWATCH_APP_PREFIX=%s scripts/demo-attack.sh", r.n.prefix)
 	}
 	if _, ok := feedOf(r.rendered["watchman"], r.n.app("demo")); r.demo && !ok {
-		r.say("  Watchman sees the demo's sign-ins only through a paired log feed of %s. Pair the feed as", r.n.app("demo"))
+		r.say("  The detector sees the demo's sign-ins only through a paired log feed of %s. Pair the feed as", r.n.app("demo"))
 		r.say("  \"Pair a live feed\" in docs/deploy.md explains, with these routes:")
 		r.say("    -routes %s", strings.Join(slices.Concat([]string{"/v1/records", "/v1/bookings"}, demoSignInRoutes), ","))
 		r.say("  Then run setup again. It gives the feed its sign_in section and binds the demo's session records")

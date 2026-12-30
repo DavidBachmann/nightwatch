@@ -1,13 +1,13 @@
 NW-42   Activity attributed to an approved job           RESOLVED
         critical integration_read_surge on analytics-sync (cred-17), analytics/demo
 
-03:42   Watchman             Opened the case: critical integration_read_surge.
-        Watchman             Queued the investigate job.
-        Watchman             Page 1 held for triage until
+03:42   Detector             Opened the case: critical integration_read_surge.
+        Detector             Queued the investigate job.
+        Detector             Page 1 held for triage until
                              2026-12-27T03:44:10.000Z.
-03:43   Watchman             Woke the investigator: attempt 1 of the investigate
+03:43   Detector             Woke the investigator: attempt 1 of the investigate
                              job.
-        Watchman             Checked the scheduler itself: at detection, E2: of
+        Detector             Checked the scheduler itself: at detection, E2: of
                              859 case requests, 859 have a response receipt and
                              12 a signed job receipt, coverage complete; a fixed
                              rule would page.
@@ -28,23 +28,23 @@ NW-42   Activity attributed to an approved job           RESOLVED
                              records in 84291 rows.
         Provider notice      E8 A curated provider advisory for this integration
                              overlaps the window.
-        Investigator         Job attempt 1 answered reported; Watchman's check:
-                             verified.
-        Watchman             Case state: reported, assessment
+        Investigator         Job attempt 1 answered reported; the detector's
+                             check: verified.
+        Detector             Case state: reported, assessment
                              attributed_to_approved_job.
-        Watchman's rule      Rule check scheduled for 2026-12-27T03:43:30.000Z,
+        Detector rule        Rule check scheduled for 2026-12-27T03:43:30.000Z,
                              after the investigator's attempt.
-03:44   Watchman's rule      Decided: the fixed rule found every case request
+03:44   Detector rule        Decided: the fixed rule found every case request
                              accounted for, after the investigator's report.
-        Watchman             Checked the scheduler itself: at decision, E9: of
+        Detector             Checked the scheduler itself: at decision, E9: of
                              859 case requests, 859 have a response receipt and
                              859 a signed job receipt, coverage complete; a
                              fixed rule would not page.
-        Watchman             Page 1 dropped: Explained, no page sent: before the
+        Detector             Page 1 dropped: Explained, no page sent: before the
                              deadline, a later check of the fixed rule found
                              every case request accounted for by a response
                              receipt and a signed job receipt. Evidence: E9.
-        Watchman             Case state: reported, assessment
+        Detector             Case state: reported, assessment
                              attributed_to_approved_job.
         watchman             Resolved the case: Explained by the fixed rule
                              before the deadline: every case request has a
@@ -52,9 +52,9 @@ NW-42   Activity attributed to an approved job           RESOLVED
                              E9). No page went out.
 
 Assessment attributed_to_approved_job, confidence high
-Confidence Watchman sets it from the evidence, not the model. Scheduler coverage
-           is complete. The evidence counts match the signal. Approved jobs
-           account for every request. Every supporting check answered.
+Confidence The detector sets it from the evidence, not the model. Scheduler
+           coverage is complete. The evidence counts match the signal. Approved
+           jobs account for every request. Every supporting check answered.
 Unknown    Whether the provider advisory affects this credential.
 Decision   None. The case is resolved.
 Impact     A guidance review does not change the integration.
@@ -69,9 +69,9 @@ Rule       At detection, a fixed rule would page: 847 of 859 case requests have
            At the decision, a fixed rule would not page: all 859 case requests
            have a response receipt and a signed job receipt, with complete
            scheduler coverage.
-           The fixed rule is Watchman's rule, and it decides the held page. The
-           investigator's report never decides it. The check at the decision is
-           the rule's last check before the page went out or was dropped.
+           The fixed rule is the detector's rule, and it decides the held page.
+           The investigator's report never decides it. The check at the decision
+           is the rule's last check before the page went out or was dropped.
 ATT&CK     The rule that opened this case watches for these techniques. The
            mapping describes what the rule looks for. It is not a finding about
            this case.

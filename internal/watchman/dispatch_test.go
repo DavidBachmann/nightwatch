@@ -314,7 +314,7 @@ func TestWatchmanRejectsReport(t *testing.T) {
 			if rejected == nil || !strings.Contains(rejected.Result, tt.field) {
 				t.Errorf("audit = %+v, want report.rejected naming %s", rec.Audit, tt.field)
 			}
-			want := "Investigation finished: suspected misuse of an integration credential, confidence high. Watchman did not accept the investigator's report. Human review needed."
+			want := "Investigation finished: suspected misuse of an integration credential, confidence high. The detector did not accept the investigator's report. Human review needed."
 			if d := rec.Deliveries[len(rec.Deliveries)-1]; d.UpdateNo != 2 || d.Symptom != want {
 				t.Errorf("update 2 = %+v, want %q", d, want)
 			}
@@ -340,7 +340,7 @@ func TestEvidenceDownLeavesReportUnverified(t *testing.T) {
 	if r.Confidence != "" || len(r.ConfidenceReasons) != 0 {
 		t.Errorf("confidence = %s %q, want none for an unchecked answer", r.Confidence, r.ConfidenceReasons)
 	}
-	want := "Investigation finished, but Watchman could not check the report. Human review needed."
+	want := "Investigation finished, but the detector could not check the report. Human review needed."
 	if d := rec.Deliveries[1]; d.Symptom != want {
 		t.Errorf("update 2 = %q, want %q", d.Symptom, want)
 	}

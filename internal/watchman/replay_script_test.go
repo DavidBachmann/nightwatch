@@ -446,13 +446,16 @@ const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
     r.p.ids["replay-pause"].listeners.click();
     r.p.ids["replay-resume"].listeners.click();
     expect("pause and resume keep the decision", r.stored().decided, "you");
-    // At the end, the entry keeps the operator's words again.
+    // At the end, the entry keeps the visitor's words until a restart.
     r.step(60000);
-    expect("at the end: the operator's words", r.p.text.textContent, "An operator approved ending Session 3.");
-    // Restart clears the decision and the wait.
+    expect("at the end: the visitor's words", r.p.text.textContent, visitor);
+    // Restart clears the decision and the wait, and the operator's words
+    // come back.
     r.p.ids["replay-restart"].listeners.click();
     s = r.stored();
     expect("restart", JSON.stringify([s.base, s.paused, s.decided, s.waited]), JSON.stringify([0, false, undefined, undefined]));
+    r.step(250);
+    expect("after a restart: the operator's words", r.p.text.textContent, "An operator approved ending Session 3.");
 
     // 30 visible seconds go on by themselves. A hidden page holds the wait.
     r = await open(clockAt(20000));

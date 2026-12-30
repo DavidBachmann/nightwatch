@@ -307,7 +307,7 @@ func TestCoverageShowsTheBaseline(t *testing.T) {
 		`api +impaired +10m0s +24h0m0s +2026-12-27 07:10 to 07:15 UTC +7 of 7, 3 needed +volume_surge`,
 		`Baseline of nw-demo is still learning for GET /v1/records by cred_vendor \(2 of 3 ordinary windows\)\. A surge there needs only the floor\.`,
 		`Breadth of nw-demo was last unknown in 2026-12-27 07:10 to 07:15 UTC for GET /v1/records by cred_vendor: ` +
-			`10 completions carry no record refs, so Watchman could not compare distinct records\.`,
+			`10 completions carry no record refs, so the detector could not compare distinct records\.`,
 		`Breadth of api was last unknown in 2026-12-27 07:10 to 07:15 UTC for GET /v1/items without a credential: ` +
 			`1 completion carries no record refs`,
 		`Baseline of api is impaired: the case of its last window failed its check, so it opened no case\.`,

@@ -316,7 +316,7 @@ func TestWatchList(t *testing.T) {
 		"credential int_7f3a successfully calls "+exportOperation+" on fictionalco-api in production",
 		"NW-43, 47 matches", "2026-12-27 03:41 UTC", "none yet", "disconnected",
 		"Delivery warning for W-1: The notifier refused a page. Send a new test page.",
-		"No recorded recipients: W-1. This watch does not page under a Watchman with recipient checks until it gets a new "+
+		"No recorded recipients: W-1. This watch does not page under a detector with recipient checks until it gets a new "+
 			"test page and enabling: nightwatch watch test W-n, then nightwatch watch enable W-n. That is 2 commands.",
 		"Other alert rules that are on:", "integration_read_surge", "pages when the triage needs a person",
 		"Evaluation: the watches have read 860 of 861 stored observations.",
@@ -329,7 +329,7 @@ func TestWatchTestAndEnable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantLines(t, out, "  To:   you@example.com", "Watchman queued test page 12 for W-1",
+	wantLines(t, out, "  To:   you@example.com", "The detector queued test page 12 for W-1",
 		"resend accepted the test page (delivery 12, receipt re_9)", "Enable the watch with nightwatch watch enable W-1.")
 	if got := api.body("/v1/watches/W-1/test-page"); len(got) != 1 {
 		t.Errorf("test page requests = %q", got)

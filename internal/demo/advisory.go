@@ -58,7 +58,7 @@ func postAdvisory(ctx context.Context, client *http.Client, clk clockReader, opt
 		return "", fmt.Errorf("evidence URL %w", err)
 	}
 	if opts.Token == "" {
-		return "", errors.New("the Watchman token is empty")
+		return "", errors.New("the detector token is empty")
 	}
 	a := buildAdvisory(clk.Now().UTC(), opts.From, opts.To)
 	if !a.WindowEnd.After(a.WindowStart) {

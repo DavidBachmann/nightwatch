@@ -61,7 +61,7 @@ func TestOneRequestWithoutIdentityShowsAGapAtOnce(t *testing.T) {
 	wantText := "1 of the last 1 successful requests to GET /v1/records lacks caller identity (100%). " +
 		"The gap started at " + anon[0].Time.Format("2006-01-02 15:04") + " UTC. " +
 		"This watch cannot tell whether the watched credential made that request. " +
-		"Check the application's authentication logging now. Watchman sends a notice at 10 of the last 20. " +
+		"Check the application's authentication logging now. The detector sends a notice at 10 of the last 20. " +
 		"The gap closes when none of the last 20 lacks caller identity."
 	if c.MissingPercent != 100 || c.Gaps != 0 || c.LastGapStart != nil || c.Text != wantText {
 		t.Errorf("check after one request without identity = %+v", c)

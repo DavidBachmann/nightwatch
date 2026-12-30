@@ -156,7 +156,7 @@ func TestWatchEnabledBeforeVersionsDoesNotPage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if dw := list.Watches[0].DeliveryWarning; dw == nil || dw.Code != cases.WarningNoRecipientVersion || dw.HeldPages != 1 ||
-		!strings.Contains(dw.Text, "enabled before Watchman recorded which recipients") {
+		!strings.Contains(dw.Text, "enabled before the detector recorded which recipients") {
 		t.Errorf("watch warning = %+v", dw)
 	}
 	if v := h.caseJSON("/v1/incidents/NW-42"); v.DeliveryWarning == nil || v.DeliveryWarning.Code != cases.WarningNoRecipientVersion {

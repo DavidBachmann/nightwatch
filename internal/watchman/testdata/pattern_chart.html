@@ -19,7 +19,7 @@ var fixture = {
     "status_label": "Reported",
     "status_tone": "healthy",
     "question": "Could a scheduled backfill explain the surge?",
-    "watchman": "Watchman found 512 successful requests in one minute. Approval unknown. No job history connected.",
+    "watchman": "The detector found 512 successful requests in one minute. Approval unknown. No job history connected.",
     "head": {
       "observed": 512,
       "text": "successful requests in one minute",
@@ -28,13 +28,13 @@ var fixture = {
     },
     "hold": {
       "state": "released",
-      "label": "Watchman released the page",
+      "label": "The detector released the page",
       "at": "2026-12-28T21:32:00Z",
       "text": "at 21:32:00 UTC"
     },
     "rule": {
       "state": "no_job_source",
-      "text": "No job history is connected. Watchman paged at detection."
+      "text": "No job history is connected. The detector paged at detection."
     },
     "runner": "LLM investigator on Fly Sprite",
     "sprite": "nw-investigator",
@@ -293,7 +293,7 @@ var fixture = {
       "pattern": "12 reads of 20 records continued, 2 of them during the new reads. 500 reads of 1 record arrived in 10 seconds.",
       "action": "preserve_evidence_and_escalate",
       "action_label": "Preserve the evidence and escalate the case.",
-      "checked": "Watchman verified the request counts and the findings.",
+      "checked": "The detector verified the request counts and the findings.",
       "checked_tone": "healthy",
       "hypotheses": [
         {
@@ -316,7 +316,7 @@ var fixture = {
         }
       ],
       "unknown": "Who sent the requests.",
-      "words": "The investigator's words, checked by Watchman."
+      "words": "The investigator's words, checked by the detector."
     }
   },
   "running": {
@@ -324,7 +324,7 @@ var fixture = {
     "status_label": "Investigating",
     "status_tone": "neutral",
     "question": "Could a scheduled backfill explain the surge?",
-    "watchman": "Watchman found 512 successful requests in one minute. Approval unknown. No job history connected.",
+    "watchman": "The detector found 512 successful requests in one minute. Approval unknown. No job history connected.",
     "head": {
       "observed": 512,
       "text": "successful requests in one minute",
@@ -333,13 +333,13 @@ var fixture = {
     },
     "hold": {
       "state": "released",
-      "label": "Watchman released the page",
+      "label": "The detector released the page",
       "at": "2026-12-28T21:32:00Z",
       "text": "at 21:32:00 UTC"
     },
     "rule": {
       "state": "no_job_source",
-      "text": "No job history is connected. Watchman paged at detection."
+      "text": "No job history is connected. The detector paged at detection."
     },
     "runner": "LLM investigator on Fly Sprite",
     "sprite": "nw-investigator",

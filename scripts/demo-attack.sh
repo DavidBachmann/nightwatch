@@ -2,7 +2,7 @@
 # Run the attack half of the demo. The script loads the provider advisory,
 # then crawls the demo API from fra, sin and sjc with the integration
 # credential, all in the same UTC minute, as someone with a leaked credential
-# would. No approved job explains that traffic, so Watchman pages and the
+# would. No approved job explains that traffic, so the detector pages and the
 # investigator should report suspected misuse.
 #
 # usage: scripts/demo-attack.sh

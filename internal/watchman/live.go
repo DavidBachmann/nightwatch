@@ -25,8 +25,8 @@ import (
 var liveScript []byte
 
 const (
-	liveSetup = `Watchman follows no credential yet. Add a "live" section with feed, operation and credential_ref ` +
-		`to the Watchman config, and restart Watchman.`
+	liveSetup = `The detector follows no credential yet. Add a "live" section with feed, operation and credential_ref ` +
+		`to the detector config, and restart the detector.`
 	// liveResolvedHold is how long the view keeps showing a case after it
 	// was resolved. The operator sees the resolution land, and the view is
 	// soon back to watching the next window.
@@ -328,7 +328,7 @@ func (w *Watchman) liveView(ctx context.Context) (LiveView, error) {
 	v.Name, v.Feed, v.Operation, v.CredentialRef = l.Name(), l.Feed, l.Operation, l.CredentialRef
 	i := slices.IndexFunc(w.feeds, func(f config.Feed) bool { return f.Name == l.Feed })
 	if i < 0 {
-		v.Setup = "The live section names a feed that Watchman does not pair. " + liveSetup
+		v.Setup = "The live section names a feed that the detector does not pair. " + liveSetup
 		return v, nil
 	}
 	v.Configured = true
@@ -570,7 +570,7 @@ func (w *Watchman) liveClosed(ctx context.Context, p baselinePairing, cursor cas
 	}
 	lw.State, lw.EvaluatesAt = LiveWindowClosed, &due
 	lw.Label = fmt.Sprintf("requests %s to %s UTC, closed", clockMinute(win.From), clockMinute(win.To))
-	lw.EvaluatesText = fmt.Sprintf("Watchman compares this window at %s UTC.", due.UTC().Format("15:04:05"))
+	lw.EvaluatesText = fmt.Sprintf("The detector compares this window at %s UTC.", due.UTC().Format("15:04:05"))
 	return lw, nil
 }
 
@@ -765,13 +765,13 @@ func livePage(rec cases.CaseRecord) LivePage {
 	}
 	switch {
 	case checkingJobSource(rec, d):
-		return LivePage{State: "held", Text: "Held while Watchman checks whether job history is connected."}
+		return LivePage{State: "held", Text: "Held while the detector checks whether job history is connected."}
 	case d.TriageHold == cases.TriageHeld:
 		return LivePage{State: "held", Deadline: optionalTime(d.TriageUntil),
 			Text: fmt.Sprintf("Held until %s UTC, so a late receipt can still explain the requests.",
 				d.TriageUntil.UTC().Format("15:04:05"))}
 	case explainedDrop(d):
-		return LivePage{State: "not_sent", Text: "Not sent. Watchman's check found approved, signed work for every request."}
+		return LivePage{State: "not_sent", Text: "Not sent. The detector's check found approved, signed work for every request."}
 	case d.TriageHold == cases.TriageDropped:
 		return LivePage{State: "not_sent", Text: "Not sent. " + cases.TriageText(d.TriageReason)}
 	case d.Status == cases.DeliveryAccepted:
@@ -797,11 +797,11 @@ func liveInvestigator(rec cases.CaseRecord, v CaseView, evidenceAt time.Time) Li
 	case j.Status == cases.JobDone || j.Status == cases.JobPending && j.Result != nil:
 		li.State, li.Text = LiveJobDone, "Done without an answer from the investigator."
 		if d, ok := firstPage(rec.Deliveries); ok && explainedDrop(d) && j.Result == nil {
-			li.Text = "Not woken. Watchman's receipt check explained every request."
+			li.Text = "Not woken. The detector's receipt check explained every request."
 		}
 		if r := j.Result; r != nil {
 			li.Since, li.Verification = optionalTime(r.ReceivedAt), string(r.Verification)
-			li.Text = fmt.Sprintf("Answered at %s UTC. Watchman's check of the answer: %s.", r.ReceivedAt.UTC().Format("15:04:05"),
+			li.Text = fmt.Sprintf("Answered at %s UTC. The detector's check of the answer: %s.", r.ReceivedAt.UTC().Format("15:04:05"),
 				r.Verification)
 		}
 	case j.Status == cases.JobFailed:
@@ -823,7 +823,7 @@ func liveInvestigator(rec cases.CaseRecord, v CaseView, evidenceAt time.Time) Li
 			li.Text = fmt.Sprintf("Running since %s UTC.", last.At.UTC().Format("15:04:05"))
 		default:
 			li.State, li.Since = LiveJobWaiting, optionalTime(last.At)
-			li.Text = "No answer yet. Watchman runs the next attempt when it is due."
+			li.Text = "No answer yet. The detector runs the next attempt when it is due."
 		}
 	}
 	if v.EvidenceError != "" {
@@ -863,7 +863,7 @@ func liveCheck(rec cases.CaseRecord) *LiveCheck {
 		return lc
 	}
 	if c.Status != statusOK {
-		lc.Text = stage + ", Watchman's check got no answer."
+		lc.Text = stage + ", the detector's check got no answer."
 		return lc
 	}
 	members := max(c.Requests, c.Reads)
@@ -871,7 +871,7 @@ func liveCheck(rec cases.CaseRecord) *LiveCheck {
 	lc.Requests, lc.Matched, lc.Unexplained, lc.Unchecked = members, c.Signed, members-c.Signed, members-c.Requests
 	lc.Text = stage + ": " + matchedText(lc.Matched) + " " + unexplainedText(lc.Unexplained)
 	if lc.Unchecked > 0 {
-		lc.Text += fmt.Sprintf(" Watchman could not check %s of them by request ID.", thousands(lc.Unchecked))
+		lc.Text += fmt.Sprintf(" The detector could not check %s of them by request ID.", thousands(lc.Unchecked))
 	}
 	return lc
 }

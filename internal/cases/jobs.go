@@ -480,7 +480,7 @@ func insertResult(ctx context.Context, tx *sql.Tx, c JobClaim, o JobOutcome, now
 		return fmt.Errorf("insert job result: %w", err)
 	}
 	if err := appendAudit(ctx, tx, now, AuditJobResult, c.CaseID(),
-		fmt.Sprintf("attempt %d answered %s; Watchman's check: %s", c.Attempt, o.Status, o.Verification)); err != nil {
+		fmt.Sprintf("attempt %d answered %s; the detector's check: %s", c.Attempt, o.Status, o.Verification)); err != nil {
 		return err
 	}
 	if o.Verification == Rejected {

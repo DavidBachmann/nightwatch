@@ -133,7 +133,7 @@ func TestReplayPagesAgreeAtEachMoment(t *testing.T) {
 				if got := rowOf(overview); got != want {
 					t.Errorf("%s: overview row %+v, want %+v", name, got, want)
 				}
-				if !strings.Contains(activity, `Watchman, the part of Nightwatch that always runs, opened <span class="case-id">NW-42</span>`) ||
+				if !strings.Contains(activity, `The detector opened <span class="case-id">NW-42</span>`) ||
 					strings.Contains(activity, "for human review") != (want.state == "needs_human") {
 					t.Errorf("%s: Activity at %s does not match the case state %s:\n%s", name, at.Format("15:04:05"), want.state, activity)
 				}

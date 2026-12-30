@@ -44,7 +44,7 @@ var nwContainment = (function () {
   }
 
   // steps lists the steps of an approved action in order: the approval,
-  // the application's answer, Watchman's own check of the target and of
+  // the application's answer, the detector's own check of the target and of
   // the other clients. It rebuilds the list only when the steps change.
   var drawnSteps = null;
   function steps(list) {

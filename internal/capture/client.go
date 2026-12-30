@@ -159,7 +159,7 @@ func (c *client) send(ctx context.Context, path string, bearer bool) (answer, er
 			text: fmt.Sprintf("GET %s answered HTTP %d, a redirect, and the capture follows no redirect", path, resp.StatusCode)}
 	case resp.StatusCode == http.StatusUnauthorized:
 		return answer{}, &stopError{reason: StopUnauthorized,
-			text: fmt.Sprintf("GET %s answered 401: Watchman refused the operator token", path)}
+			text: fmt.Sprintf("GET %s answered 401: the detector refused the operator token", path)}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 	if err != nil {

@@ -58,7 +58,7 @@ func modelLine(cfg Config, s Scenario) string {
 	case s == InvestigatorDown:
 		return "Model: not reached. The investigator Sprite does not wake."
 	case rulesOnly(s):
-		return "Model: none. Watchman runs in rules-only mode: its own scheduler check alone decides the page."
+		return "Model: none. The detector runs in rules-only mode: its own scheduler check alone decides the page."
 	case cfg.Model == Off:
 		return "Model: off. Every model call fails, so the shipped rule-based fallback gathers the evidence and writes the report."
 	case cfg.realModel():
@@ -151,7 +151,7 @@ func writeStory(w io.Writer, cfg Config, r RunResult) {
 	}
 	rule := ruleLine(r)
 	if accessScenario(r.Scenario) {
-		rule = "Rule versus Watchman: no fixed rule decides an access case. An access report never explains the access away, so the page always goes out."
+		rule = "Rule versus the detector: no fixed rule decides an access case. An access report never explains the access away, so the page always goes out."
 	}
 	fmt.Fprintf(w, "\n%s\n%s\n", pageLine(r), rule)
 	if r.Error != "" {
@@ -189,7 +189,7 @@ func pageLine(r RunResult) string {
 	}
 	switch {
 	case r.Explained && !r.Paged:
-		return fmt.Sprintf("Page: none. Watchman explained the activity %s after the events.",
+		return fmt.Sprintf("Page: none. The detector explained the activity %s after the events.",
 			r.explainedAt.Sub(r.trafficIn).Round(time.Millisecond))
 	case r.Paged && r.PageCheck:
 		finding := ""
@@ -206,7 +206,7 @@ func pageLine(r RunResult) string {
 		return fmt.Sprintf("Page: late. The first page reached the email stand-in %s after the events, after the %s triage deadline.",
 			r.pageAt.Sub(r.trafficIn).Round(time.Millisecond), r.triage)
 	}
-	return "Page: none, and Watchman explained nothing. The run is wrong."
+	return "Page: none, and the detector explained nothing. The run is wrong."
 }
 
 // ruleLine says what the fixed rule decided, beside a rule that never
@@ -228,7 +228,7 @@ func ruleLine(r RunResult) string {
 	case r.ReportSource != reportNone:
 		ready = r.ReportSource + " report, ready after the page decision"
 	}
-	return fmt.Sprintf("Rule: a fixed rule at detection: %s; Watchman's fixed rule after the hold: %s. Investigator: %s.",
+	return fmt.Sprintf("Rule: a fixed rule at detection: %s; the detector's fixed rule after the hold: %s. Investigator: %s.",
 		word(r.RuleAtDetection), word(r.Agent), ready)
 }
 
@@ -260,7 +260,7 @@ func writeTraffic(w io.Writer, cfg Config, r RunResult) {
 	case r.Scenario == Control:
 		fmt.Fprintf(w, "  backfill   a signed receipt approves all %d crawl requests\n", crawl)
 	case r.Scenario == LateReceipt:
-		fmt.Fprintf(w, "  backfill   a signed receipt approves all %d crawl requests, after Watchman recorded the investigator's\n"+
+		fmt.Fprintf(w, "  backfill   a signed receipt approves all %d crawl requests, after the detector recorded the investigator's\n"+
 			"             answer and %s after detection at the earliest\n", crawl, cmp.Or(cfg.lateDelay, lateReceiptDelay))
 	case r.Scenario == LateReceiptRulesOnly:
 		fmt.Fprintf(w, "  backfill   a signed receipt approves all %d crawl requests, after the fixed rule's check at detection\n"+
@@ -309,9 +309,9 @@ func traceText(t watchman.TraceView) string {
 
 func reportLines(cfg Config, r RunResult, verification string) []string {
 	rep := r.view.Report
-	lines := []string{fmt.Sprintf("report by %s, %s by Watchman", author(cfg, r), verification)}
+	lines := []string{fmt.Sprintf("report by %s, %s by the detector", author(cfg, r), verification)}
 	if verification == "rejected" {
-		lines[0] = "Watchman rejected the investigator's report and shows the rule-based report"
+		lines[0] = "The detector rejected the investigator's report and shows the rule-based report"
 	}
 	field := func(label, text string) {
 		for i, l := range wrap(printable(text), textWidth-16) {
@@ -326,7 +326,7 @@ func reportLines(cfg Config, r RunResult, verification string) []string {
 	if a := r.view.Access; a != nil {
 		field("Link", a.LinkText())
 		if r.LinkCheck != "" {
-			field("Link check", "Watchman's own link check found the request "+r.LinkCheck+" to the same job.")
+			field("Link check", "The detector's own link check found the request "+r.LinkCheck+" to the same job.")
 		}
 	} else if vendorScenario(r.Scenario) {
 		field("Attribution", report.ApprovalUnknown)

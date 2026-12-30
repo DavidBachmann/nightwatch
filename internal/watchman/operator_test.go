@@ -171,8 +171,8 @@ func TestIncidentDetail(t *testing.T) {
 	if v.State != "needs_human" || v.Verification != "verified" || v.Report == nil || len(v.Jobs) != 1 || len(v.Deliveries) != 1 {
 		t.Fatalf("case = %+v", v)
 	}
-	if len(v.Evidence) != 9 || v.EvidenceError != "" || v.Evidence[1].Label != "Watchman's scheduler check" ||
-		v.Evidence[8].Label != "Watchman's scheduler check" {
+	if len(v.Evidence) != 9 || v.EvidenceError != "" || v.Evidence[1].Label != "The detector's scheduler check" ||
+		v.Evidence[8].Label != "The detector's scheduler check" {
 		t.Errorf("evidence = %d rows, error %q; want the investigator's 6 tool rows, the signal and Watchman's two checks: "+
 			"at detection and the rule's final check", len(v.Evidence), v.EvidenceError)
 	}

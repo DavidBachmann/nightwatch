@@ -98,7 +98,7 @@ func (r *run) runDoctor(ctx context.Context) error {
 		}
 	}
 	out, err := r.deps.Fly.SSH(ctx, r.n.watchman(), watchmanBin+" doctor -role watchman "+strings.Join(sprites, " ")+afterSleep)
-	remote("watchman", out, err)
+	remote("detector ("+r.n.watchman()+")", out, err)
 	remoteBin := spriteHome + "/current/nightwatch"
 	args := []string{remoteBin, "doctor", "-role", "investigator"}
 	if adminAddr != "" {

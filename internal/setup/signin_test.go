@@ -168,7 +168,7 @@ func TestSignInOnAFreshInstall(t *testing.T) {
 		"nightwatch-demo-sync: NIGHTWATCH_DEMO_INTEGRATION_TOKEN, NIGHTWATCH_DEMO_BOOKING_TOKEN, NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN, NIGHTWATCH_SCHEDULER_PRIVATE_KEY, " +
 			strings.Join(examplePasswords, ", ") + "\n",
 		fmt.Sprintf("staged %d secrets for nightwatch-demo", 4+exampleAccounts),
-		"Watchman sees the demo's sign-ins only through a paired log feed of nightwatch-demo.",
+		"The detector sees the demo's sign-ins only through a paired log feed of nightwatch-demo.",
 		"-routes /v1/records,/v1/bookings,/auth/login,/v1/account,/v1/customers/export",
 	} {
 		if !strings.Contains(out, want) {
@@ -318,7 +318,7 @@ func TestSignInOnAnExistingInstall(t *testing.T) {
 	for _, want := range []string{
 		"change  configs in deploy/generated: render watchman.json, demo-app.json, demo-sync.json\n",
 		"the feed nw-demo gets the routes /auth/login, /v1/account, /v1/customers/export and a sign_in section; " +
-			"if its mapping lists allowed_routes, they must hold these routes, or Watchman refuses its config\n",
+			"if its mapping lists allowed_routes, they must hold these routes, or the detector refuses its config\n",
 		fmt.Sprintf("staged %d account passwords for nightwatch-demo\n", exampleAccounts),
 		fmt.Sprintf("staged %d account passwords for nightwatch-demo-sync\n", exampleAccounts),
 	} {

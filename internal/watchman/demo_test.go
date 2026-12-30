@@ -21,12 +21,12 @@ func testDemo(state string) *demoShell {
 		Links:  []DemoLink{{Label: "Read the guide", URL: "https://example.com/guide"}},
 		Hint:   navHint{Page: "cases", Label: "1 new"},
 		Activity: []DemoEntry{
-			{At: at.Add(64 * time.Second), Source: "Watchman", Tone: ActivitySuccess, Text: "Watchman saw the key refused."},
+			{At: at.Add(64 * time.Second), Source: "Detector", Tone: ActivitySuccess, Text: "The detector saw the key refused."},
 			{At: at.Add(63 * time.Second), Source: "Notifier", Tone: ActivityProblem, Text: "The provider refused the page.",
 				Links: []DemoLink{{Label: "Read more", URL: "https://example.com/more"}}},
 			{At: at.Add(62 * time.Second), Source: "Investigator", Kind: ActivityChosen, Text: "Chose to compare sizes."},
 			{At: at.Add(61 * time.Second), Source: "Investigator", Kind: ActivityRequired, Text: "Checked the usual volume."},
-			{At: at.Add(time.Minute), Source: "Watchman", Tone: ActivityFollow, Text: "Opened NW-42.",
+			{At: at.Add(time.Minute), Source: "Detector", Tone: ActivityFollow, Text: "Opened NW-42.",
 				Links: []DemoLink{{Label: "Open NW-42", URL: "/cases/NW-42#evidence"}}},
 			{At: at, Source: "Example Store", Tone: ActivityRoutine, Text: "A sync finished."},
 		}}
@@ -227,7 +227,7 @@ func TestActivityColumn(t *testing.T) {
 		`<li class="activity-item" data-tone="problem">`,
 		`<li class="activity-item" data-tone="success">`,
 		`<a href="https://example.com/more" target="_blank" rel="noopener noreferrer">Read more`,
-		`<p class="activity-latest"><time class="data" datetime="2026-12-28T21:31:04Z">21:31:04</time><span class="activity-source">Watchman</span>`,
+		`<p class="activity-latest"><time class="data" datetime="2026-12-28T21:31:04Z">21:31:04</time><span class="activity-source">Detector</span>`,
 		`<a id="nav-cases" href="/cases">`, `<span class="nav-hint"><span class="nav-hint-text"><span class="visually-hidden">, </span>1 new</span></span>`,
 	} {
 		if !strings.Contains(page, want) {
@@ -238,7 +238,7 @@ func TestActivityColumn(t *testing.T) {
 		t.Errorf("%d navigation hints, want 1", n)
 	}
 	_, list, _ := strings.Cut(page, `<ol class="activity-list">`)
-	if newest, oldest := strings.Index(list, "Watchman saw the key refused."), strings.Index(list, "A sync finished."); newest < 0 || oldest < newest {
+	if newest, oldest := strings.Index(list, "The detector saw the key refused."), strings.Index(list, "A sync finished."); newest < 0 || oldest < newest {
 		t.Errorf("the list does not show the newest entry first: newest at %d, oldest at %d", newest, oldest)
 	}
 	// The script that opens and closes the column finds its elements.

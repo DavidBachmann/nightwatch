@@ -497,7 +497,7 @@ func offerActions(ctx context.Context, run investigation, m observe.Mapping, s s
 			if err := m.Save("nightwatch-mapping.json"); err != nil {
 				return run, fmt.Errorf("investigate: save the mapping: %w", err)
 			}
-			fmt.Fprintln(s.out, "Saved the mapping to nightwatch-mapping.json. Keep both files together for pairing with Watchman.")
+			fmt.Fprintln(s.out, "Saved the mapping to nightwatch-mapping.json. Keep both files together for pairing with the detector.")
 		default:
 			fmt.Fprintf(s.out, "Type s, w or press Enter, not %q.\n", answer)
 		}

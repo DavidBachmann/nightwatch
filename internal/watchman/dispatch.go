@@ -310,7 +310,7 @@ func (w *Watchman) runJob(ctx context.Context, c cases.JobClaim) {
 		w.log.Error("record job result", append(attrs, "err", err)...)
 		return
 	case outcome.Verification == cases.Rejected:
-		w.log.Warn("investigator report rejected by Watchman's check; the deterministic report replaces it",
+		w.log.Warn("investigator report rejected by the detector's check; the deterministic report replaces it",
 			append(attrs, "problems", len(outcome.Problems))...)
 	default:
 		w.log.Info("job result recorded", attrs...)
@@ -600,11 +600,11 @@ func (w *Watchman) recordRuleCheck(ctx context.Context, c cases.JobClaim) {
 // The confidence level comes from Watchman's check, never from the model.
 func reportSymptom(a report.Assessment, level report.Level, state cases.State, v cases.Verification) string {
 	if v == cases.Unverified {
-		return "Investigation finished, but Watchman could not check the report. Human review needed."
+		return "Investigation finished, but the detector could not check the report. Human review needed."
 	}
 	text := "Investigation finished: " + assessmentPhrase(a) + confidenceClause(string(level)) + "."
 	if v == cases.Rejected {
-		text += " Watchman did not accept the investigator's report."
+		text += " The detector did not accept the investigator's report."
 	}
 	if state == cases.StateNeedsHuman {
 		return text + " Human review needed."
@@ -641,9 +641,9 @@ func assessmentPhrase(a report.Assessment) string {
 func triageSymptom(d report.Decision, state cases.State, v cases.Verification) string {
 	switch {
 	case v == cases.Unverified:
-		return "Triage finished, but Watchman could not check the result. Human review needed."
+		return "Triage finished, but the detector could not check the result. Human review needed."
 	case v == cases.Rejected:
-		return "Triage finished, but Watchman did not accept the result. Human review needed."
+		return "Triage finished, but the detector did not accept the result. Human review needed."
 	case d == report.DecisionObserve && state == cases.StateReported:
 		return ""
 	case d == report.DecisionEscalate:

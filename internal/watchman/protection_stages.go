@@ -124,7 +124,7 @@ func signInDetectionStage(f protectionFacts) Protection {
 	var next string
 	for _, si := range f.signIns {
 		p.Inputs = append(p.Inputs, ProtectionInput{Name: "Sign-in route of feed " + si.feed, State: inputOK,
-			Text: "Watchman counts every attempt on " + si.operation + ". A 401 or 403 is a failed sign-in, and a 2xx answer " +
+			Text: "The detector counts every attempt on " + si.operation + ". A 401 or 403 is a failed sign-in, and a 2xx answer " +
 				"a successful one."})
 		a := signInRuleAssessment(si)
 		in := ProtectionInput{Name: "Failed sign-ins of feed " + si.feed, State: inputOK, Text: a.reason}
@@ -219,7 +219,7 @@ func sourceDelivery(src signInSource) (ProtectionInput, string, string, string) 
 	switch {
 	case s == nil:
 		in.State, in.Text = inputUnknown, "The evidence service did not answer."
-		return in, StageUnknown, fmt.Sprintf("The evidence service did not answer, so Watchman cannot tell whether a session source "+
+		return in, StageUnknown, fmt.Sprintf("The evidence service did not answer, so the detector cannot tell whether a session source "+
 			"is bound to %s in %s.", src.service, src.environment), "Check that the evidence service answers, then reload this page."
 	case !s.Bound:
 		in.Text = "No session source is bound."
@@ -287,14 +287,14 @@ func sourceRecords(src signInSource) (ProtectionInput, string, string, string) {
 	switch {
 	case s == nil:
 		in.State, in.Text = inputUnknown, "The evidence service did not answer."
-		return in, StageUnknown, "The evidence service did not answer, so Watchman cannot tell whether session requests list " +
+		return in, StageUnknown, "The evidence service did not answer, so the detector cannot tell whether session requests list " +
 			"their records.", "Check that the evidence service answers, then reload this page."
 	case !s.Bound:
 		in.Text = "No session source is bound."
 		return in, StageNotSetUp, "Session investigation is not set up.", "Set up session investigation first."
 	case s.Requests == 0:
 		in.Text = "No session request has arrived yet."
-		missing := fmt.Sprintf("No session request of %s has arrived yet, so Watchman cannot tell whether requests list their "+
+		missing := fmt.Sprintf("No session request of %s has arrived yet, so the detector cannot tell whether requests list their "+
 			"records.", s.Source)
 		return in, StageMissingEvidence, missing, "Send each request that names a session to POST /v1/sessions, with its " +
 			"row_count and its record_refs."
@@ -337,12 +337,12 @@ func containmentStage(f protectionFacts) Protection {
 	case len(apps) == 0:
 		return staged(p, 4, connectsContainment, StageNotSetUp,
 			"The containment section lists no application with sessions set to true.",
-			"Set sessions to true for the application in the containment section of the Watchman config.")
+			"Set sessions to true for the application in the containment section of the detector config.")
 	}
-	p.Inputs = []ProtectionInput{{Name: "Responder Sprite", State: inputOK, Text: "Watchman can wake the responder."}}
+	p.Inputs = []ProtectionInput{{Name: "Responder Sprite", State: inputOK, Text: "The detector can wake the responder."}}
 	if !f.responder {
-		p.Inputs[0] = ProtectionInput{Name: "Responder Sprite", State: inputMissing, Text: "Watchman has no responder to wake."}
-		return staged(p, 4, connectsContainment, StageNotSetUp, "No responder Sprite is configured, so Watchman cannot end a session "+
+		p.Inputs[0] = ProtectionInput{Name: "Responder Sprite", State: inputMissing, Text: "The detector has no responder to wake."}
+		return staged(p, 4, connectsContainment, StageNotSetUp, "No responder Sprite is configured, so the detector cannot end a session "+
 			"that a person approved.", "Rerun nightwatch setup -containment to create the responder Sprite.")
 	}
 	var ready, missing []string
@@ -374,13 +374,13 @@ func containmentStage(f protectionFacts) Protection {
 	switch {
 	case ok && slices.ContainsFunc(f.sources, func(s signInSource) bool { return s.source != nil && s.source.Bound }):
 	case ok && slices.ContainsFunc(f.sources, func(s signInSource) bool { return s.source == nil }):
-		return staged(p, 4, connectsContainment, StageUnknown, "The evidence service did not answer, so Watchman cannot tell "+
+		return staged(p, 4, connectsContainment, StageUnknown, "The evidence service did not answer, so the detector cannot tell "+
 			"whether a sign-in case can name a session to end.", "Check that the evidence service answers, then reload this page.")
 	default:
 		return staged(p, 4, connectsContainment, StageMissingEvidence, "No sign-in case can name a session to end, "+
 			"because session investigation is not set up.", "Set up session investigation first.")
 	}
-	p.Reason = fmt.Sprintf("A person can approve ending a session in a sign-in case. Watchman checks the effect in the paired feed "+
+	p.Reason = fmt.Sprintf("A person can approve ending a session in a sign-in case. The detector checks the effect in the paired feed "+
 		"of %s.", andList(ready))
 	return staged(p, 4, connectsContainment, StageWorks, "", "")
 }

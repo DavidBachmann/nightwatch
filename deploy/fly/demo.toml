@@ -6,7 +6,7 @@
 # check with fly ips list that the app has only a private_v6 address.
 #
 # It sends response receipts to the evidence service, and access events to
-# Watchman when its config names Watchman, over the private network. Run
+# the detector when its config names the detector, over the private network. Run
 # exactly one Machine: deploy with --ha=false. The admin port keeps its
 # revocations in memory, so a second Machine would still accept a key that
 # the first one revoked.
@@ -14,7 +14,7 @@
 # With containment on, the admin port listens on 8081. No service below
 # names that port, so the Fly proxy never routes to it; only a direct
 # connection over the private network, to nightwatch-demo.internal:8081,
-# reaches it, and it acts only on an action that Watchman signed.
+# reaches it, and it acts only on an action that the detector signed.
 
 app = "nightwatch-demo"
 primary_region = "iad"

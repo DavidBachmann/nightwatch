@@ -342,7 +342,7 @@ pre {
 .fact-text { margin-left: var(--space-2); }
 .rationale { display: block; margin-top: var(--space-1); color: var(--text-muted); }
 
-/* Counts: Watchman's own numbers lead the case page. */
+/* Counts: the detector's own numbers lead the case page. */
 
 .count-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 0; border: 1px solid var(--rule); }
 .count { display: flex; flex-direction: column-reverse; justify-content: flex-end; padding: var(--space-5) var(--space-6); border-left: 1px solid var(--rule); }
@@ -378,7 +378,7 @@ pre {
 .techniques .data { display: inline-block; min-width: 9ch; }
 
 /* Sign-in story: the findings lead a sign-in case page. The assessment,
-   Watchman's fixed statement and the next step sit beside them, and the
+   the detector's fixed statement and the next step sit beside them, and the
    bar of the verdict takes the tone of the assessment. The session to
    review keeps a coral bar and says so in words. */
 
@@ -412,7 +412,7 @@ pre {
 .story-limit { margin: var(--space-3) 0 var(--space-6); font-size: var(--type-md); color: var(--text-muted); }
 .story-watchman { margin: 0 0 var(--space-6); }
 
-/* Watchman found: its own unknowns and the session coverage of a sign-in
+/* The detector found: its own unknowns and the session coverage of a sign-in
    case, beside the assessment. Each line carries the gap icon, and a
    small line says that no model wrote them. */
 
@@ -1030,7 +1030,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 
 /* Sign-in findings: a small tree of the followed sessions. The session
    to review says so, and its new operation lists its beats in order:
-   first observed, what the app returned, and Watchman's check. */
+   first observed, what the app returned, and the detector's check. */
 .inv-tree { min-width: 0; }
 .tree-title { margin: 0 0 var(--space-2); font-size: var(--type-lg); font-weight: 500; }
 .tree-branch { position: relative; padding: var(--space-2) 0 var(--space-2) var(--space-6); }
@@ -1079,7 +1079,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 .inv-notes li[data-tone="healthy"] .icon { color: var(--healthy); }
 
 /* The handoff takes the state row's place once a report shows: the
-   assessment, Watchman's own count, the recommendation, the first
+   assessment, the detector's own count, the recommendation, the first
    competing explanation and the first unknown, whole, and the page. */
 
 .handoff { min-width: 0; padding: var(--space-4) var(--space-6); border-bottom: 1px solid var(--rule); border-left: 3px solid var(--rule-strong); }
@@ -1126,7 +1126,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 
 /* Live page: once a case has a job, the investigation spans the left
    column, and the chart sits above the case timeline on the right. The
-   region's head holds Watchman's count, so the chart keeps only its label
+   region's head holds the detector's count, so the chart keeps only its label
    and its bars. Once a report shows, the page line holds the time, so the
    ended hold gives way. */
 
@@ -1179,7 +1179,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 .page-live #investigation :is(.inv-batch-head + .inv-batch-calls > :first-child, .inv-batch-head + .ss-branches > :first-child,
   .handoff-label + ol > :first-child) { margin-top: calc(var(--space-half) - var(--keep)); }
 .page-live #investigation .inv-batch-head + .ss-counts { margin-top: calc(var(--space-2) - var(--keep)); }
-/* The lines that say what Watchman checked and where the page went come
+/* The lines that say what the detector checked and where the page went come
    before the explanations, so a short column keeps them. */
 .page-live #investigation .handoff > :is(#handoff-differs, #handoff-checked, #handoff-page) { order: 1; }
 .page-live #investigation .handoff > :is(.handoff-limit, .handoff-unknown, .handoff-words),
@@ -1205,7 +1205,7 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .tree-beats { flex-direction: row; flex-wrap: wrap; gap: 0 var(--space-3); }
   /* The branch of the session to review says what the handoff's sentence
      says. So the sentence gives its room to the recommendation and to
-     Watchman's check. */
+     the detector's check. */
   .page-live .inv-body:has(.inv-tree) .handoff-sentence { display: none; }
   /* While the lead finding does not show whole, the script drops parts
      above it that matter less, one more at a time. The parts, in order:
@@ -1542,7 +1542,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 
 /* Containment card: one narrow action that a person reviews. The action
    button is the only red control on a page, because it changes
-   production. The effect line takes the color of Watchman's own count:
+   production. The effect line takes the color of the detector's own count:
    green when the key or the session is refused, red when it still works,
    amber while nothing proves the effect. */
 
@@ -1814,7 +1814,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 }
 
 /* A laptop page gives the stage and its texts the room of the time
-   column. The opened row still shows when Watchman last checked. */
+   column. The opened row still shows when the detector last checked. */
 @container page (min-width: 901px) and (max-width: 1299px) {
   .stage-cols, .stage-row { grid-template-columns: minmax(0, 1.4fr) 150px minmax(0, 1.2fr) minmax(0, 1.4fr) 20px; gap: var(--space-5); }
   .stage-time, .stage-cols > span:last-child { display: none; }

@@ -16,9 +16,9 @@ import (
 const (
 	// signInUnchecked takes the place of answerUnchecked for a sign-in
 	// answer, which Watchman checks only when it arrives.
-	signInUnchecked = "The investigator answered, but Watchman could not check its sign-in report: the evidence service did not answer. " +
-		"Watchman checks a sign-in report only when it arrives, so this case shows no report."
-	signInUncheckedStep = "Review the sessions that started during the sign-in surge by hand. Watchman does not check this answer again."
+	signInUnchecked = "The investigator answered, but the detector could not check its sign-in report: the evidence service did not answer. " +
+		"The detector checks a sign-in report only when it arrives, so this case shows no report."
+	signInUncheckedStep = "Review the sessions that started during the sign-in surge by hand. The detector does not check this answer again."
 )
 
 // SignInView is the structured part of a sign-in report: the sessions that
@@ -61,7 +61,7 @@ func (s SignInView) GroupedUnknowns() []SignInUnknown {
 	}
 	if more > 0 {
 		i := slices.IndexFunc(out, func(o SignInUnknown) bool { return o.Code == unknownSessionSource })
-		out[i].Text += fmt.Sprintf(" For the same reason, Watchman did not use %s.", countOf(more, "more evidence row"))
+		out[i].Text += fmt.Sprintf(" For the same reason, the detector did not use %s.", countOf(more, "more evidence row"))
 	}
 	return out
 }
@@ -363,7 +363,7 @@ func signInNextStep(v CaseView, rec cases.CaseRecord, answered bool) string {
 				r.SessionRef, ownerText(r.AccountRef))
 		}
 		if f, _, ok := v.SignIn.reviewed(); ok {
-			return fmt.Sprintf("Review session %s by hand, and contact %s. Watchman offers no way to end the session, because it did not "+
+			return fmt.Sprintf("Review session %s by hand, and contact %s. The detector offers no way to end the session, because it did not "+
 				"verify the investigator's report.", f.SessionRef, ownerText(f.AccountRef))
 		}
 	case !answered && slices.ContainsFunc(rec.Jobs, func(j cases.JobRecord) bool { return j.Status == cases.JobPending }):

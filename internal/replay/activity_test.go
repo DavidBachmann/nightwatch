@@ -43,10 +43,10 @@ func activityRun() (moments []moment, start, end time.Time) {
 	inv := *working.Investigation
 	inv.State = "reported"
 	inv.Topics = []Topic{{ID: "topic-activity", Topic: "Usual activity", Verdict: "Above the usual", Tone: "unexplained"}}
-	inv.Handoff = &Handoff{AssessmentLabel: "Possible account takeover", Tone: "unexplained", Checked: "Watchman independently verified the findings."}
+	inv.Handoff = &Handoff{AssessmentLabel: "Possible account takeover", Tone: "unexplained", Checked: "The detector independently verified the findings."}
 	inv.Tree = &Tree{Branches: []TreeBranch{{SessionRef: "Session 16", Account: "Account 3", Position: 16, Review: true, Evidence: []string{"E4"},
 		New: []NewOperation{{Operation: "GET /v1/customers/export", Beats: []Beat{{Kind: "first"}, {Kind: "records", Text: "847 distinct records"},
-			{Kind: "checked", Text: "Watchman checked"}}}}}}}
+			{Kind: "checked", Text: "The detector checked"}}}}}}}
 	reported.Investigation = &inv
 	resolved := reported
 	resolved.State, resolved.Resolved = "resolved", &OperatorStep{At: at(58)}
@@ -58,8 +58,7 @@ func activityRun() (moments []moment, start, end time.Time) {
 // first: the traffic, the case, the page, each check with its kind only
 // when the call record credits it, the results that change what we know,
 // Watchman's check, the notifier's stage, and the end. Repeated reads of
-// one turn make one entry. The first entry of Watchman says what Watchman
-// is.
+// one turn make one entry.
 func TestActivityTellsTheRun(t *testing.T) {
 	moments, start, end := activityRun()
 	entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42", "Request surge by the Acme Analytics key",
@@ -73,10 +72,10 @@ func TestActivityTellsTheRun(t *testing.T) {
 	}
 	want := []string{
 		"07:00:00 Booking API  follow 640 successful requests from 06:00 to 06:59 UTC. The usual count is 12.",
-		"07:00:05 Watchman  follow Watchman, the part of Nightwatch that always runs, opened NW-42: request surge by the Acme Analytics key.",
+		"07:00:05 Detector  follow The detector opened NW-42: request surge by the Acme Analytics key.",
 		"07:00:06 Sprites  routine The investigator started on a Fly Sprite.",
-		"07:00:06 Watchman  follow Watchman held the first page until 07:02:00 UTC, so a late signed receipt can still explain the requests.",
-		"07:00:08 Watchman  routine Watchman recorded that an operator acknowledged NW-42.",
+		"07:00:06 Detector  follow The detector held the first page until 07:02:00 UTC, so a late signed receipt can still explain the requests.",
+		"07:00:08 Detector  routine The detector recorded that an operator acknowledged NW-42.",
 		"07:00:14 Investigator required  Listed the sessions that started.",
 		"07:00:14 Investigator chosen  Followed 2 sessions.",
 		"07:00:14 Investigator   Compared recent activity.",
@@ -84,11 +83,11 @@ func TestActivityTellsTheRun(t *testing.T) {
 		"07:00:14 Evidence  follow Session 16, on Account 3, used GET /v1/customers/export (new for the account, 847 distinct records).",
 		"07:00:20 Evidence  follow Usual activity: above the usual.",
 		"07:00:20 Evidence  follow Session to review: Session 16, on Account 3. GET /v1/customers/export was new for its account, " +
-			"with 847 distinct records. Watchman checked.",
-		"07:00:20 Watchman  follow Assessment: possible account takeover. Watchman independently verified the findings.",
+			"with 847 distinct records. The detector checked.",
+		"07:00:20 Detector  follow Assessment: possible account takeover. The detector independently verified the findings.",
 		"07:00:20 Notifier  routine The notifier's provider accepted the page.",
-		"07:00:20 Watchman  follow Watchman marked NW-42 for human review.",
-		"07:00:58 Watchman  routine Watchman recorded that an operator resolved NW-42.",
+		"07:00:20 Detector  follow The detector marked NW-42 for human review.",
+		"07:00:58 Detector  routine The detector recorded that an operator resolved NW-42.",
 		"07:01:10 Demo   An operator resolved the case. The replay ends here.",
 	}
 	slices.Reverse(want)
@@ -96,7 +95,7 @@ func TestActivityTellsTheRun(t *testing.T) {
 		t.Errorf("entries:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	links := regexp.MustCompile(`^/cases/NW-42(#[A-Za-z0-9-]+)?$`)
-	sources := []string{"Booking API", "Watchman", "Sprites", "Investigator", "Evidence", "Notifier", "Demo"}
+	sources := []string{"Booking API", "Detector", "Sprites", "Investigator", "Evidence", "Notifier", "Demo"}
 	for _, e := range entries {
 		if !slices.Contains(sources, e.Source) || e.At.Before(start) || e.At.After(end) {
 			t.Errorf("entry %+v has another source or a time outside the run", e)
@@ -111,39 +110,6 @@ func TestActivityTellsTheRun(t *testing.T) {
 		return len(e.Links) > 0 && e.Links[0].URL == "/cases/NW-42#E4" && strings.HasPrefix(e.Text, "Session 16")
 	}) {
 		t.Error("the entry of the new operation does not link to its evidence")
-	}
-}
-
-// Only the oldest entry of Watchman says what Watchman is. A first entry
-// that does not start with the name gets a sentence of its own.
-func TestActivityDefinesWatchmanOnce(t *testing.T) {
-	moments, start, end := activityRun()
-	entries, err := activityOf(moments, Names{App: "Booking API", Vendor: "Acme Analytics"}, "NW-42", "Request surge by the Acme Analytics key",
-		start, end, "resolved")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var defined []int
-	for i, e := range entries {
-		if strings.Contains(e.Text, watchmanIs) {
-			defined = append(defined, i)
-		}
-	}
-	if len(defined) != 1 {
-		t.Fatalf("%d entries say what Watchman is, want 1", len(defined))
-	}
-	i := defined[0]
-	if entries[i].Source != sourceWatchman || slices.ContainsFunc(entries[i+1:], func(e watchman.DemoEntry) bool { return e.Source == sourceWatchman }) {
-		t.Errorf("entry %d of %d says what Watchman is, from %s; want the oldest entry of Watchman", i, len(entries), entries[i].Source)
-	}
-	for text, want := range map[string]string{
-		"Watchman opened NW-42: a surge.":         "Watchman, the part of Nightwatch that always runs, opened NW-42: a surge.",
-		"Watchman's fixed rule ran a check.":      "Watchman is the part of Nightwatch that always runs. Watchman's fixed rule ran a check.",
-		"An operator approved ending Session 16.": "Watchman is the part of Nightwatch that always runs. An operator approved ending Session 16.",
-	} {
-		if got := defineWatchman(text); got != want {
-			t.Errorf("defineWatchman(%q) = %q, want %q", text, got, want)
-		}
 	}
 }
 
@@ -164,8 +130,8 @@ func TestActivityOfAFallback(t *testing.T) {
 		texts = append(texts, e.Source+": "+e.Text+" ["+e.Tone+"]")
 	}
 	for _, want := range []string{
-		"Watchman: Watchman's fixed rule ran 2 checks: matched requests to scheduled jobs. []",
-		"Watchman: The investigation could not finish. [problem]",
+		"Detector: The detector's fixed rule ran 2 checks: matched requests to scheduled jobs. []",
+		"Detector: The investigation could not finish. [problem]",
 		"Notifier: The page failed. No person got it. [problem]",
 	} {
 		if !slices.Contains(texts, want) {
@@ -327,9 +293,9 @@ func TestActivityTellsTheContainment(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s %s %s %s", e.At.Format("15:04:05"), e.Source, e.Tone, e.Text))
 	}
 	for _, want := range []string{
-		"11:24:56 Watchman follow An operator approved ending Session 16.",
+		"11:24:56 Detector follow An operator approved ending Session 16.",
 		"11:25:06 Booking API routine The application accepted the instruction to end Session 16. Acceptance does not prove the effect.",
-		"11:25:14 Watchman success Watchman saw 1 request with Session 16 refused after the application ended it, and none succeeded. " +
+		"11:25:14 Detector success The detector saw 1 request with Session 16 refused after the application ended it, and none succeeded. " +
 			"Requests of other sessions and keys still succeed: 12 requests.",
 		"11:26:00 Demo  " + closingTexts[endContainVerified],
 	} {
@@ -364,9 +330,9 @@ func TestActivityClosesAfterAContainment(t *testing.T) {
 	}{
 		{"pending", ContainmentEffect{State: "pending"}, nil, endContainPending, ""},
 		{"unverified", ContainmentEffect{State: "unverified"}, nil, endContainUnverified,
-			"Watchman follow Watchman saw no request with Session 16 after the application ended it, so it cannot verify the effect yet."},
+			"Detector follow The detector saw no request with Session 16 after the application ended it, so it cannot verify the effect yet."},
 		{"failed", ContainmentEffect{State: "failed", SucceededAfter: 3, At: &at}, nil, endContainFailed,
-			"Watchman problem Watchman saw 3 requests with Session 16 still succeed after the instruction to end the session."},
+			"Detector problem The detector saw 3 requests with Session 16 still succeed after the instruction to end the session."},
 		{"refused", ContainmentEffect{State: "pending"}, func(c *Containment) {
 			c.State, c.Result, c.Steps = "failed", "refused", []ContainmentStep{{Name: "approved", State: "done"}, {Name: "accepted", State: "failed"}}
 		}, endContainRefused, "Booking API problem The application refused the instruction to end Session 16. The session is unchanged."},
@@ -391,7 +357,7 @@ func TestActivityClosesAfterAContainment(t *testing.T) {
 			}
 			var effects []string
 			for _, e := range entries {
-				if strings.HasPrefix(e.Text, "Watchman saw") || strings.HasPrefix(e.Text, "The application refused") {
+				if strings.HasPrefix(e.Text, "The detector saw") || strings.HasPrefix(e.Text, "The application refused") {
 					effects = append(effects, e.Source+" "+e.Tone+" "+e.Text)
 				}
 			}

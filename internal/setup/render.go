@@ -423,7 +423,7 @@ func addDemoSignIn(doc map[string]any, app string) error {
 				return nil
 			}
 			return fmt.Errorf("the feed %v of %s takes the routes of its mapping, so setup cannot add the sign-in routes %s.\n"+
-				"Add them to the mapping with nightwatch investigate, copy the new mapping to the Watchman Machine, and pair the\n"+
+				"Add them to the mapping with nightwatch investigate, copy the new mapping to the detector Machine, and pair the\n"+
 				"feed again with -routes that name every route (see \"Pair a live feed\" in docs/deploy.md). Then run setup again.\n"+
 				"To keep the feed as it is, give it a sign_in section in deploy/watchman.json",
 				feed["name"], app, strings.Join(demoSignInRoutes, ", "))
@@ -491,7 +491,7 @@ func demoFeedNote(disk, rendered []byte, app string) string {
 	}
 	note := fmt.Sprintf("the feed %s gets %s", f.Name, strings.Join(adds, " and "))
 	if len(routes) > 0 {
-		note += "; if its mapping lists allowed_routes, they must hold these routes, or Watchman refuses its config"
+		note += "; if its mapping lists allowed_routes, they must hold these routes, or the detector refuses its config"
 	}
 	return note
 }

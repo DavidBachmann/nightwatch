@@ -301,7 +301,7 @@ func (c Config) validate() error {
 	if c.Scheduler.configured() {
 		checkToken("scheduler.token_env", c.Scheduler.TokenEnv, c.Scheduler.Token, "the scheduler")
 	}
-	checkToken("watchman_token_env", c.WatchmanTokenEnv, c.WatchmanToken, "Watchman")
+	checkToken("watchman_token_env", c.WatchmanTokenEnv, c.WatchmanToken, "the detector")
 	if c.Gateway.configured() {
 		checkToken("gateway.token_env", c.Gateway.TokenEnv, c.Gateway.Token, "the gateway")
 		if c.Installation == "" {

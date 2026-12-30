@@ -27,8 +27,9 @@ func (c *conv) investigation(f string, v *watchman.Investigation) *Investigation
 	o.Head = Head{Observed: c.countInt(f+".head.observed", v.Head.Observed), Usual: c.countPtr(f+".head.usual", v.Head.Usual)}
 	o.Head.Text, o.Head.UsualText = headText(o.Head.Observed, o.Question == signInQuestion), headUsualText(o.Head.Usual)
 	o.Watchman = watchmanText(o.Head)
-	o.Hold = Hold{State: c.oneOf(f+".hold.state", v.Hold.State, holdStates), Label: c.fixed(f+".hold.label", v.Hold.Label, holdLabels),
-		Until: c.atPtr(f+".hold.until", v.Hold.Until), At: c.atPtr(f+".hold.at", v.Hold.At)}
+	o.Hold = Hold{State: c.oneOf(f+".hold.state", v.Hold.State, holdStates),
+		Label: c.fixed(f+".hold.label", currentWords(v.Hold.Label), holdLabels), Until: c.atPtr(f+".hold.until", v.Hold.Until),
+		At: c.atPtr(f+".hold.at", v.Hold.At)}
 	o.Hold.Text = holdText(o.Hold)
 	if r := v.Rule; r != nil {
 		o.Rule = &Rule{State: c.oneOf(f+".rule.state", r.State, ruleStates), Until: c.atPtr(f+".rule.until", r.Until)}
@@ -162,7 +163,7 @@ func (c *conv) handoff(f string, h *watchman.InvestigationHandoff) *Handoff {
 	}
 	o.Sentence, o.ActionLabel = handoffSentence(o.Counts), actionLabels[o.Action]
 	if h.Checked != "" {
-		o.Checked = c.fixed(f+".checked", h.Checked, checkedTexts)
+		o.Checked = c.fixed(f+".checked", currentWords(h.Checked), checkedTexts)
 	}
 	for i, x := range list(c, f+".hypotheses", h.Hypotheses) {
 		p := fmt.Sprintf("%s.hypotheses[%d]", f, i)

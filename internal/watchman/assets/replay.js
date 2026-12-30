@@ -1,7 +1,7 @@
 // The player of a public replay site. It loads before the page scripts and
 // answers their requests for /live.json and the case's live.json with the
 // public frame of the playback moment, so the live view and the case page
-// play the captured run as Watchman showed it. On the overview, the case
+// play the captured run as the detector showed it. On the overview, the case
 // list and the case page, it swaps the page's regions for the snapshot of
 // the playback moment. One stored clock drives everything: the playback
 // start lives in sessionStorage, so the replay goes on when the visitor
@@ -172,7 +172,7 @@
   // running reports a phase between the start and the end of a replay.
   function running(ph) { return ph === "playing" || ph === "paused" || ph === "deciding"; }
 
-  // watchmanAt maps milliseconds of play to Watchman's time through the
+  // watchmanAt maps milliseconds of play to the detector's time through the
   // segments, so a shortened wait passes quickly and the rest plays in
   // its own time.
   function watchmanAt(t, p) {
@@ -185,7 +185,7 @@
     return t.end;
   }
 
-  // moment is the phase, Watchman's time and the milliseconds of play.
+  // moment is the phase, the detector's time and the milliseconds of play.
   function moment(t, now) {
     var ph = phase(t, now), live = running(ph);
     var p = live ? played(t, clockState(), now) : ph === "finished" ? t.play_ms : 0;
@@ -279,7 +279,7 @@
   var livePath = /^\/(live|cases\/NW-[1-9][0-9]*\/live)\.json$/;
 
   // The page scripts ask for their JSON through this shim. Each answer is
-  // the frame of the playback moment, with Watchman's time of that moment.
+  // the frame of the playback moment, with the detector's time of that moment.
   // The answer honours the caller's abort signal.
   window.fetch = function (input, init) {
     var url;
@@ -605,11 +605,10 @@
   }
 
   // voice gives the approval entry of the Activity the visitor's words
-  // while a replay plays on after the visitor's own decision. Before and
-  // after a replay, and after a wait that ran out, the entry keeps the
-  // operator's words.
+  // after the visitor's own decision, until a restart. Before a replay,
+  // and after a wait that ran out, the entry keeps the operator's words.
   function voice(m) {
-    var s = clockState(), mine = (m.phase === "playing" || m.phase === "paused") && !!s && s.decided === "you";
+    var s = clockState(), mine = m.phase !== "ready" && !!s && s.decided === "you";
     Array.prototype.forEach.call(document.querySelectorAll("#activity .activity-item"), function (li) {
       var p = li.hasAttribute("data-visitor") ? li.querySelector(".activity-text") : null;
       if (!p) return;

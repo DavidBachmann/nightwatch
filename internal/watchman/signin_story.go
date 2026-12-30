@@ -547,7 +547,7 @@ func signInTree(s SignInView, verified bool, rows []client.OperatorEvidence, cho
 			pos[m.SessionRef] = m.Position
 		}
 	}
-	checked := SignInBeat{Kind: "checked", Text: "Watchman checked"}
+	checked := SignInBeat{Kind: "checked", Text: "The detector checked"}
 	if !verified {
 		checked = SignInBeat{Kind: "evidence", Text: "From the evidence alone"}
 	}
@@ -674,7 +674,7 @@ type signInStory struct {
 
 // watchmanWords says whose words the unknowns and the coverage beside an
 // assessment are.
-const watchmanWords = "Watchman's own text, from its counts and checks. No model wrote it."
+const watchmanWords = "The detector's own text, from its counts and checks. No model wrote it."
 
 // storyPendingLabel stands in for a finding while the investigation runs.
 const storyPendingLabel = "Pending"
@@ -698,7 +698,7 @@ func signInStoryOf(v CaseView, inv *Investigation) *signInStory {
 	st.Report, st.BylineIcon = string(r.Source), sourceIcon("Investigator")
 	switch {
 	case r.Source == report.SourceModel && inv != nil && inv.ModelName != "":
-		st.Byline = "Written by the investigator (" + inv.ModelName + "). Watchman checked it against the evidence."
+		st.Byline = "Written by the investigator (" + inv.ModelName + "). The detector checked it against the evidence."
 	case r.Source == report.SourceModel:
 		st.Byline = writtenBy(r.Source)
 	default:
@@ -708,7 +708,7 @@ func signInStoryOf(v CaseView, inv *Investigation) *signInStory {
 			st.Byline = inv.SourceText
 		}
 		if v.Verification == string(cases.Verified) {
-			st.Byline += " Watchman checked it against the evidence."
+			st.Byline += " The detector checked it against the evidence."
 		} else {
 			st.Byline += " This report comes from the evidence alone."
 		}
@@ -751,10 +751,10 @@ func storyPending(inv *Investigation) (byline, pending, label string) {
 	}
 	switch state {
 	case InvestigationDispatched, InvestigationRunning, InvestigationWaiting:
-		return "Waiting for the investigator's report.", "The findings show here once Watchman has checked the investigator's " +
+		return "Waiting for the investigator's report.", "The findings show here once the detector has checked the investigator's " +
 			"report.", storyPendingLabel
 	case InvestigationUnchecked:
-		return "Watchman could not check the investigator's report.", "This page shows no findings, because Watchman checks a " +
+		return "The detector could not check the investigator's report.", "This page shows no findings, because the detector checks a " +
 			"sign-in report only when it arrives.", "Not known"
 	case InvestigationFailed:
 		return "The investigation could not finish.", "This page shows no findings. Review the sessions that started during " +

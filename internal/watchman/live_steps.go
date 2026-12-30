@@ -168,7 +168,7 @@ func holdStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 		s.State, s.Label, s.Text, s.Short = LiveStepDone, "Page not held", "Not held. The page went to the notifier at once.", "not held"
 	case cases.TriageHeld:
 		s.State, s.Until = LiveStepActive, optionalTime(d.TriageUntil)
-		s.Text = fmt.Sprintf("Watchman holds the page until %s UTC, so a late receipt can still explain the requests.",
+		s.Text = fmt.Sprintf("The detector holds the page until %s UTC, so a late receipt can still explain the requests.",
 			clockSecond(d.TriageUntil))
 		s.Short = "until " + clockSecond(d.TriageUntil)
 		if checkingJobSource(rec, d) {
@@ -210,7 +210,7 @@ func checkingJobSource(rec cases.CaseRecord, d cases.Delivery) bool {
 
 // checkingText says what Watchman does with a page while checkingJobSource
 // holds.
-const checkingText = "Watchman checks whether job history is connected. Without it, the page goes out at once."
+const checkingText = "The detector checks whether job history is connected. Without it, the page goes out at once."
 
 func investigatorStep(rec cases.CaseRecord, li LiveInvestigator) LiveStep {
 	s := liveStep("investigator", li.Text, "")
@@ -244,13 +244,13 @@ func investigatorStep(rec cases.CaseRecord, li LiveInvestigator) LiveStep {
 		switch cases.Verification(li.Verification) {
 		case cases.Verified:
 			s.State, s.Short = LiveStepDone, "answer verified"
-			s.Text = dispatched + "Watchman checked the answer against the evidence and verified it."
+			s.Text = dispatched + "The detector checked the answer against the evidence and verified it."
 		case cases.Rejected:
 			s.State, s.Tone, s.Short = LiveStepFailed, toneGap, "answer rejected"
-			s.Text = dispatched + "Watchman rejected the answer and shows the deterministic report instead."
+			s.Text = dispatched + "The detector rejected the answer and shows the deterministic report instead."
 		case cases.Unverified:
 			s.State, s.Tone, s.Short = LiveStepFailed, toneGap, "answer unchecked"
-			s.Text = dispatched + "Watchman could not check the answer against the evidence."
+			s.Text = dispatched + "The detector could not check the answer against the evidence."
 		default:
 			s.State, s.Tone, s.Short = LiveStepFailed, toneGap, "no answer"
 			if d, ok := firstPage(rec.Deliveries); ok && explainedDrop(d) && j.Result == nil {
@@ -305,7 +305,7 @@ func evidenceStep(li LiveInvestigator) LiveStep {
 }
 
 func checkStep(c *LiveCheck, li LiveInvestigator) LiveStep {
-	s := liveStep("check", "Watchman checks the case's requests against signed scheduler receipts.", "not yet")
+	s := liveStep("check", "The detector checks the case's requests against signed scheduler receipts.", "not yet")
 	if c == nil {
 		return s
 	}
@@ -326,13 +326,13 @@ func checkStep(c *LiveCheck, li LiveInvestigator) LiveStep {
 	}
 	s.Text = matchedText(c.Matched) + " " + unexplainedText(c.Unexplained)
 	if c.Unchecked > 0 {
-		s.Text += fmt.Sprintf(" Watchman could not check %s of them by request ID.", thousands(c.Unchecked))
+		s.Text += fmt.Sprintf(" The detector could not check %s of them by request ID.", thousands(c.Unchecked))
 	}
 	// The check at detection runs first. The fixed rule checks again once
 	// the investigation ends, until the deadline.
 	if c.Stage == string(cases.StageDetection) && (li.State == LiveJobQueued || li.State == LiveJobRunning || li.State == LiveJobWaiting) {
 		s.State = LiveStepActive
-		s.Text = "At detection: " + s.Text + " Watchman checks again after the investigation."
+		s.Text = "At detection: " + s.Text + " The detector checks again after the investigation."
 	}
 	return s
 }
@@ -345,7 +345,7 @@ func pageStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 	key := d.Key()
 	switch {
 	case checkingJobSource(rec, d):
-		s.Text, s.Short = "Waits until Watchman knows whether job history is connected.", "held"
+		s.Text, s.Short = "Waits until the detector knows whether job history is connected.", "held"
 	case d.TriageHold == cases.TriageHeld:
 		s.Text, s.Short = "Goes out at the deadline, unless a late receipt explains every request.", "held"
 	case d.TriageHold == cases.TriageDropped:
@@ -353,7 +353,7 @@ func pageStep(rec cases.CaseRecord, d cases.Delivery, ok bool) LiveStep {
 		s.Text, s.Short = "Not sent. "+cases.TriageText(d.TriageReason), "not sent"
 		if explainedDrop(d) {
 			s.Tone, s.Short = toneExplained, "explained"
-			s.Text = "Not sent. Watchman's check found approved, signed work for every request."
+			s.Text = "Not sent. The detector's check found approved, signed work for every request."
 		}
 	case d.Status == cases.DeliveryAccepted:
 		at, _ := auditTime(rec, cases.AuditDeliveryResult, key, "accepted", true)

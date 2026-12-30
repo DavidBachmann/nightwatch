@@ -220,7 +220,7 @@ func (w *Watchman) sessionAppUnknown(r *SignInReview, basis signInBasis) (SignIn
 		return SignInUnknown{}, false
 	}
 	return SignInUnknown{Code: unknownSessionApp, Text: fmt.Sprintf("Session %s came from the session source %s for %s in %s, "+
-		"which is not the application %s that the containment section names for this feed. Watchman offers no way to end the session.",
+		"which is not the application %s that the containment section names for this feed. The detector offers no way to end the session.",
 		r.SessionRef, orUnknown(r.Source), orUnknown(r.Service), orUnknown(r.Environment), app.App)}, true
 }
 
@@ -244,16 +244,16 @@ func sessionSourceFits(r SignInReview, inc cases.Incident, app config.Containmen
 func signInUnknowns(f report.Facts, ev signInEvidence, scope sessionScope) []SignInUnknown {
 	out := []SignInUnknown{}
 	for _, id := range ev.foreign {
-		text := fmt.Sprintf("Evidence %s names no session source, so Watchman cannot tell that its sessions belong to %s in %s. "+
-			"Watchman did not use it.", id, scope.service, scope.environment)
+		text := fmt.Sprintf("Evidence %s names no session source, so the detector cannot tell that its sessions belong to %s in %s. "+
+			"The detector did not use it.", id, scope.service, scope.environment)
 		if src := ev.sources[id]; src.Service != "" {
-			text = fmt.Sprintf("Evidence %s holds sessions of the session source %s for %s in %s, not of %s in %s. Watchman did not use it.",
+			text = fmt.Sprintf("Evidence %s holds sessions of the session source %s for %s in %s, not of %s in %s. The detector did not use it.",
 				id, orUnknown(src.Name), src.Service, orUnknown(src.Environment), scope.service, scope.environment)
 		}
 		out = append(out, SignInUnknown{Code: unknownSessionSource, Text: text})
 	}
 	if f.Signal.SuccessfulSignIns == nil {
-		out = append(out, SignInUnknown{Code: unknownNotCounted, Text: "Watchman could not count the successful sign-ins of the case window, " +
+		out = append(out, SignInUnknown{Code: unknownNotCounted, Text: "The detector could not count the successful sign-ins of the case window, " +
 			"so no count shows that every sign-in has a session record."})
 	}
 	if text := report.SignInShortfall(f); text != "" {

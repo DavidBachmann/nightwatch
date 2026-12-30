@@ -254,7 +254,7 @@ func TestBaselineNoticeSendsFixedText(t *testing.T) {
 	}
 	wantText := "Nightwatch notice. The baseline may have missed a break.\n" +
 		"Feed nw-demo, window 2026-12-20 07:10 UTC to 2026-12-20 07:15 UTC: the window held more rows than one evaluation " +
-		"may copy, so Watchman counted it in SQL and checked no caller.\n" +
+		"may copy, so the detector counted it in SQL and checked no caller.\n" +
 		"A break in this window may have no checked case. Run nightwatch coverage to see the baseline of the feed."
 	if email.Subject != "Nightwatch notice - the baseline of feed nw-demo may have missed a break" || email.Text != wantText {
 		t.Errorf("baseline notice email = %q / %q", email.Subject, email.Text)

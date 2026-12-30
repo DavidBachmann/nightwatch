@@ -70,10 +70,10 @@
 </section>
 
 <section class="block" aria-labelledby="check-title">
-<h2 id="check-title">Watchman's check</h2>
+<h2 id="check-title">The detector's check</h2>
 {{with .Check}}<div id="check-body">
 <dl class="facts">
-<div class="fact"><dt>Report</dt><dd>{{if .Verification}}<span class="data">{{.Verification}}</span> by Watchman{{else}}No answer from the investigator yet.{{end}}</dd></div>
+<div class="fact"><dt>Report</dt><dd>{{if .Verification}}<span class="data">{{.Verification}}</span> by the detector{{else}}No answer from the investigator yet.{{end}}</dd></div>
 {{if .Rules}}<div class="fact"><dt>Fixed rule</dt><dd>{{range .Rules}}<p>{{.}}</p>{{end}}<p class="muted">{{.RuleNote}}</p></dd></div>
 {{end}}</dl>
 {{range .Notes}}<p class="note">{{icon "gap"}}<span><strong>{{.Label}}</strong> {{.Text}}{{with .Data}}<span class="data">{{.}}</span>.{{end}}</span></p>
@@ -207,7 +207,7 @@
 {{end}}{{end}}
 
 {{define "story-watchman"}}<div id="story-watchman" class="story-watchman" data-unknowns="{{len .Unknowns}}" data-coverage="{{with .CoverageState}}{{.}}{{else}}complete{{end}}">
-<p class="story-label">Watchman found</p>
+<p class="story-label">The detector found</p>
 <ul class="watchman-found">
 {{with .Coverage}}<li id="story-coverage" data-code="session_coverage">{{icon "gap"}}<span>{{.}}</span></li>
 {{end}}{{range $i, $u := .Unknowns}}<li id="story-unknown-{{next $i}}" data-code="{{.Code}}">{{icon "gap"}}<span>{{.Text}}</span></li>

@@ -198,7 +198,7 @@ func TestReplaySiteOfAVendorRun(t *testing.T) {
 	if strings.Contains(act, `class="activity-kind"`) {
 		t.Error("Activity labels a call whose record credits no one")
 	}
-	for _, want := range []string{`Watchman, the part of Nightwatch that always runs, opened <span class="case-id">NW-42</span>`, "successful requests from",
+	for _, want := range []string{`The detector opened <span class="case-id">NW-42</span>`, "successful requests from",
 		"The notifier&#39;s provider accepted the page.", "Scheduled backfill: only partly explains the surge."} {
 		if !strings.Contains(act, want) {
 			t.Errorf("Activity lacks %q", want)
@@ -220,7 +220,7 @@ func TestReplaySiteOfASignInRun(t *testing.T) {
 
 	casePage := string(rs.files["/cases/NW-42"])
 	for _, want := range []string{"Surge of failed sign-ins on Booking API", `id="sign-in-story"`, "16 sessions started in the case window.",
-		"Session to review", "847 distinct records", "Watchman checked", `<strong class="data">Account 6</strong>`, watchman.SignInExportOp,
+		"Session to review", "847 distinct records", "The detector checked", `<strong class="data">Account 6</strong>`, watchman.SignInExportOp,
 		`id="inv-sessions"`, `data-session="Session 16" data-review="true"`, `id="session-mark-16"`,
 		`data-session="Session 16" data-flagged="yes"`, `data-session="Session 15" data-flagged="no"`,
 		`<p id="ss-listed" class="ss-listed">When listed: Session 16 was flagged for an operation new for its account. ` +

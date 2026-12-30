@@ -17,8 +17,8 @@ These are in scope, and we want to hear about them:
 - A way for the model, or anything that controls model input, to see a private evidence value: region names, job IDs, approvers, record references, advisory text or raw logs.
 - A way to call the evidence service without a valid case grant.
 - A way to use a grant outside its case, tools, window, call budget or lifetime.
-- A way to make Watchman accept events it should reject, or to suppress or forge a page.
-- A way to make a Sprite accept a request that Watchman did not sign, or to replay one.
+- A way to make the detector accept events it should reject, or to suppress or forge a page.
+- A way to make a Sprite accept a request that the detector did not sign, or to replay one.
 - A way to make the evidence service accept a scheduler receipt with a bad signature.
 - A way for a report that fails validation to reach an operator, a page or a case file.
 - A credential or token that reaches a log, a prompt, a page, a case file or a Sprite's disk.
@@ -26,7 +26,7 @@ These are in scope, and we want to hear about them:
 - A way for a Sprite to reach a public host other than the connector gateway while its egress policy is set.
 - A way for the investigator to act on production systems. It must only read and recommend.
 
-The trust roots are the Watchman Machine, the scheduler signing key and the Fly.io organization. A finding that needs control of one is out of scope, and so is the synthetic demo data. The [threat model](docs/threat-model.md) explains these limits.
+The trust roots are the detector Machine, the scheduler signing key and the Fly.io organization. A finding that needs control of one is out of scope, and so is the synthetic demo data. The [threat model](docs/threat-model.md) explains these limits.
 
 ## Notes for reviewers
 
@@ -41,17 +41,17 @@ This table covers the OWASP Top 10 for Agentic Applications (2026) and the OWASP
 
 | ID | Risk | Nightwatch |
 | --- | --- | --- |
-| ASI01 | Agent Goal Hijack | Watchman sets the goal and recipe. No free text from logs or advisories reaches the model. |
+| ASI01 | Agent Goal Hijack | The detector sets the goal and recipe. No free text from logs or advisories reaches the model. |
 | ASI02 | Tool Misuse and Exploitation | Six read-only tools, limited by a case grant and 12 tool calls per job. |
-| ASI03 | Identity and Privilege Abuse | No keys in Sprites, one label per connector, a proxy-only Watchman token, and an egress policy that denies every public domain, checked by `nightwatch doctor`. |
+| ASI03 | Identity and Privilege Abuse | No keys in Sprites, one label per connector, a proxy-only detector token, and an egress policy that denies every public domain, checked by `nightwatch doctor`. |
 | ASI04 | Agentic Supply Chain Vulnerabilities | All tools are Go code in this repository, and models come from an approved list. Release binaries carry a build provenance attestation. Gap: no release exists yet. |
 | ASI05 | Unexpected Code Execution (RCE) | Not applicable. The model has no shell, code or file tool. |
 | ASI06 | Memory & Context Poisoning | No memory between cases. No feedback learning. |
 | ASI07 | Insecure Inter-Agent Communication | Ed25519 wake signatures with audience, timestamp and nonce. Gap: plain HTTP on the WireGuard private network. |
 | ASI08 | Cascading Failures | A critical page waits for the triage deadline at most, and a model failure releases it at once. A rule-based report replaces a failed model. |
 | ASI09 | Human-Agent Trust Exploitation | Code sets confidence. Pages use fixed texts. Only a person closes a case. |
-| ASI10 | Rogue Agents | The investigator acts only while Watchman's request is open, and every tool call is audited. |
-| LLM01:2025 | Prompt Injection | As ASI01, plus report validation in both the investigator and Watchman. |
+| ASI10 | Rogue Agents | The investigator acts only while the detector's request is open, and every tool call is audited. |
+| LLM01:2025 | Prompt Injection | As ASI01, plus report validation in both the investigator and the detector. |
 | LLM02:2025 | Sensitive Information Disclosure | Strict projections and marker leak tests. Logs carry codes, not content. |
 | LLM03:2025 | Supply Chain | Pinned Go modules and staticcheck; CI actions pinned to commits; release binaries with checksums and build provenance. Gap: no release exists yet. |
 | LLM04:2025 | Data and Model Poisoning | Not applicable: no training and no retrieval store. Scheduler receipts are signed. |

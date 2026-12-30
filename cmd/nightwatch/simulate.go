@@ -18,7 +18,7 @@ import (
 
 const simulateUsage = `usage: nightwatch simulate [flags]
 
-Runs the whole system on this machine: the evidence service, Watchman, the
+Runs the whole system on this machine: the evidence service, the detector, the
 investigator, the notifier and a stand-in for Resend, on loopback with fresh
 keys. Each scenario sends one minute of demo traffic, waits for the case and
 prints it. -scenario sign-in-variants instead seeds the evidence service with
@@ -57,7 +57,7 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 		"investigator config with the model prices, for a real provider")
 	repeat := fs.Int("repeat", 1, "runs of each scenario; more than 1 prints one line per run")
 	triageDeadline := fs.Duration("triage-deadline", 0,
-		"how long Watchman holds the first page of a critical case (default 20s, or 2m with a real model)")
+		"how long the detector holds the first page of a critical case (default 20s, or 2m with a real model)")
 	asJSON := fs.Bool("json", false, "print the scorecard as JSON on stdout, and the rest on stderr")
 	outDir := fs.String("out", "", "directory for the Markdown case file of every run")
 	verbose := fs.Bool("v", false, "print the logs of every role on stderr")

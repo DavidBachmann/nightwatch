@@ -39,7 +39,7 @@ commands:
 
 operator commands (NIGHTWATCH_URL, default http://localhost:18081, and NIGHTWATCH_TOKEN):
   incidents     list the incidents
-  coverage      show what Watchman sees of each paired live feed, its gaps and its baseline
+  coverage      show what the detector sees of each paired live feed, its gaps and its baseline
   history       send the approved completions of a log export as a feed's history: history import FILE -feed NAME -config FILE
   inspect       show one case: inspect NW-42 [-json|-markdown|-ocsf]
   acknowledge   record that you have seen a case: acknowledge NW-42

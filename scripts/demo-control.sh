@@ -7,7 +7,7 @@
 # usage: scripts/demo-control.sh
 #
 # Resolve the attack case first (nightwatch resolve NW-42 -reason ...).
-# Watchman keeps one active case per credential and signal, so while the
+# The detector keeps one active case per credential and signal, so while the
 # attack case is open, this run's spike only updates it.
 #
 # Steps:

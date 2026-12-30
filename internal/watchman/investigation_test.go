@@ -186,10 +186,10 @@ func TestInvestigationCreditsTheModelOnlyForAVerifiedModelReport(t *testing.T) {
 			"Rule-based report: the model did not answer in time."},
 		{"rejected answer", cases.JobResult{ResponseModel: "claude-opus-5-5"},
 			CaseView{Report: deterministic, Verification: "rejected"}, InvestigationFallback, "",
-			"Rule-based report: Watchman rejected the model's answer."},
+			"Rule-based report: the detector rejected the model's answer."},
 		{"unchecked answer", cases.JobResult{ResponseModel: "claude-opus-5-5"},
 			CaseView{Verification: "unverified"}, InvestigationUnchecked, "",
-			"Watchman could not check the answer, so this view shows no report."},
+			"The detector could not check the answer, so this view shows no report."},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			inv := investigationOf(doneRecord(cases.StateNeedsHuman, tt.res), tt.v, nil, InvestigationHead{}, spriteNames{})
@@ -244,7 +244,7 @@ func afterCheck(status string) cases.CaseRecord {
 func TestInvestigationHold(t *testing.T) {
 	held := investigationHold(afterCheck(statusOK))
 	if held.State != "held" || held.Until == nil || !held.Until.Equal(invAt.Add(2*time.Minute)) || held.At != nil ||
-		held.Label != "Watchman holds the page" || held.Text != "until 21:34:00 UTC" {
+		held.Label != "The detector holds the page" || held.Text != "until 21:34:00 UTC" {
 		t.Errorf("held = %+v", held)
 	}
 	released := investigationHold(doneRecord(cases.StateNeedsHuman, cases.JobResult{}))
@@ -269,7 +269,7 @@ func TestHoldViewsWaitForTheFirstCheck(t *testing.T) {
 		rec := invRecord(cases.JobPending, claimed(invAt.Add(time.Second)))
 		d, ok := firstPage(rec.Deliveries)
 		if h := investigationHold(rec); h.State != "checking" || h.Until != nil || h.At != nil ||
-			h.Label != "Watchman checks for job history" || h.Text != "in progress" || h.Icon() != "working" {
+			h.Label != "The detector checks for job history" || h.Text != "in progress" || h.Icon() != "working" {
 			t.Errorf("hold = %+v, want checking without a deadline", h)
 		}
 		// The hold row shows the work, so the rule line waits with a
@@ -283,15 +283,15 @@ func TestHoldViewsWaitForTheFirstCheck(t *testing.T) {
 			t.Errorf("hold step = %+v, want it checking without a deadline", s)
 		}
 		if s := pageStep(rec, d, ok); s.State != LiveStepPending || s.Short != "held" ||
-			s.Text != "Waits until Watchman knows whether job history is connected." {
+			s.Text != "Waits until the detector knows whether job history is connected." {
 			t.Errorf("page step = %+v, want it held without a deadline", s)
 		}
 		if p := livePage(rec); p.State != "held" || p.Deadline != nil ||
-			p.Text != "Held while Watchman checks whether job history is connected." {
+			p.Text != "Held while the detector checks whether job history is connected." {
 			t.Errorf("live page = %+v, want it held without a deadline", p)
 		}
 		if p := pageHoldView(rec); p == nil || p.State != "held" || p.Outcome != "" ||
-			p.Text != "The page waits while Watchman checks whether job history is connected." {
+			p.Text != "The page waits while the detector checks whether job history is connected." {
 			t.Errorf("page hold = %+v, want it held without a deadline in its text", p)
 		}
 	})
@@ -304,12 +304,12 @@ func TestHoldViewsWaitForTheFirstCheck(t *testing.T) {
 		page := &rec.Deliveries[0]
 		page.TriageHold, page.TriageReason, page.TriageDecidedAt = cases.TriageReleased, cases.TriageNoJobSource, invAt.Add(2*time.Second)
 		d, ok := firstPage(rec.Deliveries)
-		if h := investigationHold(rec); h.State != "released" || h.Until != nil || h.Label != "Watchman released the page" ||
+		if h := investigationHold(rec); h.State != "released" || h.Until != nil || h.Label != "The detector released the page" ||
 			h.Text != "at 21:32:02 UTC" || h.Icon() != "send" {
 			t.Errorf("hold = %+v, want it released at the check", h)
 		}
 		if r := investigationRule(rec); r == nil || r.State != RuleNoJobSource || r.Until != nil ||
-			r.Text != "No job history is connected. Watchman paged at detection." {
+			r.Text != "No job history is connected. The detector paged at detection." {
 			t.Errorf("rule = %+v, want no_job_source at detection", r)
 		}
 		if s := holdStep(rec, d, ok); s.State != LiveStepDone || s.Until != nil || s.Short != "released" {
@@ -331,11 +331,11 @@ func TestHoldViewsWaitForTheFirstCheck(t *testing.T) {
 			rec := afterCheck(status)
 			d, ok := firstPage(rec.Deliveries)
 			if h := investigationHold(rec); h.State != "held" || h.Until == nil || !h.Until.Equal(deadline) ||
-				h.Label != "Watchman holds the page" || h.Text != "until 21:34:00 UTC" || h.Icon() != "clock" {
+				h.Label != "The detector holds the page" || h.Text != "until 21:34:00 UTC" || h.Icon() != "clock" {
 				t.Errorf("hold = %+v, want held with the deadline", h)
 			}
 			if r := investigationRule(rec); r == nil || r.State != RuleHeld || r.Until == nil || !r.Until.Equal(deadline) ||
-				r.Text != "Watchman holds the page until 21:34:00 UTC, so a late receipt can still explain the requests." {
+				r.Text != "The detector holds the page until 21:34:00 UTC, so a late receipt can still explain the requests." {
 				t.Errorf("rule = %+v, want held with the deadline", r)
 			}
 			if s := holdStep(rec, d, ok); s.State != LiveStepActive || s.Until == nil || !s.Until.Equal(deadline) ||
@@ -369,7 +369,7 @@ func TestInvestigationHandoffAfterThePage(t *testing.T) {
 	inv := investigationOf(rec, v, nil, investigationHead(512, nil, time.Minute), sprites)
 	h := inv.Handoff
 	if h == nil || h.State != HandoffReady || h.AssessmentLabel != "Suspected misuse" || h.Tone != toneUnexplained ||
-		h.ActionLabel != "Review suspending and rotating the credential." || h.Checked != "Watchman independently verified the findings." {
+		h.ActionLabel != "Review suspending and rotating the credential." || h.Checked != "The detector independently verified the findings." {
 		t.Fatalf("handoff = %+v", h)
 	}
 	if got := fmt.Sprint(h.Counts); got != "[{handoff-requests 512 requests plain} {handoff-matched 12 matched explained} "+
@@ -422,7 +422,7 @@ func TestInvestigationShowsOnlyHypothesesOfACheckedReport(t *testing.T) {
 		len([]rune(hs[1].Text)) > maxHypothesisRunes+2 || !strings.HasSuffix(hs[1].Text, "...") || hs[1].Tone != toneGap {
 		t.Errorf("hypotheses = %+v", hs)
 	}
-	if inv.Handoff.Words != "The investigator's words, checked by Watchman." || inv.Handoff.Unknown != "UNKNOWNMARK" {
+	if inv.Handoff.Words != "The investigator's words, checked by the detector." || inv.Handoff.Unknown != "UNKNOWNMARK" {
 		t.Errorf("words = %q, unknown %q", inv.Handoff.Words, inv.Handoff.Unknown)
 	}
 }
@@ -483,7 +483,7 @@ func TestLiveViewShowsTheInvestigation(t *testing.T) {
 				t.Errorf("served %q: the case page lacks %s", served, want)
 			}
 		}
-		for _, want := range []string{`"handoff":{"state":"waiting"`, `"rule":{"state":"held","text":"Watchman holds the page until 07:18:00 UTC`} {
+		for _, want := range []string{`"handoff":{"state":"waiting"`, `"rule":{"state":"held","text":"The detector holds the page until 07:18:00 UTC`} {
 			if !strings.Contains(heldJSON, want) {
 				t.Errorf("served %q: live.json lacks %s", served, want)
 			}

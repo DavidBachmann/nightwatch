@@ -51,7 +51,7 @@ func caseCheckOf(v CaseView) caseCheck {
 		c.Rules, c.RuleNote = rc.Texts(), ruleNote
 	}
 	if v.Verification == string(cases.Rejected) {
-		c.Notes = append(c.Notes, checkNote{Label: "Rejected.", Text: "Watchman rejected the investigator's answer, because it " +
+		c.Notes = append(c.Notes, checkNote{Label: "Rejected.", Text: "The detector rejected the investigator's answer, because it " +
 			"does not match the evidence. This page shows the deterministic report, built from the evidence alone. Fields that failed: ",
 			Data: strings.Join(v.Problems, ", ")})
 	}

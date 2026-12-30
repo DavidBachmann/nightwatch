@@ -26,7 +26,7 @@ const pairFeedUsage = `usage: nightwatch pair-feed -mapping FILE -fly-app APP -e
 
 Pair a saved mapping with a Fly app's live log stream. It shows the app, the
 environment and the route templates to accept in one preview, and after you
-confirm it writes the feed entry into the Watchman config. The mapping file
+confirm it writes the feed entry into the detector config. The mapping file
 stays as it is. It reaches no network.
 
 flags:
@@ -51,16 +51,16 @@ func runPairFeed(args []string, stdout, stderr io.Writer) error {
 	}
 	var f pairFeedFlags
 	fs.StringVar(&f.mappingPath, "mapping", "", "the mapping that investigate -save-mapping wrote (required)")
-	fs.StringVar(&f.mappingAt, "mapping-at", "", "where Watchman reads the mapping, when not at -mapping, such as /data/mapping.json")
+	fs.StringVar(&f.mappingAt, "mapping-at", "", "where the detector reads the mapping, when not at -mapping, such as /data/mapping.json")
 	fs.StringVar(&f.exportPath, "export", "", "the log export that the mapping came from; its route templates are offered")
 	fs.StringVar(&f.flyApp, "fly-app", "", "the Fly app that writes the logs (required)")
 	fs.StringVar(&f.environment, "environment", "", `the app's environment, such as "production" (required)`)
 	fs.StringVar(&f.org, "org", "personal", "the Fly organization slug, the stream's user")
-	fs.StringVar(&f.name, "name", "", "the feed's name in Watchman (default the app)")
-	fs.StringVar(&f.tokenEnv, "token-env", defaultFeedTokenEnv, "the variable that holds the read-only token on the Watchman Machine")
+	fs.StringVar(&f.name, "name", "", "the feed's name in the detector (default the app)")
+	fs.StringVar(&f.tokenEnv, "token-env", defaultFeedTokenEnv, "the variable that holds the read-only token on the detector Machine")
 	fs.StringVar(&f.server, "server", "", "the stream's NATS server (default "+feed.DefaultServer+")")
 	fs.StringVar(&f.routes, "routes", "", "comma-separated route templates to accept; without it, every template in the export")
-	fs.StringVar(&f.configPath, "config", "", "the Watchman config to add the feed to; without it, the entry goes to stdout")
+	fs.StringVar(&f.configPath, "config", "", "the detector config to add the feed to; without it, the entry goes to stdout")
 	fs.BoolVar(&f.detectNewRoutes, "detect-new-routes", false,
 		"store completions on other route templates as unapproved, so the baseline can see a new operation")
 	fs.BoolVar(&f.yes, "yes", false, "pair without asking, after the preview")
@@ -144,13 +144,13 @@ func pairFeed(ctx context.Context, f pairFeedFlags, s session, stdout, stderr io
 			return err
 		}
 		fmt.Fprintf(stdout, "%s\n", b)
-		fmt.Fprintln(stderr, `Add this entry to "feeds" in the Watchman config.`)
+		fmt.Fprintln(stderr, `Add this entry to "feeds" in the detector config.`)
 		return nil
 	}
 	if err := writeFeedEntry(f.configPath, p.entry); err != nil {
 		return fmt.Errorf("pair-feed: %w", err)
 	}
-	fmt.Fprintf(stderr, "Paired %s in %s. Deploy Watchman, then run nightwatch coverage.\n", p.entry.FlyApp, f.configPath)
+	fmt.Fprintf(stderr, "Paired %s in %s. Deploy the detector, then run nightwatch coverage.\n", p.entry.FlyApp, f.configPath)
 	return nil
 }
 
@@ -320,7 +320,7 @@ func (p *feedPairing) checkMerged() error {
 		}
 	}
 	if err := config.CheckFeeds(feeds); err != nil {
-		return fmt.Errorf("the Watchman config would refuse this feed:\n%w", err)
+		return fmt.Errorf("the detector config would refuse this feed:\n%w", err)
 	}
 	return nil
 }
@@ -389,13 +389,13 @@ func (p feedPairing) text() string {
 			fmt.Fprintf(tw, "\t  %d more completion lines in the export had no accepted route or a rejected field\n", n)
 		}
 	}
-	fmt.Fprintf(tw, "Access\ta read-only token for the Fly organization %s, from %s on the Watchman Machine.\n", e.OrgSlug, e.TokenEnv)
-	fmt.Fprintf(tw, "\tThe token can read every app in the organization. Watchman subscribes to %s only.\n", e.FlyApp)
-	fmt.Fprintf(tw, "Coverage\t\"Waiting for first verified request\" until Watchman stores a completion from %s\n", e.FlyApp)
+	fmt.Fprintf(tw, "Access\ta read-only token for the Fly organization %s, from %s on the detector Machine.\n", e.OrgSlug, e.TokenEnv)
+	fmt.Fprintf(tw, "\tThe token can read every app in the organization. The detector subscribes to %s only.\n", e.FlyApp)
+	fmt.Fprintf(tw, "Coverage\t\"Waiting for first verified request\" until the detector stores a completion from %s\n", e.FlyApp)
 	fmt.Fprintf(tw, "\tand reads it back for %s. Lines from other apps, staging too, never count.\n", e.Environment)
-	fmt.Fprintf(tw, "Watchman\treads the mapping at %s and refuses it if the file changes.\n", e.MappingPath)
+	fmt.Fprintf(tw, "Detector\treads the mapping at %s and refuses it if the file changes.\n", e.MappingPath)
 	if abs, err := filepath.Abs(p.localMapping); err != nil || abs != e.MappingPath {
-		fmt.Fprintf(tw, "\tCopy %s there before Watchman starts.\n", p.localMapping)
+		fmt.Fprintf(tw, "\tCopy %s there before the detector starts.\n", p.localMapping)
 	}
 	switch {
 	case p.configPath == "":

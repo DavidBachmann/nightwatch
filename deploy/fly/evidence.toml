@@ -1,4 +1,4 @@
-# The private evidence service. It has no public service. Watchman, the demo
+# The private evidence service. It has no public service. The detector, the demo
 # apps and the investigator Sprite reach it over the private network at
 # nightwatch-evidence.internal:8080. Run exactly one Machine: deploy with
 # --ha=false, because the SQLite file on the volume has a single writer.

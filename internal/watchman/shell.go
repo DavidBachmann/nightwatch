@@ -137,7 +137,7 @@ func (w *Watchman) installation() string {
 	case len(w.feeds) > 0:
 		return w.feeds[0].Name
 	}
-	return "Watchman"
+	return "Detector"
 }
 
 // buildVersion is the module version or the VCS revision that the Go
@@ -266,7 +266,7 @@ func caseLeadOf(v CaseView, rec cases.CaseRecord) caseLead {
 		}
 		unexplained := members - check.Signed
 		l := caseLead{EvidenceID: check.EvidenceID,
-			Source: fmt.Sprintf("Watchman's own scheduler check by request ID, %s, %s.", stage, stamp(check.CheckedAt))}
+			Source: fmt.Sprintf("The detector's own scheduler check by request ID, %s, %s.", stage, stamp(check.CheckedAt))}
 		matched := "match signed scheduler receipts"
 		if check.Signed == 1 {
 			matched = "matches a signed scheduler receipt"
@@ -279,18 +279,18 @@ func caseLeadOf(v CaseView, rec cases.CaseRecord) caseLead {
 				Tone: toneOf(check.Coverage == string(report.CoverageComplete), toneHealthy, toneGap)},
 		}
 		if n := members - check.Requests; n > 0 {
-			l.Note = fmt.Sprintf("Watchman could not check %s of them by request ID.", thousands(n))
+			l.Note = fmt.Sprintf("The detector could not check %s of them by request ID.", thousands(n))
 		}
 		return l
 	case check != nil && check.Status == cases.CheckNotConnected:
 		return noJobSourceLead(check, rec)
 	case check != nil:
-		return caseLead{EvidenceID: check.EvidenceID, Note: "Watchman's scheduler check got no answer, so no count is checked yet."}
+		return caseLead{EvidenceID: check.EvidenceID, Note: "The detector's scheduler check got no answer, so no count is checked yet."}
 	case v.Watch != nil:
 		return caseLead{Source: "The store's count of the watch's matches.",
 			Counts: []leadCount{{ID: "count-matches", Value: thousands(v.Watch.Matches), Label: "matches", Tone: "plain"}}}
 	case v.Baseline != nil:
-		return caseLead{Source: "The baseline's count of the case's requests. Watchman has not checked them yet.",
+		return caseLead{Source: "The baseline's count of the case's requests. The detector has not checked them yet.",
 			Counts: []leadCount{{ID: "count-requests", Value: thousands(v.Baseline.Members), Label: "requests in the case", Tone: "plain"}}}
 	}
 	return caseLead{}
@@ -301,7 +301,7 @@ func caseLeadOf(v CaseView, rec cases.CaseRecord) caseLead {
 // sign-ins and the attempts. A receipt check says nothing about failed
 // sign-ins, so its counts do not lead.
 func signInLead(rec cases.CaseRecord) caseLead {
-	l := caseLead{Source: "Watchman's own count of the case's first window, taken in SQL."}
+	l := caseLead{Source: "The detector's own count of the case's first window, taken in SQL."}
 	var c signInCase
 	if len(rec.Findings) == 0 || json.Unmarshal(rec.Findings[0].CaseJSON, &c) != nil || len(c.Windows) == 0 {
 		return l
@@ -321,7 +321,7 @@ func signInLead(rec cases.CaseRecord) caseLead {
 // count of the case window and the usual count. No receipt can exist, so
 // it gives no matched or unexplained count.
 func noJobSourceLead(check *RuleCheck, rec cases.CaseRecord) caseLead {
-	l := caseLead{EvidenceID: check.EvidenceID, Source: "Watchman's own count of the case window. " + report.ApprovalUnknown}
+	l := caseLead{EvidenceID: check.EvidenceID, Source: "The detector's own count of the case window. " + report.ApprovalUnknown}
 	approval := leadCount{ID: "count-approval", Value: "unknown", Label: "approval", Tone: toneGap}
 	s := caseSignal(rec)
 	if s == nil {
@@ -394,7 +394,7 @@ func writtenBy(source report.Source) string {
 	if source == report.SourceDeterministic {
 		return "Written by the deterministic fallback, from the evidence alone."
 	}
-	return "Written by the investigator. Watchman checked it against the evidence."
+	return "Written by the investigator. The detector checked it against the evidence."
 }
 
 // icons are the symbols of the icon set in the layout.
@@ -486,7 +486,7 @@ func pageTone(state string) string {
 // sourceIcon picks the icon of a timeline source.
 func sourceIcon(source string) string {
 	switch source {
-	case "Watchman":
+	case "Detector":
 		return "eye"
 	case "Investigator":
 		return "search"

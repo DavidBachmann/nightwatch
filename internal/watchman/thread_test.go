@@ -238,7 +238,7 @@ func TestThreadHoldsNoModelText(t *testing.T) {
 	rec.Deliveries[0].TriageReason = cases.TriageUnverified
 	rec.Jobs[0].Result.ReceivedAt, rec.Jobs[0].Result.Verification = rec.Deliveries[0].TriageDecidedAt, cases.Unverified
 	th = buildThread(rec, cases.Refusals{}, threadOptions{keyName: "cred_xa"})
-	if len(th.Messages) != 1 || th.Messages[0].Text != "Volume surge against the baseline. Watchman could not check the investigator's answer." {
+	if len(th.Messages) != 1 || th.Messages[0].Text != "Volume surge against the baseline. The detector could not check the investigator's answer." {
 		t.Errorf("thread = %q, want the decision without the unchecked answer", threadLines(th))
 	}
 }

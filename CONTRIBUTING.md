@@ -25,10 +25,10 @@ CI runs `go mod tidy -diff` and then `make check`. To see the whole system work 
 | Path | Owns |
 |---|---|
 | `cmd/nightwatch` | The single binary and its subcommands |
-| `internal/watchman` | Watchman: intake, the loops, dispatch, the report re-check and the operator API |
+| `internal/watchman` | The detector: intake, the loops, dispatch, the report re-check and the operator API |
 | `internal/ingest` | The event schema, request validation and collector authentication |
 | `internal/detect` | One-minute windows, fixed baselines, the two rules and their ATT&CK techniques |
-| `internal/cases` | Watchman's SQLite records: incidents, jobs, the delivery outbox and the audit log |
+| `internal/cases` | The detector's SQLite records: incidents, jobs, the delivery outbox and the audit log |
 | `internal/feed` | The live log stream of a paired Fly app: the NATS client, the collector, gaps and coverage |
 | `internal/tracing` | The OpenTelemetry spans of each recorded job attempt and their export over OTLP/HTTP |
 | `internal/evidence` | The private evidence service, its tools and its strict and operator projections |
@@ -36,7 +36,7 @@ CI runs `go mod tidy -diff` and then `make check`. To see the whole system work 
 | `internal/report` | Facts, report validation, confidence and the rule-based report |
 | `internal/model` | The model interface and the OpenRouter and Anthropic adapters |
 | `internal/notifier` | The notifier on a Sprite: fixed templates and connector delivery |
-| `internal/notify` | Watchman's client for the notifier |
+| `internal/notify` | The detector's client for the notifier |
 | `internal/connector` | Sprites connector discovery and gateway URL checks |
 | `internal/grant`, `internal/wakesig`, `internal/receipt` | Case grants, signed wake requests and signed scheduler receipts |
 | `internal/doctor` | The boundary checks of `nightwatch doctor` |
@@ -47,7 +47,7 @@ CI runs `go mod tidy -diff` and then `make check`. To see the whole system work 
 | `internal/replay` | `nightwatch demo publish` and `render`: public frames of a capture, which hold only approved fields, and the static site that plays them |
 | `internal/site` | The public replay site: its manifest, `nightwatch demo serve` on the public Sprite and the outside check of `nightwatch demo verify-site` |
 | `internal/offline` | Rooted, bounded file reads and one strict JSON decoder for capture, publish and render |
-| `internal/config`, `internal/clock` | Watchman's config and the injected clock |
+| `internal/config`, `internal/clock` | The detector's config and the injected clock |
 
 Each package has a `doc.go` that says what it owns and what it must never do. Read it before you change the package.
 
@@ -55,9 +55,9 @@ Each package has a `doc.go` that says what it owns and what it must never do. Re
 
 - **No credential ever enters a Sprite.** Sprites call providers only through the connector gateway. Do not add API keys to Sprite configs or environments.
 - **The model sees only the strict projection.** Put a new tool field in the operator projection only. A count, a coverage flag or an opaque reference may also go into the strict one. Extend the leak tests.
-- **A page waits for a model only until the triage deadline.** A model failure, a failed wake or an answer that fails Watchman's check releases it at once, and anything on the critical page path must work with every model call failing.
+- **A page waits for a model only until the triage deadline.** A model failure, a failed wake or an answer that fails the detector's check releases it at once, and anything on the critical page path must work with every model call failing.
 - **Claims need evidence.** Report validation rejects uncited or contradicting claims. Do not loosen it to make a model pass.
-- **Services take time from the injected clock.** Watchman, the evidence service, the investigator, the notifier and their packages never call `time.Now()` directly. Only the `setup` and `simulate` tools read the wall clock.
+- **Services take time from the injected clock.** The detector, the evidence service, the investigator, the notifier and their packages never call `time.Now()` directly. Only the `setup` and `simulate` tools read the wall clock.
 - **Logs carry codes, not content.** Never log tokens, grants, payloads, record references or model text.
 
 ## Commits

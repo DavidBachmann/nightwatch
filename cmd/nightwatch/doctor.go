@@ -23,7 +23,7 @@ func runVersion(args []string, stdout, stderr io.Writer) error {
 
 func runDoctor(args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("doctor", stderr)
-	role := fs.String("role", "", "investigator, notifier, responder, watchman or org")
+	role := fs.String("role", "", "investigator, notifier, responder, watchman (the detector) or org")
 	configPath := fs.String("config", "", "path to the role's JSON config file (default: where the role's host keeps it)")
 	asJSON := fs.Bool("json", false, "print the report as JSON")
 	notifierSprite := fs.String("notifier-sprite", doctor.DefaultNotifierSprite, "watchman and org roles: the notifier Sprite's name")

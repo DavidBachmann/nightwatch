@@ -16,13 +16,13 @@
 //	nightwatch notifier -config notifier.json [-check]
 //	nightwatch responder -config responder.json [-check]
 //
-// Watchman is the always-on rule engine on a Fly Machine. The evidence
+// The detector is the always-on rule engine on a Fly Machine. The evidence
 // service runs on the private network. The investigator, the notifier and,
-// with containment, the responder run on Sprites, and Watchman wakes them
+// with containment, the responder run on Sprites, and the detector wakes them
 // with signed requests. The responder revokes a key or ends a session
 // after a person approves it, and does nothing else.
 //
-// The operator commands talk to Watchman's operator API, at NIGHTWATCH_URL
+// The operator commands talk to the detector's operator API, at NIGHTWATCH_URL
 // (default http://localhost:18081) with the token in NIGHTWATCH_TOKEN:
 //
 //	nightwatch incidents
