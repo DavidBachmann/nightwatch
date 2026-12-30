@@ -169,7 +169,7 @@ func (s *signInHarness) approveTarget(caseID, target string) (int, string) {
 }
 
 // The whole path for a sign-in case: the verified report names a session,
-// Watchman proposes to invalidate it, a person approves through the API,
+// Watchman proposes to end it, a person approves through the API,
 // Watchman signs invalidate_session and wakes the responder, and its own
 // count of the paired feed verifies the effect: the session's later
 // requests got 401, and other sessions and the key still succeed. The
@@ -180,19 +180,19 @@ func TestSessionContainmentEndToEnd(t *testing.T) {
 	stubReviewTarget(t, reviewSession)
 	s.w.runContainment(ctx)
 	c := s.caseJSON("/v1/incidents/" + id).Containment
-	if c == nil || c.State != ContainmentProposed || c.Action != actionsig.KindInvalidateSession || c.ActionText != "Invalidate one session" ||
+	if c == nil || c.State != ContainmentProposed || c.Action != actionsig.KindInvalidateSession || c.ActionText != "End one session" ||
 		c.SessionRef != reviewSession || c.AccountRef != reviewAccount || c.Operation != reviewOperation ||
 		c.CredentialRef != reviewSession || c.Application != "Demo analytics API" || c.Affects != "Every request with this session's token." ||
 		c.OthersLabel != "Other sessions and keys" || c.OtherKeys != "No change" || c.Reversal != "The account can sign in again." ||
-		c.ApproveText != "Invalidate this session" || c.ProposedBy != ProposedByModel || !c.CanApprove {
+		c.ApproveText != "End this session" || c.ProposedBy != ProposedByModel || !c.CanApprove {
 		t.Fatalf("proposed card = %+v", c)
 	}
 	_, cookie := s.signIn("")
 	_, page := s.sessionPage("/cases/"+id, cookie)
-	for _, want := range []string{`data-action="invalidate_session"`, `<dd id="containment-action">Invalidate one session</dd>`,
+	for _, want := range []string{`data-action="invalidate_session"`, `<dd id="containment-action">End one session</dd>`,
 		`<dd id="containment-session">` + reviewSession + `</dd>`, `<dd id="containment-account">` + reviewAccount + `</dd>`,
 		`<dd id="containment-operation">` + reviewOperation + `</dd>`, `<dt id="containment-others-label">Other sessions and keys</dt>`,
-		`<span id="containment-approve-label">Invalidate this session</span>`,
+		`<span id="containment-approve-label">End this session</span>`,
 		`id="containment-target" type="hidden" name="credential_ref" value="` + reviewSession + `"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the case page lacks %s", want)
@@ -225,7 +225,7 @@ func TestSessionContainmentEndToEnd(t *testing.T) {
 	}
 
 	c = s.caseJSON("/v1/incidents/" + id).Containment
-	if c.State != ContainmentDone || !strings.Contains(c.StatusText, "The application accepted the invalidation at") ||
+	if c.State != ContainmentDone || !strings.Contains(c.StatusText, "The application accepted the instruction to end the session at") ||
 		strings.Contains(c.StatusText, "revoke") || c.Effect.State != EffectPending || c.Effect.Since == nil ||
 		!strings.HasPrefix(c.Effect.Text, "Watchman counts the requests with this session from") {
 		t.Fatalf("done card = %+v", c)
@@ -275,7 +275,7 @@ func TestSessionContainmentEndToEnd(t *testing.T) {
 	if i < 0 {
 		t.Fatalf("thread = %+v, want the contained follow-up", th.Messages)
 	}
-	wantThread := fmt.Sprintf("The application invalidated session %s of %s at %s UTC, on the approval of sara. From %s UTC, 4 requests "+
+	wantThread := fmt.Sprintf("The application ended session %s of %s at %s UTC, on the approval of sara. From %s UTC, 4 requests "+
 		"using that session got refused, and none succeeded. Requests with other sessions and keys still succeed: 3 requests since then.",
 		reviewSession, reviewAccount, clockSecond(inc.Containment.RevokedAt), clockSecond(since))
 	if m := th.Messages[i]; m.Kind != ThreadFollowUp || m.Text != wantThread {
@@ -291,7 +291,7 @@ func TestSessionContainmentEndToEnd(t *testing.T) {
 			t.Errorf("audit row %s = %q", a.Action, a.Result)
 		}
 	}
-	if a := inc.Audit[slices.IndexFunc(inc.Audit, func(a cases.AuditEntry) bool { return a.Action == cases.AuditContainmentExecuted })]; !strings.HasPrefix(a.Result, "invalidated session "+reviewSession) {
+	if a := inc.Audit[slices.IndexFunc(inc.Audit, func(a cases.AuditEntry) bool { return a.Action == cases.AuditContainmentExecuted })]; !strings.HasPrefix(a.Result, "ended session "+reviewSession) {
 		t.Errorf("executed row = %q", a.Result)
 	}
 

@@ -220,7 +220,7 @@ func (w *Watchman) sessionAppUnknown(r *SignInReview, basis signInBasis) (SignIn
 		return SignInUnknown{}, false
 	}
 	return SignInUnknown{Code: unknownSessionApp, Text: fmt.Sprintf("Session %s came from the session source %s for %s in %s, "+
-		"which is not the application %s that the containment section names for this feed. Watchman offers no invalidation.",
+		"which is not the application %s that the containment section names for this feed. Watchman offers no way to end the session.",
 		r.SessionRef, orUnknown(r.Source), orUnknown(r.Service), orUnknown(r.Environment), app.App)}, true
 }
 

@@ -302,7 +302,7 @@ func TestSignInInvestigationEndToEnd(t *testing.T) {
 	}
 
 	page := h.mustOperatorPage("/cases/" + inc.CaseID())
-	for _, want := range []string{"Possible account takeover after a sign-in surge", "Review invalidating session " + signInSessionRef(signInExport),
+	for _, want := range []string{"Possible account takeover after a sign-in surge", "Review ending session " + signInSessionRef(signInExport),
 		"GET /v1/customers/export", "First observed for this account", "847 distinct records",
 		"It cannot establish that the failed sign-ins and a successful sign-in came from the same actor."} {
 		if !strings.Contains(page, want) {
@@ -320,7 +320,7 @@ func TestSignInInvestigationEndToEnd(t *testing.T) {
 			t.Errorf("thread line %q says %q", line, w)
 		}
 	}
-	if lines := strings.Join(threadLines(th), "\n"); !strings.Contains(lines, "I recommend reviewing the invalidation of the session") {
+	if lines := strings.Join(threadLines(th), "\n"); !strings.Contains(lines, "I recommend reviewing whether to end the session") {
 		t.Errorf("thread:\n%s", lines)
 	}
 	var md strings.Builder

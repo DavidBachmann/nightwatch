@@ -70,7 +70,7 @@ var recommendations = map[report.ActionType]string{
 	report.ActionObserve:                   "observing. Nothing needs to change now",
 	report.ActionReviewJobAccess:           "reviewing the worker's permissions and the job's other accesses",
 	report.ActionInvestigateCredentialUse:  "investigating the other uses of the credential",
-	report.ActionReviewSessionInvalidation: "reviewing the invalidation of the session and contacting the owner of its account",
+	report.ActionReviewSessionInvalidation: "reviewing whether to end the session and contacting the owner of its account",
 	report.ActionReviewSignIns:             "reviewing the sign-ins of the case window",
 }
 

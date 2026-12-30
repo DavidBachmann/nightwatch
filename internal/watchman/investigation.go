@@ -458,7 +458,7 @@ var actionLabels = map[report.ActionType]string{
 	report.ActionReviewProviderGuidance:    "Review the provider's guidance for the credential.",
 	report.ActionPreserveAndEscalate:       "Preserve the evidence and escalate the case.",
 	report.ActionObserve:                   "Keep watching the credential. No action is needed now.",
-	report.ActionReviewSessionInvalidation: "Review invalidating the session, and contact the owner of its account.",
+	report.ActionReviewSessionInvalidation: "Review ending the session, and contact the owner of its account.",
 	report.ActionReviewSignIns:             "Review the sign-ins of the case window.",
 }
 

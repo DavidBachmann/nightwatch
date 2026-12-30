@@ -317,7 +317,7 @@ func sourceRecords(src signInSource) (ProtectionInput, string, string, string) {
 // through the application's private route, and Watchman checks the effect
 // in the paired feed. It never acts alone, so its intent is observe.
 func containmentStage(f protectionFacts) Protection {
-	p := Protection{ID: "invalidate_session", Name: "Assisted containment", Intent: IntentObserve,
+	p := Protection{ID: "invalidate_session", Name: "End sessions on approval", Intent: IntentObserve,
 		Question: "Can a person end a session from a sign-in case, and see that it ended?"}
 	if c := f.lastInvalidation; c != nil {
 		p.LastAction = &ProtectionAction{CaseID: cases.CaseID(c.IncidentID), State: string(c.State), Text: actionText(*c),
@@ -342,8 +342,8 @@ func containmentStage(f protectionFacts) Protection {
 	p.Inputs = []ProtectionInput{{Name: "Responder Sprite", State: inputOK, Text: "Watchman can wake the responder."}}
 	if !f.responder {
 		p.Inputs[0] = ProtectionInput{Name: "Responder Sprite", State: inputMissing, Text: "Watchman has no responder to wake."}
-		return staged(p, 4, connectsContainment, StageNotSetUp, "No responder Sprite is configured, so an approved invalidation "+
-			"cannot run.", "Rerun nightwatch setup -containment to create the responder Sprite.")
+		return staged(p, 4, connectsContainment, StageNotSetUp, "No responder Sprite is configured, so Watchman cannot end a session "+
+			"that a person approved.", "Rerun nightwatch setup -containment to create the responder Sprite.")
 	}
 	var ready, missing []string
 	for _, a := range apps {
@@ -365,7 +365,7 @@ func containmentStage(f protectionFacts) Protection {
 	}
 	if len(missing) > 0 {
 		if len(ready) > 0 {
-			p.StillWorks = "A sign-in case can still offer to invalidate a session of " + andList(ready) + "."
+			p.StillWorks = "A sign-in case can still offer to end a session of " + andList(ready) + "."
 		}
 		return staged(p, 4, connectsContainment, StageMissingEvidence, fmt.Sprintf("No sign-in case can name a session of %s.",
 			andList(missing)), "Name the session_prefix in the sign_in section of the application's paired feed.")
@@ -375,12 +375,12 @@ func containmentStage(f protectionFacts) Protection {
 	case ok && slices.ContainsFunc(f.sources, func(s signInSource) bool { return s.source != nil && s.source.Bound }):
 	case ok && slices.ContainsFunc(f.sources, func(s signInSource) bool { return s.source == nil }):
 		return staged(p, 4, connectsContainment, StageUnknown, "The evidence service did not answer, so Watchman cannot tell "+
-			"whether a sign-in case can name a session to invalidate.", "Check that the evidence service answers, then reload this page.")
+			"whether a sign-in case can name a session to end.", "Check that the evidence service answers, then reload this page.")
 	default:
-		return staged(p, 4, connectsContainment, StageMissingEvidence, "No sign-in case can name a session to invalidate, "+
+		return staged(p, 4, connectsContainment, StageMissingEvidence, "No sign-in case can name a session to end, "+
 			"because session investigation is not set up.", "Set up session investigation first.")
 	}
-	p.Reason = fmt.Sprintf("A person can approve the invalidation in a sign-in case. Watchman checks the effect in the paired feed "+
+	p.Reason = fmt.Sprintf("A person can approve ending a session in a sign-in case. Watchman checks the effect in the paired feed "+
 		"of %s.", andList(ready))
 	return staged(p, 4, connectsContainment, StageWorks, "", "")
 }
@@ -389,7 +389,11 @@ func containmentStage(f protectionFacts) Protection {
 func actionText(c cases.Containment) string {
 	switch {
 	case c.State == cases.ContainmentDone && c.Outcome != "":
-		return "The application accepted it: " + strings.ReplaceAll(c.Outcome, "_", " ") + "."
+		outcome, ok := cases.OutcomeWord(c.Outcome)
+		if !ok {
+			outcome = strings.ReplaceAll(c.Outcome, "_", " ")
+		}
+		return "The application accepted it: " + outcome + "."
 	case c.State == cases.ContainmentDone:
 		return "The application accepted it."
 	case c.ErrorCode != "":

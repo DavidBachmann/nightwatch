@@ -359,11 +359,11 @@ func signInNextStep(v CaseView, rec cases.CaseRecord, answered bool) string {
 	switch {
 	case v.SignIn != nil && v.Report != nil && v.Report.RecommendedAction.Type == report.ActionReviewSessionInvalidation:
 		if r := v.SignIn.Review; r != nil {
-			return fmt.Sprintf("Review invalidating session %s, and contact %s. Nightwatch cannot tell who started the session.",
+			return fmt.Sprintf("Review ending session %s, and contact %s. Nightwatch cannot tell who started the session.",
 				r.SessionRef, ownerText(r.AccountRef))
 		}
 		if f, _, ok := v.SignIn.reviewed(); ok {
-			return fmt.Sprintf("Review session %s by hand, and contact %s. Watchman offers no invalidation, because it did not "+
+			return fmt.Sprintf("Review session %s by hand, and contact %s. Watchman offers no way to end the session, because it did not "+
 				"verify the investigator's report.", f.SessionRef, ownerText(f.AccountRef))
 		}
 	case !answered && slices.ContainsFunc(rec.Jobs, func(j cases.JobRecord) bool { return j.Status == cases.JobPending }):

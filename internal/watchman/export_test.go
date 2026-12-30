@@ -7,8 +7,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/actionsig"
 	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
+	"github.com/DavidBachmann/nightwatch/internal/observe"
 )
 
 // CaptureRunForReplay captures a real run of Watchman through every stage
@@ -194,4 +196,88 @@ func captureSignInRun(t *testing.T, resolve bool) (dir string, planted, private 
 		recordsRoute, demoRecordsOp, signInRoute, accountRoute, customersExport, revokedCred, "anthropic/claude-opus-5.5", "fly-iad",
 		"signin-16", "request_ref", "region_ref"}
 	return dir, planted, private
+}
+
+// The states of a session containment that CaptureSessionContainmentForReplay
+// shows, by their names in pages.
+var SessionContainmentStates = []string{ContainmentProposed, ContainmentApproved, ContainmentDone, EffectVerified}
+
+// CaptureSessionContainmentForReplay captures a real sign-in case whose
+// containment passes through every state: Watchman proposes to end the
+// export session, an operator approves it, the application accepts it,
+// and Watchman's own count verifies the effect. pages holds the visible
+// text of the operator's case page in each state of
+// SessionContainmentStates. The first page goes out only after the
+// effect, so the capture follows the containment to its end.
+func CaptureSessionContainmentForReplay(t *testing.T) (dir string, pages map[string]string) {
+	t.Helper()
+	s := newSignInHarness(t)
+	s.w.containment = sessionContainment(demoApp)
+	f := &fakeResponder{}
+	s.w.responder = f
+	h := s.harness
+	s.evaluateAt(atMinute(0).Add(30 * time.Second))
+	s.ordinary(0, 70)
+	s.burst(atMinute(70), time.Minute, 2844, 3)
+	s.load(s.keyReads(atMinute(70)))
+	s.evaluateAt(atMinute(70))
+	dir = filepath.Join(t.TempDir(), "capture")
+	r := startCaptureOf(t, s.w, ctx, dir)
+	r.step()
+
+	s.evaluateThrough(atMinute(72))
+	if incs := s.baselineCases(); len(incs) != 1 || incs[0].CaseID() != "NW-42" {
+		t.Fatalf("cases = %+v, want the sign-in case NW-42", incs)
+	}
+	r.step()
+	rows := signInRows()
+	start := h.clock.Now()
+	for i := range rows {
+		rows[i].CollectedAt = start.Add(time.Duration(2+i) * time.Second)
+	}
+	h.evidence.setRows(rows)
+	respond := answer(signInAnswer(investigator.StatusReported, signInModelReport(t)))
+	h.investigator.setRespond(func(n int, job investigator.Job, w http.ResponseWriter, req *http.Request) {
+		h.clock.Set(start.Add(9 * time.Second))
+		respond(n, job, w, req)
+	})
+	h.dispatch()
+	s.w.runContainment(ctx)
+
+	_, cookie := s.signIn("")
+	pages = map[string]string{}
+	show := func(state string) {
+		r.step()
+		_, page := s.sessionPage("/cases/NW-42", cookie)
+		pages[state] = visibleText(page)
+	}
+	show(ContainmentProposed)
+	session := signInSessionRef(signInExport)
+	h.clock.Advance(20 * time.Second)
+	if status, body := s.approveTarget("NW-42", session); status != http.StatusOK {
+		t.Fatalf("approve = %d %s", status, body)
+	}
+	show(ContainmentApproved)
+	h.clock.Advance(2 * time.Second)
+	at := h.clock.Now()
+	f.result = actionsig.Result{Result: actionsig.ResultAccepted, AppStatus: 200, Outcome: actionsig.OutcomeInvalidated,
+		InvalidatedAt: &at, Attempts: 1}
+	s.w.runContainment(ctx)
+	show(ContainmentDone)
+	since := h.clock.Now().Add(effectGrace)
+	obs := []observe.Observation{s.completion("GET "+accountRoute, "sess-00000000000b0001", 200, since.Add(2*time.Second))}
+	for i := range 4 {
+		obs = append(obs, s.completion("GET "+customersExport, session, 401, since.Add(time.Duration(i+1)*time.Second)))
+	}
+	s.load(obs)
+	h.clock.Set(since.Add(10 * time.Second))
+	show(EffectVerified)
+
+	h.w.deliverDue(ctx)
+	h.clock.Advance(3 * time.Second)
+	for r.step() {
+	}
+	r.wait(t)
+	r.requireCaptureClean(t, dir)
+	return dir, pages
 }

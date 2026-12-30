@@ -242,7 +242,7 @@ func TestActivityClosesWithTheOutcome(t *testing.T) {
 }
 
 // containRun is a sign-in case for human review whose report proposes to
-// invalidate Session 16. The frames after it show the containment that
+// end Session 16. The frames after it show the containment that
 // each step makes: approved, accepted by the application, and then the
 // given effect.
 func containRun(effect ContainmentEffect) (moments []moment, start, end time.Time) {
@@ -291,9 +291,9 @@ func TestActivityTellsTheContainment(t *testing.T) {
 		got = append(got, fmt.Sprintf("%s %s %s %s", e.At.Format("15:04:05"), e.Source, e.Tone, e.Text))
 	}
 	for _, want := range []string{
-		"11:24:56 Watchman follow An operator approved the proposed invalidation of Session 16.",
-		"11:25:06 Booking API routine The application accepted the invalidation of Session 16. Acceptance does not prove the effect.",
-		"11:25:14 Watchman routine Watchman saw 1 request with Session 16 refused after the invalidation, and none succeeded. " +
+		"11:24:56 Watchman follow An operator approved ending Session 16.",
+		"11:25:06 Booking API routine The application accepted the instruction to end Session 16. Acceptance does not prove the effect.",
+		"11:25:14 Watchman routine Watchman saw 1 request with Session 16 refused after the application ended it, and none succeeded. " +
 			"Requests of other sessions and keys still succeed: 12 requests.",
 		"11:26:00 Demo  " + closingTexts[endContainVerified],
 	} {
@@ -328,12 +328,12 @@ func TestActivityClosesAfterAContainment(t *testing.T) {
 	}{
 		{"pending", ContainmentEffect{State: "pending"}, nil, endContainPending, ""},
 		{"unverified", ContainmentEffect{State: "unverified"}, nil, endContainUnverified,
-			"Watchman follow Watchman saw no request with Session 16 after the invalidation, so it cannot verify the effect yet."},
+			"Watchman follow Watchman saw no request with Session 16 after the application ended it, so it cannot verify the effect yet."},
 		{"failed", ContainmentEffect{State: "failed", SucceededAfter: 3, At: &at}, nil, endContainFailed,
-			"Watchman problem Watchman saw 3 requests with Session 16 still succeed after the invalidation."},
+			"Watchman problem Watchman saw 3 requests with Session 16 still succeed after the instruction to end the session."},
 		{"refused", ContainmentEffect{State: "pending"}, func(c *Containment) {
 			c.State, c.Result, c.Steps = "failed", "refused", []ContainmentStep{{Name: "approved", State: "done"}, {Name: "accepted", State: "failed"}}
-		}, endContainRefused, "Booking API problem The application refused the invalidation of Session 16. The session is unchanged."},
+		}, endContainRefused, "Booking API problem The application refused the instruction to end Session 16. The session is unchanged."},
 		{"not approved", ContainmentEffect{State: "pending"}, func(c *Containment) { c.State, c.ApprovedAt, c.Steps = "proposed", nil, nil },
 			"needs_human", ""},
 	} {

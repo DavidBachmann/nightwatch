@@ -280,18 +280,31 @@ func (s *Store) OfferContainment(ctx context.Context, id, resultID int64, p *Con
 }
 
 // actionText names an action for the audit log, such as "revoke cred-17
-// on nightwatch-demo" or "invalidate session sess-0123456789abcdef on
-// nightwatch-demo". applied words an invalidation that the application
-// accepted.
+// on nightwatch-demo" or "end session sess-0123456789abcdef on
+// nightwatch-demo". applied words a session action after the application
+// accepted it.
 func actionText(kind, target, app string, applied bool) string {
 	if kind != actionsig.KindInvalidateSession {
 		return fmt.Sprintf("revoke %s on %s", target, app)
 	}
-	verb := "invalidate"
+	verb := "end"
 	if applied {
-		verb = "invalidated"
+		verb = "ended"
 	}
 	return fmt.Sprintf("%s session %s on %s", verb, target, app)
+}
+
+// OutcomeWord returns the word that a reader sees for an outcome whose
+// code names the action otherwise, such as ended for invalidated. It
+// reports false for every other outcome.
+func OutcomeWord(outcome string) (string, bool) {
+	switch outcome {
+	case actionsig.OutcomeInvalidated:
+		return "ended", true
+	case actionsig.OutcomeAlreadyInvalidated:
+		return "already ended", true
+	}
+	return "", false
 }
 
 // targetHolds reports whether the case still allows the target of c: its
@@ -373,7 +386,7 @@ func (s *Store) CancelContainment(ctx context.Context, id int64, actor string, n
 		}
 		result := "cancelled the revoke of " + cur.CredentialRef
 		if cur.Kind == actionsig.KindInvalidateSession {
-			result = "cancelled the invalidation of session " + cur.CredentialRef
+			result = "cancelled ending session " + cur.CredentialRef
 		}
 		if cur.ApprovalID != "" && cur.State == ContainmentApproved {
 			result += ", approval " + cur.ApprovalID
@@ -484,7 +497,11 @@ func finishContainment(ctx context.Context, tx *sql.Tx, inc Incident, cur Contai
 	if r.AppStatus != 0 {
 		result += fmt.Sprintf(", HTTP %d", r.AppStatus)
 	}
-	for _, part := range []string{r.Outcome, r.ErrorCode} {
+	outcome := r.Outcome
+	if word, ok := OutcomeWord(outcome); ok {
+		outcome = word
+	}
+	for _, part := range []string{outcome, r.ErrorCode} {
 		if part != "" {
 			result += ", " + part
 		}

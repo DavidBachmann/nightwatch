@@ -78,19 +78,21 @@ const (
 
 // actionWords are the words of the card, the effect and the thread for one
 // kind of action. target is what the action changes, noun names the action
-// and applied is its past participle. others names the other clients that
-// must keep working, another one of them, and approve is the approve
-// button. noRequest is the effect while no request used the target.
+// that the application accepts or refuses, approval is what a person
+// approves, and applied is the past participle of the action. others
+// names the other clients that must keep working, another one of them,
+// and approve is the approve button. noRequest is the effect while no
+// request used the target.
 type actionWords struct {
-	target, noun, applied, others, another, approve, noRequest string
+	target, noun, approval, applied, others, another, approve, noRequest string
 }
 
 var (
-	revokeWords = actionWords{target: "key", noun: "revoke", applied: "revoked", others: "Other keys", another: "another key",
-		approve: "Revoke this key", noRequest: effectNoRequest}
-	sessionWords = actionWords{target: "session", noun: "invalidation", applied: "invalidated", others: "Other sessions and keys",
-		another: "another session or key", approve: "Invalidate this session",
-		noRequest: "Effect unverified: no request with this session since the invalidation"}
+	revokeWords = actionWords{target: "key", noun: "revoke", approval: "the revoke", applied: "revoked", others: "Other keys",
+		another: "another key", approve: "Revoke this key", noRequest: effectNoRequest}
+	sessionWords = actionWords{target: "session", noun: "instruction to end the session", approval: "ending the session",
+		applied: "ended", others: "Other sessions and keys", another: "another session or key", approve: "End this session",
+		noRequest: "Effect unverified: no request with this session since the application ended it"}
 )
 
 // wordsOf returns the words of an action of kind.
@@ -537,7 +539,7 @@ func containmentCard(rec cases.CaseRecord, ct config.Containment) *ContainmentVi
 		OthersLabel: words.others, OtherKeys: containmentOtherKeys, ApproveText: words.approve, Note: containmentNote,
 		ProposedBy: c.ProposedBy, Result: c.Result, ErrorCode: c.ErrorCode, Effect: ContainmentEffect{State: EffectPending}}
 	if c.Kind == actionsig.KindInvalidateSession {
-		v.Action, v.ActionText, v.Affects, v.Reversal = c.Kind, "Invalidate one session", sessionAffects, sessionReversal
+		v.Action, v.ActionText, v.Affects, v.Reversal = c.Kind, "End one session", sessionAffects, sessionReversal
 		v.SessionRef, v.AccountRef, v.Operation = c.CredentialRef, c.AccountRef, c.Operation
 		if app, ok := ct.AppNamed(c.App); ok && app.Sessions {
 			v.Application = app.Name
@@ -702,7 +704,7 @@ func containmentSteps(c cases.Containment, v *ContainmentView) []ContainmentStep
 	step := func(name, state, label, text string, at *time.Time) {
 		steps = append(steps, ContainmentStep{Name: name, State: state, Icon: stepIcons[state], Label: label, Text: text, At: at})
 	}
-	step("approved", StepDone, "Approved by "+c.ApprovedBy, fmt.Sprintf("%s approved the %s at %s UTC.", c.ApprovedBy, words.noun,
+	step("approved", StepDone, "Approved by "+c.ApprovedBy, fmt.Sprintf("%s approved %s at %s UTC.", c.ApprovedBy, words.approval,
 		clockSecond(c.ApprovedAt)), optionalTime(c.ApprovedAt))
 	result := containmentResult(c)
 	switch c.State {
@@ -854,7 +856,7 @@ func containedThreadText(c *ContainmentView, appliedAt time.Time) string {
 	words := wordsOf(c.Action)
 	text := fmt.Sprintf("The %s key was revoked at %s UTC", c.TargetName, clockSecond(appliedAt))
 	if c.Action == actionsig.KindInvalidateSession {
-		text = fmt.Sprintf("The application invalidated session %s of %s at %s UTC", c.SessionRef, c.AccountRef, clockSecond(appliedAt))
+		text = fmt.Sprintf("The application ended session %s of %s at %s UTC", c.SessionRef, c.AccountRef, clockSecond(appliedAt))
 	}
 	if c.ApprovedBy != nil {
 		text += ", on the approval of " + *c.ApprovedBy

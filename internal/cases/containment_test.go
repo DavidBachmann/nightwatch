@@ -303,9 +303,9 @@ func TestContainmentFailureAndRestart(t *testing.T) {
 }
 
 // A sign-in failure case names no credential, but it is a candidate, and
-// it can carry the invalidation of a session. The approval names the
-// session, the claim allows a case without a credential, and the audit
-// says "invalidate session" and "invalidated session", never "revoke".
+// it can carry the end of a session. The approval names the session, the
+// claim allows a case without a credential, and the audit says "end
+// session" and "ended session", never "revoke".
 func TestSessionContainmentLifecycle(t *testing.T) {
 	s, id, at := signInCase(t)
 	cands := candidates(t, s)
@@ -362,12 +362,12 @@ func TestSessionContainmentLifecycle(t *testing.T) {
 		}
 	}
 	want := []string{
-		"watchman containment.proposed: invalidate session " + sessionRef + " on nightwatch-demo, account acct-0007, " +
+		"watchman containment.proposed: end session " + sessionRef + " on nightwatch-demo, account acct-0007, " +
 			"new operation GET /v1/customers/export, proposed by model anthropic/claude-opus-5.5",
-		"web-ui containment.approved: invalidate session " + sessionRef + " on nightwatch-demo, approval " + approvalID +
+		"web-ui containment.approved: end session " + sessionRef + " on nightwatch-demo, approval " + approvalID +
 			", case version " + fmt.Sprint(rec.Containment.CaseVersion) + ", expires " + formatTime(at.Add(5*time.Minute)),
-		"watchman containment.executed: invalidated session " + sessionRef + " on nightwatch-demo, approval " + approvalID +
-			": accepted, HTTP 200, invalidated",
+		"watchman containment.executed: ended session " + sessionRef + " on nightwatch-demo, approval " + approvalID +
+			": accepted, HTTP 200, ended",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("audit =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
@@ -409,7 +409,8 @@ func TestContainmentKindUpgrade(t *testing.T) {
 	}
 }
 
-// A failed or cancelled invalidation keeps the words of a session too.
+// A failed or cancelled action that ends a session keeps the words of a
+// session too.
 func TestSessionContainmentFailureAndCancel(t *testing.T) {
 	s, id, at := signInCase(t)
 	if _, err := s.OfferContainment(ctx, id, candidates(t, s)[0].ResultID, sessionProposal(), at); err != nil {
@@ -440,8 +441,8 @@ func TestSessionContainmentFailureAndCancel(t *testing.T) {
 			got = append(got, a.Result)
 		}
 	}
-	want := []string{"invalidate session " + sessionRef + " on nightwatch-demo, approval " + approvalID + ": refused, HTTP 404, unknown_session",
-		"cancelled the invalidation of session " + sessionRef}
+	want := []string{"end session " + sessionRef + " on nightwatch-demo, approval " + approvalID + ": refused, HTTP 404, unknown_session",
+		"cancelled ending session " + sessionRef}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("audit =\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}

@@ -22,7 +22,7 @@ var caseDone = map[string]string{
 	"acknowledged":           "You acknowledged the case.",
 	"resolved":               "You resolved the case.",
 	doneContainmentApproved:  "You approved the revoke. The responder carries it out now.",
-	doneSessionApproved:      "You approved the invalidation of the session. The responder carries it out now.",
+	doneSessionApproved:      "You approved ending the session. The responder carries it out now.",
 	doneContainmentCancelled: "You cancelled the containment review.",
 }
 

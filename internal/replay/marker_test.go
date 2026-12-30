@@ -289,3 +289,24 @@ func TestConvertersRefuseUnknownValues(t *testing.T) {
 		t.Error("a vendor name with markup passed")
 	}
 }
+
+// A frame of an older capture labels the approve button of a session
+// "Invalidate this session". It still converts, and the public card
+// labels the button by the action's kind, so the replay says "End".
+func TestOlderSessionButtonSaysEnd(t *testing.T) {
+	var v watchman.CaseLive
+	newFixture(t, "zq", 1).fill(reflect.ValueOf(&v).Elem(), "")
+	v.Containment.Action, v.Containment.ApproveText = "invalidate_session", "Invalidate this session"
+	cl, err := PublicCaseLive(v, fixtureScope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := cl.Containment; c == nil || c.ApproveText != "End this session" || c.ActionText != "End one session" {
+		t.Errorf("containment = %+v, want the button and the action in the words of ending a session", cl.Containment)
+	}
+	v.Containment.ApproveText = "Delete this session"
+	var fe *FieldError
+	if _, err := PublicCaseLive(v, fixtureScope); !errors.As(err, &fe) || fe.Field != "containment.approve_text" {
+		t.Errorf("an approve label outside the fixed set: error = %v", err)
+	}
+}

@@ -25,7 +25,7 @@ func currentSource(now time.Time) *client.SessionSource {
 // delivers, record refs on its requests and containment that lists the
 // demo app's sessions, the four sign-in stages work. The first stage
 // keeps the row of failed sign-ins and its last case, and the last one
-// keeps the row of session invalidation.
+// keeps the row that ends a session.
 func TestSignInProtectionStages(t *testing.T) {
 	s := signInViewCase(t, signInVerified)
 	s.harness.evidence.setSessionSource(currentSource(s.clock.Now()))
@@ -63,7 +63,7 @@ func TestSignInProtectionStages(t *testing.T) {
 		t.Errorf("impact = %+v", impact)
 	}
 	inv := findProtection(t, r, "invalidate_session")
-	if inv.Intent != IntentObserve || inv.CanPage || inv.Name != "Assisted containment" || inv.LastAction != nil ||
+	if inv.Intent != IntentObserve || inv.CanPage || inv.Name != "End sessions on approval" || inv.LastAction != nil ||
 		!strings.Contains(inv.Reason, "paired feed of Demo analytics API") || inv.LastEvaluated != nil {
 		t.Errorf("containment = %+v", inv)
 	}
@@ -89,22 +89,23 @@ func TestSignInProtectionStages(t *testing.T) {
 	}
 }
 
-// After a person approved the invalidation and the application accepted
-// it, the containment stage names the last invalidation and its time.
+// After a person approved ending a session and the application accepted
+// it, the containment stage names the last ended session and its time.
 func TestSignInProtectionLastInvalidation(t *testing.T) {
 	s := signInViewCase(t, signInInvalidated)
 	s.harness.evidence.setSessionSource(currentSource(s.clock.Now()))
 	r, _ := s.protectionJSON()
 	inv := findProtection(t, r, "invalidate_session")
 	a := inv.LastAction
-	if a == nil || a.CaseID != "NW-42" || a.State != "done" || a.Text != "The application accepted it: invalidated." ||
+	if a == nil || a.CaseID != "NW-42" || a.State != "done" || a.Text != "The application accepted it: ended." ||
 		inv.LastEvaluated == nil || !inv.LastEvaluated.Equal(a.FinishedAt) {
 		t.Fatalf("containment = %+v, last action %+v", inv, a)
 	}
 	_, cookie := s.signIn("")
 	_, page := s.sessionPage("/protection", cookie)
-	want := `<dd id="protection-invalidate_session-last-action" data-state="done"><a class="ref" href="/cases/NW-42">NW-42</a>, ended ` +
-		`<span class="data">` + shortTime(a.FinishedAt) + `</span>. The application accepted it: invalidated.</dd>`
+	want := `<dt>Last ended session</dt><dd id="protection-invalidate_session-last-action" data-state="done">` +
+		`<a class="ref" href="/cases/NW-42">NW-42</a>, ended <span class="data">` + shortTime(a.FinishedAt) +
+		`</span>. The application accepted it: ended.</dd>`
 	if !strings.Contains(page, want) {
 		t.Errorf("protection page lacks %s", want)
 	}

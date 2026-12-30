@@ -1545,7 +1545,7 @@ body.page-live { height: 100vh; overflow: hidden; }
 .cfact dt { color: var(--text-muted); font-size: var(--type-sm); }
 .cfact dd { margin: var(--space-half) 0 0; font-size: var(--type-base); }
 .cfact-action dd { font-weight: 600; }
-/* The session facts belong to an invalidation only. A ref has no spaces,
+/* Only the action that ends a session shows the session facts. A ref has no spaces,
    so it may break anywhere. */
 .containment:not([data-action="invalidate_session"]) .cfact-session { display: none; }
 .cfact-session dd { font-family: var(--font-data); font-size: var(--type-md); overflow-wrap: anywhere; }

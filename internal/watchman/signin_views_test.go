@@ -187,7 +187,7 @@ func TestSignInCasePageStates(t *testing.T) {
 			[]string{`data-report="model"`, `data-assessment="possible_account_takeover"`,
 				`id="story-branch-1" class="tree-branch" data-session="` + exportSession + `" data-review="true" data-position="16"`,
 				`data-beat="first"`, `data-beat="records"`, `data-beat="checked"`, `data-containment="proposed"`,
-				`<span id="containment-approve-label">Invalidate this session</span>`,
+				`<span id="containment-approve-label">End this session</span>`,
 				`id="session-mark-16" class="ss-mark" data-position="16" data-followed="true" data-new="true"`,
 				`id="session-mark-13" class="ss-mark" data-position="13" data-followed="false" data-new="false"`,
 				`data-session="` + exportSession + `" data-flagged="yes"`, `<p id="ss-listed" class="ss-listed">` + listedLine + `</p>`,
@@ -195,14 +195,14 @@ func TestSignInCasePageStates(t *testing.T) {
 			[]string{"Written by the investigator (Claude Opus 5.5). Watchman checked it against the evidence.",
 				"16 sessions started in the case window.", "3 sessions followed", chosenLine, listedLine, "GET /v1/customers/export",
 				"First observed for this account", "847 distinct records", "Watchman checked", "GET /v1/account, as before",
-				"Possible account takeover", "Review invalidating session " + exportSession + ", and contact the owner of account " +
+				"Possible account takeover", "Review ending session " + exportSession + ", and contact the owner of account " +
 					"acct-0016. Nightwatch cannot tell who started the session.",
 				"Chosen by the investigator (Claude Opus 5.5) on Fly Sprite", sessionsVia}},
 		{signInRejected,
 			[]string{`data-report="deterministic"`, `data-containment="none"`},
 			[]string{"Rule-based report: Watchman rejected the model's answer. This report comes from the evidence alone.",
 				"From the evidence alone", "Review session " + exportSession + " by hand, and contact the owner of account acct-0016. " +
-					"Watchman offers no invalidation, because it did not verify the investigator's report."}},
+					"Watchman offers no way to end the session, because it did not verify the investigator's report."}},
 		{signInInvalidated,
 			[]string{`data-containment="done"`, `id="containment-step-approved" class="cstep" data-step="approved" data-state="done"`,
 				`id="containment-step-accepted" class="cstep" data-step="accepted" data-state="done"`,
@@ -449,7 +449,7 @@ func TestLiveFindingsLeadWithTheSessionToReview(t *testing.T) {
 func TestSignInListAndThread(t *testing.T) {
 	decision := "NW-42/decision decision Unusual sign-in failures. 2,844 failed sign-ins in one minute. Usually 1. " +
 		"I paged at once, because no signed job receipt can explain a failed sign-in."
-	recommend := " I recommend reviewing the invalidation of the session and contacting the owner of its account."
+	recommend := " I recommend reviewing whether to end the session and contacting the owner of its account."
 	for _, tc := range []struct {
 		state string
 		lines []string

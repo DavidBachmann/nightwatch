@@ -1140,7 +1140,7 @@ var nextSteps = map[report.ActionType]string{
 	report.ActionObserve:                  "Keep observing. Nothing needs to change now.",
 	report.ActionReviewJobAccess:          "Review the worker's permissions and the job's other accesses. The cause of the access is unknown.",
 	report.ActionInvestigateCredentialUse: "Investigate the other uses of the credential, and get the missing evidence.",
-	report.ActionReviewSessionInvalidation: "Review invalidating the session to review, and contact the owner of its account. " +
+	report.ActionReviewSessionInvalidation: "Review ending the session that the report names, and contact the owner of its account. " +
 		"Nightwatch cannot tell who started the session.",
 	report.ActionReviewSignIns: "Review the sign-ins of the case window and the sessions that the investigator did not follow.",
 }

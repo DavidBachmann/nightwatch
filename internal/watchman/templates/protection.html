@@ -73,7 +73,7 @@
 <div class="prot-fact"><dt>Can page</dt><dd>{{.Pages}}</dd></div>
 <div class="prot-fact"><dt>{{.TimeLabel}}</dt><dd class="data">{{.Evaluated}}</dd></div>
 {{with .LastCase}}<div class="prot-fact"><dt>Last case</dt><dd id="protection-{{$.ID}}-last-case"><a class="ref" href="/cases/{{.CaseID}}">{{.CaseID}}</a>, opened <span class="data">{{shortTime .OpenedAt}}</span>: {{.Title}}</dd></div>
-{{end}}{{with .LastAction}}<div class="prot-fact"><dt>Last invalidation</dt><dd id="protection-{{$.ID}}-last-action" data-state="{{.State}}"><a class="ref" href="/cases/{{.CaseID}}">{{.CaseID}}</a>, ended <span class="data">{{shortTime .FinishedAt}}</span>. {{.Text}}</dd></div>
+{{end}}{{with .LastAction}}<div class="prot-fact"><dt>Last ended session</dt><dd id="protection-{{$.ID}}-last-action" data-state="{{.State}}"><a class="ref" href="/cases/{{.CaseID}}">{{.CaseID}}</a>, ended <span class="data">{{shortTime .FinishedAt}}</span>. {{.Text}}</dd></div>
 {{end}}<div class="prot-fact"><dt>Improves with</dt><dd>{{range .ImprovesWith}}<p>{{.}}</p>{{else}}<p>Nothing it needs is missing.</p>{{end}}</dd></div>
 </dl>
 </div>

@@ -3,7 +3,7 @@
 // no value becomes markup. data-containment, data-proposed-by and
 // data-action on #containment, and data-effect on #containment-outcome,
 // carry the states for assistive tools and test scripts. data-action also
-// shows the session facts of an invalidation.
+// shows the session facts of an action that ends a session.
 "use strict";
 
 var nwContainment = (function () {

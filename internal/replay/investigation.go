@@ -192,8 +192,8 @@ func (c *conv) containment(f string, v *watchman.ContainmentView) *Containment {
 		Title: c.fixed(f+".title", v.Title, containTitles), SessionRef: c.sessionRef(f+".session_ref", v.SessionRef, true),
 		AccountRef: c.accountRef(f+".account_ref", v.AccountRef), Operation: c.operation(v.Operation), Application: c.s.Names.App,
 		Affects: c.fixed(f+".affects", v.Affects, containAffects), OthersLabel: c.fixed(f+".others_label", v.OthersLabel, othersLabels),
-		OtherKeys: c.fixed(f+".other_keys", v.OtherKeys, otherKeys), ApproveText: c.fixed(f+".approve_text", v.ApproveText, approveTexts),
-		Note: c.fixed(f+".note", v.Note, containNotes), ProposedBy: c.oneOf(f+".proposed_by", v.ProposedBy, proposers),
+		OtherKeys: c.fixed(f+".other_keys", v.OtherKeys, otherKeys), Note: c.fixed(f+".note", v.Note, containNotes),
+		ProposedBy: c.oneOf(f+".proposed_by", v.ProposedBy, proposers),
 		ApprovedAt: c.atPtr(f+".approved_at", v.ApprovedAt), ExpiresAt: c.atPtr(f+".expires_at", v.ExpiresAt),
 		ExecutedAt: c.atPtr(f+".executed_at", v.ExecutedAt), Result: c.oneOf(f+".result", v.Result, containResults), Steps: []ContainmentStep{}}
 	if s := v.AppStatus; s != nil {
@@ -203,7 +203,8 @@ func (c *conv) containment(f string, v *watchman.ContainmentView) *Containment {
 		st := *s
 		o.AppStatus = &st
 	}
-	o.ActionText, o.ProposedText = actionText(o.Action, c.s.Names), proposedText(o.ProposedBy)
+	c.fixed(f+".approve_text", v.ApproveText, approveTexts)
+	o.ActionText, o.ApproveText, o.ProposedText = actionText(o.Action, c.s.Names), approveText(o.Action), proposedText(o.ProposedBy)
 	e, p := v.Effect, f+".effect"
 	o.Effect = ContainmentEffect{State: c.oneOf(p+".state", e.State, effectStates), Refused: c.count(p+".refused", e.Refused),
 		SucceededAfter: c.count(p+".succeeded_after", e.SucceededAfter), OthersOK: c.count(p+".others_ok", e.OthersOK),

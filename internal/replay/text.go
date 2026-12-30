@@ -348,7 +348,7 @@ var actionLabels = map[string]string{
 	"observe":                           "Keep watching the credential. No action is needed now.",
 	"review_permissions_and_job_access": "Review the job's permissions and access.",
 	"investigate_credential_use":        "Investigate the use of the credential.",
-	"review_session_invalidation":       "Review invalidating the session, and contact the owner of its account.",
+	"review_session_invalidation":       "Review ending the session, and contact the owner of its account.",
 	"review_sign_in_activity":           "Review the sign-ins of the case window.",
 }
 
@@ -576,12 +576,20 @@ func handoffSentence(counts []Count) string {
 
 const differsText = "Watchman's fixed rule dropped the page, while the shown report asks for a person. No page went out."
 
-// containWords are the words of one kind of action.
-type containWords struct{ target, noun, others, another string }
+// containWords are the words of one kind of action. target is what the
+// action changes, noun names the action that the application accepts or
+// refuses, approval is what an operator approves, and since names the
+// moment after the action. approvedOn and actOn come before the name of
+// the target, as in "approved ending Session 3". others names the other
+// clients, and another one of them.
+type containWords struct{ target, noun, approval, since, approvedOn, actOn, others, another string }
 
 var containKinds = map[string]containWords{
-	"revoke_credential":  {"key", "revoke", "Other keys", "another key"},
-	"invalidate_session": {"session", "invalidation", "Other sessions and keys", "another session or key"},
+	"revoke_credential": {target: "key", noun: "revoke", approval: "the revoke", since: "the revoke",
+		approvedOn: "the proposed revoke of ", actOn: "the revoke of ", others: "Other keys", another: "another key"},
+	"invalidate_session": {target: "session", noun: "instruction to end the session", approval: "ending the session",
+		since: "the application ended it", approvedOn: "ending ", actOn: "the instruction to end ", others: "Other sessions and keys",
+		another: "another session or key"},
 }
 
 // The fixed labels of the containment card that a frame may copy.
@@ -590,13 +598,25 @@ var (
 	containAffects = []string{"One integration key. Every client that uses it.", "Every request with this session's token."}
 	othersLabels   = []string{"Other keys", "Other sessions and keys"}
 	otherKeys      = []string{"No change"}
-	approveTexts   = []string{"Revoke this key", "Invalidate this session"}
 	containNotes   = []string{"This does not undo the reads that already happened."}
 )
 
+// approveTexts are the approve buttons that a frame may hold. Watchman
+// once labelled the session button "Invalidate this session", so a frame
+// of an older capture holds that label. The replay shows the label of
+// the action's kind: see approveText.
+var approveTexts = []string{"Revoke this key", "End this session", "Invalidate this session"}
+
+func approveText(kind string) string {
+	if kind == "invalidate_session" {
+		return "End this session"
+	}
+	return "Revoke this key"
+}
+
 func actionText(kind string, n Names) string {
 	if kind == "invalidate_session" {
-		return "Invalidate one session"
+		return "End one session"
 	}
 	return "Revoke the " + n.Vendor + " key"
 }
@@ -638,12 +658,12 @@ func effectText(c Containment) string {
 	w, e := containKinds[c.Action], c.Effect
 	switch e.State {
 	case "verified":
-		return "Effect verified: " + countOf(e.Refused, "request") + " with this " + w.target + " got refused since the " + w.noun +
+		return "Effect verified: " + countOf(e.Refused, "request") + " with this " + w.target + " got refused since " + w.since +
 			", and none succeeded."
 	case "failed":
 		return "Effect failed: " + countOf(e.SucceededAfter, "request") + " with this " + w.target + " still succeeded."
 	case "unverified":
-		return "Effect unverified: no request with this " + w.target + " since the " + w.noun + "."
+		return "Effect unverified: no request with this " + w.target + " since " + w.since + "."
 	}
 	if c.State == "done" {
 		return "Watchman counts the effect once the grace is over."
@@ -658,9 +678,9 @@ func containStepWords(c Containment, s ContainmentStep) (label, text string) {
 	switch s.Name {
 	case "approved":
 		if s.At != nil {
-			return "Approved", "An operator approved the " + w.noun + " at " + clock(*s.At) + " UTC."
+			return "Approved", "An operator approved " + w.approval + " at " + clock(*s.At) + " UTC."
 		}
-		return "Approved", "An operator approved the " + w.noun + "."
+		return "Approved", "An operator approved " + w.approval + "."
 	case "accepted":
 		switch s.State {
 		case "done":

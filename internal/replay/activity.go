@@ -296,22 +296,22 @@ func (a *activity) containment(c *Containment, at time.Time) {
 	if !a.told["contain approved"] {
 		a.told["contain approved"] = true
 		a.add(when(c.ApprovedAt, stepTime("approved")), at, sourceWatchman, "", watchman.ActivityFollow,
-			fmt.Sprintf("An operator approved the proposed %s of %s.", w.noun, target), a.sectionLink("Containment", "containment"))
+			"An operator approved "+w.approvedOn+target+".", a.sectionLink("Containment", "containment"))
 	}
 	answered := when(stepTime("accepted"), c.ExecutedAt)
+	act := w.actOn + target
 	switch {
 	case c.State == "done" && !a.told["contain accepted"]:
 		a.told["contain accepted"] = true
-		a.add(answered, at, a.app, "", watchman.ActivityRoutine,
-			fmt.Sprintf("The application accepted the %s of %s. Acceptance does not prove the effect.", w.noun, target))
+		a.add(answered, at, a.app, "", watchman.ActivityRoutine, "The application accepted "+act+". Acceptance does not prove the effect.")
 	case c.State == "failed" && !a.told["contain failed"]:
 		a.told["contain failed"] = true
-		text, tone := fmt.Sprintf("The outcome of the %s of %s is unknown.", w.noun, target), watchman.ActivityProblem
+		text, tone := "The outcome of "+act+" is unknown.", watchman.ActivityProblem
 		switch c.Result {
 		case "refused":
-			text = fmt.Sprintf("The application refused the %s of %s. The %s is unchanged.", w.noun, target, w.target)
+			text = fmt.Sprintf("The application refused %s. The %s is unchanged.", act, w.target)
 		case "not_run":
-			text, tone = fmt.Sprintf("The %s of %s was not carried out.", w.noun, target), watchman.ActivityFollow
+			text, tone = strings.ToUpper(act[:1])+act[1:]+" was not carried out.", watchman.ActivityFollow
 		}
 		a.add(answered, at, a.app, "", tone, text)
 	}
@@ -323,13 +323,13 @@ func (a *activity) containment(c *Containment, at time.Time) {
 	var text, tone string
 	switch e.State {
 	case "verified":
-		text, tone = fmt.Sprintf("Watchman saw %s with %s refused after the %s, and none succeeded.", countOf(e.Refused, "request"), target,
-			w.noun), watchman.ActivityRoutine
+		text, tone = fmt.Sprintf("Watchman saw %s with %s refused after %s, and none succeeded.", countOf(e.Refused, "request"), target,
+			w.since), watchman.ActivityRoutine
 	case "failed":
 		text, tone = fmt.Sprintf("Watchman saw %s with %s still succeed after the %s.", countOf(e.SucceededAfter, "request"), target,
 			w.noun), watchman.ActivityProblem
 	default:
-		text, tone = fmt.Sprintf("Watchman saw no request with %s after the %s, so it cannot verify the effect yet.", target, w.noun),
+		text, tone = fmt.Sprintf("Watchman saw no request with %s after %s, so it cannot verify the effect yet.", target, w.since),
 			watchman.ActivityFollow
 	}
 	if e.OthersOK > 0 {
