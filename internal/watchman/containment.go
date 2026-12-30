@@ -687,7 +687,7 @@ const (
 	StepFailed  = "failed"
 )
 
-var stepIcons = map[string]string{StepDone: "check-circle", StepActive: "progress", StepPending: "circle", StepFailed: "x-circle"}
+var stepIcons = map[string]string{StepDone: "check-circle", StepActive: "working", StepPending: "circle", StepFailed: "x-circle"}
 
 // containmentSteps lists the steps of an approved action, with the effect
 // that containmentEffect counted into v. A proposal has none. The other

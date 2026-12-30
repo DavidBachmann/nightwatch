@@ -158,6 +158,7 @@
       var li = el("step-" + n), at = el(n + "-at");
       li.setAttribute("data-state", s.state);
       li.setAttribute("data-tone", s.tone);
+      li.setAttribute("data-wait", s.state === "active" && s.until ? "true" : "false");
       state("step-" + n, s.state);
       text(n + "-label", s.label);
       text(n + "-short", s.short);

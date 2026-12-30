@@ -15,13 +15,20 @@
 
 {{define "case-body"}}{{$lead := .Lead}}{{$page := .Page}}{{$s := .Badge}}
 <article id="case" class="case" data-state="{{.State}}" data-case-id="{{.CaseID}}" data-page="{{$page}}"{{with .Verification}} data-verification="{{.}}"{{end}} data-acknowledged="{{if .Acknowledged}}true{{else}}false{{end}}" data-refresh="{{if .Resolved}}off{{else}}on{{end}}"{{if not .Resolved}} data-fresh="current"{{end}}>
-<header class="page-head">
+<header class="page-head case-head">
 <div class="page-head-main">
 <p class="type-label">{{icon "layers"}}<span>{{caseKind .Signal}}</span></p>
 <div class="title-row"><h1 id="verdict">{{.Title}}</h1><span id="case-state" class="pill tone-{{$s.Tone}}">{{icon $s.Icon}}<span id="case-state-text">{{$s.Label}}</span></span></div>
-<ul class="meta">
+</div>
+{{if or .Baseline (not .Resolved)}}<div class="page-side">
+<div id="case-actions" class="page-actions">
+{{if .Baseline}}<a id="open-live" class="button secondary" href="/live">{{icon "live"}}<span>Live view</span></a>
+{{end}}{{if not .Resolved}}{{template "case-forms" .}}{{end}}</div>
+{{if not .Resolved}}<p class="updated-item"><span class="updated-dot" aria-hidden="true"></span><span id="case-updated" class="updated">Updates every 2 seconds</span><a id="case-sign-in" class="updated-link" href="/sign-in?next=/cases/{{.CaseID}}" hidden>Sign in again</a><a id="report-ready" class="updated-link" href="/cases/{{.CaseID}}" hidden>Open the report</a></p>
+{{end}}</div>
+{{end}}<ul class="meta">
 <li><span class="meta-key">Case ID</span> <span class="data meta-value">{{.CaseID}}</span><button id="copy-case-id" class="copy" type="button" data-copy="{{.CaseID}}" aria-label="Copy the case ID">{{icon "copy"}}</button></li>
-<li>{{icon "alert"}}<span class="data">{{.Severity}} {{.Signal}}</span></li>
+<li><span class="data">{{.Severity}} {{.Signal}}</span></li>
 {{with .Watch}}<li>{{icon "eye"}}<span class="data">watch {{.WatchID}}</span></li>
 <li>{{icon "route"}}<span class="data">{{.Operation}}</span></li>
 {{else}}{{with .Baseline}}<li>{{icon "feed"}}<span class="data">{{.Feed}}</span></li>
@@ -30,14 +37,9 @@
 {{end}}<li>{{icon "route"}}<span class="data">{{.Operation}}</span></li>
 {{else}}<li>{{icon "feed"}}<span class="data">{{.IntegrationRef}}</span></li>
 <li>{{icon "key"}}<span class="data">{{.CredentialRef}}</span></li>
-{{end}}{{end}}<li>{{icon "calendar"}}<span>First seen <span class="data">{{shortTime .FirstSeen}}</span></span></li>
-{{if not .Resolved}}<li class="updated-item">{{icon "clock"}}<span id="case-updated" class="updated">Updates every 2 seconds</span><a id="case-sign-in" class="updated-link" href="/sign-in?next=/cases/{{.CaseID}}" hidden>Sign in again</a><a id="report-ready" class="updated-link" href="/cases/{{.CaseID}}" hidden>Open the report</a></li>
-{{end}}</ul>
-</div>
-{{if or .Baseline (not .Resolved)}}<div id="case-actions" class="page-actions">
-{{if .Baseline}}<a id="open-live" class="button secondary" href="/live">{{icon "live"}}<span>Live view</span></a>
-{{end}}{{if not .Resolved}}{{template "case-forms" .}}{{end}}</div>
-{{end}}</header>
+{{end}}{{end}}<li><span class="meta-key">First seen</span> <span class="data">{{shortTime .FirstSeen}}</span></li>
+</ul>
+</header>
 {{with .Done}}<p id="case-message" class="flash" role="status" data-outcome="done">{{icon "check"}}<span>{{.}}</span></p>
 {{end}}{{with .Problem}}<p id="case-message" class="flash problem" role="alert" data-outcome="problem">{{icon "alert"}}<span>{{.}}</span></p>
 {{end}}

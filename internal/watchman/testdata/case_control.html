@@ -24,7 +24,7 @@
 <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></symbol>
 <symbol id="i-check" viewBox="0 0 24 24"><path d="m5.5 12.5 4 4 9-9"/></symbol>
 <symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/></symbol>
-<symbol id="i-progress" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 1-8.5 8.5"/><path d="M12 8v4h3"/></symbol>
+<symbol id="i-progress" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 6.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none"/></symbol>
 <symbol id="i-gap" viewBox="0 0 24 24"><path d="M4 4l16 16"/><path d="M9.5 6.3A8.6 8.6 0 0 1 12 6c5 0 8 4.4 9 6a15 15 0 0 1-2.4 3M6.4 7.9C4.6 9.2 3.5 10.9 3 12c1 1.6 4 6 9 6 1.4 0 2.7-.3 3.8-.9"/></symbol>
 <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 4 8.5 4.5L12 13 3.5 8.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/></symbol>
 <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>
@@ -69,18 +69,18 @@
 <main id="main" tabindex="-1">
 
 <article id="case" class="case" data-state="resolved" data-case-id="NW-42" data-page="not_sent" data-verification="verified" data-acknowledged="false" data-refresh="off">
-<header class="page-head">
+<header class="page-head case-head">
 <div class="page-head-main">
 <p class="type-label"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-layers"></use></svg><span>Rule case</span></p>
 <div class="title-row"><h1 id="verdict">Activity attributed to an approved job</h1><span id="case-state" class="pill tone-neutral"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check"></use></svg><span id="case-state-text">Resolved</span></span></div>
+</div>
 <ul class="meta">
 <li><span class="meta-key">Case ID</span> <span class="data meta-value">NW-42</span><button id="copy-case-id" class="copy" type="button" data-copy="NW-42" aria-label="Copy the case ID"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-copy"></use></svg></button></li>
-<li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-alert"></use></svg><span class="data">critical integration_read_surge</span></li>
+<li><span class="data">critical integration_read_surge</span></li>
 <li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-feed"></use></svg><span class="data">analytics-sync</span></li>
 <li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-key"></use></svg><span class="data">cred-17</span></li>
-<li><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-calendar"></use></svg><span>First seen <span class="data">27 Dec 03:41 UTC</span></span></li>
+<li><span class="meta-key">First seen</span> <span class="data">27 Dec 03:41 UTC</span></li>
 </ul>
-</div>
 </header>
 
 <section id="counts" class="counts" aria-label="Counts">
@@ -128,7 +128,7 @@
 <div class="inv-body">
 <div class="inv-main">
 <ul class="inv-rows">
-<li id="inv-hold" class="inv-row" data-hold="dropped"><span class="inv-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-clock"></use></svg></span><span class="inv-label">Watchman dropped the page</span><span id="inv-countdown" class="inv-value data">at 03:44:05 UTC</span></li>
+<li id="inv-hold" class="inv-row" data-hold="dropped"><span class="inv-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check-circle"></use></svg></span><span class="inv-label">Watchman dropped the page</span><span id="inv-countdown" class="inv-value data">at 03:44:05 UTC</span></li>
 <li id="inv-runner" class="inv-row"><span class="inv-icon"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-search"></use></svg></span><span class="inv-label">LLM investigator on Fly Sprite</span><span id="inv-model" class="inv-value">Model report</span></li>
 </ul>
 <p id="inv-rule" class="inv-rule" data-rule="dropped"><svg class="icon" aria-hidden="true" focusable="false"><use href="#i-check-circle"></use></svg><span>A signed receipt arrived, and Watchman&#39;s receipt check explained every request. No page went out.</span></p>

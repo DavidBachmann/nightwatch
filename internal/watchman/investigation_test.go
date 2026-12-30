@@ -97,28 +97,34 @@ func TestInvestigationGroupsCallsIntoBatches(t *testing.T) {
 }
 
 // A job runs only after its first evidence call. Before it, the job is
-// dispatched, whether queued or claimed.
+// dispatched, whether queued or claimed. The pending line turns its ring
+// only while the investigator works: a queued job shows a still circle,
+// and a next attempt the clock.
 func TestInvestigationStatesWhileTheJobRuns(t *testing.T) {
 	calls := []client.OperatorEvidence{toolRow(2, report.ToolIdentityHistory, "ok", invAt.Add(5*time.Second))}
 	for _, tt := range []struct {
-		name          string
-		rec           cases.CaseRecord
-		rows          []client.OperatorEvidence
-		state, runner string
+		name                string
+		rec                 cases.CaseRecord
+		rows                []client.OperatorEvidence
+		state, runner, icon string
 	}{
-		{"queued", invRecord(cases.JobPending), nil, InvestigationDispatched, "Queued"},
+		{"queued", invRecord(cases.JobPending), nil, InvestigationDispatched, "Queued", "circle"},
 		{"claimed", invRecord(cases.JobPending, claimed(invAt.Add(time.Second))), nil, InvestigationDispatched,
-			"Dispatched at 21:32:01 UTC"},
+			"Dispatched at 21:32:01 UTC", "working"},
 		{"first call", invRecord(cases.JobPending, claimed(invAt.Add(time.Second))), calls, InvestigationRunning,
-			"Working since 21:32:01 UTC"},
+			"Working since 21:32:01 UTC", "working"},
 		{"next attempt", invRecord(cases.JobPending, claimed(invAt.Add(time.Second)),
-			cases.AuditEntry{At: invAt.Add(time.Minute), Action: cases.AuditJobResult}), calls, InvestigationWaiting, "Next attempt due"},
-		{"failed", invRecord(cases.JobFailed), calls, InvestigationFailed, "Could not finish"},
+			cases.AuditEntry{At: invAt.Add(time.Minute), Action: cases.AuditJobResult}), calls, InvestigationWaiting, "Next attempt due",
+			"clock"},
+		{"failed", invRecord(cases.JobFailed), calls, InvestigationFailed, "Could not finish", ""},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			inv := investigationOf(tt.rec, CaseView{}, tt.rows, InvestigationHead{}, spriteNames{investigator: "nw-investigator"})
 			if inv.State != tt.state || inv.RunnerText != tt.runner || inv.Model != "" || inv.Handoff != nil {
 				t.Errorf("investigation = %+v, want %s and %q without a model", inv, tt.state, tt.runner)
+			}
+			if inv.PendingIcon != tt.icon || (inv.Pending == "") != (tt.icon == "") {
+				t.Errorf("pending %q with icon %q, want icon %q", inv.Pending, inv.PendingIcon, tt.icon)
 			}
 			if inv.Runner != "LLM investigator on Fly Sprite" || inv.Sprite != "nw-investigator" {
 				t.Errorf("runner = %q on %q", inv.Runner, inv.Sprite)
@@ -263,10 +269,10 @@ func TestHoldViewsWaitForTheFirstCheck(t *testing.T) {
 		rec := invRecord(cases.JobPending, claimed(invAt.Add(time.Second)))
 		d, ok := firstPage(rec.Deliveries)
 		if h := investigationHold(rec); h.State != "checking" || h.Until != nil || h.At != nil ||
-			h.Label != "Watchman checks for job history" || h.Text != "in progress" {
+			h.Label != "Watchman checks for job history" || h.Text != "in progress" || h.Icon() != "working" {
 			t.Errorf("hold = %+v, want checking without a deadline", h)
 		}
-		if r := investigationRule(rec); r == nil || r.State != RuleChecking || r.Until != nil || r.Icon() != "clock" ||
+		if r := investigationRule(rec); r == nil || r.State != RuleChecking || r.Until != nil || r.Icon() != "working" ||
 			r.Text != "Watchman checks whether job history is connected. Without it, the page goes out at once." {
 			t.Errorf("rule = %+v, want checking without a deadline", r)
 		}
@@ -297,7 +303,7 @@ func TestHoldViewsWaitForTheFirstCheck(t *testing.T) {
 		page.TriageHold, page.TriageReason, page.TriageDecidedAt = cases.TriageReleased, cases.TriageNoJobSource, invAt.Add(2*time.Second)
 		d, ok := firstPage(rec.Deliveries)
 		if h := investigationHold(rec); h.State != "released" || h.Until != nil || h.Label != "Watchman released the page" ||
-			h.Text != "at 21:32:02 UTC" {
+			h.Text != "at 21:32:02 UTC" || h.Icon() != "send" {
 			t.Errorf("hold = %+v, want it released at the check", h)
 		}
 		if r := investigationRule(rec); r == nil || r.State != RuleNoJobSource || r.Until != nil ||
@@ -323,7 +329,7 @@ func TestHoldViewsWaitForTheFirstCheck(t *testing.T) {
 			rec := afterCheck(status)
 			d, ok := firstPage(rec.Deliveries)
 			if h := investigationHold(rec); h.State != "held" || h.Until == nil || !h.Until.Equal(deadline) ||
-				h.Label != "Watchman holds the page" || h.Text != "until 21:34:00 UTC" {
+				h.Label != "Watchman holds the page" || h.Text != "until 21:34:00 UTC" || h.Icon() != "clock" {
 				t.Errorf("hold = %+v, want held with the deadline", h)
 			}
 			if r := investigationRule(rec); r == nil || r.State != RuleHeld || r.Until == nil || !r.Until.Equal(deadline) ||

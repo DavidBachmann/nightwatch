@@ -26,7 +26,14 @@ var nwContainment = (function () {
     if (text != null) n.textContent = String(text);
     return n;
   }
+  // icon returns a symbol of the page's icon set, or for working the
+  // turning ring that marks work that runs now.
   function icon(name) {
+    if (name === "working") {
+      var ring = make("span", "spin");
+      ring.setAttribute("aria-hidden", "true");
+      return ring;
+    }
     var ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), use = document.createElementNS(ns, "use");
     svg.setAttribute("class", "icon");
     svg.setAttribute("aria-hidden", "true");

@@ -29,7 +29,14 @@ var nwInvestigation = (function () {
     if (text != null) n.textContent = String(text);
     return n;
   }
+  // icon returns a symbol of the page's icon set, or for working the
+  // turning ring that marks work that runs now, as the server's icon does.
   function icon(name) {
+    if (name === "working") {
+      var ring = make("span", "spin");
+      ring.setAttribute("aria-hidden", "true");
+      return ring;
+    }
     var svg = document.createElementNS(svgNS, "svg");
     svg.setAttribute("class", "icon");
     svg.setAttribute("aria-hidden", "true");
@@ -44,6 +51,10 @@ var nwInvestigation = (function () {
   // three digits, such as 2,844, as Watchman writes counts in its texts.
   function count(n) { return typeof n === "number" ? n.toLocaleString("en-US") : n; }
   function callIcon(result) { return result === "ok" ? "check" : result === "failed" ? "x-circle" : "gap"; }
+  // holdIcon is the symbol of a hold's state, as InvestigationHold.Icon
+  // picks it: the ring while Watchman checks, the clock until a deadline.
+  var holdIcons = { checking: "working", held: "clock", released: "send", not_held: "send", dropped: "check-circle" };
+  function holdIcon(state) { return holdIcons[state] || "circle"; }
 
   // label puts a text and an optional Sprite name, set as data, in node.
   function label(node, text, sprite) {
@@ -102,7 +113,7 @@ var nwInvestigation = (function () {
     var ul = make("ul", "inv-rows");
     var hold = inv.hold, value = withID(make("span", "inv-value data", hold.text), "inv-countdown");
     if (hold.until) value.setAttribute("data-until", hold.until);
-    var h = row("inv-hold", "clock", make("span", "inv-label", hold.label), value);
+    var h = row("inv-hold", holdIcon(hold.state), make("span", "inv-label", hold.label), value);
     h.setAttribute("data-hold", hold.state);
     ul.appendChild(h);
     var model = withID(make("span", "inv-value", inv.model ? inv.model_name : inv.runner_text), "inv-model");
@@ -122,7 +133,7 @@ var nwInvestigation = (function () {
   function rule(r) {
     var p = withID(make("p", "inv-rule"), "inv-rule");
     p.setAttribute("data-rule", r.state);
-    p.appendChild(icon(r.state === "held" || r.state === "checking" ? "clock"
+    p.appendChild(icon(r.state === "held" ? "clock" : r.state === "checking" ? "working"
       : r.state === "released" || r.state === "no_job_source" ? "send" : "check-circle"));
     p.appendChild(make("span", null, r.text));
     return p;
@@ -171,7 +182,7 @@ var nwInvestigation = (function () {
 
   function pending(inv) {
     var p = withID(make("p", "inv-pending"), "inv-pending");
-    p.appendChild(icon("progress"));
+    p.appendChild(icon(inv.pending_icon || "working"));
     p.appendChild(make("span", null, inv.pending));
     return p;
   }

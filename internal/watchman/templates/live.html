@@ -6,7 +6,7 @@
 <div class="title-row"><h1 id="name">Live</h1><span id="live-pill" class="pill tone-neutral" data-tone="none" data-icon="progress">{{icon "progress"}}{{icon "alert"}}{{icon "check-circle"}}{{icon "check"}}<span id="live-pill-text">No open case</span></span></div>
 <ul class="meta">
 <li>{{icon "route"}}<span id="operation" class="data">-</span></li>
-<li class="updated-item">{{icon "clock"}}<span id="updated" class="updated" role="status">Waiting for the first update.</span><a id="sign-in-again" class="updated-link" href="/sign-in?next=/live" hidden>Sign in again</a></li>
+<li class="updated-item"><span class="updated-dot" aria-hidden="true"></span><span id="updated" class="updated" role="status">Waiting for the first update.</span><a id="sign-in-again" class="updated-link" href="/sign-in?next=/live" hidden>Sign in again</a></li>
 </ul>
 </div>
 </header>
@@ -48,8 +48,8 @@
 <script src="/live.js"></script>
 {{template "bottom" .}}{{end}}
 
-{{define "live-step"}}<li id="step-{{.}}" class="step" data-state="pending" data-tone="plain">
-<span class="step-icon">{{icon "circle"}}{{icon "progress"}}{{icon "check-circle"}}{{icon "x-circle"}}</span>
+{{define "live-step"}}<li id="step-{{.}}" class="step" data-state="pending" data-tone="plain" data-wait="false">
+<span class="step-icon">{{icon "circle"}}{{icon "progress"}}{{icon "check-circle"}}{{icon "x-circle"}}{{icon "clock"}}</span>
 <div class="step-body">
 <p class="step-head"><span id="{{.}}-label" class="step-label">{{stepLabel .}}</span><time id="{{.}}-at" class="step-at"></time></p>
 <p id="{{.}}-short" class="step-short">-</p>

@@ -11,7 +11,7 @@
 <body class="page-{{.Shell.Page}}">
 {{template "icons"}}
 <a class="skip" href="#main">Skip to the content</a>
-<header class="topbar">
+{{block "shell-banner" .}}{{end}}<header class="topbar">
 <div class="tb-cell tb-mark"><img class="logo" src="/favicon.svg" alt="" width="24" height="24"><span class="wordmark">Nightwatch</span></div>
 {{if .Shell.SignedIn}}<div class="tb-cell tb-install">{{icon "feed"}}<span class="data">{{.Shell.Installation}}</span></div>
 <nav class="tb-crumbs" aria-label="Breadcrumb">
@@ -41,7 +41,7 @@
 {{end}}
 
 {{define "bottom"}}</main>
-</div>
+{{block "shell-aside" .}}{{end}}</div>
 </body>
 </html>
 {{end}}
@@ -65,7 +65,7 @@
 <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m8.5 12.5 2.5 2.5 4.5-5"/></symbol>
 <symbol id="i-check" viewBox="0 0 24 24"><path d="m5.5 12.5 4 4 9-9"/></symbol>
 <symbol id="i-x-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/></symbol>
-<symbol id="i-progress" viewBox="0 0 24 24"><path d="M12 3.5a8.5 8.5 0 1 1-8.5 8.5"/><path d="M12 8v4h3"/></symbol>
+<symbol id="i-progress" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 6.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none"/></symbol>
 <symbol id="i-gap" viewBox="0 0 24 24"><path d="M4 4l16 16"/><path d="M9.5 6.3A8.6 8.6 0 0 1 12 6c5 0 8 4.4 9 6a15 15 0 0 1-2.4 3M6.4 7.9C4.6 9.2 3.5 10.9 3 12c1 1.6 4 6 9 6 1.4 0 2.7-.3 3.8-.9"/></symbol>
 <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 4 8.5 4.5L12 13 3.5 8.5z"/><path d="m3.5 12.5 8.5 4.5 8.5-4.5"/><path d="m3.5 16.5 8.5 4.5 8.5-4.5"/></symbol>
 <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></symbol>

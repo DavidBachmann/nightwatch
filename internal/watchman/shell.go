@@ -403,9 +403,18 @@ var icons = map[string]bool{
 	"shield": true,
 }
 
-// icon returns a reference to a symbol of the icon set. The icons are
-// decoration: the text beside each one names the thing.
+// workingMark is the turning ring that marks work that runs now. It is a
+// shape of the stylesheet, not a symbol, so it can turn while every icon
+// stays still. A clock marks a wait until a known time instead.
+const workingMark template.HTML = `<span class="spin" aria-hidden="true"></span>`
+
+// icon returns a reference to a symbol of the icon set, or the turning
+// ring for the name working. The icons are decoration: the text beside
+// each one names the thing.
 func icon(name string) (template.HTML, error) {
+	if name == "working" {
+		return workingMark, nil
+	}
 	if !icons[name] {
 		return "", fmt.Errorf("no icon %q", name)
 	}

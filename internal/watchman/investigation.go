@@ -67,10 +67,14 @@ type Investigation struct {
 	Calls   int                  `json:"calls"`
 	Chosen  int                  `json:"chosen"`
 	// Pending says what the job waits for while it runs, or is empty.
-	// While the job runs, Awaiting is next until every required check has
-	// answered for the signal window, and assessment after that.
-	Pending  string `json:"pending,omitempty"`
-	Awaiting string `json:"awaiting,omitempty"`
+	// PendingIcon is its symbol: working while the investigator works,
+	// circle while the job waits in the queue, and clock while the next
+	// attempt waits for its time. While the job runs, Awaiting is next
+	// until every required check has answered for the signal window, and
+	// assessment after that.
+	Pending     string `json:"pending,omitempty"`
+	PendingIcon string `json:"pending_icon,omitempty"`
+	Awaiting    string `json:"awaiting,omitempty"`
 	// Topics are the findings of the current attempt by topic. Findings is
 	// true for a case whose calls make findings by topic: an activity case
 	// with a known signal.
@@ -145,6 +149,23 @@ type InvestigationHold struct {
 	Text  string     `json:"text"`
 }
 
+// Icon names the symbol of the hold's state: the turning ring while
+// Watchman checks, and the clock while the page waits for its deadline.
+// investigation.js picks the same symbols.
+func (h InvestigationHold) Icon() string {
+	switch h.State {
+	case "checking":
+		return "working"
+	case "held":
+		return "clock"
+	case "released", "not_held":
+		return "send"
+	case "dropped":
+		return "check-circle"
+	}
+	return "circle"
+}
+
 // InvestigationRule is what Watchman's fixed rule does with the case's
 // first page under the triage hold, in fixed text. The rule alone decides
 // the page: the investigator's answer never takes part. State is held while
@@ -174,8 +195,10 @@ const (
 // Icon names the symbol of the rule's state.
 func (r InvestigationRule) Icon() string {
 	switch r.State {
-	case RuleHeld, RuleChecking:
+	case RuleHeld:
 		return "clock"
+	case RuleChecking:
+		return "working"
 	case RuleReleased, RuleNoJobSource:
 		return "send"
 	}
@@ -554,6 +577,7 @@ func investigationOf(rec cases.CaseRecord, v CaseView, rows []client.OperatorEvi
 	}
 	if inv.State == InvestigationRunning {
 		inv.Awaiting, inv.Pending = awaitingNext, checksCompleted(inv.Calls)+" - Waiting for the investigator's next step"
+		inv.PendingIcon = "working"
 		if b.known && len(missing) == 0 {
 			inv.Awaiting, inv.Pending = awaitingAssessment, checksCompleted(inv.Calls)+" - Awaiting investigator assessment"
 		}
@@ -693,12 +717,13 @@ func setInvestigationState(inv *Investigation, rec cases.CaseRecord, j cases.Job
 		switch {
 		case last == nil:
 			inv.State, inv.RunnerText, inv.Pending = InvestigationDispatched, "Queued", "Queued. The investigator has not started."
+			inv.PendingIcon = "circle"
 		case last.Action == cases.AuditJobResult:
 			inv.State, inv.RunnerText = InvestigationWaiting, "Next attempt due"
-			inv.Pending = "No answer yet. Watchman runs the next attempt when it is due."
+			inv.Pending, inv.PendingIcon = "No answer yet. Watchman runs the next attempt when it is due.", "clock"
 		case inv.Calls == 0:
 			inv.State, inv.RunnerText = InvestigationDispatched, "Dispatched at "+clockSecond(last.At)+" UTC"
-			inv.Pending = "Waiting for the first evidence call."
+			inv.Pending, inv.PendingIcon = "Waiting for the first evidence call.", "working"
 		default:
 			inv.State, inv.RunnerText = InvestigationRunning, "Working since "+clockSecond(last.At)+" UTC"
 		}
