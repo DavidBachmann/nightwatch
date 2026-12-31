@@ -60,6 +60,10 @@ func (j *jobRun) modelLoop(ctx context.Context) string {
 		if j.usage.ModelCalls >= j.recipe.maxModelCalls {
 			return reasonModelCallLimit
 		}
+		// A model that keeps asking for evidence would lose all of its work.
+		if left := j.recipe.maxModelCalls - j.usage.ModelCalls; left == 1 {
+			msgs = withNote(msgs, fmt.Sprintf("This is your last turn. Call %s now.", j.recipe.terminal.Name))
+		}
 		req := model.Request{
 			Model:           j.modelID,
 			System:          j.recipe.system,

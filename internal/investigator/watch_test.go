@@ -192,6 +192,31 @@ func TestWatchModelAnswersTheQuestion(t *testing.T) {
 
 // Without a model, and after two rejected reports, the rule-based report
 // says what the watched caller did and that it is new.
+// A model that asks one question per turn learns that its last turn has
+// come, and only then.
+func TestLastTurnAsksForTheReport(t *testing.T) {
+	p := &reactive{}
+	e := newEnv(t, setup{provider: p})
+	e.seedWatch("worker", true)
+	p.steps = append(p.steps, fixed(toolTurn(call("c0", toolComparePeriods, map[string]any{"group_by": "operation",
+		"filter": map[string]any{"operation": watchedOp, "caller": "C1", "outcome": "success"}}))))
+	for i := range watchMaxModelCalls - 2 {
+		p.steps = append(p.steps, fixed(toolTurn(call(fmt.Sprintf("s%d", i), toolSummarizeRequests, map[string]any{"period": "P0", "group_by": "operation"}))))
+	}
+	p.steps = append(p.steps, submitWatch("r1", watchJudgment()))
+
+	res, raw := e.run(e.watchJob("job-last-turn", "worker", "Is this use new?"))
+
+	if len(entries(res, TraceFallback)) != 0 {
+		t.Errorf("result = %s, want the model's report", raw)
+	}
+	for i, req := range p.seen() {
+		if got, want := strings.Contains(lastMessage(req), "This is your last turn."), i == watchMaxModelCalls-1; got != want {
+			t.Errorf("request %d names the last turn: %v, want %v", i+1, got, want)
+		}
+	}
+}
+
 func TestWatchFallback(t *testing.T) {
 	caller := privateMark + "-worker"
 	bad := watchJudgment()
