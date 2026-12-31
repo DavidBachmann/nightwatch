@@ -864,8 +864,8 @@ const (
 
 // finished reports that the case reached the end that a run waits for:
 // The detector decided the first page, the page reached the gateway when it
-// went out, both rule checks exist, and a report exists when one is
-// expected.
+// went out, both rule checks exist, no investigation is under way, and a
+// report exists when one is expected.
 func finished(v detector.CaseView, e expectation) bool {
 	ph, rc := v.PageHold, v.RuleComparison
 	if ph == nil || ph.Outcome == "" || rc == nil || rc.AtDetection == nil || rc.AtDecision == nil {
@@ -879,10 +879,8 @@ func finished(v detector.CaseView, e expectation) bool {
 	if ph.Outcome == detector.OutcomePage && !accepted(1) {
 		return false
 	}
-	if e.assessment == "" {
-		return true
-	}
-	return v.Report != nil && (v.State == "reported" || v.State == "needs_human" || v.State == "resolved")
+	settled := v.State == "reported" || v.State == "needs_human" || v.State == "resolved"
+	return settled && (e.assessment == "" || v.Report != nil)
 }
 
 func seconds(d time.Duration) float64 { return d.Round(time.Millisecond).Seconds() }
