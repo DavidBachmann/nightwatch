@@ -66,7 +66,8 @@
 <div class="fact"{{if public}} hidden{{end}}><dt>Impact</dt><dd id="impact">{{with .Impact}}{{clip .}}{{else}}Not known yet.{{end}}</dd></div>
 <div class="fact"><dt>First seen</dt><dd class="data">{{stamp .FirstSeen}}</dd></div>
 <div class="fact"><dt>Rule</dt><dd id="case-rule" class="data">{{.Severity}} {{.Signal}}</dd></div>
-<div id="fact-acknowledged" class="fact"{{if not .Acknowledged}} hidden{{end}}><dt>Acknowledged</dt><dd>{{with .Acknowledged}}<span class="data">{{stamp .At}}</span> by {{.By}}{{end}}</dd></div>
+{{with .Archive}}<div id="fact-archive" class="fact"><dt>Archive</dt><dd id="archive-state" data-state="{{.State}}"><span id="archive-text">{{.Text}}</span> <a id="archive-link" href="{{.URL}}"{{if not .URL}} hidden{{end}}>Open the file</a></dd></div>
+{{end}}<div id="fact-acknowledged" class="fact"{{if not .Acknowledged}} hidden{{end}}><dt>Acknowledged</dt><dd>{{with .Acknowledged}}<span class="data">{{stamp .At}}</span> by {{.By}}{{end}}</dd></div>
 <div id="fact-resolved" class="fact"{{if not .Resolved}} hidden{{end}}><dt>Resolved</dt><dd>{{with .Resolved}}<span class="data">{{stamp .At}}</span> by {{.By}}: {{.Reason}}{{end}}</dd></div>
 </dl>
 </section>

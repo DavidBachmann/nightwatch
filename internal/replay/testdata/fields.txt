@@ -10,6 +10,11 @@
 # TestEveryOperatorFieldIsClassified fails on a field without a line.
 detect.Technique.ID	private	the replay derives the techniques from the detector's table of the checked signal
 detect.Technique.Name	private	the replay derives the techniques from the detector's table of the checked signal
+detector.ArchiveView.State	private	inside CaseView.Archive, which stays private
+detector.ArchiveView.Text	private	inside CaseView.Archive, which stays private
+detector.ArchiveView.URL	private	inside CaseView.Archive, which stays private
+detector.CaseLive.Archive	private	the address of a file in the operator's archive
+detector.CaseView.Archive	private	the address of a file in the operator's archive
 evidence/client.Gap.Code	private	inside EvidenceView.Gaps, which stays private
 evidence/client.Gap.Detail	private	inside EvidenceView.Gaps, which stays private
 investigator.Usage.CostUSD	private	inside CaseView.Jobs, which stays private

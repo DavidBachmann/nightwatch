@@ -423,8 +423,8 @@ func TestPDFNamesLateAlertsOnly(t *testing.T) {
 		{UpdateNo: 2, Kind: "page", Destination: "primary", Status: "failed", LastError: "SECRET"},
 		{UpdateNo: 3, Kind: "page", Destination: "primary", Status: "pending", Holds: []string{HoldApproval}},
 		{UpdateNo: 4, Kind: "export", Destination: "email", Status: "failed"}}, DeliveryWarning: &DeliveryWarning{Text: "Send a new test page."}}
-	wantPDF(t, pdfText(t, v), []string{"First alert Sent", "Alert 2 to primary failed.", "Alert 3 to primary is held.", "Send a new test page."},
-		[]string{"Alert 1", "SECRET", "email"})
+	wantPDF(t, pdfText(t, v), []string{"First alert Sent", "Alert 2 to primary failed.", "Alert 3 to primary is held."},
+		[]string{"Alert 1", "SECRET", "email", "Send a new test page."})
 }
 
 func TestPDFSaysWhyNoInvestigationRuns(t *testing.T) {

@@ -23,6 +23,9 @@ const (
 	ProviderSlack  = "slack"
 	ProviderResend = "resend"
 	ProviderHTTP   = "http"
+	// ProviderArchive stands for the storage of the archive section. It
+	// takes no pages.
+	ProviderArchive = "archive"
 )
 
 // Config is the notifier configuration. It holds no secrets: the connector
@@ -49,6 +52,8 @@ type Config struct {
 	// Channels are more routes by name. Each one posts JSON through a
 	// connector.
 	Channels map[string]Channel `json:"channels,omitempty"`
+	// Archive is the storage that keeps a PDF of each case, or nil.
+	Archive *Archive `json:"archive,omitempty"`
 }
 
 // WakeSigning holds the detector's public key, which checks request signatures.
@@ -175,9 +180,7 @@ func LoadConfig(path string) (Config, error) {
 
 func parseConfig(data []byte) (Config, error) {
 	cfg := Config{ListenAddr: defaultListenAddr, ProviderTimeout: defaultProviderTimeout, StateDir: defaultStateDir}
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&cfg); err != nil {
+	if err := decodeStrict(data, &cfg); err != nil {
 		return Config{}, fmt.Errorf("decode: %w", err)
 	}
 	cfg = cfg.withSectionDefaults()
@@ -185,6 +188,13 @@ func parseConfig(data []byte) (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+// decodeStrict decodes JSON and refuses a field that into does not have.
+func decodeStrict(data []byte, into any) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	return dec.Decode(into)
 }
 
 func (c Config) validate() error {
@@ -262,6 +272,13 @@ func (c Config) validate() error {
 		}
 		checkConnector(add, "resend", r.Connector)
 		checkPath(add, "resend.emails_path", r.EmailsPath)
+	}
+
+	if c.Archive != nil {
+		checkArchive(add, *c.Archive)
+		if _, ok := c.Channels[ProviderArchive]; ok {
+			add("channels: the name archive is reserved for the archive section")
+		}
 	}
 
 	if len(problems) > 0 {

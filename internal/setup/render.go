@@ -196,6 +196,16 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 		if routes.resend == "" {
 			set(doc, "", "notifier", "export")
 		}
+		if m, ok := doc["notifier"].(map[string]any); ok {
+			delete(m, "archive")
+			delete(m, "weekly_report")
+			if a := routes.archive; a != nil {
+				m["archive"] = a.Label
+				if a.ReportsWeekly() {
+					m["weekly_report"] = a.Place()
+				}
+			}
+		}
 		if v.demo {
 			if err := addDemoSignIn(doc, n.app("demo")); err != nil {
 				return nil, "", err

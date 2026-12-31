@@ -40,9 +40,11 @@ type attachment struct {
 // answers like Resend: an email ID, the same ID again for a repeated
 // Idempotency-Key with the same body, and 409 for that key with another
 // body. It sends nothing anywhere. channel, when set, answers every other
-// path as the service of a notifier channel.
+// path as the service of a notifier channel. box, when set, answers the paths
+// of Box.
 type gateway struct {
 	channel http.Handler
+	box     http.Handler
 
 	mu   sync.Mutex
 	sent []email
@@ -73,6 +75,10 @@ type emailJSON struct {
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g.box != nil && (strings.HasPrefix(r.URL.Path, "/upload/") || strings.HasPrefix(r.URL.Path, "/2.0/")) {
+		g.box.ServeHTTP(w, r)
+		return
+	}
 	if g.channel != nil && r.URL.Path != "/emails" {
 		g.channel.ServeHTTP(w, r)
 		return

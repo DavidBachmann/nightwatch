@@ -130,6 +130,20 @@
 // source. The first export attempt renders
 // the case file and stores it, and every retry sends the stored bytes.
 //
+// With notifier.archive, a loop of its own keeps one PDF of each case in the
+// notifier's archive, so a slow archive never delays a page. The store marks
+// a case when it changes, and the loop uploads it again: soon after a change
+// that people look for, and at a slow pace while the case only gets more
+// matches. A case at rest makes no call. A failed upload is tried again
+// without a limit. The archive is the operator's own folder, fixed in the
+// notifier config, so it needs no approval of recipients. A page links
+// to the case's file when the store knows it at the first attempt, else to
+// the folder, and every retry does the same.
+//
+// The archive also holds one weekly report, which each Monday replaces. It
+// comes from the detector's own database, so it wakes no evidence service,
+// and no message tells about it.
+//
 // The package must never call a model, and it must never log tokens, grants,
 // event payloads or report text.
 package detector

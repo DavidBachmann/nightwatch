@@ -22,12 +22,13 @@ const (
 // body text. The case file of a watch case names the watch's approval when
 // it is on route resend, and goes out only while the version matches.
 type exportRequest struct {
-	CaseID           string    `json:"case_id"`
-	ResolvedAt       time.Time `json:"resolved_at"`
-	CaseLink         string    `json:"case_link"`
-	ContentBase64    string    `json:"content_base64"`
-	Route            string    `json:"route"`
-	RecipientVersion string    `json:"recipient_version"`
+	CaseID           string      `json:"case_id"`
+	ResolvedAt       time.Time   `json:"resolved_at"`
+	CaseLink         string      `json:"case_link"`
+	Archive          *archiveRef `json:"archive"`
+	ContentBase64    string      `json:"content_base64"`
+	Route            string      `json:"route"`
+	RecipientVersion string      `json:"recipient_version"`
 }
 
 // caseFile holds a validated export. The templates show its exported
@@ -38,6 +39,8 @@ type caseFile struct {
 	Resolved string
 	CaseLink string
 	Proxied  bool
+	// Archive is the link to the case in the archive, or nil.
+	Archive  *archiveLink
 	FileName string
 	content  []byte
 }
@@ -109,23 +112,16 @@ func (s *service) validateExport(req exportRequest) (caseFile, int, string) {
 	case !s.validCaseLink(req.CaseLink):
 		return caseFile{}, http.StatusUnprocessableEntity, "invalid_case_link"
 	}
-	// The encoded length check skips decoding a large body. It lets up to
-	// two extra bytes through, so the decoded length is checked too.
-	if len(req.ContentBase64) > base64.StdEncoding.EncodedLen(maxExportContent) {
-		return caseFile{}, http.StatusRequestEntityTooLarge, "content_too_large"
-	}
-	content, err := base64.StdEncoding.Strict().DecodeString(req.ContentBase64)
-	if err != nil || len(content) == 0 {
-		return caseFile{}, http.StatusUnprocessableEntity, "invalid_content"
-	}
-	if len(content) > maxExportContent {
-		return caseFile{}, http.StatusRequestEntityTooLarge, "content_too_large"
+	content, status, code := decodeContent(req.ContentBase64)
+	if code != "" {
+		return caseFile{}, status, code
 	}
 	return caseFile{
 		CaseID:   req.CaseID,
 		Resolved: req.ResolvedAt.UTC().Format(shownTime),
 		CaseLink: req.CaseLink,
 		Proxied:  loopback(s.cfg.CaseLinkBase),
+		Archive:  s.archiveLink(req.CaseID, req.Archive),
 		FileName: req.CaseID + ".md",
 		content:  content,
 	}, 0, ""

@@ -37,6 +37,9 @@ func encode(text string) (code string, replaced bool) {
 			b.WriteByte(winAnsi[r])
 		case plainForms[r] != "":
 			b.WriteString(plainForms[r])
+		case unicode.Is(unicode.Mn, r):
+			// The letter before it stays without its accent.
+			replaced = true
 		default:
 			b.WriteByte(unknown)
 			replaced = true

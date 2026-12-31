@@ -105,6 +105,11 @@ type Delivery struct {
 	// notice. It is nil until an attempt stores a case file, and for pages.
 	// Only ClaimDelivery loads it.
 	Payload []byte
+	// ArchiveLink says that a page or a case file links to the archive: to
+	// the file ArchiveHandle, or to the folder when that is empty. The first
+	// attempt fixes both, and only ClaimDelivery loads them.
+	ArchiveLink   bool
+	ArchiveHandle string
 	// TriageHold is the state of a first page under the triage hold, or ""
 	// for a delivery that never entered it. TriageUntil is the deadline of
 	// the hold. TriageReason, TriageDecidedAt and TriageEvidence record the
@@ -254,6 +259,9 @@ func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, lease time.Dur
 				return fmt.Errorf("read the payload of delivery %s: %w", d.Key(), err)
 			}
 		}
+		if err := s.fixArchiveLink(ctx, tx, &d); err != nil {
+			return err
+		}
 		d.Attempts++
 		d.NextTry = now.Add(lease)
 		if _, err := tx.ExecContext(ctx, `UPDATE deliveries SET attempts = ?, next_try = ?, updated_at = ? WHERE id = ?`,
@@ -335,6 +343,9 @@ func (s *Store) HoldDelivery(ctx context.Context, d Delivery, code string, now t
 			return fmt.Errorf("update delivery: %w", err)
 		} else if n == 0 {
 			return ErrNotPending
+		}
+		if err := s.freeArchiveLink(ctx, tx, d); err != nil {
+			return err
 		}
 		// A notice about one watch names its watch itself.
 		var watchID int64

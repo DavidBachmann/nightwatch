@@ -83,7 +83,7 @@ func (w *Detector) send(ctx context.Context, d cases.Delivery) (notify.Receipt, 
 		if err != nil {
 			return notify.Receipt{}, err
 		}
-		e := notify.Export{CaseID: d.CaseID(), ResolvedAt: d.ObservedAt, CaseLink: d.CaseLink, Content: file}
+		e := notify.Export{CaseID: d.CaseID(), ResolvedAt: d.ObservedAt, CaseLink: d.CaseLink, Content: file, Archive: archiveRef(d)}
 		if d.NamesApproval() {
 			e.Approval = notify.Approval{Route: d.ApprovedRoute, RecipientVersion: d.ApprovedVersion}
 		}
@@ -99,6 +99,7 @@ func (w *Detector) send(ctx context.Context, d cases.Delivery) (notify.Receipt, 
 		CaseLink:         d.CaseLink,
 		Route:            d.ApprovedRoute,
 		RecipientVersion: d.ApprovedVersion,
+		Archive:          archiveRef(d),
 	})
 }
 

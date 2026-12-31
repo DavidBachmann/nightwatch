@@ -242,6 +242,14 @@ type Notifier struct {
 	// empty for no export. The email needs the resend section of the
 	// notifier config, even when pages go to Slack.
 	Export string `json:"export"`
+	// Archive, when set, keeps a PDF of each case in the notifier's archive.
+	// It is the label of the storage, which the case page shows. Setup takes
+	// it from the notifier config.
+	Archive string `json:"archive,omitempty"`
+	// WeeklyReport turns on the weekly report in the archive. It is a digest
+	// of the archive's place, which setup writes. Another value makes one
+	// report go out at once.
+	WeeklyReport string `json:"weekly_report,omitempty"`
 	// TriageDeadline is how long the first page of a critical case waits
 	// under the triage hold: the time a late signed receipt may take.
 	// The detector's fixed rule drops the page when its own scheduler check
@@ -675,6 +683,12 @@ func (c Config) validate() []error {
 	if n.Export != "" && n.Export != ExportEmail {
 		add("notifier.export must be empty or %q", ExportEmail)
 	}
+	if n.Archive != "" && !archiveLabelPattern.MatchString(n.Archive) {
+		add("notifier.archive must be the label of the notifier's archive: 1 to 32 letters, digits, spaces and ._-")
+	}
+	if n.WeeklyReport != "" && (n.Archive == "" || !archivePlacePattern.MatchString(n.WeeklyReport)) {
+		add("notifier.weekly_report must be the 16 hex digits that nightwatch setup writes, and it needs notifier.archive")
+	}
 	if n.TriageDeadline < Duration(time.Second) || n.TriageDeadline > maxTriageDeadline {
 		add("notifier.triage_deadline must be between 1s and %s", time.Duration(maxTriageDeadline))
 	}
@@ -753,6 +767,9 @@ var (
 	environmentPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	// sessionPrefixPattern keeps a session prefix short and plain.
 	sessionPrefixPattern = regexp.MustCompile(`^[a-z][a-z0-9]{0,14}-$`)
+	// archiveLabelPattern keeps the label of the archive safe to show.
+	archiveLabelPattern = regexp.MustCompile(`^[A-Za-z0-9 ._-]{1,32}$`)
+	archivePlacePattern = regexp.MustCompile(`^[0-9a-f]{16}$`)
 	// spriteNamePattern keeps a Sprite name safe to show.
 	spriteNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 )

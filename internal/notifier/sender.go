@@ -42,7 +42,7 @@ func newSenders(cfg Config, post postFunc) map[string]sender {
 
 // providerOf returns the provider that receipts name for a route.
 func providerOf(route string) string {
-	if route == ProviderSlack || route == ProviderResend {
+	if route == ProviderSlack || route == ProviderResend || route == ProviderArchive {
 		return route
 	}
 	return ProviderHTTP

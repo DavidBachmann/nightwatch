@@ -121,6 +121,9 @@ type CaseRecord struct {
 	// Containment is the case's containment action, or nil before
 	// the detector evaluated the case.
 	Containment *Containment
+	// Archive is the case's copy in the archive. It is nil while archiving
+	// is off, and for a case that has not changed since it is on.
+	Archive *ArchiveCopy
 }
 
 // Incident returns the incident with the given number.
@@ -274,6 +277,11 @@ func (s *Store) CaseRecord(ctx context.Context, id int64) (CaseRecord, error) {
 	}
 	if rec.Containment, err = containmentOf(ctx, tx, id); err != nil {
 		return CaseRecord{}, err
+	}
+	if s.opts.Archive != "" {
+		if rec.Archive, err = s.archiveCopy(ctx, tx, id); err != nil {
+			return CaseRecord{}, err
+		}
 	}
 	return rec, nil
 }

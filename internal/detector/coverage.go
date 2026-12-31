@@ -37,6 +37,9 @@ type CoverageResponse struct {
 	// WatchEvidence says, for each watch in observe-only or enabled mode,
 	// whether the logs hold the evidence that the watch needs.
 	WatchEvidence []WatchEvidenceReport `json:"watch_evidence"`
+	// WeeklyReport says why the archive lacks the last weekly report. It is
+	// missing while nothing is wrong.
+	WeeklyReport string `json:"weekly_report,omitempty"`
 }
 
 // WatchDeliveryWarning is the delivery warning of one watch.
@@ -251,6 +254,9 @@ func (w *Detector) coverage(ctx context.Context) (CoverageResponse, error) {
 		}
 	}
 	if resp.WatchEvidence, err = w.watchEvidence(ctx); err != nil {
+		return CoverageResponse{}, err
+	}
+	if resp.WeeklyReport, err = w.weeklyWarning(ctx); err != nil {
 		return CoverageResponse{}, err
 	}
 	byName := map[string]cases.FeedStatus{}

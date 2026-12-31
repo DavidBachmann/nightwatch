@@ -70,6 +70,22 @@ func (e *TakenError) Error() string {
 	return "the service took the message, but the notifier cannot confirm it: " + e.Code
 }
 
+// StatusError is an answer of the notifier other than 200. Code is its error
+// code, or "" without a usable one. Retryable means that the notifier says
+// a later attempt can pass.
+type StatusError struct {
+	Status    int
+	Code      string
+	Retryable bool
+}
+
+func (e *StatusError) Error() string {
+	if e.Code == "" {
+		return fmt.Sprintf("notifier returned status %d", e.Status)
+	}
+	return fmt.Sprintf("notifier returned status %d, error code %s", e.Status, e.Code)
+}
+
 // Approval names the notifier route and the recipient version that an
 // accepted test page reported. Neither reveals a recipient.
 type Approval struct {
@@ -95,6 +111,8 @@ type Message struct {
 	CaseLink         string    `json:"case_link"`
 	Route            string    `json:"route,omitempty"`
 	RecipientVersion string    `json:"recipient_version,omitempty"`
+	// Archive asks for a link to the archive. Nil asks for none.
+	Archive *ArchiveRef `json:"archive,omitempty"`
 	// WatchIDs are at most 20 watch IDs of a notice, and MoreWatches
 	// counts the rest.
 	WatchIDs    []string `json:"watch_ids,omitempty"`
@@ -147,15 +165,18 @@ type Export struct {
 	// zero value. With it, the notifier sends the case file only to the
 	// approved recipients.
 	Approval Approval
+	// Archive asks for a link to the archive. Nil asks for none.
+	Archive *ArchiveRef
 }
 
 type exportBody struct {
-	CaseID           string    `json:"case_id"`
-	ResolvedAt       time.Time `json:"resolved_at"`
-	CaseLink         string    `json:"case_link"`
-	ContentBase64    string    `json:"content_base64"`
-	Route            string    `json:"route,omitempty"`
-	RecipientVersion string    `json:"recipient_version,omitempty"`
+	CaseID           string      `json:"case_id"`
+	ResolvedAt       time.Time   `json:"resolved_at"`
+	CaseLink         string      `json:"case_link"`
+	ContentBase64    string      `json:"content_base64"`
+	Route            string      `json:"route,omitempty"`
+	RecipientVersion string      `json:"recipient_version,omitempty"`
+	Archive          *ArchiveRef `json:"archive,omitempty"`
 }
 
 // Receipt is the provider's acceptance of a message. Acceptance is not
@@ -177,6 +198,10 @@ type response struct {
 	RecipientVersion string `json:"recipient_version"`
 	ErrorCode        string `json:"error_code"`
 	Taken            bool   `json:"taken"`
+	Retryable        bool   `json:"retryable"`
+	// Handle and Link are only in the receipt of an archive file.
+	Handle string `json:"handle"`
+	Link   string `json:"link"`
 }
 
 // Signer signs a request for the notifier. *wakesig.Signer with the notifier
@@ -187,12 +212,13 @@ type Signer interface {
 
 // Client sends messages to the notifier Sprite.
 type Client struct {
-	url       string
-	exportURL string
-	checkURL  string
-	token     string
-	signer    Signer
-	http      *http.Client
+	url        string
+	exportURL  string
+	archiveURL string
+	checkURL   string
+	token      string
+	signer     Signer
+	http       *http.Client
 }
 
 // NewClient returns a Client for the notifier at baseURL. The token is for the
@@ -207,6 +233,10 @@ func NewClient(baseURL, token string, signer Signer, timeout time.Duration) (*Cl
 	if err != nil {
 		return nil, fmt.Errorf("notifier URL: %w", err)
 	}
+	archiveURL, err := url.JoinPath(baseURL, "v1", "archive")
+	if err != nil {
+		return nil, fmt.Errorf("notifier URL: %w", err)
+	}
 	checkURL, err := url.JoinPath(baseURL, "v1", "recipients", "check")
 	if err != nil {
 		return nil, fmt.Errorf("notifier URL: %w", err)
@@ -215,11 +245,12 @@ func NewClient(baseURL, token string, signer Signer, timeout time.Duration) (*Cl
 		return nil, errors.New("notifier client needs a request signer")
 	}
 	return &Client{
-		url:       endpoint,
-		exportURL: exportURL,
-		checkURL:  checkURL,
-		token:     token,
-		signer:    signer,
+		url:        endpoint,
+		exportURL:  exportURL,
+		archiveURL: archiveURL,
+		checkURL:   checkURL,
+		token:      token,
+		signer:     signer,
 		http: &http.Client{
 			Timeout: timeout,
 			// A redirect could carry the bearer token to another host, so
@@ -253,6 +284,7 @@ func (c *Client) Export(ctx context.Context, key string, e Export) (Receipt, err
 		ContentBase64:    base64.StdEncoding.EncodeToString(e.Content),
 		Route:            e.Approval.Route,
 		RecipientVersion: e.Approval.RecipientVersion,
+		Archive:          e.Archive,
 	})
 	if err != nil {
 		return Receipt{}, fmt.Errorf("encode export: %w", err)
@@ -342,9 +374,9 @@ func (c *Client) send(ctx context.Context, endpoint string, body []byte, header 
 			if r.Taken {
 				return response{}, &TakenError{Code: r.ErrorCode}
 			}
-			return response{}, fmt.Errorf("notifier returned status %d, error code %s", resp.StatusCode, r.ErrorCode)
+			return response{}, &StatusError{Status: resp.StatusCode, Code: r.ErrorCode, Retryable: r.Retryable}
 		}
-		return response{}, fmt.Errorf("notifier returned status %d", resp.StatusCode)
+		return response{}, &StatusError{Status: resp.StatusCode}
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, maxResponseBytes)).Decode(&r); err != nil {
 		return response{}, fmt.Errorf("decode notifier response: %w", err)

@@ -71,18 +71,19 @@ var baselineReasons = map[string]string{
 // A page without them goes to the primary route. A watch notice must name
 // them.
 type deliverRequest struct {
-	Kind             string    `json:"kind"`
-	DeliveryID       int64     `json:"delivery_id"`
-	CaseID           string    `json:"case_id"`
-	UpdateNo         int       `json:"update_no"`
-	Severity         string    `json:"severity"`
-	Symptom          string    `json:"symptom"`
-	ObservedAt       time.Time `json:"observed_at"`
-	CaseLink         string    `json:"case_link"`
-	Route            string    `json:"route"`
-	RecipientVersion string    `json:"recipient_version"`
-	WatchIDs         []string  `json:"watch_ids"`
-	MoreWatches      int       `json:"more_watches"`
+	Kind             string      `json:"kind"`
+	DeliveryID       int64       `json:"delivery_id"`
+	CaseID           string      `json:"case_id"`
+	UpdateNo         int         `json:"update_no"`
+	Severity         string      `json:"severity"`
+	Symptom          string      `json:"symptom"`
+	ObservedAt       time.Time   `json:"observed_at"`
+	CaseLink         string      `json:"case_link"`
+	Archive          *archiveRef `json:"archive"`
+	Route            string      `json:"route"`
+	RecipientVersion string      `json:"recipient_version"`
+	WatchIDs         []string    `json:"watch_ids"`
+	MoreWatches      int         `json:"more_watches"`
 	// Baseline is set on a baseline notice instead of WatchIDs.
 	Baseline *baselineNoticeRequest `json:"baseline"`
 	// Watch is set on a watch notice instead of WatchIDs.
@@ -124,6 +125,9 @@ type page struct {
 	// Proxied means that the link opens only on the computer that runs the
 	// operator proxy. A chat on a phone then gets no link.
 	Proxied bool
+	// Archive is the link to the case in the archive, or nil. Unlike the
+	// case link, it opens on every computer.
+	Archive *archiveLink
 }
 
 // templates has one fixed template per message kind. Their text holds no
@@ -133,6 +137,9 @@ type page struct {
 var templates = template.Must(template.New("").Option("missingkey=error").Parse(`
 {{- define "slack" -}}
 *{{.Severity}}:* {{template "page_body" .}}
+{{- with .Archive}}
+Open the case in {{.Label}}: {{.URL}}
+{{- end}}
 {{- if not .Proxied}}
 Open the private case for evidence: {{.CaseLink}}
 {{- end}}
@@ -156,10 +163,16 @@ Open the private case for evidence: {{.CaseLink}}
 {{.Severity}}: {{template "page_body" .}}
 {{- end -}}
 
+{{- define "email_links" -}}
+{{with .Archive}}Open the case in {{.Label}}: {{.URL}}
+Sign in to {{.Label}} with an account that can open it. The link grants no access.
+
+To act on the case, open the private case{{end}}{{end -}}
+
 {{- define "email_text" -}}
 {{template "page_text" .}}
 
-Open the private case for evidence{{if .Proxied}}, on the computer that runs the operator proxy{{end}}: {{.CaseLink}}
+{{template "email_links" .}}{{if not .Archive}}Open the private case for evidence{{end}}{{if .Proxied}}, on the computer that runs the operator proxy{{end}}: {{.CaseLink}}
 The link needs operator sign-in. It carries no credential.
 {{- end -}}
 
@@ -200,7 +213,7 @@ A break in this window may have no checked case. Run nightwatch coverage to see 
 {{.CaseID}} resolved - {{.Resolved}}
 The case is closed. The case file is attached as {{.FileName}}.
 
-Open the private case{{if .Proxied}}, on the computer that runs the operator proxy{{end}}: {{.CaseLink}}
+{{template "email_links" .}}{{if not .Archive}}Open the private case{{end}}{{if .Proxied}}, on the computer that runs the operator proxy{{end}}: {{.CaseLink}}
 The link needs operator sign-in. It carries no credential.
 {{- end -}}
 `))
@@ -418,6 +431,7 @@ func (s *service) validate(req deliverRequest) (page, string) {
 		Observed: req.ObservedAt.UTC().Format(shownTime),
 		CaseLink: req.CaseLink,
 		Proxied:  loopback(s.cfg.CaseLinkBase),
+		Archive:  s.archiveLink(req.CaseID, req.Archive),
 	}, ""
 }
 

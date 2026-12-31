@@ -232,6 +232,8 @@ type CaseLive struct {
 	Investigation *Investigation `json:"investigation"`
 	// Containment is the case's containment card, or nil.
 	Containment *ContainmentView `json:"containment"`
+	// Archive is the state of the case's PDF in the archive, or nil.
+	Archive *ArchiveView `json:"archive,omitempty"`
 }
 
 type liveLeadCount struct {
@@ -321,6 +323,7 @@ func caseLiveOf(p casePage, now time.Time) CaseLive {
 	l.HasReport = p.Report != nil
 	l.Investigation = p.Investigation
 	l.Containment = p.Containment
+	l.Archive = p.Archive
 	l.Gaps = p.Gaps
 	for _, u := range p.Unknowns {
 		l.Unknowns = append(l.Unknowns, clip(u, maxShownRunes))

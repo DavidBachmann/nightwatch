@@ -75,6 +75,9 @@ func notifierSections(cfg notifier.Config) []notifierSection {
 	if cfg.Slack != nil {
 		sections[1].query = cfg.Slack.Connector
 	}
+	if box, ok := boxSection(cfg); ok {
+		sections = append(sections, box)
+	}
 	for _, c := range channelConnectors(cfg) {
 		sections = append(sections, notifierSection{name: c, query: c})
 	}
@@ -95,6 +98,9 @@ func (r *run) notifier(cfg notifier.Config) {
 		}
 		if base, ok := r.connected(s.name+" connector", s.query, self); ok {
 			bases = append(bases, base)
+			if cfg.Archive != nil && cfg.Archive.Resolved().Connector == s.query {
+				r.archivePath(base, cfg.Archive.Resolved())
+			}
 		}
 	}
 	proved := r.allowList(self, func(c gatewayConnection) bool {

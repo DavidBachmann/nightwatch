@@ -463,7 +463,6 @@ func (c *casePDF) trigger() {
 		c.Section("What opened the case")
 		c.row("Rule", capitalized(watchRuleText(wa))+".")
 		c.row("Matches", matchesText(wa))
-		c.row("Watch mode", WatchStatusText(wa.Status))
 		if wa.Question != "" {
 			c.Subheading(watchAsked)
 			c.Text(c.verbatim(wa.Question))
@@ -861,7 +860,8 @@ func (c *casePDF) responses() {
 }
 
 // lateAlerts names the alerts that failed or that wait. Any other result
-// changes nothing for a reader.
+// changes nothing for a reader. The file is a copy, so it leaves out what
+// can change without the case: the mode of the watch and why it holds.
 func (c *casePDF) lateAlerts() {
 	var late []string
 	for _, d := range c.v.Deliveries {
@@ -878,9 +878,6 @@ func (c *casePDF) lateAlerts() {
 		c.item("", text, "")
 	}
 	more()
-	if dw := c.v.DeliveryWarning; dw != nil {
-		c.Note("Why it is held", c.clip(dw.Text))
-	}
 }
 
 func (c *casePDF) containment(ct ContainmentView) {

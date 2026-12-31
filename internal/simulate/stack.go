@@ -50,6 +50,7 @@ const (
 	wakeKeyID = "detector-simulate"
 	// caseIDStart makes the first case NW-42, as in the README.
 	caseIDStart  = 42
+	boxFolderID  = "123456789"
 	startTimeout = 30 * time.Second
 	stopTimeout  = 30 * time.Second
 	// The run resolves each case as this operator, with this reason. The
@@ -152,6 +153,10 @@ type stackOptions struct {
 	// the gateway.
 	channels map[string]notifier.Channel
 	channel  http.Handler
+	// box, when set, turns the archive on and plays Box at the gateway.
+	box http.Handler
+	// weekly adds the weekly report to the archive.
+	weekly bool
 }
 
 // stack is one installation on loopback: the evidence service, the detector,
@@ -204,7 +209,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		client:  &http.Client{Timeout: 30 * time.Second},
 		exits:   make(chan roleExit, 5),
 	}
-	st.gateway.channel = o.channel
+	st.gateway.channel, st.gateway.box = o.channel, o.box
 	listeners, err := listenLoopback(6)
 	if err != nil {
 		os.RemoveAll(dir)
@@ -266,6 +271,15 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		evidenceCfg.Changes = evidence.Changes{TokenEnv: envChanges, PublicKeyEnv: envChangesPublic, Token: sec.changes,
 			PublicKey: base64.StdEncoding.EncodeToString(sec.changesKey.Public().(ed25519.PublicKey))}
 	}
+	archive := notifier.Archive{Type: "box", Connector: "box", FolderID: boxFolderID}
+	archiveLabel := ""
+	if o.box != nil {
+		archiveLabel = archive.Resolved().Label
+	}
+	weeklyReport := ""
+	if o.weekly {
+		weeklyReport = archive.Resolved().Place()
+	}
 	detectorCfg, err := loadDetectorConfig(dir, config.Config{
 		ListenAddr:       intakeLn.Addr().String(),
 		DatabasePath:     filepath.Join(dir, "detector.db"),
@@ -287,7 +301,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 			URL: url(notifierLn), TokenEnv: envSprites, Destination: "primary", CaseLinkBase: caseLinkBase,
 			Timeout: config.Duration(10 * time.Second), RetryBase: config.Duration(time.Second),
 			RetryCap: config.Duration(5 * time.Second), MaxAttempts: 5, Export: config.ExportEmail,
-			TriageDeadline: config.Duration(o.triageDeadline), TriageMode: triageMode(o.rulesOnly),
+			TriageDeadline: config.Duration(o.triageDeadline), TriageMode: triageMode(o.rulesOnly), Archive: archiveLabel, WeeklyReport: weeklyReport,
 		},
 		Investigator: config.Investigator{URL: url(investigatorLn), TokenEnv: envSprites, Deadline: config.Duration(o.deadline)},
 		Evidence:     config.Evidence{URL: st.evidenceURL, TokenEnv: envEvidenceDetector},
@@ -326,6 +340,9 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 			From: "Nightwatch <nightwatch@example.com>", To: []string{"on-call@example.com"},
 		},
 		Channels: o.channels,
+	}
+	if o.box != nil {
+		notifierCfg.Archive = &archive
 	}
 	if st.operator, err = detector.NewOperatorClient(st.operatorURL, sec.operator); err != nil {
 		return nil, err

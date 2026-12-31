@@ -90,6 +90,18 @@ type Store interface {
 	FreezePayload(ctx context.Context, d cases.Delivery, payload []byte, now time.Time) error
 	ReleaseDueHolds(ctx context.Context, now time.Time) (int, error)
 
+	// Archive.
+	ClaimArchive(ctx context.Context, now time.Time, lease time.Duration) (cases.ArchiveClaim, bool, error)
+	FreezeArchiveName(ctx context.Context, id int64, name string) error
+	StoreArchive(ctx context.Context, c cases.ArchiveClaim, f cases.ArchiveFile, now time.Time) error
+	RetryArchive(ctx context.Context, c cases.ArchiveClaim, f cases.ArchiveFile, code string, nextTry, now time.Time) error
+	ArchiveEffects(ctx context.Context, now time.Time) ([]int64, error)
+	RecordArchiveEffect(ctx context.Context, id int64, effect string, next time.Time) error
+	PlanWeeklyReport(ctx context.Context, monday, now time.Time) error
+	WeeklyReportDue(ctx context.Context) (cases.WeeklyDue, error)
+	WeeklyReportCopy(ctx context.Context) (*cases.ArchiveCopy, error)
+	ReleaseArchive(ctx context.Context, c cases.ArchiveClaim, now time.Time) error
+
 	// Dispatch.
 	ClaimJob(ctx context.Context, now time.Time, lease time.Duration) (cases.JobClaim, bool, error)
 	ClaimOtherJob(ctx context.Context, now time.Time, lease time.Duration) (cases.JobClaim, bool, error)
@@ -174,11 +186,12 @@ type Store interface {
 // accepted it. A *notify.StaleApprovalError means the notifier sent
 // nothing, because the approved recipients changed. Any other error means
 // the outcome is uncertain. CheckApproval asks whether an approval is
-// still current.
+// still current. Archive stores the PDF of a case.
 type Notifier interface {
 	Deliver(ctx context.Context, key string, m notify.Message) (notify.Receipt, error)
 	Export(ctx context.Context, key string, e notify.Export) (notify.Receipt, error)
 	CheckApproval(ctx context.Context, a notify.Approval) error
+	Archive(ctx context.Context, key string, f notify.ArchiveFile) (notify.ArchivedFile, error)
 }
 
 // Investigator runs one job on the investigator Sprite and returns its
@@ -244,6 +257,12 @@ type Detector struct {
 	// fixed-size digests keeps the comparison constant-time.
 	operatorDigest [sha256.Size]byte
 	exportTo       string
+	// archive is the label of the notifier's archive, or "" for none.
+	archive string
+	// weekly turns on the weekly report in the archive, and weeklyPlanned is
+	// the Monday of the last plan. Only the archive loop touches it.
+	weekly        bool
+	weeklyPlanned time.Time
 	// rulesOnly means the fixed rule alone decides a page under the triage
 	// hold, and no Expert runs for a critical case. The rule never drops the
 	// page of a case about one read. A moderate case still gets its triage:
@@ -332,6 +351,8 @@ func New(cfg config.Config, d Deps) *Detector {
 		grantKey:        cfg.Grant.Key,
 		operatorDigest:  sha256.Sum256([]byte(cfg.Operator.Token)),
 		exportTo:        cfg.Notifier.Export,
+		archive:         cfg.Notifier.Archive,
+		weekly:          cfg.Notifier.WeeklyReport != "",
 		rulesOnly:       cfg.Notifier.TriageMode == config.TriageModeRulesOnly,
 		triageDeadline:  time.Duration(cfg.Notifier.TriageDeadline),
 		feeds:           cfg.Feeds,
@@ -352,8 +373,8 @@ func New(cfg config.Config, d Deps) *Detector {
 }
 
 // Run runs the window evaluation, watch evaluation, evidence monitor,
-// baseline evaluation, delivery and dispatch loops until ctx is done. It
-// first releases the job claims of a previous process and the pages whose
+// baseline evaluation, delivery, dispatch and archive loops until ctx is
+// done. It first releases the job claims of a previous process and the pages whose
 // triage deadline passed while the detector was down. It returns after every
 // running job has recorded its outcome.
 func (w *Detector) Run(ctx context.Context) {
@@ -370,6 +391,9 @@ func (w *Detector) Run(ctx context.Context) {
 	wg.Go(func() { runEvery(ctx, w.evaluateInterval, w.evaluateBaselines) })
 	wg.Go(func() { runEvery(ctx, w.deliverInterval, w.deliverDue) })
 	wg.Go(func() { runEvery(ctx, w.dispatchInterval, w.dispatchDue) })
+	if w.archive != "" {
+		wg.Go(func() { runEvery(ctx, w.deliverInterval, w.archiveDue) })
+	}
 	wg.Go(func() {
 		w.checkApprovals(ctx)
 		runEvery(ctx, approvalCheckInterval, w.checkApprovals)

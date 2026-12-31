@@ -149,6 +149,8 @@ func TestBadNotifierConfigStopsSetupEarly(t *testing.T) {
 		`{"resend": null}`: "has no resend section",
 		`{"resend": null, "primary": "pager", "channels": ` + phoneChannel + `}`:        `primary route "pager"`,
 		`{"channels": {"phone": {"type": "http", "connector": "c", "path": "/a?b=c"}}}`: "channels.phone.path must be",
+		`{"archive": {"type": "box", "folder_id": "0"}}`:                                "archive.folder_id must be",
+		`{"archive": {"type": "http", "connector": "c"}}`:                               "archive.label must be",
 	} {
 		h := newHarness(t)
 		writeNotifier(t, h.repo, changes)

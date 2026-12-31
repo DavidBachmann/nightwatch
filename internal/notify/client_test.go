@@ -318,3 +318,42 @@ func TestExport(t *testing.T) {
 		}
 	}
 }
+
+func TestArchiveReturnsTheHandle(t *testing.T) {
+	var got archiveBody
+	status, answer := http.StatusOK, `{"status": "accepted", "provider": "archive", "handle": "h.77", "link": "https://x.test/77"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/archive" || r.Header.Get("Idempotency-Key") != "k" {
+			t.Errorf("request to %s with the key %q", r.URL.Path, r.Header.Get("Idempotency-Key"))
+		}
+		json.NewDecoder(r.Body).Decode(&got)
+		w.WriteHeader(status)
+		io.WriteString(w, answer)
+	}))
+	defer srv.Close()
+	c, err := NewClient(srv.URL, "sprites-token", newSigner(t), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := ArchiveFile{Subject: "NW-66", Name: "NW-66 a.pdf", File: "k.pdf", Handle: "5", Content: []byte("%PDF")}
+	id, err := c.Archive(context.Background(), "k", f)
+	if err != nil || id != (ArchivedFile{Handle: "h.77", Link: "https://x.test/77"}) || got != (archiveBody{Subject: "NW-66", Name: "NW-66 a.pdf", File: "k.pdf", Handle: "5", ContentBase64: "JVBERg=="}) {
+		t.Errorf("Archive() = %q, %v with the body %+v", id, err, got)
+	}
+	for _, bad := range []string{`"provider_ref": "7", "link": "https://x.test/7"`, `"handle": "7/../8", "link": "https://x.test/7"`, `"handle": "7"`,
+		`"handle": "7", "link": "javascript:a"`} {
+		answer = `{"status": "accepted", "provider": "archive", ` + bad + `}`
+		if id, err := c.Archive(context.Background(), "k", f); err == nil {
+			t.Errorf("a bad receipt passed: %+v", id)
+		}
+	}
+	status, answer = http.StatusBadGateway, `{"status": "failed", "error_code": "http_503", "retryable": true}`
+	var se *StatusError
+	if _, err := c.Archive(context.Background(), "k", f); !errors.As(err, &se) || *se != (StatusError{Status: 502, Code: "http_503", Retryable: true}) {
+		t.Errorf("error = %v", err)
+	}
+	f.Content = make([]byte, MaxExportBytes+1)
+	if _, err := c.Archive(context.Background(), "k", f); err == nil {
+		t.Error("a file over the limit went out")
+	}
+}

@@ -25,6 +25,7 @@ commands:
   pair-feed     pair a saved mapping with a Fly app's live log stream, after one preview
   setup         set up Nightwatch in a Fly organization, from this checkout
   channel       send alerts to your phone: channel add telegram
+  archive       keep a PDF of each case in a document storage: archive add box -folder ID
   detector      run the always-on rule engine
   evidence      run the private evidence service
   notifier      run the notifier service on its Sprite
@@ -76,6 +77,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runSetup(args[1:], stdout, stderr)
 	case "channel":
 		return runChannel(args[1:], stdout, stderr)
+	case "archive":
+		return runArchive(args[1:], stdout, stderr)
 	case "detector":
 		return runDetector(args[1:], stdout, stderr)
 	case "evidence":

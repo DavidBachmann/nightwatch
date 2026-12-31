@@ -136,36 +136,43 @@ func decodeJSON(data []byte) (any, error) {
 }
 
 func checkBody(raw json.RawMessage) error {
+	shown, err := checkTemplate(raw, placeholders)
+	if err == nil && !slices.Contains(shown, "title") && !slices.Contains(shown, "text") {
+		err = errors.New("must show {text} or {title} in a string")
+	}
+	return err
+}
+
+// checkTemplate checks a JSON object whose strings may hold the
+// placeholders names, and returns those that it holds.
+func checkTemplate(raw json.RawMessage, names []string) (shown []string, err error) {
 	if len(raw) > maxChannelBody {
-		return fmt.Errorf("must be at most %d bytes", maxChannelBody)
+		return nil, fmt.Errorf("must be at most %d bytes", maxChannelBody)
 	}
 	v, err := decodeJSON(raw)
 	body, ok := v.(map[string]any)
 	if err != nil || !ok {
-		return errors.New("must be a JSON object")
+		return nil, errors.New("must be a JSON object")
 	}
 	if depth(body) > maxBodyDepth {
-		return fmt.Errorf("must be at most %d levels deep", maxBodyDepth)
+		return nil, fmt.Errorf("must be at most %d levels deep", maxBodyDepth)
 	}
-	shows := false
 	var unknown []string
 	mapStrings(body, func(s string) string {
 		for _, m := range nameInBraces.FindAllString(s, -1) {
-			shows = shows || m == "{title}" || m == "{text}"
-			if !slices.Contains(placeholders, m[1:len(m)-1]) {
+			if name := m[1 : len(m)-1]; slices.Contains(names, name) {
+				shown = append(shown, name)
+			} else {
 				unknown = append(unknown, m)
 			}
 		}
 		return s
 	})
-	switch {
-	case len(unknown) > 0:
+	if len(unknown) > 0 {
 		slices.Sort(unknown)
-		return fmt.Errorf("holds the unknown placeholder %s: use {%s}", unknown[0], strings.Join(placeholders, "}, {"))
-	case !shows:
-		return errors.New("must show {text} or {title} in a string")
+		return nil, fmt.Errorf("holds the unknown placeholder %s: use {%s}", unknown[0], strings.Join(names, "}, {"))
 	}
-	return nil
+	return shown, nil
 }
 
 func depth(v any) int {
@@ -278,6 +285,9 @@ func (r httpRoute) sendPage(ctx context.Context, base string, p page, key string
 	link := p.CaseLink
 	if p.Proxied {
 		link = ""
+		if p.Archive != nil {
+			link = p.Archive.URL
+		}
 	}
 	return r.sendValues(ctx, base, title, text, map[string]string{"severity": p.Severity, "case_id": p.CaseID, "link": link}, key)
 }
@@ -330,15 +340,27 @@ func (r httpRoute) outcome(resp providerResponse) (string, error) {
 	if r.cfg.Receipt == "" {
 		return fmt.Sprintf("http-%d", resp.status), nil
 	}
-	v, _ := lookup(answer, r.cfg.Receipt)
-	ref, _ := v.(string)
-	if n, ok := v.(json.Number); ok && integer.MatchString(n.String()) {
-		ref = n.String()
-	}
+	ref := textOf(answer, r.cfg.Receipt)
 	if !validReceipt(ref) {
 		return "", &providerError{code: "bad_provider_receipt", taken: true}
 	}
 	return ref, nil
+}
+
+// textOf returns the string or the whole number at a JSON pointer, or "".
+func textOf(answer any, pointer string) string {
+	v, _ := lookup(answer, pointer)
+	if n, ok := v.(json.Number); ok && integer.MatchString(n.String()) {
+		return n.String()
+	}
+	s, _ := v.(string)
+	return s
+}
+
+// textAt is textOf for an answer that may not be JSON.
+func textAt(body []byte, pointer string) string {
+	answer, _ := decodeJSON(body)
+	return textOf(answer, pointer)
 }
 
 func validPointer(p string) bool {

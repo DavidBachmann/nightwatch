@@ -16,6 +16,8 @@ type coveragePage struct {
 	Feeds    []feedRow
 	Watches  []watchRow
 	Warnings []WatchDeliveryWarning
+	// WeeklyReport is why the last weekly report is missing, or "".
+	WeeklyReport string
 }
 
 // statusPill is a state as a pill: the tone of its meaning, an icon and a
@@ -93,7 +95,7 @@ func interval(start time.Time, end *time.Time) string {
 }
 
 func newCoveragePage(c CoverageResponse) coveragePage {
-	p := coveragePage{Feeds: []feedRow{}, Watches: []watchRow{}, Warnings: c.DeliveryWarnings}
+	p := coveragePage{Feeds: []feedRow{}, Watches: []watchRow{}, Warnings: c.DeliveryWarnings, WeeklyReport: c.WeeklyReport}
 	receiving, openGaps := 0, 0
 	for _, f := range c.Feeds {
 		r := feedRow{Name: f.Name, App: f.FlyApp + " in " + f.Environment, State: f.State, Reason: f.Reason, Pill: feedPill(f),

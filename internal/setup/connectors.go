@@ -48,6 +48,9 @@ func (r *run) connectorRoles() []connectorRole {
 	if q := r.routes.slack; q != "" {
 		roles = append(roles, connectorRole{display: "Slack (Bot)", query: q, providers: []string{"slack_bot", "slack"}, sprite: ntf})
 	}
+	if a := r.routes.archive; isBox(a) {
+		roles = append(roles, connectorRole{display: a.Label, query: a.Connector, providers: []string{archiveBox}, sprite: ntf})
+	}
 	for _, q := range r.routes.channelConnectors() {
 		if !slices.ContainsFunc(roles, func(c connectorRole) bool { return strings.EqualFold(c.query, q) }) {
 			roles = append(roles, connectorRole{display: q, query: q, sprite: ntf})

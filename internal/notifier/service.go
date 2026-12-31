@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -56,6 +57,12 @@ type service struct {
 	gateways map[string]*gateway
 	// versions holds the recipient version of each configured route.
 	versions map[string]string
+	// archive is the resolved archive section, or nil.
+	archive *Archive
+	// archiving holds the cases whose upload runs now.
+	archiving sync.Map
+	// recipientKey also signs the handles of archive files.
+	recipientKey []byte
 
 	resolver     connector.Resolver
 	client       *http.Client
@@ -182,6 +189,7 @@ func newService(cfg Config, d deps) (_ *service, err error) {
 		idempotency:     idempotency,
 		gateways:        map[string]*gateway{},
 		versions:        recipientVersions(cfg, recipientKey),
+		recipientKey:    recipientKey,
 		resolver:        d.resolver,
 		client:          d.client,
 		clock:           d.clock,
@@ -193,6 +201,11 @@ func newService(cfg Config, d deps) (_ *service, err error) {
 		query, paths := to.connector()
 		s.gateways[route] = &gateway{route: route, query: query, paths: paths}
 	}
+	if cfg.Archive != nil {
+		a := cfg.Archive.Resolved()
+		s.archive = &a
+		s.gateways[ProviderArchive] = &gateway{route: ProviderArchive, query: a.Connector, paths: []string{a.Create.Path}}
+	}
 	return s, nil
 }
 
@@ -203,11 +216,12 @@ func (s *service) close() {
 }
 
 // handler returns the routes: POST /v1/deliver, POST /v1/export, POST
-// /v1/recipients/check and GET /healthz.
+// /v1/archive, POST /v1/recipients/check and GET /healthz.
 func (s *service) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/deliver", s.handleDeliver)
 	mux.HandleFunc("POST /v1/export", s.handleExport)
+	mux.HandleFunc("POST "+routeArchive, s.handleArchive)
 	mux.HandleFunc("POST "+routeRecipientsCheck, s.handleRecipientsCheck)
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	return mux
@@ -244,6 +258,9 @@ type (
 		Route            string `json:"route,omitempty"`
 		RecipientVersion string `json:"recipient_version,omitempty"`
 		ErrorCode        string `json:"error_code,omitempty"`
+		// Handle and Link name and open the file of an archive receipt.
+		Handle string `json:"handle,omitempty"`
+		Link   string `json:"link,omitempty"`
 	}
 	failedResponse struct {
 		Status    string `json:"status"`
@@ -267,7 +284,7 @@ type (
 // valid reports whether the receipt file may hold r. The channel that r
 // names may be gone from the config.
 func (r acceptedResponse) valid() bool {
-	known := r.Provider == ProviderSlack || r.Provider == ProviderResend || r.Provider == ProviderHTTP
+	known := slices.Contains([]string{ProviderSlack, ProviderResend, ProviderArchive, ProviderHTTP}, r.Provider)
 	versioned := approval{Route: r.Route, RecipientVersion: r.RecipientVersion}
 	if !known || approvalFormat(versioned) != "" {
 		return false
@@ -318,6 +335,8 @@ type sendRequest struct {
 	approved *approval
 	// attrs go into every log line about the call.
 	attrs []any
+	// receipt, when set, adds to the receipt before it is stored.
+	receipt func(*acceptedResponse)
 }
 
 // sendOnce makes one provider call per Idempotency-Key and answers with the
@@ -366,7 +385,12 @@ func (s *service) sendOnce(w http.ResponseWriter, r *http.Request, req sendReque
 		s.unavailable(w, req.route, req.to, err)
 		return
 	}
-	provider := providerOf(req.to)
+	provider, route := providerOf(req.to), req.to
+	if s.versions[route] == "" {
+		// The archive has no recipients, and a receipt names a route only
+		// with the version of its recipients.
+		route = ""
+	}
 	ref, err := call(base)
 	if err != nil {
 		var pe *providerError
@@ -378,14 +402,17 @@ func (s *service) sendOnce(w http.ResponseWriter, r *http.Request, req sendReque
 			s.markStale(req.to, pe.status)
 		}
 		if pe.taken {
-			outcome = &acceptedResponse{Status: "failed", Provider: provider, Route: req.to,
+			outcome = &acceptedResponse{Status: "failed", Provider: provider, Route: route,
 				RecipientVersion: s.versions[req.to], ErrorCode: pe.code}
 		}
 		writeJSON(w, http.StatusBadGateway, failedResponse{Status: "failed", Provider: provider, ErrorCode: pe.code, Retryable: pe.retryable, Taken: pe.taken})
 		return
 	}
 	outcome = &acceptedResponse{Status: "accepted", Provider: provider, ProviderRef: ref,
-		Route: req.to, RecipientVersion: s.versions[req.to]}
+		Route: route, RecipientVersion: s.versions[req.to]}
+	if req.receipt != nil {
+		req.receipt(outcome)
+	}
 	s.log.Info(req.noun+" accepted by provider", attrs...)
 	writeJSON(w, http.StatusOK, outcome)
 }

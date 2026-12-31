@@ -12,9 +12,11 @@ import (
 // the primary route, the connectors of the resend and slack sections, or ""
 // for a missing section, and the channels.
 type notifierRoutes struct {
-	primary  string
-	resend   string
-	slack    string
+	primary string
+	resend  string
+	slack   string
+	// archive is the resolved archive section, or nil.
+	archive  *notifier.Archive
 	channels map[string]notifier.Channel
 }
 
@@ -34,6 +36,11 @@ func readRoutes(repo string) (notifierRoutes, error) {
 		return def
 	}
 	r := notifierRoutes{resend: connector("resend", "resend"), slack: connector("slack", "slack_bot")}
+	if raw := doc["archive"]; raw != nil {
+		if r.archive, err = parseArchive(raw); err != nil {
+			return notifierRoutes{}, fmt.Errorf("%s: %w", path, err)
+		}
+	}
 	r.primary, _ = doc["primary"].(string)
 	if raw, ok := doc["channels"]; ok {
 		b, err := json.Marshal(raw)
@@ -54,11 +61,15 @@ func readRoutes(repo string) (notifierRoutes, error) {
 		"add one of them", path, r.primary)
 }
 
-// channelConnectors returns the connector of each channel, sorted.
+// channelConnectors returns the connector of each channel, sorted, and of
+// an archive other than Box, which matches by its name in the same way.
 func (r notifierRoutes) channelConnectors() []string {
 	var out []string
 	for _, c := range r.channels {
 		out = append(out, c.Connector)
+	}
+	if r.archive != nil && !isBox(r.archive) {
+		out = append(out, r.archive.Connector)
 	}
 	slices.Sort(out)
 	return slices.Compact(out)

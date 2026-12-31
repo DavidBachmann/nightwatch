@@ -158,6 +158,16 @@
     dd.appendChild(document.createTextNode(" by " + action.by + (withReason ? ": " + action.reason : "")));
   }
 
+  // The page has the row only while archiving is on.
+  function drawArchive(a) {
+    var dd = byId("archive-state"), link = byId("archive-link");
+    if (!dd || !a) return;
+    attr(dd, "data-state", a.state);
+    setText(byId("archive-text"), a.text);
+    if (a.url) link.href = a.url;
+    link.hidden = !a.url;
+  }
+
   // drawForms hides the actions that no longer apply. An open resolve
   // form stays, so its text is never lost; the detector answers its POST.
   function drawForms(v) {
@@ -320,6 +330,7 @@
     drawCountSource(v);
     drawAction("fact-acknowledged", v.acknowledged, false);
     drawAction("fact-resolved", v.resolved, true);
+    drawArchive(v.archive);
     drawForms(v);
     drawCheck(v.check);
     drawEvidence(v);

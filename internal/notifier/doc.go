@@ -13,6 +13,7 @@
 //	                           route, or a page or watch notice to the route
 //	                           that a watch approved
 //	POST /v1/export            email the case file of a resolved case through Resend
+//	POST /v1/archive           store the PDF of a case, or the weekly report, in the archive
 //	POST /v1/recipients/check  tell whether an approval is still current
 //	GET  /healthz              report which connectors are connected
 //
@@ -58,10 +59,23 @@
 // Every message shows its case ID, and every page shows its update number,
 // so people can see such a duplicate.
 //
+// The archive is optional, and all of it is in archive.go and
+// archive_config.go. The archive section describes a document storage behind
+// a connector: the request that creates a file, the one that updates it, and
+// the links. The type box is a preset of the same description. A connector
+// can often do more than that, so this service is the limit: it never
+// deletes or shares a file. The ID of a file comes from the storage, so it
+// is checked before it goes into a path or a link. The detector gets a
+// handle in its place, with a MAC over the case and the storage, so it can
+// name only a file that this service stored for that case. When the detector asks
+// for a link, a message shows the case's file, or the folder while the
+// detector names no file. Resend refuses a repeated key with another text,
+// so the detector asks for the same link in every attempt of one message.
+//
 // The service holds no provider credential. Its only secret is the
 // recipient key. It must never send an auth header to the gateway, take a
 // recipient from a request, put request text other than
 // the validated fields into a message, or log message content. The case file
-// of an export is the one exception: it travels only as the attachment, and
-// the service never parses it.
+// of an export or an upload is the one exception: it travels only as the
+// attachment or the file, and the service never parses it.
 package notifier

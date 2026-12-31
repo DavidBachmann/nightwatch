@@ -72,12 +72,18 @@ func recipientVersions(cfg Config, key []byte) map[string]string {
 	out := map[string]string{}
 	for route, to := range newSenders(cfg, nil) {
 		b, _ := json.Marshal(to.recipients())
-		mac := hmac.New(sha256.New, key)
-		mac.Write([]byte("nightwatch recipient version 1\n"))
-		mac.Write(b)
-		out[route] = hex.EncodeToString(mac.Sum(nil)[:recipientVersionBytes])
+		out[route] = keyedDigest(key, "nightwatch recipient version 1\n", b)
 	}
 	return out
+}
+
+// keyedDigest is the MAC of data in hex. purpose keeps the digests of one
+// use apart from those of another.
+func keyedDigest(key []byte, purpose string, data []byte) string {
+	mac := hmac.New(sha256.New, key)
+	mac.Write([]byte(purpose))
+	mac.Write(data)
+	return hex.EncodeToString(mac.Sum(nil)[:recipientVersionBytes])
 }
 
 // validRecipientVersion accepts the lower-case hex form of a version.

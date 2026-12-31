@@ -55,10 +55,13 @@ type notifierStub struct {
 	messages      []notify.Message
 	exportKeys    []string
 	exports       []map[string]string
+	exportRefs    []*notify.ArchiveRef
 	checks        []notify.Approval
 	checkDown     bool
 	respond       func(call int, w http.ResponseWriter, r *http.Request)
 	exportRespond func(call int, w http.ResponseWriter, r *http.Request)
+	// archive takes the requests to the archive route.
+	archive http.Handler
 }
 
 func (n *notifierStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -83,10 +86,18 @@ func (n *notifierStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"status": "current", "route": %q, "recipient_version": %q}`, a.Route, a.RecipientVersion)
 		return
 	}
+	if r.URL.Path == "/v1/archive" {
+		n.archive.ServeHTTP(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/export" {
+		body, _ := io.ReadAll(r.Body)
 		var e map[string]string
-		json.NewDecoder(r.Body).Decode(&e)
+		json.Unmarshal(body, &e)
+		var ref struct{ Archive *notify.ArchiveRef }
+		json.Unmarshal(body, &ref)
 		n.mu.Lock()
+		n.exportRefs = append(n.exportRefs, ref.Archive)
 		n.exportKeys = append(n.exportKeys, r.Header.Get("Idempotency-Key"))
 		n.exports = append(n.exports, e)
 		call, respond := len(n.exports), n.exportRespond
@@ -235,6 +246,8 @@ func newHarness(t *testing.T, respond func(int, http.ResponseWriter, *http.Reque
 		TriageDeadline: time.Duration(cfg.Notifier.TriageDeadline),
 		RulesOnly:      cfg.Notifier.TriageMode == config.TriageModeRulesOnly,
 		Lateness:       time.Duration(cfg.Lateness),
+		Archive:        cfg.Notifier.Archive,
+		WeeklyReport:   cfg.Notifier.WeeklyReport,
 	})
 	if err != nil {
 		t.Fatal(err)

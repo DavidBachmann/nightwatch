@@ -1,6 +1,7 @@
 // Package cases owns the detector's durable records in SQLite: events, windows,
 // observations and their history imports, watches and their evidence,
-// baseline cursors, incidents, jobs, the delivery outbox and the audit log.
+// baseline cursors, incidents, jobs, the delivery outbox, the state of each
+// case's archive copy and the audit log.
 //
 // Every change that must happen together happens in one transaction. When a
 // rule fires, the incident, its job and its delivery commit together or not at

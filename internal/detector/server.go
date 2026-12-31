@@ -218,6 +218,8 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, version str
 		TriageDeadline: time.Duration(cfg.Notifier.TriageDeadline),
 		RulesOnly:      cfg.Notifier.TriageMode == config.TriageModeRulesOnly,
 		Lateness:       time.Duration(cfg.Lateness),
+		Archive:        cfg.Notifier.Archive,
+		WeeklyReport:   cfg.Notifier.WeeklyReport,
 	})
 	if err != nil {
 		return err

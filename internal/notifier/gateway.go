@@ -185,7 +185,12 @@ type providerResponse struct {
 func (s *service) post(ctx context.Context, url, contentType string, body []byte, header http.Header) (providerResponse, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.providerTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	return s.call(ctx, http.MethodPost, url, contentType, body, header)
+}
+
+// call sends one request within the deadline of ctx.
+func (s *service) call(ctx context.Context, method, url, contentType string, body []byte, header http.Header) (providerResponse, error) {
+	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
 		return providerResponse{}, &providerError{code: "bad_gateway_url", retryable: false}
 	}

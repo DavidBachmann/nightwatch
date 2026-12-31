@@ -118,6 +118,29 @@ func runChannel(args []string, stdout, stderr io.Writer) error {
 	return setup.AddTelegram(ctx, o, *group, setupDeps(&setup.Terminal{In: os.Stdin, Out: stdout}, stdout), stdout)
 }
 
+func runArchive(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("archive add box", stderr)
+	folder := fs.String("folder", "", "the number at the end of the folder's address in Box")
+	if len(args) < 2 || args[0] != "add" || args[1] != "box" {
+		fmt.Fprintln(stderr, "usage: nightwatch archive add box -folder ID")
+		return errors.New("archive: the only storage with a command is box; any other one needs its own archive section in deploy/notifier.json")
+	}
+	if err := fs.Parse(args[2:]); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("archive: unexpected argument %q", fs.Arg(0))
+	}
+	repo, err := findRepo()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	o := setup.Options{Repo: repo, SourceVersion: gitVersion(repo)}
+	return setup.AddBox(ctx, o, *folder, setupDeps(&setup.Terminal{In: os.Stdin, Out: stdout}, stdout), stdout)
+}
+
 // noRedirectClient never follows a redirect, which could carry a token to
 // another host.
 func noRedirectClient() *http.Client {

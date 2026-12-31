@@ -52,5 +52,6 @@
 </div>
 {{else}}<div class="empty-state"><p class="empty-title">No watch is running</p><p class="empty">A watch pages you when one exact operation happens again. <span class="data">nightwatch investigate</span> proposes one from a case.</p></div>
 {{end}}{{range .Warnings}}<p class="note">{{icon "gap"}}<span><strong>Page held.</strong> <span class="data">{{.WatchID}}</span>: {{.Text}}</span></p>
+{{end}}{{with .WeeklyReport}}<p id="weekly-report" class="note">{{icon "gap"}}<span><strong>Weekly report.</strong> {{.}}</span></p>
 {{end}}</section>
 {{end}}{{template "bottom" .}}{{end}}

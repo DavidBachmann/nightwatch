@@ -33,6 +33,7 @@ const (
 
 // gatewayCall is one request that reached the gateway stand-in.
 type gatewayCall struct {
+	method string
 	path   string
 	header http.Header
 	body   []byte
@@ -56,7 +57,7 @@ func (g *gatewayStub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			g.t.Errorf("gateway request to %s carries %s", r.URL.Path, h)
 		}
 	}
-	c := gatewayCall{path: r.URL.Path, header: r.Header.Clone(), body: body}
+	c := gatewayCall{method: r.Method, path: r.URL.Path, header: r.Header.Clone(), body: body}
 	g.mu.Lock()
 	g.calls = append(g.calls, c)
 	n := len(g.calls)

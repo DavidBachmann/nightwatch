@@ -50,6 +50,12 @@ type Options struct {
 	// Lateness is how long after a minute ends its late events may still
 	// arrive. The investigation of a watch match waits that long.
 	Lateness time.Duration
+	// Archive is the label of the storage that keeps a file of each case. It
+	// turns on the record of what changed since the last upload.
+	Archive string
+	// WeeklyReport names the place of the archive. Another value makes one
+	// weekly report due at once, and "" means no report.
+	WeeklyReport string
 }
 
 // Store is the SQLite store. It is safe for concurrent use.
@@ -81,6 +87,10 @@ func Open(ctx context.Context, path string, opts Options) (*Store, error) {
 	if err := db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = 'installation_id'`).Scan(&s.installationID); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("read installation ID: %w", err)
+	}
+	if err := s.setArchive(ctx); err != nil {
+		db.Close()
+		return nil, err
 	}
 	return s, nil
 }
@@ -158,7 +168,7 @@ var schemaTables = []string{
 	"observation_conflicts", "watches", "watch_cursor", "incident_observations", "feeds", "feed_gaps",
 	"scheduler_checks",
 	"history_imports", "history_spans", "baseline_cursor", "baseline_findings", "baseline_pairings",
-	"watch_health", "containment", "watch_questions", "job_request_sets",
+	"watch_health", "containment", "watch_questions", "job_request_sets", "case_archive", "delivery_archive",
 }
 
 // checkTables refuses a database that carries the latest version number but

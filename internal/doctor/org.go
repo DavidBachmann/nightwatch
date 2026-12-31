@@ -238,16 +238,24 @@ func (r *run) orgRoles(cfg notifier.Config) []orgRole {
 	if cfg.Slack != nil {
 		roles = append(roles, notifierRole("slack connector", "Slack (Bot)", cfg.Slack.Connector, "slack_bot", "slack"))
 	}
+	if box, ok := boxSection(cfg); ok {
+		roles = append(roles, notifierRole("box connector", "Box", box.query, box.providers...))
+	}
 	for _, c := range channelConnectors(cfg) {
+		user := "a channel"
+		if cfg.Archive != nil && cfg.Archive.Connector == c {
+			user = "the archive"
+		}
 		roles = append(roles, orgRole{check: c + " connector", sprite: ntf, query: c,
-			missing: fmt.Sprintf("a channel of the notifier config uses the connector %s, but no connector with that name admits %s", c, ntf.name),
+			missing: fmt.Sprintf("%s of the notifier config uses the connector %s, but no connector with that name admits %s", user, c, ntf.name),
 			setUp:   fmt.Sprintf("in the Sprites dashboard, add a connector with the name %s and access for the name prefix %s", c, ntf.name)})
 	}
 	return roles
 }
 
 // channelConnectors lists the connectors of cfg's channels, each one once,
-// without the ones that the resend and slack sections name.
+// without the ones that the resend and slack sections name. An archive that
+// is not Box counts as a channel here.
 func channelConnectors(cfg notifier.Config) []string {
 	var seen, out []string
 	if cfg.Resend != nil {
@@ -256,8 +264,16 @@ func channelConnectors(cfg notifier.Config) []string {
 	if cfg.Slack != nil {
 		seen = append(seen, cfg.Slack.Connector)
 	}
+	var names []string
 	for _, name := range slices.Sorted(maps.Keys(cfg.Channels)) {
-		c := cfg.Channels[name].Connector
+		names = append(names, cfg.Channels[name].Connector)
+	}
+	if box, ok := boxSection(cfg); ok {
+		seen = append(seen, box.query)
+	} else if cfg.Archive != nil {
+		names = append([]string{cfg.Archive.Connector}, names...)
+	}
+	for _, c := range names {
 		if !slices.ContainsFunc(seen, func(s string) bool { return strings.EqualFold(s, c) }) {
 			seen, out = append(seen, c), append(out, c)
 		}
