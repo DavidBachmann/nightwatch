@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -70,6 +71,61 @@ func TestJSONExamplesOfTheGuides(t *testing.T) {
 		}
 		if !slices.Equal(kinds, want) {
 			t.Errorf("%s shows the examples %v, want %v", guide, kinds, want)
+		}
+	}
+}
+
+var (
+	docLink    = regexp.MustCompile(`\]\(([^)\s]+)\)`)
+	docHeading = regexp.MustCompile(`(?m)^#+ (.*)$`)
+	docCode    = regexp.MustCompile("(?s)```.*?```")
+	inlineCode = regexp.MustCompile("`[^`\n]+`")
+	notInSlug  = regexp.MustCompile(`[^\p{L}\p{N}_\- ]`)
+)
+
+// Every relative link of the documentation names a file and a heading that
+// exist.
+func TestLinksOfTheDocs(t *testing.T) {
+	root := filepath.Join("..", "..")
+	pages, err := filepath.Glob(filepath.Join(root, "docs", "*.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"README.md", "AGENTS.md", "ROADMAP.md", "CONTRIBUTING.md", "SECURITY.md"} {
+		pages = append(pages, filepath.Join(root, name))
+	}
+	read := func(path string) string {
+		text, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return docCode.ReplaceAllString(string(text), "")
+	}
+	for _, page := range pages {
+		for _, m := range docLink.FindAllStringSubmatch(inlineCode.ReplaceAllString(read(page), ""), -1) {
+			if strings.Contains(m[1], "://") || strings.HasPrefix(m[1], "mailto:") {
+				continue
+			}
+			file, anchor, _ := strings.Cut(m[1], "#")
+			target := page
+			if file != "" {
+				target = filepath.Join(filepath.Dir(page), file)
+			}
+			if _, err := os.Stat(target); err != nil {
+				t.Errorf("%s links to %s, which does not exist", page, m[1])
+				continue
+			}
+			if anchor == "" {
+				continue
+			}
+			found := false
+			for _, h := range docHeading.FindAllStringSubmatch(read(target), -1) {
+				slug := strings.ReplaceAll(notInSlug.ReplaceAllString(strings.ToLower(h[1]), ""), " ", "-")
+				found = found || slug == anchor
+			}
+			if !found {
+				t.Errorf("%s links to %s, but no heading has that name", page, m[1])
+			}
 		}
 	}
 }

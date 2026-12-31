@@ -102,7 +102,7 @@ This file opens a case when the app denies the export five times within ten minu
 }
 ```
 
-An app often logs no caller for a request that it denied. A watch for one `credential_ref` then misses the request, so use `route_only` for refusals. The preview of `watch add` warns you when most of the stored requests that count and did not succeed name no caller.
+An app often logs no caller for a request that it denied. A watch for one `credential_ref` then misses the request, so use `route_only` for refusals. Check the route too: an app that refuses a request before its router runs can log no route, or a name such as `unmatched`. No watch on the real route sees that request. The preview of `watch add` warns you when most of the stored requests that count and did not succeed name no caller.
 
 Refused sign-ins overlap a built-in check. When the feed has a `sign_in` section, the detector also looks for a surge of [failed sign-ins](deploy.md#failed-sign-ins). That check needs at least 500 failures in a window by default. One attack can open two cases, one from your watch and one from that check.
 

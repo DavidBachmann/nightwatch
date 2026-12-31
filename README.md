@@ -35,7 +35,15 @@ A small detector checks every request against your rules. It's plain code, so a 
 
 ## How do I tell it what to watch?
 
-Write a **watch**, one JSON file. This one fires when five customer exports are refused within ten minutes:
+Tell your coding agent what worries you. Give it your app's code and a Nightwatch checkout:
+
+```text
+Read AGENTS.md in the Nightwatch checkout. Write a watch that tells me when
+somebody tries to export our customer list without permission. Find the route
+in our code, and check the file before you show it to me.
+```
+
+It writes a **watch**, one JSON file. This one fires when five customer exports are refused within ten minutes:
 
 ```json
 {
@@ -56,7 +64,7 @@ Write a **watch**, one JSON file. This one fires when five customer exports are 
 }
 ```
 
-Save it as `watch.json`, and Nightwatch reads it back to you:
+You don't have to review the JSON. Nightwatch reads it back in plain words:
 
 ```sh
 go run ./cmd/nightwatch watch check watch.json
@@ -74,7 +82,7 @@ It added that it couldn't tell whether this was new, because the app had only ju
 
 A new watch only observes until you send a test page and enable it.
 
-[Write your own watch](docs/scenarios.md)
+[The guide for your agent](AGENTS.md), or [write a watch yourself](docs/scenarios.md)
 
 ## Do I have to think of every rule myself?
 
@@ -213,7 +221,7 @@ go install ./cmd/nightwatch
 nightwatch setup
 ```
 
-Setup shows the plan and [the cost](docs/deploy.md#cost), and asks before it changes anything. Then [connect your app's logs](docs/deploy.md#pair-a-live-feed), because Nightwatch watches nothing until you do. Its read-only log token covers your whole Fly organization, but it reads only the app you connect.
+Setup shows the plan and [the cost](docs/deploy.md#cost), and asks before it changes anything. Then [connect your app's logs](docs/deploy.md#pair-a-live-feed), or [let your coding agent do it](docs/agent-setup.md), because Nightwatch watches nothing until you do. Its read-only log token covers your whole Fly organization, but it reads only the app you connect.
 
 To watch an attack first, run `nightwatch setup -demo`. It adds an app to attack:
 
