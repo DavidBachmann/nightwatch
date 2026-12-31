@@ -101,6 +101,29 @@ func cliExport(entries []cliEntry) string {
 	return indented(values...)
 }
 
+// With caller_region, the region is the one that the app logged. Without a
+// value it is unknown, and never the one of the Machine.
+func TestCallerRegionReplacesTheMachineRegion(t *testing.T) {
+	m := Mapping{Version: 1, Source: "nw-demo", Completed: Completion{Field: "msg", Equals: "request.completed"},
+		Fields:   Fields{Time: "time", Method: "method", RouteTemplate: "route", Status: "status", CallerRegion: "region_ref"},
+		TimeUnit: TimeRFC3339}
+	line := demoLine(1, true)
+	for in, want := range map[string]string{
+		line: "fly-iad",
+		strings.Replace(line, `"fly-iad"`, `""`, 1):                       "",
+		strings.Replace(line, `"region_ref":"fly-iad"`, `"other":"x"`, 1): "",
+	} {
+		imp := readString(t, cliExport([]cliEntry{cliRecordOf("app", in, cliStart)}), m)
+		if len(imp.Observations) != 1 || imp.Observations[0].Region != want {
+			t.Errorf("%s: observations = %+v, want region %q", in, imp.Observations, want)
+		}
+	}
+	m.Fields.CallerRegion = ""
+	if imp := readString(t, cliExport([]cliEntry{cliRecordOf("app", line, cliStart)}), m); imp.Observations[0].Region != "iad" {
+		t.Errorf("region = %q, want the one of the Machine", imp.Observations[0].Region)
+	}
+}
+
 // cliSample frames a capture as the command's sample does.
 func cliSample(t *testing.T, export string) [][]byte {
 	t.Helper()
@@ -127,7 +150,7 @@ func TestFlyCLIAcrossADeploy(t *testing.T) {
 	if m.Completed != (Completion{Field: "msg", Equals: "request.completed"}) {
 		t.Fatalf("completion rule %+v", m.Completed)
 	}
-	want := Fields{Time: "time", Method: "method", RouteTemplate: "route", Status: "status", CredentialRef: "credential_ref"}
+	want := Fields{Time: "time", Method: "method", RouteTemplate: "route", Status: "status", CredentialRef: "credential_ref", Rows: "records"}
 	if m.Fields != want || m.TimeUnit != TimeRFC3339 || m.Source != "" {
 		t.Errorf("proposal %+v", m)
 	}

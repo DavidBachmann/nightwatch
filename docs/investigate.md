@@ -19,7 +19,7 @@ The file holds one JSON object per line, or a stream of indented objects, as `fl
 
 In a stream, a broken or oversize object counts as one rejected line, and reading goes on at the next line that starts with `{`. Nightwatch rejects a line that mixes flat dotted keys with nested objects. Other log stores need their own adapter, and none exists yet.
 
-A mapping names the input path for each field. `time`, `method`, `status` and a route are required. The route is either a route template that the app logs, or a raw URL that Nightwatch matches to approved templates. `request_id`, `credential_ref`, `integration_ref`, `tenant_ref`, `rows` and `record_refs` are optional. Without `-mapping`, Nightwatch proposes a mapping from the file, and you approve it.
+A mapping names the input path for each field. `time`, `method`, `status` and a route are required. The route is either a route template that the app logs, or a raw URL that Nightwatch matches to approved templates. `request_id`, `credential_ref`, `integration_ref`, `tenant_ref`, `caller_region`, `rows` and `record_refs` are optional. `caller_region` names a field with the region where the request came in, such as the value of the `Fly-Region` header. Without it, Nightwatch knows only the region of your app's Machine. Without `-mapping`, Nightwatch proposes a mapping from the file, and you approve it.
 
 ## The first run
 

@@ -112,6 +112,15 @@ func newAskHarness(t *testing.T) *askHarness {
 	return a
 }
 
+// logCallerRegion sets the field of the feed that says where a request came
+// in, or none with "".
+func (a *askHarness) logCallerRegion(field string) {
+	a.w.feeds = slices.Clone(a.w.feeds)
+	for i := range a.w.feeds {
+		a.w.feeds[i].Mapping.Fields.CallerRegion = field
+	}
+}
+
 // at moves the clock, with a feed that still delivers.
 func (a *askHarness) at(t time.Time) {
 	a.clock.Set(t)
@@ -385,6 +394,23 @@ func TestQuestionWithRefs(t *testing.T) {
 	} {
 		if got := QuestionWithRefs(question, set); got != want {
 			t.Errorf("QuestionWithRefs(%q) = %q, want %q", question, got, want)
+		}
+	}
+}
+
+// The region of the app's own Machine says nothing about the caller, so no
+// question gets it.
+func TestQuestionKnowsTheRegionOfTheCallerOnly(t *testing.T) {
+	a := newAskHarness(t)
+	for _, field := range []string{"from", ""} {
+		a.logCallerRegion(field)
+		set, _, err := a.w.questionCopy(ctx, a.caseID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		known := slices.ContainsFunc(set.Rows, func(r requestset.Row) bool { return r.Region != "" })
+		if known != (field != "") {
+			t.Errorf("caller_region %q: the copy holds a region: %t", field, known)
 		}
 	}
 }

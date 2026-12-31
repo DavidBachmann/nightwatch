@@ -198,6 +198,7 @@ When one key makes far more requests than usual, people can ask about the case i
 - **Where the text goes:** to the model provider. Never paste a secret or customer data into a question. Nightwatch does not send the name of the person who asks.
 - **What an answer does:** nothing but inform. It never changes the case, sends an alert or offers an action. To act, open the case.
 - **Which cases:** a surge by one key. For another kind of case, the bot says that it cannot help.
+- **What your logs need:** a question about a place needs `caller_region` in the [mapping](investigate.md), and one about the usual requests is easier to answer with `rows`. Without them, the bot says that it cannot tell.
 - **Where it stays:** the case page and the case file show each question and its answer. The case file also goes to your [archive](archive.md) and into the email of a resolved case.
 - **Limits:** 5 questions for each case and 20 a day, one at a time for each case. The bot listens for 30 minutes after the last alert or answer.
 

@@ -73,13 +73,16 @@ type Fields struct {
 	CredentialRef  string `json:"credential_ref,omitempty"`
 	IntegrationRef string `json:"integration_ref,omitempty"`
 	TenantRef      string `json:"tenant_ref,omitempty"`
-	Rows           string `json:"rows,omitempty"`
-	RecordRefs     string `json:"record_refs,omitempty"`
+	// CallerRegion names a field with the region where the request came in,
+	// such as the value of the Fly-Region header.
+	CallerRegion string `json:"caller_region,omitempty"`
+	Rows         string `json:"rows,omitempty"`
+	RecordRefs   string `json:"record_refs,omitempty"`
 }
 
 // fieldKeys lists the keys of the fields object in the order of Fields.
 var fieldKeys = []string{"time", "request_id", "method", "route_template", "raw_url", "status",
-	"credential_ref", "integration_ref", "tenant_ref", "rows", "record_refs"}
+	"credential_ref", "integration_ref", "tenant_ref", "caller_region", "rows", "record_refs"}
 
 func (f *Fields) slot(key string) *string {
 	switch key {
@@ -101,6 +104,8 @@ func (f *Fields) slot(key string) *string {
 		return &f.IntegrationRef
 	case "tenant_ref":
 		return &f.TenantRef
+	case "caller_region":
+		return &f.CallerRegion
 	case "rows":
 		return &f.Rows
 	case "record_refs":

@@ -57,7 +57,7 @@ const (
   "source": "local-hotel-api",
   "completed": {"field": "msg", "equals": "request.completed"},
   "fields": {"time": "time", "request_id": "request_id", "method": "method", "route_template": "route", "status": "status",
-    "credential_ref": "caller", "tenant_ref": "hotel", "rows": "rows"},
+    "credential_ref": "caller", "tenant_ref": "hotel", "caller_region": "from", "rows": "rows"},
   "time_unit": "rfc3339",
   "trusted_fields": ["caller", "hotel"],
   "allowed_routes": ["/v1/guests"],

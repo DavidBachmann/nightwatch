@@ -310,6 +310,7 @@ type reader struct {
 	completed                           *fieldPath
 	time, method, status, route, rawURL *fieldPath
 	requestID, rows, recordRefs         *fieldPath
+	callerRegion                        *fieldPath
 	credential, integration, tenant     *fieldPath
 	routes                              routeMatcher
 	allowed                             map[string]bool
@@ -363,23 +364,24 @@ func newReader(m Mapping, opts ReadOptions) *reader {
 		return compilePath(path)
 	}
 	r := &reader{
-		m:           m,
-		opts:        opts,
-		completed:   compilePath(m.Completed.Field),
-		time:        compilePath(f.Time),
-		method:      compilePath(f.Method),
-		status:      compilePath(f.Status),
-		route:       compilePath(f.RouteTemplate),
-		rawURL:      compilePath(f.RawURL),
-		requestID:   compilePath(f.RequestID),
-		rows:        compilePath(f.Rows),
-		recordRefs:  compilePath(f.RecordRefs),
-		credential:  trusted(f.CredentialRef),
-		integration: trusted(f.IntegrationRef),
-		tenant:      trusted(f.TenantRef),
-		unique:      m.RequestIDsUnique,
-		flyApp:      m.flyApp(),
-		groups:      map[string]*group{},
+		m:            m,
+		opts:         opts,
+		completed:    compilePath(m.Completed.Field),
+		time:         compilePath(f.Time),
+		method:       compilePath(f.Method),
+		status:       compilePath(f.Status),
+		route:        compilePath(f.RouteTemplate),
+		rawURL:       compilePath(f.RawURL),
+		requestID:    compilePath(f.RequestID),
+		callerRegion: compilePath(f.CallerRegion),
+		rows:         compilePath(f.Rows),
+		recordRefs:   compilePath(f.RecordRefs),
+		credential:   trusted(f.CredentialRef),
+		integration:  trusted(f.IntegrationRef),
+		tenant:       trusted(f.TenantRef),
+		unique:       m.RequestIDsUnique,
+		flyApp:       m.flyApp(),
+		groups:       map[string]*group{},
 	}
 	r.stats.RejectedBy = map[string]int{}
 	switch {
@@ -817,6 +819,20 @@ func (r *reader) observe(app, env map[string]any, sh shape) (Observation, dispos
 	}
 	if f != nil {
 		return o, keep, f
+	}
+
+	if r.callerRegion != nil {
+		// Without a value it stays unknown. The region of the Machine would
+		// look like the caller's.
+		o.Region = ""
+		if v, f = get(app, "caller_region", r.callerRegion, false); f != nil {
+			return o, keep, f
+		}
+		if s, isString := v.(string); v != nil && (!isString || s != "") {
+			if o.Region, ok = parseRef(v); !ok {
+				return o, keep, invalid("caller_region", r.callerRegion)
+			}
+		}
 	}
 
 	if !standardMethods[strings.ToUpper(method)] {

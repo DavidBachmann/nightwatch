@@ -61,8 +61,8 @@ type Observation struct {
 	// it, so that a baseline can see a new operation. Watches ignore it.
 	UnapprovedRoute bool
 
-	// Region is where the Machine that served the request runs. It is not
-	// the edge region unless the source attests to that.
+	// Region is where the Machine that served the request runs, or where the
+	// request came in when the mapping names a caller_region.
 	Region   string
 	Instance string
 

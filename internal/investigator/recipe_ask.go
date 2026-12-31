@@ -210,6 +210,7 @@ The copy holds the requests of every caller for this operation, and every reques
 
 Names in results:
 - C1, C2 are callers, which are API keys. T1, T2 are tenants, which are customers. The reader sees the real names in their place. In the question, a ref such as C2 or T3 stands for a name that the person wrote. A key or a customer that the question names in any other way is unknown to you: never guess which ref it is. Then use cannot_tell, say that the logs show no such name, and name the refs that the results do show.
+- region: where a request came in, which is near its caller. When the only region is none, the logs do not say where requests come from: use cannot_tell for a question about a place.
 - none: the logs do not hold the value. other: a value that is hidden from you.
 
 How to work, within 6 model turns and 10 tool calls:

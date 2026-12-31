@@ -70,15 +70,17 @@ const exampleCompletion = `{"event":"request.completed","time":1798429260000,"me
 
 // Candidate paths, in order of preference.
 var (
-	markerKeys      = []string{"event", "msg", "message", "type", "kind"}
-	statusPaths     = []string{"res.statusCode", "statusCode", "status", "status_code", "res.status", "response.status", "response.statusCode"}
-	methodPaths     = []string{"method", "req.method", "request.method", "http.method"}
-	routePaths      = []string{"route", "routeTemplate", "route_template", "routePath", "routerPath", "http.route"}
-	rawURLPaths     = []string{"req.url", "url", "req.originalUrl", "request.url"}
-	timePaths       = []string{"time", "timestamp", "ts", "@timestamp"}
-	requestIDPaths  = []string{"reqId", "requestId", "request_id", "requestID", "req_id", "req.id"}
-	rowsPaths       = []string{"rows", "rowCount", "row_count", "rowsReturned", "rows_returned"}
-	recordRefsPaths = []string{"recordRefs", "record_refs"}
+	markerKeys     = []string{"event", "msg", "message", "type", "kind"}
+	statusPaths    = []string{"res.statusCode", "statusCode", "status", "status_code", "res.status", "response.status", "response.statusCode"}
+	methodPaths    = []string{"method", "req.method", "request.method", "http.method"}
+	routePaths     = []string{"route", "routeTemplate", "route_template", "routePath", "routerPath", "http.route"}
+	rawURLPaths    = []string{"req.url", "url", "req.originalUrl", "request.url"}
+	timePaths      = []string{"time", "timestamp", "ts", "@timestamp"}
+	requestIDPaths = []string{"reqId", "requestId", "request_id", "requestID", "req_id", "req.id"}
+	rowsPaths      = []string{"rows", "rowCount", "row_count", "rowsReturned", "rows_returned", "records"}
+	// A field named only region can be the one of the app itself.
+	callerRegionPaths = []string{"callerRegion", "caller_region", "clientRegion", "client_region", "edgeRegion", "edge_region"}
+	recordRefsPaths   = []string{"recordRefs", "record_refs"}
 )
 
 var (
@@ -194,6 +196,7 @@ func Propose(sample [][]byte) (Mapping, []Question) {
 				"A yes lets Nightwatch list request IDs for a vendor. " +
 				"With no or unsure, each line counts as one completion and possible duplicates are flagged."})
 	}
+	f.CallerRegion = pickPath(completions, callerRegionPaths, isRefValue)
 	f.Rows = pickPath(completions, rowsPaths, isCount)
 	f.RecordRefs = pickPath(completions, recordRefsPaths, isRefList)
 
@@ -329,7 +332,7 @@ func allCounters(objs []map[string]any, path string) bool {
 func proposeRefs(objs []map[string]any, m *Mapping) []Question {
 	used := map[string]bool{m.Completed.Field: true}
 	f := &m.Fields
-	for _, path := range []string{f.Time, f.RequestID, f.Method, f.RouteTemplate, f.RawURL, f.Status, f.Rows, f.RecordRefs} {
+	for _, path := range []string{f.Time, f.RequestID, f.Method, f.RouteTemplate, f.RawURL, f.Status, f.CallerRegion, f.Rows, f.RecordRefs} {
 		if path != "" {
 			used[strings.Split(path, ".")[0]] = true
 		}

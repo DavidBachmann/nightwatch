@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/config"
 	"github.com/DavidBachmann/nightwatch/internal/detect"
 	"github.com/DavidBachmann/nightwatch/internal/evidence/client"
 	"github.com/DavidBachmann/nightwatch/internal/investigator"
@@ -318,8 +319,19 @@ func (w *Detector) questionCopy(ctx context.Context, incidentID int64) (set requ
 	if matches == 0 {
 		return set, 0, errQuestionNoLog
 	}
+	if !w.logsCallerRegion(feed) {
+		// The region of the app's own Machine would look like the caller's.
+		for i := range set.Rows {
+			set.Rows[i].Region = ""
+		}
+	}
 	set.CountPartial()
 	return set, matches, nil
+}
+
+// logsCallerRegion reports whether the feed says where a request came in.
+func (w *Detector) logsCallerRegion(feed string) bool {
+	return slices.ContainsFunc(w.feeds, func(f config.Feed) bool { return f.Name == feed && f.Mapping.Fields.CallerRegion != "" })
 }
 
 // seenThrough is the time up to which the feed surely delivered, and at

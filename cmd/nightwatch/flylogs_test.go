@@ -149,7 +149,7 @@ func TestInvestigateFlyLogsFirstAnswer(t *testing.T) {
 		"History         fly logs returns only recent lines, 100 by default. This file holds no earlier days, so the case makes no novelty claim.\n",
 		"Lines           21 read, 9 completions, 9 accepted\n",
 		"Not counted     12 ignored\n",
-		"Recognized      time, method, route template, status, region, instance, arrival time\n",
+		"Recognized      time, method, route template, status, region, instance, arrival time, rows\n",
 		"the logs show 9 successful completion lines",
 		"No prior window has observations, so this case makes no novelty claim and reports only what the window shows.",
 	} {
