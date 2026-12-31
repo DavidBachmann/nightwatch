@@ -68,6 +68,15 @@ type Store interface {
 	DisconnectWatch(ctx context.Context, id int64, actor string, now time.Time) (cases.WatchChange, error)
 	MonitorWatches(ctx context.Context, now time.Time, set cases.HealthSettings) (cases.EvidenceReview, error)
 	WatchEvidence(ctx context.Context) ([]cases.WatchEvidence, error)
+	WatchesWithDeliveries(ctx context.Context) ([]cases.Watch, error)
+	ReceivedBetween(ctx context.Context, feed string, from, to time.Time) (int64, error)
+	FeedGapsBetween(ctx context.Context, feed string, from, to time.Time, limit int) ([]cases.FeedGap, int, error)
+	CasesBetween(ctx context.Context, from, to time.Time, limit int) (cases.CaseActivity, error)
+	WaitingCases(ctx context.Context, limit int) ([]cases.CaseLine, int, error)
+	InvestigationsBetween(ctx context.Context, from, to time.Time) (cases.InvestigationCounts, error)
+	AlertsFailedSince(ctx context.Context, from time.Time, limit int) ([]cases.FailedAlert, int, error)
+	LastObservationBefore(ctx context.Context, at time.Time) (int64, error)
+	WatchMatchesBetween(ctx context.Context, watchID, afterID int64, from, to time.Time) (int, error)
 
 	// Outbox.
 	ClaimDelivery(ctx context.Context, now time.Time, lease time.Duration) (cases.Delivery, bool, error)

@@ -94,13 +94,19 @@ func RenderPDF(v CaseView, at time.Time) ([]byte, error) {
 	if v.CaseID == "" {
 		return nil, fmt.Errorf("render the case PDF: the case has no ID")
 	}
+	return fitPDF("case", func(limit int) []byte { return renderPDF(v, at, limit) })
+}
+
+// fitPDF draws a file with shorter and shorter texts until it is at most
+// maxPDFBytes long.
+func fitPDF(what string, draw func(limit int) []byte) ([]byte, error) {
 	for limit := maxPDFRunes; ; limit /= 2 {
-		file := renderPDF(v, at, limit)
+		file := draw(limit)
 		if len(file) <= maxPDFBytes {
 			return file, nil
 		}
 		if limit <= minPDFRunes {
-			return nil, fmt.Errorf("render the case PDF: the file has %d bytes, and the limit is %d", len(file), maxPDFBytes)
+			return nil, fmt.Errorf("render the %s PDF: the file has %d bytes, and the limit is %d", what, len(file), maxPDFBytes)
 		}
 	}
 }
@@ -1033,14 +1039,19 @@ func stateStep(result string) string {
 	return text
 }
 
-func (c *casePDF) ending(at time.Time) {
-	c.Divider()
+// cutNotes says when the file cut a text or lacks a character.
+func (c *casePDF) cutNotes() {
 	if c.short {
 		c.Small("Some texts were too long for this file. They end in \"...\" where it cuts them.")
 	}
 	if c.Replaced() {
 		c.Small("A question mark can stand for a character that this file cannot show.")
 	}
+}
+
+func (c *casePDF) ending(at time.Time) {
+	c.Divider()
+	c.cutNotes()
 	c.Small("This version was made on " + longTime(at) + ". Nightwatch updates this file when the case changes. The live case is on the operator " +
 		"page, which opens only on the operator's computer. Actions such as acknowledging the case happen there.")
 }

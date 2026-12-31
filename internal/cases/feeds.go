@@ -196,6 +196,11 @@ func (s *Store) FeedGaps(ctx context.Context, feed string, limit int) ([]FeedGap
 	if err != nil {
 		return nil, fmt.Errorf("read feed gaps: %w", err)
 	}
+	return scanGaps(rows)
+}
+
+// scanGaps reads the gaps of rows and closes it.
+func scanGaps(rows *sql.Rows) ([]FeedGap, error) {
 	defer rows.Close()
 	var out []FeedGap
 	for rows.Next() {
@@ -204,6 +209,7 @@ func (s *Store) FeedGaps(ctx context.Context, feed string, limit int) ([]FeedGap
 			start string
 			end   sql.NullString
 			lost  sql.NullInt64
+			err   error
 		)
 		if err := rows.Scan(&g.ID, &g.Feed, &g.Reason, &start, &end, &lost); err != nil {
 			return nil, err

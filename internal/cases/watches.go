@@ -382,22 +382,9 @@ func (s *Store) Watch(ctx context.Context, id int64) (Watch, error) {
 // Watches returns every watch in ID order, each with its open case and its
 // conflicts.
 func (s *Store) Watches(ctx context.Context) ([]Watch, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+watchColumns+` FROM watches ORDER BY id`)
+	out, err := s.WatchesWithDeliveries(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("query watches: %w", err)
-	}
-	var out []Watch
-	for rows.Next() {
-		w, err := scanWatch(rows)
-		if err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan watch: %w", err)
-		}
-		out = append(out, w)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("query watches: %w", err)
+		return nil, err
 	}
 	for i := range out {
 		w := &out[i]
@@ -424,7 +411,32 @@ func (s *Store) Watches(ctx context.Context) ([]Watch, error) {
 		).Scan(&w.Conflicts); err != nil {
 			return nil, fmt.Errorf("count the conflicts of %s: %w", w.WatchID(), err)
 		}
-		if err := countWatchDeliveries(ctx, s.db, w); err != nil {
+	}
+	return out, nil
+}
+
+// WatchesWithDeliveries is Watches without the open case and the conflicts,
+// whose count reads the observations.
+func (s *Store) WatchesWithDeliveries(ctx context.Context) ([]Watch, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+watchColumns+` FROM watches ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("query watches: %w", err)
+	}
+	var out []Watch
+	for rows.Next() {
+		w, err := scanWatch(rows)
+		if err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("scan watch: %w", err)
+		}
+		out = append(out, w)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("query watches: %w", err)
+	}
+	for i := range out {
+		if err := countWatchDeliveries(ctx, s.db, &out[i]); err != nil {
 			return nil, err
 		}
 	}

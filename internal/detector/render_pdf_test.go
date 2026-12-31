@@ -34,6 +34,11 @@ func pdfText(t *testing.T, v CaseView) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return fileText(file, v.CaseID)
+}
+
+// fileText is the text of a PDF file without its footers.
+func fileText(file []byte, footer string) string {
 	var parts []string
 	for _, m := range pdfStrings.FindAllSubmatch(file, -1) {
 		parts = append(parts, strings.TrimSpace(pdfEscapes.ReplaceAllStringFunc(string(m[1]), func(e string) string {
@@ -44,8 +49,8 @@ func pdfText(t *testing.T, v CaseView) string {
 			return e[1:]
 		})))
 	}
-	footer := regexp.MustCompile(regexp.QuoteMeta(v.CaseID) + ` Page \d+ of \d+ `)
-	return footer.ReplaceAllString(strings.Join(parts, " ")+" ", "")
+	footers := regexp.MustCompile(regexp.QuoteMeta(footer) + ` Page \d+ of \d+ `)
+	return footers.ReplaceAllString(strings.Join(parts, " ")+" ", "")
 }
 
 // wantPDF checks that text holds the wanted texts in their order, and none
