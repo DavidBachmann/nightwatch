@@ -34,6 +34,12 @@ const (
 		"The pages of this case use only the detector's own text."
 	accessUncheckedStep = "Check by hand whether the gateway and scheduler records link the read to a job. " +
 		"The detector does not check this answer again."
+	// signalRegistered is the timeline's text for a signal whose counts the
+	// facts do not have.
+	signalRegistered = "The detector registered the signal."
+	// uncheckedStep is the next step while no fresh evidence can check the
+	// answer.
+	uncheckedStep     = "Reload this page once the evidence service responds. Until then, review the evidence by hand."
 	linkChangedNotice = "The detector checked the link of the read again after the report, and the gateway and scheduler records no longer agree with it. " +
 		"The rule-based report below shows the change."
 	// linkCheckLabel labels the evidence row of the detector's own link check.
@@ -1255,7 +1261,7 @@ func leadText(state cases.State, a shownAnswer, answered bool) (impact, next, ra
 	case a.uncheckedWatch:
 		return "", watchUncheckedStep, ""
 	case a.verification == cases.Unverified:
-		return "", "Reload this page once the evidence service responds. Until then, review the evidence by hand.", ""
+		return "", uncheckedStep, ""
 	case state == cases.StateNeedsHuman && !answered:
 		return "", "Review the evidence by hand. The investigation could not finish.", ""
 	case state == cases.StateNeedsHuman:
@@ -1335,7 +1341,7 @@ func timeline(rec cases.CaseRecord, evidence []EvidenceView, facts *report.Facts
 		default:
 			text = fmt.Sprintf("%s answered %s", e.Tool, e.Status)
 			if e.Kind != evidenceKindTool {
-				text = "The detector registered the signal"
+				text = strings.TrimSuffix(signalRegistered, ".")
 			}
 			if e.ErrorCode != "" {
 				text += " (" + e.ErrorCode + ")"
