@@ -5,7 +5,7 @@
 A small monitor in your own Fly organization watches your app's logs around the clock, for about $5 a month. When something looks suspicious, it pages you and wakes the **Investigator**, an AI agent asleep on a [Fly Sprite](https://sprites.dev). The agent picks its own leads, queries the evidence and tells you what it found.
 
 - **Your raw logs never leave your Fly organization.** The agent sees how many requests there were, when, and to which routes. When it answers your questions, it sees aliases in place of your callers' names. Its [Sprite](#why-does-the-agent-live-on-a-sprite) holds no API keys and can't reach the public internet.
-- **Very cheap models are good enough.** We built our own harness around the agent. It gives the agent a few safe queries and rejects any number that the evidence doesn't hold. In it, DeepSeek V4.1 Flash got [18 of 18 test investigations right](docs/simulate.md#a-very-cheap-model), for about a tenth of a cent each.
+- **Very cheap models are good enough.** We built our own harness around the agent. It gives the agent a few safe queries, and rejects an answer to your question if the evidence doesn't hold its numbers. In it, DeepSeek V4.1 Flash got [18 of 18 test investigations right](docs/experiments.md#a-very-cheap-model), for about a tenth of a cent each.
 - **You ask the questions.** Write "Why did the thumbnail worker read guest data?" in a rule, and the agent investigates it the next time it happens.
 
 **[Replay a real investigation](https://public-replay-catcq.sprites.app)**, [try it on your own logs](#can-i-try-it-without-deploying) or [deploy it](#what-do-i-need-to-run).
@@ -42,7 +42,7 @@ Because an agent that reads evidence of attacks may become a target itself. If s
 - **No voice.** Alerts go out from a second Sprite, so the agent can't email or message anyone.
 - **No way back.** The Sprite can't open a connection to the detector, and the detector's token can wake a Sprite but not run a command on it.
 
-`nightwatch doctor` [tests these limits](docs/connectors.md#check-it) on your own deployment.
+`nightwatch doctor` [tests the keys and the network rules](docs/connectors.md#check-it) on your own deployment.
 
 ## How do I tell it what to watch?
 
@@ -127,11 +127,11 @@ For your own questions, the agent chooses every query, up to ten per run. The ha
 | --- | --- |
 | revoke a key or end a session? | No. [You approve every action](docs/contain.md), and your app needs an integration for it. The demo app has one. |
 | make up a number? | The detector checks every report against the evidence, and for your own watches it reruns every query. It can't check that a sentence uses a real number correctly, so each finding links to its evidence. |
-| send my data somewhere? | Only to the model provider: your question, and case facts such as times, counts and statuses. Through OpenRouter, that means [only providers that don't store it or train on it](docs/connectors.md#openrouter). |
-| see who my callers are? | Not in your own watches: each caller gets an alias, such as "caller C1". In the built-in checks it can see [the ID of the one key in question](docs/design.md#what-the-model-provider-receives), never the key. |
+| send my data somewhere? | Only to the model provider: your question, and case facts such as times, counts and statuses. Requests [skip providers that keep your data and may train on it](docs/connectors.md#openrouter). Case files that you get by email do hold real names. |
+| see who my callers are? | Not in your own watches: each caller gets an alias, such as "caller C1". In the built-in checks it can see [the ID of the one key in question, or session and account references](docs/design.md#what-the-model-provider-receives). It never sees a key. |
 | be tricked by text in my logs? | Free text from your logs [never reaches it](docs/design.md#owasp-risk-mapping). |
-| run up a bill? | Every run has a [spending cap](docs/scenarios.md#what-it-costs). An investigation costs about $0.30 with the default model, and less than a cent with a small one. |
-| stop my page by failing? | No. The page doesn't need the AI, and a report from fixed rules takes over. |
+| run up a bill? | Every run has a [spending cap](docs/scenarios.md#what-it-costs). An investigation costs about $0.30 with the default model, and less than a cent with a small one. There's no monthly cap, so set a credit limit on your OpenRouter key. |
+| stop my page by failing? | No. Your watches page without it. A new-caller alert can wait for a quick AI check first, and goes out if that fails. A report from fixed rules takes over. |
 
 Nightwatch also watches itself. If a release stops logging caller IDs, it [warns you that your watch has gone blind](docs/operate.md#check-that-a-watch-can-still-see-a-match).
 
@@ -209,7 +209,11 @@ go run ./cmd/nightwatch investigate fixtures/guest-api.jsonl \
 
 > 1 successful request for GET /v1/guests comes from credential thumbnail-worker, which is new to this operation.
 
-You didn't name the route or the key. Add `-save-watch watch.json`, and it writes the watch for you. Now try a log export from your own app. It needs one JSON line per finished request, with the time, method, route and status:
+You didn't name the route or the key. Add `-save-watch watch.json`, and it writes the watch for you. Now try a log export from your own app. It needs one JSON line per finished request, like this one. The caller is optional:
+
+```text
+{"event":"request.completed","time":"2026-12-28T03:01:01Z","method":"GET","route":"/v1/items/:id","status":200,"credential_ref":"key_a"}
+```
 
 ```sh
 go run ./cmd/nightwatch investigate ./api.jsonl

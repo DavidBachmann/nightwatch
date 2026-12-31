@@ -13,7 +13,6 @@ This watch opens a case when the key `key_partner` lists guests 100 times within
   "version": 1,
   "name": "Partner reads many guests",
   "investigate": "Does the partner key usually read this many guest lists at this hour?",
-  "notify": "telegram",
   "mapping_version": 1,
   "scope": {"source": "my-api", "service": "my-api", "environment": "production"},
   "rule": {

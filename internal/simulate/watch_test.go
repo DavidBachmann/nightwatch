@@ -65,7 +65,7 @@ func TestWatchCountVariant(t *testing.T) {
 }
 
 // TestWatchVariants runs every variant with both investigators.
-// docs/simulate.md holds the same results.
+// docs/experiments.md holds the same results.
 func TestWatchVariants(t *testing.T) {
 	var out bytes.Buffer
 	rec := &recorder{p: scripted{}}

@@ -4,7 +4,7 @@ This page explains the design of Nightwatch: what each part does, what the AI ma
 
 Three rules shape everything below:
 
-1. **Plain code decides when to wake you.** The AI explains a case. It never decides whether a held page goes out.
+1. **Plain code decides when to wake you.** The AI explains a case. It never decides whether a held page goes out. A case about a new caller can first get a quick triage by the AI, and it pages when that fails.
 2. **Nobody takes the AI's word for a fact.** Every finding names its evidence, and the Detector checks the report against evidence that it fetches itself.
 3. **The AI can only read.** It has no tool that changes anything. A person approves every action on your app.
 
@@ -259,7 +259,7 @@ These values never reach the provider: record IDs, request IDs, job IDs, names o
 
 Your question goes out exactly as you wrote it. Do not put a secret or a customer's name in it.
 
-OpenRouter requests ask for providers that do not store prompts or train on them, and they forbid a fallback to another provider. [The connectors guide](connectors.md#openrouter) has the settings. Pages go through your mail or chat provider, which sees the message text.
+OpenRouter requests skip providers that keep your data and may train on it, and they forbid a fallback to another provider. This is not zero retention. [The connectors guide](connectors.md#openrouter) has the settings. Pages go through your mail or chat provider, which sees the message text.
 
 ## What fails, and how it recovers
 

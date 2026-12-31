@@ -84,7 +84,7 @@ The name alone proves little, because a resolver that refuses every query would 
 
 If you connect OpenRouter as a Custom API connector with the base URL `https://openrouter.ai/api/v1`, set `model.path_prefix` to `""` and `model.connector` to the connector's name.
 
-Nightwatch sends every request with `provider: {"allow_fallbacks": false, "data_collection": "deny", "require_parameters": true}`. Prompts go only to providers that neither store nor train on them, and never to a fallback you did not approve. A credit limit on the key is a hard spending cap.
+Nightwatch sends every request with `provider: {"allow_fallbacks": false, "data_collection": "deny", "require_parameters": true}`. OpenRouter then skips providers that keep your data and may train on it, and it never uses a fallback that you did not approve. This is not zero retention: a provider may still keep prompts for a time. To allow only providers with zero data retention, turn that on in your [OpenRouter privacy settings](https://openrouter.ai/settings/privacy). First check that your model has such a provider. A credit limit on the key is a hard spending cap.
 
 `nightwatch setup` reads the model prices from OpenRouter's public model list. It refuses a model that the list does not have, or that cannot call tools.
 

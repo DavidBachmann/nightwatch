@@ -75,7 +75,7 @@ The spend limit stops the Sprite on its own when the cost reaches it. Whether a 
 - Each Expert job makes at most 5 model calls and 12 tool calls, or 6 and 10 for a watch. Its deadline is at most 300 seconds. It reserves the highest possible cost of each call against a cap of $1 per job by default.
 - Every claim in a report cites an evidence ID that the evidence service issued. The investigator and the detector both reject reports that cite unknown IDs, contradict the scheduler counts or claim proof. The detector runs its check on evidence that it fetches itself.
 - Code sets the confidence level of each checked report. The model never sets or sees it.
-- OpenRouter requests forbid fallback routes and providers that store or train on prompts.
+- OpenRouter requests forbid fallback routes, and providers that keep your data and may train on it. This is not zero retention.
 - The evidence service writes an audit row for every tool call on a case. Refused requests get one summary row per minute. Database triggers reject updates and deletes on the audit and evidence tables and on the request copies.
 - `nightwatch doctor` checks each Sprite's connectors from the inside. It also checks that the detector's token can wake a Sprite but not run commands on it.
 

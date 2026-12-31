@@ -37,7 +37,7 @@ Every name starts with a prefix, `nightwatch` by default. The commands on this p
 - Go 1.26.1 or later, and a checkout of this repository.
 - A Sprites organization token from the Sprites dashboard. Export it as `SPRITES_TOKEN`, or paste it when setup asks. Setup never stores or prints it.
 - An OpenRouter key or prepaid OpenRouter credits, for the model.
-- A Resend account for email. You can use [Telegram, Slack or your own channel](connectors.md#your-own-channel) instead.
+- A Resend account for email. You can add [Telegram, Slack or your own channel](connectors.md#your-own-channel) after the installation. To stop using Resend then, make the other channel `primary`, delete the `resend` section from `deploy/notifier.json` and run setup again. Nobody then gets case files.
 
 You add the OpenRouter and Resend connectors in the Sprites dashboard while setup waits.
 
@@ -130,15 +130,22 @@ The doctor checks the installation. It does not check that Nightwatch sees your 
 
 ## Pair a live feed
 
-A feed is the live log stream of one Fly app. Nightwatch reads it with a **mapping**: a file that says which log field holds the time, the route, the status and the caller. Your app must log one JSON line per finished request.
+A feed is the live log stream of one Fly app. Nightwatch reads it with a **mapping**: a file that says which log field holds the time, the route, the status and the caller. Your app must log one JSON line per finished request, such as:
 
-**1. Create the mapping.** Export some of your app's logs to a file. This command reads the file on your computer and asks you to approve each field:
+```text
+{"event":"request.completed","time":"2026-12-28T03:01:01Z","method":"GET","route":"/v1/items/:id","status":200,"credential_ref":"key_a"}
+```
+
+The word "completed" or "finished" in an event or message field marks the line. `credential_ref` is optional: it is an ID for the caller, never the key itself.
+
+**1. Create the mapping.** Save some of your app's logs to a file. The second command reads the file on your computer and asks you to approve each field:
 
 ```sh
+fly logs -a my-api --no-tail --json > api.jsonl
 nightwatch investigate api.jsonl -save-mapping mapping.json
 ```
 
-[Investigate a log export](investigate.md) explains the questions. Approve a field as the caller only when your app sets it after it checked the credentials. Otherwise a client can write any name there.
+`fly logs` returns only about the last 100 lines. A route that is not among them needs `-routes` in the next step. [Investigate a log export](investigate.md) explains the questions. Approve a field as the caller only when your app sets it after it checked the credentials. Otherwise a client can write any name there.
 
 **2. Pair the app.** The first line creates your own Detector config if you have none. Replace the app, the environment and the organization:
 
@@ -191,9 +198,19 @@ nightwatch coverage
 
 Send your app a harmless request on an accepted route. The feed works when its state is "Receiving requests" and it has a time under FIRST VERIFIED. That time means that the Detector stored a request and read it back. Any other state is explained under [coverage](operate.md#coverage).
 
-Next, [open the case page](operate.md#open-the-case-page) or [add a watch](operate.md#watches). If you [import earlier logs](usual.md#import-earlier-logs), Nightwatch knows your app's usual traffic sooner.
+If you [import earlier logs](usual.md#import-earlier-logs), Nightwatch knows your app's usual traffic sooner.
 
-### Routes that the feed leaves out
+## Get the first page on your phone
+
+1. Add a channel that reaches your phone, such as [Telegram](connectors.md#telegram). Email works too.
+2. Send a test page: `nightwatch test-page`.
+3. [Write a watch](scenarios.md) for a route that you can call yourself, and add it: `nightwatch watch add watch.json`.
+4. Test and enable it: `nightwatch watch test W-1`, then `nightwatch watch enable W-1`. With a channel that is not the primary one, add `-route`, such as `-route telegram`, to the test.
+5. Send a request that matches.
+
+The case itself opens on your computer, not on your phone. [Run Nightwatch day to day](operate.md) shows how.
+
+## Routes that the feed leaves out
 
 The Detector stores only requests on routes that you accepted. It counts a line on another route and stores no part of it. `nightwatch coverage` shows the count under EXCLUDED. The preview shows an unknown part of a left-out route as `{unknown}`, because it could be a customer's name.
 
