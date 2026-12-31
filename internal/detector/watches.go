@@ -412,9 +412,9 @@ func (req AddWatchRequest) words() cases.WatchWords {
 	return cases.WatchWords{Name: req.Name, Question: req.Question, Route: req.Notify}
 }
 
-// problem returns why the rule is invalid, or "". A live watch names its
+// Problem returns why the rule is invalid, or "". A live watch names its
 // environment, so a staging event never matches a production watch.
-func (req AddWatchRequest) problem() string {
+func (req AddWatchRequest) Problem() string {
 	switch {
 	case !observe.ValidRef(req.Source):
 		return "source must be 1 to 128 letters, digits, '.', ':', '/', '-' or '_'"
@@ -455,7 +455,7 @@ func readAddWatch(rw http.ResponseWriter, r *http.Request) (detect.Watch, AddWat
 	if req.Actor, ok = checkActor(rw, req.Actor); !ok {
 		return detect.Watch{}, req, false
 	}
-	if msg := req.problem(); msg != "" {
+	if msg := req.Problem(); msg != "" {
 		writeError(rw, http.StatusUnprocessableEntity, msg)
 		return detect.Watch{}, req, false
 	}

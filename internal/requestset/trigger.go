@@ -64,7 +64,7 @@ func NewTrigger(outcome string, count *int, within Minutes) (Trigger, error) {
 	case within < 0 || within > MaxWithin:
 		return Trigger{}, fmt.Errorf("within must be a time in whole minutes from 1m to %dm, such as 10m", MaxWithin)
 	case t.Several() && within == 0:
-		return Trigger{}, errors.New("a count of more than 1 needs within, such as 10m")
+		return Trigger{}, errors.New("within is missing: a count of more than 1 needs it, such as 10m")
 	case !t.Several() && within != 0:
 		return Trigger{}, errors.New("within needs a count of more than 1")
 	case t == Trigger{Outcome: success, Count: 1}:

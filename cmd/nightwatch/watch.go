@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -29,6 +30,8 @@ commands:
   add FILE        bind the rule that investigate -save-watch wrote to the live app, preview it
                   and add it in observe-only mode: add FILE -app NAME -environment NAME.
                   The file may also hold name, investigate (a question) and notify (a route)
+  check FILE      say what a watch file does, with no detector and no token; with
+                  -notifier-config FILE, also check that notify names a route of that config
   question W-3 "TEXT"
                   set or replace the question that the investigator answers when the watch
                   opens a case; -remove takes it away
@@ -61,6 +64,8 @@ func runWatch(args []string, stdout, stderr io.Writer) error {
 		return nil
 	case "add":
 		return runWatchAdd(args[1:], stdout, stderr)
+	case "check":
+		return watchCheck(args[1:], stdout, stderr)
 	case "question":
 		return runWatchQuestion(args[1:], stdout, stderr)
 	case "list":
@@ -101,41 +106,14 @@ func runWatchAdd(args []string, stdout, stderr io.Writer) error {
 // come from the file unchanged.
 func watchAdd(args []string, s session, stdout, stderr io.Writer) error {
 	fs := newFlagSet("watch add", stderr)
-	app := fs.String("app", "", "the app as the live feed names it, such as fictionalco-api (default: the app in the file)")
-	env := fs.String("environment", "", "the environment as the live feed names it, such as production (default: the one in the file)")
+	file := newWatchFile(fs)
 	yes := fs.Bool("yes", false, "add the watch without a question; needed when stdin is not a terminal")
 	by := fs.String("by", "", "your name in the audit log (default operator)")
-	path, err := parseOneArg(fs, args, "the file that investigate -save-watch wrote")
-	if err != nil {
+	if err := file.read(args); err != nil {
 		return err
 	}
-	w, mappingVersion, err := inquiry.LoadWatch(path)
-	if err != nil {
-		return err
-	}
-	file := w.Rule
-	req := detector.AddWatchRequest{
-		Actor: *by, Source: file.Source, Service: file.Service, Environment: file.Environment, Operation: file.Operation,
-		CredentialRef: file.Credential, RouteOnly: file.RouteOnly(), MappingVersion: mappingVersion,
-		Name: w.Name, Question: w.Investigate, Notify: w.Notify,
-	}
-	req.Outcome, req.Count, req.Within = w.Trigger.Fields()
-	switch {
-	case *app != "":
-		req.Source, req.Service = *app, *app
-	case strings.HasPrefix(file.Source, "local-") || strings.HasPrefix(file.Service, "local-"):
-		// investigate labels an export from an unknown app local-..., and
-		// no live feed uses that label. A real app may start with local-,
-		// so only this command refuses it, not the server.
-		return fmt.Errorf("watch add: the file names %s, the label of an offline investigation; "+
-			"pass the app as the live feed names it, such as -app fictionalco-api", file.Service)
-	}
-	if *env != "" {
-		req.Environment = *env
-	}
-	if req.Environment == "" {
-		return errors.New("watch add: the watch file names no environment; pass the one the live feed names, such as -environment production")
-	}
+	req := file.req
+	req.Actor = *by
 	c, err := operatorClient()
 	if err != nil {
 		return err
@@ -145,7 +123,7 @@ func watchAdd(args []string, s session, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	printWatchPreview(stdout, path, mappingVersion, file, req, p)
+	printWatchPreview(stdout, file.path, req.MappingVersion, file.rule, req, p)
 	if p.Existing != "" {
 		return errors.New("watch add: " + cases.WatchExistsText(p.Existing, p.ExistingCounts))
 	}
@@ -172,6 +150,149 @@ func watchAdd(args []string, s session, stdout, stderr io.Writer) error {
 	return nil
 }
 
+// watchFile is a watch file, bound to the app and environment of the flags.
+type watchFile struct {
+	fs       *flag.FlagSet
+	app, env *string
+	path     string
+	// rule is the rule as the file names it, and req the bound one.
+	rule inquiry.Rule
+	req  detector.AddWatchRequest
+}
+
+func newWatchFile(fs *flag.FlagSet) *watchFile {
+	return &watchFile{fs: fs,
+		app: fs.String("app", "", "the app as the live feed names it, such as fictionalco-api (default: the app in the file)"),
+		env: fs.String("environment", "", "the environment as the live feed names it, such as production (default: the one in the file)")}
+}
+
+// read parses args, reads the file that they name and checks the rule as
+// the detector does.
+func (f *watchFile) read(args []string) error {
+	var err error
+	if f.path, err = parseOneArg(f.fs, args, "a watch file, such as the one that investigate -save-watch wrote,"); err != nil {
+		return err
+	}
+	w, mappingVersion, err := inquiry.LoadWatch(f.path)
+	if err != nil {
+		return err
+	}
+	file := w.Rule
+	req := detector.AddWatchRequest{
+		Source: file.Source, Service: file.Service, Environment: file.Environment, Operation: file.Operation,
+		CredentialRef: file.Credential, RouteOnly: file.RouteOnly(), MappingVersion: mappingVersion,
+		Name: w.Name, Question: w.Investigate, Notify: w.Notify,
+	}
+	req.Outcome, req.Count, req.Within = w.Trigger.Fields()
+	switch {
+	case *f.app != "":
+		req.Source, req.Service = *f.app, *f.app
+	case strings.HasPrefix(file.Source, "local-") || strings.HasPrefix(file.Service, "local-"):
+		// investigate labels an export from an unknown app local-..., and
+		// no live feed uses that label. A real app may start with local-,
+		// so only the command refuses it, not the server.
+		return fmt.Errorf("%s: the file names %s, the label of an offline investigation; "+
+			"pass the app as the live feed names it, such as -app fictionalco-api", f.fs.Name(), file.Service)
+	}
+	if *f.env != "" {
+		req.Environment = *f.env
+	}
+	if req.Source != req.Service {
+		return fmt.Errorf("%s: scope.source is %q and scope.service is %q, so the watch would never match; "+
+			"write the name of the Fly app in both, or pass it as -app", f.fs.Name(), req.Source, req.Service)
+	}
+	if req.Environment == "" {
+		return fmt.Errorf("%s: the watch file names no environment; pass the one the live feed names, such as -environment production", f.fs.Name())
+	}
+	if msg := req.Problem(); msg != "" {
+		return fmt.Errorf("%s: %s", f.fs.Name(), msg)
+	}
+	f.rule, f.req = file, req
+	return nil
+}
+
+// watchCheck says what the watch of a file would do. It asks no detector
+// and sends nothing.
+func watchCheck(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("watch check", stderr)
+	file := newWatchFile(fs)
+	configPath := fs.String("notifier-config", "", "also check that notify names a route of this notifier config")
+	if err := file.read(args); err != nil {
+		return err
+	}
+	req := file.req
+	unchecked := "The approved routes of the paired feed, and past matches: nightwatch watch add shows both."
+	var target []string
+	if *configPath == "" {
+		unchecked += " The routes of the notifier: pass -notifier-config, or run nightwatch watch test."
+	} else {
+		cfg, err := notifier.LoadConfig(*configPath)
+		if err != nil {
+			return err
+		}
+		if target = cfg.Target(cmp.Or(req.Notify, cfg.Primary)); len(target) == 0 {
+			return fmt.Errorf("watch check: notify names the route %s, and %s has no such route", req.Notify, *configPath)
+		}
+	}
+	fmt.Fprintf(stdout, "%-55s%s\n", "Watch check", "The file is valid. Nothing was added or sent")
+	labelLine(stdout, "App", scopeText(req.Service, req.Environment))
+	rule := printWatchRule(stdout, req)
+	if strings.Contains(req.Operation, "*") {
+		labelLine(stdout, "Warning", "The * is no wildcard. Only a request whose logged route template holds the same * matches.")
+	}
+	printWatchWords(stdout, req, cases.MaxWatchInvestigations, cases.MaxDailyInvestigations, target...)
+	labelLine(stdout, "Mode", observeOnlyText(rule))
+	labelLine(stdout, "Unchecked", unchecked)
+	return nil
+}
+
+// printWatchRule says in one sentence what the rule matches.
+func printWatchRule(w io.Writer, req detector.AddWatchRequest) requestset.Trigger {
+	caller := "credential " + req.CredentialRef
+	if req.RouteOnly {
+		caller = "any caller (route only)"
+	}
+	// watchFile.read checked the rule.
+	rule, _ := requestset.NewTrigger(req.Outcome, req.Count, req.Within)
+	labelLine(w, "When", rule.Sentence(caller, req.Operation))
+	if req.RouteOnly {
+		scope := "Route only. The rule matches every caller, also one that the logs do not name."
+		if rule.Several() {
+			scope += " Requests of all callers count together."
+		}
+		labelLine(w, "Scope", scope)
+	}
+	return rule
+}
+
+// printWatchWords shows the route of the test page with its target, when it
+// is known, the name and the question with its limits.
+func printWatchWords(w io.Writer, req detector.AddWatchRequest, limit, all int, target ...string) {
+	route := "the notifier's primary route"
+	if req.Notify != "" {
+		route = "route " + req.Notify
+	}
+	labelLine(w, "Test page", "Goes to "+route+", unless watch test names another one with -route.")
+	for _, line := range target {
+		labelLine(w, "", line)
+	}
+	if req.Name != "" {
+		labelLine(w, "Name", req.Name)
+	}
+	if req.Question != "" {
+		printQuestionPreview(w, req.Question, limit, all)
+	}
+}
+
+// observeOnlyText says what opens a case of a new watch.
+func observeOnlyText(rule requestset.Trigger) string {
+	opens := "The first match opens"
+	if rule.Several() {
+		opens = "The match that reaches the count opens"
+	}
+	return "Observe only. " + opens + " a case, later matches update it, and nothing pages until a test page succeeds and you enable the watch."
+}
+
 // printWatchPreview shows the binding and the rule together before the
 // operator confirms: what the watch matches, what it leaves out and what
 // the feed delivered so far.
@@ -184,20 +305,7 @@ func printWatchPreview(w io.Writer, path string, mappingVersion int, file inquir
 	}
 	labelLine(w, "File", fileText)
 	labelLine(w, "Binding", bound+", as the live feed names it")
-	caller := "credential " + req.CredentialRef
-	if req.RouteOnly {
-		caller = "any caller (route only)"
-	}
-	// watchAdd read the rule from a valid file.
-	rule, _ := requestset.NewTrigger(req.Outcome, req.Count, req.Within)
-	labelLine(w, "When", rule.Sentence(caller, req.Operation))
-	if req.RouteOnly {
-		scope := "Route only. The rule matches every caller, also one that the logs do not name."
-		if rule.Several() {
-			scope += " Requests of all callers count together."
-		}
-		labelLine(w, "Scope", scope)
-	}
+	rule := printWatchRule(w, req)
 
 	var others []string
 	for _, sc := range p.Scopes {
@@ -245,22 +353,11 @@ func printWatchPreview(w io.Writer, path string, mappingVersion int, file inquir
 	if p.CallerWarning != "" {
 		labelLine(w, "Warning", p.CallerWarning)
 	}
-	route := "the notifier's primary route"
+	printWatchWords(w, req, p.DailyLimit, p.DailyLimitAll)
 	if req.Notify != "" {
-		route = "route " + req.Notify
+		labelLine(w, "Unchecked", "The detector does not know which routes the notifier has. nightwatch watch test shows whether it has "+req.Notify+".")
 	}
-	labelLine(w, "Test page", "Goes to "+route+", unless watch test names another one with -route.")
-	if req.Name != "" {
-		labelLine(w, "Name", req.Name)
-	}
-	if req.Question != "" {
-		printQuestionPreview(w, req.Question, p.DailyLimit, p.DailyLimitAll)
-	}
-	opens := "The first match opens"
-	if rule.Several() {
-		opens = "The match that reaches the count opens"
-	}
-	labelLine(w, "Mode", "Observe only. "+opens+" a case, later matches update it, and nothing pages until a test page succeeds and you enable the watch.")
+	labelLine(w, "Mode", observeOnlyText(rule))
 }
 
 // pastMatchesText says how often the rule would have matched before.

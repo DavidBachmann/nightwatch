@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -23,7 +22,6 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/inquiry"
 	"github.com/DavidBachmann/nightwatch/internal/observe"
-	"github.com/DavidBachmann/nightwatch/internal/requestset"
 	"github.com/DavidBachmann/nightwatch/internal/setup"
 )
 
@@ -643,7 +641,7 @@ func TestWatchPreviewShowsTheQuestion(t *testing.T) {
 	var b bytes.Buffer
 	printWatchPreview(&b, "watch.json", 1, inquiry.Rule{}, req, p)
 	for _, want := range []string{"would have matched 4 requests on 2 days", "Goes to route oncall", "Why now?", "model provider",
-		"At most 10 investigations", "$1.00", "$30.00", "20 for all watches together", "$60.00", "Guest export"} {
+		"does not know which routes the notifier has", "At most 10 investigations", "$1.00", "$30.00", "20 for all watches together", "$60.00", "Guest export"} {
 		if !strings.Contains(b.String(), want) {
 			t.Errorf("the preview lacks %q:\n%s", want, b.String())
 		}
@@ -656,30 +654,61 @@ func TestWatchPreviewShowsTheQuestion(t *testing.T) {
 	}
 }
 
-// Every watch file in the deploy guide loads, so a reader can copy it.
-func TestWatchFilesInTheGuide(t *testing.T) {
-	guide, err := os.ReadFile(filepath.Join("..", "..", "docs", "deploy.md"))
+// watch check needs no detector. It says what the file does and what it
+// could not check, and it refuses what the detector would refuse.
+func TestWatchCheck(t *testing.T) {
+	t.Setenv("NIGHTWATCH_URL", "http://127.0.0.1:1")
+	t.Setenv("NIGHTWATCH_TOKEN", "")
+	write := func(old, new string) string {
+		file := `{"version": 1, "name": "Refused exports", "investigate": "Who asked?", "notify": "resend", "mapping_version": 1,
+			"scope": {"source": "my-api", "service": "my-api", "environment": "production"},
+			"rule": {"match": "exact_operation", "operation": "GET /v1/export", "route_only": true, "outcome": "denied", "count": 5, "within": "10m", "mode": "observe_only"}}`
+		if !strings.Contains(file, old) {
+			t.Fatalf("the file has no %s", old)
+		}
+		path := filepath.Join(t.TempDir(), "watch.json")
+		if err := os.WriteFile(path, []byte(strings.Replace(file, old, new, 1)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	out, err := runWatchCLI(t, "check", write("", ""))
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rules []requestset.Trigger
-	for _, block := range strings.Split(string(guide), "```json\n")[1:] {
-		text, _, _ := strings.Cut(block, "```")
-		if !strings.Contains(text, `"exact_operation"`) {
-			continue
-		}
-		path := filepath.Join(t.TempDir(), "watch.json")
-		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+	wantLines(t, out, "App        my-api in production", "When       any caller (route only) calls GET /v1/export and is denied, 5 times within 10 minutes",
+		"Question   Who asked?", "Test page  Goes to route resend", "The match that reaches the count opens a case",
+		"Unchecked  The approved routes of the paired feed", "The routes of the notifier")
+	if strings.Contains(out, "Warning") {
+		t.Errorf("a warning about a good file:\n%s", out)
+	}
+	if out, err = runWatchCLI(t, "check", write("", ""), "-notifier-config", example); err != nil {
+		t.Fatal(err)
+	}
+	wantLines(t, out, "-route.\n           From: Nightwatch <onboarding@resend.dev>\n           To:   you@example.com\nName")
+	if strings.Contains(out, "The routes of the notifier") {
+		t.Errorf("the check names a route as unchecked that it checked:\n%s", out)
+	}
+	for _, tt := range []struct{ old, new, want string }{
+		{"/v1/export", "/v1/*", "The * is no wildcard"},
+	} {
+		if out, err = runWatchCLI(t, "check", write(tt.old, tt.new)); err != nil {
 			t.Fatal(err)
 		}
-		w, _, err := inquiry.LoadWatch(path)
-		if err != nil {
-			t.Errorf("%v\n%s", err, text)
-		}
-		rules = append(rules, w.Trigger)
+		wantLines(t, out, tt.want)
 	}
-	if want := []requestset.Trigger{{Outcome: "denied", Count: 5, Within: 10}, {}}; !slices.Equal(rules, want) {
-		t.Errorf("the guide shows the rules %+v, want %+v", rules, want)
+	for _, tt := range []struct{ old, new, want string }{
+		{`"source": "my-api"`, `"source": "other"`, "write the name of the Fly app in both, or pass it as -app"},
+		{`"service": "my-api", `, "", `scope.service is ""`},
+		{`"denied"`, `"refused"`, "rule.outcome must be success, denied"},
+		{"Refused exports", strings.Repeat("x", 61), "the name is longer than 60 characters"},
+		{`"notify": "resend"`, `"notify": "On call"`, "notify must be empty"},
+		{`"notify": "resend"`, `"notify": "fone"`, "notify names the route fone"},
+		{`"production"`, `""`, "watch check: the watch file names no environment"},
+	} {
+		if _, err := runWatchCLI(t, "check", write(tt.old, tt.new), "-notifier-config", example); err == nil || !strings.Contains(err.Error(), tt.want) {
+			t.Errorf("%s: error %v, want %q", tt.new, err, tt.want)
+		}
 	}
 }
 

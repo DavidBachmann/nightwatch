@@ -2,12 +2,15 @@ package inquiry
 
 import (
 	"bytes"
+	"cmp"
+	"encoding"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/DavidBachmann/nightwatch/internal/observe"
@@ -231,37 +234,39 @@ func parseWatch(data []byte) (WatchPreview, int, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&s); err != nil {
-		return WatchPreview{}, 0, fmt.Errorf("not a watch file: %w", err)
+		return WatchPreview{}, 0, watchFileError(data, err)
 	}
 	if dec.More() {
 		return WatchPreview{}, 0, errors.New("not a watch file: data after the JSON object")
 	}
 	r := s.Rule
 	switch {
+	case s.Version == 0:
+		return WatchPreview{}, 0, errors.New("version is missing; set it to 1")
 	case s.Version != 1:
 		return WatchPreview{}, 0, fmt.Errorf("version %d is not 1; a newer Nightwatch wrote this file", s.Version)
 	case s.MappingVersion < 1:
-		return WatchPreview{}, 0, errors.New("mapping_version must be 1 or more")
+		return WatchPreview{}, 0, errors.New("mapping_version must be 1 or more; set it to 1")
 	case r.Match != "exact_operation":
-		return WatchPreview{}, 0, fmt.Errorf("rule.match %q is not exact_operation", r.Match)
+		return WatchPreview{}, 0, fmt.Errorf("rule.match must be \"exact_operation\", not %q", r.Match)
 	case r.Mode != WatchObserveOnly:
-		return WatchPreview{}, 0, fmt.Errorf("rule.mode %q is not observe_only; a watch starts in observe-only mode", r.Mode)
+		return WatchPreview{}, 0, fmt.Errorf("rule.mode must be \"observe_only\", not %q; you enable paging later", r.Mode)
 	case r.RouteOnly != (r.CredentialRef == ""):
-		return WatchPreview{}, 0, errors.New("rule.route_only must be true exactly when rule.credential_ref is empty")
+		return WatchPreview{}, 0, errors.New("set rule.route_only to true for every caller, or set it to false and name one caller in rule.credential_ref")
 	case !observe.ValidRef(s.Scope.Source):
-		return WatchPreview{}, 0, errors.New("scope.source is not a valid source name")
+		return WatchPreview{}, 0, errors.New("scope.source must be the name of the Fly app, such as my-api")
 	case s.Scope.Service != "" && !observe.ValidRef(s.Scope.Service):
-		return WatchPreview{}, 0, errors.New("scope.service is not a valid service name")
+		return WatchPreview{}, 0, errors.New("scope.service must be the name of the Fly app, such as my-api")
 	case s.Scope.Environment != "" && !observe.ValidRef(s.Scope.Environment):
-		return WatchPreview{}, 0, errors.New("scope.environment is not a valid environment name")
+		return WatchPreview{}, 0, errors.New("scope.environment must be a name without spaces, such as production")
 	case !observe.ValidOperation(r.Operation):
-		return WatchPreview{}, 0, errors.New("rule.operation is not a method and a route template")
+		return WatchPreview{}, 0, errors.New("rule.operation must look like GET /v1/items/:id: the method in capitals, one space and the route template, with no query and no real ID")
 	case r.CredentialRef != "" && !observe.ValidRef(r.CredentialRef):
-		return WatchPreview{}, 0, errors.New("rule.credential_ref is not a valid credential ref")
+		return WatchPreview{}, 0, errors.New("rule.credential_ref must be the credential ID as the app logs it, with no spaces, such as key_reports")
 	}
 	trigger, err := requestset.NewTrigger(r.Outcome, r.Count, r.Within)
 	if err != nil {
-		return WatchPreview{}, 0, fmt.Errorf("rule: %w", err)
+		return WatchPreview{}, 0, fmt.Errorf("rule.%w", err)
 	}
 	if s.Investigate != "" {
 		if err := requestset.CheckQuestion(s.Investigate); err != nil {
@@ -274,6 +279,42 @@ func parseWatch(data []byte) (WatchPreview, int, error) {
 			Operation: r.Operation, Credential: r.CredentialRef, Outcome: observe.Outcome(trigger.Filter())},
 		Mode: r.Mode,
 	}, s.MappingVersion, nil
+}
+
+// watchFields are the fields of a watch file, for a reader who mistyped one.
+const watchFields = "version, name, investigate, notify, mapping_version, scope (source, service, environment) and " +
+	"rule (match, operation, credential_ref, route_only, outcome, count, within, mode)"
+
+// watchFileError says in the words of the file why data does not decode.
+func watchFileError(data []byte, err error) error {
+	var syntax *json.SyntaxError
+	var wrong *json.UnmarshalTypeError
+	switch {
+	case errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF):
+		return errors.New("the file ends before its JSON object is complete")
+	case errors.As(err, &syntax):
+		// The offset includes the character that is wrong, which may be a
+		// line break.
+		line := 1 + bytes.Count(data[:max(syntax.Offset-1, 0)], []byte("\n"))
+		return fmt.Errorf("line %d is not valid JSON, or the line before it: %w", line, err)
+	case errors.As(err, &wrong):
+		want := "text in quotes"
+		switch kind := wrong.Type.Kind(); {
+		case reflect.PointerTo(wrong.Type).Implements(reflect.TypeFor[encoding.TextUnmarshaler]()):
+			want = `a time in quotes, such as "15m"`
+		case kind == reflect.Int:
+			want = "a whole number without quotes"
+		case kind == reflect.Bool:
+			want = "true or false without quotes"
+		case kind == reflect.Struct:
+			want = "a JSON object in braces"
+		}
+		return fmt.Errorf("%s must be %s", cmp.Or(wrong.Field, "the file"), want)
+	}
+	if name, ok := strings.CutPrefix(err.Error(), "json: unknown field "); ok {
+		return fmt.Errorf("there is no field %s here; the fields are %s", name, watchFields)
+	}
+	return err
 }
 
 // writePrivateFile replaces path with data, readable only by its owner.

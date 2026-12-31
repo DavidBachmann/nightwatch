@@ -45,7 +45,7 @@ operator commands (NIGHTWATCH_URL, default http://localhost:18081, and NIGHTWATC
   acknowledge   record that you have seen a case: acknowledge NW-42
   resolve       close a case: resolve NW-42 -reason "..."
   test-page     send one test page with a fixed text, and wait for the receipt
-  watch         add, list, test, enable, observe, pause or disconnect a watch: watch add FILE
+  watch         check, add, list, test, enable, observe, pause or disconnect a watch: watch add FILE
 `
 
 func main() {

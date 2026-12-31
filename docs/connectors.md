@@ -142,7 +142,7 @@ This example follows the documented Telegram bot API:
 
 1. In the Sprites dashboard, add a Custom API connector with the name `telegram-bot` and the base URL `https://api.telegram.org`. Telegram takes the token in the URL path, so choose that place and the path `/bot{token}`.
 2. Set the access to the notifier Sprite.
-3. Copy `deploy/notifier.example.json` to `deploy/notifier.json`. Replace its `primary` line, add the channel, and run `nightwatch setup` again:
+3. Copy `deploy/notifier.example.json` to `deploy/notifier.json`. Replace its `primary` line and add the channel:
 
 ```json
 "primary": "phone",
@@ -158,9 +158,39 @@ This example follows the documented Telegram bot API:
 }
 ```
 
-4. Send a test page: `nightwatch test-page` for the primary route, or `nightwatch watch test W-1 -route phone` for one watch. The second one lets you enable the watch on this channel.
+4. Check the file. This needs no network, and an error names the setting:
+
+```sh
+nightwatch notifier -check -config deploy/notifier.json
+```
+
+5. Run `nightwatch setup` again. It puts the new config on the notifier Sprite.
+6. Send a test page: `nightwatch test-page` for the primary route, or `nightwatch watch test W-1 -route phone` for one watch. The second one lets you enable the watch on this channel.
 
 The name `phone` is the route. It holds 1 to 32 lower-case letters, digits and dashes, and `slack` and `resend` are taken. When `primary` names a channel, that channel gets the pages of the built-in alert rules and the notices. Case files go only by email. Without a `resend` section, setup turns the export off and nobody gets case files.
+
+### A token in a header
+
+For a service that takes the token in a header, a Custom API connector sends `Authorization: Bearer <token>` by default. You can choose another prefix, or a header of another name.
+
+This example follows the documented [ntfy](https://docs.ntfy.sh/publish/#publish-as-json) API. Add a Custom API connector with the name `ntfy`, the base URL `https://ntfy.sh` and an ntfy access token in the header. The steps are the same as above, with this channel:
+
+```json
+"primary": "push",
+"channels": {
+  "push": {
+    "type": "http",
+    "connector": "ntfy",
+    "path": "/",
+    "body": {"topic": "my-alerts", "title": "{title}", "message": "{text}\n{link}", "priority": 4},
+    "receipt": "/id"
+  }
+}
+```
+
+ntfy takes a JSON message only at its root URL, so the path is `/` and the topic is in the body. Use a topic that only your account can read. On an open topic, everyone who knows the name can read your pages.
+
+### Settings
 
 **A secret belongs in the connector, never in `path` or `body`.** The notifier config is a plain file, and setup makes it readable for everyone on your computer. For a service whose webhook URL is itself the secret, choose an API that takes a token instead.
 
@@ -183,9 +213,15 @@ The title of a page holds the main sentence of its text, so use `{title}` only w
 | `{text}` | The text of that email. For a page, it leaves out the link. |
 | `{severity}` | `Critical` or `Moderate` |
 | `{case_id}` | The case ID, such as `NW-42` |
-| `{link}` | The private case link, which needs operator sign-in |
+| `{link}` | The private case link. It [opens only on the computer that runs the operator proxy](#where-the-link-opens). |
 
-A test page and a notice belong to no case, so `{severity}`, `{case_id}` and `{link}` are empty there. The notifier drops a line of your text when every placeholder on it is empty. So `Case: {link}` on its own line shows in a page and leaves a test page.
+A test page and a notice belong to no case, so `{severity}`, `{case_id}` and `{link}` are empty there. The notifier drops a line of your text when every placeholder on it is empty. So `Case: {link}` on its own line shows in a page and leaves a test page. A field that holds nothing but `{link}` becomes an empty string on a test page, and some services may refuse that. Put the link on a line of the text instead.
+
+Numbers, lists, `true`, `false` and `null` in the body go out unchanged. The notifier also fills the strings inside lists and nested objects.
+
+### Where the link opens
+
+Setup sets the case link to `http://localhost:18081/cases`. It opens only on a computer that runs `fly proxy 18081:8081 -a nightwatch-detector`, and it needs the [operator sign-in](deploy.md#open-the-case-page). It does not open on a phone. There, the page text tells you what happened, and you open the case later on your computer.
 
 Page text can hold a name from your application. The notifier puts an invisible zero-width space after each `@` and `<` in `{title}` and `{text}`, so `@everyone` in a name notifies nobody. To mention people on purpose, write the mention in the body yourself.
 

@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -224,5 +225,52 @@ func TestApprovedRuleLeadsHeadline(t *testing.T) {
 	}
 	if want := "18 successful requests for GET /a match an approved watch rule.\n"; !strings.HasPrefix(text, want) {
 		t.Errorf("text does not start with %q:\n%s", want, text)
+	}
+}
+
+// Each error names the field as the file writes it and says what to write.
+func TestWatchFileErrors(t *testing.T) {
+	const file = `{
+  "version": 1,
+  "mapping_version": 1,
+  "scope": {"source": "my-api", "service": "my-api", "environment": "production"},
+  "rule": {"match": "exact_operation", "operation": "GET /v1/items/:id", "route_only": true, "count": 5, "within": "10m", "mode": "observe_only"}
+}`
+	if _, _, err := parseWatch([]byte(file)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct{ old, new, want string }{
+		{"GET /v1", "get /v1", "rule.operation must look like GET /v1/items/:id: "},
+		{":id", "42", "no real ID"},
+		{":id", ":id?page=1", "no query"},
+		{`5`, `"5"`, "rule.count must be a whole number without quotes"},
+		{`5`, `5.5`, "rule.count must be a whole number without quotes"},
+		{`"10m"`, `10`, `rule.within must be a time in quotes, such as "15m"`},
+		{`"10m"`, `"90s"`, "rule.within must be a time in whole minutes"},
+		{`, "within": "10m"`, "", "rule.within is missing"},
+		{`true`, `"true"`, "rule.route_only must be true or false without quotes"},
+		{`"observe_only"`, `1`, "rule.mode must be text in quotes"},
+		{`{"source": "my-api", "service": "my-api", "environment": "production"}`, `"my-api"`, "scope must be a JSON object in braces"},
+		{`within`, `window`, `there is no field "window" here; the fields are version, name`},
+		{`  "version": 1,
+`, "", "version is missing; set it to 1"},
+		{`"version": 1,`, `"version": 1`, "line 3 is not valid JSON"},
+		{`my-api"`, "my\napi\"", "line 4 is not valid JSON"},
+		{"\n}", "", "the file ends before"},
+	} {
+		if !strings.Contains(file, tt.old) {
+			t.Fatalf("the file has no %s", tt.old)
+		}
+		_, _, err := parseWatch([]byte(strings.Replace(file, tt.old, tt.new, 1)))
+		if err == nil || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), "Go ") {
+			t.Errorf("%s: error %v, want %q", tt.new, err, tt.want)
+		}
+	}
+	for _, v := range []any{savedWatch{}, savedScope{}, savedWatchRule{}} {
+		for f := range reflect.TypeOf(v).Fields() {
+			if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); !strings.Contains(watchFields, name) {
+				t.Errorf("watchFields lacks %s", name)
+			}
+		}
 	}
 }

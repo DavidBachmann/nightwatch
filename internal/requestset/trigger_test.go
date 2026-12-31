@@ -22,7 +22,7 @@ func TestNewTrigger(t *testing.T) {
 		`{"outcome":"refused"}`:                        "outcome must be success, denied, client_error, server_error or any",
 		`{"count":0}`:                                  "count must be 1 to 1000",
 		`{"count":1001,"within":"10m"}`:                "count must be 1 to 1000",
-		`{"count":5}`:                                  "a count of more than 1 needs within, such as 10m",
+		`{"count":5}`:                                  "within is missing: a count of more than 1 needs it, such as 10m",
 		`{"within":"10m"}`:                             "within needs a count of more than 1",
 		`{"count":5,"within":"61m"}`:                   "from 1m to 60m",
 		`{"count":5,"within":"90s"}`:                   "whole minutes",

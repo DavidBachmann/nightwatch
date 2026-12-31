@@ -40,9 +40,9 @@ Suppose your thumbnail worker reads the guest list. Once is enough. [Save a watc
 
 Start in observe-only mode. Nightwatch opens a case quietly. If it's worth waking up for, test the alert and enable paging. You'll get one page per case. Setup uses email by default. You can [switch to Slack](docs/connectors.md#slack-bot-optional) or [your own channel](docs/connectors.md#your-own-channel) and keep case files in email.
 
-A watch can also [count refusals or errors](docs/deploy.md#watch-for-refusals-errors-or-a-number-of-requests), such as five denied exports in ten minutes.
+[Write your own scenario](docs/scenarios.md) in one JSON file, and check it offline. A watch can [count refusals or errors](docs/scenarios.md#refusals-within-a-time), such as five denied exports in ten minutes.
 
-You can also [give the watch a question](docs/deploy.md#ask-a-question-about-a-match), such as "Why did the thumbnail worker read guest data?". A match then wakes the investigator, which looks for an answer in your request logs. The page doesn't wait for it.
+You can also [give the watch a question](docs/scenarios.md#the-investigation), such as "Why did the thumbnail worker read guest data?". A match then wakes the investigator, which looks for an answer in your request logs. The page doesn't wait for it.
 
 ## What can Nightwatch see?
 
@@ -67,7 +67,14 @@ Ending one session leaves the password working, so whoever signed in can sign in
 
 ## Try it on your own logs first
 
-Before you deploy anything, run the offline investigator on a log export from your app. It needs no account, model or network, and nothing leaves your computer.
+Before you deploy anything, run the offline investigator. It needs no account, model or network, and nothing leaves your computer. Start with the small sample log in this repository:
+
+```sh
+go run ./cmd/nightwatch investigate fixtures/guest-api.jsonl \
+  -date 2026-12-28 -from 03:30 -to 04:00 -trust credential_ref -ids yes -yes
+```
+
+In a terminal, press Enter at its two questions. It finds one read of `GET /v1/guests` by `thumbnail-worker`, a key that did not call that route in the same half hour of the seven days before. Then use a log export from your app:
 
 ```sh
 go run ./cmd/nightwatch investigate ./api.jsonl
