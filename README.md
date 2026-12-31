@@ -145,7 +145,7 @@ Through **channels**. A channel is a message template plus a Sprites connector, 
 | --- | --- |
 | Email, through Resend | Ready, and tested live |
 | Telegram | Ready with one command, and tested live: `nightwatch channel add telegram` |
-| Slack | Ready, but not yet tried in a real workspace |
+| Slack | Ready, and tested live. It can also show a [copy of each alert](docs/connectors.md#a-copy-for-your-team) that you get by email. |
 | Discord, SMS, WhatsApp and others | Fly has connectors for these. Describe the message yourself, as below. We haven't tested them yet. |
 
 This channel sends push messages through [ntfy](https://ntfy.sh):
