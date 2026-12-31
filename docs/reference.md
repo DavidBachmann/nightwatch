@@ -366,7 +366,7 @@ Code gives a surge report one level. When two rules apply, the lower level wins.
 | --- | --- |
 | Low | The report cannot settle the case, or the scheduler has not reported the whole window, or the evidence holds fewer requests than the signal counted |
 | Medium | None of the above, but a supporting check is missing or partial, or the evidence holds more requests than the signal counted. Also when approved jobs explain only a part of the extra traffic. |
-| High | The scheduler has reported the whole window, the counts match and every supporting check answered in full |
+| High | The scheduler has reported the whole window, the counts match and every supporting check answered in full. Today, only the demo has the sources for this level. |
 
 Without a scheduler, the level is always low.
 

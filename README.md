@@ -100,7 +100,7 @@ A new watch only observes until you send a test page and enable it.
 No. Nightwatch learns what's usual for your app and opens a case when:
 
 - a new caller appears on a familiar route
-- an operation is used for the first time
+- an operation is used for the first time, on a route that you approved
 - a key or a route is ten times busier than usual, with at least 500 requests in ten minutes (you can lower that)
 - failed sign-ins surge, once you name your sign-in route
 - a key starts reading far more distinct records at the same pace, if your logs list record IDs

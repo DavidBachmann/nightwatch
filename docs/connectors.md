@@ -80,7 +80,13 @@ Set a credit limit on the key. It is the only hard spending cap.
 
 ## Anthropic (alternative)
 
-Add the Anthropic connector with a key from the Anthropic Console, set its access to the investigator Sprite, and set `model.provider` and `model.connector` to `anthropic`.
+Add the Anthropic connector with a key from the Anthropic Console, set its access to the investigator Sprite, and change these settings in the `model` section of `deploy/investigator.json`:
+
+- `provider` and `connector`: `anthropic`
+- `path_prefix`: `""`
+- `expert_model`, `guard_model` and the names under `prices`: Anthropic's own model IDs, without `anthropic/` in front
+
+We have not tested this connector live. OpenRouter also offers Claude models.
 
 ## Fly private network
 

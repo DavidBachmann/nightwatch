@@ -31,7 +31,7 @@
 // case file carries the approval in force when the detector queued it, and
 // goes out only while that approval is current and unrefused. Otherwise it
 // waits, private, until an operator releases it under a new approval of
-// its kind. At start and every 10 minutes the detector asks the notifier about
+// its kind. At start and every 6 hours the detector asks the notifier about
 // each approval, so a change shows before any match. Each new paging hold
 // sends one notice with no case data through the primary route. History
 // and routes that the owner did not approve never match a watch.
