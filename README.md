@@ -37,8 +37,8 @@ A small detector checks every request against your rules. It's plain code, so a 
 
 Because an agent that reads evidence of attacks may become a target itself. If someone took it over, they'd find very little:
 
-- **No keys.** [Connectors](docs/connectors.md) add the credentials outside the Sprite. On a Machine, it would normally hold its own model key.
-- **No internet.** Fly enforces the network rules on the host, so nothing inside the Sprite can switch them off.
+- **No keys.** [Connectors](docs/connectors.md) add the credentials outside the Sprite: OpenRouter for the model, and Resend, Telegram or Slack for alerts. On a Machine, the agent would normally hold its own model key.
+- **No internet.** Fly enforces the network rules on the host, so nothing inside the Sprite can switch them off. One more connector, to Fly's private network, leads to the evidence and nothing else.
 - **No voice.** Alerts go out from a second Sprite, so the agent can't email or message anyone.
 - **No way back.** The Sprite can't open a connection to the detector, and the detector's token can wake a Sprite but not run a command on it.
 
@@ -105,7 +105,7 @@ No. Nightwatch learns what's usual for your app and opens a case when:
 - failed sign-ins surge, once you name your sign-in route
 - a key starts reading far more distinct records at the same pace, if your logs list record IDs
 
-"Usual" comes from the same time of day on up to seven earlier days. It's recomputed for every window, so it follows your app as it grows. A new feed first needs three days of history, which you can import from a log export.
+"Usual" comes from the same time of day on up to seven earlier days. It's recomputed for every window, so it follows your app as it grows. Surges of requests count from the first day. The other checks first need three days of history, which you can import from a log export.
 
 These checks page you from logs alone. For the agent to investigate them as well, your app must [send a little more](docs/design.md#limits-that-you-should-know). A watch with a question needs only logs.
 
