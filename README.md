@@ -165,6 +165,18 @@ There's no key in that file, because the connector `ntfy` holds it. Each watch c
 
 [Connect a channel](docs/connectors.md#your-own-channel)
 
+### Can I ask it a question?
+
+Yes, in the Slack thread of the alert. This is from a live test:
+
+> **@Sprites Bot is it still going on?**
+>
+> Yes. The extra requests continued after the alert: 28 came between 18:42:00 and 18:44:23, with the last at 18:44:18, near the end of the logs at 18:44:23.
+
+The agent looks at fresh logs for each question, and code checks the numbers in its answer. If the logs can't tell, it says so. An answer never changes the case. It works for surges by one key, and it's off until you turn it on.
+
+[Ask in Slack](docs/connectors.md#questions-in-the-slack-thread)
+
 ### Can I read a case away from my computer?
 
 The case page is private and opens only on the computer that runs your proxy. The alert tells you the findings anywhere. If you want the whole case too, turn on the optional archive:
