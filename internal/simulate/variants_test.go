@@ -208,8 +208,9 @@ func TestVariantTableMatchesTheCode(t *testing.T) {
 
 // checkHeldCalls checks the timing of the scripted comparison runs. In C1
 // the evidence service holds the repeated history call until the timed
-// handover arrives; in C2 it holds it for the whole history wait. In V6 it
-// holds the call until the late handover arrives.
+// handover arrives; in C2 it holds it for the whole history wait. In V6 the
+// late handover follows the first answer, so it can also arrive before the
+// repeated call, which then has nothing to wait for.
 func checkHeldCalls(t *testing.T, got map[string]RunResult) {
 	t.Helper()
 	for _, v := range []string{"V6", "C1", "C2"} {
@@ -219,13 +220,19 @@ func checkHeldCalls(t *testing.T, got map[string]RunResult) {
 			continue
 		}
 		first, again := r.Timing[2], r.Timing[3]
-		if first.Waited || !again.Waited || r.HeldSeconds <= 0 {
+		if first.Waited || v != "V6" && (!again.Waited || r.HeldSeconds <= 0) {
 			t.Errorf("%s history calls = %+v then %+v, want only the second held", v, first, again)
 		}
 		switch held := time.Duration(again.WaitedMS) * time.Millisecond; v {
+		case "V6":
+			if again.Coverage != "complete" {
+				t.Errorf("V6 repeated call = %+v, want the late handover in its answer", again)
+			}
 		case "C1":
+			// The answer time adds a wait that is cut to whole milliseconds.
+			const cut = 0.01
 			if again.Coverage != "complete" || r.ChangeSeconds == 0 || held >= testHistoryWait ||
-				again.AnsweredSeconds < testReleaseDelay.Seconds() {
+				again.AnsweredSeconds < testReleaseDelay.Seconds()-cut {
 				t.Errorf("C1 held call = %+v, change at %.1f s; want it held until the handover at %s", again, r.ChangeSeconds, testReleaseDelay)
 			}
 		case "C2":
