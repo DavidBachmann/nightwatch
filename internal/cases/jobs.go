@@ -401,7 +401,7 @@ func (s *Store) RecordJobResult(ctx context.Context, c JobClaim, o JobOutcome, n
 			return err
 		}
 		symptom := o.Symptom
-		st, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal.Signal, PageDecision{}, symptom, now)
+		st, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal, PageDecision{}, symptom, now)
 		if err != nil {
 			return err
 		}
@@ -421,7 +421,7 @@ func (s *Store) RecordJobResult(ctx context.Context, c JobClaim, o JobOutcome, n
 // decides nothing about the page. The job stays pending at the claim's
 // fence, marked so that every later claim runs only the detector's fixed rule,
 // which decides the page. A page that still waits carries Symptom from now
-// on, after the fixed sentence of the signal, so the page says what
+// on, after what the signal saw, so the page says what
 // the detector found when it goes out. When the deadline released the page
 // already, Symptom goes out as the next page.
 func (s *Store) RecordInvestigation(ctx context.Context, c JobClaim, o JobOutcome, now time.Time) error {
@@ -434,7 +434,7 @@ func (s *Store) RecordInvestigation(ctx context.Context, c JobClaim, o JobOutcom
 			return err
 		}
 		symptom := o.Symptom
-		held, err := s.setHeldText(ctx, tx, c.IncidentID, c.Signal.Signal, symptom, now)
+		held, err := s.setHeldText(ctx, tx, c.IncidentID, c.Signal, symptom, now)
 		if err != nil {
 			return err
 		}
@@ -524,7 +524,7 @@ func (s *Store) ScheduleJobRetry(ctx context.Context, c JobClaim, reason string,
 			fmt.Sprintf("attempt %d failed, retry at %s: %s", c.Attempt, formatTime(nextTry), reason)); err != nil {
 			return err
 		}
-		_, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal.Signal, PageDecision{Reason: s.failureReason()}, "", now)
+		_, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal, PageDecision{Reason: s.failureReason()}, "", now)
 		return err
 	})
 	if err != nil {
@@ -554,7 +554,7 @@ func (s *Store) endJob(ctx context.Context, c JobClaim, result, reason, symptom 
 		if err := appendAudit(ctx, tx, now, AuditJobResult, c.CaseID(), result); err != nil {
 			return err
 		}
-		st, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal.Signal,
+		st, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal,
 			PageDecision{Reason: s.failureReason()}, symptom, now)
 		if err != nil {
 			return err

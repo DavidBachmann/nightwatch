@@ -84,7 +84,7 @@ func (h *harness) reportCase(rep report.Report, v cases.Verification, model stri
 	if err := h.store.RecordJobResult(ctx, c, cases.JobOutcome{Status: "reported", Report: rawJSON(rep), Trace: json.RawMessage(`[]`),
 		Usage: json.RawMessage(`{}`), DisplayedReport: rawJSON(rep), Verification: v, State: cases.StateNeedsHuman,
 		Assessment: string(rep.Assessment), Confidence: "medium", ResponseModel: model,
-		Symptom: "Investigation finished: suspected misuse of an integration credential. Human review needed."}, h.clock.Now()); err != nil {
+		Symptom: "Investigation finished: this key may be misused. Open the case and decide what to do."}, h.clock.Now()); err != nil {
 		h.t.Fatal(err)
 	}
 }

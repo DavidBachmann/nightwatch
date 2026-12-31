@@ -184,7 +184,7 @@ func TestIncidentDetail(t *testing.T) {
 	if v.PageHold == nil || v.PageHold.Reason != cases.TriageDeadline {
 		t.Errorf("page hold = %+v, want the first page released at the deadline", v.PageHold)
 	}
-	if d := v.Deliveries[0]; !strings.Contains(d.Symptom, "Investigation finished: suspected misuse") {
+	if d := v.Deliveries[0]; !strings.Contains(d.Symptom, "Investigation finished: this key may be misused") {
 		t.Errorf("first page = %+v, want it to carry the checked finding", d)
 	}
 	if r := v.Jobs[0].Result; r == nil || len(r.Trace) != len(demoTrace()) || r.Usage == nil || r.Usage.ToolCalls != 6 {

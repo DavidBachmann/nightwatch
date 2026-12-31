@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
@@ -632,38 +633,57 @@ func (w *Detector) recordRuleCheck(ctx context.Context, c cases.JobClaim) {
 // The confidence level comes from the detector's check, never from the model.
 func reportSymptom(a report.Assessment, level report.Level, state cases.State, v cases.Verification) string {
 	if v == cases.Unverified {
-		return "Investigation finished, but the detector could not check the report. Human review needed."
+		return "Investigation finished, but the detector could not check the report. " + reviewStep(cases.StateNeedsHuman)
 	}
-	text := "Investigation finished: " + assessmentPhrase(a) + confidenceClause(string(level)) + "."
+	confidence := ""
+	if clause := confidenceClause(string(level)); clause != "" {
+		confidence = " (" + strings.TrimPrefix(clause, ", ") + ")"
+	}
+	return "Investigation finished" + findingText(assessmentPhrase(a)+confidence+".", v) + " " + reviewStep(state)
+}
+
+// rejectedReport comes before the detector's own finding when the report
+// failed its check.
+const rejectedReport = "the AI's report failed the detector's check. From the evidence alone: "
+
+// findingText continues "Investigation finished" with the finding. After a
+// rejected report, the finding is the detector's own.
+func findingText(finding string, v cases.Verification) string {
 	if v == cases.Rejected {
-		text += " The detector did not accept the investigator's report."
+		return ", but " + rejectedReport + finding
 	}
+	return ": " + finding
+}
+
+// reviewStep tells the reader what to do with a case in this state.
+func reviewStep(state cases.State) string {
 	if state == cases.StateNeedsHuman {
-		return text + " Human review needed."
+		return "Open the case and decide what to do."
 	}
-	return text + " Review the case when you can."
+	return "Review the case when you can."
 }
 
 func assessmentPhrase(a report.Assessment) string {
 	switch a {
 	case report.AssessmentSuspectedMisuse:
-		return "suspected misuse of an integration credential"
+		return "this key may be misused"
 	case report.AssessmentAttributed:
-		return "an approved job accounts for the activity"
+		return "an approved job explains the requests"
 	case report.AssessmentInsufficientEvidence:
-		return "the evidence cannot settle the case"
+		return "it is unclear whether this use is normal"
 	case report.AssessmentNoIssueObserved:
-		return "no issue observed"
+		return "no problem was found"
 	case report.AssessmentLinkedAccess:
-		return "the read is linked to a job, but the access is still unexpected and its cause is unknown"
+		return "the read is linked to a job, but the access is unexpected and its cause is unknown"
 	case report.AssessmentUnlinkedAccess:
-		return "no verified link ties the read to a job, so the credential's other uses need a review"
+		return "no verified link ties the read to a job. Check what else this key did"
 	case report.AssessmentPossibleTakeover:
-		return "a session that started during the sign-in surge used an operation that its account never used before, and the app returned records to it"
+		return "someone may have taken over an account. A session that started during the surge used an operation " +
+			"new to its account, and got records"
 	case report.AssessmentNoUnusualSessions:
-		return "no followed session used an operation that is new for its account"
+		return "no checked session used an operation that is new to its account"
 	case report.AssessmentSessionsUnknown:
-		return "what the sessions that started during the sign-in surge did is unknown"
+		return "it is unknown what the sessions that started during the surge did"
 	case report.AssessmentNeedsAttention:
 		return "the match needs a person's attention"
 	case report.AssessmentMatchesHistory:
@@ -679,22 +699,22 @@ func assessmentPhrase(a report.Assessment) string {
 func triageSymptom(d report.Decision, state cases.State, v cases.Verification) string {
 	switch {
 	case v == cases.Unverified:
-		return "Triage finished, but the detector could not check the result. Human review needed."
+		return "Triage finished, but the detector could not check the result. Open the case and decide what to do."
 	case v == cases.Rejected:
-		return "Triage finished, but the detector did not accept the result. Human review needed."
+		return "Triage finished, but the detector did not accept the result. Open the case and decide what to do."
 	case d == report.DecisionObserve && state == cases.StateReported:
 		return ""
 	case d == report.DecisionEscalate:
-		return "Triage finished: the activity needs a closer look. Human review needed."
+		return "Triage finished: the activity needs a closer look. Open the case and decide what to do."
 	case d == report.DecisionObserve:
-		return "Triage finished: the activity matches approved work. Human review needed."
+		return "Triage finished: the activity matches approved work. Open the case and decide what to do."
 	}
-	return "Triage finished: the evidence cannot settle the case. Human review needed."
+	return "Triage finished: the evidence cannot settle the case. Open the case and decide what to do."
 }
 
 func failureSymptom(step cases.Step) string {
 	if step == cases.StepTriage {
-		return "Triage could not finish. Human review needed."
+		return "Triage could not finish. Open the case and decide what to do."
 	}
-	return "The investigation could not finish. Human review needed."
+	return "The investigation could not finish. Open the case and decide what to do."
 }

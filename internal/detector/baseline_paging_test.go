@@ -388,7 +388,7 @@ func TestBaselinePagesOnlyTheUnexplainedSpike(t *testing.T) {
 			requireExplained(t, backfill)
 			p.requirePaged(crawl, cases.TriageDeadline)
 			if pages := p.sentPages(); len(pages) != 1 || !strings.Contains(pages[crawl.Incident.CaseID()][0].Symptom,
-				"A paired feed exceeded the volume of its own history. Investigation finished: suspected misuse") {
+				"GET "+recordsRoute+" on nw-demo: 919 successful requests with one key in 5 minutes. Usually 60. Investigation finished: this key may be misused") {
 				t.Errorf("pages = %+v, want only the crawl's page with the finding", pages)
 			}
 
@@ -627,8 +627,8 @@ func TestBaselineGuestReadPages(t *testing.T) {
 		t.Fatalf("case = %+v, jobs %+v; want a new-operation case that needs a person", rec.Incident, rec.Jobs)
 	}
 	if pages := p.sentPages()[rec.Incident.CaseID()]; len(pages) != 1 ||
-		pages[0].Symptom != "A paired feed served an operation that its history does not show. No single credential made these "+
-			"requests, so no investigation runs. Human review needed." {
+		pages[0].Symptom != "The app served an operation that its history does not show. No single credential made these "+
+			"requests, so no investigation runs. Open the case and decide what to do." {
 		t.Errorf("pages = %+v, want one page at once", pages)
 	}
 }

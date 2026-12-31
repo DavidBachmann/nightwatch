@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
 )
@@ -97,16 +98,67 @@ func response(sev detect.Severity) (state State, step Step, page bool) {
 	return StateTriaging, StepTriage, false
 }
 
-// symptom is the fixed message text for a signal. It carries no event data.
-// A critical signal starts an investigation, and any other signal a triage.
-func symptom(s detect.Signal) string {
-	if s.Severity() == detect.Critical {
-		return signalText(s) + " Investigation is running."
+// investigationRuns ends the first page of a case that gets an
+// investigation.
+const investigationRuns = "An investigation runs."
+
+// openingText is the first page of a built-in rule case, from the counts
+// that its job freezes. In rules-only mode no investigation runs.
+func (s *Store) openingText(sig JobSignal) string {
+	if s.opts.RulesOnly {
+		return caseText(sig, "")
 	}
-	return signalText(s) + " Triage is running."
+	return caseText(sig, investigationRuns)
 }
 
-// signalText is the fixed sentence that says what a signal saw.
+// caseText says what a signal saw, followed by next. When the text would
+// pass the notifier's limit, it drops the operation, then the app, then the
+// signal. It never names a credential or an integration.
+func caseText(sig JobSignal, next string) string {
+	for _, lead := range signalLeads(sig) {
+		text := strings.TrimSpace(lead + " " + next)
+		if utf8.RuneCountInString(text) <= maxSymptomRunes {
+			return text
+		}
+	}
+	return next
+}
+
+// signalLeads returns the texts that say what a signal saw, longest first.
+// A surge gives its count, and the usual count when the case knows it.
+func signalLeads(sig JobSignal) []string {
+	if sig.Reads == 0 || sig.Signal != detect.ReadSurge && sig.Signal != detect.BaselineVolumeSurge {
+		return []string{signalText(sig.Signal)}
+	}
+	noun := "request"
+	if sig.Signal == detect.ReadSurge {
+		noun = "read"
+	}
+	if sig.Reads != 1 {
+		noun += "s"
+	}
+	key := ""
+	if sig.Key.CredentialRef != "" {
+		key = " with one key"
+	}
+	counts := fmt.Sprintf("%s successful %s%s in %s.", Thousands(int64(sig.Reads)), noun, key,
+		spanWords(sig.WindowEnd().Sub(sig.WindowStart)))
+	if sig.ExpectedRequests > 0 {
+		counts += fmt.Sprintf(" Usually %s.", Thousands(int64(sig.ExpectedRequests)))
+	}
+	var leads []string
+	app := sig.Key.Service
+	if sig.Operation != "" && app != "" {
+		leads = append(leads, sig.Operation+" on "+app+": "+counts)
+	}
+	if app != "" {
+		leads = append(leads, app+": "+counts)
+	}
+	return append(leads, counts)
+}
+
+// signalText is the fixed sentence that says what a signal saw, for a
+// signal without counts.
 func signalText(s detect.Signal) string {
 	switch s {
 	case detect.ReadSurge:
@@ -114,7 +166,7 @@ func signalText(s detect.Signal) string {
 	case detect.BaselineVolumeSurge:
 		return "A paired feed exceeded the volume of its own history."
 	case detect.BaselineNewOperation:
-		return "A paired feed served an operation that its history does not show."
+		return "The app served an operation that its history does not show."
 	case detect.BaselineNewCaller, detect.BaselineCallerChange:
 		return "A paired feed served a caller that its history does not show on this operation."
 	case detect.BaselineSignInFailures:
@@ -207,8 +259,9 @@ func (s *Store) recordFiring(ctx context.Context, tx *sql.Tx, windowID int64, w 
 			kind:        KindPage,
 			destination: s.opts.Destination,
 			severity:    inc.Severity,
-			symptom:     symptom(signal),
-			observedAt:  w.End(),
+			symptom: s.openingText(JobSignal{Signal: signal, Key: w.Key, WindowStart: w.MinuteStart, Reads: w.Reads,
+				ExpectedRequests: v.ExpectedRequests}),
+			observedAt: w.End(),
 		}, now); err != nil {
 			return Incident{}, false, err
 		}

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/DavidBachmann/nightwatch/internal/detect"
 )
 
 // settled says what settleHeldPage did: held reports that the incident had
@@ -23,10 +21,10 @@ type settled struct{ held, dropped bool }
 // window that the detector counted in SQL is never dropped: its page is
 // released with TriageCounted instead. A release lets the page
 // go out at once. When symptom is not empty, the released page carries it
-// after the fixed sentence of the signal, so one email says what happened
+// after what the signal saw, so one email says what happened
 // and what the detector found. A held page has never had an attempt, so the new
 // text reaches the notifier under the page's own key for the first time.
-func (s *Store) settleHeldPage(ctx context.Context, tx *sql.Tx, incidentID int64, signal detect.Signal, d PageDecision,
+func (s *Store) settleHeldPage(ctx context.Context, tx *sql.Tx, incidentID int64, sig JobSignal, d PageDecision,
 	symptom string, now time.Time) (settled, error) {
 	if _, err := s.releaseDueHolds(ctx, tx, now); err != nil {
 		return settled{}, err
@@ -72,7 +70,7 @@ func (s *Store) settleHeldPage(ctx context.Context, tx *sql.Tx, incidentID int64
 	for _, p := range held {
 		text := p.Symptom
 		if symptom != "" {
-			text = signalText(signal) + " " + symptom
+			text = caseText(sig, symptom)
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE deliveries SET symptom = CASE WHEN attempts = 0 THEN ? ELSE symptom END,
 			triage_hold = 'released', triage_reason = ?, triage_decided_at = ?, updated_at = ?
@@ -87,10 +85,10 @@ func (s *Store) settleHeldPage(ctx context.Context, tx *sql.Tx, incidentID int64
 }
 
 // setHeldText gives the incident's page that waits under the triage hold
-// its new text: symptom after the fixed sentence of the signal. It first
+// its new text: symptom after what the signal saw. It first
 // releases every page whose deadline passed, with the text it had. It
 // reports whether a page still waits. An empty symptom changes no text.
-func (s *Store) setHeldText(ctx context.Context, tx *sql.Tx, incidentID int64, signal detect.Signal, symptom string,
+func (s *Store) setHeldText(ctx context.Context, tx *sql.Tx, incidentID int64, sig JobSignal, symptom string,
 	now time.Time) (bool, error) {
 	if _, err := s.releaseDueHolds(ctx, tx, now); err != nil {
 		return false, err
@@ -107,7 +105,7 @@ func (s *Store) setHeldText(ctx context.Context, tx *sql.Tx, incidentID int64, s
 	// notifier under the page's own key for the first time.
 	if _, err := tx.ExecContext(ctx, `UPDATE deliveries SET symptom = ?, updated_at = ?
 		WHERE incident_id = ? AND status = 'pending' AND triage_hold = 'held' AND attempts = 0`,
-		signalText(signal)+" "+symptom, formatTime(now), incidentID); err != nil {
+		caseText(sig, symptom), formatTime(now), incidentID); err != nil {
 		return false, fmt.Errorf("set the text of the held page of %s: %w", CaseID(incidentID), err)
 	}
 	return true, nil

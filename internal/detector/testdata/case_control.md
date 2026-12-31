@@ -79,4 +79,4 @@ The rule that opened this case watches for these techniques. The mapping describ
 
 ## Pages and exports
 
-- Update 1, page to primary: dropped. An integration exceeded its normal read volume. Investigation finished: an approved job accounts for the activity, confidence high. Review the case when you can.
+- Update 1, page to primary: dropped. analytics: 859 successful reads with one key in one minute. Usually 12. Investigation finished: an approved job explains the requests (confidence high). Review the case when you can.

@@ -56,7 +56,7 @@ func outcome() JobOutcome {
 		Usage: json.RawMessage(`{}`), DisplayedReport: json.RawMessage(`{"assessment":"suspected_misuse"}`),
 		Verification: Verified, State: StateReported, Assessment: "suspected_misuse",
 		Confidence: "medium", ConfidenceReasons: []string{"The identity history is unknown."}, ResponseModel: "anthropic/claude-opus-5.5",
-		Symptom: "Investigation finished: suspected misuse of an integration credential, confidence medium. Human review needed.",
+		Symptom: "Investigation finished: this key may be misused (confidence medium). Open the case and decide what to do.",
 	}
 }
 
@@ -172,7 +172,7 @@ func TestJobOutcomes(t *testing.T) {
 		t.Error("the job was claimed before its retry was due")
 	}
 	c = claim(t, s, at.Add(10*time.Second))
-	if err := s.FailJob(ctx, c, "status 502", "The investigation could not finish. Human review needed.", at.Add(11*time.Second)); err != nil {
+	if err := s.FailJob(ctx, c, "status 502", "The investigation could not finish. Open the case and decide what to do.", at.Add(11*time.Second)); err != nil {
 		t.Fatal(err)
 	}
 

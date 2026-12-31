@@ -85,4 +85,4 @@ The rule that opened this case watches for these techniques. The mapping describ
 
 ## Pages and exports
 
-- Update 1, page to primary: accepted. An integration exceeded its normal read volume. Investigation finished: suspected misuse of an integration credential, confidence high. Human review needed.
+- Update 1, page to primary: accepted. analytics: 859 successful reads with one key in one minute. Usually 12. Investigation finished: this key may be misused (confidence high). Open the case and decide what to do.

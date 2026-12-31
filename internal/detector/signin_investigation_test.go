@@ -238,7 +238,7 @@ func TestSignInInvestigationEndToEnd(t *testing.T) {
 
 	_, msgs := h.notifier.calls()
 	if len(msgs) != 2 || msgs[0].UpdateNo != 1 || msgs[1].UpdateNo != 2 ||
-		!strings.Contains(msgs[1].Symptom, "Investigation finished: a session that started during the sign-in surge used an operation") {
+		!strings.Contains(msgs[1].Symptom, "Investigation finished: someone may have taken over an account. A session that started during the surge used an operation") {
 		t.Errorf("pages = %+v, want the page of detection and the report as update 2", msgs)
 	}
 	for _, text := range append(actionResults(rec), h.logs.String()) {

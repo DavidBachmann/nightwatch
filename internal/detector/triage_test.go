@@ -20,7 +20,10 @@ import (
 // until triageDeadline.
 var triageDeadline = complete.Add(2 * time.Minute)
 
-const openSymptom = "An integration exceeded its normal read volume. Investigation is running."
+const (
+	surgeText   = "analytics: 859 successful reads with one key in one minute. Usually 12."
+	openSymptom = surgeText + " An investigation runs."
+)
 
 // heldHarness holds the first page of a critical case for two minutes and
 // opens the demo spike as NW-42. The evidence is that of the attack, or of
@@ -95,8 +98,7 @@ func (h *harness) requirePage(want string) {
 	}
 }
 
-const attackFinding = "An integration exceeded its normal read volume. Investigation finished: suspected misuse of an " +
-	"integration credential, confidence high. Human review needed."
+const attackFinding = surgeText + " Investigation finished: this key may be misused (confidence high). Open the case and decide what to do."
 
 // The investigator works while the page waits. Its checked finding goes on
 // the held page, but the page goes out only at the deadline, by the fixed
@@ -323,8 +325,8 @@ func TestInvestigatorOutagePagesAtTheDeadline(t *testing.T) {
 	h.requireNoPageSent("after the failed wake")
 	h.nextGridCheck()
 	rec := h.record(42)
-	counts := "An integration exceeded its normal read volume. The investigation could not finish. The detector's receipt check: " +
-		"signed job receipts account for 12 of 859 case requests. Human review needed."
+	counts := surgeText + " The investigation could not finish. The detector's receipt check: " +
+		"signed job receipts account for 12 of 859 case requests. Open the case and decide what to do."
 	if d := rec.Deliveries[0]; d.TriageHold != cases.TriageHeld || d.Symptom != counts {
 		t.Fatalf("first page = %+v, want it held with the detector's counts", d)
 	}
@@ -388,7 +390,7 @@ func TestRejectedAndFallbackReportsDoNotDecide(t *testing.T) {
 				case receipted && (d.TriageHold != cases.TriageDropped || len(msgs) != 0):
 					t.Errorf("first page = %+v, pages %d; want the rule's drop", d, len(msgs))
 				case !receipted && (d.TriageReason != cases.TriageDeadline || len(msgs) != 1 ||
-					!strings.HasPrefix(msgs[0].Symptom, "An integration exceeded its normal read volume. Investigation finished")):
+					!strings.HasPrefix(msgs[0].Symptom, surgeText+" Investigation finished")):
 					t.Errorf("first page = %+v, pages %+v; want a page at the deadline with the checked finding", d, msgs)
 				}
 			})
@@ -735,7 +737,7 @@ func TestRulesOnlyReleasesAtDeadline(t *testing.T) {
 	}
 	h.dispatch()
 	h.w.deliverDue(ctx)
-	if _, msgs := h.notifier.calls(); len(msgs) != 1 || msgs[0].Symptom != openSymptom {
+	if _, msgs := h.notifier.calls(); len(msgs) != 1 || msgs[0].Symptom != surgeText {
 		t.Fatalf("pages = %+v, want the first page at the deadline", msgs)
 	}
 	rec := h.record(42)

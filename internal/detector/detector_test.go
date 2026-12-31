@@ -505,7 +505,7 @@ func TestDemoSurge(t *testing.T) {
 		CaseID:     "NW-42",
 		UpdateNo:   1,
 		Severity:   "critical",
-		Symptom:    "An integration exceeded its normal read volume. Investigation is running.",
+		Symptom:    "analytics: 847 successful reads with one key in one minute. Usually 12. An investigation runs.",
 		ObservedAt: minute.Add(time.Minute),
 		CaseLink:   "https://nightwatch.example/cases/NW-42",
 	}

@@ -265,7 +265,7 @@ func pageBody(t *testing.T, change func(m map[string]any)) []byte {
 		"case_id":     "NW-42",
 		"update_no":   1,
 		"severity":    "critical",
-		"symptom":     "An integration exceeded its normal read volume. Investigation is running.",
+		"symptom":     "analytics: 859 successful reads with one key in one minute. Usually 12. An investigation runs.",
 		"observed_at": "2026-12-27T03:42:00Z",
 		"case_link":   "https://nightwatch.example/cases/NW-42",
 	}

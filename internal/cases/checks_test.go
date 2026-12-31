@@ -145,11 +145,11 @@ func TestFailedAttemptHandsThePageToTheRule(t *testing.T) {
 	if err := s.HandJobToRule(ctx, c, "status 503", true, at); err != nil {
 		t.Fatal(err)
 	}
-	counts := "The investigation could not finish. Human review needed."
+	counts := "The investigation could not finish. Open the case and decide what to do."
 	if err := s.RecheckRuleJob(ctx, c, RuleWait{Check: accountedCheck(at), Symptom: counts, DueAt: at.Add(10 * time.Second)}, at); err != nil {
 		t.Fatal(err)
 	}
-	if p := firstPage(t, s); p.TriageHold != TriageHeld || p.Symptom != "An integration exceeded its normal read volume. "+counts {
+	if p := firstPage(t, s); p.TriageHold != TriageHeld || p.Symptom != surgeText+" "+counts {
 		t.Fatalf("first page = %+v, want it held with the new text", p)
 	}
 	requireNoClaim(t, s, at.Add(10*time.Second), "while the rule decides")
@@ -162,7 +162,7 @@ func TestFailedAttemptHandsThePageToTheRule(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, ok, err := s.ClaimDelivery(ctx, triageEnd, time.Minute)
-	if err != nil || !ok || d.TriageReason != TriageDeadline || d.Symptom != "An integration exceeded its normal read volume. "+counts {
+	if err != nil || !ok || d.TriageReason != TriageDeadline || d.Symptom != surgeText+" "+counts {
 		t.Fatalf("claim = %+v, %v, %v; want the page with the detector's counts at the deadline", d, ok, err)
 	}
 	next := claim(t, s, triageEnd)

@@ -908,7 +908,7 @@ func (s *Store) recordBaselineBreak(ctx context.Context, tx *sql.Tx, w BaselineW
 
 // noCredentialSymptom follows the signal's sentence on the first page of a
 // baseline case whose break names no credential.
-const noCredentialSymptom = "No single credential made these requests, so no investigation runs. Human review needed."
+const noCredentialSymptom = "No single credential made these requests, so no investigation runs. Open the case and decide what to do."
 
 // startBaselineCase queues the work of a new baseline case, as recordFiring
 // does for a built-in rule. A critical case gets an investigation and its
@@ -923,7 +923,9 @@ const noCredentialSymptom = "No single credential made these requests, so no inv
 // It reports whether it queued a page.
 func (s *Store) startBaselineCase(ctx context.Context, tx *sql.Tx, inc Incident, w BaselineWindow, b BaselineBreak,
 	now time.Time) (bool, error) {
-	page := queuedDelivery{kind: KindPage, destination: s.opts.Destination, severity: inc.Severity, symptom: symptom(b.Signal),
+	sig := JobSignal{Signal: b.Signal, Key: inc.Fingerprint.Key, WindowStart: w.Start, Window: w.End.Sub(w.Start),
+		Operation: b.Operation, Reads: b.Observed, ExpectedRequests: b.Expected}
+	page := queuedDelivery{kind: KindPage, destination: s.opts.Destination, severity: inc.Severity, symptom: s.openingText(sig),
 		observedAt: w.End}
 	signIn := b.Signal == detect.BaselineSignInFailures
 	if inc.Fingerprint.Key.CredentialRef == "" && !signIn {
@@ -931,7 +933,7 @@ func (s *Store) startBaselineCase(ctx context.Context, tx *sql.Tx, inc Incident,
 			"needs_human: the break names no credential, so no investigation runs"); err != nil {
 			return false, err
 		}
-		page.symptom = signalText(b.Signal) + " " + noCredentialSymptom
+		page.symptom = caseText(sig, noCredentialSymptom)
 		return true, s.queueDelivery(ctx, tx, inc, page, now)
 	}
 	_, step, critical := response(inc.Severity)
@@ -946,7 +948,7 @@ func (s *Store) startBaselineCase(ctx context.Context, tx *sql.Tx, inc Incident,
 		return false, err
 	}
 	if signIn {
-		page.symptom = signInSymptom(b, w.End.Sub(w.Start))
+		page.symptom = signInSymptom(b, w.End.Sub(w.Start), !s.opts.RulesOnly)
 		return true, s.queueDelivery(ctx, tx, inc, page, now)
 	}
 	if !critical {
@@ -958,7 +960,7 @@ func (s *Store) startBaselineCase(ctx context.Context, tx *sql.Tx, inc Incident,
 // signInSymptom is the first page of a sign-in failure case: the failed
 // sign-ins of the window, the usual count and the successful sign-ins.
 // When the text would pass the notifier's limit, it drops the operation.
-func signInSymptom(b BaselineBreak, window time.Duration) string {
+func signInSymptom(b BaselineBreak, window time.Duration, investigates bool) string {
 	var succeeded int64
 	if b.SignIns != nil {
 		succeeded = b.SignIns.Successful
@@ -970,8 +972,11 @@ func signInSymptom(b BaselineBreak, window time.Duration) string {
 	case 1:
 		sentence = "1 sign-in succeeded."
 	}
-	rest := fmt.Sprintf(" rose to %s in %s. Usually %s. %s An investigation runs.", Thousands(int64(b.Observed)),
+	rest := fmt.Sprintf(" rose to %s in %s. Usually %s. %s", Thousands(int64(b.Observed)),
 		spanWords(window), Thousands(int64(b.Expected)), sentence)
+	if investigates {
+		rest += " " + investigationRuns
+	}
 	if text := "Failed sign-ins on " + b.Operation + rest; utf8.RuneCountInString(text) <= maxSymptomRunes {
 		return text
 	}

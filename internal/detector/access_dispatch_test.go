@@ -66,6 +66,8 @@ func TestAccessSymptom(t *testing.T) {
 		{"linked", accessCheck{Verification: cases.Verified, Displayed: linked}, []string{"Investigation finished", "linked to a job", "cause is unknown"}},
 		{"unlinked", accessCheck{Verification: cases.Verified, Displayed: unlinked},
 			[]string{"no verified link", "Missing evidence: link_missing, responses_missing, link_changed."}},
+		{"rejected", accessCheck{Verification: cases.Rejected, Displayed: unlinked},
+			[]string{"but the AI's report failed the detector's check. From the evidence alone: no verified link"}},
 		{"link changed", accessCheck{Verification: cases.Unverified, Problems: []string{problemLinkChanged}, Displayed: unlinked},
 			[]string{"changed after the report"}},
 		{"unchecked", accessCheck{Verification: cases.Unverified}, []string{"could not check"}},
@@ -76,7 +78,7 @@ func TestAccessSymptom(t *testing.T) {
 				t.Errorf("%s: symptom %q lacks %q", c.name, got, w)
 			}
 		}
-		if !strings.HasSuffix(got, "Human review needed.") || utf8.RuneCountInString(got) > 300 {
+		if !strings.HasSuffix(got, "Open the case and decide what to do.") || utf8.RuneCountInString(got) > 300 {
 			t.Errorf("%s: symptom %q must end with the review sentence and stay within 300 characters", c.name, got)
 		}
 	}

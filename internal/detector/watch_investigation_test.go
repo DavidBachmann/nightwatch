@@ -248,7 +248,7 @@ func TestWatchInvestigation(t *testing.T) {
 	if rec.Incident.State != cases.StateNeedsHuman || rec.DetectionCheck != nil || rec.DecisionCheck != nil {
 		t.Errorf("state = %s, checks %v and %v", rec.Incident.State, rec.DetectionCheck, rec.DecisionCheck)
 	}
-	want := "Guest export.\nInvestigation: the match needs a person's attention. Human review needed.\nThe first minute had 3 matches."
+	want := "Guest export.\nInvestigation: the match needs a person's attention. Open the case and decide what to do.\nThe first minute had 3 matches."
 	if len(rec.Deliveries) != 2 || rec.Deliveries[1].Symptom != want {
 		t.Errorf("update = %+v, want %q", rec.Deliveries, want)
 	}
@@ -320,7 +320,7 @@ func TestWatchInvestigatorNeverWakes(t *testing.T) {
 	h.dispatch()
 	h.w.deliverDue(ctx)
 	rec := h.record(42)
-	want := "Guest export.\nInvestigation: could not finish. Human review needed.\nThe first minute had 1 match."
+	want := "Guest export.\nInvestigation: could not finish. Open the case and decide what to do.\nThe first minute had 1 match."
 	if len(rec.Deliveries) != 2 || rec.Deliveries[1].Symptom != want || rec.Deliveries[1].Status != cases.DeliveryAccepted {
 		t.Errorf("deliveries = %+v, want the follow-up %q", rec.Deliveries, want)
 	}
@@ -1021,7 +1021,7 @@ func TestWatchOnACountOfRefusals(t *testing.T) {
 	}
 	window := h.minute.Add(-8 * time.Minute).Format("15:04:05")
 	if len(rec.Deliveries) != 2 || !strings.HasPrefix(rec.Deliveries[0].Symptom, "Guest export.\n5 denied requests for "+exportOp+" on fictionalco-api (production), from "+window) ||
-		rec.Deliveries[1].Symptom != "Guest export.\nInvestigation: the match needs a person's attention. Human review needed.\n"+
+		rec.Deliveries[1].Symptom != "Guest export.\nInvestigation: the match needs a person's attention. Open the case and decide what to do.\n"+
 			"The watch reached its count of 5 denied requests within 10 minutes." {
 		t.Errorf("deliveries = %+v", rec.Deliveries)
 	}

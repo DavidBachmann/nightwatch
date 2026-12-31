@@ -62,7 +62,7 @@ func (w *Detector) runWatchJob(ctx context.Context, c cases.JobClaim, recipe str
 	switch {
 	case errors.Is(err, errMatchConflict):
 		w.log.Warn("no match is left to investigate", "case_id", c.CaseID(), "job_id", c.ID)
-		if err := w.store.EndJob(ctx, c, errMatchConflict.Error(), w.watchSymptom(ctx, c, matchConflictText+" Human review needed."),
+		if err := w.store.EndJob(ctx, c, errMatchConflict.Error(), w.watchSymptom(ctx, c, matchConflictText+" Open the case and decide what to do."),
 			w.clock.Now()); err != nil {
 			w.log.Error("record job failure", "case_id", c.CaseID(), "job_id", c.ID, "err", err)
 		}
@@ -493,7 +493,7 @@ func (w *Detector) checkWatch(ctx context.Context, c cases.JobClaim, sig client.
 		w.log.Warn("evidence service did not answer, so the investigator's watch report stays unverified",
 			"case_id", c.CaseID(), "job_id", c.ID, "err", err)
 		o.Verification, o.Problems = cases.Unverified, []string{problemEvidenceUnanswered}
-		o.Symptom = w.watchSymptom(ctx, c, "the detector could not check the report. Human review needed.")
+		o.Symptom = w.watchSymptom(ctx, c, "the detector could not check the report. "+reviewStep(o.State))
 		return o, nil
 	}
 	check := CheckWatchAnswer(c.CaseID(), sig, evidenceID, set, rows, res.WatchReport)
@@ -506,14 +506,9 @@ func (w *Detector) checkWatch(ctx context.Context, c cases.JobClaim, sig client.
 	}
 	finding := assessmentPhrase(check.Shown.Assessment) + "."
 	if check.Verification == cases.Rejected {
-		finding += " The detector did not accept the investigator's report."
+		finding = rejectedReport + finding
 	}
-	if o.State == cases.StateNeedsHuman {
-		finding += " Human review needed."
-	} else {
-		finding += " Review the case when you can."
-	}
-	o.Symptom = w.watchSymptom(ctx, c, finding)
+	o.Symptom = w.watchSymptom(ctx, c, finding+" "+reviewStep(o.State))
 	return o, nil
 }
 
@@ -545,5 +540,5 @@ func matchWord(n int) string {
 // watchFailureSymptom is the text of the update when an investigation used
 // up its attempts.
 func (w *Detector) watchFailureSymptom(ctx context.Context, c cases.JobClaim) string {
-	return w.watchSymptom(ctx, c, "could not finish. Human review needed.")
+	return w.watchSymptom(ctx, c, "could not finish. Open the case and decide what to do.")
 }

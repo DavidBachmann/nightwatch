@@ -295,7 +295,7 @@ func (l *liveInstall) message(symptom string, update int, observed time.Time) st
 
 // liveFollowUp is the fixed text after an investigation of one match. The
 // feed is new, so the logs hold no history that could answer the question.
-const liveFollowUp = "Investigation: the logs cannot answer the question. Human review needed.\nThe first minute had 1 match."
+const liveFollowUp = "Investigation: the logs cannot answer the question. Open the case and decide what to do.\nThe first minute had 1 match."
 
 // checkAnswer checks that the case shows the question and an answer of the
 // model that the detector computed again over copied requests.
@@ -381,7 +381,7 @@ func TestLiveWatchCountsDeniedRequests(t *testing.T) {
 	}
 	got := l.phone.sent(http.StatusOK)
 	if len(got) != 3 || !strings.Contains(got[1].Text, "5 denied requests for GET /v1/guests on hotel-api (demo), from ") ||
-		!strings.Contains(got[2].Text, "Investigation: the logs cannot answer the question. Human review needed.\nThe watch reached its count of 5 denied requests within 10 minutes.") {
+		!strings.Contains(got[2].Text, "Investigation: the logs cannot answer the question. Open the case and decide what to do.\nThe watch reached its count of 5 denied requests within 10 minutes.") {
 		t.Errorf("messages = %+v", got)
 	}
 }

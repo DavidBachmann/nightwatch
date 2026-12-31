@@ -67,8 +67,8 @@ func TestRecipientVersionsOfSlackAndResendStay(t *testing.T) {
 }
 
 func TestChannelRequestBody(t *testing.T) {
-	const pageText = "Critical: An integration exceeded its normal read volume. Investigation is running.\\nNW-42 - 2026-12-27 03:42 UTC"
-	const title = "NW-42 Critical - An integration exceeded its normal read volume. Investigation is running."
+	const pageText = "Critical: analytics: 859 successful reads with one key in one minute. Usually 12. An investigation runs.\\nNW-42 - 2026-12-27 03:42 UTC"
+	const title = "NW-42 Critical - analytics: 859 successful reads with one key in one minute. Usually 12. An investigation runs."
 	const link = "https://nightwatch.example/cases/NW-42"
 	discord := Channel{Type: "http", Connector: "discord-bot", Path: "/channels/42/messages",
 		Body:    json.RawMessage(`{"content": "**{title}**\n{text}\nCase: {link}", "tts": false, "nonce": 12345678901234567890, "{title}": 1.50}`),

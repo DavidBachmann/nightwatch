@@ -191,8 +191,11 @@ func TestSignInSymptom(t *testing.T) {
 		{brk(long, 600, 2, 4200), time.Hour,
 			"Failed sign-ins rose to 600 in one hour. Usually 2. 4,200 sign-ins succeeded. An investigation runs."},
 	} {
-		if got := signInSymptom(tc.b, tc.window); got != tc.want {
+		if got := signInSymptom(tc.b, tc.window, true); got != tc.want {
 			t.Errorf("signInSymptom = %q, want %q", got, tc.want)
 		}
+	}
+	if got := signInSymptom(brk(signInOp, 500, 0, 0), time.Minute, false); !strings.HasSuffix(got, "No sign-in succeeded.") {
+		t.Errorf("signInSymptom without an investigation = %q", got)
 	}
 }

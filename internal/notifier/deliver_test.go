@@ -480,10 +480,10 @@ func TestDeliverByEmail(t *testing.T) {
 	if email.From != "Nightwatch <alerts@nightwatch.example>" || len(email.To) != 2 || email.To[0] != "oncall@nightwatch.example" {
 		t.Errorf("email addresses = %s -> %v", email.From, email.To)
 	}
-	if email.Subject != "NW-42 Critical - An integration exceeded its normal read volume. Investigation is running." {
+	if email.Subject != "NW-42 Critical - analytics: 859 successful reads with one key in one minute. Usually 12. An investigation runs." {
 		t.Errorf("subject = %q", email.Subject)
 	}
-	if !contains(email.Text, "Critical: An integration exceeded its normal read volume.", "\nNW-42 - 2026-12-27 03:42 UTC\n",
+	if !contains(email.Text, "Critical: analytics: 859 successful reads with one key in one minute.", "\nNW-42 - 2026-12-27 03:42 UTC\n",
 		"evidence: https://nightwatch.example/cases/NW-42") {
 		t.Errorf("text = %q", email.Text)
 	}
@@ -532,7 +532,7 @@ func TestDeliverFromDetectorClient(t *testing.T) {
 		CaseID:     "NW-42",
 		UpdateNo:   1,
 		Severity:   "critical",
-		Symptom:    "An integration exceeded its normal read volume. Investigation is running.",
+		Symptom:    "analytics: 859 successful reads with one key in one minute. Usually 12. An investigation runs.",
 		ObservedAt: time.Date(2026, 12, 27, 3, 42, 0, 0, time.UTC),
 		CaseLink:   "https://nightwatch.example/cases/NW-42",
 	})

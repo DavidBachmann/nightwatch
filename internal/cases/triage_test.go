@@ -20,7 +20,10 @@ var (
 	triageEnd = openedAt.Add(2 * time.Minute)
 )
 
-const openText = "An integration exceeded its normal read volume. Investigation is running."
+const (
+	surgeText = "analytics: 5 successful reads with one key in one minute. Usually 12."
+	openText  = surgeText + " An investigation runs."
+)
 
 func firstPage(t *testing.T, s *Store) Delivery {
 	t.Helper()
@@ -140,7 +143,7 @@ func TestInvestigationKeepsPageHeldWithFinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	pages := casePages(t, s)
-	want := "An integration exceeded its normal read volume. " + o.Symptom
+	want := surgeText + " " + o.Symptom
 	if len(pages) != 1 || pages[0].Symptom != want || pages[0].TriageHold != TriageHeld {
 		t.Fatalf("pages = %+v, want one held page with %q", pages, want)
 	}
@@ -260,12 +263,12 @@ func TestFailedAttemptReleasesHeldPage(t *testing.T) {
 func TestFailJobReleasesHeldPage(t *testing.T) {
 	s := openedCase(t, heldOpts)
 	c := claim(t, s, openedAt)
-	failure := "The investigation could not finish. Human review needed."
+	failure := "The investigation could not finish. Open the case and decide what to do."
 	if err := s.FailJob(ctx, c, "status 502", failure, openedAt.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	pages := casePages(t, s)
-	if len(pages) != 1 || pages[0].Symptom != "An integration exceeded its normal read volume. "+failure ||
+	if len(pages) != 1 || pages[0].Symptom != surgeText+" "+failure ||
 		pages[0].TriageReason != TriageJobFailed {
 		t.Errorf("pages = %+v, want one page with the failure text", pages)
 	}

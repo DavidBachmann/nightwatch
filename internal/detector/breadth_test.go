@@ -156,7 +156,7 @@ func TestBaselineBreadthPagesWhenTriageCannotFinish(t *testing.T) {
 	}
 	b.w.deliverDue(ctx)
 	rec := b.harness.record(incs[0].ID)
-	want := "Triage could not finish. Human review needed."
+	want := "Triage could not finish. Open the case and decide what to do."
 	if rec.Incident.State != cases.StateNeedsHuman || len(rec.Deliveries) != 1 || rec.Deliveries[0].Kind != cases.KindPage ||
 		rec.Deliveries[0].Status != cases.DeliveryAccepted || rec.Deliveries[0].Symptom != want {
 		t.Errorf("state %s, deliveries %+v; want one accepted page: %q", rec.Incident.State, rec.Deliveries, want)

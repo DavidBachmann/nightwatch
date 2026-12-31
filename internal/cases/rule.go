@@ -68,7 +68,7 @@ func (s *Store) FinishRuleJob(ctx context.Context, c JobClaim, d PageDecision, c
 				return err
 			}
 		}
-		st, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal.Signal, d, "", now)
+		st, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal, d, "", now)
 		if err != nil {
 			return err
 		}
@@ -103,7 +103,7 @@ func (s *Store) SettleAtDetection(ctx context.Context, c JobClaim, d PageDecisio
 			formatTime(now), c.ID, c.Fence); err != nil {
 			return err
 		}
-		st, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal.Signal, d, "", now)
+		st, err := s.settleHeldPage(ctx, tx, c.IncidentID, c.Signal, d, "", now)
 		if err != nil || !st.held {
 			return err
 		}
@@ -182,7 +182,7 @@ func (s *Store) RecheckRuleJob(ctx context.Context, c JobClaim, w RuleWait, now 
 			uncounted(c), formatTime(w.DueAt), formatTime(now), c.ID, c.Fence); err != nil {
 			return err
 		}
-		if _, err := s.setHeldText(ctx, tx, c.IncidentID, c.Signal.Signal, w.Symptom, now); err != nil {
+		if _, err := s.setHeldText(ctx, tx, c.IncidentID, c.Signal, w.Symptom, now); err != nil {
 			return err
 		}
 		text := "scheduled for " + formatTime(w.DueAt) + ", after the investigator's attempt"

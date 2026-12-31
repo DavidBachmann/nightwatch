@@ -248,7 +248,7 @@ func TestEvaluateWindowCritical(t *testing.T) {
 	d := ds[0]
 	if d.Key() != s.installationID+"/NW-42/1/primary" || d.Status != DeliveryPending || !d.NextTry.Equal(now) ||
 		d.CaseLink != "https://nightwatch.example/cases/NW-42" || !d.ObservedAt.Equal(minute.Add(time.Minute)) ||
-		d.Symptom != "An integration exceeded its normal read volume. Investigation is running." {
+		d.Symptom != "analytics: 3 successful reads with one key in one minute. An investigation runs." {
 		t.Errorf("delivery = %+v", d)
 	}
 

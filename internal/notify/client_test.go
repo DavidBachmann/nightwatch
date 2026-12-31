@@ -25,7 +25,7 @@ var message = Message{
 	CaseID:     "NW-42",
 	UpdateNo:   1,
 	Severity:   "critical",
-	Symptom:    "An integration exceeded its normal read volume. Investigation is running.",
+	Symptom:    "analytics: 859 successful reads with one key in one minute. Usually 12. An investigation runs.",
 	ObservedAt: time.Date(2026, 12, 27, 3, 42, 0, 0, time.UTC),
 	CaseLink:   "https://nightwatch.example/cases/NW-42",
 }

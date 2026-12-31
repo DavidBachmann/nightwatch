@@ -228,7 +228,7 @@ func TestRecordBaselineWindow(t *testing.T) {
 		t.Errorf("job signal = %+v, want the first window, its operation and the feed as the integration", sig)
 	}
 	if len(rec.Deliveries) != 1 || rec.Deliveries[0].TriageHold != TriageHeld ||
-		rec.Deliveries[0].Symptom != "A paired feed exceeded the volume of its own history. Investigation is running." {
+		rec.Deliveries[0].Symptom != "A paired feed exceeded the volume of its own history. An investigation runs." {
 		t.Errorf("deliveries of NW-42 = %+v, want one held page", rec.Deliveries)
 	}
 	for _, r := range res {
@@ -550,5 +550,46 @@ func TestRecordStaleCheck(t *testing.T) {
 	if err != nil || len(gaps) != 1 || gaps[0].Reason != GapStaleCheck || gaps[0].Open() || !gaps[0].Start.Equal(observedAt) ||
 		!gaps[0].End.Equal(observedAt.Add(5*time.Minute)) {
 		t.Errorf("gaps = %+v, %v", gaps, err)
+	}
+}
+
+// A surge gives its counts, and never the names of its caller. The text
+// leaves out what the case does not know, and fits the notifier's limit.
+func TestCaseText(t *testing.T) {
+	key := detect.CredentialKey{Service: "nw-demo", Environment: "production", IntegrationRef: "zq-feed", CredentialRef: "zq-key"}
+	surge := func(edit func(*JobSignal)) JobSignal {
+		sig := JobSignal{Signal: detect.BaselineVolumeSurge, Key: key, Window: time.Minute, Operation: "GET /v1/records",
+			Reads: 1512, ExpectedRequests: 12}
+		edit(&sig)
+		return sig
+	}
+	long := strings.Repeat("a", 280)
+	for _, tc := range []struct {
+		name string
+		sig  JobSignal
+		next string
+		want string
+	}{
+		{"surge", surge(func(*JobSignal) {}), investigationRuns,
+			"GET /v1/records on nw-demo: 1,512 successful requests with one key in one minute. Usually 12. An investigation runs."},
+		{"no investigation", surge(func(*JobSignal) {}), "",
+			"GET /v1/records on nw-demo: 1,512 successful requests with one key in one minute. Usually 12."},
+		{"usual count unknown", surge(func(s *JobSignal) { s.ExpectedRequests = 0 }), investigationRuns,
+			"GET /v1/records on nw-demo: 1,512 successful requests with one key in one minute. An investigation runs."},
+		{"no credential", surge(func(s *JobSignal) { s.Key.CredentialRef = "" }), noCredentialSymptom,
+			"GET /v1/records on nw-demo: 1,512 successful requests in one minute. Usually 12. " + noCredentialSymptom},
+		{"long operation", surge(func(s *JobSignal) { s.Operation = "GET /" + long }), investigationRuns,
+			"nw-demo: 1,512 successful requests with one key in one minute. Usually 12. An investigation runs."},
+		{"long app", surge(func(s *JobSignal) { s.Key.Service = long }), investigationRuns,
+			"1,512 successful requests with one key in one minute. Usually 12. An investigation runs."},
+		{"long update", surge(func(*JobSignal) {}), long, long},
+		{"integration", surge(func(s *JobSignal) { s.Signal, s.Operation, s.Window = detect.ReadSurge, "", 0 }), investigationRuns,
+			"nw-demo: 1,512 successful reads with one key in one minute. Usually 12. An investigation runs."},
+		{"no counts", JobSignal{Signal: detect.ReadSurge, Key: key}, investigationRuns,
+			"An integration exceeded its normal read volume. An investigation runs."},
+	} {
+		if got := caseText(tc.sig, tc.next); got != tc.want {
+			t.Errorf("%s: caseText = %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }

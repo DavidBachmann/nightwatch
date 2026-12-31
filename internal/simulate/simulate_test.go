@@ -249,7 +249,7 @@ func TestRun(t *testing.T) {
 		"report by the scripted model",
 		"page sent by email (update 1)",
 		"Subject: NW-42",
-		"Investigation finished: suspected misuse",
+		"Investigation finished: this key may be misused",
 		"Page: the first page reached the email stand-in",
 		"when the 20s triage hold ended, with the checked finding.",
 		"Rule: a fixed rule at detection: page; the detector's fixed rule after the hold: page. "+
@@ -596,7 +596,7 @@ func TestCount(t *testing.T) {
 func TestAccessFinished(t *testing.T) {
 	answered := []detector.JobView{{Result: &detector.JobResultView{}}}
 	paged := []detector.DeliveryView{{Kind: "page", Status: "accepted",
-		Symptom: "Investigation finished, but the detector could not check the report. Human review needed."}}
+		Symptom: "Investigation finished, but the detector could not check the report. Open the case and decide what to do."}}
 	for _, c := range []struct {
 		name string
 		v    detector.CaseView

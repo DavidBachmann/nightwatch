@@ -123,7 +123,7 @@ func TestDispatchStoresResultAndQueuesUpdate(t *testing.T) {
 		t.Fatalf("deliveries = %+v, want the first page and update 2", rec.Deliveries)
 	}
 	d := rec.Deliveries[1]
-	want := "Investigation finished: suspected misuse of an integration credential, confidence high. Human review needed."
+	want := "Investigation finished: this key may be misused (confidence high). Open the case and decide what to do."
 	if d.UpdateNo != 2 || d.Kind != cases.KindPage || d.Symptom != want || !d.ObservedAt.Equal(signalEnd) {
 		t.Errorf("update 2 = %+v, want the fixed symptom %q", d, want)
 	}
@@ -314,7 +314,7 @@ func TestDetectorRejectsReport(t *testing.T) {
 			if rejected == nil || !strings.Contains(rejected.Result, tt.field) {
 				t.Errorf("audit = %+v, want report.rejected naming %s", rec.Audit, tt.field)
 			}
-			want := "Investigation finished: suspected misuse of an integration credential, confidence high. The detector did not accept the investigator's report. Human review needed."
+			want := "Investigation finished, but the AI's report failed the detector's check. From the evidence alone: this key may be misused (confidence high). Open the case and decide what to do."
 			if d := rec.Deliveries[len(rec.Deliveries)-1]; d.UpdateNo != 2 || d.Symptom != want {
 				t.Errorf("update 2 = %+v, want %q", d, want)
 			}
@@ -340,7 +340,7 @@ func TestEvidenceDownLeavesReportUnverified(t *testing.T) {
 	if r.Confidence != "" || len(r.ConfidenceReasons) != 0 {
 		t.Errorf("confidence = %s %q, want none for an unchecked answer", r.Confidence, r.ConfidenceReasons)
 	}
-	want := "Investigation finished, but the detector could not check the report. Human review needed."
+	want := "Investigation finished, but the detector could not check the report. Open the case and decide what to do."
 	if d := rec.Deliveries[1]; d.Symptom != want {
 		t.Errorf("update 2 = %q, want %q", d.Symptom, want)
 	}
@@ -469,7 +469,7 @@ func TestJobUsesUpAttemptsThenNeedsHuman(t *testing.T) {
 	if rec.Incident.State != cases.StateNeedsHuman {
 		t.Errorf("state = %s, want needs_human", rec.Incident.State)
 	}
-	want := "The investigation could not finish. Human review needed."
+	want := "The investigation could not finish. Open the case and decide what to do."
 	if len(rec.Deliveries) != 2 || rec.Deliveries[1].Symptom != want || rec.Deliveries[1].UpdateNo != 2 {
 		t.Errorf("deliveries = %+v, want update 2: %q", rec.Deliveries, want)
 	}
@@ -720,7 +720,7 @@ func TestSymptomsHoldNoModelText(t *testing.T) {
 		}
 	}
 	if got := reportSymptom(report.AssessmentAttributed, report.LevelHigh, cases.StateReported, cases.Verified); got !=
-		"Investigation finished: an approved job accounts for the activity, confidence high. Review the case when you can." {
+		"Investigation finished: an approved job explains the requests (confidence high). Review the case when you can." {
 		t.Errorf("attributed symptom = %q", got)
 	}
 	if got := reportSymptom(report.AssessmentSuspectedMisuse, report.LevelHigh, cases.StateNeedsHuman, cases.Unverified); strings.Contains(got, "confidence") {

@@ -184,7 +184,7 @@ func TestNoJobSourceRulesOnlyPagesAtDetection(t *testing.T) {
 	h := noJobSourceHarness(t, rulesOnlyHarness)
 	h.dispatch()
 	h.w.deliverDue(ctx)
-	h.requirePage(openSymptom)
+	h.requirePage(surgeText)
 	rec := h.record(42)
 	if d := rec.Deliveries[0]; d.TriageReason != cases.TriageNoJobSource || !d.TriageDecidedAt.Equal(complete) {
 		t.Errorf("first page = %+v, want it released at detection", d)

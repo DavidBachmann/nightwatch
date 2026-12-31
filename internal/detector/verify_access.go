@@ -174,18 +174,15 @@ const maxSymptomCodes = 3
 func accessSymptom(ac accessCheck) string {
 	switch {
 	case slices.Contains(ac.Problems, problemLinkChanged):
-		return "Investigation finished, but the link of the read to a job changed after the report. Human review needed."
+		return "Investigation finished, but the link of the read to a job changed after the report. " + reviewStep(cases.StateNeedsHuman)
 	case ac.Displayed == nil:
-		return "Investigation finished, but the detector could not check the report. Human review needed."
+		return "Investigation finished, but the detector could not check the report. " + reviewStep(cases.StateNeedsHuman)
 	}
-	text := "Investigation finished: " + assessmentPhrase(ac.Displayed.Assessment) + "."
+	text := "Investigation finished" + findingText(assessmentPhrase(ac.Displayed.Assessment)+".", ac.Verification)
 	if missing := ac.Displayed.MissingEvidence; len(missing) > 0 {
 		text += " Missing evidence: " + strings.Join(missing[:min(len(missing), maxSymptomCodes)], ", ") + "."
 	}
-	if ac.Verification == cases.Rejected {
-		text += " The detector did not accept the investigator's report."
-	}
-	return text + " Human review needed."
+	return text + " " + reviewStep(cases.StateNeedsHuman)
 }
 
 // accessItems turns the rows of this case into report items, with their
