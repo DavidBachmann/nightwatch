@@ -1169,7 +1169,7 @@ func title(assessment string, signal detect.Signal) string {
 	case report.AssessmentAttributed:
 		return "Activity attributed to an approved job"
 	case report.AssessmentInsufficientEvidence:
-		return "Evidence cannot settle the case"
+		return "Unexplained use of a key"
 	case report.AssessmentNoIssueObserved:
 		return "No issue observed"
 	case report.AssessmentLinkedAccess:

@@ -328,7 +328,7 @@ var (
 		"The detector released the page", "The detector dropped the page", "The page was not held"}
 	runners       = []string{"LLM investigator on Fly Sprite"}
 	handoffTitles = []string{"Investigator assessment", "Rule-based assessment", "Unusual use of an integration key"}
-	assessLabels  = []string{"Needs review", "Suspected misuse", "Approved job explains it", "Evidence cannot settle it",
+	assessLabels  = []string{"Needs review", "Suspected misuse", "Approved job explains it", "Evidence cannot settle it", "Not explained",
 		"No issue observed", "Linked to a job, cause unknown", "No verified link to a job", "Possible account takeover",
 		"No unusual session activity", "Session activity unknown"}
 	countLabels  = []string{"requests", "matched", "unexplained", "failed sign-ins", "sessions started", "followed", "to review"}

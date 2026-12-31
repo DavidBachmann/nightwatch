@@ -448,7 +448,7 @@ var fallbackReasons = map[string]string{
 var assessmentLabels = map[report.Assessment]struct{ label, tone string }{
 	report.AssessmentSuspectedMisuse:      {"Suspected misuse", toneUnexplained},
 	report.AssessmentAttributed:           {"Approved job explains it", toneExplained},
-	report.AssessmentInsufficientEvidence: {"Evidence cannot settle it", toneGap},
+	report.AssessmentInsufficientEvidence: {"Not explained", toneGap},
 	report.AssessmentNoIssueObserved:      {"No issue observed", toneExplained},
 	report.AssessmentLinkedAccess:         {"Linked to a job, cause unknown", toneGap},
 	report.AssessmentUnlinkedAccess:       {"No verified link to a job", toneUnexplained},

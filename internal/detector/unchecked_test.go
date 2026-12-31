@@ -538,7 +538,7 @@ func TestRejectedAnswerStaysRejected(t *testing.T) {
 	h.evidence.setRows(demoRows(false))
 	v, all := h.views()
 	if v.Verification != "rejected" || v.Report == nil || v.Report.Source != report.SourceDeterministic ||
-		v.Assessment != "insufficient_evidence" || v.Title != "Evidence cannot settle the case" {
+		v.Assessment != "insufficient_evidence" || v.Title != "Unexplained use of a key" {
 		t.Errorf("view = verification %q, assessment %q, title %q; want the stored rejection", v.Verification, v.Assessment, v.Title)
 	}
 	if strings.Contains(all, "No approved job accounts for 847 of 859") {
