@@ -302,6 +302,8 @@ type fakeSprites struct {
 	mu      sync.Mutex
 	sprites map[string]*Sprite
 	conns   []map[string]any
+	// custom is the last body that created a Custom API connector.
+	custom map[string]any
 	// extra holds top-level fields that the connection list adds, such as
 	// a paging field.
 	extra    map[string]any
@@ -480,6 +482,13 @@ func (s *fakeSprites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		s.addConn(id, "fly", body["access_policy"].(map[string]any))
 		reply(http.StatusCreated, map[string]any{"connection": map[string]any{"id": id, "provider": "fly"}})
+	case r.Method == http.MethodPost && path == "/oauth/connections/custom_api":
+		s.custom = body
+		name, _ := body["name"].(string)
+		s.conns = slices.DeleteFunc(s.conns, func(c map[string]any) bool { return c["provider_account_name"] == name })
+		s.nextID++
+		s.addCustom(fmt.Sprintf("conn_custom_%d", s.nextID), name, body["access_policy"].(map[string]any))
+		reply(http.StatusCreated, map[string]any{"connection": map[string]any{"provider": "custom_api"}})
 	case r.Method == http.MethodPut && strings.HasPrefix(path, "/oauth/connections/") && strings.HasSuffix(path, "/fly"):
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/oauth/connections/"), "/fly")
 		dest, _ := json.Marshal(body["destinations"])

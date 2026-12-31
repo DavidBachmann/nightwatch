@@ -13,6 +13,7 @@ Nightwatch keeps every third-party credential out of its Sprites. Each key lives
 | Fly private network | investigator, and the responder with containment | A route to the evidence service, one host and one port; with containment also the demo API's admin port | Yes |
 | Resend | notifier | Pages, updates and the case-closed email | Yes, unless Slack or a channel of yours takes pages |
 | Slack (Bot) | notifier | Pages and updates in one channel | No |
+| Telegram bot, through `nightwatch channel add telegram` | notifier | Pages and updates in [Telegram](#telegram) | No |
 | Any connector that takes a JSON POST | notifier | Pages and updates through [your own channel](#your-own-channel) | No |
 
 Three rules hold for every connector:
@@ -134,46 +135,39 @@ Use a key that cannot send as anyone who matters. If your Resend account holds a
 
 The notifier posts with `chat.postMessage` to that one channel.
 
-## Your own channel
+## Telegram
 
-A channel sends Nightwatch's messages to any service that takes a JSON POST, such as a chat bot, a push service or a webhook. You describe the request in the notifier config, and a Sprites connector adds the credential. The project has tested no third-party service with it, so send a test page before you rely on one.
+You need the Telegram app, and a Sprites organization token from the Sprites dashboard.
 
-This example follows the documented Telegram bot API:
+1. In Telegram, open [@BotFather](https://t.me/BotFather) and send `/newbot`. Choose a name, and copy the token that BotFather answers with.
+2. In your Nightwatch checkout, run this command and paste the token:
 
-1. In the Sprites dashboard, add a Custom API connector with the name `telegram-bot` and the base URL `https://api.telegram.org`. Telegram takes the token in the URL path, so choose that place and the path `/bot{token}`.
-2. Set the access to the notifier Sprite.
-3. Copy `deploy/notifier.example.json` to `deploy/notifier.json`. Replace its `primary` line and add the channel:
+   ```sh
+   nightwatch channel add telegram
+   ```
 
-```json
-"primary": "phone",
-"channels": {
-  "phone": {
-    "type": "http",
-    "connector": "telegram-bot",
-    "path": "/sendMessage",
-    "body": {"chat_id": "123456", "text": "{text}\n{link}"},
-    "receipt": "/result/message_id",
-    "ok": "/ok"
-  }
-}
-```
+3. Open the link that the command shows, and press **Start**.
 
-4. Check the file. This needs no network, and an error names the setting:
+The command finds your chat, puts the token into a Sprites connector and offers to run setup, which installs the channel on the notifier. It also asks whether every alert goes to Telegram. With no, send the alerts of one watch there:
 
 ```sh
-nightwatch notifier -check -config deploy/notifier.json
+nightwatch watch test W-1 -route telegram
+nightwatch watch enable W-1
 ```
 
-5. Run `nightwatch setup` again. It puts the new config on the notifier Sprite.
-6. Send a test page: `nightwatch test-page` for the primary route, or `nightwatch watch test W-1 -route phone` for one watch. The second one lets you enable the watch on this channel.
+For a group, use `nightwatch channel add telegram -group`. The link then asks which group gets the bot.
 
-The name `phone` is the route. It holds 1 to 32 lower-case letters, digits and dashes, and `slack` and `resend` are taken. When `primary` names a channel, that channel gets the pages of the built-in alert rules and the notices. Case files go only by email. Without a `resend` section, setup turns the export off and nobody gets case files.
+The link holds a random code, so a stranger who finds the bot cannot connect a chat of their own. The token goes only to Telegram and to the connector `nightwatch-telegram`, which admits only the notifier Sprite and only the call that sends a message. No file holds it. To change the bot or the chat, run the command again.
 
-### A token in a header
+## Your own channel
 
-For a service that takes the token in a header, a Custom API connector sends `Authorization: Bearer <token>` by default. You can choose another prefix, or a header of another name.
+A channel sends Nightwatch's messages to any service that takes a JSON POST, such as a push service, a chat or a webhook. You describe the request in the notifier config, and a Sprites connector adds the credential. The project has tested no third-party service with it, so send a test page before you rely on one.
 
-This example follows the documented [ntfy](https://docs.ntfy.sh/publish/#publish-as-json) API. Add a Custom API connector with the name `ntfy`, the base URL `https://ntfy.sh` and an ntfy access token in the header. The steps are the same as above, with this channel:
+This example follows the documented [ntfy](https://docs.ntfy.sh/publish/#publish-as-json) API:
+
+1. In the Sprites dashboard, add a Custom API connector with the name `ntfy`, the base URL `https://ntfy.sh` and an ntfy access token. By default, it sends `Authorization: Bearer <token>`. For another service, you can choose another header, or a place in the URL path.
+2. Set the access to the notifier Sprite.
+3. Copy `deploy/notifier.example.json` to `deploy/notifier.json`. Replace its `primary` line and add the channel:
 
 ```json
 "primary": "push",
@@ -188,7 +182,18 @@ This example follows the documented [ntfy](https://docs.ntfy.sh/publish/#publish
 }
 ```
 
+4. Check the file. This needs no network, and an error names the setting:
+
+```sh
+nightwatch notifier -check -config deploy/notifier.json
+```
+
+5. Run `nightwatch setup` again. It puts the new config on the notifier Sprite.
+6. Send a test page: `nightwatch test-page` for the primary route, or `nightwatch watch test W-1 -route push` for one watch. The second one lets you enable the watch on this channel.
+
 ntfy takes a JSON message only at its root URL, so the path is `/` and the topic is in the body. Use a topic that only your account can read. On an open topic, everyone who knows the name can read your pages.
+
+The name `push` is the route. It holds 1 to 32 lower-case letters, digits and dashes, and `slack` and `resend` are taken. When `primary` names a channel, that channel gets the pages of the built-in alert rules and the notices. Case files go only by email. Without a `resend` section, setup turns the export off and nobody gets case files.
 
 ### Settings
 

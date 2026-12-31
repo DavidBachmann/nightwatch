@@ -70,25 +70,52 @@ func runSetup(args []string, stdout, stderr io.Writer) error {
 	}
 	o.SourceVersion = gitVersion(o.Repo)
 
-	flyPath, err := exec.LookPath("fly")
-	if err != nil {
-		// Running "fly" then fails with exec.ErrNotFound, which setup
-		// turns into an install hint.
-		flyPath = "fly"
-	}
 	var prompter setup.Prompter = &setup.Terminal{In: os.Stdin, Out: stdout}
 	if o.Yes {
 		prompter = setup.Auto{}
 	}
 	ctx, stop := signalContext()
 	defer stop()
-	return setup.Run(ctx, o, setup.Deps{
+	return setup.Run(ctx, o, setupDeps(prompter, stdout), stdout)
+}
+
+func setupDeps(p setup.Prompter, stdout io.Writer) setup.Deps {
+	flyPath, err := exec.LookPath("fly")
+	if err != nil {
+		// Running "fly" then fails with exec.ErrNotFound, which setup
+		// turns into an install hint.
+		flyPath = "fly"
+	}
+	return setup.Deps{
 		Fly:      &setup.CLI{Path: flyPath, Out: stdout},
-		Prompter: prompter,
+		Prompter: p,
 		Builder:  setup.GoBuilder{},
 		HTTP:     noRedirectClient(),
 		Getenv:   os.Getenv,
-	}, stdout)
+	}
+}
+
+func runChannel(args []string, stdout, stderr io.Writer) error {
+	fs := newFlagSet("channel add telegram", stderr)
+	group := fs.Bool("group", false, "send the alerts to a group instead of your private chat with the bot")
+	if len(args) < 2 || args[0] != "add" || args[1] != "telegram" {
+		fmt.Fprintln(stderr, "usage: nightwatch channel add telegram [-group]")
+		return errors.New("channel: the only channel with a guide is telegram; docs/connectors.md shows how to describe any other one")
+	}
+	if err := fs.Parse(args[2:]); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("channel: unexpected argument %q", fs.Arg(0))
+	}
+	repo, err := findRepo()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signalContext()
+	defer stop()
+	o := setup.Options{Repo: repo, SourceVersion: gitVersion(repo)}
+	return setup.AddTelegram(ctx, o, *group, setupDeps(&setup.Terminal{In: os.Stdin, Out: stdout}, stdout), stdout)
 }
 
 // noRedirectClient never follows a redirect, which could carry a token to

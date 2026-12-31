@@ -34,7 +34,7 @@ func TestJSONExamplesOfTheGuides(t *testing.T) {
 	// Each guide shows these kinds of examples, in this order.
 	for guide, want := range map[string][]string{
 		"scenarios.md":  {"watch", "watch", "watch", "watch", "watch"},
-		"connectors.md": {"egress", "channel", "channel"},
+		"connectors.md": {"egress", "channel"},
 	} {
 		text, err := os.ReadFile(filepath.Join("..", "..", "docs", guide))
 		if err != nil {

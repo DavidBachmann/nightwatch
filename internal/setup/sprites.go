@@ -36,6 +36,9 @@ type Sprites interface {
 	Connections(ctx context.Context) (ConnectionList, error)
 	// CreateFlyConnection returns the new connection's ID.
 	CreateFlyConnection(ctx context.Context, req FlyConnectionRequest) (string, error)
+	// SaveCustomConnection creates a Custom API connector, or updates the
+	// one of the same name.
+	SaveCustomConnection(ctx context.Context, c CustomConnection) error
 	// SetConnectionLabels replaces a connection's access policy with one
 	// that names only labels.
 	SetConnectionLabels(ctx context.Context, id string, labels []string) error
