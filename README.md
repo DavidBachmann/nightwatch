@@ -2,110 +2,230 @@
 
 **Nightwatch is an open-source, self-hosted security agent that investigates suspicious activity in your app while you sleep.**
 
-Its AI investigator wakes on a Fly Sprite, chooses which leads to follow and shows you what it found. You decide whether to end a session, revoke a vendor's key or keep watching.
+I launch a lot of projects, and most of them are run by very small teams. Quite a few of those teams consist entirely of me. When I go to sleep, so does the security team.
 
-<!-- Once public, add "Replay the investigation" and "Watch the demo" links here. -->
-Follow [a sign-in investigation](#which-session-would-you-end) or [a vendor key investigation](#would-you-revoke-this-key), [try it on your own logs](#try-it-on-your-own-logs-first) or [deploy on Fly.io](#deploy-on-flyio).
+Nightwatch is the night shift I wanted for them. You tell it what's worth waking up for. When that happens, it pages you, and an AI investigator wakes up on a [Fly Sprite](https://sprites.dev) to follow the leads. By the time you've found your glasses, someone is already working the case.
 
-## Which session would you end?
+**[Replay a real investigation in your browser](https://public-replay-catcq.sprites.app)**, [try it on your own logs](#try-it-on-your-own-logs) or [put it on your team](#an-example-setup).
 
-When failed sign-ins spike, Nightwatch pages you and investigates the ones that worked.
+## What happens while you're asleep?
 
-A fictional hotel booking app on Fly.io usually sees one failed sign-in a minute. In our live test, **2,845 sign-ins failed** in a minute. Sixteen succeeded.
+Here's a small hotel API, eight nights in a row. Have a look at the last request.
 
-The investigator could follow four sessions. One had already done something new for its account. The investigator chose that session and three others.
+![On the eighth night the thumbnail worker's key replaces the booking app's key on the last GET /v1/guests request.](docs/images/guest-api.svg)
 
-| What the investigator checked | What it found |
-| --- | --- |
-| Sessions 16, 6 and 10 | Each called `GET /v1/account`, as usual. |
-| Session 11 | It also called `GET /v1/customers/export` and received **120 distinct records**. Nightwatch had never seen that account use this endpoint. |
+Every response is a `200 OK`. The traffic is exactly what it was the night before. Your uptime check is happy, your rate alert is happy, and the thumbnail worker has just read your guest list.
 
-The investigator flagged Session 11 for possible account takeover. The logs couldn't tell us whether the person who signed in also made the failed attempts.
+Why would a thumbnail worker need a guest list? That's a question for a person, and at 03:41 there isn't one. Even if you'd thought to write that alert, you'd be the one opening a laptop in the dark to work out what it meant.
 
-An operator approved ending Session 11. The app refused its next two requests. Other sessions and keys kept working.
+## A night shift for a team of one
 
-We generated the traffic for both examples. [How the replay was captured](docs/public-replay.md)
+```mermaid
+flowchart LR
+    app[Your app's logs] --> detector[Detector<br/>always on, no AI]
+    detector -- "pages you" --> notifier[Notifier Sprite]
+    notifier --> you[You]
+    detector -- "wakes" --> investigator[Investigator Sprite<br/>asleep until needed]
+    investigator -- "reports back" --> detector
+```
 
-## Would you revoke this key?
+A small detector stays awake and compares every request with your rules. It's plain code, so a quiet night makes zero model calls. The agents spend most of their time asleep. When there's work to do, they wake up in isolated environments, with only the access their job requires.
 
-The same booking app gave an analytics vendor a read-only API key. It usually made 12 requests a minute. Suddenly it made 512. Was the vendor running a backfill?
+I also wanted to know when *not* to trust the silence. If a release stops logging who made each request, Nightwatch [tells you that your watch has gone blind](docs/deploy.md#check-that-a-watch-can-still-see-a-match). A quiet pager is only reassuring if somebody can still see.
 
-The investigator checked how many records each request returned, second by second. **The usual traffic continued.** Two familiar 20-record responses fell inside a burst of 500 single-record reads on the same key.
+[How it all fits together](docs/design.md)
 
-The team had no [job history](docs/receipts.md) to confirm whether the extra reads were approved. The team revoked the key. The app refused two retries. A guest could still book a room.
+## Tell it what's worth waking up for
 
-## What should wake you up?
+This is a **watch**. It's one JSON file, and it says "if five customer exports are refused within ten minutes, find out what's going on".
 
-Suppose your thumbnail worker reads the guest list. Once is enough. [Save a watch](docs/deploy.md#watch-for-this-again) for the next time that key successfully calls that route.
+```json
+{
+  "version": 1,
+  "name": "Refused customer exports",
+  "investigate": "Is somebody trying to export the customer list without permission?",
+  "mapping_version": 1,
+  "scope": {"source": "my-api", "service": "my-api", "environment": "production"},
+  "rule": {
+    "match": "exact_operation",
+    "operation": "GET /v1/customers/export",
+    "route_only": true,
+    "outcome": "denied",
+    "count": 5,
+    "within": "10m",
+    "mode": "observe_only"
+  }
+}
+```
 
-Start in observe-only mode. Nightwatch opens a case quietly. If it's worth waking up for, test the alert and enable paging. You'll get one page per case. Setup uses email by default. You can [connect Telegram](docs/connectors.md#telegram) with one command, or use [Slack](docs/connectors.md#slack-bot-optional) or [your own channel](docs/connectors.md#your-own-channel) and keep case files in email.
+My favourite line is `investigate`. It's the question you'd ask a colleague, in the words you'd use, and it's what the investigator sets out to answer.
 
-[Write your own scenario](docs/scenarios.md) in one JSON file, and check it offline. A watch can [count refusals or errors](docs/scenarios.md#refusals-within-a-time), such as five denied exports in ten minutes.
+I ran this one live on Fly.io with test traffic. The page was on its way about a second after the fifth refusal, and the answer followed about a minute later. The page never waits for the AI.
 
-You can also [give the watch a question](docs/scenarios.md#the-investigation), such as "Why did the thumbnail worker read guest data?". A match then wakes the investigator, which looks for an answer in your request logs. The page doesn't wait for it.
+New watches start out quiet. They open cases without waking anyone until you've sent yourself a test page and decided that it's worth it.
 
-## What can Nightwatch see?
+**Some things you shouldn't have to think of in advance.** Nightwatch also learns what's usual for your app, from the same time of day on up to seven earlier days, and opens a case when:
 
-| Connect | Nightwatch can answer |
-| --- | --- |
-| Sign-in logs with reliable outcomes | Did failed sign-ins spike? |
-| Session starts and subsequent requests | What did a successful session do next? |
-| Response counts and opaque record IDs | How many distinct records did it read? |
-| A server-assigned credential ID | Has this key called this route before? |
+- a key or a route is suddenly ten times busier than usual, with at least 500 requests in ten minutes (you can [lower that](docs/deploy.md#compare-a-feed-with-its-own-history) for a small app)
+- failed sign-ins surge
+- someone new calls a familiar route, like our thumbnail worker
+- an operation appears that nobody has used before
+- a key keeps its normal pace but starts reading far more distinct records
 
-[Protection](docs/deploy.md#sign-in-protection) shows which checks have enough evidence to work. If a credential watch starts losing too many caller IDs, [Nightwatch warns you](docs/deploy.md#check-that-a-watch-can-still-see-a-match). Keep raw keys and session tokens out of logs.
+"Usual" is worked out again for every window, so it grows along with your app. Most of these need about three days of history, and you can import that from a log export.
 
-## How the agent works
+[Write your own watch](docs/scenarios.md) or [see how it learns](docs/deploy.md#compare-a-feed-with-its-own-history)
 
-The detector runs continuously on a Fly Machine. It spots unusual activity, handles paging and gives the investigator temporary, read-only access to evidence for one case. The investigator queries the evidence and recommends what to do. The detector checks the reported counts independently.
+## Would you have made the same call?
 
-The investigator calls OpenRouter and a separate notifier sends email through Resend. [Sprites connectors](docs/connectors.md) keep both provider keys off the Sprites.
+In a live test against a fictional hotel booking app, 2,845 sign-ins failed in one minute. Usually it's one. The interesting part is that **sixteen succeeded**.
 
-[Ending sessions or revoking a key](docs/deploy.md#contain-a-case) requires your approval and a private integration with your app. Setup wires this up for the demo API. A separate responder Sprite sends the approved instruction. The detector checks subsequent requests to see whether it worked.
+The investigator could follow four of those sessions. Which four would you pick?
 
-Ending one session leaves the password working, so whoever signed in can sign in again. If your app supports it, Nightwatch offers a stronger action instead: end every session of the account and require a password reset. The detector then checks that the old password is refused.
+<details>
+<summary>See what the investigator did</summary>
 
-## Try it on your own logs first
+It picked sessions 16, 11, 6 and 10. Three of them looked at their own account, as usual. Session 11 also called `GET /v1/customers/export` and walked away with **120 distinct records**, on an account that Nightwatch had never seen use that endpoint.
 
-Before you deploy anything, run the offline investigator. It needs no account, model or network, and nothing leaves your computer. Start with the small sample log in this repository:
+It flagged Session 11 as a possible account takeover, and it was upfront that the logs couldn't tell whether the person who signed in had also made the failed attempts. An operator approved ending the session. The app refused its next two requests, and every other session and key kept working.
+
+The traffic was synthetic. The investigation was real, and you can [replay it](https://public-replay-catcq.sprites.app).
+
+</details>
+
+Letting an AI loose on production should make you a little nervous. It makes me nervous too, so:
+
+- **It can't act on its own.** Ending a session or revoking a key takes [your approval](docs/deploy.md#contain-a-case). It also takes an integration with your app, and today only the demo app comes with one.
+- **It has to show its work.** The detector runs every query again and throws out a report whose numbers don't match. It can't judge every sentence, so each finding comes with its evidence.
+- **It can't wander off.** Its Sprite has no route to the public internet, only to its model and the evidence for the case.
+- **It doesn't need to know names.** When it answers your question, callers are `C1` and `C2` to the model. You see who they are.
+- **It has an allowance.** Every run has a [spending cap](docs/scenarios.md#what-it-costs). With a small model, a typical investigation costs less than a cent.
+
+If the model has a bad night, you still get your page. I restarted the detector in the middle of a live investigation to see what would happen, and got exactly one page and one update.
+
+[What the investigator can see](docs/scenarios.md#what-the-investigator-sees) and [what could go wrong](docs/threat-model.md)
+
+## Reach me where I'll notice
+
+The agent that emails you doesn't have your email key. The agent that thinks doesn't have your model key. [Sprites connectors](docs/connectors.md) hold on to the credentials and add them to requests on the way out, so there's no key on the Sprite to steal.
+
+If you'd rather hear about it on Telegram, create a bot, run this and follow the link:
+
+```sh
+nightwatch channel add telegram
+```
+
+For anything else that accepts JSON, describe the message and name a connector. This is what push notifications through [ntfy](https://ntfy.sh) look like:
+
+```json
+"channels": {
+  "push": {
+    "type": "http",
+    "connector": "ntfy",
+    "path": "/",
+    "body": {"topic": "my-alerts", "title": "{title}", "message": "{text}"}
+  }
+}
+```
+
+Every watch can have its own channel. Failing payments can go to one place and suspicious exports to another. So far I've had real alerts arrive by email and Telegram. Slack is built in, but I haven't tried it in a real workspace yet.
+
+[Connect your own channel](docs/connectors.md#your-own-channel)
+
+## A few watches to steal
+
+These show only the lines you'd change.
+
+**A worker reads something it has no business reading.** Once is enough.
+
+```json
+"name": "Thumbnail worker reads guests",
+"investigate": "Why did the thumbnail worker read guest data?",
+"rule": {"operation": "GET /v1/guests", "credential_ref": "key_thumbnails"}
+```
+
+**Customers are being deleted in bulk.** One is a support ticket. Twenty in ten minutes is a phone call.
+
+```json
+"name": "Bulk customer deletion",
+"investigate": "Did one caller make these deletions, and has it deleted customers before?",
+"rule": {"operation": "DELETE /v1/customers/:id", "route_only": true, "count": 20, "within": "10m"}
+```
+
+**A key you retired is back.** Even a refused attempt is worth knowing about, if your app logs whose key it was.
+
+```json
+"name": "Old reports key is in use",
+"investigate": "What else did this key do in the last hour?",
+"rule": {"operation": "GET /v1/customers/export", "credential_ref": "key_reports", "outcome": "any"}
+```
+
+**Payments are failing.** Not every bad night is an attack.
+
+```json
+"name": "Payments failing",
+"investigate": "Do the errors come from one caller or from many?",
+"rule": {"operation": "POST /v1/payments", "route_only": true, "outcome": "server_error", "count": 10, "within": "5m"}
+```
+
+[More recipes](docs/scenarios.md#recipes), and [what a watch can't do](docs/scenarios.md#what-a-watch-cannot-do)
+
+## Try it on your own logs
+
+You can find that thumbnail worker yourself, without an account, a model or an API key. Nothing leaves your computer. From a checkout with Go 1.26.1 or later:
 
 ```sh
 go run ./cmd/nightwatch investigate fixtures/guest-api.jsonl \
   -date 2026-12-28 -from 03:30 -to 04:00 -trust credential_ref -ids yes -yes
 ```
 
-In a terminal, press Enter at its two questions. It finds one read of `GET /v1/guests` by `thumbnail-worker`, a key that did not call that route in the same half hour of the seven days before. Then use a log export from your app:
+> 1 successful request for GET /v1/guests comes from credential thumbnail-worker, which is new to this operation.
+
+Nobody told it which route or key to look for. Now hand it a log export from something you've launched:
 
 ```sh
 go run ./cmd/nightwatch investigate ./api.jsonl
 ```
 
-It proposes a field mapping, compares your chosen time window with the same hours on seven earlier days and marks gaps in the history. The [investigation guide](docs/investigate.md) explains each question it asks.
+[What it reads and what it asks](docs/investigate.md), or [run the whole night shift on your laptop](docs/simulate.md)
 
-## Deploy on Fly.io
+## An example setup
 
-You host Nightwatch in your own Fly organization. You'll need the Fly CLI, a Sprites organization token, a Resend account for email and an OpenRouter account for the model. Review the [prerequisites](docs/deploy.md#before-you-start) and [cost estimate](docs/deploy.md#cost) first. The standard setup estimates about $4.86 for 30 days before model calls. The read-only log token covers the whole organization, even when you pair one app.
+This is the whole team. Two small Machines stay up all night, and two Sprites sleep until they're needed.
 
-From a checkout with Go 1.26.1 or later, run
+| Name | Runs on | Its job | |
+| --- | --- | --- | --- |
+| `nightwatch-detector` | Fly Machine | Reads your logs, applies the rules, keeps the cases and decides when to page | Required |
+| `nightwatch-evidence` | Fly Machine | Answers the investigator's queries, one case at a time | Required |
+| `nightwatch-investigator` | Fly Sprite | Works the case | Required |
+| `nightwatch-notifier` | Fly Sprite | Delivers pages and updates, without any AI | Required |
+
+It comes to about [$4.86 for 30 days](docs/deploy.md#cost), plus the investigations you actually need.
+
+If you'd like to see an attack before you connect an app of your own, the demo brings a few extras:
+
+| Name | Runs on | Its job | |
+| --- | --- | --- | --- |
+| `nightwatch-demo` | Fly Machine | A private API with synthetic data, waiting to be attacked | Optional |
+| `nightwatch-demo-sync` | Fly Machine | A vendor going about its ordinary business | Optional |
+| `nightwatch-demo-crawl` | Short-lived Fly Machines | The attack | Optional |
+| `nightwatch-responder` | Fly Sprite | Ends a session or revokes a key once you've approved it, in the demo API only | Optional |
+
+You'll need the Fly CLI, a Sprites organization token, an OpenRouter account for the model and a Resend account for email.
 
 ```sh
 go install ./cmd/nightwatch
 nightwatch setup
 ```
 
-Review the plan before applying it. Then [pair your app](docs/deploy.md#pair-a-live-feed) and run `nightwatch coverage` to verify that requests are arriving. To try Nightwatch on a private demo API with synthetic data first, run `nightwatch setup -demo`.
+Setup shows you the plan and the price, and asks before it changes anything. Add `-demo` for the extras. Then [connect your app's logs](docs/deploy.md#pair-a-live-feed), because until you do, Nightwatch is guarding an empty building. The log token it uses can read every app in your Fly organization, although Nightwatch only reads the one you connect.
 
-### Run it locally
+[The full deployment guide](docs/deploy.md)
 
-<details>
-<summary>Try the vendor case on your laptop</summary>
+## Where to next
 
-```sh
-go run ./cmd/nightwatch simulate -scenario vendor-no-receipts
-```
+- [Let approved jobs explain themselves](docs/receipts.md), so that your own backfill doesn't wake you
+- [See what's coming](ROADMAP.md), or [help build it](CONTRIBUTING.md)
+- [Report a vulnerability](SECURITY.md)
 
-The [simulator](docs/simulate.md) uses a scripted model and collects email locally. Look for the two ordinary reads inside the burst.
-
-</details>
-
-Read more in the [architecture](docs/design.md), the [threat model](docs/threat-model.md), the [security policy](SECURITY.md), the [contributing guide](CONTRIBUTING.md) and the [roadmap](ROADMAP.md). Nightwatch is licensed under [Apache 2.0](LICENSE).
+Nightwatch is licensed under [Apache 2.0](LICENSE).

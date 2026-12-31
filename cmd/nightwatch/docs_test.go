@@ -11,7 +11,7 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
 )
 
-// Every JSON example of the two guides passes the parser that reads it in
+// Every JSON example of the README and the two guides passes the parser that reads it in
 // use, so a reader can copy it.
 func TestJSONExamplesOfTheGuides(t *testing.T) {
 	config, err := os.ReadFile(example)
@@ -33,16 +33,25 @@ func TestJSONExamplesOfTheGuides(t *testing.T) {
 
 	// Each guide shows these kinds of examples, in this order.
 	for guide, want := range map[string][]string{
-		"scenarios.md":  {"watch", "watch", "watch", "watch", "watch"},
-		"connectors.md": {"egress", "channel"},
+		"README.md":          {"watch", "channel", "watch", "watch", "watch", "watch"},
+		"docs/scenarios.md":  {"watch", "watch", "watch", "watch", "watch"},
+		"docs/connectors.md": {"egress", "channel"},
 	} {
-		text, err := os.ReadFile(filepath.Join("..", "..", "docs", guide))
+		text, err := os.ReadFile(filepath.Join("..", "..", guide))
 		if err != nil {
 			t.Fatal(err)
 		}
 		var kinds []string
 		for _, block := range strings.Split(string(text), "```json\n")[1:] {
 			block, _, _ = strings.Cut(block, "```")
+			// The README shows only the parts that change.
+			if strings.HasPrefix(block, `"name"`) {
+				block = `{"version": 1, "mapping_version": 1, "scope": {"source": "my-api", "service": "my-api", "environment": "production"}, ` +
+					strings.Replace(block, `"rule": {`, `"rule": {"match": "exact_operation", "mode": "observe_only", `, 1) + "}"
+			}
+			if strings.HasPrefix(block, `"channels"`) {
+				block = primary + ",\n" + block
+			}
 			kind := "unknown"
 			switch {
 			case strings.Contains(block, `"exact_operation"`):
