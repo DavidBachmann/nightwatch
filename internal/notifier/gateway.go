@@ -171,9 +171,10 @@ func (e *providerError) Error() string {
 	return fmt.Sprintf("provider error %s (retryable: %t)", e.code, e.retryable)
 }
 
-// providerResponse is a provider's HTTP answer, cut to maxProviderResponse.
+// providerResponse is a provider's HTTP answer, cut to the limit of the call.
 type providerResponse struct {
 	status int
+	header http.Header
 	body   []byte
 }
 
@@ -185,11 +186,12 @@ type providerResponse struct {
 func (s *service) post(ctx context.Context, url, contentType string, body []byte, header http.Header) (providerResponse, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.providerTimeout)
 	defer cancel()
-	return s.call(ctx, http.MethodPost, url, contentType, body, header)
+	return s.call(ctx, http.MethodPost, url, contentType, body, header, maxProviderResponse)
 }
 
-// call sends one request within the deadline of ctx.
-func (s *service) call(ctx context.Context, method, url, contentType string, body []byte, header http.Header) (providerResponse, error) {
+// call sends one request within the deadline of ctx and reads at most limit
+// bytes of the answer.
+func (s *service) call(ctx context.Context, method, url, contentType string, body []byte, header http.Header, limit int64) (providerResponse, error) {
 	req, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
 	if err != nil {
 		return providerResponse{}, &providerError{code: "bad_gateway_url", retryable: false}
@@ -197,7 +199,9 @@ func (s *service) call(ctx context.Context, method, url, contentType string, bod
 	for k, v := range header {
 		req.Header[k] = v
 	}
-	req.Header.Set("Content-Type", contentType)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
 	req.Header.Set("Accept", "application/json")
 
 	resp, err := s.client.Do(req)
@@ -208,11 +212,11 @@ func (s *service) call(ctx context.Context, method, url, contentType string, bod
 		return providerResponse{}, &providerError{code: "provider_unreachable", retryable: true}
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxProviderResponse))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
 		return providerResponse{status: resp.StatusCode}, &providerError{code: "provider_response_cut", retryable: true}
 	}
-	return providerResponse{status: resp.StatusCode, body: b}, nil
+	return providerResponse{status: resp.StatusCode, header: resp.Header, body: b}, nil
 }
 
 // httpFailure maps a status without a more specific provider code: 429 and

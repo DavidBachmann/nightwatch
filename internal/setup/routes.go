@@ -18,6 +18,8 @@ type notifierRoutes struct {
 	// archive is the resolved archive section, or nil.
 	archive  *notifier.Archive
 	channels map[string]notifier.Channel
+	// questions lets people ask about a case in its Slack thread.
+	questions bool
 }
 
 func readRoutes(repo string) (notifierRoutes, error) {
@@ -42,6 +44,7 @@ func readRoutes(repo string) (notifierRoutes, error) {
 		}
 	}
 	r.primary, _ = doc["primary"].(string)
+	r.questions, _ = doc["questions"].(bool)
 	if raw, ok := doc["channels"]; ok {
 		b, err := json.Marshal(raw)
 		if err != nil {

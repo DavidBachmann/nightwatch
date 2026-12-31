@@ -54,6 +54,7 @@ type jobRun struct {
 	access   *report.AccessReport
 	signIn   *report.SignInReport
 	watch    *report.WatchReport
+	answer   *report.Answer
 	// responseModel is the served model of the turn whose submission was
 	// accepted.
 	responseModel string
@@ -80,6 +81,8 @@ func (s *service) newJobRun(job Job) *jobRun {
 	case job.Recipe == RecipeWatch:
 		rec = watchRecipe()
 		rec.system = ruleTexts(job.Signal.Rule).Replace(rec.system)
+	case job.Recipe == RecipeAsk:
+		rec = askRecipe()
 	}
 	// Config validation has checked that every model and every fallback
 	// model has a price.
@@ -121,14 +124,14 @@ func (j *jobRun) addTrace(e TraceEntry) {
 }
 
 func (j *jobRun) accepted() bool {
-	return j.report != nil || j.triage != nil || j.access != nil || j.signIn != nil || j.watch != nil
+	return j.report != nil || j.triage != nil || j.access != nil || j.signIn != nil || j.watch != nil || j.answer != nil
 }
 
 func (j *jobRun) result(status string) Result {
 	r := Result{JobID: j.job.JobID, Status: status, Trace: j.trace, Usage: j.usage}
 	if status != StatusFailed {
 		r.Report, r.Triage, r.AccessReport, r.SignInReport = j.report, j.triage, j.access, j.signIn
-		r.WatchReport = j.watch
+		r.WatchReport, r.Answer = j.watch, j.answer
 		r.ResponseModel = j.responseModel
 	}
 	return r
@@ -240,7 +243,7 @@ func (j *jobRun) factsInput() (report.Signal, []report.EvidenceItem) {
 		RegionsExpected:   s.RegionsExpected,
 		SuccessfulSignIns: s.SuccessfulSignIns,
 		Operation:         s.Operation,
-		CallerWatched:     j.job.Recipe == RecipeWatch && s.CredentialRef != "",
+		CallerWatched:     (j.job.Recipe == RecipeWatch || j.job.Recipe == RecipeAsk) && s.CredentialRef != "",
 		Rule:              s.Rule,
 	}
 	items := make([]report.EvidenceItem, len(j.gathered))

@@ -99,6 +99,18 @@ func (s *idempotencyStore) begin(key string) (resp acceptedResponse, found, busy
 	return acceptedResponse{}, false, false
 }
 
+// stored returns the stored response for key without claiming it.
+func (s *idempotencyStore) stored(key string) (acceptedResponse, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.dropExpired()
+	e, ok := s.entries[key]
+	if !ok {
+		return acceptedResponse{}, false
+	}
+	return e.Value.(storedResponse).resp, true
+}
+
 // finish releases key and stores resp when it is not nil. An error means the
 // receipt file did not take the entry; the memory copy still answers until
 // the service restarts.

@@ -137,6 +137,7 @@ func renderPDF(v CaseView, at time.Time, limit int) []byte {
 	c.trigger()
 	c.findings()
 	c.moreUnknowns()
+	c.questions()
 	c.consequences()
 	c.queries()
 	c.baselineCounts()
@@ -919,6 +920,20 @@ func (c *casePDF) lateAlerts() {
 		c.item("", text, "")
 	}
 	more()
+}
+
+const questionsNote = "People asked these questions in the chat, and the AI investigator answered them. The detector checked only that the numbers come from the logs."
+
+func (c *casePDF) questions() {
+	if len(c.v.Questions) == 0 {
+		return
+	}
+	c.Section("Questions and answers")
+	c.Small(questionsNote)
+	for _, q := range c.v.Questions {
+		c.Row("Question", c.verbatim(q.Question))
+		c.Row("Answer", c.verbatim(q.Answer))
+	}
 }
 
 func (c *casePDF) containment(ct ContainmentView) {

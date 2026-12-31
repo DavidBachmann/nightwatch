@@ -9,6 +9,7 @@ const (
 	PromptExpert = "expert.v7"
 	PromptSignIn = "signin.v2"
 	PromptWatch  = "watch.v1"
+	PromptAsk    = "ask.v1"
 	promptAccess = "access.v4"
 	promptGuard  = "guard.v4"
 	// promptSignInV1 is the sign-in prompt whose model copied every count.
@@ -65,6 +66,10 @@ var toolNeeds = map[string][]toolNeed{
 	},
 	PromptWatch: {
 		{toolComparePeriods, needRequired},
+		{toolSummarizeRequests, needOptional},
+	},
+	PromptAsk: {
+		{toolComparePeriods, needOptional},
 		{toolSummarizeRequests, needOptional},
 	},
 	promptSignInV1: {

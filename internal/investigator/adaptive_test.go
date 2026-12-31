@@ -290,7 +290,7 @@ func TestExpertPromptStaysAsItIs(t *testing.T) {
 
 // The need table, the recipes and OptionalTools agree for every recipe.
 func TestNeedTableMatchesTheRecipes(t *testing.T) {
-	for _, r := range []recipe{activityRecipe(), triageRecipe(), accessRecipe(), watchRecipe()} {
+	for _, r := range []recipe{activityRecipe(), triageRecipe(), accessRecipe(), watchRecipe(), askRecipe()} {
 		var table []string
 		for _, tn := range toolNeeds[r.promptVersion] {
 			table = append(table, tn.tool)

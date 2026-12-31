@@ -129,7 +129,8 @@ type page struct {
 	// case link, it opens on every computer.
 	Archive *archiveLink
 	// Thread is the first message of the case in Slack, or "". The message
-	// then replies to it. Only a copy sets it.
+	// then replies to it. Only a copy sets it, or any page to Slack while
+	// questions are on.
 	Thread string
 }
 
@@ -283,7 +284,14 @@ func (s *service) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	attrs := []any{"case_id", p.CaseID, "update_no", p.UpdateNo, "delivery_id", req.DeliveryID}
-	sent := s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "page", key: key, to: to, approved: approved, attrs: attrs},
+	send := sendRequest{route: routeDeliver, noun: "page", key: key, to: to, approved: approved, attrs: attrs}
+	if s.cfg.Questions && to == ProviderSlack {
+		installation := installationOf(key, p.CaseID)
+		if p.Thread = s.slackThread(installation, p.CaseID); p.Thread == "" {
+			send.receipt = func(r *acceptedResponse) { s.keepThread(installation, p.CaseID, *r) }
+		}
+	}
+	sent := s.sendOnce(w, r, send,
 		func(base string) (string, error) { return s.senders[to].sendPage(r.Context(), base, p, callKey) })
 	// A copy of a watch's page would go around the approval of its
 	// recipients.
@@ -454,23 +462,25 @@ func loopback(link string) bool {
 }
 
 // validSymptom accepts 1 to 300 characters of valid UTF-8 in at most three
-// lines, none of them empty. It rejects other control and format characters, line and paragraph separators, private-use
-// characters and noncharacters, so a symptom cannot break the message layout
-// or hide text, for example with a direction override.
+// lines, none of them empty. It rejects hidden characters, so a symptom
+// cannot break the message layout or hide text.
 func validSymptom(s string) bool {
-	if s == "" || !utf8.ValidString(s) || utf8.RuneCountInString(s) > maxSymptomRunes {
-		return false
-	}
 	lines := strings.Split(s, "\n")
-	if len(lines) > maxSymptomLines || slices.Contains(lines, "") {
-		return false
-	}
-	for _, r := range s {
-		if r != '\n' && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Co) || noncharacter(r) {
-			return false
-		}
-	}
-	return true
+	return validText(s, maxSymptomRunes) && len(lines) <= maxSymptomLines && !slices.Contains(lines, "")
+}
+
+// validText accepts 1 to limit characters of valid UTF-8 without hidden ones
+// other than line breaks.
+func validText(s string, limit int) bool {
+	return s != "" && utf8.ValidString(s) && utf8.RuneCountInString(s) <= limit &&
+		!strings.ContainsFunc(s, func(r rune) bool { return r != '\n' && hiddenRune(r) })
+}
+
+// hiddenRune reports control and format characters, such as a direction
+// override, line and paragraph separators, private-use characters and
+// noncharacters.
+func hiddenRune(r rune) bool {
+	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Co) || noncharacter(r)
 }
 
 // noncharacter reports whether r is one of the 66 Unicode noncharacters:

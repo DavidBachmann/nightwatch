@@ -39,6 +39,7 @@ var pageTemplates = template.Must(template.New("").Funcs(template.FuncMap{
 	"fields":         fields,
 	"confidenceNote": func() string { return confidenceNote },
 	"mappingNote":    func() string { return mappingNote },
+	"questionsNote":  func() string { return questionsNote },
 	"approvalText":   func() string { return report.ApprovalUnknown },
 	"watchStatus":    WatchStatusText,
 	"watchRule":      watchRuleText,

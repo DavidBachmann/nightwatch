@@ -77,6 +77,7 @@ const (
 	codeUnknownOperation = "unknown_operation"
 	codeUnknownCaller    = "unknown_caller"
 	codeUnknownOutcome   = "unknown_outcome"
+	codeUnknownFilter    = "unknown_filter"
 )
 
 func gapFor(code string) gap { return gap{Code: code, Detail: gapDetail(code)} }
@@ -196,13 +197,15 @@ func gapDetail(code string) string {
 	case codeUnknownPeriod:
 		return "period names no period of the copy. compare_periods lists them all."
 	case codeUnknownGroupBy:
-		return "group_by must be operation, caller, outcome, status, region or tenant."
+		return "group_by must be operation, caller, outcome, status, region or tenant. The copy for a question also takes rows."
 	case codeUnknownOperation:
 		return "The copy holds no request for filter.operation. Use a key from an answer that groups by operation."
 	case codeUnknownCaller:
 		return "The copy has no caller with the ref in filter.caller. Use a key from an answer that groups by caller."
 	case codeUnknownOutcome:
 		return "filter.outcome must be success, denied, client_error or server_error."
+	case codeUnknownFilter:
+		return "Only the copy for a question takes filter.region and filter.rows."
 	case codeRequestNotFound:
 		return "No response receipt in the window names the case's request for the case credential, so the request has no link."
 	}

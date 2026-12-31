@@ -37,6 +37,7 @@ const (
 	toolSubmitAccessReport = "submit_access_report"
 	toolSubmitSignInReport = "submit_sign_in_report"
 	toolSubmitWatchReport  = "submit_watch_report"
+	toolSubmitAnswer       = "submit_answer"
 )
 
 // Output bounds per model call. The model's reasoning counts against them.
@@ -56,6 +57,9 @@ type recipe struct {
 	promptVersion string
 	system        string
 	tools         []string
+	// evidenceTool, when set, defines the evidence tools in place of
+	// lookupEvidenceTool.
+	evidenceTool func(name string) (evidenceTool, bool)
 	// opening, when set, lists the tools that must all answer for the
 	// signal window before the recipe accepts a call to any other evidence
 	// tool. openingRefusal tells the model why another call was refused.
@@ -113,11 +117,20 @@ func triageRecipe() recipe {
 
 func (r recipe) allows(tool string) bool { return slices.Contains(r.tools, tool) }
 
+func (r recipe) tool(name string) evidenceTool {
+	if r.evidenceTool != nil {
+		t, _ := r.evidenceTool(name)
+		return t
+	}
+	t, _ := lookupEvidenceTool(name)
+	return t
+}
+
 // modelTools returns the tool definitions the model sees, in a fixed order.
 func (r recipe) modelTools() []model.Tool {
 	out := make([]model.Tool, 0, len(r.tools)+1)
 	for _, name := range r.tools {
-		t, _ := lookupEvidenceTool(name)
+		t := r.tool(name)
 		out = append(out, model.Tool{Name: name, Description: t.description, Schema: json.RawMessage(t.schema)})
 	}
 	return append(out, r.terminal)

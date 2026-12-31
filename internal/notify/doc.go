@@ -1,6 +1,7 @@
 // Package notify is the HTTP client for the notifier Sprite's routes: POST
 // /v1/deliver for pages, POST /v1/export for the case file email, POST
-// /v1/archive for the PDF of a case and POST /v1/recipients/check for the
+// /v1/archive for the PDF of a case, POST /v1/questions and POST /v1/answers
+// for the questions in a Slack thread, and POST /v1/recipients/check for the
 // approval check before a watch is enabled.
 //
 // It sends one templated message or one case file per call and reports the

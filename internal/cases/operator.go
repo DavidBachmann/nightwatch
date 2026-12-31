@@ -124,6 +124,9 @@ type CaseRecord struct {
 	// Archive is the case's copy in the archive. It is nil while archiving
 	// is off, and for a case that has not changed since it is on.
 	Archive *ArchiveCopy
+	// Questions are what people asked about the case in its chat thread,
+	// oldest first.
+	Questions []Question
 }
 
 // Incident returns the incident with the given number.
@@ -276,6 +279,9 @@ func (s *Store) CaseRecord(ctx context.Context, id int64) (CaseRecord, error) {
 		return CaseRecord{}, err
 	}
 	if rec.Containment, err = containmentOf(ctx, tx, id); err != nil {
+		return CaseRecord{}, err
+	}
+	if rec.Questions, err = s.questions(ctx, tx, `incident_id = ? ORDER BY question_id`, id); err != nil {
 		return CaseRecord{}, err
 	}
 	if s.opts.Archive != "" {

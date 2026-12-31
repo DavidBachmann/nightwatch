@@ -90,7 +90,7 @@ func TestParseArgsReencodesOnlyKnownFields(t *testing.T) {
 }
 
 func TestSchemasAreJSONObjects(t *testing.T) {
-	for _, r := range []recipe{activityRecipe(), triageRecipe(), accessRecipe(), signInRecipe()} {
+	for _, r := range []recipe{activityRecipe(), triageRecipe(), accessRecipe(), signInRecipe(), askRecipe()} {
 		for _, tl := range r.modelTools() {
 			var m map[string]any
 			if err := json.Unmarshal(tl.Schema, &m); err != nil || m["type"] != "object" {

@@ -8,7 +8,8 @@
 //     private network, the evidence service answers, a public host does not
 //     resolve, and the model connector still answers through the gateway.
 //   - notifier, inside the notifier Sprite: the connectors that its config
-//     names are connected, an optional archive can be read, the gateway
+//     names are connected, an optional archive can be read, Slack lets the
+//     bot read the channel when questions are on, the gateway
 //     lists no other connector, the evidence service does not answer, a public host does not resolve, and
 //     its connectors still answer through the gateway.
 //   - responder, inside the responder Sprite with containment: the gateway

@@ -77,11 +77,12 @@ func (c ArchiveClaim) Key(whole bool) string {
 // audit target is a case ID, a delivery key that holds one between slashes,
 // or another name. GLOB respects case, unlike LIKE, and a target that names
 // no case changes nothing, so an audit row never fails because of this. A
-// case that only gets more matches or a new attempt waits for the slow gap.
+// case that only gets more matches, a new attempt or an answer waits for the
+// slow gap.
 const archiveTriggers = `
 CREATE TRIGGER case_archive_audit AFTER INSERT ON audit
 WHEN (NEW.target GLOB 'NW-[1-9]*' OR NEW.target GLOB '*/NW-[1-9]*')
-	AND NEW.action NOT IN ('` + AuditDeliveryTry + `', '` + AuditRuleRecheck + `', '` + AuditArchiveStored + `')
+	AND NEW.action NOT IN ('` + AuditDeliveryTry + `', '` + AuditRuleRecheck + `', '` + AuditArchiveStored + `', '` + AuditQuestionAsked + `')
 BEGIN
 	INSERT INTO case_archive (incident_id, not_before, due_at)
 	SELECT id, NEW.at, NEW.at FROM incidents
@@ -135,7 +136,7 @@ func (s *Store) setArchive(ctx context.Context) error {
 			}
 			query += archiveTriggers
 		}
-		query = strings.NewReplacer("%QUIET%", `'`+AuditIncidentUpdated+`', '`+AuditJobClaimed+`'`,
+		query = strings.NewReplacer("%QUIET%", `'`+AuditIncidentUpdated+`', '`+AuditJobClaimed+`', '`+AuditQuestionAnswered+`'`,
 			"%SLOW%", strconv.Itoa(int(ArchiveSlowGap/time.Second)), "%GAP%", strconv.Itoa(int(ArchiveGap/time.Second))).Replace(query)
 		if _, err := tx.ExecContext(ctx, query); err != nil {
 			return err

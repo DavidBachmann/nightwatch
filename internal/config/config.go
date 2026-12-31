@@ -250,6 +250,9 @@ type Notifier struct {
 	// of the archive's place, which setup writes. Another value makes one
 	// report go out at once.
 	WeeklyReport string `json:"weekly_report,omitempty"`
+	// Questions lets people ask about an open case in its Slack thread.
+	// Setup takes it from the notifier config.
+	Questions bool `json:"questions,omitempty"`
 	// TriageDeadline is how long the first page of a critical case waits
 	// under the triage hold: the time a late signed receipt may take.
 	// The detector's fixed rule drops the page when its own scheduler check

@@ -412,8 +412,19 @@ const signalSignInFailures = "baseline_sign_in_failures"
 // caller.
 const signalWatchMatch = "watch_match"
 
+// signalQuestion is the code of a person's question about a case. Each
+// question is a case of its own here, so it gets a fresh copy of requests
+// and leaves the evidence of the case that it is about unchanged. Its window
+// is the time of the alert, and its credential_ref the caller.
+const signalQuestion = "case_question"
+
+const maxQuestionWindow = 2 * time.Hour
+
+// fromRequestSet reports a signal whose case answers from a copy of requests.
+func fromRequestSet(code string) bool { return code == signalWatchMatch || code == signalQuestion }
+
 func (sg signalJSON) validate(now time.Time) error {
-	signIn, watch := sg.Code == signalSignInFailures, sg.Code == signalWatchMatch
+	signIn, watch := sg.Code == signalSignInFailures, fromRequestSet(sg.Code)
 	for _, f := range []struct {
 		name, value string
 		required    bool
@@ -446,6 +457,11 @@ func (sg signalJSON) validate(now time.Time) error {
 		return fmt.Errorf("a %s signal names no request_ref", signalWatchMatch)
 	case watch && (sg.ObservedRequests < 1 || sg.ExpectedRequests != 0 || sg.RegionsObserved != 0 || sg.RegionsExpected != 0):
 		return fmt.Errorf("a %s signal counts at least one observed request and nothing else", signalWatchMatch)
+	case sg.Code == signalQuestion:
+		if sg.CredentialRef == "" || sg.Rule != (requestset.Trigger{}) || !sg.WindowEnd.After(sg.WindowStart) ||
+			sg.WindowEnd.Sub(sg.WindowStart) > maxQuestionWindow {
+			return fmt.Errorf("a %s signal needs credential_ref and a window of at most %s, and names no rule", signalQuestion, maxQuestionWindow)
+		}
 	case watch && (!sg.WindowStart.Equal(sg.WindowStart.Truncate(time.Minute)) || sg.WindowEnd.Sub(sg.WindowStart) != time.Minute):
 		return fmt.Errorf("the window of a %s signal is one full minute", signalWatchMatch)
 	case !watch && sg.Rule != (requestset.Trigger{}):
@@ -492,7 +508,7 @@ func (s *service) handleSignal(w http.ResponseWriter, r *http.Request, caller st
 		s.rejectIngest(w, r, caller, http.StatusUnprocessableEntity, codeInvalidSignal, err.Error())
 		return
 	}
-	if _, ok := s.cfg.credential(sg.CredentialRef); !ok && sg.Code != signalSignInFailures && sg.Code != signalWatchMatch {
+	if _, ok := s.cfg.credential(sg.CredentialRef); !ok && sg.Code != signalSignInFailures && !fromRequestSet(sg.Code) {
 		s.rejectIngest(w, r, caller, http.StatusUnprocessableEntity, codeCredentialNotConfig, "credential_ref is not configured on the evidence service")
 		return
 	}
@@ -617,11 +633,11 @@ func ensureCase(ctx context.Context, tx *sql.Tx, caseID string, sg signalJSON, n
 // one minute to belong to.
 func checkOneWatchSignal(ctx context.Context, tx *sql.Tx, caseID, code string) error {
 	var signals, watches int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(CASE WHEN json_extract(payload, '$.code') = ? THEN 1 END)
-		FROM signals WHERE case_id = ?`, signalWatchMatch, caseID).Scan(&signals, &watches); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), COUNT(CASE WHEN json_extract(payload, '$.code') IN (?, ?) THEN 1 END)
+		FROM signals WHERE case_id = ?`, signalWatchMatch, signalQuestion, caseID).Scan(&signals, &watches); err != nil {
 		return err
 	}
-	if watches > 0 || (signals > 0 && code == signalWatchMatch) {
+	if watches > 0 || (signals > 0 && fromRequestSet(code)) {
 		return errWatchCase
 	}
 	return nil

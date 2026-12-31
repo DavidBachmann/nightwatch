@@ -64,6 +64,7 @@ type service struct {
 	copying sync.Mutex
 	// archiving holds the cases whose upload runs now.
 	archiving sync.Map
+	slack     slackReads
 	// recipientKey also signs the handles of archive files.
 	recipientKey []byte
 
@@ -220,13 +221,18 @@ func (s *service) close() {
 }
 
 // handler returns the routes: POST /v1/deliver, POST /v1/export, POST
-// /v1/archive, POST /v1/recipients/check and GET /healthz.
+// /v1/archive, POST /v1/recipients/check and GET /healthz. With questions on,
+// also POST /v1/questions and POST /v1/answers.
 func (s *service) handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/deliver", s.handleDeliver)
 	mux.HandleFunc("POST /v1/export", s.handleExport)
 	mux.HandleFunc("POST "+routeArchive, s.handleArchive)
 	mux.HandleFunc("POST "+routeRecipientsCheck, s.handleRecipientsCheck)
+	if s.cfg.Questions {
+		mux.HandleFunc("POST "+routeQuestions, s.handleQuestions)
+		mux.HandleFunc("POST "+routeAnswers, s.handleAnswer)
+	}
 	mux.HandleFunc("GET /healthz", s.handleHealth)
 	return mux
 }

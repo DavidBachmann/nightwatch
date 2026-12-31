@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/mail"
 	"slices"
@@ -106,6 +107,9 @@ type slackMessage struct {
 	// ReplyBroadcast shows a reply in the channel too, because Slack tells
 	// only the people who follow a thread about its replies.
 	ReplyBroadcast bool `json:"reply_broadcast,omitempty"`
+	// Markdown false shows characters such as * as they are. Slack's
+	// default is true.
+	Markdown *bool `json:"mrkdwn,omitempty"`
 }
 
 type slackResult struct {
@@ -129,29 +133,27 @@ func (r slackRoute) sendPage(ctx context.Context, base string, p page, _ string)
 	if err != nil {
 		return "", err
 	}
-	return r.postText(ctx, base, text, p.Thread)
+	ref, err := r.postText(ctx, base, slackMessage{Text: text, ThreadTS: p.Thread, ReplyBroadcast: p.Thread != ""})
+	var pe *providerError
+	if p.Thread != "" && errors.As(err, &pe) && (strings.Contains(pe.code, "thread") || pe.code == "cannot_reply_to_message") {
+		// The alert matters more than its place in a thread.
+		return r.postText(ctx, base, slackMessage{Text: text})
+	}
+	return ref, err
 }
 
 func (r slackRoute) send(ctx context.Context, base string, m message, _ string) (string, error) {
-	return r.postText(ctx, base, cmp.Or(m.marked, m.text), "")
+	return r.postText(ctx, base, slackMessage{Text: cmp.Or(m.marked, m.text)})
 }
 
-// postText posts rendered text to the configured channel, as a reply when
-// thread names a message, and returns the message ts.
+// postText posts m to the configured channel and returns the message ts. It
+// escapes the text of m. LinkNames stays false, so a name such as @channel
+// notifies nobody. The unfurls stay false too: the case page needs sign-in,
+// and no other link should show content.
 // Slack answers HTTP 200 with ok false for most failures.
-func (r slackRoute) postText(ctx context.Context, base, text, thread string) (string, error) {
-	body, err := json.Marshal(slackMessage{
-		Channel: r.cfg.ChannelID,
-		Text:    slackEscaper.Replace(text),
-		// A name such as @channel in the text must not notify anyone.
-		LinkNames: false,
-		// The case page needs sign-in, so an unfurl attempt would only fail.
-		UnfurlLinks: false,
-		UnfurlMedia: false,
-		ThreadTS:    thread,
-
-		ReplyBroadcast: thread != "",
-	})
+func (r slackRoute) postText(ctx context.Context, base string, m slackMessage) (string, error) {
+	m.Channel, m.Text = r.cfg.ChannelID, slackEscaper.Replace(m.Text)
+	body, err := json.Marshal(m)
 	if err != nil {
 		return "", err
 	}
@@ -171,16 +173,18 @@ func (r slackRoute) postText(ctx context.Context, base, text, thread string) (st
 		return "", &providerError{code: "bad_provider_response", retryable: true}
 	}
 	if !res.OK {
-		code := errorCode(res.Error)
-		if code == "" {
-			code = "slack_error"
-		}
-		return "", &providerError{code: code, retryable: slackRetryable[code]}
+		return "", slackFailure(res.Error)
 	}
 	if !validReceipt(res.TS) {
 		return "", &providerError{code: "bad_provider_receipt", retryable: false}
 	}
 	return res.TS, nil
+}
+
+// slackFailure returns the error of an answer with ok false.
+func slackFailure(code string) *providerError {
+	code = cmp.Or(errorCode(code), "slack_error")
+	return &providerError{code: code, retryable: slackRetryable[code]}
 }
 
 // resendRoute emails the configured recipient list.

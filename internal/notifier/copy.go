@@ -58,7 +58,7 @@ func (s *service) sendCopy(to string, p page, key string) error {
 	if err != nil {
 		return err
 	}
-	thread := threadKey(key, p.CaseID, to)
+	thread := threadKey(installationOf(key, p.CaseID), p.CaseID, to)
 	first, found, _ := s.idempotency.begin(thread)
 	// The version names the channel. A thread of another channel has no
 	// place in this one.
@@ -79,12 +79,17 @@ func (s *service) sendCopy(to string, p page, key string) error {
 	return err
 }
 
-// threadKey is the key of a case's first copy among the receipts. It takes
-// the installation from the delivery key, because a new database counts its
+// threadKey is the key of a case's first message on a route among the
+// receipts. It names the installation, because a new database counts its
 // cases from the start again.
-func threadKey(key, caseID, to string) string {
-	installation, _, _ := strings.Cut(key, "/"+caseID+"/")
+func threadKey(installation, caseID, to string) string {
 	return installation + "/" + caseID + "/copy/" + to
+}
+
+// installationOf returns the installation in the delivery key of a case.
+func installationOf(key, caseID string) string {
+	installation, _, _ := strings.Cut(key, "/"+caseID+"/")
+	return installation
 }
 
 // waitCopies waits for the copies that still run, until ctx is done.

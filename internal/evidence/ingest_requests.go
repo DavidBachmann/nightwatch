@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
@@ -20,13 +21,17 @@ const (
 
 var (
 	errCaseNotFound       = errors.New("no such case")
-	errCaseNotWatch       = errors.New("case is not a watch case")
+	errCaseNotWatch       = errors.New("case takes no request set")
 	errRequestSetMismatch = errors.New("request set does not fit the case")
 	errRequestSetConflict = errors.New("request set conflict")
 )
 
-// handleRequestSet stores the frozen copy of requests of a watch case. A
-// case keeps its first copy.
+// questionSetKept is how long the copy for a question stays. The detector
+// checks the answer right after the job, so nothing needs the copy later.
+const questionSetKept = time.Hour
+
+// handleRequestSet stores the frozen copy of requests of a watch case or of
+// a question. A case keeps its first copy.
 func (s *service) handleRequestSet(w http.ResponseWriter, r *http.Request, caller string) {
 	now := s.clock.Now()
 	caseID := r.PathValue("case_id")
@@ -35,7 +40,7 @@ func (s *service) handleRequestSet(w http.ResponseWriter, r *http.Request, calle
 		return
 	}
 	var set requestset.Set
-	if e := decodeBody(r, &set); e != nil {
+	if e := decodeBodyWithin(r, maxRequestSetBody, &set); e != nil {
 		// The decoder's reason can quote a caller or a record ref.
 		s.rejectIngest(w, r, caller, e.Status, e.Code, "the body is not one encoded request set within the size limit")
 		return
@@ -49,9 +54,9 @@ func (s *service) handleRequestSet(w http.ResponseWriter, r *http.Request, calle
 		writeError(w, http.StatusInternalServerError, "internal", "encode request set")
 		return
 	}
-	if len(body) > requestset.MaxBytes {
+	if len(body) > set.ByteLimit() {
 		s.rejectIngest(w, r, caller, http.StatusRequestEntityTooLarge, codeBodyTooLarge,
-			fmt.Sprintf("the request set exceeds %d bytes", requestset.MaxBytes))
+			fmt.Sprintf("the request set exceeds %d bytes", set.ByteLimit()))
 		return
 	}
 	digest, err := set.Digest()
@@ -65,8 +70,15 @@ func (s *service) handleRequestSet(w http.ResponseWriter, r *http.Request, calle
 		if err := checkSetCase(r.Context(), tx, caseID, set); err != nil {
 			return err
 		}
+		table := "request_sets"
+		if set.Question {
+			table = "question_sets"
+			if _, err := tx.ExecContext(r.Context(), `DELETE FROM question_sets WHERE received_at < ?`, dbTime(now.Add(-questionSetKept))); err != nil {
+				return err
+			}
+		}
 		var stored string
-		err := tx.QueryRowContext(r.Context(), `SELECT digest FROM request_sets WHERE case_id = ?`, caseID).Scan(&stored)
+		err := tx.QueryRowContext(r.Context(), `SELECT digest FROM `+table+` WHERE case_id = ?`, caseID).Scan(&stored)
 		switch {
 		case err == nil && stored == digest:
 			duplicate = true
@@ -75,7 +87,7 @@ func (s *service) handleRequestSet(w http.ResponseWriter, r *http.Request, calle
 		case !errors.Is(err, sql.ErrNoRows):
 			return err
 		default:
-			if _, err := tx.ExecContext(r.Context(), `INSERT INTO request_sets (case_id, digest, body, received_at) VALUES (?, ?, ?, ?)`,
+			if _, err := tx.ExecContext(r.Context(), `INSERT INTO `+table+` (case_id, digest, body, received_at) VALUES (?, ?, ?, ?)`,
 				caseID, digest, string(body), dbTime(now)); err != nil {
 				return err
 			}
@@ -90,7 +102,7 @@ func (s *service) handleRequestSet(w http.ResponseWriter, r *http.Request, calle
 		s.rejectIngest(w, r, caller, http.StatusNotFound, codeCaseNotFound, "no such case")
 		return
 	case errors.Is(err, errCaseNotWatch):
-		s.rejectIngest(w, r, caller, http.StatusUnprocessableEntity, codeCaseNotWatch, "only a case that a watch opened takes a request set")
+		s.rejectIngest(w, r, caller, http.StatusUnprocessableEntity, codeCaseNotWatch, "only a case that a watch or a question opened takes a request set, and each its own kind")
 		return
 	case errors.Is(err, errRequestSetMismatch):
 		s.rejectIngest(w, r, caller, http.StatusUnprocessableEntity, codeRequestSetMismatch,
@@ -108,8 +120,8 @@ func (s *service) handleRequestSet(w http.ResponseWriter, r *http.Request, calle
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// checkSetCase checks that the case is a watch case and that the set is
-// about the match that opened it.
+// checkSetCase checks that the case takes this kind of set and that the set
+// is about the signal that opened it.
 func checkSetCase(ctx context.Context, tx *sql.Tx, caseID string, set requestset.Set) error {
 	var service, environment, caller, code, operation, start, end string
 	err := tx.QueryRowContext(ctx, `SELECT c.service, c.environment, c.credential_ref,
@@ -122,7 +134,7 @@ func checkSetCase(ctx context.Context, tx *sql.Tx, caseID string, set requestset
 		return errCaseNotFound
 	case err != nil:
 		return err
-	case code != signalWatchMatch:
+	case !set.Question && code != signalWatchMatch, set.Question && code != signalQuestion:
 		return errCaseNotWatch
 	}
 	minute := set.Periods[0]
@@ -137,7 +149,8 @@ func checkSetCase(ctx context.Context, tx *sql.Tx, caseID string, set requestset
 // none.
 func (s *service) loadRequestSet(ctx context.Context, caseID string) (requestset.Set, bool, error) {
 	var body string
-	err := s.store.read.QueryRowContext(ctx, `SELECT body FROM request_sets WHERE case_id = ?`, caseID).Scan(&body)
+	err := s.store.read.QueryRowContext(ctx, `SELECT body FROM request_sets WHERE case_id = ?1
+		UNION ALL SELECT body FROM question_sets WHERE case_id = ?1`, caseID).Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return requestset.Set{}, false, nil
 	}
@@ -151,16 +164,9 @@ func (s *service) loadRequestSet(ctx context.Context, caseID string) (requestset
 	return set, true, nil
 }
 
-// span is the time range from the earliest period of a set to the end of
-// its first period, which is the latest one.
 func span(set requestset.Set) window {
-	w := window{Start: set.Periods[0].Start, End: set.Periods[0].End}
-	for _, p := range set.Periods {
-		if p.Start.Before(w.Start) {
-			w.Start = p.Start
-		}
-	}
-	return w
+	from, to := set.Span()
+	return window{Start: from, End: to}
 }
 
 func (w window) within(o window) bool { return !w.Start.Before(o.Start) && !w.End.After(o.End) }

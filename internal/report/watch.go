@@ -269,7 +269,7 @@ func (f WatchFacts) numbers() map[int]bool {
 		}
 	}
 	key := func(groupBy, k string) {
-		if n, err := strconv.Atoi(k); groupBy == requestset.ByStatus && err == nil {
+		if n, err := strconv.Atoi(k); (groupBy == requestset.ByStatus || groupBy == requestset.ByRows) && err == nil {
 			add(n)
 		}
 	}
@@ -278,6 +278,9 @@ func (f WatchFacts) numbers() map[int]bool {
 		for _, g := range s.Answer.Groups {
 			key(s.Answer.GroupBy, g.Key)
 			add(g.Requests)
+			if g.BusiestMinute > 0 {
+				add(g.BusiestMinute)
+			}
 			for _, n := range []*int{g.DistinctRecords, g.RowsReturned} {
 				if n != nil {
 					add(*n)
@@ -290,7 +293,13 @@ func (f WatchFacts) numbers() map[int]bool {
 		answers = append(answers, c.Stated, c.Answer)
 	}
 	for _, c := range answers {
-		add(c.CompletePrior, c.OtherGroups, len(c.Periods)-1)
+		earlier := 0
+		for i := range c.Periods {
+			if c.Earlier(i) {
+				earlier++
+			}
+		}
+		add(c.CompletePrior, c.OtherGroups, earlier)
 		for _, p := range c.Periods {
 			add(p.Requests)
 			// The daily periods reach back 7 days.
@@ -302,8 +311,13 @@ func (f WatchFacts) numbers() map[int]bool {
 			key(c.GroupBy, g.Key)
 			add(g.Requests...)
 			used := 0
-			for _, n := range g.Requests[1:] {
-				if n > 0 {
+			for _, n := range []*int{g.PerMinute, g.UsualPerMinute} {
+				if n != nil {
+					add(*n)
+				}
+			}
+			for i, n := range g.Requests {
+				if n > 0 && c.Earlier(i) {
 					used++
 				}
 			}

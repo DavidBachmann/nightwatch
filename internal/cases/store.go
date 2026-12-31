@@ -169,6 +169,7 @@ var schemaTables = []string{
 	"scheduler_checks",
 	"history_imports", "history_spans", "baseline_cursor", "baseline_findings", "baseline_pairings",
 	"watch_health", "containment", "watch_questions", "job_request_sets", "case_archive", "delivery_archive",
+	"case_questions",
 }
 
 // checkTables refuses a database that carries the latest version number but

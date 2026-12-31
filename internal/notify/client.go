@@ -202,6 +202,8 @@ type response struct {
 	// Handle and Link are only in the receipt of an archive file.
 	Handle string `json:"handle"`
 	Link   string `json:"link"`
+	// The page is only in the answer of POST /v1/questions.
+	QuestionsPage
 }
 
 // Signer signs a request for the notifier. *wakesig.Signer with the notifier
@@ -212,13 +214,15 @@ type Signer interface {
 
 // Client sends messages to the notifier Sprite.
 type Client struct {
-	url        string
-	exportURL  string
-	archiveURL string
-	checkURL   string
-	token      string
-	signer     Signer
-	http       *http.Client
+	url          string
+	exportURL    string
+	archiveURL   string
+	checkURL     string
+	questionsURL string
+	answersURL   string
+	token        string
+	signer       Signer
+	http         *http.Client
 }
 
 // NewClient returns a Client for the notifier at baseURL. The token is for the
@@ -241,16 +245,26 @@ func NewClient(baseURL, token string, signer Signer, timeout time.Duration) (*Cl
 	if err != nil {
 		return nil, fmt.Errorf("notifier URL: %w", err)
 	}
+	questionsURL, err := url.JoinPath(baseURL, "v1", "questions")
+	if err != nil {
+		return nil, fmt.Errorf("notifier URL: %w", err)
+	}
+	answersURL, err := url.JoinPath(baseURL, "v1", "answers")
+	if err != nil {
+		return nil, fmt.Errorf("notifier URL: %w", err)
+	}
 	if signer == nil {
 		return nil, errors.New("notifier client needs a request signer")
 	}
 	return &Client{
-		url:        endpoint,
-		exportURL:  exportURL,
-		archiveURL: archiveURL,
-		checkURL:   checkURL,
-		token:      token,
-		signer:     signer,
+		url:          endpoint,
+		exportURL:    exportURL,
+		archiveURL:   archiveURL,
+		checkURL:     checkURL,
+		questionsURL: questionsURL,
+		answersURL:   answersURL,
+		token:        token,
+		signer:       signer,
 		http: &http.Client{
 			Timeout: timeout,
 			// A redirect could carry the bearer token to another host, so

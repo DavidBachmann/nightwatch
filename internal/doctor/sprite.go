@@ -101,6 +101,9 @@ func (r *run) notifier(cfg notifier.Config) {
 			if cfg.Archive != nil && cfg.Archive.Resolved().Connector == s.query {
 				r.archivePath(base, cfg.Archive.Resolved())
 			}
+			if cfg.Questions && s.name == notifier.ProviderSlack {
+				r.slackHistory(base, *cfg.Slack)
+			}
 		}
 	}
 	proved := r.allowList(self, func(c gatewayConnection) bool {

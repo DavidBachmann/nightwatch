@@ -422,6 +422,8 @@ func (s *service) runJob(ctx context.Context, job Job) Result {
 		res = j.fallbackSignInReport(ctx, reason)
 	case job.Recipe == RecipeWatch:
 		res = j.fallbackWatchReport(ctx, reason)
+	case job.Recipe == RecipeAsk:
+		res = j.noAnswer(reason)
 	default:
 		res = j.fallbackReport(ctx, reason)
 	}

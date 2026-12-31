@@ -240,6 +240,9 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger, version str
 	}
 	deps := Deps{Store: store, Notifier: notifier, Investigator: inv, Evidence: ev, Clock: clock.System{}, Log: log,
 		Version: version}
+	if cfg.Notifier.Questions {
+		deps.Thread = notifier
+	}
 	if cfg.Containment.Enabled() {
 		if deps.Responder, err = newResponder(cfg, clock.System{}); err != nil {
 			return err

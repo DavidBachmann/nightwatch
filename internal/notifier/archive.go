@@ -277,7 +277,7 @@ func (s *service) storeCall(ctx context.Context, base string, a Archive, c Archi
 			return providerResponse{}, err
 		}
 	}
-	return s.call(ctx, c.Method, base+fill.Replace(c.Path), contentType, body, nil)
+	return s.call(ctx, c.Method, base+fill.Replace(c.Path), contentType, body, nil, maxProviderResponse)
 }
 
 // form builds the multipart form. The metadata goes first, because a

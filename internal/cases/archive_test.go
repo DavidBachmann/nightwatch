@@ -119,6 +119,27 @@ func TestArchivePace(t *testing.T) {
 	}
 }
 
+// A question alone sends no file. Its answer waits for the slow pace.
+func TestArchiveTakesAQuestionWithItsAnswer(t *testing.T) {
+	s := openStore(t, archived(demo))
+	now := minute.Add(2 * time.Minute)
+	openCase(t, s, now)
+	mustArchive(t, s, now)
+	if err := s.AddQuestion(ctx, 42, "1766807001.000100", "Which region?", "", now.Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	notDue(t, s, now.Add(24*time.Hour), "a question without an answer")
+	q, ok, err := s.DueQuestion(ctx, now.Add(time.Minute))
+	if err != nil || !ok {
+		t.Fatalf("due question = %t, %v", ok, err)
+	}
+	if err := s.AnswerQuestion(ctx, q, "region-1", true, now.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	notDue(t, s, now.Add(ArchiveSlowGap), "an answer")
+	mustArchive(t, s, now.Add(2*time.Minute+ArchiveSlowGap))
+}
+
 // A new change does not cut the wait after a failure short.
 func TestArchiveRetry(t *testing.T) {
 	s := openStore(t, archived(demo))

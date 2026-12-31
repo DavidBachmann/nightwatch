@@ -267,6 +267,8 @@ Each request needs the Sprites token and the Detector's signature. `GET /healthz
 | Notifier | `POST /v1/deliver` | Send one message, with an `Idempotency-Key` |
 | Notifier | `POST /v1/export` | Email one case file, with an `Idempotency-Key` |
 | Notifier | `POST /v1/archive` | Store the PDF of a case or the weekly report in the [archive](archive.md), with an `Idempotency-Key` |
+| Notifier | `POST /v1/questions` | Read the new questions in the Slack thread of a case. Only with [questions](connectors.md#questions-in-the-slack-thread) on. |
+| Notifier | `POST /v1/answers` | Post an answer in that thread, with an `Idempotency-Key`. Only with questions on. |
 | Notifier | `POST /v1/recipients/check` | Check that a watch's approved recipients are still current |
 | Responder | `POST /v1/actions/run` | Forward one signed action. The answer is accepted, refused or unknown. |
 

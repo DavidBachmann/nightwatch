@@ -128,7 +128,15 @@
 </table>
 </div>
 {{end}}</section>
-{{end}}{{end}}{{with .Triage}}
+{{end}}{{end}}{{with .Questions}}
+<section id="questions" class="block" aria-labelledby="questions-title">
+<h2 id="questions-title">Questions and answers</h2>
+<p class="muted">{{questionsNote}}</p>
+<dl class="facts">
+{{range .}}<div class="fact"><dt>{{stamp .AskedAt}}</dt><dd><p><strong>{{.Question}}</strong></p><p>{{.Answer}}</p></dd></div>
+{{end}}</dl>
+</section>
+{{end}}{{with .Triage}}
 <section class="block" aria-labelledby="triage-title">
 <h2 id="triage-title">Triage</h2>
 <p>Decision: <strong>{{.Decision}}</strong>. {{clip .Hypothesis}} <span class="cites">{{template "refs" .Evidence}}</span></p>

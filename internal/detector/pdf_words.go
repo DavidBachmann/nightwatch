@@ -254,6 +254,7 @@ var failedCalls = map[string]string{
 	"unknown_operation":            "the stored requests hold no request for the operation in the question",
 	"unknown_caller":               "the stored requests hold no caller with the ID in the question",
 	"unknown_outcome":              "the question named an outcome that does not exist",
+	"unknown_filter":               "the question used a filter that the stored requests do not have",
 }
 
 var (

@@ -86,12 +86,7 @@ func (w *Detector) runWatchJob(ctx context.Context, c cases.JobClaim, recipe str
 		w.jobFailed(ctx, c, fmt.Errorf("send the requests: %w", err))
 		return
 	}
-	from := set.Periods[0].Start
-	for _, p := range set.Periods {
-		if p.Start.Before(from) {
-			from = p.Start
-		}
-	}
+	from, _ := set.Span()
 	job, err := w.newJob(c, sig, evidenceID, recipe, w.dispatch.deadline, from, set.Periods[0].End)
 	if err != nil {
 		w.jobFailed(ctx, c, err)
@@ -140,12 +135,7 @@ func (w *Detector) watchRequests(ctx context.Context, c *cases.JobClaim, rule de
 	if matches == 0 {
 		return requestset.Set{}, errMatchConflict
 	}
-	for i, p := range set.Periods {
-		// The feed saw something in the period after all.
-		if p.Coverage == requestset.None && p.Total > 0 {
-			set.Periods[i].Coverage = requestset.Partial
-		}
-	}
+	set.CountPartial()
 	if err := w.store.FreezeRequestSet(ctx, *c, set, matches, w.clock.Now()); err != nil {
 		return requestset.Set{}, err
 	}
@@ -187,10 +177,10 @@ func (w *Detector) coverPeriods(ctx context.Context, sc *cases.RequestScope, per
 		}
 		sc.Baseline = &p.whole
 		now := w.clock.Now()
-		from := periods[len(periods)-1].Start
+		from, to := requestset.Set{Periods: periods}.Span()
 		var groups []*inquiry.FeedCoverage
 		for _, g := range p.groups {
-			cov, err := w.store.BaselineCoverage(ctx, g, from, periods[0].End)
+			cov, err := w.store.BaselineCoverage(ctx, g, from, to)
 			if err != nil {
 				return err
 			}
@@ -198,6 +188,9 @@ func (w *Detector) coverPeriods(ctx context.Context, sc *cases.RequestScope, per
 		}
 		for i := range periods {
 			periods[i].Coverage = coverageOf(groups, inquiry.Interval{From: periods[i].Start, To: periods[i].End})
+			if i > 0 && periods[i].Coverage == requestset.Complete && seenThrough(p.status).Before(periods[i].End) {
+				periods[i].Coverage = requestset.Partial
+			}
 		}
 		if periods[0].Coverage == requestset.Complete && seenThrough(p.status).Before(periods[0].End) {
 			periods[0].Coverage = requestset.Partial
@@ -312,6 +305,26 @@ type WatchAnswerCheck struct {
 	Check        WatchCheck
 }
 
+// recomputedFacts computes every usable answer of the two request tools again
+// from set. It returns the facts of those that agree, how many answers there
+// are and how many of them differ.
+func recomputedFacts(caseID string, sig client.Signal, evidenceID string, set requestset.Set,
+	rows []client.OperatorEvidence) (facts report.WatchFacts, answers, different int) {
+	own := slices.DeleteFunc(slices.Clone(rows), func(r client.OperatorEvidence) bool { return r.CaseID != caseID || ownCheckRow(r) })
+	items := evidenceItems(own)
+	for i, row := range own {
+		if row.Kind != evidenceKindTool || row.Status != statusOK || !requestTool(row.Tool) {
+			continue
+		}
+		answers++
+		if !sameAnswer(set, row) {
+			different++
+			items[i].Status = statusUnchecked
+		}
+	}
+	return report.BuildWatchFacts(watchFactsSignal(sig, evidenceID), items), answers, different
+}
+
 // CheckWatchAnswer checks a watch report against the case's evidence rows
 // and the frozen copy of requests. It computes every usable answer of the
 // two request tools again with the arguments in its row. One answer that
@@ -326,19 +339,8 @@ func CheckWatchAnswer(caseID string, sig client.Signal, evidenceID string, set r
 	for _, p := range set.Periods {
 		out.Check.Counted += p.Total
 	}
-	own := slices.DeleteFunc(slices.Clone(rows), func(r client.OperatorEvidence) bool { return r.CaseID != caseID || ownCheckRow(r) })
-	items := evidenceItems(own)
-	for i, row := range own {
-		if row.Kind != evidenceKindTool || row.Status != statusOK || !requestTool(row.Tool) {
-			continue
-		}
-		out.Check.Answers++
-		if !sameAnswer(set, row) {
-			out.Check.Different++
-			items[i].Status = statusUnchecked
-		}
-	}
-	facts := report.BuildWatchFacts(watchFactsSignal(sig, evidenceID), items)
+	var facts report.WatchFacts
+	facts, out.Check.Answers, out.Check.Different = recomputedFacts(caseID, sig, evidenceID, set, rows)
 	out.Shown = report.DeterministicWatch(facts)
 	switch {
 	case r == nil:

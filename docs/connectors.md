@@ -189,6 +189,22 @@ The name is `slack`, `resend` or one of your channels, and it must be configured
 
 Alerts of your watches have no copy, because you approved who gets them. Notices, test pages and case files have none either.
 
+### Questions in the Slack thread
+
+When one key makes far more requests than usual, people can ask about the case in its Slack thread, for example "@Sprites Bot has this key read from that region before?" The investigator looks at the logs, and the answer comes back in the thread. To turn it on, add `"questions": true` to `deploy/notifier.json` and run setup. Slack must be the `primary` route or `copy_to`.
+
+- **Who can ask:** everyone in the channel. Its members are the only access control.
+- **What to write:** a new reply in the thread that mentions the bot, with at most 300 characters. The bot ignores an edited message and a message with a file.
+- **Where the text goes:** to the model provider. Never paste a secret or customer data into a question. Nightwatch does not send the name of the person who asks.
+- **What an answer does:** nothing but inform. It never changes the case, sends an alert or offers an action. To act, open the case.
+- **Which cases:** a surge by one key. For another kind of case, the bot says that it cannot help.
+- **Where it stays:** the case page and the case file show each question and its answer. The case file also goes to your [archive](archive.md) and into the email of a resolved case.
+- **Limits:** 5 questions for each case and 20 a day, one at a time for each case. The bot listens for 30 minutes after the last alert or answer.
+
+The channel must be public, and the bot must be a member. Fly's connector gives the bot the scope `channels:history`, which does not cover private channels. `nightwatch doctor` on the notifier checks that the bot can read the channel.
+
+With questions on and Slack as the primary route, the later alerts of a case answer its first message and also show in the channel.
+
 ### Settings
 
 **A secret belongs in the connector, never in `path` or `body`.** The notifier config is a plain file, and setup makes it readable for everyone on your computer. For a service whose webhook URL is itself the secret, choose an API that takes a token instead.

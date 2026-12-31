@@ -66,6 +66,7 @@ const (
 	errFilterCallerArg  argsError = "filter.caller must be a caller ref such as C1, or none. Leave it out for every caller."
 	errFilterOutcomeArg argsError = "filter.outcome must be success, denied, client_error or server_error. Leave it out for every outcome."
 	errFilterOpArg      argsError = "filter.operation must be one operation, copied exactly from the signal or from a result."
+	errFilterFieldArg   argsError = "filter takes operation, caller and outcome."
 	errSummarizeArgs    argsError = `the fields are period, group_by and an optional filter object with operation, caller and outcome, such as {"period":"P0","group_by":"operation","filter":{"caller":"C1"}}.`
 	errCompareArgs      argsError = `the fields are group_by and an optional filter object with operation, caller and outcome, such as {"group_by":"operation","filter":{"caller":"C1","outcome":"success"}}. This tool takes no period, because it counts them all.`
 )
@@ -76,6 +77,9 @@ var (
 	callerKeyPattern = regexp.MustCompile(`^(C[1-9][0-9]{0,3}|none|other)$`)
 	tenantKeyPattern = regexp.MustCompile(`^(T[1-9][0-9]{0,3}|none|other)$`)
 	statusKeyPattern = regexp.MustCompile(`^[1-5][0-9]{2}$`)
+	rowsKeyPattern   = regexp.MustCompile(`^([0-9]{1,9}|none)$`)
+	// Only the copy for a question has a period after P8.
+	anyPeriodPattern = regexp.MustCompile(`^P[0-9]$`)
 	regionKeyPattern = regexp.MustCompile(`^[a-z0-9-]{1,32}$`)
 )
 
@@ -114,6 +118,8 @@ func checkQuery(groupBy string, f requestset.Filter) error {
 		return errFilterOutcomeArg
 	case f.Operation != "" && !plainText(f.Operation):
 		return errFilterOpArg
+	case f.Region != "" || f.Rows != "":
+		return errFilterFieldArg
 	}
 	return nil
 }
@@ -156,6 +162,8 @@ func keyView(groupBy, key string) string {
 		ok = statusKeyPattern.MatchString(key)
 	case requestset.ByRegion:
 		ok = regionKeyPattern.MatchString(key)
+	case requestset.ByRows:
+		ok = rowsKeyPattern.MatchString(key)
 	}
 	if !ok {
 		return requestset.KeyOther
@@ -169,7 +177,7 @@ func coverageView(c string) string {
 
 func summaryView(data json.RawMessage) (any, bool) {
 	var v requestset.Summary
-	if json.Unmarshal(data, &v) != nil || !slices.Contains(requestset.GroupBys, v.GroupBy) || !periodPattern.MatchString(v.Period) {
+	if json.Unmarshal(data, &v) != nil || !slices.Contains(requestset.QuestionGroupBys, v.GroupBy) || !anyPeriodPattern.MatchString(v.Period) {
 		return nil, false
 	}
 	v.Coverage = coverageView(v.Coverage)
@@ -182,12 +190,12 @@ func summaryView(data json.RawMessage) (any, bool) {
 
 func comparisonView(data json.RawMessage) (any, bool) {
 	var v requestset.Comparison
-	if json.Unmarshal(data, &v) != nil || !slices.Contains(requestset.GroupBys, v.GroupBy) || len(v.Periods) > requestset.MaxPeriods {
+	if json.Unmarshal(data, &v) != nil || !slices.Contains(requestset.QuestionGroupBys, v.GroupBy) || len(v.Periods) > requestset.MaxQuestionPeriods {
 		return nil, false
 	}
 	v.Periods = nonNil(v.Periods)
 	for i := range v.Periods {
-		v.Periods[i].Period = matchOrEmpty(periodPattern, v.Periods[i].Period)
+		v.Periods[i].Period = matchOrEmpty(anyPeriodPattern, v.Periods[i].Period)
 		v.Periods[i].Coverage = coverageView(v.Periods[i].Coverage)
 	}
 	v.Groups = nonNil(v.Groups[:min(len(v.Groups), requestset.MaxGroups)])

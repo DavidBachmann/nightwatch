@@ -49,8 +49,11 @@ type signInSignalView struct {
 // request counts, and a watch.v1 job adds the operator's question.
 func (j *jobRun) signalMessage() ([]byte, error) {
 	s := j.job.Signal
-	if j.recipe.name == RecipeWatch {
+	switch j.recipe.name {
+	case RecipeWatch:
 		return j.watchMessage()
+	case RecipeAsk:
+		return j.askMessage()
 	}
 	if j.recipe.name != RecipeSignIn {
 		return json.Marshal(struct {

@@ -24,16 +24,20 @@ type RequestScope struct {
 	// name callers too, when they can belong to the count.
 	IncidentID int64
 	Baseline   *BaselineScope
+	// Question makes the copy for a person's question about a case. Equal
+	// requests of one minute share a row, so the copy holds a long history
+	// beside a large surge, and a period can follow the first one.
+	Question bool
 }
 
 // where returns the SQL condition and arguments that select the scope's
 // observations that complete in p and hold no conflict. In the first
-// period only live observations count, as for a match. An earlier period
-// reads the pairings and the history that a baseline reads.
-func (sc RequestScope) where(p requestset.Period, first bool) (string, []any) {
+// period, and after it, only live observations count, as for a match. An
+// earlier period reads the pairings and the history that a baseline reads.
+func (sc RequestScope) where(p requestset.Period, live bool) (string, []any) {
 	cond := `feed = ? AND source = ? AND service = ? AND environment = ? AND conflict = 0 AND completed_at >= ? AND completed_at < ?`
 	args := []any{sc.Feed, sc.Rule.Source, sc.Rule.Service, sc.Rule.Environment, formatTime(p.Start), formatTime(p.End)}
-	if first || sc.Baseline == nil {
+	if live || sc.Baseline == nil {
 		return cond + ` AND history_id IS NULL`, args
 	}
 	b := *sc.Baseline
@@ -78,7 +82,7 @@ var copiedColumns = fmt.Sprintf(`completed_at, CASE WHEN unapproved = 1 OR lengt
 // number of requests that match the rule in the first period.
 func (s *Store) RequestCopy(ctx context.Context, sc RequestScope, periods []requestset.Period) (set requestset.Set, matches int, err error) {
 	set = requestset.Set{Service: sc.Rule.Service, Environment: sc.Rule.Environment, Operation: sc.Rule.Operation,
-		Caller: sc.Rule.CredentialRef, Periods: slices.Clone(periods), Rows: []requestset.Row{}}
+		Caller: sc.Rule.CredentialRef, Periods: slices.Clone(periods), Rows: []requestset.Row{}, Question: sc.Question}
 	if len(periods) == 0 {
 		return requestset.Set{}, 0, errors.New("copy requests: no periods")
 	}
@@ -107,14 +111,19 @@ func (s *Store) RequestCopy(ctx context.Context, sc RequestScope, periods []requ
 	// A period has two classes of rows: the watched operation, and the other
 	// requests of the matched callers.
 	const isWatched = `(unapproved = 0 AND operation = ?)`
+	live := func(i int) bool { return !periods[i].Start.Before(periods[0].Start) }
 	watched := func(i int) (string, []any) {
-		cond, args := sc.where(periods[i], i == 0)
+		cond, args := sc.where(periods[i], live(i))
 		return cond + ` AND ` + isWatched, append(args, sc.Rule.Operation)
 	}
 	others := func(i int) (string, []any) {
-		cond, args := sc.where(periods[i], i == 0)
+		cond, args := sc.where(periods[i], live(i))
 		return cond + ` AND NOT ` + isWatched + ` AND credential_ref IN (SELECT value FROM json_each(?))`,
 			append(args, sc.Rule.Operation, callers)
+	}
+	read := copiedRows
+	if sc.Question {
+		read = countedRows
 	}
 	totals := map[bool][]int{true: make([]int, len(periods)), false: make([]int, len(periods))}
 	for i := range periods {
@@ -131,7 +140,7 @@ func (s *Store) RequestCopy(ctx context.Context, sc RequestScope, periods []requ
 	if err != nil {
 		return requestset.Set{}, 0, err
 	}
-	rows, bytes := requestset.MaxRows, requestset.MaxBytes-len(empty)
+	rows, bytes := set.RowLimit(), set.ByteLimit()-len(empty)
 	kept := make([][]requestset.Row, len(periods))
 	// take copies the newest rows of one class of the periods from first up
 	// to end, in fair shares of what is left.
@@ -142,7 +151,7 @@ func (s *Store) RequestCopy(ctx context.Context, sc RequestScope, periods []requ
 				continue
 			}
 			cond, args := where(first + k)
-			if newest[k], err = copiedRows(ctx, tx, first+k, cond, args, limit); err != nil {
+			if newest[k], err = read(ctx, tx, first+k, cond, args, limit); err != nil {
 				return err
 			}
 		}
@@ -251,6 +260,47 @@ func copiedRows(ctx context.Context, q querier, period int, cond string, args []
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("copy the requests of a period: %w", err)
+	}
+	return out, nil
+}
+
+// countedRows is copiedRows with one row for all equal requests of one clock
+// minute. It holds no records, and its times are whole seconds.
+func countedRows(ctx context.Context, q querier, period int, cond string, args []any, limit int) ([]requestset.Row, error) {
+	rows, err := q.QueryContext(ctx, `SELECT MIN(completed_at), MAX(completed_at), COUNT(*),
+			CASE WHEN unapproved = 1 OR length(operation) > 256 THEN '' ELSE operation END AS op, credential_ref, outcome,
+			status, region, tenant_ref, CASE WHEN rows >= 0 THEN rows END AS returned
+		FROM observations WHERE `+cond+`
+		GROUP BY substr(completed_at, 1, 16), op, credential_ref, outcome, status, region, tenant_ref, returned
+		ORDER BY 2 DESC, 1 DESC, op, credential_ref, outcome, status, region, tenant_ref, returned LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("count the requests of a period: %w", err)
+	}
+	defer rows.Close()
+	var out []requestset.Row
+	for rows.Next() {
+		var (
+			r        = requestset.Row{Period: period}
+			at, last string
+			returned sql.NullInt64
+		)
+		if err := rows.Scan(&at, &last, &r.Count, &r.Operation, &r.Caller, &r.Outcome, &r.Status, &r.Region, &r.Tenant, &returned); err != nil {
+			return nil, fmt.Errorf("count the requests of a period: %w", err)
+		}
+		if r.At, err = parseTime(at); err == nil {
+			r.Last, err = parseTime(last)
+		}
+		if err != nil {
+			return nil, err
+		}
+		r.At, r.Last = r.At.Truncate(time.Second), r.Last.Truncate(time.Second)
+		if n := int(returned.Int64); returned.Valid {
+			r.Returned = &n
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("count the requests of a period: %w", err)
 	}
 	return out, nil
 }

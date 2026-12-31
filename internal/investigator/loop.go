@@ -247,7 +247,7 @@ func (j *jobRun) runTurn(ctx context.Context, turn int, calls []model.ToolCall) 
 			parts[i] = errorResult(c.ID, "first_tool_required", j.recipe.openingRefusal)
 			continue
 		}
-		t, _ := lookupEvidenceTool(c.Name)
+		t := j.recipe.tool(c.Name)
 		args, err := t.parseArgs(c.Arguments)
 		if err != nil {
 			rejected["invalid_args"]++
@@ -292,6 +292,8 @@ func (j *jobRun) runTurn(ctx context.Context, turn int, calls []model.ToolCall) 
 			res = j.submitSignInReport(calls[i])
 		case toolSubmitWatchReport:
 			res = j.submitWatchReport(calls[i])
+		case toolSubmitAnswer:
+			res = j.submitAnswer(calls[i])
 		default:
 			res = j.submitTriage(calls[i])
 		}

@@ -19,6 +19,7 @@ const (
 	RecipeAccess   = "access.v1"
 	RecipeSignIn   = "sign-in.v1"
 	RecipeWatch    = "watch.v1"
+	RecipeAsk      = "ask.v1"
 )
 
 // signInSignal is the code of the signal that a sign-in.v1 job follows.
@@ -26,6 +27,9 @@ const signInSignal = "baseline_sign_in_failures"
 
 // watchSignal is the code of the signal that a watch.v1 job explains.
 const watchSignal = "watch_match"
+
+// QuestionSignal is the code of the signal that an ask.v1 job is about.
+const QuestionSignal = "case_question"
 
 // The job statuses.
 const (
@@ -61,8 +65,9 @@ type Job struct {
 	Role   string `json:"role"`
 	Recipe string `json:"recipe"`
 	Signal Signal `json:"signal"`
-	// Question is the operator's question about a match of a watch. A
-	// watch.v1 job needs one, and every other job refuses it.
+	// Question is the operator's question about a match of a watch, or a
+	// person's question about a surge case. A watch.v1 and an ask.v1 job need
+	// one, and every other job refuses it.
 	Question string `json:"question,omitempty"`
 	// Grant is the case grant, the bearer token for every tool call.
 	Grant string `json:"grant"`
@@ -88,8 +93,8 @@ type Signal struct {
 	// the window of a sign-in.v1 job, from the logs. It is absent for every
 	// other recipe, and when the detector could not count them.
 	SuccessfulSignIns *int `json:"successful_sign_ins,omitempty"`
-	// Operation is the watched operation of a watch.v1 job. Every other job
-	// refuses it.
+	// Operation is the watched operation of a watch.v1 job, or the operation
+	// of the surge of an ask.v1 job. Every other job refuses it.
 	Operation string `json:"operation,omitempty"`
 	// Rule is what opened the case of a watch.v1 job. It is missing for one
 	// successful request. Every other job refuses it.
@@ -111,8 +116,10 @@ type Result struct {
 	SignInReport *report.SignInReport `json:"sign_in_report,omitempty"`
 	// WatchReport is set for a watch.v1 job unless the status is failed.
 	WatchReport *report.WatchReport `json:"watch_report,omitempty"`
-	Trace       []TraceEntry        `json:"trace"`
-	Usage       Usage               `json:"usage"`
+	// Answer is set for an ask.v1 job unless the status is failed.
+	Answer *report.Answer `json:"answer,omitempty"`
+	Trace  []TraceEntry   `json:"trace"`
+	Usage  Usage          `json:"usage"`
 	// ResponseModel is the model that the provider named in the response
 	// whose submission the investigator accepted. It is empty for a
 	// fallback answer, and when the provider named no plain model ID.
@@ -175,12 +182,12 @@ func (j Job) validate() error {
 		add("case_id must be 1 to 64 letters, digits, '-' or '_'")
 	}
 	switch {
-	case j.Role == RoleExpert && (j.Recipe == RecipeActivity || j.Recipe == RecipeAccess || j.Recipe == RecipeSignIn || j.Recipe == RecipeWatch):
+	case j.Role == RoleExpert && (j.Recipe == RecipeActivity || j.Recipe == RecipeAccess || j.Recipe == RecipeSignIn || j.Recipe == RecipeWatch || j.Recipe == RecipeAsk):
 	case j.Role == RoleGuard && j.Recipe == RecipeTriage:
 	case j.Role != RoleExpert && j.Role != RoleGuard:
 		add("role must be expert or guard")
 	default:
-		add("recipe must be %s, %s, %s or %s for the expert and %s for the guard", RecipeActivity, RecipeAccess, RecipeSignIn, RecipeWatch, RecipeTriage)
+		add("recipe must be %s, %s, %s, %s or %s for the expert and %s for the guard", RecipeActivity, RecipeAccess, RecipeSignIn, RecipeWatch, RecipeAsk, RecipeTriage)
 	}
 	switch {
 	case j.Grant == "":
@@ -203,7 +210,7 @@ func (j Job) validate() error {
 	}
 	refs := []struct{ name, value string }{{"service", s.Service}, {"environment", s.Environment}}
 	// A case about failed sign-ins names no credential and no integration.
-	signIn, watch := j.Recipe == RecipeSignIn, j.Recipe == RecipeWatch
+	signIn, watch, ask := j.Recipe == RecipeSignIn, j.Recipe == RecipeWatch, j.Recipe == RecipeAsk
 	switch {
 	case watch:
 		// A watch that matches any caller names none.
@@ -211,6 +218,11 @@ func (j Job) validate() error {
 			refs = append(refs, struct{ name, value string }{"credential_ref", s.CredentialRef})
 		}
 		for _, err := range j.watchProblems() {
+			add("%w", err)
+		}
+	case ask:
+		refs = append(refs, struct{ name, value string }{"credential_ref", s.CredentialRef})
+		for _, err := range j.askProblems() {
 			add("%w", err)
 		}
 	case signIn && s.Code != signInSignal:
@@ -238,11 +250,11 @@ func (j Job) validate() error {
 	case n != nil && *n < 0:
 		add("signal counts must not be negative")
 	}
-	if !watch && j.Question != "" {
-		add("question is only for %s", RecipeWatch)
+	if !watch && !ask && j.Question != "" {
+		add("question is only for %s and %s", RecipeWatch, RecipeAsk)
 	}
-	if !watch && s.Operation != "" {
-		add("signal.operation is only for %s", RecipeWatch)
+	if !watch && !ask && s.Operation != "" {
+		add("signal.operation is only for %s and %s", RecipeWatch, RecipeAsk)
 	}
 	if !watch && s.Rule != (requestset.Trigger{}) {
 		add("signal.rule is only for %s", RecipeWatch)

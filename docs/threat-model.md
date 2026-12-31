@@ -142,6 +142,11 @@ What stays safe:
 - **Gets:** the topic of the investigation. The question goes to the model provider as it is, with any name or secret that it holds.
 - **Stays safe:** the system prompt, the tools, the limits and the report rules. A model that follows an order in the question still has only two read-only tools, and its report must pass the same checks.
 
+### A question in the Slack thread
+
+- **Gets:** with [questions](connectors.md#questions-in-the-slack-thread) on, everyone in the channel can ask about an open case and read the answer, which can hold real caller names. The question goes to the model provider as plain text, with any secret that a person pastes. An attacker who controls the notifier Sprite can invent questions, read the answers and use up the daily limit.
+- **Stays safe:** the case, its alerts and its actions. An answer changes nothing and offers no action. The notifier reads only the thread that it started for the case, and drops messages of bots. The text reaches only the question field of the investigation, never a log line. The answer goes out as plain text, so a mention or markup in it has no effect. The Detector checks the numbers of an answer, not its meaning.
+
 ### A field in an event or receipt
 
 - **Gets:** a short identifier in front of the model, at most 128 letters, digits and `.:/-_` characters. In a watch case, that includes approved operations and plain region codes. A hostile route name could therefore hold an order for the model. The prompt calls such names data, and the Detector checks the report.

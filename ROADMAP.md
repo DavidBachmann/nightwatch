@@ -7,12 +7,16 @@ Nightwatch works today: it watches one Fly app's logs, pages you and investigate
 1. **Every rule is a watch.** The built-in rules become watch files that you can read, change and copy.
 2. **Watches that reach further.** One watch for a group of routes, a count for each caller, and hours of the day.
 3. **One case for one burst.** Two rules that see the same requests open one case and send one page.
-4. **More channels.** Discord, SMS and WhatsApp, each added with one command, as Telegram is today.
-5. **A case link that opens on your phone.** Without a public address.
-6. **Releases.** Signed binaries and a container image, so setup needs no source checkout.
+4. **Ask about any case.** Questions in Slack work for surges today. Watches and sign-in attacks follow.
+5. **A longer memory.** Know what each key did over months, not only at the same hour of the last seven days.
+6. **More channels.** Discord, SMS and WhatsApp, each added with one command, as Telegram is today.
+7. **A case link that opens on your phone.** Without a public address.
+8. **Releases.** Signed binaries and a container image, so setup needs no source checkout.
 
 ## Later
 
+- **Ask at any time.** "Which keys did something new this week?", in Slack or Telegram, without an open case.
+- **A second reader.** Another model checks that an answer says what its numbers say.
 - **Follow one request through your app.** See the jobs and outbound calls that it caused.
 - **Know about deployments.** Check whether a release explains a case.
 - **Actions in a watch.** A watch can offer to revoke a key. You still approve each one.

@@ -42,6 +42,9 @@ type Config struct {
 	// CopyTo is another route that also gets each alert of a built-in rule,
 	// once the primary route took it. Nothing repeats a copy that fails.
 	CopyTo string `json:"copy_to,omitempty"`
+	// Questions lets the people in the Slack channel ask about a case in its
+	// thread.
+	Questions bool `json:"questions,omitempty"`
 	// ProviderTimeout bounds one call through the gateway.
 	ProviderTimeout Duration `json:"provider_timeout"`
 	// StateDir holds the receipt and nonce files and the recipient key. It
@@ -247,6 +250,7 @@ func (c Config) validate() error {
 	}
 	checkChannels(add, c.Channels)
 	checkCopyTo(add, c)
+	checkQuestions(add, c)
 
 	if s := c.Slack; s != nil {
 		if !slackChannelID.MatchString(s.ChannelID) {

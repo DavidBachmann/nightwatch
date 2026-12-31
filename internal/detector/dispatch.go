@@ -72,7 +72,7 @@ func grantTools(recipe string) []string {
 		return []string{report.ToolLinkRequest, report.ToolJobActivity, report.ToolCompareActivity, report.ToolOwnershipHistory}
 	case investigator.RecipeSignIn:
 		return []string{report.ToolSessionsStarted, report.ToolSessionActivity}
-	case investigator.RecipeWatch:
+	case investigator.RecipeWatch, investigator.RecipeAsk:
 		return []string{report.ToolSummarizeRequests, report.ToolComparePeriods}
 	}
 	return []string{report.ToolIdentityHistory, report.ToolCompareActivity, report.ToolGetDeployment,
@@ -455,13 +455,18 @@ func factsSignal(s client.Signal, evidenceID string) report.Signal {
 // covers from up to to. The job ID stays the same across attempts.
 func (w *Detector) newJob(c cases.JobClaim, sig client.Signal, evidenceID, recipe string, deadline time.Duration,
 	from, to time.Time) (investigator.Job, error) {
+	return w.buildJob(c.Key(), c.CaseID(), sig, evidenceID, recipe, deadline, from, to)
+}
+
+func (w *Detector) buildJob(jobID, caseID string, sig client.Signal, evidenceID, recipe string, deadline time.Duration,
+	from, to time.Time) (investigator.Job, error) {
 	jti, err := newJTI()
 	if err != nil {
 		return investigator.Job{}, err
 	}
 	expires := w.clock.Now().Add(w.dispatch.deadline + grantSlack)
 	token, err := grant.Mint(w.grantKey, grant.Claims{
-		CaseID:      c.CaseID(),
+		CaseID:      caseID,
 		Role:        grantRole,
 		Tools:       grantTools(recipe),
 		WindowStart: from,
@@ -473,8 +478,8 @@ func (w *Detector) newJob(c cases.JobClaim, sig client.Signal, evidenceID, recip
 		return investigator.Job{}, fmt.Errorf("mint the grant: %w", err)
 	}
 	return investigator.Job{
-		JobID:  c.Key(),
-		CaseID: c.CaseID(),
+		JobID:  jobID,
+		CaseID: caseID,
 		Role:   recipeRole(recipe),
 		Recipe: recipe,
 		Signal: investigator.Signal{
@@ -537,6 +542,8 @@ func checkAnswer(job investigator.Job, res investigator.Result) error {
 		return errors.New("the result has no sign-in report")
 	case job.Recipe == investigator.RecipeWatch && res.WatchReport == nil:
 		return errors.New("the result has no watch report")
+	case job.Recipe == investigator.RecipeAsk && res.Answer == nil:
+		return errors.New("the result has no answer")
 	}
 	return nil
 }

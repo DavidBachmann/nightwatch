@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -44,6 +45,13 @@ const (
 	// characters.
 	MaxQuestion = 500
 
+	// The bounds of the copy for a person's question about a case. They hold
+	// the history of a key with 12 requests a minute beside a surge of 5,000,
+	// also when no two of these requests are alike.
+	MaxQuestionRows    = 12000
+	MaxQuestionBytes   = 4 << 20
+	MaxQuestionPeriods = MaxPeriods + 1
+
 	maxText = 256
 )
 
@@ -62,10 +70,17 @@ const (
 	ByStatus    = "status"
 	ByRegion    = "region"
 	ByTenant    = "tenant"
+	// ByRows groups by the row count of one response. Only the copy for a
+	// question has it.
+	ByRows = "rows"
 )
 
-// GroupBys lists the valid groupings.
-var GroupBys = []string{ByOperation, ByCaller, ByOutcome, ByStatus, ByRegion, ByTenant}
+// GroupBys lists the groupings of every copy, and QuestionGroupBys those of
+// the copy for a question.
+var (
+	GroupBys         = []string{ByOperation, ByCaller, ByOutcome, ByStatus, ByRegion, ByTenant}
+	QuestionGroupBys = append(slices.Clone(GroupBys), ByRows)
+)
 
 // Outcomes lists the valid outcomes of a request.
 var Outcomes = []string{"success", "denied", "client_error", "server_error"}
@@ -93,6 +108,7 @@ var (
 	ErrOperation = errors.New("unknown_operation")
 	ErrCaller    = errors.New("unknown_caller")
 	ErrOutcome   = errors.New("unknown_outcome")
+	ErrFilter    = errors.New("unknown_filter")
 )
 
 // Set is the frozen copy. It holds the requests for the watched operation
@@ -109,6 +125,51 @@ type Set struct {
 	// and serve as the comparison.
 	Periods []Period `json:"periods"`
 	Rows    []Row    `json:"rows"`
+	// Question marks the copy for a person's question about a case. Its first
+	// period is the time of the alert. Its last period can follow that time,
+	// up to the question. One of its rows can stand for several equal
+	// requests of one minute, without their records.
+	Question bool `json:"question,omitempty"`
+}
+
+// RowLimit is the most rows of this kind of copy.
+func (s Set) RowLimit() int {
+	if s.Question {
+		return MaxQuestionRows
+	}
+	return MaxRows
+}
+
+func (s Set) maxPeriods() int {
+	if s.Question {
+		return MaxQuestionPeriods
+	}
+	return MaxPeriods
+}
+
+// ByteLimit is the largest encoded size of this kind of copy.
+func (s Set) ByteLimit() int {
+	if s.Question {
+		return MaxQuestionBytes
+	}
+	return MaxBytes
+}
+
+// later reports a period that follows the first one, so it is no history.
+func (s Set) later(i int) bool { return i > 0 && !s.Periods[i].Start.Before(s.Periods[0].End) }
+
+// Span is the time from the earliest start to the latest end of a period.
+func (s Set) Span() (from, to time.Time) {
+	from, to = s.Periods[0].Start, s.Periods[0].End
+	for _, p := range s.Periods {
+		if p.Start.Before(from) {
+			from = p.Start
+		}
+		if p.End.After(to) {
+			to = p.End
+		}
+	}
+	return from, to
 }
 
 // Period is a half-open interval [Start, End). Total counts every request
@@ -137,6 +198,30 @@ type Row struct {
 	Tenant    string    `json:"tenant"`
 	Returned  *int      `json:"returned"`
 	Records   []string  `json:"records"`
+	// Count is how many equal requests the row stands for, and Last the time
+	// of the last one. At is the time of the first. Only the copy for a
+	// question has them.
+	Count int       `json:"count,omitempty"`
+	Last  time.Time `json:"last,omitzero"`
+}
+
+func (r Row) requests() int { return max(r.Count, 1) }
+
+func (r Row) lastAt() time.Time {
+	if r.Last.IsZero() {
+		return r.At
+	}
+	return r.Last
+}
+
+// CountPartial marks a period without coverage as partly covered when it
+// holds requests: the feed saw something of it after all.
+func (s Set) CountPartial() {
+	for i, p := range s.Periods {
+		if p.Coverage == None && p.Total > 0 {
+			s.Periods[i].Coverage = Partial
+		}
+	}
 }
 
 // Digest identifies the set: equal sets have equal digests, whatever the
@@ -151,6 +236,9 @@ func (s Set) Digest() (string, error) {
 	}
 	for i, r := range s.Rows {
 		s.Rows[i].At = r.At.UTC()
+		if !r.Last.IsZero() {
+			s.Rows[i].Last = r.Last.UTC()
+		}
 	}
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -170,16 +258,16 @@ func (s Set) Validate() error {
 		return errors.New("operation is missing or not plain text")
 	case !plain(s.Caller):
 		return errors.New("caller is not plain text")
-	case len(s.Periods) == 0 || len(s.Periods) > MaxPeriods:
-		return fmt.Errorf("periods must hold 1 to %d entries", MaxPeriods)
-	case len(s.Rows) > MaxRows:
-		return fmt.Errorf("rows must hold at most %d entries", MaxRows)
+	case len(s.Periods) == 0 || len(s.Periods) > s.maxPeriods():
+		return fmt.Errorf("periods must hold 1 to %d entries", s.maxPeriods())
+	case len(s.Rows) > s.RowLimit():
+		return fmt.Errorf("rows must hold at most %d entries", s.RowLimit())
 	}
 	for i, p := range s.Periods {
 		switch {
 		case p.Start.IsZero() || !p.End.After(p.Start):
 			return fmt.Errorf("periods[%d] must end after it starts", i)
-		case i > 0 && p.End.After(s.Periods[0].Start):
+		case i > 0 && p.End.After(s.Periods[0].Start) && !(s.Question && i == len(s.Periods)-1 && s.later(i)):
 			return fmt.Errorf("periods[%d] must end before the first period starts", i)
 		case p.Coverage != Complete && p.Coverage != Partial && p.Coverage != None:
 			return fmt.Errorf("periods[%d].coverage is unknown", i)
@@ -198,6 +286,10 @@ func (s Set) Validate() error {
 		switch {
 		case r.At.Before(p.Start) || !r.At.Before(p.End):
 			return fmt.Errorf("rows[%d].at is outside its period", i)
+		case !s.Question && (r.Count != 0 || !r.Last.IsZero()):
+			return fmt.Errorf("rows[%d].count is only for the copy of a question", i)
+		case r.Count < 0 || r.lastAt().Before(r.At) || !r.lastAt().Before(p.End) || r.lastAt().Sub(r.At) >= time.Minute:
+			return fmt.Errorf("rows[%d].last must follow at within a minute", i)
 		case !slices.Contains(Outcomes, r.Outcome):
 			return fmt.Errorf("rows[%d].outcome is unknown", i)
 		case r.Status < 100 || r.Status > 599:
@@ -253,6 +345,10 @@ type Filter struct {
 	Operation string `json:"operation,omitempty"`
 	Caller    string `json:"caller,omitempty"`
 	Outcome   string `json:"outcome,omitempty"`
+	// Region and Rows, the row count of one response in digits, are only for
+	// the copy of a question.
+	Region string `json:"region,omitempty"`
+	Rows   string `json:"rows,omitempty"`
 }
 
 // SummarizeArgs asks for the requests of one period, by group. Period is a
@@ -287,6 +383,9 @@ type Group struct {
 	RowsReturned    *int      `json:"rows_returned"`
 	FirstAt         time.Time `json:"first_at"`
 	LastAt          time.Time `json:"last_at"`
+	// BusiestMinute is the most requests in one clock minute. Only the copy
+	// for a question has it.
+	BusiestMinute int `json:"busiest_minute,omitempty"`
 }
 
 // CompareArgs asks how the first period compares with the earlier ones.
@@ -321,6 +420,11 @@ type ComparedGroup struct {
 	Key      string `json:"key"`
 	Requests []int  `json:"requests"`
 	New      string `json:"new"`
+	// PerMinute is the rounded average in the first period, and
+	// UsualPerMinute the one over the complete earlier periods, or nil
+	// without one. Only the copy for a question has them.
+	PerMinute      *int `json:"per_minute,omitempty"`
+	UsualPerMinute *int `json:"usual_per_minute,omitempty"`
 }
 
 // PeriodName is the name of the period at index i, such as P0.
@@ -342,9 +446,9 @@ func (s Set) coverageOf(i int, f Filter) string {
 func (s Set) copied(i int) (rows, watched int) {
 	for _, r := range s.Rows {
 		if r.Period == i {
-			rows++
+			rows += r.requests()
 			if r.Operation == s.Operation {
-				watched++
+				watched += r.requests()
 			}
 		}
 	}
@@ -396,17 +500,30 @@ func (s Set) keyOf(groupBy string) (func(Row) string, error) {
 	case ByStatus:
 		return func(r Row) string { return strconv.Itoa(r.Status) }, nil
 	case ByRegion:
-		return func(r Row) string {
-			switch {
-			case r.Region == "":
-				return KeyNone
-			case !regionPattern.MatchString(r.Region):
-				return KeyOther
-			}
-			return r.Region
-		}, nil
+		return regionKey, nil
+	case ByRows:
+		if s.Question {
+			return rowsKey, nil
+		}
 	}
 	return nil, ErrGroupBy
+}
+
+func regionKey(r Row) string {
+	switch {
+	case r.Region == "":
+		return KeyNone
+	case !regionPattern.MatchString(r.Region):
+		return KeyOther
+	}
+	return r.Region
+}
+
+func rowsKey(r Row) string {
+	if r.Returned == nil {
+		return KeyNone
+	}
+	return strconv.Itoa(*r.Returned)
 }
 
 func operationKey(r Row) string {
@@ -421,6 +538,9 @@ func operationKey(r Row) string {
 func (s Set) match(f Filter) (func(Row) bool, error) {
 	if f.Outcome != "" && !slices.Contains(Outcomes, f.Outcome) {
 		return nil, ErrOutcome
+	}
+	if !s.Question && (f.Region != "" || f.Rows != "") {
+		return nil, ErrFilter
 	}
 	if f.Operation != "" && f.Operation != s.Operation &&
 		!slices.ContainsFunc(s.Rows, func(r Row) bool { return operationKey(r) == f.Operation }) {
@@ -439,7 +559,9 @@ func (s Set) match(f Filter) (func(Row) bool, error) {
 	return func(r Row) bool {
 		return (f.Operation == "" || operationKey(r) == f.Operation) &&
 			(f.Caller == "" || refs[r.Caller] == f.Caller) &&
-			(f.Outcome == "" || r.Outcome == f.Outcome)
+			(f.Outcome == "" || r.Outcome == f.Outcome) &&
+			(f.Region == "" || regionKey(r) == f.Region) &&
+			(f.Rows == "" || rowsKey(r) == f.Rows)
 	}, nil
 }
 
@@ -468,11 +590,15 @@ func (s Set) Summarize(a SummarizeArgs) (Summary, error) {
 	for _, r := range s.Rows {
 		if r.Period == index && match(r) {
 			rows[key(r)] = append(rows[key(r)], r)
-			out.Requests++
+			out.Requests += r.requests()
 		}
 	}
 	for k, rs := range rows {
-		out.Groups = append(out.Groups, groupOf(k, rs))
+		g := groupOf(k, rs)
+		if s.Question {
+			g.BusiestMinute = busiestMinute(rs)
+		}
+		out.Groups = append(out.Groups, g)
 	}
 	slices.SortFunc(out.Groups, func(a, b Group) int {
 		if a.Requests != b.Requests {
@@ -491,15 +617,16 @@ func (s Set) Summarize(a SummarizeArgs) (Summary, error) {
 }
 
 func groupOf(key string, rows []Row) Group {
-	g := Group{Key: key, Requests: len(rows), FirstAt: rows[0].At.UTC(), LastAt: rows[0].At.UTC()}
+	g := Group{Key: key, FirstAt: rows[0].At.UTC(), LastAt: rows[0].At.UTC()}
 	records, returned := map[string]bool{}, 0
 	listed, counted := true, true
 	for _, r := range rows {
+		g.Requests += r.requests()
 		if r.At.Before(g.FirstAt) {
 			g.FirstAt = r.At.UTC()
 		}
-		if r.At.After(g.LastAt) {
-			g.LastAt = r.At.UTC()
+		if r.lastAt().After(g.LastAt) {
+			g.LastAt = r.lastAt().UTC()
 		}
 		listed = listed && r.Records != nil
 		for _, ref := range r.Records {
@@ -508,7 +635,7 @@ func groupOf(key string, rows []Row) Group {
 		if r.Returned == nil {
 			counted = false
 		} else {
-			returned += *r.Returned
+			returned += *r.Returned * r.requests()
 		}
 	}
 	if n := len(records); listed {
@@ -518,6 +645,17 @@ func groupOf(key string, rows []Row) Group {
 		g.RowsReturned = &returned
 	}
 	return g
+}
+
+// busiestMinute reads At alone, because a row stays within one minute.
+func busiestMinute(rows []Row) int {
+	n, most := map[time.Time]int{}, 0
+	for _, r := range rows {
+		m := r.At.UTC().Truncate(time.Minute)
+		n[m] += r.requests()
+		most = max(most, n[m])
+	}
+	return most
 }
 
 // Compare answers a question about the first period against the earlier
@@ -532,11 +670,13 @@ func (s Set) Compare(a CompareArgs) (Comparison, error) {
 		return Comparison{}, err
 	}
 	out := Comparison{GroupBy: a.GroupBy, Groups: []ComparedGroup{}}
+	cut := false
 	for i, p := range s.Periods {
 		c := PeriodCount{Period: PeriodName(i), Start: p.Start.UTC(), End: p.End.UTC(), Coverage: s.coverageOf(i, a.Filter)}
-		if i > 0 && c.Coverage == Complete {
+		if i > 0 && !s.later(i) && c.Coverage == Complete {
 			out.CompletePrior++
 		}
+		cut = cut || i > 0 && c.Coverage == Partial && p.Coverage == Complete
 		out.Periods = append(out.Periods, c)
 	}
 	counts := map[string][]int{}
@@ -548,11 +688,19 @@ func (s Set) Compare(a CompareArgs) (Comparison, error) {
 		if counts[k] == nil {
 			counts[k] = make([]int, len(s.Periods))
 		}
-		counts[k][r.Period]++
-		out.Periods[r.Period].Requests++
+		counts[k][r.Period] += r.requests()
+		out.Periods[r.Period].Requests += r.requests()
 	}
 	for k, n := range counts {
-		out.Groups = append(out.Groups, ComparedGroup{Key: k, Requests: n, New: out.newInFirst(k, n)})
+		g := ComparedGroup{Key: k, Requests: n, New: out.newInFirst(k, n)}
+		if s.Question {
+			g.PerMinute, g.UsualPerMinute = out.perMinute(n)
+			// The row limit left requests out, so the group may be among them.
+			if cut && g.New == Yes {
+				g.New = Unknown
+			}
+		}
+		out.Groups = append(out.Groups, g)
 	}
 	// The groups of the first period come first: they are what the case is
 	// about.
@@ -569,6 +717,26 @@ func (s Set) Compare(a CompareArgs) (Comparison, error) {
 	return out, nil
 }
 
+// Earlier reports whether the period at index i is before the first one.
+func (c Comparison) Earlier(i int) bool { return c.Periods[i].Start.Before(c.Periods[0].Start) }
+
+func (c Comparison) perMinute(n []int) (first, usual *int) {
+	rate := func(requests int, over time.Duration) *int {
+		if over == 0 {
+			return nil
+		}
+		v := int(math.Round(float64(requests) / over.Minutes()))
+		return &v
+	}
+	requests, over := 0, time.Duration(0)
+	for i, p := range c.Periods {
+		if c.Earlier(i) && p.Coverage == Complete {
+			requests, over = requests+n[i], over+p.End.Sub(p.Start)
+		}
+	}
+	return rate(n[0], c.Periods[0].End.Sub(c.Periods[0].Start)), rate(requests, over)
+}
+
 func (c Comparison) newInFirst(key string, n []int) string {
 	if key == KeyNone || key == KeyOther {
 		return Unknown
@@ -576,8 +744,8 @@ func (c Comparison) newInFirst(key string, n []int) string {
 	if n[0] == 0 {
 		return No
 	}
-	for _, prior := range n[1:] {
-		if prior > 0 {
+	for i, prior := range n {
+		if prior > 0 && c.Earlier(i) {
 			return No
 		}
 	}

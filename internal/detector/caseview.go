@@ -189,6 +189,9 @@ type CaseView struct {
 	// Archive is the state of the case's PDF in the archive. It is missing
 	// while archiving is off.
 	Archive *ArchiveView `json:"archive,omitempty"`
+	// Questions are what people asked about the case in its chat thread,
+	// with the replies. It is missing when nobody asked.
+	Questions []QuestionView `json:"questions,omitempty"`
 }
 
 // AccessView is the link part of an access report: the opaque refs that
@@ -575,6 +578,7 @@ func (w *Detector) caseView(ctx context.Context, id int64) (CaseView, error) {
 // effect's timeline entry to a view, and the state of its archive copy.
 func (w *Detector) withContainment(ctx context.Context, rec cases.CaseRecord, v CaseView) CaseView {
 	v.Archive = w.archiveView(rec.Archive)
+	v.Questions = questionViews(rec.Questions)
 	v.Containment = containmentCard(rec, w.containment)
 	if err := w.containmentEffect(ctx, rec, v.Containment, w.clock.Now()); err != nil {
 		w.log.Warn("count the effect of a revoke", "case_id", v.CaseID, "err", err)

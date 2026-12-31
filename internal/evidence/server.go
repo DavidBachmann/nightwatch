@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/receipt"
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // wallClock reads the current time. Tests pass a fake.
@@ -28,6 +29,8 @@ type wallClock interface {
 // Request limits.
 const (
 	maxBodyBytes = 1 << 20
+	// maxRequestSetBody leaves room for the largest copy of requests.
+	maxRequestSetBody = requestset.MaxQuestionBytes + 64<<10
 	// maxFieldBytes bounds every short string field.
 	maxFieldBytes = 256
 	// maxClockSkew is how far a reported time may run ahead of the server
@@ -365,7 +368,11 @@ func (s *service) rejectIngest(w http.ResponseWriter, r *http.Request, caller st
 // decodeBody reads one JSON object from the request into dst. It rejects
 // bodies over maxBodyBytes, unknown fields and trailing data.
 func decodeBody(r *http.Request, dst any) *requestError {
-	body, e := readBody(r)
+	return decodeBodyWithin(r, maxBodyBytes, dst)
+}
+
+func decodeBodyWithin(r *http.Request, limit int64, dst any) *requestError {
+	body, e := readBodyWithin(r, limit)
 	if e != nil {
 		return e
 	}
@@ -373,13 +380,15 @@ func decodeBody(r *http.Request, dst any) *requestError {
 }
 
 // readBody reads the request body and rejects one over maxBodyBytes.
-func readBody(r *http.Request) ([]byte, *requestError) {
-	body, err := io.ReadAll(io.LimitReader(r.Body, maxBodyBytes+1))
+func readBody(r *http.Request) ([]byte, *requestError) { return readBodyWithin(r, maxBodyBytes) }
+
+func readBodyWithin(r *http.Request, limit int64) ([]byte, *requestError) {
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if err != nil {
 		return nil, badRequest(http.StatusBadRequest, "read body: %v", err)
 	}
-	if len(body) > maxBodyBytes {
-		return nil, badRequest(http.StatusRequestEntityTooLarge, "body exceeds %d bytes", maxBodyBytes)
+	if int64(len(body)) > limit {
+		return nil, badRequest(http.StatusRequestEntityTooLarge, "body exceeds %d bytes", limit)
 	}
 	return body, nil
 }

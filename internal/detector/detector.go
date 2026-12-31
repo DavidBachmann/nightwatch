@@ -90,6 +90,20 @@ type Store interface {
 	FreezePayload(ctx context.Context, d cases.Delivery, payload []byte, now time.Time) error
 	ReleaseDueHolds(ctx context.Context, now time.Time) (int, error)
 
+	// Questions of people about a case.
+	QuestionCases(ctx context.Context, since time.Time) ([]cases.QuestionCase, error)
+	CountedQuestions(ctx context.Context, since time.Time) (int, error)
+	AddQuestion(ctx context.Context, incidentID int64, id, text, reply string, now time.Time) error
+	DueQuestion(ctx context.Context, now time.Time) (cases.Question, bool, error)
+	StartQuestion(ctx context.Context, q cases.Question, retry time.Time) error
+	DeferQuestion(ctx context.Context, q cases.Question, next time.Time) error
+	ReleaseQuestion(ctx context.Context, q cases.Question, now time.Time) error
+	AnswerQuestion(ctx context.Context, q cases.Question, reply string, answered bool, now time.Time) error
+	FinishQuestion(ctx context.Context, q cases.Question, state cases.QuestionState) error
+	RetryAnswer(ctx context.Context, q cases.Question, next time.Time) error
+	SurgeRequests(ctx context.Context, sig cases.JobSignal) (feed string, rule detect.Watch, found bool, err error)
+	SurgeStart(ctx context.Context, feed string, rule detect.Watch, from, to time.Time) (time.Time, error)
+
 	// Archive.
 	ClaimArchive(ctx context.Context, now time.Time, lease time.Duration) (cases.ArchiveClaim, bool, error)
 	FreezeArchiveName(ctx context.Context, id int64, name string) error
@@ -194,6 +208,12 @@ type Notifier interface {
 	Archive(ctx context.Context, key string, f notify.ArchiveFile) (notify.ArchivedFile, error)
 }
 
+// Thread is the chat thread of each case, behind the notifier.
+type Thread interface {
+	Questions(ctx context.Context, q notify.QuestionsRequest) (notify.QuestionsPage, error)
+	Answer(ctx context.Context, key string, a notify.AnswerRequest) error
+}
+
 // Investigator runs one job on the investigator Sprite and returns its
 // result. Any error means there is no usable result.
 type Investigator interface {
@@ -219,6 +239,9 @@ type Deps struct {
 	Notifier     Notifier
 	Investigator Investigator
 	Evidence     Evidence
+	// Thread takes the questions of people. Nil means that nobody can ask,
+	// and then no loop runs for it.
+	Thread Thread
 	// Responder carries out approved containment actions. It may be nil
 	// while the config's containment section is empty.
 	Responder Responder
@@ -240,6 +263,7 @@ type Detector struct {
 	notifier     Notifier
 	investigator Investigator
 	evidence     Evidence
+	thread       Thread
 	clock        Clock
 	log          *slog.Logger
 	auth         *ingest.Authenticator
@@ -331,6 +355,7 @@ func New(cfg config.Config, d Deps) *Detector {
 		notifier:         d.Notifier,
 		investigator:     d.Investigator,
 		evidence:         d.Evidence,
+		thread:           d.Thread,
 		clock:            d.Clock,
 		log:              d.Log,
 		auth:             ingest.NewAuthenticator(sources),
@@ -373,7 +398,7 @@ func New(cfg config.Config, d Deps) *Detector {
 }
 
 // Run runs the window evaluation, watch evaluation, evidence monitor,
-// baseline evaluation, delivery, dispatch and archive loops until ctx is
+// baseline evaluation, delivery, dispatch, archive and question loops until ctx is
 // done. It first releases the job claims of a previous process and the pages whose
 // triage deadline passed while the detector was down. It returns after every
 // running job has recorded its outcome.
@@ -393,6 +418,9 @@ func (w *Detector) Run(ctx context.Context) {
 	wg.Go(func() { runEvery(ctx, w.dispatchInterval, w.dispatchDue) })
 	if w.archive != "" {
 		wg.Go(func() { runEvery(ctx, w.deliverInterval, w.archiveDue) })
+	}
+	if w.thread != nil {
+		wg.Go(func() { runEvery(ctx, questionInterval, w.questionsDue) })
 	}
 	wg.Go(func() {
 		w.checkApprovals(ctx)

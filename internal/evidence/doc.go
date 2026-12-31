@@ -116,6 +116,12 @@
 // cannot be clamped, so a grant whose window does not hold every period of
 // the copy is refused.
 //
+// A question of a person about a case (code case_question) opens a case of
+// its own here, which works like a watch case. Its copy can be larger, a row
+// can stand for several requests, and it can hold the time after the alert.
+// Its answers can also group by the row count of a response. The service
+// deletes such a copy after an hour.
+//
 // A case starts with its first signal, which is always evidence E1. Every
 // later tool call for the case produces one evidence row with two
 // projections. The strict projection goes to the investigator. It holds

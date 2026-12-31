@@ -14,6 +14,8 @@
 //	                           that a watch approved
 //	POST /v1/export            email the case file of a resolved case through Resend
 //	POST /v1/archive           store the PDF of a case, or the weekly report, in the archive
+//	POST /v1/questions         read the new questions in the Slack thread of a case
+//	POST /v1/answers           post the answer to one in the same thread
 //	POST /v1/recipients/check  tell whether an approval is still current
 //	GET  /healthz              report which connectors are connected
 //
@@ -64,6 +66,15 @@
 // copy.go: it gets one attempt, and it never changes the answer to the
 // detector. A page of a watch is never copied, because its recipients were
 // approved. In Slack, the later copies of a case reply to the first.
+//
+// Questions are optional, and all of them are in questions.go. With questions
+// on, the people in the Slack channel can ask about a case in its thread. The
+// detector asks for new questions, and this service reads only the thread
+// that it started for the case. The first message of a case is then kept
+// for 24 hours when Slack is the primary route too, and later messages of the
+// case reply to it. Chat text is hostile: it goes to the detector as one line
+// of plain text, without the name of the person, and never into a log line,
+// an error or a receipt.
 //
 // The archive is optional, and all of it is in archive.go and
 // archive_config.go. The archive section describes a document storage behind

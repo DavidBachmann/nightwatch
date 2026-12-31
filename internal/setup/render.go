@@ -199,6 +199,10 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 		if m, ok := doc["notifier"].(map[string]any); ok {
 			delete(m, "archive")
 			delete(m, "weekly_report")
+			delete(m, "questions")
+			if routes.questions {
+				m["questions"] = true
+			}
 			if a := routes.archive; a != nil {
 				m["archive"] = a.Label
 				if a.ReportsWeekly() {
