@@ -4,7 +4,7 @@
 
 A small monitor watches your logs around the clock, for about $5 a month. When something looks suspicious, it pages you and wakes the **Investigator**, an AI agent asleep on a [Fly Sprite](https://sprites.dev). The agent picks its own leads, queries the evidence and tells you what it found.
 
-- **Your raw logs never leave your Fly organization.** The agent sees how many requests there were, when, and to which routes. Your callers' names are replaced with aliases before it sees anything. Its Sprite can't reach the public internet, and [Sprites connectors](docs/connectors.md) keep every API key off it.
+- **Your raw logs never leave your Fly organization.** The agent sees how many requests there were, when, and to which routes. Your callers' names are replaced with aliases before it sees anything. Its [Sprite](#why-does-the-agent-live-on-a-sprite) holds no API keys and can't reach the public internet.
 - **Very cheap models are good enough.** We built our own harness around the agent. It gives the agent a few safe queries and rejects any number that the evidence doesn't hold. In it, DeepSeek V4.1 Flash got [18 of 18 test investigations right](docs/simulate.md#a-very-cheap-model), for about a tenth of a cent each.
 - **You ask the questions.** Write "Why did the thumbnail worker read guest data?" in a rule, and the agent investigates it the next time it happens.
 
@@ -29,9 +29,20 @@ flowchart LR
     investigator -- "reports back" --> detector
 ```
 
-A small detector checks every request against your rules. It's plain code, so a quiet night makes **zero model calls**. When a case opens, a signed request wakes the agent's Sprite in about a second, and it goes back to sleep when the work is done. You pay for an investigator only while it investigates.
+A small detector checks every request against your rules. It's plain code, so a quiet night makes **zero model calls**. When a case opens, a signed request wakes the agent's Sprite within seconds. About 30 seconds after the work is done, it's asleep again. You pay for its compute only while it investigates.
 
 [Architecture](docs/design.md)
+
+## Why does the agent live on a Sprite?
+
+Because an agent that reads evidence of attacks may become a target itself. If someone took it over, they'd find very little:
+
+- **No keys.** [Connectors](docs/connectors.md) add the credentials outside the Sprite. On a Machine, it would normally hold its own model key.
+- **No internet.** Fly enforces the network rules on the host, so nothing inside the Sprite can switch them off.
+- **No voice.** Alerts go out from a second Sprite, so the agent can't email or message anyone.
+- **No way back.** The Sprite can't open a connection to the detector, and the detector's token can wake a Sprite but not run a command on it.
+
+`nightwatch doctor` [tests these limits](docs/connectors.md#check-it) on your own deployment.
 
 ## How do I tell it what to watch?
 
@@ -145,7 +156,7 @@ Any other service is a few lines of configuration. This is [ntfy](https://ntfy.s
 }
 ```
 
-There's no key in that file, because **no Sprite holds one**. [Sprites connectors](docs/connectors.md) add the credentials to each request on its way out. Each watch can use its own channel.
+There's no key in that file. The connector `ntfy` holds it. Each watch can use its own channel.
 
 Email and Telegram are tested live. Slack and ntfy are not yet.
 

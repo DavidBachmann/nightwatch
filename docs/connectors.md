@@ -18,13 +18,13 @@ Nightwatch keeps every third-party credential out of its Sprites. Each key lives
 
 Three rules hold for every connector:
 
-1. Each connector admits exactly one Nightwatch Sprite. Turn off "Allow all sprites".
+1. Each provider connector admits exactly one Nightwatch Sprite. Turn off "Allow all sprites". With containment, the investigator and the responder share the Fly private network connection, because an organization can have only one.
 2. The investigator never gets a delivery connector, and the notifier never gets a model or network connector. The responder gets no connector but the Fly private network. `nightwatch doctor` fails if any of this happens.
 3. A Sprite reaches its connectors only through the gateway at `sprite.internal`. Its [egress policy](#egress-policy) denies every public domain, so the Sprite cannot call a provider or any other public host directly.
 
 ## Access policies
 
-The Sprites dashboard sets a connector's access as a name prefix. Give the exact name of the Sprite, for example `nightwatch-notifier`. The doctor accepts that with a warning, because any later Sprite whose name starts with the same text also gets access. Every other prefix fails the doctor.
+The Sprites dashboard sets a connector's access by label or by name prefix. Use the label, for example `nightwatch-notifier`. The doctor also accepts a prefix that is the exact name of the Sprite, with a warning, because any later Sprite whose name starts with the same text also gets access. Every other prefix fails the doctor.
 
 A label policy admits exactly the Sprites that carry the label. When `nightwatch setup` finds a name prefix on one of Nightwatch's connectors, it offers to switch the policy to the label through the Sprites API. It changes the policy only after you say yes. It offers no switch when more than one Sprite matches the prefix, because the switch would cut off the other Sprite.
 
