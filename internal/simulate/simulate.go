@@ -1,6 +1,7 @@
 package simulate
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -192,6 +193,15 @@ type Config struct {
 	// set them.
 	onlyVariants []string
 	stubModel    model.Provider
+}
+
+// parallelRuns is how many runs go on at once. A run with a stand-in model
+// mostly waits for its deadlines. A real provider limits the request rate.
+func (c Config) parallelRuns() int {
+	if c.realModel() {
+		return 1
+	}
+	return 4
 }
 
 func (c Config) realModel() bool { return c.Model == OpenRouter || c.Model == Anthropic }
@@ -573,25 +583,44 @@ func Run(ctx context.Context, cfg Config) (Scorecard, error) {
 			return Scorecard{}, fmt.Errorf("create the output directory: %w", err)
 		}
 	}
-	var results []RunResult
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	var pending []chan RunResult
+	slots := make(chan struct{}, cfg.parallelRuns())
 	for _, s := range cfg.Scenarios {
 		for n := 1; n <= cfg.Repeat; n++ {
-			res := runOnce(ctx, cfg, remote, s, n)
-			if err := ctx.Err(); err != nil {
-				return Scorecard{}, err
-			}
-			if cfg.Repeat == 1 {
-				writeStory(cfg.Out, cfg, res)
-			} else {
-				writeRunLine(cfg.Out, res)
-			}
-			if cfg.OutDir != "" && res.CaseID != "" {
-				if err := writeCaseFile(cfg.OutDir, cfg.Repeat, res); err != nil {
-					return Scorecard{}, err
-				}
-			}
-			results = append(results, res)
+			done := make(chan RunResult, 1)
+			pending = append(pending, done)
+			go func() {
+				slots <- struct{}{}
+				defer func() { <-slots }()
+				done <- runOnce(ctx, cfg, remote, s, n)
+			}()
 		}
+	}
+	// The output keeps the order of the scenarios. After an error, the loop
+	// still waits for every run, so that none outlives Run.
+	var results []RunResult
+	var failed error
+	for _, done := range pending {
+		res := <-done
+		if failed = cmp.Or(failed, ctx.Err()); failed != nil {
+			continue
+		}
+		if cfg.Repeat == 1 {
+			writeStory(cfg.Out, cfg, res)
+		} else {
+			writeRunLine(cfg.Out, res)
+		}
+		if cfg.OutDir != "" && res.CaseID != "" {
+			if failed = writeCaseFile(cfg.OutDir, cfg.Repeat, res); failed != nil {
+				stop()
+			}
+		}
+		results = append(results, res)
+	}
+	if failed != nil {
+		return Scorecard{}, failed
 	}
 	return newScorecard(cfg, results), nil
 }
