@@ -4,7 +4,7 @@
 
 A small monitor watches your logs around the clock, for about $5 a month. When something looks suspicious, it pages you and wakes the **Investigator**, an AI agent asleep on a [Fly Sprite](https://sprites.dev). The agent picks its own leads, queries the evidence and tells you what it found.
 
-- **Your raw logs never leave your Fly organization.** The agent works from counts, times, route names and refs such as `C1`. Its Sprite can't reach the public internet, and [Sprites connectors](docs/connectors.md) keep every API key off it.
+- **Your raw logs never leave your Fly organization.** The agent sees how many requests there were, when, and to which routes. Your callers' names are replaced with aliases before it sees anything. Its Sprite can't reach the public internet, and [Sprites connectors](docs/connectors.md) keep every API key off it.
 - **Very cheap models are good enough.** We built our own harness around the agent. It gives the agent a few safe queries and rejects any number that the evidence doesn't hold. In it, DeepSeek V4.1 Flash got [18 of 18 test investigations right](docs/simulate.md#a-very-cheap-model), for about a tenth of a cent each.
 - **You ask the questions.** Write "Why did the thumbnail worker read guest data?" in a rule, and the agent investigates it the next time it happens.
 
@@ -107,7 +107,7 @@ For your own questions, the agent chooses every query, up to ten per run. The ha
 | revoke a key or end a session? | No. [You approve every action](docs/deploy.md#contain-a-case), and your app needs an integration for it. The demo app has one. |
 | make up a number? | The detector reruns every query and rejects a report that doesn't match. It can't check that a sentence uses a real number correctly, so each finding links to its evidence. |
 | send my data somewhere? | Only to the model provider: your question, and case facts such as times, counts and statuses. Through OpenRouter, that means [only providers that don't store it or train on it](docs/connectors.md#openrouter). |
-| see who my callers are? | No. It sees opaque refs, such as `C1`. You see the real names. |
+| see who my callers are? | No. Each caller gets an alias, such as "caller C1". Only you see who that is. |
 | be tricked by text in my logs? | Free text from your logs [never reaches it](docs/design.md#owasp-risk-mapping). |
 | run up a bill? | Every run has a [spending cap](docs/scenarios.md#what-it-costs). An investigation costs about $0.30 with the default model, and less than a cent with a small one. |
 | stop my page by failing? | No. The page doesn't need the AI, and a report from fixed rules takes over. |
