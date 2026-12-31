@@ -127,7 +127,7 @@ For your own questions, the agent chooses every query, up to ten per run. The ha
 | --- | --- |
 | revoke a key or end a session? | No. [You approve every action](docs/contain.md), and your app needs an integration for it. The demo app has one. |
 | make up a number? | The detector checks every report against the evidence, and for your own watches it reruns every query. It can't check that a sentence uses a real number correctly, so each finding links to its evidence. |
-| send my data somewhere? | Only to the model provider: your question, and case facts such as times, counts and statuses. Requests [skip providers that keep your data and may train on it](docs/connectors.md#openrouter). Case files that you get by email do hold real names. |
+| send my data somewhere? | Only to the model provider: your question, and case facts such as times, counts and statuses. Requests [skip providers that keep your data and may train on it](docs/connectors.md#openrouter). Case files that you get by email, or keep in an [archive](docs/archive.md), do hold real names. |
 | see who my callers are? | Not in your own watches: each caller gets an alias, such as "caller C1". In the built-in checks it can see [the ID of the one key in question, or session and account references](docs/design.md#what-the-model-provider-receives). It never sees a key. |
 | be tricked by text in my logs? | Free text from your logs [never reaches it](docs/design.md#owasp-risk-mapping). |
 | run up a bill? | Every run has a [spending cap](docs/scenarios.md#what-it-costs). An investigation of your own watch costs about a tenth of a cent with the default model, DeepSeek V4.1 Flash. With Claude Opus 5.5, setup's estimate is about $0.30. There's no monthly cap, so set a credit limit on your OpenRouter key. |
@@ -164,6 +164,18 @@ This channel sends push messages through [ntfy](https://ntfy.sh):
 There's no key in that file, because the connector `ntfy` holds it. Each watch can use its own channel.
 
 [Connect a channel](docs/connectors.md#your-own-channel)
+
+### Can I read a case away from my computer?
+
+The case page is private and opens only on the computer that runs your proxy. The alert tells you the findings anywhere. If you want the whole case too, turn on the optional archive:
+
+```sh
+nightwatch archive add box -folder 123456789
+```
+
+Nightwatch then keeps a PDF of each case in your own [Box](https://www.box.com) folder, and every alert links to it. The file follows the case, at the same link. There's a weekly report too. Another document storage works if you describe its upload in the config.
+
+[Set up the archive](docs/archive.md)
 
 ## What can I use it for?
 

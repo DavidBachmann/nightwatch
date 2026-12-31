@@ -71,6 +71,7 @@ What stays safe:
 ### The notifier Sprite
 
 - **Gets:** email to any recipient, from any sender that the Resend key allows. Slack posts wherever the bot is a member. Requests through the connector of each other channel that you added.
+- **With an [archive](archive.md):** everything that its connector allows. For Box, that is reading and writing every file in the connected account. Fly's connector forwards no deletion and no change of sharing.
 - **Stays safe:** connector keys, public hosts, the private network, the evidence and the model. It cannot sign a wake request.
 
 ### The evidence service
@@ -121,7 +122,7 @@ An app such as the demo API posts its records with these tokens.
 
 What the attacker gets:
 
-- Every case with its private values. They can acknowledge and resolve cases and send test pages. A resolution sends the case file to the configured recipients.
+- Every case with its private values. They can acknowledge and resolve cases and send test pages. A resolution sends the case file to the configured recipients. With an archive, every case also goes to the folder that the notifier config names. A request can't change the folder.
 - **Control of the watches.** They can add, pause or remove a watch, change its question and import history for a feed. A paused or removed watch pages nobody.
 - With containment, approval or cancellation of the action that a case offers.
 

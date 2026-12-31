@@ -37,6 +37,7 @@ func TestJSONExamplesOfTheGuides(t *testing.T) {
 		"README.md":          {"watch", "channel", "watch", "watch", "watch"},
 		"docs/scenarios.md":  {"watch", "watch", "watch", "watch", "watch"},
 		"docs/connectors.md": {"egress", "channel"},
+		"docs/archive.md":    {"archive"},
 	} {
 		text, err := os.ReadFile(filepath.Join("..", "..", guide))
 		if err != nil {
@@ -60,6 +61,9 @@ func TestJSONExamplesOfTheGuides(t *testing.T) {
 			case strings.HasPrefix(block, `"primary"`):
 				kind = "channel"
 				_, err = notifier.LoadConfig(write("notifier.json", strings.Replace(string(config), primary, strings.TrimSpace(block), 1)))
+			case strings.HasPrefix(block, `"archive"`):
+				kind = "archive"
+				_, err = notifier.LoadConfig(write("notifier.json", strings.Replace(string(config), primary, primary+",\n"+strings.TrimSpace(block), 1)))
 			case strings.HasPrefix(block, `{"rules"`):
 				kind = "egress"
 				_, err = doctor.ParseEgressPolicy([]byte(block))

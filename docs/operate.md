@@ -48,7 +48,7 @@ You can act on the page or in a terminal:
 
 `nightwatch incidents` lists the cases, and `nightwatch inspect NW-42` shows one. `-markdown` prints the case file.
 
-When you resolve a case, the Detector emails its case file to the Resend recipients. Without a `resend` section in the notifier config, nobody gets case files. The case file of a watch needs [its own approval](#case-files).
+When you resolve a case, the Detector emails its case file to the Resend recipients. To read cases on any device while they are open, turn on an [archive](archive.md). Without a `resend` section in the notifier config, nobody gets case files. The case file of a watch needs [its own approval](#case-files).
 
 The audit log records each action. It names `web-ui` for the page and `operator` for the command, unless you pass `-by` with your name.
 
@@ -144,14 +144,16 @@ The notifier does not start when its key file `recipient-key` has the wrong size
 
 ### Case files
 
-A case file holds more than a page, and it goes only by email. For a watch that pages by email, `watch enable` also approves the case files. For a watch that uses another channel, or only observes, approve the email recipients on their own:
+A case file holds more than a page. This section is about the one that goes out by email. With an [archive](archive.md), every case also goes to your own storage as soon as it opens, without an approval.
+
+For a watch that pages by email, `watch enable` also approves the case files. For a watch that uses another channel, or only observes, approve the email recipients on their own:
 
 ```sh
 nightwatch watch test W-1 -route resend
 nightwatch watch case-files W-1
 ```
 
-Until then, the watch's case files wait, private. This command never sends a waiting page.
+Until then, the watch's emailed case files wait. This command never sends a waiting page.
 
 ### Check that a watch can still see a match
 

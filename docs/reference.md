@@ -266,6 +266,7 @@ Each request needs the Sprites token and the Detector's signature. `GET /healthz
 | Investigator | `POST /v1/jobs/run` | Run one job. The answer is the result. |
 | Notifier | `POST /v1/deliver` | Send one message, with an `Idempotency-Key` |
 | Notifier | `POST /v1/export` | Email one case file, with an `Idempotency-Key` |
+| Notifier | `POST /v1/archive` | Store the PDF of a case or the weekly report in the [archive](archive.md), with an `Idempotency-Key` |
 | Notifier | `POST /v1/recipients/check` | Check that a watch's approved recipients are still current |
 | Responder | `POST /v1/actions/run` | Forward one signed action. The answer is accepted, refused or unknown. |
 
@@ -404,7 +405,7 @@ Nightwatch deletes nothing on a schedule.
 | Data | Stored on | Leaves your Fly organization? |
 | --- | --- | --- |
 | Request records and posted events | Detector volume | No. The model gets counts and [the fields listed here](design.md#what-the-model-provider-receives). |
-| Cases, reports and the audit log | Detector volume | Messages with fixed texts, and the case file when you resolve a case |
+| Cases, reports and the audit log | Detector volume | Messages with fixed texts, and the case file when you resolve a case. With an archive, also a PDF of every case |
 | Evidence and its audit log | Evidence service volume | Only the version without private values |
 | Request copies of watch cases, with real callers and record refs | Detector and evidence service volumes | Only counts, times, operations and regions |
 | Finished results, for 24 hours | Investigator Sprite | No |

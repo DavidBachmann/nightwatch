@@ -16,6 +16,7 @@ A **connector** is a connection that Fly keeps outside the Sprite that uses it. 
 | Resend | notifier | Pages, updates and case files by email | Yes, unless Slack or a channel of yours takes pages |
 | Slack (Bot) | notifier | Pages and updates in one channel | No |
 | Telegram bot, through `nightwatch channel add telegram` | notifier | Pages and updates in [Telegram](#telegram) | No |
+| Box, or the storage that you describe | notifier | A PDF of each case in your [archive](archive.md) | No |
 | Any connector that takes a JSON POST | notifier | Pages and updates through [your own channel](#your-own-channel) | No |
 
 Three rules hold for every connector:
