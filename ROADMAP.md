@@ -34,7 +34,6 @@ We have tested email and Telegram with real messages. Slack has not run in a rea
 ## Next: easier to live with
 
 - **A case link that opens on a phone.** The case page is private and opens only through a proxy on your computer. Give the reader a private way in, for example WireGuard, without a public address.
-- **Under $3 a month.** Run the Detector and the evidence service on one small Machine. Measure memory, lag and the real bills over a quiet month and a busy one.
 - **A monthly budget for the AI.** When it runs out, Nightwatch keeps watching and paging, and says which investigations it skipped. A spending limit never turns a critical case into an all-clear.
 - **Nightwatch without AI.** Watches and pages work alone, for a team that wants no model provider.
 - **Five steps to a tested watch.** Install, connect Fly.io, pair the app, save a watch and test it, without copying files or tokens by hand.
