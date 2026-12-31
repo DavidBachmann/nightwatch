@@ -8,9 +8,16 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+# The jobs run side by side, because the full suite under the race detector is
+# too much for one small runner.
 jobs:
-  check:
+  static:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       # Actions are pinned to a commit, because a tag can move.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -21,9 +28,46 @@ jobs:
           go-version-file: go.mod
       - name: go mod tidy is clean
         run: go mod tidy -diff
-      - name: gofmt, vet, staticcheck, tests
-        run: make check
-      # The whole system on one machine with stand-ins for the model and the
-      # email gateway. It exits 1 when any run ends with the wrong answer.
-      - name: simulate
-        run: go run ./cmd/nightwatch simulate -repeat 2
+      - name: gofmt, vet, staticcheck, scripts
+        run: make fmt vet staticcheck scripts
+
+  race:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [detector-0, detector-1, detector-2, detector-3, detector-4, detector-5, detector-6, detector-7,
+               detector-8, detector-9, detector-10, detector-11, inquiry, stores, rest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: tests under the race detector
+        run: scripts/ci-race.sh ${{ matrix.part }}
+
+  # These tests wait out real deadlines, so they run without the race detector
+  # and on a runner of their own.
+  realtime:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        run:
+          - go test -timeout 25m ./internal/simulate
+          - go test -timeout 25m ./cmd/nightwatch
+          # The whole system on one machine with stand-ins for the model and the
+          # email gateway. It exits 1 when any run ends with the wrong answer.
+          - go run ./cmd/nightwatch simulate -repeat 2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: ${{ matrix.run }}
