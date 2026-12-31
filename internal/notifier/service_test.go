@@ -105,7 +105,7 @@ func TestRunListensFirstAndShutsDown(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if !strings.Contains(logs.String(), "http://sprite.internal/v1/gateway/slack/conn_s/api/chat.postMessage") {
+	if !strings.Contains(logs.String(), "http://sprite.internal/v1/gateway/slack/conn_s/chat.postMessage") {
 		t.Errorf("log lacks the resolved Slack URL:\n%s", logs.String())
 	}
 

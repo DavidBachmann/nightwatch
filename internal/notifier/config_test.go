@@ -38,7 +38,7 @@ func TestParseConfigDefaults(t *testing.T) {
 	if cfg.ListenAddr != "0.0.0.0:8080" || time.Duration(cfg.ProviderTimeout) != 20*time.Second {
 		t.Errorf("defaults = %q %v", cfg.ListenAddr, time.Duration(cfg.ProviderTimeout))
 	}
-	if cfg.Slack.Connector != "slack_bot" || cfg.Slack.PostMessagePath != "/api/chat.postMessage" {
+	if cfg.Slack.Connector != "slack_bot" || cfg.Slack.PostMessagePath != "/chat.postMessage" {
 		t.Errorf("slack = %+v", *cfg.Slack)
 	}
 	if cfg.Resend.Connector != "resend" || cfg.Resend.EmailsPath != "/emails" {

@@ -144,7 +144,8 @@ func (c Config) withSectionDefaults() Config {
 	if c.Slack != nil {
 		s := *c.Slack
 		s.Connector = orDefault(s.Connector, "slack_bot")
-		s.PostMessagePath = orDefault(s.PostMessagePath, "/api/chat.postMessage")
+		// The connector's base URL ends in /api already.
+		s.PostMessagePath = orDefault(s.PostMessagePath, "/chat.postMessage")
 		c.Slack = &s
 	}
 	if c.Resend != nil {
@@ -297,7 +298,7 @@ func checkConnector(add func(string, ...any), section, name string) {
 // setting can never point the gateway call anywhere else.
 func checkPath(add func(string, ...any), field, p string) {
 	if !upstreamPath.MatchString(p) {
-		add("%s must be an absolute path of letters, digits and ._~- such as /api/chat.postMessage", field)
+		add("%s must be an absolute path of letters, digits and ._~- such as /chat.postMessage", field)
 		return
 	}
 	for _, seg := range strings.Split(p[1:], "/") {

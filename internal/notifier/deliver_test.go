@@ -96,7 +96,7 @@ func TestDeliverPostsToSlack(t *testing.T) {
 		t.Fatalf("gateway got %d requests, want 1", len(calls))
 	}
 	c := calls[0]
-	if c.path != "/v1/gateway/slack/conn_s/api/chat.postMessage" {
+	if c.path != "/v1/gateway/slack/conn_s/chat.postMessage" {
 		t.Errorf("path = %s", c.path)
 	}
 	if ct := c.header.Get("Content-Type"); ct != "application/json; charset=utf-8" {
