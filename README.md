@@ -12,7 +12,7 @@ You choose what should wake you. Nightwatch watches your logs, pages you when it
 
 Every response is `200 OK` and the traffic is normal, but a thumbnail worker just read the guest list. Uptime checks and rate alerts miss it. Nightwatch sees that this key has never called this route.
 
-Then it does what an alert can't: it investigates.
+Then it does what an alert can't: it investigates. In one live test, 2,845 sign-ins failed in a minute and **16 succeeded**. The AI chose which of those to follow, and [found the one that mattered](#what-does-the-ai-decide).
 
 ## How does it work?
 
@@ -52,13 +52,21 @@ Write a **watch**, one JSON file. This one fires when five customer exports are 
 }
 ```
 
+Save it as `watch.json`, and Nightwatch reads it back to you:
+
+```sh
+go run ./cmd/nightwatch watch check watch.json
+```
+
+> any caller (route only) calls GET /v1/customers/export and is denied, 5 times within 10 minutes
+
 **`investigate` is your own question, in plain words. The AI answers it from your logs, and says so when they can't tell.**
 
 In a live test, the page went out about a second after the fifth refusal. About a minute later, the investigator had chosen 8 queries and answered:
 
-> In the minute of the match, 5 denied requests to GET /v1/customers/export named no caller, all status 401 from region iad, and no export succeeded. [...] Whether this happened before is unknown because earlier periods have no complete coverage.
+> In the minute of the match, 5 denied requests to GET /v1/customers/export named no caller, all status 401 from region iad, and no export succeeded.
 
-The app had been connected for only a few minutes, so it had no history to compare with. The detector then ran all 8 queries again, and the results agreed.
+It added that it couldn't tell whether this was new, because the app had only just been connected. The detector ran all 8 queries again, and the results agreed.
 
 A new watch only observes until you send a test page and enable it.
 
@@ -71,8 +79,8 @@ No. Nightwatch learns what's usual for your app and opens a case when:
 - a new caller appears on a familiar route
 - an operation is used for the first time
 - a key or a route is ten times busier than usual, with at least 500 requests in ten minutes (you can lower that)
-- failed sign-ins surge
-- a key starts reading far more distinct records at the same pace
+- failed sign-ins surge, once you name your sign-in route
+- a key starts reading far more distinct records at the same pace, if your logs list record IDs
 
 "Usual" comes from the same time of day on up to seven earlier days. It's recomputed for every window, so it follows your app as it grows. A new feed first needs three days of history, which you can import from a log export.
 
@@ -80,9 +88,9 @@ No. Nightwatch learns what's usual for your app and opens a case when:
 
 ## What does the AI decide?
 
-Where to look. In a live test with synthetic traffic, 2,845 sign-ins failed in a minute and **16 succeeded**. The investigator could follow four of those sessions, and it chose which.
+Where to look. Take those 16 sign-ins. The app sent session records, and the investigator could follow four sessions. It chose which.
 
-One of its picks had just exported 120 customer records, from an account that had never used the export before. It flagged a possible account takeover. After an operator approved, the app refused that session's next requests.
+One of its picks had just exported 120 customer records, from an account that had never used the export before. It flagged a possible account takeover. After an operator approved, the app refused that session's next requests. The traffic was synthetic, and the investigation was real.
 
 [Replay it and make your own picks](https://public-replay-catcq.sprites.app)
 
@@ -92,8 +100,9 @@ One of its picks had just exported 120 customer records, from an account that ha
 | --- | --- |
 | revoke a key or end a session? | No. [You approve every action](docs/deploy.md#contain-a-case), and your app needs an integration for it. The demo app has one. |
 | make up a number? | The detector reruns every query and rejects a report that doesn't match. It can't check that a sentence uses a real number correctly, so each finding links to its evidence. |
-| send my data somewhere? | Only to your model provider, and only case facts such as times, counts, routes and statuses. Its Sprite has no route to the public internet. |
-| see who my callers are? | Not when it answers your question. It sees `C1` and `C2`. You see the real names. |
+| send my data somewhere? | Only to the model provider: your question, and case facts such as times, counts and statuses. Through OpenRouter, that means [only providers that don't store it or train on it](docs/connectors.md#openrouter). |
+| see who my callers are? | No. It sees opaque refs, such as `C1`. You see the real names. |
+| be tricked by text in my logs? | Free text from your logs [never reaches it](docs/design.md#owasp-risk-mapping). |
 | run up a bill? | Every run has a [spending cap](docs/scenarios.md#what-it-costs). An investigation costs about $0.30 with the default model, and less than a cent with a small one. |
 | stop my page by failing? | No. The page doesn't need the AI, and a report from fixed rules takes over. |
 
@@ -159,15 +168,6 @@ Take the file above and replace its `name`, `investigate` and `rule`:
          "operation": "GET /v1/customers/export", "credential_ref": "key_reports", "outcome": "any"}
 ```
 
-**Payments fail**
-
-```json
-"name": "Payments failing",
-"investigate": "Do the errors come from one caller or from many?",
-"rule": {"match": "exact_operation", "mode": "observe_only",
-         "operation": "POST /v1/payments", "route_only": true, "outcome": "server_error", "count": 10, "within": "5m"}
-```
-
 [More recipes](docs/scenarios.md#recipes) and [what a watch can't do](docs/scenarios.md#what-a-watch-cannot-do)
 
 ## Can I try it without deploying?
@@ -181,7 +181,7 @@ go run ./cmd/nightwatch investigate fixtures/guest-api.jsonl \
 
 > 1 successful request for GET /v1/guests comes from credential thumbnail-worker, which is new to this operation.
 
-You didn't name the route or the key. Add `-save-watch watch.json`, and it writes the watch for you. Now try a log export from your own app:
+You didn't name the route or the key. Add `-save-watch watch.json`, and it writes the watch for you. Now try a log export from your own app. It needs one JSON line per finished request, with the time, method, route and status:
 
 ```sh
 go run ./cmd/nightwatch investigate ./api.jsonl
