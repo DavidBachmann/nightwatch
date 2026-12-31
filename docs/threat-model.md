@@ -70,7 +70,7 @@ What stays safe:
 
 ### The notifier Sprite
 
-- **Gets:** email to any recipient, from any sender that the Resend key allows. Slack posts wherever the bot is a member. Requests through the connector of each other channel that you added.
+- **Gets:** email to any recipient, from any sender that the Resend key allows. Slack posts wherever the bot is a member. Requests through the connector of each other channel that you added. With `copy_to`, the built-in alerts go to that route too, and it learns what the primary one learns.
 - **With an [archive](archive.md):** everything that its connector allows. For Box, that is reading and writing every file in the connected account. Fly's connector forwards no deletion and no change of sharing.
 - **Stays safe:** connector keys, public hosts, the private network, the evidence and the model. It cannot sign a wake request.
 

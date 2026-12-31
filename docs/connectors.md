@@ -117,7 +117,9 @@ Use a key that cannot send as anyone who matters. If your Resend account holds a
 2. Set the access to the notifier Sprite.
 3. Invite the bot to your alerts channel, add a `slack` section with the channel ID to the notifier config, and set `primary` to `slack`.
 
-The notifier posts with `chat.postMessage` to that one channel.
+The notifier posts with `chat.postMessage` to that one channel. Fly's connector gives the bot the name "Sprites Bot".
+
+To keep another primary route, such as email, and also show the alerts in Slack, see [a copy for your team](#a-copy-for-your-team).
 
 ## Telegram
 
@@ -178,6 +180,14 @@ nightwatch notifier -check -config deploy/notifier.json
 ntfy takes a JSON message only at its root URL, so the path is `/` and the topic is in the body. Use a topic that only your account can read. On an open topic, everyone who knows the name can read your pages.
 
 The name `push` is the route. It holds 1 to 32 lower-case letters, digits and dashes, and `slack` and `resend` are taken. When `primary` names a channel, that channel gets the pages of the built-in alert rules and the notices. Case files go only by email. Without a `resend` section, setup turns the export off and nobody gets case files.
+
+### A copy for your team
+
+An alert goes to one route, the primary one. To show the alerts of the built-in rules in a second place as well, such as the team's Slack channel, add `"copy_to": "slack"` to `deploy/notifier.json` and run setup.
+
+The name is `slack`, `resend` or one of your channels, and it must be configured. The primary route gets each alert first. Then one copy goes out, and nothing repeats a copy that fails, so the copy can never delay or stop the alert. In Slack, the findings answer the first message in its thread and also show in the channel.
+
+Alerts of your watches have no copy, because you approved who gets them. Notices, test pages and case files have none either.
 
 ### Settings
 
