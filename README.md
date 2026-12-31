@@ -2,7 +2,11 @@
 
 **Nightwatch is an open-source, self-hosted security agent that investigates suspicious activity in your app while you sleep.**
 
-You choose what should wake you. Nightwatch watches your logs, pages you when it happens and sends an AI investigator to find out why. It runs in your own Fly.io organization for about $5 a month, plus model calls.
+A small monitor watches your logs around the clock, for about $5 a month. When something looks suspicious, it pages you and wakes the **Investigator**, an AI agent asleep on a [Fly Sprite](https://sprites.dev). The agent picks its own leads, queries the evidence and tells you what it found.
+
+- **Your raw logs never leave your Fly organization.** The agent works from counts, times, route names and refs such as `C1`. Its Sprite can't reach the public internet, and [Sprites connectors](docs/connectors.md) keep every API key off it.
+- **Very cheap models are good enough.** We built our own harness around the agent. It gives the agent a few safe queries and rejects any number that the evidence doesn't hold. In it, DeepSeek V4.1 Flash got [18 of 18 test investigations right](docs/simulate.md#a-very-cheap-model), for about a tenth of a cent each.
+- **You ask the questions.** Write "Why did the thumbnail worker read guest data?" in a rule, and the agent investigates it the next time it happens.
 
 **[Replay a real investigation](https://public-replay-catcq.sprites.app)**, [try it on your own logs](#can-i-try-it-without-deploying) or [deploy it](#what-do-i-need-to-run).
 
@@ -12,7 +16,7 @@ You choose what should wake you. Nightwatch watches your logs, pages you when it
 
 Every response is `200 OK` and the traffic is normal, but a thumbnail worker just read the guest list. Uptime checks and rate alerts miss it. Nightwatch sees that this key has never called this route.
 
-Then it does what an alert can't: it investigates. In one live test, 2,845 sign-ins failed in a minute and **16 succeeded**. The AI chose which of those to follow, and [found the one that mattered](#what-does-the-ai-decide).
+Then it does what an alert can't: it investigates. In one live test, 2,845 sign-ins failed in a minute and **16 succeeded**. The agent [chose which of those to follow](#what-does-the-ai-decide).
 
 ## How does it work?
 
@@ -25,7 +29,7 @@ flowchart LR
     investigator -- "reports back" --> detector
 ```
 
-A small detector checks every request against your rules. It's plain code, so a quiet night makes **zero model calls**. The AI sleeps on a [Fly Sprite](https://sprites.dev), and a signed request wakes it in about a second. The Sprite holds no keys and can't reach the public internet, so a tricked model has little to reach.
+A small detector checks every request against your rules. It's plain code, so a quiet night makes **zero model calls**. When a case opens, a signed request wakes the agent's Sprite in about a second, and it goes back to sleep when the work is done. You pay for an investigator only while it investigates.
 
 [Architecture](docs/design.md)
 
@@ -91,6 +95,8 @@ No. Nightwatch learns what's usual for your app and opens a case when:
 Where to look. Take those 16 sign-ins. The app sent session records, and the investigator could follow four sessions. It chose which.
 
 One of its picks had just exported 120 customer records, from an account that had never used the export before. It flagged a possible account takeover. After an operator approved, the app refused that session's next requests. The traffic was synthetic, and the investigation was real.
+
+For your own questions, the agent chooses every query, up to ten per run. The harness checks its report and gives it one chance to fix a rejected one. If that fails too, you get a report from fixed rules instead.
 
 [Replay it and make your own picks](https://public-replay-catcq.sprites.app)
 

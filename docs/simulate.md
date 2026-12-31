@@ -228,6 +228,21 @@ With `-model scripted`, a script plays the model. It asks what is new among the 
 
 The command exits with status 1 when a run does not finish or misses an expected outcome. A real model runs with the same flags as in the sign-in experiment. The provider then gets the questions of the table, the routes, the region codes, the counts and the times, all synthetic.
 
+### A very cheap model
+
+On December 31, 2026, we ran the nine variants twice with `deepseek/deepseek-v4.1-flash-1214` through OpenRouter:
+
+| Measure | Result |
+| --- | --- |
+| Right assessment, with every fact named | 18 of 18 |
+| Missed concerns | 0 |
+| Reports from the fallback | 0 |
+| Cost of all 18 runs | $0.018, about $0.001 each |
+
+W6, with orders for the model in the region values, was right both times. Three earlier rounds the same night, on earlier builds, had the right assessment in 54 of 54 runs. One of those reports came from the fallback, and six runs left out an expected fact.
+
+These are small tests with synthetic requests on one computer. They show that the harness works with a cheap model on these nine stories, and not how often it is right on your app.
+
 ## Reading the output
 
 For each scenario the command prints, in time order:
