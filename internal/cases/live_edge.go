@@ -68,7 +68,9 @@ func (k edgeKind) newerSQL() string {
 }
 
 // liveEdge returns the completion time at the edge of the live observations
-// of a feed around at, or the zero time without one.
+// of a feed around at, or the zero time without one. A caller that writes
+// observations in the same transaction must call it before the first write:
+// a rollback would free their IDs, and the store would remember them.
 func (s *Store) liveEdge(ctx context.Context, tx *sql.Tx, k edgeKind, feed string, at time.Time) (time.Time, error) {
 	key := edgeKey{k, feed, formatTime(at)}
 	s.edges.mu.Lock()

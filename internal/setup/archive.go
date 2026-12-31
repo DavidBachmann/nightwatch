@@ -49,6 +49,7 @@ func AddBox(ctx context.Context, opts Options, folder string, deps Deps, out io.
 	if !ok {
 		box = map[string]any{"type": archiveBox, "connector": archiveBox}
 	}
+	old, _ := box["folder_id"].(string)
 	box["folder_id"] = folder
 	doc["archive"] = box
 	if _, err := parseArchive(box); err != nil {
@@ -63,6 +64,9 @@ func AddBox(ctx context.Context, opts Options, folder string, deps Deps, out io.
 	}
 	r := &run{opts: opts, deps: deps, out: out, p: deps.Prompter, state: state}
 	r.say("The Box folder %s is in deploy/notifier.json. Nightwatch keeps one PDF for each case there.", folder)
+	if old != "" && old != folder {
+		r.say("The PDFs in the old folder %s stay there. A case moves to the new folder at its next change.", old)
+	}
 	r.say("The PDFs hold real names from your cases. Everyone who can open the folder can read them.")
 	r.say("\n1. In Box, invite each person who gets alerts to the folder as a viewer. The links in the alerts grant no access,")
 	r.say("   and Nightwatch never changes who can open the folder.")

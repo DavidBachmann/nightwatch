@@ -91,6 +91,20 @@ func TestWeeklyReportSchedule(t *testing.T) {
 	}
 }
 
+// A clock that jumps ten weeks ahead and comes back must not stop the
+// reports until that date.
+func TestWeeklyReportAfterAClockJump(t *testing.T) {
+	h, a := weeklyHarness(t)
+	h.w.archiveDue(ctx)
+	h.clock.Advance(10 * week)
+	h.w.archiveDue(ctx)
+	h.clock.Advance(-10 * week)
+	h.w.archiveDue(ctx)
+	before := len(a.received())
+	h.tick(monday.Add(week+time.Hour), 10*time.Minute)
+	requireReports(t, a, before+2, "two Mondays after the clock came back")
+}
+
 func TestWeeklyReportPeriod(t *testing.T) {
 	h, _ := weeklyHarness(t)
 	h.w.archiveDue(ctx)

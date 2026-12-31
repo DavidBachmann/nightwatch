@@ -108,9 +108,9 @@ END;`
 const archiveStart = `
 INSERT INTO delivery_archive (delivery_id, link, handle)
 	SELECT d.id, 0, '' FROM deliveries d
-	WHERE d.status = 'pending' AND d.kind IN ('page', 'export') AND EXISTS (SELECT 1 FROM audit a
-		WHERE a.action = '` + AuditDeliveryTry + `' AND a.target = (SELECT value FROM meta WHERE key = 'installation_id')
-			|| '/NW-' || d.incident_id || '/' || d.update_no || '/' || d.destination)
+	WHERE d.status = 'pending' AND d.kind IN ('page', 'export') AND (SELECT value FROM meta WHERE key = 'installation_id')
+			|| '/NW-' || d.incident_id || '/' || d.update_no || '/' || d.destination
+		IN (SELECT target FROM audit WHERE action = '` + AuditDeliveryTry + `')
 	ON CONFLICT (delivery_id) DO NOTHING;
 UPDATE case_archive SET revision = revision + 1, pressing = 1, due_at = not_before
 WHERE revision = stored_revision AND strftime('%Y-%m-%dT%H:%M:%fZ', not_before, '-%GAP% seconds') < (

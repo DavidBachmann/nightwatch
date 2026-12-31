@@ -63,7 +63,9 @@ func (s *Store) PlanWeeklyReport(ctx context.Context, monday, now time.Time) err
 			return err
 		}
 		first := last.Place != s.opts.WeeklyReport
-		if !first && !monday.After(last.Monday) {
+		// A clock that jumped ahead and back must not stop the reports, so any
+		// other Monday counts, not only a later one.
+		if !first && monday.Equal(last.Monday) {
 			return nil
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO case_archive (incident_id, not_before, due_at) VALUES (?1, ?2, ?2)
