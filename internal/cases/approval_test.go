@@ -293,7 +293,7 @@ func TestNewApprovalPagesTheOpenCaseOnce(t *testing.T) {
 		t.Fatalf("pages = %+v; want A's page and one new page", pages)
 	}
 	page := pages[1]
-	want := "Watch W-1: 1 match for " + export + " on fictionalco-api (production), at " + fresh.Format("15:04:05") +
+	want := "Watch W-1 matched.\n1 match for " + export + " on fictionalco-api (production), at " + fresh.Format("15:04:05") +
 		" UTC on " + fresh.Format("2006-01-02") + "."
 	if page.ApprovedRoute != "resend" || page.ApprovedVersion != changedVersion || page.Symptom != want ||
 		!page.ObservedAt.Equal(fresh) || page.Severity != "critical" {

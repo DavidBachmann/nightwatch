@@ -516,23 +516,21 @@ func (w *Detector) checkWatch(ctx context.Context, c cases.JobClaim, sig client.
 }
 
 // watchSymptom is the text of the update after an investigation: the
-// watch with the name that the operator gave it, the detector's own count
-// of the first minute or the count that the watch reached, and a fixed
-// finding. It holds no model text and no text of the question.
+// watch's headline, a fixed finding, and the detector's own count of the
+// first minute or the count that the watch reached. It holds no model text
+// and no text of the question.
 func (w *Detector) watchSymptom(ctx context.Context, c cases.JobClaim, finding string) string {
-	name, counted := cases.WatchID(c.WatchID), ""
+	head, counted := "Watch "+cases.WatchID(c.WatchID)+" matched.", ""
 	if n := c.Signal.Reads; n > 0 {
-		counted = fmt.Sprintf(" with %s in the first minute", matchWord(n))
+		counted = "\nThe first minute had " + matchWord(n) + "."
 	}
 	if wa, err := w.store.Watch(ctx, c.WatchID); err == nil {
-		if wa.Words.Name != "" {
-			name += " (" + wa.Words.Name + ")"
-		}
+		head = cases.WatchHeadline(wa)
 		if wa.Rule.Several() {
-			counted = " after the watch reached its count of " + wa.Rule.Reach()
+			counted = "\nThe watch reached its count of " + wa.Rule.Reach() + "."
 		}
 	}
-	return fmt.Sprintf("Investigation of watch %s%s: %s", name, counted, finding)
+	return head + "\nInvestigation: " + finding + counted
 }
 
 func matchWord(n int) string {
@@ -545,5 +543,5 @@ func matchWord(n int) string {
 // watchFailureSymptom is the text of the update when an investigation used
 // up its attempts.
 func (w *Detector) watchFailureSymptom(ctx context.Context, c cases.JobClaim) string {
-	return w.watchSymptom(ctx, c, "it could not finish. Human review needed.")
+	return w.watchSymptom(ctx, c, "could not finish. Human review needed.")
 }

@@ -297,7 +297,7 @@ func TestWatchCountPagesOnlyWithConsent(t *testing.T) {
 	evaluateAll(t, s, runStart, 100)
 	record(t, s, refusedAt(5*m), runStart)
 	evaluateAll(t, s, runStart, 100)
-	want := []string{"Watch W-1: 3 denied requests for " + export + " on " + app + " (production), from 03:43:30 to 03:45:00 UTC on 2026-12-28."}
+	want := []string{"Watch W-1 matched.\n3 denied requests for " + export + " on " + app + " (production), from 03:43:30 to 03:45:00 UTC on 2026-12-28."}
 	if got := pagesOf(t, s); !slices.Equal(got, want) {
 		t.Errorf("pages = %q, want %q", got, want)
 	}

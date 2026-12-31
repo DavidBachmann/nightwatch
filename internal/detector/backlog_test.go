@@ -406,7 +406,7 @@ func TestNewRecipientsGetOnlyNewActivity(t *testing.T) {
 					pages = append(pages, c)
 				}
 			}
-			want := "Watch W-1: 1 match for " + exportOp + " on fictionalco-api (production), at " + fresh.Format("15:04:05")
+			want := "Critical: Watch W-1 matched\n1 match for " + exportOp + " on fictionalco-api (production), at " + fresh.Format("15:04:05")
 			if len(pages) != 1 || !slices.Equal(pages[0].to, []string{secondPager}) || !strings.Contains(pages[0].text, want) {
 				t.Errorf("pages of NW-42 = %+v, want one to B about the fresh match only: %q", pages, want)
 			}

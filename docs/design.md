@@ -638,8 +638,10 @@ Its delivery loop sends each page to the notifier with a signed request and an i
 
 **Example outbound message**
 
-> NW-42 Critical, update 1 - 2026-12-27 03:42 UTC  
-> An integration exceeded its normal read volume. Investigation is running.  
+> Critical: Refused customer exports  
+> 5 denied requests for GET /v1/customers/export on shop-api (production), from 03:41:09 to 03:42:10 UTC on 2026-12-27.  
+> An investigation has started. One update follows.  
+> NW-42 - 2026-12-27 03:42 UTC  
 > The on-call engineer can open the private case for evidence.
 
 An accepted request proves provider acceptance only. A delivery timeout leaves the state uncertain, and the detector retries with the same idempotency key. Each installation has one primary route, which takes notices, the pages of the built-in alert rules and test pages that name no other route. A watch pages through the route that its accepted test page reached, and only while the notifier reports the same recipient version for that route. A watch case's case file goes by email only under the watch's case-file approval: an accepted test page on route resend that approved the recipients of its case files. Enabling with a test page on route resend gives both approvals. Without a case-file approval the case file stays private, also for a watch that pages through Slack or only observes. The pages and case files of the built-in alert rules need no approval, and they go to the configured recipients, as before.

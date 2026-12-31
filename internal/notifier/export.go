@@ -37,6 +37,7 @@ type caseFile struct {
 	CaseID   string
 	Resolved string
 	CaseLink string
+	Proxied  bool
 	FileName string
 	content  []byte
 }
@@ -124,6 +125,7 @@ func (s *service) validateExport(req exportRequest) (caseFile, int, string) {
 		CaseID:   req.CaseID,
 		Resolved: req.ResolvedAt.UTC().Format(shownTime),
 		CaseLink: req.CaseLink,
+		Proxied:  loopback(s.cfg.CaseLinkBase),
 		FileName: req.CaseID + ".md",
 		content:  content,
 	}, 0, ""

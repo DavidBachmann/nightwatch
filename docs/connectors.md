@@ -161,7 +161,7 @@ The link holds a random code, so a stranger who finds the bot cannot connect a c
 
 ## Your own channel
 
-A channel sends Nightwatch's messages to any service that takes a JSON POST, such as a push service, a chat or a webhook. You describe the request in the notifier config, and a Sprites connector adds the credential. The project has tested no third-party service with it, so send a test page before you rely on one.
+A channel sends Nightwatch's messages to any service that takes a JSON POST, such as a push service, a chat or a webhook. You describe the request in the notifier config, and a Sprites connector adds the credential. Telegram is the only service that we have tested with it, so send a test page before you rely on another one.
 
 This example follows the documented [ntfy](https://docs.ntfy.sh/publish/#publish-as-json) API:
 
@@ -218,7 +218,7 @@ The title of a page holds the main sentence of its text, so use `{title}` only w
 | `{text}` | The text of that email. For a page, it leaves out the link. |
 | `{severity}` | `Critical` or `Moderate` |
 | `{case_id}` | The case ID, such as `NW-42` |
-| `{link}` | The private case link. It [opens only on the computer that runs the operator proxy](#where-the-link-opens). |
+| `{link}` | The private case link, or nothing while it [opens only on one computer](#where-the-link-opens). |
 
 A test page and a notice belong to no case, so `{severity}`, `{case_id}` and `{link}` are empty there. The notifier drops a line of your text when every placeholder on it is empty. So `Case: {link}` on its own line shows in a page and leaves a test page. A field that holds nothing but `{link}` becomes an empty string on a test page, and some services may refuse that. Put the link on a line of the text instead.
 
@@ -226,7 +226,7 @@ Numbers, lists, `true`, `false` and `null` in the body go out unchanged. The not
 
 ### Where the link opens
 
-Setup sets the case link to `http://localhost:18081/cases`. It opens only on a computer that runs `fly proxy 18081:8081 -a nightwatch-detector`, and it needs the [operator sign-in](deploy.md#open-the-case-page). It does not open on a phone. There, the page text tells you what happened, and you open the case later on your computer.
+The case page opens only on a computer that runs `fly proxy 18081:8081 -a nightwatch-detector`, at `http://localhost:18081/cases`, with the [operator sign-in](deploy.md#open-the-case-page). Such a link is no use on a phone, so Slack and your channels get the message without it, and `{link}` is empty. An email keeps the link and says where it opens.
 
 Page text can hold a name from your application. The notifier puts an invisible zero-width space after each `@` and `<` in `{title}` and `{text}`, so `@everyone` in a name notifies nobody. To mention people on purpose, write the mention in the body yourself.
 

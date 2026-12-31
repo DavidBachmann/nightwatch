@@ -3,8 +3,11 @@ package notifier
 import (
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"text/template"
 	"time"
@@ -16,6 +19,7 @@ const (
 	routeDeliver    = "/v1/deliver"
 	maxDeliverBody  = 16 << 10
 	maxSymptomRunes = 300
+	maxSymptomLines = 3
 	maxUpdateNo     = 1_000_000
 	maxCaseLink     = 2048
 	// shownTime is the layout of every time that a message shows.
@@ -111,9 +115,15 @@ type page struct {
 	CaseID   string
 	UpdateNo int
 	Severity string
-	Symptom  string
+	// Headline is the first line of the symptom, and Details the lines
+	// after it, or "".
+	Headline string
+	Details  string
 	Observed string
 	CaseLink string
+	// Proxied means that the link opens only on the computer that runs the
+	// operator proxy. A chat on a phone then gets no link.
+	Proxied bool
 }
 
 // templates has one fixed template per message kind. Their text holds no
@@ -122,24 +132,34 @@ type page struct {
 // caseFile, never its content.
 var templates = template.Must(template.New("").Option("missingkey=error").Parse(`
 {{- define "slack" -}}
-*{{.CaseID}} {{.Severity}}, update {{.UpdateNo}}* - {{.Observed}}
-{{.Symptom}}
+*{{.Severity}}:* {{template "page_body" .}}
+{{- if not .Proxied}}
 Open the private case for evidence: {{.CaseLink}}
+{{- end}}
 {{- end -}}
 
 {{- define "email_subject" -}}
-{{.CaseID}} {{.Severity}} - {{.Symptom}}
+{{.CaseID}} {{.Severity}}{{if gt .UpdateNo 1}}, update {{.UpdateNo}}{{end}} - {{.Headline}}
+{{- end -}}
+
+{{- define "page_name" -}}
+{{.CaseID}}{{if gt .UpdateNo 1}} update {{.UpdateNo}}{{end}}
+{{- end -}}
+
+{{- define "page_body" -}}
+{{.Headline}}
+{{with .Details}}{{.}}
+{{end}}{{template "page_name" .}} - {{.Observed}}
 {{- end -}}
 
 {{- define "page_text" -}}
-{{.CaseID}} {{.Severity}}, update {{.UpdateNo}} - {{.Observed}}
-{{.Symptom}}
+{{.Severity}}: {{template "page_body" .}}
 {{- end -}}
 
 {{- define "email_text" -}}
 {{template "page_text" .}}
 
-Open the private case for evidence: {{.CaseLink}}
+Open the private case for evidence{{if .Proxied}}, on the computer that runs the operator proxy{{end}}: {{.CaseLink}}
 The link needs operator sign-in. It carries no credential.
 {{- end -}}
 
@@ -180,7 +200,7 @@ A break in this window may have no checked case. Run nightwatch coverage to see 
 {{.CaseID}} resolved - {{.Resolved}}
 The case is closed. The case file is attached as {{.FileName}}.
 
-Open the private case: {{.CaseLink}}
+Open the private case{{if .Proxied}}, on the computer that runs the operator proxy{{end}}: {{.CaseLink}}
 The link needs operator sign-in. It carries no credential.
 {{- end -}}
 `))
@@ -385,26 +405,46 @@ func (s *service) validate(req deliverRequest) (page, string) {
 	case !s.validCaseLink(req.CaseLink):
 		return page{}, "invalid_case_link"
 	}
+	headline, details, several := strings.Cut(req.Symptom, "\n")
+	if several {
+		headline = strings.TrimSuffix(headline, ".")
+	}
 	return page{
 		CaseID:   req.CaseID,
 		UpdateNo: req.UpdateNo,
 		Severity: label,
-		Symptom:  req.Symptom,
+		Headline: headline,
+		Details:  details,
 		Observed: req.ObservedAt.UTC().Format(shownTime),
 		CaseLink: req.CaseLink,
+		Proxied:  loopback(s.cfg.CaseLinkBase),
 	}, ""
 }
 
-// validSymptom accepts 1 to 300 characters of valid UTF-8. It rejects
-// control and format characters, line and paragraph separators, private-use
+// loopback reports whether a URL names the computer that opens it.
+func loopback(link string) bool {
+	u, err := url.Parse(link)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(u.Hostname())
+	return u.Hostname() == "localhost" || ip != nil && ip.IsLoopback()
+}
+
+// validSymptom accepts 1 to 300 characters of valid UTF-8 in at most three
+// lines, none of them empty. It rejects other control and format characters, line and paragraph separators, private-use
 // characters and noncharacters, so a symptom cannot break the message layout
 // or hide text, for example with a direction override.
 func validSymptom(s string) bool {
 	if s == "" || !utf8.ValidString(s) || utf8.RuneCountInString(s) > maxSymptomRunes {
 		return false
 	}
+	lines := strings.Split(s, "\n")
+	if len(lines) > maxSymptomLines || slices.Contains(lines, "") {
+		return false
+	}
 	for _, r := range s {
-		if unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Co) || noncharacter(r) {
+		if r != '\n' && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp, unicode.Co) || noncharacter(r) {
 			return false
 		}
 	}

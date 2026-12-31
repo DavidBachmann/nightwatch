@@ -106,8 +106,8 @@ func TestDeliverPostsToSlack(t *testing.T) {
 	if err := json.Unmarshal(c.body, &msg); err != nil {
 		t.Fatal(err)
 	}
-	want := "*NW-42 Critical, update 1* - 2026-12-27 03:42 UTC\n" +
-		"Reads rose &lt;!channel&gt; &amp; see &lt;https://evil.example|this&gt;.\n" +
+	want := "*Critical:* Reads rose &lt;!channel&gt; &amp; see &lt;https://evil.example|this&gt;.\n" +
+		"NW-42 - 2026-12-27 03:42 UTC\n" +
 		"Open the private case for evidence: https://nightwatch.example/cases/NW-42"
 	if msg["text"] != want {
 		t.Errorf("text =\n%v\nwant\n%s", msg["text"], want)
@@ -171,7 +171,9 @@ func TestDeliverRejectsInvalidFields(t *testing.T) {
 		{"case ID with a suffix", set("case_id", "NW-42 <!here>"), "invalid_case_id"},
 		{"symptom too long", set("symptom", strings.Repeat("a", 301)), "invalid_symptom"},
 		{"symptom empty", set("symptom", ""), "invalid_symptom"},
-		{"symptom with a newline", set("symptom", "line one\nline two"), "invalid_symptom"},
+		{"symptom with an empty line", set("symptom", "line one\n\nline two"), "invalid_symptom"},
+		{"symptom with four lines", set("symptom", "a\nb\nc\nd"), "invalid_symptom"},
+		{"symptom with a carriage return", set("symptom", "a\rb"), "invalid_symptom"},
 		{"symptom with a direction override", set("symptom", "abc\u202edef"), "invalid_symptom"},
 		{"symptom with a line separator", set("symptom", "abc\u2028def"), "invalid_symptom"},
 		{"symptom with a paragraph separator", set("symptom", "abc\u2029def"), "invalid_symptom"},
@@ -481,8 +483,8 @@ func TestDeliverByEmail(t *testing.T) {
 	if email.Subject != "NW-42 Critical - An integration exceeded its normal read volume. Investigation is running." {
 		t.Errorf("subject = %q", email.Subject)
 	}
-	if !contains(email.Text, "NW-42 Critical, update 1 - 2026-12-27 03:42 UTC\n",
-		"An integration exceeded its normal read volume.", "https://nightwatch.example/cases/NW-42") {
+	if !contains(email.Text, "Critical: An integration exceeded its normal read volume.", "\nNW-42 - 2026-12-27 03:42 UTC\n",
+		"evidence: https://nightwatch.example/cases/NW-42") {
 		t.Errorf("text = %q", email.Text)
 	}
 }
@@ -539,5 +541,41 @@ func TestDeliverFromDetectorClient(t *testing.T) {
 	}
 	if receipt != (notify.Receipt{Provider: "slack", ProviderRef: slackTS, Route: "slack", RecipientVersion: h.svc.versions["slack"]}) {
 		t.Errorf("receipt = %+v", receipt)
+	}
+}
+
+// A symptom of several lines has its headline in the subject. A link to
+// this computer alone reaches no chat, and an email says where it opens.
+func TestDeliverHeadlineAndProxiedLink(t *testing.T) {
+	const symptom = "Refused customer exports.\n5 denied requests for GET /v1/customers/export.\nOne update follows."
+	const text = "Critical: Refused customer exports\n5 denied requests for GET /v1/customers/export.\nOne update follows.\nNW-42 update 2 - 2026-12-27 03:42 UTC"
+	for _, tc := range []struct{ base, chat, email string }{
+		{"http://localhost:18081/cases", "", "evidence, on the computer that runs the operator proxy: http://localhost:18081/cases/NW-42\n"},
+		{"http://127.0.0.1:18081/cases", "", "evidence, on the computer that runs the operator proxy: http://127.0.0.1:18081/cases/NW-42\n"},
+		{"http://nw-detector.internal:8081/cases", "\nhttp://nw-detector.internal:8081/cases/NW-42", "evidence: http://nw-detector.internal:8081/cases/NW-42\n"},
+	} {
+		c := telegram()
+		c.Body = json.RawMessage(`{"text": "{text}\n{link}", "title": "{title}"}`)
+		h := newHarness(t, answer(http.StatusOK, telegramOK), withChannel(c), primaryPhone, func(cfg *Config, _ *deps) { cfg.CaseLinkBase = tc.base })
+		body := pageBody(t, func(m map[string]any) {
+			m["symptom"], m["update_no"], m["case_link"] = symptom, 2, tc.base+"/NW-42"
+		})
+		if status, resp := h.deliver(body, "k-1"); status != http.StatusOK {
+			t.Fatalf("%s: %d %v", tc.base, status, resp)
+		}
+		var sent struct{ Text, Title string }
+		if err := json.Unmarshal(h.gateway.recorded()[0].body, &sent); err != nil {
+			t.Fatal(err)
+		}
+		if sent.Text != text+tc.chat || sent.Title != "NW-42 Critical, update 2 - Refused customer exports" {
+			t.Errorf("%s: sent %q with the title %q", tc.base, sent.Text, sent.Title)
+		}
+		p := page{CaseID: "NW-42", UpdateNo: 1, Severity: "Critical", Headline: "x", CaseLink: tc.base + "/NW-42", Proxied: loopback(tc.base)}
+		if mail, err := render("email_text", p); err != nil || !strings.Contains(mail, tc.email) {
+			t.Errorf("%s: email %q, %v", tc.base, mail, err)
+		}
+		if slack, err := render("slack", p); err != nil || strings.Contains(slack, "http") == p.Proxied {
+			t.Errorf("%s: slack %q, %v", tc.base, slack, err)
+		}
 	}
 }

@@ -1761,6 +1761,7 @@ func (s *Store) recordWatchMatches(ctx context.Context, tx *sql.Tx, w Watch, mat
 		pages, told = true, told[i:]
 	}
 
+	investigates := false
 	if !found {
 		var next int64
 		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(id), 0) + 1 FROM incidents`).Scan(&next); err != nil {
@@ -1783,7 +1784,7 @@ func (s *Store) recordWatchMatches(ctx context.Context, tx *sql.Tx, w Watch, mat
 			fmt.Sprintf("%s %s, watch %s", severity, detect.WatchMatch, w.WatchID())); err != nil {
 			return WatchResult{}, err
 		}
-		if err := s.queueWatchInvestigation(ctx, tx, w, id, reached, now); err != nil {
+		if investigates, err = s.queueWatchInvestigation(ctx, tx, w, id, reached, now); err != nil {
 			return WatchResult{}, err
 		}
 		inc.ID, res.Opened = id, true
@@ -1846,7 +1847,7 @@ func (s *Store) recordWatchMatches(ctx context.Context, tx *sql.Tx, w Watch, mat
 			kind:            KindPage,
 			destination:     s.opts.Destination,
 			severity:        detect.Critical,
-			symptom:         watchSymptom(w, len(told), told[0].at, told[len(told)-1].at),
+			symptom:         watchSymptom(w, len(told), told[0].at, told[len(told)-1].at, investigates),
 			observedAt:      told[len(told)-1].at,
 			approvedRoute:   w.ApprovedRoute,
 			approvedVersion: w.ApprovedVersion,
@@ -1881,11 +1882,21 @@ func minTime(a, b time.Time) time.Time {
 // maxSymptomRunes is the notifier's limit on the page text.
 const maxSymptomRunes = 300
 
-// watchSymptom is the fixed page text of a watch case: the app, the
-// operation, and the count and window of the matches that the page reports.
-// It holds no credential or tenant value. When the text would pass the
-// notifier's limit, it drops the app, then the operation.
-func watchSymptom(w Watch, count int, first, last time.Time) string {
+// WatchHeadline is the first line of every message about a watch: the name
+// that the operator gave it, or else its ID.
+func WatchHeadline(w Watch) string {
+	if w.Words.Name != "" {
+		return w.Words.Name + "."
+	}
+	return "Watch " + w.WatchID() + " matched."
+}
+
+// watchSymptom is the fixed page text of a watch case: the headline, then
+// the app, the operation, and the count and window of the matches that the
+// page reports. The last line says when an investigation follows. It holds
+// no credential or tenant value. When the text would pass the notifier's
+// limit, it drops the app, then the operation, then the name.
+func watchSymptom(w Watch, count int, first, last time.Time, investigates bool) string {
 	matches := "1 match"
 	switch {
 	case w.Rule.Trigger != (requestset.Trigger{}):
@@ -1900,16 +1911,21 @@ func watchSymptom(w Watch, count int, first, last time.Time) string {
 	if w.Rule.Environment != "" {
 		app += " (" + w.Rule.Environment + ")"
 	}
-	window := windowText(first, last)
+	window, follows := windowText(first, last), ""
+	if investigates {
+		follows = "\nAn investigation has started. One update follows."
+	}
+	head := WatchHeadline(w)
 	for _, text := range []string{
-		fmt.Sprintf("Watch %s: %s for %s on %s, %s.", w.WatchID(), matches, w.Rule.Operation, app, window),
-		fmt.Sprintf("Watch %s: %s for %s, %s.", w.WatchID(), matches, w.Rule.Operation, window),
+		fmt.Sprintf("%s\n%s for %s on %s, %s.%s", head, matches, w.Rule.Operation, app, window, follows),
+		fmt.Sprintf("%s\n%s for %s, %s.%s", head, matches, w.Rule.Operation, window, follows),
+		fmt.Sprintf("%s\n%s, %s.%s", head, matches, window, follows),
 	} {
 		if utf8.RuneCountInString(text) <= maxSymptomRunes {
 			return text
 		}
 	}
-	return fmt.Sprintf("Watch %s: %s, %s.", w.WatchID(), matches, window)
+	return fmt.Sprintf("Watch %s matched.\n%s, %s.%s", w.WatchID(), matches, window, follows)
 }
 
 // windowText says when the matches completed, in UTC.

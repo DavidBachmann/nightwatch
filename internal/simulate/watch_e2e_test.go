@@ -283,15 +283,19 @@ func (l *liveInstall) finished(status string) detector.CaseView {
 	return v
 }
 
+// message is a message of the watch in the channel. The case page of a
+// simulation opens only on this computer, so the message has no link.
 func (l *liveInstall) message(symptom string, update int, observed time.Time) string {
-	return fmt.Sprintf("NW-42 Critical, update %d - %s\n%s\nCase: %s/cases/NW-42",
-		update, observed.Format("2006-01-02 15:04 UTC"), symptom, l.operatorURL)
+	name := "NW-42"
+	if update > 1 {
+		name += fmt.Sprintf(" update %d", update)
+	}
+	return fmt.Sprintf("Critical: Guest list\n%s\n%s - %s", symptom, name, observed.Format("2006-01-02 15:04 UTC"))
 }
 
 // liveFollowUp is the fixed text after an investigation of one match. The
 // feed is new, so the logs hold no history that could answer the question.
-const liveFollowUp = "Investigation of watch W-1 (Guest list) with 1 match in the first minute: " +
-	"the logs cannot answer the question. Human review needed."
+const liveFollowUp = "Investigation: the logs cannot answer the question. Human review needed.\nThe first minute had 1 match."
 
 // checkAnswer checks that the case shows the question and an answer of the
 // model that the detector computed again over copied requests.
@@ -326,7 +330,7 @@ func TestLiveWatchPagesAndAnswers(t *testing.T) {
 	v := l.finished("accepted")
 	l.checkAnswer(v, 3)
 
-	symptom := fmt.Sprintf("Watch W-1: 1 match for GET /v1/guests on hotel-api (demo), at %s UTC on %s.",
+	symptom := fmt.Sprintf("1 match for GET /v1/guests on hotel-api (demo), at %s UTC on %s.\nAn investigation has started. One update follows.",
 		l.match.Format("15:04:05"), l.match.Format("2006-01-02"))
 	got := l.phone.sent(http.StatusOK)
 	want := []string{
@@ -376,8 +380,8 @@ func TestLiveWatchCountsDeniedRequests(t *testing.T) {
 		t.Errorf("the case holds %d matches, want 5", v.Watch.Matches)
 	}
 	got := l.phone.sent(http.StatusOK)
-	if len(got) != 3 || !strings.Contains(got[1].Text, "Watch W-1: 5 denied requests for GET /v1/guests on hotel-api (demo), from ") ||
-		!strings.Contains(got[2].Text, "after the watch reached its count of 5 denied requests within 10 minutes: the logs cannot answer the question.") {
+	if len(got) != 3 || !strings.Contains(got[1].Text, "5 denied requests for GET /v1/guests on hotel-api (demo), from ") ||
+		!strings.Contains(got[2].Text, "Investigation: the logs cannot answer the question. Human review needed.\nThe watch reached its count of 5 denied requests within 10 minutes.") {
 		t.Errorf("messages = %+v", got)
 	}
 }
@@ -443,7 +447,7 @@ func TestLiveWatchInvestigatorDown(t *testing.T) {
 	if j := v.Jobs[0]; j.Attempts != 1 || j.Status != "pending" || !strings.Contains(j.LastError, "503") {
 		t.Errorf("job = %+v, want one failed attempt with its reason and a retry", j)
 	}
-	if got := l.phone.sent(http.StatusOK); len(got) != 2 || !strings.Contains(got[1].Text, "Watch W-1: 1 match") {
+	if got := l.phone.sent(http.StatusOK); len(got) != 2 || !strings.Contains(got[1].Text, "\n1 match for ") {
 		t.Errorf("messages = %+v, want the test page and the page", got)
 	}
 }
@@ -498,7 +502,7 @@ func TestLiveWatchDetectorRestart(t *testing.T) {
 			v.Watch.Matches, v.Jobs, len(l.model.requests())-calls)
 	}
 	got := l.phone.sent(http.StatusOK)
-	if len(got) != 3 || !strings.Contains(got[1].Text, "Watch W-1: 1 match") || !strings.Contains(got[2].Text, liveFollowUp) {
+	if len(got) != 3 || !strings.Contains(got[1].Text, "\n1 match for ") || !strings.Contains(got[2].Text, liveFollowUp) {
 		t.Errorf("messages = %+v, want the test page, one page and one follow-up", got)
 	}
 }

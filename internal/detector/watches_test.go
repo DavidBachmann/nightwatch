@@ -158,7 +158,7 @@ func TestWatchMeetPoint(t *testing.T) {
 				}
 				return
 			}
-			want := "Watch W-1: 1 match for " + exportOp + " on fictionalco-api (production), at 03:41:20 UTC on 2026-12-28."
+			want := "Watch W-1 matched.\n1 match for " + exportOp + " on fictionalco-api (production), at 03:41:20 UTC on 2026-12-28."
 			if len(pages) != 1 || pages[0] != want {
 				t.Fatalf("pages = %q, want one: %q", pages, want)
 			}

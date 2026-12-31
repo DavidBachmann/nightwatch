@@ -144,9 +144,9 @@ var (
 // the minute of that match. A count takes at most 60 minutes, so the hour
 // before the minute holds the other matches. The job waits until the minute
 // is over and its late events had time to arrive.
-func (s *Store) queueWatchInvestigation(ctx context.Context, tx *sql.Tx, w Watch, incidentID int64, reached, now time.Time) error {
+func (s *Store) queueWatchInvestigation(ctx context.Context, tx *sql.Tx, w Watch, incidentID int64, reached, now time.Time) (bool, error) {
 	if w.Words.Question == "" || s.opts.RulesOnly {
-		return nil
+		return false, nil
 	}
 	day := now.UTC().Truncate(24 * time.Hour)
 	var own, all int
@@ -154,25 +154,25 @@ func (s *Store) queueWatchInvestigation(ctx context.Context, tx *sql.Tx, w Watch
 		FROM jobs j JOIN incidents i ON i.id = j.incident_id
 		WHERE j.question <> '' AND j.created_at >= ? AND j.created_at < ?`,
 		w.ID, formatTime(day), formatTime(day.AddDate(0, 0, 1))).Scan(&own, &all); err != nil {
-		return fmt.Errorf("count the investigations of the day: %w", err)
+		return false, fmt.Errorf("count the investigations of the day: %w", err)
 	}
 	switch {
 	case own >= MaxWatchInvestigations:
-		return appendAudit(ctx, tx, now, AuditJobSkipped, CaseID(incidentID), WatchLimitReached)
+		return false, appendAudit(ctx, tx, now, AuditJobSkipped, CaseID(incidentID), WatchLimitReached)
 	case all >= MaxDailyInvestigations:
-		return appendAudit(ctx, tx, now, AuditJobSkipped, CaseID(incidentID), DailyLimitReached)
+		return false, appendAudit(ctx, tx, now, AuditJobSkipped, CaseID(incidentID), DailyLimitReached)
 	}
 	minute := reached.UTC().Truncate(time.Minute)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO jobs (incident_id, step, created_at, updated_at, lease_until,
 		signal_window_start, signal_window_seconds, signal_operation, question) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		incidentID, StepInvestigate, formatTime(now), formatTime(now), formatTime(minute.Add(time.Minute+s.opts.Lateness)),
 		formatTime(minute), int64(time.Minute/time.Second), w.Rule.Operation, w.Words.Question); err != nil {
-		return fmt.Errorf("insert the job of %s: %w", CaseID(incidentID), err)
+		return false, fmt.Errorf("insert the job of %s: %w", CaseID(incidentID), err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE incidents SET state = ? WHERE id = ?`, StateInvestigating, incidentID); err != nil {
-		return fmt.Errorf("start the investigation of %s: %w", CaseID(incidentID), err)
+		return false, fmt.Errorf("start the investigation of %s: %w", CaseID(incidentID), err)
 	}
-	return appendAudit(ctx, tx, now, AuditJobQueued, CaseID(incidentID), string(StepInvestigate))
+	return true, appendAudit(ctx, tx, now, AuditJobQueued, CaseID(incidentID), string(StepInvestigate))
 }
 
 // watchUpdate returns the delivery that tells the recipients of a watch

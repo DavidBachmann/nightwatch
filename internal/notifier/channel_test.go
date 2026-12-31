@@ -67,7 +67,7 @@ func TestRecipientVersionsOfSlackAndResendStay(t *testing.T) {
 }
 
 func TestChannelRequestBody(t *testing.T) {
-	const pageText = "NW-42 Critical, update 1 - 2026-12-27 03:42 UTC\\nAn integration exceeded its normal read volume. Investigation is running."
+	const pageText = "Critical: An integration exceeded its normal read volume. Investigation is running.\\nNW-42 - 2026-12-27 03:42 UTC"
 	const title = "NW-42 Critical - An integration exceeded its normal read volume. Investigation is running."
 	const link = "https://nightwatch.example/cases/NW-42"
 	discord := Channel{Type: "http", Connector: "discord-bot", Path: "/channels/42/messages",
@@ -250,7 +250,7 @@ func TestChannelHostileText(t *testing.T) {
 				t.Errorf("%s holds the mention %q", name, bad)
 			}
 		}
-		if plain := strings.ReplaceAll(shown, "\u200b", ""); !strings.HasSuffix(plain, symptom) {
+		if plain := strings.ReplaceAll(shown, "\u200b", ""); !strings.Contains(plain, symptom) {
 			t.Errorf("%s = %q, want the symptom as written", name, plain)
 		}
 	}
@@ -258,8 +258,8 @@ func TestChannelHostileText(t *testing.T) {
 		t.Errorf("fields = %q, want the link unchanged", body.Nested[0]["a"])
 	}
 
-	// The detector never sends a line break in a symptom.
-	if status, _ := h.deliver(pageBody(t, func(m map[string]any) { m["symptom"] = "a\nb" }), "k-2"); status != http.StatusUnprocessableEntity {
+	// The detector never sends an empty line in a symptom.
+	if status, _ := h.deliver(pageBody(t, func(m map[string]any) { m["symptom"] = "a\n\nb" }), "k-2"); status != http.StatusUnprocessableEntity {
 		t.Errorf("a symptom with a newline = %d, want 422", status)
 	}
 }

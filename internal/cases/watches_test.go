@@ -218,7 +218,7 @@ func TestWatchMeetPoint(t *testing.T) {
 			if len(pages) != 1 || pages[0].IncidentID != inc.ID || pages[0].Severity != detect.Critical || inc.Severity != detect.Critical {
 				t.Fatalf("pages = %+v; want one critical page for %s", pages, inc.CaseID())
 			}
-			want := "Watch W-1: 1 match for " + export + " on fictionalco-api (production), at 03:41:20 UTC on 2026-12-28."
+			want := "Watch W-1 matched.\n1 match for " + export + " on fictionalco-api (production), at 03:41:20 UTC on 2026-12-28."
 			if pages[0].Symptom != want || !pages[0].ObservedAt.Equal(exportStart) {
 				t.Errorf("page = %q at %v, want %q", pages[0].Symptom, pages[0].ObservedAt, want)
 			}
@@ -409,7 +409,7 @@ func TestEnabledLaterPagesOnce(t *testing.T) {
 	if len(incs) != 1 || incs[0].WatchMatches != 5 || incs[0].Severity != detect.Critical {
 		t.Fatalf("incidents = %+v; want one critical case with 5 matches", incs)
 	}
-	if len(pages) != 1 || !strings.HasPrefix(pages[0].Symptom, "Watch W-1: 1 match for ") {
+	if len(pages) != 1 || !strings.HasPrefix(pages[0].Symptom, "Watch W-1 matched.\n1 match for ") {
 		t.Errorf("pages = %+v; want one page that counts only the match after the enabling", pages)
 	}
 	var raised int
@@ -672,8 +672,8 @@ func TestWatchActionsAreAudited(t *testing.T) {
 func TestWatchSymptom(t *testing.T) {
 	w := Watch{ID: 1, Rule: exportRule}
 	inc := Incident{WatchMatches: 47, FirstSeen: exportStart, LastSeen: exportStart.Add(32 * time.Second)}
-	got := watchSymptom(w, inc.WatchMatches, inc.FirstSeen, inc.LastSeen)
-	want := "Watch W-1: 47 matches for " + export + " on fictionalco-api (production), from 03:41:20 to 03:41:52 UTC on 2026-12-28."
+	got := watchSymptom(w, inc.WatchMatches, inc.FirstSeen, inc.LastSeen, false)
+	want := "Watch W-1 matched.\n47 matches for " + export + " on fictionalco-api (production), from 03:41:20 to 03:41:52 UTC on 2026-12-28."
 	if got != want {
 		t.Errorf("symptom = %q, want %q", got, want)
 	}
@@ -681,13 +681,25 @@ func TestWatchSymptom(t *testing.T) {
 		t.Errorf("symptom names a credential or tenant: %q", got)
 	}
 	inc.LastSeen = exportStart.Add(24 * time.Hour)
-	if got := watchSymptom(w, inc.WatchMatches, inc.FirstSeen, inc.LastSeen); !strings.HasSuffix(got, "from 2026-12-28 03:41:20 to 2026-12-29 03:41:20 UTC.") {
+	if got := watchSymptom(w, inc.WatchMatches, inc.FirstSeen, inc.LastSeen, false); !strings.HasSuffix(got, "from 2026-12-28 03:41:20 to 2026-12-29 03:41:20 UTC.") {
 		t.Errorf("symptom across days = %q", got)
 	}
 	w.Rule.Operation = "GET /" + strings.Repeat("a/", 120) + "x"
 	w.Rule.Service = strings.Repeat("s", 128)
-	if got := watchSymptom(w, inc.WatchMatches, inc.FirstSeen, inc.LastSeen); len([]rune(got)) > maxSymptomRunes || !strings.HasPrefix(got, "Watch W-1: 47 matches") {
+	if got := watchSymptom(w, inc.WatchMatches, inc.FirstSeen, inc.LastSeen, false); len([]rune(got)) > maxSymptomRunes || !strings.HasPrefix(got, "Watch W-1 matched.\n47 matches") {
 		t.Errorf("long symptom = %d runes: %q", len([]rune(got)), got)
+	}
+
+	// The operator's name for the watch comes first, unless it is too long.
+	w = Watch{ID: 1, Rule: exportRule}
+	w.Words.Name = "Guest exports"
+	got = watchSymptom(w, 1, exportStart, exportStart, true)
+	if !strings.HasPrefix(got, "Guest exports.\n1 match for "+export) || !strings.HasSuffix(got, " UTC on 2026-12-28.\nAn investigation has started. One update follows.") {
+		t.Errorf("symptom with a name = %q", got)
+	}
+	w.Words.Name = strings.Repeat("n", 280)
+	if got := watchSymptom(w, 1, exportStart, exportStart, true); len([]rune(got)) > maxSymptomRunes || !strings.HasPrefix(got, "Watch W-1 matched.\n1 match, at ") {
+		t.Errorf("symptom with a long name = %q", got)
 	}
 }
 

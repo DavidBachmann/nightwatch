@@ -275,7 +275,11 @@ func (r httpRoute) sendPage(ctx context.Context, base string, p page, key string
 	if err != nil {
 		return "", err
 	}
-	return r.sendValues(ctx, base, title, text, map[string]string{"severity": p.Severity, "case_id": p.CaseID, "link": p.CaseLink}, key)
+	link := p.CaseLink
+	if p.Proxied {
+		link = ""
+	}
+	return r.sendValues(ctx, base, title, text, map[string]string{"severity": p.Severity, "case_id": p.CaseID, "link": link}, key)
 }
 
 func (r httpRoute) send(ctx context.Context, base string, m message, key string) (string, error) {
