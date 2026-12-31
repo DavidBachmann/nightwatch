@@ -59,6 +59,12 @@
 // Every message shows its case ID, and every page shows its update number,
 // so people can see such a duplicate.
 //
+// With copy_to, a page of a built-in rule also goes to one other route after
+// the primary one took it. The copy is best effort and all of it is in
+// copy.go: it gets one attempt, and it never changes the answer to the
+// detector. A page of a watch is never copied, because its recipients were
+// approved. In Slack, the later copies of a case reply to the first.
+//
 // The archive is optional, and all of it is in archive.go and
 // archive_config.go. The archive section describes a document storage behind
 // a connector: the request that creates a file, the one that updates it, and

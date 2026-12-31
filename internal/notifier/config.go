@@ -39,6 +39,9 @@ type Config struct {
 	// Primary is the route of built-in alerts and notices: "slack",
 	// "resend" or the name of a channel.
 	Primary string `json:"primary"`
+	// CopyTo is another route that also gets each alert of a built-in rule,
+	// once the primary route took it. Nothing repeats a copy that fails.
+	CopyTo string `json:"copy_to,omitempty"`
 	// ProviderTimeout bounds one call through the gateway.
 	ProviderTimeout Duration `json:"provider_timeout"`
 	// StateDir holds the receipt and nonce files and the recipient key. It
@@ -243,6 +246,7 @@ func (c Config) validate() error {
 		}
 	}
 	checkChannels(add, c.Channels)
+	checkCopyTo(add, c)
 
 	if s := c.Slack; s != nil {
 		if !slackChannelID.MatchString(s.ChannelID) {

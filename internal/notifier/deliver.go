@@ -128,6 +128,9 @@ type page struct {
 	// Archive is the link to the case in the archive, or nil. Unlike the
 	// case link, it opens on every computer.
 	Archive *archiveLink
+	// Thread is the first message of the case in Slack, or "". The message
+	// then replies to it. Only a copy sets it.
+	Thread string
 }
 
 // templates has one fixed template per message kind. Their text holds no
@@ -280,8 +283,13 @@ func (s *service) handleDeliver(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	attrs := []any{"case_id", p.CaseID, "update_no", p.UpdateNo, "delivery_id", req.DeliveryID}
-	s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "page", key: key, to: to, approved: approved, attrs: attrs},
+	sent := s.sendOnce(w, r, sendRequest{route: routeDeliver, noun: "page", key: key, to: to, approved: approved, attrs: attrs},
 		func(base string) (string, error) { return s.senders[to].sendPage(r.Context(), base, p, callKey) })
+	// A copy of a watch's page would go around the approval of its
+	// recipients.
+	if sent && approved == nil {
+		s.copyPage(p, key, attrs)
+	}
 }
 
 // deliverNotice sends a fixed notice text through the primary route,

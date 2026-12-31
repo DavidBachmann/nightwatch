@@ -101,6 +101,11 @@ type slackMessage struct {
 	LinkNames   bool   `json:"link_names"`
 	UnfurlLinks bool   `json:"unfurl_links"`
 	UnfurlMedia bool   `json:"unfurl_media"`
+	// ThreadTS is the message that this one replies to.
+	ThreadTS string `json:"thread_ts,omitempty"`
+	// ReplyBroadcast shows a reply in the channel too, because Slack tells
+	// only the people who follow a thread about its replies.
+	ReplyBroadcast bool `json:"reply_broadcast,omitempty"`
 }
 
 type slackResult struct {
@@ -124,16 +129,17 @@ func (r slackRoute) sendPage(ctx context.Context, base string, p page, _ string)
 	if err != nil {
 		return "", err
 	}
-	return r.postText(ctx, base, text)
+	return r.postText(ctx, base, text, p.Thread)
 }
 
 func (r slackRoute) send(ctx context.Context, base string, m message, _ string) (string, error) {
-	return r.postText(ctx, base, cmp.Or(m.marked, m.text))
+	return r.postText(ctx, base, cmp.Or(m.marked, m.text), "")
 }
 
-// postText posts rendered text to the configured channel and returns the
-// message ts. Slack answers HTTP 200 with ok false for most failures.
-func (r slackRoute) postText(ctx context.Context, base, text string) (string, error) {
+// postText posts rendered text to the configured channel, as a reply when
+// thread names a message, and returns the message ts.
+// Slack answers HTTP 200 with ok false for most failures.
+func (r slackRoute) postText(ctx context.Context, base, text, thread string) (string, error) {
 	body, err := json.Marshal(slackMessage{
 		Channel: r.cfg.ChannelID,
 		Text:    slackEscaper.Replace(text),
@@ -142,6 +148,9 @@ func (r slackRoute) postText(ctx context.Context, base, text string) (string, er
 		// The case page needs sign-in, so an unfurl attempt would only fail.
 		UnfurlLinks: false,
 		UnfurlMedia: false,
+		ThreadTS:    thread,
+
+		ReplyBroadcast: thread != "",
 	})
 	if err != nil {
 		return "", err

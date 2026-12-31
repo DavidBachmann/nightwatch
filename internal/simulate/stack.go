@@ -153,6 +153,8 @@ type stackOptions struct {
 	// the gateway.
 	channels map[string]notifier.Channel
 	channel  http.Handler
+	// copyTo is the route that also gets each alert of a built-in rule.
+	copyTo string
 	// box, when set, turns the archive on and plays Box at the gateway.
 	box http.Handler
 	// weekly adds the weekly report to the archive.
@@ -332,6 +334,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		ListenAddr:      notifierLn.Addr().String(),
 		CaseLinkBase:    caseLinkBase,
 		Primary:         notifier.ProviderResend,
+		CopyTo:          o.copyTo,
 		ProviderTimeout: notifier.Duration(10 * time.Second),
 		StateDir:        filepath.Join(dir, "notifier"),
 		WakeSigning:     notifier.WakeSigning{KeyID: wakeKeyID, PublicKey: wakePublic},

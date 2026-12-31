@@ -59,6 +59,9 @@ type service struct {
 	versions map[string]string
 	// archive is the resolved archive section, or nil.
 	archive *Archive
+	// copies tracks the copies that run, and copying lets one run at a time.
+	copies  sync.WaitGroup
+	copying sync.Mutex
 	// archiving holds the cases whose upload runs now.
 	archiving sync.Map
 	// recipientKey also signs the handles of archive files.
@@ -139,6 +142,7 @@ func run(ctx context.Context, cfg Config, d deps) error {
 		logger.Error("http shutdown", "err", err)
 	}
 	lookups.Wait()
+	s.waitCopies(shutdownCtx)
 	logger.Info("notifier stopped")
 	return runErr
 }
@@ -350,20 +354,23 @@ type sendRequest struct {
 //
 // The detector retries every failure. So a failure after which the message
 // may be out is stored too, and a repeated key gets it without a call.
-func (s *service) sendOnce(w http.ResponseWriter, r *http.Request, req sendRequest, call func(base string) (string, error)) {
+//
+// sent reports that the provider accepted the message in this call. The
+// receipt is stored by then.
+func (s *service) sendOnce(w http.ResponseWriter, r *http.Request, req sendRequest, call func(base string) (string, error)) (sent bool) {
 	attrs := append(req.attrs, routeAttrs(req.to)...)
 	if stored, found, busy := s.idempotency.begin(req.key); found && stored.Status == "failed" {
 		s.log.Info(req.noun+" repeated; the provider may have it already, so nothing goes out", attrs...)
 		writeJSON(w, http.StatusBadGateway, failedResponse{Status: "failed", Provider: stored.Provider, ErrorCode: stored.ErrorCode, Taken: true})
-		return
+		return false
 	} else if found {
 		s.log.Info(req.noun+" repeated; returning the stored receipt", attrs...)
 		writeJSON(w, http.StatusOK, stored)
-		return
+		return false
 	} else if busy {
 		s.log.Info(req.noun+" is already being delivered", attrs...)
 		writeJSON(w, http.StatusConflict, refusal(req.to, "rejected", "in_progress"))
-		return
+		return false
 	}
 	var outcome *acceptedResponse
 	defer func() {
@@ -376,14 +383,14 @@ func (s *service) sendOnce(w http.ResponseWriter, r *http.Request, req sendReque
 		if code := s.approvalProblem(*a); code != "" {
 			s.log.Warn(req.noun+" refused: the approved recipients are not the route's recipients now", append(attrs, "error_code", code)...)
 			writeJSON(w, http.StatusConflict, refusal(req.to, "rejected", code))
-			return
+			return false
 		}
 	}
 
 	base, err := s.gatewayBase(r.Context(), req.to)
 	if err != nil {
 		s.unavailable(w, req.route, req.to, err)
-		return
+		return false
 	}
 	provider, route := providerOf(req.to), req.to
 	if s.versions[route] == "" {
@@ -406,7 +413,7 @@ func (s *service) sendOnce(w http.ResponseWriter, r *http.Request, req sendReque
 				RecipientVersion: s.versions[req.to], ErrorCode: pe.code}
 		}
 		writeJSON(w, http.StatusBadGateway, failedResponse{Status: "failed", Provider: provider, ErrorCode: pe.code, Retryable: pe.retryable, Taken: pe.taken})
-		return
+		return false
 	}
 	outcome = &acceptedResponse{Status: "accepted", Provider: provider, ProviderRef: ref,
 		Route: route, RecipientVersion: s.versions[req.to]}
@@ -415,6 +422,7 @@ func (s *service) sendOnce(w http.ResponseWriter, r *http.Request, req sendReque
 	}
 	s.log.Info(req.noun+" accepted by provider", attrs...)
 	writeJSON(w, http.StatusOK, outcome)
+	return true
 }
 
 // readBody reads a request body of at most limit bytes. It answers the
