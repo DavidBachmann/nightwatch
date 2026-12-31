@@ -90,7 +90,7 @@ go run ./cmd/nightwatch simulate -scenario attack -model openrouter
 
 The command first prints what it sends and the most that it can cost. It starts only after you type `yes`.
 
-**Cost.** Each investigation has a cost cap. The example config sets it to $1.00, so the attack can cost at most $1. All thirteen scenarios run nine investigations with a real model, so they can cost at most $9. `-repeat` multiplies that. The real cost depends on the model. With a very cheap one, [18 investigations of a watch cost $0.018](experiments.md#a-very-cheap-model).
+**Cost.** Each investigation has a cost cap. The example config sets it to $1.00, so the attack can cost at most $1. All thirteen scenarios run nine investigations with a real model, so they can cost at most $9. `-repeat` multiplies that. The real cost depends on the model. With the default model, [18 investigations of a watch cost $0.018](experiments.md#a-very-cheap-model).
 
 **What the provider receives.** It gets counts, references and times, but no records. All of it is synthetic. The watch experiment also sends its questions, routes and region codes. [The design page](design.md#what-the-model-provider-receives) says what a real installation sends.
 
@@ -98,18 +98,20 @@ The command first prints what it sends and the most that it can cost. It starts 
 
 ### Choose another model
 
-The default models come from `deploy/investigator.example.json`. The command refuses a model that has no price there, because it could not hold the cost cap. To try another model:
+The default model comes from `deploy/investigator.example.json`. That file also has prices for Claude Opus 5.5 and Claude Haiku 5.5, so you can name one at once. An investigation with Claude Opus 5.5 costs [about $0.30](deploy.md#cost).
+
+```sh
+go run ./cmd/nightwatch simulate -model openrouter \
+  -expert-model anthropic/claude-opus-5.5
+```
+
+The command refuses a model that has no price in the config, because it could not hold the cost cap. To try such a model:
 
 1. Copy the file, for example to `my-investigator.json`.
 2. Add the model under `model.prices`. `input_per_mtok` and `output_per_mtok` are the prices in dollars for a million tokens.
-3. Name the model for both roles. The expert model investigates, and the guard model does the short [triage](design.md#recipes) of weaker signals.
+3. Pass the file with `-investigator-config my-investigator.json`, and name the model with `-expert-model`.
 
-```sh
-go run ./cmd/nightwatch simulate -model openrouter -investigator-config my-investigator.json \
-  -expert-model deepseek/deepseek-v4.1-flash-1214 -guard-model deepseek/deepseek-v4.1-flash-1214
-```
-
-For Anthropic, set `ANTHROPIC_API_KEY`, pass `-model anthropic`, and name two Anthropic models in the same way.
+For Anthropic, set `ANTHROPIC_API_KEY`, pass `-model anthropic`, and name an Anthropic model in the same way.
 
 Add `-repeat 5` to see how often a model gets the right outcome and what it costs.
 
@@ -120,7 +122,8 @@ Add `-repeat 5` to see how often a model gets the right outcome and what it cost
 | `-scenario NAME` | One scenario or one group from the tables above. The default is `all`, the thirteen scenarios. |
 | `-repeat N` | Run each scenario N times. With more than one, each run prints one line. |
 | `-model NAME` | `scripted` (default), `openrouter`, `anthropic` or `off`. With `off`, every model call fails. |
-| `-expert-model ID`, `-guard-model ID` | The models for a real provider. |
+| `-expert-model ID` | The model for a real provider. |
+| `-guard-model ID` | Another model for the short [triage](design.md#recipes) of weaker signals. The default is the same model, unless the config names another one. |
 | `-investigator-config PATH` | The config with the model prices and the cost cap. The default is `deploy/investigator.example.json`. |
 | `-triage-deadline D` | How long the Detector holds the first page, such as `10s` or `2m`. The default is `20s`, or `2m` with a real model. |
 | `-out DIR` | Write the case file of each run to DIR as Markdown. |

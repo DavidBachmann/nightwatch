@@ -10,7 +10,7 @@ A **connector** is a connection that Fly keeps outside the Sprite that uses it. 
 
 | Connector | Sprite | Used for | Required |
 | --- | --- | --- | --- |
-| OpenRouter | investigator | Guard and Expert model calls | Yes, or Anthropic |
+| OpenRouter | investigator | Model calls | Yes, or Anthropic |
 | Anthropic | investigator | The same role as OpenRouter, behind the same model interface | No |
 | Fly private network | investigator, and the responder with containment | A route to the evidence service. With containment, also to the demo API's admin port. | Yes |
 | Resend | notifier | Pages, updates and case files by email | Yes, unless Slack or a channel of yours takes pages |

@@ -60,7 +60,7 @@ A run is right when its assessment is right and the report names every fact.
 
 ### A very cheap model
 
-On December 31, 2026, we ran the nine variants twice with `deepseek/deepseek-v4.1-flash-1214` through OpenRouter:
+On December 31, 2026, we ran the nine variants twice with the default model, `deepseek/deepseek-v4.1-flash-1214`, through OpenRouter:
 
 | Measure | Result |
 | --- | --- |

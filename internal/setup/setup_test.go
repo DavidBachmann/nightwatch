@@ -262,9 +262,10 @@ func checkRendered(t *testing.T, h *harness) {
 	}
 	m := read("investigator")["model"].(map[string]any)
 	prices := m["prices"].(map[string]any)
-	opus := prices["anthropic/claude-opus-5.5"].(map[string]any)
-	if opus["input_per_mtok"] != 4.0 || opus["output_per_mtok"] != 20.0 || len(prices) != 2 {
-		t.Errorf("investigator prices = %v", prices)
+	price, _ := prices["deepseek/deepseek-v4.1-flash-1214"].(map[string]any)
+	if m["expert_model"] != "deepseek/deepseek-v4.1-flash-1214" || m["guard_model"] != "deepseek/deepseek-v4.1-flash-1214" ||
+		price["input_per_mtok"] != 0.15 || price["output_per_mtok"] != 0.6 || len(prices) != 1 {
+		t.Errorf("investigator model = %v", m)
 	}
 	for _, c := range configRoles {
 		fi, err := os.Stat(configPath(h.repo, c.role))
@@ -657,7 +658,7 @@ func TestCustomSenderIsWarnedAndRemembered(t *testing.T) {
 	h.api.addConn("conn_resend", "resend", labels(LabelNotifier))
 	h.api.addConn("conn_openrouter", "openrouter", labels(LabelInvestigator))
 	out, err := h.run(context.Background(), Options{Yes: true, Email: "ops@nightwatch.test", From: "Alerts <alerts@ops.nightwatch.test>",
-		ExpertModel: "deepseek/deepseek-v4.1-flash-1214", GuardModel: "deepseek/deepseek-v4.1-flash-1214", Demo: new(bool)}, Auto{})
+		ExpertModel: "anthropic/claude-opus-5.5", GuardModel: "anthropic/claude-haiku-5.5", Demo: new(bool)}, Auto{})
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -668,9 +669,9 @@ func TestCustomSenderIsWarnedAndRemembered(t *testing.T) {
 		t.Errorf("a run without the demo:\n%s", out)
 	}
 	b, _ := os.ReadFile(configPath(h.repo, "investigator"))
-	if !strings.Contains(string(b), `"deepseek/deepseek-v4.1-flash-1214": {
-        "input_per_mtok": 0.02,
-        "output_per_mtok": 0.1
+	if !strings.Contains(string(b), `"anthropic/claude-opus-5.5": {
+        "input_per_mtok": 4,
+        "output_per_mtok": 20
       }`) {
 		t.Errorf("investigator config:\n%s", b)
 	}
@@ -686,8 +687,7 @@ func TestFreshInstallationLeavesTheDemoOut(t *testing.T) {
 	h := newHarness(t)
 	h.api.addConn("conn_resend", "resend", labels(LabelNotifier))
 	h.api.addConn("conn_openrouter", "openrouter", labels(LabelInvestigator))
-	out, err := h.run(context.Background(), Options{Yes: true, Email: "ops@nightwatch.test",
-		ExpertModel: "deepseek/deepseek-v4.1-flash-1214", GuardModel: "deepseek/deepseek-v4.1-flash-1214"}, Auto{})
+	out, err := h.run(context.Background(), Options{Yes: true, Email: "ops@nightwatch.test"}, Auto{})
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -702,8 +702,8 @@ func TestFreshInstallationLeavesTheDemoOut(t *testing.T) {
 		"Other usage is Sprite storage, transfer and delivery.",
 		"A 31-day month costs $5.02.",
 		"Nightwatch aims for less than $3.00 a month for one small application. This plan costs $1.86 more.",
-		"A case with one of each costs $0.0017,",
-		"so 100 cases a month add $0.17 and 1,000 add $1.70.",
+		"A case with one of each costs $0.01,",
+		"so 100 cases a month add $1.19 and 1,000 add $11.85.",
 		"It sets no monthly limit.",
 	} {
 		if !strings.Contains(out, want) {
@@ -725,6 +725,73 @@ func TestFreshInstallationLeavesTheDemoOut(t *testing.T) {
 	}
 	if !slices.Contains(p.asked, "Deploy the demo app to try Nightwatch? It adds 2 always-on Machines, about $4.38 a month.") {
 		t.Errorf("questions: %q", p.asked)
+	}
+}
+
+// A later run keeps the models that an earlier run saved, and a run without
+// a saved choice takes the default. A new -expert-model also moves the
+// triage, unless the saved guard model is another one.
+func TestSavedModelsAndNewChoices(t *testing.T) {
+	const (
+		def   = "deepseek/deepseek-v4.1-flash-1214"
+		opus  = "anthropic/claude-opus-5.5"
+		haiku = "anthropic/claude-haiku-5.5"
+	)
+	for _, tt := range []struct {
+		name                    string
+		savedExpert, savedGuard string
+		expert, guard           string
+		wantExpert, wantGuard   string
+	}{
+		{"nothing saved", "", "", "", "", def, def},
+		{"nothing saved, new model", "", "", opus, "", opus, opus},
+		{"no saved guard model, new model", def, "", opus, "", opus, opus},
+		{"an equal pair", opus, opus, "", "", opus, opus},
+		{"an equal pair, new model", def, def, opus, "", opus, opus},
+		{"a pair that differs", opus, haiku, "", "", opus, haiku},
+		{"a pair that differs, new model", opus, haiku, def, "", def, haiku},
+		{"a new guard model", def, def, "", haiku, def, haiku},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h := deployed(t)
+			s, err := loadState(h.repo)
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.ExpertModel, s.GuardModel = tt.savedExpert, tt.savedGuard
+			b, err := json.Marshal(s)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(statePath(h.repo), b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			out, err := h.run(context.Background(), Options{Yes: true, ExpertModel: tt.expert, GuardModel: tt.guard}, Auto{})
+			if err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			if got, want := strings.Contains(out, "Triage model: "+tt.wantGuard), tt.wantGuard != tt.wantExpert; got != want {
+				t.Errorf("the output names a triage model: %v, want %v\n%s", got, want, out)
+			}
+			b, err = os.ReadFile(configPath(h.repo, "investigator"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var cfg struct {
+				Model struct {
+					ExpertModel string         `json:"expert_model"`
+					GuardModel  string         `json:"guard_model"`
+					Prices      map[string]any `json:"prices"`
+				} `json:"model"`
+			}
+			if err := json.Unmarshal(b, &cfg); err != nil {
+				t.Fatal(err)
+			}
+			m := cfg.Model
+			if m.ExpertModel != tt.wantExpert || m.GuardModel != tt.wantGuard || m.Prices[tt.wantExpert] == nil || m.Prices[tt.wantGuard] == nil {
+				t.Errorf("model = %+v, want %s and %s with prices", m, tt.wantExpert, tt.wantGuard)
+			}
+		})
 	}
 }
 

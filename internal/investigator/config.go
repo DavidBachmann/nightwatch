@@ -68,7 +68,8 @@ type ModelConfig struct {
 	// /api/v1 needs none.
 	PathPrefix  string `json:"path_prefix"`
 	ExpertModel string `json:"expert_model"`
-	GuardModel  string `json:"guard_model"`
+	// GuardModel runs the triage. Empty means ExpertModel.
+	GuardModel string `json:"guard_model"`
 	// Prices must name every model above and every fallback model. A model
 	// without a price must not run, because its cost cannot be reserved.
 	Prices model.PriceTable `json:"prices"`
@@ -91,6 +92,9 @@ func (c Config) withDefaults() Config {
 	if c.Model.Connector == "" {
 		c.Model.Connector = c.Model.Provider
 	}
+	if c.Model.GuardModel == "" {
+		c.Model.GuardModel = c.Model.ExpertModel
+	}
 	if c.CostCapUSD == 0 {
 		c.CostCapUSD = DefaultCostCapUSD
 	}
@@ -98,6 +102,20 @@ func (c Config) withDefaults() Config {
 		c.StateDir = DefaultStateDir
 	}
 	return c
+}
+
+// TriageModel returns the model of the triage for a new choice of models.
+// The guard model of the earlier config stays only when it differs from that
+// config's expert model, because then a person chose it. Otherwise the
+// triage follows the new expert model.
+func TriageModel(guard, expert string, earlier ModelConfig) string {
+	if guard != "" {
+		return guard
+	}
+	if earlier.GuardModel != "" && earlier.GuardModel != earlier.ExpertModel {
+		return earlier.GuardModel
+	}
+	return expert
 }
 
 // LoadConfig reads the config file at path, fills defaults and validates the
@@ -181,7 +199,9 @@ func (c Config) validate() error {
 		}
 	}
 	checkModel("expert_model", m.ExpertModel)
-	checkModel("guard_model", m.GuardModel)
+	if m.GuardModel != m.ExpertModel {
+		checkModel("guard_model", m.GuardModel)
+	}
 	if len(m.Fallbacks) > 0 && m.Provider != ProviderAnthropic {
 		add("model.fallbacks works only with the anthropic provider")
 	}

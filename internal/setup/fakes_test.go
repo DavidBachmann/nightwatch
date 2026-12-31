@@ -529,8 +529,8 @@ func maps(m map[string]any) map[string]any {
 	return out
 }
 
-// openRouterList serves a model list with the default models and the
-// cheap test model.
+// openRouterList serves a model list with the default model, two dearer
+// models and two that setup refuses.
 func openRouterList(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/api/v1/models" {
 		w.WriteHeader(http.StatusNotFound)
@@ -539,7 +539,7 @@ func openRouterList(w http.ResponseWriter, r *http.Request) {
 	io.WriteString(w, `{"data": [
 		{"id": "anthropic/claude-opus-5.5", "pricing": {"prompt": "0.000004", "completion": "0.00002"}, "supported_parameters": ["tools", "max_tokens"]},
 		{"id": "anthropic/claude-haiku-5.5", "pricing": {"prompt": "0.0000001", "completion": "0.0000005"}, "supported_parameters": ["tools"]},
-		{"id": "deepseek/deepseek-v4.1-flash-1214", "pricing": {"prompt": "0.00000002", "completion": "0.0000001"}, "supported_parameters": ["tools"]},
+		{"id": "deepseek/deepseek-v4.1-flash-1214", "pricing": {"prompt": "0.00000015", "completion": "0.0000006"}, "supported_parameters": ["tools"]},
 		{"id": "example/no-tools", "pricing": {"prompt": "0.000001", "completion": "0.000001"}, "supported_parameters": ["max_tokens"]},
 		{"id": "openrouter/auto", "pricing": {"prompt": "-1", "completion": "-1"}, "supported_parameters": ["tools"]}
 	]}`)

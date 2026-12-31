@@ -255,7 +255,10 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 		set(doc, v.wake.ID, "wake_signing", "key_id")
 		set(doc, v.wake.PublicKey, "wake_signing", "public_key")
 		set(doc, v.expertModel, "model", "expert_model")
-		set(doc, v.guardModel, "model", "guard_model")
+		// The example has no guard_model, so set would skip it.
+		if m, ok := doc["model"].(map[string]any); ok {
+			m["guard_model"] = v.guardModel
+		}
 		if v.prices != nil {
 			prices := map[string]any{}
 			for id, p := range v.prices {

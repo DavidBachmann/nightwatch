@@ -161,7 +161,7 @@ func (o Options) validate() error {
 	}
 	for flag, id := range map[string]string{"-expert-model": o.ExpertModel, "-guard-model": o.GuardModel} {
 		if id != "" && !modelIDPattern.MatchString(id) {
-			add("%s %q is not an OpenRouter model ID such as anthropic/claude-opus-5.5", flag, id)
+			add("%s %q is not an OpenRouter model ID such as deepseek/deepseek-v4.1-flash-1214", flag, id)
 		}
 	}
 	if len(problems) == 0 {

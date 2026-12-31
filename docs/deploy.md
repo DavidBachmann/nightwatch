@@ -275,7 +275,11 @@ Setup shows the expected cost before it changes anything. These are the prices o
 
 Sprite storage, transfer and email delivery are not in the total. Neither is the attack, whose Machines live for about a minute.
 
-One investigation with the default model, Claude Opus 5.5, costs about $0.30. With a small model such as DeepSeek V4.1 Flash, an investigation and a triage call cost about $0.0017 together. A retry costs its call again.
+The default model is DeepSeek V4.1 Flash. In [our test](experiments.md#a-very-cheap-model), one investigation of a watch cost about $0.001.
+
+Setup's estimate is higher, because it assumes a long investigation of 50,000 input and 5,000 output tokens. At the list price of December 31, 2026, that is about $0.01 with the default model, and about $0.30 with Claude Opus 5.5. The price also depends on the hour and on the provider that OpenRouter picks. A retry costs its call again.
+
+To pick another model, pass its OpenRouter ID with [`-expert-model`](#flags-without-a-question). Setup shows what it costs before it changes anything.
 
 **Nightwatch sets no monthly limit on model calls.** Its config limits the cost of one investigation, to $1.00 by default, but a noisy app can open many cases. Set a credit limit on your OpenRouter key: it is the only hard limit.
 
@@ -296,7 +300,8 @@ Setup fills in the names, URLs, keys, database paths, model prices and email add
 
 | Flag | Effect |
 | --- | --- |
-| `-expert-model`, `-guard-model` | The OpenRouter models. The defaults are Claude Opus 5.5 for investigations and Claude Haiku 5.5 for triage. Setup refuses a model that cannot call tools or has no fixed price. |
+| `-expert-model` | The OpenRouter model. The default is `deepseek/deepseek-v4.1-flash-1214`. Setup saves the model of each run. A later run keeps it until you pass the flag again, also when `deploy/investigator.json` names another model. Setup refuses a model that cannot call tools or has no fixed price. |
+| `-guard-model` | Another model for the [triage](design.md#recipes). Setup saves it too, and a new `-expert-model` does not change it. To go back to one model, pass the same ID in both flags. |
 | `-investigator-sprite`, `-notifier-sprite`, `-responder-sprite` | Use Sprites with these names, for example when your plan allows no more Sprites. |
 | `-job-receipts` | Connect a scheduler that signs [job receipts](receipts.md). The default is your last choice, else yes with the demo and no without it. |
 | `-reinstall` | Install the current release on the Sprites again. |

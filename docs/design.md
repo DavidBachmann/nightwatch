@@ -151,7 +151,7 @@ A recipe is the fixed frame of one kind of investigation. It sets the prompt, th
 | Watch, `watch.v1` | Your own question about a match | 6 | 10 | None. One comparison of periods before the report. |
 | Triage, `integration-triage.v1` | Does this need a person? | 2 | 1 | None |
 
-A frontier model runs the first four and is called the **Expert**. A small model runs the triage and is called the **Guard**. You choose both in the config, and one model can do both jobs.
+The model that runs the first four is called the **Expert**. The model that runs the triage is called the **Guard**. One model does both jobs, unless you [name another one for the triage](deploy.md#flags-without-a-question).
 
 The required checks are few, so that a report cannot skip the obvious. The rest is the model's choice. In a surge, it decides whether a recent release, a permission change or the response pattern is worth a query. In a sign-in case, it picks the sessions to follow. For your own question, it picks every query. The case page marks which queries the model chose.
 

@@ -62,8 +62,8 @@ func modelLine(cfg Config, s Scenario) string {
 	case cfg.Model == Off:
 		return "Model: off. Every model call fails, so the shipped rule-based fallback gathers the evidence and writes the report."
 	case cfg.realModel():
-		return fmt.Sprintf("Model: %s, expert %s, guard %s. The investigator sends strict-projection evidence to the provider.",
-			cfg.Model, cfg.ExpertModel, cfg.GuardModel)
+		return fmt.Sprintf("Model: %s, %s. The investigator sends strict-projection evidence to the provider.",
+			cfg.Model, modelLabel(cfg.ExpertModel, cfg.GuardModel))
 	}
 	if accessScenario(s) {
 		return "Model: scripted. The owner's flowchart plays the investigator's model. No language model runs."

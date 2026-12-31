@@ -492,7 +492,7 @@ func (s SignInScorecard) WriteTable(w io.Writer) error {
 	model := string(s.Model)
 	switch {
 	case s.ExpertModel != "":
-		model = fmt.Sprintf("%s, expert %s", s.Model, s.ExpertModel)
+		model = fmt.Sprintf("%s, %s", s.Model, s.ExpertModel)
 	case s.Model == Scripted:
 		model = "scripted, no language model ran"
 	}

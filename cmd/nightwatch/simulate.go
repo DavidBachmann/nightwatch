@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -50,8 +51,8 @@ func simulateCommand(ctx context.Context, args []string, stdin io.Reader, stdout
 	}
 	scenario := fs.String("scenario", "all", simulate.ScenarioNames()+", surge, variants, "+signInScenario+", "+watchScenario+" or all")
 	modelMode := fs.String("model", string(simulate.Scripted), "who plays the investigator's model: scripted, off, openrouter or anthropic")
-	expert := fs.String("expert-model", "", "expert model ID for a real provider (default from -investigator-config)")
-	guard := fs.String("guard-model", "", "guard model ID for a real provider (default from -investigator-config)")
+	expert := fs.String("expert-model", "", "model ID for a real provider (default from -investigator-config)")
+	guard := fs.String("guard-model", "", "another model ID for the triage (default: the -expert-model, unless -investigator-config names another one)")
 	investigatorConfig := fs.String("investigator-config", "deploy/investigator.example.json",
 		"investigator config with the model prices, for a real provider")
 	repeat := fs.Int("repeat", 1, "runs of each scenario; more than 1 prints one line per run")
@@ -198,16 +199,15 @@ func realModel(cfg *simulate.Config, configPath, expert, guard string, getenv fu
 	if provider == "" {
 		provider = investigator.ProviderOpenRouter
 	}
-	if (expert == "" || guard == "") && provider != string(cfg.Model) {
-		return fmt.Errorf("simulate: %s names %s models; pass -expert-model and -guard-model for %s", configPath, provider, cfg.Model)
+	earlier := file.Model
+	if provider != string(cfg.Model) {
+		if expert == "" {
+			return fmt.Errorf("simulate: %s names %s models; pass -expert-model for %s", configPath, provider, cfg.Model)
+		}
+		earlier = investigator.ModelConfig{}
 	}
-	cfg.ExpertModel, cfg.GuardModel = expert, guard
-	if cfg.ExpertModel == "" {
-		cfg.ExpertModel = file.Model.ExpertModel
-	}
-	if cfg.GuardModel == "" {
-		cfg.GuardModel = file.Model.GuardModel
-	}
+	cfg.ExpertModel = cmp.Or(expert, earlier.ExpertModel)
+	cfg.GuardModel = investigator.TriageModel(guard, cfg.ExpertModel, earlier)
 	for _, id := range []string{cfg.ExpertModel, cfg.GuardModel} {
 		if _, err := file.Model.Prices.Lookup(id); err != nil {
 			return fmt.Errorf("simulate: %s has no price for model %q; add it under model.prices, so the cost cap can hold", configPath, id)

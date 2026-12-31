@@ -158,7 +158,8 @@ type Config struct {
 	// scenarios. The model-off scenario always uses a model that is down.
 	// Empty means Scripted.
 	Model ModelMode
-	// ExpertModel and GuardModel name the real models. Prices must hold both.
+	// ExpertModel and GuardModel name the real models. Prices must hold
+	// both. An empty GuardModel means ExpertModel.
 	ExpertModel string
 	GuardModel  string
 	Prices      model.PriceTable
@@ -202,6 +203,14 @@ func (c Config) parallelRuns() int {
 		return 1
 	}
 	return 4
+}
+
+// modelLabel names the model, and the triage model when it is another one.
+func modelLabel(expert, guard string) string {
+	if guard == "" || guard == expert {
+		return expert
+	}
+	return expert + ", triage " + guard
 }
 
 func (c Config) realModel() bool { return c.Model == OpenRouter || c.Model == Anthropic }
@@ -255,9 +264,10 @@ func (c Config) withDefaults() (Config, error) {
 		if c.APIKey == "" {
 			return c, fmt.Errorf("the %s model needs an API key", c.Model)
 		}
+		c.GuardModel = cmp.Or(c.GuardModel, c.ExpertModel)
 		for _, id := range []string{c.ExpertModel, c.GuardModel} {
 			if id == "" {
-				return c, fmt.Errorf("the %s model needs an expert and a guard model", c.Model)
+				return c, fmt.Errorf("the %s model needs a model ID", c.Model)
 			}
 			if _, err := c.Prices.Lookup(id); err != nil {
 				return c, fmt.Errorf("%w: the cost cap needs a price for every model", err)

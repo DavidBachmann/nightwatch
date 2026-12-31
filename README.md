@@ -130,7 +130,7 @@ For your own questions, the agent chooses every query, up to ten per run. The ha
 | send my data somewhere? | Only to the model provider: your question, and case facts such as times, counts and statuses. Requests [skip providers that keep your data and may train on it](docs/connectors.md#openrouter). Case files that you get by email do hold real names. |
 | see who my callers are? | Not in your own watches: each caller gets an alias, such as "caller C1". In the built-in checks it can see [the ID of the one key in question, or session and account references](docs/design.md#what-the-model-provider-receives). It never sees a key. |
 | be tricked by text in my logs? | Free text from your logs [never reaches it](docs/design.md#owasp-risk-mapping). |
-| run up a bill? | Every run has a [spending cap](docs/scenarios.md#what-it-costs). An investigation costs about $0.30 with the default model, and less than a cent with a small one. There's no monthly cap, so set a credit limit on your OpenRouter key. |
+| run up a bill? | Every run has a [spending cap](docs/scenarios.md#what-it-costs). An investigation of your own watch costs about a tenth of a cent with the default model, DeepSeek V4.1 Flash. With Claude Opus 5.5, setup's estimate is about $0.30. There's no monthly cap, so set a credit limit on your OpenRouter key. |
 | stop my page by failing? | No. Your watches page without it. A new-caller alert can wait for a quick AI check first, and goes out if that fails. A report from fixed rules takes over. |
 
 Nightwatch also watches itself. If a release stops logging caller IDs, it [warns you that your watch has gone blind](docs/operate.md#check-that-a-watch-can-still-see-a-match).

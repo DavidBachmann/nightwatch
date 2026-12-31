@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/DavidBachmann/nightwatch/internal/simulate"
 )
 
 func TestSimulateFlagErrors(t *testing.T) {
@@ -110,6 +112,29 @@ func TestSimulateJSON(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "page sent by email (update 1)") || !strings.Contains(stderr.String(), "SCENARIO") {
 		t.Errorf("stderr lacks the story or the table:\n%s", stderr.String())
+	}
+}
+
+// One -expert-model sets every model, unless the config names another one
+// for the triage.
+func TestRealModelTriageFollowsTheModel(t *testing.T) {
+	key := func(string) string { return "test-key" }
+	for _, tt := range []struct{ name, provider, models, expert, guard, wantExpert, wantGuard string }{
+		{"no guard model", "openrouter", `"expert_model": "a"`, "", "", "a", "a"},
+		{"no guard model, new model", "openrouter", `"expert_model": "a"`, "b", "", "b", "b"},
+		{"an equal pair, new model", "openrouter", `"expert_model": "a", "guard_model": "a"`, "b", "", "b", "b"},
+		{"a pair that differs, new model", "openrouter", `"expert_model": "a", "guard_model": "c"`, "b", "", "b", "c"},
+		{"a guard flag", "openrouter", `"expert_model": "a"`, "", "c", "a", "c"},
+		{"another provider's pair", "anthropic", `"expert_model": "a", "guard_model": "c"`, "b", "", "b", "b"},
+	} {
+		path := filepath.Join(t.TempDir(), "investigator.json")
+		if err := os.WriteFile(path, []byte(`{"model": {"provider": "`+tt.provider+`", `+tt.models+`, "prices": {"a": {}, "b": {}, "c": {}}}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		cfg := simulate.Config{Model: simulate.OpenRouter}
+		if err := realModel(&cfg, path, tt.expert, tt.guard, key); err != nil || cfg.ExpertModel != tt.wantExpert || cfg.GuardModel != tt.wantGuard {
+			t.Errorf("%s: models %q and %q, err = %v; want %q and %q", tt.name, cfg.ExpertModel, cfg.GuardModel, err, tt.wantExpert, tt.wantGuard)
+		}
 	}
 }
 

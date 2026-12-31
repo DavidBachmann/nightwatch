@@ -435,7 +435,7 @@ func TestConfigChecks(t *testing.T) {
 		{"negative repeat", Config{Repeat: -1}, "repeat must be at least 1"},
 		{"unknown model", Config{Model: "local"}, `unknown model "local"`},
 		{"real model without a key", Config{Model: OpenRouter, ExpertModel: "a", GuardModel: "b", Prices: priced}, "needs an API key"},
-		{"real model without a guard", Config{Model: Anthropic, APIKey: "k", ExpertModel: "a", Prices: priced}, "needs an expert and a guard model"},
+		{"real provider without a model", Config{Model: Anthropic, APIKey: "k", Prices: priced}, "needs a model ID"},
 		{"unpriced model", Config{Model: OpenRouter, APIKey: "k", ExpertModel: "a", GuardModel: "c", Prices: priced}, `no pinned price for model "c"`},
 		{"off model on the crawl", Config{Model: Off, Scenarios: []Scenario{Attack}}, "runs only the access and vendor scenarios"},
 		{"triage deadline too long", Config{TriageDeadline: 11 * time.Minute}, "the triage deadline must be between 1s and 10m"},

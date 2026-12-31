@@ -223,7 +223,7 @@ func (s Scorecard) WriteTable(w io.Writer) error {
 	model := string(s.Model)
 	switch {
 	case s.ExpertModel != "":
-		model = fmt.Sprintf("%s, expert %s, guard %s", s.Model, s.ExpertModel, s.GuardModel)
+		model = fmt.Sprintf("%s, %s", s.Model, modelLabel(s.ExpertModel, s.GuardModel))
 	case s.Model == Scripted:
 		model = "scripted, no language model ran"
 	case s.Model == Off:

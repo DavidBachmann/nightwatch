@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DavidBachmann/nightwatch/internal/investigator"
 	"github.com/DavidBachmann/nightwatch/internal/model"
 	"github.com/DavidBachmann/nightwatch/internal/notifier"
 )
@@ -373,7 +374,11 @@ func (r *run) answer(ctx context.Context) error {
 	}
 	r.provider = provider
 	r.expertModel = cmp.Or(o.ExpertModel, s.ExpertModel, expert)
-	r.guardModel = cmp.Or(o.GuardModel, s.GuardModel, guard)
+	earlier := investigator.ModelConfig{ExpertModel: s.ExpertModel, GuardModel: s.GuardModel}
+	if s.ExpertModel == "" && s.GuardModel == "" {
+		earlier = investigator.ModelConfig{ExpertModel: expert, GuardModel: guard}
+	}
+	r.guardModel = investigator.TriageModel(o.GuardModel, r.expertModel, earlier)
 	r.actions = o.TokenActions
 	if len(r.actions) == 0 {
 		r.actions = []string{DefaultTokenActions}
@@ -489,7 +494,10 @@ func (r *run) connectSprites(ctx context.Context) error {
 
 func (r *run) loadModels(ctx context.Context) error {
 	if r.provider != "openrouter" {
-		r.say("Models: expert %s, guard %s, through the %s provider; their prices come from the investigator config", r.expertModel, r.guardModel, r.provider)
+		r.say("Model: %s, through the %s provider; its price comes from the investigator config", r.expertModel, r.provider)
+		if r.guardModel != r.expertModel {
+			r.say("Triage model: %s", r.guardModel)
+		}
 		return nil
 	}
 	prices, err := fetchPrices(ctx, r.deps.HTTP, sortedUnique([]string{r.expertModel, r.guardModel}))
@@ -497,9 +505,13 @@ func (r *run) loadModels(ctx context.Context) error {
 		return fmt.Errorf("setup: %w", err)
 	}
 	r.prices = prices
-	for _, m := range []struct{ role, id string }{{"Expert", r.expertModel}, {"Guard", r.guardModel}} {
-		p := prices[m.id]
-		r.say("%s model: %s, $%s and $%s per million input and output tokens", m.role, m.id, money(p.InputPerMTok), money(p.OutputPerMTok))
+	show := func(label, id string) {
+		p := prices[id]
+		r.say("%s: %s, $%s and $%s per million input and output tokens", label, id, money(p.InputPerMTok), money(p.OutputPerMTok))
+	}
+	show("Model", r.expertModel)
+	if r.guardModel != r.expertModel {
+		show("Triage model", r.guardModel)
 	}
 	return nil
 }
@@ -618,9 +630,9 @@ func (r *run) printCost() {
 	}
 	g, _ := r.priceOf(r.guardModel)
 	ec, gc := e.Cost(expertInTokens, expertOutTok), g.Cost(guardInTokens, guardOutTokens)
-	r.say("  Model calls: about %s for each Expert investigation (%s input and %s output tokens)",
+	r.say("  Model calls: about %s for each investigation (%s input and %s output tokens)",
 		dollars(ec), thousands(expertInTokens), thousands(expertOutTok))
-	r.say("  and %s for each Guard call (%s and %s tokens). A case with one of each costs %s,",
+	r.say("  and %s for each triage call (%s and %s tokens). A case with one of each costs %s,",
 		dollars(gc), thousands(guardInTokens), thousands(guardOutTokens), dollars(ec+gc))
 	r.say("  so 100 cases a month add %s and 1,000 add %s. Each retry costs its call again.",
 		dollars(100*(ec+gc)), dollars(1000*(ec+gc)))
