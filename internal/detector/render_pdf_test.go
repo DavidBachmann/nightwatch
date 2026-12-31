@@ -97,7 +97,7 @@ func TestPDFOfARuleCase(t *testing.T) {
 		"What it could not establish", "Who sent the requests.", pdfIntro,
 		"What opened the case", "cred-17", "The report in detail", "Suspected misuse", "12 requests matched", "(E6)",
 		"Queries and answers", "The detector checked the report against the answers.", "E6: Could approved jobs explain the requests?",
-		"Answer: The scheduler has reported every approved job",
+		"Answer: The job system has reported every approved job",
 		"Responses and operator actions", "27 Dec 2026, 03:45:00 UTC by dana", "Sent at the triage deadline.",
 		"Timeline", "27 Dec 2026, UTC", "Case opened: Integration read surge.", "Reported. The detector verified the report.",
 		"Case state: Human review. Assessment: Suspected misuse.", "Alert 1 sent through slack.", "dana: Acknowledged the case.",
@@ -209,10 +209,10 @@ func TestPDFOfABaselineSurge(t *testing.T) {
 	b.evaluateAt(afterWindow(hourAt(7)))
 	v, _ := b.checked("NW-42")
 	wantPDF(t, pdfText(t, v), []string{"Volume surge against the baseline",
-		"What happened", "859 successful requests for GET /v1/records come from credential " + vendorCred,
+		"What happened", "The key " + vendorCred + " made 859 successful requests to GET /v1/records in 5 minutes. It usually makes 60.",
 		"An investigation is about to start.", "What to do next", "Resolve the case when you know.", "Ask the credential's owner to reconcile",
 		"Counts against the baseline", "20 Dec 2026, 07:10 to 07:15 UTC", "earlier windows, one hour apart",
-	}, []string{"snapshot 1", "----", "Next step for the operator"})
+	}, []string{"snapshot 1", "----", "Next step for the operator", "prior window", "broke its baseline", "facts of the break"})
 }
 
 func TestPDFOfASignInCase(t *testing.T) {

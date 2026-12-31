@@ -25,6 +25,7 @@ const (
 	maxPDFRunes      = 1200
 	minPDFRunes      = 75
 	maxPDFItems      = 20
+	maxFrontGaps     = 2
 	maxPDFLines      = 60
 	maxPDFFirstSteps = 10
 	maxPDFLastSteps  = 50
@@ -35,6 +36,7 @@ const (
 	pdfUncheckedStep = "Open the operator page once the evidence service responds. Until then, review the evidence by hand."
 	pdfIntro         = "Nightwatch watches the logs of an application and opens a case when it sees something unusual. " +
 		"An AI investigator can look into a case. A separate program, the detector, checks its answer."
+	pdfRuleReport    = "Fixed rules wrote this from the evidence alone. The AI investigator did not write it."
 	pdfNoReport      = "This version holds no report."
 	baselineStepLead = "Next step for the operator: "
 )
@@ -134,9 +136,7 @@ func renderPDF(v CaseView, at time.Time, limit int) []byte {
 	c.inFull()
 	c.trigger()
 	c.findings()
-	if !c.first.unknowns {
-		c.unknowns()
-	}
+	c.moreUnknowns()
 	c.consequences()
 	c.queries()
 	c.baselineCounts()
@@ -272,7 +272,8 @@ func (c *casePDF) firstPage() {
 		c.reasons()
 	}
 	if c.first.unknowns {
-		c.unknowns()
+		unknowns, gaps := c.unknownLists()
+		c.unknowns(unknowns, gaps[:min(len(gaps), maxFrontGaps)])
 	}
 	if c.first.intro {
 		c.Divider()
@@ -361,7 +362,7 @@ func (c *casePDF) found() {
 		c.Key(c.brief(r.Summary))
 		switch {
 		case r.Source == report.SourceDeterministic && v.Verification != string(cases.Rejected):
-			c.Small(writtenBy(r.Source))
+			c.Small(pdfRuleReport)
 		case r.Source != report.SourceDeterministic && v.Verification != string(cases.Verified):
 			c.Small("Written by the investigator. The detector did not verify it.")
 		}
@@ -373,8 +374,11 @@ func (c *casePDF) found() {
 }
 
 func (c *casePDF) next() string {
-	if c.v.NextStep == uncheckedStep {
+	switch c.v.NextStep {
+	case uncheckedStep:
 		return pdfUncheckedStep
+	case baselineNextStep:
+		return pdfBaselineStep
 	}
 	return c.v.NextStep
 }
@@ -443,14 +447,17 @@ func (c *casePDF) happened() string {
 	case v.Watch != nil:
 		return fmt.Sprintf("The watch %s matched %s: %s on %s.", v.Watch.Label(), countOf(v.Watch.Matches, "request"), v.Watch.Operation,
 			orUnknown(cmp.Or(v.Watch.Service, v.Watch.Source)))
-	case v.Baseline != nil:
-		if lead, _ := baselineParagraphs(v.Baseline); lead != "" {
-			if v.Baseline.SignIn && v.Baseline.Operation != "" {
-				lead += " The sign-ins went to " + v.Baseline.Operation + "."
-			}
-			return lead
+	case v.Baseline != nil && v.Baseline.SignIn:
+		lead, _ := baselineParagraphs(v.Baseline)
+		if lead == "" {
+			lead = "Far more sign-ins failed than usual."
 		}
-		return "The feed broke its baseline: " + baselineBreakText(v.Baseline) + "."
+		if v.Baseline.Operation != "" {
+			lead += " The sign-ins went to " + v.Baseline.Operation + "."
+		}
+		return lead
+	case v.Baseline != nil:
+		return breakText(v)
 	}
 	return c.signalText()
 }
@@ -497,7 +504,7 @@ func (c *casePDF) signalText() string {
 			continue
 		}
 		if text := c.answerText(e.EvidenceID); text != "" && text != signalRegistered {
-			return text
+			return plainAnswer(text)
 		}
 	}
 	text := title("", detect.Signal(v.Signal)) + "."
@@ -557,16 +564,20 @@ func (c *casePDF) report(r report.Report) {
 		c.row("Attribution", report.ApprovalUnknown)
 	default:
 		a := r.Attribution
-		c.row("Attribution", fmt.Sprintf("%s matched approved jobs, and %s did not. Scheduler coverage is %s.",
-			countOf(a.MatchedRequests, "request"), thousands(a.UnmatchedRequests), orUnknown(string(a.Coverage))))
+		c.row("Attribution", fmt.Sprintf("%s matched approved jobs, and %s did not. %s",
+			countOf(a.MatchedRequests, "request"), thousands(a.UnmatchedRequests), jobCoverageWords(string(a.Coverage))))
 	}
 	if v.Confidence != "" {
 		c.row("Confidence", v.Confidence)
-		c.Small(c.clip(confidenceNote + " " + strings.Join(v.ConfidenceReasons, " ")))
+		c.Small(c.clip(confidenceNote + " " + answerWords.Replace(strings.Join(v.ConfidenceReasons, " "))))
 	}
 	observations, more := firstOf(c, c.newObservations(r.Observations), maxPDFItems, "observation")
 	for _, o := range observations {
-		c.item("", o.Text, cites(o.Evidence))
+		text := o.Text
+		if r.Source == report.SourceDeterministic {
+			text = plainAnswer(text)
+		}
+		c.item("", text, cites(o.Evidence))
 	}
 	more()
 	if len(r.Hypotheses) > 0 {
@@ -651,16 +662,23 @@ func investigationText(v CaseView) string {
 	return "The investigator answered, but the detector could not check the answer. " + pdfNoReport
 }
 
-func (c *casePDF) unknowns() {
+// unknownLists are what the report could not establish and the gaps of the
+// evidence, in plain words.
+func (c *casePDF) unknownLists() ([]string, []plainGap) {
 	v := c.v
+	gaps := plainGaps(v.Gaps)
 	var list []string
 	add := func(s string) {
 		if s != "" && !slices.Contains(list, s) {
 			list = append(list, s)
 		}
 	}
+	noJobs := slices.ContainsFunc(gaps, func(g plainGap) bool { return g.text == gapSentences[report.CodeJobSourceNotConnected] })
 	for _, u := range v.Unknowns {
-		add(u)
+		// The gap says the same in full.
+		if u != report.ApprovalUnknown || !noJobs {
+			add(u)
+		}
 	}
 	if si := v.SignIn; si != nil {
 		add(si.CoverageText())
@@ -669,14 +687,15 @@ func (c *casePDF) unknowns() {
 		}
 		add(si.Limit)
 	}
-	for _, g := range v.Gaps {
-		add("Gap: " + g)
-	}
-	if len(list) == 0 && v.Report == nil && v.Triage == nil {
+	return list, gaps
+}
+
+func (c *casePDF) unknowns(list []string, gaps []plainGap) {
+	if len(list) == 0 && len(gaps) == 0 && c.v.Report == nil && c.v.Triage == nil {
 		return
 	}
 	c.Section("What it could not establish")
-	if len(list) == 0 {
+	if len(list) == 0 && len(gaps) == 0 {
 		c.text("None recorded.")
 	}
 	shown, more := firstOf(c, list, maxPDFItems, "unknown")
@@ -684,6 +703,27 @@ func (c *casePDF) unknowns() {
 		c.item("", s, "")
 	}
 	more()
+	c.gaps(gaps)
+}
+
+func (c *casePDF) gaps(gaps []plainGap) {
+	shown, more := firstOf(c, gaps, maxPDFItems, "gap")
+	for _, g := range shown {
+		c.item("", g.text, cites(g.evidence))
+	}
+	more()
+}
+
+// moreUnknowns has what the first page had no room for.
+func (c *casePDF) moreUnknowns() {
+	unknowns, gaps := c.unknownLists()
+	switch {
+	case !c.first.unknowns:
+		c.unknowns(unknowns, gaps)
+	case len(gaps) > maxFrontGaps:
+		c.Section("More that it could not establish")
+		c.gaps(gaps[maxFrontGaps:])
+	}
 }
 
 // queries lists what the investigator asked, with the answers, and what
@@ -722,7 +762,7 @@ func (c *casePDF) queries() {
 	shown, more := firstOf(c, rows, maxPDFItems, "question")
 	for _, e := range shown {
 		c.item(e.EvidenceID+":", callQuestion(e.Tool, 0), "")
-		c.Detail(c.clip("Answer: " + c.toolAnswer(e)))
+		c.Detail(c.clip("Answer: " + plainAnswer(c.toolAnswer(e))))
 	}
 	more()
 }
@@ -745,7 +785,7 @@ func (c *casePDF) toolAnswer(e EvidenceView) string {
 		text = label + "."
 	}
 	if e.Coverage != "" && e.Coverage != string(report.CoverageComplete) {
-		text += " Coverage is " + e.Coverage + "."
+		text += " " + coverageWords(e.Coverage)
 	}
 	if e.Truncated {
 		text += " The answer is not complete, because it was too long."
@@ -810,6 +850,7 @@ func (c *casePDF) baselineCounts() {
 	}
 	shown, more := firstOf(c, lines, maxPDFLines, "line")
 	for _, l := range shown {
+		l = baselineWords.Replace(l)
 		switch {
 		case strings.HasPrefix(l, " "):
 			// A day of one digit keeps the columns in line.
@@ -845,14 +886,14 @@ func (c *casePDF) responses() {
 		// The text of a page that went out starts with the same word.
 		page = strings.Replace(page+". "+PageHoldText(*v.PageHold), "Sent. Sent ", "Sent ", 1)
 	}
-	c.row("First alert", page)
+	c.row("First alert", ruleWords.Replace(page))
 	c.lateAlerts()
 	if r := v.RuleComparison; r != nil {
 		c.Subheading("Fixed rule")
 		for _, text := range r.Texts() {
-			c.item("", text, "")
+			c.item("", ruleWords.Replace(text), "")
 		}
-		c.Small(ruleNote)
+		c.Small(pdfRuleNote)
 	}
 	if v.Containment != nil {
 		c.containment(*v.Containment)
