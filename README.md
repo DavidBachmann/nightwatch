@@ -25,7 +25,7 @@ flowchart LR
     investigator -- "reports back" --> detector
 ```
 
-A small detector checks every request against your rules. It's plain code, so a quiet night makes **zero model calls**. The AI sleeps on a [Fly Sprite](https://sprites.dev) until there's a case to work on.
+A small detector checks every request against your rules. It's plain code, so a quiet night makes **zero model calls**. The AI sleeps on a [Fly Sprite](https://sprites.dev), and a signed request wakes it in about a second. The Sprite holds no keys and can't reach the public internet, so a tricked model has little to reach.
 
 [Architecture](docs/design.md)
 
@@ -52,9 +52,15 @@ Write a **watch**, one JSON file. This one fires when five customer exports are 
 }
 ```
 
-**`investigate` is your own question, in plain words. The AI answers it from your logs.**
+**`investigate` is your own question, in plain words. The AI answers it from your logs, and says so when they can't tell.**
 
-In a live test of this watch, the page went out about a second after the fifth refusal. The answer followed about a minute later. New watches only observe, until you send a test page and enable them.
+In a live test, the page went out about a second after the fifth refusal. About a minute later, the investigator had chosen 8 queries and answered:
+
+> In the minute of the match, 5 denied requests to GET /v1/customers/export named no caller, all status 401 from region iad, and no export succeeded. [...] Whether this happened before is unknown because earlier periods have no complete coverage.
+
+The app had been connected for only a few minutes, so it had no history to compare with. The detector then ran all 8 queries again, and the results agreed.
+
+A new watch only observes until you send a test page and enable it.
 
 [Write your own watch](docs/scenarios.md)
 
@@ -64,11 +70,11 @@ No. Nightwatch learns what's usual for your app and opens a case when:
 
 - a new caller appears on a familiar route
 - an operation is used for the first time
-- a key or a route is ten times busier than usual
+- a key or a route is ten times busier than usual, with at least 500 requests in ten minutes (you can lower that)
 - failed sign-ins surge
 - a key starts reading far more distinct records at the same pace
 
-"Usual" comes from the same time of day on up to seven earlier days. It's recomputed for every window, so it follows your app as it grows.
+"Usual" comes from the same time of day on up to seven earlier days. It's recomputed for every window, so it follows your app as it grows. A new feed first needs three days of history, which you can import from a log export.
 
 [How it learns, and the limits you can change](docs/deploy.md#compare-a-feed-with-its-own-history)
 
@@ -85,10 +91,10 @@ One of its picks had just exported 120 customer records, from an account that ha
 | Can the AI... | |
 | --- | --- |
 | revoke a key or end a session? | No. [You approve every action](docs/deploy.md#contain-a-case), and your app needs an integration for it. The demo app has one. |
-| make up a number? | The detector reruns every query and rejects a report that doesn't match. Each finding links to its evidence. |
-| send my data somewhere? | Its Sprite has no route to the public internet. It reaches your model provider and the evidence for one case. |
+| make up a number? | The detector reruns every query and rejects a report that doesn't match. It can't check that a sentence uses a real number correctly, so each finding links to its evidence. |
+| send my data somewhere? | Only to your model provider, and only case facts such as times, counts, routes and statuses. Its Sprite has no route to the public internet. |
 | see who my callers are? | Not when it answers your question. It sees `C1` and `C2`. You see the real names. |
-| run up a bill? | Every run has a [spending cap](docs/scenarios.md#what-it-costs). With a small model, an investigation costs less than a cent. |
+| run up a bill? | Every run has a [spending cap](docs/scenarios.md#what-it-costs). An investigation costs about $0.30 with the default model, and less than a cent with a small one. |
 | stop my page by failing? | No. The page doesn't need the AI, and a report from fixed rules takes over. |
 
 Nightwatch also watches itself. If a release stops logging caller IDs, it [warns you that your watch has gone blind](docs/deploy.md#check-that-a-watch-can-still-see-a-match).
@@ -124,14 +130,15 @@ Email and Telegram are tested live. Slack and ntfy are not yet.
 
 ## What can I use it for?
 
-These examples show only the lines that change.
+Take the file above and replace its `name`, `investigate` and `rule`:
 
 **A worker reads data it shouldn't need**
 
 ```json
 "name": "Thumbnail worker reads guests",
 "investigate": "Why did the thumbnail worker read guest data?",
-"rule": {"operation": "GET /v1/guests", "credential_ref": "key_thumbnails"}
+"rule": {"match": "exact_operation", "mode": "observe_only",
+         "operation": "GET /v1/guests", "credential_ref": "key_thumbnails"}
 ```
 
 **Someone deletes customers in bulk**
@@ -139,7 +146,8 @@ These examples show only the lines that change.
 ```json
 "name": "Bulk customer deletion",
 "investigate": "Did one caller make these deletions, and has it deleted customers before?",
-"rule": {"operation": "DELETE /v1/customers/:id", "route_only": true, "count": 20, "within": "10m"}
+"rule": {"match": "exact_operation", "mode": "observe_only",
+         "operation": "DELETE /v1/customers/:id", "route_only": true, "count": 20, "within": "10m"}
 ```
 
 **A retired key is used again**
@@ -147,7 +155,8 @@ These examples show only the lines that change.
 ```json
 "name": "Old reports key is in use",
 "investigate": "What else did this key do in the last hour?",
-"rule": {"operation": "GET /v1/customers/export", "credential_ref": "key_reports", "outcome": "any"}
+"rule": {"match": "exact_operation", "mode": "observe_only",
+         "operation": "GET /v1/customers/export", "credential_ref": "key_reports", "outcome": "any"}
 ```
 
 **Payments fail**
@@ -155,7 +164,8 @@ These examples show only the lines that change.
 ```json
 "name": "Payments failing",
 "investigate": "Do the errors come from one caller or from many?",
-"rule": {"operation": "POST /v1/payments", "route_only": true, "outcome": "server_error", "count": 10, "within": "5m"}
+"rule": {"match": "exact_operation", "mode": "observe_only",
+         "operation": "POST /v1/payments", "route_only": true, "outcome": "server_error", "count": 10, "within": "5m"}
 ```
 
 [More recipes](docs/scenarios.md#recipes) and [what a watch can't do](docs/scenarios.md#what-a-watch-cannot-do)
@@ -171,7 +181,7 @@ go run ./cmd/nightwatch investigate fixtures/guest-api.jsonl \
 
 > 1 successful request for GET /v1/guests comes from credential thumbnail-worker, which is new to this operation.
 
-You didn't name the route or the key. Now try a log export from your own app:
+You didn't name the route or the key. Add `-save-watch watch.json`, and it writes the watch for you. Now try a log export from your own app:
 
 ```sh
 go run ./cmd/nightwatch investigate ./api.jsonl
@@ -190,7 +200,16 @@ Two small Machines that stay on, and two Sprites that sleep between cases:
 | `nightwatch-investigator` | Fly Sprite | Runs the AI investigator | Required |
 | `nightwatch-notifier` | Fly Sprite | Sends pages and updates, without AI | Required |
 
-The demo adds an app to attack:
+You need the Fly CLI, a Sprites organization token, and accounts with OpenRouter (the model) and Resend (email).
+
+```sh
+go install ./cmd/nightwatch
+nightwatch setup
+```
+
+Setup shows the plan and [the cost](docs/deploy.md#cost), and asks before it changes anything. Then [connect your app's logs](docs/deploy.md#pair-a-live-feed), because Nightwatch watches nothing until you do. Its read-only log token covers your whole Fly organization, but it reads only the app you connect.
+
+To watch an attack first, run `nightwatch setup -demo`. It adds an app to attack:
 
 | Name | Runs on | What it does | |
 | --- | --- | --- | --- |
@@ -198,15 +217,6 @@ The demo adds an app to attack:
 | `nightwatch-demo-sync` | Fly Machine | A vendor's ordinary traffic | Optional |
 | `nightwatch-demo-crawl` | Short-lived Fly Machines | The attack | Optional |
 | `nightwatch-responder` | Fly Sprite | Ends a session or revokes a key after you approve it, in the demo API only | Optional |
-
-You also need the Fly CLI, a Sprites organization token, and accounts with OpenRouter (the model) and Resend (email).
-
-```sh
-go install ./cmd/nightwatch
-nightwatch setup
-```
-
-Setup shows the plan and [the cost](docs/deploy.md#cost), and asks before it changes anything. Add `-demo` for the demo. Then [connect your app's logs](docs/deploy.md#pair-a-live-feed), because Nightwatch watches nothing until you do. Its read-only log token covers your whole Fly organization, but it reads only the app you connect.
 
 [Deployment guide](docs/deploy.md)
 

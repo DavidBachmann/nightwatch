@@ -44,10 +44,9 @@ func TestJSONExamplesOfTheGuides(t *testing.T) {
 		var kinds []string
 		for _, block := range strings.Split(string(text), "```json\n")[1:] {
 			block, _, _ = strings.Cut(block, "```")
-			// The README shows only the parts that change.
+			// The README tells the reader to replace these fields in its first file.
 			if strings.HasPrefix(block, `"name"`) {
-				block = `{"version": 1, "mapping_version": 1, "scope": {"source": "my-api", "service": "my-api", "environment": "production"}, ` +
-					strings.Replace(block, `"rule": {`, `"rule": {"match": "exact_operation", "mode": "observe_only", `, 1) + "}"
+				block = `{"version": 1, "mapping_version": 1, "scope": {"source": "my-api", "service": "my-api", "environment": "production"}, ` + block + "}"
 			}
 			if strings.HasPrefix(block, `"channels"`) {
 				block = primary + ",\n" + block
