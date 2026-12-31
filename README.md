@@ -2,10 +2,10 @@
 
 **Nightwatch is a personal security agent for your apps on Fly.io. It's open source and self-hosted, and it investigates suspicious activity while you sleep.**
 
-A small monitor in your own Fly organization watches your app's logs around the clock, for about $5 a month. When something looks suspicious, it pages you and wakes the **Investigator**, an AI agent asleep on a [Fly Sprite](https://sprites.dev). The agent picks its own leads, queries the evidence and tells you what it found.
+A small monitor in your own Fly organization watches your app's logs around the clock, for about $5 a month plus OpenRouter credits for the investigations. When something looks suspicious, it pages you and wakes the **Investigator**, an AI agent asleep on a [Fly Sprite](https://sprites.dev). The agent picks its own leads, queries the evidence and tells you what it found.
 
 - **Your raw logs never leave your Fly organization.** The agent sees how many requests there were, when, and to which routes. When it answers your questions, it sees aliases in place of your callers' names. Its [Sprite](#why-does-the-agent-live-on-a-sprite) holds no API keys and can't reach the public internet.
-- **Very cheap models are good enough.** We built our own harness around the agent. It gives the agent a few safe queries, and rejects an answer to your question if the evidence doesn't hold its numbers. In it, DeepSeek V4.1 Flash got [18 of 18 test investigations right](docs/experiments.md#a-very-cheap-model), for about a tenth of a cent each.
+- **Very cheap models are good enough.** We built our own harness around the agent. It gives the agent a few safe queries, and rejects an answer to your question if the evidence doesn't hold its numbers. In it, DeepSeek V4.1 Flash got [18 of 18 test investigations right](docs/experiments.md#a-very-cheap-model), for about a tenth of a cent each. The same model did both live investigations on this page.
 - **You ask the questions.** Write "Why did the thumbnail worker read guest data?" in a rule, and the agent investigates it the next time it happens.
 
 **[Replay a real investigation](https://public-replay-catcq.sprites.app)**, [try it on your own logs](#can-i-try-it-without-deploying) or [deploy it](#what-do-i-need-to-run).
@@ -89,7 +89,7 @@ In a live test, the page went out about a second after the fifth refusal. About 
 
 > In the minute of the match, 5 denied requests to GET /v1/customers/export named no caller, all status 401 from region iad, and no export succeeded.
 
-It added that it couldn't tell whether this was new, because the app had only just been connected. The detector ran all 8 queries again, and the results agreed.
+It added that it couldn't tell whether this was new, because the app had only just been connected. The detector ran all 8 queries again, and the results agreed. The model cost was $0.0006.
 
 A new watch only observes until you send a test page and enable it.
 
