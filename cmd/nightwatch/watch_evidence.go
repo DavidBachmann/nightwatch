@@ -57,7 +57,7 @@ func writeEvidenceTable(out io.Writer, list []detector.WatchEvidenceReport) erro
 			if c.NeedsIdentity && e.Outcome != "" {
 				counted = "request that it counts"
 			}
-			missing, gap, degraded = missingText(c, e.Outcome), gapText(c), spanText(c.LastGapStart, c.LastGapEnd)
+			missing, gap, degraded = missingText(c, e.Outcome), spanText(c.MissingStart, c.MissingEnd), spanText(c.LastGapStart, c.LastGapEnd)
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", e.WatchID, e.Status, e.Operation, e.State, missing, gap, degraded)
 	}
@@ -83,15 +83,6 @@ func missingText(c detector.EvidenceCheckReport, outcome string) string {
 		text += ", not needed"
 	}
 	return text
-}
-
-// gapText gives the latest gap. A gap that opened before the detector recorded
-// gap times has no start.
-func gapText(c detector.EvidenceCheckReport) string {
-	if c.MissingStart == nil && (c.State == string(cases.EvidenceGap) || c.State == string(cases.EvidenceDegraded)) {
-		return "open, start not recorded"
-	}
-	return spanText(c.MissingStart, c.MissingEnd)
 }
 
 // spanText gives a span that may still last.

@@ -76,19 +76,6 @@ func TestCoverageShowsWatchEvidence(t *testing.T) {
 	}
 }
 
-// A gap that opened before the detector recorded gap times shows without its
-// start.
-func TestCoverageShowsAGapWithoutItsStart(t *testing.T) {
-	c := detector.EvidenceCheckReport{Condition: "caller_identity", State: "gap", Missing: 2, Window: 20, NeedsIdentity: true}
-	if got := gapText(c); got != "open, start not recorded" {
-		t.Errorf("gapText = %q", got)
-	}
-	c.State = "ok"
-	if got := gapText(c); got != "none" {
-		t.Errorf("gapText of an ok check = %q", got)
-	}
-}
-
 // Without a paired feed, coverage still warns about a degraded watch, and
 // it skips the table.
 func TestCoverageWarnsWithoutFeeds(t *testing.T) {

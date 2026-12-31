@@ -377,43 +377,6 @@ func TestSessionContainmentLifecycle(t *testing.T) {
 	}
 }
 
-// A containment row from before the kinds reads as a revoke.
-func TestContainmentKindUpgrade(t *testing.T) {
-	s, at := reportedCase(t)
-	var path string
-	if err := s.db.QueryRow(`SELECT file FROM pragma_database_list WHERE name = 'main'`).Scan(&path); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.OfferContainment(ctx, 42, candidates(t, s)[0].ResultID, proposal(), at); err != nil {
-		t.Fatal(err)
-	}
-	// Back to the schema of version 23.
-	for _, column := range []string{"kind", "account_ref", "operation", "session_ref"} {
-		if _, err := s.db.Exec(`ALTER TABLE containment DROP COLUMN ` + column); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := s.db.Exec(undoWatchTriggers + `DROP TABLE watch_questions; DROP TABLE job_request_sets;
-		ALTER TABLE jobs DROP COLUMN question; PRAGMA user_version = 23`); err != nil {
-		t.Fatal(err)
-	}
-	s.Close()
-	s, err := Open(ctx, path, demo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	c, err := containmentOf(ctx, s.db, 42)
-	if err != nil || c == nil || c.Kind != actionsig.KindRevokeCredential || c.CredentialRef != "cred-17" || c.AccountRef != "" ||
-		c.SessionRef != "" || c.State != ContainmentProposed || c.ApprovalID != "" {
-		t.Errorf("containment after the upgrade = %+v, %v", c, err)
-	}
-	// The upgraded table accepts the account reset.
-	if _, err := s.db.Exec(`UPDATE containment SET kind = 'reset_account' WHERE incident_id = 42`); err != nil {
-		t.Errorf("the upgraded table refuses an account reset: %v", err)
-	}
-}
-
 // A failed or cancelled action that ends a session keeps the words of a
 // session too.
 func TestSessionContainmentFailureAndCancel(t *testing.T) {

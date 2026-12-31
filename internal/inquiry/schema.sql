@@ -2,23 +2,48 @@
 -- Every table is append-only. Triggers refuse updates and deletes, and a seal
 -- row closes a snapshot or a subset to further inserts.
 
--- A snapshot keeps the identity rule and the reader's line counts. Counts
--- are in requests only when request_ids_unique is 1.
+-- A snapshot keeps the identity rule and the reader's line counts.
+-- owner_confirmed_unique is the owner's confirmation that request IDs are
+-- unique. An observation names one unique request only when it has a
+-- request ID and no ID scope, so a count is in requests only when the owner
+-- confirmed uniqueness and every observation in its scope names a unique
+-- request.
 CREATE TABLE snapshots (
-    snapshot_id        INTEGER PRIMARY KEY,
-    source             TEXT    NOT NULL,
-    imported_at        TEXT    NOT NULL,
-    request_ids_unique INTEGER NOT NULL CHECK (request_ids_unique IN (0, 1)),
-    lines              INTEGER NOT NULL,
-    completions        INTEGER NOT NULL,
-    accepted           INTEGER NOT NULL,
-    ignored            INTEGER NOT NULL,
-    rejected           INTEGER NOT NULL,
-    duplicates         INTEGER NOT NULL,
-    conflicts          INTEGER NOT NULL,
-    possible_overlaps  INTEGER NOT NULL
+    snapshot_id            INTEGER PRIMARY KEY,
+    source                 TEXT    NOT NULL,
+    imported_at            TEXT    NOT NULL,
+    owner_confirmed_unique INTEGER NOT NULL CHECK (owner_confirmed_unique IN (0, 1)),
+    lines                  INTEGER NOT NULL,
+    completions            INTEGER NOT NULL,
+    accepted               INTEGER NOT NULL,
+    ignored                INTEGER NOT NULL,
+    rejected               INTEGER NOT NULL,
+    duplicates             INTEGER NOT NULL,
+    conflicts              INTEGER NOT NULL,
+    possible_overlaps      INTEGER NOT NULL
 );
 
+-- A snapshot of a live feed's store says what the feed observed: every
+-- completion in the span except in the gaps. It replaces the export edges.
+-- Both rows go in before the seal.
+CREATE TABLE snapshot_feeds (
+    snapshot_id INTEGER PRIMARY KEY REFERENCES snapshots (snapshot_id),
+    span_start  TEXT NOT NULL,
+    span_end    TEXT NOT NULL
+);
+
+CREATE TABLE snapshot_gaps (
+    snapshot_id INTEGER NOT NULL REFERENCES snapshot_feeds (snapshot_id),
+    gap_start   TEXT NOT NULL,
+    gap_end     TEXT NOT NULL
+);
+
+-- An exception is an observation that an earlier case already holds. A
+-- prior window with an exception of a subset does not set its surge
+-- baseline.
+--
+-- An unapproved observation is on a route that the owner has not approved.
+-- No watch matches it, so a case led by it proposes none.
 CREATE TABLE observations (
     snapshot_id     INTEGER NOT NULL REFERENCES snapshots (snapshot_id),
     seq             INTEGER NOT NULL,
@@ -39,6 +64,8 @@ CREATE TABLE observations (
     row_count       INTEGER,
     -- 0 when the source did not record which records the response held.
     records_listed  INTEGER NOT NULL CHECK (records_listed IN (0, 1)),
+    exception       INTEGER NOT NULL DEFAULT 0 CHECK (exception IN (0, 1)),
+    unapproved      INTEGER NOT NULL DEFAULT 0 CHECK (unapproved IN (0, 1)),
     PRIMARY KEY (snapshot_id, seq),
     UNIQUE (snapshot_id, id_scope, request_id)
 ) WITHOUT ROWID;
@@ -57,22 +84,43 @@ CREATE TABLE snapshot_seals (
     observations INTEGER NOT NULL
 );
 
+-- A focus can name one credential on its operation, so a case can lead with
+-- the credential that a case led by the whole operation found on it.
+--
+-- A case compares its window with the windows one period, two periods and
+-- so on earlier. A day gives the same clock interval on earlier dates. A
+-- breadth rule compares the distinct records that a subset read with the
+-- ordinary prior windows. A surge or breadth rule with a zero factor is off.
+--
+-- A case can lead with one named break of its window. An empty lead_kind
+-- means the first break in rank order.
 CREATE TABLE cases (
-    case_id      TEXT    PRIMARY KEY,
-    snapshot_id  INTEGER NOT NULL REFERENCES snapshot_seals (snapshot_id),
-    source       TEXT    NOT NULL,
-    service      TEXT    NOT NULL,
-    environment  TEXT    NOT NULL,
-    window_start TEXT    NOT NULL,
-    window_end   TEXT    NOT NULL,
-    focus        TEXT    NOT NULL,
-    operator     TEXT    NOT NULL,
-    rules        TEXT    NOT NULL, -- JSON array of approved watch rules
-    created_at   TEXT    NOT NULL
+    case_id            TEXT    PRIMARY KEY,
+    snapshot_id        INTEGER NOT NULL REFERENCES snapshot_seals (snapshot_id),
+    source             TEXT    NOT NULL,
+    service            TEXT    NOT NULL,
+    environment        TEXT    NOT NULL,
+    window_start       TEXT    NOT NULL,
+    window_end         TEXT    NOT NULL,
+    period_seconds     INTEGER NOT NULL DEFAULT 86400,
+    surge_factor       INTEGER NOT NULL DEFAULT 0,
+    surge_floor        INTEGER NOT NULL DEFAULT 0,
+    breadth_factor     INTEGER NOT NULL DEFAULT 0,
+    breadth_floor      INTEGER NOT NULL DEFAULT 0,
+    lead_kind          TEXT    NOT NULL DEFAULT '',
+    lead_operation     TEXT    NOT NULL DEFAULT '',
+    lead_credential    TEXT    NOT NULL DEFAULT '',
+    lead_no_credential INTEGER NOT NULL DEFAULT 0 CHECK (lead_no_credential IN (0, 1)),
+    focus              TEXT    NOT NULL,
+    focus_credential   TEXT    NOT NULL DEFAULT '',
+    operator           TEXT    NOT NULL,
+    rules              TEXT    NOT NULL, -- JSON array of approved watch rules
+    created_at         TEXT    NOT NULL
 );
 
 -- Members go in first and the subset row last, in one transaction. The
--- subset row seals the membership. A NULL filter means no filter.
+-- subset row seals the membership. A NULL filter means no filter. A subset
+-- with no_credential selects only the completions that name no credential.
 CREATE TABLE subset_members (
     case_id TEXT    NOT NULL,
     ref     TEXT    NOT NULL,
@@ -88,6 +136,7 @@ CREATE TABLE subsets (
     window_end     TEXT    NOT NULL,
     operation      TEXT,
     credential_ref TEXT,
+    no_credential  INTEGER NOT NULL DEFAULT 0 CHECK (no_credential IN (0, 1)),
     tenant_ref     TEXT,
     region         TEXT,
     members        INTEGER NOT NULL,
@@ -118,6 +167,14 @@ CREATE TRIGGER observation_records_sealed BEFORE INSERT ON observation_records
 WHEN EXISTS (SELECT 1 FROM snapshot_seals WHERE snapshot_id = NEW.snapshot_id)
 BEGIN SELECT RAISE(ABORT, 'snapshot is sealed'); END;
 
+CREATE TRIGGER snapshot_feeds_sealed BEFORE INSERT ON snapshot_feeds
+WHEN EXISTS (SELECT 1 FROM snapshot_seals WHERE snapshot_id = NEW.snapshot_id)
+BEGIN SELECT RAISE(ABORT, 'snapshot is sealed'); END;
+
+CREATE TRIGGER snapshot_gaps_sealed BEFORE INSERT ON snapshot_gaps
+WHEN EXISTS (SELECT 1 FROM snapshot_seals WHERE snapshot_id = NEW.snapshot_id)
+BEGIN SELECT RAISE(ABORT, 'snapshot is sealed'); END;
+
 CREATE TRIGGER subset_members_sealed BEFORE INSERT ON subset_members
 WHEN EXISTS (SELECT 1 FROM subsets WHERE case_id = NEW.case_id AND ref = NEW.ref)
 BEGIN SELECT RAISE(ABORT, 'subset is sealed'); END;
@@ -128,6 +185,10 @@ CREATE TRIGGER observations_no_update BEFORE UPDATE ON observations BEGIN SELECT
 CREATE TRIGGER observations_no_delete BEFORE DELETE ON observations BEGIN SELECT RAISE(ABORT, 'observations are immutable'); END;
 CREATE TRIGGER observation_records_no_update BEFORE UPDATE ON observation_records BEGIN SELECT RAISE(ABORT, 'observations are immutable'); END;
 CREATE TRIGGER observation_records_no_delete BEFORE DELETE ON observation_records BEGIN SELECT RAISE(ABORT, 'observations are immutable'); END;
+CREATE TRIGGER snapshot_feeds_no_update BEFORE UPDATE ON snapshot_feeds BEGIN SELECT RAISE(ABORT, 'snapshots are immutable'); END;
+CREATE TRIGGER snapshot_feeds_no_delete BEFORE DELETE ON snapshot_feeds BEGIN SELECT RAISE(ABORT, 'snapshots are immutable'); END;
+CREATE TRIGGER snapshot_gaps_no_update BEFORE UPDATE ON snapshot_gaps BEGIN SELECT RAISE(ABORT, 'snapshots are immutable'); END;
+CREATE TRIGGER snapshot_gaps_no_delete BEFORE DELETE ON snapshot_gaps BEGIN SELECT RAISE(ABORT, 'snapshots are immutable'); END;
 CREATE TRIGGER snapshot_seals_no_update BEFORE UPDATE ON snapshot_seals BEGIN SELECT RAISE(ABORT, 'snapshots are immutable'); END;
 CREATE TRIGGER snapshot_seals_no_delete BEFORE DELETE ON snapshot_seals BEGIN SELECT RAISE(ABORT, 'snapshots are immutable'); END;
 CREATE TRIGGER cases_no_update BEFORE UPDATE ON cases BEGIN SELECT RAISE(ABORT, 'cases are immutable'); END;

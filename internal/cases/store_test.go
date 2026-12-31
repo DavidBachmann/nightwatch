@@ -2,11 +2,16 @@ package cases
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/detect"
@@ -532,6 +537,132 @@ func TestOpenRefusesNewerSchema(t *testing.T) {
 	s.Close()
 	if _, err := Open(ctx, path, demo); err == nil || !strings.Contains(err.Error(), "newer than this binary supports") {
 		t.Errorf("Open() error = %v, want a refusal", err)
+	}
+}
+
+func TestOpenRefusesOlderSchema(t *testing.T) {
+	for _, version := range []int{1, 26} {
+		path := filepath.Join(t.TempDir(), "nightwatch.db")
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec(fmt.Sprintf("CREATE TABLE meta (key TEXT); PRAGMA user_version = %d", version)); err != nil {
+			t.Fatal(err)
+		}
+		db.Close()
+		want := fmt.Sprintf("schema version %d is too old: this release cannot upgrade a database from before version 27", version)
+		if _, err := Open(ctx, path, demo); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("Open() error = %v, want %q", err, want)
+		}
+	}
+}
+
+// The next migration applies once, on top of the stored rows.
+func TestNextMigrationApplies(t *testing.T) {
+	s := openStore(t, demo)
+	ingestAll(t, s, reads("a", 1, minute, "region-1"), minute)
+	next := latestVersion(t) + 1
+	files := fstest.MapFS{fmt.Sprintf("migrations/%04d_next.sql", next): {Data: []byte(
+		`ALTER TABLE events ADD COLUMN next TEXT NOT NULL DEFAULT 'added'`)}}
+	entries, err := fs.ReadDir(migrationFiles, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		script, err := fs.ReadFile(migrationFiles, "migrations/"+e.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		files["migrations/"+e.Name()] = &fstest.MapFile{Data: script}
+	}
+	for range 2 {
+		if err := s.migrate(ctx, files); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var version int
+	if err := s.db.QueryRow("PRAGMA user_version").Scan(&version); err != nil || version != next {
+		t.Errorf("version = %d, %v; want %d", version, err, next)
+	}
+	if n := count(t, s, "events WHERE next = 'added'"); n != 1 {
+		t.Errorf("events with the new column = %d, want 1", n)
+	}
+}
+
+// latestVersion is the number of the newest migration.
+func latestVersion(t *testing.T) int {
+	t.Helper()
+	entries, err := fs.ReadDir(migrationFiles, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	number, _, _ := strings.Cut(entries[len(entries)-1].Name(), "_")
+	version, err := strconv.Atoi(number)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return version
+}
+
+// Another build can stamp a database with a version number that this build
+// uses for other tables. Only the table check can refuse it.
+func TestVersionWithoutItsTables(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "nightwatch.db")
+	s, err := Open(ctx, path, demo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("DROP TABLE feed_gaps; DROP TABLE feeds"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	_, err = Open(ctx, path, demo)
+	if err == nil || !strings.Contains(err.Error(), "missing tables: feeds, feed_gaps") ||
+		!strings.Contains(err.Error(), fmt.Sprintf("schema version %d", latestVersion(t))) {
+		t.Errorf("open a database without the feed tables: err = %v", err)
+	}
+}
+
+func TestSchemaTables(t *testing.T) {
+	s := openStore(t, Options{})
+	rows, err := s.db.Query(`SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var have []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		have = append(have, name)
+	}
+	want := slices.Sorted(slices.Values(schemaTables))
+	if !slices.Equal(have, want) {
+		t.Errorf("tables of a new database = %v, want schemaTables %v", have, want)
+	}
+}
+
+// The schema itself refuses a second active incident with the same
+// fingerprint, and a page without an incident.
+func TestSchemaRefusals(t *testing.T) {
+	s := openStore(t, demo)
+	ts := formatTime(minute)
+	insertIncident := `INSERT INTO incidents (id, service, environment, integration_ref, credential_ref, signal, severity, state,
+		first_seen, last_seen, opened_at, updated_at)
+		VALUES (?, 'analytics', 'demo', 'analytics-sync', 'cred-17', 'integration_read_surge', 'critical', 'investigating', ?, ?, ?, ?)`
+	if _, err := s.db.Exec(insertIncident, 42, ts, ts, ts, ts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(insertIncident, 43, ts, ts, ts, ts); err == nil || !strings.Contains(err.Error(), "UNIQUE") {
+		t.Errorf("a second active incident with the same fingerprint: err = %v", err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO deliveries (incident_id, update_no, kind, destination, severity, symptom,
+		observed_at, case_link, next_try, created_at, updated_at)
+		VALUES (NULL, 1, 'page', 'primary', '', 'x', ?, '', ?, ?, ?)`, ts, ts, ts, ts); err == nil || !strings.Contains(err.Error(), "CHECK") {
+		t.Errorf("a page without an incident: err = %v", err)
 	}
 }
 

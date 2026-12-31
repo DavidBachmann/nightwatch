@@ -57,12 +57,6 @@ const TestPageSymptom = "Nightwatch test page. No incident."
 // not count it as a failed delivery.
 const CancelledHeldDelivery = "cancelled: the watch was disconnected while this waited for a new test page"
 
-// ReplacedAtUpgrade is the last error of an evidence notice that migration
-// 19 replaced, because it held counts that no approval boundary checked.
-// The text is the same in that migration. Health does not count it as a
-// failed delivery.
-const ReplacedAtUpgrade = "replaced at the upgrade: it held counts from before the approval boundary"
-
 // UnconfirmedDelivery starts the last error of a delivery that a channel's
 // service answered with success, but without the configured receipt or ok
 // value. The message may have arrived, so the outbox never sends it again.

@@ -36,7 +36,7 @@ type EnvelopeSignature struct {
 	Sig string `json:"sig"`
 }
 
-// SignEnvelope signs r in a DSSE envelope. It ignores r.Signature.
+// SignEnvelope signs r in a DSSE envelope.
 func SignEnvelope(key ed25519.PrivateKey, r Receipt) (Envelope, error) {
 	if len(key) != ed25519.PrivateKeySize {
 		return Envelope{}, errors.New("receipt: private key has the wrong length")

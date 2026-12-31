@@ -2,6 +2,8 @@ package evidence
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"encoding/base64"
 	"fmt"
 	"net/http"
 	"strings"
@@ -55,10 +57,21 @@ func TestJobReceiptTimeChecks(t *testing.T) {
 	now := demoMinute.Add(5 * time.Minute)
 	h.clock.Set(now)
 
-	afterSigning := syncReceipt(demoMinute, []string{"req-1"})
-	afterSigning.CoverageThrough = afterSigning.SignedAt.Add(time.Second)
-	afterSigning.Signature = "AAAA"
-	status, body := h.do("POST", "/v1/scheduler/receipts", testSchedulerToken, afterSigning)
+	// SignEnvelope refuses such a receipt, so the test signs the payload
+	// itself.
+	r := syncReceipt(demoMinute, []string{"req-1"})
+	canonical, err := r.Canonical()
+	if err != nil {
+		t.Fatal(err)
+	}
+	covers := func(at time.Time) string { return `"coverage_through":"` + at.UTC().Format(time.RFC3339Nano) + `"` }
+	payload := strings.Replace(string(canonical), covers(r.CoverageThrough), covers(r.SignedAt.Add(time.Second)), 1)
+	status, body := h.do("POST", "/v1/scheduler/receipts", testSchedulerToken, receipt.Envelope{
+		Payload:     base64.StdEncoding.EncodeToString([]byte(payload)),
+		PayloadType: receipt.PayloadType,
+		Signatures: []receipt.EnvelopeSignature{{Sig: base64.StdEncoding.EncodeToString(
+			ed25519.Sign(h.schedulerKey, receiptPAE([]byte(payload))))}},
+	})
 	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), `"code":"coverage_after_signing"`) {
 		t.Errorf("coverage after signing = %d %s, want 422 coverage_after_signing", status, body)
 	}
@@ -299,8 +312,11 @@ func TestLogsCarryNoMarkers(t *testing.T) {
 	conflicting := markerJob(receipt.KindScheduledSync, "sync", refs[:2])
 	h.postJobReceipt(conflicting)
 	forged := markerJob(receipt.KindBackfill, "forged", refs[3:])
-	forged.Signature = "AAAA"
-	h.do("POST", "/v1/scheduler/receipts", testSchedulerToken, forged)
+	forgedEnv, err := receipt.SignEnvelope(otherKey(), forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.do("POST", "/v1/scheduler/receipts", testSchedulerToken, forgedEnv)
 	bad := receipts[0]
 	bad.ObservedAt = time.Time{}
 	h.do("POST", "/v1/receipts", testReceiptToken, receiptBatchJSON{Receipts: []responseReceiptJSON{bad}})

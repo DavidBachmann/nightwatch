@@ -3,14 +3,12 @@ package inquiry
 import (
 	"context"
 	"database/sql"
-	"embed"
+	_ "embed"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"regexp"
-	"slices"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -21,8 +19,8 @@ import (
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 )
 
-//go:embed migrations/*.sql
-var migrationFiles embed.FS
+//go:embed schema.sql
+var schema string
 
 // Clock is the time source. The store stamps imports and cases with it.
 type Clock interface {
@@ -32,31 +30,9 @@ type Clock interface {
 // Store is the private SQLite store of an investigation. It is safe for
 // concurrent use.
 type Store struct {
-	db     *sql.DB
-	clock  Clock
-	path   string
-	remove bool
-}
-
-// Open opens or creates the store at path and applies pending migrations.
-// Close leaves the file in place.
-func Open(ctx context.Context, path string, clk Clock) (*Store, error) {
-	if strings.Contains(path, "?") {
-		return nil, errors.New("open store: the path must not contain '?'")
-	}
-	dsn := path + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
-	db, err := sql.Open("sqlite", dsn)
-	if err != nil {
-		return nil, fmt.Errorf("open store: %w", err)
-	}
-	// One connection serializes every transaction, so an import and a case
-	// never interleave.
-	db.SetMaxOpenConns(1)
-	if err := migrate(ctx, db, clk.Now()); err != nil {
-		db.Close()
-		return nil, err
-	}
-	return &Store{db: db, clock: clk, path: path}, nil
+	db    *sql.DB
+	clock Clock
+	path  string
 }
 
 // OpenTemp creates a store in a new private file in dir, or in the default
@@ -71,22 +47,41 @@ func OpenTemp(ctx context.Context, dir string, clk Clock) (*Store, error) {
 		os.Remove(path)
 		return nil, fmt.Errorf("create store file: %w", err)
 	}
-	s, err := Open(ctx, path, clk)
+	db, err := openDB(ctx, path)
 	if err != nil {
 		removeStoreFiles(path)
 		return nil, err
 	}
-	s.remove = true
-	return s, nil
+	return &Store{db: db, clock: clk, path: path}, nil
 }
 
-// Close closes the store. A store from OpenTemp also removes its files.
-func (s *Store) Close() error {
-	err := s.db.Close()
-	if s.remove {
-		err = errors.Join(err, removeStoreFiles(s.path))
+// openDB opens the empty database at path and creates the schema.
+func openDB(ctx context.Context, path string) (*sql.DB, error) {
+	if strings.Contains(path, "?") {
+		return nil, errors.New("open store: the path must not contain '?'")
 	}
-	return err
+	dsn := path + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open store: %w", err)
+	}
+	// One connection serializes every transaction, so an import and a case
+	// never interleave.
+	db.SetMaxOpenConns(1)
+	err = inTx(ctx, db, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, schema)
+		return err
+	})
+	if err != nil {
+		db.Close()
+		return nil, fmt.Errorf("create schema: %w", err)
+	}
+	return db, nil
+}
+
+// Close closes the store and removes its files.
+func (s *Store) Close() error {
+	return errors.Join(s.db.Close(), removeStoreFiles(s.path))
 }
 
 func removeStoreFiles(path string) error {
@@ -97,63 +92,6 @@ func removeStoreFiles(path string) error {
 		}
 	}
 	return errors.Join(errs...)
-}
-
-// migrate applies each embedded migration that has not run yet, in order of
-// its number, one transaction per file.
-func migrate(ctx context.Context, db *sql.DB, now time.Time) error {
-	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
-		version    INTEGER PRIMARY KEY,
-		applied_at TEXT NOT NULL
-	)`); err != nil {
-		return fmt.Errorf("migrate: %w", err)
-	}
-	names, err := fs.Glob(migrationFiles, "migrations/*.sql")
-	if err != nil {
-		return fmt.Errorf("migrate: %w", err)
-	}
-	type migration struct {
-		version int
-		name    string
-	}
-	var list []migration
-	for _, name := range names {
-		base := strings.TrimPrefix(name, "migrations/")
-		num, _, ok := strings.Cut(base, "_")
-		version, err := strconv.Atoi(num)
-		if !ok || err != nil || version < 1 {
-			return fmt.Errorf("migrate: %s does not start with a number and an underscore", base)
-		}
-		list = append(list, migration{version, name})
-	}
-	slices.SortFunc(list, func(a, b migration) int { return a.version - b.version })
-	for i, m := range list {
-		if i > 0 && list[i-1].version == m.version {
-			return fmt.Errorf("migrate: two migrations have version %d", m.version)
-		}
-		err := inTx(ctx, db, func(tx *sql.Tx) error {
-			var applied int
-			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM schema_migrations WHERE version = ?`, m.version).Scan(&applied); err != nil {
-				return err
-			}
-			if applied > 0 {
-				return nil
-			}
-			script, err := migrationFiles.ReadFile(m.name)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, string(script)); err != nil {
-				return err
-			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, m.version, dbTime(now))
-			return err
-		})
-		if err != nil {
-			return fmt.Errorf("migrate %s: %w", m.name, err)
-		}
-	}
-	return nil
 }
 
 func inTx(ctx context.Context, db *sql.DB, fn func(*sql.Tx) error) error {

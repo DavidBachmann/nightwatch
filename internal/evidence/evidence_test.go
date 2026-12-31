@@ -113,13 +113,17 @@ func TestBadSchedulerSignatureIsRejected(t *testing.T) {
 		}
 	})
 	t.Run("field changed after signing", func(t *testing.T) {
-		sig, err := receipt.Sign(h.schedulerKey, r)
+		tampered, err := receipt.SignEnvelope(h.schedulerKey, r)
 		if err != nil {
 			t.Fatal(err)
 		}
-		tampered := r
-		tampered.Signature = sig
-		tampered.RequestRefs = append([]string{"req-extra"}, r.RequestRefs...)
+		changed := r
+		changed.RequestRefs = append([]string{"req-extra"}, r.RequestRefs...)
+		other, err := receipt.SignEnvelope(h.schedulerKey, changed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tampered.Payload = other.Payload
 		if status, body := h.do("POST", "/v1/scheduler/receipts", testSchedulerToken, tampered); status != http.StatusUnprocessableEntity {
 			t.Errorf("status = %d %s, want 422", status, body)
 		}

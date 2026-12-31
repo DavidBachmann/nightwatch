@@ -405,12 +405,11 @@ func (e *env) addBackfill() {
 
 func (e *env) postJob(r receipt.Receipt) {
 	e.t.Helper()
-	sig, err := receipt.Sign(schedulerKey, r)
+	env, err := receipt.SignEnvelope(schedulerKey, r)
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	r.Signature = sig
-	e.postEvidence("/v1/scheduler/receipts", schedToken, r)
+	e.postEvidence("/v1/scheduler/receipts", schedToken, env)
 }
 
 func (e *env) record(n int) string { return fmt.Sprintf("%srec-%05d", e.tag, n) }

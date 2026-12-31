@@ -59,9 +59,6 @@ func TestSignAndVerifyEnvelope(t *testing.T) {
 	if string(gotC) != string(wantC) {
 		t.Errorf("receipt =\n%s\nwant\n%s", gotC, wantC)
 	}
-	if got.Signature != "" {
-		t.Errorf("receipt from an envelope has Signature %q, want empty", got.Signature)
-	}
 
 	otherPub, _, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -73,9 +70,7 @@ func TestSignAndVerifyEnvelope(t *testing.T) {
 }
 
 func TestEnvelopeIsPinned(t *testing.T) {
-	r := testReceipt()
-	r.Signature = "ignored"
-	b, err := json.Marshal(signedEnvelope(t, r))
+	b, err := json.Marshal(signedEnvelope(t, testReceipt()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +269,7 @@ func TestVerifyEnvelopeRejects(t *testing.T) {
 		},
 		"payload with a signature field": {
 			env:     func() Envelope { return signedPayload(withPayload + `,"signature":""}`) },
-			message: "canonical",
+			message: "unknown field",
 		},
 		"payload with a repeated key": {
 			env:     func() Envelope { return signedPayload(withPayload + `,"job_id":"job-backfill-8"}`) },
@@ -430,8 +425,5 @@ func TestCanonicalSizeLimit(t *testing.T) {
 	}
 	if _, err := SignEnvelope(testKey(t), over); err == nil {
 		t.Error("SignEnvelope signed a receipt over the limit")
-	}
-	if _, err := Sign(testKey(t), over); err == nil {
-		t.Error("Sign signed a receipt over the limit")
 	}
 }

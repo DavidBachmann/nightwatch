@@ -203,52 +203,24 @@ const (
 	codeStorageUnavailable   = "storage_unavailable"
 )
 
-// Job receipt formats, as job_receipts.format records them.
-const (
-	// formatDSSE is a DSSE envelope. Its signature covers the PAE of the
-	// canonical encoding.
-	formatDSSE = "dsse"
-	// formatReceiptJSON is the receipt JSON with a signature field. Its
-	// signature covers the canonical encoding itself.
-	formatReceiptJSON = "receipt_json"
-)
+// formatDSSE is a DSSE envelope, as job_receipts.format records it. Its
+// signature covers the PAE of the canonical encoding. A row can also hold
+// receipt_json, for a receipt that arrived before envelopes.
+const formatDSSE = "dsse"
 
-// verifiedJobReceipt is a job receipt whose signature has verified.
-type verifiedJobReceipt struct {
-	receipt   receipt.Receipt
-	signature string
-	format    string
-}
-
-// verifyJobReceipt decodes a job receipt in either format and verifies it.
-// A body with a payloadType field is a DSSE envelope.
-func (s *service) verifyJobReceipt(body []byte) (verifiedJobReceipt, *requestError) {
-	var probe struct {
-		PayloadType json.RawMessage `json:"payloadType"`
+// verifyJobReceipt decodes the DSSE envelope of a job receipt and verifies
+// it. It returns the receipt and the signature that verified.
+func (s *service) verifyJobReceipt(body []byte) (receipt.Receipt, string, *requestError) {
+	// DSSE requires consumers to ignore unknown envelope fields. The
+	// payload, which the signature covers, is still decoded strictly.
+	var env receipt.Envelope
+	if e := decodeJSON(body, &env, false); e != nil {
+		return receipt.Receipt{}, "", e
 	}
-	var (
-		v   verifiedJobReceipt
-		err error
-	)
-	if json.NewDecoder(bytes.NewReader(body)).Decode(&probe) == nil && probe.PayloadType != nil {
-		// DSSE requires consumers to ignore unknown envelope fields. The
-		// payload, which the signature covers, is still decoded strictly.
-		var env receipt.Envelope
-		if e := decodeJSON(body, &env, false); e != nil {
-			return v, e
-		}
-		if err := checkEnvelopeKeys(body); err != nil {
-			return v, badRequest(http.StatusUnprocessableEntity, "%v", err)
-		}
-		v.format = formatDSSE
-		v.receipt, v.signature, err = receipt.VerifyEnvelope(s.schedulerKey, env)
-	} else {
-		if e := decodeStrict(body, &v.receipt); e != nil {
-			return v, e
-		}
-		v.format, v.signature = formatReceiptJSON, v.receipt.Signature
-		err = receipt.Verify(s.schedulerKey, v.receipt)
+	if err := checkEnvelopeKeys(body); err != nil {
+		return receipt.Receipt{}, "", badRequest(http.StatusUnprocessableEntity, "%v", err)
 	}
+	r, sig, err := receipt.VerifyEnvelope(s.schedulerKey, env)
 	if err != nil {
 		code := codeInvalidReceipt
 		switch {
@@ -257,9 +229,9 @@ func (s *service) verifyJobReceipt(body []byte) (verifiedJobReceipt, *requestErr
 		case errors.Is(err, receipt.ErrCoverageAfterSigning):
 			code = codeCoverageAfterSigning
 		}
-		return v, &requestError{Status: http.StatusUnprocessableEntity, Code: code, Reason: err.Error()}
+		return receipt.Receipt{}, "", &requestError{Status: http.StatusUnprocessableEntity, Code: code, Reason: err.Error()}
 	}
-	return v, nil
+	return r, sig, nil
 }
 
 // checkEnvelopeKeys rejects an envelope that repeats payload, payloadType or
@@ -304,12 +276,11 @@ func (s *service) handleJobReceipt(w http.ResponseWriter, r *http.Request, calle
 		s.rejectIngest(w, r, caller, e.Status, e.Code, e.Reason)
 		return
 	}
-	v, e := s.verifyJobReceipt(body)
+	rc, sig, e := s.verifyJobReceipt(body)
 	if e != nil {
 		s.rejectIngest(w, r, caller, e.Status, e.Code, e.Reason)
 		return
 	}
-	rc := v.receipt
 	// Verification has checked coverage_through <= signed_at, so this bounds
 	// both.
 	if err := checkPast("signed_at", rc.SignedAt, now); err != nil {
@@ -342,7 +313,7 @@ func (s *service) handleJobReceipt(w http.ResponseWriter, r *http.Request, calle
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				rc.JobID, rc.JobKind, rc.ApprovedBy, rc.CredentialRef, rc.DatasetScope,
 				dbTime(rc.WindowStart), dbTime(rc.WindowEnd), dbTime(rc.CoverageThrough), dbTime(rc.SignedAt),
-				canonical, v.signature, v.format, dbTime(now))
+				canonical, sig, formatDSSE, dbTime(now))
 			if err != nil {
 				return err
 			}
@@ -363,7 +334,7 @@ func (s *service) handleJobReceipt(w http.ResponseWriter, r *http.Request, calle
 		}
 		return insertAudit(r.Context(), tx, auditEntry{
 			At: now, Action: actionIngestJobReceipt, Actor: caller, Status: outcome,
-			Detail: map[string]any{"job_id": rc.JobID, "job_kind": rc.JobKind, "request_refs": len(rc.RequestRefs), "format": v.format},
+			Detail: map[string]any{"job_id": rc.JobID, "job_kind": rc.JobKind, "request_refs": len(rc.RequestRefs), "format": formatDSSE},
 		})
 	})
 	if err != nil {
@@ -375,7 +346,7 @@ func (s *service) handleJobReceipt(w http.ResponseWriter, r *http.Request, calle
 		s.rejectIngest(w, r, caller, http.StatusConflict, codeReceiptConflict, "a different receipt with this job_id is already stored")
 		return
 	}
-	s.log.Info("scheduler receipt stored", "job_kind", rc.JobKind, "format", v.format, "outcome", outcome)
+	s.log.Info("scheduler receipt stored", "job_kind", rc.JobKind, "format", formatDSSE, "outcome", outcome)
 	writeJSON(w, http.StatusOK, map[string]string{"status": outcome})
 }
 

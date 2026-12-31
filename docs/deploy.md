@@ -506,7 +506,9 @@ Check      A gap from the first successful request without caller identity sends
 
 Your consent covers only the recipients that the test page reached. If you change them in the notifier config, such as the Resend `to` list, the Slack channel or the request of [your own channel](connectors.md#your-own-channel), the notifier refuses the watch's pages and sends nothing. The page waits, and the watch shows a delivery warning until you send a new test page and enable the watch again.
 
-When you enable again and pages wait, `nightwatch watch enable` shows each kind that waits and its count: pages, case files and evidence notices (see below). For each kind it names the route a release would use and the test page that approved its recipients. It also prints the recipients that your local notifier config names for that route. Then it asks whether the waiting ones go to the new recipients too. Answer no, or pass `-keep-private`, to resume future pages only: what waits stays private, and the watch shows it. Pass `-release` to send it now. An enabling covers the waiting pages and evidence notices, and the waiting case files only when its test page went by email. Without a backlog, enabling asks nothing.
+The notifier keeps the key of the recipient versions in `recipient-key` in its state directory. A key file with the wrong size stops the notifier at start. To recover, delete the file and start the notifier again: it writes a new key, every recipient version changes, and every enabled watch needs a new test page.
+
+When you enable again and pages wait, `nightwatch watch enable` shows each kind that waits and its count: pages, case files and evidence notices (see below). For each kind it names the route a release would use and the test page that approved its recipients. It also prints the recipients that your local notifier config names for that route. Then it asks whether the waiting ones go to the new recipients too. Answer no, or pass `-keep-private`, to resume future pages only: what waits stays private, and the watch shows it. Pass `-release` to send it now. An enabling covers the waiting pages and evidence notices, and the waiting case files only when its test page went by email. Without a backlog, enabling asks nothing. When the watch had stopped paging, the enable receipt shows for how long, and how many recovery actions it took.
 
 After an approval of new recipients, a case that is still open pages them once more at its next match, or, for a watch with a count, once the matches since the approval reach the count. That page counts only the matches since the approval. Later matches update the case without paging, as before.
 
@@ -647,27 +649,6 @@ Setup asks nothing about this check. The `watch_health` section of `deploy/detec
 - `window` is how many of the latest successful requests the detector counts, from 2 to 1000.
 - `degraded_missing` is how many of them must lack caller identity to degrade a watch, at most `window`.
 - `recovered_missing` is the most that may lack it before a degraded watch recovers. It must be below `degraded_missing`.
-
-### Upgrade to recipient-checked watches
-
-A watch that you enabled before this version has no record of which recipients its test page reached, so after the upgrade it does not page. Before the cutover, run `nightwatch watch list` with the new CLI against the running detector. It lists the enabled watches without recorded recipients, and it counts the commands that recover them: two per watch.
-
-The notifier must update before the detector, because a new detector cannot enable a watch through an older notifier. `nightwatch setup` installs both Sprites before it deploys the detector, so it keeps this order for you. After the cutover, each listed watch shows a delivery warning, and the detector sends one notice. Send a new test page and enable each watch again:
-
-```sh
-nightwatch watch test W-1
-nightwatch watch enable W-1
-```
-
-Paging for a watch stays off from the start of the new detector until its enabling. The enable receipt shows how long that was and how many recovery actions it took: the test pages, the enabling, and the choice for a waiting backlog when one waited. Do this right after the cutover to keep the gap short. The built-in alert rules keep paging during the upgrade. A watch that pages through Slack also needs the case-file approval above before its case files go by email.
-
-An earlier version gave each waiting page and case file of a watch case the watch's approval at the upgrade. When you had approved new recipients after the detector queued it, those recipients could get it. This version takes that approval back from every waiting page and case file that the detector queued before the watch's latest enabling, or in the same millisecond. Each one stays private until you release it with `nightwatch watch release`. A page or case file that you released already keeps its release.
-
-An earlier version sent a waiting evidence notice to the newly approved recipients by itself, after the enabling. This version keeps every waiting evidence notice private until you release it with `nightwatch watch release -notices`. A notice that went out already stays sent. An earlier version also recorded no gap times. After the upgrade, a watch whose window already holds a request without caller identity shows its gap as "open, start not recorded" in coverage. Its next gap gets a start time.
-
-An earlier version recorded no approval boundary, so this version cannot tell which counts the current recipients may see. It does not guess. At the upgrade, every watch gets a boundary: its notices count only the requests that arrive after the upgrade, until the window holds only those. An evidence notice that waited to go out under the watch's current approval, such as a current warning that the notifier did not take yet, is replaced. The detector queues the current notice again without the earlier counts and times. The replaced one ends with a fixed error that health does not count. A held notice keeps its counts, because only your release sends it. The notifier must update before the detector, because an older notifier refuses a notice without counts.
-
-The notifier keeps the key of the recipient versions in `recipient-key` in its state directory. A key file with the wrong size stops the notifier at start. To recover, delete the file and start the notifier again: it writes a new key, every recipient version changes, and every enabled watch needs a new test page.
 
 ## Pair a live feed
 

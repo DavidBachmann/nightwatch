@@ -1,7 +1,6 @@
 package cases
 
 import (
-	"database/sql"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -689,56 +688,6 @@ func TestWatchSymptom(t *testing.T) {
 	w.Rule.Service = strings.Repeat("s", 128)
 	if got := watchSymptom(w, inc.WatchMatches, inc.FirstSeen, inc.LastSeen); len([]rune(got)) > maxSymptomRunes || !strings.HasPrefix(got, "Watch W-1: 47 matches") {
 		t.Errorf("long symptom = %d runes: %q", len([]rune(got)), got)
-	}
-}
-
-// Migration 0006 rebuilds the fingerprint index of the active incidents. An
-// incident from before it still blocks a second active one, and the watch
-// cursor starts after the observations already stored.
-func TestWatchMigrationKeepsFingerprint(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "nightwatch.db")
-	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := formatTime(minute)
-	var stmts []string
-	for _, name := range []string{"0001_init.sql", "0002_dispatch.sql", "0003_confidence_payload.sql", "0004_test_page.sql", "0005_observations.sql"} {
-		script, err := migrationFiles.ReadFile("migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		stmts = append(stmts, string(script))
-	}
-	insertIncident := `INSERT INTO incidents (id, service, environment, integration_ref, credential_ref, signal, severity, state,
-		first_seen, last_seen, opened_at, updated_at)
-		VALUES (%d, 'analytics', 'demo', 'analytics-sync', 'cred-17', 'integration_read_surge', 'critical',
-		'investigating', '` + ts + `', '` + ts + `', '` + ts + `', '` + ts + `')`
-	stmts = append(stmts, "PRAGMA user_version = 5", fmt.Sprintf(insertIncident, 42),
-		`INSERT INTO observations (feed, key, source, service, environment, completed_at, received_at, request_id, id_scope,
-			operation, status, outcome, region, instance, credential_ref, integration_ref, tenant_ref)
-			VALUES ('f', 'k1', 'api', 'api', 'production', '`+ts+`', '`+ts+`', 'r1', '', 'GET /x', 200, 'success', '', '', '', '', '')`)
-	for _, stmt := range stmts {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			t.Fatalf("%.60s: %v", stmt, err)
-		}
-	}
-	db.Close()
-
-	s, err := Open(ctx, path, demo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	if _, err := s.db.ExecContext(ctx, fmt.Sprintf(insertIncident, 43)); err == nil {
-		t.Error("a second active incident with the same fingerprint was accepted")
-	}
-	if p, err := s.WatchProgress(ctx); err != nil || p.Cursor != 1 || p.Latest != 1 {
-		t.Errorf("progress = %+v, %v; want the cursor after the stored observation", p, err)
-	}
-	inc, err := s.Incident(ctx, 42)
-	if err != nil || inc.Fingerprint.WatchID != 0 || inc.WatchMatches != 0 {
-		t.Errorf("incident after migration = %+v, %v", inc, err)
 	}
 }
 

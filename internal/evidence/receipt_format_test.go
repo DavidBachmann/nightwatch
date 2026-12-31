@@ -13,43 +13,35 @@ import (
 	"github.com/DavidBachmann/nightwatch/internal/receipt"
 )
 
-// TestJobReceiptFormats posts one receipt as a DSSE envelope and one as
-// receipt JSON. Both count, and each stored signature verifies over the
-// message that its format signs.
-func TestJobReceiptFormats(t *testing.T) {
+// TestJobReceiptNeedsAnEnvelope posts a receipt without an envelope, with a
+// signature beside its fields.
+func TestJobReceiptNeedsAnEnvelope(t *testing.T) {
 	h := newHarness(t)
-	token, refs := smallCase(t, h, 4)
-	enveloped := backfillReceipt("backfill-dsse", demoMinute, refs[:2])
-	plain := backfillReceipt("backfill-json", demoMinute, refs[2:])
-
-	if status, body := h.postJobReceipt(enveloped); status != http.StatusOK || !strings.Contains(string(body), "accepted") {
-		t.Fatalf("envelope = %d %s, want 200 accepted", status, body)
+	token, refs := smallCase(t, h, 3)
+	canonical, err := backfillReceipt("backfill-json", demoMinute, refs).Canonical()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if status, body := h.postReceiptJSON(plain); status != http.StatusOK || !strings.Contains(string(body), "accepted") {
-		t.Fatalf("receipt JSON = %d %s, want 200 accepted", status, body)
+	sig := base64.StdEncoding.EncodeToString(ed25519.Sign(h.schedulerKey, canonical))
+	body := strings.TrimSuffix(string(canonical), "}") + `,"signature":"` + sig + `"}`
+	if status, answer := h.do("POST", "/v1/scheduler/receipts", testSchedulerToken, body); status != http.StatusUnprocessableEntity ||
+		!strings.Contains(string(answer), `"code":"`+codeInvalidReceipt+`"`) || !strings.Contains(string(answer), "payloadType") {
+		t.Errorf("status = %d %s, want 422 %s that names payloadType", status, answer, codeInvalidReceipt)
 	}
-	// The same receipt in the other format is the same canonical encoding.
-	if status, body := h.postReceiptJSON(enveloped); status != http.StatusOK || !strings.Contains(string(body), "duplicate") {
-		t.Errorf("envelope receipt resent as JSON = %d %s, want 200 duplicate", status, body)
+	if _, m := matchJobs(t, h, token); m.MatchedRequests != 0 {
+		t.Errorf("match_jobs = %+v, a refused receipt must never count", m)
 	}
-	if status, body := h.postJobReceipt(plain); status != http.StatusOK || !strings.Contains(string(body), "duplicate") {
-		t.Errorf("JSON receipt resent as an envelope = %d %s, want 200 duplicate", status, body)
-	}
-
-	_, m := matchJobs(t, h, token)
-	if m.MatchedRequests != 4 || m.UnmatchedRequests != 0 || len(m.JobRefs) != 2 {
-		t.Errorf("match_jobs = %+v, want both receipts to count", m)
-	}
-
-	checkStoredSignature(t, h, "backfill-dsse", formatDSSE)
-	checkStoredSignature(t, h, "backfill-json", formatReceiptJSON)
 }
 
-// checkStoredSignature checks that a stored job receipt has the wanted
-// format and that its signature, in standard base64, verifies with the
-// scheduler key over the message that the format signs. It returns the
-// signature.
-func checkStoredSignature(t *testing.T, h *harness, jobID, wantFormat string) string {
+// receiptPAE is the message that the signature of a receipt envelope covers.
+func receiptPAE(canonical []byte) []byte {
+	return fmt.Appendf(nil, "DSSEv1 %d %s %d %s", len(receipt.PayloadType), receipt.PayloadType, len(canonical), canonical)
+}
+
+// checkStoredSignature checks that a stored job receipt has the DSSE format
+// and that its signature, in standard base64, verifies with the scheduler
+// key. It returns the signature.
+func checkStoredSignature(t *testing.T, h *harness, jobID string) string {
 	t.Helper()
 	var format, sig string
 	var canonical []byte
@@ -57,16 +49,12 @@ func checkStoredSignature(t *testing.T, h *harness, jobID, wantFormat string) st
 		Scan(&format, &sig, &canonical); err != nil {
 		t.Fatal(err)
 	}
-	if format != wantFormat {
-		t.Errorf("%s: format = %s, want %s", jobID, format, wantFormat)
-	}
-	msg := canonical
-	if format == formatDSSE {
-		msg = fmt.Appendf(nil, "DSSEv1 %d %s %d %s", len(receipt.PayloadType), receipt.PayloadType, len(canonical), canonical)
+	if format != formatDSSE {
+		t.Errorf("%s: format = %s, want %s", jobID, format, formatDSSE)
 	}
 	raw, err := base64.StdEncoding.Strict().DecodeString(sig)
-	if err != nil || !ed25519.Verify(h.schedulerKey.Public().(ed25519.PublicKey), msg, raw) {
-		t.Errorf("%s: the stored signature does not verify over the %s message", jobID, format)
+	if err != nil || !ed25519.Verify(h.schedulerKey.Public().(ed25519.PublicKey), receiptPAE(canonical), raw) {
+		t.Errorf("%s: the stored signature does not verify", jobID)
 	}
 	return sig
 }
@@ -109,7 +97,7 @@ func TestStoredSignatureIsTheOneThatVerified(t *testing.T) {
 	if status, body := h.do("POST", "/v1/scheduler/receipts", testSchedulerToken, env); status != http.StatusOK {
 		t.Fatalf("status = %d %s, want 200", status, body)
 	}
-	if sig := checkStoredSignature(t, h, "backfill-url-safe", formatDSSE); sig != mine.Signatures[0].Sig {
+	if sig := checkStoredSignature(t, h, "backfill-url-safe"); sig != mine.Signatures[0].Sig {
 		t.Errorf("stored signature %s, want the scheduler's %s", sig, mine.Signatures[0].Sig)
 	}
 }
@@ -188,10 +176,11 @@ func TestBrokenEnvelopeIsRejected(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	plainSig, err := receipt.Sign(h.schedulerKey, r)
+	canonical, err := r.Canonical()
 	if err != nil {
 		t.Fatal(err)
 	}
+	bareSig := base64.StdEncoding.EncodeToString(ed25519.Sign(h.schedulerKey, canonical))
 
 	for _, c := range []struct {
 		name   string
@@ -204,7 +193,7 @@ func TestBrokenEnvelopeIsRejected(t *testing.T) {
 			status: http.StatusUnprocessableEntity, code: codeBadSignature},
 		{name: "no signatures", edit: func(e *receipt.Envelope) { e.Signatures = nil },
 			status: http.StatusUnprocessableEntity, code: codeBadSignature},
-		{name: "receipt JSON signature in an envelope", edit: func(e *receipt.Envelope) { e.Signatures[0].Sig = plainSig },
+		{name: "signature over the payload alone", edit: func(e *receipt.Envelope) { e.Signatures[0].Sig = bareSig },
 			status: http.StatusUnprocessableEntity, code: codeBadSignature},
 		{name: "wrong payload type", edit: func(e *receipt.Envelope) { e.PayloadType = "application/vnd.in-toto+json" },
 			status: http.StatusUnprocessableEntity, code: codeInvalidReceipt},

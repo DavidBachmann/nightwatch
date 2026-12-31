@@ -1,9 +1,7 @@
 package cases
 
 import (
-	"database/sql"
 	"fmt"
-	"path/filepath"
 	"testing"
 	"time"
 )
@@ -92,73 +90,5 @@ func TestTestPageIgnoresOtherKinds(t *testing.T) {
 	}
 	if _, ok, err := s.TestPage(ctx, 999); err != nil || ok {
 		t.Errorf("TestPage(999) = %v, %v; want not found", ok, err)
-	}
-}
-
-// Migration 0004 copies the deliveries table. Pages and exports keep every
-// column, and the table then takes a test page.
-func TestMigrationKeepsDeliveries(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "nightwatch.db")
-	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := formatTime(minute)
-	stmts := []string{}
-	for _, name := range []string{"0001_init.sql", "0002_dispatch.sql", "0003_confidence_payload.sql"} {
-		script, err := migrationFiles.ReadFile("migrations/" + name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		stmts = append(stmts, string(script))
-	}
-	stmts = append(stmts,
-		"PRAGMA user_version = 3",
-		`INSERT INTO incidents (id, service, environment, integration_ref, credential_ref, signal, severity, state,
-			first_seen, last_seen, opened_at, updated_at)
-			VALUES (42, 'analytics', 'demo', 'analytics-sync', 'cred-17', 'integration_read_surge', 'critical',
-			'resolved', '`+ts+`', '`+ts+`', '`+ts+`', '`+ts+`')`,
-		`INSERT INTO deliveries (id, incident_id, update_no, destination, status, severity, symptom, observed_at,
-			case_link, attempts, next_try, provider, provider_ref, created_at, updated_at)
-			VALUES (5, 42, 1, 'primary', 'accepted', 'critical', 'surge', '`+ts+`', 'https://x/cases/NW-42', 2,
-			'`+ts+`', 'resend', 're_1', '`+ts+`', '`+ts+`')`,
-		`INSERT INTO deliveries (id, incident_id, update_no, kind, destination, severity, symptom, observed_at,
-			case_link, next_try, payload, created_at, updated_at)
-			VALUES (6, 42, 2, 'export', 'primary', 'critical', 'resolved', '`+ts+`', 'https://x/cases/NW-42',
-			'`+ts+`', X'6361736520', '`+ts+`', '`+ts+`')`,
-	)
-	for _, stmt := range stmts {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			t.Fatalf("%.60s: %v", stmt, err)
-		}
-	}
-	db.Close()
-
-	s, err := Open(ctx, path, demo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	all, err := s.Deliveries(ctx)
-	if err != nil || len(all) != 2 {
-		t.Fatalf("Deliveries() = %d, %v; want 2", len(all), err)
-	}
-	if p := all[0]; p.ID != 5 || p.IncidentID != 42 || p.Kind != KindPage || p.Status != DeliveryAccepted || p.Attempts != 2 || p.ProviderRef != "re_1" {
-		t.Errorf("page after migration = %+v", p)
-	}
-	var payload []byte
-	if err := s.db.QueryRowContext(ctx, `SELECT payload FROM deliveries WHERE id = 6`).Scan(&payload); err != nil || string(payload) != "case " {
-		t.Errorf("export payload after migration = %q, %v", payload, err)
-	}
-	if all[1].Kind != KindExport {
-		t.Errorf("export after migration = %+v", all[1])
-	}
-	if _, err := s.QueueTestPage(ctx, minute.Add(time.Hour)); err != nil {
-		t.Errorf("QueueTestPage() after migration: %v", err)
-	}
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO deliveries (incident_id, update_no, kind, destination, severity, symptom,
-		observed_at, case_link, next_try, created_at, updated_at)
-		VALUES (NULL, 1, 'page', 'primary', '', 'x', ?, '', ?, ?, ?)`, ts, ts, ts, ts); err == nil {
-		t.Error("a page without an incident was accepted")
 	}
 }

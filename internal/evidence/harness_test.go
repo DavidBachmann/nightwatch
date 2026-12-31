@@ -156,17 +156,6 @@ func (h *harness) postJobReceipt(r receipt.Receipt) (int, []byte) {
 	return h.do("POST", "/v1/scheduler/receipts", testSchedulerToken, env)
 }
 
-// postReceiptJSON signs r in the older receipt JSON format and posts it.
-func (h *harness) postReceiptJSON(r receipt.Receipt) (int, []byte) {
-	h.t.Helper()
-	sig, err := receipt.Sign(h.schedulerKey, r)
-	if err != nil {
-		h.t.Fatalf("sign: %v", err)
-	}
-	r.Signature = sig
-	return h.do("POST", "/v1/scheduler/receipts", testSchedulerToken, r)
-}
-
 func (h *harness) mustPostJobReceipt(r receipt.Receipt) {
 	h.t.Helper()
 	if status, body := h.postJobReceipt(r); status != http.StatusOK {

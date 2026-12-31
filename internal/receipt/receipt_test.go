@@ -32,33 +32,6 @@ func testReceipt() Receipt {
 	}
 }
 
-func signed(t *testing.T, r Receipt) Receipt {
-	t.Helper()
-	sig, err := Sign(testKey(t), r)
-	if err != nil {
-		t.Fatalf("Sign: %v", err)
-	}
-	r.Signature = sig
-	return r
-}
-
-func TestSignAndVerify(t *testing.T) {
-	r := signed(t, testReceipt())
-	pub := testKey(t).Public().(ed25519.PublicKey)
-
-	if err := Verify(pub, r); err != nil {
-		t.Fatalf("Verify: %v", err)
-	}
-
-	otherPub, _, err := ed25519.GenerateKey(nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := Verify(otherPub, r); !errors.Is(err, ErrBadSignature) {
-		t.Errorf("Verify with another key = %v, want ErrBadSignature", err)
-	}
-}
-
 func TestAnyChangedFieldFails(t *testing.T) {
 	pub := testKey(t).Public().(ed25519.PublicKey)
 	edits := map[string]func(*Receipt){
@@ -79,10 +52,12 @@ func TestAnyChangedFieldFails(t *testing.T) {
 	}
 	for name, edit := range edits {
 		t.Run(name, func(t *testing.T) {
-			r := signed(t, testReceipt())
+			r := testReceipt()
+			env := signedEnvelope(t, r)
 			edit(&r)
-			if err := Verify(pub, r); !errors.Is(err, ErrBadSignature) {
-				t.Errorf("Verify = %v, want ErrBadSignature", err)
+			env.Payload = signedEnvelope(t, r).Payload
+			if _, _, err := VerifyEnvelope(pub, env); !errors.Is(err, ErrBadSignature) {
+				t.Errorf("VerifyEnvelope = %v, want ErrBadSignature", err)
 			}
 		})
 	}
@@ -111,8 +86,8 @@ func TestCanonicalIgnoresInputOrderAndZone(t *testing.T) {
 		"credential_ref":"cred-17","dataset_scope":"analytics.records",
 		"window_start":"2026-12-27T03:41:00Z","window_end":"2026-12-27T03:42:00Z",
 		"request_refs":["req-1","req-2"],"coverage_through":"2026-12-27T03:42:00Z",
-		"signed_at":"2026-12-27T03:42:01Z","signature":""}`
-	b := `{"signature":"", "signed_at":"2026-12-27T04:42:01+01:00",
+		"signed_at":"2026-12-27T03:42:01Z"}`
+	b := `{"signed_at":"2026-12-27T04:42:01+01:00",
 		"request_refs":["req-1","req-2"], "dataset_scope":"analytics.records",
 		"window_end":"2026-12-27T03:42:00.000Z", "coverage_through":"2026-12-26T22:42:00-05:00",
 		"credential_ref":"cred-17", "approved_by":"ops@example.test",
@@ -135,16 +110,6 @@ func TestCanonicalIgnoresInputOrderAndZone(t *testing.T) {
 	}
 	if string(ca) != string(cb) {
 		t.Errorf("canonical encodings differ:\n%s\n%s", ca, cb)
-	}
-
-	// A signature made over one input verifies over the other.
-	sig, err := Sign(testKey(t), ra)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rb.Signature = sig
-	if err := Verify(testKey(t).Public().(ed25519.PublicKey), rb); err != nil {
-		t.Errorf("Verify: %v", err)
 	}
 }
 
@@ -186,21 +151,6 @@ func TestValidate(t *testing.T) {
 	}
 }
 
-func TestVerifyRejectsMalformedSignature(t *testing.T) {
-	pub := testKey(t).Public().(ed25519.PublicKey)
-	r := testReceipt()
-	for name, sig := range map[string]string{
-		"empty":     "",
-		"not b64":   "%%%",
-		"too short": base64.StdEncoding.EncodeToString([]byte("short")),
-	} {
-		r.Signature = sig
-		if err := Verify(pub, r); !errors.Is(err, ErrBadSignature) {
-			t.Errorf("%s: Verify = %v, want ErrBadSignature", name, err)
-		}
-	}
-}
-
 func TestParseKeys(t *testing.T) {
 	pub, priv, err := ed25519.GenerateKey(nil)
 	if err != nil {
@@ -234,8 +184,8 @@ func TestCoverageAfterSigningIsRejected(t *testing.T) {
 	if err := r.Validate(); !errors.Is(err, ErrCoverageAfterSigning) {
 		t.Errorf("Validate = %v, want ErrCoverageAfterSigning", err)
 	}
-	if _, err := Sign(testKey(t), r); !errors.Is(err, ErrCoverageAfterSigning) {
-		t.Errorf("Sign = %v, want ErrCoverageAfterSigning", err)
+	if _, err := SignEnvelope(testKey(t), r); !errors.Is(err, ErrCoverageAfterSigning) {
+		t.Errorf("SignEnvelope = %v, want ErrCoverageAfterSigning", err)
 	}
 
 	r.CoverageThrough = r.SignedAt

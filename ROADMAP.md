@@ -87,7 +87,6 @@ We finish the work underway first. One stretch goal may start before January 1.
   - Nothing merges or deploys without your approval.
 - **Source-aware investigation.** An opt-in, read-only view of your repositories and releases, so the investigator can check whether a deployment explains a signal.
 - An operator feedback loop. Nightwatch learns nothing from feedback until a person approves it.
-- A switch to refuse the older receipt JSON, once every scheduler signs DSSE envelopes.
 - Baselines that follow weekly patterns, and more log stores than Fly's log stream.
 - More investigation recipes: identity, configuration and deployment integrity.
 - Team escalation policies, roles and single sign-on.

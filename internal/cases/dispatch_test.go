@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -308,54 +307,6 @@ func TestCaseAuditMatchesWholeCaseID(t *testing.T) {
 	}
 	if len(rec.Audit) == 0 {
 		t.Error("NW-4 has no audit rows")
-	}
-}
-
-// A database that version 1 created gets the job signal backfilled from the
-// incident's window.
-func TestMigrationFromVersionOne(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "nightwatch.db")
-	db, err := sql.Open("sqlite", path+"?_pragma=foreign_keys(1)")
-	if err != nil {
-		t.Fatal(err)
-	}
-	script, err := migrationFiles.ReadFile("migrations/0001_init.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	ts := formatTime(minute)
-	for _, stmt := range []string{
-		string(script),
-		"PRAGMA user_version = 1",
-		`INSERT INTO windows (id, service, environment, integration_ref, credential_ref, minute_start, reads, pending)
-			VALUES (7, 'analytics', 'demo', 'analytics-sync', 'cred-17', '` + ts + `', 600, 0)`,
-		`INSERT INTO window_regions (window_id, region_ref) VALUES (7, 'region-1'), (7, 'region-2')`,
-		`INSERT INTO incidents (id, service, environment, integration_ref, credential_ref, signal, severity, state,
-			first_seen, last_seen, opened_at, updated_at)
-			VALUES (42, 'analytics', 'demo', 'analytics-sync', 'cred-17', 'integration_read_surge', 'critical',
-			'investigating', '` + ts + `', '` + ts + `', '` + ts + `', '` + ts + `')`,
-		`INSERT INTO incident_windows (incident_id, window_id) VALUES (42, 7)`,
-		`INSERT INTO jobs (incident_id, step, created_at) VALUES (42, 'investigate', '` + ts + `')`,
-	} {
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
-			t.Fatalf("%.60s: %v", stmt, err)
-		}
-	}
-	db.Close()
-
-	s, err := Open(ctx, path, demo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	c := claim(t, s, minute.Add(time.Hour))
-	want := JobSignal{Signal: detect.ReadSurge, Key: cred, WindowStart: minute, Reads: 600, Regions: 2}
-	if c.Signal != want || c.IncidentID != 42 {
-		t.Errorf("claim after migration = %+v, want signal %+v", c, want)
-	}
-	inc, err := s.Incident(ctx, 42)
-	if err != nil || inc.Assessment != "" || !inc.AcknowledgedAt.IsZero() || !inc.OpenedAt.Equal(minute) {
-		t.Errorf("migrated incident = %+v, %v", inc, err)
 	}
 }
 

@@ -403,7 +403,6 @@ func runWatchList(args []string, stdout, stderr io.Writer) error {
 				fmt.Fprintf(stdout, "\nDelivery warning for %s: %s\n", v.WatchID, dw.Text)
 			}
 		}
-		printUpgradeCost(stdout, list.Watches)
 	}
 	fmt.Fprintln(stdout, "\nOther alert rules that are on:")
 	tw := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
@@ -417,30 +416,6 @@ func runWatchList(args []string, stdout, stderr io.Writer) error {
 		list.EvaluatedThrough, list.LatestObservation)
 	fmt.Fprintln(stdout, "Coverage: see nightwatch coverage.")
 	return nil
-}
-
-// printUpgradeCost lists the enabled watches without a recipient version
-// and what it takes to recover them. Run against a detector from before
-// recipient versions, which reports none for any watch, it lists the
-// watches that stop paging at the upgrade.
-func printUpgradeCost(w io.Writer, watches []detector.WatchView) {
-	var affected []string
-	for _, v := range watches {
-		if v.Status == detector.WatchStatusEnabled && v.RecipientVersion == "" {
-			affected = append(affected, v.WatchID)
-		}
-	}
-	if len(affected) == 0 {
-		return
-	}
-	subject, gets := "These watches do", "each gets"
-	if len(affected) == 1 {
-		subject, gets = "This watch does", "it gets"
-	}
-	fmt.Fprintf(w, "\nNo recorded recipients: %s. %s not page under a detector with recipient checks until %s a new "+
-		"test page and enabling: nightwatch watch test W-n, then nightwatch watch enable W-n. That is %s. "+
-		"Paging stays off for each watch from the start of that detector until its enabling.\n",
-		strings.Join(affected, ", "), subject, gets, plural(2*len(affected), "command", "commands"))
 }
 
 // matchesText counts a case's matches and the ones that later conflicted.

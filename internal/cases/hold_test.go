@@ -98,53 +98,33 @@ func TestRefusalAfterDisconnectCancelsPage(t *testing.T) {
 	}
 }
 
-// After the upgrade, a disconnected watch from before recipient versions
-// has a pending page that no approval can release. ReviewHolds cancels it.
-func TestUpgradeCancelsHeldPageOfDisconnectedWatch(t *testing.T) {
-	path, db := legacyDatabase(t, 7)
-	at := formatTime(minute)
-	for _, q := range []string{
-		`INSERT INTO watches (id, source, service, environment, operation, credential_ref, outcome, mapping_version, mode,
-			start_after, created_by, created_at, enabled_by, enabled_at, disconnected_by, disconnected_at, updated_at)
-			VALUES (1, 'fictionalco-api', 'fictionalco-api', 'production', 'GET /v1/items/:id/export.csv', 'int_7f3a', 'success',
-				1, 'paused', 0, 'jon', ?, 'jon', ?, 'jon', ?, ?)`,
-		`INSERT INTO incidents (id, service, environment, integration_ref, credential_ref, signal, severity, state, first_seen,
-			last_seen, opened_at, updated_at, watch_id, watch_matches)
-			VALUES (42, 'fictionalco-api', 'production', '', 'int_7f3a', 'watch_match', 'critical', 'detected', ?, ?, ?, ?, 1, 1)`,
-		`INSERT INTO deliveries (incident_id, update_no, destination, status, severity, symptom, observed_at, case_link,
-			attempts, next_try, created_at, updated_at, kind)
-			VALUES (42, 1, 'primary', 'pending', 'critical', 'Watch W-1: 1 match.', ?, 'https://x/NW-42', 0, ?, ?, ?, 'page')`,
-	} {
-		args := make([]any, strings.Count(q, "?"))
-		for i := range args {
-			args[i] = at
-		}
-		if _, err := db.Exec(q, args...); err != nil {
-			t.Fatal(err)
-		}
-	}
-	db.Close()
-	s, err := Open(ctx, path, demo)
-	if err != nil {
+// The approval check at start cancels a pending page that no approval can
+// release: its watch is disconnected and has no recipient version.
+func TestReviewCancelsHeldPageOfDisconnectedWatch(t *testing.T) {
+	s := openStore(t, demo)
+	w := addWatch(t, s, exportRule)
+	enableWatch(t, s, w)
+	queueWatchPage(t, s)
+	if _, err := s.db.Exec(`UPDATE watches SET approved_route = '', approved_version = '', disconnected_by = 'jon', disconnected_at = ?
+		WHERE id = ?`, formatTime(exportStart), w.ID); err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
-	r, err := s.ReviewHolds(ctx, minute)
+	r, err := s.ReviewHolds(ctx, exportStart)
 	if err != nil || r.Cancelled != 1 || r.Notice != nil {
 		t.Fatalf("ReviewHolds() = %+v, %v; want 1 cancelled and no notice", r, err)
 	}
-	requireCancelled(t, s, 1)
+	requireCancelled(t, s, w.ID)
 }
 
-// A watch from before recipient versions gets one notice after the
-// upgrade, also when the detector reviews the holds again. A refused approval
+// An enabled watch without a recipient version gets one notice, also when
+// the detector reviews the holds again. A refused approval
 // of another watch is a new hold, so it gets one more notice, which names
 // both watches.
 func TestNoticeOncePerHold(t *testing.T) {
 	s := openStore(t, demo)
-	legacy := addWatch(t, s, exportRule)
-	enableWatch(t, s, legacy)
-	if _, err := s.db.Exec(`UPDATE watches SET approved_route = '', approved_version = '' WHERE id = ?`, legacy.ID); err != nil {
+	unapproved := addWatch(t, s, exportRule)
+	enableWatch(t, s, unapproved)
+	if _, err := s.db.Exec(`UPDATE watches SET approved_route = '', approved_version = '' WHERE id = ?`, unapproved.ID); err != nil {
 		t.Fatal(err)
 	}
 	for i := range 2 {

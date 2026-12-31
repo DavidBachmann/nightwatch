@@ -37,8 +37,8 @@ var ErrBadSignature = errors.New("receipt: bad signature")
 // scheduler cannot vouch for jobs after the moment it signs.
 var ErrCoverageAfterSigning = errors.New("receipt: coverage_through is after signed_at")
 
-// Receipt is a scheduler job receipt. Its JSON form, with Signature, is the
-// older body of POST /v1/scheduler/receipts. An Envelope is the newer one.
+// Receipt is a scheduler job receipt. It travels as the payload of an
+// Envelope.
 type Receipt struct {
 	JobID         string `json:"job_id"`
 	JobKind       string `json:"job_kind"`
@@ -53,8 +53,6 @@ type Receipt struct {
 	// to this time.
 	CoverageThrough time.Time `json:"coverage_through"`
 	SignedAt        time.Time `json:"signed_at"`
-	// Signature is base64 Ed25519 over the canonical encoding.
-	Signature string `json:"signature"`
 }
 
 // canonical fixes the key order of the signed encoding. Do not reorder.
@@ -180,38 +178,6 @@ func (r Receipt) Canonical() ([]byte, error) {
 }
 
 func formatTime(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
-
-// Sign returns the base64 signature of r. It ignores r.Signature.
-func Sign(key ed25519.PrivateKey, r Receipt) (string, error) {
-	if len(key) != ed25519.PrivateKeySize {
-		return "", errors.New("receipt: private key has the wrong length")
-	}
-	msg, err := r.Canonical()
-	if err != nil {
-		return "", err
-	}
-	return base64.StdEncoding.EncodeToString(ed25519.Sign(key, msg)), nil
-}
-
-// Verify checks that r is valid and that r.Signature is the signature of
-// key over r. A signature failure wraps ErrBadSignature.
-func Verify(key ed25519.PublicKey, r Receipt) error {
-	if len(key) != ed25519.PublicKeySize {
-		return errors.New("receipt: public key has the wrong length")
-	}
-	msg, err := r.Canonical()
-	if err != nil {
-		return err
-	}
-	sig, err := base64.StdEncoding.Strict().DecodeString(r.Signature)
-	if err != nil || len(sig) != ed25519.SignatureSize {
-		return fmt.Errorf("%w: signature is not base64 of %d bytes", ErrBadSignature, ed25519.SignatureSize)
-	}
-	if !ed25519.Verify(key, msg, sig) {
-		return ErrBadSignature
-	}
-	return nil
-}
 
 // ParsePublicKey decodes a base64 Ed25519 public key.
 func ParsePublicKey(s string) (ed25519.PublicKey, error) {

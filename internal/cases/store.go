@@ -60,7 +60,8 @@ type Store struct {
 }
 
 // Open opens or creates the database at path and applies pending migrations.
-// It refuses a database whose schema is newer than this binary knows.
+// It refuses a database whose schema is newer than this binary knows, or
+// older than the first migration.
 func Open(ctx context.Context, path string, opts Options) (*Store, error) {
 	dsn := path + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
 	db, err := sql.Open("sqlite", dsn)
@@ -72,7 +73,7 @@ func Open(ctx context.Context, path string, opts Options) (*Store, error) {
 	db.SetMaxOpenConns(1)
 
 	s := &Store{db: db, opts: opts}
-	if err := s.migrate(ctx); err != nil {
+	if err := s.migrate(ctx, migrationFiles); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -91,8 +92,8 @@ type migration struct {
 	name    string
 }
 
-func (s *Store) migrate(ctx context.Context) error {
-	entries, err := fs.ReadDir(migrationFiles, "migrations")
+func (s *Store) migrate(ctx context.Context, files fs.FS) error {
+	entries, err := fs.ReadDir(files, "migrations")
 	if err != nil {
 		return fmt.Errorf("list migrations: %w", err)
 	}
@@ -105,7 +106,7 @@ func (s *Store) migrate(ctx context.Context) error {
 		}
 		migrations = append(migrations, migration{version: version, name: e.Name()})
 	}
-	latest := migrations[len(migrations)-1].version
+	oldest, latest := migrations[0].version, migrations[len(migrations)-1].version
 
 	var current int
 	if err := s.db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&current); err != nil {
@@ -114,12 +115,18 @@ func (s *Store) migrate(ctx context.Context) error {
 	if current > latest {
 		return fmt.Errorf("database schema version %d is newer than this binary supports (%d)", current, latest)
 	}
+	// A new database has version 0. The first migration creates every table,
+	// so it cannot run on an older schema.
+	if current > 0 && current < oldest {
+		return fmt.Errorf("database schema version %d is too old: this release cannot upgrade a database from before version %d; start with a new, empty database",
+			current, oldest)
+	}
 
 	for _, m := range migrations {
 		if m.version <= current {
 			continue
 		}
-		script, err := fs.ReadFile(migrationFiles, "migrations/"+m.name)
+		script, err := fs.ReadFile(files, "migrations/"+m.name)
 		if err != nil {
 			return fmt.Errorf("read migration %s: %w", m.name, err)
 		}
@@ -290,12 +297,12 @@ func (s *Store) Health(ctx context.Context) (Health, error) {
 		SELECT
 			(SELECT MAX(received_at) FROM events),
 			(SELECT MIN(created_at) FROM deliveries WHERE status = 'pending' AND kind != 'test' AND NOT `+heldDeliverySQL+`),
-			(SELECT COUNT(*) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error NOT IN (?, ?)
+			(SELECT COUNT(*) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error <> ?
 				AND triage_hold <> 'dropped'),
-			(SELECT MIN(created_at) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error NOT IN (?, ?)
+			(SELECT MIN(created_at) FROM deliveries WHERE status = 'failed' AND kind != 'test' AND last_error <> ?
 				AND triage_hold <> 'dropped'),
 			(SELECT COUNT(*) FROM deliveries WHERE status = 'pending' AND `+heldDeliverySQL+`),
-			(SELECT COUNT(*) FROM coverage_warnings)`, CancelledHeldDelivery, ReplacedAtUpgrade, CancelledHeldDelivery, ReplacedAtUpgrade,
+			(SELECT COUNT(*) FROM coverage_warnings)`, CancelledHeldDelivery, CancelledHeldDelivery,
 	).Scan(&lastEvent, &oldestPending, &h.FailedDeliveries, &oldestFail, &h.HeldDeliveries, &h.CoverageWarnings)
 	if err != nil {
 		return Health{}, fmt.Errorf("read health: %w", err)
