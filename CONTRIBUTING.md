@@ -55,7 +55,7 @@ Each package has a `doc.go` that says what it owns and what it must never do. Re
 
 - **No credential ever enters a Sprite.** Sprites call providers only through the connector gateway. Do not add API keys to Sprite configs or environments.
 - **The model sees only the strict projection.** Put a new tool field in the operator projection only. A count, a coverage flag or an opaque reference may also go into the strict one. Extend the leak tests.
-- **A page waits for a model only until the triage deadline.** A model failure, a failed wake or an answer that fails the detector's check releases it at once, and anything on the critical page path must work with every model call failing.
+- **A page never depends on a model.** A fixed rule decides whether a held page goes out, at the triage deadline at the latest. Anything on the critical page path must work with every model call failing.
 - **Claims need evidence.** Report validation rejects uncited or contradicting claims. Do not loosen it to make a model pass.
 - **Services take time from the injected clock.** The detector, the evidence service, the investigator, the notifier and their packages never call `time.Now()` directly. Only the `setup` and `simulate` tools read the wall clock.
 - **Logs carry codes, not content.** Never log tokens, grants, payloads, record references or model text.

@@ -564,7 +564,7 @@ func summary(c map[Status]int) string {
 	return strings.Join(parts, ", ")
 }
 
-// The December 2026 prices of design section 12, for 30 days in iad.
+// The December 2026 prices, for 30 days in iad.
 const (
 	machineMonth   = 2.19
 	volumeGBMonth  = 0.15
@@ -733,7 +733,7 @@ func (r *run) nextSteps() {
 	r.say("\nNext steps")
 	r.say("  Open the case page:")
 	r.say("    fly proxy %d:%d -a %s", localOperatorPort, operatorPort, w)
-	r.say("    Then open %s. Type any user name, and the operator token as the password.", caseLinkBase)
+	r.say("    Then open %s and paste the operator token to sign in.", caseLinkBase)
 	r.say("    The token is in %s.", r.tokenPath)
 	r.say("  Use the nightwatch CLI with the same token, without printing it:")
 	r.say("    export NIGHTWATCH_TOKEN=\"$(cat %s)\"", shellQuote(r.tokenPath))

@@ -31,24 +31,24 @@ The trust roots are the detector Machine, the scheduler signing key and the Fly.
 ## Notes for reviewers
 
 - The [threat model](docs/threat-model.md) lists what an attacker gets from each part, and the residual risks.
-- [docs/design.md, section 10](docs/design.md#10-data-protection-and-threat-model) has the full OWASP table and the data handling rules.
+- [docs/design.md](docs/design.md#owasp-risk-mapping) has the OWASP table with file references, and [docs/reference.md](docs/reference.md#where-data-stays) says where data stays.
 - Each tool in `internal/evidence` builds its strict projection from its own allowlist struct. The investigator filters each result again. Leak tests plant marker strings in every operator-only field.
 - `internal/grant` (HMAC case grants), `internal/wakesig` (Ed25519 wake signatures) and `internal/receipt` (Ed25519 scheduler receipts in DSSE envelopes) hold the three signing schemes. Changes there need tests for tampering, and for expiry and replay where they apply.
 
 ## OWASP mapping
 
-This table covers the OWASP Top 10 for Agentic Applications (2026) and the OWASP Top 10 for LLM Applications (2025). Each row names the control in Nightwatch, or a gap. Design section 10 has the long version with file references.
+This table covers the OWASP Top 10 for Agentic Applications (2026) and the OWASP Top 10 for LLM Applications (2025). Each row names the control in Nightwatch, or a gap. [docs/design.md](docs/design.md#owasp-risk-mapping) has the file references.
 
 | ID | Risk | Nightwatch |
 | --- | --- | --- |
 | ASI01 | Agent Goal Hijack | The detector sets the goal and recipe. No free text from logs or advisories reaches the model. |
-| ASI02 | Tool Misuse and Exploitation | Six read-only tools, limited by a case grant and 12 tool calls per job. |
+| ASI02 | Tool Misuse and Exploitation | Read-only tools, limited by a case grant and 12 tool calls per job. |
 | ASI03 | Identity and Privilege Abuse | No keys in Sprites, one label per connector, a proxy-only detector token, and an egress policy that denies every public domain, checked by `nightwatch doctor`. |
 | ASI04 | Agentic Supply Chain Vulnerabilities | All tools are Go code in this repository, and models come from an approved list. Release binaries carry a build provenance attestation. Gap: no release exists yet. |
 | ASI05 | Unexpected Code Execution (RCE) | Not applicable. The model has no shell, code or file tool. |
 | ASI06 | Memory & Context Poisoning | No memory between cases. No feedback learning. |
 | ASI07 | Insecure Inter-Agent Communication | Ed25519 wake signatures with audience, timestamp and nonce. Gap: plain HTTP on the WireGuard private network. |
-| ASI08 | Cascading Failures | A critical page waits for the triage deadline at most, and a model failure releases it at once. A rule-based report replaces a failed model. |
+| ASI08 | Cascading Failures | A held page waits for the triage deadline at most, and a fixed rule decides about it. A slow or failed model changes neither. A rule-based report replaces a failed model. |
 | ASI09 | Human-Agent Trust Exploitation | Code sets confidence. Pages use fixed texts. Only a person closes a case. |
 | ASI10 | Rogue Agents | The investigator acts only while the detector's request is open, and every tool call is audited. |
 | LLM01:2025 | Prompt Injection | As ASI01, plus report validation in both the investigator and the detector. |

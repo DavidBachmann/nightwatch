@@ -16,7 +16,7 @@ Receipts come from the system that approves and runs a job. If you run the sched
 | Response receipt | Your application, for each successful response | Which request returned data. Optional row counts and opaque record references support exposure counts. |
 | Signed job receipt | An independent scheduler or approval authority | Which exact requests belong to an approved job, for one credential, dataset scope and time interval. |
 
-The [intake contract](design.md#intake-contract) describes the first two records. The [receipt contract](../internal/receipt/doc.go) describes the third.
+The [intake contract](reference.md#intake-contract) describes the first two records. The [receipt contract](../internal/receipt/doc.go) describes the third.
 
 ## The scheduler reports its coverage
 
@@ -76,4 +76,4 @@ The detector keeps some cases from a drop, even with receipts. A case about one 
 
 ## Set it up
 
-With the demo, setup configures a scheduler key, so the demo's sync job signs a receipt each minute. `nightwatch setup -job-receipts=false` deploys without a scheduler, and an installation without the demo leaves it out by default. For your own scheduler, see [what setup asks](deploy.md#what-setup-asks) and the [receipt contract](../internal/receipt/doc.go). Keep the signing key out of the workers whose requests it attests. A process that signs its own receipts gives the detector no independent approval.
+With the demo, setup configures a scheduler key, so the demo's sync job signs a receipt each minute. `nightwatch setup -job-receipts=false` deploys without a scheduler, and an installation without the demo leaves it out by default. For your own scheduler, see [the setup flags](deploy.md#flags-without-a-question) and the [receipt contract](../internal/receipt/doc.go). Keep the signing key out of the workers whose requests it attests. A process that signs its own receipts gives the detector no independent approval.

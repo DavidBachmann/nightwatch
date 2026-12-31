@@ -104,7 +104,7 @@ This file opens a case when the app denies the export five times within ten minu
 
 An app often logs no caller for a request that it denied. A watch for one `credential_ref` then misses the request, so use `route_only` for refusals. Check the route too: an app that refuses a request before its router runs can log no route, or a name such as `unmatched`. No watch on the real route sees that request. The preview of `watch add` warns you when most of the stored requests that count and did not succeed name no caller.
 
-Refused sign-ins overlap a built-in check. When the feed has a `sign_in` section, the detector also looks for a surge of [failed sign-ins](deploy.md#failed-sign-ins). That check needs at least 500 failures in a window by default. One attack can open two cases, one from your watch and one from that check.
+Refused sign-ins overlap a built-in check. When the feed has a `sign_in` section, the detector also looks for a surge of [failed sign-ins](usual.md#failed-sign-ins). That check needs at least 500 failures in a window by default. One attack can open two cases, one from your watch and one from that check.
 
 ### Server errors
 
@@ -167,7 +167,7 @@ One app can have several watches on the same operation and caller when their out
 
 2. **Approve the route.** The paired feed must have approved the route template. It never stores a request on another route in a form that a watch can match, and `watch add` refuses such a watch. To approve one more route, [pair the feed again](deploy.md#pair-a-live-feed) with the complete list of templates in `-routes`.
 
-3. **Add the watch.** Start the operator proxy and set `NIGHTWATCH_TOKEN`, as for [the case page](deploy.md#open-the-case-page). Then run
+3. **Add the watch.** Start the operator proxy and set `NIGHTWATCH_TOKEN`, as for [the case page](operate.md#open-the-case-page). Then run
 
    ```sh
    nightwatch watch add watch.json
@@ -186,7 +186,7 @@ One app can have several watches on the same operation and caller when their out
 
    The first command goes to the route in `notify`, or to the one that you pass with `-route`. The name in `notify` approves nothing: only an accepted test page lets you enable the watch.
 
-[The deploy guide](deploy.md#watch-for-this-again) explains the rest: who gets the pages, held pages, case files, pause and disconnect. It also shows how Nightwatch [checks that a watch can still see a match](deploy.md#check-that-a-watch-can-still-see-a-match).
+[Run Nightwatch day to day](operate.md#watches) explains the rest: who gets the pages, held pages, case files, pause and disconnect. It also shows how Nightwatch [checks that a watch can still see a match](operate.md#check-that-a-watch-can-still-see-a-match).
 
 ## The investigation
 
@@ -234,8 +234,8 @@ One run of an investigation spends at most `cost_cap_usd` of the investigator's 
 | --- | --- |
 | A wildcard, such as every `DELETE` or `/v1/customers/*` | Write one file for each operation. A `*` in the file is plain text: `watch check` accepts it with a warning and exit code 0. |
 | A count for each caller on its own | Write one file for each `credential_ref`. With `route_only`, all callers count together. |
-| Only callers that are new to the operation | The [learned baseline](deploy.md#compare-a-feed-with-its-own-history) opens a case when a new caller succeeds on a familiar operation. It needs three earlier windows that the feed fully observed. Nothing does this for refusals or errors. |
-| "Far more than usual" in place of a fixed number | The learned baseline opens a case for a surge of successful requests: 10 times the usual number, and at least 500 in a window of 10 minutes. A jump from 5 to 60 opens nothing. You can lower that floor, `surge_floor`, in the feed's [`baseline` section](deploy.md#compare-a-feed-with-its-own-history). Nothing does this for refusals or errors, except for failed sign-ins. |
+| Only callers that are new to the operation | The [learned baseline](usual.md) opens a case when a new caller succeeds on a familiar operation. It needs three earlier windows that the feed fully observed. Nothing does this for refusals or errors. |
+| "Far more than usual" in place of a fixed number | The learned baseline opens a case for a surge of successful requests: 10 times the usual number, and at least 500 in a window of 10 minutes. A jump from 5 to 60 opens nothing. You can lower that floor, `surge_floor`, in the feed's [`baseline` section](usual.md#settings). Nothing does this for refusals or errors, except for failed sign-ins. |
 | A number of rows or records in one answer | A watch reads no row counts. The baseline compares how many distinct records one caller reads in a window, not in one answer. It needs record refs in your logs, and at least 50 records by default. |
 | A time of day, such as only at night | No rule does this. A watch works at every hour. |
 | A database query, a background job or a file access | A watch sees only what the app logs as a request. |

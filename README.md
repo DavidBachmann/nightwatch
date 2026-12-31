@@ -4,7 +4,7 @@
 
 A small monitor in your own Fly organization watches your app's logs around the clock, for about $5 a month. When something looks suspicious, it pages you and wakes the **Investigator**, an AI agent asleep on a [Fly Sprite](https://sprites.dev). The agent picks its own leads, queries the evidence and tells you what it found.
 
-- **Your raw logs never leave your Fly organization.** The agent sees how many requests there were, when, and to which routes. Your callers' names are replaced with aliases before it sees anything. Its [Sprite](#why-does-the-agent-live-on-a-sprite) holds no API keys and can't reach the public internet.
+- **Your raw logs never leave your Fly organization.** The agent sees how many requests there were, when, and to which routes. When it answers your questions, it sees aliases in place of your callers' names. Its [Sprite](#why-does-the-agent-live-on-a-sprite) holds no API keys and can't reach the public internet.
 - **Very cheap models are good enough.** We built our own harness around the agent. It gives the agent a few safe queries and rejects any number that the evidence doesn't hold. In it, DeepSeek V4.1 Flash got [18 of 18 test investigations right](docs/simulate.md#a-very-cheap-model), for about a tenth of a cent each.
 - **You ask the questions.** Write "Why did the thumbnail worker read guest data?" in a rule, and the agent investigates it the next time it happens.
 
@@ -107,6 +107,8 @@ No. Nightwatch learns what's usual for your app and opens a case when:
 
 "Usual" comes from the same time of day on up to seven earlier days. It's recomputed for every window, so it follows your app as it grows. A new feed first needs three days of history, which you can import from a log export.
 
+These checks page you from logs alone. For the agent to investigate them as well, your app must [send a little more](docs/design.md#limits-that-you-should-know). A watch with a question needs only logs.
+
 [How it learns, and the limits you can change](docs/usual.md)
 
 ## What does the AI decide?
@@ -124,9 +126,9 @@ For your own questions, the agent chooses every query, up to ten per run. The ha
 | Can the AI... | |
 | --- | --- |
 | revoke a key or end a session? | No. [You approve every action](docs/contain.md), and your app needs an integration for it. The demo app has one. |
-| make up a number? | The detector reruns every query and rejects a report that doesn't match. It can't check that a sentence uses a real number correctly, so each finding links to its evidence. |
+| make up a number? | The detector checks every report against the evidence, and for your own watches it reruns every query. It can't check that a sentence uses a real number correctly, so each finding links to its evidence. |
 | send my data somewhere? | Only to the model provider: your question, and case facts such as times, counts and statuses. Through OpenRouter, that means [only providers that don't store it or train on it](docs/connectors.md#openrouter). |
-| see who my callers are? | No. Each caller gets an alias, such as "caller C1". Only you see who that is. |
+| see who my callers are? | Not in your own watches: each caller gets an alias, such as "caller C1". In the built-in checks it can see [the ID of the one key in question](docs/design.md#what-the-model-provider-receives), never the key. |
 | be tricked by text in my logs? | Free text from your logs [never reaches it](docs/design.md#owasp-risk-mapping). |
 | run up a bill? | Every run has a [spending cap](docs/scenarios.md#what-it-costs). An investigation costs about $0.30 with the default model, and less than a cent with a small one. |
 | stop my page by failing? | No. The page doesn't need the AI, and a report from fixed rules takes over. |
@@ -137,13 +139,16 @@ Nightwatch also watches itself. If a release stops logging caller IDs, it [warns
 
 ## How does it reach me?
 
-By email, Telegram, Slack or any service that accepts JSON. Telegram takes a bot and one command:
+Through **channels**. A channel is a message template plus a Sprites connector, so a new service needs a few lines of configuration and no code. Fly's [list of connectors](https://fly.io/sprites/ecosystem/) keeps growing, and our channels grow with it. We're aiming for a ready-made channel for most of the services that people talk on.
 
-```sh
-nightwatch channel add telegram
-```
+| Channel | Today |
+| --- | --- |
+| Email, through Resend | Ready, and tested live |
+| Telegram | Ready with one command, and tested live: `nightwatch channel add telegram` |
+| Slack | Ready, but not yet tried in a real workspace |
+| Discord, SMS, WhatsApp and others | Fly has connectors for these. Describe the message yourself, as below. We haven't tested them yet. |
 
-Any other service is a few lines of configuration. This is [ntfy](https://ntfy.sh):
+This channel sends push messages through [ntfy](https://ntfy.sh):
 
 ```json
 "channels": {
@@ -156,9 +161,7 @@ Any other service is a few lines of configuration. This is [ntfy](https://ntfy.s
 }
 ```
 
-There's no key in that file. The connector `ntfy` holds it. Each watch can use its own channel.
-
-Email and Telegram are tested live. Slack and ntfy are not yet.
+There's no key in that file, because the connector `ntfy` holds it. Each watch can use its own channel.
 
 [Connect a channel](docs/connectors.md#your-own-channel)
 

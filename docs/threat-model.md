@@ -1,6 +1,6 @@
 # Threat model
 
-Nightwatch reads audit data and calls a model, so it is itself a target. This page lists what an attacker gets from each part of the system, and what stays out of reach. It describes the code in this repository and the deployment that `nightwatch setup` creates. The [design document](design.md#10-data-protection-and-threat-model) has the reasoning and the OWASP risk table. [SECURITY.md](../SECURITY.md) explains how to report a vulnerability.
+Nightwatch reads audit data and calls a model, so it is itself a target. This page lists what an attacker gets from each part of the system, and what stays out of reach. It describes the code in this repository and the deployment that `nightwatch setup` creates. [How Nightwatch works](design.md) explains the design and has the [OWASP risk table](design.md#owasp-risk-mapping). [SECURITY.md](../SECURITY.md) explains how to report a vulnerability.
 
 Names below use the default app prefix `nightwatch`. With another prefix, the evidence host is `<prefix>-evidence.internal`.
 

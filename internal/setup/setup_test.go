@@ -126,7 +126,7 @@ func TestFullRunThenNoOp(t *testing.T) {
 		"Expected monthly cost",
 		"4 always-on Fly Machines",
 		"fly proxy 18081:8081 -a nightwatch-detector",
-		"Then open http://localhost:18081/cases.",
+		"Then open http://localhost:18081/cases and paste the operator token to sign in.",
 		filepath.Join(h.config, "nightwatch", "nightwatch.operator-token"),
 		"NIGHTWATCH_APP_PREFIX=nightwatch scripts/demo-attack.sh",
 		"PASS  demo app flycast address: the traffic generators reach nightwatch-demo at http://nightwatch-demo.flycast",

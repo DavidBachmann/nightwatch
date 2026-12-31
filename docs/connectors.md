@@ -4,7 +4,7 @@ Nightwatch keeps every third-party credential out of its Sprites. Each key lives
 
 ## Summary
 
-`nightwatch setup` names the Sprites `<prefix>-investigator` and `<prefix>-notifier`, with the prefix `nightwatch` by default. It gives them the labels `nightwatch-investigator` and `nightwatch-notifier`. With [containment](deploy.md#contain-a-case), a third Sprite, `<prefix>-responder`, gets the label `nightwatch-responder`, and the investigator and the responder both carry `nightwatch-network`.
+`nightwatch setup` names the Sprites `<prefix>-investigator` and `<prefix>-notifier`, with the prefix `nightwatch` by default. It gives them the labels `nightwatch-investigator` and `nightwatch-notifier`. With [containment](contain.md), a third Sprite, `<prefix>-responder`, gets the label `nightwatch-responder`, and the investigator and the responder both carry `nightwatch-network`.
 
 | Connector | Sprite | Used for | Required |
 | --- | --- | --- | --- |
@@ -226,7 +226,7 @@ Numbers, lists, `true`, `false` and `null` in the body go out unchanged. The not
 
 ### Where the link opens
 
-The case page opens only on a computer that runs `fly proxy 18081:8081 -a nightwatch-detector`, at `http://localhost:18081/cases`, with the [operator sign-in](deploy.md#open-the-case-page). Such a link is no use on a phone, so Slack and your channels get the message without it, and `{link}` is empty. An email keeps the link and says where it opens.
+The case page opens only on a computer that runs `fly proxy 18081:8081 -a nightwatch-detector`, at `http://localhost:18081/cases`, with the [operator sign-in](operate.md#open-the-case-page). Such a link is no use on a phone, so Slack and your channels get the message without it, and `{link}` is empty. An email keeps the link and says where it opens.
 
 Page text can hold a name from your application. The notifier puts an invisible zero-width space after each `@` and `<` in `{title}` and `{text}`, so `@everyone` in a name notifies nobody. To mention people on purpose, write the mention in the body yourself.
 

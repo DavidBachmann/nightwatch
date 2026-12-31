@@ -66,7 +66,7 @@ Review the proposed fields, accepted and rejected completions, missing caller co
 
 If the finding matches the operator’s intent, repeat the command with `-save-watch "$work/watch.json"` before the output redirects. Use `-focus 'GET /v1/guests'` to select a specific observed operation when needed. Inspect the saved operation, credential scope and outcome. A route-wide watch can wake someone for every caller. If the desired credential is missing, fix the evidence or report the limitation. Do not silently broaden the watch.
 
-**Local assessment ends here.** Report the result below. Preserve the approved mapping and watch privately if the operator wants to continue. A paired feed supports request comparisons. The vendor burst chart additionally needs [response receipts with row counts](design.md#intake-contract). [Signed job receipts](receipts.md) are optional. Neither integration is a prerequisite for a first watch.
+**Local assessment ends here.** Report the result below. Preserve the approved mapping and watch privately if the operator wants to continue. A paired feed supports request comparisons. The vendor burst chart additionally needs [response receipts with row counts](reference.md#response-receipts). [Signed job receipts](receipts.md) are optional. Neither integration is a prerequisite for a first watch.
 
 ## 5. Deploy within the approved scope
 
@@ -78,7 +78,7 @@ For a fresh installation, use the authenticated Fly CLI and the interactive inst
 nightwatch setup -org "$ORG" -prefix "$PREFIX" -demo=false -job-receipts=false
 ```
 
-Review the plan before applying. Avoid unattended `setup -yes`, which applies defaults and connector changes. On an existing installation, preserve its options and run `nightwatch setup` from its original checkout. Never replace an unrelated connection, rotate keys, enable containment or deploy a demo as a shortcut. Resolve failed doctor checks using the [deployment guide](deploy.md#doctor). A setup test email is separate from a watch test.
+Review the plan before applying. Avoid unattended `setup -yes`, which applies defaults and connector changes. On an existing installation, preserve its options and run `nightwatch setup` from its original checkout. Never replace an unrelated connection, rotate keys, enable containment or deploy a demo as a shortcut. Resolve failed doctor checks using the [deployment guide](deploy.md#check-that-it-works). A setup test email is separate from a watch test.
 
 ## 6. Pair and verify the live feed
 
@@ -109,7 +109,7 @@ nightwatch coverage
 nightwatch watch list
 ```
 
-Wait for normal traffic or an authorized harmless request on an accepted route. Verify the intended feed stored and read back a completion, is receiving requests, and shows no unexplained gaps or missing fields. Check the [Protection page](deploy.md#protection) for learning, degraded and unavailable checks. A connected stream without a verified completion is **pending**. A verified feed alone cannot establish that a credential watch can see its caller.
+Wait for normal traffic or an authorized harmless request on an accepted route. Verify the intended feed stored and read back a completion, is receiving requests, and shows no unexplained gaps or missing fields. Check the [Protection page](operate.md#protection) for learning, degraded and unavailable checks. A connected stream without a verified completion is **pending**. A verified feed alone cannot establish that a credential watch can see its caller.
 
 ## 7. Verify the watch and delivery separately
 
@@ -123,7 +123,7 @@ nightwatch coverage
 
 For a noninteractive preview, expect `watch add` to stop without adding. Repeat with `-yes` only after checking the binding. Use the actual returned ID as `WATCH_ID`. Check its mode and evidence health. Stop here for observation. Never manufacture an incident or replay a sensitive operation to trigger a match.
 
-With permission to send a test to the specific recipients, run `nightwatch watch test "$WATCH_ID"`. Wait for the accepted delivery receipt. Only when paging is authorized for that route, run `nightwatch watch enable "$WATCH_ID" -keep-private`. Keep held messages private unless separately authorized. Recheck `nightwatch watch list` and `nightwatch coverage`. Changed recipients require a fresh test and approval. [Delivery and recovery details](deploy.md#watch-for-this-again).
+With permission to send a test to the specific recipients, run `nightwatch watch test "$WATCH_ID"`. Wait for the accepted delivery receipt. Only when paging is authorized for that route, run `nightwatch watch enable "$WATCH_ID" -keep-private`. Keep held messages private unless separately authorized. Recheck `nightwatch watch list` and `nightwatch coverage`. Changed recipients require a fresh test and approval. [Delivery and recovery details](operate.md#watches).
 
 ## Report the result
 
