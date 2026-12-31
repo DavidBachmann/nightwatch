@@ -525,31 +525,16 @@ func (s *Store) BaselineCoverage(ctx context.Context, sc BaselineScope, from, to
 	}
 	defer tx.Rollback()
 	if !sc.PairedAt.IsZero() {
-		var first sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT MIN(completed_at) FROM observations
-			WHERE feed = ? AND history_id IS NULL AND received_at >= ?`, sc.Feed, formatTime(sc.PairedAt)).Scan(&first); err != nil {
+		if cov.FirstLive, err = s.liveEdge(ctx, tx, firstLive, sc.Feed, sc.PairedAt); err != nil {
 			return cov, fmt.Errorf("read the first live observation: %w", err)
-		}
-		if first.Valid {
-			if cov.FirstLive, err = parseTime(first.String); err != nil {
-				return cov, err
-			}
 		}
 	}
 	for _, t := range sc.Repaired {
-		var last sql.NullString
-		if err := tx.QueryRowContext(ctx, `SELECT MAX(completed_at) FROM observations
-			WHERE feed = ? AND history_id IS NULL AND received_at < ?`, sc.Feed, formatTime(t)).Scan(&last); err != nil {
+		last, err := s.liveEdge(ctx, tx, lastLive, sc.Feed, t)
+		if err != nil {
 			return cov, fmt.Errorf("read the last live observation before a pairing: %w", err)
 		}
-		if !last.Valid {
-			continue
-		}
-		g := FeedGap{Feed: sc.Feed, Reason: GapRepaired, End: t}
-		if g.Start, err = parseTime(last.String); err != nil {
-			return cov, err
-		}
-		if g.Start.Before(t) {
+		if g := (FeedGap{Feed: sc.Feed, Reason: GapRepaired, Start: last, End: t}); !last.IsZero() && last.Before(t) {
 			cov.Gaps = append(cov.Gaps, g)
 		}
 	}

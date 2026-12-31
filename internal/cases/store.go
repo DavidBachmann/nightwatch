@@ -57,6 +57,7 @@ type Store struct {
 	db             *sql.DB
 	opts           Options
 	installationID string
+	edges          liveEdges
 }
 
 // Open opens or creates the database at path and applies pending migrations.

@@ -332,17 +332,12 @@ func (s *Store) ImportHistory(ctx context.Context, r HistoryRequest, now time.Ti
 	h := HistoryImport{Feed: sc.Feed, Lines: r.Lines, Cutoff: now.UTC().Truncate(time.Millisecond)}
 	err = s.inTx(ctx, func(tx *sql.Tx) error {
 		if !sc.PairedAt.IsZero() {
-			var first sql.NullString
-			if err := tx.QueryRowContext(ctx, `SELECT MIN(completed_at) FROM observations
-				WHERE feed = ? AND history_id IS NULL AND received_at >= ?`, sc.Feed, formatTime(sc.PairedAt)).Scan(&first); err != nil {
+			first, err := s.liveEdge(ctx, tx, firstLive, sc.Feed, sc.PairedAt)
+			if err != nil {
 				return fmt.Errorf("find the first live observation: %w", err)
 			}
-			if first.Valid {
-				t, err := parseTime(first.String)
-				if err != nil {
-					return err
-				}
-				h.Cutoff = minTime(h.Cutoff, t)
+			if !first.IsZero() {
+				h.Cutoff = minTime(h.Cutoff, first)
 			}
 		}
 		var keep []observe.Observation

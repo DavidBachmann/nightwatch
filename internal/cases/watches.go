@@ -379,6 +379,15 @@ func (s *Store) Watch(ctx context.Context, id int64) (Watch, error) {
 	return watchByID(ctx, s.db, id)
 }
 
+// watchConflictsSQL counts the conflicts of a watch. It names its index,
+// because SQLite prefers the one of the watch's app, which holds every
+// observation of that app. The first migration creates both.
+const watchConflictsSQL = `SELECT COUNT(*) FROM observations o INDEXED BY observations_conflicted
+	WHERE o.conflict = 1 AND o.id > ? AND o.source = ? AND o.service = ? AND o.environment = ?
+		AND (? = '' OR o.credential_ref = ?)
+		AND (o.operation = ? OR EXISTS (SELECT 1 FROM observation_conflicts c
+			WHERE c.feed = o.feed AND c.key = o.key AND c.operation = ?))`
+
 // Watches returns every watch in ID order, each with its open case and its
 // conflicts.
 func (s *Store) Watches(ctx context.Context) ([]Watch, error) {
@@ -401,11 +410,7 @@ func (s *Store) Watches(ctx context.Context) ([]Watch, error) {
 		// A conflict involves the operation when either copy has it, so
 		// both arrival orders count the same. The log keeps no credential
 		// of the other copy, so a credential rule filters on the stored one.
-		if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM observations o
-			WHERE o.conflict = 1 AND o.id > ? AND o.source = ? AND o.service = ? AND o.environment = ?
-				AND (? = '' OR o.credential_ref = ?)
-				AND (o.operation = ? OR EXISTS (SELECT 1 FROM observation_conflicts c
-					WHERE c.feed = o.feed AND c.key = o.key AND c.operation = ?))`,
+		if err := s.db.QueryRowContext(ctx, watchConflictsSQL,
 			w.StartAfter, w.Rule.Source, w.Rule.Service, w.Rule.Environment, w.Rule.CredentialRef, w.Rule.CredentialRef,
 			w.Rule.Operation, w.Rule.Operation,
 		).Scan(&w.Conflicts); err != nil {
