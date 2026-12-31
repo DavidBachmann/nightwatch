@@ -1,8 +1,8 @@
 # Nightwatch
 
-**Nightwatch is your personal security agent. It's open source and self-hosted, and it investigates suspicious activity in your app while you sleep.**
+**Nightwatch is a personal security agent for your apps on Fly.io. It's open source and self-hosted, and it investigates suspicious activity while you sleep.**
 
-A small monitor watches your logs around the clock, for about $5 a month. When something looks suspicious, it pages you and wakes the **Investigator**, an AI agent asleep on a [Fly Sprite](https://sprites.dev). The agent picks its own leads, queries the evidence and tells you what it found.
+A small monitor in your own Fly organization watches your app's logs around the clock, for about $5 a month. When something looks suspicious, it pages you and wakes the **Investigator**, an AI agent asleep on a [Fly Sprite](https://sprites.dev). The agent picks its own leads, queries the evidence and tells you what it found.
 
 - **Your raw logs never leave your Fly organization.** The agent sees how many requests there were, when, and to which routes. Your callers' names are replaced with aliases before it sees anything. Its [Sprite](#why-does-the-agent-live-on-a-sprite) holds no API keys and can't reach the public internet.
 - **Very cheap models are good enough.** We built our own harness around the agent. It gives the agent a few safe queries and rejects any number that the evidence doesn't hold. In it, DeepSeek V4.1 Flash got [18 of 18 test investigations right](docs/simulate.md#a-very-cheap-model), for about a tenth of a cent each.
@@ -107,7 +107,7 @@ No. Nightwatch learns what's usual for your app and opens a case when:
 
 "Usual" comes from the same time of day on up to seven earlier days. It's recomputed for every window, so it follows your app as it grows. A new feed first needs three days of history, which you can import from a log export.
 
-[How it learns, and the limits you can change](docs/deploy.md#compare-a-feed-with-its-own-history)
+[How it learns, and the limits you can change](docs/usual.md)
 
 ## What does the AI decide?
 
@@ -123,7 +123,7 @@ For your own questions, the agent chooses every query, up to ten per run. The ha
 
 | Can the AI... | |
 | --- | --- |
-| revoke a key or end a session? | No. [You approve every action](docs/deploy.md#contain-a-case), and your app needs an integration for it. The demo app has one. |
+| revoke a key or end a session? | No. [You approve every action](docs/contain.md), and your app needs an integration for it. The demo app has one. |
 | make up a number? | The detector reruns every query and rejects a report that doesn't match. It can't check that a sentence uses a real number correctly, so each finding links to its evidence. |
 | send my data somewhere? | Only to the model provider: your question, and case facts such as times, counts and statuses. Through OpenRouter, that means [only providers that don't store it or train on it](docs/connectors.md#openrouter). |
 | see who my callers are? | No. Each caller gets an alias, such as "caller C1". Only you see who that is. |
@@ -131,7 +131,7 @@ For your own questions, the agent chooses every query, up to ten per run. The ha
 | run up a bill? | Every run has a [spending cap](docs/scenarios.md#what-it-costs). An investigation costs about $0.30 with the default model, and less than a cent with a small one. |
 | stop my page by failing? | No. The page doesn't need the AI, and a report from fixed rules takes over. |
 
-Nightwatch also watches itself. If a release stops logging caller IDs, it [warns you that your watch has gone blind](docs/deploy.md#check-that-a-watch-can-still-see-a-match).
+Nightwatch also watches itself. If a release stops logging caller IDs, it [warns you that your watch has gone blind](docs/operate.md#check-that-a-watch-can-still-see-a-match).
 
 [What the AI sees](docs/scenarios.md#what-the-investigator-sees) and the [threat model](docs/threat-model.md)
 
