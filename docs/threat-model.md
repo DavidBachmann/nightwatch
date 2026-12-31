@@ -1,98 +1,210 @@
 # Threat model
 
-Nightwatch reads audit data and calls a model, so it is itself a target. This page lists what an attacker gets from each part of the system, and what stays out of reach. It describes the code in this repository and the deployment that `nightwatch setup` creates. [How Nightwatch works](design.md) explains the design and has the [OWASP risk table](design.md#owasp-risk-mapping). [SECURITY.md](../SECURITY.md) explains how to report a vulnerability.
+Use this page to see what an attacker gets from each part of Nightwatch, what stays safe, and which gaps are known. It describes the code in this repository and the deployment that `nightwatch setup` creates. [How Nightwatch works](design.md) explains the parts. [SECURITY.md](../SECURITY.md) says how to report a vulnerability.
 
 Names below use the default app prefix `nightwatch`. With another prefix, the evidence host is `<prefix>-evidence.internal`.
+
+Three terms appear often:
+
+- A **case grant** is a signed token for the evidence service. It covers one case, a fixed list of tools and one time window.
+- A **wake request** is a request that the Detector signs and sends to a Sprite.
+- **Private values** are region names, job IDs, approvers, record references and advisory text. The evidence service gives them to the Detector and never to the investigator. [The model sees only listed fields](design.md#what-the-model-provider-receives).
 
 ## Trust roots
 
 Three things decide what Nightwatch believes. Protect each of them like a production deploy credential.
 
-- **The detector Machine.** It holds the case grant key and the wake-signing private key, which also signs every approved containment action. It also holds the operator token, the Sprites token and its evidence service token. It decides which reports operators see.
-- **The scheduler signing key.** A signed scheduler receipt attributes requests to an approved job. Whoever holds the key can make an attack look like approved work. The detector drops the page of a critical case that it verifies as approved, signed work, so the key can also stop a page from going out. Job receipts are optional: an installation without a scheduler has no such key, and its pages never wait for one.
+- **The Detector Machine.** It decides which pages go out and which reports you see. It holds the case grant key, the private key that signs wake requests and approved actions, the operator token, the Sprites token and its evidence service token.
+- **The scheduler signing key.** A signed job receipt says that approved work made a request. Whoever holds the key can make an attack look like approved work, and so stop a page. An installation without a scheduler has no such key, and its pages never wait for one.
 - **The Fly.io organization and its Sprites connectors.** An organization admin can change a connector's access policy. The doctor's organization check finds such a change when it runs, but it cannot prevent it.
+
+The evidence service can also [hide some cases](#the-evidence-service).
 
 ## One network path for two Sprites
 
-With containment on, the investigator and the responder share the one Fly private network connection that an organization may have. Its destinations are the evidence service and the demo API's admin port, and Fly applies them to every Sprite that the connection admits. So the network does not separate the investigator from the admin port, or the responder from the evidence service. The boundary between the two Sprites and the two ports is the signed action and the signed case grant:
+With containment on, the investigator and the responder share the one Fly private network connection that an organization may have. It leads to the evidence service and the demo API's admin port, for both Sprites. So the network does not separate them. Signatures do:
 
-- The admin port acts only on an action that the detector signed with its wake key, for its own application, within the action's 2-minute life, and once per approval ID. Each of its action routes takes only its own kind and target: a revoke takes a configured key, and an action that ends a session takes a session that the app knows. It answers every other request with 400, 401, 403, 404 or 409 and changes nothing.
-- The evidence service answers a tool call only with a valid case grant, which only the investigator gets, for one case.
+- **The admin port acts only on an action that the Detector signed.** The action must name this app, and it lives 2 minutes. Each approval works once. Each action route takes only its own kind and a target that the app knows. The port refuses every other request and changes nothing.
+- **The evidence service answers a query only with a valid case grant.** Only the investigator gets one, for one case.
 
-`nightwatch doctor` checks both from inside the Sprites: the admin port refuses the investigator's unsigned action, and the evidence service refuses the responder. The notifier is not on the connection and reaches neither port.
+`nightwatch doctor` checks both from inside the Sprites. The notifier is not on the connection and reaches neither port.
 
 ## If an attacker controls a part
 
-| Part | They can | They cannot |
-| --- | --- | --- |
-| The investigator Sprite | Call the model through the connector gateway until the provider's credit or key limit stops them. The per-job cost cap runs inside the Sprite, so it no longer applies. Use a live case grant from a wake request (see the grant row). Reach `nightwatch-evidence.internal:8080`. Reach the connector gateway at `sprite.internal`. With containment, open a connection to the demo API's admin port, `nightwatch-demo.internal:8081`, and send it requests. Write a report that recommends a review of suspension, which makes the detector offer the revoke of the case's own credential to a person. Write a sign-in report that names a session for review, which makes the detector offer a person the choice to end that session once the report passed the detector's check. | Read a connector key. Use the Resend or Slack connector. Reach a public Internet host, because its egress policy allows only `sprite.internal` and the evidence host. Reach any other host on the private network, including the detector. Read the operator projection: region names, job IDs, approvers, record references and advisory text. In a watch case it does see plain region codes and approved operations, but no caller, tenant or record. Sign a wake request, because the Sprite holds only the public key. At the admin port: revoke a key, end a session, or learn a target's state, because every route needs an action that the detector signed, and the Sprite never sees one; replay an action; or choose a target outside the case, because the detector builds the action from the case, its checked report and its config, and a person approves it. |
-| The responder Sprite, with containment | Reach the demo API's admin port and the evidence service. Keep a signed action that the detector sent and post it again within its 2-minute life, to the route of its kind or the state route. Report a false result to the detector: accepted for an action that never happened, or a refusal for one that did. | Sign an action, or change its kind, target, application or case: the admin port checks the detector's signature. Turn a revoke into an action that ends a session, or the other way round: each admin route takes only its own kind, and the detector refuses a result in the words of the other kind. Use an approval twice: the admin port refuses a used approval ID. Act on an application that the action does not name. Query the evidence service without a case grant. Reach a public host or a connector: it has none, and its egress policy allows only the admin host. Make the case show a verified effect: the detector counts the effect from the paired feed, never from the responder's answer. |
-| The demo API's admin port, reached from any host on the private network | Send it requests. | Get it to act without an action that the detector signed: an unsigned or wrongly signed action gets 401, an action for another application 403, an action of the other kind on a route 400, an unknown target 404, an expired action 401 and a used approval 409. Restore a key or a session: the port has no such route. |
-| The notifier Sprite | Send email through the Resend connector, to any recipient and from any sender that the Resend key allows. Post to Slack wherever the bot is a member, when Slack is connected. | Read a connector key. Reach a public Internet host, because its egress policy allows only `sprite.internal`. Reach the private network or the evidence service. Call a model. Sign a wake request. |
-| The detector's Sprites token | Send HTTP requests to port 8080 on the Nightwatch Sprites, which wakes them. With the optional `start` action, start them too. | Run commands, read files, change configuration or reach other Sprites. Get a request accepted: each Sprite rejects a request without a valid detector signature for its own audience. Make the responder act: it forwards only an action that the detector signed. |
-| A case grant, copied from a wake request | Make tool calls from a host that reaches the evidence service. The calls stay within its case, its tools and its time window. The evidence service allows 20 calls per grant by default. The grant expires at the job deadline plus 60 seconds. The service refuses any grant with more than one hour left. | Query another case. Read the operator routes. Change its own case, tools, window or lifetime, because an HMAC signature covers them. |
-| A collector token, such as the demo API's | Send events to the detector for its own source, or response receipts to the evidence service. Fake events can open a case or add noise to a window. | Sign a scheduler receipt. Read evidence or cases. |
-| The scheduler signing key | Attribute requests to an approved job, which hides an attack. Suppress the page of a critical case: when signed receipts cover every request of the case, and the model attributes the activity to them, the detector sends no page. **This is a trust root.** | Change events, response receipts or the detector's rules. Suppress a page for a request that has no response receipt, because the detector checks every case request by its ref. Delay a page past the triage deadline. |
-| The detector Machine | Everything that the detector does: mint grants, sign wake requests, read the operator projection, page through the notifier and decide which report operators see. With containment, sign a revoke of any credential, or the end of any session, that the demo API knows, with no person's approval. **This is the main trust root.** | Read connector keys. They exist only in the Sprites gateway. Choose page recipients, which the notifier config fixes. |
-| The operator token | Read every case, including the operator projection. Acknowledge and resolve cases, and send test pages. A resolution sends the case file to the configured recipients. With containment, approve or cancel the revoke, or the end of a session, that a case proposes. | Change rules, evidence, recipients or reports. Approve an action on a target that the case does not propose: a credential that the containment config does not list, or a session of a feed whose sessions no application lists. Undo a revoke or an ended session through Nightwatch. |
-| A model provider, or a model that writes hostile text | See the strict projection of each case it serves. Return a wrong report. A report that recommends a review of suspension makes the case offer the revoke of its own credential. A sign-in report that names a session for review, and passes the detector's check, makes the case offer to end that session. | Get a report shown that cites unknown evidence, contradicts the scheduler counts or claims proof. Links and hidden characters fail too. The investigator and the detector both check every report. Put text in a page email, because pages use fixed texts. Close a case. Name a credential, a session of another feed, or an application, or make anything happen without a person: the detector builds the action from the case and its config, and a person approves it. |
-| The public replay Sprite | Change what the public site shows, or replace its server. Read what visitors send. Answer `nightwatch demo verify-site` with the right files and show other files to other visitors. Use the Sprite's CPU and bandwidth until its spend limit stops it. See [the section below](#if-the-public-replay-sprite-is-compromised). | Read a secret: it holds none. Change its egress policy, its spend limit or the expected hashes. Stop the owner from making its URL private or destroying it. While `nightwatch demo check-sprite` passes, reach the installation, a connector, another Sprite or the internet: no connector, grant or private network connection admits it, and its egress policy denies everything. See the [public replay guide](public-replay.md#isolate-the-sprite). |
-| The question of a watch | Set the topic of a watch investigation. The operator writes it, and it goes to the model provider as it is, with any name or secret that it holds. | Change the system prompt, the tools, the limits or the report rules. It stays in its own field of the first message. A model that follows an order in it still has only two read-only tools, and its report must pass the same checks. |
-| A field in an event or receipt | Nothing beyond its own value. | Reach the model as free text. A field reaches the model only as a count or as a short identifier. An identifier has at most 128 letters, digits and `.:/-_` characters. In a watch case, the names of approved operations and plain region codes reach the model too. A hostile route name could therefore hold an order for the model. The prompt calls such names data, and the detector checks the report. |
+### The investigator Sprite
+
+What the attacker gets:
+
+- Model calls, until the provider's credit or key limit stops them. The cost cap of a job runs inside the Sprite, so it no longer applies.
+- The [case grant](#a-stolen-case-grant) of each wake request.
+- A route to `nightwatch-evidence.internal:8080` and the connector gateway. With containment, also to the admin port, `nightwatch-demo.internal:8081`.
+- False reports. One that passes the Detector's check can make the case offer to revoke its key, end a session or reset an account. A person must approve.
+
+What stays safe:
+
+- Connector keys, and every connector that sends messages.
+- Public hosts, and all other private hosts, including the Detector.
+- Private values. In a watch case, the Sprite does see plain region codes and approved operations, but no caller, tenant or record.
+- Actions and wake requests. The Sprite holds only the public key and never sees a signed action. So it cannot sign or replay one, or read a target's state.
+- The target of an action. The Detector builds it from the case, the checked report and its config.
+- Held pages. An "observe" from a quick triage counts only when the Detector finds signed receipts for every request.
+
+### The responder Sprite
+
+What the attacker gets, with containment on:
+
+- A route to the admin port and the evidence service.
+- Each signed action that the Detector sends. They can hold it back, or post it again within its 2 minutes.
+- False results: "accepted" for an action that never happened, or a refusal for one that did.
+
+What stays safe:
+
+- The kind, target, app and case of an action, because the signature covers them. A used approval does not work again.
+- Evidence, public hosts and connector keys. The Sprite has no case grant and no provider connector.
+- The verified effect. The Detector counts it from the paired feed, never from the responder's answer.
+
+### The demo API's admin port
+
+- **Gets:** any host that reaches the port can send it requests.
+- **Stays safe:** every key, session and account, without an action that the Detector signed. No route restores one.
+
+### The notifier Sprite
+
+- **Gets:** email to any recipient, from any sender that the Resend key allows. Slack posts wherever the bot is a member. Requests through the connector of each other channel that you added.
+- **Stays safe:** connector keys, public hosts, the private network, the evidence and the model. It cannot sign a wake request.
+
+### The evidence service
+
+What the attacker gets:
+
+- All stored evidence with its private values, and the request copies of watch cases with real callers, tenants and records. They can change or delete it, and the audit log too.
+- The case grant key and the tokens of the service's callers. Only the evidence service accepts these.
+- **A way to hide some cases.** The Detector believes the service's count of signed receipts. A false count drops the held page of a surge, even when no scheduler is connected. It can also help a quick triage end without a page.
+- False answers. They can make a wrong report on a surge, an access or a sign-in case pass the check. The case can then offer an action on the wrong target. A person must approve.
+- A Machine without an egress policy. They can send evidence out and try other private ports.
+
+What stays safe:
+
+- Pages that never wait for receipts: a match of a watch, failed sign-ins, a new operation and a single unexpected read. A held page also still goes out at its deadline, unless a false count drops it.
+- The numbers of a watch report. The Detector calculates them again from its own copy of the requests.
+- The Detector's own records, connector keys and page recipients.
+- Signatures. The service holds only the scheduler's public key, and it cannot sign a wake request or an action.
+
+### The Detector Machine
+
+- **Gets:** everything that the Detector does. That includes grants, wake requests, private values, pages and the choice of the report that you see. With a paired feed, it also holds a token that reads the logs of the whole organization. With containment, it can sign an action on any key, session or account that the demo API knows, without a person. **This is the main trust root.**
+- **Stays safe:** connector keys, which exist only in the Sprites gateway. The notifier's config fixes the page recipients.
+
+### The Detector's Sprites token
+
+- **Gets:** HTTP requests to port 8080 of the Nightwatch Sprites, which wake them. With the optional `start` action, it can start them too.
+- **Stays safe:** commands, files and configuration of the Sprites, and all other Sprites. Each Sprite rejects a request that the Detector did not sign for that Sprite's role.
+
+### A stolen case grant
+
+- **Gets:** queries from any host that reaches the evidence service, within the grant's case, tools and time window. A grant allows 20 calls by default and expires 60 seconds after the job's deadline. The service refuses one with more than an hour left.
+- **Stays safe:** other cases, private values and the grant's own limits, because a signature covers them.
+
+### A collector token
+
+An app such as the demo API posts its records with these tokens.
+
+- **Gets:** false events for that source, or false response receipts and session records. They can open a case, add noise or mislead a report.
+- **Stays safe:** signed job receipts, evidence and cases.
+
+### The scheduler signing key
+
+- **Gets:** job receipts for any request, which hides an attack. When receipts cover every request of a case, the Detector's fixed rule drops the held page. The model has no part in that. A quick triage ends without a page only when the model also answers "observe". **This is a trust root.**
+- **Stays safe:** events, response receipts and rules. A request without a response receipt still pages, because the Detector checks every request by its ID. No page waits past its deadline.
+
+### The operator token
+
+What the attacker gets:
+
+- Every case with its private values. They can acknowledge and resolve cases and send test pages. A resolution sends the case file to the configured recipients.
+- **Control of the watches.** They can add, pause or remove a watch, change its question and import history for a feed. A paused or removed watch pages nobody.
+- With containment, approval or cancellation of the action that a case offers.
+
+What stays safe:
+
+- The built-in rules, the evidence, the reports and the list of recipients.
+- Targets that no case offers. The containment config must list the key, or the app of the session or account.
+- A finished action. Nightwatch cannot undo it.
+
+### The model or its provider
+
+- **Gets:** the listed fields of each case it works on, and your question. It can return a wrong report, or hostile text. As above, a report that passes the check can make the case offer an action.
+- **Stays safe:** you do not see a report that cites unknown evidence, contradicts the scheduler counts, claims proof, or holds links or hidden characters. The investigator and the Detector both check. Pages use fixed texts. A report cannot close a case, name another key or app, or make anything happen without a person.
+
+### The question of a watch
+
+- **Gets:** the topic of the investigation. The question goes to the model provider as it is, with any name or secret that it holds.
+- **Stays safe:** the system prompt, the tools, the limits and the report rules. A model that follows an order in the question still has only two read-only tools, and its report must pass the same checks.
+
+### A field in an event or receipt
+
+- **Gets:** a short identifier in front of the model, at most 128 letters, digits and `.:/-_` characters. In a watch case, that includes approved operations and plain region codes. A hostile route name could therefore hold an order for the model. The prompt calls such names data, and the Detector checks the report.
+- **Stays safe:** everything else. No field reaches the model as free text.
 
 ## If the public replay Sprite is compromised
 
-The public replay Sprite serves anyone on the internet, so it is the part that an attacker reaches most easily. Someone who runs code on it can still do harm in two ways:
+The public replay Sprite serves anyone on the internet, so it is the easiest part to attack. It holds no secret, and its isolation keeps the attacker away from the installation. [The public replay guide](public-replay.md#if-someone-takes-over-the-sprite) lists what they can and cannot do. Two harms remain:
 
-- **Defacement.** They can serve other pages, scripts or downloads from its URL, under the Nightwatch name. The pages can mislead visitors, ask for credentials, or attack their browsers. The site's own security headers no longer hold, because the attacker's server sends its own.
-- **Cloaking against the checker.** They can answer `nightwatch demo verify-site` with the right files and show other files to everyone else. They can pick the checker out by its address, its user agent, its times or its pattern of requests. The check fetches every path also as a browser, but a careful attacker still beats it.
+- **Defacement.** They can serve other pages, scripts or downloads under the Nightwatch name. Those can mislead visitors, ask for credentials or attack their browsers. The site's security headers no longer hold.
+- **A fooled checker.** They can give `nightwatch demo verify-site` the right files and everyone else other files. They can recognize it by its address, user agent, times or pattern of requests. The check also fetches every path as a browser, but a careful attacker still beats it.
 
-While the isolation in the [public replay guide](public-replay.md#isolate-the-sprite) holds, they cannot reach the installation or read a secret. The spend limit caps what they can cost.
+These signs show an attack:
 
-The owner notices an attack in these ways:
-
-- verify-site on a schedule, from a machine outside the owner's network, exits with an error. A different body or a new header proves a change.
+- verify-site, on a schedule from a machine outside your network, exits with an error. A different body or a new header proves a change.
 - The site looks different in a browser on another network, such as a phone on mobile data.
-- `nightwatch demo check-sprite` shows a new service, an environment variable or a public URL for another service. Only the owner's account should change these.
+- `nightwatch demo check-sprite` shows a new service, an environment variable or a public URL for another service. Only your account should change these.
 - The spend estimate in check-sprite, or in `fly sprites spend-limit public-replay`, grows faster than the visits explain.
 - The server's log stops, or shows starts that no wake explains.
 
-None of these proves that the Sprite is clean. An attacker who cloaks well and stays quiet can go unnoticed.
+None of these proves that the Sprite is clean. An attacker who hides well can go unnoticed.
 
-The owner stops an attack from their own computer, with their own Fly account:
+To stop an attack, work from your own computer with your own Fly account:
 
 1. Make the URL private with `fly sprites config update -o <org> <sprite> --url-auth sprite`. A request to the URL then needs a Sprites token.
-2. Destroy the Sprite with `fly sprites destroy -o <org> <sprite>`. Do not clean it and reuse it.
-3. Find out how the attacker got in before you publish again. Then publish on a new Sprite with a new release, and run every check of the guide again.
-
-The spend limit stops the Sprite on its own when the cost reaches it. Whether a program inside the Sprite can make the URL public again after the owner makes it private was not checked. Destroying the Sprite ends that question.
+2. Destroy the Sprite with `fly sprites destroy -o <org> <sprite>`. Do not clean it and reuse it. We did not check whether a program inside it can make the URL public again.
+3. Find out how the attacker got in. Then publish a new release on a new Sprite, and run every check of the guide again.
 
 ## Built-in limits
 
-- The detector holds the page of a read surge until the triage deadline, 2 minutes by default, so that a late signed receipt can still explain the requests. The detector's fixed rule decides the page; the investigator's answer never does. Only the detector's own check that every request of the case has a response receipt and a signed job receipt, before the rule's final check five seconds before the deadline, drops the page. That check compares request refs, never totals. A model outage, a refusal, a budget stop, a failed wake, an answer that fails the check or a misleading report changes neither whether nor when the page goes out. The detector cuts the investigator's call before the final check. When the evidence service answers that no job source is connected, the page goes out at once instead. That answer can only make a page go out sooner, never drop one, so an evidence service that lies about it cannot hide a case. A check without an answer keeps the hold.
-- The investigator only reads and recommends. Its evidence tools only read, and its one other tool submits the report or the triage. It has no delivery connector.
-- Containment is off by default. With it on, there are two actions, on an application that the config lists: the revoke of the one integration credential that an open case names, and the end of the one session that a sign-in failure case's checked report names. A person approves each through the session, the origin check and the form token, or through the API with the operator token, and the approval names the target. It expires after 5 minutes, and the detector checks the case, the target and the approval again before it signs the action. The responder never repeats a write before it read the target's state. The detector shows a failed or unknown result as such, and it checks the effect only on the paired feed.
-- Each Expert job makes at most 5 model calls and 12 tool calls, or 6 and 10 for a watch. Its deadline is at most 300 seconds. It reserves the highest possible cost of each call against a cap of $1 per job by default.
-- Every claim in a report cites an evidence ID that the evidence service issued. The investigator and the detector both reject reports that cite unknown IDs, contradict the scheduler counts or claim proof. The detector runs its check on evidence that it fetches itself.
-- Code sets the confidence level of each checked report. The model never sets or sees it.
-- OpenRouter requests forbid fallback routes, and providers that keep your data and may train on it. This is not zero retention.
-- The evidence service writes an audit row for every tool call on a case. Refused requests get one summary row per minute. Database triggers reject updates and deletes on the audit and evidence tables and on the request copies.
-- `nightwatch doctor` checks each Sprite's connectors from the inside. It also checks that the detector's token can wake a Sprite but not run commands on it.
+[How Nightwatch works](design.md) explains the limits on the AI, the page decision, the report check and approved actions. These points are only here:
+
+- The Detector ends the investigator's call before the last receipt check of a held page. A slow model cannot delay the page.
+- When the evidence service says that no scheduler is connected, a held page goes out at once. A false answer of this kind can only make a page go out sooner.
+- An approval in the browser needs a session, a request from the Detector's own origin and a form token. The API needs the operator token.
+- The evidence service writes an audit row for every tool call on a case, and summary rows once a minute for refused requests. Database triggers reject updates and deletes on the audit and evidence tables and on the request copies.
 
 ## Residual risks and gaps
 
+Decisions:
+
 - A model can still draw a weak conclusion from valid evidence. A person closes every case that pages.
-- Whoever controls the scheduler key or the detector Machine controls attribution. A stolen scheduler signing key can now suppress a page, not only change a verdict: receipts signed for the attacker's requests make the case look like approved work, and the detector then sends no page. The case still opens and records why no page went out. One forged drop costs one case: the detector resolves that case, and the next firing on the credential opens a new case that goes through triage again.
-- Each Sprite's egress policy denies every public domain and allows the connector gateway. A connector service that accepts uploads can still carry out data that a Sprite holds. For the investigator, that is the strict projection of the cases it serves.
-- A Resend key may be able to send from every domain in its Resend account. Give Nightwatch a separate Resend team with no domain of value, as [the connectors guide](connectors.md#resend) explains.
-- Evidence requests use plain HTTP on the Fly private network, which runs over WireGuard. Every request still carries a signed case grant.
-- No cost cap spans several jobs. A credit limit on the provider key is the hard spending cap.
-- One operator token covers every operator action, the approval of a containment action too. Roles and single sign-on are on the roadmap.
-- With containment, the investigator and the responder share one network path, as [the section above](#one-network-path-for-two-sprites) explains. A flaw in the admin port's signature check, or in the evidence service's grant check, would be reachable from the other Sprite.
-- The demo API keeps its revoked keys, its ended sessions and its used approval IDs in memory. After a restart, every key works again, and an action whose 2 minutes have not passed could revoke its key once more. That is the action that a person approved. A restart also ends every session, so a later action to end one finds no session.
-- A revoke does not undo the reads that already happened, and the reversal ("Issue a new key") is a step for a person in the application's own tools. Ending a session does not undo what the session already exported, and the account can sign in again.
-- The request copy of a watch case holds real callers, tenants and record references. It stays on the evidence service volume and never leaves in a strict answer.
-- The evidence tables only grow. Retention means exporting the database file and starting a new one, and that rotation is not built.
+- A stolen scheduler key can stop a page, not only change a verdict. The case still opens and records why no page went out. One forged drop costs one case: the Detector resolves it, and the next signal on the key opens a new case with its own check.
+- The Detector does not check the scheduler's signatures itself. So a taken-over evidence service can stop a held page too.
 - The demo uses synthetic records, identity history and a fictional advisory. A real deployment needs a trusted source for each.
-- A public replay shows the counts, the order of events and the times of one incident. Its replay-local names, such as "Session 1" and "Account 1", are pseudonyms, not anonymity: someone who knows the app's accounts can match a name by an export size, a number of earlier sessions or a time. Publish a replay only from a dedicated installation with synthetic data. Before release, review the approved incident's counts, timestamps, identifiers, routes and the traffic that the replay keeps, as the [public replay guide](public-replay.md#what-a-replay-reveals) lists.
+
+Access, data and cost:
+
+- A connector service that accepts uploads can carry out data that a Sprite holds, because the egress policy allows the connector gateway. For the investigator, that is the model's view of its cases.
+- A Resend key may be able to send from every domain in its Resend account. Give Nightwatch a separate Resend team with no domain of value, as [the connectors guide](connectors.md#resend) explains.
+- Evidence requests use plain HTTP on the Fly private network, which runs over WireGuard. Every query still carries a signed case grant.
+- One operator token covers every operator action, the approval of a containment action too. There are no roles and no single sign-on.
+- The request copy of a watch case holds real callers, tenants and record references. It stays on the volumes of the Detector and the evidence service.
+- The evidence tables only grow. Retention means exporting the database file and starting a new one, and that rotation is not built.
+- No cost cap spans several jobs. A credit limit on the provider key is the hard spending cap.
+
+Containment:
+
+- The investigator and the responder share [one network path](#one-network-path-for-two-sprites). A flaw in the admin port's signature check, or in the evidence service's grant check, would be reachable from the other Sprite.
+- The demo API keeps its changes and used approval IDs in memory. After a restart, every revoked key and every old password works again, and every session ends. An action whose 2 minutes have not passed could then run once more. That is the action that a person approved.
+- No action undoes what somebody already read or exported. You issue a new key in the app's own tools. After one session ends, the account can sign in again.
+
+Public replay:
+
+- A public replay shows the counts, the order of events and the times of one incident. Names such as "Session 1" are pseudonyms, not anonymity. Someone who knows the app's accounts can match one by an export size, a number of earlier sessions or a time.
+- Publish a replay only from a dedicated installation with synthetic data. Before release, [review what it reveals](public-replay.md#what-a-replay-reveals): counts, timestamps, identifiers, routes and the traffic that it keeps.
 - The route scan in `nightwatch demo render` is an extra safeguard after the structured checks. It finds only the plain form `METHOD /path`, so it cannot prove that a site names no private route.

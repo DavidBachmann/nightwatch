@@ -260,7 +260,7 @@ Then run `nightwatch setup` again. It adds the [sign-in settings](usual.md#faile
 
 The demo keeps its sessions, revoked keys and reset accounts in memory. A restart of `nightwatch-demo` ends every session, and every key and old password works again.
 
-The demo API has a private Flycast address and must have no public one. To check, run `fly ips list -a nightwatch-demo`. It must list one `private_v6` address and nothing else.
+The demo API has a private Flycast address, which Fly routes inside your organization only. It must have no public address. To check, run `fly ips list -a nightwatch-demo`. It must list one `private_v6` address and nothing else.
 
 ## Cost
 

@@ -1,6 +1,8 @@
 # Connectors
 
-Nightwatch keeps every third-party credential out of its Sprites. Each key lives in a Sprites connector, and the connector gateway adds it to outbound requests. This page lists each connector, which Sprite may use it, and how to set it up and check it. For the full installation, see [deploy.md](deploy.md).
+Use this page to connect Nightwatch to a model, to your mail or chat service, and to its own evidence service. It says which Sprite may use each connector, how to set it up and how to check it. For the full installation, see [deploy.md](deploy.md).
+
+A **connector** is a connection that Fly keeps outside the Sprite that uses it. For a provider, it holds the API key. The Sprite sends its request to the connector gateway, and the gateway adds the key. So no Sprite ever holds a provider key.
 
 ## Summary
 
@@ -10,8 +12,8 @@ Nightwatch keeps every third-party credential out of its Sprites. Each key lives
 | --- | --- | --- | --- |
 | OpenRouter | investigator | Guard and Expert model calls | Yes, or Anthropic |
 | Anthropic | investigator | The same role as OpenRouter, behind the same model interface | No |
-| Fly private network | investigator, and the responder with containment | A route to the evidence service, one host and one port; with containment also the demo API's admin port | Yes |
-| Resend | notifier | Pages, updates and the case-closed email | Yes, unless Slack or a channel of yours takes pages |
+| Fly private network | investigator, and the responder with containment | A route to the evidence service. With containment, also to the demo API's admin port. | Yes |
+| Resend | notifier | Pages, updates and case files by email | Yes, unless Slack or a channel of yours takes pages |
 | Slack (Bot) | notifier | Pages and updates in one channel | No |
 | Telegram bot, through `nightwatch channel add telegram` | notifier | Pages and updates in [Telegram](#telegram) | No |
 | Any connector that takes a JSON POST | notifier | Pages and updates through [your own channel](#your-own-channel) | No |
@@ -28,7 +30,7 @@ The Sprites dashboard sets a connector's access by label or by name prefix. Use 
 
 A label policy admits exactly the Sprites that carry the label. When `nightwatch setup` finds a name prefix on one of Nightwatch's connectors, it offers to switch the policy to the label through the Sprites API. It changes the policy only after you say yes. It offers no switch when more than one Sprite matches the prefix, because the switch would cut off the other Sprite.
 
-The Fly private network connection is the exception: setup creates it through the API with the label `nightwatch-investigator` alone, or `nightwatch-network` alone with containment, and the doctor fails any name prefix on it.
+The Fly private network connection is the exception. Setup creates it with the label `nightwatch-investigator` alone, or `nightwatch-network` alone with containment. The doctor fails any name prefix on it.
 
 ## How Nightwatch finds a connector
 
@@ -56,35 +58,23 @@ The lookup names are settings, because an organization can connect a service in 
 
 The investigator gets the same rules plus `{"domain": "<prefix>-evidence.internal", "action": "allow"}` before the deny. The responder holds no connector, so it gets only `{"domain": "<prefix>-demo.internal", "action": "allow"}` and the deny.
 
-Fly enforces the policy on the host, outside the Sprite. With any rule in place, a Sprite reaches only the domains that a rule allows. Nightwatch allows the connector gateway, and every connector in the table above sits behind it. No rule names a provider such as `openrouter.ai` or `api.resend.com`. Such a rule would let a taken-over Sprite call that provider with a key of its own.
+Fly enforces the policy outside the Sprite. The Sprite reaches only the domains that a rule allows, and every provider sits behind the gateway. Do not add a rule for a provider such as `openrouter.ai` or `api.resend.com`. A taken-over Sprite could then call that provider with a key of its own.
 
-The Fly private network connection is outside the egress policy: Fly governs it only by the connection's access policy and destinations. The evidence rule is a precaution in case the policy's DNS proxy answers for `.internal` names after all. A domain rule covers only DNS, HTTP and HTTPS, so it cannot open port 8080 by itself.
+The Fly private network connection is outside the egress policy. Only the connection's own access policy and destinations limit it.
 
-The first rules restart the Sprite. After each write, setup wakes the Sprite with a command and waits up to 90 seconds until the Sprites API shows it running. On hosts that cannot suspend a Sprite with a policy, the Sprite stops instead when it sleeps, and its services start again at the next wake.
-
-Setup writes the policy only where a Sprite has no rules, or where it holds rules that setup sent before or that the API showed after such a write. `deploy/generated/setup-state.json` records those rule sets, and an `exists` plan records the current rules too. A new policy replaces the old one whole, so any other policy stops setup. The stop message shows the rules and the command that removes them, `fly sprites network-policy reset -o <org> <sprite>`. That command restarts the Sprite from its files, ends its sessions, and asks before it acts. After each write, setup reads the policy back and stops if the API holds other rules. The next run then plans a change and reports the same difference again.
-
-Inside a Sprite, a domain that the policy does not allow does not resolve. An allowed domain that a method or path rule denies gets HTTP 403 with the header `x-sprite-egress-error: policy_denied`.
-
-The doctor checks the policy in three ways:
-
-| Check | Role | Passes when | Fails when |
-| --- | --- | --- | --- |
-| `egress policy of <sprite>` | org | The Sprites API shows exactly the role's rules above | The Sprite has no rules, other rules, or the API gives no policy |
-| `no public egress` | investigator, notifier, responder | A DNS answer says that `example.com` has no address, and `GET https://1.1.1.1/` fails or gets the egress proxy's refusal | `example.com` resolves, or `https://1.1.1.1/` answers without the proxy's header |
-| `gateway through egress policy` | investigator, notifier | Each of the role's own connectors answers through the gateway | The request does not get out, or the egress proxy refuses it |
-
-The name alone proves little, because a resolver that refuses every query would pass on a Sprite with no policy. So the check also sends one HTTPS request to a public address. Fly sends only DNS, HTTP and HTTPS through the policy proxy, and the proxy matches domains, so a request to an address ends in an error or in the proxy's refusal. A lookup or request that times out, or a temporary DNS error, proves neither a refusal nor a route, so `no public egress` warns. The org check, which reads the stored policy, settles it. A gateway answer of HTTP 500 or more also warns, because the gateway or the provider failed after the request got out.
+**Setup never replaces rules that it did not write.** It stops, shows the rules and prints the command that removes them. That command, `fly sprites network-policy reset -o <org> <sprite>`, restarts the Sprite from its files and ends its sessions. It asks before it acts. Run it only when nothing else needs the rules, then run setup again. The [reference](reference.md#egress-policies-of-the-sprites) says what the doctor checks and how a refused request looks.
 
 ## OpenRouter
 
 1. In the Fly.io dashboard, open your organization, then Sprites, then Connectors, and add OpenRouter. Use your own key or managed credits.
 2. Set the access to the investigator Sprite.
-3. In the investigator config, keep `model.connector` as `openrouter` and `model.path_prefix` as `/v1`. The first-class connector maps to `https://openrouter.ai/api`, so the model list answers at `<gateway>/v1/models`.
+3. In the investigator config, keep `model.connector` as `openrouter` and `model.path_prefix` as `/v1`. The OpenRouter connector leads to `https://openrouter.ai/api`, so the model list answers at `<gateway>/v1/models`.
 
 If you connect OpenRouter as a Custom API connector with the base URL `https://openrouter.ai/api/v1`, set `model.path_prefix` to `""` and `model.connector` to the connector's name.
 
-Nightwatch sends every request with `provider: {"allow_fallbacks": false, "data_collection": "deny", "require_parameters": true}`. OpenRouter then skips providers that keep your data and may train on it, and it never uses a fallback that you did not approve. This is not zero retention: a provider may still keep prompts for a time. To allow only providers with zero data retention, turn that on in your [OpenRouter privacy settings](https://openrouter.ai/settings/privacy). First check that your model has such a provider. A credit limit on the key is a hard spending cap.
+Nightwatch sends every request with `provider: {"allow_fallbacks": false, "data_collection": "deny", "require_parameters": true}`. OpenRouter then skips providers that keep your data and may train on it, and it never falls back to another provider. This is not zero retention: a provider may still keep prompts for a time. To allow only providers with zero data retention, turn that on in your [OpenRouter privacy settings](https://openrouter.ai/settings/privacy). First check that your model has such a provider.
+
+Set a credit limit on the key. It is the only hard spending cap.
 
 `nightwatch setup` reads the model prices from OpenRouter's public model list. It refuses a model that the list does not have, or that cannot call tools.
 
@@ -94,28 +84,15 @@ Add the Anthropic connector with a key from the Anthropic Console, set its acces
 
 ## Fly private network
 
-This connector gives the investigator a route to one host and one port: `<prefix>-evidence.internal`, port 8080. It carries no credential. `nightwatch setup` creates it, and it stops instead of changing anything when the situation is unclear:
+This connector gives the investigator a route to one host and one port: `<prefix>-evidence.internal`, port 8080. It carries no credential. You do not add it yourself: `nightwatch setup` creates it, and always sets the host and the port. Without them, the connection would open the whole private network.
 
-- An organization has one such connection, and a new one replaces the old token, policy and destinations. So setup refuses when any connection with a Fly provider exists that it did not create itself. It mints its Fly token before its last look at the list, so nothing slow sits between that check and the create.
-- It records the ID and the destination host of the connection it creates in `deploy/generated/fly-connection.id`. On a later run, it accepts only that connection, with exactly the investigator label and the same host.
-- It always sets the destination host and port. Without them, the connection would open the whole private network.
+An organization can have only one such connection, and a new one replaces the old one. So setup stops when it finds one that it did not create. [The deploy guide](deploy.md#the-fly-private-network-connection) says when it stops and how it recognizes its own. The Fly token that creates the connection can expire later. The connection stays up.
 
-The Fly token that creates the connection can expire later; the connection stays up.
-
-With containment, the investigator and the responder share this one connection, because Fly allows no second one. Its policy then names the label `nightwatch-network` alone, and its destinations are the evidence host on port 8080 and `<prefix>-demo.internal` on port 8081. The file holds the admin host on its third line. [The deploy guide](deploy.md#the-fly-private-network-connection) gives the order in which setup changes an existing connection. The network path no longer separates the two Sprites from the two ports; the signatures do. The admin port acts only on an action that the detector signed, and the evidence service answers only a signed case grant.
+With containment, the responder shares this connection. It then also leads to `<prefix>-demo.internal`, port 8081. The network no longer separates the two Sprites from the two ports, but [signatures do](threat-model.md#one-network-path-for-two-sprites).
 
 ## Responder
 
-The responder runs only with containment. It holds no model key, no write credential and no connector but the Fly private network. Its config holds the detector's public wake key and the admin URL of each application, such as `http://nightwatch-demo.internal:8081`.
-
-The detector wakes it through its Sprite URL with the Sprites token, and signs the request for the audience `responder`. The request carries the approved action, which the detector signed with the same key under its own version line, so a wake signature never passes as an action. The responder checks both signatures, finds the application's admin URL in its own config, and forwards the action unchanged. It runs one action per wake:
-
-1. It records the approval ID in a journal on the Sprite's disk before the first request.
-2. It posts the action to the admin route of its kind: `/v1/actions/revoke` for `revoke_credential`, `/v1/actions/invalidate`, the route that ends a session, for `invalidate_session`, and `/v1/actions/reset`, the route that ends every session of an account and requires a password reset, for `reset_account`. It refuses any other kind, and it never sends an action to the route of another kind.
-3. When the answer is a timeout, a broken connection or HTTP 500 and above, it posts the same action to the state route, which never uses the approval. When the state shows the approval applied, the result is accepted. Only when it shows the approval unused does the responder send the action once more. When the state read fails, the result is unknown, and nothing more goes out. An answer in the words of another kind, such as `revoked` for a session or `invalidated` for an account, never counts as applied.
-4. It records the result and answers the detector with the application's status.
-
-A wake for an approval that the journal holds as done gets the stored result. A wake for one that a lost run started reads the state first. The admin port refuses a second use of an approval ID, so even a repeated request cannot act twice.
+The responder runs only with [containment](contain.md). It holds no model key, no write credential and no connector but the Fly private network, so you have nothing to connect. Setup writes its config. That holds the Detector's public key and the admin URL of each app, such as `http://nightwatch-demo.internal:8081`.
 
 ## Resend
 
@@ -161,7 +138,7 @@ The link holds a random code, so a stranger who finds the bot cannot connect a c
 
 ## Your own channel
 
-A channel sends Nightwatch's messages to any service that takes a JSON POST, such as a push service, a chat or a webhook. You describe the request in the notifier config, and a Sprites connector adds the credential. Telegram is the only service that we have tested with it, so send a test page before you rely on another one.
+A channel is a message template plus a Sprites connector. The template in the notifier config describes a JSON POST, and the connector adds the credential. So a channel works with any service that takes a JSON POST, such as a push service, a chat or a webhook. Telegram is the only service that we have tested as a channel, so send a test page before you rely on another one.
 
 This example follows the documented [ntfy](https://docs.ntfy.sh/publish/#publish-as-json) API:
 
@@ -235,9 +212,9 @@ Page text can hold a name from your application. The notifier puts an invisible 
 | Answer | Result |
 | --- | --- |
 | HTTP 2xx | Accepted. The receipt is the value at `receipt`, or `http-<status>` without that setting. |
-| HTTP 2xx with `false` at `ok` | Failed. The detector tries again. |
+| HTTP 2xx with `false` at `ok` | Failed. The Detector tries again. |
 | HTTP 2xx, but `ok` or `receipt` finds nothing usable, or the answer breaks off | Unconfirmed: it counts as failed and never goes out again, because the message may have arrived. A test page shows this mistake in the config at once. |
-| Any other status, or a timeout or a lost connection before the status | Failed. The detector tries again, with a growing delay. |
+| Any other status, or a timeout or a lost connection before the status | Failed. The Detector tries again, with a growing delay. |
 
 Two error codes name an unconfirmed message. `bad_provider_response` means that the value at `ok` was missing or was neither `true` nor `false`. `bad_provider_receipt` means that the value at `receipt` was missing or was not a usable ID. Look at the message in the service, correct the pointer, and send a new test page.
 
@@ -245,9 +222,11 @@ Two error codes name an unconfirmed message. `bad_provider_response` means that 
 
 A watch's consent covers the whole request: the type, the connector, the path, the body, `receipt`, `ok` and `idempotency_header`. After a change to any of them, the watch's pages wait until you send a new test page and enable the watch again. `text_limit` does not count.
 
-## The detector token
+## The Detector's token
 
-The detector runs on a Fly Machine, so it cannot use connectors. It reaches the Sprites through their service URLs with a scoped Sprites token that `nightwatch setup` creates. The token allows only the `proxy` action, only on the Nightwatch Sprites, and only on port 8080. It can send an HTTP request that wakes a Sprite, but it cannot run a command on one. Every request also carries the detector's signature, and each Sprite holds only the public key.
+The Detector runs on a Fly Machine, so it cannot use connectors. It reaches the Sprites through their URLs with a Sprites token that `nightwatch setup` creates. By default, the token allows only the `proxy` action, on the Nightwatch Sprites and on port 8080. That lets it send an HTTP request, which wakes the Sprite. It cannot run a command on one.
+
+If the doctor says that the token may not wake a sleeping Sprite, [allow the `start` action too](deploy.md#check-that-it-works). Every request also carries the Detector's signature, and each Sprite holds only the public key.
 
 ## Check it
 
@@ -259,7 +238,14 @@ The script runs `nightwatch doctor` for each role:
 
 1. The organization check reads every connector's access policy and each Sprite's egress policy.
 2. The script waits 45 seconds, so the Sprites fall asleep.
-3. The detector check confirms that its token can wake a sleeping Sprite but cannot run a command on one.
-4. Inside each Sprite, the doctor checks that the Sprite reaches only its own connectors, that a public name and a public address are out of reach, and that its connectors still answer through the gateway. With containment, it also checks that the investigator still reaches the evidence service and gets no action from the admin port, that the responder reaches the admin port and gets nothing from the evidence service, and that the notifier reaches neither.
+3. The Detector check confirms that its token can wake a sleeping Sprite but cannot run a command on one.
+4. Inside each Sprite, the doctor checks that:
+   - the Sprite reaches only its own connectors, and they answer through the gateway
+   - a public name and a public address are out of reach
+   - the investigator reaches the evidence service, and the notifier does not
+5. With containment, it also checks that:
+   - the admin port refuses an unsigned action from the investigator and the responder
+   - the evidence service refuses the responder
+   - the notifier does not reach the admin port
 
 `nightwatch setup` runs the same checks at the end.

@@ -133,7 +133,7 @@ You acknowledge and resolve a case on its page or with the CLI. Resolving it nee
 
 There is one place where the AI's answer can keep a message from you. For a new caller or a new region with more than one request, a small model makes a quick triage before any page. It may answer "observe" only when signed job receipts cover every request of the signal. The Detector checks that against its own evidence. Every other answer, and every failure, pages you. Without a scheduler, "observe" can never pass, so these cases always page.
 
-Why leave the page to a rule? Whoever controls the traffic can try to influence what the AI concludes. They cannot influence a comparison of request IDs with signed receipts, unless they hold the scheduler's key.
+Why leave the page to a rule? Whoever controls the traffic can try to influence what the AI concludes. They cannot influence a comparison of request IDs with signed receipts, unless they hold the scheduler's key or [control the evidence service](threat-model.md#the-evidence-service).
 
 ## How the agent loop works
 

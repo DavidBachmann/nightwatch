@@ -8,6 +8,7 @@ Look up the record formats, the evidence tools, the limits, the HTTP routes and 
 - [HTTP routes](#http-routes)
 - [States](#states): cases, held pages and actions
 - [Confidence levels](#confidence-levels) and [rule mapping](#rule-mapping)
+- [Egress policies of the Sprites](#egress-policies-of-the-sprites): how setup writes them and how the doctor checks them
 
 A **ref** is a short name for one thing, such as a credential, a request or a record. Choose refs that hold no secret and no personal data.
 
@@ -375,6 +376,24 @@ The rules for posted events name the MITRE ATT&CK techniques that they look for.
 | --- | --- |
 | Read surge | T1550.001 Use Alternate Authentication Material: Application Access Token, T1119 Automated Collection |
 | New region | T1550.001 Use Alternate Authentication Material: Application Access Token |
+
+## Egress policies of the Sprites
+
+[The connectors guide](connectors.md#egress-policy) shows the rules of each Sprite.
+
+**How setup writes them.** The first rules restart the Sprite. After each write, setup wakes the Sprite and waits up to 90 seconds until it runs. It then reads the policy back, and stops if the Sprites API holds other rules. `deploy/generated/setup-state.json` records the rules that setup wrote, so that a later run knows them as its own. On a host that cannot suspend a Sprite with a policy, the Sprite stops when it sleeps, and its services start again at the next wake.
+
+**How a refused request looks.** A domain that the policy does not allow does not resolve inside the Sprite. An allowed domain that a method or path rule denies gets HTTP 403 with the header `x-sprite-egress-error: policy_denied`.
+
+**What the doctor checks:**
+
+| Check | Where it runs | Passes when | Fails when |
+| --- | --- | --- | --- |
+| `egress policy of <sprite>` | Your computer | The Sprites API shows exactly the rules of that Sprite | The Sprite has no rules or other rules, or the API gives no policy |
+| `no public egress` | Inside each Sprite | `example.com` does not resolve, and `GET https://1.1.1.1/` fails or gets the egress proxy's refusal | `example.com` resolves, or `https://1.1.1.1/` answers without the proxy's header |
+| `gateway through egress policy` | Inside the investigator and the notifier | Each of the Sprite's own connectors answers through the gateway | The request does not get out, or the egress proxy refuses it |
+
+A timeout or a temporary DNS error proves nothing, so `no public egress` then warns. The check `egress policy of <sprite>` reads the stored policy and settles it. A gateway answer of HTTP 500 or more also warns, because the request got out and the gateway or the provider failed.
 
 ## Where data stays
 
