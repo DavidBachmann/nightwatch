@@ -426,7 +426,7 @@ func TestWatchCountReachesIntoTheHourBefore(t *testing.T) {
 			if days == 0 {
 				wantAssessment = AssessmentNeedsAttention
 			}
-			if r.Assessment != wantAssessment || !strings.Contains(r.Findings[0].Text, "5 requests with a client error within 10 minutes") {
+			if r.Assessment != wantAssessment || !strings.HasPrefix(r.Summary, "The watch reached its count of 5 requests with a client error within 10 minutes. ") {
 				t.Errorf("watched %t, %d days: report = %+v", watched, days, r)
 			}
 		}

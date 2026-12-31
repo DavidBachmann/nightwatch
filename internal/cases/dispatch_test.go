@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -435,26 +436,116 @@ func TestJobRunsAtOnce(t *testing.T) {
 	}
 }
 
-func TestPagesGoBeforeExports(t *testing.T) {
-	s := openedCase(t, demo)
-	at := minute.Add(90 * time.Second)
-	if d, ok, err := s.ClaimDelivery(ctx, at, time.Minute); err != nil || !ok || d.Kind != KindPage {
-		t.Fatalf("first page = %+v, %v, %v", d, ok, err)
-	}
-	// The export is queued first, but a later page is sent before it.
-	if _, err := s.Resolve(ctx, 42, "dana", "done", "email", at); err != nil {
-		t.Fatal(err)
-	}
+func queueLaterPage(t *testing.T, s *Store, incidentID int64, at time.Time) {
+	t.Helper()
 	if err := s.inTx(ctx, func(tx *sql.Tx) error {
-		inc, err := incidentByID(ctx, tx, 42)
+		inc, err := incidentByID(ctx, tx, incidentID)
 		if err != nil {
 			return err
 		}
 		return s.queueDelivery(ctx, tx, inc, queuedDelivery{kind: KindPage, destination: "primary", severity: inc.Severity,
-			symptom: "later page", observedAt: at}, at.Add(time.Second))
+			symptom: "later page", observedAt: at}, at)
 	}); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// A later page of a case waits while the first one can still go out, in
+// flight, due for a retry or with a lost claim. Another case never waits.
+func TestLaterPageWaitsForTheFirst(t *testing.T) {
+	at := minute.Add(90 * time.Second)
+	next := minute.Add(time.Minute)
+	for name, end := range map[string]func(*Store, Delivery) error{
+		"accepted": func(s *Store, d Delivery) error {
+			return s.MarkAccepted(ctx, d, Receipt{Provider: "resend", ProviderRef: "email-1"}, at)
+		},
+		"failed for good": func(s *Store, d Delivery) error { return s.MarkFailed(ctx, d, "http_400", at) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := openedCase(t, demo)
+			first, _, err := s.ClaimDelivery(ctx, at, time.Minute)
+			if err != nil || first.UpdateNo != 1 {
+				t.Fatalf("first page = %+v, %v", first, err)
+			}
+			queueLaterPage(t, s, 42, at)
+			requireNoClaim(t, s, at, "the first page is in flight")
+			if err := s.ScheduleRetry(ctx, first, "http_503", at.Add(10*time.Second), at); err != nil {
+				t.Fatal(err)
+			}
+			requireNoClaim(t, s, at.Add(9*time.Second), "the first page waits for its retry")
+
+			ingestAll(t, s, reads("other", 3, next, "region-1"), next)
+			if _, err := s.EvaluateWindow(ctx, windowID(t, s, next), next.Add(70*time.Second), fire(detect.UnusualActivity)); err != nil {
+				t.Fatal(err)
+			}
+			evaluated := next.Add(70 * time.Second)
+			queueLaterPage(t, s, 43, evaluated)
+			if first, _, err = s.ClaimDelivery(ctx, at.Add(10*time.Second), time.Second); err != nil || first.UpdateNo != 1 || first.IncidentID != 42 {
+				t.Fatalf("retry = %+v, %v", first, err)
+			}
+			// The claim's lease is over, so the lost first page is due again
+			// beside the page of the other case.
+			var claimed []string
+			for {
+				d, ok, err := s.ClaimDelivery(ctx, evaluated, time.Hour)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !ok {
+					break
+				}
+				claimed = append(claimed, fmt.Sprintf("%s/%d", d.CaseID(), d.UpdateNo))
+				if d.IncidentID == 42 {
+					first = d
+				}
+			}
+			if !slices.Equal(claimed, []string{"NW-42/1", "NW-43/1"}) {
+				t.Fatalf("claimed %v, want the first page of each case", claimed)
+			}
+			if err := end(s, first); err != nil {
+				t.Fatal(err)
+			}
+			if d, ok, err := s.ClaimDelivery(ctx, evaluated, time.Minute); err != nil || !ok || d.Symptom != "later page" {
+				t.Errorf("claim = %+v, %v, %v; want the later page", d, ok, err)
+			}
+		})
+	}
+}
+
+// The outbox finds the due deliveries and the earlier pages of a case by
+// index.
+func TestClaimDeliveryPlan(t *testing.T) {
+	s := openStore(t, demo)
+	rows, err := s.db.Query(`EXPLAIN QUERY PLAN `+claimDeliverySQL, formatTime(minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	got := strings.Join(plan, "\n")
+	if !strings.Contains(got, "SEARCH deliveries USING INDEX deliveries_due") || strings.Contains(got, "SCAN") ||
+		!strings.Contains(got, "SEARCH e USING INDEX sqlite_autoindex_deliveries_1 (incident_id=? AND update_no<?)") {
+		t.Errorf("the plan is\n%s", got)
+	}
+}
+
+func TestPagesGoBeforeExports(t *testing.T) {
+	s := openedCase(t, demo)
+	at := minute.Add(90 * time.Second)
+	sendFirstPage(t, s, at)
+	// The export is queued first, but a later page is sent before it.
+	if _, err := s.Resolve(ctx, 42, "dana", "done", "email", at); err != nil {
+		t.Fatal(err)
+	}
+	queueLaterPage(t, s, 42, at.Add(time.Second))
 	d, ok, err := s.ClaimDelivery(ctx, at.Add(2*time.Second), time.Minute)
 	if err != nil || !ok || d.Kind != KindPage || d.Symptom != "later page" {
 		t.Errorf("claim = %+v, %v, %v; want the later page first", d, ok, err)

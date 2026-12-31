@@ -151,7 +151,7 @@ This example follows the documented Telegram bot API:
     "type": "http",
     "connector": "telegram-bot",
     "path": "/sendMessage",
-    "body": {"chat_id": "123456", "text": "{title}\n{text}\n{link}"},
+    "body": {"chat_id": "123456", "text": "{text}\n{link}"},
     "receipt": "/result/message_id",
     "ok": "/ok"
   }
@@ -175,7 +175,7 @@ The name `phone` is the route. It holds 1 to 32 lower-case letters, digits and d
 | `ok` | Optional. A JSON pointer to a value that is `true` when the service took the message. Set it for a service that answers HTTP 200 to a refused request. |
 | `idempotency_header` | Optional. The header in which the service expects an idempotency key, such as `Idempotency-Key`. Its name must contain `idempotency`, `request-id` or `dedup`. |
 
-A string in the body may hold these placeholders. The notifier fills only values, never the names of fields. It refuses a config with any other name in braces, such as `{case-id}`:
+The title of a page holds the main sentence of its text, so use `{title}` only where the service shows a title of its own. A string in the body may hold these placeholders. The notifier fills only values, never the names of fields. It refuses a config with any other name in braces, such as `{case-id}`:
 
 | Placeholder | Value |
 | --- | --- |

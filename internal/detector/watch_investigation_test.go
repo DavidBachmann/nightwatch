@@ -299,6 +299,36 @@ func TestWatchRetrySendsTheSameSet(t *testing.T) {
 	}
 }
 
+// An investigator that never wakes uses up the attempts. The page went out
+// before, and one follow-up says that nobody answered.
+func TestWatchInvestigatorNeverWakes(t *testing.T) {
+	h := newWatchHarness(t, whyExport)
+	h.enable()
+	h.investigator.setRespond(func(_ int, _ investigator.Job, w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	})
+	h.matchNow(1)
+	h.w.deliverDue(ctx)
+	h.toDue()
+	for range MaxJobAttempts {
+		if ds := h.record(42).Deliveries; len(ds) != 1 || ds[0].Status != cases.DeliveryAccepted {
+			t.Fatalf("deliveries = %+v, want only the page before the last attempt", ds)
+		}
+		h.dispatch()
+		h.clock.Set(h.clock.Now().Add(2 * time.Minute))
+	}
+	h.dispatch()
+	h.w.deliverDue(ctx)
+	rec := h.record(42)
+	want := "Investigation of watch W-1 (Guest export) with 1 match in the first minute: it could not finish. Human review needed."
+	if len(rec.Deliveries) != 2 || rec.Deliveries[1].Symptom != want || rec.Deliveries[1].Status != cases.DeliveryAccepted {
+		t.Errorf("deliveries = %+v, want the follow-up %q", rec.Deliveries, want)
+	}
+	if n := len(h.investigator.received()); n != MaxJobAttempts || rec.Jobs[0].Status != cases.JobFailed || rec.Incident.State != cases.StateNeedsHuman {
+		t.Errorf("%d calls, job %+v, state %s", n, rec.Jobs[0], rec.Incident.State)
+	}
+}
+
 // What the store knows about the feed decides the coverage of a period.
 func TestWatchCopyCoverage(t *testing.T) {
 	coverage := func(h *watchHarness) []string {
@@ -998,7 +1028,7 @@ func TestWatchOnACountOfRefusals(t *testing.T) {
 	}
 	window := h.minute.Add(-8 * time.Minute).Format("15:04:05")
 	if len(rec.Deliveries) != 2 || !strings.HasPrefix(rec.Deliveries[0].Symptom, "Watch W-2: 5 denied requests for "+exportOp+" on fictionalco-api (production), from "+window) ||
-		rec.Deliveries[1].Symptom != "Investigation of watch W-2 (Guest export) with 1 match in the minute that reached the count: "+
+		rec.Deliveries[1].Symptom != "Investigation of watch W-2 (Guest export) after the watch reached its count of 5 denied requests within 10 minutes: "+
 			"the match needs a person's attention. Human review needed." {
 		t.Errorf("deliveries = %+v", rec.Deliveries)
 	}
@@ -1023,6 +1053,58 @@ func TestWatchOnACountOfRefusals(t *testing.T) {
 			if strings.Contains(text, wrong) {
 				t.Errorf("the %s holds %q, which is not true for this rule", name, wrong)
 			}
+		}
+	}
+}
+
+// A burst passes the count at once. The page gives its size, and every later
+// text says that the count was reached, and never that it was all.
+func TestWatchBurstOverTheCount(t *testing.T) {
+	h := newWatchHarness(t, "")
+	h.mustOperator(http.MethodPost, "/v1/watches", addWatchBody(asks(whyExport), func(m map[string]any) {
+		m["outcome"], m["count"], m["within"], m["credential_ref"], m["route_only"] = "denied", 5, "10m", "", true
+	}), http.StatusCreated)
+	h.mustOperator(http.MethodPost, "/v1/watches/W-2/test-page", `{"actor":"jon"}`, http.StatusAccepted)
+	h.w.deliverDue(ctx)
+	h.mustOperator(http.MethodPost, "/v1/watches/W-2/mode", `{"actor":"jon","mode":"enabled"}`, http.StatusOK)
+	var offsets []time.Duration
+	for i := range 8 {
+		offsets = append(offsets, time.Duration(20+i)*time.Second)
+	}
+	h.feed(h.refusedAt("cred-new", offsets...))
+	h.w.evaluateWatches(ctx)
+	h.w.deliverDue(ctx)
+	h.investigator.setRespond(func(_ int, job investigator.Job, w http.ResponseWriter, _ *http.Request) {
+		h.jobs = append(h.jobs, job)
+		rep := report.DeterministicWatch(report.WatchFacts{})
+		json.NewEncoder(w).Encode(investigator.Result{JobID: job.JobID, Status: investigator.StatusNeedsHuman, WatchReport: &rep})
+	})
+	h.toDue()
+	h.dispatch()
+	h.onlyResult()
+	if n := h.jobs[0].Signal.ObservedRequests; n != 8 {
+		t.Errorf("the signal counts %d requests, want 8", n)
+	}
+	const reached = "reached its count of 5 denied requests within 10 minutes"
+	ds := h.record(42).Deliveries
+	if len(ds) != 2 || !strings.HasPrefix(ds[0].Symptom, "Watch W-2: 8 denied requests for ") ||
+		!strings.HasPrefix(ds[1].Symptom, "Investigation of watch W-2 (Guest export) after the watch "+reached+": ") {
+		t.Errorf("deliveries = %+v", ds)
+	}
+	page := h.mustOperatorPage("/cases/NW-42")
+	var md strings.Builder
+	RenderMarkdown(&md, h.caseJSON("/v1/incidents/NW-42"))
+	if want := "The detector found 8 matches in the minute that reached the count of 5 denied requests within 10 minutes."; !strings.Contains(page, want) {
+		t.Errorf("the page lacks %q", want)
+	}
+	for name, text := range map[string]string{"page": page, "markdown": md.String()} {
+		for _, want := range []string{"The watch " + reached + ".", "The minute that reached the count holds 8 matching requests."} {
+			if !strings.Contains(text, want) {
+				t.Errorf("the %s lacks %q", name, want)
+			}
+		}
+		if strings.Contains(text, "found 5") {
+			t.Errorf("the %s says that the detector found 5", name)
 		}
 	}
 }

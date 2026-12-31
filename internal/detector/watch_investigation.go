@@ -517,20 +517,20 @@ func (w *Detector) checkWatch(ctx context.Context, c cases.JobClaim, sig client.
 
 // watchSymptom is the text of the update after an investigation: the
 // watch with the name that the operator gave it, the detector's own count
-// and a fixed finding. It holds no model text and no text of the question.
+// of the first minute or the count that the watch reached, and a fixed
+// finding. It holds no model text and no text of the question.
 func (w *Detector) watchSymptom(ctx context.Context, c cases.JobClaim, finding string) string {
-	name, minute := cases.WatchID(c.WatchID), "the first minute"
+	name, counted := cases.WatchID(c.WatchID), ""
+	if n := c.Signal.Reads; n > 0 {
+		counted = fmt.Sprintf(" with %s in the first minute", matchWord(n))
+	}
 	if wa, err := w.store.Watch(ctx, c.WatchID); err == nil {
 		if wa.Words.Name != "" {
 			name += " (" + wa.Words.Name + ")"
 		}
 		if wa.Rule.Several() {
-			minute = wa.Rule.FirstMinute()
+			counted = " after the watch reached its count of " + wa.Rule.Reach()
 		}
-	}
-	counted := ""
-	if n := c.Signal.Reads; n > 0 {
-		counted = fmt.Sprintf(" with %s in %s", matchWord(n), minute)
 	}
 	return fmt.Sprintf("Investigation of watch %s%s: %s", name, counted, finding)
 }

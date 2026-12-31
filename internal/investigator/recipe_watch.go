@@ -64,17 +64,19 @@ func ruleTexts(r requestset.Trigger) *strings.Replacer {
 		callers = "all requests of the callers that matched in P0"
 		settled = "every caller with requests in P0 must have new no."
 	)
-	hour, callersNow, settledNow := "", callers, settled
+	hour, callersNow, settledNow, reached := "", callers, settled, ""
 	if r.Several() {
 		hour = " The rule needs several requests. P0 holds the one that reached the count, and P1 can hold the others. " +
 			"So P1 is part of the match and no history. A group that only P0 and P1 have is new with the match, also when the result says new no."
 		callersNow = "all requests of the callers whose requests reached the count, in P0 or in P1"
 		settledNow = "every caller with requests in P0 or P1 must have requests in P2 or later. P1 is not one of the " +
 			strconv.Itoa(requestset.MinPriorPeriods) + " earlier periods."
+		reached = " The requests reached the count of rule within that time, in P0 or in P0 and before it. " +
+			"State in the summary that the count of " + r.Reach() + " was reached."
 	}
 	const matched = " matched in the minute from window_start to window_end."
 	return strings.NewReplacer(
-		"successful requests"+matched, r.Noun(2)+matched+" rule says what opened the case: count requests with this outcome, within this time.",
+		"successful requests"+matched, r.Noun(2)+matched+" rule says what opened the case: count requests with this outcome, within this time."+reached,
 		"- P1: the hour before P0.", "- P1: the hour before P0."+hour,
 		callers, callersNow, settled, settledNow,
 		"with filter.outcome success", with,

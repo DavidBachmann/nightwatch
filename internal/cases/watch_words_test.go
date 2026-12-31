@@ -241,9 +241,23 @@ func TestWatchUpdateFollowsTheApproval(t *testing.T) {
 			t.Errorf("update = %+v, want it free to go", d)
 		}
 		for range 2 {
-			if _, ok, err := s.ClaimDelivery(ctx, after, time.Minute); err != nil || !ok {
+			p, ok, err := s.ClaimDelivery(ctx, after, time.Minute)
+			if err != nil || !ok {
 				t.Fatalf("ClaimDelivery = %v, %v; want both pages to go out", ok, err)
 			}
+			if err := s.MarkAccepted(ctx, p, Receipt{Provider: "resend", ProviderRef: "re_1"}, after); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+	t.Run("the page is held and the update has a newer approval", func(t *testing.T) {
+		s, _ := setup(t)
+		finishWatchJob(t, s, StateNeedsHuman)
+		if _, err := s.db.Exec(`UPDATE deliveries SET approved_version = ? WHERE update_no = 1 AND kind = 'page'`, changedVersion); err != nil {
+			t.Fatal(err)
+		}
+		if d, ok, err := s.ClaimDelivery(ctx, after, time.Minute); err != nil || !ok || d.UpdateNo != 2 {
+			t.Errorf("claim = %+v, %v, %v; want the update, because the page is held", d, ok, err)
 		}
 	})
 	t.Run("recipients change during the investigation", func(t *testing.T) {

@@ -324,6 +324,9 @@ func TestWatchTextsFollowTheRule(t *testing.T) {
 	} {
 		got := texts(tc.rule)
 		sig.Rule = tc.rule
+		if says := strings.Contains(got, "State in the summary that the count of "+tc.rule.Reach()+" was reached."); says != tc.rule.Several() {
+			t.Errorf("%+v: the prompt asks for the count: %t", tc.rule, says)
+		}
 		raw, err := WatchSignalSeen(sig)
 		if err != nil || !strings.Contains(string(raw), tc.signal) {
 			t.Errorf("signal = %s, %v, want %s", raw, err, tc.signal)

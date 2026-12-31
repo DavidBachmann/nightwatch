@@ -217,11 +217,24 @@ const heldDeliverySQL = `((deliveries.kind IN ('page', 'export') AND EXISTS (SEL
 		OR (deliveries.kind = 'export' AND (w.files_refused <> '' OR deliveries.approved_version <> w.files_version)))))
 	OR ` + heldWatchNoticeSQL + `)`
 
+// earlierPageSQL matches a page whose case has an earlier page that can still
+// go out. An earlier page that the outbox holds does not count, because a
+// later page can carry a newer approval.
+var earlierPageSQL = `(deliveries.kind = 'page' AND EXISTS (SELECT 1 FROM deliveries e
+	WHERE e.incident_id = deliveries.incident_id AND e.update_no < deliveries.update_no AND e.kind = 'page' AND e.status = 'pending'
+		AND e.triage_hold <> 'held' AND NOT ` + strings.ReplaceAll(heldDeliverySQL, "deliveries.", "e.") + `))`
+
+var claimDeliverySQL = `SELECT ` + deliveryColumns + ` FROM deliveries
+	WHERE status = 'pending' AND next_try <= ? AND triage_hold <> 'held' AND NOT ` + heldDeliverySQL + ` AND NOT ` + earlierPageSQL + `
+	ORDER BY kind = 'export', next_try, id
+	LIMIT 1`
+
 // ClaimDelivery takes the oldest pending page that is due at now, or else the
 // oldest due export. It counts the attempt and moves next_try to now plus
 // lease, so the delivery becomes due again if this process dies before it
 // records a result. It first releases every page whose triage deadline has
-// passed. It skips held deliveries.
+// passed. It skips held deliveries, and a page whose case has an earlier
+// page that can still go out.
 func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, lease time.Duration) (Delivery, bool, error) {
 	var (
 		d     Delivery
@@ -234,10 +247,7 @@ func (s *Store) ClaimDelivery(ctx context.Context, now time.Time, lease time.Dur
 		var err error
 		// Pages go before exports: a person waits for a page, nobody waits
 		// for a case file.
-		d, err = s.scanDelivery(tx.QueryRowContext(ctx, `SELECT `+deliveryColumns+` FROM deliveries
-			WHERE status = 'pending' AND next_try <= ? AND triage_hold <> 'held' AND NOT `+heldDeliverySQL+`
-			ORDER BY kind = 'export', next_try, id
-			LIMIT 1`, formatTime(now)))
+		d, err = s.scanDelivery(tx.QueryRowContext(ctx, claimDeliverySQL, formatTime(now)))
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}

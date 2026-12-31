@@ -253,6 +253,9 @@ func watchHead(rec cases.CaseRecord) InvestigationHead {
 	when := " so far"
 	if s := caseSignal(rec); s != nil && s.Reads > 0 {
 		h.Observed, when = s.Reads, " in "+rec.Watch.Rule.FirstMinute()
+		if t := watchTrigger(rec); t.Several() {
+			when += " of " + t.Reach()
+		}
 	}
 	h.Text = "matches" + when
 	if h.Observed == 1 {

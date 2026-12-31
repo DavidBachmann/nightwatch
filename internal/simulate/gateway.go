@@ -39,8 +39,11 @@ type attachment struct {
 // POST /emails as Resend does, keeps every email for the run's story, and
 // answers like Resend: an email ID, the same ID again for a repeated
 // Idempotency-Key with the same body, and 409 for that key with another
-// body. It sends nothing anywhere.
+// body. It sends nothing anywhere. channel, when set, answers every other
+// path as the service of a notifier channel.
 type gateway struct {
+	channel http.Handler
+
 	mu   sync.Mutex
 	sent []email
 	// keys maps an Idempotency-Key to the body digest and the email ID.
@@ -70,6 +73,10 @@ type emailJSON struct {
 }
 
 func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if g.channel != nil && r.URL.Path != "/emails" {
+		g.channel.ServeHTTP(w, r)
+		return
+	}
 	if r.Method != http.MethodPost || r.URL.Path != "/emails" {
 		resendError(w, http.StatusNotFound, "not_found", "The requested endpoint does not exist.")
 		return

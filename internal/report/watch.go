@@ -508,8 +508,9 @@ func DeterministicWatch(f WatchFacts) WatchReport {
 	}
 
 	if r := f.Signal.Rule; r.Several() {
+		j.Summary = "The watch reached its count of " + r.Reach() + "."
 		j.Findings = append(j.Findings, WatchFinding{Evidence: []string{f.Signal.EvidenceID},
-			Text: fmt.Sprintf("The minute holds the match that reached the count of the watch: %s.", r.Reach())})
+			Text: fmt.Sprintf("The minute that reached the count holds %s.", matchCount(f.Signal.ObservedRequests))})
 	}
 
 	// about is the group that the last finding describes: the new one, or

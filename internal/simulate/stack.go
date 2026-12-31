@@ -43,6 +43,7 @@ const (
 	envGateway          = "NIGHTWATCH_EVIDENCE_GATEWAY_TOKEN"
 	envChanges          = "NIGHTWATCH_EVIDENCE_CHANGES_TOKEN"
 	envChangesPublic    = "NIGHTWATCH_CHANGES_PUBLIC_KEY"
+	envFeed             = "NIGHTWATCH_FEED_TOKEN"
 )
 
 const (
@@ -144,6 +145,13 @@ type stackOptions struct {
 	// it.
 	release       time.Time
 	noDeployments bool
+	// feeds are the paired live feeds, with the stream password feedToken.
+	feeds     []config.Feed
+	feedToken string
+	// channels are more notifier routes. channel answers their requests at
+	// the gateway.
+	channels map[string]notifier.Channel
+	channel  http.Handler
 }
 
 // stack is one installation on loopback: the evidence service, the detector,
@@ -161,7 +169,11 @@ type stack struct {
 	operatorURL     string
 	investigatorURL string
 
-	cancel     context.CancelFunc
+	cancel context.CancelFunc
+	// detectorCfg and stopDetector restart the detector alone.
+	detectorCfg  config.Config
+	stopDetector context.CancelFunc
+
 	exits      chan roleExit
 	running    int
 	gatewaySrv *http.Server
@@ -192,6 +204,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		client:  &http.Client{Timeout: 30 * time.Second},
 		exits:   make(chan roleExit, 5),
 	}
+	st.gateway.channel = o.channel
 	listeners, err := listenLoopback(6)
 	if err != nil {
 		os.RemoveAll(dir)
@@ -262,6 +275,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		DeliverInterval:  config.Duration(100 * time.Millisecond),
 		DispatchInterval: config.Duration(50 * time.Millisecond),
 		Sources:          []config.Source{{Name: eventSource, TokenEnv: envAccessAudit, Kinds: []string{ingest.KindReadCompleted, ingest.KindHeartbeat}}},
+		Feeds:            o.feeds,
 		Baselines: []config.Baseline{{
 			Service: service, Environment: environment, IntegrationRef: integrationRef, CredentialRef: credentialRef,
 			ExpectedPerMinute: baselinePerMin, ExpectedRegions: []string{homeRegion},
@@ -286,6 +300,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 		envEvidenceDetector: sec.evidenceDetector,
 		envGrantKey:         sec.grantKey,
 		envOperator:         sec.operator,
+		envFeed:             o.feedToken,
 		envWakeKey:          base64.StdEncoding.EncodeToString(sec.wakeKey.Seed()),
 	})
 	if err != nil {
@@ -310,6 +325,7 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 			Connector: notifier.ProviderResend, EmailsPath: "/emails",
 			From: "Nightwatch <nightwatch@example.com>", To: []string{"on-call@example.com"},
 		},
+		Channels: o.channels,
 	}
 	if st.operator, err = detector.NewOperatorClient(st.operatorURL, sec.operator); err != nil {
 		return nil, err
@@ -319,9 +335,8 @@ func startStack(ctx context.Context, o stackOptions) (_ *stack, err error) {
 	st.cancel = cancel
 	logFor := func(role string) *slog.Logger { return o.log.With("role", role) }
 	st.start("evidence", func() error { return evidence.RunListener(roleCtx, evidenceCfg, logFor("evidence"), evidenceLn) })
-	st.start("detector", func() error {
-		return detector.ServeListeners(roleCtx, detectorCfg, logFor("detector"), intakeLn, operatorLn)
-	})
+	st.detectorCfg = detectorCfg
+	st.startDetector(roleCtx, logFor("detector"), intakeLn, operatorLn)
 	if o.investigatorDown {
 		st.downSrv = &http.Server{ReadHeaderTimeout: 5 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -394,6 +409,11 @@ func loadDetectorConfig(dir string, cfg config.Config, env map[string]string) (c
 func (st *stack) start(name string, run func() error) {
 	st.running++
 	go func() { st.exits <- roleExit{name: name, err: run()} }()
+}
+
+func (st *stack) startDetector(ctx context.Context, log *slog.Logger, intakeLn, operatorLn net.Listener) {
+	ctx, st.stopDetector = context.WithCancel(ctx)
+	st.start("detector", func() error { return detector.ServeListeners(ctx, st.detectorCfg, log, intakeLn, operatorLn) })
 }
 
 // waitHealthy polls a health URL until it answers 200.
@@ -543,6 +563,9 @@ func checkCaseFile(m email, caseID string) error {
 func (st *stack) stop() error {
 	if st.cancel != nil {
 		st.cancel()
+	}
+	if st.stopDetector != nil {
+		st.stopDetector()
 	}
 	var errs []error
 	timer := time.NewTimer(stopTimeout)
