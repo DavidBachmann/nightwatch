@@ -25,8 +25,8 @@
 // accepts a timestamp within 300 seconds of its clock and accepts each nonce
 // once. The nonce makes two identical requests in the same second differ.
 //
-// A Verifier keeps its nonces in memory. A Sprite service restarts on every
-// wake, so a service gives its Verifier a ReplayStore, such as a FileStore on
+// A Verifier keeps its nonces in memory. A Sprite service can restart when
+// its Sprite wakes, so a service gives its Verifier a ReplayStore, such as a FileStore on
 // the Sprite's disk, to refuse a replay across restarts.
 //
 // The package owns the message format and its checks. It does not decide what

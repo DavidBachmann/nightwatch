@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -99,7 +100,7 @@ func TestRepeatedJobIDReturnsStoredResult(t *testing.T) {
 	job.Grant = e.grant("job-repeat-retry", allTools)
 	second, secondRaw := e.run(job)
 
-	if first.Status != StatusReported || !bytes.Equal(firstRaw, secondRaw) {
+	if first.Status != StatusReported || !bytes.Equal(bytes.TrimSpace(firstRaw), bytes.TrimSpace(secondRaw)) {
 		t.Errorf("first %s\nsecond %s", firstRaw, secondRaw)
 	}
 	if second.Usage.ModelCalls != 3 || len(p.Requests()) != 3 {
@@ -306,5 +307,36 @@ func TestRunServesAndStops(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("run did not stop")
+	}
+}
+
+// A job can run longer than a Sprite URL waits for the first byte, so the
+// answer starts before the job ends and stays valid JSON.
+func TestHoldOpenSendsBytesBeforeTheResult(t *testing.T) {
+	finish := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		stop := holdOpen(w, time.Millisecond)
+		<-finish
+		stop()
+		json.NewEncoder(w).Encode(Result{JobID: "job-1"})
+	}))
+	defer srv.Close()
+	resp, err := http.Get(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	early := make([]byte, 3)
+	if _, err := io.ReadFull(resp.Body, early); err != nil || strings.TrimSpace(string(early)) != "" {
+		t.Fatalf("early bytes = %q, %v; want three spaces", early, err)
+	}
+	close(finish)
+	rest, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res Result
+	if err := json.Unmarshal(append(early, rest...), &res); err != nil || res.JobID != "job-1" {
+		t.Errorf("result = %+v, %v", res, err)
 	}
 }

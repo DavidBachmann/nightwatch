@@ -202,7 +202,7 @@ func TestRepeatedJobAfterRestartReturnsStoredResult(t *testing.T) {
 	job.Grant = e.grant("job-restart-retry", allTools)
 	second, secondRaw := e.run(job)
 
-	if !bytes.Equal(firstRaw, secondRaw) || second.Report.Source != report.SourceModel {
+	if !bytes.Equal(bytes.TrimSpace(firstRaw), bytes.TrimSpace(secondRaw)) || second.Report.Source != report.SourceModel {
 		t.Errorf("first %s\nsecond %s", firstRaw, secondRaw)
 	}
 	if n := len(after.Requests()); n != 0 {

@@ -332,6 +332,7 @@ func (s *service) handleRun(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// The job outlives a caller that hangs up, so a retry finds the result.
+	stop := holdOpen(w, holdInterval)
 	res := s.runJob(context.WithoutCancel(r.Context()), job)
 	var keep *Result
 	if res.Status != StatusFailed {
@@ -340,7 +341,44 @@ func (s *service) handleRun(w http.ResponseWriter, r *http.Request) {
 	if err := s.jobs.finish(job.JobID, job.CaseID, keep); err != nil {
 		s.log.Error("store job result", "job_id", job.JobID, "err", err)
 	}
-	writeJSON(w, http.StatusOK, res)
+	stop()
+	json.NewEncoder(w).Encode(res)
+}
+
+// holdInterval is how often a running job sends a byte. A Sprite URL closes a
+// request that has no first byte after 100 seconds, and a job may run longer.
+const holdInterval = 20 * time.Second
+
+// holdOpen answers 200 at once and then sends a space every interval, which
+// JSON allows before a value. The caller writes the body after stop returns.
+func holdOpen(w http.ResponseWriter, interval time.Duration) (stop func()) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(http.StatusOK)
+	rc := http.NewResponseController(w)
+	send := func() {
+		io.WriteString(w, " ")
+		rc.Flush()
+	}
+	send()
+	done, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		t := time.NewTicker(interval)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+				send()
+			}
+		}
+	}()
+	return func() {
+		close(done)
+		<-ended
+	}
 }
 
 // runJob runs a job within its deadline. The model loop ends early enough to

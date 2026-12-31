@@ -40,8 +40,8 @@ var (
 // investigation.
 //
 // After persist, the store also appends each result to a JSON lines file and
-// syncs it, and a new process loads that file. A Sprite restarts its services
-// on every wake, so the file is what makes a retry after a wake return the
+// syncs it, and a new process loads that file. A Sprite can restart its
+// services when it wakes, so the file is what makes a retry after a wake return the
 // stored result. A job that was running when the process died has no result
 // on file, so its retry runs it again.
 type jobStore struct {
