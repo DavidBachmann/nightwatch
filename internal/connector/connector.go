@@ -47,9 +47,38 @@ type Lookup struct {
 	Match     Match     `json:"match"`
 	NextStep  string    `json:"next_step"`
 	Connector Connector `json:"connector"`
-	// Candidates lists the connections when several accounts match.
-	Candidates []Connector `json:"candidates"`
+	// Candidates lists what else matches the query: other connections, and
+	// services of the catalog that nobody has set up.
+	Candidates []Candidate `json:"candidates"`
 }
+
+// Candidate is another match of a lookup. The platform puts its connector
+// in a field of its own, or its fields beside the match.
+type Candidate struct {
+	Connector
+	Match  Match      `json:"match"`
+	Nested *Connector `json:"connector"`
+}
+
+// others names the other connections that this Sprite may call. With one of
+// them, the lookup cannot say which account the query means.
+func (l Lookup) others() []string {
+	var names []string
+	for _, c := range l.Candidates {
+		conn := c.Connector
+		if c.Nested != nil {
+			conn = *c.Nested
+		}
+		if c.Match != "" && c.Match != MatchConnected || conn.GatewayBaseURL != "" && conn.GatewayBaseURL == l.Connector.GatewayBaseURL {
+			continue
+		}
+		names = append(names, cmp.Or(conn.DisplayName, conn.Provider, conn.GatewayBaseURL, "unnamed"))
+	}
+	return names
+}
+
+// Ambiguous reports whether several connections match the query.
+func (l Lookup) Ambiguous() bool { return len(l.others()) > 0 }
 
 // Resolver finds a connector by name, host or URL.
 type Resolver interface {
@@ -122,13 +151,9 @@ func RequireConnected(ctx context.Context, r Resolver, query string) (string, er
 			AccessReason: l.Connector.AccessReason,
 		}
 	}
-	if len(l.Candidates) > 1 {
-		names := make([]string, 0, len(l.Candidates))
-		for _, c := range l.Candidates {
-			names = append(names, cmp.Or(c.DisplayName, c.Provider, c.GatewayBaseURL, "unnamed"))
-		}
-		return "", fmt.Errorf("%w: %d connections match %q (%s); grant this Sprite one of them or use a query that matches one",
-			ErrAmbiguous, len(l.Candidates), query, strings.Join(names, ", "))
+	if others := l.others(); len(others) > 0 {
+		return "", fmt.Errorf("%w: %q matches %s and also %s; grant this Sprite one of them or use a query that matches one",
+			ErrAmbiguous, query, cmp.Or(l.Connector.DisplayName, l.Connector.Provider, "one connection"), strings.Join(others, ", "))
 	}
 	if l.Connector.GatewayBaseURL == "" {
 		return "", fmt.Errorf("connector %s is connected but has no gateway_base_url; Nightwatch needs an HTTP connector", query)

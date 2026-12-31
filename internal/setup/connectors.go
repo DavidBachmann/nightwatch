@@ -73,7 +73,7 @@ func (r *run) identify(ctx context.Context, c *connectorRole) {
 		return
 	}
 	l, err := r.spriteEnv(c.sprite).Find(ctx, c.query)
-	if err == nil && l.Match == connector.MatchConnected && len(l.Candidates) < 2 {
+	if err == nil && l.Match == connector.MatchConnected && !l.Ambiguous() {
 		// The gateway URL ends in /<provider>/<connection ID>.
 		c.id = path.Base(l.Connector.GatewayBaseURL)
 	}

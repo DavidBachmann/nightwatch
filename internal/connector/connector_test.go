@@ -58,6 +58,18 @@ const (
     {"provider": "openrouter", "display_name": "OpenRouter personal", "gateway_base_url": "http://sprite.internal/v1/gateway/openrouter/conn_b"}
   ]
 }`
+	// slackJSON is the form of a real answer: the candidates are services
+	// that a person could set up.
+	slackJSON = `{
+  "query": "slack_bot",
+  "match": "connected",
+  "connector": {"provider": "slack_bot", "display_name": "Example", "gateway_base_url": "http://sprite.internal/v1/gateway/slack_bot/conn_s"},
+  "candidates": [
+    {"match": "available", "connector": {"provider": "slack_bot", "display_name": "Slack (Bot)"}},
+    {"match": "available", "connector": {"provider": "slack", "display_name": "Slack (User)"}},
+    {"match": "available", "connector": {"provider": "discord", "display_name": "Discord"}}
+  ]
+}`
 )
 
 func runnerReturning(out string, gotArgs *[]string) CommandRunner {
@@ -209,6 +221,18 @@ func TestRequireConnected(t *testing.T) {
 		_, err := RequireConnected(ctx, SpriteEnv{Run: runnerReturning(ambiguousJSON, nil)}, "openrouter")
 		if !errors.Is(err, ErrAmbiguous) || !strings.Contains(err.Error(), "OpenRouter personal") {
 			t.Fatalf("err = %v, want ErrAmbiguous naming the candidates", err)
+		}
+	})
+
+	t.Run("candidates that nobody has set up", func(t *testing.T) {
+		base, err := RequireConnected(ctx, SpriteEnv{Run: runnerReturning(slackJSON, nil)}, "slack_bot")
+		if err != nil || base != "http://sprite.internal/v1/gateway/slack_bot/conn_s" {
+			t.Fatalf("base = %q, err = %v", base, err)
+		}
+		second := strings.Replace(slackJSON, `{"match": "available", "connector": {"provider": "slack", "display_name": "Slack (User)"}}`,
+			`{"match": "connected", "connector": {"provider": "slack_bot", "display_name": "Second team", "gateway_base_url": "http://sprite.internal/v1/gateway/slack_bot/conn_t"}}`, 1)
+		if _, err := RequireConnected(ctx, SpriteEnv{Run: runnerReturning(second, nil)}, "slack_bot"); !errors.Is(err, ErrAmbiguous) || !strings.Contains(err.Error(), "Second team") {
+			t.Fatalf("err = %v, want ErrAmbiguous naming the second workspace", err)
 		}
 	})
 
