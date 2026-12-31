@@ -1,6 +1,6 @@
 # Nightwatch
 
-**Nightwatch is an open-source, self-hosted security agent that investigates suspicious activity in your app while you sleep.**
+**Nightwatch is your personal security agent. It's open source and self-hosted, and it investigates suspicious activity in your app while you sleep.**
 
 A small monitor watches your logs around the clock, for about $5 a month. When something looks suspicious, it pages you and wakes the **Investigator**, an AI agent asleep on a [Fly Sprite](https://sprites.dev). The agent picks its own leads, queries the evidence and tells you what it found.
 
