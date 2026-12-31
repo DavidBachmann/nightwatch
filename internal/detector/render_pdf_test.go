@@ -22,7 +22,7 @@ import (
 
 var (
 	pdfAt      = time.Date(2026, 12, 31, 3, 46, 0, 0, time.UTC)
-	pdfStrings = regexp.MustCompile(`\(((?:[^()\\]|\\.)*)\) Tj`)
+	pdfStrings = regexp.MustCompile(`BT ([0-9. ]+) rg /F[0-2] [0-9.]+ Tf [0-9.]+ ([0-9.]+) Td \(((?:[^()\\]|\\.)*)\) Tj`)
 	pdfEscapes = regexp.MustCompile(`\\([0-7]{3}|.)`)
 )
 
@@ -39,18 +39,28 @@ func pdfText(t *testing.T, v CaseView) string {
 
 // fileText is the text of a PDF file without its footers.
 func fileText(file []byte, footer string) string {
-	var parts []string
+	const gray = "0.357 0.392 0.451"
+	var (
+		b            strings.Builder
+		color, place string
+	)
 	for _, m := range pdfStrings.FindAllSubmatch(file, -1) {
-		parts = append(parts, strings.TrimSpace(pdfEscapes.ReplaceAllStringFunc(string(m[1]), func(e string) string {
+		// The parts of one sentence stand side by side. A label is gray, and
+		// its value is not.
+		if string(m[2]) != place || color == gray && string(m[1]) != gray {
+			b.WriteByte(' ')
+		}
+		color, place = string(m[1]), string(m[2])
+		b.WriteString(pdfEscapes.ReplaceAllStringFunc(string(m[3]), func(e string) string {
 			var code rune
 			if n, _ := fmt.Sscanf(e, `\%03o`, &code); n == 1 {
 				return string(code)
 			}
 			return e[1:]
-		})))
+		}))
 	}
-	footers := regexp.MustCompile(regexp.QuoteMeta(footer) + ` Page \d+ of \d+ `)
-	return footers.ReplaceAllString(strings.Join(parts, " ")+" ", "")
+	footers := regexp.MustCompile(regexp.QuoteMeta(footer) + ` ?Page \d+ of \d+ `)
+	return footers.ReplaceAllString(strings.Join(strings.Fields(b.String()), " ")+" ", "")
 }
 
 // wantPDF checks that text holds the wanted texts in their order, and none
@@ -83,10 +93,10 @@ func TestPDFOfARuleCase(t *testing.T) {
 		"NW-42", "CRITICAL", "Suspected integration credential misuse", "analytics in demo", "Human review, report verified by the detector",
 		"What happened", "analytics-sync made 859 requests",
 		"What the investigator found", "No approved job accounts for 847 of 859 requests",
-		"What to do next", "Review suspension and rotation with the integration owner.", "Impact", pdfIntro,
+		"What to do next", "Review suspension and rotation with the integration owner.", "Impact",
+		"What it could not establish", "Who sent the requests.", pdfIntro,
 		"What opened the case", "cred-17", "The report in detail", "Suspected misuse", "12 requests matched", "(E6)",
-		"What it could not establish", "Who sent the requests.",
-		"Queries and answers", "The detector checked the report against the answers.", "E6 Could approved jobs explain the requests?",
+		"Queries and answers", "The detector checked the report against the answers.", "E6: Could approved jobs explain the requests?",
 		"Answer: The scheduler has reported every approved job",
 		"Responses and operator actions", "27 Dec 2026, 03:45:00 UTC by dana", "Sent at the triage deadline.",
 		"Timeline", "27 Dec 2026, UTC", "Case opened: Integration read surge.", "Reported. The detector verified the report.",
@@ -164,8 +174,8 @@ func TestPDFOfAnAccessCase(t *testing.T) {
 		Link:     report.LinkClaim{Requests: 1, Linked: 1, JobRefs: []string{"W1"}, UploadRefs: []string{"U1"}},
 		Unknowns: []string{"Why the job read the guest."}}
 	v.Report, v.Access, v.Verification, v.Unknowns = accessText(r), accessView(r), string(cases.Verified), r.Unknowns
-	wantPDF(t, pdfText(t, v), []string{"The read belongs to job W1.", "Linked to a job, cause unknown", "linked to job W1, which upload U1 created",
-		"Why the job read the guest."}, []string{"matched approved jobs"})
+	wantPDF(t, pdfText(t, v), []string{"The read belongs to job W1.", "Why the job read the guest.",
+		"Linked to a job, cause unknown", "linked to job W1, which upload U1 created"}, []string{"matched approved jobs"})
 }
 
 func TestPDFOfAWatchCase(t *testing.T) {
@@ -180,12 +190,12 @@ func TestPDFOfAWatchCase(t *testing.T) {
 	wantPDF(t, pdfText(t, h.caseJSON("/v1/incidents/NW-42")), []string{"Watch matched and needs attention",
 		"The watch W-1 (Guest export) matched 3 requests: " + exportOp + " on fictionalco-api.",
 		"What the investigator found", "The vendor key exported the guest list.",
-		"What to do next", "Ask the owner of the caller whether this use is expected.",
+		"What to do next", "Ask the owner of the caller whether this use is expected.", "What it could not establish", "Who started the export.",
 		"What opened the case", "Credential " + vendorKey + " successfully calls", "Matches 3, at ", watchAsked, hostileQuestion, "Needs attention",
-		"C1 (" + vendorKey + ") also used the export", "C1 sent every request", "What it could not establish", "Who started the export.",
+		"C1 (" + vendorKey + ") also used the export", "C1 sent every request",
 		"Queries that the investigator chose", "The detector computed 2 answers again from its own copy of 17 requests, and all of them agree.",
-		"E2 What is new against the earlier periods, by operation?", "Answer: Nothing is marked new", "14 at the same time on 7 of 7 earlier days",
-		"E3 What happened in the minute of the first match, by caller?", "C1 (" + vendorKey + "): 3 requests", "Case opened: Watch matched.",
+		"E2: What is new against the earlier periods, by operation?", "Answer: Nothing is marked new", "14 at the same time on 7 of 7 earlier days",
+		"E3: What happened in the minute of the first match, by caller?", "C1 (" + vendorKey + "): 3 requests", "Case opened: Watch matched.",
 	}, []string{"matched approved jobs", "watch_match", "first 2026", vendorKey + ") (" + vendorKey})
 }
 
@@ -220,7 +230,7 @@ func TestPDFOfASignInCase(t *testing.T) {
 		"2,844 of 2,847 sign-in attempts failed in the window", "The sign-ins went to POST /auth/login.",
 		"What the investigator found", "Session " + signInSessionRef(signInExport), "What to do next", "The report in detail", "(E5)",
 		"What it could not establish", report.SignInLimit,
-		"Counts against the baseline", "20 Dec 2026, 01:20  window",
+		"Counts against the baseline", "20 Dec 2026, 01:20 window",
 		"Action accepted", "sara approved ending the session", "The application accepted the instruction to end the session",
 		"This does not undo what was already read.",
 		"Case opened: Unusual sign-in failures.", "Approved the action: end session " + reviewSession + " on nw-demo.",

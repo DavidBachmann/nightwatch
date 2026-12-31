@@ -97,6 +97,10 @@ func (d *Doc) Bytes() []byte {
 	return b.Bytes()
 }
 
+// codePad is how far the background of code reaches past its text. It stays
+// within the space beside it.
+const codePad = 1.2
+
 // content draws one page. The notes come first, because their background
 // lies under the text.
 func (d *Doc) content(lines []placed, number, total int) []byte {
@@ -117,6 +121,11 @@ func (d *Doc) content(lines []placed, number, total int) []byte {
 	for _, l := range lines {
 		if l.divider {
 			box(&b, rule, margin, l.top, textWidth, 0.75)
+		}
+		for _, r := range l.runs {
+			if r.style.code {
+				box(&b, shade, margin+r.x-codePad, l.top+baseline(l)-r.style.size*0.86, width(r.text, r.style)+2*codePad, r.style.size*1.2)
+			}
 		}
 		for _, r := range l.runs {
 			draw(&b, r, margin, l.top+baseline(l))

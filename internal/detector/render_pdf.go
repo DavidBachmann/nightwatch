@@ -68,16 +68,20 @@ type casePDF struct {
 // Nightwatch, reasons adds why the next step is due and what it changes,
 // tight saves room with plain headings, and runes bounds each text.
 type frontPage struct {
-	intro, reasons, tight bool
-	runes                 int
+	intro, reasons, unknowns, tight bool
+	runes                           int
 }
 
 // frontPages go from the fullest page to the shortest one. The first that
 // fits wins.
 var frontPages = []frontPage{
+	{intro: true, reasons: true, unknowns: true, runes: maxPDFRunes},
+	{reasons: true, unknowns: true, runes: maxPDFRunes},
 	{intro: true, reasons: true, runes: maxPDFRunes},
 	{reasons: true, runes: maxPDFRunes},
-	// Without the reasons, the explanation can fit again.
+	// Without the reasons, the rest can fit again.
+	{intro: true, unknowns: true, runes: maxPDFRunes},
+	{unknowns: true, runes: maxPDFRunes},
 	{intro: true, runes: maxPDFRunes},
 	{runes: maxPDFRunes},
 	{tight: true, runes: maxPDFRunes},
@@ -118,8 +122,10 @@ func renderPDF(v CaseView, at time.Time, limit int) []byte {
 	}
 	name := clip(printable(v.CaseID+" "+v.Title), maxValueRunes)
 	c := &casePDF{v: v, limit: limit, names: aliasNames(v)}
+	code := newCodeFinder(codeValues(v))
 	for _, f := range frontPages {
 		c.Doc, c.first, c.firstCut = pdf.New(name, v.CaseID, accent), f, false
+		c.SplitCode(code.split)
 		if c.firstPage(); c.PageCount() == 1 {
 			break
 		}
@@ -128,7 +134,9 @@ func renderPDF(v CaseView, at time.Time, limit int) []byte {
 	c.inFull()
 	c.trigger()
 	c.findings()
-	c.unknowns()
+	if !c.first.unknowns {
+		c.unknowns()
+	}
 	c.consequences()
 	c.queries()
 	c.baselineCounts()
@@ -259,9 +267,12 @@ func (c *casePDF) firstPage() {
 	c.Text(c.brief(c.happened()))
 	c.found()
 	c.frontSection("What to do next")
-	c.Strong(c.brief(c.next()))
+	c.Key(c.brief(c.next()))
 	if c.first.reasons {
 		c.reasons()
+	}
+	if c.first.unknowns {
+		c.unknowns()
 	}
 	if c.first.intro {
 		c.Divider()
@@ -347,7 +358,7 @@ func (c *casePDF) found() {
 	}
 	switch {
 	case r != nil:
-		c.Strong(c.brief(r.Summary))
+		c.Key(c.brief(r.Summary))
 		switch {
 		case r.Source == report.SourceDeterministic && v.Verification != string(cases.Rejected):
 			c.Small(writtenBy(r.Source))
@@ -355,7 +366,7 @@ func (c *casePDF) found() {
 			c.Small("Written by the investigator. The detector did not verify it.")
 		}
 	case v.Triage != nil:
-		c.Strong(c.brief(v.Triage.Hypothesis))
+		c.Key(c.brief(v.Triage.Hypothesis))
 	case v.Verification == "" || warning == "":
 		c.Text(c.brief(investigationText(v)))
 	}
@@ -685,7 +696,7 @@ func (c *casePDF) queries() {
 		c.Lead(c.clip(wr.CheckText))
 		queries, more := firstOf(c, wr.Queries, maxPDFItems, "question")
 		for _, q := range queries {
-			c.item(q.EvidenceID, q.Question, "")
+			c.item(q.EvidenceID+":", q.Question, "")
 			c.Detail(c.clip("Answer: " + q.Finding))
 			rows, more := firstOf(c, q.Rows, maxPDFItems, "group")
 			for _, r := range rows {
@@ -711,7 +722,7 @@ func (c *casePDF) queries() {
 	c.Lead("The investigator asked the evidence service these questions. " + check)
 	shown, more := firstOf(c, rows, maxPDFItems, "question")
 	for _, e := range shown {
-		c.item(e.EvidenceID, callQuestion(e.Tool, 0), "")
+		c.item(e.EvidenceID+":", callQuestion(e.Tool, 0), "")
 		c.Detail(c.clip("Answer: " + c.toolAnswer(e)))
 	}
 	more()

@@ -155,7 +155,7 @@ func TestWeeklyPDFOfAQuietWeek(t *testing.T) {
 	wantPDF(t, weeklyText(t, quietWeek()), []string{"Weekly report", "Period 21 Dec 2026 to 27 Dec 2026, in UTC",
 		"Nightwatch watched the whole week.", "It does not prove that nothing bad happened.",
 		"What needs you", "Nothing needs you now.", "What it saw", "api (fictionalco-api, production)", "Requests 1,204,311", "Last message 28 Dec 2026, 00:02 UTC", "Gaps none recorded",
-		"What it did", "0 opened, 0 resolved", "none ended", "Watches", "W-1 (Guest export) GET /v1/guests/export. Mode: enabled, 0 matches.",
+		"What it did", "0 opened, 0 resolved", "none ended", "Watches", "W-1 (Guest export): GET /v1/guests/export. Mode: enabled, 0 matches.",
 		"This version was made on 28 Dec 2026, 00:03:00 UTC. A new version replaces it every Monday."},
 		[]string{"NEEDS YOU", "since", "$", "cost"})
 }

@@ -24,9 +24,8 @@ var plainForms = map[rune]string{
 const unknown = '?'
 
 // encode converts text to WinAnsi and reports whether it replaced a
-// character with the unknown sign. Runs of spaces become one space, and the
-// spaces at both ends go, unless spaces is set.
-func encode(text string, spaces bool) (code string, replaced bool) {
+// character with the unknown sign.
+func encode(text string) (code string, replaced bool) {
 	var b strings.Builder
 	for _, r := range text {
 		switch {
@@ -43,22 +42,7 @@ func encode(text string, spaces bool) (code string, replaced bool) {
 			replaced = true
 		}
 	}
-	if spaces {
-		return strings.TrimRight(b.String(), " "), replaced
-	}
-	return collapse(b.String()), replaced
-}
-
-// collapse works on bytes, because WinAnsi text is not valid UTF-8.
-func collapse(code string) string {
-	out := make([]byte, 0, len(code))
-	for i := range len(code) {
-		if code[i] == ' ' && (len(out) == 0 || out[len(out)-1] == ' ') {
-			continue
-		}
-		out = append(out, code[i])
-	}
-	return strings.TrimRight(string(out), " ")
+	return b.String(), replaced
 }
 
 func codeWidth(code byte, s style) float64 {

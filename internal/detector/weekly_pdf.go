@@ -35,9 +35,10 @@ func RenderWeeklyPDF(v WeeklyView) ([]byte, error) {
 	return fitPDF("weekly", func(limit int) []byte {
 		tag, accent := v.tag()
 		c := &weeklyPDF{casePDF: &casePDF{Doc: pdf.New(weeklyTitle, weeklyTitle, accent), limit: limit}, w: v}
+		c.SplitCode(newCodeFinder(v.codeValues()).split)
 		c.Head("Nightwatch", tag, "Weekly report")
 		c.Row("Period", periodText(v.start(), v.To))
-		c.Strong(c.clip(v.verdict()))
+		c.Key(c.clip(v.verdict()))
 		if v.Opened == 0 {
 			c.Small(noProof)
 		}
@@ -48,6 +49,18 @@ func RenderWeeklyPDF(v WeeklyView) ([]byte, error) {
 		c.end()
 		return c.Bytes()
 	})
+}
+
+// codeValues are the feeds, apps, watches and operations of the report.
+func (v WeeklyView) codeValues() []string {
+	var out []string
+	for _, f := range v.Feeds {
+		out = append(out, f.Name, f.App)
+	}
+	for _, w := range v.Watches {
+		out = append(out, w.WatchID, w.Operation)
+	}
+	return out
 }
 
 // start is when the data of the report starts: From, or later when every
@@ -234,11 +247,11 @@ func (c *weeklyPDF) needs() {
 		return
 	}
 	for _, w := range v.Waiting {
-		c.item(w.CaseID, c.name(w.Title), "(opened "+weeklyTime(w.OpenedAt)+")")
+		c.item(w.CaseID+":", c.name(w.Title), "(opened "+weeklyTime(w.OpenedAt)+")")
 	}
 	c.andMore(len(v.Waiting), v.WaitingTotal, "case", "cases")
 	if len(v.Feeds) == 0 {
-		c.item("Feeds", "No feed is paired. Pair a feed with nightwatch pair-feed, then restart the detector.", "")
+		c.item("Feeds:", "No feed is paired. Pair a feed with nightwatch pair-feed, then restart the detector.", "")
 	}
 	for _, f := range top(v.silentFeeds()) {
 		text := f.StateLabel + ". Reason: " + codeText(f.Reason) + "."
@@ -247,11 +260,11 @@ func (c *weeklyPDF) needs() {
 		} else if f.State == string(feed.StateUnverified) {
 			text = "Connected, but no request arrived for more than a day. Check that the app still logs its requests."
 		}
-		c.item("Feed "+c.name(f.Name), text, "")
+		c.item("Feed "+c.name(f.Name)+":", text, "")
 	}
 	c.andMore(maxPDFItems, len(v.silentFeeds()), "feed", "feeds")
 	for _, w := range top(v.blindWatches()) {
-		c.item("Watch "+c.watchName(w), fmt.Sprintf("It cannot tell who calls: %d of the last %s to %s %s no caller. "+
+		c.item("Watch "+c.watchName(w)+":", fmt.Sprintf("It cannot tell who calls: %d of the last %s to %s %s no caller. "+
 			"Check the application's authentication logging.", w.Missing, countOf(w.Window, "request"), w.Operation,
 			map[bool]string{true: "names", false: "name"}[w.Missing == 1]), "")
 	}
@@ -265,11 +278,11 @@ func (c *weeklyPDF) needs() {
 		if a.MayHaveArrived {
 			text = "The alert " + about + " is unconfirmed. It may have arrived."
 		}
-		c.item("Alert", text, "("+weeklyTime(a.At)+")")
+		c.item("Alert:", text, "("+weeklyTime(a.At)+")")
 	}
 	c.andMore(len(v.FailedAlerts), v.FailedAlertsTotal, "failed alert", "failed alerts")
 	for _, w := range top(v.heldWatches()) {
-		c.item("Alerts of "+c.watchName(w), w.Held, "")
+		c.item("Alerts of "+c.watchName(w)+":", w.Held, "")
 	}
 	c.andMore(maxPDFItems, len(v.heldWatches()), "watch", "watches")
 }
@@ -356,7 +369,7 @@ func (c *weeklyPDF) did() {
 		if !k.ResolvedAt.IsZero() {
 			tail += " " + weeklyTime(k.ResolvedAt)
 		}
-		c.item(k.CaseID, c.name(k.Title), "("+tail+")")
+		c.item(k.CaseID+":", c.name(k.Title), "("+tail+")")
 	}
 	c.andMore(len(v.Cases), v.CasesTotal, "case", "cases")
 }
@@ -399,7 +412,7 @@ func (c *weeklyPDF) watches() {
 		if w.AddedAt.After(v.From) {
 			text += " Added " + weeklyTime(w.AddedAt) + "."
 		}
-		c.item(c.watchName(w), text, "")
+		c.item(c.watchName(w)+":", text, "")
 	}
 	c.andMore(maxPDFItems, len(v.Watches), "watch", "watches")
 }

@@ -153,7 +153,7 @@ func TestWrap(t *testing.T) {
 	d := New("t", "f", red)
 	lines := func(text string, limit float64) []string {
 		var out []string
-		for _, l := range wrap(d.cells([]span{{text, style{font: mono, size: 10}}}, false), limit) {
+		for _, l := range wrap(d.cells([]span{{text: text, style: style{font: mono, size: 10}}}, false), limit) {
 			s := ""
 			for _, r := range runsOf(l, 0) {
 				s += r.text
@@ -189,22 +189,115 @@ func TestEncode(t *testing.T) {
 		replaced bool
 	}{
 		{"plain text", "plain text", false},
-		{"  two\n\tlines  ", "two lines", false},
+		{" two\n\tlines ", " two  lines ", false},
 		{"Davíð Þór", "Dav\xed\xf0 \xde\xf3r", false},
 		{"€ “x” … •", "\x80 \x93x\x94 \x85 \x95", false},
 		{"a → b ≥ c", "a -> b >= c", false},
-		{"no\u00a0break\u202eevil\u200b", "no break evil", false},
+		{"no\u00a0break\u202eevil\u200b", "no break evil ", false},
 		{"日本 ok", "?? ok", true},
 		{"\U0001f600", "?", true},
 		{"bad \xff byte", "bad ? byte", true},
 	} {
-		got, replaced := encode(tt.in, false)
+		got, replaced := encode(tt.in)
 		if got != tt.want || replaced != tt.replaced {
 			t.Errorf("encode(%q) = %q, %t; want %q, %t", tt.in, got, replaced, tt.want, tt.replaced)
 		}
 	}
-	if got, _ := encode("  a   b  ", true); got != "  a   b" {
-		t.Errorf("encode with spaces = %q", got)
+}
+
+// splitTicks marks the text between two ticks as code.
+func splitTicks(text string) []Segment {
+	var out []Segment
+	for i, part := range strings.Split(text, "'") {
+		if part != "" {
+			out = append(out, Segment{Text: part, Code: i%2 == 1})
+		}
+	}
+	return out
+}
+
+// lineText is the text of each line, with code between ticks.
+func lineText(d *Doc) []string {
+	var out []string
+	for _, l := range d.lines {
+		s := ""
+		for _, r := range l.runs {
+			if r.style.code {
+				s += "'" + r.text + "'"
+			} else {
+				s += r.text
+			}
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// Code keeps its own font inside a sentence, and no space appears or goes at
+// its edges. It moves to the next line as one piece while it fits there.
+func TestCodeInAParagraph(t *testing.T) {
+	d := New("t", "f", red)
+	d.SplitCode(splitTicks)
+	for _, tt := range []struct{ in, want string }{
+		{"Session 'sess-01', used", "Session 'sess-01', used"},
+		{"It is 'sess-01'.", "It is 'sess-01'."},
+		{"('sess-01')", "('sess-01')"},
+		{"'a'  'b'", "'a' 'b'"},
+		{"  'a' ", "'a'"},
+	} {
+		d.lines = nil
+		d.Text(tt.in)
+		if got := strings.Join(lineText(d), "|"); got != tt.want {
+			t.Errorf("text %q = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+
+	fill := strings.Repeat("word ", 13)
+	d.lines = nil
+	d.Text(fill + "used 'GET /v1/customers/export' twice.")
+	if got := lineText(d); len(got) != 2 || !strings.HasPrefix(got[1], "'GET /v1/customers/export' twice.") {
+		t.Errorf("a route at the end of a line = %q", got)
+	}
+	long := "'" + strings.Repeat("0123456789", 12) + "'"
+	d.lines = nil
+	d.Text("Key " + long + ".")
+	if got := strings.Join(lineText(d), ""); strings.ReplaceAll(got, "''", "") != "Key"+long+"." || len(d.lines) != 3 {
+		t.Errorf("a long key = %q", lineText(d))
+	}
+
+	// Every run starts where the one before it ends.
+	for _, l := range d.lines {
+		for i := 1; i < len(l.runs); i++ {
+			if end := l.runs[i-1].x + width(l.runs[i-1].text, l.runs[i-1].style); end-l.runs[i].x > 0.001 || l.runs[i].x-end > 0.001 {
+				t.Errorf("%q starts at %.2f, want %.2f", l.runs[i].text, l.runs[i].x, end)
+			}
+		}
+	}
+
+	// A title, a heading and a table are never split.
+	d.lines = nil
+	d.Section("The 'x' heading")
+	d.Table("a  'x'  b")
+	if got := strings.Join(lineText(d), "|"); got != "|The 'x' heading|a  'x'  b" || d.lines[1].runs[0].style.code {
+		t.Errorf("heading and table = %q", got)
+	}
+}
+
+// On a phone of 390 points the body text stays at or above 9 points, and
+// only the title, the headings and the severity are bold.
+func TestTextSizes(t *testing.T) {
+	const phone = 390.0 / pageWidth
+	for name, s := range map[string]style{"body": bodyStyle, "key": keyStyle, "label": labelStyle, "event": eventStyle} {
+		if s.size*phone < 9 || s.font == bold {
+			t.Errorf("%s text has %.1f points on a phone", name, s.size*phone)
+		}
+	}
+	for _, l := range sample().lines {
+		for _, r := range l.runs {
+			if r.style.font == bold && r.style != titleStyle && r.style != headingStyle && r.style.color != red {
+				t.Errorf("%q is bold", r.text)
+			}
+		}
 	}
 }
 
