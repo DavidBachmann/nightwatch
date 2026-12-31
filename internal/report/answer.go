@@ -38,6 +38,7 @@ const (
 
 var (
 	repeatedOpening = regexp.MustCompile(`^(I c|C)annot (tell|do that)[.:]\s*`)
+	rowWord         = regexp.MustCompile(`\b([0-9]+) row(s?)\b`)
 	ownOpening      = regexp.MustCompile(`^(I c|C)annot tell\b`)
 )
 
@@ -45,6 +46,8 @@ var (
 // and the text. A definite answer from an incomplete history says so.
 func (a Answer) Shown(f WatchFacts) string {
 	text := strings.TrimSpace(repeatedOpening.ReplaceAllString(a.Text, ""))
+	// The tools count rows. A person reads about records.
+	text = rowWord.ReplaceAllString(text, "$1 record$2")
 	if first, size := utf8.DecodeRuneInString(text); size > 0 && text != a.Text {
 		text = strings.ToUpper(string(first)) + text[size:]
 	}

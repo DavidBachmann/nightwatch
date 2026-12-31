@@ -307,7 +307,7 @@ func TestBaselineSurgeOpensOneCaseAcrossARestart(t *testing.T) {
 	if !strings.Contains(v.Baseline.Text, "859 successful requests for GET /v1/records come from credential cred_vendor, at or above the surge threshold of 600") {
 		t.Errorf("case text:\n%s", v.Baseline.Text)
 	}
-	if v.Title != "Volume surge against the baseline" || v.NextStep != baselineNextStep || len(v.Baseline.Windows) != 1 {
+	if v.Title != "Surge of requests with one key" || v.NextStep != baselineNextStep || len(v.Baseline.Windows) != 1 {
 		t.Errorf("view = %q, %q, windows %+v", v.Title, v.NextStep, v.Baseline.Windows)
 	}
 

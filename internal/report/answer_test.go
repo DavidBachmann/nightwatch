@@ -81,6 +81,7 @@ func TestAnswerShown(t *testing.T) {
 	}{
 		{Answer{Verdict: AnswerGiven, Text: "No.", Evidence: []string{"E2"}}, "No. The earlier logs have gaps."},
 		{Answer{Verdict: AnswerGiven, Text: "512 requests.", Evidence: []string{"E1"}}, "512 requests."},
+		{Answer{Verdict: AnswerGiven, Text: "The reads with 20 rows went on.", Evidence: []string{"E1"}}, "The reads with 20 records went on."},
 		{Answer{Verdict: AnswerCannotTell, Text: "I cannot tell: the logs end."}, "I cannot tell. The logs end."},
 		{Answer{Verdict: AnswerCannotTell, Text: "I cannot tell whether it stopped."}, "I cannot tell whether it stopped."},
 		{Answer{Verdict: AnswerCannotTell, Text: "Cannot tell whether it stopped."}, "I cannot tell whether it stopped."},

@@ -1201,7 +1201,7 @@ func title(assessment string, signal detect.Signal) string {
 	case detect.BaselineNewOperation:
 		return "New operation against the baseline"
 	case detect.BaselineVolumeSurge:
-		return "Volume surge against the baseline"
+		return "Surge of requests with one key"
 	case detect.BaselineBreadth:
 		return "Breadth change against the baseline"
 	case detect.BaselineNewCaller:

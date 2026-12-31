@@ -208,7 +208,7 @@ func TestPDFOfABaselineSurge(t *testing.T) {
 	b.send(recordsRoute, vendorCred, 859, hourAt(7), time.Minute)
 	b.evaluateAt(afterWindow(hourAt(7)))
 	v, _ := b.checked("NW-42")
-	wantPDF(t, pdfText(t, v), []string{"Volume surge against the baseline",
+	wantPDF(t, pdfText(t, v), []string{"Surge of requests with one key",
 		"What happened", "The key " + vendorCred + " made 859 successful requests to GET /v1/records in 5 minutes. It usually makes 60.",
 		"An investigation is about to start.", "What to do next", "Resolve the case when you know.", "Ask the credential's owner to reconcile",
 		"Counts against the baseline", "20 Dec 2026, 07:10 to 07:15 UTC", "earlier windows, one hour apart",

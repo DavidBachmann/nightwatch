@@ -43,7 +43,7 @@ func baselineAPI(t *testing.T) *[]*http.Request {
 				Stored: 420, Duplicates: 1, Skipped: 2, Cutoff: at("07:10:00"), Spans: 2, First: &first, Last: &last})
 		case "/v1/incidents":
 			json.NewEncoder(w).Encode(map[string]any{"incidents": []detector.IncidentSummary{{
-				CaseID: "NW-43", StatusLabel: "DETECTED", Severity: "critical", Title: "Volume surge against the baseline",
+				CaseID: "NW-43", StatusLabel: "DETECTED", Severity: "critical", Title: "Surge of requests with one key",
 				OpenedAt: at("07:16:00"),
 				Baseline: &detector.BaselineSummary{Feed: "nw-demo", Kind: "volume_surge", Operation: "GET /v1/records",
 					CredentialRef: "cred_vendor", WindowStart: at("07:10:00"), WindowEnd: at("07:15:00"), Period: "1h0m0s",
@@ -51,7 +51,7 @@ func baselineAPI(t *testing.T) *[]*http.Request {
 			}}})
 		case "/v1/incidents/NW-43":
 			json.NewEncoder(w).Encode(detector.CaseView{
-				CaseID: "NW-43", Title: "Volume surge against the baseline", State: "detected", StatusLabel: "DETECTED",
+				CaseID: "NW-43", Title: "Surge of requests with one key", State: "detected", StatusLabel: "DETECTED",
 				Severity: "critical", Signal: "baseline_volume_surge", Service: "nw-demo", Environment: "production",
 				CredentialRef: "cred_vendor", NextStep: "Check the facts of the break.",
 				Baseline: &detector.BaselineCaseView{Feed: "nw-demo", Kind: "volume_surge", Operation: "GET /v1/records",
@@ -230,7 +230,7 @@ func TestIncidentsListBaselineCases(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		`NW-43 +DETECTED +critical +Volume surge against the baseline`,
+		`NW-43 +DETECTED +critical +Surge of requests with one key`,
 		`BASELINE CASE +FEED +BREAK +LATEST WINDOW +PERIOD +WINDOWS +MEMBERS`,
 		`NW-43 +nw-demo +volume_surge of credential cred_vendor on GET /v1/records +2026-12-27 07:10 to 07:15 UTC +1h0m0s +1 +859`,
 		`nightwatch inspect CASE shows the checked facts of a baseline case\.`,
