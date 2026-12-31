@@ -32,6 +32,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) error {
 	afterSleep := fs.Bool("after-sleep", false, "detector role: the Sprites had no traffic for 45 seconds, so the wake checks meet cold Sprites")
 	responderSprite := fs.String("responder-sprite", "", "detector and org roles: the responder Sprite's name, when containment is on")
 	adminAddr := fs.String("admin-addr", "", "investigator role: the admin host:port that must refuse an unsigned action; notifier role: the admin host:port that must not answer; org role: the host that the responder's egress policy allows")
+	evidenceApp := fs.String("evidence-app", "", "org role: the evidence service's Fly app, which must have a Flycast address and no public IP address; empty skips the check")
 	demoApp := fs.String("demo-app", "", "org role: the demo's Fly app, which must have a Flycast address and no public IP address; empty skips the check")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -61,6 +62,7 @@ func runDoctor(args []string, stdout, stderr io.Writer) error {
 		AfterSleep:         *afterSleep,
 		ResponderSprite:    *responderSprite,
 		AdminAddr:          *adminAddr,
+		EvidenceApp:        *evidenceApp,
 		DemoApp:            *demoApp,
 	}, deps)
 

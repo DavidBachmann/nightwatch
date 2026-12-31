@@ -64,6 +64,11 @@ type fakeFly struct {
 	doctor    map[string]string
 	proxyBase string
 	stopped   int
+	// failing, when set, says which changes fail. It gets the change as the
+	// event log would show it, without the image.
+	failing func(change string) bool
+	// onBuild runs while BuildImage builds the image.
+	onBuild func()
 	// onOrgToken runs while CreateOrgToken mints the token.
 	onOrgToken func()
 }
@@ -81,6 +86,13 @@ func newFakeFly(ev *events) *fakeFly {
 			"responder": pass("responder")},
 		proxyBase: "http://detector.test",
 	}
+}
+
+func (f *fakeFly) fails(change string) error {
+	if f.failing != nil && f.failing(change) {
+		return errors.New("fly failed: " + change)
+	}
+	return nil
 }
 
 func (f *fakeFly) record(args ...string) {
@@ -195,12 +207,18 @@ func (f *fakeFly) CreateOrgToken(_ context.Context, org, name string) (string, e
 
 func (f *fakeFly) BuildImage(_ context.Context, r BuildRequest) (string, error) {
 	f.record("deploy --build-only", r.App, r.Label)
+	if f.onBuild != nil {
+		f.onBuild()
+	}
 	f.ev.add("fly deploy --build-only --app %s", r.App)
 	return "registry.fly.io/" + r.App + ":" + r.Label, nil
 }
 
 func (f *fakeFly) Deploy(_ context.Context, r DeployRequest) error {
 	f.record("deploy", r.App, r.Image, r.Config)
+	if err := f.fails("deploy " + r.App); err != nil {
+		return err
+	}
 	toml, err := os.ReadFile(r.Config)
 	if err != nil {
 		return err
@@ -235,6 +253,18 @@ func (f *fakeFly) IPs(_ context.Context, app string) ([]doctor.IPAddress, error)
 	return slices.Clone(f.ips[app]), nil
 }
 
+func (f *fakeFly) AllocateFlycast(_ context.Context, org, app string) error {
+	f.record("ips allocate-v6 --private", org, app)
+	if err := f.fails("allocate " + app); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ips[app] = append(f.ips[app], doctor.IPAddress{Address: "fdaa:0:1a2b:0:1::8", Type: "private_v6"})
+	f.ev.add("fly ips allocate-v6 %s", app)
+	return nil
+}
+
 func (f *fakeFly) SpriteExec(_ context.Context, org, sprite string, argv ...string) ([]byte, error) {
 	f.record(append([]string{"sprites exec", org, sprite}, argv...)...)
 	switch {
@@ -254,6 +284,9 @@ func (f *fakeFly) SpriteExec(_ context.Context, org, sprite string, argv ...stri
 
 func (f *fakeFly) SpritePush(_ context.Context, org, sprite, local, remote string) error {
 	f.record("sprites file push", org, sprite, local, remote)
+	if err := f.fails("push " + sprite); err != nil {
+		return err
+	}
 	if _, err := os.Stat(local); err != nil {
 		return err
 	}
@@ -331,10 +364,15 @@ type fakeSprites struct {
 	// failPut and failPatch fail the writes of a connection's destinations
 	// and policy.
 	failPut, failPatch bool
+	// dests maps a Fly connection to its destinations. failDests, when it
+	// matches them, fails a write of destinations.
+	dests     map[string]string
+	failDests string
 }
 
 func newFakeSprites(t *testing.T, ev *events, token string) *fakeSprites {
-	return &fakeSprites{t: t, ev: ev, token: token, sprites: map[string]*Sprite{}, versions: map[string]string{}, policies: map[string][]any{}}
+	return &fakeSprites{t: t, ev: ev, token: token, sprites: map[string]*Sprite{}, versions: map[string]string{}, policies: map[string][]any{},
+		dests: map[string]string{}}
 }
 
 func (s *fakeSprites) addConn(id, provider string, policy map[string]any) {
@@ -481,6 +519,7 @@ func (s *fakeSprites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			s.t.Errorf("fly connection token = %q, want a FlyV1 token", tok)
 		}
 		s.addConn(id, "fly", body["access_policy"].(map[string]any))
+		s.dests[id] = string(dest)
 		reply(http.StatusCreated, map[string]any{"connection": map[string]any{"id": id, "provider": "fly"}})
 	case r.Method == http.MethodPost && path == "/oauth/connections/custom_api":
 		s.custom = body
@@ -495,10 +534,11 @@ func (s *fakeSprites) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if tok, _ := body["token"].(string); !strings.HasPrefix(tok, "FlyV1 ") {
 			s.t.Errorf("fly connection token = %q, want a FlyV1 token", tok)
 		}
-		if s.failPut {
+		if s.failPut || s.failDests == string(dest) {
 			reply(http.StatusBadGateway, map[string]any{"error": "fly_unavailable"})
 			return
 		}
+		s.dests[id] = string(dest)
 		s.ev.add("api set fly destinations %s %s", id, dest)
 		reply(http.StatusOK, map[string]any{})
 	case r.Method == http.MethodPatch && strings.HasPrefix(path, "/oauth/connections/"):

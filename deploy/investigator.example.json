@@ -1,6 +1,6 @@
 {
   "listen_addr": "0.0.0.0:8080",
-  "evidence_base_url": "http://nightwatch-evidence.internal:8080",
+  "evidence_base_url": "http://nightwatch-evidence.flycast:8080",
   "wake_signing": {
     "key_id": "detector-1",
     "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="

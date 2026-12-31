@@ -218,7 +218,7 @@ func (r staticResolver) Find(_ context.Context, query string) (connector.Lookup,
 
 func TestStartupResolvesTheModelConnector(t *testing.T) {
 	cfg := Config{
-		EvidenceBaseURL: "http://nightwatch-evidence.internal:8080",
+		EvidenceBaseURL: "http://nightwatch-evidence.flycast:8080",
 		WakeSigning:     WakeSigning{KeyID: wakeKeyID, PublicKey: base64.StdEncoding.EncodeToString(wakeKey.Public().(ed25519.PublicKey))},
 		Model: ModelConfig{
 			ExpertModel: expertModel, GuardModel: guardModel, PathPrefix: "/api/v1",
@@ -270,7 +270,7 @@ func TestStartupResolvesTheModelConnector(t *testing.T) {
 func TestRunServesAndStops(t *testing.T) {
 	cfg := Config{
 		ListenAddr:      "127.0.0.1:0",
-		EvidenceBaseURL: "http://nightwatch-evidence.internal:8080",
+		EvidenceBaseURL: "http://nightwatch-evidence.flycast:8080",
 		WakeSigning:     WakeSigning{KeyID: wakeKeyID, PublicKey: base64.StdEncoding.EncodeToString(wakeKey.Public().(ed25519.PublicKey))},
 		Model: ModelConfig{ExpertModel: expertModel, GuardModel: guardModel,
 			Prices: testPrices(expertModel, guardModel)},

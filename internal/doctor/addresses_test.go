@@ -135,3 +135,34 @@ func TestOrgDemoAppCheckRunsWithoutTheSpritesToken(t *testing.T) {
 	deps.IPs = &fakeIPs{ips: []IPAddress{flycastIP}}
 	wantStatus(t, Run(context.Background(), opts, deps), map[string]Status{"config": Fail, "demo app public addresses": Pass})
 }
+
+// The evidence app gets the same two checks, with or without the demo.
+func TestOrgEvidenceAppAddresses(t *testing.T) {
+	for name, tt := range map[string]struct {
+		ips             []IPAddress
+		flycast, public Status
+	}{
+		"flycast only":      {[]IPAddress{flycastIP}, Pass, Pass},
+		"no address":        {nil, Fail, Pass},
+		"a public address":  {[]IPAddress{flycastIP, sharedV4IP}, Pass, Fail},
+		"an egress address": {[]IPAddress{flycastIP, {Address: "203.0.113.9", Type: "egress_v4"}}, Pass, Fail},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ips := &fakeIPs{ips: tt.ips}
+			r, _ := orgRun{conns: healthyOrg(), options: Options{EvidenceApp: "acme-evidence"}, ips: ips}.run(t)
+			wantStatus(t, r, map[string]Status{"evidence app flycast address": tt.flycast, "evidence app public addresses": tt.public,
+				"demo app flycast address": "", "demo app public addresses": ""})
+			if !slices.Equal(ips.apps, []string{"acme-evidence"}) {
+				t.Errorf("listed the addresses of %q", ips.apps)
+			}
+			checks := byName(t, r)
+			if c := checks["evidence app flycast address"]; tt.flycast == Fail &&
+				(c.NextStep != "allocate one with fly ips allocate-v6 --private -a acme-evidence" || !strings.Contains(c.Detail, "http://acme-evidence.flycast:8080")) {
+				t.Errorf("flycast check = %+v", c)
+			}
+			if c := checks["evidence app public addresses"]; tt.public == Fail && !strings.Contains(c.NextStep, " -a acme-evidence") {
+				t.Errorf("public check = %+v", c)
+			}
+		})
+	}
+}

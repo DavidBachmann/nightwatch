@@ -377,7 +377,7 @@ func TestDetectorEvidence(t *testing.T) {
 		w := newDetectorWorld(t)
 		delete(w.vars, "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN")
 		w.vars["FLY_APP_NAME"] = "acme-detector"
-		w.cfg["evidence"] = map[string]any{"url": "http://acme-evidence.internal:8080", "token_env": "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN"}
+		w.cfg["evidence"] = map[string]any{"url": "http://acme-evidence.flycast:8080", "token_env": "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN"}
 		r := w.run(t)
 		c := byName(t, r)["evidence answers"]
 		if c.Status != Fail || !strings.Contains(c.NextStep, "into acme-detector and acme-evidence") {

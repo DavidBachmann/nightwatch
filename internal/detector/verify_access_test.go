@@ -605,6 +605,8 @@ type tamperedEvidence struct {
 	edit  func([]client.OperatorEvidence) []client.OperatorEvidence
 }
 
+func (t tamperedEvidence) Wake(c context.Context) error { return t.inner.Wake(c) }
+
 func (t tamperedEvidence) Signal(c context.Context, caseID string, s client.Signal) (string, error) {
 	return t.inner.Signal(c, caseID, s)
 }
@@ -693,6 +695,8 @@ func mustRows(t *testing.T, ev Evidence) []client.OperatorEvidence {
 }
 
 type downEvidence struct{}
+
+func (downEvidence) Wake(context.Context) error { return errors.New("connection refused") }
 
 func (downEvidence) Signal(context.Context, string, client.Signal) (string, error) {
 	return "", errors.New("connection refused")

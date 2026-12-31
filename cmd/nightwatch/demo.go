@@ -305,7 +305,7 @@ func runDemoBackfillReceipt(args []string, stdout, stderr io.Writer) error {
 
 func runDemoAdvisory(args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("demo advisory", stderr)
-	evidenceURL := fs.String("evidence", "http://nightwatch-evidence.internal:8080", "base URL of the evidence service")
+	evidenceURL := fs.String("evidence", "http://nightwatch-evidence.flycast:8080", "base URL of the evidence service")
 	tokenEnv := fs.String("token-env", "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN", "environment variable that holds the detector's evidence token")
 	from := fs.String("from", "", "start of the incident window, RFC 3339 (default 30 minutes ago)")
 	to := fs.String("to", "", "end of the incident window, RFC 3339 (default 30 minutes from now)")

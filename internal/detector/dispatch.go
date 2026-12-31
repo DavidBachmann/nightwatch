@@ -219,6 +219,7 @@ func (w *Detector) runJob(ctx context.Context, c cases.JobClaim) {
 	}
 	sig := jobSignal(c, subject)
 
+	w.wakeEvidence(ctx, c)
 	evidenceID, err := w.evidence.Signal(ctx, c.CaseID(), sig)
 	if err != nil {
 		w.jobFailed(ctx, c, fmt.Errorf("register the signal: %w", err))
@@ -276,6 +277,11 @@ func (w *Detector) runJob(ctx context.Context, c cases.JobClaim) {
 		w.attemptFailed(ctx, c, held, err)
 		return
 	}
+	if !held {
+		// The evidence service can stop during a long run. A held page gets no
+		// extra wait here, because the rule's final check must come in time.
+		w.wakeEvidence(ctx, c)
+	}
 	var outcome cases.JobOutcome
 	switch {
 	case access:
@@ -301,6 +307,21 @@ func (w *Detector) runJob(ctx context.Context, c cases.JobClaim) {
 	if w.recordOutcome(ctx, c, outcome, held) && held {
 		c.Answered = true
 		w.awaitRule(ctx, c)
+	}
+}
+
+// wakeEvidence waits until the evidence service runs, so the calls that
+// follow keep their short timeouts. For a held page, the wait ends when the
+// investigator's time does. A failure ends no job: the next call then
+// reports it.
+func (w *Detector) wakeEvidence(ctx context.Context, c cases.JobClaim) {
+	if c.Step == cases.StepInvestigate && c.PageHeld() {
+		var cancel context.CancelFunc
+		ctx, cancel = w.untilClock(ctx, w.holdTimes(c.HeldUntil).cutoff)
+		defer cancel()
+	}
+	if err := w.evidence.Wake(ctx); err != nil {
+		w.log.Warn("the evidence service did not start in time", "case_id", c.CaseID(), "err", err)
 	}
 }
 

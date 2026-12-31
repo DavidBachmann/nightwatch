@@ -13,7 +13,7 @@ import (
 
 const (
 	gateway      = "http://sprite.internal/v1/gateway/openrouter/conn_1"
-	evidenceAddr = "nightwatch-evidence.internal:8080"
+	evidenceAddr = "nightwatch-evidence.flycast:8080"
 )
 
 // fakeGateway serves the gateway's connector list and the OpenRouter model
@@ -268,7 +268,7 @@ func TestInvestigatorEvidence(t *testing.T) {
 		w.d = fakeDialer{}
 		r := w.run(t, RoleInvestigator, nil)
 		wantStatus(t, r, map[string]Status{"evidence route": Fail, "evidence health": ""})
-		if c := byName(t, r)["evidence route"]; !strings.Contains(c.NextStep, "nightwatch-evidence.internal port 8080") {
+		if c := byName(t, r)["evidence route"]; !strings.Contains(c.NextStep, "nightwatch-evidence.flycast port 8080") {
 			t.Errorf("next step = %q, want the destination", c.NextStep)
 		}
 	})
@@ -402,9 +402,9 @@ func TestNotifierFailures(t *testing.T) {
 
 func TestHostPort(t *testing.T) {
 	cases := map[string]string{
-		"http://nightwatch-evidence.internal:8080": "nightwatch-evidence.internal:8080",
-		"http://evidence.internal":                 "evidence.internal:80",
-		"https://evidence.example/base":            "evidence.example:443",
+		"http://nightwatch-evidence.flycast:8080": "nightwatch-evidence.flycast:8080",
+		"http://evidence.internal":                "evidence.internal:80",
+		"https://evidence.example/base":           "evidence.example:443",
 	}
 	for in, want := range cases {
 		host, port, err := hostPort(in)
@@ -412,7 +412,7 @@ func TestHostPort(t *testing.T) {
 			t.Errorf("hostPort(%q) = %q, %q, %v; want %s", in, host, port, err, want)
 		}
 	}
-	for _, bad := range []string{"", "nightwatch-evidence.internal:8080", "ftp://x"} {
+	for _, bad := range []string{"", "nightwatch-evidence.flycast:8080", "ftp://x"} {
 		if _, _, err := hostPort(bad); err == nil {
 			t.Errorf("hostPort(%q) has no error", bad)
 		}

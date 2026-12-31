@@ -24,8 +24,8 @@
 //     Nightwatch Sprite is one that Sprite's role uses, and it admits that
 //     Sprite alone. Connectors that admit no Nightwatch Sprite stay out of
 //     the report. Each Nightwatch Sprite has the egress policy that
-//     nightwatch setup writes. With the demo, the demo app has a Flycast
-//     address and no public IP address.
+//     nightwatch setup writes. The evidence app and, with the demo, the demo
+//     app each have a Flycast address and no public IP address.
 //
 // CheckPublicSprite is not a role of nightwatch doctor. nightwatch demo
 // check-sprite runs it on the owner's computer, and it reads only the

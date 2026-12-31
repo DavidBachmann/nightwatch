@@ -181,6 +181,8 @@ type Investigator interface {
 // Evidence is the part of the evidence service that the detector calls with its
 // own token.
 type Evidence interface {
+	// Wake waits until the evidence service runs. It stops when it is idle.
+	Wake(ctx context.Context) error
 	Signal(ctx context.Context, caseID string, s client.Signal) (string, error)
 	RequestSet(ctx context.Context, caseID string, set requestset.Set) error
 	Evidence(ctx context.Context, caseID string) ([]client.OperatorEvidence, error)

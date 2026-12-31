@@ -151,6 +151,16 @@ type ConnectionList struct {
 	PagingField string
 }
 
+// policy returns the access policy of the connection with this ID.
+func (l ConnectionList) policy(id string) *AccessPolicy {
+	for _, c := range l.Connections {
+		if c.ID == id {
+			return c.AccessPolicy
+		}
+	}
+	return nil
+}
+
 // Connection is one connector. HasProvider is false when the provider
 // field is missing or null.
 type Connection struct {

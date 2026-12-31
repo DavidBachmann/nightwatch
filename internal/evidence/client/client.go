@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/requestset"
@@ -20,10 +21,20 @@ import (
 // per tool call by the same amount.
 const DefaultTimeout = 10 * time.Second
 
+// startTimeout bounds how long Wake waits for the evidence service, and
+// retryPause is the pause between two tries of a call.
+const (
+	startTimeout = 30 * time.Second
+	retryPause   = 500 * time.Millisecond
+)
+
 // MaxHistoryWait is the longest history_wait that the evidence service
 // accepts: how long it may hold a repeated ownership_history call while the
 // history is incomplete. The client gives that call this much more time.
 const MaxHistoryWait = 60 * time.Second
+
+// toolPath starts the path of every tool call.
+const toolPath = "/v1/tools/"
 
 // toolOwnershipHistory is the tool whose call the evidence service may hold.
 const toolOwnershipHistory = "ownership_history"
@@ -40,7 +51,7 @@ var (
 // Config configures a Client.
 type Config struct {
 	// BaseURL is the evidence service, such as
-	// http://nightwatch-evidence.internal:8080.
+	// http://nightwatch-evidence.flycast:8080.
 	BaseURL string
 	// HTTPClient sends the requests. Nil means a client whose transport
 	// uses no proxy. The client never follows redirects, whatever this
@@ -146,6 +157,49 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("evidence service answered HTTP %d", e.StatusCode)
 }
 
+// Wake waits until the evidence service answers its health check. The Fly
+// proxy stops an idle evidence Machine, and it holds the request that starts
+// it again. While the Machine stops or starts, a try can also end in 502, 503
+// or a refused or reset connection, so Wake tries again. Every other failure
+// ends the wait.
+func (c *Client) Wake(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, startTimeout)
+	defer cancel()
+	for {
+		status, raw, err := c.once(ctx, http.MethodGet, "/healthz", nil)
+		switch {
+		case err == nil && status == http.StatusOK:
+			return nil
+		case err == nil:
+			err = statusError(status, raw)
+			if status != http.StatusBadGateway && status != http.StatusServiceUnavailable {
+				return err
+			}
+		case !connectionLost(err):
+			return err
+		}
+		if !pause(ctx) {
+			return err
+		}
+	}
+}
+
+// connectionLost reports a connection that the other side refused, reset or
+// closed without an answer.
+func connectionLost(err error) bool {
+	return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF)
+}
+
+// pause waits for retryPause. It returns false when ctx ends first.
+func pause(ctx context.Context) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(retryPause):
+		return true
+	}
+}
+
 // Origin says which step of an investigator job asked for an evidence call.
 type Origin struct {
 	// Turn is the model turn that asked for the call, from 1. It is 0 for a
@@ -193,7 +247,7 @@ func (c *Client) ToolWithOrigin(ctx context.Context, name, caseID string, args j
 	if name == toolOwnershipHistory {
 		timeout += MaxHistoryWait
 	}
-	status, raw, err := c.doWithin(ctx, timeout, http.MethodPost, "/v1/tools/"+name, body)
+	status, raw, err := c.doWithin(ctx, timeout, http.MethodPost, toolPath+name, body)
 	if err != nil {
 		return Envelope{}, err
 	}
@@ -469,10 +523,39 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte) (int,
 	return c.doWithin(ctx, c.timeout, method, path, body)
 }
 
-// doWithin is do with its own bound on the call.
+// doWithin is do with its own bound on the call. Within that bound, it sends
+// the request again when the Fly proxy could not hand it over.
 func (c *Client) doWithin(ctx context.Context, timeout time.Duration, method, path string, body []byte) (int, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	for {
+		status, raw, err := c.once(ctx, method, path, body)
+		if err != nil || !proxyFailed(status, raw, path) || !pause(ctx) {
+			return status, raw, err
+		}
+	}
+}
+
+// proxyFailed reports an answer of the Fly proxy that a retry may cure. The
+// evidence service answers its own 503 with a JSON body, and that answer
+// goes to the caller at once. A 503 of the proxy means that it had no
+// running Machine, so the service never saw the request. After a 502, the
+// service may have seen it. A tool call spends the grant's budget and can
+// wait on a repeat, so it is not sent again then. Every other request is
+// safe to send twice: a signal and a request set are stored once, and a
+// repeated check only adds a row to the case.
+func proxyFailed(status int, raw []byte, path string) bool {
+	switch {
+	case json.Valid(raw):
+		return false
+	case status == http.StatusServiceUnavailable:
+		return true
+	}
+	return status == http.StatusBadGateway && !strings.HasPrefix(path, toolPath)
+}
+
+// once sends one request.
+func (c *Client) once(ctx context.Context, method, path string, body []byte) (int, []byte, error) {
 	var r io.Reader
 	if body != nil {
 		r = bytes.NewReader(body)

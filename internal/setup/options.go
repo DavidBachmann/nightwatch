@@ -217,7 +217,15 @@ type names struct {
 func (n names) app(role string) string { return n.prefix + "-" + role }
 func (n names) detector() string       { return n.app("detector") }
 func (n names) evidence() string       { return n.app("evidence") }
-func (n names) evidenceHost() string   { return n.evidence() + ".internal" }
+
+// evidenceHost is the evidence app's Flycast name. The Fly proxy stops the
+// evidence Machine when it is idle, and only a request through Flycast
+// starts it again.
+func (n names) evidenceHost() string { return n.evidence() + ".flycast" }
+
+// directEvidenceHost is the host that installations from before the Flycast
+// address use. Setup moves its own connection away from it.
+func (n names) directEvidenceHost() string { return n.evidence() + ".internal" }
 func (n names) evidenceURL() string {
 	return fmt.Sprintf("http://%s:%d", n.evidenceHost(), servicePort)
 }
@@ -256,6 +264,15 @@ func deployRoles(demo bool) []string {
 		return []string{"evidence", "detector", "demo", "demo-sync"}
 	}
 	return []string{"evidence", "detector"}
+}
+
+// alwaysOn counts the Machines that never stop. The evidence Machine stops
+// when it is idle, but the demo app sends it records all the time.
+func alwaysOn(demo bool) int {
+	if demo {
+		return len(deployRoles(true))
+	}
+	return 1
 }
 
 // spriteRole is one Nightwatch Sprite.

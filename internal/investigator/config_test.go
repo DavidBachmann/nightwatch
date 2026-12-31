@@ -13,7 +13,7 @@ func TestLoadConfigReadsTheExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.EvidenceBaseURL != "http://nightwatch-evidence.internal:8080" || cfg.Model.Provider != ProviderOpenRouter ||
+	if cfg.EvidenceBaseURL != "http://nightwatch-evidence.flycast:8080" || cfg.Model.Provider != ProviderOpenRouter ||
 		cfg.Model.Connector != "openrouter" || cfg.Model.ExpertModel != "deepseek/deepseek-v4.1-flash-1214" ||
 		cfg.Model.GuardModel != "deepseek/deepseek-v4.1-flash-1214" || cfg.CostCapUSD != 1.0 || cfg.StateDir != DefaultStateDir {
 		t.Errorf("config = %+v", cfg)
@@ -27,7 +27,7 @@ func TestLoadConfigReadsTheExample(t *testing.T) {
 
 func TestParseConfigFillsDefaults(t *testing.T) {
 	cfg, err := parseConfig([]byte(`{
-		"evidence_base_url": "http://nightwatch-evidence.internal:8080",
+		"evidence_base_url": "http://nightwatch-evidence.flycast:8080",
 		"wake_signing": {"key_id": "detector-1", "public_key": "lIosm5o1NAPKQiOo6cOQPvv+QoYw8c5jTz7HCimXiiI="},
 		"model": {"expert_model": "e", "guard_model": "g",
 			"prices": {"e": {"input_per_mtok": 4, "output_per_mtok": 20}, "g": {"input_per_mtok": 0.1, "output_per_mtok": 0.5}}}
@@ -72,7 +72,7 @@ func TestTriageModel(t *testing.T) {
 
 func TestParseConfigListsEveryProblem(t *testing.T) {
 	_, err := parseConfig([]byte(`{
-		"evidence_base_url": "nightwatch-evidence.internal:8080",
+		"evidence_base_url": "nightwatch-evidence.flycast:8080",
 		"wake_signing": {"key_id": "detector 1", "public_key": "not base64"},
 		"model": {"provider": "gemini", "connector": "-x", "path_prefix": "/api/../v1",
 			"expert_model": "e", "guard_model": "g", "prices": {}, "fallbacks": {"e": "f"}},

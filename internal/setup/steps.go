@@ -68,9 +68,12 @@ func (r *run) buildSteps() []*step {
 	// Sprites update next: a new detector can expect fields from the
 	// notifier, and an old detector ignores what a new notifier adds.
 	roles := deployRoles(r.demo)
-	steps = append(steps, r.deployStep(roles[0]))
+	steps = append(steps, r.flycastStep(r.n.evidence()), r.deployStep(roles[0]))
 	for _, sp := range r.n.sprites() {
 		steps = append(steps, r.installStep(sp))
+	}
+	if r.movesEvidence() {
+		steps = append(steps, r.oldRouteStep(r.n.sprites()[0]))
 	}
 	for _, role := range roles[1:] {
 		steps = append(steps, r.deployStep(role))

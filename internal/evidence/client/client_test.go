@@ -4,13 +4,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/DavidBachmann/nightwatch/internal/requestset"
 )
 
 // stub serves one handler and records what reached it.
@@ -211,18 +216,18 @@ func TestRejectsBadInputBeforeAnyRequest(t *testing.T) {
 }
 
 func TestNewChecksTheBaseURL(t *testing.T) {
-	for _, raw := range []string{"", "nightwatch-evidence.internal:8080", "ftp://host", "http://user:pw@host", "http://host?x=1", "http://host#f"} {
+	for _, raw := range []string{"", "nightwatch-evidence.flycast:8080", "ftp://host", "http://user:pw@host", "http://host?x=1", "http://host#f"} {
 		if _, err := New(Config{BaseURL: raw}); err == nil {
 			t.Errorf("New(%q) succeeded", raw)
 		}
 	}
-	if _, err := New(Config{BaseURL: "http://nightwatch-evidence.internal:8080"}); err != nil {
+	if _, err := New(Config{BaseURL: "http://nightwatch-evidence.flycast:8080"}); err != nil {
 		t.Errorf("New with the evidence URL: %v", err)
 	}
 }
 
 func TestDefaultTransportUsesNoProxy(t *testing.T) {
-	c := newClient(t, "http://nightwatch-evidence.internal:8080")
+	c := newClient(t, "http://nightwatch-evidence.flycast:8080")
 	tr, ok := c.http.Transport.(*http.Transport)
 	if !ok || tr.Proxy != nil {
 		t.Fatalf("transport = %T with proxy set", c.http.Transport)
@@ -358,5 +363,163 @@ func TestEvidenceReadsTheOrigin(t *testing.T) {
 	want := Origin{Initiator: "fallback", Need: "required", Prompt: "expert.v5"}
 	if len(rows) != 2 || rows[0].Origin != nil || rows[1].Origin == nil || *rows[1].Origin != want {
 		t.Errorf("rows = %+v", rows)
+	}
+}
+
+// The Fly proxy can answer 502 or 503 while the evidence Machine stops or
+// starts, so Wake asks again until the service answers.
+func TestWakeWaitsForTheServiceToStart(t *testing.T) {
+	var calls atomic.Int32
+	srv := stub(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/healthz" {
+			t.Errorf("Wake sent %s %s", r.Method, r.URL.Path)
+		}
+		switch calls.Add(1) {
+		case 1:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 2:
+			w.WriteHeader(http.StatusBadGateway)
+		default:
+			io.WriteString(w, `{"status":"ok"}`)
+		}
+	})
+	if err := newClient(t, srv.URL).Wake(context.Background()); err != nil || calls.Load() != 3 {
+		t.Errorf("Wake = %v after %d calls, want success on the third", err, calls.Load())
+	}
+}
+
+// The Timeout of the client bounds a query, not the start of the service.
+func TestWakeOutlastsTheTimeoutOfACall(t *testing.T) {
+	srv := stub(t, func(w http.ResponseWriter, _ *http.Request) { time.Sleep(100 * time.Millisecond) })
+	c := newClient(t, srv.URL, func(cfg *Config) { cfg.Timeout = 10 * time.Millisecond })
+	if err := c.Wake(context.Background()); err != nil {
+		t.Errorf("Wake = %v", err)
+	}
+}
+
+func TestWakeEnds(t *testing.T) {
+	var status atomic.Int32
+	srv := stub(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(int(status.Load())) })
+	c := newClient(t, srv.URL)
+	var se *StatusError
+
+	status.Store(http.StatusNotFound)
+	if err := c.Wake(context.Background()); !errors.As(err, &se) || se.StatusCode != http.StatusNotFound {
+		t.Errorf("Wake on 404 = %v", err)
+	}
+	status.Store(http.StatusServiceUnavailable)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := c.Wake(ctx); !errors.As(err, &se) || se.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("Wake with an ended context = %v", err)
+	}
+}
+
+// A refused or reset connection does not end the wait.
+func TestWakeRetriesALostConnection(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	ln.Close()
+	woken := make(chan error, 1)
+	c := newClient(t, "http://"+addr)
+	go func() { woken <- c.Wake(context.Background()) }()
+	time.Sleep(100 * time.Millisecond)
+	if ln, err = net.Listen("tcp", addr); err != nil {
+		t.Skipf("another process took %s: %v", addr, err)
+	}
+	var calls atomic.Int32
+	srv := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if calls.Add(1) == 1 {
+			conn, _, _ := http.NewResponseController(w).Hijack()
+			conn.(*net.TCPConn).SetLinger(0)
+			conn.Close()
+		}
+	})}
+	go srv.Serve(ln)
+	defer srv.Close()
+	if err := <-woken; err != nil || calls.Load() != 2 {
+		t.Errorf("Wake = %v after %d answered calls, want success on the second", err, calls.Load())
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	srv.Close()
+	if err := c.Wake(ctx); !errors.Is(err, syscall.ECONNREFUSED) {
+		t.Errorf("Wake with an ended context = %v, want the refused connection", err)
+	}
+}
+
+// The Machine can stop between two calls, so a call survives one failure
+// of the Fly proxy. A tool call may not run twice, so it survives only a 503,
+// which says that no Machine got it.
+func TestCallsSurviveAFailureOfTheProxy(t *testing.T) {
+	ctx := context.Background()
+	const signal = `{"evidence_id":"E1"}`
+	calls := map[string]struct {
+		answer string
+		call   func(*Client) error
+		on502  bool
+	}{
+		"evidence":       {`{"evidence":[]}`, func(c *Client) error { _, err := c.Evidence(ctx, "NW-42"); return err }, true},
+		"signal":         {signal, func(c *Client) error { _, err := c.Signal(ctx, "NW-42", Signal{}); return err }, true},
+		"request set":    {"", func(c *Client) error { return c.RequestSet(ctx, "NW-42", requestset.Set{}) }, true},
+		"request check":  {signal, func(c *Client) error { _, err := c.CheckRequests(ctx, "NW-42", RequestCheck{}); return err }, true},
+		"link check":     {signal, func(c *Client) error { _, err := c.CheckLink(ctx, "NW-42", LinkCheck{}); return err }, true},
+		"session source": {`{}`, func(c *Client) error { _, err := c.SessionSource(ctx, "a", "b"); return err }, true},
+		"tool":           {envelopeOK, func(c *Client) error { _, err := c.Tool(ctx, "match_jobs", "NW-42", nil); return err }, false},
+	}
+	for name, tt := range calls {
+		for _, status := range []int{http.StatusBadGateway, http.StatusServiceUnavailable} {
+			t.Run(fmt.Sprintf("%s after %d", name, status), func(t *testing.T) {
+				t.Parallel()
+				var bodies []string
+				srv := stub(t, func(w http.ResponseWriter, r *http.Request) {
+					b, _ := io.ReadAll(r.Body)
+					bodies = append(bodies, string(b))
+					switch {
+					case len(bodies) == 1:
+						w.WriteHeader(status)
+					case tt.answer == "":
+						w.WriteHeader(http.StatusNoContent)
+					default:
+						io.WriteString(w, tt.answer)
+					}
+				})
+				err := tt.call(newClient(t, srv.URL))
+				want := 2
+				if status == http.StatusBadGateway && !tt.on502 {
+					want = 1
+				}
+				if (err == nil) != (want == 2) || len(bodies) != want {
+					t.Errorf("err = %v after %d requests, want %d", err, len(bodies), want)
+				}
+				if len(bodies) == 2 && bodies[0] != bodies[1] {
+					t.Errorf("the retry sent %q, not %q", bodies[1], bodies[0])
+				}
+			})
+		}
+	}
+}
+
+// The service's own 503 is an answer, and the retries end with the call's
+// timeout.
+func TestTheServicesOwnFailureIsNotRetried(t *testing.T) {
+	var calls atomic.Int32
+	own := stub(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+		io.WriteString(w, `{"error":"storage unavailable","code":"storage_unavailable"}`)
+	})
+	var se *StatusError
+	if _, err := newClient(t, own.URL).Evidence(context.Background(), "NW-42"); !errors.As(err, &se) || se.Code != "storage_unavailable" || calls.Load() != 1 {
+		t.Errorf("err = %v after %d requests, want storage_unavailable after one", err, calls.Load())
+	}
+	down := stub(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) })
+	c := newClient(t, down.URL, func(cfg *Config) { cfg.Timeout = 50 * time.Millisecond })
+	if _, err := c.Evidence(context.Background(), "NW-42"); !errors.As(err, &se) || se.StatusCode != http.StatusServiceUnavailable {
+		t.Errorf("err = %v, want the 503 when the time is up", err)
 	}
 }

@@ -167,6 +167,7 @@ func TestCLIArgs(t *testing.T) {
 	cli.Deploy(ctx, DeployRequest{Repo: "/r", App: "acme-evidence", Config: "/r/deploy/fly/evidence.toml", Image: "registry.fly.io/acme-detector:nightwatch-1"})
 	cli.SSH(ctx, "acme-detector", "/usr/local/bin/nightwatch doctor -role detector")
 	cli.IPs(ctx, "acme-demo")
+	cli.AllocateFlycast(ctx, "personal", "acme-evidence")
 	got, _ := os.ReadFile(filepath.Join(dir, "argv"))
 	want := []string{
 		"sprites exec --sprite acme-notifier --org personal --no-stdin -- sprite-env connectors find resend",
@@ -177,6 +178,7 @@ func TestCLIArgs(t *testing.T) {
 		"deploy /r --app acme-evidence --config /r/deploy/fly/evidence.toml --image registry.fly.io/acme-detector:nightwatch-1 --ha=false --no-public-ips --flycast --yes",
 		"ssh console --app acme-detector --command /usr/local/bin/nightwatch doctor -role detector",
 		"ips list --app acme-demo --json",
+		"ips allocate-v6 --private --org personal --app acme-evidence",
 	}
 	if lines := strings.Split(strings.TrimSpace(string(got)), "\n"); !slices.Equal(lines, want) {
 		t.Errorf("argv:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))

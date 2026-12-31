@@ -98,7 +98,10 @@ type run struct {
 	tokenPath   string
 	sprites     Sprites
 	spritesKey  string
-	prices      model.PriceTable
+	// flyToken is the token of the connection step, for the step that ends
+	// a change of the connection.
+	flyToken string
+	prices   model.PriceTable
 
 	apps        map[string]bool
 	secretNames map[string][]string
@@ -138,7 +141,16 @@ func Run(ctx context.Context, opts Options, deps Deps, out io.Writer) error {
 	r := &run{opts: opts, deps: deps, out: out, p: deps.Prompter, state: state,
 		apps: map[string]bool{}, secretNames: map[string][]string{}, spriteInfo: map[string]Sprite{}}
 	defer r.cleanup()
+	if err := r.run(ctx); err != nil {
+		if state.DetectorBehind {
+			r.say("\nUntil setup finishes, pages still go out, but investigations can fail, so run nightwatch setup again.")
+		}
+		return err
+	}
+	return nil
+}
 
+func (r *run) run(ctx context.Context) error {
 	if err := r.preflight(ctx); err != nil {
 		return err
 	}
@@ -151,7 +163,8 @@ func Run(ctx context.Context, opts Options, deps Deps, out io.Writer) error {
 	if err := r.loadModels(ctx); err != nil {
 		return err
 	}
-	if r.source, err = sourceDigest(opts.Repo); err != nil {
+	var err error
+	if r.source, err = sourceDigest(r.opts.Repo); err != nil {
 		return err
 	}
 	r.steps = r.buildSteps()
@@ -316,7 +329,7 @@ func (r *run) answer(ctx context.Context) error {
 	}
 	if o.Demo == nil && r.p.Interactive() {
 		var err error
-		q := fmt.Sprintf("Deploy the demo app to try Nightwatch? It adds %d always-on Machines, about %s a month.",
+		q := fmt.Sprintf("Deploy the demo app to try Nightwatch? It adds %d Machines and keeps the evidence Machine on, about %s a month.",
 			len(deployRoles(true))-len(deployRoles(false)), dollars(demoMonth()))
 		if r.demo, err = r.p.Confirm(ctx, q, r.demo); err != nil {
 			return err
@@ -578,8 +591,11 @@ func summary(c map[Status]int) string {
 
 // The December 2026 prices, for 30 days in iad.
 const (
-	machineMonth   = 2.19
-	volumeGBMonth  = 0.15
+	machineMonth  = 2.19
+	volumeGBMonth = 0.15
+	// rootfsMonth is the storage of one stopped Machine: an image of less
+	// than 0.07 GB at $0.15 per GB.
+	rootfsMonth    = 0.01
 	spriteHour     = 0.06
 	awakeMinutes   = 180
 	expertInTokens = 50_000
@@ -592,27 +608,38 @@ const (
 )
 
 func demoMonth() float64 {
-	return float64(len(deployRoles(true))-len(deployRoles(false))) * machineMonth
+	return float64(alwaysOn(true)-alwaysOn(false)) * machineMonth
 }
 
 // printCost shows the expected monthly cost and the assumptions behind it,
 // so the operator sees them before approving the plan.
 func (r *run) printCost() {
-	machines := len(deployRoles(r.demo))
+	machines := alwaysOn(r.demo)
 	m := float64(machines) * machineMonth
+	var stopped float64
+	if !r.demo {
+		stopped = rootfsMonth
+	}
 	v := 2 * volumeSizeGB * volumeGBMonth
 	sp := spriteHour * awakeMinutes / 60
-	total := m + v + sp
+	total := m + stopped + v + sp
 	sprites := len(r.n.sprites())
 	r.say("\nExpected monthly cost at December 2026 prices, for 30 days:")
-	r.say("  %d always-on Fly Machines, shared-cpu-1x with 256 MB in %s   $%.2f", machines, region, m)
+	r.say("  %-58s $%.2f", fmt.Sprintf("%s, shared-cpu-1x with 256 MB in %s", plural(machines, "always-on Fly Machine"), region), m)
+	if !r.demo {
+		r.say("  %-58s $%.2f", "1 evidence Machine that sleeps, for its storage", stopped)
+	}
 	r.say("  2 volumes of %d GB                                          $%.2f", volumeSizeGB, v)
 	r.say("  %d Sprites, about %d awake minutes at $%.2f an hour          $%.2f", sprites, awakeMinutes, spriteHour, sp)
 	r.say("  Total before model calls and other usage                   $%.2f", total)
 	r.say("  Other usage is Sprite storage, transfer and delivery.")
 	// Machines and volumes bill for every day; the Sprite minutes follow
 	// the cases, not the length of the month.
-	r.say("  A 31-day month costs $%.2f.", (m+v)*31/30+sp)
+	r.say("  A 31-day month costs $%.2f.", (m+stopped+v)*31/30+sp)
+	if !r.demo {
+		r.say("  The evidence Machine runs while something calls it, at $%.3f an hour. An app that sends it", machineMonth/(30*24))
+		r.say("  records every few minutes keeps it on, for up to %s more a month.", dollars(machineMonth))
+	}
 	if total < costTarget {
 		r.say("  Nightwatch aims for less than %s a month for one small application. That leaves %s",
 			dollars(costTarget), dollars(costTarget-total))
@@ -621,7 +648,8 @@ func (r *run) printCost() {
 		r.say("  Nightwatch aims for less than %s a month for one small application. This plan costs %s more.",
 			dollars(costTarget), dollars(total-costTarget))
 		if r.demo {
-			r.say("  The demo's %d Machines cost %s of it.", len(deployRoles(true))-len(deployRoles(false)), dollars(demoMonth()))
+			r.say("  The demo's %d Machines, and the evidence Machine that they keep on, cost %s of it.",
+				len(deployRoles(true))-len(deployRoles(false)), dollars(demoMonth()))
 		}
 	}
 	e, ok := r.priceOf(r.expertModel)

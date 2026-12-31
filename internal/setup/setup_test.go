@@ -66,14 +66,15 @@ func TestFullRunThenNoOp(t *testing.T) {
 		"fly secrets import nightwatch-demo-crawl ",
 		"api create sprite nightwatch-investigator [nightwatch-investigator]",
 		"api create sprite nightwatch-notifier [nightwatch-notifier]",
-		`api set egress policy nightwatch-investigator [{"action":"allow","domain":"sprite.internal"},{"action":"allow","domain":"nightwatch-evidence.internal"},{"action":"deny","domain":"*"}]`,
+		`api set egress policy nightwatch-investigator [{"action":"allow","domain":"sprite.internal"},{"action":"allow","domain":"nightwatch-evidence.flycast"},{"action":"deny","domain":"*"}]`,
 		"sprites exec nightwatch-investigator true",
 		`api set egress policy nightwatch-notifier [{"action":"allow","domain":"sprite.internal"},{"action":"deny","domain":"*"}]`,
 		"sprites exec nightwatch-notifier true",
 		`api create token {"description":"nightwatch-detector","services":{"http":[8080]},"sprites":{"nightwatch-investigator":["proxy"],"nightwatch-notifier":["proxy"]},"ttl":31536000}`,
 		"fly secrets import nightwatch-detector NIGHTWATCH_SPRITES_TOKEN",
 		"fly tokens create org personal",
-		`api create fly connection policy={"sprite_labels":["nightwatch-investigator"]} destinations=[{"host":"nightwatch-evidence.internal","ports":[8080]}]`,
+		`api create fly connection policy={"sprite_labels":["nightwatch-investigator"]} destinations=[{"host":"nightwatch-evidence.flycast","ports":[8080]}]`,
+		"fly ips allocate-v6 nightwatch-evidence",
 		// The evidence service deploys before the Sprites and the detector, so
 		// it never refuses the fields that a new investigator or the detector
 		// sends.
@@ -124,7 +125,8 @@ func TestFullRunThenNoOp(t *testing.T) {
 		"resend accepted the test page (delivery 7, receipt re_receipt_1)",
 		"https://fly.io/dashboard/personal/sprites/connectors/new?type=resend&sprite=nightwatch-notifier",
 		"Expected monthly cost",
-		"4 always-on Fly Machines",
+		"4 always-on Fly Machines, shared-cpu-1x with 256 MB in iad $8.76",
+		"The demo's 2 Machines, and the evidence Machine that they keep on, cost $6.57 of it.",
 		"fly proxy 18081:8081 -a nightwatch-detector",
 		"Then open http://localhost:18081/cases and paste the operator token to sign in.",
 		filepath.Join(h.config, "nightwatch", "nightwatch.operator-token"),
@@ -247,7 +249,7 @@ func checkRendered(t *testing.T, h *harness) {
 	if n["url"] != "https://nightwatch-notifier-abcd.sprites.app" || n["case_link_base"] != caseLinkBase {
 		t.Errorf("detector notifier section = %v", n)
 	}
-	if w["evidence"].(map[string]any)["url"] != "http://nightwatch-evidence.internal:8080" {
+	if w["evidence"].(map[string]any)["url"] != "http://nightwatch-evidence.flycast:8080" {
 		t.Errorf("detector evidence = %v", w["evidence"])
 	}
 	if read("demo-app")["detector"].(map[string]any)["url"] != "http://nightwatch-detector.internal:8080" {
@@ -274,7 +276,7 @@ func checkRendered(t *testing.T, h *harness) {
 		}
 	}
 	saved, _ := readConnection(h.repo)
-	if saved != (savedConnection{ID: "conn_fly_1", Host: "nightwatch-evidence.internal"}) {
+	if saved != (savedConnection{ID: "conn_fly_1", Host: "nightwatch-evidence.flycast"}) {
 		t.Errorf("saved connection = %+v", saved)
 	}
 }
@@ -665,7 +667,7 @@ func TestCustomSenderIsWarnedAndRemembered(t *testing.T) {
 	if !strings.Contains(out, "must be on a domain that you own and may send from") {
 		t.Error("no warning about the sender's domain")
 	}
-	if !strings.Contains(out, "2 always-on Fly Machines") || strings.Contains(out, "nightwatch-demo") {
+	if !strings.Contains(out, "1 always-on Fly Machine,") || strings.Contains(out, "nightwatch-demo") {
 		t.Errorf("a run without the demo:\n%s", out)
 	}
 	b, _ := os.ReadFile(configPath(h.repo, "investigator"))
@@ -697,11 +699,13 @@ func TestFreshInstallationLeavesTheDemoOut(t *testing.T) {
 		}
 	}
 	for _, want := range []string{
-		"2 always-on Fly Machines, shared-cpu-1x with 256 MB in iad   $4.38",
-		"Total before model calls and other usage                   $4.86",
+		"1 always-on Fly Machine, shared-cpu-1x with 256 MB in iad  $2.19",
+		"1 evidence Machine that sleeps, for its storage            $0.01",
+		"Total before model calls and other usage                   $2.68",
 		"Other usage is Sprite storage, transfer and delivery.",
-		"A 31-day month costs $5.02.",
-		"Nightwatch aims for less than $3.00 a month for one small application. This plan costs $1.86 more.",
+		"A 31-day month costs $2.76.",
+		"records every few minutes keeps it on, for up to $2.19 more a month.",
+		"Nightwatch aims for less than $3.00 a month for one small application. That leaves $0.32",
 		"A case with one of each costs $0.01,",
 		"so 100 cases a month add $1.19 and 1,000 add $11.85.",
 		"It sets no monthly limit.",
@@ -723,7 +727,7 @@ func TestFreshInstallationLeavesTheDemoOut(t *testing.T) {
 	if out, err = h.run(context.Background(), Options{}, p); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if !slices.Contains(p.asked, "Deploy the demo app to try Nightwatch? It adds 2 always-on Machines, about $4.38 a month.") {
+	if !slices.Contains(p.asked, "Deploy the demo app to try Nightwatch? It adds 2 Machines and keeps the evidence Machine on, about $6.57 a month.") {
 		t.Errorf("questions: %q", p.asked)
 	}
 }
@@ -862,7 +866,7 @@ func TestPrefixNamesEverything(t *testing.T) {
 		"api create sprite acme-investigator [nightwatch-investigator]",
 		"api create sprite acme-notifier [nightwatch-notifier]",
 		`api create token {"description":"acme-detector","services":{"http":[8080]},"sprites":{"acme-investigator":["proxy"],"acme-notifier":["proxy"]},"ttl":31536000}`,
-		`api create fly connection policy={"sprite_labels":["nightwatch-investigator"]} destinations=[{"host":"acme-evidence.internal","ports":[8080]}]`,
+		`api create fly connection policy={"sprite_labels":["nightwatch-investigator"]} destinations=[{"host":"acme-evidence.flycast","ports":[8080]}]`,
 		"fly deploy --build-only --app acme-detector",
 		"fly deploy --app acme-detector --image registry.fly.io/acme-detector:nightwatch-",
 		"fly deploy --app acme-demo-sync --image registry.fly.io/acme-detector:nightwatch-",
@@ -874,7 +878,7 @@ func TestPrefixNamesEverything(t *testing.T) {
 			notifierDoctor = a
 		}
 	}
-	if !strings.HasSuffix(notifierDoctor, "-evidence-addr acme-evidence.internal:8080") {
+	if !strings.HasSuffix(notifierDoctor, "-evidence-addr acme-evidence.flycast:8080") {
 		t.Errorf("notifier doctor = %q", notifierDoctor)
 	}
 	if _, err := os.Stat(filepath.Join(h.config, "nightwatch", "acme.operator-token")); err != nil {

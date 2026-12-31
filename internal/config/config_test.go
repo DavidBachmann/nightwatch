@@ -69,7 +69,7 @@ func TestLoadExample(t *testing.T) {
 		t.Errorf("investigator = token read: %v, deadline %v, Sprites %q and %q", inv.Token != "", time.Duration(inv.Deadline),
 			inv.Sprite, cfg.Notifier.Sprite)
 	}
-	if cfg.Evidence.URL != "http://nightwatch-evidence.internal:8080" || cfg.Evidence.Token != "evidence-secret" {
+	if cfg.Evidence.URL != "http://nightwatch-evidence.flycast:8080" || cfg.Evidence.Token != "evidence-secret" {
 		t.Errorf("evidence = %s, token read: %v", cfg.Evidence, cfg.Evidence.Token != "")
 	}
 	if string(cfg.Grant.Key) != grantSecret || cfg.Operator.Token != operatorSecret || cfg.Operator.ListenAddr != ":8081" {

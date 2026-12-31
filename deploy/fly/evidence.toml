@@ -1,6 +1,10 @@
-# The private evidence service. It has no public service. The detector, the demo
-# apps and the investigator Sprite reach it over the private network at
-# nightwatch-evidence.internal:8080. Run exactly one Machine: deploy with
+# The private evidence service. It has no public IP address. The detector, the
+# demo apps and the investigator Sprite reach it over the Fly private network at
+# http://nightwatch-evidence.flycast:8080, a Flycast address that routes
+# through the Fly proxy. The proxy stops the Machine when nobody calls it and
+# starts it on the next request. A direct connection to
+# nightwatch-evidence.internal would not start it. Check with fly ips list that
+# the app has only a private_v6 address. Run exactly one Machine: deploy with
 # --ha=false, because the SQLite file on the volume has a single writer.
 
 app = "nightwatch-evidence"
@@ -15,6 +19,36 @@ kill_timeout = 30
   source = "evidence_data"
   destination = "/data"
 
+[[services]]
+  internal_port = 8080
+  protocol = "tcp"
+  processes = ["app"]
+  # A stop, not a suspend: grants expire by the clock, and a resumed Machine
+  # can start with an old time.
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  # The unit is requests, so an idle connection that a caller keeps open does
+  # not count as traffic.
+  [services.concurrency]
+    type = "requests"
+    soft_limit = 200
+    hard_limit = 250
+
+  # Flycast has no TLS certificate and carries plain HTTP only.
+  [[services.ports]]
+    port = 8080
+    handlers = ["http"]
+    force_https = false
+
+    # Longer than the longest answer: a history call can wait 60 seconds, and
+    # its query and write take up to 15 more.
+    [services.ports.http_options]
+      idle_timeout = 120
+
+# A top-level check does not decide about routing. A check of the service
+# would hold back the first request after a start until the check passes.
 [checks.healthz]
   type = "http"
   port = 8080

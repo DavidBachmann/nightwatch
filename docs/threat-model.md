@@ -2,7 +2,7 @@
 
 Use this page to see what an attacker gets from each part of Nightwatch, what stays safe, and which gaps are known. It describes the code in this repository and the deployment that `nightwatch setup` creates. [How Nightwatch works](design.md) explains the parts. [SECURITY.md](../SECURITY.md) says how to report a vulnerability.
 
-Names below use the default app prefix `nightwatch`. With another prefix, the evidence host is `<prefix>-evidence.internal`.
+Names below use the default app prefix `nightwatch`. With another prefix, the evidence host is `<prefix>-evidence.flycast`.
 
 Three terms appear often:
 
@@ -37,7 +37,7 @@ What the attacker gets:
 
 - Model calls, until the provider's credit or key limit stops them. The cost cap of a job runs inside the Sprite, so it no longer applies.
 - The [case grant](#a-stolen-case-grant) of each wake request.
-- A route to `nightwatch-evidence.internal:8080` and the connector gateway. With containment, also to the admin port, `nightwatch-demo.internal:8081`.
+- A route to `nightwatch-evidence.flycast:8080` and the connector gateway. With containment, also to the admin port, `nightwatch-demo.internal:8081`.
 - False reports. One that passes the Detector's check can make the case offer to revoke its key, end a session or reset an account. A person must approve.
 
 What stays safe:
@@ -191,7 +191,8 @@ Access, data and cost:
 
 - A connector service that accepts uploads can carry out data that a Sprite holds, because the egress policy allows the connector gateway. For the investigator, that is the model's view of its cases.
 - A Resend key may be able to send from every domain in its Resend account. Give Nightwatch a separate Resend team with no domain of value, as [the connectors guide](connectors.md#resend) explains.
-- Evidence requests use plain HTTP on the Fly private network, which runs over WireGuard. Every query still carries a signed case grant.
+- Evidence requests use plain HTTP on the Fly private network, which runs over WireGuard, and pass through the Fly proxy. Every query still carries a signed case grant.
+- The evidence app has a Fly service, so a public IP address on that app would open the service to the internet. Setup refuses to deploy to such an app, and the doctor fails. Every route except `GET /healthz` still needs a token or a case grant.
 - One operator token covers every operator action, the approval of a containment action too. There are no roles and no single sign-on.
 - The request copy of a watch case holds real callers, tenants and record references. It stays on the volumes of the Detector and the evidence service.
 - The evidence tables only grow. Retention means exporting the database file and starting a new one, and that rotation is not built.

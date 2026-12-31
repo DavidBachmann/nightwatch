@@ -57,6 +57,13 @@ type evidenceStub struct {
 	sessionSource *client.SessionSource
 }
 
+// storageDown is the evidence service's own 503. Its JSON body tells it from
+// one of the Fly proxy, which the client would retry.
+func storageDown(w http.ResponseWriter) {
+	w.WriteHeader(http.StatusServiceUnavailable)
+	w.Write([]byte(`{"error":"storage unavailable","code":"storage_unavailable"}`))
+}
+
 func newEvidenceStub(t *testing.T) *evidenceStub {
 	e := &evidenceStub{signed: -1}
 	mux := http.NewServeMux()
@@ -67,7 +74,7 @@ func newEvidenceStub(t *testing.T) *evidenceStub {
 		defer e.mu.Unlock()
 		e.auth = append(e.auth, r.Header.Get("Authorization"))
 		if e.down {
-			w.WriteHeader(http.StatusServiceUnavailable)
+			storageDown(w)
 			return
 		}
 		e.signals = append(e.signals, s)
@@ -84,7 +91,7 @@ func newEvidenceStub(t *testing.T) *evidenceStub {
 		defer e.mu.Unlock()
 		e.auth = append(e.auth, r.Header.Get("Authorization"))
 		if e.down || e.listDown || r.Header.Get("Authorization") != "Bearer "+evidenceToken {
-			w.WriteHeader(http.StatusServiceUnavailable)
+			storageDown(w)
 			return
 		}
 		rows := slices.Clone(e.rows)
@@ -118,7 +125,7 @@ func newEvidenceStub(t *testing.T) *evidenceStub {
 		}
 		i := slices.IndexFunc(e.rows, func(r client.OperatorEvidence) bool { return r.Tool == "match_jobs" })
 		if e.down || r.Header.Get("Authorization") != "Bearer "+evidenceToken || i < 0 {
-			w.WriteHeader(http.StatusServiceUnavailable)
+			storageDown(w)
 			return
 		}
 		var jobs struct {
@@ -144,7 +151,7 @@ func newEvidenceStub(t *testing.T) *evidenceStub {
 		e.mu.Lock()
 		defer e.mu.Unlock()
 		if e.down || r.Header.Get("Authorization") != "Bearer "+evidenceToken {
-			w.WriteHeader(http.StatusServiceUnavailable)
+			storageDown(w)
 			return
 		}
 		s := client.SessionSource{Service: r.URL.Query().Get("service"), Environment: r.URL.Query().Get("environment")}

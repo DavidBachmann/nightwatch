@@ -23,6 +23,8 @@ const (
 	dialTimeout    = 5 * time.Second
 	gatewayTimeout = 20 * time.Second
 	healthTimeout  = 10 * time.Second
+	// evidenceTimeout covers the start of a stopped evidence Machine.
+	evidenceTimeout = 30 * time.Second
 	// maxModelList bounds the model list, which runs to a few megabytes.
 	maxModelList = 16 << 20
 )
@@ -313,7 +315,7 @@ func (r *run) probeModels(u string) (bool, string) {
 func (r *run) evidenceRoute(baseURL string) {
 	host, port, err := hostPort(baseURL)
 	if err != nil {
-		r.fail("evidence route", "evidence_base_url: "+err.Error(), "set evidence_base_url to http://nightwatch-evidence.internal:8080")
+		r.fail("evidence route", "evidence_base_url: "+err.Error(), "set evidence_base_url to http://nightwatch-evidence.flycast:8080")
 		return
 	}
 	addr := net.JoinHostPort(host, port)
@@ -327,7 +329,7 @@ func (r *run) evidenceRoute(baseURL string) {
 	const name = "evidence health"
 	next := "check the evidence app with: fly status -a " + appName(host)
 	u := strings.TrimSuffix(baseURL, "/") + "/healthz"
-	rep, err := r.send(healthTimeout, http.MethodGet, u, nil, maxBody, withHeaders(map[string]string{"Accept": "application/json"}))
+	rep, err := r.send(evidenceTimeout, http.MethodGet, u, nil, maxBody, withHeaders(map[string]string{"Accept": "application/json"}))
 	switch {
 	case err != nil:
 		r.fail(name, fmt.Sprintf("GET %s: %v", u, err), next)
@@ -380,7 +382,7 @@ func hostPort(raw string) (host, port string, err error) {
 	return u.Hostname(), port, nil
 }
 
-// appName turns a 6PN host such as nightwatch-evidence.internal into its Fly
+// appName turns a private host such as nightwatch-evidence.flycast into its Fly
 // app name.
 func appName(host string) string {
 	name, _, _ := strings.Cut(host, ".")

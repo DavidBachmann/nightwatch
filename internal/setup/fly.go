@@ -48,6 +48,9 @@ type Fly interface {
 	// IPs lists the app's IP addresses with the type that fly ips list
 	// prints, such as shared_v4 or private_v6.
 	IPs(ctx context.Context, app string) ([]doctor.IPAddress, error)
+	// AllocateFlycast gives the app a Flycast address on the private network
+	// of org.
+	AllocateFlycast(ctx context.Context, org, app string) error
 	// SpriteExec runs argv inside a Sprite and returns its standard output,
 	// also when the command fails.
 	SpriteExec(ctx context.Context, org, sprite string, argv ...string) ([]byte, error)
@@ -271,10 +274,9 @@ func (c *CLI) BuildImage(ctx context.Context, r BuildRequest) (string, error) {
 }
 
 // Deploy never gives an app a public IP address. fly allocates addresses
-// only on the first deploy of an app with a Fly service, and only the demo
-// app has one. With both flags, fly gives that app one Flycast address,
-// which the traffic generators use; --no-public-ips alone would give it
-// none.
+// only on the first deploy of an app with a Fly service and no address. The
+// demo app gets one Flycast address that way; --no-public-ips alone would
+// give it none. The evidence app has its address before its deploy.
 func (c *CLI) Deploy(ctx context.Context, r DeployRequest) error {
 	_, err := c.run(ctx, runOpts{stream: true}, "deploy", r.Repo, "--app", r.App, "--config", r.Config,
 		"--image", r.Image, "--ha=false", "--no-public-ips", "--flycast", "--yes")
@@ -295,6 +297,11 @@ func (c *CLI) IPs(ctx context.Context, app string) ([]doctor.IPAddress, error) {
 		return nil, err
 	}
 	return parseIPs(out)
+}
+
+func (c *CLI) AllocateFlycast(ctx context.Context, org, app string) error {
+	_, err := c.run(ctx, runOpts{}, "ips", "allocate-v6", "--private", "--org", org, "--app", app)
+	return err
 }
 
 func (c *CLI) SpriteExec(ctx context.Context, org, sprite string, argv ...string) ([]byte, error) {

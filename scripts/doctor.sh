@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Run nightwatch doctor for every role. The order matters:
 #   1. org, on this computer: the connector access policies, the Sprites'
-#      egress policies and, when setup deployed the demo, the demo app's IP
-#      addresses: a Flycast address and no public one.
+#      egress policies, and the IP addresses of the evidence app and, when
+#      setup deployed the demo, the demo app: a Flycast address and no
+#      public one.
 #   2. A 45-second wait with no Sprite traffic, so both Sprites sleep.
 #   3. detector, on the detector Machine: its first request to each Sprite
 #      must wake a cold Sprite, or the wake check proves nothing.
@@ -99,7 +100,7 @@ if [[ -n $responder_sprite ]]; then
 fi
 # Word splitting of $sprites is wanted: it holds flags and their values.
 # shellcheck disable=SC2086
-check org "$tmp/nightwatch" doctor -role org -config "$notifier_config" $sprites -evidence-addr "$prefix-evidence.internal:8080" \
+check org "$tmp/nightwatch" doctor -role org -config "$notifier_config" $sprites -evidence-addr "$prefix-evidence.flycast:8080" -evidence-app "$prefix-evidence" \
 	${admin_args[@]+"${admin_args[@]}"} ${demo_args[@]+"${demo_args[@]}"}
 
 after_sleep=""
@@ -117,10 +118,10 @@ check detector fly ssh console --app "$prefix-detector" --command \
 check investigator fly sprites exec --sprite "$investigator_sprite" ${org_args[@]+"${org_args[@]}"} --no-stdin -- \
 	"$remote" doctor -role investigator ${admin_args[@]+"${admin_args[@]}"}
 check notifier fly sprites exec --sprite "$notifier_sprite" ${org_args[@]+"${org_args[@]}"} --no-stdin -- \
-	"$remote" doctor -role notifier -evidence-addr "$prefix-evidence.internal:8080" ${admin_args[@]+"${admin_args[@]}"}
+	"$remote" doctor -role notifier -evidence-addr "$prefix-evidence.flycast:8080" ${admin_args[@]+"${admin_args[@]}"}
 if [[ -n $responder_sprite ]]; then
 	check responder fly sprites exec --sprite "$responder_sprite" ${org_args[@]+"${org_args[@]}"} --no-stdin -- \
-		"$remote" doctor -role responder -responder-sprite "$responder_sprite" -evidence-addr "$prefix-evidence.internal:8080"
+		"$remote" doctor -role responder -responder-sprite "$responder_sprite" -evidence-addr "$prefix-evidence.flycast:8080"
 fi
 
 printf '\n== summary\n'

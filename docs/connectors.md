@@ -56,7 +56,7 @@ The lookup names are settings, because an organization can connect a service in 
 ]}
 ```
 
-The investigator gets the same rules plus `{"domain": "<prefix>-evidence.internal", "action": "allow"}` before the deny. The responder holds no connector, so it gets only `{"domain": "<prefix>-demo.internal", "action": "allow"}` and the deny.
+The investigator gets the same rules plus `{"domain": "<prefix>-evidence.flycast", "action": "allow"}` before the deny. The responder holds no connector, so it gets only `{"domain": "<prefix>-demo.internal", "action": "allow"}` and the deny.
 
 Fly enforces the policy outside the Sprite. The Sprite reaches only the domains that a rule allows, and every provider sits behind the gateway. Do not add a rule for a provider such as `openrouter.ai` or `api.resend.com`. A taken-over Sprite could then call that provider with a key of its own.
 
@@ -84,7 +84,7 @@ Add the Anthropic connector with a key from the Anthropic Console, set its acces
 
 ## Fly private network
 
-This connector gives the investigator a route to one host and one port: `<prefix>-evidence.internal`, port 8080. It carries no credential. You do not add it yourself: `nightwatch setup` creates it, and always sets the host and the port. Without them, the connection would open the whole private network.
+This connector gives the investigator a route to one host and one port: `<prefix>-evidence.flycast`, port 8080. A request to this Flycast address starts the evidence Machine when it sleeps. The connection carries no credential. You do not add it yourself: `nightwatch setup` creates it, and always sets the host and the port. Without them, the connection would open the whole private network.
 
 An organization can have only one such connection, and a new one replaces the old one. So setup stops when it finds one that it did not create. [The deploy guide](deploy.md#the-fly-private-network-connection) says when it stops and how it recognizes its own. The Fly token that creates the connection can expire later. The connection stays up.
 

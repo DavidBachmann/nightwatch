@@ -144,7 +144,7 @@ func TestRenderAddsTheBookingAppToAnOperatorCopy(t *testing.T) {
   "credentials": [
     {"token_env": "NIGHTWATCH_DEMO_INTEGRATION_TOKEN", "credential_ref": "cred-17", "integration_ref": "analytics-sync", "display_name": "Report sync"}
   ],
-  "evidence": {"url": "http://nightwatch-evidence.internal:8080", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"}
+  "evidence": {"url": "http://nightwatch-evidence.flycast:8080", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"}
 }`
 	booking := map[string]any{"token_env": "NIGHTWATCH_DEMO_BOOKING_TOKEN", "credential_ref": "cred-23", "integration_ref": "booking-app",
 		"display_name": "Booking app"}
@@ -159,7 +159,7 @@ func TestRenderAddsTheBookingAppToAnOperatorCopy(t *testing.T) {
 		}
 		want["credentials"] = append(want["credentials"].([]any), booking)
 		want["accounts"] = readJSON(t, filepath.Join(repo, "deploy", "demo-app.example.json"))["accounts"]
-		want["evidence"].(map[string]any)["url"] = "http://acme-evidence.internal:8080"
+		want["evidence"].(map[string]any)["url"] = "http://acme-evidence.flycast:8080"
 		if on {
 			want["admin"] = map[string]any{"listen_addr": ":8081", "app": "acme-demo",
 				"wake_signing": map[string]any{"key_id": "detector-abcd1234", "public_key": "wake-public-key"}}

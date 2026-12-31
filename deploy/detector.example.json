@@ -43,7 +43,7 @@
     "sprite": "nightwatch-investigator"
   },
   "evidence": {
-    "url": "http://nightwatch-evidence.internal:8080",
+    "url": "http://nightwatch-evidence.flycast:8080",
     "token_env": "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN"
   },
   "grant": {

@@ -13,9 +13,9 @@ Three rules shape everything below:
 ```mermaid
 flowchart LR
     logs[Your app's logs] --> detector
-    subgraph machines[Fly Machines, always on]
-        detector[Detector]
-        evidence[Evidence service]
+    subgraph machines[Fly Machines]
+        detector[Detector, always on]
+        evidence[Evidence service, asleep until needed]
     end
     subgraph sprites[Fly Sprites, asleep until needed]
         notifier[Notifier]
@@ -41,6 +41,8 @@ The arrows show who opens each connection. The Detector sends an HTTP request to
 | Responder, optional | Carries an action that you approved to your app | It holds no model and no key that could sign an action. |
 
 The Detector and the evidence service each keep one SQLite database on a Fly volume. All parts come from one Go binary, with one subcommand for each role.
+
+The evidence Machine stops when nobody calls it, and the Fly proxy starts it on the next request. That takes a few seconds. Before a job, the Detector waits up to 30 seconds for it. A page that you open during the start can say that the evidence service did not answer, also more than once. A later read shows the evidence.
 
 ### Why the agent runs on a Sprite
 

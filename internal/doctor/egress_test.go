@@ -17,11 +17,11 @@ func TestEgressRules(t *testing.T) {
 	if got := FormatEgressRules(EgressRules("")); got != notifier {
 		t.Errorf("EgressRules(\"\") = %s, want %s", got, notifier)
 	}
-	investigator := `[{"action":"allow","domain":"sprite.internal"},{"action":"allow","domain":"acme-evidence.internal"},{"action":"deny","domain":"*"}]`
-	if got := FormatEgressRules(EgressRules("acme-evidence.internal")); got != investigator {
+	investigator := `[{"action":"allow","domain":"sprite.internal"},{"action":"allow","domain":"acme-evidence.flycast"},{"action":"deny","domain":"*"}]`
+	if got := FormatEgressRules(EgressRules("acme-evidence.flycast")); got != investigator {
 		t.Errorf("EgressRules(acme) = %s, want %s", got, investigator)
 	}
-	if got := strings.Join(AllowedDomains(EgressRules("acme-evidence.internal")), " "); got != "sprite.internal acme-evidence.internal" {
+	if got := strings.Join(AllowedDomains(EgressRules("acme-evidence.flycast")), " "); got != "sprite.internal acme-evidence.flycast" {
 		t.Errorf("AllowedDomains = %q", got)
 	}
 	same := []EgressRule{
@@ -34,7 +34,7 @@ func TestEgressRules(t *testing.T) {
 	for name, other := range map[string][]EgressRule{
 		"no rules":          nil,
 		"an extra rule":     append(EgressRules(""), EgressRule{"include": "defaults"}),
-		"the evidence rule": EgressRules("nightwatch-evidence.internal"),
+		"the evidence rule": EgressRules("nightwatch-evidence.flycast"),
 		"a lost rule":       EgressRules("")[1:],
 		"an unknown field": {
 			{"domain": connector.GatewayHost, "action": "allow", "ports": []any{8080.0}},
@@ -275,21 +275,21 @@ func TestOrgEgressPolicy(t *testing.T) {
 	t.Run("each role has its own rules", func(t *testing.T) {
 		r, _ := orgRun{conns: healthyOrg(), policies: map[string]string{
 			"nightwatch-investigator": `{"rules":[{"domain":"sprite.internal","action":"allow"},{"domain":"*","action":"deny"}]}`,
-			"nightwatch-notifier":     `{"rules":[{"domain":"sprite.internal","action":"allow"},{"domain":"nightwatch-evidence.internal","action":"allow"},{"domain":"*","action":"deny"}]}`,
+			"nightwatch-notifier":     `{"rules":[{"domain":"sprite.internal","action":"allow"},{"domain":"nightwatch-evidence.flycast","action":"allow"},{"domain":"*","action":"deny"}]}`,
 		}}.run(t)
 		wantStatus(t, r, map[string]Status{inv: Fail, ntf: Fail})
 		r, _ = orgRun{conns: healthyOrg()}.run(t)
-		if c := byName(t, r)[inv]; c.Status != Pass || c.Detail != "it allows only sprite.internal and nightwatch-evidence.internal and denies every other domain" {
+		if c := byName(t, r)[inv]; c.Status != Pass || c.Detail != "it allows only sprite.internal and nightwatch-evidence.flycast and denies every other domain" {
 			t.Errorf("%+v", c)
 		}
 	})
 	t.Run("an evidence address that is not host:port fails", func(t *testing.T) {
-		r, _ := orgRun{conns: healthyOrg(), options: Options{EvidenceAddr: "nightwatch-evidence.internal"}}.run(t)
+		r, _ := orgRun{conns: healthyOrg(), options: Options{EvidenceAddr: "nightwatch-evidence.flycast"}}.run(t)
 		wantStatus(t, r, map[string]Status{inv: Fail, ntf: Pass})
 	})
 	t.Run("empty fields and rule order do not count", func(t *testing.T) {
 		r, _ := orgRun{conns: healthyOrg(), policies: map[string]string{
-			"nightwatch-investigator": `{"rules":[{"domain":"*","action":"deny","paths":[]},{"domain":"nightwatch-evidence.internal","action":"allow"},{"domain":"sprite.internal","action":"allow","methods":null}]}`,
+			"nightwatch-investigator": `{"rules":[{"domain":"*","action":"deny","paths":[]},{"domain":"nightwatch-evidence.flycast","action":"allow"},{"domain":"sprite.internal","action":"allow","methods":null}]}`,
 		}}.run(t)
 		wantStatus(t, r, map[string]Status{inv: Pass})
 	})
@@ -300,7 +300,7 @@ func TestOrgEgressPolicy(t *testing.T) {
 		}
 	})
 	t.Run("the request names the Sprite and the API version", func(t *testing.T) {
-		r, h := orgRun{conns: healthyOrg(), options: Options{InvestigatorSprite: "acme-investigator", NotifierSprite: "acme-notifier", EvidenceAddr: "acme-evidence.internal:8080"}}.run(t)
+		r, h := orgRun{conns: healthyOrg(), options: Options{InvestigatorSprite: "acme-investigator", NotifierSprite: "acme-notifier", EvidenceAddr: "acme-evidence.flycast:8080"}}.run(t)
 		wantStatus(t, r, map[string]Status{"egress policy of acme-investigator": Pass, "egress policy of acme-notifier": Pass})
 		var paths []string
 		for _, req := range h.requests() {

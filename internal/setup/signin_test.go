@@ -211,7 +211,7 @@ const operatorDemoApp = `{
   "credentials": [
     {"token_env": "NIGHTWATCH_DEMO_INTEGRATION_TOKEN", "credential_ref": "cred-17", "integration_ref": "analytics-sync", "display_name": "Report sync"}
   ],
-  "evidence": {"url": "http://nightwatch-evidence.internal:8080", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"}
+  "evidence": {"url": "http://nightwatch-evidence.flycast:8080", "token_env": "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"}
 }`
 
 // operatorSync is an operator's copy of the sync config without a sign-in
@@ -221,7 +221,7 @@ const operatorSync = `{
   "token_env": "NIGHTWATCH_DEMO_INTEGRATION_TOKEN",
   "credential_ref": "cred-17",
   "dataset_scope": "analytics.records",
-  "evidence": {"url": "http://nightwatch-evidence.internal:8080", "token_env": "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN"},
+  "evidence": {"url": "http://nightwatch-evidence.flycast:8080", "token_env": "NIGHTWATCH_EVIDENCE_SCHEDULER_TOKEN"},
   "scheduler_key_env": "NIGHTWATCH_SCHEDULER_PRIVATE_KEY"
 }`
 

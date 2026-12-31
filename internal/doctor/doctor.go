@@ -76,7 +76,7 @@ const (
 const (
 	DefaultNotifierSprite     = "nightwatch-notifier"
 	DefaultInvestigatorSprite = "nightwatch-investigator"
-	DefaultEvidenceAddr       = "nightwatch-evidence.internal:8080"
+	DefaultEvidenceAddr       = "nightwatch-evidence.flycast:8080"
 )
 
 // The Sprites API and the version header it needs on every route the
@@ -128,6 +128,9 @@ type Options struct {
 	// investigator must not get it to act, and the notifier must not reach
 	// it. The org role expects its host in the responder's egress policy.
 	AdminAddr string
+	// EvidenceApp names the evidence service's Fly app, whose IP addresses
+	// the org role checks. Empty skips the check.
+	EvidenceApp string
 	// DemoApp names the demo's Fly app, whose IP addresses the org role
 	// checks. Empty checks a deployment without the demo.
 	DemoApp string
@@ -319,6 +322,7 @@ func Run(ctx context.Context, opts Options, deps Deps) Report {
 		} else {
 			r.org(cfg)
 		}
+		r.evidenceAddresses()
 		r.demoAddresses()
 	default:
 		r.fail("role", fmt.Sprintf("unknown role %q", opts.Role), "pass -role investigator, notifier, responder, detector or org")

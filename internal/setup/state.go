@@ -40,6 +40,10 @@ type State struct {
 	// or that the API showed after such a write, newest last, so that a
 	// later run can tell its own policy from someone else's.
 	Egress map[string][][]doctor.EgressRule `json:"egress,omitempty"`
+	// DetectorBehind is set from the evidence deploy to the detector deploy
+	// while setup moves the evidence host. The running detector then names
+	// the old host, which does not start the evidence Machine.
+	DetectorBehind bool `json:"detector_behind,omitempty"`
 	// DoctorPassed and TestEmailReceipt are cleared whenever setup changes
 	// something.
 	DoctorPassed     bool   `json:"doctor_passed,omitempty"`

@@ -20,7 +20,7 @@ func off() *bool { b := false; return &b }
 
 const (
 	networkPolicy  = `{"access_policy":{"sprite_labels":["nightwatch-network"]}}`
-	bothDests      = `[{"host":"nightwatch-evidence.internal","ports":[8080]},{"host":"nightwatch-demo.internal","ports":[8081]}]`
+	bothDests      = `[{"host":"nightwatch-evidence.flycast","ports":[8080]},{"host":"nightwatch-demo.internal","ports":[8081]}]`
 	responderRules = `[{"action":"allow","domain":"nightwatch-demo.internal"},{"action":"deny","domain":"*"}]`
 )
 
@@ -52,7 +52,7 @@ func TestContainmentFirstRun(t *testing.T) {
 		"create  sprite nightwatch-responder: with the labels nightwatch-responder and nightwatch-network",
 		"create  egress policy on nightwatch-responder: deny every domain except nightwatch-demo.internal",
 		"create  Sprites token for nightwatch-detector: actions [proxy] on nightwatch-investigator and nightwatch-notifier and nightwatch-responder",
-		"create  Fly private network connection: label nightwatch-network only, destinations nightwatch-evidence.internal port 8080 and nightwatch-demo.internal port 8081 only",
+		"create  Fly private network connection: label nightwatch-network only, destinations nightwatch-evidence.flycast port 8080 and nightwatch-demo.internal port 8081 only",
 		"create  install on nightwatch-responder: the nightwatch binary and responder.json",
 		"run every role after the changes above: org, a 45-second wait, detector, investigator, notifier, responder",
 		"3 Sprites, about",
@@ -73,7 +73,7 @@ func TestContainmentFirstRun(t *testing.T) {
 		"doctor notifier in nightwatch-notifier",
 		"doctor responder in nightwatch-responder",
 	})
-	if saved, _ := readConnection(h.repo); saved != (savedConnection{ID: "conn_fly_1", Host: "nightwatch-evidence.internal", Admin: "nightwatch-demo.internal"}) {
+	if saved, _ := readConnection(h.repo); saved != (savedConnection{ID: "conn_fly_1", Host: "nightwatch-evidence.flycast", Admin: "nightwatch-demo.internal"}) {
 		t.Errorf("saved connection = %+v", saved)
 	}
 
@@ -133,7 +133,7 @@ func TestContainmentOnAnExistingInstall(t *testing.T) {
 		"create  sprite nightwatch-responder",
 		"change  Sprites token for nightwatch-detector: mint a new token that also covers the responder nightwatch-responder",
 		"change  Fly private network connection: add the responder to conn_fly_1, in this order",
-		"The investigator keeps its route to nightwatch-evidence.internal at every step",
+		"The investigator keeps its route to nightwatch-evidence.flycast at every step",
 		"revoke the old nightwatch-detector token in the Sprites dashboard",
 	} {
 		if !strings.Contains(out, want) {
@@ -227,7 +227,7 @@ func TestContainmentNeedsTheDemo(t *testing.T) {
 }
 
 func TestConnectionShapes(t *testing.T) {
-	const host, admin = "nightwatch-evidence.internal", "nightwatch-demo.internal"
+	const host, admin = "nightwatch-evidence.flycast", "nightwatch-demo.internal"
 	network := connectionShape{label: LabelNetwork, host: host, admin: admin}
 	plain := connectionShape{label: LabelInvestigator, host: host}
 	inv := listFrom(t, `{"connections": [{"id": "conn_1", "provider": "fly", "access_policy": {"sprite_labels": ["nightwatch-investigator"]}}]}`)

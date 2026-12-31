@@ -282,6 +282,8 @@ The demo app has this port when containment is on. Each body is an action that t
 
 ### Evidence service, port 8080
 
+Call it at `http://<prefix>-evidence.flycast:8080`. Its Machine sleeps when nobody calls it, and only this address starts it. The first answer can take a few seconds.
+
 | Route | Caller | Purpose |
 | --- | --- | --- |
 | `POST /v1/tools/{tool}` | Investigator, with a case grant | [Query evidence](#evidence-tools) |

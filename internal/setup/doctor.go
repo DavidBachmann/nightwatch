@@ -54,6 +54,7 @@ func (r *run) runDoctor(ctx context.Context) error {
 		EvidenceAddr:       evidenceAddr,
 		ResponderSprite:    responderSprite,
 		AdminAddr:          adminAddr,
+		EvidenceApp:        r.n.evidence(),
 		DemoApp:            demoApp,
 	}, doctor.Deps{
 		HTTP: r.deps.HTTP,

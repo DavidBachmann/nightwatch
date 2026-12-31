@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	investigatorRules = `[{"action":"allow","domain":"sprite.internal"},{"action":"allow","domain":"nightwatch-evidence.internal"},{"action":"deny","domain":"*"}]`
+	investigatorRules = `[{"action":"allow","domain":"sprite.internal"},{"action":"allow","domain":"nightwatch-evidence.flycast"},{"action":"deny","domain":"*"}]`
 	notifierRules     = `[{"action":"allow","domain":"sprite.internal"},{"action":"deny","domain":"*"}]`
 )
 
@@ -95,7 +95,7 @@ func TestEgressPolicyPlanApplyAndNoOp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first run: %v\n%s", err, out)
 	}
-	want := "create  egress policy on nightwatch-investigator: deny every domain except sprite.internal and nightwatch-evidence.internal"
+	want := "create  egress policy on nightwatch-investigator: deny every domain except sprite.internal and nightwatch-evidence.flycast"
 	if l := planLine(out, "create  egress policy on nightwatch-investigator"); l != want {
 		t.Errorf("plan line = %q, want %q", l, want)
 	}
@@ -120,7 +120,7 @@ func TestEgressPolicyPlanApplyAndNoOp(t *testing.T) {
 	if l := planLine(out, "create  egress policy on nightwatch-notifier"); l != want {
 		t.Errorf("plan line = %q, want %q", l, want)
 	}
-	if l := planLine(out, "exists  egress policy on nightwatch-investigator"); l != "exists  egress policy on nightwatch-investigator: only sprite.internal and nightwatch-evidence.internal" {
+	if l := planLine(out, "exists  egress policy on nightwatch-investigator"); l != "exists  egress policy on nightwatch-investigator: only sprite.internal and nightwatch-evidence.flycast" {
 		t.Errorf("plan line = %q", l)
 	}
 	wantChanges := []string{"api set egress policy nightwatch-notifier " + notifierRules, "sprites exec nightwatch-notifier true"}
@@ -212,7 +212,7 @@ func TestEgressPolicyReplacesItsOwnOlderRules(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	want := "change  egress policy on nightwatch-investigator: replace the rules that setup wrote before: deny every domain except sprite.internal and nightwatch-evidence.internal"
+	want := "change  egress policy on nightwatch-investigator: replace the rules that setup wrote before: deny every domain except sprite.internal and nightwatch-evidence.flycast"
 	if l := planLine(out, "change  egress policy"); l != want {
 		t.Errorf("plan line = %q, want %q", l, want)
 	}
@@ -250,7 +250,7 @@ func TestEgressPolicyThatTheAPIChangesStops(t *testing.T) {
 	h := withConnectors(newHarness(t))
 	h.api.storePolicy = func(rules []any) []any { return rules[1:] }
 	accurate := "the Sprites API accepted the egress policy of nightwatch-investigator, but it now holds " +
-		`[{"action":"allow","domain":"nightwatch-evidence.internal"},{"action":"deny","domain":"*"}]`
+		`[{"action":"allow","domain":"nightwatch-evidence.flycast"},{"action":"deny","domain":"*"}]`
 	out, err := h.run(context.Background(), yes, Auto{})
 	if err == nil || !strings.Contains(err.Error(), accurate) {
 		t.Fatalf("err = %v\n%s", err, out)
@@ -258,7 +258,7 @@ func TestEgressPolicyThatTheAPIChangesStops(t *testing.T) {
 	if n := countPrefix(h.ev.all(), "api set egress policy nightwatch-notifier"); n != 0 {
 		t.Error("setup went on after the failed read-back")
 	}
-	stored := `[{"action":"allow","domain":"nightwatch-evidence.internal"},{"action":"deny","domain":"*"}]`
+	stored := `[{"action":"allow","domain":"nightwatch-evidence.flycast"},{"action":"deny","domain":"*"}]`
 	if !recorded(t, h, "nightwatch-investigator", investigatorRules) || !recorded(t, h, "nightwatch-investigator", stored) {
 		t.Error("the state does not record both the sent rules and the stored rules")
 	}

@@ -26,6 +26,10 @@ const (
 func (r *run) egressRules(sp spriteRole) []doctor.EgressRule {
 	switch sp.role {
 	case "investigator":
+		if r.movesEvidence() {
+			// The installed config still names the old host.
+			return doctor.EgressRules(r.n.evidenceHost(), r.n.directEvidenceHost())
+		}
 		return doctor.EgressRules(r.n.evidenceHost())
 	case "responder":
 		return doctor.ResponderEgressRules(r.n.demoHost())

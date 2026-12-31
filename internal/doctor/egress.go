@@ -23,15 +23,17 @@ type EgressRule map[string]any
 
 // EgressRules returns the egress policy that nightwatch setup gives a
 // Nightwatch Sprite. Each Sprite reaches its connectors through the gateway
-// host. evidenceHost is the investigator's evidence service, and empty for
-// the notifier. Fly keeps the private network outside the egress policy, so
-// that rule should change nothing; it is there in case the policy's DNS
-// proxy handles .internal names after all. Any rule already denies what no
+// host. evidenceHosts name the investigator's evidence service, and are
+// empty for the notifier. Fly keeps the private network outside the egress
+// policy, so that rule should change nothing; it is there in case the
+// policy's DNS proxy handles private names after all. Any rule already denies what no
 // rule allows; the explicit deny makes that plain to whoever reads it.
-func EgressRules(evidenceHost string) []EgressRule {
+func EgressRules(evidenceHosts ...string) []EgressRule {
 	rules := []EgressRule{{"domain": connector.GatewayHost, "action": "allow"}}
-	if evidenceHost != "" {
-		rules = append(rules, EgressRule{"domain": evidenceHost, "action": "allow"})
+	for _, h := range evidenceHosts {
+		if h != "" {
+			rules = append(rules, EgressRule{"domain": h, "action": "allow"})
+		}
 	}
 	return append(rules, EgressRule{"domain": "*", "action": "deny"})
 }
@@ -254,7 +256,7 @@ func (r *run) egressPolicies(token string) {
 	host, _, err := net.SplitHostPort(r.opts.EvidenceAddr)
 	if err != nil {
 		r.fail("egress policy of "+sprites[0].name, fmt.Sprintf("-evidence-addr %q is not host:port", r.opts.EvidenceAddr),
-			"pass the evidence service as -evidence-addr <prefix>-evidence.internal:8080")
+			"pass the evidence service as -evidence-addr <prefix>-evidence.flycast:8080")
 	} else {
 		r.egressPolicy(sprites[0], token, EgressRules(host))
 	}

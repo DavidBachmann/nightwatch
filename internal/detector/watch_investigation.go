@@ -76,6 +76,7 @@ func (w *Detector) runWatchJob(ctx context.Context, c cases.JobClaim, recipe str
 	}
 	sig := jobSignal(c, cases.CaseSubject{})
 	sig.Rule = wa.Rule.Trigger
+	w.wakeEvidence(ctx, c)
 	evidenceID, err := w.evidence.Signal(ctx, c.CaseID(), sig)
 	if err != nil {
 		w.jobFailed(ctx, c, fmt.Errorf("register the signal: %w", err))
@@ -105,6 +106,7 @@ func (w *Detector) runWatchJob(ctx context.Context, c cases.JobClaim, recipe str
 		w.jobFailed(ctx, c, err)
 		return
 	}
+	w.wakeEvidence(ctx, c)
 	outcome, err := w.checkWatch(ctx, c, sig, evidenceID, set, res)
 	if err != nil {
 		w.jobFailed(ctx, c, err)

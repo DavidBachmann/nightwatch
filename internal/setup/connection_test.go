@@ -23,7 +23,7 @@ func listFrom(t *testing.T, body string) ConnectionList {
 }
 
 func TestFlyConnectionFailsClosed(t *testing.T) {
-	const host = "acme-evidence.internal"
+	const host = "acme-evidence.flycast"
 	ours := `{"id": "conn_1", "provider": "fly", "access_policy": {"sprite_labels": ["nightwatch-investigator"]}}`
 	tests := []struct {
 		name  string
@@ -33,7 +33,7 @@ func TestFlyConnectionFailsClosed(t *testing.T) {
 		says  []string
 	}{
 		{"empty list", `{"connections": []}`, "", Create,
-			[]string{"label nightwatch-investigator only, destination acme-evidence.internal port 8080 only"}},
+			[]string{"label nightwatch-investigator only, destination acme-evidence.flycast port 8080 only"}},
 		{"null list", `{"connections": null}`, "", Create, nil},
 		{"other connectors only", `{"connections": [{"id": "c", "provider": "resend", "access_policy": {"allow_all": true}}]}`, "", Create, nil},
 		{"saved connection is gone", `{"connections": []}`, "conn_9", Create, []string{"the connection conn_9 that setup created before is gone"}},
@@ -95,7 +95,7 @@ func TestNestedPagingFieldStops(t *testing.T) {
 		`{"connections": [], "data": {"page": {"next_page_token": "t"}}}`: "data.page.next_page_token",
 		`{"connections": [], "has_more": true}`:                           "has_more",
 	} {
-		st, detail := checkConnectionShape(listFrom(t, body), savedConnection{}, connectionShape{label: LabelInvestigator, host: "acme-evidence.internal"})
+		st, detail := checkConnectionShape(listFrom(t, body), savedConnection{}, connectionShape{label: LabelInvestigator, host: "acme-evidence.flycast"})
 		if st != Stop || !strings.Contains(detail, `paging field "`+field+`"`) {
 			t.Errorf("%s: status %s, detail:\n%s", body, st, detail)
 		}
@@ -205,13 +205,16 @@ func TestConnectionCreatedDuringTokenMintStopsSetup(t *testing.T) {
 }
 
 func TestSavedConnectionMustLeadToThisPrefix(t *testing.T) {
-	const host = "acme-evidence.internal"
+	const host = "acme-evidence.flycast"
 	list := listFrom(t, `{"connections": [{"id": "conn_1", "provider": "fly", "access_policy": {"sprite_labels": ["nightwatch-investigator"]}}]}`)
 	for name, saved := range map[string]savedConnection{
-		"other prefix": {ID: "conn_1", Host: "nightwatch-evidence.internal"},
-		"no host":      {ID: "conn_1"},
+		"other prefix":           {ID: "conn_1", Host: "nightwatch-evidence.flycast"},
+		"old host, other prefix": {ID: "conn_1", Host: "nightwatch-evidence.internal"},
+		"other app, same prefix": {ID: "conn_1", Host: "acme-detector.internal"},
+		"wildcard":               {ID: "conn_1", Host: "*.internal"},
+		"no host":                {ID: "conn_1"},
 	} {
-		st, detail := checkConnectionShape(list, saved, connectionShape{label: LabelInvestigator, host: host})
+		st, detail := checkConnectionShape(list, saved, connectionShape{label: LabelInvestigator, host: host, oldHost: "acme-evidence.internal"})
 		if st != Stop || !strings.Contains(detail, "leads to") || !strings.Contains(detail, "never changes it") {
 			t.Errorf("%s: status %s, detail:\n%s", name, st, detail)
 		}

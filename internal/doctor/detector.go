@@ -17,7 +17,7 @@ import (
 
 // Defaults for a detector config without an evidence section.
 const (
-	DefaultEvidenceURL      = "http://nightwatch-evidence.internal:8080"
+	DefaultEvidenceURL      = "http://nightwatch-evidence.flycast:8080"
 	DefaultEvidenceTokenEnv = "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN"
 )
 
@@ -324,7 +324,7 @@ func (r *run) detectorEvidence(ep *endpoint) {
 		return
 	}
 	u := base + "/v1/health"
-	rep, err := r.send(healthTimeout, http.MethodGet, u, nil, maxBody, withHeaders(map[string]string{
+	rep, err := r.send(evidenceTimeout, http.MethodGet, u, nil, maxBody, withHeaders(map[string]string{
 		"Authorization": "Bearer " + token,
 		"Accept":        "application/json",
 	}))

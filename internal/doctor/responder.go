@@ -107,7 +107,7 @@ func (r *run) evidenceRefuses(addr string) {
 		r.pass(name, fmt.Sprintf("TCP to %s fails: %v", addr, err))
 		return
 	}
-	rep, err := r.send(healthTimeout, http.MethodPost, "http://"+addr+"/v1/tools/identity_history", []byte(`{}`), maxBody,
+	rep, err := r.send(evidenceTimeout, http.MethodPost, "http://"+addr+"/v1/tools/identity_history", []byte(`{}`), maxBody,
 		withHeaders(map[string]string{"Content-Type": "application/json"}))
 	switch {
 	case err != nil:

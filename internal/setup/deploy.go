@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/DavidBachmann/nightwatch/internal/doctor"
 )
 
 // sourceDigest hashes the inputs of the image and the Sprite binary: the
@@ -107,6 +109,65 @@ func (r *run) stagesSecretsTo(app string) bool {
 	return app == r.n.detector() && r.statusOf("Sprites token for "+app) != Exists
 }
 
+// flycastStep gives the evidence app its Flycast address before the deploy.
+// fly allocates one only on the first deploy of an app, so an app from
+// before the address never gets it that way. The deploy opens a Fly
+// service on every address of the app, so a public address stops setup.
+func (r *run) flycastStep(app string) *step {
+	return &step{
+		name: "flycast address of " + app,
+		check: func(ctx context.Context) (Status, string) {
+			detail := "a private address; the Fly proxy starts the Machine when a request comes in"
+			if !r.apps[app] {
+				return Create, detail
+			}
+			ips, err := r.deps.Fly.IPs(ctx, app)
+			if err != nil {
+				return Stop, fmt.Sprintf("cannot list the IP addresses of %s: %v", app, err)
+			}
+			flycast, public := doctor.SplitAddresses(ips)
+			switch {
+			case len(public) > 0:
+				return Stop, publicAddressText(app, public)
+			case flycast == "":
+				return Create, detail
+			}
+			return Exists, flycast
+		},
+		apply: func(ctx context.Context) error {
+			if err := r.deps.Fly.AllocateFlycast(ctx, r.org, app); err != nil {
+				return err
+			}
+			r.say("%s has a Flycast address", app)
+			return nil
+		},
+	}
+}
+
+func publicAddressText(app string, public []doctor.IPAddress) string {
+	names, release := doctor.DescribeAddresses(app, public)
+	return fmt.Sprintf("%s has the public IP addresses %s, so a deploy would open the evidence service to the internet.\n"+
+		"Setup never releases an address. Release each one, then run setup again: %s", app, names, release)
+}
+
+// beforeEvidenceDeploy lists the addresses again, because minutes can pass
+// after the plan. It also records that the detector's config may name a
+// host that no longer starts the evidence Machine.
+func (r *run) beforeEvidenceDeploy(ctx context.Context, app string) error {
+	ips, err := r.deps.Fly.IPs(ctx, app)
+	if err != nil {
+		return err
+	}
+	if _, public := doctor.SplitAddresses(ips); len(public) > 0 {
+		return errors.New(publicAddressText(app, public))
+	}
+	if r.movesEvidence() {
+		r.state.DetectorBehind = true
+		return r.saveState()
+	}
+	return nil
+}
+
 func (r *run) deployStep(role string) *step {
 	app := r.n.app(role)
 	return &step{
@@ -139,6 +200,11 @@ func (r *run) deployStep(role string) *step {
 			if err != nil {
 				return err
 			}
+			if app == r.n.evidence() {
+				if err := r.beforeEvidenceDeploy(ctx, app); err != nil {
+					return err
+				}
+			}
 			r.say("deploying %s to %s", image, app)
 			if err := r.deps.Fly.Deploy(ctx, DeployRequest{Repo: r.opts.Repo, App: app, Config: r.flyConfig(role), Image: image}); err != nil {
 				return err
@@ -155,6 +221,9 @@ func (r *run) deployStep(role string) *step {
 				return err
 			}
 			r.state.Deployed[app] = fp
+			if app == r.n.detector() {
+				r.state.DetectorBehind = false
+			}
 			r.say("%s runs one Machine", app)
 			return r.saveState()
 		},

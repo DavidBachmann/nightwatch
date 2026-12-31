@@ -28,8 +28,14 @@ const (
 	// maxJobBytes bounds a job request. A grant is at most 8 KiB.
 	maxJobBytes = 64 << 10
 	// fallbackReserve is the part of a job's deadline kept for the
-	// deterministic report: three evidence calls of at most 10 seconds.
+	// deterministic report: three evidence calls of at most 10 seconds. The
+	// first may have to start the evidence service, which is running for
+	// the others.
 	fallbackReserve = 35 * time.Second
+	// evidenceTimeout bounds one evidence call: 10 seconds for the query,
+	// and 10 for the start of an evidence Machine that stopped during a long
+	// model turn.
+	evidenceTimeout = client.DefaultTimeout + 10*time.Second
 	// nonceFile in the state directory holds the accepted wake nonces.
 	nonceFile = "wake-nonces.jsonl"
 	// shutdownTimeout stays inside the 20 seconds a Sprite allows after
@@ -138,7 +144,7 @@ func newService(ctx context.Context, cfg Config, d deps) (_ *service, err error)
 	if err != nil {
 		return nil, err
 	}
-	ev, err := client.New(client.Config{BaseURL: cfg.EvidenceBaseURL, HTTPClient: d.evidenceHTTP})
+	ev, err := client.New(client.Config{BaseURL: cfg.EvidenceBaseURL, HTTPClient: d.evidenceHTTP, Timeout: evidenceTimeout})
 	if err != nil {
 		return nil, err
 	}

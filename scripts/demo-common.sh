@@ -118,7 +118,7 @@ demo_image() {
 load_advisory() {
 	step "Loading the provider advisory"
 	fly ssh console --app "$detector_app" --command \
-		"/usr/local/bin/nightwatch demo advisory -evidence http://$prefix-evidence.internal:8080"
+		"/usr/local/bin/nightwatch demo advisory -evidence http://$prefix-evidence.flycast:8080"
 }
 
 # run_machine APP NAME IMAGE [FLY FLAGS...] -- COMMAND... starts one detached

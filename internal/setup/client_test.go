@@ -40,7 +40,7 @@ func TestSpritesClientHeadersAndErrors(t *testing.T) {
 	c := &SpritesClient{HTTP: clientFor(hostTransport{"api.sprites.dev": h}), Token: testSpritesToken}
 	ctx := context.Background()
 
-	id, err := c.CreateFlyConnection(ctx, FlyConnectionRequest{Token: "FlyV1 fm2_org", Labels: []string{LabelInvestigator}, Host: "acme-evidence.internal", Port: 8080})
+	id, err := c.CreateFlyConnection(ctx, FlyConnectionRequest{Token: "FlyV1 fm2_org", Labels: []string{LabelInvestigator}, Host: "acme-evidence.flycast", Port: 8080})
 	if err != nil || id != "conn_7" {
 		t.Fatalf("CreateFlyConnection = %q, %v", id, err)
 	}
@@ -49,7 +49,7 @@ func TestSpritesClientHeadersAndErrors(t *testing.T) {
 	}
 	var body map[string]any
 	json.Unmarshal([]byte(bodies[0]), &body)
-	want := `{"access_policy":{"sprite_labels":["nightwatch-investigator"]},"destinations":[{"host":"acme-evidence.internal","ports":[8080]}],"token":"FlyV1 fm2_org"}`
+	want := `{"access_policy":{"sprite_labels":["nightwatch-investigator"]},"destinations":[{"host":"acme-evidence.flycast","ports":[8080]}],"token":"FlyV1 fm2_org"}`
 	if got, _ := json.Marshal(body); string(got) != want {
 		t.Errorf("body = %s\nwant   %s", got, want)
 	}

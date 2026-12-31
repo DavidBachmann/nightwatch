@@ -355,7 +355,7 @@ const minOperatorToken = 16
 // Defaults that match the names in deploy/detector.example.json and the
 // output of nightwatch keys generate.
 const (
-	DefaultEvidenceURL      = "http://nightwatch-evidence.internal:8080"
+	DefaultEvidenceURL      = "http://nightwatch-evidence.flycast:8080"
 	DefaultEvidenceTokenEnv = "NIGHTWATCH_EVIDENCE_DETECTOR_TOKEN"
 	DefaultGrantKeyEnv      = "NIGHTWATCH_GRANT_KEY"
 	DefaultOperatorAddr     = ":8081"

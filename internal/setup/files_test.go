@@ -26,10 +26,10 @@ func TestRenderFailsOnExampleValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	for role, want := range map[string]string{
-		"detector":     `"url": "http://acme-evidence.internal:8080"`,
+		"detector":     `"url": "http://acme-evidence.flycast:8080"`,
 		"demo-app":     `"url": "http://acme-detector.internal:8080"`,
 		"demo-sync":    `"target_url": "http://acme-demo.flycast"`,
-		"investigator": `"evidence_base_url": "http://acme-evidence.internal:8080"`,
+		"investigator": `"evidence_base_url": "http://acme-evidence.flycast:8080"`,
 		"notifier":     `"from": "Nightwatch <onboarding@resend.dev>"`,
 	} {
 		if !strings.Contains(string(out[role]), want) {

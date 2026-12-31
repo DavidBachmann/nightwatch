@@ -69,8 +69,9 @@ func TestAnOlderInstallKeepsItsDemoAddressesUntilTheOperatorReleasesThem(t *test
 	}
 }
 
-// Without the demo there is no demo app, so the doctor lists no addresses.
-func TestTheDoctorListsNoAddressesWithoutTheDemo(t *testing.T) {
+// Without the demo there is no demo app, so the doctor lists only the
+// addresses of the evidence app.
+func TestTheDoctorListsOnlyTheEvidenceAddressesWithoutTheDemo(t *testing.T) {
 	h := newHarness(t)
 	h.api.addConn("conn_resend", "resend", labels(LabelNotifier))
 	h.api.addConn("conn_openrouter", "openrouter", labels(LabelInvestigator))
@@ -78,7 +79,15 @@ func TestTheDoctorListsNoAddressesWithoutTheDemo(t *testing.T) {
 	if err != nil || !strings.Contains(out, "every doctor role passed") {
 		t.Fatalf("err = %v\n%s", err, out)
 	}
-	if slices.ContainsFunc(h.fly.args, func(a string) bool { return strings.HasPrefix(a, "ips list") }) || strings.Contains(out, "demo app") {
+	if slices.Contains(h.fly.args, "ips list nightwatch-demo") || strings.Contains(out, "demo app ") {
 		t.Errorf("the doctor checked a demo app that does not exist:\n%s", out)
+	}
+	for _, want := range []string{
+		"PASS  evidence app flycast address: the detector and the investigator reach nightwatch-evidence at http://nightwatch-evidence.flycast:8080",
+		"PASS  evidence app public addresses: nightwatch-evidence has no public IP address",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q", want)
+		}
 	}
 }
