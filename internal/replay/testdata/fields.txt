@@ -15,6 +15,10 @@ detector.ArchiveView.Text	private	inside CaseView.Archive, which stays private
 detector.ArchiveView.URL	private	inside CaseView.Archive, which stays private
 detector.CaseLive.Archive	private	the address of a file in the operator's archive
 detector.CaseView.Archive	private	the address of a file in the operator's archive
+detector.CaseView.Questions	private	chat text of a person, and answers that hold real names
+detector.QuestionView.Answer	private	inside CaseView.Questions, which stays private
+detector.QuestionView.AskedAt	private	inside CaseView.Questions, which stays private
+detector.QuestionView.Question	private	inside CaseView.Questions, which stays private
 evidence/client.Gap.Code	private	inside EvidenceView.Gaps, which stays private
 evidence/client.Gap.Detail	private	inside EvidenceView.Gaps, which stays private
 investigator.Usage.CostUSD	private	inside CaseView.Jobs, which stays private
