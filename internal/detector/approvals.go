@@ -11,10 +11,11 @@ import (
 
 // approvalCheckInterval is how often the detector asks the notifier whether the
 // approval of each enabled watch is still current. Each check wakes the
-// notifier Sprite once per distinct approval, so a shorter interval costs
-// awake time. A changed recipient list shows within this interval, before
-// any case needs a page.
-const approvalCheckInterval = 10 * time.Minute
+// notifier Sprite, which then stays awake for at least 30 seconds, so every 10
+// minutes would cost about 36 awake hours a month. The check is only an early
+// warning: the notifier also refuses a page to changed recipients when it is
+// sent.
+const approvalCheckInterval = 6 * time.Hour
 
 // checkApprovals asks the notifier about the page approval of every enabled
 // watch and the case-file approval of every connected watch, and records

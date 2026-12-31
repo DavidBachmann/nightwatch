@@ -55,7 +55,7 @@ The disk is not a memory for the agent. It holds the program, finished results f
 
 A request to a Sprite's URL wakes it within seconds, and an open request keeps it awake. A Sprite URL must send its first byte within 100 seconds, and an investigation can take longer. So the Investigator starts its answer at once and sends a space every 20 seconds until the report is ready.
 
-An idle Sprite is suspended after 30 seconds by default, and its processes are saved with their memory. If Fly cannot suspend it, the Sprite stops, and its services start again on the next request. A quiet night therefore never wakes the Investigator and calls no model. The Notifier does wake: while a watch may page, the Detector asks it every 10 minutes whether the approved recipients are still current.
+An idle Sprite is suspended after 30 seconds by default, and its processes are saved with their memory. If Fly cannot suspend it, the Sprite stops, and its services start again on the next request. A quiet night therefore never wakes the Investigator and calls no model. The Notifier does wake: while a watch may page, the Detector asks it every 6 hours whether the approved recipients are still current.
 
 Two checks protect each wake request. The Detector's Sprites token allows only HTTP requests to port 8080 of the Nightwatch Sprites. It cannot run a command there or read a file. The Detector also signs each request with its private Ed25519 key. The signature names the receiving service and holds a timestamp and a number that works once. A Sprite holds only the public key and refuses every other request.
 

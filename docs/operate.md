@@ -120,7 +120,7 @@ nightwatch watch enable W-1
 
 ### When the recipients change
 
-Your approval covers only the recipients that the test page reached. **When you change them, the watch stops paging.** A change is, for example, another Resend `to` list, another Slack channel or another request of your own channel. Its pages wait, private. The Detector compares the recipients every 10 minutes. After a change, `nightwatch watch list` and `nightwatch coverage` show a delivery warning. The Detector also sends one notice through the primary route. The notice names the watches and the commands that repair them.
+Your approval covers only the recipients that the test page reached. **When you change them, the watch stops paging.** A change is, for example, another Resend `to` list, another Slack channel or another request of your own channel. Its pages wait, private. The Notifier refuses a page to changed recipients when it is sent. The Detector also asks when it starts and every 6 hours, so you can hear about a change before a case needs the page. After it notices a change, `nightwatch watch list` and `nightwatch coverage` show a delivery warning. The Detector also sends one notice through the primary route. The notice names the watches and the commands that repair them.
 
 To repair a watch, test it and enable it again:
 
