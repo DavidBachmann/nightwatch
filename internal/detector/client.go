@@ -92,16 +92,6 @@ func (c *OperatorClient) Incident(ctx context.Context, caseID string) (CaseView,
 	return v, raw, nil
 }
 
-// Thread returns the chat thread of the case.
-func (c *OperatorClient) Thread(ctx context.Context, caseID string) (Thread, error) {
-	if !caseIDPath.MatchString(caseID) {
-		return Thread{}, fmt.Errorf("case ID %q must look like NW-42", caseID)
-	}
-	var t Thread
-	err := c.doJSON(ctx, http.MethodGet, "/v1/incidents/"+caseID+"/thread", nil, &t)
-	return t, err
-}
-
 // Acknowledge records that actor has seen the case. An empty actor means
 // the server's default.
 func (c *OperatorClient) Acknowledge(ctx context.Context, caseID, actor string) (ActionResponse, error) {

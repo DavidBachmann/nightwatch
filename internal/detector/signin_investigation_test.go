@@ -314,15 +314,6 @@ func TestSignInInvestigationEndToEnd(t *testing.T) {
 			t.Errorf("case page holds %q", unwanted)
 		}
 	}
-	th, _ := h.threadJSON(inc.CaseID())
-	for _, line := range threadLines(th) {
-		if w := credentialWord.FindString(line); w != "" {
-			t.Errorf("thread line %q says %q", line, w)
-		}
-	}
-	if lines := strings.Join(threadLines(th), "\n"); !strings.Contains(lines, "I recommend ending the session, then resetting the account's password") {
-		t.Errorf("thread:\n%s", lines)
-	}
 	var md strings.Builder
 	cv, err := h.w.caseView(ctx, inc.ID)
 	if err != nil {

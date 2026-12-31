@@ -259,11 +259,6 @@ type Notifier struct {
 	// moderate case still gets its triage: the Guard, or the Expert with
 	// the access recipe when the case has one read.
 	TriageMode string `json:"triage_mode"`
-	// ThreadProgress adds the progress messages of a case to its chat
-	// thread: what the detector investigates and what the job receipts
-	// explain. They stay in the thread. It is off by default, so the
-	// thread starts with the paging decision.
-	ThreadProgress bool `json:"thread_progress,omitempty"`
 	// Sprite is the notifier Sprite's name, which the operator pages show
 	// while a page goes out. It is optional.
 	Sprite string `json:"sprite,omitempty"`

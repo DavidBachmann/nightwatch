@@ -101,7 +101,7 @@ func TestAccountProposalFor(t *testing.T) {
 // approves the account, the detector signs reset_account and wakes the
 // responder, and its own count of the feed verifies the effect from the
 // account's session requests and sign-ins. The card, the steps, the
-// thread, the timeline and the audit word the reset.
+// timeline and the audit word the reset.
 func TestAccountContainmentEndToEnd(t *testing.T) {
 	s, f, id := accountContainment(t, true)
 	stubReviewTarget(t, reviewSession)
@@ -203,18 +203,6 @@ func TestAccountContainmentEndToEnd(t *testing.T) {
 	}
 
 	inc := s.harness.record(caseNumber(t, id))
-	th, _ := s.threadJSON(id)
-	i := slices.IndexFunc(th.Messages, func(m ThreadMessage) bool { return m.ID == id+"/contained" })
-	if i < 0 {
-		t.Fatalf("thread = %+v, want the contained follow-up", th.Messages)
-	}
-	wantThread := fmt.Sprintf("The application ended all sessions of %s and required a password reset at %s UTC, on the approval of "+
-		"sara. From %s UTC, 2 requests with that account's sessions and 1 sign-in with the old password got refused, and none "+
-		"succeeded. Requests with other sessions and keys still succeed: 2 requests since then.",
-		reviewAccount, clockSecond(inc.Containment.RevokedAt), clockSecond(since))
-	if m := th.Messages[i]; m.Text != wantThread {
-		t.Errorf("thread follow-up = %q\nwant %q", m.Text, wantThread)
-	}
 	for _, a := range inc.Audit {
 		if strings.HasPrefix(a.Action, "containment.") && (!strings.Contains(a.Result, reviewAccount) || strings.Contains(a.Result, "revoke")) {
 			t.Errorf("audit row %s = %q", a.Action, a.Result)
@@ -336,12 +324,6 @@ func TestSignInNextStepNamesTheOfferedAction(t *testing.T) {
 	want = "Session " + reviewSession + " has ended, but the password still works. Reset the password of account " + reviewAccount + "."
 	if got := signInNextStep(v, session, true); got != want {
 		t.Errorf("next step after the session ended = %q\nwant %q", got, want)
-	}
-	if got := recommendationText(reset, report.ActionReviewSessionInvalidation); got != resetRecommendation {
-		t.Errorf("thread recommendation with a reset card = %q", got)
-	}
-	if got := recommendationText(session, report.ActionReviewSessionInvalidation); got != recommendations[report.ActionReviewSessionInvalidation] {
-		t.Errorf("thread recommendation with a session card = %q", got)
 	}
 }
 

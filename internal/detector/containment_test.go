@@ -197,8 +197,7 @@ func TestProposalFor(t *testing.T) {
 
 // The whole path: the checked report proposes, a person approves through
 // the API, the detector signs and wakes the responder, and its own count of
-// the paired feed verifies the effect. The thread names the revoke time and
-// the counts.
+// the paired feed verifies the effect.
 func TestContainmentEndToEnd(t *testing.T) {
 	h, f := containmentHarness(t)
 	if c := h.containmentCard(); c != nil {
@@ -281,15 +280,6 @@ func TestContainmentEndToEnd(t *testing.T) {
 			return e.Source == "sara" && strings.HasPrefix(e.Text, "Approved containment")
 		}) {
 		t.Errorf("timeline lacks the containment entries: %+v", v.Timeline)
-	}
-
-	th, _ := h.threadJSON("NW-42")
-	last := th.Messages[len(th.Messages)-1]
-	revoked := h.record(42).Containment.RevokedAt
-	want := fmt.Sprintf("The analytics-sync key was revoked at %s UTC, on the approval of sara. From %s UTC, 2 requests using that key got "+
-		"refused, and none succeeded. Requests with other keys still succeed: 1 request since then.", clockSecond(revoked), clockSecond(since))
-	if last.ID != "NW-42/contained" || last.Kind != ThreadFollowUp || last.Text != want {
-		t.Errorf("thread follow-up = %+v\nwant %q", last, want)
 	}
 
 	// A success with the key after the grace fails the effect.

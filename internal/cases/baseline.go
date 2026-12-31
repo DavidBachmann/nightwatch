@@ -390,35 +390,6 @@ func (s *Store) BaselinePairStatuses(ctx context.Context, sc BaselineScope, oper
 	return out, nil
 }
 
-// Refusals is how many live requests of one credential got 401, and when
-// the first of them completed. First is zero when Requests is 0.
-type Refusals struct {
-	Requests int64
-	First    time.Time
-}
-
-// CredentialRefusals counts the live observations of the feed that name
-// credential, got status 401 and completed after after, on any operation.
-// History and conflicted observations do not count.
-func (s *Store) CredentialRefusals(ctx context.Context, feed, credential string, after time.Time) (Refusals, error) {
-	var (
-		r     Refusals
-		first sql.NullString
-	)
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), MIN(completed_at) FROM observations
-		WHERE feed = ? AND completed_at > ? AND credential_ref = ? AND status = 401 AND conflict = 0 AND history_id IS NULL`,
-		feed, formatTime(after), credential).Scan(&r.Requests, &first); err != nil {
-		return Refusals{}, fmt.Errorf("count the refusals of a credential: %w", err)
-	}
-	if first.Valid {
-		var err error
-		if r.First, err = parseTime(first.String); err != nil {
-			return Refusals{}, err
-		}
-	}
-	return r, nil
-}
-
 // BaselineGroupCount is the successful completions of one operation and
 // credential in a window, how many of them a baseline case holds, how many
 // carry no record refs, and the distinct record refs of those that carry

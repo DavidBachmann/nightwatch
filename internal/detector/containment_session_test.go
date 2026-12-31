@@ -173,7 +173,7 @@ func (s *signInHarness) approveTarget(caseID, target string) (int, string) {
 // the detector signs invalidate_session and wakes the responder, and its own
 // count of the paired feed verifies the effect: the session's later
 // requests got 401, and other sessions and the key still succeed. The
-// card, the live view, the thread and the audit speak of the session and
+// card, the live view and the audit speak of the session and
 // never of a revoke.
 func TestSessionContainmentEndToEnd(t *testing.T) {
 	s, f, id := signInContainment(t)
@@ -274,17 +274,6 @@ func TestSessionContainmentEndToEnd(t *testing.T) {
 	}
 
 	inc := s.harness.record(caseNumber(t, id))
-	th, _ := s.threadJSON(id)
-	i := slices.IndexFunc(th.Messages, func(m ThreadMessage) bool { return m.ID == id+"/contained" })
-	if i < 0 {
-		t.Fatalf("thread = %+v, want the contained follow-up", th.Messages)
-	}
-	wantThread := fmt.Sprintf("The application ended session %s of %s at %s UTC, on the approval of sara. From %s UTC, 4 requests "+
-		"using that session got refused, and none succeeded. Requests with other sessions and keys still succeed: 3 requests since then.",
-		reviewSession, reviewAccount, clockSecond(inc.Containment.RevokedAt), clockSecond(since))
-	if m := th.Messages[i]; m.Kind != ThreadFollowUp || m.Text != wantThread {
-		t.Errorf("thread follow-up = %q\nwant %q", m.Text, wantThread)
-	}
 	if got := containmentRows(inc); !slices.Equal(got, []string{"Detector containment.proposed", "sara containment.approved",
 		"Detector containment.executed"}) {
 		t.Errorf("audit = %v", got)

@@ -96,12 +96,8 @@ func TestParseDefaults(t *testing.T) {
 	if cfg.CaseIDStart != 1 || time.Duration(cfg.Lateness) != 10*time.Second || n.Destination != "primary" ||
 		time.Duration(n.Timeout) != 30*time.Second || time.Duration(n.RetryBase) != 2*time.Second ||
 		time.Duration(n.RetryCap) != 60*time.Second || n.MaxAttempts != 10 || n.Export != "" ||
-		time.Duration(n.TriageDeadline) != 2*time.Minute || n.TriageMode != TriageModeAgent || n.ThreadProgress {
+		time.Duration(n.TriageDeadline) != 2*time.Minute || n.TriageMode != TriageModeAgent {
 		t.Errorf("defaults not applied: %+v", cfg)
-	}
-	withProgress := strings.Replace(minimal, `"case_link_base"`, `"thread_progress": true, "case_link_base"`, 1)
-	if cfg, err := parse([]byte(withProgress), demoEnv); err != nil || !cfg.Notifier.ThreadProgress {
-		t.Errorf("notifier.thread_progress true = %+v, %v; want progress in the thread", cfg.Notifier, err)
 	}
 	if time.Duration(cfg.DispatchInterval) != time.Second || time.Duration(cfg.Investigator.Deadline) != 300*time.Second {
 		t.Errorf("dispatch defaults not applied: %+v", cfg)

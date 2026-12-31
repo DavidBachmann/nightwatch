@@ -379,9 +379,9 @@ type RunResult struct {
 	ReportBeforePage bool   `json:"report_before_page"`
 	// PageReason is the triage reason of the first page. For a run without
 	// a job source, PagedAtDetection reports that the page left the hold at
-	// detection, ApprovalUnknown that the thread and any report say that
-	// approval is unknown, and ExcessClaims counts the report, thread and
-	// email texts that call the reads above the usual unexplained,
+	// detection, ApprovalUnknown that the case file says that approval is
+	// unknown, and ExcessClaims counts the case file, report and email
+	// texts that call the reads above the usual unexplained,
 	// unapproved or the like.
 	PageReason       string `json:"page_reason,omitempty"`
 	PagedAtDetection bool   `json:"paged_at_detection,omitempty"`
@@ -751,9 +751,7 @@ func runOnce(ctx context.Context, cfg Config, remote model.Provider, s Scenario,
 		}
 	}
 	if res.CaseID != "" && vendorScenario(s) {
-		if err := res.fillJobSource(ctx, st); err != nil && res.Error == "" {
-			res.Error = err.Error()
-		}
+		res.fillJobSource()
 	}
 	// The detector resolves an explained case itself and sends no email, so
 	// there is nothing left to close.

@@ -442,35 +442,11 @@ func TestLiveFindingsLeadWithTheSessionToReview(t *testing.T) {
 	}
 }
 
-// The case list names the sign-in attempts. The case thread says what
-// opened the case and why the page went out at once, then follows with
-// what the report found once it arrives, and with the effect of the
-// invalidation.
-func TestSignInListAndThread(t *testing.T) {
-	decision := "NW-42/decision decision Unusual sign-in failures. 2,844 failed sign-ins in one minute. Usually 1. " +
-		"I paged at once, because no signed job receipt can explain a failed sign-in."
-	recommend := " I recommend ending the session, then resetting the account's password."
-	for _, tc := range []struct {
-		state string
-		lines []string
-	}{
-		{signInPending, []string{decision}},
-		{signInVerified, []string{decision, "NW-42/finding follow_up The investigation finished. " + exportFinding + recommend}},
-		{signInRejected, []string{decision, "NW-42/finding follow_up The investigation finished. The detector rejected the investigator's " +
-			"report, so this comes from the evidence alone. " + exportFinding + recommend}},
-	} {
-		t.Run(tc.state, func(t *testing.T) {
-			s := signInViewCase(t, tc.state)
-			th, _ := s.threadJSON("NW-42")
-			var got []string
-			for _, m := range th.Messages {
-				text := m.ID + " " + m.Kind + " " + m.Text
-				got = append(got, text)
-				requireNoCredentialWords(t, "thread", m.Text)
-			}
-			if !slices.Equal(got, tc.lines) {
-				t.Errorf("thread:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(tc.lines, "\n"))
-			}
+// The case list names the sign-in attempts.
+func TestSignInList(t *testing.T) {
+	for _, state := range []string{signInPending, signInVerified, signInRejected} {
+		t.Run(state, func(t *testing.T) {
+			s := signInViewCase(t, state)
 			list := s.get("/cases")
 			i := strings.Index(list, `data-case-id="NW-42"`)
 			j := strings.Index(list[i:], "</tr>")

@@ -62,8 +62,8 @@ func TestExcessPattern(t *testing.T) {
 }
 
 // Without a job source, the page goes out at detection with the scripted
-// model, with the model off and in rules-only mode. The report and the
-// thread say that approval is unknown, and no report, thread, email,
+// model, with the model off and in rules-only mode. The case
+// file says that approval is unknown, and no case file, report, email,
 // story or scorecard line counts the 500 reads above the usual.
 func TestVendorWithoutJobReceipts(t *testing.T) {
 	if testing.Short() {

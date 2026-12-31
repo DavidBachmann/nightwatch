@@ -544,7 +544,6 @@ func TestWatchInvestigationViews(t *testing.T) {
 	RenderMarkdown(&md, v)
 	RenderTerminal(&term, v)
 	_, _, live := h.operatorCall(http.MethodGet, "/cases/NW-42/live.json", "basic "+operatorToken, "")
-	_, thread := h.threadJSON("NW-42")
 	shared := []string{"needs a person's attention", "Ask the owner of the caller whether this use is expected."}
 	report := append([]string{compared, counted, "The vendor key exported the guest list.", "Who started the export.", "C1 sent every request of the minute.", checked}, shared...)
 	plain := strings.NewReplacer(" ("+vendorKey+")", "", ` (int\_7f3a)`, "")
@@ -556,7 +555,6 @@ func TestWatchInvestigationViews(t *testing.T) {
 		"markdown": {md.String(), append(append([]string{"&lt;script&gt;", watchAsked, `\[x\](https`}, questions...), report...)},
 		"terminal": {strings.Join(strings.Fields(term.String()), " "), append(append([]string{watchAsked}, questions...), report...)},
 		"live":     {strings.ReplaceAll(live, `\u0026`, "&"), append(append([]string{`\u003cscript\u003e`, watchAsked}, questions...), checked, "The vendor key exported the guest list.")},
-		"thread":   {thread, append([]string{checked, watchAsked}, shared...)},
 	} {
 		for _, want := range c.wants {
 			if !strings.Contains(plain.Replace(c.text), want) {
@@ -567,13 +565,8 @@ func TestWatchInvestigationViews(t *testing.T) {
 			t.Errorf("the %s holds the script as markup", name)
 		}
 	}
-	for _, text := range []string{thread, h.record(42).Deliveries[1].Symptom} {
-		if strings.Contains(text, "The vendor key exported") {
-			t.Errorf("model text left the private views: %s", text)
-		}
-	}
-	if s := h.record(42).Deliveries[1].Symptom; strings.Contains(s, "script") {
-		t.Errorf("the update holds text of the question: %s", s)
+	if s := h.record(42).Deliveries[1].Symptom; strings.Contains(s, "The vendor key exported") || strings.Contains(s, "script") {
+		t.Errorf("the update holds text of the model or of the question: %s", s)
 	}
 }
 
@@ -922,9 +915,9 @@ func TestRefusedTextIsToldApart(t *testing.T) {
 	h.w.deliverDue(ctx)
 	h.toDue()
 	h.dispatch()
-	_, thread := h.threadJSON("NW-42")
-	if h.onlyResult().Verification != cases.Rejected || !strings.Contains(thread, "The numbers agree, but the text of the report broke a rule") {
-		t.Errorf("thread = %s", thread)
+	page := h.mustOperatorPage("/cases/NW-42")
+	if h.onlyResult().Verification != cases.Rejected || !strings.Contains(page, "The numbers agree, but the text of the report broke a rule") {
+		t.Errorf("page = %s", page)
 	}
 }
 

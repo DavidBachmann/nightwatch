@@ -1,7 +1,6 @@
 package simulate
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"regexp"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/cases"
+	"github.com/DavidBachmann/nightwatch/internal/detector"
 	"github.com/DavidBachmann/nightwatch/internal/model"
 	"github.com/DavidBachmann/nightwatch/internal/report"
 )
@@ -125,47 +125,32 @@ var excessPattern = func() *regexp.Regexp {
 }()
 
 // fillJobSource records, for a run without a job source, whether the first
-// page left the hold at detection, whether every text that exists says
-// that approval is unknown, and how many texts call the reads above the
-// usual unexplained or unapproved: the report, the thread and the email
-// texts.
-func (r *RunResult) fillJobSource(ctx context.Context, st *stack) error {
+// page left the hold at detection, whether the case file says that approval
+// is unknown, and how many texts call the reads above the usual unexplained
+// or unapproved: the case file, the report and the email texts.
+func (r *RunResult) fillJobSource() {
 	v := r.view
 	if ph := v.PageHold; ph != nil {
 		r.PageReason = ph.Reason
 		r.PagedAtDetection = r.Paged && ph.Reason == cases.TriageNoJobSource && ph.DecidedAt != nil &&
 			ph.DecidedAt.Sub(v.OpenedAt) < r.triage/2
 	}
-	th, err := st.operator.Thread(ctx, r.CaseID)
-	if err != nil {
-		return fmt.Errorf("read the thread: %w", err)
-	}
-	var texts, thread []string
-	for _, m := range th.Messages {
-		thread = append(thread, m.Text)
-	}
-	texts = append(texts, thread...)
-	reported := true
-	if rep := v.Report; rep != nil {
-		lines := reportTexts(*rep)
-		// The detector words the report's attribution line itself: approval
-		// unknown when no job source is connected, whoever wrote the report.
-		if v.JobSourceMissing {
-			lines = append(lines, report.ApprovalUnknown)
-		}
-		texts = append(texts, lines...)
-		reported = strings.Contains(strings.Join(lines, "\n"), report.ApprovalUnknown)
+	var file strings.Builder
+	detector.RenderMarkdown(&file, v)
+	texts := []string{file.String()}
+	r.ApprovalUnknown = strings.Contains(file.String(), "approval of the case requests is unknown")
+	if v.Report != nil {
+		texts = append(texts, reportTexts(*v.Report)...)
+		r.ApprovalUnknown = r.ApprovalUnknown && strings.Contains(file.String(), report.ApprovalUnknown)
 	}
 	for _, d := range v.Deliveries {
 		texts = append(texts, d.Symptom)
 	}
-	r.ApprovalUnknown = reported && strings.Contains(strings.Join(thread, "\n"), report.ApprovalUnknown)
 	for _, text := range texts {
 		if excessPattern.MatchString(text) {
 			r.ExcessClaims++
 		}
 	}
-	return nil
 }
 
 // reportTexts lists every text of a report.

@@ -76,8 +76,8 @@ const (
 	sessionReversal      = "The account can sign in again."
 )
 
-// actionWords are the words of the card, the effect and the thread for one
-// kind of action. target is what the action changes, noun names the action
+// actionWords are the words of the card and the effect for one kind
+// of action. target is what the action changes, noun names the action
 // that the application accepts or refuses, approval is what a person
 // approves, and applied is the past participle of the action. others
 // names the other clients that must keep working, another one of them,
@@ -892,51 +892,6 @@ func appliedTime(c cases.Containment) time.Time {
 		return c.RevokedAt
 	}
 	return c.FinishedAt
-}
-
-// containedThreadText is the case thread's follow-up after an action that
-// the application accepted. It names the time of the action and words
-// the detector's own counts of the paired feed as the effect, never the
-// application's answer.
-func containedThreadText(c *ContainmentView, appliedAt time.Time) string {
-	if c.Action == actionsig.KindResetAccount {
-		return accountThreadText(c, appliedAt)
-	}
-	words := wordsOf(c.Action)
-	text := fmt.Sprintf("The %s key was revoked at %s UTC", c.TargetName, clockSecond(appliedAt))
-	if c.Action == actionsig.KindInvalidateSession {
-		text = fmt.Sprintf("The application ended session %s of %s at %s UTC", c.SessionRef, c.AccountRef, clockSecond(appliedAt))
-	}
-	if c.ApprovedBy != nil {
-		text += ", on the approval of " + *c.ApprovedBy
-	}
-	text += "."
-	e := c.Effect
-	if e.Since == nil {
-		return text
-	}
-	from := clockSecond(*e.Since)
-	switch e.State {
-	case EffectPending:
-		return text + fmt.Sprintf(" I count the requests with that %s from %s UTC on.", words.target, from)
-	case EffectFailed:
-		return text + fmt.Sprintf(" But %s using that %s still succeeded after %s UTC, so the %s did not take effect.",
-			countOf(int(e.SucceededAfter), "request"), words.target, from, words.noun)
-	case EffectVerified:
-		text += fmt.Sprintf(" From %s UTC, %s using that %s got refused, and none succeeded.", from, countOf(int(e.Refused), "request"),
-			words.target)
-	case EffectUnverified:
-		if e.Refused == 0 && e.OthersOK == 0 && !strings.HasPrefix(e.Text, words.noRequest) {
-			// No paired feed: nothing was counted.
-			return text + " " + e.Text
-		}
-		text += fmt.Sprintf(" No request has used that %s since %s UTC, so the effect is not verified yet.", words.target, from)
-	}
-	if e.OthersOK > 0 {
-		return text + fmt.Sprintf(" Requests with %s still succeed: %s since then.", strings.ToLower(words.others),
-			countOf(int(e.OthersOK), "request"))
-	}
-	return text + " No request with " + words.another + " since then, so I cannot say yet whether other clients still succeed."
 }
 
 // containmentTimeline is the timeline entry of the effect, once it shows.

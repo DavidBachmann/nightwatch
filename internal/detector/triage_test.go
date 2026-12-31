@@ -425,9 +425,6 @@ func TestReportThatDisagreesWithADropIsShown(t *testing.T) {
 	if !strings.Contains(page, `id="handoff-differs"`) || !strings.Contains(page, `data-rule="dropped"`) {
 		t.Error("case page lacks the disagreement or the rule's drop")
 	}
-	if th, _ := h.threadJSON("NW-42"); slices.ContainsFunc(th.Messages, func(m ThreadMessage) bool { return m.Kind == ThreadDecision }) {
-		t.Errorf("thread = %+v, want no decision message without a page", th.Messages)
-	}
 }
 
 // A restart during the hold keeps the recorded report, never wakes the

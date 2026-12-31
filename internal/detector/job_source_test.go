@@ -160,12 +160,11 @@ func TestNoJobSourcePagesAtDetection(t *testing.T) {
 		t.Errorf("case file attribution without a job source:\n%s", md.String())
 	}
 
-	th, raw := h.threadJSON("NW-42")
-	if !strings.Contains(raw, report.ApprovalUnknown) || strings.Contains(raw, "unexplained") {
-		t.Errorf("thread = %q, want approval unknown and no unexplained count", threadLines(th))
+	if strings.Contains(md.String(), "unexplained") {
+		t.Errorf("the case file counts unexplained requests:\n%s", md.String())
 	}
 	excess := strconv.Itoa(spikeReads - 12)
-	for _, text := range append([]string{raw, inv.Detector}, actionResults(rec)...) {
+	for _, text := range append([]string{md.String(), inv.Detector}, actionResults(rec)...) {
 		if strings.Contains(text, excess) {
 			t.Errorf("text %q claims %s requests above the baseline", text, excess)
 		}
@@ -270,32 +269,6 @@ func TestNotConnectedAnswerIsStrict(t *testing.T) {
 		edit(&r)
 		if notConnected(r) {
 			t.Errorf("%s: read as not connected", name)
-		}
-	}
-}
-
-// The thread of a case without a job source says that approval is
-// unknown, with or without progress messages, and never counts the reads
-// above the usual as unexplained.
-func TestThreadWithoutJobSource(t *testing.T) {
-	rec := misuseRecord(t)
-	detected := threadOpened.Add(4 * time.Second)
-	rec.Jobs[0].Result = nil
-	rec.Deliveries[0].TriageReason, rec.Deliveries[0].TriageDecidedAt = cases.TriageNoJobSource, detected
-	rec.DetectionCheck = &cases.SchedulerCheck{Stage: cases.StageDetection, CheckedAt: detected, EvidenceID: "E2",
-		Status: cases.CheckNotConnected, Requests: 512, Reads: 512}
-	rec.DecisionCheck = &cases.SchedulerCheck{Stage: cases.StageDecision, CheckedAt: detected, EvidenceID: "E3",
-		Status: cases.CheckNotConnected, Requests: 512, Reads: 512}
-	decision := "NW-44/decision decision 21:31:04 Nightwatch: Volume surge against the baseline. " + report.ApprovalUnknown +
-		" I paged at once, because no signed job receipt can arrive. [View investigation NW-44 /cases/NW-44]"
-	th := buildThread(rec, cases.Refusals{}, withProgress)
-	requireThread(t, th,
-		"NW-44/investigating progress 21:31:00 Nightwatch: I'm investigating the Analytics sync key. 512 successful reads in one minute. Usually 12.",
-		decision)
-	requireThread(t, buildThread(rec, cases.Refusals{}, threadOptions{keyName: "cred_xa"}), decision)
-	for _, m := range th.Messages {
-		if strings.Contains(m.Text, "500") || strings.Contains(m.Text, "unexplained") {
-			t.Errorf("message %q counts reads above the usual", m.Text)
 		}
 	}
 }

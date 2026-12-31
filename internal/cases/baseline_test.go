@@ -464,43 +464,6 @@ func TestBaselinePairCount(t *testing.T) {
 	}
 }
 
-// The refusals of a credential are its live 401 answers after a time, on
-// any operation of the feed. A 401 before that time, another status,
-// another credential and another feed do not count.
-func TestCredentialRefusals(t *testing.T) {
-	s := openStore(t, Options{})
-	ctx := context.Background()
-	after := observedAt
-	refused := func(id, op, cred string, at time.Time, status int) observe.Observation {
-		o := liveRead(id, op, at)
-		o.CredentialRef, o.Status, o.Outcome = cred, status, observe.OutcomeDenied
-		return o
-	}
-	obs := []observe.Observation{
-		refused("before", "GET /v1/items", "key_1", after.Add(-time.Second), 401),
-		refused("at", "GET /v1/items", "key_1", after, 401),
-		refused("r-1", "GET /v1/items", "key_1", after.Add(3*time.Second), 401),
-		refused("r-2", "GET /v1/export", "key_1", after.Add(2*time.Second), 401),
-		refused("forbidden", "GET /v1/items", "key_1", after.Add(time.Second), 403),
-		refused("other", "GET /v1/items", "key_2", after.Add(time.Second), 401),
-		liveRead("ok", "GET /v1/items", after.Add(time.Second)),
-	}
-	if _, err := s.RecordObservations(ctx, "api-feed", obs, observedAt); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.RecordObservations(ctx, "other-feed", []observe.Observation{refused("x", "GET /v1/items", "key_1",
-		after.Add(time.Second), 401)}, observedAt); err != nil {
-		t.Fatal(err)
-	}
-	got, err := s.CredentialRefusals(ctx, "api-feed", "key_1", after)
-	if want := (Refusals{Requests: 2, First: after.Add(2 * time.Second)}); err != nil || got != want {
-		t.Errorf("refusals = %+v, %v; want %+v", got, err, want)
-	}
-	if got, err := s.CredentialRefusals(ctx, "api-feed", "key_3", after); err != nil || got != (Refusals{}) {
-		t.Errorf("refusals of a credential without any = %+v, %v; want zero", got, err)
-	}
-}
-
 // Only a JSON array lists record refs. A stored scalar, object or JSON
 // null means missing refs, in the grouped SQL counts and in the rows that
 // a snapshot copies alike.

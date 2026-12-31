@@ -525,29 +525,6 @@ func moreWords(n int) string {
 	return fmt.Sprintf(" and %s more", thousands(n))
 }
 
-// watchFinding is the follow-up of a watch case whose report arrived: the
-// question, the assessment and the next step in fixed words, and what
-// the detector recomputed. No text of the model is in it. It reports false
-// for any other case, and while no report shows.
-func watchFinding(rec cases.CaseRecord) (time.Time, string, bool) {
-	if !watchInvestigation(rec) {
-		return time.Time{}, "", false
-	}
-	j := rec.Jobs[len(rec.Jobs)-1]
-	if j.Result == nil {
-		return time.Time{}, "", false
-	}
-	shown := answerToShow(j, nil)
-	if shown.watch == nil {
-		return time.Time{}, "", false
-	}
-	text := watchAsked + ": " + j.Question + " The investigation finished. "
-	if shown.verification != cases.Verified {
-		text += "The detector rejected the investigator's report, so this comes from the evidence alone. "
-	}
-	return j.Result.ReceivedAt, text + shown.watch.Text() + " Next step: " + shown.watch.NextStep, true
-}
-
 // signalSeen is what the model saw of a signal row. The strict projection
 // of a watch signal names the raw caller, but the investigator replaces it
 // with a ref before the model reads it. The operator projection keeps the

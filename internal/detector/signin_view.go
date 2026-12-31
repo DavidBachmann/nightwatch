@@ -348,19 +348,8 @@ func offersReset(c *cases.Containment) bool {
 	return c != nil && c.Kind == actionsig.KindResetAccount
 }
 
-// The words of a sign-in recommendation when the card offers the reset.
-const (
-	resetRecommendation = "ending all sessions of the account and requiring a password reset"
-	resetActionLabel    = "End all sessions of the account and require a password reset."
-)
-
-// recommendationText is the thread's recommendation for a case.
-func recommendationText(rec cases.CaseRecord, t report.ActionType) string {
-	if t == report.ActionReviewSessionInvalidation && offersReset(rec.Containment) {
-		return resetRecommendation
-	}
-	return recommendations[t]
-}
+// resetActionLabel is the action label when the card offers the reset.
+const resetActionLabel = "End all sessions of the account and require a password reset."
 
 // actionLabelOf is the investigation's action label for a case.
 func actionLabelOf(c *cases.Containment, t report.ActionType) (string, bool) {
