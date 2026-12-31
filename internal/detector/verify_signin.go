@@ -122,7 +122,7 @@ func (w *Detector) checkSignIn(ctx context.Context, c cases.JobClaim, sig client
 		w.log.Warn("evidence service did not answer, so the investigator's sign-in report stays unverified",
 			"case_id", c.CaseID(), "job_id", c.ID, "err", err)
 		o.Verification, o.Problems = cases.Unverified, []string{problemEvidenceUnanswered}
-		o.Symptom = reportSymptom("", "", o.State, o.Verification)
+		o.Symptom = reportSymptom("", "", nil, o.State, o.Verification)
 		return o, nil
 	}
 	check := CheckSignInAnswer(c.CaseID(), sig, evidenceID, basis.successes, rows, res.SignInReport)
@@ -134,7 +134,7 @@ func (w *Detector) checkSignIn(ctx context.Context, c cases.JobClaim, sig client
 	}
 	o.DisplayedReport = marshalPresent(&d)
 	o.Assessment = string(d.Assessment)
-	o.Symptom = reportSymptom(d.Assessment, "", o.State, o.Verification)
+	o.Symptom = reportSymptom(d.Assessment, "", nil, o.State, o.Verification)
 	return o, nil
 }
 

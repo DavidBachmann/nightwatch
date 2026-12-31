@@ -47,7 +47,7 @@ func (w *Detector) checkResult(ctx context.Context, c cases.JobClaim, signal rep
 		if c.Step == cases.StepTriage {
 			o.Symptom = triageSymptom("", o.State, o.Verification)
 		} else {
-			o.Symptom = reportSymptom("", "", o.State, o.Verification)
+			o.Symptom = reportSymptom("", "", nil, o.State, o.Verification)
 		}
 		return o, nil, nil
 	}
@@ -76,7 +76,7 @@ func (w *Detector) checkResult(ctx context.Context, c cases.JobClaim, signal rep
 	o.DisplayedReport = marshalPresent(&shown)
 	o.Assessment = string(shown.Assessment)
 	o.Confidence, o.ConfidenceReasons = string(level), reasons
-	o.Symptom = reportSymptom(shown.Assessment, level, o.State, o.Verification)
+	o.Symptom = reportSymptom(shown.Assessment, level, facts.Shape, o.State, o.Verification)
 	return o, &facts, nil
 }
 

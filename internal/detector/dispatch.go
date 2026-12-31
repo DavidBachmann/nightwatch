@@ -631,7 +631,7 @@ func (w *Detector) recordRuleCheck(ctx context.Context, c cases.JobClaim) {
 
 // The update texts. They are fixed per outcome and never hold model text.
 // The confidence level comes from the detector's check, never from the model.
-func reportSymptom(a report.Assessment, level report.Level, state cases.State, v cases.Verification) string {
+func reportSymptom(a report.Assessment, level report.Level, shape *report.Shape, state cases.State, v cases.Verification) string {
 	if v == cases.Unverified {
 		return "Investigation finished, but the detector could not check the report. " + reviewStep(cases.StateNeedsHuman)
 	}
@@ -639,12 +639,31 @@ func reportSymptom(a report.Assessment, level report.Level, state cases.State, v
 	if clause := confidenceClause(string(level)); clause != "" {
 		confidence = " (" + strings.TrimPrefix(clause, ", ") + ")"
 	}
-	return "Investigation finished" + findingText(assessmentPhrase(a)+confidence+".", v) + " " + reviewStep(state)
+	pattern := ""
+	if v == cases.Verified {
+		pattern = patternText(a, shape)
+	}
+	return "Investigation finished" + findingText(assessmentPhrase(a)+confidence+".", v) + pattern + " " + reviewStep(state)
 }
 
 // rejectedReport comes before the detector's own finding when the report
 // failed its check.
 const rejectedReport = "the AI's report failed the detector's check. From the evidence alone: "
+
+// patternText is one sentence about the usual requests that went on beside a
+// new group of another response size, or "" without that pattern. A longer
+// page would pass the notifier's limit, so only a verified report gets it.
+func patternText(a report.Assessment, s *report.Shape) string {
+	if s == nil || !needsPerson(a) || s.RegularInNewSpan == nil || *s.RegularInNewSpan == 0 || s.NewResponses <= s.RegularCurrent {
+		return ""
+	}
+	usual := "The usual request"
+	if s.RegularCurrent > 1 {
+		usual = "The usual " + thousands(s.RegularCurrent) + " requests"
+	}
+	return fmt.Sprintf(" %s went on while %s new ones arrived, so a second program may be using the same key.",
+		usual, thousands(s.NewResponses))
+}
 
 // findingText continues "Investigation finished" with the finding. After a
 // rejected report, the finding is the detector's own.

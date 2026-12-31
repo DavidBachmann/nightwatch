@@ -703,12 +703,14 @@ func TestTriageObserveSendsNoPage(t *testing.T) {
 func TestSymptomsHoldNoModelText(t *testing.T) {
 	assessments := []report.Assessment{report.AssessmentSuspectedMisuse, report.AssessmentAttributed,
 		report.AssessmentInsufficientEvidence, report.AssessmentNoIssueObserved, report.Assessment(marker)}
+	overlap := 2
+	shape := &report.Shape{RegularCurrent: 1_000_000, NewResponses: 9_000_000, RegularInNewSpan: &overlap}
 	levels := []report.Level{"", report.LevelHigh, report.LevelMedium, report.LevelLow, report.Level(marker)}
 	for _, a := range assessments {
 		for _, state := range []cases.State{cases.StateReported, cases.StateNeedsHuman} {
 			for _, v := range []cases.Verification{cases.Verified, cases.Rejected, cases.Unverified} {
 				for _, level := range levels {
-					s := reportSymptom(a, level, state, v)
+					s := reportSymptom(a, level, shape, state, v)
 					if hasMarker(s) || s == "" || len(s) > 300 {
 						t.Errorf("reportSymptom(%s, %s, %s, %s) = %q", a, level, state, v, s)
 					}
@@ -719,11 +721,11 @@ func TestSymptomsHoldNoModelText(t *testing.T) {
 			}
 		}
 	}
-	if got := reportSymptom(report.AssessmentAttributed, report.LevelHigh, cases.StateReported, cases.Verified); got !=
+	if got := reportSymptom(report.AssessmentAttributed, report.LevelHigh, shape, cases.StateReported, cases.Verified); got !=
 		"Investigation finished: an approved job explains the requests (confidence high). Review the case when you can." {
 		t.Errorf("attributed symptom = %q", got)
 	}
-	if got := reportSymptom(report.AssessmentSuspectedMisuse, report.LevelHigh, cases.StateNeedsHuman, cases.Unverified); strings.Contains(got, "confidence") {
+	if got := reportSymptom(report.AssessmentSuspectedMisuse, report.LevelHigh, shape, cases.StateNeedsHuman, cases.Unverified); strings.Contains(got, "confidence") {
 		t.Errorf("unverified symptom = %q, want no confidence", got)
 	}
 }

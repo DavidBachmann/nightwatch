@@ -248,7 +248,11 @@ func TestDetectorChecksTheShapeCounts(t *testing.T) {
 			h.investigator.setRespond(answer(modelAnswer("reported", rep)))
 			h.dispatch()
 
-			r := h.record(42).Jobs[0].Result
+			rec := h.record(42)
+			r := rec.Jobs[0].Result
+			if len(rec.Deliveries) != 2 || strings.Contains(rec.Deliveries[1].Symptom, "The usual 22 requests went on while 490 new ones arrived") != tt.verified {
+				t.Errorf("deliveries = %+v, want the pattern only in a verified update", rec.Deliveries)
+			}
 			switch {
 			case r == nil:
 				t.Fatal("no result")
@@ -258,5 +262,36 @@ func TestDetectorChecksTheShapeCounts(t *testing.T) {
 				t.Errorf("result = %s %v, want rejected for observations[4].text", r.Verification, r.Problems)
 			}
 		})
+	}
+}
+
+// The update names a second pattern only when the check passed, the case
+// needs a person and the usual requests went on through the new ones.
+func TestUpdateNamesTheSecondPattern(t *testing.T) {
+	const sentence = "The usual 12 requests went on while 500 new ones arrived, so a second program may be using the same key."
+	overlap, none := 2, 0
+	both := report.Shape{RegularCurrent: 12, NewResponses: 500, RegularInNewSpan: &overlap}
+	stoppedReads, few, noGroups := both, both, both
+	stoppedReads.RegularInNewSpan, few.NewResponses, noGroups.RegularInNewSpan = &none, 3, nil
+	for _, tt := range []struct {
+		name  string
+		a     report.Assessment
+		shape *report.Shape
+		v     cases.Verification
+		want  bool
+	}{
+		{"unclear", report.AssessmentInsufficientEvidence, &both, cases.Verified, true},
+		{"misuse", report.AssessmentSuspectedMisuse, &both, cases.Verified, true},
+		{"explained by a job", report.AssessmentAttributed, &both, cases.Verified, false},
+		{"rejected", report.AssessmentInsufficientEvidence, &both, cases.Rejected, false},
+		{"usual reads stopped", report.AssessmentInsufficientEvidence, &stoppedReads, cases.Verified, false},
+		{"few new ones", report.AssessmentInsufficientEvidence, &few, cases.Verified, false},
+		{"no two groups", report.AssessmentInsufficientEvidence, &noGroups, cases.Verified, false},
+		{"no comparison", report.AssessmentInsufficientEvidence, nil, cases.Verified, false},
+	} {
+		got := reportSymptom(tt.a, report.LevelLow, tt.shape, cases.StateNeedsHuman, tt.v)
+		if strings.Contains(got, sentence) != tt.want || strings.Contains(got, "second program") != tt.want {
+			t.Errorf("%s: %q", tt.name, got)
+		}
 	}
 }
