@@ -297,3 +297,30 @@ func TestLiveStylesheetDropsTheListedLineFirst(t *testing.T) {
 		t.Errorf("investigation.js lacks %q, the last data-pin of nightwatch.css", want)
 	}
 }
+
+// Below the full stage, the response pattern takes the whole width of the
+// page area: the two cards beside the investigation give way, and the state
+// row goes below the chart. The full stage has its own rules.
+func TestLiveStylesheetGivesTheChartTheWidth(t *testing.T) {
+	css := blankComments(string(stylesheet))
+	start := strings.Index(css, ".has-investigation .live-grid:has(.pat-plot) {")
+	if start < 0 {
+		t.Fatal("nightwatch.css has no rule for a live grid with a response pattern")
+	}
+	block := css[strings.LastIndex(css[:start], "@container"):start]
+	if !strings.HasPrefix(block, "@container page not ((min-width: 1400px) and (min-height: 760px)) {") {
+		t.Errorf("the rules are in %q, want every area below the full stage", block)
+	}
+	want := map[string]string{
+		".has-investigation .live-grid:has(.pat-plot) > :is(.chart-card, .side-card)":           "display: none",
+		".page-live #investigation .inv-body:has(> .inv-pattern) > :is(.inv-pending, .handoff)": "grid-column: 1; grid-row: 2",
+	}
+	for _, r := range cssRules(string(stylesheet)) {
+		if decl, ok := want[r.selector]; ok && strings.Contains(r.body, decl) {
+			delete(want, r.selector)
+		}
+	}
+	for sel, decl := range want {
+		t.Errorf("nightwatch.css has no rule %s with %q", sel, decl)
+	}
+}

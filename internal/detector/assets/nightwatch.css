@@ -1530,6 +1530,77 @@ body.page-live { height: 100vh; overflow: hidden; }
   .page-live .pat-partial { margin-top: var(--space-half); font-size: var(--type-sm); }
 }
 
+/* Below the full stage, the chart takes the whole width of the page area,
+   as it does on the full stage. The state row is one line below it. The
+   handoff also goes below it, in two columns, and shows whole. */
+@container page not ((min-width: 1400px) and (min-height: 760px)) {
+  .has-investigation .live-grid:has(.pat-plot) { display: flex; }
+  .has-investigation .live-grid:has(.pat-plot) > #investigation { flex: 1; }
+  .has-investigation .live-grid:has(.pat-plot) > :is(.chart-card, .side-card) { display: none; }
+  .page-live .inv:has(.pat-plot) .inv-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
+  .page-live .inv:has(.pat-plot) .inv-ask { display: contents; }
+  .page-live .inv:has(.pat-plot) .inv-title { grid-column: 1 / -1; grid-row: 2; }
+  .page-live .inv:has(.pat-plot) .inv-state { flex-direction: row; align-items: center; }
+  .page-live #investigation .inv-body:has(> .inv-pattern) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+  .page-live #investigation .inv-body > .inv-pattern { border-right: 0; }
+  .page-live #investigation .inv-body:has(> .inv-pattern) > :is(.inv-pending, .handoff) { grid-column: 1; grid-row: 2; border-top: 1px solid var(--rule); border-bottom: 0; }
+  .page-live #investigation .inv-body:has(> .inv-pattern) > .inv-pending { padding-block: var(--space-1); }
+  .page-live #investigation .inv-body:has(> .inv-pattern) > .handoff { display: block; columns: 2; column-gap: var(--space-8); }
+  .page-live #investigation .inv-body:has(> .inv-pattern) > .handoff > * { break-inside: avoid; }
+  .page-live #investigation .inv-body:has(> .inv-pattern) > .handoff .handoff-label { break-after: avoid; }
+  .page-live #investigation .inv-body:has(> .inv-pattern) .handoff-top { flex-wrap: nowrap; }
+}
+
+/* The explanations and the unknown need a taller area. The case page has
+   them too. */
+@container page (max-height: 759px) {
+  .page-live .inv-body:has(> .inv-pattern) > .handoff > :is(.handoff-hyps, .handoff-unknown, .handoff-words) { display: none; }
+}
+
+/* A containment card takes the room of the explanations, so an area up to
+   899px tall leaves them to the case page too. */
+@container page (max-height: 899px) and (not ((min-width: 1400px) and (min-height: 760px))) {
+  .page-live.has-containment .inv-body:has(> .inv-pattern) > .handoff > :is(.handoff-hyps, .handoff-unknown, .handoff-words) { display: none; }
+  .page-live.has-containment .inv:has(.pat-plot) .inv-head { padding-block: var(--space-2) var(--space-1); }
+  .page-live.has-containment .inv-pattern { padding-block: var(--space-2); }
+  .page-live.has-containment .pat-plot { margin-block: var(--space-1); }
+}
+
+/* A short area has no room for the handoff below the chart, so they share
+   the width once the report shows. The key, the route and the window sit
+   beside the title. */
+@container page (max-height: 460px) {
+  .page-live .pat-head, .page-live .pat-meta { column-gap: var(--space-2); }
+  .page-live .pat-title { letter-spacing: 0.04em; }
+  .page-live .pat-meta li { gap: var(--space-1); }
+  .page-live #investigation .inv-body:has(> .inv-pattern):has(> .handoff) { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .page-live #investigation .inv-body:has(> .inv-pattern) > .handoff { display: flex; grid-column: 2; grid-row: 1; border-top: 0; }
+  .page-live #investigation .inv-body:has(> .inv-pattern) .handoff-top { flex-wrap: wrap; row-gap: var(--space-1); }
+  /* The line about a partial answer needs the room of the names. */
+  .page-live .inv-body:has(> .handoff) > .inv-pattern[data-partial="true"] .pat-meta { display: none; }
+}
+
+/* With a containment card, an area below 680px keeps the card and the
+   whole handoff. The chart gives way, and the handoff says its text. */
+@container page (max-height: 679px) {
+  .page-live.has-containment #investigation .inv-body:has(> .handoff) > .inv-pattern { display: none; }
+  .page-live.has-containment #investigation .inv-body:has(> .inv-pattern):has(> .handoff) { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .page-live.has-containment #investigation .inv-body:has(> .inv-pattern) > .handoff { display: block; grid-column: 1; grid-row: 1; border-top: 0; }
+  .page-live.has-containment #investigation .inv-body:has(> .inv-pattern) #handoff-pattern { display: block; }
+  .page-live.has-containment #investigation .inv-body:has(> .inv-pattern) .handoff-rec { break-before: column; margin-top: 0; }
+}
+
+/* A short area with a card drops the lines that the handoff's sentence and
+   the case page repeat. */
+@container page (max-height: 460px) {
+  .page-live.has-containment .inv:has(.pat-plot):has(.handoff) .inv-title { display: none; }
+  .page-live.has-containment #investigation .inv-body:has(> .inv-pattern) #handoff-pattern { display: none; }
+  .page-live.has-containment #investigation .inv-body:has(> .inv-pattern) .handoff-top { flex-wrap: nowrap; }
+  .page-live.has-containment .inv-body:has(> .inv-pattern) > .handoff { padding-block: var(--space-1); }
+  .page-live.has-containment .inv-body:has(> .inv-pattern) .handoff-title { line-height: var(--leading-tight); }
+  .page-live.has-containment .inv-body:has(> .inv-pattern) .handoff-sentence { margin-top: var(--space-half); line-height: var(--leading-snug); }
+}
+
 @container page (min-width: 1400px) and (min-height: 760px) {
   .page-live #investigation .inv-body:has(> .inv-pattern) { grid-template-rows: minmax(0, 1fr) auto; }
   .page-live #investigation .inv-body > .inv-pattern { grid-column: 1 / -1; grid-row: 1; padding: var(--space-5) var(--space-8) var(--space-4); border-right: 0; }

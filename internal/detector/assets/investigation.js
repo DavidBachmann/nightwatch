@@ -588,7 +588,8 @@ var nwInvestigation = (function () {
     // theirs.
     if (axisY - 2 - 2 * (capH + lane) - sep - above < fs * 3) {
       capH = wide ? 0 : Math.round(fs * 1.3);
-      lane = Math.round(ring * 2 + 4);
+      // The names beside a lane take two lines.
+      lane = Math.round(Math.max(ring * 2 + 4, wide ? fs * 2.1 : 0));
       sep = Math.round(fs * 0.5);
       above = Math.round(fs * 1.2);
     }
