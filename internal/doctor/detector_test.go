@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	notifierHost     = "nw-notifier-46om.sprites.app"
-	investigatorHost = "nw-investigator-46om.sprites.app"
+	notifierHost     = "nw-notifier-ab12.sprites.app"
+	investigatorHost = "nw-investigator-ab12.sprites.app"
 	apiHost          = "api.sprites.dev"
 	spritesToken     = "sprites-token-secret-value"
 	evidenceToken    = "evidence-token-secret-value"
