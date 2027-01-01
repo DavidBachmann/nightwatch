@@ -295,7 +295,7 @@ func demoSignInStory(v CaseView, inv *Investigation) *signInStory {
 			st.BylineIcon, st.BylineTone = "gap", toneGap
 		}
 		st.Started = "Sessions that started in the case window"
-		st.Followed = fmt.Sprintf("Sessions that the investigator follows, up to %d, and what each did", report.MaxFollowedSessions)
+		st.Followed = "Sessions that the investigator follows, and what each did"
 		return st
 	}
 	st.Report, st.BylineIcon, st.Byline = string(r.Source), sourceIcon("Investigator"), writtenBy(r.Source)

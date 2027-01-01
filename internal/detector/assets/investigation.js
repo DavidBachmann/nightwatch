@@ -697,7 +697,6 @@ var nwInvestigation = (function () {
     first.appendChild(stepHead("Sessions started", s.at));
     var counts = make("p", "ss-counts");
     counts.appendChild(withID(make("span", "ss-started", s.started_text), "ss-started"));
-    counts.appendChild(withID(make("span", "ss-limit", s.limit_text), "ss-limit"));
     counts.appendChild(ref(base, s.evidence_id));
     first.appendChild(counts);
     var marks = withID(make("ol", "ss-marks"), "session-marks");

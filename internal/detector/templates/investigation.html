@@ -63,7 +63,7 @@
 {{define "inv-sessions"}}<div id="inv-sessions" class="inv-sessions" data-started="{{.Started}}">
 <div id="inv-sessions-started" class="ss-step">
 <p class="inv-batch-head"><span class="inv-batch-title">Sessions started</span><time class="inv-batch-at" datetime="{{iso .At}}">{{clock .At}}</time></p>
-<p class="ss-counts"><span id="ss-started" class="ss-started">{{.StartedText}}</span><span id="ss-limit" class="ss-limit">{{.LimitText}}</span><a class="ref" href="#{{.EvidenceID}}">{{.EvidenceID}}</a></p>
+<p class="ss-counts"><span id="ss-started" class="ss-started">{{.StartedText}}</span><a class="ref" href="#{{.EvidenceID}}">{{.EvidenceID}}</a></p>
 <ol id="session-marks" class="ss-marks" aria-label="Sessions in start order">{{range .Marks}}<li id="session-mark-{{.Position}}" class="ss-mark" data-position="{{.Position}}" data-followed="{{.Followed}}" data-new="{{.New}}" data-session="{{.SessionRef}}"{{with .Flagged}} data-flagged="{{.}}"{{end}} title="{{.Label}}"><span class="visually-hidden">{{.Label}}</span></li>{{end}}</ol>
 <p id="ss-key" class="ss-key">Filled: followed by the investigator. Red: new for its account.</p>
 {{with .WhenListed}}<p id="ss-listed" class="ss-listed">{{.}}</p>

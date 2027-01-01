@@ -313,9 +313,6 @@ func (c *conv) sessions(f string, v *detector.InvestigationSessions, batches []B
 	o := &Sessions{EvidenceID: c.evidenceID(f+".evidence_id", v.EvidenceID), At: c.at(f+".at", v.At),
 		Started: c.countInt(f+".started", v.Started), Marks: []Mark{}, Steps: []FollowUp{}, Unlisted: c.countInt(f+".unlisted", v.Unlisted)}
 	o.StartedText = countOf(o.Started, "session") + " started"
-	if v.LimitText != "" {
-		o.LimitText = fmt.Sprintf("Up to %d follow-ups", report.MaxFollowedSessions)
-	}
 	for i, m := range list(c, f+".marks", v.Marks) {
 		p := fmt.Sprintf("%s.marks[%d]", f, i)
 		mk := Mark{Position: c.countInt(p+".position", m.Position), SessionRef: c.sessionRef(p+".session_ref", m.SessionRef, false),

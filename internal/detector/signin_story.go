@@ -20,13 +20,15 @@ import (
 // which accounts the investigator followed, and By who chose them. No
 // text says why.
 type InvestigationSessions struct {
-	EvidenceID  string         `json:"evidence_id"`
-	At          time.Time      `json:"at"`
-	Started     int            `json:"started"`
-	StartedText string         `json:"started_text"`
-	LimitText   string         `json:"limit_text"`
-	Marks       []SessionMark  `json:"marks"`
-	Steps       []FollowUpStep `json:"steps"`
+	EvidenceID  string    `json:"evidence_id"`
+	At          time.Time `json:"at"`
+	Started     int       `json:"started"`
+	StartedText string    `json:"started_text"`
+	// Captures before January 2027 hold limit_text, and publish refuses
+	// unknown keys. Nothing sets or shows it.
+	LimitText string         `json:"limit_text,omitempty"`
+	Marks     []SessionMark  `json:"marks"`
+	Steps     []FollowUpStep `json:"steps"`
 	// WhenListed says which marks the list flagged and which had more
 	// than one request when the investigator listed them. It is empty
 	// when no mark has a flag or a count.
@@ -121,8 +123,8 @@ func signInChoice(inv *Investigation, current []client.OperatorEvidence) *Invest
 		return a.StartedAt.Compare(b.StartedAt)
 	})
 	c := &InvestigationSessions{EvidenceID: started.EvidenceID, At: started.CollectedAt, Started: d.Sessions,
-		StartedText: countOf(d.Sessions, "session") + " started", LimitText: fmt.Sprintf("Up to %d follow-ups", report.MaxFollowedSessions),
-		Marks: []SessionMark{}, Steps: []FollowUpStep{}}
+		StartedText: countOf(d.Sessions, "session") + " started",
+		Marks:       []SessionMark{}, Steps: []FollowUpStep{}}
 	pos := map[string]int{}
 	for _, e := range entries {
 		if pos[e.SessionRef] > 0 {
@@ -713,7 +715,7 @@ func signInStoryOf(v CaseView, inv *Investigation) *signInStory {
 			st.BylineIcon, st.BylineTone = "gap", toneGap
 		}
 		st.Started = "Sessions that started in the case window"
-		st.Followed = fmt.Sprintf("Sessions that the investigator follows, up to %d, and what each did", report.MaxFollowedSessions)
+		st.Followed = "Sessions that the investigator follows, and what each did"
 		return st
 	}
 	st.Report, st.BylineIcon = string(r.Source), sourceIcon("Investigator")

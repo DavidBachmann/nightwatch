@@ -391,7 +391,7 @@ detector.InvestigationSessions.At	public
 detector.InvestigationSessions.By	private	names the model; the replay shows a fixed sentence when it is set
 detector.InvestigationSessions.Chosen	private	text; the replay writes its own from the marks and the branches
 detector.InvestigationSessions.EvidenceID	public	E2
-detector.InvestigationSessions.LimitText	private	text; the replay writes its own from the fixed limit
+detector.InvestigationSessions.LimitText	private	only in older captures; nothing shows it
 detector.InvestigationSessions.Marks	public	
 detector.InvestigationSessions.Sprite	private	investigator Sprite name from the config
 detector.InvestigationSessions.Started	public	

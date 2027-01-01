@@ -369,7 +369,6 @@ type Sessions struct {
 	At           time.Time  `json:"at"`
 	Started      int        `json:"started"`
 	StartedText  string     `json:"started_text"`
-	LimitText    string     `json:"limit_text"`
 	Marks        []Mark     `json:"marks"`
 	Steps        []FollowUp `json:"steps"`
 	WhenListed   string     `json:"when_listed,omitempty"`

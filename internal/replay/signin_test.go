@@ -45,7 +45,7 @@ func TestSignInStoryReachesThePublicFrame(t *testing.T) {
 		"request."; s.WhenListed != want {
 		t.Errorf("when listed = %q, want %q", s.WhenListed, want)
 	}
-	if s.StartedText != "1 session started" || s.LimitText != "Up to 4 follow-ups" || s.EvidenceID != "E2" {
+	if s.StartedText != "1 session started" || s.EvidenceID != "E2" {
 		t.Errorf("sessions = %+v", s)
 	}
 	if s.By != "Chosen by the investigator on Fly Sprite" || s.Via != "Its model calls go through a Sprites connector." {

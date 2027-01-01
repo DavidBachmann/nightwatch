@@ -182,7 +182,7 @@ func TestSignInCasePageStates(t *testing.T) {
 					`3 requests when listed, flagged for an operation new for its account, not followed."`,
 				`data-session="sess-000000000000000d" data-flagged="no"`, `<p id="ss-listed" class="ss-listed">` + listedLine + `</p>`},
 			[]string{"Waiting for the investigator's report.", "Sessions that started in the case window", "Pending", "Not known yet",
-				signInWaitStep, "16 sessions started", "Up to 4 follow-ups", listedLine}},
+				signInWaitStep, "16 sessions started", listedLine}},
 		{signInVerified,
 			[]string{`data-report="model"`, `data-assessment="possible_account_takeover"`,
 				`id="story-branch-1" class="tree-branch" data-session="` + exportSession + `" data-review="true" data-position="16"`,
@@ -273,13 +273,13 @@ func TestSignInLiveStates(t *testing.T) {
 			inv := lc.Investigation
 			c := inv.Sessions
 			if c == nil || c.Started != signInStarted || len(c.Marks) != signInStarted || c.StartedText != "16 sessions started" ||
-				c.LimitText != "Up to 4 follow-ups" || c.EvidenceID != "E2" {
+				c.EvidenceID != "E2" {
 				t.Fatalf("sessions = %+v", c)
 			}
 			if c.WhenListed != listedLine {
 				t.Errorf("when listed = %q, want %q", c.WhenListed, listedLine)
 			}
-			texts := []string{lc.Title, lc.Name, inv.Question, inv.Detector, inv.Head.Text, c.StartedText, c.LimitText, c.Chosen, c.By, c.Via,
+			texts := []string{lc.Title, lc.Name, inv.Question, inv.Detector, inv.Head.Text, c.StartedText, c.Chosen, c.By, c.Via,
 				c.WhenListed}
 			for _, st := range lc.Steps {
 				texts = append(texts, st.Label, st.Text, st.Short)
