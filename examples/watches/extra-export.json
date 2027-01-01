@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Extra customer export",
+  "investigate": "Who exported the customer list, and did each caller do it at this hour on earlier days?",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {
+    "operation": "GET /v1/customers/export",
+    "route_only": true,
+    "count": 2,
+    "within": "60m"
+  }
+}

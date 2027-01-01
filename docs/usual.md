@@ -139,7 +139,7 @@ Name your sign-in route, and Nightwatch also compares the number of failed sign-
 - `operation` is the method and the route. The feed must accept the route. Status 401 or 403 is a failed sign-in, and a 2xx status is a successful one.
 - `session_prefix` is how your app's session references start, if it logs one as the caller after a sign-in. It has 2 to 16 lowercase letters and digits, starts with a letter and ends with `-`. Every sign-in creates a new session, so Nightwatch does not report these as new callers. **Log a reference, never the session token itself.**
 
-Each part is optional. The limit is the one for requests: 10 times the median, and at least 500 failures. This check opens no case before three earlier windows count. It misses an attack in the first days of a feed. To hear about fewer failures, lower `surge_floor` or write [a watch for refusals](scenarios.md#recipes).
+Each part is optional. The limit is the one for requests: 10 times the median, and at least 500 failures. This check opens no case before three earlier windows count. It misses an attack in the first days of a feed. To hear about fewer failures, lower `surge_floor` or write [a watch for refusals](cookbook.md#somebody-tries-the-admin-pages).
 
 The case is critical and pages at once, with the number of failed and successful sign-ins. Job receipts cannot explain a failed sign-in, so the page never waits.
 

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Partner reads many customers",
+  "investigate": "Has the partner key read this many customers at this hour before?",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {
+    "operation": "GET /v1/customers/:id",
+    "credential_ref": "key_partner",
+    "count": 50,
+    "within": "10m"
+  }
+}

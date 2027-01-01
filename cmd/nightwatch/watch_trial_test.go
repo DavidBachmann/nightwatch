@@ -391,18 +391,18 @@ func TestWatchTrialSharedRequestIDs(t *testing.T) {
 	}
 }
 
-// Each command of the documentation that tries the fixture prints the lines
+// Each command of the documentation that tries a log export prints the lines
 // that the documentation shows.
 func TestWatchTrialOfTheDocs(t *testing.T) {
 	t.Chdir("../..")
 	command := regexp.MustCompile("(?s)go run ./cmd/nightwatch watch check ([^\n]* -log [^\n]*)\n```\n\n(?:```text\n(.*?)```|> ([^\n]*))")
 	shown := 0
-	for _, guide := range []string{"README.md", "docs/scenarios.md"} {
+	for _, guide := range []string{"README.md", "docs/scenarios.md", "docs/cookbook.md"} {
 		text, err := os.ReadFile(guide)
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range command.FindAllStringSubmatch(string(text), -1) {
+		for _, m := range command.FindAllStringSubmatch(strings.ReplaceAll(string(text), "\\\n", ""), -1) {
 			out, err := runWatchCLI(t, append([]string{"check"}, strings.Fields(m[1])...)...)
 			if err != nil {
 				t.Errorf("%s: %s: %v", guide, m[1], err)
@@ -413,7 +413,7 @@ func TestWatchTrialOfTheDocs(t *testing.T) {
 			shown++
 		}
 	}
-	if shown != 2 {
-		t.Errorf("the guides show %d trials, want 2", shown)
+	if shown != 3 {
+		t.Errorf("the guides show %d trials, want 3", shown)
 	}
 }

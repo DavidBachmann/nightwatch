@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Many refunds",
+  "investigate": "Who made these refunds, and did that caller make refunds at this hour on earlier days?",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {
+    "operation": "POST /v1/payments/:id/refund",
+    "route_only": true,
+    "count": 10,
+    "within": "60m"
+  }
+}

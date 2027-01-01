@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Thumbnail worker reads guests",
+  "investigate": "Is this read of guest data new for the thumbnail worker, and what else did it do in the last hour?",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {
+    "operation": "GET /v1/guests",
+    "credential_ref": "key_thumbnails"
+  }
+}

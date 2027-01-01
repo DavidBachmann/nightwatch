@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "Payments fail",
+  "investigate": "Did any payment succeed in the last hour, and did payments fail at this hour on earlier days?",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {
+    "operation": "POST /v1/payments",
+    "route_only": true,
+    "outcome": "server_error",
+    "count": 10,
+    "within": "5m"
+  }
+}

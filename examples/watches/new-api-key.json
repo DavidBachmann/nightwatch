@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "API key created",
+  "investigate": "Which caller created this API key, and what else did it do in the hour before?",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {
+    "operation": "POST /v1/api-keys",
+    "route_only": true
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "Refused admin requests",
+  "investigate": "Did any request for the admin user list succeed in the last hour, and were there this many refusals at this hour before?",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {
+    "operation": "GET /v1/admin/users",
+    "route_only": true,
+    "outcome": "denied",
+    "count": 5,
+    "within": "10m"
+  }
+}

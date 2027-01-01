@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "source": "local-sample",
+  "completed": {
+    "field": "event",
+    "equals": "request.completed"
+  },
+  "fields": {
+    "time": "time",
+    "method": "method",
+    "route_template": "route",
+    "status": "status",
+    "credential_ref": "credential_ref"
+  },
+  "time_unit": "rfc3339",
+  "trusted_fields": [
+    "credential_ref"
+  ],
+  "allowed_routes": [],
+  "request_ids_unique": false
+}

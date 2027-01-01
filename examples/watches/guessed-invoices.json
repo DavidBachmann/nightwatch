@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "Guessed invoice numbers",
+  "investigate": "Who asked for these invoices, and did that caller get any?",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {
+    "operation": "GET /v1/invoices/:id",
+    "route_only": true,
+    "outcome": "client_error",
+    "count": 20,
+    "within": "5m"
+  }
+}

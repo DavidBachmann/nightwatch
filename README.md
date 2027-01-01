@@ -224,7 +224,7 @@ Take the file above and replace its `name`, `investigate` and `rule`:
 "rule": {"operation": "GET /v1/customers/export", "credential_ref": "key_reports", "outcome": "any"}
 ```
 
-[More recipes](docs/scenarios.md#recipes) and [what a watch can't do](docs/scenarios.md#what-a-watch-cannot-do)
+[Find your own worry in the cookbook](docs/cookbook.md), and see [what a watch can't do](docs/scenarios.md#what-a-watch-cannot-do)
 
 ## Can I try it without deploying?
 

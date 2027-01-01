@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "Many sign-up codes",
+  "investigate": "How many sign-up codes did the app send at this hour on each earlier day?",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {
+    "operation": "POST /v1/sign-up-codes",
+    "route_only": true,
+    "count": 30,
+    "within": "10m"
+  }
+}

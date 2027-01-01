@@ -35,7 +35,7 @@ func TestJSONExamplesOfTheGuides(t *testing.T) {
 	// Each guide shows these kinds of examples, in this order.
 	for guide, want := range map[string][]string{
 		"README.md":          {"watch", "channel", "watch", "watch", "watch"},
-		"docs/scenarios.md":  {"watch", "watch", "watch", "watch", "watch", "watch"},
+		"docs/scenarios.md":  {"watch"},
 		"docs/connectors.md": {"egress", "channel"},
 		"docs/archive.md":    {"archive"},
 	} {

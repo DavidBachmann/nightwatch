@@ -9,9 +9,9 @@ Use this guide when someone asks you to write a watch, set up Nightwatch for an 
 
 A watch is one JSON file that says which requests open a case, and what the AI investigator should find out. The operator tells you what worries them. You turn it into the file.
 
-1. **Read [the scenario guide](docs/scenarios.md).** It has every field, recipes to start from and what a watch cannot do.
+1. **Start from the nearest recipe in [the cookbook](docs/cookbook.md).** Each one has a file in `examples/watches`, and the page says what it misses. Then read [the scenario guide](docs/scenarios.md) for every field and what a watch cannot do.
 2. **Find the operation in the application's code.** Use the method and the route template exactly as the app logs them, such as `GET /v1/customers/:id`. Check which field holds the caller. For a watch on refused requests, check what the app logs for a 401 and for a 403: some apps refuse a request before they know its route or its caller, and a watch then misses it. If you cannot find out, say so. Do not guess.
-3. **Write the file** in the application's repository, or where the operator keeps such files. Use one file for each operation. Set `scope.source` to the Fly app's name, and `scope.environment` to the environment. Name one caller in `credential_ref`, or set `"route_only": true` for every caller. Leave out the fields whose default you want. Write `investigate` as the operator would ask it. The question goes to the model provider, so put no secret and no customer data in it.
+3. **Copy the recipe's file, and change it** to fit. Keep it in the application's repository, or where the operator keeps such files. Use one file for each operation. Set `scope.source` to the Fly app's name, and `scope.environment` to the environment. Name one caller in `credential_ref`, or set `"route_only": true` for every caller. Leave out the fields whose default you want. Write `investigate` as the operator would ask it. The question goes to the model provider, so put no secret and no customer data in it.
 4. **Check it** from the Nightwatch checkout. This needs no network:
 
    ```sh

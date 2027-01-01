@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "Decoy key is in use",
+  "investigate": "Which other routes did this key call in the last hour, and did any of those requests succeed?",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {
+    "operation": "GET /v1/me",
+    "credential_ref": "key_decoy",
+    "outcome": "any"
+  }
+}

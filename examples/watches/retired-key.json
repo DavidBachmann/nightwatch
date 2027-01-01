@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "Old reports key is in use",
+  "investigate": "What else did this key do in the last hour?",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {
+    "operation": "GET /v1/customers/export",
+    "credential_ref": "key_reports",
+    "outcome": "any"
+  }
+}
