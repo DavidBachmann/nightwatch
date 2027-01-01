@@ -79,15 +79,19 @@ func runSetup(args []string, stdout, stderr io.Writer) error {
 	return setup.Run(ctx, o, setupDeps(prompter, stdout), stdout)
 }
 
-func setupDeps(p setup.Prompter, stdout io.Writer) setup.Deps {
-	flyPath, err := exec.LookPath("fly")
+// flyPath returns "fly" when it is not installed. Running that fails with
+// exec.ErrNotFound, which becomes an install hint.
+func flyPath() string {
+	path, err := exec.LookPath("fly")
 	if err != nil {
-		// Running "fly" then fails with exec.ErrNotFound, which setup
-		// turns into an install hint.
-		flyPath = "fly"
+		return "fly"
 	}
+	return path
+}
+
+func setupDeps(p setup.Prompter, stdout io.Writer) setup.Deps {
 	return setup.Deps{
-		Fly:      &setup.CLI{Path: flyPath, Out: stdout},
+		Fly:      &setup.CLI{Path: flyPath(), Out: stdout},
 		Prompter: p,
 		Builder:  setup.GoBuilder{},
 		HTTP:     noRedirectClient(),
@@ -200,17 +204,18 @@ func runTestPage(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("test-page: unexpected argument %q", fs.Arg(0))
 	}
 	defaultNotifierConfig(configPath)
-	base, token, err := operatorEnv()
+	ctx, stop := signalContext()
+	defer stop()
+	ctx, api, err := connectOperator(ctx, stderr)
 	if err != nil {
 		return fmt.Errorf("test-page: %w", err)
 	}
-	ctx, stop := signalContext()
-	defer stop()
+	defer api.close()
 	fmt.Fprintln(stdout, "Asking the detector to send one test page through the notifier's primary route:")
 	for _, line := range describeNamedRoute(*configPath, "") {
 		fmt.Fprintln(stdout, line)
 	}
-	return sendTestPage(ctx, &setup.TestPageClient{HTTP: noRedirectClient(), Base: base, Token: token}, *wait, stdout)
+	return sendTestPage(ctx, &setup.TestPageClient{HTTP: noRedirectClient(), Base: api.base, Token: api.token}, *wait, stdout)
 }
 
 // defaultNotifierConfig points an empty path at the notifier config that

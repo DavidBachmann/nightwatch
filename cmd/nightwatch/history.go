@@ -68,7 +68,10 @@ func runHistory(args []string, stdout, stderr io.Writer) error {
 		return errors.New("history import: -feed and -config are required")
 	}
 	s := session{interactive: isTerminal(os.Stdin), in: bufio.NewReader(os.Stdin), out: stderr}
-	return importHistory(context.Background(), path, f, s, stdout, stderr)
+	ctx, stop := signalContext()
+	defer stop()
+	s.stop = ctx.Done()
+	return importHistory(ctx, path, f, s, stdout, stderr)
 }
 
 // historyPlan is what the preview shows and what confirmation sends.
@@ -82,15 +85,16 @@ type historyPlan struct {
 }
 
 func importHistory(ctx context.Context, path string, f historyFlags, s session, stdout, stderr io.Writer) error {
-	base, token, err := operatorEnv()
-	if err != nil {
-		return err
-	}
 	p, err := prepareHistory(ctx, path, f)
 	if err != nil {
 		return fmt.Errorf("history import: %w", err)
 	}
-	p.destination = base
+	ctx, api, err := connectOperator(ctx, stderr)
+	if err != nil {
+		return fmt.Errorf("history import: %w", err)
+	}
+	defer api.close()
+	p.destination = api.name
 	fmt.Fprint(stderr, p.text())
 	switch {
 	case f.yes:
@@ -106,7 +110,7 @@ func importHistory(ctx context.Context, path string, f historyFlags, s session, 
 			return nil
 		}
 	}
-	c, err := detector.NewOperatorClient(base, token)
+	c, err := detector.NewOperatorClient(api.base, api.token)
 	if err != nil {
 		return err
 	}

@@ -114,11 +114,12 @@ func watchAdd(args []string, s session, stdout, stderr io.Writer) error {
 	}
 	req := file.req
 	req.Actor = *by
-	c, err := operatorClient()
+	ctx, c, done, err := operatorClient(stderr)
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
+	defer done()
+	s.stop = ctx.Done()
 	p, err := c.PreviewWatch(ctx, req)
 	if err != nil {
 		return err
@@ -418,11 +419,12 @@ func runWatchQuestion(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return errors.New(`watch question: pass a watch ID such as W-3 and the question in quotes, or the watch ID and -remove`)
 	}
-	c, err := operatorClient()
+	ctx, c, done, err := operatorClient(stderr)
 	if err != nil {
 		return err
 	}
-	v, err := c.SetWatchQuestion(context.Background(), rest[0], question, *by)
+	defer done()
+	v, err := c.SetWatchQuestion(ctx, rest[0], question, *by)
 	if err != nil {
 		return err
 	}
@@ -453,11 +455,12 @@ func runWatchList(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return fmt.Errorf("watch list: unexpected argument %q", fs.Arg(0))
 	}
-	c, err := operatorClient()
+	ctx, c, done, err := operatorClient(stderr)
 	if err != nil {
 		return err
 	}
-	list, err := c.Watches(context.Background())
+	defer done()
+	list, err := c.Watches(ctx)
 	if err != nil {
 		return err
 	}
@@ -545,16 +548,17 @@ func runWatchTest(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("watch test: -route must be resend, slack or the name of a channel, not %q", *route)
 	}
 	defaultNotifierConfig(configPath)
-	base, token, err := operatorEnv()
+	ctx, stop := signalContext()
+	defer stop()
+	ctx, api, err := connectOperator(ctx, stderr)
 	if err != nil {
 		return fmt.Errorf("watch test: %w", err)
 	}
-	c, err := detector.NewOperatorClient(base, token)
+	defer api.close()
+	c, err := detector.NewOperatorClient(api.base, api.token)
 	if err != nil {
 		return err
 	}
-	ctx, stop := signalContext()
-	defer stop()
 	if *route == "" {
 		v, err := watchOf(ctx, c, id)
 		if err != nil {
@@ -575,7 +579,7 @@ func runWatchTest(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("watch test: %w", err)
 	}
 	fmt.Fprintf(stdout, "The detector queued test page %d for %s; waiting for the delivery receipt\n", tp.DeliveryID, tp.WatchID)
-	waiter := &setup.TestPageClient{HTTP: noRedirectClient(), Base: base, Token: token}
+	waiter := &setup.TestPageClient{HTTP: noRedirectClient(), Base: api.base, Token: api.token}
 	got, err := waiter.Wait(ctx, tp.DeliveryID, *wait)
 	if err != nil {
 		return fmt.Errorf("watch test: %w", err)
@@ -617,11 +621,12 @@ func runWatchMode(name, mode string, args []string, stdout, stderr io.Writer) er
 	if err != nil {
 		return err
 	}
-	c, err := operatorClient()
+	ctx, c, done, err := operatorClient(stderr)
 	if err != nil {
 		return err
 	}
-	r, err := c.SetWatchMode(context.Background(), id, mode, false, *by)
+	defer done()
+	r, err := c.SetWatchMode(ctx, id, mode, false, *by)
 	if err != nil {
 		return err
 	}
@@ -653,11 +658,12 @@ func watchApprove(name string, args []string, s session, stdout, stderr io.Write
 		return fmt.Errorf("watch %s: pass -release or -keep-private, not both", name)
 	}
 	defaultNotifierConfig(configPath)
-	c, err := operatorClient()
+	ctx, c, done, err := operatorClient(stderr)
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
+	defer done()
+	s.stop = ctx.Done()
 	v, err := watchOf(ctx, c, id)
 	if err != nil {
 		return err
@@ -860,11 +866,12 @@ func watchRelease(args []string, s session, stdout, stderr io.Writer) error {
 		return err
 	}
 	defaultNotifierConfig(configPath)
-	c, err := operatorClient()
+	ctx, c, done, err := operatorClient(stderr)
 	if err != nil {
 		return err
 	}
-	ctx := context.Background()
+	defer done()
+	s.stop = ctx.Done()
 	v, err := watchOf(ctx, c, id)
 	if err != nil {
 		return err
@@ -919,11 +926,12 @@ func runWatchDisconnect(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	c, err := operatorClient()
+	ctx, c, done, err := operatorClient(stderr)
 	if err != nil {
 		return err
 	}
-	r, err := c.DisconnectWatch(context.Background(), id, *by)
+	defer done()
+	r, err := c.DisconnectWatch(ctx, id, *by)
 	if err != nil {
 		return err
 	}

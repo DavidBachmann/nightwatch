@@ -127,9 +127,8 @@ func TestFullRunThenNoOp(t *testing.T) {
 		"Expected monthly cost",
 		"4 always-on Fly Machines, shared-cpu-1x with 256 MB in iad $8.76",
 		"The demo's 2 Machines, and the evidence Machine that they keep on, cost $6.57 of it.",
-		"fly proxy 18081:8081 -a nightwatch-detector",
-		"Then open http://localhost:18081/cases and paste the operator token to sign in.",
-		filepath.Join(h.config, "nightwatch", "nightwatch.operator-token"),
+		"    nightwatch open\n    Then paste the operator token to sign in. It is in " +
+			filepath.Join(h.config, "nightwatch", "nightwatch.operator-token") + ".\n",
 		"NIGHTWATCH_APP_PREFIX=nightwatch scripts/demo-attack.sh",
 		"PASS  demo app flycast address: the traffic generators reach nightwatch-demo at http://nightwatch-demo.flycast",
 		"PASS  demo app public addresses: nightwatch-demo has no public IP address",
@@ -884,7 +883,7 @@ func TestPrefixNamesEverything(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(h.config, "nightwatch", "acme.operator-token")); err != nil {
 		t.Errorf("no acme operator token file: %v", err)
 	}
-	for _, want := range []string{"fly proxy 18081:8081 -a acme-detector", "NIGHTWATCH_APP_PREFIX=acme scripts/demo-attack.sh"} {
+	for _, want := range []string{"acme.operator-token.", "NIGHTWATCH_APP_PREFIX=acme scripts/demo-attack.sh"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q", want)
 		}

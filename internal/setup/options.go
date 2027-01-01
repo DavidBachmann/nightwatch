@@ -36,10 +36,9 @@ const (
 	// case link carries no credential and opens only for someone who can
 	// reach the detector app. The local port is not 8081, because React
 	// Native's Metro dev server uses 8081 by default.
-	caseLinkBase      = "http://localhost:18081/cases"
-	localOperatorPort = 18081
-	operatorPort      = 8081
-	servicePort       = 8080
+	caseLinkBase = "http://localhost:18081/cases"
+	operatorPort = 8081
+	servicePort  = 8080
 	// adminPort is the demo app's admin port, which only the Fly private
 	// network reaches.
 	adminPort     = 8081

@@ -120,6 +120,8 @@ An app such as the demo API posts its records with these tokens.
 
 ### The operator token
 
+Setup saves this token in a file that only your user account can read. The `nightwatch` commands read it without a question. So any program that runs as you can use it. To reach the Detector, that program also needs your Fly login. The commands send the saved token through a `fly proxy` that they started themselves. With `NIGHTWATCH_URL`, they send it only to an address on your computer. While a proxy runs, other programs on your computer can reach the sign-in page, but not past it.
+
 What the attacker gets:
 
 - Every case with its private values. They can acknowledge and resolve cases and send test pages. A resolution sends the case file to the configured recipients. With an archive, every case also goes to the folder that the notifier config names. A request can't change the folder.

@@ -35,7 +35,7 @@ The report on the site shows its checked assessment, counts and evidence IDs.
 
 ## Build the site
 
-You need the `nightwatch` command (`go install ./cmd/nightwatch` in a checkout) and [access to the Detector](operate.md#open-the-case-page). That means a running `fly proxy`, and `NIGHTWATCH_TOKEN` in the environment.
+You need the `nightwatch` command (`go install ./cmd/nightwatch` in a checkout) on the computer that ran setup. It [connects to the Detector](operate.md#open-the-case-page) by itself.
 
 A replay can show two kinds of case: a surge of requests by one key, and a surge of failed sign-ins. Any other kind, such as a watch, stops the build.
 

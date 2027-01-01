@@ -39,7 +39,8 @@ commands:
   doctor        check that a role reaches only what it should: doctor -role NAME
   version       print the version
 
-operator commands (NIGHTWATCH_URL, default http://localhost:18081, and NIGHTWATCH_TOKEN):
+operator commands. They start fly proxy and use the token that setup saved:
+  open          open the case page in your browser, until Ctrl-C: open [NW-42]
   incidents     list the incidents
   coverage      show what the detector sees of each paired live feed, its gaps and its baseline
   history       send the approved completions of a log export as a feed's history: history import FILE -feed NAME -config FILE
@@ -48,14 +49,23 @@ operator commands (NIGHTWATCH_URL, default http://localhost:18081, and NIGHTWATC
   resolve       close a case: resolve NW-42 -reason "..."
   test-page     send one test page with a fixed text, and wait for the receipt
   watch         check, add, list, test, enable, observe, pause or disconnect a watch: watch add FILE
+
+NIGHTWATCH_APP_PREFIX chooses one of several deployments. NIGHTWATCH_TOKEN and NIGHTWATCH_URL
+(default http://localhost:18081) replace the saved token and the proxy.
 `
 
 func main() {
 	err := run(os.Args[1:], os.Stdout, os.Stderr)
 	switch {
 	case err == nil, errors.Is(err, flag.ErrHelp):
+	case errors.Is(err, context.Canceled):
+		fmt.Fprintln(os.Stderr, "nightwatch: stopped")
+		os.Exit(130)
 	default:
 		fmt.Fprintln(os.Stderr, "nightwatch:", err)
+		if hint := operatorHint(err); hint != "" {
+			fmt.Fprintln(os.Stderr, hint)
+		}
 		os.Exit(1)
 	}
 }
@@ -101,6 +111,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runDoctor(args[1:], stdout, stderr)
 	case "version":
 		return runVersion(args[1:], stdout, stderr)
+	case "open":
+		return runOpen(args[1:], stdout, stderr)
 	case "incidents":
 		return runIncidents(args[1:], stdout, stderr)
 	case "coverage":

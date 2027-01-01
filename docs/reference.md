@@ -233,7 +233,7 @@ No service has a public port except the Sprites, whose URLs need a Sprites token
 
 ### Detector operator API, port 8081
 
-Reach it through [`fly proxy`](operate.md#open-the-case-page). The API takes the operator token as a bearer token. A body holds at most 4 KiB, except for a history import. The optional `actor` in a body goes into the audit log.
+Reach it through [`fly proxy`](operate.md#connect-by-hand). The API takes the operator token as a bearer token. A body holds at most 4 KiB, except for a history import. The optional `actor` in a body goes into the audit log.
 
 | Route | Purpose | Success |
 | --- | --- | --- |

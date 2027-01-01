@@ -113,7 +113,7 @@ nightwatch history import api-export.jsonl -feed my-api \
   -config deploy/detector.json -mapping mapping.json
 ```
 
-The command needs the [proxy and the operator token](operate.md#open-the-case-page). The export stays on your computer. The preview shows the period, the number of requests to send and the lines that it leaves out. After you confirm, the command sends only the fields that your mapping approves.
+The export stays on your computer. The preview shows the period, the number of requests to send and the lines that it leaves out. After you confirm, the command sends only the fields that your mapping approves.
 
 - One import holds at most 100,000 requests. Split a larger export by date.
 - The Detector keeps only the time before the feed's first live request. It refuses an export that overlaps history it already has.

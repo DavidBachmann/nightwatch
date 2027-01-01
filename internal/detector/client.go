@@ -20,6 +20,9 @@ const (
 	maxOperatorResponse   = 8 << 20
 )
 
+// ErrUnauthorized means that the detector refused the operator token.
+var ErrUnauthorized = errors.New("missing or invalid operator token")
+
 // OperatorClient calls the operator API. The CLI uses it.
 type OperatorClient struct {
 	base  string
@@ -162,6 +165,9 @@ func (c *OperatorClient) do(ctx context.Context, method, path string, body []byt
 	}
 	if len(raw) > maxOperatorResponse {
 		return nil, fmt.Errorf("answer exceeds %d bytes", maxOperatorResponse)
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, fmt.Errorf("%s %s: %w (HTTP 401)", method, path, ErrUnauthorized)
 	}
 	if resp.StatusCode/100 != 2 {
 		var e struct {

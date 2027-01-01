@@ -4,27 +4,52 @@ This page shows how to read cases, check that Nightwatch still sees your app, an
 
 ## Open the case page
 
-Start the proxy in its own terminal, and leave it running:
+```sh
+nightwatch open
+```
+
+The command connects to your Detector, opens the list of cases in your browser and stays until you press Ctrl-C. `nightwatch open NW-42` opens one case. The page asks for the operator token: paste it and choose Sign in. Setup saved the token in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`, and the command prints that path.
+
+The case links in emails point to `http://localhost:18081`. They work only on your computer, and only while `nightwatch open` runs. If another program uses port 18081, the command says so and opens the page on another port. The links in emails then lead to that other program.
+
+A session lasts 12 hours, and a restart of the Detector ends it. After 10 wrong tokens in one minute, the page refuses every token until that minute is over.
+
+The other `nightwatch` commands on this page need no preparation. Each one reads the saved token, starts `fly proxy` on a free port, and stops it at the end. `fly` must be installed and logged in.
+
+### More than one deployment
+
+Inside the checkout that set up a deployment, the commands use that deployment. Elsewhere, they use the only saved token. If your computer has several, they stop and list the prefixes. Choose one:
+
+```sh
+NIGHTWATCH_APP_PREFIX=acme nightwatch coverage
+```
+
+The variable wins over the checkout.
+
+### Connect by hand
+
+You need this to call the API yourself, to use a token from a secret manager, or to keep one proxy for many commands. Start the proxy in its own terminal, and leave it running:
 
 ```sh
 fly proxy 18081:8081 -a nightwatch-detector
 ```
 
-Open `http://localhost:18081/cases`, paste the operator token and choose Sign in. The token is in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`. The case links in emails point to the same address. They work only while the proxy runs on your computer.
-
-A session lasts 12 hours, and a restart of the Detector ends it. After 10 wrong tokens in one minute, the page refuses every token until that minute is over.
-
-The `nightwatch` commands on this page use the same proxy and token. Set the token without printing it:
+Then set the token without printing it:
 
 ```sh
 export NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/nightwatch.operator-token")"
 ```
 
-They read the address from `NIGHTWATCH_URL`, by default `http://localhost:18081`.
+| Variable | Effect |
+| --- | --- |
+| `NIGHTWATCH_TOKEN` | Replaces the saved token. The commands then start no proxy. |
+| `NIGHTWATCH_URL` | The address of the Detector, `http://localhost:18081` by default with `NIGHTWATCH_TOKEN`. The commands start no proxy. |
+
+With `NIGHTWATCH_URL` alone, the commands use the saved token, but only for an address on your computer. For any other address, set `NIGHTWATCH_TOKEN` too. After a change of the token, run `unset NIGHTWATCH_TOKEN` or set it again, because the old value wins over the new file.
 
 ## The overview
 
-`http://localhost:18081/` answers two questions: can Nightwatch see right now, and does anything need a person?
+The overview, at `http://localhost:18081/` while `nightwatch open` runs, answers two questions: can Nightwatch see right now, and does anything need a person?
 
 | Color | Meaning |
 | --- | --- |

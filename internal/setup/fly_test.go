@@ -3,11 +3,15 @@ package setup
 import (
 	"context"
 	"errors"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/doctor"
 )
@@ -182,5 +186,45 @@ func TestCLIArgs(t *testing.T) {
 	}
 	if lines := strings.Split(strings.TrimSpace(string(got)), "\n"); !slices.Equal(lines, want) {
 		t.Errorf("argv:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// A connection to the local port proves nothing: another program can hold it.
+// Only the line that fly prints after it listens does.
+func TestStartProxyTrustsOnlyItsOwnFly(t *testing.T) {
+	other, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	port := other.Addr().(*net.TCPAddr).Port
+	if PortFree(port) {
+		t.Errorf("port %d counts as free", port)
+	}
+	cli := stubFly(t, `sleep 1; echo "Error: address already in use" >&2; exit 1`)
+	if _, err := cli.StartProxy(context.Background(), "acme-detector", port, operatorPort); err == nil || !strings.Contains(err.Error(), "already in use") {
+		t.Errorf("err = %v", err)
+	}
+
+	cli = stubFly(t, `echo "Proxying localhost:${2%:*} to remote [fdaa::1]:8081"; exec sleep 60`)
+	base, stop, err := cli.Proxy(context.Background(), "acme-detector", operatorPort)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop()
+	u, err := url.Parse(base)
+	if err != nil || u.Hostname() != "127.0.0.1" {
+		t.Fatalf("base = %q", base)
+	}
+	if free, _ := strconv.Atoi(u.Port()); !PortFree(free) {
+		t.Errorf("port %d is taken after stop", free)
+	}
+
+	// Ctrl-C while fly still connects ends fly too.
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	cli = stubFly(t, `exec sleep 60`)
+	if _, err := cli.StartProxy(ctx, "acme-detector", port, operatorPort); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v", err)
 	}
 }

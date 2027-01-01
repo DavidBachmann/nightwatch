@@ -1,6 +1,6 @@
 # Keep cases in your own document storage
 
-Most people don't need this page. The case page is private and opens only on the computer that runs the operator proxy, and the alert already says what happened.
+Most people don't need this page. The case page is private and opens only on the computer that runs [`nightwatch open`](operate.md#open-the-case-page), and the alert already says what happened.
 
 Turn on an **archive** when you, or someone else who gets the alerts, want to read the whole case on any device. Nightwatch then keeps one PDF for each case in a storage that you choose, and each alert links to it. [Box](https://www.box.com) is ready to use. You can [describe any other storage](#your-own-storage) in the config.
 
@@ -13,7 +13,7 @@ Turn on an **archive** when you, or someone else who gets the alerts, want to re
 
 An alert never waits for the storage. If the storage is down, the alert goes out on time, and the upload tries again until it works.
 
-You can read a case in the archive, but you can't act on it there. To acknowledge a case or approve an action, open the case page on the computer that runs the operator proxy.
+You can read a case in the archive, but you can't act on it there. To acknowledge a case or approve an action, open the case page on your computer with `nightwatch open`.
 
 ## Set up Box
 

@@ -32,7 +32,7 @@ The report only decides whether a case offers an action. The Detector builds the
 
 Open the case page. The card "Action to approve" names the action, the target, the app, what it affects and how to undo it. It says whether the AI or the rule-based report proposed it. Read the target, then approve or cancel. After a cancel, the case does not offer the action again.
 
-Scripts can use the API. The approval must name the target that you reviewed: the key, the session or the account.
+Scripts can use the API, after you [connect by hand](operate.md#connect-by-hand). The approval must name the target that you reviewed: the key, the session or the account.
 
 ```sh
 curl -H "Authorization: Bearer $NIGHTWATCH_TOKEN" -d '{"credential_ref": "cred-17"}' \

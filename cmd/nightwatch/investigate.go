@@ -49,6 +49,9 @@ type session struct {
 	interactive bool
 	in          *bufio.Reader
 	out         io.Writer
+	// stop ends a question before its answer. Without it, a question waits
+	// for ever, and Ctrl-C ends the process.
+	stop <-chan struct{}
 }
 
 // errInputClosed stops the run when input ends before an answer. A closed
@@ -67,7 +70,19 @@ func (s session) line(question, fallback string) (string, error) {
 		return fallback, nil
 	}
 	fmt.Fprintf(s.out, "%s ", question)
-	text, err := s.in.ReadString('\n')
+	var text string
+	var err error
+	read := make(chan struct{})
+	go func() {
+		text, err = s.in.ReadString('\n')
+		close(read)
+	}()
+	select {
+	case <-read:
+	case <-s.stop:
+		fmt.Fprintln(s.out)
+		return "", context.Canceled
+	}
 	if err != nil {
 		fmt.Fprintln(s.out)
 		return "", errInputClosed

@@ -2,46 +2,17 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/DavidBachmann/nightwatch/internal/detector"
 )
-
-// defaultOperatorURL is the detector's operator listener behind
-// fly proxy 18081:8081 -a nightwatch-detector.
-const defaultOperatorURL = "http://localhost:18081"
-
-// operatorEnv reads the operator API's URL from NIGHTWATCH_URL and its
-// token from NIGHTWATCH_TOKEN.
-func operatorEnv() (base, token string, err error) {
-	base = os.Getenv("NIGHTWATCH_URL")
-	if base == "" {
-		base = defaultOperatorURL
-	}
-	token = os.Getenv("NIGHTWATCH_TOKEN")
-	if token == "" {
-		return "", "", errors.New("set NIGHTWATCH_TOKEN to the operator token")
-	}
-	return base, token, nil
-}
-
-// operatorClient reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN.
-func operatorClient() (*detector.OperatorClient, error) {
-	base, token, err := operatorEnv()
-	if err != nil {
-		return nil, err
-	}
-	return detector.NewOperatorClient(base, token)
-}
 
 // parseCaseArgs parses flags that may come before or after the case ID, as
 // in inspect NW-42 -json.
@@ -76,11 +47,12 @@ func runIncidents(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	c, err := operatorClient()
+	ctx, c, done, err := operatorClient(stderr)
 	if err != nil {
 		return err
 	}
-	list, err := c.Incidents(context.Background())
+	defer done()
+	list, err := c.Incidents(ctx)
 	if err != nil {
 		return err
 	}
@@ -142,11 +114,12 @@ func runInspect(args []string, stdout, stderr io.Writer) error {
 	if *asJSON && *asMarkdown {
 		return errors.New("inspect: choose one of -json and -markdown")
 	}
-	c, err := operatorClient()
+	ctx, c, done, err := operatorClient(stderr)
 	if err != nil {
 		return err
 	}
-	v, raw, err := c.Incident(context.Background(), caseID)
+	defer done()
+	v, raw, err := c.Incident(ctx, caseID)
 	if err != nil {
 		return err
 	}
@@ -175,11 +148,12 @@ func runAcknowledge(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	c, err := operatorClient()
+	ctx, c, done, err := operatorClient(stderr)
 	if err != nil {
 		return err
 	}
-	res, err := c.Acknowledge(context.Background(), caseID, *by)
+	defer done()
+	res, err := c.Acknowledge(ctx, caseID, *by)
 	if err != nil {
 		return err
 	}
@@ -211,11 +185,12 @@ func runResolve(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return errors.New("resolve: -reason is required")
 	}
-	c, err := operatorClient()
+	ctx, c, done, err := operatorClient(stderr)
 	if err != nil {
 		return err
 	}
-	res, err := c.Resolve(context.Background(), caseID, *by, *reason)
+	defer done()
+	res, err := c.Resolve(ctx, caseID, *by, *reason)
 	if err != nil {
 		return err
 	}

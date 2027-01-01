@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -22,11 +21,12 @@ func runCoverage(args []string, stdout, stderr io.Writer) error {
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	c, err := operatorClient()
+	ctx, c, done, err := operatorClient(stderr)
 	if err != nil {
 		return err
 	}
-	resp, err := c.Coverage(context.Background())
+	defer done()
+	resp, err := c.Coverage(ctx)
 	if err != nil {
 		return err
 	}

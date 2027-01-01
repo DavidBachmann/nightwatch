@@ -161,7 +161,7 @@ It does not compare a watch for every caller with a watch for one caller. Both c
 
 2. **Approve the route.** The paired feed must have approved the route template. It never stores a request on another route in a form that a watch can match, and `watch add` refuses such a watch. To approve one more route, [pair the feed again](deploy.md#pair-a-live-feed) with the complete list of templates in `-routes`.
 
-3. **Add the watch.** Start the operator proxy and set `NIGHTWATCH_TOKEN`, as for [the case page](operate.md#open-the-case-page). Then run
+3. **Add the watch.** On the computer that ran setup, run
 
    ```sh
    nightwatch watch add watch.json

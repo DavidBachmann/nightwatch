@@ -100,12 +100,10 @@ Review the preview in a private terminal. Check trusted fields, replacements, ac
 1. Upload the exact mapping to the named detector Machine’s volume. Use `fly ssh sftp put "$work/mapping.json" "$MAP_AT" -a "$DETECTOR"`. Verify the detector process can read it. Keep the log export local.
 2. Reuse the intended detector stream secret when available. Otherwise provision a [read-only Fly token](https://fly.io/docs/flyctl/tokens-create-readonly/) for the approved organization with an agreed expiry and renewal plan. Preserve its full authorization scheme. Have the approved secret manager supply a single `NIGHTWATCH_FLY_LOGS_TOKEN=…` line over stdin to [`fly secrets import --stage -a "$DETECTOR"`](https://fly.io/docs/flyctl/secrets-import/). Keep the value out of arguments and captured output.
 3. Rerun `nightwatch setup` with the same deployment settings. Check that the plan deploys the detector with the new feed and that doctor succeeds. A staged secret requires a deployment to take effect.
-4. Start `fly proxy 18081:8081 -a "$DETECTOR"` in a separate terminal. In the original private shell, bind the CLI to that proxy.
+4. Name the deployment and check it. Each command reads the operator token that setup saved. It starts its own `fly proxy` to `$DETECTOR` and stops it at the end. Never read or print the token file yourself. Leave `NIGHTWATCH_TOKEN` and `NIGHTWATCH_URL` unset, because they win over the saved token and the proxy.
 
 ```sh
-export NIGHTWATCH_URL=http://localhost:18081
-NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/${PREFIX}.operator-token")"
-export NIGHTWATCH_TOKEN
+export NIGHTWATCH_APP_PREFIX="$PREFIX"
 nightwatch coverage
 nightwatch watch list
 ```
@@ -142,4 +140,4 @@ Delivery        Approved route, receipt status and paging status
 Remaining work  Blockers, review owner and token renewal date
 ```
 
-Close any temporary proxy you started and clear the operator token from the session. Retain only approved private artifacts. Remove disposable copies you created according to the operator’s retention policy. Leave original exports and existing deployment state intact.
+Close any temporary proxy you started. Retain only approved private artifacts. Remove disposable copies you created according to the operator’s retention policy. Leave original exports and existing deployment state intact.

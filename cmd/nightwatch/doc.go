@@ -22,9 +22,12 @@
 // with signed requests. The responder revokes a key or ends a session
 // after a person approves it, and does nothing else.
 //
-// The operator commands talk to the detector's operator API, at NIGHTWATCH_URL
-// (default http://localhost:18081) with the token in NIGHTWATCH_TOKEN:
+// The operator commands talk to the detector's operator API. Each one starts
+// fly proxy and uses the token that setup saved. NIGHTWATCH_APP_PREFIX chooses
+// one of several deployments. NIGHTWATCH_TOKEN and NIGHTWATCH_URL (default
+// http://localhost:18081) replace the saved token and the proxy:
 //
+//	nightwatch open [NW-42]
 //	nightwatch incidents
 //	nightwatch inspect NW-42 [-json|-markdown]
 //	nightwatch acknowledge NW-42 [-by NAME]
@@ -95,9 +98,8 @@
 // commands that sign the backfill and load a fictional advisory.
 //
 // demo capture saves what the operator pages show during one case, for a
-// later replay. It reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN like the
-// operator commands. The capture holds private case data and is not for
-// publishing. demo publish converts it into public frames that hold only
+// later replay. It reaches the detector like the operator commands. The
+// capture holds private case data and is not for publishing. demo publish converts it into public frames that hold only
 // approved fields. demo render turns the public frames into a static site
 // with a player. demo serve runs the public replay site on its own Sprite,
 // and demo verify-site checks from outside that the site is unchanged.

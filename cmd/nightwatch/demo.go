@@ -54,7 +54,7 @@ manifest.json says so in fixed words. nightwatch demo publish needs a
 capture that stopped at a final state with a good end, unless it labels
 the replay incomplete.
 
-capture reads NIGHTWATCH_URL and NIGHTWATCH_TOKEN. It sends only GET
+capture reaches the detector like the operator commands. It sends only GET
 requests and follows no redirect. Plain http goes only to a loopback
 address, such as the local end of fly proxy. A failed request shows as a
 fixed category, such as a malformed response, and never with the text of
@@ -74,10 +74,14 @@ const minuteExample = "an RFC 3339 minute such as 2026-12-27T03:41:00Z"
 // signalContext returns a context that ends on Ctrl-C or SIGTERM. A second
 // signal ends the process at once.
 func signalContext() (context.Context, context.CancelFunc) {
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	signaled, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// The cause of signaled is the signal. An HTTP error would hold that
+	// cause, and not context.Canceled.
+	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
-		<-ctx.Done()
+		<-signaled.Done()
 		stop()
+		cancel()
 	}()
 	return ctx, stop
 }
@@ -378,14 +382,14 @@ func runDemoCapture(args []string, stdout, stderr io.Writer) error {
 		fs.Usage()
 		return errors.New("demo capture: -out is required")
 	}
-	base, token, err := operatorEnv()
+	ctx, stop := signalContext()
+	defer stop()
+	ctx, api, err := connectOperator(ctx, stderr)
 	if err != nil {
 		return fmt.Errorf("demo capture: %w", err)
 	}
-
-	ctx, stop := signalContext()
-	defer stop()
-	m, err := capture.Run(ctx, capture.Options{BaseURL: base, Token: token, Dir: *out, Force: *force, CaseID: *caseID,
+	defer api.close()
+	m, err := capture.Run(ctx, capture.Options{BaseURL: api.base, Token: api.token, Dir: *out, Force: *force, CaseID: *caseID,
 		Interval: *interval, Tail: *tail, Max: *longest, Log: stderr})
 	if m.StopReason != "" {
 		subject := m.CaseID
@@ -401,10 +405,12 @@ func runDemoCapture(args []string, stdout, stderr io.Writer) error {
 			"-allow-incomplete, labelled incomplete.\n", m.EndError)
 	}
 	switch {
+	case errors.Is(context.Cause(ctx), errProxyStopped):
+		return fmt.Errorf("demo capture: the capture is incomplete: %w", errProxyStopped)
 	case err == nil:
 		return nil
 	case m.StopReason == capture.StopUnauthorized:
-		return fmt.Errorf("demo capture: %w; check NIGHTWATCH_TOKEN", err)
+		return fmt.Errorf("demo capture: %w; check the operator token", err)
 	}
 	return fmt.Errorf("demo capture: %w", err)
 }

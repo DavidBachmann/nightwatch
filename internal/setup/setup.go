@@ -769,14 +769,12 @@ func (r *run) tempDir() (string, error) {
 }
 
 func (r *run) nextSteps() {
-	w := r.n.detector()
 	r.say("\nNext steps")
 	r.say("  Open the case page:")
-	r.say("    fly proxy %d:%d -a %s", localOperatorPort, operatorPort, w)
-	r.say("    Then open %s and paste the operator token to sign in.", caseLinkBase)
-	r.say("    The token is in %s.", r.tokenPath)
-	r.say("  Use the nightwatch CLI with the same token, without printing it:")
-	r.say("    export NIGHTWATCH_TOKEN=\"$(cat %s)\"", shellQuote(r.tokenPath))
+	r.say("    nightwatch open")
+	r.say("    Then paste the operator token to sign in. It is in %s.", r.tokenPath)
+	r.say("  The other nightwatch commands read the token and reach the detector by themselves. Try:")
+	r.say("    nightwatch coverage")
 	switch {
 	case r.demo && r.jobReceipts:
 		r.say("  Run the demo, an attack and then an approved backfill:")
@@ -795,14 +793,4 @@ func (r *run) nextSteps() {
 		r.say("  Then run setup again. It gives the feed its sign_in section and binds the demo's session records")
 		r.say("  to the feed's environment.")
 	}
-}
-
-// shellQuote quotes a path for a POSIX shell when it needs quotes.
-func shellQuote(s string) string {
-	if strings.IndexFunc(s, func(r rune) bool {
-		return !(r == '/' || r == '.' || r == '-' || r == '_' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z')
-	}) < 0 {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }

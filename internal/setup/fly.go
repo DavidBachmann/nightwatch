@@ -328,49 +328,101 @@ func (c *CLI) SSH(ctx context.Context, app, command string) ([]byte, error) {
 	return c.run(ctx, runOpts{}, "ssh", "console", "--app", app, "--command", command)
 }
 
-// Proxy starts fly proxy on a free local port and waits until the port
-// accepts connections.
+// Proxy starts fly proxy on a free local port. See StartProxy.
 func (c *CLI) Proxy(ctx context.Context, app string, remotePort int) (string, func(), error) {
 	port, err := freePort()
 	if err != nil {
 		return "", nil, err
 	}
-	pctx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(pctx, c.Path, "proxy", fmt.Sprintf("%d:%d", port, remotePort), "--app", app)
+	p, err := c.StartProxy(ctx, app, port, remotePort)
+	if err != nil {
+		return "", nil, err
+	}
+	return p.URL, p.Stop, nil
+}
+
+const (
+	proxyStartTimeout = 60 * time.Second
+	// proxyStopDelay bounds the wait for a process that fly left behind with
+	// its output open.
+	proxyStopDelay = 5 * time.Second
+)
+
+// RunningProxy is a fly proxy that listens on a local port.
+type RunningProxy struct {
+	URL string
+	// Exited closes when fly ends, by itself or through Stop.
+	Exited <-chan struct{}
+	cancel context.CancelFunc
+}
+
+// Stop ends the proxy and waits until fly is gone.
+func (p *RunningProxy) Stop() {
+	p.cancel()
+	<-p.Exited
+}
+
+// StartProxy starts fly proxy and waits until fly says that it listens on
+// localPort. A connection to the port would not prove that: another program
+// can take the port first, and would then get the operator token. ctx ends
+// only the wait, and Stop ends the proxy.
+func (c *CLI) StartProxy(ctx context.Context, app string, localPort, remotePort int) (*RunningProxy, error) {
+	port := strconv.Itoa(localPort)
+	pctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	cmd := exec.CommandContext(pctx, c.Path, "proxy", fmt.Sprintf("%s:%d", port, remotePort), "--app", app, "--watch-stdin")
+	cmd.WaitDelay = proxyStopDelay
+	ownGroup(cmd)
+	// fly watches this pipe, so it also ends when nightwatch is killed.
+	if _, err := cmd.StdinPipe(); err != nil {
+		cancel()
+		return nil, &FlyError{Command: "proxy", Err: err}
+	}
 	stderr := &capWriter{max: maxFlyStderr}
-	cmd.Stdout, cmd.Stderr = io.Discard, stderr
+	listens := &findWriter{want: port, found: make(chan struct{})}
+	cmd.Stdout, cmd.Stderr = listens, stderr
 	if err := cmd.Start(); err != nil {
 		cancel()
-		return "", nil, &FlyError{Command: "proxy", Err: err}
+		return nil, &FlyError{Command: "proxy", Err: err}
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	stop := func() {
+	exited := make(chan struct{})
+	var exitErr error
+	go func() {
+		exitErr = cmd.Wait()
+		close(exited)
+	}()
+	p := &RunningProxy{URL: "http://" + net.JoinHostPort("127.0.0.1", port), Exited: exited, cancel: cancel}
+	select {
+	case <-listens.found:
+		return p, nil
+	case <-exited:
 		cancel()
-		<-done
+		return nil, &FlyError{Command: "proxy", Err: fmt.Errorf("exited early: %v", exitErr), Stderr: lastLines(stderr.String(), 3)}
+	case <-ctx.Done():
+		p.Stop()
+		return nil, ctx.Err()
+	case <-time.After(proxyStartTimeout):
+		p.Stop()
+		return nil, fmt.Errorf("fly proxy to %s did not open port %s within %s", app, port, proxyStartTimeout)
 	}
-	addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(port))
-	deadline := time.Now().Add(60 * time.Second)
-	for {
-		conn, err := net.DialTimeout("tcp", addr, time.Second)
-		if err == nil {
-			conn.Close()
-			return "http://" + addr, stop, nil
-		}
-		select {
-		case err := <-done:
-			cancel()
-			return "", nil, &FlyError{Command: "proxy", Err: fmt.Errorf("exited early: %v", err), Stderr: lastLines(stderr.String(), 3)}
-		case <-ctx.Done():
-			stop()
-			return "", nil, ctx.Err()
-		case <-time.After(250 * time.Millisecond):
-		}
-		if time.Now().After(deadline) {
-			stop()
-			return "", nil, fmt.Errorf("fly proxy to %s did not open %s within 60 seconds", app, addr)
+}
+
+// findWriter closes found when the output holds want.
+type findWriter struct {
+	want  string
+	found chan struct{}
+	buf   capWriter
+	done  bool
+}
+
+func (w *findWriter) Write(p []byte) (int, error) {
+	if !w.done {
+		w.buf.max = maxFlyStderr
+		w.buf.Write(p)
+		if w.done = strings.Contains(w.buf.String(), w.want); w.done {
+			close(w.found)
 		}
 	}
+	return len(p), nil
 }
 
 func freePort() (int, error) {

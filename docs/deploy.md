@@ -72,7 +72,7 @@ A second run offers your earlier answers as defaults. One checkout holds one dep
 
 The Detector's Sprites token expires after one year. Before then, run `nightwatch setup -rotate-sprites-token`, and revoke the old token in the Sprites dashboard.
 
-Setup saves the operator token in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`, a file that only you can read. This token opens every case and approves every action, so keep it private. If you lose the file, run `nightwatch setup`: it creates a new token, and the old one stops working. `deploy/generated` holds no secret, and Git ignores it. Keep it: setup needs it to recognize its own work.
+Setup saves the operator token in `${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/<prefix>.operator-token`, a file that only you can read. The `nightwatch` commands read it from there. This token opens every case and approves every action, so keep it private. If you lose the file, run `nightwatch setup`: it creates a new token, and the old one stops working. `deploy/generated` holds no secret, and Git ignores it. Keep it: setup needs it to recognize its own work.
 
 When a step fails, setup stops and says why. Fix the cause and run `nightwatch setup` again.
 
@@ -190,20 +190,13 @@ The second command reads from standard input. Paste `NIGHTWATCH_FLY_LOGS_TOKEN=`
 nightwatch setup
 ```
 
-**6. Check the feed.** Start the proxy in its own terminal and leave it running:
+**6. Check the feed.**
 
 ```sh
-fly proxy 18081:8081 -a nightwatch-detector
-```
-
-Then, in a second terminal:
-
-```sh
-export NIGHTWATCH_TOKEN="$(cat "${XDG_CONFIG_HOME:-$HOME/.config}/nightwatch/nightwatch.operator-token")"
 nightwatch coverage
 ```
 
-Send your app a harmless request on an accepted route. The feed works when its state is "Receiving requests" and it has a time under FIRST VERIFIED. That time means that the Detector stored a request and read it back. Any other state is explained under [coverage](operate.md#coverage).
+The command starts a proxy to your Detector and uses the operator token that setup saved. Send your app a harmless request on an accepted route. The feed works when its state is "Receiving requests" and it has a time under FIRST VERIFIED. That time means that the Detector stored a request and read it back. Any other state is explained under [coverage](operate.md#coverage).
 
 If you [import earlier logs](usual.md#import-earlier-logs), Nightwatch knows your app's usual traffic sooner.
 
@@ -236,11 +229,11 @@ nightwatch setup -demo -rotate-keys
 scripts/demo-attack.sh
 ```
 
-`-rotate-keys` adds the demo to an installation that you made without it. The demo needs secrets that match those of the Detector and the evidence service, so setup replaces them all. The operator token changes too, so set `NIGHTWATCH_TOKEN` again. For a first installation, or when the demo already runs, leave `-rotate-keys` out.
+`-rotate-keys` adds the demo to an installation that you made without it. The demo needs secrets that match those of the Detector and the evidence service, so setup replaces them all. The operator token changes too. The `nightwatch` commands read the new one. If you exported `NIGHTWATCH_TOKEN`, unset it. For a first installation, or when the demo already runs, leave `-rotate-keys` out.
 
 The script needs `jq`. It starts three Machines in Frankfurt, Singapore and San Jose that use a leaked key. Together they read all 84,291 records in one minute, at least two minutes ahead. The Detector then opens a case, and the investigator should report suspected misuse. If the script fails or you stop it, it destroys the Machines that it started.
 
-When you have seen the case, resolve it and run the same traffic as an approved job. The first command needs the [proxy and the operator token](operate.md#open-the-case-page):
+When you have seen the case, resolve it and run the same traffic as an approved job:
 
 ```sh
 nightwatch resolve NW-42 -reason "Demo attack run"

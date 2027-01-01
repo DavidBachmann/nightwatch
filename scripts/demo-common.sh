@@ -178,11 +178,6 @@ case_page_hint() {
 	cat <<EOF
 
 The detector pages within about a minute of the crawl. To open the case page, run
-  fly proxy 18081:8081 -a $detector_app
-and open http://localhost:18081/cases. The browser asks for a login: type any
-user name, and the operator token as the password. Setup keeps the token in
-  \${XDG_CONFIG_HOME:-\$HOME/.config}/nightwatch/$prefix.operator-token
-For the nightwatch CLI, set the token without printing it:
-  export NIGHTWATCH_TOKEN="\$(cat "\${XDG_CONFIG_HOME:-\$HOME/.config}/nightwatch/$prefix.operator-token")"
+  NIGHTWATCH_APP_PREFIX=$prefix nightwatch open
 EOF
 }

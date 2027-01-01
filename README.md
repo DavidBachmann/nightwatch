@@ -176,7 +176,7 @@ The agent looks at fresh logs for each question, and code checks the numbers in 
 
 ### Can I read a case away from my computer?
 
-The case page is private and opens only on the computer that runs your proxy. The alert tells you the findings anywhere. If you want the whole case too, turn on the optional archive:
+The case page is private and opens only on your computer, with `nightwatch open`. The alert tells you the findings anywhere. If you want the whole case too, turn on the optional archive:
 
 ```sh
 nightwatch archive add box -folder 123456789
