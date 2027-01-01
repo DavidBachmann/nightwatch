@@ -26,7 +26,7 @@ Setup asks a few questions. It then shows a plan with the monthly cost, and asks
 | Demo attack, optional | Fly app `nightwatch-demo-crawl`, short-lived Machines | The demo API |
 | Responder, optional | Sprite `nightwatch-responder` | The demo API's admin port |
 
-The Machines run in the Fly region `iad`. The Detector and the evidence service each keep their data on a volume of 1 GB. No Fly app has a public address. The evidence service has a private Flycast address, `nightwatch-evidence.flycast`. Fly starts its Machine only for a request to that address, so your app must send its records there. Each Sprite's [egress policy](connectors.md#egress-policy) denies every public domain, so a Sprite reaches a provider only through a connector.
+The Machines run in the Fly region `iad`. The Detector and the evidence service each keep their data on a volume of 1 GB. Fly adds 1 GB when a volume is 80% full, up to 5 GB. No Fly app has a public address. The evidence service has a private Flycast address, `nightwatch-evidence.flycast`. Fly starts its Machine only for a request to that address, so your app must send its records there. Each Sprite's [egress policy](connectors.md#egress-policy) denies every public domain, so a Sprite reaches a provider only through a connector.
 
 Every name starts with a prefix, `nightwatch` by default. The commands on this page use the default. With the prefix `acme`, write `acme-detector` and so on.
 
@@ -273,6 +273,8 @@ Setup shows the expected cost before it changes anything. These are the prices o
 | Two volumes of 1 GB | $0.30 | $0.30 |
 | Sprites, for 180 awake minutes at $0.06 an hour | $0.18 | $0.18 |
 | Total before model calls | $2.68 | $9.24 |
+
+A volume that grows costs $0.15 more a month for each GB. A stored request takes about 500 bytes, so 1 GB holds about two million.
 
 The evidence Machine costs $0.003 for each hour that it runs. An app that sends it records every few minutes keeps it on, for up to $2.19 more a month. The demo does that.
 

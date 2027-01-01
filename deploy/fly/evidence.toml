@@ -18,6 +18,10 @@ kill_timeout = 30
 [mounts]
   source = "evidence_data"
   destination = "/data"
+  # The databases only grow, and a full disk stops the writes.
+  auto_extend_size_threshold = 80
+  auto_extend_size_increment = "1GB"
+  auto_extend_size_limit = "5GB"
 
 [[services]]
   internal_port = 8080

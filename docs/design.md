@@ -284,7 +284,7 @@ The Detector is safe to stop at any time, because a retry cannot do harm. Each a
 ## Limits that you should know
 
 - **The Detector is a single point of failure.** It is one Machine with one database. It cannot report its own death. Let an outside monitor read `GET /healthz`, which shows the last posted event, the oldest waiting page and the failed pages. Paired log lines do not count as posted events there, so check the feed on the coverage page.
-- **Nightwatch makes no backup and deletes nothing.** Both databases only grow. Back up and rotate them yourself.
+- **Nightwatch makes no backup and keeps every request.** Both databases only grow. Fly extends each volume up to 5 GB, and takes a daily snapshot that it keeps for a few days. Above 5 GB, raise the limit in `deploy/fly`, or rotate the database yourself.
 - **The logs show what happened, not why.** Nightwatch cannot tell who used a key or whether they kept the data. It never calls a system clean.
 - **A valid fact can support a weak conclusion.** The checks reject wrong numbers and wrong combinations. They do not judge the reasoning.
 - **An investigation of a surge or a new caller needs setup.** The evidence service must know the credential, under `credentials` in its config. Otherwise it refuses the case, you still get the page, and no investigation runs. These cases also count from [response receipts](reference.md#response-receipts), which your app must send. A sign-in case needs the app's session records instead. A watch needs only your logs.
