@@ -41,7 +41,7 @@
 // The test page has a fixed text. It goes through the page outbox and the
 // notifier like a real page, but it opens no case and wakes no investigator.
 //
-// A watch is the exact-operation rule that investigate -save-watch writes.
+// A watch is one JSON file with the requests that open a case.
 // watch check says what the file does, with no detector and no token.
 // watch add binds it to the app and environment that the live feed names,
 // previews the binding with the operation and the operations it leaves

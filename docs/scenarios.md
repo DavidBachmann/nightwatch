@@ -6,6 +6,19 @@ A watch covers one operation of one app, in the HTTP request logs of a [paired f
 
 ## A complete file
 
+This file is complete. Its watch opens a case when anyone deletes a customer:
+
+```json
+{
+  "version": 1,
+  "name": "Customer deleted",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {"operation": "DELETE /v1/customers/:id", "route_only": true}
+}
+```
+
+`"route_only": true` says that every caller counts. To watch one caller, name it in `credential_ref` instead. Nightwatch refuses a file with neither. So if an edit loses the caller, the watch never widens to every caller.
+
 This watch opens a case when the key `key_partner` lists guests 100 times within ten minutes. The investigator then answers the question.
 
 ```json
@@ -13,26 +26,21 @@ This watch opens a case when the key `key_partner` lists guests 100 times within
   "version": 1,
   "name": "Partner reads many guests",
   "investigate": "Does the partner key usually read this many guest lists at this hour?",
-  "mapping_version": 1,
-  "scope": {"source": "my-api", "service": "my-api", "environment": "production"},
+  "scope": {"source": "my-api", "environment": "production"},
   "rule": {
-    "match": "exact_operation",
     "operation": "GET /v1/hotels/:hotelId/guests",
     "credential_ref": "key_partner",
-    "route_only": false,
-    "outcome": "success",
     "count": 100,
-    "within": "10m",
-    "mode": "observe_only"
+    "within": "10m"
   }
 }
 ```
 
-Copy it, or one of the [recipes](#recipes), and change `scope`, `operation` and the caller. You can also let `nightwatch investigate -save-watch watch.json` write a file from your [log export](investigate.md).
+Copy one of them, or a [recipe](#recipes), and change `scope`, `operation` and the caller. You can also let `nightwatch investigate -save-watch watch.json` write a file from your [log export](investigate.md).
 
 ## Every field
 
-Nightwatch refuses a file with any other field. "Required" means that the field has no default.
+Leave out a field to get its default. "Required" means that the field has no default. Nightwatch refuses a file with any other field, or with the same field twice. A name in the wrong case, such as `Count`, is another field. The error names the field and suggests a valid name when one is close.
 
 | Field | Meaning | Valid values | Default |
 | --- | --- | --- | --- |
@@ -40,18 +48,18 @@ Nightwatch refuses a file with any other field. "Required" means that the field 
 | `name` | A name for the case and the messages | One line, at most 60 characters | None |
 | `investigate` | The question for the AI investigator. **It goes to the model provider.** | One line, at most 500 characters | None: no investigation starts |
 | `notify` | The route of the test page, when `watch test` names no other | `resend`, `slack` or the name of [your own channel](connectors.md#your-own-channel) | The notifier's primary route |
-| `mapping_version` | A record of the log mapping's format. Leave it at 1. Nightwatch stores and shows the number, and it changes no match. | `1` or more | Required |
+| `mapping_version` | A record of the log mapping's format. Nightwatch stores and shows the number, and it changes no match. | `1` or more | `1` |
 | `scope.source` | The Fly app of the paired feed | The name of the Fly app. `-app` replaces it. | Required |
-| `scope.service` | The same name again. Nightwatch refuses two different names, because such a watch never matches. | The name of the Fly app | Required, here or as `-app` |
+| `scope.service` | The same name again. Nightwatch refuses two different names, because such a watch never matches. | The name of the Fly app | The same as `scope.source` |
 | `scope.environment` | The environment of the paired feed | The name that you gave to `pair-feed`, such as `production` | Required, here or as `-environment` |
-| `rule.match` | How the rule compares the operation | `exact_operation` | Required |
+| `rule.match` | How the rule compares the operation | `exact_operation` | `exact_operation` |
 | `rule.operation` | The method in capitals, one space and the route template | The template as your app logs it, with the same placeholder names, such as `GET /v1/items/:id` | Required |
-| `rule.route_only` | Whether every caller counts | `true` without `credential_ref`, `false` with it | `false` |
-| `rule.credential_ref` | The one caller that counts | The credential ID as your app logs it. Never the key itself. | None |
+| `rule.route_only` | Whether every caller counts | `true` without `credential_ref`, `false` with it | Required without `credential_ref`, otherwise `false` |
+| `rule.credential_ref` | The one caller that counts | The credential ID as your app logs it. Never the key itself. | None: the file needs `route_only` |
 | `rule.outcome` | Which answers count | `success` (2xx), `denied` (401 or 403), `client_error` (any other 4xx), `server_error` (5xx) or `any` of these | `success` |
 | `rule.count` | How many such requests open a case | 1 to 1000 | 1 |
 | `rule.within` | The time in which they complete | Whole minutes from `1m` to `60m` | None. A count of more than 1 needs it, and a count of 1 refuses it. |
-| `rule.mode` | How the watch starts | `observe_only`. You [enable paging](#check-add-test-and-enable) later. | Required |
+| `rule.mode` | How the watch starts | `observe_only`. You [enable paging](#check-add-test-and-enable) later. | `observe_only` |
 
 `-app` and `-environment` of `watch add` replace `scope`, so a file from `-save-watch` needs no edit there. Redirects and other 3xx answers never count, also not with `any`.
 
@@ -66,15 +74,10 @@ A thumbnail worker should never read guest data, so one request is enough.
   "version": 1,
   "name": "Thumbnail worker reads guests",
   "investigate": "Why did the thumbnail worker read guest data?",
-  "mapping_version": 1,
-  "scope": {"source": "my-api", "service": "my-api", "environment": "production"},
+  "scope": {"source": "my-api", "environment": "production"},
   "rule": {
-    "match": "exact_operation",
     "operation": "GET /v1/hotels/:hotelId/guests",
-    "credential_ref": "key_thumbnails",
-    "route_only": false,
-    "outcome": "success",
-    "mode": "observe_only"
+    "credential_ref": "key_thumbnails"
   }
 }
 ```
@@ -87,16 +90,13 @@ This file opens a case when the app denies the export five times within ten minu
 {
   "version": 1,
   "name": "Refused exports",
-  "mapping_version": 1,
-  "scope": {"source": "my-api", "service": "my-api", "environment": "production"},
+  "scope": {"source": "my-api", "environment": "production"},
   "rule": {
-    "match": "exact_operation",
     "operation": "GET /v1/items/:id/export.csv",
     "route_only": true,
     "outcome": "denied",
     "count": 5,
-    "within": "10m",
-    "mode": "observe_only"
+    "within": "10m"
   }
 }
 ```
@@ -111,16 +111,13 @@ Refused sign-ins overlap a built-in check. When the feed has a `sign_in` section
 {
   "version": 1,
   "name": "Payments failing",
-  "mapping_version": 1,
-  "scope": {"source": "my-api", "service": "my-api", "environment": "production"},
+  "scope": {"source": "my-api", "environment": "production"},
   "rule": {
-    "match": "exact_operation",
     "operation": "POST /v1/payments",
     "route_only": true,
     "outcome": "server_error",
     "count": 10,
-    "within": "5m",
-    "mode": "observe_only"
+    "within": "5m"
   }
 }
 ```
@@ -133,15 +130,11 @@ Use this for a key that nobody should use on this route. A refused attempt count
 {
   "version": 1,
   "name": "Old reports key is in use",
-  "mapping_version": 1,
-  "scope": {"source": "my-api", "service": "my-api", "environment": "production"},
+  "scope": {"source": "my-api", "environment": "production"},
   "rule": {
-    "match": "exact_operation",
     "operation": "GET /v1/customers/export",
     "credential_ref": "key_reports",
-    "route_only": false,
-    "outcome": "any",
-    "mode": "observe_only"
+    "outcome": "any"
   }
 }
 ```
@@ -150,7 +143,9 @@ Use this for a key that nobody should use on this route. A refused attempt count
 
 The detector counts by completion time, so neither late log lines nor a restart change which requests the case holds. The case holds every request of the span that reached the count and every later match. A request belongs to at most one case of a watch: after you resolve the case, the count starts again. It also starts again when you enable or pause the watch, or set it to observe only. An enabled watch pages when the requests since the enabling reach the count.
 
-One app can have several watches on the same operation and caller when their outcomes differ. `any` covers every outcome, so it stands alone. The detector refuses a second watch that would match the same requests, also when its count differs.
+One app can have several watches on the same operation and caller when their outcomes differ. `any` covers every outcome, so it stands alone. The detector refuses a second watch on the same operation and caller when their outcomes overlap. A different count does not change that.
+
+It does not compare a watch for every caller with a watch for one caller. Both can exist on the same operation, and one request of that caller can match both. With a count of 1, such a request opens two cases. It also sends two pages when both watches are enabled.
 
 ## Check, add, test and enable
 
@@ -231,7 +226,7 @@ One run of an investigation spends at most `cost_cap_usd` of the investigator's 
 
 | You want | What to do instead |
 | --- | --- |
-| A wildcard, such as every `DELETE` or `/v1/customers/*` | Write one file for each operation. A `*` in the file is plain text: `watch check` accepts it with a warning and exit code 0. |
+| A wildcard, such as every `DELETE` or `/v1/customers/*` | Write one file for each operation. A `*` in a path is plain text: `watch check` accepts `GET /v1/customers/*` with a warning and exit code 0. `DELETE *` has no path, so it is an error. |
 | A count for each caller on its own | Write one file for each `credential_ref`. With `route_only`, all callers count together. |
 | Only callers that are new to the operation | The [learned baseline](usual.md) opens a case when a new caller succeeds on a familiar operation. It needs three earlier windows that the feed fully observed. Nothing does this for refusals or errors. |
 | "Far more than usual" in place of a fixed number | The learned baseline opens a case for a surge of successful requests: 10 times the usual number, and at least 500 in a window of 10 minutes. A jump from 5 to 60 opens nothing. You can lower that floor, `surge_floor`, in the feed's [`baseline` section](usual.md#settings). Nothing does this for refusals or errors, except for failed sign-ins. |

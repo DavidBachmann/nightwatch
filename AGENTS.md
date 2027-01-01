@@ -11,14 +11,14 @@ A watch is one JSON file that says which requests open a case, and what the AI i
 
 1. **Read [the scenario guide](docs/scenarios.md).** It has every field, recipes to start from and what a watch cannot do.
 2. **Find the operation in the application's code.** Use the method and the route template exactly as the app logs them, such as `GET /v1/customers/:id`. Check which field holds the caller. For a watch on refused requests, check what the app logs for a 401 and for a 403: some apps refuse a request before they know its route or its caller, and a watch then misses it. If you cannot find out, say so. Do not guess.
-3. **Write the file** in the application's repository, or where the operator keeps such files. Use one file for each operation. Set `scope` to the Fly app's name and the environment. Keep `"mode": "observe_only"`. Write `investigate` as the operator would ask it. The question goes to the model provider, so put no secret and no customer data in it.
+3. **Write the file** in the application's repository, or where the operator keeps such files. Use one file for each operation. Set `scope.source` to the Fly app's name, and `scope.environment` to the environment. Name one caller in `credential_ref`, or set `"route_only": true` for every caller. Leave out the fields whose default you want. Write `investigate` as the operator would ask it. The question goes to the model provider, so put no secret and no customer data in it.
 4. **Check it** from the Nightwatch checkout. This needs no network:
 
    ```sh
    go run ./cmd/nightwatch watch check /path/to/watch.json
    ```
 
-   An invalid file gives exit code 1 and names the field. For a valid file, read the `When` line and any warning. A valid file can still watch the wrong thing.
+   An invalid file gives exit code 1. The error names the field and often the right spelling. For a valid file, read the `When` line and any warning. A valid file can still watch the wrong thing.
 5. **Show the operator the file and its `When` line.** Say why you chose the count, and the time if there is one, and what this watch will miss. If you had to assume a route, a caller ID or an app name, list it.
 
 Stop there. Adding the watch, sending a test page and enabling it each need the operator's word. [The setup guide](docs/agent-setup.md#7-verify-the-watch-and-delivery-separately) covers those steps.

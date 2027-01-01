@@ -211,7 +211,7 @@ func TestWatchAddBindsTheLiveApp(t *testing.T) {
 		}
 		wantLines(t, out,
 			"Watch preview", "Not added yet",
-			"File       watch.json, mapping version 3. It names local-app, with no environment, from the investigation",
+			"File       watch.json, mapping version 3. It names local-app, with no environment",
 			"Binding    fictionalco-api in production, as the live feed names it",
 			"every other app and environment, such as fictionalco-api in staging (12).",
 			"2 other operations of fictionalco-api in production: GET /api/v1/hotels/:hotelId/guests (812), GET /health (3).",
@@ -698,8 +698,8 @@ func TestWatchCheck(t *testing.T) {
 		wantLines(t, out, tt.want)
 	}
 	for _, tt := range []struct{ old, new, want string }{
-		{`"source": "my-api"`, `"source": "other"`, "write the name of the Fly app in both, or pass it as -app"},
-		{`"service": "my-api", `, "", `scope.service is ""`},
+		{`"source": "my-api"`, `"source": "other"`, "write the name of the Fly app in scope.source and leave scope.service out, or pass it as -app"},
+		{`"service": "my-api", `, `"service": "", `, `scope.service is ""`},
 		{`"denied"`, `"refused"`, "rule.outcome must be success, denied"},
 		{"Refused exports", strings.Repeat("x", 61), "the name is longer than 60 characters"},
 		{`"notify": "resend"`, `"notify": "On call"`, "notify must be empty"},
@@ -708,6 +708,33 @@ func TestWatchCheck(t *testing.T) {
 	} {
 		if _, err := runWatchCLI(t, "check", write(tt.old, tt.new), "-notifier-config", example); err == nil || !strings.Contains(err.Error(), tt.want) {
 			t.Errorf("%s: error %v, want %q", tt.new, err, tt.want)
+		}
+	}
+}
+
+// The CLI sends the detector the complete rule of a file that leaves out
+// the defaults, and -app replaces the service with the source.
+func TestWatchAddOfAShortFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "watch.json")
+	file := `{"version": 1, "name": "Customer deleted", "scope": {"source": "my-api", "environment": "production"},
+		"rule": {"operation": "DELETE /v1/customers/:id", "route_only": true}}`
+	if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	api := newWatchAPI(t)
+	for app, flags := range map[string][]string{"my-api": nil, "other-api": {"-app", "other-api"}} {
+		if _, err := runWatchCLI(t, append([]string{"add", path, "-yes"}, flags...)...); err != nil {
+			t.Fatal(err)
+		}
+		bodies := api.body("/v1/watches")
+		var got detector.AddWatchRequest
+		if err := json.Unmarshal([]byte(bodies[len(bodies)-1]), &got); err != nil {
+			t.Fatal(err)
+		}
+		want := detector.AddWatchRequest{Source: app, Service: app, Environment: "production", Operation: "DELETE /v1/customers/:id",
+			RouteOnly: true, Outcome: "success", MappingVersion: 1, Name: "Customer deleted"}
+		if got != want {
+			t.Errorf("%s: request = %+v, want %+v", app, got, want)
 		}
 	}
 }

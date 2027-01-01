@@ -61,16 +61,13 @@ It writes a **watch**, one JSON file. This one fires when five customer exports 
   "version": 1,
   "name": "Refused customer exports",
   "investigate": "Is somebody trying to export the customer list without permission?",
-  "mapping_version": 1,
-  "scope": {"source": "my-api", "service": "my-api", "environment": "production"},
+  "scope": {"source": "my-api", "environment": "production"},
   "rule": {
-    "match": "exact_operation",
     "operation": "GET /v1/customers/export",
     "route_only": true,
     "outcome": "denied",
     "count": 5,
-    "within": "10m",
-    "mode": "observe_only"
+    "within": "10m"
   }
 }
 ```
@@ -198,8 +195,7 @@ Take the file above and replace its `name`, `investigate` and `rule`:
 ```json
 "name": "Thumbnail worker reads guests",
 "investigate": "Why did the thumbnail worker read guest data?",
-"rule": {"match": "exact_operation", "mode": "observe_only",
-         "operation": "GET /v1/guests", "credential_ref": "key_thumbnails"}
+"rule": {"operation": "GET /v1/guests", "credential_ref": "key_thumbnails"}
 ```
 
 **Someone deletes customers in bulk**
@@ -207,8 +203,7 @@ Take the file above and replace its `name`, `investigate` and `rule`:
 ```json
 "name": "Bulk customer deletion",
 "investigate": "Did one caller make these deletions, and has it deleted customers before?",
-"rule": {"match": "exact_operation", "mode": "observe_only",
-         "operation": "DELETE /v1/customers/:id", "route_only": true, "count": 20, "within": "10m"}
+"rule": {"operation": "DELETE /v1/customers/:id", "route_only": true, "count": 20, "within": "10m"}
 ```
 
 **A retired key is used again**
@@ -216,8 +211,7 @@ Take the file above and replace its `name`, `investigate` and `rule`:
 ```json
 "name": "Old reports key is in use",
 "investigate": "What else did this key do in the last hour?",
-"rule": {"match": "exact_operation", "mode": "observe_only",
-         "operation": "GET /v1/customers/export", "credential_ref": "key_reports", "outcome": "any"}
+"rule": {"operation": "GET /v1/customers/export", "credential_ref": "key_reports", "outcome": "any"}
 ```
 
 [More recipes](docs/scenarios.md#recipes) and [what a watch can't do](docs/scenarios.md#what-a-watch-cannot-do)

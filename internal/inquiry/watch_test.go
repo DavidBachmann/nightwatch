@@ -228,6 +228,39 @@ func TestApprovedRuleLeadsHeadline(t *testing.T) {
 	}
 }
 
+// An absent field has its default, and a file that names every field keeps
+// its meaning.
+func TestWatchFileDefaults(t *testing.T) {
+	everyone := Rule{Source: "my-api", Service: "my-api", Environment: "production", Operation: "DELETE /v1/customers/:id", Outcome: observe.OutcomeSuccess}
+	with := func(edit func(*Rule)) Rule {
+		r := everyone
+		edit(&r)
+		return r
+	}
+	oneCaller := with(func(r *Rule) { r.Credential = "key_reports" })
+	const scope = `"source": "my-api", "environment": "production"`
+	for _, tt := range []struct {
+		name, top, scope, rule string
+		want                   Rule
+		mapping                int
+	}{
+		{"the short file", ``, scope, `"route_only": true`, everyone, 1},
+		{"one caller", ``, scope, `"credential_ref": "key_reports"`, oneCaller, 1},
+		{"every field", `"mapping_version": 3, `, scope + `, "service": "my-api"`,
+			`"match": "exact_operation", "credential_ref": "key_reports", "route_only": false, "outcome": "success", "count": 1, "mode": "observe_only"`, oneCaller, 3},
+		{"another service", ``, scope + `, "service": "my-worker"`, `"route_only": true`, with(func(r *Rule) { r.Service = "my-worker" }), 1},
+		{"an empty service", ``, scope + `, "service": ""`, `"route_only": true`, with(func(r *Rule) { r.Service = "" }), 1},
+		{"no environment", ``, `"source": "my-api"`, `"route_only": true`, with(func(r *Rule) { r.Environment = "" }), 1},
+		{"values that say nothing", `"name": null, `, scope, `"route_only": true, "credential_ref": "", "outcome": "", "count": null, "within": null`, everyone, 1},
+	} {
+		file := fmt.Sprintf(`{"version": 1, %s"scope": {%s}, "rule": {"operation": "DELETE /v1/customers/:id", %s}}`, tt.top, tt.scope, tt.rule)
+		w, mapping, err := parseWatch([]byte(file))
+		if want := (WatchPreview{Rule: tt.want, Mode: WatchObserveOnly}); err != nil || w != want || mapping != tt.mapping {
+			t.Errorf("%s: %+v, %d, %v; want %+v, %d", tt.name, w, mapping, err, want, tt.mapping)
+		}
+	}
+}
+
 // Each error names the field as the file writes it and says what to write.
 func TestWatchFileErrors(t *testing.T) {
 	const file = `{
@@ -251,7 +284,43 @@ func TestWatchFileErrors(t *testing.T) {
 		{`true`, `"true"`, "rule.route_only must be true or false without quotes"},
 		{`"observe_only"`, `1`, "rule.mode must be text in quotes"},
 		{`{"source": "my-api", "service": "my-api", "environment": "production"}`, `"my-api"`, "scope must be a JSON object in braces"},
-		{`within`, `window`, `there is no field "window" here; the fields are version, name`},
+		{`within`, `window`, `"rule.window" is unknown. The fields here are match, operation, credential_ref, route_only, outcome, count, within, mode`},
+		{`"version"`, `"history": 47, "version"`, `"history" is unknown. The fields here are version, name, investigate, notify, mapping_version, scope, rule`},
+		{`"operation"`, `"operaton"`, `"rule.operaton" is unknown. Did you mean rule.operation?`},
+		{`"operation"`, `"op\u001b[2Jeration"`, `"rule.op\x1b[2Jeration" is unknown`},
+		{`"environment"`, `"enviroment"`, `"scope.enviroment" is unknown. Did you mean scope.environment?`},
+		{`"rule"`, `"ruel"`, `"ruel" is unknown. Did you mean rule?`},
+		{`"version"`, `"count": 5, "version"`, `"count" is unknown. Write count inside the braces of rule`},
+		{`"version"`, `"rule.count": 5, "version"`, `"rule.count" is unknown. Write count inside the braces of rule`},
+		{`"count"`, `"Count"`, `"rule.Count" is unknown. Did you mean rule.count?`},
+		{`"scope"`, `"SCOPE"`, `"SCOPE" is unknown. Did you mean scope?`},
+		{`"version"`, `"rule.counts": 5, "version"`, `"rule.counts" is unknown. Write count inside the braces of rule`},
+		{`"operation"`, `"version": 1, "operation"`, `"rule.version" is unknown. Write version at the top level`},
+		{`"operation"`, `"rule": 1, "operation"`, `"rule.rule" is unknown. The fields here are match`},
+		{`"operation"`, `"` + strings.Repeat("x", 500) + `": 1, "operation"`, `"rule.` + strings.Repeat("x", 55) + `..." is unknown`},
+		{`"count": 5`, `"count": 5, "count": 6`, "rule.count appears twice"},
+		{`"count": 5`, `"count": 5, "c\u006funt": 5`, "rule.count appears twice"},
+		{`"version": 1`, `"version": 1, "version": 1`, "version appears twice"},
+		{`"version": 1`, `"version": 1, "scope": {}`, "scope appears twice"},
+		{`"count": 5`, `"outcome": "sucess", "count": 5`, `rule.outcome has an unknown value. Did you mean "success"?`},
+		{`"count": 5`, `"outcome": "Denied", "count": 5`, `Did you mean "denied"?`},
+		{`"count": 5`, `"outcome": "ada@example.com", "count": 5`, "rule.outcome must be success, denied, client_error, server_error or any"},
+		{`"count": 5`, `"outcome": "denied", "count": 0`, "rule.count must be 1 to 1000"},
+		{`"exact_operation"`, `"exact-operation"`, `rule.match has an unknown value. Did you mean "exact_operation"?`},
+		{`"exact_operation"`, `"ada@example.com"`, `rule.match must be "exact_operation"; you can leave it out`},
+		{`"exact_operation"`, `""`, `rule.match must be "exact_operation"`},
+		{`"exact_operation"`, `null`, `rule.match must be "exact_operation"`},
+		{`"observe_only"`, `"observeonly"`, `rule.mode has an unknown value. Did you mean "observe_only"?`},
+		{`"observe_only"`, `"enabled"`, `rule.mode must be "observe_only"; you can leave it out, and you enable paging later`},
+		{`"observe_only"`, `""`, `rule.mode must be "observe_only"`},
+		{`"observe_only"`, `null`, `rule.mode must be "observe_only"`},
+		{`"mapping_version": 1`, `"mapping_version": 0`, "mapping_version must be 1 or more"},
+		{`"mapping_version": 1`, `"mapping_version": null`, "mapping_version must be 1 or more"},
+		{`"service": "my-api"`, `"service": "my api"`, "scope.service must be the name of the Fly app"},
+		{`"route_only": true, `, ``, "set rule.route_only to true for every caller, or name one caller in rule.credential_ref"},
+		{`"route_only": true`, `"route_only": false`, "set rule.route_only to true for every caller, or name one caller in rule.credential_ref"},
+		{`"route_only": true`, `"credential_ref": ""`, "set rule.route_only to true for every caller, or name one caller in rule.credential_ref"},
+		{`"route_only": true`, `"route_only": true, "credential_ref": "key_reports"`, "rule.route_only is true, but rule.credential_ref names one caller"},
 		{`  "version": 1,
 `, "", "version is missing; set it to 1"},
 		{`"version": 1,`, `"version": 1`, "line 3 is not valid JSON"},
@@ -262,13 +331,13 @@ func TestWatchFileErrors(t *testing.T) {
 			t.Fatalf("the file has no %s", tt.old)
 		}
 		_, _, err := parseWatch([]byte(strings.Replace(file, tt.old, tt.new, 1)))
-		if err == nil || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), "Go ") {
+		if err == nil || !strings.Contains(err.Error(), tt.want) || strings.Contains(err.Error(), "Go ") || strings.Contains(err.Error(), "ada@") {
 			t.Errorf("%s: error %v, want %q", tt.new, err, tt.want)
 		}
 	}
 	for _, v := range []any{savedWatch{}, savedScope{}, savedWatchRule{}} {
 		for f := range reflect.TypeOf(v).Fields() {
-			if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); !strings.Contains(watchFields, name) {
+			if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); !slices.ContainsFunc(watchFields, func(path string) bool { return path == name || strings.HasSuffix(path, "."+name) }) {
 				t.Errorf("watchFields lacks %s", name)
 			}
 		}

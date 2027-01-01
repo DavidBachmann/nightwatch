@@ -27,7 +27,7 @@ import (
 const watchUsage = `usage: nightwatch watch <command> [flags]
 
 commands:
-  add FILE        bind the rule that investigate -save-watch wrote to the live app, preview it
+  add FILE        bind a watch file to the live app, preview it
                   and add it in observe-only mode: add FILE -app NAME -environment NAME.
                   The file may also hold name, investigate (a question) and notify (a route)
   check FILE      say what a watch file does, with no detector and no token; with
@@ -170,7 +170,7 @@ func newWatchFile(fs *flag.FlagSet) *watchFile {
 // the detector does.
 func (f *watchFile) read(args []string) error {
 	var err error
-	if f.path, err = parseOneArg(f.fs, args, "a watch file, such as the one that investigate -save-watch wrote,"); err != nil {
+	if f.path, err = parseOneArg(f.fs, args, "a watch file"); err != nil {
 		return err
 	}
 	w, mappingVersion, err := inquiry.LoadWatch(f.path)
@@ -199,7 +199,7 @@ func (f *watchFile) read(args []string) error {
 	}
 	if req.Source != req.Service {
 		return fmt.Errorf("%s: scope.source is %q and scope.service is %q, so the watch would never match; "+
-			"write the name of the Fly app in both, or pass it as -app", f.fs.Name(), req.Source, req.Service)
+			"write the name of the Fly app in scope.source and leave scope.service out, or pass it as -app", f.fs.Name(), req.Source, req.Service)
 	}
 	if req.Environment == "" {
 		return fmt.Errorf("%s: the watch file names no environment; pass the one the live feed names, such as -environment production", f.fs.Name())
@@ -301,7 +301,7 @@ func printWatchPreview(w io.Writer, path string, mappingVersion int, file inquir
 	fmt.Fprintf(w, "%-55s%s\n", "Watch preview", "Not added yet")
 	fileText := fmt.Sprintf("%s, mapping version %d", filepath.Base(path), mappingVersion)
 	if file.Source != req.Source || file.Service != req.Service || file.Environment != req.Environment {
-		fileText += ". It names " + scopeText(file.Service, file.Environment) + ", from the investigation"
+		fileText += ". It names " + scopeText(file.Service, file.Environment)
 	}
 	labelLine(w, "File", fileText)
 	labelLine(w, "Binding", bound+", as the live feed names it")

@@ -35,7 +35,7 @@ func TestJSONExamplesOfTheGuides(t *testing.T) {
 	// Each guide shows these kinds of examples, in this order.
 	for guide, want := range map[string][]string{
 		"README.md":          {"watch", "channel", "watch", "watch", "watch"},
-		"docs/scenarios.md":  {"watch", "watch", "watch", "watch", "watch"},
+		"docs/scenarios.md":  {"watch", "watch", "watch", "watch", "watch", "watch"},
 		"docs/connectors.md": {"egress", "channel"},
 		"docs/archive.md":    {"archive"},
 	} {
@@ -48,14 +48,14 @@ func TestJSONExamplesOfTheGuides(t *testing.T) {
 			block, _, _ = strings.Cut(block, "```")
 			// The README tells the reader to replace these fields in its first file.
 			if strings.HasPrefix(block, `"name"`) {
-				block = `{"version": 1, "mapping_version": 1, "scope": {"source": "my-api", "service": "my-api", "environment": "production"}, ` + block + "}"
+				block = `{"version": 1, "scope": {"source": "my-api", "environment": "production"}, ` + block + "}"
 			}
 			if strings.HasPrefix(block, `"channels"`) {
 				block = primary + ",\n" + block
 			}
 			kind := "unknown"
 			switch {
-			case strings.Contains(block, `"exact_operation"`):
+			case strings.Contains(block, `"rule":`):
 				kind = "watch"
 				_, err = runWatchCLI(t, "check", write("watch.json", block))
 			case strings.HasPrefix(block, `"primary"`):
