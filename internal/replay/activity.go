@@ -23,7 +23,7 @@ const (
 	sourceSprites      = "Sprites"
 	sourceInvestigator = "Investigator"
 	sourceEvidence     = "Evidence"
-	sourceNotifier     = "Notifier"
+	sourceChannel      = "Channel"
 	sourceNightwatch   = "Nightwatch"
 )
 
@@ -137,7 +137,7 @@ func activityOf(moments []moment, names Names, caseID, title string, start, end 
 	a.tellGrowth()
 	for _, d := range emails {
 		text, tone := deliveryText(d)
-		a.add(*d.At, *d.At, sourceNotifier, "", tone, text)
+		a.add(*d.At, *d.At, sourceChannel, "", tone, text)
 	}
 	text, ok := closingTexts[ending]
 	c := a.contain
@@ -336,9 +336,9 @@ func (a *activity) pageEntry(page string, lc *LiveCase, inv *Investigation, at t
 	}
 	switch page {
 	case "accepted":
-		a.add(at, at, sourceNotifier, "", detector.ActivityRoutine, "The notifier's provider accepted the alert.")
+		a.add(at, at, sourceChannel, "", detector.ActivityRoutine, "Alert sent. The provider accepted it.")
 	case "failed":
-		a.add(at, at, sourceNotifier, "", detector.ActivityProblem, "The alert failed. No person got it.")
+		a.add(at, at, sourceChannel, "", detector.ActivityProblem, "The alert failed. No person got it.")
 	}
 }
 

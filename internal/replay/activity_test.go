@@ -86,7 +86,7 @@ func TestActivityTellsTheRun(t *testing.T) {
 		"07:00:20 Evidence  follow Session to review: Session 16, on Account 3. It got 847 distinct records from " +
 			"GET /v1/customers/export, an operation its account had never used. The detector checked.",
 		"07:00:20 Detector  follow Assessment: possible account takeover. The detector independently verified the findings.",
-		"07:00:20 Notifier  routine The notifier's provider accepted the alert.",
+		"07:00:20 Channel  routine Alert sent. The provider accepted it.",
 		"07:00:20 Detector  follow The detector marked NW-42 for human review.",
 		"07:00:58 Detector  routine The detector recorded that an operator resolved NW-42.",
 		"07:01:10 Nightwatch   An operator resolved the case. The replay ends here.",
@@ -96,7 +96,7 @@ func TestActivityTellsTheRun(t *testing.T) {
 		t.Errorf("entries:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 	links := regexp.MustCompile(`^/cases/NW-42(#[A-Za-z0-9-]+)?$`)
-	sources := []string{"Booking API", "Detector", "Sprites", "Investigator", "Evidence", "Notifier", "Nightwatch"}
+	sources := []string{"Booking API", "Detector", "Sprites", "Investigator", "Evidence", "Channel", "Nightwatch"}
 	for _, e := range entries {
 		if !slices.Contains(sources, e.Source) || e.At.Before(start) || e.At.After(end) {
 			t.Errorf("entry %+v has another source or a time outside the run", e)
@@ -133,7 +133,7 @@ func TestActivityOfAFallback(t *testing.T) {
 	for _, want := range []string{
 		"Detector: The detector's fixed rule ran 2 checks: matched requests to scheduled jobs. []",
 		"Detector: The investigation could not finish. [problem]",
-		"Notifier: The alert failed. No person got it. [problem]",
+		"Channel: The alert failed. No person got it. [problem]",
 	} {
 		if !slices.Contains(texts, want) {
 			t.Errorf("entries %q lack %q", texts, want)
@@ -298,7 +298,7 @@ func TestActivityTellsTheContainment(t *testing.T) {
 		"11:25:06 Booking API routine The application accepted the instruction to end Session 16. Acceptance does not prove the effect.",
 		"11:25:14 Detector success The detector saw 1 request with Session 16 refused after the application ended it, and none succeeded. " +
 			"Requests of other sessions and keys still succeed.",
-		"11:26:00 Nightwatch  Session 16 made one request after it ended. The application refused it. The password still works. " +
+		"11:26:00 Nightwatch  Session 16 made 1 request after it ended. The application refused it. The password still works. " +
 			"Reset it, then tell the account owner. The case stays open for review.",
 	} {
 		if !slices.Contains(got, want) {
@@ -420,15 +420,15 @@ func TestActivityFollowsTheEffectCount(t *testing.T) {
 			closingTexts[endContainUnverified]},
 		{"one refusal", []ContainmentEffect{verified(1)},
 			[]string{"success The detector saw 1 request with Session 16 refused after the application ended it, and none succeeded."},
-			"Session 16 made one request after it ended. The application refused it." + rest},
+			"Session 16 made 1 request after it ended. The application refused it." + rest},
 		{"many at once", []ContainmentEffect{verified(4)},
 			[]string{"success The detector saw 4 requests with Session 16 refused after the application ended it, and none succeeded."},
-			"Session 16 made four requests after it ended. The application refused all four." + rest},
+			"Session 16 made 4 requests after it ended. The application refused all 4." + rest},
 		{"one after another", []ContainmentEffect{verified(1), verified(1), verified(2), verified(4)}, []string{
 			"success The detector saw 1 request with Session 16 refused after the application ended it, and none succeeded.",
 			"success Session 16 made another request. The application refused it. 2 requests refused since the session ended.",
 			"success Session 16 made 2 more requests. The application refused them. 4 requests refused since the session ended.",
-		}, "Session 16 made four requests after it ended. The application refused all four." + rest},
+		}, "Session 16 made 4 requests after it ended. The application refused all 4." + rest},
 		{"a session that keeps trying", []ContainmentEffect{verified(1), verified(2), verified(3), verified(4), verified(5), verified(6),
 			verified(7), verified(9), verified(12)}, []string{
 			"success The detector saw 1 request with Session 16 refused after the application ended it, and none succeeded.",
@@ -441,7 +441,7 @@ func TestActivityFollowsTheEffectCount(t *testing.T) {
 		{"unverified, then verified", []ContainmentEffect{{State: "unverified"}, {State: "verified", Refused: 2, At: &later}}, []string{
 			"follow The detector saw no request with Session 16 after the application ended it, so it cannot verify the effect yet.",
 			"success The detector saw 2 requests with Session 16 refused after the application ended it, and none succeeded.",
-		}, "Session 16 made two requests after it ended. The application refused both." + rest},
+		}, "Session 16 made 2 requests after it ended. The application refused both." + rest},
 		{"verified, then failed", []ContainmentEffect{verified(1), failed(1), failed(3)}, []string{
 			"success The detector saw 1 request with Session 16 refused after the application ended it, and none succeeded.",
 			"problem The detector saw 1 request with Session 16 still succeed after the instruction to end the session.",
@@ -528,7 +528,7 @@ func TestActivityTellsTheEmails(t *testing.T) {
 	}
 	var got []string
 	for _, e := range slices.Backward(entries) {
-		if e.Source == sourceNotifier {
+		if e.Source == sourceChannel {
 			got = append(got, fmt.Sprintf("%s %s %s", e.At.Format("15:04:05"), e.Tone, e.Text))
 		}
 	}
@@ -585,7 +585,7 @@ func TestEndingWords(t *testing.T) {
 		}
 	}
 	const rest = "The password still works. Reset it, then tell the account owner. The case stays open for review."
-	for n, want := range map[int64]string{0: rest, 3: "Session 2 made three requests after it ended. The application refused all three. " + rest,
+	for n, want := range map[int64]string{0: rest, 3: "Session 2 made 3 requests after it ended. The application refused all 3. " + rest,
 		12: "Session 2 made 12 requests after it ended. The application refused all 12. " + rest} {
 		if got := stillTrue("Session 2", n); got != want {
 			t.Errorf("stillTrue(%d) = %q, want %q", n, got, want)

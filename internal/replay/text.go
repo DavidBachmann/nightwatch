@@ -736,29 +736,18 @@ func stillTrue(session string, refused int64) string {
 	case refused == 2:
 		them = "both"
 	default:
-		them = "all " + countWord(refused)
+		them = "all " + thousands(refused)
 	}
 	noun := "requests"
 	if refused == 1 {
 		noun = "request"
 	}
-	return session + " made " + countWord(refused) + " " + noun + " after it ended. The application refused " + them + ". " + rest
+	return session + " made " + thousands(refused) + " " + noun + " after it ended. The application refused " + them + ". " + rest
 }
 
 // sessionOpenText is the last step of the live view after an approved
 // session action: the short form of stillTrue.
 const sessionOpenText = "The password still works. The case stays open for review."
-
-var smallCounts = []string{"zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"}
-
-// countWord writes a count from 0 to 9 as a word, and a larger one in
-// digits.
-func countWord(n int64) string {
-	if n >= 0 && n < int64(len(smallCounts)) {
-		return smallCounts[n]
-	}
-	return thousands(n)
-}
 
 // elapsed writes a span in whole seconds, such as "22 s" or "3 min 5 s".
 func elapsed(d time.Duration) string {

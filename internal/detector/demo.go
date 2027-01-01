@@ -274,7 +274,7 @@ func (d *demoShell) check() error {
 			return fmt.Errorf("demo: asset %q at %q", name, p)
 		}
 	}
-	sources := []string{d.App, "Detector", "Sprites", "Investigator", "Evidence", "Notifier", "Nightwatch"}
+	sources := []string{d.App, "Detector", "Sprites", "Investigator", "Evidence", "Channel", "Nightwatch"}
 	for i, a := range d.Activity {
 		switch {
 		case a.At.IsZero() || strings.TrimSpace(a.Text) == "":
@@ -286,7 +286,7 @@ func (d *demoShell) check() error {
 		case a.Tone != "" && a.Tone != ActivityRoutine && a.Tone != ActivityFollow && a.Tone != ActivityProblem && a.Tone != ActivitySuccess &&
 			a.Tone != ActivityOutbound:
 			return fmt.Errorf("demo: activity entry %d has the tone %q", i+1, a.Tone)
-		case a.Tone == ActivityOutbound && a.Source != "Notifier":
+		case a.Tone == ActivityOutbound && a.Source != "Channel":
 			return fmt.Errorf("demo: activity entry %d is outbound, but its source is %q", i+1, a.Source)
 		}
 		for _, l := range a.Links {

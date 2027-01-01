@@ -24,14 +24,14 @@ func testDemo(state string) *demoShell {
 		Hint:   navHint{Page: "cases", Label: "1 new"},
 		Activity: []DemoEntry{
 			{At: at.Add(64 * time.Second), Source: "Detector", Tone: ActivitySuccess, Text: "The detector saw the key refused."},
-			{At: at.Add(63 * time.Second), Source: "Notifier", Tone: ActivityProblem, Text: "The provider refused the page.",
+			{At: at.Add(63 * time.Second), Source: "Channel", Tone: ActivityProblem, Text: "The provider refused the page.",
 				Links: []DemoLink{{Label: "Read more", URL: "https://example.com/more"}}},
 			{At: at.Add(62 * time.Second), Source: "Investigator", Kind: ActivityChosen, Text: "Chose to compare sizes."},
 			{At: at.Add(61 * time.Second), Source: "Investigator", Kind: ActivityRequired, Text: "Checked the usual volume."},
 			{At: at.Add(time.Minute), Source: "Detector", Tone: ActivityFollow, Text: "Opened NW-42.",
 				Links: []DemoLink{{Label: "Open NW-42", URL: "/cases/NW-42#evidence"}}},
 			{At: at, Source: "Example Store", Tone: ActivityRoutine, Text: "A sync finished."},
-			{At: at.Add(-time.Second), Source: "Notifier", Tone: ActivityOutbound, Text: "Critical alert emailed to the on-call address."},
+			{At: at.Add(-time.Second), Source: "Channel", Tone: ActivityOutbound, Text: "Critical alert emailed to the on-call address."},
 		}}
 }
 

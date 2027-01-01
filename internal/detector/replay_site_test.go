@@ -219,7 +219,7 @@ func TestReplaySiteOfAVendorRun(t *testing.T) {
 		t.Error("Activity labels a call whose record credits no one")
 	}
 	for _, want := range []string{`The detector opened <span class="case-id">NW-42</span>`, "successful requests from",
-		"The notifier&#39;s provider accepted the alert.", "Scheduled backfill: only partly explains the surge."} {
+		"Alert sent. The provider accepted it.", "Scheduled backfill: only partly explains the surge."} {
 		if !strings.Contains(act, want) {
 			t.Errorf("Activity lacks %q", want)
 		}
