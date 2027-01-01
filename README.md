@@ -4,7 +4,7 @@
 
 A small monitor in your own Fly organization watches your app's logs, for under $3 a month plus OpenRouter credits for the investigations. When something looks suspicious, it pages you and wakes the **Investigator**, an AI agent asleep on a [Fly Sprite](https://sprites.dev). The agent picks its own leads, queries the evidence and tells you what it found.
 
-[![Watch the video: an API key suddenly makes 512 reads a minute, and its usual 12 never stopped.](docs/images/video.jpg)](https://www.youtube.com/watch?v=GwlI9BJL5_c)
+[![Watch the video: a rate alert stops here, and Nightwatch wakes an AI investigator.](docs/images/video.png)](https://www.youtube.com/watch?v=GwlI9BJL5_c)
 
 - **Your raw logs never leave your Fly organization.** The agent sees how many requests there were, when, and to which routes. When it answers your questions, it sees aliases in place of your callers' names. Its [Sprite](#why-does-the-agent-live-on-a-sprite) holds no API keys and can't reach the public internet.
 - **Very cheap models are good enough.** We built our own harness around the agent. It gives the agent a few safe queries, and rejects an answer to your question if the evidence doesn't hold its numbers. In it, DeepSeek V4.1 Flash got [18 of 18 test investigations right](docs/experiments.md#a-very-cheap-model), for about a tenth of a cent each. The same model did both live investigations on this page.
