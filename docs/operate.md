@@ -49,7 +49,7 @@ With `NIGHTWATCH_URL` alone, the commands use the saved token, but only for an a
 
 ## The overview
 
-The overview, at `http://localhost:18081/` while `nightwatch open` runs, answers two questions: can Nightwatch see right now, and does anything need a person?
+The overview, at `http://localhost:18081/` while `nightwatch open` runs, answers 2 questions: can Nightwatch see right now, and does anything need a person?
 
 | Color | Meaning |
 | --- | --- |
@@ -62,7 +62,7 @@ The cards show the feed, the comparison with earlier days, the last page and the
 
 ## Cases
 
-A case page shows what happened, the page that went out, the investigator's findings and the evidence behind each one. While the case is open, the page updates every two seconds. When the Detector stops answering, it says "Not current" with the time of the last update.
+A case page shows what happened, the page that went out, the investigator's findings and the evidence behind each one. While the case is open, the page updates every 2 seconds. When the Detector stops answering, it says "Not current" with the time of the last update.
 
 You can act on the page or in a terminal:
 
@@ -102,7 +102,7 @@ Coverage also lists each gap with the lines it lost, and the last page. It shows
 | Evidence | Meaning |
 | --- | --- |
 | `sufficient` | Every input is there. |
-| `learning` | The check does not have three usable earlier windows yet. |
+| `learning` | The check does not have 3 usable earlier windows yet. |
 | `degraded` | A connected source lost something, such as the caller's identity. Look at it. |
 | `unavailable` | You did not connect a source that the check needs. This is not a failure. |
 | `unknown` | The Detector cannot tell. The row says why. |
@@ -111,7 +111,7 @@ Select a row to see the missing part and what would improve it.
 
 ### Sign-in protection
 
-Sign-in protection has four stages. Each one needs the stages before it:
+Sign-in protection has 4 stages. Each one needs the stages before it:
 
 | Stage | What you connect | What you get |
 | --- | --- | --- |
@@ -211,13 +211,13 @@ The `watch_health` section of `deploy/detector.json` changes the counts. These a
 nightwatch test-page
 ```
 
-The command prints where the primary route sends. It then sends one fixed text and waits up to three minutes for the delivery receipt. It opens no case and starts no investigation. While one test page is pending, a second request returns that page.
+The command prints where the primary route sends. It then sends one fixed text and waits up to 3 minutes for the delivery receipt. It opens no case and starts no investigation. While one test page is pending, a second request returns that page.
 
 The receipt proves that the provider accepted the message. It does not prove that anyone read it. This test also approves nothing for a watch: use `nightwatch watch test` for that.
 
 ## Follow one credential live
 
-`http://localhost:18081/live` shows one key on one operation, and updates every two seconds. Name the key in the `live` section of `deploy/detector.json`, and run `nightwatch setup`:
+`http://localhost:18081/live` shows one key on one operation, and updates every 2 seconds. Name the key in the `live` section of `deploy/detector.json`, and run `nightwatch setup`:
 
 ```json
 "live": {"feed": "my-api", "operation": "GET /v1/records", "credential_ref": "key_reports", "display_name": "Reports key"}
@@ -230,10 +230,10 @@ The receipt proves that the provider accepted the message. It does not prove tha
 | `credential_ref` | The key, as your logs name it |
 | `display_name` | Optional. The name on the page |
 
-The large number counts the key's requests in the current window. The bars show its successful requests in the same window of the seven earlier days, and in the current one. The dashed line is the [usual count](usual.md), and the dotted line is the limit that opens a case. A hollow bar does not set the usual count. A dashed outline is a window without data.
+The large number counts the key's requests in the current window. The bars show its successful requests in the same window of the 7 earlier days, and in the current one. The dashed line is the [usual count](usual.md), and the dotted line is the limit that opens a case. A hollow bar does not set the usual count. A dashed outline is a window without data.
 
 When requests get no 2xx answer, the page says how many and with which status. After you revoke a key, this is where you see that your app refuses it.
 
-When such a case opens, the page shows it without a reload: the page that goes out, the investigator's queries, the check for job receipts and the resolution. It shows cases of failed sign-ins on the same feed too. A resolved case stays for five minutes.
+When such a case opens, the page shows it without a reload: the page that goes out, the investigator's queries, the check for job receipts and the resolution. It shows cases of failed sign-ins on the same feed too. A resolved case stays for 5 minutes.
 
 The page shows counts, the operation, the key's name and evidence IDs. For failed sign-ins, it also shows session and account references. It never shows a log line, a token, an IP address or a request ID.

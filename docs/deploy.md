@@ -154,7 +154,7 @@ The word "completed" or "finished" in an event or message field marks the line. 
 
 The command works in this order:
 
-1. **It reads the logs.** It fetches up to seven days with your `fly` login. They go into a temporary file that only you can read. The command deletes the file before it deploys anything, and also when it stops. A busy app gets fewer days, and the command says so.
+1. **It reads the logs.** It fetches up to 7 days with your `fly` login. They go into a temporary file that only you can read. The command deletes the file before it deploys anything, and also when it stops. A busy app gets fewer days, and the command says so.
 2. **It asks about the log fields.** The answers go into a [mapping](investigate.md#what-it-reads), which it saves as `deploy/my-api.mapping.json`. The next run reuses it.
 3. **It shows what it connects**: the routes that it accepts, the ones that it leaves out, and the fields that it trusts.
 4. **It asks for the log token**, if the Detector has none. The token is read-only and ends after one year. **It can read the logs of every app in the organization.** The Detector subscribes only to the apps that you connect.
@@ -177,7 +177,7 @@ nightwatch connect my-api
 - **Is this field the caller?** Say yes only when your app sets the field after it checked the credentials. Otherwise a client can write any name there.
 - **Is this a fixed route?** The command asks about each route that may hold a customer's name, such as `/v1/customers/acme/rooms`. It also asks about `/v1/orders/export` beside `/v1/orders/:id`. Say yes only when no customer chose a part of it. After a no, Nightwatch does not watch the route.
 
-`-yes` approves none of these three. It approves the log token and setup's whole plan.
+`-yes` approves none of these 3. It approves the log token and setup's whole plan.
 
 | Flag | Effect |
 | --- | --- |
@@ -188,7 +188,7 @@ nightwatch connect my-api
 
 ### When Fly does not give the logs
 
-Fly documents its API for stored logs, but calls it not officially supported. When it does not answer, or stores no logs, the command says so. It can still connect an app with a mapping that lists its routes in `allowed_routes`. Nightwatch then learns from the first day on. Run the command again within seven days, and it offers to load the earlier days.
+Fly documents its API for stored logs, but calls it not officially supported. When it does not answer, or stores no logs, the command says so. It can still connect an app with a mapping that lists its routes in `allowed_routes`. Nightwatch then learns from the first day on. Run the command again within 7 days, and it offers to load the earlier days.
 
 Without a mapping, save some logs yourself and pass the file:
 
@@ -266,7 +266,7 @@ Your app may log a real value in its route field, such as `/v1/acme/guests` in p
 
 ## Run the demo
 
-The demo is a private API with synthetic data, two clients with ordinary traffic, and an attack:
+The demo is a private API with synthetic data, 2 clients with ordinary traffic, and an attack:
 
 ```sh
 nightwatch setup -demo -rotate-keys
@@ -275,7 +275,7 @@ scripts/demo-attack.sh
 
 `-rotate-keys` adds the demo to an installation that you made without it. The demo needs secrets that match those of the Detector and the evidence service, so setup replaces them all. The operator token changes too. The `nightwatch` commands read the new one. If you exported `NIGHTWATCH_TOKEN`, unset it. For a first installation, or when the demo already runs, leave `-rotate-keys` out.
 
-The script needs `jq`. It starts three Machines in Frankfurt, Singapore and San Jose that use a leaked key. Together they read all 84,291 records in one minute, at least two minutes ahead. The Detector then opens a case, and the investigator should report suspected misuse. If the script fails or you stop it, it destroys the Machines that it started.
+The script needs `jq`. It starts 3 Machines in Frankfurt, Singapore and San Jose that use a leaked key. Together they read all 84,291 records in one minute, at least 2 minutes ahead. The Detector then opens a case, and the investigator should report suspected misuse. If the script fails or you stop it, it destroys the Machines that it started.
 
 When you have seen the case, resolve it and run the same traffic as an approved job:
 
@@ -318,7 +318,7 @@ Setup shows the expected cost before it changes anything. These are the prices o
 | Sprites, for 180 awake minutes at $0.06 an hour | $0.18 | $0.18 |
 | Total before model calls | $2.68 | $9.24 |
 
-A volume that grows costs $0.15 more a month for each GB. A stored request takes about 500 bytes, so 1 GB holds about two million.
+A volume that grows costs $0.15 more a month for each GB. A stored request takes about 500 bytes, so 1 GB holds about 2 million.
 
 The evidence Machine costs $0.003 for each hour that it runs. An app that sends it records every few minutes keeps it on, for up to $2.19 more a month. The demo does that.
 
@@ -368,7 +368,7 @@ When a scheduler signs job receipts, the Detector holds the first page of most c
 | `triage_deadline` | `2m` | How long the page may wait, at most `10m`. A shorter time pages sooner and gives a late receipt less time. |
 | `triage_mode` | `agent` | With `agent`, the investigator works during the hold and the page carries its checked finding. With `rules_only`, no investigation runs for a held page. |
 
-A fixed rule decides about the page, never the AI. It checks for receipts at detection, then twelve times per deadline, and last five seconds before the deadline. If receipts cover every request, the Detector drops the page and resolves the case. Otherwise the page goes out at the deadline.
+A fixed rule decides about the page, never the AI. It checks for receipts at detection, then 12 times per deadline, and last 5 seconds before the deadline. If receipts cover every request, the Detector drops the page and resolves the case. Otherwise the page goes out at the deadline.
 
 Without a scheduler, nothing can explain the requests, so the page goes out at once. A case about a single read also pages at once. When the evidence service does not answer, the page waits until the deadline and then goes out.
 

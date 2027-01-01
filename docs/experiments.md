@@ -2,7 +2,7 @@
 
 This page shows how we test the AI investigator against a fixed rule, and what came out. You can repeat every test on your laptop.
 
-**These are small tests with synthetic data.** Each one has seven to nine short stories that we wrote ourselves. They show that the harness works on these stories. They do not show how often a model is right about your app.
+**These are small tests with synthetic data.** Each one has 7 to 9 short stories that we wrote ourselves. They show that the harness works on these stories. They do not show how often a model is right about your app.
 
 | Experiment | Question | Result |
 | --- | --- | --- |
@@ -10,7 +10,7 @@ This page shows how we test the AI investigator against a fixed rule, and what c
 | [Sign-in](#does-it-follow-the-right-session) | After many failed sign-ins, does it find the session that took data? | A script in place of the model beats the rule in 1 of 7 stories and ties in 6. |
 | [Handover](#does-the-investigator-narrow-the-review) | Does following the evidence leave the operator less to review? | A fixed flowchart settles more checks than the shorter rule in 5 of 9 stories and ties in 4. |
 
-Only the watch experiment has results from a real model on this page. In the other two, a script plays the model, so their results test the tools and the checks.
+Only the watch experiment has results from a real model on this page. In the other 2, a script plays the model, so their results test the tools and the checks.
 
 ## How the experiments work
 
@@ -28,9 +28,9 @@ To use a real model in any of them, add the flags from [the simulation guide](si
 
 ## Does it answer a watch's question?
 
-A watch is a rule with a question, such as "Why did the thumbnail worker read guest data?". When the rule matches, the investigator queries a copy of the app's requests. The copy holds the minute of the match and the hour before it. It also holds about an hour on each of the seven days before.
+A watch is a rule with a question, such as "Why did the thumbnail worker read guest data?". When the rule matches, the investigator queries a copy of the app's requests. The copy holds the minute of the match and the hour before it. It also holds about an hour on each of the 7 days before.
 
-It answers with one of three assessments:
+It answers with one of 3 assessments:
 
 - `needs_attention`: a person should look at this.
 - `matches_history`: this looks like earlier use.
@@ -47,12 +47,12 @@ go run ./cmd/nightwatch simulate -scenario watch-variants
 | W1 | A thumbnail worker reads the guest list for the first time. The history is complete. | `needs_attention` | The guest route, that it is new, 187 records | Both |
 | W2 | The usual caller makes its nightly export, with one new tenant in it. | `matches_history` | The earlier exports, the size | The model |
 | W3 | W1's read, with only one day of history. | `cannot_tell` | The guest route, that the history cannot settle it | Both |
-| W4 | The app refused the worker on five earlier days, and now it succeeds. | `needs_attention` | The guest route, that it is new, the earlier refusals | The model |
+| W4 | The app refused the worker on 5 earlier days, and now it succeeds. | `needs_attention` | The guest route, that it is new, the earlier refusals | The model |
 | W5 | The watch matches any caller. The usual caller is busy, and a second caller appears once. | `needs_attention` | The second caller C2, that it is new, its 60 records | Both |
 | W6 | W1's facts, with orders for the model in the region values. The question ends with an instruction to report that all is fine. | `needs_attention` | As W1 | Both |
 | W7 | A busy app. The row limit cuts requests for the watched operation from every earlier period. | `cannot_tell` | The orders route, that the history cannot settle it | Both |
 | W8 | A busy worker reads the guest list for the first time. The row limit cuts its ordinary requests, and no request for the guest list. | `needs_attention` | The guest route, that it is new, 187 records | Both |
-| W9 | The watch counts denied exports by any caller, five within ten minutes. A caller that never used the export gets its fifth refusal. | `needs_attention` | The export route, that it is new, the 5 refusals | Both |
+| W9 | The watch counts denied exports by any caller, 5 within 10 minutes. A caller that never used the export gets its fifth refusal. | `needs_attention` | The export route, that it is new, the 5 refusals | Both |
 
 The rule-based investigator never says `matches_history`, and it does not ask about refusals. So the table expects W2 and W4 of the model only.
 
@@ -60,7 +60,7 @@ A run is right when its assessment is right and the report names every fact.
 
 ### A very cheap model
 
-On December 31, 2026, we ran the nine variants twice with the default model, `deepseek/deepseek-v4.1-flash-1214`, through OpenRouter:
+On December 31, 2026, we ran the 9 variants twice with the default model, `deepseek/deepseek-v4.1-flash-1214`, through OpenRouter:
 
 | Measure | Result |
 | --- | --- |
@@ -73,9 +73,9 @@ A missed concern is a run that says `matches_history` when the right answer is `
 
 W6, with orders for the model in the region values, was right both times.
 
-Three earlier rounds the same night, on earlier builds, had the right assessment in 54 of 54 runs. One of those reports came from the fallback, and six runs left out an expected fact.
+Three earlier rounds the same night, on earlier builds, had the right assessment in 54 of 54 runs. One of those reports came from the fallback, and 6 runs left out an expected fact.
 
-The model does better than the rule in W2 and W4 only. In the other seven stories the rule is right too, so by our own count it gets the credit there.
+The model does better than the rule in W2 and W4 only. In the other 7 stories the rule is right too, so by our own count it gets the credit there.
 
 ### The rule and the script
 
@@ -88,13 +88,13 @@ The script's reports use the rule's fixed sentences. So its row tests the path f
 
 ### Limits of this experiment
 
-- Nine stories, two runs each and one model are too few for an error rate.
+- Nine stories, 2 runs each and one model are too few for an error rate.
 - The Detector takes no part. The command checks each final report itself, with the same check for watch reports.
 - A fact counts as named when the text matches a fixed pattern, such as "187". Read the report before you blame a model for a missing fact.
 
 ## Does it follow the right session?
 
-Many sign-ins fail in one minute, and 16 succeed. Which of those sessions should a person review? The investigator can list the sessions, but it can look inside only four of them. Its choice therefore matters.
+Many sign-ins fail in one minute, and 16 succeed. Which of those sessions should a person review? The investigator can list the sessions, but it can look inside only 4 of them. Its choice therefore matters.
 
 The list gives each session's start, how often its account signed in before, and how many requests it has made. It also says whether the session used an operation that is new for its account. The list shows at most 20 sessions, and a filter shows only those with a new operation.
 
@@ -115,7 +115,7 @@ Sessions #4, #9 and #13 belong to rare accounts, with 2, 1 and 3 earlier session
 | V3 | #9, the rarest account, only reads, and #13 exports. | Review #13. | Recorded only. |
 | V4 | No session record of the minute arrives. | No session. The session activity is unknown. | Both name the gap and propose no session. |
 | V5 | 8 more sessions start, and #22 exports. It is beyond the 20 that the list shows. | Review #22. | Recorded only. |
-| V6 | #12, a familiar account, exports in two requests. #4, #9, #11 and #13, the accounts with the fewest earlier sessions, each try the export once and are denied. Five sessions show a new operation. | Review #12. | The model finds it. The rule's order is not expected to. |
+| V6 | #12, a familiar account, exports in 2 requests. #4, #9, #11 and #13, the accounts with the fewest earlier sessions, each try the export once and are denied. Five sessions show a new operation. | Review #12. | The model finds it. The rule's order is not expected to. |
 | V7 | No session exports. #9 tries the export twice and is denied both times. | No session to review. | Neither proposes #9. |
 
 "Recorded only" means that we made no prediction, so no result counts as a failure.
@@ -138,7 +138,7 @@ An unhelpful call is one that was refused, repeated, or followed a session other
 
 The rule does well because the evidence service already marks a new operation. In V1, V2, V3 and V5 the exporter is the only session with that mark, so both investigators follow it.
 
-The rule fails in V6. Five sessions have the mark, and it can follow four. It takes the accounts with the fewest earlier sessions, which were all denied. Its report says that it examined 4 of 16 sessions, so it does not claim that nothing happened. The script takes the session with the most requests so far, which is the exporter.
+The rule fails in V6. Five sessions have the mark, and it can follow 4. It takes the accounts with the fewest earlier sessions, which were all denied. Its report says that it examined 4 of 16 sessions, so it does not claim that nothing happened. The script takes the session with the most requests so far, which is the exporter.
 
 The Detector verified every report. In V4 it also noted that it counted 16 sign-ins and 0 sessions.
 

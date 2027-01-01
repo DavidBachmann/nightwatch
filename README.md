@@ -54,7 +54,7 @@ somebody tries to export our customer list without permission. Find the route
 in our code, and check the file before you show it to me.
 ```
 
-It writes a **watch**, one JSON file. This one fires when five customer exports are refused within ten minutes:
+It writes a **watch**, one JSON file. This one fires when 5 customer exports are refused within 10 minutes:
 
 ```json
 {
@@ -108,11 +108,11 @@ No. Nightwatch learns what's usual for your app and opens a case when:
 
 - a new caller appears on a familiar route
 - an operation is used for the first time, on a route that you approved
-- a key or a route is ten times busier than usual, with at least 500 requests in ten minutes (you can lower that)
+- a key or a route is 10 times busier than usual, with at least 500 requests in 10 minutes (you can lower that)
 - failed sign-ins surge, once you name your sign-in route
 - a key starts reading far more distinct records at the same pace, if your logs list record IDs
 
-"Usual" comes from the same time of day on up to seven earlier days. It's recomputed for every window, so it follows your app as it grows. Surges of requests count from the first day. The other checks first need three days of history. [`nightwatch connect`](docs/deploy.md#connect-your-app) gets it from the logs that Fly stores.
+"Usual" comes from the same time of day on up to 7 earlier days. It's recomputed for every window, so it follows your app as it grows. Surges of requests count from the first day. The other checks first need 3 days of history. [`nightwatch connect`](docs/deploy.md#connect-your-app) gets it from the logs that Fly stores.
 
 These checks page you from logs alone. For the agent to investigate them as well, your app must [send a little more](docs/design.md#limits-that-you-should-know). A watch with a question needs only logs.
 
@@ -120,13 +120,13 @@ These checks page you from logs alone. For the agent to investigate them as well
 
 ## What does the AI decide?
 
-Where to look. Take those 16 sign-ins. The app sent session records, and the investigator could follow four sessions. It chose which.
+Where to look. Take those 16 sign-ins. Most were ordinary customers. The app sent session records, so the investigator could look at what people did after they signed in, and it chose which sessions to follow.
 
-One of its picks had just exported 120 customer records, from an account that had never used the export before. It flagged a possible account takeover. After an operator approved, the app refused that session's next requests. The traffic was synthetic, and the investigation was real.
+One of them had just exported 120 customer records, from an account that had never used the export before. It flagged a possible account takeover. After an operator approved, the app refused that session's next requests. The traffic was synthetic, and the investigation was real.
 
-For your own questions, the agent chooses every query, up to ten per run. The harness checks its report and gives it one chance to fix a rejected one. If that fails too, you get a report from fixed rules instead.
+For your own questions, the agent chooses every query, up to 10 per run. The harness checks its report and gives it one chance to fix a rejected one. If that fails too, you get a report from fixed rules instead.
 
-[Replay it and make your own picks](https://public-replay-catcq.sprites.app)
+[Replay it, and approve the action yourself](https://public-replay-catcq.sprites.app)
 
 ## Can I trust it in production?
 
@@ -251,7 +251,7 @@ go run ./cmd/nightwatch investigate ./api.jsonl
 
 ## What do I need to run?
 
-One small Machine that stays on. One more Machine and two Sprites sleep until something needs them:
+One small Machine that stays on. One more Machine and 2 Sprites sleep until something needs them:
 
 | Name | Runs on | What it does | |
 | --- | --- | --- | --- |
@@ -268,7 +268,7 @@ nightwatch setup
 nightwatch connect my-api
 ```
 
-Setup shows the plan and [the cost](docs/deploy.md#cost), and asks before it changes anything. [`connect`](docs/deploy.md#connect-your-app) reads up to seven days of your app's logs and asks which fields to trust. Then it tells you what it can catch now. Nightwatch watches nothing until you run it. Its read-only log token covers your whole Fly organization, but it reads only the apps you connect. [Your coding agent can do all of this too](docs/agent-setup.md).
+Setup shows the plan and [the cost](docs/deploy.md#cost), and asks before it changes anything. [`connect`](docs/deploy.md#connect-your-app) reads up to 7 days of your app's logs and asks which fields to trust. Then it tells you what it can catch now. Nightwatch watches nothing until you run it. Its read-only log token covers your whole Fly organization, but it reads only the apps you connect. [Your coding agent can do all of this too](docs/agent-setup.md).
 
 To watch an attack first, run `nightwatch setup -demo`. It adds an app to attack:
 
@@ -280,6 +280,44 @@ To watch an attack first, run `nightwatch setup -demo`. It adds an app to attack
 | `nightwatch-responder` | Fly Sprite | Ends a session or revokes a key after you approve it, in the demo API only | Optional |
 
 [Deployment guide](docs/deploy.md)
+
+## FAQ
+
+**Does it need its own database?**
+
+There's no database for you to run. Nightwatch is one Go binary, and it keeps its data in SQLite on 2 small Fly volumes. They [grow when they fill up](docs/deploy.md#cost).
+
+**Do I have to change my app?**
+
+Not if it already logs one line of JSON for each request, with the method, the route, the status and an ID for the caller. If something is missing, it's a small change to your logger.
+
+**Can it slow my app down?**
+
+No. It reads the logs that Fly.io already collects, and never sits between your app and your customers.
+
+**What leaves my Fly organization?**
+
+Your raw logs stay. The model provider gets your question and the facts of the case. Alerts, and reports if you turn them on, go to the services that you choose, and they can hold real names from your app. [What the model provider receives](docs/design.md#what-the-model-provider-receives)
+
+**Will it wake me for nothing?**
+
+It compares your app with its own usual traffic. A watch of your own starts quietly: you see what it catches, and then decide whether it may page you. You can also [try it on old logs](docs/scenarios.md#try-it-on-a-log-export) first.
+
+**What if the AI fails?**
+
+You still get your alert, because the detector sends it and not the agent.
+
+**Can it act on its own?**
+
+No. It investigates and recommends, and a person approves every action. Revoking a key or ending a session also needs [an integration in your app](docs/contain.md).
+
+**What if Nightwatch itself goes down?**
+
+It can't report its own death, so let another monitor [read its health check](docs/design.md#limits-that-you-should-know). After a restart, it continues its open cases and sends any page that was waiting.
+
+**How do I remove it?**
+
+[Destroy its apps and Sprites](docs/deploy.md#remove-nightwatch). Your own app doesn't notice, because nothing was installed in it.
 
 ## Where can I read more?
 

@@ -8,7 +8,7 @@ nightwatch investigate ./api.jsonl
 
 ## What it reads
 
-The file holds one JSON object per line, or a stream of indented objects, as `fly logs --json` writes. Nightwatch accepts four shapes:
+The file holds one JSON object per line, or a stream of indented objects, as `fly logs --json` writes. Nightwatch accepts 4 shapes:
 
 - the app's own JSON line, such as a structured request log;
 - Fly's log stream envelope, with the app's line as a JSON string in `message`;
@@ -23,7 +23,7 @@ A mapping names the input path for each field. `time`, `method`, `status` and a 
 
 ## The first run
 
-The first answer takes three questions:
+The first answer takes 3 questions:
 
 1. **Are the request IDs unique** across restarts and workers? Answer yes only if the producer guarantees it, as with a UUID. Most frameworks count requests per process, so the default answer is unsure.
 2. **Which window?** Press Enter for the latest day in the file, or type a date and times, such as `2026-12-28 03:30-04:00`. Times are UTC unless you pass `-local`. Nightwatch never uses your computer's date.
@@ -31,19 +31,19 @@ The first answer takes three questions:
 
 A case leads with the strongest observed fact: your `-focus`, or an operation that is new in the window. Next, it leads with a credential that the earlier dates do not show on a known operation. Nightwatch compares each credential on each route, so a second credential stands out even when the usual credential makes most of the requests on that route. The case keeps the route's total and shows the split: the requests of the new credential, and those of credentials that the earlier dates show on the route. Its request list and its watch cover the new credential only. When several pairs of route and credential qualify, the pair with the most successful requests leads. The case calls that credential new only when every earlier success on the route names a credential. Otherwise it shows how many earlier successes name no credential.
 
-The case compares the window with the same clock interval on the seven earlier dates in the file. A date without observations is unknown, not zero. A window that the file covers only in part is marked so. With fewer than three fully observed earlier dates, the case makes no novelty claim.
+The case compares the window with the same clock interval on the 7 earlier dates in the file. A date without observations is unknown, not zero. A window that the file covers only in part is marked so. With fewer than 3 fully observed earlier dates, the case makes no novelty claim.
 
-Right after the case, Nightwatch lists the operations in the window with their counts, most first and ten at a time. Type `m` to see the next ten. A number stays with its operation on every page, so you can type any number that you have seen. Type a number to lead the case with that operation, for example the export that you want to check, even when the file holds no earlier days. Press Enter to keep the case. A window with one operation still gets the list when no operation leads the case, because only a case led by an operation has a request list and a watch. Nightwatch investigates the same checked data again, so it reads no file, and you retype nothing and approve nothing twice.
+Right after the case, Nightwatch lists the operations in the window with their counts, most first and 10 at a time. Type `m` to see the next 10. A number stays with its operation on every page, so you can type any number that you have seen. Type a number to lead the case with that operation, for example the export that you want to check, even when the file holds no earlier days. Press Enter to keep the case. A window with one operation still gets the list when no operation leads the case, because only a case led by an operation has a request list and a watch. Nightwatch investigates the same checked data again, so it reads no file, and you retype nothing and approve nothing twice.
 
 Then Nightwatch asks about identity fields, one at a time. "Which customers appear?" counts tenants only if you confirm that the app sets that field after it authenticates the request. A yes reads the file again and shows the case again, led by the operation that you chose. No field is trusted without its own yes.
 
-Last, Nightwatch offers two actions: save the private request list, or preview the watch for the operation that leads the case. The watch preview can save the rule and its mapping together. A case led by a whole route still compares the credentials on it. When the earlier dates do not show one of them on the route, the case shows the split, and the actions also offer `b`. It leads the case with that credential on the route, so the request list and the watch cover its requests only.
+Last, Nightwatch offers 2 actions: save the private request list, or preview the watch for the operation that leads the case. The watch preview can save the rule and its mapping together. A case led by a whole route still compares the credentials on it. When the earlier dates do not show one of them on the route, the case shows the split, and the actions also offer `b`. It leads the case with that credential on the route, so the request list and the watch cover its requests only.
 
 If the input closes before an answer, Nightwatch stops. It never takes a default for a closed input, and it writes no file after that point. If the file changes before an identity approval, Nightwatch keeps the first case on screen, writes nothing, and shows a preview of the new file.
 
 ## Requests and completion lines
 
-A count is in requests only when you confirmed that request IDs are unique and every line in that count has an ID. Otherwise it is in completion lines, because two lines may be one request. With unsure IDs, a line that repeats an earlier ID counts again, and the case warns about possible duplicates. The unit appears in every view, and the built-in check fails a case whose unit does not match the rule.
+A count is in requests only when you confirmed that request IDs are unique and every line in that count has an ID. Otherwise it is in completion lines, because 2 lines may be one request. With unsure IDs, a line that repeats an earlier ID counts again, and the case warns about possible duplicates. The unit appears in every view, and the built-in check fails a case whose unit does not match the rule.
 
 ## Logs with raw URLs
 
@@ -65,7 +65,7 @@ Every number in a case is a fact with an evidence ID. Nightwatch checks each fac
 
 A case never says who operated a credential. Without approval records, approval is unknown. It counts returned records only when the logs list them. It ends with one next action and a three-sentence summary for the rest of the team, with no internal IDs.
 
-When the logs list record refs, the case also compares how many distinct records each credential read on each route. It leads with a breadth change when the window holds at least 50 distinct records and at least 5 times the median of the earlier dates, even when the number of requests stays the same. It needs at least three earlier dates that are fully observed. It compares only when every successful request in those windows lists its refs. When some do not, but the refs in the window still reach 50, the case says how many requests lack refs and that the logs cannot support the comparison. It then makes no claim. An approved job, such as an indexer, can also read many records, so the case asks for review and names no cause. The case prints counts only, never a record ref.
+When the logs list record refs, the case also compares how many distinct records each credential read on each route. It leads with a breadth change when the window holds at least 50 distinct records and at least 5 times the median of the earlier dates, even when the number of requests stays the same. It needs at least 3 earlier dates that are fully observed. It compares only when every successful request in those windows lists its refs. When some do not, but the refs in the window still reach 50, the case says how many requests lack refs and that the logs cannot support the comparison. It then makes no claim. An approved job, such as an indexer, can also read many records, so the case asks for review and names no cause. The case prints counts only, never a record ref.
 
 ## Files you can ask for
 

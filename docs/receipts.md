@@ -16,7 +16,7 @@ Receipts come from the system that approves and runs a job. If you run the sched
 | Response receipt | Your application, for each successful response | Which request returned data. Optional row counts and opaque record references support exposure counts. |
 | Signed job receipt | An independent scheduler or approval authority | Which exact requests belong to an approved job, for one credential, dataset scope and time interval. |
 
-The [intake contract](reference.md#intake-contract) describes the first two records. The [receipt contract](../internal/receipt/doc.go) describes the third.
+The [intake contract](reference.md#intake-contract) describes the first 2 records. The [receipt contract](../internal/receipt/doc.go) describes the third.
 
 ## The scheduler reports its coverage
 
@@ -24,9 +24,9 @@ A single job can list its own requests. It cannot speak for other jobs. So each 
 
 ## How the detector checks a surge with receipts
 
-The detector holds the first page of a critical case until the triage deadline, two minutes by default. The rule waits for late receipts. The investigator uses the wait.
+The detector holds the first page of a critical case until the triage deadline, 2 minutes by default. The rule waits for late receipts. The investigator uses the wait.
 
-The detector's fixed rule checks the case's request IDs against signed receipts at detection, every 10 seconds during the hold, and once more five seconds before the deadline. A receipt counts when it arrives before that final check. If a check finds a receipt for every request, the detector drops the page and resolves the case. Otherwise the page goes out at the deadline. The investigator's answer never changes whether or when the page goes out.
+The detector's fixed rule checks the case's request IDs against signed receipts at detection, every 10 seconds during the hold, and once more 5 seconds before the deadline. A receipt counts when it arrives before that final check. If a check finds a receipt for every request, the detector drops the page and resolves the case. Otherwise the page goes out at the deadline. The investigator's answer never changes whether or when the page goes out.
 
 ```mermaid
 sequenceDiagram

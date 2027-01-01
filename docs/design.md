@@ -80,10 +80,10 @@ An app can also post its own access events to the Detector. The [intake contract
 | A surge of failed sign-ins | At once | Sign-in |
 | A new caller, a change of callers, or one caller that reads far more distinct records | After a quick triage, unless signed job records explain it | Triage, or access when the case is about one request |
 | An operation that the app never served before | At once | None |
-| For posted events: 500 reads or more in a minute, and ten times the configured number | Held, as above | Surge |
+| For posted events: 500 reads or more in a minute, and 10 times the configured number | Held, as above | Surge |
 | For posted events: a new region | After triage | Triage, or access when the case is about one request |
 
-"Usual" is the same time of day on up to seven earlier days. [The guide to learned baselines](usual.md) has the exact thresholds. A repeat of the same signal joins the open case, so one long attack does not open a hundred cases.
+"Usual" is the same time of day on up to 7 earlier days. [The guide to learned baselines](usual.md) has the exact thresholds. A repeat of the same signal joins the open case, so one long attack does not open a hundred cases.
 
 Every query about a caller needs one named caller. A break that names none, such as a new operation, therefore gets no investigation. It pages at once and says so.
 
@@ -91,9 +91,9 @@ The Detector writes the case, its job and any page in one database transaction. 
 
 ### 3. The page goes out, or waits for approved work
 
-A large backfill looks like a crawl. If your job scheduler signs a receipt for each job, the Detector can tell them apart. So it holds the first page of a surge for up to two minutes, in case a receipt comes late.
+A large backfill looks like a crawl. If your job scheduler signs a receipt for each job, the Detector can tell them apart. So it holds the first page of a surge for up to 2 minutes, in case a receipt comes late.
 
-During the hold, a fixed rule compares request IDs. It asks the evidence service whether every request in the case has two records: a response receipt from the app and a job receipt with a valid signature. It checks when the case opens, then every 10 seconds, and one last time 5 seconds before the deadline.
+During the hold, a fixed rule compares request IDs. It asks the evidence service whether every request in the case has 2 records: a response receipt from the app and a job receipt with a valid signature. It checks when the case opens, then every 10 seconds, and one last time 5 seconds before the deadline.
 
 - **Every request is explained.** The Detector drops the page and resolves the case. The case stays in the list with the evidence for that decision.
 - **Anything else.** The page goes out at the deadline. One unexplained request is enough.
@@ -107,7 +107,7 @@ The Detector registers the case with the evidence service and creates a **case g
 
 [The agent loop](#how-the-agent-loop-works) below explains what happens inside. The Investigator returns a report, or a report from fixed rules when the AI fails.
 
-For a watch with a question, the Detector first copies the requests that matter, at most 2,000. The copy holds the minute of the match, the hour before it and the same time on the seven days before. All queries run on that copy. The Detector keeps its own, so it can calculate each answer again.
+For a watch with a question, the Detector first copies the requests that matter, at most 2,000. The copy holds the minute of the match, the hour before it and the same time on the 7 days before. All queries run on that copy. The Detector keeps its own, so it can calculate each answer again.
 
 ### 5. The Detector checks the report and tells you
 
@@ -153,7 +153,7 @@ A recipe is the fixed frame of one kind of investigation. It sets the prompt, th
 | Watch, `watch.v1` | Your own question about a match | 6 | 10 | None. One comparison of periods before the report. |
 | Triage, `integration-triage.v1` | Does this need a person? | 2 | 1 | None |
 
-The model that runs the first four is called the **Expert**. The model that runs the triage is called the **Guard**. One model does both jobs, unless you [name another one for the triage](deploy.md#flags-without-a-question).
+The model that runs the first 4 is called the **Expert**. The model that runs the triage is called the **Guard**. One model does both jobs, unless you [name another one for the triage](deploy.md#flags-without-a-question).
 
 The required checks are few, so that a report cannot skip the obvious. The rest is the model's choice. In a surge, it decides whether a recent release, a permission change or the response pattern is worth a query. In a sign-in case, it picks the sessions to follow. For your own question, it picks every query. The case page marks which queries the model chose.
 
@@ -162,11 +162,11 @@ The required checks are few, so that a report cannot skip the obvious. The rest 
 1. **Reserve the cost.** The loop calculates the most that the next call can cost. It uses the input size, the output limit and the price. If that does not fit under the cap, the model gets no more calls. The cap is $1 for each run by default.
 2. **Call the model.** The call goes through the connector gateway. It has an output limit and a time limit of 100 seconds.
 3. **Check the queries.** The loop checks every argument against the tool's schema. A bad argument returns an error that names the rule it breaks, so the model can fix it. A refused query still counts.
-4. **Run the queries.** Up to four run at the same time. The evidence service checks the grant again and gives each answer an evidence ID, such as E4.
+4. **Run the queries.** Up to 4 run at the same time. The evidence service checks the grant again and gives each answer an evidence ID, such as E4.
 5. **Filter the answers.** The loop passes on only the fields on that tool's list. It replaces or drops a value of the wrong form. Explanations from the evidence service become short codes.
 6. **Continue or report.** The model asks for more, or it submits its report. In its last turn, the loop tells it to submit.
 
-The model gets a second chance where that helps. A provider that is overloaded gets up to two retries. An answer that is cut off at the output limit gets one request for a shorter one.
+The model gets a second chance where that helps. A provider that is overloaded gets up to 2 retries. An answer that is cut off at the output limit gets one request for a shorter one.
 
 ### Checks, one repair and the fallback
 
@@ -197,13 +197,13 @@ After the numbers come the rules:
 
 - **Every finding cites evidence of this case.** An unknown evidence ID rejects the report.
 - **The assessment must fit the facts.** For example, "suspected misuse" needs complete reports from the scheduler and at least one unexplained request. "An approved job explains it" needs zero unexplained requests. With partial reports, only "insufficient evidence" passes.
-- **"It looks like earlier use" needs history.** A watch report may say so only with at least three complete earlier periods that show the operation.
+- **"It looks like earlier use" needs history.** A watch report may say so only with at least 3 complete earlier periods that show the operation.
 - **Numbers in the text must be real.** In a watch or sign-in report, each number must appear in the evidence. In a surge report, this applies when the evidence includes the response pattern. In an access report, it applies to the link and the job's counts.
 - **No claim of proof, no links and no hidden characters.** A report must also list what the evidence cannot tell.
 
 The recommended action must fit the assessment too. Every rejected report shows a fixed-rule report in its place, and the case says that the Detector refused the first one. If the evidence service does not answer, the case shows no report and says that the Detector could not check it.
 
-**This check has a limit.** It knows that a number is real. It does not know that a sentence uses the number correctly. "16 sign-ins failed" passes when 16 sign-ins succeeded. So each finding links to its evidence. For a watch, the case page also shows the query and its largest groups beside the finding. Compare the two before you act.
+**This check has a limit.** It knows that a number is real. It does not know that a sentence uses the number correctly. "16 sign-ins failed" passes when 16 sign-ins succeeded. So each finding links to its evidence. For a watch, the case page also shows the query and its largest groups beside the finding. Compare both before you act.
 
 ## How a page is delivered
 
@@ -233,8 +233,8 @@ This part is optional and off by default. A case can offer one narrow action on 
 | Reset an account | The same, on an app that supports it | All sessions of the account end, and the old password stops working |
 
 1. **Offer.** The Detector builds the action from the case and its own config. The key must be on your list. The AI's report can lead to an offer, but it cannot name a target that the Detector did not check.
-2. **Approve.** You review the target and the effect, and approve. The approval lasts five minutes.
-3. **Check again and sign.** The Detector checks that the case is open, the target is the same and the approval is unused. It signs an action that lasts two minutes.
+2. **Approve.** You review the target and the effect, and approve. The approval lasts 5 minutes.
+3. **Check again and sign.** The Detector checks that the case is open, the target is the same and the approval is unused. It signs an action that lasts 2 minutes.
 4. **Carry it out.** The Responder forwards the signed action to the app's admin port. The app checks the signature, the target and the time. It accepts each approval once.
 5. **Handle an unclear answer.** After a timeout, the Responder first asks the app for the state of the target. It repeats the action only when the app says that it was not applied. If nobody can tell, the case says "unknown".
 6. **Watch the effect.** The app's "done" is not proof. Five seconds later, the Detector starts to count requests in the logs. It calls the effect verified when the target gets refused and nothing with it succeeds. One success makes it failed. No request leaves it unverified.
@@ -243,7 +243,7 @@ No model takes part after the offer. An action does not undo what was already re
 
 ## What the model provider receives
 
-Your raw log lines never go to the model provider. The evidence service keeps two versions of every answer. The Detector and you see the full one. The Investigator gets the **strict** one, which each tool builds field by field from a fixed list.
+Your raw log lines never go to the model provider. The evidence service keeps 2 versions of every answer. The Detector and you see the full one. The Investigator gets the **strict** one, which each tool builds field by field from a fixed list.
 
 What the provider receives depends on the kind of case:
 
@@ -268,7 +268,7 @@ OpenRouter requests skip providers that keep your data and may train on it, and 
 | What fails | What happens |
 | --- | --- |
 | The model, its provider or the budget | The fallback writes the report. A held page keeps its decision and its time. |
-| The Investigator does not wake, or its answer is lost | The Detector tries a job up to three times, with 30 to 120 seconds between tries. A finished result is stored, so a retry gets it without a new investigation. After three failures, the case asks for a person. |
+| The Investigator does not wake, or its answer is lost | The Detector tries a job up to 3 times, with 30 to 120 seconds between tries. A finished result is stored, so a retry gets it without a new investigation. After 3 failures, the case asks for a person. |
 | The Investigator returns a false report | The Detector's check rejects it. |
 | The evidence service, before the job starts | A held page goes out at once, because no receipt check is possible. The job is retried. |
 | The evidence service, during the hold | A check without an answer drops nothing. The page goes out at the deadline. |
@@ -277,7 +277,7 @@ OpenRouter requests skip providers that keep your data and may train on it, and 
 | The Detector is down | **Nothing watches and nothing pages.** Log lines from that time are lost to Nightwatch. The feed shows a gap. |
 | The log stream breaks | The Detector reconnects and records the gap. A window with a gap never counts as a quiet window. |
 | Your app stops logging caller IDs | Nightwatch [warns you](operate.md#check-that-a-watch-can-still-see-a-match) that the watch cannot recognize its caller. |
-| A noisy night opens many cases | At most four jobs run at once, and at most two of them for watches. A watch starts at most 10 investigations a day, and all watches together 20. Pages do not wait for these limits. |
+| A noisy night opens many cases | At most 4 jobs run at once, and at most 2 of them for watches. A watch starts at most 10 investigations a day, and all watches together 20. Pages do not wait for these limits. |
 
 The Detector is safe to stop at any time, because a retry cannot do harm. Each attempt at a job has a number, and a late answer from an old attempt is discarded. Each message keeps its key. The app accepts each approval once.
 
@@ -311,7 +311,7 @@ The table covers the OWASP Top 10 for Agentic Applications (2026) and for LLM Ap
 | ASI05 Unexpected Code Execution | Nightwatch never runs model output. The model has no shell, code or file tool. | `internal/investigator` |
 | ASI06 Memory & Context Poisoning, LLM04 Data and Model Poisoning | No memory between cases, no training and no document store. Job receipts, which can clear a case, need a valid signature. | `internal/investigator/store.go`, `internal/receipt` |
 | ASI07 Insecure Inter-Agent Communication | Each wake request has a signature for one receiver and works once. Gap: evidence queries use plain HTTP inside Fly's encrypted private network. | `internal/wakesig` |
-| ASI08 Cascading Failures | A held page never depends on the AI. Failed jobs stop after three attempts. A slow Sprite does not block intake. | `internal/detector` |
+| ASI08 Cascading Failures | A held page never depends on the AI. Failed jobs stop after 3 attempts. A slow Sprite does not block intake. | `internal/detector` |
 | ASI09 Human-Agent Trust Exploitation, LLM09 Misinformation | Findings cite evidence, reports list unknowns, and no text may claim proof. Pages hold no AI text. Code sets the confidence level. | `internal/report` |
 | ASI10 Rogue Agents, LLM06 Excessive Agency | The Investigator cannot write to your app or contact anyone. The evidence service logs every query in a table that refuses changes. A person approves every action. | `internal/evidence/audit.go`, `internal/responder` |
 | LLM02 Sensitive Information Disclosure | Two filters with fixed field lists, and tests with marker strings. Gap: outside watch cases, the provider sees the credential ID. | `internal/evidence`, `internal/investigator` |

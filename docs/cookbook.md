@@ -16,7 +16,7 @@ Find your worry, copy the file, and change the app name and the route. Our tests
 |  | [Somebody makes many refunds](#somebody-makes-many-refunds) | 17:21:35 |
 | It broke and nobody noticed | [Payments fail](#payments-fail) | 18:24:49 |
 
-The times are UTC, on the last day of the [sample log](../examples/watches/sample-log.jsonl). It holds eight days of invented traffic, and the first seven open no case.
+The times are UTC, on the last day of the [sample log](../examples/watches/sample-log.jsonl). It holds 8 days of invented traffic, and the first 7 open no case.
 
 Try one from a fresh checkout. It needs no account and no network:
 
@@ -45,15 +45,15 @@ Put another file name in the command to try another one. The mapping says which 
 
 ## What needs no watch
 
-Nightwatch [compares each ten minutes](usual.md) with the same ten minutes on the seven days before. It opens a case by itself when:
+Nightwatch [compares each 10 minutes](usual.md) with the same 10 minutes on the 7 days before. It opens a case by itself when:
 
 - [a caller uses a route](usual.md#what-opens-a-case) that it didn't use then
 - [an approved route](usual.md#what-opens-a-case) is used that nobody used then
-- [a key or a route gets ten times busier](usual.md#the-comparison), with at least 500 successful requests
-- [failed sign-ins get ten times more frequent](usual.md#failed-sign-ins), with at least 500 failures, once you name your sign-in route
-- [a key reads five times more distinct records](usual.md#far-more-records-at-the-same-pace), at least 50, if your logs list record IDs
+- [a key or a route gets 10 times busier](usual.md#the-comparison), with at least 500 successful requests
+- [failed sign-ins get 10 times more frequent](usual.md#failed-sign-ins), with at least 500 failures, once you name your sign-in route
+- [a key reads 5 times more distinct records](usual.md#far-more-records-at-the-same-pace), at least 50, if your logs list record IDs
 
-A surge of requests counts from the first day. The others need three days of history. If you also write a watch, one request can open two cases.
+A surge of requests counts from the first day. The others need 3 days of history. If you also write a watch, one request can open 2 cases.
 
 ## A key leaked
 
@@ -149,7 +149,7 @@ Use this for a key that may read single customers, but not all of them. It misse
 }
 ```
 
-**The count:** Find the key's busiest ten minutes in a normal week, and double it.
+**The count:** Find the key's busiest 10 minutes in a normal week, and double it.
 
 ## A worker does too much
 
@@ -197,7 +197,7 @@ It can't tell an attack from a busy launch day, because all callers count togeth
 }
 ```
 
-**The count:** Stay above your busiest ten minutes, and below the number that you'd hate to pay for.
+**The count:** Stay above your busiest 10 minutes, and below the number that you'd hate to pay for.
 
 ## Somebody tries doors
 
@@ -251,7 +251,7 @@ It misses guesses that your app answers with 403. Add a second file with `denied
 }
 ```
 
-**The count:** Old links give 404s too. Stay above your busiest five minutes.
+**The count:** Old links give 404s too. Stay above your busiest 5 minutes.
 
 ## Money or access changes hands
 
@@ -329,7 +329,7 @@ It misses an outage in which your app logs no requests at all.
 }
 ```
 
-**The count:** Ten in five minutes suits a busy shop. With few payments, use 3 within `60m`.
+**The count:** A count of 10 in 5 minutes suits a busy shop. With few payments, use 3 within `60m`.
 
 ## What no recipe catches
 

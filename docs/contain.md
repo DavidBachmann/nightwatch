@@ -65,7 +65,7 @@ A refusal is status 401 or 403. The card also counts the successful requests of 
 
 > Effect verified: 2 requests with this key refused since 14:05:06 UTC, and none succeeded. Other keys: 1 request succeeded.
 
-After a password reset, this check has three limits:
+After a password reset, this check has 3 limits:
 
 - It needs the account in your logs. Map your account field as `tenant_ref` and list it under `trusted_fields`. For the demo, that is `account_ref`. Copy the changed mapping to the Detector and pair the feed again, which [starts the comparison with earlier days again](usual.md#what-starts-the-learning-again). Without the field, the effect stays unverified.
 - It cannot tell the new password from the old one. When the owner signs in with the new password, the effect shows as failed.

@@ -63,7 +63,7 @@ nightwatch investigate "$EXPORT" -source "$APP" \
   > "$work/case.json" 2> "$work/import.log"
 ```
 
-Review the proposed fields, accepted and rejected completions, missing caller coverage, duplicate IDs, window boundaries and route exclusions locally. Compare counts with the source. For raw URLs, supply [reviewed router templates](investigate.md#logs-with-raw-urls) with `-routes`. With fewer than three fully observed earlier dates, leave novelty unresolved. Never invent historical traffic to pass the check.
+Review the proposed fields, accepted and rejected completions, missing caller coverage, duplicate IDs, window boundaries and route exclusions locally. Compare counts with the source. For raw URLs, supply [reviewed router templates](investigate.md#logs-with-raw-urls) with `-routes`. With fewer than 3 fully observed earlier dates, leave novelty unresolved. Never invent historical traffic to pass the check.
 
 If the finding matches the operator’s intent, repeat the command with `-save-watch "$work/watch.json"` before the output redirects. Use `-focus 'GET /v1/guests'` to select a specific observed operation when needed. Inspect the saved operation, credential scope and outcome. A route-wide watch can wake someone for every caller. If the desired credential is missing, fix the evidence or report the limitation. Do not silently broaden the watch.
 
@@ -83,7 +83,7 @@ Review the plan before applying. Avoid unattended `setup -yes`, which applies de
 
 ## 6. Connect the app and verify the live feed
 
-`nightwatch connect` does the whole connection. It fetches up to seven days of stored logs with the operator’s Fly login. They go into a private temporary file, which it deletes again. Get the operator’s approval for that fetch, or pass an approved export with `-export "$EXPORT"`. The output names routes and callers. Use a private terminal for the rest of this guide. Or redirect both streams to private files, and extract only safe results.
+`nightwatch connect` does the whole connection. It fetches up to 7 days of stored logs with the operator’s Fly login. They go into a private temporary file, which it deletes again. Get the operator’s approval for that fetch, or pass an approved export with `-export "$EXPORT"`. The output names routes and callers. Use a private terminal for the rest of this guide. Or redirect both streams to private files, and extract only safe results.
 
 Run it from the original setup checkout, with the mapping that the operator approved in step 4. A run without a terminal needs `SPRITES_TOKEN` in the environment, also to show the plan. Let the operator or the secret manager set it, and never print it. The first command prints the preview and the plan, and then stops.
 

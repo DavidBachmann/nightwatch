@@ -6,7 +6,7 @@ This page says how to report a vulnerability in Nightwatch, and what is in scope
 
 Please report a vulnerability privately through GitHub. Open the repository's **Security** tab and choose **Report a vulnerability**. Do not open a public issue.
 
-Include what you found, how to reproduce it, and what an attacker could do with it. We aim to answer within three working days.
+Include what you found, how to reproduce it, and what an attacker could do with it. We aim to answer within 3 working days.
 
 Nightwatch has no releases yet. We fix security issues on the `main` branch.
 

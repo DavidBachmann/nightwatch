@@ -95,7 +95,7 @@ This connector gives the investigator a route to one host and one port: `<prefix
 
 An organization can have only one such connection, and a new one replaces the old one. So setup stops when it finds one that it did not create. [The deploy guide](deploy.md#the-fly-private-network-connection) says when it stops and how it recognizes its own. The Fly token that creates the connection can expire later. The connection stays up.
 
-With containment, the responder shares this connection. It then also leads to `<prefix>-demo.internal`, port 8081. The network no longer separates the two Sprites from the two ports, but [signatures do](threat-model.md#one-network-path-for-two-sprites).
+With containment, the responder shares this connection. It then also leads to `<prefix>-demo.internal`, port 8081. The network no longer separates the 2 Sprites from the 2 ports, but [signatures do](threat-model.md#one-network-path-for-two-sprites).
 
 ## Responder
 

@@ -6,13 +6,13 @@
 go run ./cmd/nightwatch simulate -scenario attack
 ```
 
-This takes about 20 seconds. Leave out `-scenario attack` to run all thirteen scenarios, which takes about a minute.
+This takes about 20 seconds. Leave out `-scenario attack` to run all 13 scenarios, which takes about a minute.
 
 By default, no AI runs. A fixed script plays the investigator's model, and the output says so. The script shows that the parts work together. It does not show how well a model investigates. For that, [use a real model](#use-a-real-model) or read [the experiments](experiments.md).
 
 ## What to look for
 
-In the attack, somebody uses an integration's credential to read all 84,291 customer records in one minute. The usual sync job makes 12 of the requests, and signed receipts prove it. The other 847 come from three regions where the job never runs.
+In the attack, somebody uses an integration's credential to read all 84,291 customer records in one minute. The usual sync job makes 12 of the requests, and signed receipts prove it. The other 847 come from 3 regions where the job never runs.
 
 The output shows these things, in this order:
 
@@ -66,9 +66,9 @@ Pass a name to `-scenario` to run one.
 | `vendor-no-receipts` | A vendor's key makes 512 reads instead of the usual 12. The app sends logs only, and no job receipts. | The page goes out at once. The report follows and says `insufficient_evidence`, because approval is unknown. |
 | `vendor-no-receipts-rules-only` | The same, with the investigator switched off. | The page goes out at once. The case file says that approval is unknown. |
 
-The two vendor scenarios are closest to a default installation, which has your app's logs and no job receipts. There, Nightwatch must never call a request unapproved. It can only say that approval is unknown.
+The 2 vendor scenarios are closest to a default installation, which has your app's logs and no job receipts. There, Nightwatch must never call a request unapproved. It can only say that approval is unknown.
 
-The two late-receipt scenarios show what the wait is good for. A rule that never waits would have paged someone about approved work in both.
+The 2 late-receipt scenarios show what the wait is good for. A rule that never waits would have paged someone about approved work in both.
 
 Four more names run a group:
 
@@ -90,7 +90,7 @@ go run ./cmd/nightwatch simulate -scenario attack -model openrouter
 
 The command first prints what it sends and the most that it can cost. It starts only after you type `yes`.
 
-**Cost.** Each investigation has a cost cap. The example config sets it to $1.00, so the attack can cost at most $1. All thirteen scenarios run nine investigations with a real model, so they can cost at most $9. `-repeat` multiplies that. The real cost depends on the model. With the default model, [18 investigations of a watch cost $0.018](experiments.md#a-very-cheap-model).
+**Cost.** Each investigation has a cost cap. The example config sets it to $1.00, so the attack can cost at most $1. All 13 scenarios run 9 investigations with a real model, so they can cost at most $9. `-repeat` multiplies that. The real cost depends on the model. With the default model, [18 investigations of a watch cost $0.018](experiments.md#a-very-cheap-model).
 
 **What the provider receives.** It gets counts, references and times, but no records. All of it is synthetic. The watch experiment also sends its questions, routes and region codes. [The design page](design.md#what-the-model-provider-receives) says what a real installation sends.
 
@@ -165,7 +165,7 @@ The scorecard does not say whether the investigator pages better than a rule. Th
 
 ### Every run is also a test
 
-The command exits with status 1 when a run misses its expected outcome. It also checks two things in every run:
+The command exits with status 1 when a run misses its expected outcome. It also checks 2 things in every run:
 
 - The page arrived within a few seconds of the deadline, or the Detector explained the case and sent none.
 - The case file arrived within 30 seconds after the case closed, as one attachment with the reason in it.

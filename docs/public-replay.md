@@ -4,7 +4,7 @@ This page shows how to turn one Nightwatch investigation into a public website t
 
 A replay is a static site: HTML, CSS, JavaScript and JSON files. It shows Nightwatch's own pages, read-only, as they looked during the run. A separate Fly Sprite serves it. That Sprite must hold no secret and reach nothing of yours.
 
-The work has three parts:
+The work has 3 parts:
 
 1. [Build the site](#build-the-site) on your computer, and review it.
 2. [Isolate the Sprite](#isolate-the-sprite) and [publish the site](#publish-the-site) on it.
@@ -37,7 +37,7 @@ The report on the site shows its checked assessment, counts and evidence IDs.
 
 You need the `nightwatch` command (`go install ./cmd/nightwatch` in a checkout) on the computer that ran setup. It [connects to the Detector](operate.md#open-the-case-page) by itself.
 
-A replay can show two kinds of case: a surge of requests by one key, and a surge of failed sign-ins. Any other kind, such as a watch, stops the build.
+A replay can show 2 kinds of case: a surge of requests by one key, and a surge of failed sign-ins. Any other kind, such as a watch, stops the build.
 
 ### 1. Capture the run
 
@@ -140,7 +140,7 @@ SPRITES_TOKEN=... nightwatch demo check-sprite -sprite public-replay -org replay
 
 `SPRITES_TOKEN` is an organization token of the organization that holds the Sprite. Keep it on your computer, and never put it on the Sprite.
 
-Each check ends as PASS, WARN or FAIL. A FAIL makes the command exit with an error. A detail that starts with `unverified:` means that the API did not give clear evidence. In the six conditions, that counts as a FAIL. The command also checks the organization, the spend limit and the URL setting. The check `organization of its own` warns when the organization holds other Sprites. That is the only warning to accept, and only when you share an organization on purpose.
+Each check ends as PASS, WARN or FAIL. A FAIL makes the command exit with an error. A detail that starts with `unverified:` means that the API did not give clear evidence. In the 6 conditions, that counts as a FAIL. The command also checks the organization, the spend limit and the URL setting. The check `organization of its own` warns when the organization holds other Sprites. That is the only warning to accept, and only when you share an organization on purpose.
 
 Run the command from your own computer, never from inside the Sprite. A program that controls the Sprite can lie about what it sees. **Run it again after every change** to the organization's connectors, grants, labels or egress policies.
 
@@ -209,7 +209,7 @@ Choose a Sprite name that no connector's name prefix matches. A name such as `ni
      'set -e; d=~/replay/3f2a9c1b07d4; mkdir -p ~/replay; mkdir "$d" "$d/site"; tar -xf /tmp/site.tar -C "$d/site"; install -m 0755 /tmp/nightwatch "$d/nightwatch"; sudo -n rm -f /tmp/site.tar /tmp/nightwatch; cd "$d" && pwd'
    ```
 
-   The last command prints the directory, such as `/home/sprite/replay/3f2a9c1b07d4`. It fails if the release directory exists already, so two releases never mix.
+   The last command prints the directory, such as `/home/sprite/replay/3f2a9c1b07d4`. It fails if the release directory exists already, so 2 releases never mix.
 
 8. **Start the server** as the Sprite's `http` service, with the directory from step 7. Pass no environment variable:
 
@@ -282,7 +282,7 @@ They can do this:
 - Read what visitors send, such as paths and browser headers.
 - Use the Sprite's CPU and bandwidth until the spend limit stops it.
 
-They cannot do this, while the six conditions hold:
+They cannot do this, while the 6 conditions hold:
 
 - Read a secret of yours, because the Sprite has none.
 - Reach your installation, a connector, another Sprite or the internet.

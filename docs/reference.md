@@ -80,7 +80,7 @@ Without record refs, Nightwatch can count rows but not distinct records. It says
 
 A `session_ref` is `sess-` and 16 lowercase hex characters. It must not be the session's secret token.
 
-The two delivery times let Nightwatch tell "no sessions" from "records are missing". Send them also when nothing happened, as a heartbeat. The demo app does so after 30 quiet seconds. Start a new `delivered_from` when the app starts or loses a record. Nightwatch joins two runs when the first has a clean end and the next starts at most 10 minutes later. Any other break makes the coverage partial.
+The 2 delivery times let Nightwatch tell "no sessions" from "records are missing". Send them also when nothing happened, as a heartbeat. The demo app does so after 30 quiet seconds. Start a new `delivered_from` when the app starts or loses a record. Nightwatch joins 2 runs when the first has a clean end and the next starts at most 10 minutes later. Any other break makes the coverage partial.
 
 ### Signed records
 
@@ -184,17 +184,17 @@ Only a case that a watch opened can use these, and it can use no other tool. The
 | `compare_periods` | `group_by`, optional `filter` | The requests of each group in every period, and whether the group is new |
 | `summarize_requests` | `period`, `group_by`, optional `filter` | The 20 largest groups of one period, with requests, distinct records, rows, and first and last time |
 
-- `period` is `P0` to `P8`. P0 is the minute of the match, and P1 is the hour before it. P2 to P8 are the same time on the seven days before.
+- `period` is `P0` to `P8`. P0 is the minute of the match, and P1 is the hour before it. P2 to P8 are the same time on the 7 days before.
 - `group_by` is `operation`, `caller`, `outcome`, `status`, `region` or `tenant`.
 - `filter` takes an `operation`, a `caller` such as `C1`, and an `outcome` of `success`, `denied`, `client_error` or `server_error`.
-- A group is new when P0 has it, no earlier period does and at least three earlier periods are complete.
+- A group is new when P0 has it, no earlier period does and at least 3 earlier periods are complete.
 - `none` means that the logs do not hold the value. `other` hides a value, such as a route that you did not approve.
 
 ## Recipes
 
 | Recipe | Tools that it offers | Model calls | Queries | Must answer before a report |
 | --- | --- | --- | --- | --- |
-| `integration-activity.v1` | `match_jobs`, `compare_activity`, `summarize_exposure`, `check_advisory`, `get_deployment`, `get_identity_history`, `compare_response_shape` | 5 | 12 | The first four. The first two come before any other query. |
+| `integration-activity.v1` | `match_jobs`, `compare_activity`, `summarize_exposure`, `check_advisory`, `get_deployment`, `get_identity_history`, `compare_response_shape` | 5 | 12 | The first 4. The first 2 come before any other query. |
 | `access.v1` | `link_request`, `job_activity`, `compare_activity`, `ownership_history` | 5 | 8 | `link_request`, before any other query |
 | `sign-in.v1` | `sessions_started`, `session_activity` | 5 | 7, with at most 4 of `session_activity` | `sessions_started`, before any other query |
 | `watch.v1` | `compare_periods`, `summarize_requests` | 6 | 10 | `compare_periods` |
@@ -204,7 +204,7 @@ Only a case that a watch opened can use these, and it can use no other tool. The
 | --- | --- |
 | Time for one job | 300 seconds at most (`investigator.deadline`). During a hold, the time until 10 seconds before the last receipt check. |
 | Cost of one run | $1.00 by default (`cost_cap_usd`) |
-| One model call | 100 seconds, with two retries when the provider is overloaded |
+| One model call | 100 seconds, with 2 retries when the provider is overloaded |
 | Rejected reports | One repair, except for the triage |
 | Tries of one job | 3 |
 | Jobs at once | 4, of which at most 2 for watches |
@@ -281,7 +281,7 @@ The demo app has this port when containment is on. Each body is an action that t
 | `POST /v1/actions/revoke` | `revoke_credential` | 200 with `revoked` or `already_revoked` |
 | `POST /v1/actions/invalidate` | `invalidate_session` | 200 with `invalidated` or `already_invalidated` |
 | `POST /v1/actions/reset` | `reset_account` | 200 with `reset` or `already_reset` |
-| `POST /v1/actions/state` | Any of the three | 200 with the state of the target. It does not use up the approval. |
+| `POST /v1/actions/state` | Any of the 3 | 200 with the state of the target. It does not use up the approval. |
 
 ### Evidence service, port 8080
 
@@ -363,7 +363,7 @@ The effect has its own state: `pending`, `verified`, `unverified` or `failed`, f
 
 ## Confidence levels
 
-Code gives a surge report one level. When two rules apply, the lower level wins.
+Code gives a surge report one level. When 2 rules apply, the lower level wins.
 
 | Level | Rule |
 | --- | --- |

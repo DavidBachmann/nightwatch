@@ -82,7 +82,7 @@ To use it, add the `archive` section to `deploy/notifier.json`, connect `my-stor
 | `id` | Where the answer holds the file's ID, as a JSON pointer such as `/entries/0/id`. Without it, the ID is `{file}`. |
 | `conflict_id` | A list of JSON pointers to the ID of the file that already has the name, in an answer 409 |
 | `error_code` | A JSON pointer to a short error code in a failed answer |
-| `metadata_part`, `file_part` | The names of the two parts of a form: `metadata` and `file`, unless you set them |
+| `metadata_part`, `file_part` | The names of the 2 parts of a form: `metadata` and `file`, unless you set them |
 | `link` | The https address that opens a file, with `{id}` or `{file}` in its path |
 | `folder_link` | The https address that shows all files. The first alert of a case links there. |
 | `check_path` | A path that answers a GET with 200 and changes nothing. Only `nightwatch doctor` calls it. |

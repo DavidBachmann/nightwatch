@@ -138,7 +138,7 @@ What stays safe:
 
 `nightwatch connect` uses your `fly` login, as every `fly` command does. It sends the login token only to Fly's API, and keeps it in memory. The token never reaches a file, an argument or an error.
 
-The command fetches up to seven days of your app's raw logs. They can hold anything that your app writes. They go into a temporary file with mode 0600, in a directory that only you can open.
+The command fetches up to 7 days of your app's raw logs. They can hold anything that your app writes. They go into a temporary file with mode 0600, in a directory that only you can open.
 
 What the attacker gets:
 
@@ -159,7 +159,7 @@ What stays safe:
 ### The question of a watch
 
 - **Gets:** the topic of the investigation. The question goes to the model provider as it is, with any name or secret that it holds.
-- **Stays safe:** the system prompt, the tools, the limits and the report rules. A model that follows an order in the question still has only two read-only tools, and its report must pass the same checks.
+- **Stays safe:** the system prompt, the tools, the limits and the report rules. A model that follows an order in the question still has only 2 read-only tools, and its report must pass the same checks.
 
 ### A question in the Slack thread
 

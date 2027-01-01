@@ -6,25 +6,25 @@ It works for every [connected app](deploy.md#connect-your-app), without a rule f
 
 ## The comparison
 
-The Detector cuts time into windows of 10 minutes. When a window closes, it waits one minute for late log lines. Then it compares the window with the same 10 minutes on each of the seven days before.
+The Detector cuts time into windows of 10 minutes. When a window closes, it waits one minute for late log lines. Then it compares the window with the same 10 minutes on each of the 7 days before.
 
-"Usual" is the **median** of those earlier counts: sort them, and take the one in the middle. One very busy day moves an average a lot, but it hardly moves the median. With an even number of counts, Nightwatch takes the lower of the two in the middle.
+"Usual" is the **median** of those earlier counts: sort them, and take the one in the middle. One very busy day moves an average a lot, but it hardly moves the median. With an even number of counts, Nightwatch takes the lower of the 2 in the middle.
 
 A key is far busier than usual when it makes 10 times the median, and at least 500 successful requests.
 
 ### An example with invented numbers
 
-The key `reports` reads `GET /v1/records`. The Detector looks at the window from 02:00 to 02:10. These are the counts of the seven days before:
+The key `reports` reads `GET /v1/records`. The Detector looks at the window from 02:00 to 02:10. These are the counts of the 7 days before:
 
 | 1 day ago | 2 days | 3 days | 4 days | 5 days | 6 days | 7 days |
 | --- | --- | --- | --- | --- | --- | --- |
 | 121 | 118 | 2,400 | 126 | 110 | 125 | 120 |
 
 1. Three days ago, the 2,400 requests opened a case. The Detector leaves that day out.
-2. The other six counts in order are 110, 118, 120, 121, 125 and 126. The lower of the two in the middle is 120, so the usual count is 120.
+2. The other 6 counts in order are 110, 118, 120, 121, 125 and 126. The lower of the 2 in the middle is 120, so the usual count is 120.
 3. Ten times 120 is 1,200. That is more than 500, so the limit is 1,200.
 
-Tonight, 900 requests open no case, and 1,350 requests open one. For a key that usually makes 12 requests, ten times the median is only 120. The limit is then 500.
+Tonight, 900 requests open no case, and 1,350 requests open one. For a key that usually makes 12 requests, 10 times the median is only 120. The limit is then 500.
 
 ### Which earlier windows count
 
@@ -33,9 +33,9 @@ An earlier window sets the usual count only when both of these are true:
 - **The Detector saw all of it.** A window is incomplete when it overlaps a gap in the feed, a hole in imported history or the time before pairing. A window in which the whole app logged no accepted request also does not count. Missing data never counts as zero.
 - **No case of this comparison holds its requests.** So an attack never becomes the usual traffic. A large job that repeats every day does not either, and it opens a case each time.
 
-Nightwatch needs three such windows. With the default settings, a new feed gets them after three days, or at once from [its history](#the-history-of-a-new-app). Until then:
+Nightwatch needs 3 such windows. With the default settings, a new feed gets them after 3 days, or at once from [its history](#the-history-of-a-new-app). Until then:
 
-| Check | While fewer than three earlier windows count |
+| Check | While fewer than 3 earlier windows count |
 | --- | --- |
 | Far more requests | The limit is 500 requests |
 | New operation, new caller, more records, failed sign-ins | Opens no case |
@@ -58,7 +58,7 @@ An operation is a method and a route, such as `GET /v1/guests`. Nightwatch notic
 
 When the logs name no caller, those requests count as a group of their own. The case says how many they are and never assigns them to a known key.
 
-One window can open several cases, at most 10. Beyond that, the Detector keeps cases in this order: far more requests, new operations, far more records, new callers. Coverage then says how many it dropped. When the high traffic goes on, it joins the open case if that case's last window ended at most three windows earlier.
+One window can open several cases, at most 10. Beyond that, the Detector keeps cases in this order: far more requests, new operations, far more records, new callers. Coverage then says how many it dropped. When the high traffic goes on, it joins the open case if that case's last window ended at most 3 windows earlier.
 
 ### Far more records at the same pace
 
@@ -94,7 +94,7 @@ The `baseline` section of `deploy/detector.json` changes the limits. These are t
 | `surge_floor` | The lowest count that opens such a case | At least 1 |
 | `breadth_factor` | How many times the median is far more records | 1 to 1000 |
 | `breadth_floor` | The lowest number of records that opens such a case | At least 1 |
-| `max_rows` | The most stored requests that one full comparison reads, over all eight windows | 100 to 50000 |
+| `max_rows` | The most stored requests that one full comparison reads, over all 8 windows | 100 to 50000 |
 
 Run `nightwatch setup` to deploy a change. For a small app, lower `surge_floor`: with 500, a jump from 5 to 60 requests opens nothing. A low value opens more cases, and each case can cost a model call.
 
@@ -106,12 +106,12 @@ For a busier app, shorten `window` or raise `max_rows`. A comparison needs about
 
 ## The history of a new app
 
-`nightwatch connect` sends the requests of up to seven earlier days to your Detector. So the comparison can start at once. The command says for how many of the next 24 hours it can already compare.
+`nightwatch connect` sends the requests of up to 7 earlier days to your Detector. So the comparison can start at once. The command says for how many of the next 24 hours it can already compare.
 
 - It sends only the fields that your mapping names, and only requests on routes that you accepted.
 - The minutes between the fetch and the first live request are missing. The windows in that gap do not count later.
-- A busy app gets fewer days. Hours without three earlier days keep learning.
-- When Fly stores no logs, or its API fails, the app learns from the first live day on. Run the command again within seven days, and it offers to load the earlier days.
+- A busy app gets fewer days. Hours without 3 earlier days keep learning.
+- When Fly stores no logs, or its API fails, the app learns from the first live day on. Run the command again within 7 days, and it offers to load the earlier days.
 
 ### Import earlier logs
 
@@ -126,7 +126,7 @@ The export stays on your computer. The preview shows the period, the number of r
 
 - One import holds at most 100,000 requests. Split a larger export by date.
 - The Detector keeps only the time before the feed's first live request. It refuses an export that overlaps history it already has.
-- A stretch without a line that is longer than one window counts as not seen. This is also true between two imports.
+- A stretch without a line that is longer than one window counts as not seen. This is also true between 2 imports.
 - History serves only the comparison. It never opens a case, matches a watch or proves that the feed works.
 
 If your request IDs are not unique, a log line that arrives live after the import can count twice.
@@ -150,7 +150,7 @@ Name your sign-in route, and Nightwatch also compares the number of failed sign-
 - `operation` is the method and the route. The feed must accept the route. Status 401 or 403 is a failed sign-in, and a 2xx status is a successful one.
 - `session_prefix` is how your app's session references start, if it logs one as the caller after a sign-in. It has 2 to 16 lowercase letters and digits, starts with a letter and ends with `-`. Every sign-in creates a new session, so Nightwatch does not report these as new callers. **Log a reference, never the session token itself.**
 
-Each part is optional. The limit is the one for requests: 10 times the median, and at least 500 failures. This check opens no case before three earlier windows count. It misses an attack in the first days of a feed. To hear about fewer failures, lower `surge_floor` or write [a watch for refusals](cookbook.md#somebody-tries-the-admin-pages).
+Each part is optional. The limit is the one for requests: 10 times the median, and at least 500 failures. This check opens no case before 3 earlier windows count. It misses an attack in the first days of a feed. To hear about fewer failures, lower `surge_floor` or write [a watch for refusals](cookbook.md#somebody-tries-the-admin-pages).
 
 The case is critical and pages at once, with the number of failed and successful sign-ins. Job receipts cannot explain a failed sign-in, so the page never waits.
 
@@ -165,7 +165,7 @@ The investigator can also look at what the successful sign-ins did next. For tha
 
 `service` and `environment` must match the `fly_app` and `environment` of the paired feed. One app in one environment has at most one source. Setup writes the block for the demo.
 
-The investigator lists the sessions of the window and follows up to four. It names a session for review when that session got records through an operation that its account had never used. The checked report goes out as a second message, and you can then [end the session](contain.md).
+The investigator lists the sessions of the window and follows up to 4. It names a session for review when that session got records through an operation that its account had never used. The checked report goes out as a second message, and you can then [end the session](contain.md).
 
 The report calls the sessions ordinary only when every session record arrived and the investigator followed every session. Otherwise it says that the activity is unknown, and how many sessions it examined. When session records are missing, the case names [the reason](reference.md#sign-in-tools).
 

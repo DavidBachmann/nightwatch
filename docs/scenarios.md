@@ -33,7 +33,7 @@ Leave out a field to get its default. "Required" means that the field has no def
 | `notify` | The route of the test page, when `watch test` names no other | `resend`, `slack` or the name of [your own channel](connectors.md#your-own-channel) | The notifier's primary route |
 | `mapping_version` | A record of the log mapping's format. Nightwatch stores and shows the number, and it changes no match. | `1` or more | `1` |
 | `scope.source` | The Fly app of the paired feed | The name of the Fly app. `-app` replaces it. | Required |
-| `scope.service` | The same name again. Nightwatch refuses two different names, because such a watch never matches. | The name of the Fly app | The same as `scope.source` |
+| `scope.service` | The same name again. Nightwatch refuses 2 different names, because such a watch never matches. | The name of the Fly app | The same as `scope.source` |
 | `scope.environment` | The environment of the paired feed | `production`, unless you gave `nightwatch connect` another `-environment` | Required, here or as `-environment` |
 | `rule.match` | How the rule compares the operation | `exact_operation` | `exact_operation` |
 | `rule.operation` | The method in capitals, one space and the route template | The template as your app logs it, with the same placeholder names, such as `GET /v1/items/:id` | Required |
@@ -52,13 +52,13 @@ The detector counts by completion time, so neither late log lines nor a restart 
 
 One app can have several watches on the same operation and caller when their outcomes differ. `any` covers every outcome, so it stands alone. The detector refuses a second watch on the same operation and caller when their outcomes overlap. A different count does not change that.
 
-It does not compare a watch for every caller with a watch for one caller. Both can exist on the same operation, and one request of that caller can match both. With a count of 1, such a request opens two cases. It also sends two pages when both watches are enabled.
+It does not compare a watch for every caller with a watch for one caller. Both can exist on the same operation, and one request of that caller can match both. With a count of 1, such a request opens 2 cases. It also sends 2 pages when both watches are enabled.
 
 ### Refusals
 
 An app often logs no caller for a request that it denied. A watch for one `credential_ref` then misses the request, so use `route_only` for refusals. Check the route too: an app that refuses a request before its router runs can log no route, or a name such as `unmatched`. No watch on the real route sees that request. The preview of `watch add` warns you when most of the stored requests that count and did not succeed name no caller.
 
-Refused sign-ins overlap a built-in check. When the feed has a `sign_in` section, the detector also looks for a surge of [failed sign-ins](usual.md#failed-sign-ins). That check needs at least 500 failures in a window by default. One attack can open two cases, one from your watch and one from that check.
+Refused sign-ins overlap a built-in check. When the feed has a `sign_in` section, the detector also looks for a surge of [failed sign-ins](usual.md#failed-sign-ins). That check needs at least 500 failures in a window by default. One attack can open 2 cases, one from your watch and one from that check.
 
 ## Check, add, test and enable
 
@@ -156,10 +156,10 @@ The investigator works from a copy of at most 2,000 requests, which the detector
 - As far as the limit allows, the copy holds every request for the watched operation, and every other request of the callers that matched (with a count, of every caller whose requests reached it). An operation that you did not approve shows only as "other".
 - The copy takes the requests for the watched operation first: those of the minute, and then those of the other periods. Other requests of the callers fill what is left, so a busy caller does not hide whether the match is new.
 - The model sees times, counts, approved operations, outcomes, statuses and regions. It sees callers and tenants as refs such as C1 and T1, and it never sees a record ID. The case page shows you the real names.
-- Beside each finding, the case page and the case file show the query that it cites and the largest groups of its answer. Compare the two: the detector can check that a number is real, but not that the sentence uses it for the right thing.
+- Beside each finding, the case page and the case file show the query that it cites and the largest groups of its answer. Compare both: the detector can check that a number is real, but not that the sentence uses it for the right thing.
 - A period with a gap in the feed counts as partial. The investigator calls something new only when at least 3 earlier periods are complete, so a feed that you paired today cannot say much yet.
 
-The answer is one of three: the match needs attention, it fits the earlier use, or the logs cannot tell. The logs show requests, not reasons, so expect facts that narrow the question down. Before you see an answer, the detector computes each query again from its own copy. If one number differs, it rejects the report and shows a rule-based one. No answer closes a case.
+The answer is one of 3: the match needs attention, it fits the earlier use, or the logs cannot tell. The logs show requests, not reasons, so expect facts that narrow the question down. Before you see an answer, the detector computes each query again from its own copy. If one number differs, it rejects the report and shows a rule-based one. No answer closes a case.
 
 ### What it costs
 
@@ -173,7 +173,7 @@ One run of an investigation spends at most `cost_cap_usd` of the investigator's 
 | --- | --- |
 | A wildcard, such as every `DELETE` or `/v1/customers/*` | Write one file for each operation. A `*` in a path is plain text: `watch check` accepts `GET /v1/customers/*` with a warning and exit code 0. `DELETE *` has no path, so it is an error. |
 | A count for each caller on its own | Write one file for each `credential_ref`. With `route_only`, all callers count together. |
-| Only callers that are new to the operation | The [learned baseline](usual.md) opens a case when a new caller succeeds on a familiar operation. It needs three earlier windows that the feed fully observed. Nothing does this for refusals or errors. |
+| Only callers that are new to the operation | The [learned baseline](usual.md) opens a case when a new caller succeeds on a familiar operation. It needs 3 earlier windows that the feed fully observed. Nothing does this for refusals or errors. |
 | "Far more than usual" in place of a fixed number | The learned baseline opens a case for a surge of successful requests: 10 times the usual number, and at least 500 in a window of 10 minutes. A jump from 5 to 60 opens nothing. You can lower that floor, `surge_floor`, in the feed's [`baseline` section](usual.md#settings). Nothing does this for refusals or errors, except for failed sign-ins. |
 | A number of rows or records in one answer | A watch reads no row counts. The baseline compares how many distinct records one caller reads in a window, not in one answer. It needs record refs in your logs, and at least 50 records by default. |
 | A time of day, such as only at night | No rule does this. A watch works at every hour. |
