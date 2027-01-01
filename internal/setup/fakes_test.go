@@ -71,7 +71,13 @@ type fakeFly struct {
 	onBuild func()
 	// onOrgToken runs while CreateOrgToken mints the token.
 	onOrgToken func()
+	// files maps an app and a path to a file on its volume. cutFile breaks
+	// off every copy in the middle.
+	files   map[string][]byte
+	cutFile bool
 }
+
+const readTokenForTests = "FlyV1 fm2_read-token-for-tests"
 
 func newFakeFly(ev *events) *fakeFly {
 	pass := func(role string) string {
@@ -84,7 +90,7 @@ func newFakeFly(ev *events) *fakeFly {
 		ips: map[string][]doctor.IPAddress{}, find: map[string]string{},
 		doctor: map[string]string{"detector": pass("detector"), "investigator": pass("investigator"), "notifier": pass("notifier"),
 			"responder": pass("responder")},
-		proxyBase: "http://detector.test",
+		proxyBase: "http://detector.test", files: map[string][]byte{},
 	}
 }
 
@@ -203,6 +209,40 @@ func (f *fakeFly) CreateOrgToken(_ context.Context, org, name string) (string, e
 	f.orgTokens = append(f.orgTokens, tok)
 	f.ev.add("fly tokens create org %s", org)
 	return tok, nil
+}
+
+func (f *fakeFly) CreateReadToken(_ context.Context, org, name string, expiry time.Duration) (string, error) {
+	f.record("tokens create readonly", org, name, expiry.String())
+	if err := f.fails("tokens create readonly"); err != nil {
+		return "", err
+	}
+	f.ev.add("fly tokens create readonly %s", org)
+	return readTokenForTests, nil
+}
+
+func (f *fakeFly) PutFile(_ context.Context, app, local, remote string) error {
+	f.record("ssh sftp put", app, remote)
+	if err := f.fails("put " + remote); err != nil {
+		return err
+	}
+	if _, ok := f.files[app+remote]; ok {
+		return fmt.Errorf("remote file %s already exists", remote)
+	}
+	b, err := os.ReadFile(local)
+	if f.cutFile {
+		b = b[:len(b)/2]
+	}
+	f.files[app+remote] = b
+	f.ev.add("fly sftp put %s %s", app, remote)
+	return err
+}
+
+func (f *fakeFly) GetFile(_ context.Context, app, remote, local string) error {
+	b, ok := f.files[app+remote]
+	if !ok {
+		return fmt.Errorf("remote path %s: file does not exist", remote)
+	}
+	return os.WriteFile(local, b, 0o600)
 }
 
 func (f *fakeFly) BuildImage(_ context.Context, r BuildRequest) (string, error) {
@@ -657,6 +697,8 @@ type fakePrompter struct {
 	answers map[string]string
 	confirm map[string]bool
 	asked   []string
+	// onConfirm runs at each confirmation.
+	onConfirm func()
 }
 
 func (p *fakePrompter) Interactive() bool { return true }
@@ -694,6 +736,9 @@ func (p *fakePrompter) Confirm(_ context.Context, question string, def bool) (bo
 	if !ok {
 		p.t.Errorf("unexpected confirmation %q", question)
 		return false, errors.New("unexpected confirmation")
+	}
+	if p.onConfirm != nil {
+		p.onConfirm()
 	}
 	return p.confirm[k], nil
 }

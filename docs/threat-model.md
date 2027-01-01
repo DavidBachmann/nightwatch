@@ -93,7 +93,7 @@ What stays safe:
 
 ### The Detector Machine
 
-- **Gets:** everything that the Detector does. That includes grants, wake requests, private values, pages and the choice of the report that you see. With a paired feed, it also holds a token that reads the logs of the whole organization. With containment, it can sign an action on any key, session or account that the demo API knows, without a person. **This is the main trust root.**
+- **Gets:** everything that the Detector does. That includes grants, wake requests, private values, pages and the choice of the report that you see. With a connected app, it also holds a token that reads the logs of the whole organization. The one that `nightwatch connect` creates ends after one year. With containment, it can sign an action on any key, session or account that the demo API knows, without a person. **This is the main trust root.**
 - **Stays safe:** connector keys, which exist only in the Sprites gateway. The notifier's config fixes the page recipients.
 
 ### The Detector's Sprites token
@@ -133,6 +133,23 @@ What stays safe:
 - The built-in rules, the evidence, the reports and the list of recipients.
 - Targets that no case offers. The containment config must list the key, or the app of the session or account.
 - A finished action. Nightwatch cannot undo it.
+
+### Your computer while you connect an app
+
+`nightwatch connect` uses your `fly` login, as every `fly` command does. It sends the login token only to Fly's API, and keeps it in memory. The token never reaches a file, an argument or an error.
+
+The command fetches up to seven days of your app's raw logs. They can hold anything that your app writes. They go into a temporary file with mode 0600, in a directory that only you can open.
+
+What the attacker gets:
+
+- A program that runs as you can read the file while it exists. The same program can already fetch these logs with your `fly` login.
+- A command that is killed, or a computer that loses power, leaves the file behind. Look for `nightwatch-logs-*` in your temporary directory and delete it.
+
+What stays safe:
+
+- The file is gone before the deployment starts. It is also gone after an error, Ctrl-C or a closed terminal window.
+- Only the fields of the approved mapping go to your Detector, through `fly proxy`. No log line goes anywhere else, and none goes to a model.
+- The new log token goes from `fly` to `fly secrets import` on standard input. It is never shown or stored on your computer.
 
 ### The model or its provider
 

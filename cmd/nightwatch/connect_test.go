@@ -86,6 +86,10 @@ func fakeFly(args []string) {
 		fmt.Fprintln(os.Stderr, text)
 		os.Exit(1)
 	}
+	if os.Getenv(fakeCloudEnv) != "" && args[0] != "proxy" {
+		fakeCloud(dir, args, fail)
+		return
+	}
 	if args[0] == "auth" {
 		if mode == "logged-out" {
 			fail("Error: no access token available. Please login with 'flyctl auth login'")
@@ -314,7 +318,7 @@ func TestCommandsWithAFileStartAProxy(t *testing.T) {
 func TestLocalCommandsStartNothing(t *testing.T) {
 	h := newFlyHarness(t)
 	for _, args := range [][]string{
-		{"help"}, {"version"}, {"watch", "help"}, {"watch", "list", "-h"}, {"open", "-h"}, {"incidents", "-h"}, {"test-page", "-h"},
+		{"help"}, {"version"}, {"watch", "help"}, {"watch", "list", "-h"}, {"open", "-h"}, {"incidents", "-h"}, {"test-page", "-h"}, {"connect", "-h"},
 		{"demo", "capture", "-h"}, {"history", "import", "-h"}, {"watch", "check", "missing.json"}, {"watch", "add", "missing.json"},
 		{"resolve", "NW-42"}, {"open", "42"}, {"open", "NW-42", "NW-43"},
 		{"history", "import", "missing.jsonl", "-feed", "a", "-config", "missing.json"},
@@ -474,7 +478,7 @@ func TestInterruptStopsTheProxy(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no signals")
 	}
-	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP} {
 		h := newFlyHarness(t, "acme")
 		cmd, out := startMain(t, "inspect", "NW-43")
 		h.waitLog(t, "slow")
@@ -602,6 +606,8 @@ func TestOpen(t *testing.T) {
 	}
 
 	busy.Close()
+	// A late write of the first browser would look like the second one.
+	h.waitLog(t, "browser")
 	os.Remove(filepath.Join(h.dir, "browser"))
 	stdout, stderr, _ = h.run("open", "NW-42")
 	address := fmt.Sprintf("http://localhost:%d/cases/NW-42", casePagePort)

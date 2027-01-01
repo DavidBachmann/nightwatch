@@ -39,6 +39,15 @@ type Fly interface {
 	ImportSecrets(ctx context.Context, app string, env []byte) error
 	// CreateOrgToken returns a short-lived Fly organization token.
 	CreateOrgToken(ctx context.Context, org, name string) (string, error)
+	// CreateReadToken returns a Fly token that can only read, for the whole
+	// organization.
+	CreateReadToken(ctx context.Context, org, name string, expiry time.Duration) (string, error)
+	// PutFile copies a local file to the app's Machine. fly refuses a
+	// remote file that exists.
+	PutFile(ctx context.Context, app, local, remote string) error
+	// GetFile copies a file of the app's Machine to local, which must not
+	// exist yet.
+	GetFile(ctx context.Context, app, remote, local string) error
 	// BuildImage builds the image once and pushes it to the registry of
 	// req.App. It returns the image reference.
 	BuildImage(ctx context.Context, req BuildRequest) (string, error)
@@ -261,6 +270,33 @@ func (c *CLI) CreateOrgToken(ctx context.Context, org, name string) (string, err
 		return "", err
 	}
 	return parseOrgToken(out)
+}
+
+// CreateReadToken keeps fly's output out of any error, as CreateOrgToken
+// does.
+func (c *CLI) CreateReadToken(ctx context.Context, org, name string, expiry time.Duration) (string, error) {
+	out, err := c.run(ctx, runOpts{secret: true}, "tokens", "create", "readonly", "--org", org, "--expiry", expiry.String(), "--name", name)
+	if err != nil {
+		return "", err
+	}
+	return parseOrgToken(out)
+}
+
+// LoginToken returns the token of fly's own login. It is a secret, and fly's
+// output stays out of any error.
+func (c *CLI) LoginToken(ctx context.Context) (string, error) {
+	out, err := c.run(ctx, runOpts{secret: true}, "auth", "token", "-q")
+	return strings.TrimSpace(string(out)), err
+}
+
+func (c *CLI) PutFile(ctx context.Context, app, local, remote string) error {
+	_, err := c.run(ctx, runOpts{}, "ssh", "sftp", "put", local, remote, "--app", app)
+	return err
+}
+
+func (c *CLI) GetFile(ctx context.Context, app, remote, local string) error {
+	_, err := c.run(ctx, runOpts{}, "ssh", "sftp", "get", remote, local, "--app", app)
+	return err
 }
 
 func (c *CLI) BuildImage(ctx context.Context, r BuildRequest) (string, error) {
@@ -534,7 +570,7 @@ func parseOrgToken(out []byte) (string, error) {
 			return t, nil
 		}
 	}
-	return "", errors.New("fly tokens create org printed no FlyV1 token")
+	return "", errors.New("fly tokens create printed no FlyV1 token")
 }
 
 // capWriter keeps at most max bytes and drops the rest.

@@ -352,7 +352,7 @@ func TestPairFeedDetectNewRoutesPreview(t *testing.T) {
 		`Other +lines on another route template: stored as unapproved, so the baseline can see a new operation\.`,
 		`GET /api/v1/items/:itemId/\{unknown\} +20 completions in the export, stored as unapproved\n`,
 		`GET /api/v1/\{unknown\}/\{unknown\}/\{unknown\} +1 completions in the export, stored as unapproved\n`,
-		`1 completions in the export carry a value where an accepted template has a placeholder: counted only\n`,
+		`1 completions in the export hold another word where an accepted template has a placeholder: counted only\n`,
 	} {
 		if !regexp.MustCompile(want).MatchString(stderr.String()) {
 			t.Errorf("the preview does not match %q:\n%s", want, stderr.String())

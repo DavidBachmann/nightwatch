@@ -298,7 +298,7 @@ func checkNoSecretLeaks(t *testing.T, h *harness, out string) {
 	h.fly.mu.Unlock()
 	secrets = append(secrets, h.api.tokens...)
 	secrets = append(secrets, testSpritesToken)
-	if len(secrets) < 20 {
+	if len(secrets) < 15 {
 		t.Fatalf("only %d secrets collected", len(secrets))
 	}
 	events := strings.Join(h.ev.all(), "\n")

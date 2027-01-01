@@ -188,6 +188,65 @@ func reviewPositions(template string) []int {
 	return positions
 }
 
+// MayHoldValue reports whether a route template keeps a literal segment that
+// may be a customer value, such as acme in /v1/customers/acme/guests. An app
+// can log a real path in its route template field, so the owner must confirm
+// such a template on its own.
+func MayHoldValue(template string) bool {
+	if !strings.HasPrefix(template, "/") {
+		return true
+	}
+	segs := strings.Split(template, "/")
+	for i, seg := range segs {
+		switch {
+		case !literalSegment.MatchString(seg):
+			// A placeholder of any style, such as {id} or *.
+			segs[i] = placeholder
+		case seg != "" && valueSegment(seg):
+			return true
+		}
+	}
+	return len(reviewPositions(strings.Join(segs, "/"))) > 0
+}
+
+// MayHoldValueNear is MayHoldValue for a route that is shown because it is
+// near like. It also finds acme in /v1/acme/orders near /v1/:tenant/guests.
+func MayHoldValueNear(route, like string) bool {
+	if MayHoldValue(route) {
+		return true
+	}
+	segs := strings.Split(route[1:], "/")
+	for i, value := range NewApprovedRoutes([]string{like}).valuePositions(segs) {
+		if value && !approvedPlaceholder(segs[i]) {
+			return true
+		}
+	}
+	return false
+}
+
+// OnlyRouteWords reports whether a holds a placeholder in the place of some
+// segment of route, and each such segment is a version or a common route
+// word, such as export in /v1/orders/export beside /v1/orders/:id. Only the
+// owner knows whether that is a fixed route or a customer with this name. It
+// says no for another placeholder, which can hold a name as :acme does.
+func (a ApprovedRoutes) OnlyRouteWords(route string) bool {
+	if MayHoldValue(route) {
+		return false
+	}
+	segs := strings.Split(route[1:], "/")
+	words := 0
+	for i, value := range a.valuePositions(segs) {
+		if !value {
+			continue
+		}
+		if name, _, _ := strings.Cut(segs[i], "."); !routeWords[name] && !versionSegment.MatchString(name) {
+			return false
+		}
+		words++
+	}
+	return words > 0
+}
+
 // render writes shape segments as a template, numbering the placeholders.
 func render(segments []string) string {
 	var b strings.Builder

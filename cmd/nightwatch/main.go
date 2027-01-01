@@ -24,6 +24,7 @@ commands:
   investigate   investigate a window of a log export on this computer, offline
   pair-feed     pair a saved mapping with a Fly app's live log stream, after one preview
   setup         set up Nightwatch in a Fly organization, from this checkout
+  connect       connect your Fly app to it, and learn from its last days: connect my-api
   channel       send alerts to your phone: channel add telegram
   archive       keep a PDF of each case in a document storage: archive add box -folder ID
   detector      run the always-on rule engine
@@ -85,6 +86,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runPairFeed(args[1:], stdout, stderr)
 	case "setup":
 		return runSetup(args[1:], stdout, stderr)
+	case "connect":
+		return runConnect(args[1:], stdout, stderr)
 	case "channel":
 		return runChannel(args[1:], stdout, stderr)
 	case "archive":

@@ -150,7 +150,7 @@ func TestRouteValueStaysOutOfTheCLI(t *testing.T) {
 	}
 	for _, want := range []string{
 		`GET /v1/\{unknown\}/\{unknown\} +4 completions in the export, stored as unapproved\n`,
-		`6 completions in the export carry a value where an accepted template has a placeholder: counted only\n`,
+		`6 completions in the export hold another word where an accepted template has a placeholder: counted only\n`,
 	} {
 		if !regexp.MustCompile(want).MatchString(preview.String()) {
 			t.Errorf("the pair-feed preview does not match %q:\n%s", want, preview.String())

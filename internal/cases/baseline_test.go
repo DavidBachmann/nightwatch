@@ -120,6 +120,9 @@ func TestHistoryOfAnotherPairingIsAHole(t *testing.T) {
 		if !sp.From.Equal(sp.To) {
 			t.Errorf("span %v to %v covers time that holds a completion of another pairing", sp.From, sp.To)
 		}
+		if sp.Opens || sp.Closes {
+			t.Errorf("span %v can join another import, although its own import has duplicates", sp)
+		}
 	}
 	if n, err := s.BaselineCount(ctx, apiScope("c", time.Time{}), start, observedAt, false); err != nil || n != 31 {
 		t.Errorf("new pairing count = %d, %v; want only its own 31", n, err)

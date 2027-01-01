@@ -2,7 +2,7 @@
 
 Nightwatch compares your app's traffic with the same time on earlier days. It opens a case when something is new or far busier than usual. This page explains the comparison, what opens a case and which limits you can change.
 
-It works for every [paired feed](deploy.md#pair-a-live-feed), without a rule from you and without AI. To watch for one exact request instead, [write a watch](scenarios.md).
+It works for every [connected app](deploy.md#connect-your-app), without a rule from you and without AI. To watch for one exact request instead, [write a watch](scenarios.md).
 
 ## The comparison
 
@@ -33,7 +33,7 @@ An earlier window sets the usual count only when both of these are true:
 - **The Detector saw all of it.** A window is incomplete when it overlaps a gap in the feed, a hole in imported history or the time before pairing. A window in which the whole app logged no accepted request also does not count. Missing data never counts as zero.
 - **No case of this comparison holds its requests.** So an attack never becomes the usual traffic. A large job that repeats every day does not either, and it opens a case each time.
 
-Nightwatch needs three such windows. With the default settings, a new feed gets them after three days, or at once when you [import earlier logs](#import-earlier-logs). Until then:
+Nightwatch needs three such windows. With the default settings, a new feed gets them after three days, or at once from [its history](#the-history-of-a-new-app). Until then:
 
 | Check | While fewer than three earlier windows count |
 | --- | --- |
@@ -104,9 +104,18 @@ With the defaults, `max_rows` allows about 2,500 requests per window, or 4 a sec
 
 For a busier app, shorten `window` or raise `max_rows`. A comparison needs about 1.3 KB of memory per row. The default needs about 30 MB of the Machine's 256 MB.
 
-## Import earlier logs
+## The history of a new app
 
-A log export gives a new feed its history at once:
+`nightwatch connect` sends the requests of up to seven earlier days to your Detector. So the comparison can start at once. The command says for how many of the next 24 hours it can already compare.
+
+- It sends only the fields that your mapping names, and only requests on routes that you accepted.
+- The minutes between the fetch and the first live request are missing. The windows in that gap do not count later.
+- A busy app gets fewer days. Hours without three earlier days keep learning.
+- When Fly stores no logs, or its API fails, the app learns from the first live day on. Run the command again within seven days, and it offers to load the earlier days.
+
+### Import earlier logs
+
+Import a log export yourself after you paired a feed by hand. You can also import older days from your own log store:
 
 ```sh
 nightwatch history import api-export.jsonl -feed my-api \
@@ -117,14 +126,16 @@ The export stays on your computer. The preview shows the period, the number of r
 
 - One import holds at most 100,000 requests. Split a larger export by date.
 - The Detector keeps only the time before the feed's first live request. It refuses an export that overlaps history it already has.
-- A stretch without a line that is longer than one window counts as not seen.
+- A stretch without a line that is longer than one window counts as not seen. This is also true between two imports.
 - History serves only the comparison. It never opens a case, matches a watch or proves that the feed works.
 
 If your request IDs are not unique, a log line that arrives live after the import can count twice.
 
 ### What starts the learning again
 
-A new pairing that only adds routes keeps the history of the old routes. Each added route learns from then on. Any other change to the pairing starts the comparison again: another app, environment or mapping, or a removed route. Import the history again under the new pairing.
+A new pairing that only adds routes keeps the history of the old routes. Each added route learns from then on. Any other change to the pairing starts the comparison again: another app, environment or mapping, or a removed route. `nightwatch connect` explains this and asks before such a change, except with `-yes`. It then sends the history again.
+
+With unique request IDs, a request from an earlier pairing does not count again. The command then says how many requests the Detector did not store, and that it still learns.
 
 A restart of the Detector loses nothing: it continues with the next window.
 

@@ -2,7 +2,7 @@
 
 A scenario is one kind of request that you want to hear about, such as "someone deleted a customer". You describe it in a JSON file, and Nightwatch runs it as a **watch**. When the request happens, the watch opens a case. It can also page you and have the AI investigator answer a question about it.
 
-A watch covers one operation of one app, in the HTTP request logs of a [paired feed](deploy.md#pair-a-live-feed). An operation is a method and a route template.
+A watch covers one operation of one app, in the HTTP request logs of a [connected app](deploy.md#connect-your-app). An operation is a method and a route template.
 
 ## A complete file
 
@@ -34,7 +34,7 @@ Leave out a field to get its default. "Required" means that the field has no def
 | `mapping_version` | A record of the log mapping's format. Nightwatch stores and shows the number, and it changes no match. | `1` or more | `1` |
 | `scope.source` | The Fly app of the paired feed | The name of the Fly app. `-app` replaces it. | Required |
 | `scope.service` | The same name again. Nightwatch refuses two different names, because such a watch never matches. | The name of the Fly app | The same as `scope.source` |
-| `scope.environment` | The environment of the paired feed | The name that you gave to `pair-feed`, such as `production` | Required, here or as `-environment` |
+| `scope.environment` | The environment of the paired feed | `production`, unless you gave `nightwatch connect` another `-environment` | Required, here or as `-environment` |
 | `rule.match` | How the rule compares the operation | `exact_operation` | `exact_operation` |
 | `rule.operation` | The method in capitals, one space and the route template | The template as your app logs it, with the same placeholder names, such as `GET /v1/items/:id` | Required |
 | `rule.route_only` | Whether every caller counts | `true` without `credential_ref`, `false` with it | Required without `credential_ref`, otherwise `false` |
@@ -72,7 +72,7 @@ Refused sign-ins overlap a built-in check. When the feed has a `sign_in` section
 
    The check cannot know which routes your feed approved. It knows what your logs hold only when you [give it a log export](#try-it-on-a-log-export).
 
-2. **Approve the route.** The paired feed must have approved the route template. It never stores a request on another route in a form that a watch can match, and `watch add` refuses such a watch. To approve one more route, [pair the feed again](deploy.md#pair-a-live-feed) with the complete list of templates in `-routes`.
+2. **Approve the route.** The paired feed must have approved the route template. It never stores a request on another route in a form that a watch can match, and `watch add` refuses such a watch. To approve one more route, [run `nightwatch connect` again](deploy.md#routes-that-the-feed-leaves-out).
 
 3. **Add the watch.** On the computer that ran setup, run
 

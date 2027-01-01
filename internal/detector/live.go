@@ -484,7 +484,7 @@ func (w *Detector) liveWindow(ctx context.Context, p baselinePairing, win inquir
 	if err != nil {
 		return nil, err
 	}
-	fc := feedCoverage(cov, staleSince(p.pairedAt, p.status, now), now)
+	fc := feedCoverage(cov, staleSince(p.pairedAt, p.status, now), now, w.baseline.window)
 	lw := &LiveWindow{Start: win.From, End: win.To, Bars: make([]LiveBar, inquiry.PriorDays+1)}
 	var windows [inquiry.PriorDays + 1]inquiry.CountedWindow
 	for k := 0; k <= inquiry.PriorDays; k++ {

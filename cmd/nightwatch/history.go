@@ -81,7 +81,9 @@ type historyPlan struct {
 	stats       observe.Stats
 	first, last time.Time
 	upload      detector.HistoryUpload
-	unapproved  int
+	// observations are the ones of the upload, as the reader gave them.
+	observations []observe.Observation
+	unapproved   int
 }
 
 func importHistory(ctx context.Context, path string, f historyFlags, s session, stdout, stderr io.Writer) error {
@@ -173,7 +175,23 @@ func prepareHistory(ctx context.Context, path string, f historyFlags) (historyPl
 	if sum := sha256.Sum256(mdata); p.entry.MappingSHA256 != "" && hex.EncodeToString(sum[:]) != strings.ToLower(p.entry.MappingSHA256) {
 		return historyPlan{}, fmt.Errorf("%s is not the mapping that the feed %s approved", mappingPath, f.feed)
 	}
-	m, err := observe.ParseMapping(mdata)
+	if p, err = readHistory(ctx, path, p.entry, mdata); err != nil {
+		return historyPlan{}, err
+	}
+	switch n := len(p.upload.Observations); {
+	case n == 0:
+		return historyPlan{}, errors.New("the export holds no completion that the feed accepts, so there is nothing to send")
+	case n > detector.MaxHistoryObservations:
+		return historyPlan{}, fmt.Errorf("the export holds %d completions, more than the %d of one import; split it by date",
+			n, detector.MaxHistoryObservations)
+	}
+	return p, nil
+}
+
+// readHistory reads the requests that the feed e accepts from an export.
+func readHistory(ctx context.Context, path string, e config.Feed, mapping []byte) (historyPlan, error) {
+	p := historyPlan{entry: e}
+	m, err := observe.ParseMapping(mapping)
 	if err != nil {
 		return historyPlan{}, err
 	}
@@ -189,15 +207,9 @@ func prepareHistory(ctx context.Context, path string, f historyFlags) (historyPl
 	if err != nil {
 		return historyPlan{}, err
 	}
-	switch {
-	case len(imp.Observations) == 0:
-		return historyPlan{}, errors.New("the export holds no completion that the feed accepts, so there is nothing to send")
-	case len(imp.Observations) > detector.MaxHistoryObservations:
-		return historyPlan{}, fmt.Errorf("the export holds %d completions, more than the %d of one import; split it by date",
-			len(imp.Observations), detector.MaxHistoryObservations)
-	}
 	p.stats, p.first, p.last = imp.Stats, imp.First, imp.Last
 	p.upload.Lines = imp.Stats.Lines
+	p.observations = imp.Observations
 	p.upload.Observations = make([]detector.HistoryObservation, 0, len(imp.Observations))
 	for _, o := range imp.Observations {
 		p.upload.Observations = append(p.upload.Observations, detector.NewHistoryObservation(o))

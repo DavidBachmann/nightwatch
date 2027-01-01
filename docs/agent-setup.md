@@ -81,29 +81,28 @@ nightwatch setup -org "$ORG" -prefix "$PREFIX" -demo=false -job-receipts=false
 
 Review the plan before applying. Avoid unattended `setup -yes`, which applies defaults and connector changes. On an existing installation, preserve its options and run `nightwatch setup` from its original checkout. Never replace an unrelated connection, rotate keys, enable containment or deploy a demo as a shortcut. Resolve failed doctor checks using the [deployment guide](deploy.md#check-that-it-works). A setup test email is separate from a watch test.
 
-## 6. Pair and verify the live feed
+## 6. Connect the app and verify the live feed
 
-Use the operator’s `deploy/detector.json`. In a fresh checkout where it is absent, initialize it from the example. Leave generated files to setup. Choose a new versioned mapping path on the detector volume for each change so the old deployment can still read its mapping. The CLI previews can show routes and recipients. Use a private terminal for the rest of this guide, or redirect both streams to private files and extract only safe results.
+`nightwatch connect` does the whole connection. It fetches up to seven days of stored logs with the operator’s Fly login. They go into a private temporary file, which it deletes again. Get the operator’s approval for that fetch, or pass an approved export with `-export "$EXPORT"`. The output names routes and callers. Use a private terminal for the rest of this guide. Or redirect both streams to private files, and extract only safe results.
+
+Run it from the original setup checkout, with the mapping that the operator approved in step 4. A run without a terminal needs `SPRITES_TOKEN` in the environment, also to show the plan. Let the operator or the secret manager set it, and never print it. The first command prints the preview and the plan, and then stops.
 
 ```sh
-test -e deploy/detector.json || cp deploy/detector.example.json deploy/detector.json
-: "${PREFIX:?}" "${APP:?}" "${ENVIRONMENT:?}" "${ORG:?}" "${EXPORT:?}" "${work:?}"
-DETECTOR="${PREFIX}-detector"
-MAP_AT="/data/${APP}-mapping-v1.json"
-nightwatch pair-feed -mapping "$work/mapping.json" -export "$EXPORT" \
-  -fly-app "$APP" -environment "$ENVIRONMENT" -org "$ORG" \
-  -mapping-at "$MAP_AT" -config deploy/detector.json
+: "${PREFIX:?}" "${APP:?}" "${ENVIRONMENT:?}" "${work:?}"
+export NIGHTWATCH_APP_PREFIX="$PREFIX"
+nightwatch connect "$APP" -environment "$ENVIRONMENT" -mapping "$work/mapping.json"
 ```
 
-Review the preview in a private terminal. Check trusted fields, replacements, accepted templates and exclusions. Narrow with `-routes` when needed. In a noninteractive shell, the command exits after preview. Repeat with `-yes` only for the reviewed binding. [Pairing](deploy.md#pair-a-live-feed) changes local configuration only.
+1. Check trusted fields, accepted routes and exclusions in the preview. The command leaves out each route that may hold a customer value. Only a person may add one, to `allowed_routes` in the mapping.
+2. Check the plan. It names the mapping copy, the log token, the changed config, the deploys and the history. The token is read-only, ends after one year and covers the whole organization. Agree on a renewal date. An existing `NIGHTWATCH_FLY_LOGS_TOKEN` secret stays as it is.
+3. Repeat the command with `-yes` only for the reviewed plan. `-yes` approves setup’s whole plan, also a connector change.
+4. After a failure, fix the cause and run the same command again. It continues where it stopped.
 
-1. Upload the exact mapping to the named detector Machine’s volume. Use `fly ssh sftp put "$work/mapping.json" "$MAP_AT" -a "$DETECTOR"`. Verify the detector process can read it. Keep the log export local.
-2. Reuse the intended detector stream secret when available. Otherwise provision a [read-only Fly token](https://fly.io/docs/flyctl/tokens-create-readonly/) for the approved organization with an agreed expiry and renewal plan. Preserve its full authorization scheme. Have the approved secret manager supply a single `NIGHTWATCH_FLY_LOGS_TOKEN=…` line over stdin to [`fly secrets import --stage -a "$DETECTOR"`](https://fly.io/docs/flyctl/secrets-import/). Keep the value out of arguments and captured output.
-3. Rerun `nightwatch setup` with the same deployment settings. Check that the plan deploys the detector with the new feed and that doctor succeeds. A staged secret requires a deployment to take effect.
-4. Name the deployment and check it. Each command reads the operator token that setup saved. It starts its own `fly proxy` to `$DETECTOR` and stops it at the end. Never read or print the token file yourself. Leave `NIGHTWATCH_TOKEN` and `NIGHTWATCH_URL` unset, because they win over the saved token and the proxy.
+[Pair by hand](deploy.md#pair-a-live-feed) only for a setting that the command does not have.
+
+Then check the result. Each command reads the operator token that setup saved. It starts its own `fly proxy` and stops it at the end. Never read or print the token file yourself. Leave `NIGHTWATCH_TOKEN` and `NIGHTWATCH_URL` unset, because they win over the saved token and the proxy.
 
 ```sh
-export NIGHTWATCH_APP_PREFIX="$PREFIX"
 nightwatch coverage
 nightwatch watch list
 ```

@@ -106,6 +106,9 @@ func (r *run) stagesSecretsTo(app string) bool {
 			return true
 		}
 	}
+	if f := r.opts.Feed; f != nil && app == r.n.detector() && r.statusOf(r.logTokenName()) != Exists {
+		return true
+	}
 	return app == r.n.detector() && r.statusOf("Sprites token for "+app) != Exists
 }
 
@@ -223,6 +226,9 @@ func (r *run) deployStep(role string) *step {
 			r.state.Deployed[app] = fp
 			if app == r.n.detector() {
 				r.state.DetectorBehind = false
+				if r.opts.Feed != nil {
+					r.opts.Feed.Deployed = true
+				}
 			}
 			r.say("%s runs one Machine", app)
 			return r.saveState()

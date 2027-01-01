@@ -5,13 +5,14 @@ This page takes you from a checkout to a running Nightwatch that reads your app'
 ```sh
 go install ./cmd/nightwatch
 nightwatch setup
+nightwatch connect my-api
 ```
 
-Run both commands in your checkout of this repository. `go install` puts the binary in `$(go env GOPATH)/bin`, which must be on your `PATH`.
+Run the commands in your checkout of this repository. `go install` puts the binary in `$(go env GOPATH)/bin`, which must be on your `PATH`.
 
 Setup asks a few questions. It then shows a plan with the monthly cost, and asks once before it changes anything. You can run it again at any time: it checks what exists and does only what is missing.
 
-**Nightwatch watches nothing until you [pair a live feed](#pair-a-live-feed).** Setup alone does not connect your app.
+**Nightwatch watches nothing until you [connect your app](#connect-your-app).** Setup alone does not do that.
 
 ## What runs where
 
@@ -135,9 +136,15 @@ Each failed check prints its next step. These need the most explanation:
 
 The doctor checks the installation. It does not check that Nightwatch sees your app: [coverage](operate.md#coverage) does.
 
-## Pair a live feed
+## Connect your app
 
-A feed is the live log stream of one Fly app. Nightwatch reads it with a **mapping**: a file that says which log field holds the time, the route, the status and the caller. Your app must log one JSON line per finished request, such as:
+```sh
+nightwatch connect my-api
+```
+
+Run the command in the checkout where you ran setup, because its last step deploys from there. It connects one app of the same Fly organization. To connect another app, run it again.
+
+Your app must log one JSON line per finished request, such as:
 
 ```text
 {"event":"request.completed","time":"2026-12-28T03:01:01Z","method":"GET","route":"/v1/items/:id","status":200,"credential_ref":"key_a"}
@@ -145,60 +152,93 @@ A feed is the live log stream of one Fly app. Nightwatch reads it with a **mappi
 
 The word "completed" or "finished" in an event or message field marks the line. `credential_ref` is optional: it is an ID for the caller, never the key itself.
 
-**1. Create the mapping.** Save some of your app's logs to a file. The second command reads the file on your computer and asks you to approve each field:
+The command works in this order:
+
+1. **It reads the logs.** It fetches up to seven days with your `fly` login. They go into a temporary file that only you can read. The command deletes the file before it deploys anything, and also when it stops. A busy app gets fewer days, and the command says so.
+2. **It asks about the log fields.** The answers go into a [mapping](investigate.md#what-it-reads), which it saves as `deploy/my-api.mapping.json`. The next run reuses it.
+3. **It shows what it connects**: the routes that it accepts, the ones that it leaves out, and the fields that it trusts.
+4. **It asks for the log token**, if the Detector has none. The token is read-only and ends after one year. **It can read the logs of every app in the organization.** The Detector subscribes only to the apps that you connect.
+5. **It runs setup** with your last answers. The plan holds the work for your app too, so you answer one question for both. Setup needs your Sprites token, as before.
+6. **It sends the earlier requests to your Detector**, so Nightwatch [knows the earlier days](usual.md#the-history-of-a-new-app) at once. Only the fields of the mapping leave your computer.
+7. **It waits up to a minute for a live request**, and then shows what it knows about your app. It never sends a request to your app. When none comes, the feed is pending: run `nightwatch coverage` later.
+
+If a step fails, fix the cause and run the command again. It continues where it stopped. For an app that is connected already, it says so and changes nothing. If you or another run edits `deploy/detector.json` meanwhile, the command stops and keeps that edit.
+
+The log token ends after one year, and the feed then stops. To replace it, remove the secret and connect again:
 
 ```sh
-fly logs -a my-api --no-tail --json > api.jsonl
-nightwatch investigate api.jsonl -save-mapping mapping.json
+fly secrets unset --stage NIGHTWATCH_FLY_LOGS_TOKEN -a nightwatch-detector
+nightwatch connect my-api
 ```
 
-`fly logs` returns only about the last 100 lines. A route that is not among them needs `-routes` in the next step. [Investigate a log export](investigate.md) explains the questions. Approve a field as the caller only when your app sets it after it checked the credentials. Otherwise a client can write any name there.
+### Which answers need care
 
-**2. Pair the app.** The first line creates your own Detector config if you have none. Replace the app, the environment and the organization:
+- **Is the request ID unique?** Say yes only when your app guarantees it, as with a UUID. The default is unsure.
+- **Is this field the caller?** Say yes only when your app sets the field after it checked the credentials. Otherwise a client can write any name there.
+- **Is this a fixed route?** The command asks about each route that may hold a customer's name, such as `/v1/customers/acme/rooms`. It also asks about `/v1/orders/export` beside `/v1/orders/:id`. Say yes only when no customer chose a part of it. After a no, Nightwatch does not watch the route.
+
+`-yes` approves none of these three. It approves the log token and setup's whole plan.
+
+| Flag | Effect |
+| --- | --- |
+| `-environment` | The environment of the app. The default is `production`. |
+| `-mapping FILE` | Use a mapping that you approved before. A run without a terminal needs it. |
+| `-export FILE` | Read this log export, and fetch nothing. |
+| `-yes` | Make the changes without asking. |
+
+### When Fly does not give the logs
+
+Fly documents its API for stored logs, but calls it not officially supported. When it does not answer, or stores no logs, the command says so. It can still connect an app with a mapping that lists its routes in `allowed_routes`. Nightwatch then learns from the first day on. Run the command again within seven days, and it offers to load the earlier days.
+
+Without a mapping, save some logs yourself and pass the file:
 
 ```sh
-test -e deploy/detector.json || cp deploy/detector.example.json deploy/detector.json
-nightwatch pair-feed -mapping mapping.json -export api.jsonl \
-  -fly-app my-api -environment production -org personal \
-  -mapping-at /data/mapping-v1.json -config deploy/detector.json
+fly logs -a my-api --no-tail --json > my-api.jsonl
+nightwatch connect my-api -export my-api.jsonl
 ```
 
-The preview shows the app, the environment, the routes to accept and the operations that the feed leaves out. Confirm it, or pass `-yes`. Pairing reaches no network and changes only the feed entry in the config.
+`fly logs` returns only about the last 100 lines. The feed then accepts only the routes in those lines.
 
-**3. Copy the mapping to the Detector.** It must be the file that you previewed, or the Detector refuses to load its config:
+## Pair a live feed
 
-```sh
-fly ssh sftp put mapping.json /data/mapping-v1.json -a nightwatch-detector
-```
+A feed is the live log stream of one app, and `nightwatch connect` pairs it for you. Do it by hand only for what the command cannot do:
 
-Use a new file name each time you change the mapping.
+- accept a list of routes that you choose, with `-routes`
+- store requests on other routes too, with `-detect-new-routes`
+- give the feed another name, with `-name`
+- read an app in another Fly organization, with `-org`
 
-**4. Give the Detector a log token.** Create a read-only token for your organization, and store it as a Fly secret:
+1. Create the mapping. [Investigate a log export](investigate.md) explains the questions.
 
-```sh
-fly tokens create readonly personal
-fly secrets import --stage -a nightwatch-detector
-```
+   ```sh
+   nightwatch investigate api.jsonl -save-mapping mapping.json
+   ```
 
-The second command reads from standard input. Paste `NIGHTWATCH_FLY_LOGS_TOKEN=` with the whole token behind it, press Enter, then Ctrl-D. The token stays out of your shell history.
+2. Write the feed into your Detector config. `-routes` takes a comma-separated list. Without it, the feed accepts the routes in the export, with one exception. Beside `/v1/orders/:id`, a route such as `/v1/orders/export` can be an order with that name, so the feed leaves it out. The preview names such a route when it holds only common words. To accept it, name every route in `-routes`.
 
-**This token can read the logs of every app in the organization.** The Detector subscribes only to the app that you paired.
+   ```sh
+   test -e deploy/detector.json || cp deploy/detector.example.json deploy/detector.json
+   nightwatch pair-feed -mapping mapping.json -export api.jsonl \
+     -fly-app my-api -environment production -org personal \
+     -mapping-at /data/mapping-v1.json -config deploy/detector.json
+   ```
 
-**5. Deploy the change.**
+3. Copy the mapping to the Detector. Use a new file name each time you change it. The Detector refuses a mapping that differs from the one that you previewed.
 
-```sh
-nightwatch setup
-```
+   ```sh
+   fly ssh sftp put mapping.json /data/mapping-v1.json -a nightwatch-detector
+   ```
 
-**6. Check the feed.**
+4. Create a read-only token and store it as a secret. The second command reads from standard input: paste `NIGHTWATCH_FLY_LOGS_TOKEN=` with the whole token behind it, press Enter, then Ctrl-D. So the token stays out of your shell history.
 
-```sh
-nightwatch coverage
-```
+   ```sh
+   fly tokens create readonly personal --expiry 8760h
+   fly secrets import --stage -a nightwatch-detector
+   ```
 
-The command starts a proxy to your Detector and uses the operator token that setup saved. Send your app a harmless request on an accepted route. The feed works when its state is "Receiving requests" and it has a time under FIRST VERIFIED. That time means that the Detector stored a request and read it back. Any other state is explained under [coverage](operate.md#coverage).
+5. Run `nightwatch setup` to deploy the change, and then `nightwatch coverage`. The feed works when it has a time under FIRST VERIFIED: the Detector stored a request and read it back. [Coverage](operate.md#coverage) explains the other states.
 
-If you [import earlier logs](usual.md#import-earlier-logs), Nightwatch knows your app's usual traffic sooner.
+If you then [import earlier logs](usual.md#import-earlier-logs), Nightwatch knows your app's usual traffic sooner.
 
 ## Get the first page on your phone
 
@@ -214,11 +254,15 @@ The case itself opens on your computer, not on your phone. [Run Nightwatch day t
 
 The Detector stores only requests on routes that you accepted. It counts a line on another route and stores no part of it. `nightwatch coverage` shows the count under EXCLUDED. The preview shows an unknown part of a left-out route as `{unknown}`, because it could be a customer's name.
 
-To accept one more route, approve it with [`nightwatch investigate`](investigate.md#routes-outside-the-mapping), save the mapping and pair again. `-routes` takes a comma-separated list of every route to accept. A new pairing that only adds routes keeps the history of the others. Any other change makes Nightwatch [learn the feed's usual traffic again](usual.md#what-starts-the-learning-again).
+To accept one more route, run `nightwatch connect my-api` again. It offers to look for the left-out routes in the logs that Fly stores.
+
+Your mapping can list its routes itself, in `allowed_routes`. Then approve the new route with [`nightwatch investigate`](investigate.md#routes-outside-the-mapping) and save the mapping. Pass it to `nightwatch connect` with `-mapping`.
+
+A new pairing that only adds routes to the feed keeps the history of the others. Any other change, also one of the mapping, makes Nightwatch [learn the feed's usual traffic again](usual.md#what-starts-the-learning-again).
 
 With `-detect-new-routes`, the Detector also stores requests on routes that you did not accept. It can then tell you about [an operation that nobody used before](usual.md#what-opens-a-case). It keeps only the words of accepted routes and replaces every other part with `{unknown}`. With `/v1/:tenant/guests` accepted, `/v1/acme/rooms` becomes `/v1/{unknown}/{unknown}`. A watch cannot match such a request until you accept its route. The option needs logs with a route template field, not raw URLs.
 
-Your app may log a real value in its route field, such as `/v1/acme/guests` in place of `/v1/:tenant/guests`. The feed leaves those lines out. The preview counts them on their own. Correct the route field in your app.
+Your app may log a real value in its route field, such as `/v1/acme/guests` in place of `/v1/:tenant/guests`. The feed leaves those lines out. The preview counts them on their own. Correct the route field in your app. If such a route is fixed after all, list every route in `allowed_routes` of the mapping.
 
 ## Run the demo
 
@@ -250,7 +294,7 @@ This time a [signed job receipt](receipts.md) lists every request, so the invest
 
 ### Let Nightwatch see the demo's sign-ins
 
-The demo also has synthetic accounts, and its client signs in about 14 times a minute. The Detector sees the sign-ins only after you pair the demo app as a feed. Follow the steps above with `-fly-app nightwatch-demo` and these routes:
+The demo also has synthetic accounts, and its client signs in about 14 times a minute. The Detector sees the sign-ins only after you pair the demo app as a feed. [Pair it by hand](#pair-a-live-feed) with `-fly-app nightwatch-demo` and these routes:
 
 ```text
 -routes /v1/records,/v1/bookings,/auth/login,/v1/account,/v1/customers/export

@@ -112,7 +112,7 @@ No. Nightwatch learns what's usual for your app and opens a case when:
 - failed sign-ins surge, once you name your sign-in route
 - a key starts reading far more distinct records at the same pace, if your logs list record IDs
 
-"Usual" comes from the same time of day on up to seven earlier days. It's recomputed for every window, so it follows your app as it grows. Surges of requests count from the first day. The other checks first need three days of history, which you can import from a log export.
+"Usual" comes from the same time of day on up to seven earlier days. It's recomputed for every window, so it follows your app as it grows. Surges of requests count from the first day. The other checks first need three days of history. [`nightwatch connect`](docs/deploy.md#connect-your-app) gets it from the logs that Fly stores.
 
 These checks page you from logs alone. For the agent to investigate them as well, your app must [send a little more](docs/design.md#limits-that-you-should-know). A watch with a question needs only logs.
 
@@ -265,9 +265,10 @@ You need the Fly CLI, a Sprites organization token, and accounts with OpenRouter
 ```sh
 go install ./cmd/nightwatch
 nightwatch setup
+nightwatch connect my-api
 ```
 
-Setup shows the plan and [the cost](docs/deploy.md#cost), and asks before it changes anything. Then [connect your app's logs](docs/deploy.md#pair-a-live-feed), or [let your coding agent do it](docs/agent-setup.md), because Nightwatch watches nothing until you do. Its read-only log token covers your whole Fly organization, but it reads only the app you connect.
+Setup shows the plan and [the cost](docs/deploy.md#cost), and asks before it changes anything. [`connect`](docs/deploy.md#connect-your-app) reads up to seven days of your app's logs and asks which fields to trust. Then it tells you what it can catch now. Nightwatch watches nothing until you run it. Its read-only log token covers your whole Fly organization, but it reads only the apps you connect. [Your coding agent can do all of this too](docs/agent-setup.md).
 
 To watch an attack first, run `nightwatch setup -demo`. It adds an app to attack:
 

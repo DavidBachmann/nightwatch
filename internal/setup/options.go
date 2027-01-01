@@ -98,6 +98,10 @@ type Options struct {
 	// send one.
 	TestEmail bool
 
+	// Feed is an app that this run connects too, or nil. Its command says
+	// what comes next, so setup then offers no test email and no next steps.
+	Feed *Feed
+
 	// SourceVersion goes into the image and the Sprite binary, for
 	// nightwatch version.
 	SourceVersion string

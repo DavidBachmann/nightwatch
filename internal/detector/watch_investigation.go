@@ -184,7 +184,7 @@ func (w *Detector) coverPeriods(ctx context.Context, sc *cases.RequestScope, per
 			if err != nil {
 				return err
 			}
-			groups = append(groups, feedCoverage(cov, staleSince(p.pairedAt, p.status, now), now))
+			groups = append(groups, feedCoverage(cov, staleSince(p.pairedAt, p.status, now), now, w.baseline.window))
 		}
 		for i := range periods {
 			periods[i].Coverage = coverageOf(groups, inquiry.Interval{From: periods[i].Start, To: periods[i].End})

@@ -72,7 +72,7 @@ func (w *Detector) signInCounts(ctx context.Context, p baselinePairing, operatio
 	if err != nil {
 		return c, sc, err
 	}
-	fc := feedCoverage(cov, staleSince(p.pairedAt, p.status, now), now)
+	fc := feedCoverage(cov, staleSince(p.pairedAt, p.status, now), now, w.baseline.window)
 	var ordinary []int64
 	for k := 0; k <= inquiry.PriorDays; k++ {
 		pw := win.Prior(k, b.period)

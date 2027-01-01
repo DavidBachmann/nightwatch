@@ -44,6 +44,8 @@ type State struct {
 	// while setup moves the evidence host. The running detector then names
 	// the old host, which does not start the evidence Machine.
 	DetectorBehind bool `json:"detector_behind,omitempty"`
+	// Feeds maps each app that nightwatch connect paired to how far it came.
+	Feeds map[string]FeedState `json:"feeds,omitempty"`
 	// DoctorPassed and TestEmailReceipt are cleared whenever setup changes
 	// something.
 	DoctorPassed     bool   `json:"doctor_passed,omitempty"`

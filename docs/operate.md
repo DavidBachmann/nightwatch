@@ -1,6 +1,6 @@
 # Run Nightwatch day to day
 
-This page shows how to read cases, check that Nightwatch still sees your app, and manage watches and test pages. It assumes that you [deployed Nightwatch](deploy.md) and paired a feed.
+This page shows how to read cases, check that Nightwatch still sees your app, and manage watches and test pages. It assumes that you [deployed Nightwatch](deploy.md) and [connected an app](deploy.md#connect-your-app).
 
 ## Open the case page
 

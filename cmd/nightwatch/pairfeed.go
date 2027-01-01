@@ -40,6 +40,14 @@ type pairFeedFlags struct {
 	mappingPath, mappingAt, exportPath, flyApp, environment string
 	org, name, tokenEnv, server, routes, configPath         string
 	yes, detectNewRoutes                                    bool
+	// config is the detector config when it is not at configPath yet, and
+	// signIn the sign-in section that the entry keeps.
+	config []byte
+	signIn config.FeedSignIn
+	// mapping is the content of the mapping when mappingPath only names it.
+	mapping []byte
+	// copies says that the command itself copies the mapping to the detector.
+	copies bool
 }
 
 func runPairFeed(args []string, stdout, stderr io.Writer) error {
@@ -59,7 +67,7 @@ func runPairFeed(args []string, stdout, stderr io.Writer) error {
 	fs.StringVar(&f.name, "name", "", "the feed's name in the detector (default the app)")
 	fs.StringVar(&f.tokenEnv, "token-env", defaultFeedTokenEnv, "the variable that holds the read-only token on the detector Machine")
 	fs.StringVar(&f.server, "server", "", "the stream's NATS server (default "+feed.DefaultServer+")")
-	fs.StringVar(&f.routes, "routes", "", "comma-separated route templates to accept; without it, every template in the export")
+	fs.StringVar(&f.routes, "routes", "", "comma-separated route templates to accept; without it, every template in the export that holds no value of another one")
 	fs.StringVar(&f.configPath, "config", "", "the detector config to add the feed to; without it, the entry goes to stdout")
 	fs.BoolVar(&f.detectNewRoutes, "detect-new-routes", false,
 		"store completions on other route templates as unapproved, so the baseline can see a new operation")
@@ -108,12 +116,17 @@ type feedPairing struct {
 	// a value, and longLines those whose stored route would be too long.
 	// The feed stores neither.
 	valueLines, longLines int
+	// words are the routes of valueLines whose only other segments are common
+	// route words, such as /v1/orders/export beside /v1/orders/:id.
+	words []string
 	// fromExport says that the routes came from the export.
 	fromExport bool
 	stats      *observe.Stats
 	// localMapping is the mapping file on this computer.
 	localMapping string
 	configPath   string
+	config       []byte
+	copies       bool
 	// replaces says that the config already pairs a feed of this name.
 	replaces bool
 }
@@ -155,9 +168,12 @@ func pairFeed(ctx context.Context, f pairFeedFlags, s session, stdout, stderr io
 }
 
 func preparePairing(ctx context.Context, f pairFeedFlags) (feedPairing, error) {
-	data, err := os.ReadFile(f.mappingPath)
-	if err != nil {
-		return feedPairing{}, err
+	data := f.mapping
+	if data == nil {
+		var err error
+		if data, err = os.ReadFile(f.mappingPath); err != nil {
+			return feedPairing{}, err
+		}
 	}
 	m, err := observe.ParseMapping(data)
 	if err != nil {
@@ -166,7 +182,7 @@ func preparePairing(ctx context.Context, f pairFeedFlags) (feedPairing, error) {
 	if !feed.ValidFlyApp(f.flyApp) {
 		return feedPairing{}, errors.New("-fly-app must be a Fly app name: lowercase letters, digits and '-'")
 	}
-	p := feedPairing{mapping: m, localMapping: f.mappingPath, configPath: f.configPath}
+	p := feedPairing{mapping: m, localMapping: f.mappingPath, configPath: f.configPath, config: f.config, copies: f.copies}
 	seen := map[string]*routeCount{}
 	if f.exportPath != "" {
 		// An export of Fly envelopes names the paired app, which a mapping
@@ -245,6 +261,9 @@ func preparePairing(ctx context.Context, f pairFeedFlags) (feedPairing, error) {
 		}
 		if approved.CarriesValue(c.route) {
 			p.valueLines += c.completions
+			if approved.OnlyRouteWords(c.route) && !slices.Contains(p.words, c.route) {
+				p.words = append(p.words, c.route)
+			}
 			continue
 		}
 		route, ok := approved.NewRoute(c.route)
@@ -262,6 +281,7 @@ func preparePairing(ctx context.Context, f pairFeedFlags) (feedPairing, error) {
 	for _, c := range excluded {
 		p.excluded = append(p.excluded, *c)
 	}
+	slices.Sort(p.words)
 	slices.SortFunc(p.excluded, func(x, y routeCount) int { return strings.Compare(x.operation, y.operation) })
 
 	name := f.name
@@ -278,7 +298,7 @@ func preparePairing(ctx context.Context, f pairFeedFlags) (feedPairing, error) {
 	p.entry = config.Feed{
 		Name: name, FlyApp: f.flyApp, Environment: f.environment, OrgSlug: f.org, TokenEnv: f.tokenEnv,
 		MappingPath: at, MappingSHA256: hex.EncodeToString(sum[:]), AllowedRoutes: routes, ServerURL: f.server,
-		DetectNewRoutes: f.detectNewRoutes,
+		DetectNewRoutes: f.detectNewRoutes, SignIn: f.signIn,
 	}
 	if p.entry.AllowedRoutes == nil {
 		p.entry.AllowedRoutes = []string{}
@@ -296,9 +316,12 @@ func preparePairing(ctx context.Context, f pairFeedFlags) (feedPairing, error) {
 func (p *feedPairing) checkMerged() error {
 	feeds := []config.Feed{p.entry}
 	if p.configPath != "" {
-		data, err := os.ReadFile(p.configPath)
-		if err != nil {
-			return err
+		data := p.config
+		if data == nil {
+			var err error
+			if data, err = os.ReadFile(p.configPath); err != nil {
+				return err
+			}
 		}
 		_, _, existing, err := feedsValue(data)
 		if err != nil {
@@ -382,7 +405,11 @@ func (p feedPairing) text() string {
 		fmt.Fprintf(tw, "\t%s stands for a part that no accepted template holds.\n", observe.UnknownSegment)
 	}
 	if p.valueLines > 0 {
-		fmt.Fprintf(tw, "\t  %d completions in the export carry a value where an accepted template has a placeholder: counted only\n", p.valueLines)
+		fmt.Fprintf(tw, "\t  %d completions in the export hold another word where an accepted template has a placeholder: counted only\n", p.valueLines)
+		if len(p.words) > 0 && !p.copies {
+			fmt.Fprintf(tw, "\tThese may be fixed routes of your app: %s\n", strings.Join(p.words, ", "))
+			fmt.Fprintf(tw, "\tTo accept one, name it and every other route in -routes.\n")
+		}
 	}
 	if st := p.stats; st != nil {
 		if n := st.Rejected + st.UnsupportedMethod + st.UnsupportedStatus + st.OutsideRoutes + st.AmbiguousRoutes + p.longLines; n > 0 {
@@ -394,7 +421,7 @@ func (p feedPairing) text() string {
 	fmt.Fprintf(tw, "Coverage\t\"Waiting for first verified request\" until the detector stores a completion from %s\n", e.FlyApp)
 	fmt.Fprintf(tw, "\tand reads it back for %s. Lines from other apps, staging too, never count.\n", e.Environment)
 	fmt.Fprintf(tw, "Detector\treads the mapping at %s and refuses it if the file changes.\n", e.MappingPath)
-	if abs, err := filepath.Abs(p.localMapping); err != nil || abs != e.MappingPath {
+	if abs, err := filepath.Abs(p.localMapping); !p.copies && (err != nil || abs != e.MappingPath) {
 		fmt.Fprintf(tw, "\tCopy %s there before the detector starts.\n", p.localMapping)
 	}
 	switch {
@@ -434,44 +461,9 @@ func writeFeedEntry(path string, entry config.Feed) error {
 	if err != nil {
 		return err
 	}
-	start, end, feeds, err := feedsValue(data)
+	out, err := withFeedEntry(data, entry)
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
-	}
-	raw, err := json.Marshal(entry)
-	if err != nil {
-		return err
-	}
-	replaced := false
-	for i, f := range feeds {
-		var named struct {
-			Name string `json:"name"`
-		}
-		if json.Unmarshal(f, &named) == nil && named.Name == entry.Name {
-			feeds[i], replaced = raw, true
-		}
-	}
-	if !replaced {
-		feeds = append(feeds, raw)
-	}
-	list, err := json.Marshal(feeds)
-	if err != nil {
-		return err
-	}
-	var value bytes.Buffer
-	if err := json.Indent(&value, list, "  ", "  "); err != nil {
-		return err
-	}
-	var out []byte
-	if start < 0 {
-		body := bytes.TrimRight(data[:end], " \t\r\n")
-		sep := ","
-		if bytes.HasSuffix(body, []byte("{")) {
-			sep = ""
-		}
-		out = slices.Concat(body, []byte(sep+"\n  \"feeds\": "), value.Bytes(), []byte("\n"), data[end:])
-	} else {
-		out = slices.Concat(data[:start], value.Bytes(), data[end:])
 	}
 	info, err := os.Stat(path)
 	if err != nil {
@@ -494,6 +486,46 @@ func writeFeedEntry(path string, entry config.Feed) error {
 		return err
 	}
 	return os.Rename(tmp.Name(), path)
+}
+
+func withFeedEntry(data []byte, entry config.Feed) ([]byte, error) {
+	start, end, feeds, err := feedsValue(data)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := json.Marshal(entry)
+	if err != nil {
+		return nil, err
+	}
+	replaced := false
+	for i, f := range feeds {
+		var named struct {
+			Name string `json:"name"`
+		}
+		if json.Unmarshal(f, &named) == nil && named.Name == entry.Name {
+			feeds[i], replaced = raw, true
+		}
+	}
+	if !replaced {
+		feeds = append(feeds, raw)
+	}
+	list, err := json.Marshal(feeds)
+	if err != nil {
+		return nil, err
+	}
+	var value bytes.Buffer
+	if err := json.Indent(&value, list, "  ", "  "); err != nil {
+		return nil, err
+	}
+	if start < 0 {
+		body := bytes.TrimRight(data[:end], " \t\r\n")
+		sep := ","
+		if bytes.HasSuffix(body, []byte("{")) {
+			sep = ""
+		}
+		return slices.Concat(body, []byte(sep+"\n  \"feeds\": "), value.Bytes(), []byte("\n"), data[end:]), nil
+	}
+	return slices.Concat(data[:start], value.Bytes(), data[end:]), nil
 }
 
 // feedsValue finds the "feeds" value of a top-level JSON object. start and

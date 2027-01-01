@@ -186,6 +186,9 @@ func (r *run) run(ctx context.Context) error {
 	} else {
 		fmt.Fprintln(r.out, "\nEverything exists. Nothing to change.")
 	}
+	if r.opts.Feed != nil {
+		return r.feedDone()
+	}
 	if err := r.testEmail(ctx); err != nil {
 		return err
 	}
@@ -745,7 +748,21 @@ func verb(s Status) string {
 	return string(s)
 }
 
+// saveState keeps the record of every other app as it is in the file,
+// because a second run can have changed it.
 func (r *run) saveState() error {
+	disk, err := loadState(r.opts.Repo)
+	if err != nil {
+		return err
+	}
+	if disk.Feeds != nil {
+		if f := r.opts.Feed; f != nil {
+			if mine, ok := r.state.Feeds[f.App]; ok {
+				disk.Feeds[f.App] = mine
+			}
+		}
+		r.state.Feeds = disk.Feeds
+	}
 	if err := r.state.save(r.opts.Repo); err != nil {
 		return fmt.Errorf("setup: save %s: %w", statePath(r.opts.Repo), err)
 	}
@@ -770,6 +787,10 @@ func (r *run) tempDir() (string, error) {
 
 func (r *run) nextSteps() {
 	r.say("\nNext steps")
+	if !r.demo && !hasFeed(r.rendered["detector"]) {
+		r.say("  Connect your app. Nightwatch watches nothing before that:")
+		r.say("    nightwatch connect my-api")
+	}
 	r.say("  Open the case page:")
 	r.say("    nightwatch open")
 	r.say("    Then paste the operator token to sign in. It is in %s.", r.tokenPath)

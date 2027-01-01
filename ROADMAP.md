@@ -8,7 +8,7 @@ Nightwatch works today: it watches one Fly app's logs, pages you and investigate
 2. **Watches that reach further.** One watch for a group of routes, a count for each caller, and hours of the day.
 3. **One case for one burst.** Two rules that see the same requests open one case and send one page.
 4. **Ask about any case.** Questions in Slack work for surges today. Watches and sign-in attacks follow.
-5. **A longer memory.** Know what each key did over months, not only at the same hour of the last seven days.
+5. **A longer memory.** Know since when each key uses each route, and at which hours, over years. The record stays small, because its size follows your keys and routes, not your requests.
 6. **More channels.** Discord, SMS and WhatsApp, each added with one command, as Telegram is today.
 7. **A case link that opens on your phone.** Without a public address.
 8. **Releases.** Signed binaries and a container image, so setup needs no source checkout.

@@ -15,7 +15,7 @@ The file holds one JSON object per line, or a stream of indented objects, as `fl
 - a Loki export that merges Fly's fields into the app's fields;
 - the output of `fly logs -a APP --no-tail --json`, with the app's line as a JSON string in `message`. Nightwatch reads only its `message`, `timestamp`, `instance` and `region`, never `meta`.
 
-`fly logs` returns only recent lines, 100 by default. Its output usually holds no earlier days, so the case makes no novelty claim. The output names no app, so pass `-source` to name it.
+`fly logs` returns only recent lines, 100 by default. Its output usually holds no earlier days, so the case makes no novelty claim. A deployed Nightwatch gets the earlier days of an app from [`nightwatch connect`](deploy.md#connect-your-app). It asks the same questions about the fields. The output names no app, so pass `-source` to name it.
 
 In a stream, a broken or oversize object counts as one rejected line, and reading goes on at the next line that starts with `{`. Nightwatch rejects a line that mixes flat dotted keys with nested objects. Other log stores need their own adapter, and none exists yet.
 
@@ -57,7 +57,7 @@ When the mapping lists approved routes, a line on another route is counted and n
 
 An app can log a raw path in its route template field by mistake. Examples are `/v1/acme/guests`, `/v1/:acme/guests` and `/v1/{acme}/guests` beside the approved `/v1/:tenant/guests`. Such a route fits an approved template but holds another segment where the template has a placeholder. The route field carried a value. Nightwatch counts such a line "with a value in the route field" and never shows or keeps its route. The app should log the template there.
 
-In a terminal, Nightwatch proposes templates for the other lines of a route template field. A proposal holds only the words and placeholders of the approved templates. When the app logged such a template itself, Nightwatch proposes it, and approving it makes its lines count. Otherwise the proposal has a placeholder such as `:param1` for each part that no approved template holds. That includes a placeholder name that no approved template uses, because a misconfigured field can log a tenant as `:acme`. To keep such a name, type the template. Type a number to approve a proposal, or type the template that the app logs. Nightwatch reads the file again after each addition. Save the mapping with `-save-mapping`, then pair the feed again as the [deploy guide](deploy.md#pair-a-live-feed) explains.
+In a terminal, Nightwatch proposes templates for the other lines of a route template field. A proposal holds only the words and placeholders of the approved templates. When the app logged such a template itself, Nightwatch proposes it, and approving it makes its lines count. Otherwise the proposal has a placeholder such as `:param1` for each part that no approved template holds. That includes a placeholder name that no approved template uses, because a misconfigured field can log a tenant as `:acme`. To keep such a name, type the template. Type a number to approve a proposal, or type the template that the app logs. Nightwatch reads the file again after each addition. Save the mapping with `-save-mapping`, then run [`nightwatch connect`](deploy.md#connect-your-app) with `-mapping`.
 
 ## What a case says
 

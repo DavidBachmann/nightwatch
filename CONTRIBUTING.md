@@ -30,6 +30,8 @@ CI runs `go mod tidy -diff` and then `make check`. To see the whole system work 
 | `internal/detect` | The rules that the detector runs: one-minute windows, fixed baselines, the two rules and their ATT&CK techniques |
 | `internal/cases` | The detector's SQLite records: incidents, jobs, the delivery outbox and the audit log |
 | `internal/feed` | The live log stream of a paired Fly app: the NATS client, the collector, gaps and coverage |
+| `internal/flylogs` | The fetch of an app's stored logs from Fly's HTTP API, for `nightwatch connect` |
+| `internal/profile` | The summary of an app's last days that `nightwatch connect` shows |
 | `internal/evidence` | The private evidence service, its tools and its strict and operator projections |
 | `internal/investigator` | The investigator on a Sprite: recipes, the bounded tool loop and the fallback |
 | `internal/report` | Facts, report validation, confidence and the rule-based report |
@@ -40,7 +42,7 @@ CI runs `go mod tidy -diff` and then `make check`. To see the whole system work 
 | `internal/connector` | Sprites connector discovery and gateway URL checks |
 | `internal/grant`, `internal/wakesig`, `internal/receipt` | Case grants, signed wake requests and signed scheduler receipts |
 | `internal/doctor` | The boundary checks of `nightwatch doctor` |
-| `internal/setup` | The guided install of `nightwatch setup` |
+| `internal/setup` | The guided install of `nightwatch setup`, and the steps that `nightwatch connect` adds to it |
 | `internal/simulate` | `nightwatch simulate`: the whole system on one machine |
 | `internal/demo` | The demo API, sync job, crawl and advisory |
 | `internal/capture` | `nightwatch demo capture`: the private capture of the operator pages during one case, for a replay |
@@ -57,7 +59,7 @@ Each package has a `doc.go` that says what it owns and what it must never do. Re
 - **The model sees only the strict projection.** Put a new tool field in the operator projection only. A count, a coverage flag or an opaque reference may also go into the strict one. Extend the leak tests.
 - **A page never depends on a model.** A fixed rule decides whether a held page goes out, at the triage deadline at the latest. Anything on the critical page path must work with every model call failing.
 - **Claims need evidence.** Report validation rejects uncited or contradicting claims. Do not loosen it to make a model pass.
-- **Services take time from the injected clock.** The detector, the evidence service, the investigator, the notifier and their packages never call `time.Now()` directly. Only the `setup` and `simulate` tools read the wall clock.
+- **Services take time from the injected clock.** The detector, the evidence service, the investigator, the notifier and their packages never call `time.Now()` directly. Only the `setup`, `connect` and `simulate` tools read the wall clock.
 - **Logs carry codes, not content.** Never log tokens, grants, payloads, record references or model text.
 
 ## Commits

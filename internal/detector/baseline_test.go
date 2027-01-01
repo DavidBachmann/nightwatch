@@ -645,6 +645,72 @@ func TestHistoryCountsForTheBaselineOnly(t *testing.T) {
 	}
 }
 
+// A history in several imports counts as the same history in one: a cut in
+// the middle of each earlier window leaves no gap, and the new caller opens
+// the same case.
+func TestHistoryInPartsCountsAsOneImport(t *testing.T) {
+	hours := []int{4, 5, 6}
+	run := func(parts bool) (string, BaselineReport) {
+		b := newBaselineHarness(t, recordsRoute)
+		up := b.historyUpload(historyExport(t, hours, 0, time.Time{}))
+		cuts := []int{len(up.Observations)}
+		if parts {
+			cuts = []int{30, 92, 154, len(up.Observations)}
+		}
+		b.clock.Set(hourAt(7).Add(30 * time.Second))
+		start := 0
+		for _, cut := range cuts {
+			part := up
+			part.Observations = up.Observations[start:cut]
+			if status, body := b.postHistory(part); status != http.StatusCreated {
+				t.Fatalf("history import = %d %s", status, body)
+			}
+			start = cut
+		}
+		b.w.evaluateBaselines(ctx)
+		b.send(recordsRoute, "cred_other", 20, hourAt(7).Add(time.Minute), time.Minute)
+		b.evaluateAt(afterWindow(hourAt(7)))
+		incs := b.baselineCases()
+		if len(incs) != 1 || incs[0].Fingerprint.Signal != detect.BaselineNewCaller {
+			t.Fatalf("parts %v: cases = %+v, want the new caller", parts, incs)
+		}
+		v, _ := b.checked(incs[0].CaseID())
+		return v.Baseline.Text, b.coverageJSON().Feeds[0].Baseline
+	}
+	whole, wantReport := run(false)
+	parts, report := run(true)
+	if parts != whole {
+		t.Errorf("the case from parts:\n%s\nfrom one import:\n%s", parts, whole)
+	}
+	if report.FullyObservedPriors != 3 || report.FullyObservedPriors != wantReport.FullyObservedPriors || report.OrdinaryPriors != wantReport.OrdinaryPriors {
+		t.Errorf("coverage from parts = %+v, from one import %+v", report, wantReport)
+	}
+}
+
+// Only the edges of two imports meet. A hole inside an import, a longer time
+// between two imports and the start of the live feed stay gaps.
+func TestFeedCoverageJoinsImportsThatMeet(t *testing.T) {
+	at := func(m int) time.Time { return baselineBase.Add(time.Duration(m) * time.Minute) }
+	span := func(from, to int, opens, closes bool) cases.Span {
+		return cases.Span{From: at(from), To: at(to), Opens: opens, Closes: closes}
+	}
+	for name, tc := range map[string]struct {
+		history []cases.Span
+		gaps    int
+	}{
+		"they meet":                 {[]cases.Span{span(0, 100, true, true), span(110, 200, true, true)}, 1},
+		"more than a window apart":  {[]cases.Span{span(0, 100, true, true), span(111, 200, true, true)}, 2},
+		"a hole inside one import":  {[]cases.Span{span(0, 100, true, false), span(101, 200, false, true)}, 2},
+		"an import ends with other": {[]cases.Span{span(0, 100, true, false), span(101, 200, true, true)}, 2},
+	} {
+		// The live feed starts one minute after the history.
+		got := feedCoverage(cases.BaselineCoverage{History: tc.history, FirstLive: at(201)}, time.Time{}, at(300), 10*time.Minute)
+		if len(got.Gaps) != tc.gaps || !got.Gaps[len(got.Gaps)-1].From.Equal(at(200)) || !got.Gaps[len(got.Gaps)-1].To.Equal(at(201)) {
+			t.Errorf("%s: gaps = %+v, want %d with the one before the live feed", name, got.Gaps, tc.gaps)
+		}
+	}
+}
+
 // While a pair has fewer than three ordinary prior windows, a surge needs
 // only the floor. So spikes that repeat each hour, each an exception for
 // the next, never hide behind a learning baseline. A new operation still
@@ -1019,13 +1085,13 @@ func TestFeedCoverageCountsMissingTimeAsAGap(t *testing.T) {
 		FirstLive: at(300),
 		Gaps:      []cases.FeedGap{{Start: at(400), End: at(410)}},
 	}
-	got := feedCoverage(cov, at(500), now)
+	got := feedCoverage(cov, at(500), now, 10*time.Minute)
 	want := []inquiry.Interval{{From: at(100), To: at(130)}, {From: at(200), To: at(300)}, {From: at(400), To: at(410)}, {From: at(500), To: now}}
 	same := func(a, b inquiry.Interval) bool { return a.From.Equal(b.From) && a.To.Equal(b.To) }
 	if !got.Span.From.Equal(at(0)) || !got.Span.To.Equal(now) || !slices.EqualFunc(got.Gaps, want, same) {
 		t.Errorf("coverage = %+v, gaps want %+v", got, want)
 	}
-	if empty := feedCoverage(cases.BaselineCoverage{}, time.Time{}, now); !empty.Span.To.Equal(now) || !empty.Span.From.After(at(599)) {
+	if empty := feedCoverage(cases.BaselineCoverage{}, time.Time{}, now, 10*time.Minute); !empty.Span.To.Equal(now) || !empty.Span.From.After(at(599)) {
 		t.Errorf("coverage of nothing = %+v; every window is partly observed", empty)
 	}
 
@@ -1247,7 +1313,7 @@ func TestStaleCheckStaysAGap(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	fc := feedCoverage(cov, time.Time{}, check.Add(time.Hour))
+	fc := feedCoverage(cov, time.Time{}, check.Add(time.Hour), 5*time.Minute)
 	if !fc.Partial(inquiry.Interval{From: check.Add(5 * time.Minute), To: check.Add(10 * time.Minute)}) ||
 		fc.Partial(inquiry.Interval{From: check.Add(-20 * time.Minute), To: check.Add(-15 * time.Minute)}) {
 		t.Errorf("coverage = %+v; only the window of the stall is partly observed", fc)

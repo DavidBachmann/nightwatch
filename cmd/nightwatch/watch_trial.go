@@ -250,7 +250,7 @@ func (t *watchTrial) print(w io.Writer) {
 func (t *watchTrial) leftOut() bool { return t.stats.NotCounted() != "none" }
 
 // whyNone says why no request matches, as far as the export shows it. It
-// names no caller, and no route that MayHoldValue refuses.
+// names no caller, and no route that MayHoldValueNear refuses.
 func (t *watchTrial) whyNone() string {
 	r, m := t.rule, t.mapping
 	_, route, _ := strings.Cut(r.Operation, " ")
@@ -293,7 +293,7 @@ func (t *watchTrial) nearest(route string) string {
 	var shown []string
 	for op := range t.operations {
 		// Nobody approved the routes of a mapping without a list.
-		if _, logged, _ := strings.Cut(op, " "); len(t.mapping.AllowedRoutes) > 0 || !observe.MayHoldValue(logged, route) {
+		if _, logged, _ := strings.Cut(op, " "); len(t.mapping.AllowedRoutes) > 0 || !observe.MayHoldValueNear(logged, route) {
 			shown = append(shown, op)
 		}
 	}

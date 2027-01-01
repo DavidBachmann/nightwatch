@@ -65,7 +65,7 @@ Two checks protect each wake request. The Detector's Sprites token allows only H
 
 ### 1. The Detector stores the request
 
-You [pair one Fly app](deploy.md#pair-a-live-feed) with a mapping. The mapping names the log fields that Nightwatch may read, such as time, method, route template, status and credential ID. A field that the mapping does not name never enters Nightwatch. Neither do headers, raw paths, query strings and bodies.
+You [connect a Fly app](deploy.md#connect-your-app) with a mapping. The mapping names the log fields that Nightwatch may read, such as time, method, route template, status and credential ID. A field that the mapping does not name never enters Nightwatch. Neither do headers, raw paths, query strings and bodies.
 
 The Detector subscribes to that app's log stream and stores one record for each completed request. The stream keeps no history. When the connection breaks, the Detector records a gap, and the gap stays visible after the stream recovers.
 

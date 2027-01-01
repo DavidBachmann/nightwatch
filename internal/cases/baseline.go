@@ -497,6 +497,10 @@ func (s *Store) BaselineObservations(ctx context.Context, sc BaselineScope, from
 // Span is a half-open interval of completion times.
 type Span struct {
 	From, To time.Time
+	// Opens and Closes say that the span starts with the first observation
+	// of its history import, and ends with the last one. Both are false for
+	// an import with a duplicate or a conflict, whose time is a hole.
+	Opens, Closes bool
 }
 
 // GapRepaired is the reason of a gap before a later pairing that a scope
@@ -542,7 +546,9 @@ func (s *Store) BaselineCoverage(ctx context.Context, sc BaselineScope, from, to
 	if err != nil {
 		return cov, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT p.start_at, p.end_at FROM history_spans p
+	rows, err := tx.QueryContext(ctx, `SELECT p.start_at, p.end_at, p.start_at = h.first_at AND h.duplicates + h.conflicts = 0,
+			p.end_at = h.last_at AND h.duplicates + h.conflicts = 0
+		FROM history_spans p
 		JOIN history_imports h ON h.id = p.import_id
 		WHERE h.feed = ? AND h.binding IN (SELECT value FROM json_each(?)) AND p.start_at < ? AND p.end_at >= ?
 		ORDER BY p.start_at`,
@@ -552,11 +558,11 @@ func (s *Store) BaselineCoverage(ctx context.Context, sc BaselineScope, from, to
 	}
 	for rows.Next() {
 		var a, b string
-		if err := rows.Scan(&a, &b); err != nil {
+		var sp Span
+		if err := rows.Scan(&a, &b, &sp.Opens, &sp.Closes); err != nil {
 			rows.Close()
 			return cov, fmt.Errorf("read history spans: %w", err)
 		}
-		var sp Span
 		if sp.From, err = parseTime(a); err == nil {
 			sp.To, err = parseTime(b)
 		}

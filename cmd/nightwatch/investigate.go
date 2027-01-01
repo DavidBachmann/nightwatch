@@ -562,6 +562,13 @@ func investigationMapping(path string, f investigateFlags, s session) (observe.M
 	if err != nil {
 		return observe.Mapping{}, nil, err
 	}
+	return proposeMapping(path, sample, f, s)
+}
+
+// proposeMapping proposes a mapping for the file at path from a sample of
+// its lines, and asks what only the owner knows.
+func proposeMapping(path string, sample [][]byte, f investigateFlags, s session) (observe.Mapping, []observe.Question, error) {
+	var err error
 	m, questions := observe.Propose(sample)
 	switch {
 	case f.source != "":

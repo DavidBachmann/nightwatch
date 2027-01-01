@@ -418,3 +418,45 @@ func TestSameRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestMayHoldValue(t *testing.T) {
+	for template, want := range map[string]bool{
+		"/": false, "/v1/guests": false, "/v1/guests/:id": false, "/api/v2/users/me": false, "/v1/items/{itemId}/export.csv": false, "/files/*": false,
+		"/v1/customers/acme/guests": true, "/v1/report/q3-2026": true, "/v1/acme-042": true, "": true,
+	} {
+		if got := MayHoldValue(template); got != want {
+			t.Errorf("MayHoldValue(%q) = %v", template, got)
+		}
+	}
+}
+
+func TestMayHoldValueNear(t *testing.T) {
+	for _, tt := range []struct {
+		route, like string
+		want        bool
+	}{
+		{"/v1/guests", "/v1/guest", false},
+		{"/v1/items/{id}", "/v1/items/:itemId", false},
+		{"/v1/customers/export", "/v1/customers/:id", true},
+		{"/v1/customers/acme", "/v1/guests", true},
+		{"/v1/acme/orders", "/v1/:tenant/guests", true},
+		{"", "/v1/guests", true},
+	} {
+		if got := MayHoldValueNear(tt.route, tt.like); got != tt.want {
+			t.Errorf("MayHoldValueNear(%q, %q) = %t", tt.route, tt.like, got)
+		}
+	}
+}
+
+func TestOnlyRouteWords(t *testing.T) {
+	a := NewApprovedRoutes([]string{"/v1/orders/:id", "/v1/orders/:id/items", "/:org/projects"})
+	for route, want := range map[string]bool{
+		"/v1/orders/export": true, "/v1/orders/export.csv": true, "/health": true, "/v1/orders/search/items": true,
+		"/v1/orders/summary": false, "/v1/health": true, "/v1/orders/acme.com": false, "/acme/projects": false, "/v1/orders/:number": false, "/:acme/export": false,
+		"/v1/orders/q3-2026": false, "": false,
+	} {
+		if got := a.OnlyRouteWords(route); got != want {
+			t.Errorf("OnlyRouteWords(%q) = %v", route, got)
+		}
+	}
+}

@@ -14,7 +14,7 @@ A **ref** is a short name for one thing, such as a credential, a request or a re
 
 ## Intake contract
 
-A [paired log feed](deploy.md#pair-a-live-feed) needs none of this. These formats are for an app that posts records itself.
+A [connected app](deploy.md#connect-your-app) needs none of this. These formats are for an app that posts records itself.
 
 Every intake route takes JSON with a bearer token and refuses unknown fields. A body holds at most 1 MiB, a text field at most 256 bytes. A time is RFC 3339 and may run at most 5 minutes ahead of the server. One bad record refuses the whole batch.
 

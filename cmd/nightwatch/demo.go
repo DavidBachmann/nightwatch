@@ -74,7 +74,12 @@ const minuteExample = "an RFC 3339 minute such as 2026-12-27T03:41:00Z"
 // signalContext returns a context that ends on Ctrl-C or SIGTERM. A second
 // signal ends the process at once.
 func signalContext() (context.Context, context.CancelFunc) {
-	signaled, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	stopSignals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	// A closed terminal window sends SIGHUP. nohup asks to ignore it.
+	if !signal.Ignored(syscall.SIGHUP) {
+		stopSignals = append(stopSignals, syscall.SIGHUP)
+	}
+	signaled, stop := signal.NotifyContext(context.Background(), stopSignals...)
 	// The cause of signaled is the signal. An HTTP error would hold that
 	// cause, and not context.Canceled.
 	ctx, cancel := context.WithCancel(context.Background())

@@ -61,7 +61,13 @@ func (r *run) buildSteps() []*step {
 	for _, sp := range r.n.sprites() {
 		steps = append(steps, r.egressStep(sp))
 	}
-	steps = append(steps, r.spritesTokenStep(), r.connectionStep(), r.configsStep())
+	steps = append(steps, r.spritesTokenStep(), r.connectionStep())
+	// The detector refuses a config whose mapping or log token is missing, so
+	// both come before the config.
+	if f := r.opts.Feed; f != nil {
+		steps = append(steps, r.mappingStep(f), r.logTokenStep(f), r.detectorConfigStep(f))
+	}
+	steps = append(steps, r.configsStep())
 	// The evidence service updates first: it accepts what an older
 	// investigator or the detector sends, and an older evidence service refuses
 	// the origin that a new investigator sends with each tool call. The
@@ -77,6 +83,9 @@ func (r *run) buildSteps() []*step {
 	}
 	for _, role := range roles[1:] {
 		steps = append(steps, r.deployStep(role))
+	}
+	if f := r.opts.Feed; f != nil && f.History != nil {
+		steps = append(steps, r.historyStep(f))
 	}
 	for _, c := range r.connectorRoles() {
 		steps = append(steps, r.connectorStep(c))
@@ -680,6 +689,9 @@ func joinLines(lines ...string) string {
 func (r *run) renderValues() renderValues {
 	v := renderValues{names: r.n, wake: r.wake, email: r.email, from: r.from,
 		expertModel: r.expertModel, guardModel: r.guardModel, prices: r.prices, demo: r.demo, jobReceipts: r.jobReceipts}
+	if f := r.opts.Feed; f != nil {
+		v.detectorConfig = f.DetectorConfig
+	}
 	v.notifierURL = r.spriteInfo[r.n.notifier].URL
 	v.investigatorURL = r.spriteInfo[r.n.investigator].URL
 	if r.containment {

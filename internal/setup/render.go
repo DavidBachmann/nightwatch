@@ -75,6 +75,9 @@ type renderValues struct {
 	// signing key in the sync job's config. Without it, no job history is
 	// connected and the sync job signs nothing.
 	jobReceipts bool
+	// detectorConfig replaces deploy/detector.json, when it is not written
+	// yet.
+	detectorConfig []byte
 }
 
 func (v renderValues) complete() bool {
@@ -84,7 +87,7 @@ func (v renderValues) complete() bool {
 
 // baseConfig reads the operator's deploy/<role>.json, or else the example.
 func baseConfig(repo, role, example string) (map[string]any, string, error) {
-	path := filepath.Join(repo, "deploy", role+".json")
+	path := OperatorConfigPath(repo, role)
 	if _, err := os.Stat(path); err != nil {
 		path = filepath.Join(repo, example)
 	}
@@ -92,12 +95,29 @@ func baseConfig(repo, role, example string) (map[string]any, string, error) {
 	return doc, path, err
 }
 
+// base is baseConfig with the detector config that is not written yet.
+func (v renderValues) base(repo, role, example string) (map[string]any, string, error) {
+	if role == "detector" && v.detectorConfig != nil {
+		path := OperatorConfigPath(repo, role)
+		doc, err := parseConfig(v.detectorConfig, path)
+		return doc, path, err
+	}
+	return baseConfig(repo, role, example)
+}
+
+// OperatorConfigPath is the operator's own config of a role.
+func OperatorConfigPath(repo, role string) string { return filepath.Join(repo, "deploy", role+".json") }
+
 // readConfig parses a JSON config and keeps its numbers as written.
 func readConfig(path string) (map[string]any, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("read config base: %w", err)
 	}
+	return parseConfig(data, path)
+}
+
+func parseConfig(data []byte, path string) (map[string]any, error) {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
 	var doc map[string]any
@@ -170,7 +190,7 @@ func checkKeys(role string, data []byte) error {
 // the path of its base.
 func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, string, error) {
 	n := v.names
-	doc, path, err := baseConfig(repo, role, examplePath)
+	doc, path, err := v.base(repo, role, examplePath)
 	if err != nil {
 		return nil, "", err
 	}
@@ -233,7 +253,7 @@ func renderDoc(repo, role, examplePath string, v renderValues) (map[string]any, 
 		set(doc, "/data/evidence.db", "database_path")
 		if v.demo {
 			set(doc, "/etc/nightwatch/fixtures/evidence", "fixtures_dir")
-			if err := bindDemoSessions(repo, doc, example, n.app("demo")); err != nil {
+			if err := bindDemoSessions(repo, doc, example, v); err != nil {
 				return nil, "", err
 			}
 		} else {
@@ -352,11 +372,12 @@ const envDemoEvidenceToken = "NIGHTWATCH_EVIDENCE_DEMO_APP_TOKEN"
 
 // bindDemoSessions binds the evidence service's receipt source of the demo
 // app to the demo app's sessions. A sign-in case names the Fly app and the
-// environment of the paired feed, so the source reports for app in the
-// environment of the paired feed whose fly_app is app. Without such a
-// feed, the source keeps the environment of its sessions block, or takes
+// environment of the paired feed, so the source reports for the demo app in
+// the environment of the paired feed whose fly_app is that app. Without such
+// a feed, the source keeps the environment of its sessions block, or takes
 // the example's.
-func bindDemoSessions(repo string, doc, example map[string]any, app string) error {
+func bindDemoSessions(repo string, doc, example map[string]any, v renderValues) error {
+	app := v.names.app("demo")
 	demoSource := func(doc map[string]any) map[string]any {
 		sources, _ := doc["receipt_sources"].([]any)
 		for _, s := range sources {
@@ -379,7 +400,7 @@ func bindDemoSessions(repo string, doc, example map[string]any, app string) erro
 	if env == "" {
 		env = environment(demoSource(example))
 	}
-	detector, _, err := baseConfig(repo, "detector", exampleOf("detector"))
+	detector, _, err := v.base(repo, "detector", exampleOf("detector"))
 	if err != nil {
 		return err
 	}
@@ -520,6 +541,13 @@ func feedOf(detector []byte, app string) (feedEntry, bool) {
 		return feedEntry{}, false
 	}
 	return doc.Feeds[i], true
+}
+
+func hasFeed(detector []byte) bool {
+	var doc struct {
+		Feeds []json.RawMessage `json:"feeds"`
+	}
+	return json.Unmarshal(detector, &doc) == nil && len(doc.Feeds) > 0
 }
 
 // demoFeedNote says what a render adds to the feed of the demo app, by

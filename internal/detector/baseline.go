@@ -492,7 +492,7 @@ func (w *Detector) assessGroup(ctx context.Context, f config.Feed, p baselinePai
 	if err != nil {
 		return nil, err
 	}
-	fc := feedCoverage(cov, staleSince(p.pairedAt, p.status, now), now)
+	fc := feedCoverage(cov, staleSince(p.pairedAt, p.status, now), now, w.baseline.window)
 	if g.rows > b.maxRows {
 		return g, w.countGroup(ctx, g, sc, win, fc)
 	}
@@ -677,8 +677,10 @@ func staleSince(pairedAt time.Time, st cases.FeedStatus, now time.Time) time.Tim
 // coverage: the span from the first covered time to now, with a gap for
 // each feed gap, for a stale subscription check, for each hole in the
 // history, and for each time that neither the history nor the live feed
-// covers.
-func feedCoverage(cov cases.BaselineCoverage, stale, now time.Time) *inquiry.FeedCoverage {
+// covers. Two history imports that are at most window apart leave no gap,
+// as two lines of one import do not. Inside an import, a span ends only at a
+// longer hole or at a completion of another pairing, so that gap stays.
+func feedCoverage(cov cases.BaselineCoverage, stale, now time.Time, window time.Duration) *inquiry.FeedCoverage {
 	segments := slices.Clone(cov.History)
 	if !cov.FirstLive.IsZero() {
 		segments = append(segments, cases.Span{From: cov.FirstLive, To: now})
@@ -695,11 +697,13 @@ func feedCoverage(cov cases.BaselineCoverage, stale, now time.Time) *inquiry.Fee
 			fc.Gaps = append(fc.Gaps, inquiry.Interval{From: from, To: to})
 		}
 	}
-	reach := segments[0].To
+	reach, closed := segments[0].To, segments[0].Closes
 	for _, s := range segments[1:] {
-		addGap(reach, s.From)
+		if !closed || !s.Opens || s.From.Sub(reach) > window {
+			addGap(reach, s.From)
+		}
 		if s.To.After(reach) {
-			reach = s.To
+			reach, closed = s.To, s.Closes
 		}
 	}
 	addGap(reach, now)

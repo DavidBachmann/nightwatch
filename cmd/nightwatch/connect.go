@@ -68,6 +68,12 @@ func connectOperator(ctx context.Context, stderr io.Writer) (context.Context, op
 		}
 		return ctx, operatorAccess{base: base, token: d.Token, name: base, close: func() {}}, nil
 	}
+	return proxied(ctx, d, stderr)
+}
+
+// proxied reaches the operator API of d through a proxy of its own. See
+// connectOperator.
+func proxied(ctx context.Context, d setup.Deployment, stderr io.Writer) (context.Context, operatorAccess, error) {
 	p, err := startProxy(ctx, d, 0, stderr)
 	if err != nil {
 		return nil, operatorAccess{}, err

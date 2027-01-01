@@ -394,3 +394,36 @@ func TestPairFeedPrintsTheEntryWithoutAConfig(t *testing.T) {
 		t.Errorf("entry = %v", entry)
 	}
 }
+
+// pair-feed asks no question, so its preview names a route that may be fixed
+// and says how to accept it. It names no other left-out route.
+func TestPairFeedNamesRouteWords(t *testing.T) {
+	export := writeExport(t)
+	mappingPath := savedHandoff(t, export)
+	data, err := os.ReadFile(export)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, route := range []string{"/api/v1/items/export", "/api/v1/items/acme"} {
+		data = fmt.Appendf(data, `{"event":"http.completed","time":%d,"reqId":"r-%s","method":"GET","route":%q,"res":{"statusCode":200},"keyId":"key_1"}`+"\n",
+			time.Date(2026, 12, 10, 3, 0, 0, 0, time.UTC).UnixMilli(), route, route)
+	}
+	if err := os.WriteFile(export, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := pairFlags(mappingPath, export, writeConfig(t))
+	p, err := preparePairing(context.Background(), f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"2 completions in the export hold another word where an accepted template has a placeholder",
+		"These may be fixed routes of your app: /api/v1/items/export\n", "To accept one, name it and every other route in -routes."} {
+		if !strings.Contains(p.text(), want) {
+			t.Errorf("the preview lacks %q:\n%s", want, p.text())
+		}
+	}
+	f.routes = strings.Join([]string{usualRoute, exportRoute, "/api/v1/items/export"}, ",")
+	if p, err = preparePairing(context.Background(), f); err != nil || !strings.Contains(p.text(), "GET /api/v1/items/export") || strings.Contains(p.text(), "acme") {
+		t.Errorf("with -routes: %v\n%s", err, p.text())
+	}
+}
