@@ -72,7 +72,7 @@ An approved job, such as a search indexer, can open such a case too. There is no
 - A moderate case first goes to the AI for triage, and pages when the triage needs a person. A moderate case about a single request always pages.
 - A case that names no single key, such as a new operation, pages at once and gets no investigation. Failed sign-ins are the exception: they get one.
 
-Only the Detector can drop a page, and only when signed receipts cover every request of the case. The AI's report never drops a page. For receipts to count, the evidence service must know the key: list it under `credentials` in `deploy/evidence.json`, with its dataset scope. Your logs also need a unique request ID on every line.
+Only the Detector can drop a page, and only when signed receipts cover every request of the case. The AI's report never drops a page. For receipts to count, the evidence service must know the key: list it under `credentials` in `deploy/evidence.json`, with its `dataset_scope`. Also give its usual `expected_per_minute` and its `expected_regions`. Without them, the investigator takes 0 requests a minute as usual, and every region as new. Your logs also need a unique request ID on every line.
 
 If the Detector could not check a window fully, you get one notice through the primary route. It names the feed, the window and the reason.
 

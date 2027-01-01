@@ -31,14 +31,13 @@ func TestCoverage(t *testing.T) {
 	lost := int64(3)
 	end := at("03:41:02")
 	check := at("03:45:00")
-	const check1 = "stored and read back; private evidence check not built yet"
 	coverageAPI(t, detector.CoverageResponse{
 		Feeds: []detector.FeedCoverage{
 			{
 				Name: "api", FlyApp: "fictionalco-api", Environment: "production", State: "connected_activity_unverified",
 				StateLabel: "Connected, activity unverified", Connected: true, LastSubscriptionCheck: &check, LastMessage: &check,
-				FirstVerifiedRequest: &end, FirstRequestCheck: check1, EvidenceAck: "not built",
-				Counts: detector.FeedCounts{Messages: 12, Stored: 9, Duplicates: 1, Conflicts: 1, Ignored: 1},
+				FirstVerifiedRequest: &end,
+				Counts:               detector.FeedCounts{Messages: 12, Stored: 9, Duplicates: 1, Conflicts: 1, Ignored: 1},
 				Gaps: []detector.GapReport{
 					{Reason: "queue_full", Start: at("03:41:00"), End: &end, Lost: &lost},
 					{Reason: "disconnected", Start: at("03:30:00")},
@@ -46,7 +45,7 @@ func TestCoverage(t *testing.T) {
 			},
 			{
 				Name: "web", FlyApp: "fictionalco-web", Environment: "production", State: "coverage_impaired",
-				StateLabel: "Coverage impaired", LastError: "auth_failed", FirstRequestCheck: check1, EvidenceAck: "not built",
+				StateLabel: "Coverage impaired", LastError: "auth_failed",
 			},
 		},
 		LastPage: &detector.PageReport{CaseID: "NW-42", Status: "accepted", Attempts: 1, At: at("03:42:12")},
@@ -61,8 +60,8 @@ func TestCoverage(t *testing.T) {
 	for _, want := range []string{
 		`Last page: accepted for NW-42 at 2026-12-27 03:42:12 UTC \(attempts: 1\)\nDelivery warning for W-1: The notifier refused a page\. Send a new test page\.`,
 		`fictionalco-api \(production\) +Connected, activity unverified +2026-12-27 03:45 UTC`,
-		`Coverage impaired \(auth_failed\) +never +never +never +never +not built`,
-		`FIRST VERIFIED\*`, `not built\n`, `\* First verified: stored and read back; private evidence check not built yet\.`,
+		`Coverage impaired \(auth_failed\) +never +never +never +never\n`,
+		`FIRST VERIFIED\*`, `\* When the detector first stored a request and read it back\.`,
 		`FEED +MESSAGES +STORED +DUPLICATES +CONFLICTS`, `api +12 +9 +1 +1 +1`,
 		`queue_full +2026-12-27 03:41:00 UTC +2026-12-27 03:41:02 UTC +3`,
 		`disconnected +2026-12-27 03:30:00 UTC +open +unknown`,

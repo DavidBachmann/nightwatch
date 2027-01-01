@@ -109,9 +109,8 @@ func TestCoverageRoute(t *testing.T) {
 	api, web := resp.Feeds[0], resp.Feeds[1]
 	if api.Name != "api" || api.Environment != "production" || api.Subject != "logs.fictionalco-api.>" ||
 		api.StateLabel != "Waiting for first verified request" || api.Reason != feed.ReasonNoFirst || !api.Connected ||
-		api.LastValidObservation != nil || api.FirstVerifiedRequest != nil || api.LastEvidenceAck != nil ||
-		api.Counts.Messages != 5 || api.Counts.Conflicts != 1 || api.LastSubscriptionCheck == nil ||
-		api.FirstRequestCheck != "stored and read back; private evidence check not built yet" || api.EvidenceAck != "not built" {
+		api.LastValidObservation != nil || api.FirstVerifiedRequest != nil ||
+		api.Counts.Messages != 5 || api.Counts.Conflicts != 1 || api.LastSubscriptionCheck == nil {
 		t.Errorf("api coverage = %+v", api)
 	}
 	if len(api.Gaps) != 1 || api.Gaps[0].Reason != feed.GapDisconnected || api.Gaps[0].End == nil || api.Gaps[0].Lost != nil {

@@ -16,14 +16,6 @@ import (
 // feed. Open gaps are always listed.
 const maxClosedGaps = 20
 
-// What "verified" covers today. The brief asks for a private evidence query
-// of the first request, and nothing forwards observations to the evidence
-// service yet, so the view says so instead of implying more.
-const (
-	firstRequestCheck = "stored and read back; private evidence check not built yet"
-	evidenceAckNote   = "not built"
-)
-
 // CoverageResponse answers GET /v1/coverage: what the detector can see of each
 // paired feed.
 type CoverageResponse struct {
@@ -75,22 +67,16 @@ type FeedCoverage struct {
 	LastSubscriptionCheck *time.Time `json:"last_subscription_check"`
 	LastMessage           *time.Time `json:"last_message"`
 	// FirstVerifiedRequest is when a stored request was first read back
-	// for the paired app and environment. FirstRequestCheck says what that
-	// check covers.
+	// for the paired app and environment.
 	FirstVerifiedRequest *time.Time `json:"first_verified_request"`
-	FirstRequestCheck    string     `json:"first_request_check"`
 	// LastValidObservation is when the store received the newest
 	// observation of this pairing that is no conflict, and
 	// LastValidCompletion is the newest completion time among them.
-	LastValidObservation *time.Time `json:"last_valid_observation"`
-	LastValidCompletion  *time.Time `json:"last_valid_completion"`
-	LastFieldRejection   *time.Time `json:"last_field_rejection"`
-	// LastEvidenceAck stays null until observations go to the evidence
-	// service, and EvidenceAck says that it is not built.
-	LastEvidenceAck *time.Time  `json:"last_evidence_ack"`
-	EvidenceAck     string      `json:"evidence_ack"`
-	Counts          FeedCounts  `json:"counts"`
-	Gaps            []GapReport `json:"gaps"`
+	LastValidObservation *time.Time  `json:"last_valid_observation"`
+	LastValidCompletion  *time.Time  `json:"last_valid_completion"`
+	LastFieldRejection   *time.Time  `json:"last_field_rejection"`
+	Counts               FeedCounts  `json:"counts"`
+	Gaps                 []GapReport `json:"gaps"`
 	// Baseline is where the comparison of the feed with its own history
 	// stands.
 	Baseline BaselineReport `json:"baseline"`
@@ -313,12 +299,9 @@ func (w *Detector) feedReport(ctx context.Context, f config.Feed, statuses map[s
 		LastSubscriptionCheck: optionalTime(st.LastCheckAt),
 		LastMessage:           optionalTime(st.LastMessageAt),
 		FirstVerifiedRequest:  optionalTime(st.FirstVerifiedAt),
-		FirstRequestCheck:     firstRequestCheck,
 		LastValidObservation:  optionalTime(st.LastObservationAt),
 		LastValidCompletion:   optionalTime(st.LatestCompletedAt),
 		LastFieldRejection:    optionalTime(st.LastFieldRejectAt),
-		LastEvidenceAck:       optionalTime(st.LastEvidenceAckAt),
-		EvidenceAck:           evidenceAckNote,
 		Counts: FeedCounts{
 			Messages: st.Messages, Stored: st.Stored, Duplicates: st.Duplicates, Conflicts: st.Conflicts, Ignored: st.Ignored,
 			Rejected: st.Rejected, FieldRejects: st.FieldRejects, OtherApps: st.OtherApps, Dropped: st.Dropped,

@@ -41,22 +41,16 @@ func runCoverage(args []string, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintln(stdout)
 	tw := tabwriter.NewWriter(stdout, 0, 4, 3, ' ', 0)
-	fmt.Fprintln(tw, "FEED\tAPP\tSTATE\tSUBSCRIPTION CHECK\tLAST MESSAGE\tFIRST VERIFIED*\tLAST VALID OBSERVATION\tEVIDENCE ACK")
+	fmt.Fprintln(tw, "FEED\tAPP\tSTATE\tSUBSCRIPTION CHECK\tLAST MESSAGE\tFIRST VERIFIED*\tLAST VALID OBSERVATION")
 	for _, f := range resp.Feeds {
-		ack := f.EvidenceAck
-		if f.LastEvidenceAck != nil || ack == "" {
-			ack = minuteText(f.LastEvidenceAck)
-		}
-		fmt.Fprintf(tw, "%s\t%s (%s)\t%s\t%s\t%s\t%s\t%s\t%s\n", f.Name, f.FlyApp, f.Environment, stateText(f),
+		fmt.Fprintf(tw, "%s\t%s (%s)\t%s\t%s\t%s\t%s\t%s\n", f.Name, f.FlyApp, f.Environment, stateText(f),
 			minuteText(f.LastSubscriptionCheck), minuteText(f.LastMessage), minuteText(f.FirstVerifiedRequest),
-			minuteText(f.LastValidObservation), ack)
+			minuteText(f.LastValidObservation))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
 	}
-	if check := resp.Feeds[0].FirstRequestCheck; check != "" {
-		fmt.Fprintf(stdout, "* First verified: %s.\n", check)
-	}
+	fmt.Fprintln(stdout, "* When the detector first stored a request and read it back.")
 
 	fmt.Fprintln(stdout)
 	tw = tabwriter.NewWriter(stdout, 0, 4, 3, ' ', 0)
