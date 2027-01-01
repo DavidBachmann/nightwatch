@@ -410,7 +410,7 @@ func nearest(word string, options []string) string {
 	near, least := "", 0
 	for _, option := range options {
 		last := lastPart(option)
-		n := edits(strings.ToLower(word), last)
+		n := Edits(strings.ToLower(word), last)
 		if 3*n <= max(len(word), len(last)) && (near == "" || n < least) {
 			near, least = option, n
 		}
@@ -418,9 +418,9 @@ func nearest(word string, options []string) string {
 	return near
 }
 
-// edits counts the letters to add, drop, change or swap with the next one to
+// Edits counts the letters to add, drop, change or swap with the next one to
 // turn a into b.
-func edits(a, b string) int {
+func Edits(a, b string) int {
 	rows := make([][]int, len(a)+1)
 	for i := range rows {
 		rows[i] = make([]int, len(b)+1)

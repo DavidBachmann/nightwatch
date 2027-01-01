@@ -2,6 +2,7 @@ package observe
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"slices"
 	"strings"
@@ -24,7 +25,58 @@ func readString(t *testing.T, input string, m Mapping) Import {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkEach(t, input, m, imp)
 	return imp
+}
+
+// checkEach reads input again with ReadOptions.Each. It gives the
+// observations and the counts of want, except for conflicts.
+func checkEach(t *testing.T, input string, m Mapping, want Import) {
+	t.Helper()
+	sorted := func(obs []Observation) []string {
+		var out []string
+		for _, o := range obs {
+			o.IDScope = ""
+			data, err := json.Marshal(o)
+			if err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, string(data))
+		}
+		slices.Sort(out)
+		return out
+	}
+	var each []Observation
+	got, err := Read(context.Background(), strings.NewReader(input), m, ReadOptions{Each: func(o Observation) { each = append(each, o) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkBalance(t, got.Stats)
+	if len(got.Observations) != 0 {
+		t.Error("the import holds observations that Each received")
+	}
+	if want.Stats.Conflicts > 0 {
+		return
+	}
+	if !reflect.DeepEqual(got.Stats, want.Stats) || !reflect.DeepEqual(got.Proposals, want.Proposals) || got.ImportID != want.ImportID {
+		t.Errorf("with Each, stats are\n%+v, want\n%+v", got.Stats, want.Stats)
+	}
+	if got.Stats.RejectedBy[ReasonRawRoutes] == 0 && !slices.Equal(sorted(each), sorted(want.Observations)) {
+		t.Errorf("Each received %v, want %v", sorted(each), sorted(want.Observations))
+	}
+}
+
+// Each receives the first of the lines that conflict.
+func TestReadEachConflict(t *testing.T) {
+	var got []int
+	imp, err := Read(context.Background(), strings.NewReader(lines(done(), done("status", "500"), done(), done("id", `"r2"`))),
+		uniqueIDs(testMapping()), ReadOptions{Each: func(o Observation) { got = append(got, o.Status) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := imp.Stats; !slices.Equal(got, []int{200, 200}) || s.Accepted != 2 || s.Conflicts != 1 || s.Duplicates != 1 || len(imp.Problems) != 1 {
+		t.Errorf("Each received the statuses %v, stats %+v, problems %v", got, s, imp.Problems)
+	}
 }
 
 func coverageOf(imp Import) map[string]Presence {

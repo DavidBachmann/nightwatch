@@ -1413,8 +1413,7 @@ func timesReached(ctx context.Context, q querier, rule detect.Watch) (int, error
 		return 0, fmt.Errorf("read the past matches: %w", err)
 	}
 	defer rows.Close()
-	reached := 0
-	var open []time.Time
+	reached, counter := 0, detect.Counter{Watch: rule}
 	for rows.Next() {
 		var completed string
 		if err := rows.Scan(&completed); err != nil {
@@ -1424,11 +1423,9 @@ func timesReached(ctx context.Context, q querier, rule detect.Watch) (int, error
 		if err != nil {
 			return 0, err
 		}
-		if open = append(open, at); len(open) > rule.Count {
-			open = open[1:]
-		}
-		if _, _, ok := rule.FirstSpan(open); ok {
-			reached, open = reached+1, open[:0]
+		if counter.Add(at) {
+			reached++
+			counter.Restart()
 		}
 	}
 	if err := rows.Err(); err != nil {

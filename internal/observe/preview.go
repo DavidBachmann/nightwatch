@@ -187,6 +187,27 @@ func (p Preview) Text() string {
 		count(s.Lines), count(s.Completions), count(s.Accepted)))
 	row("Outcomes", fmt.Sprintf("%s success, %s denied, %s client error, %s server error",
 		count(s.Success), count(s.Denied), count(s.ClientError), count(s.ServerError)))
+	row("Not counted", s.NotCounted())
+	row("Request IDs", p.RequestIDs)
+
+	const shown = 5
+	for i, problem := range p.Problems {
+		if i == shown {
+			row("", "and more")
+			break
+		}
+		label := ""
+		if i == 0 {
+			label = "Problems"
+		}
+		row(label, problem.String())
+	}
+	return b.String()
+}
+
+// NotCounted lists how many lines are no observation, and why, or returns
+// "none".
+func (s Stats) NotCounted() string {
 	var skipped []string
 	for _, item := range []struct {
 		n         int
@@ -207,22 +228,7 @@ func (p Preview) Text() string {
 			skipped = append(skipped, plural(item.n, item.one, item.many))
 		}
 	}
-	row("Not counted", listOrNone(skipped))
-	row("Request IDs", p.RequestIDs)
-
-	const shown = 5
-	for i, problem := range p.Problems {
-		if i == shown {
-			row("", "and more")
-			break
-		}
-		label := ""
-		if i == 0 {
-			label = "Problems"
-		}
-		row(label, problem.String())
-	}
-	return b.String()
+	return listOrNone(skipped)
 }
 
 func (p Preview) labels(fields []string) []string {

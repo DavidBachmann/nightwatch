@@ -19,6 +19,8 @@ A watch is one JSON file that says which requests open a case, and what the AI i
    ```
 
    An invalid file gives exit code 1. The error names the field and often the right spelling. For a valid file, read the `When` line and any warning. A valid file can still watch the wrong thing.
+
+   If the operator has a log export, try the watch on it too. Add `-log /path/to/export.jsonl`. This stays on the computer and prints no other caller. If it asks for a mapping, ask the operator before you approve a caller field. The command that it prints shows callers. Let the operator run it, or send its output to `/dev/null`. Use the `Busiest`, `Case` and `Days` lines to choose the count. The trial knows only what the export holds, and `fly logs` returns about 100 lines.
 5. **Show the operator the file and its `When` line.** Say why you chose the count, and the time if there is one, and what this watch will miss. If you had to assume a route, a caller ID or an app name, list it.
 
 Stop there. Adding the watch, sending a test page and enabling it each need the operator's word. [The setup guide](docs/agent-setup.md#7-verify-the-watch-and-delivery-separately) covers those steps.

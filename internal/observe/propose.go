@@ -382,7 +382,17 @@ func proposeRefs(objs []map[string]any, m *Mapping) []Question {
 	}
 	var credential, integration, tenant, paramTenant string
 	for _, path := range slices.Sorted(maps.Keys(paths)) {
-		if pickPath(objs, []string{path}, isRefValue) == "" {
+		// The reader takes null and an empty string as no value. Many apps log
+		// one of them as the caller of a refused request.
+		refs := 0
+		refOrNone := func(v any) bool {
+			if v == nil || v == any("") {
+				return true
+			}
+			refs++
+			return isRefValue(v)
+		}
+		if pickPath(objs, []string{path}, refOrNone) == "" || refs == 0 {
 			continue
 		}
 		leaf := path[strings.LastIndex(path, ".")+1:]

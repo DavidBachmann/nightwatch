@@ -31,7 +31,9 @@ commands:
                   and add it in observe-only mode: add FILE -app NAME -environment NAME.
                   The file may also hold name, investigate (a question) and notify (a route)
   check FILE      say what a watch file does, with no detector and no token; with
-                  -notifier-config FILE, also check that notify names a route of that config
+                  -notifier-config FILE, also check that notify names a route of that config;
+                  with -log FILE, also try the rule on a log export, on this computer only.
+                  -mapping FILE says which fields of the export to read
   question W-3 "TEXT"
                   set or replace the question that the investigator answers when the watch
                   opens a case; -remove takes it away
@@ -218,10 +220,22 @@ func watchCheck(args []string, stdout, stderr io.Writer) error {
 	fs := newFlagSet("watch check", stderr)
 	file := newWatchFile(fs)
 	configPath := fs.String("notifier-config", "", "also check that notify names a route of this notifier config")
+	logPath := fs.String("log", "", "also try the rule on this log export, and say when it would have opened a case")
+	mappingPath := fs.String("mapping", "", "the mapping of the log export, as investigate -save-mapping writes it (default: one that Nightwatch proposes, when it needs no approval)")
 	if err := file.read(args); err != nil {
 		return err
 	}
 	req := file.req
+	var trial *watchTrial
+	switch {
+	case *logPath != "":
+		var err error
+		if trial, err = tryWatch(context.Background(), req, *logPath, *mappingPath); err != nil {
+			return fmt.Errorf("watch check: %w", err)
+		}
+	case *mappingPath != "":
+		return errors.New("watch check: -mapping needs a log export; pass it with -log")
+	}
 	unchecked := "The approved routes of the paired feed, and past matches: nightwatch watch add shows both."
 	var target []string
 	if *configPath == "" {
@@ -244,6 +258,9 @@ func watchCheck(args []string, stdout, stderr io.Writer) error {
 	printWatchWords(stdout, req, cases.MaxWatchInvestigations, cases.MaxDailyInvestigations, target...)
 	labelLine(stdout, "Mode", observeOnlyText(rule))
 	labelLine(stdout, "Unchecked", unchecked)
+	if trial != nil {
+		trial.print(stdout)
+	}
 	return nil
 }
 

@@ -157,7 +157,7 @@ It does not compare a watch for every caller with a watch for one caller. Both c
 
    It says in one sentence what the watch matches, what opens a case and what a question may cost. An invalid file gives an error that names the field, and exit code 1. To check that `notify` names a route that exists, add `-notifier-config deploy/notifier.json`, or `deploy/notifier.example.json` while you have no file of your own. A file from `-save-watch` also needs `-app` and `-environment`.
 
-   The check cannot know which routes your feed approved, or what your logs hold.
+   The check cannot know which routes your feed approved. It knows what your logs hold only when you [give it a log export](#try-it-on-a-log-export).
 
 2. **Approve the route.** The paired feed must have approved the route template. It never stores a request on another route in a form that a watch can match, and `watch add` refuses such a watch. To approve one more route, [pair the feed again](deploy.md#pair-a-live-feed) with the complete list of templates in `-routes`.
 
@@ -181,6 +181,38 @@ It does not compare a watch for every caller with a watch for one caller. Both c
    The first command goes to the route in `notify`, or to the one that you pass with `-route`. The name in `notify` approves nothing: only an accepted test page lets you enable the watch.
 
 [Run Nightwatch day to day](operate.md#watches) explains the rest: who gets the pages, held pages, case files, pause and disconnect. It also shows how Nightwatch [checks that a watch can still see a match](operate.md#check-that-a-watch-can-still-see-a-match).
+
+### Try it on a log export
+
+With `-log`, the check also runs the rule over a log export, before any deployment. It shows when a case would have opened, and how your count compares with your traffic. Everything stays on your computer. This example runs in a fresh checkout:
+
+```sh
+go run ./cmd/nightwatch watch check fixtures/guest-list-watch.json -log fixtures/guest-api.jsonl
+```
+
+```text
+Export     24 requests on 8 days, 2026-12-21 03:41:05 UTC to 2026-12-28 03:41:15 UTC.
+Matches    16 successful requests.
+Busiest    2 within 10 minutes, at 2026-12-21 03:41:15 UTC. Your count is 1.
+Case       The first would open at 2026-12-21 03:41:10 UTC. Later matches join it until you resolve it.
+Days       A case could open on 8 of the 8 days.
+```
+
+Compare `Busiest` with your count. It is the largest number of matches within the time of the rule. With a count of 1, the trial uses 10 minutes. `Days` counts UTC days and not cases, because later matches join an open case.
+
+When nothing matches, the trial says why, if the export shows it. For a route that does not occur, it lists the nearest ones. It never names another caller. Without approved routes, a nearest route can hold a customer name if your app logs one.
+
+A valid file gives exit code 0, also when nothing matches. An export or a mapping that Nightwatch cannot use gives exit code 1.
+
+The trial needs to know which fields of your log lines to read. It finds them itself when every caller counts and your app logs the route template. For one caller, or for raw URLs, you approve a mapping first. The check then stops and prints the command that makes one. Run it, and pass the file:
+
+```sh
+nightwatch watch check watch.json -log api.jsonl -mapping mapping.json
+```
+
+If Nightwatch finds no caller field, name it in the mapping yourself: in `credential_ref` and in `trusted_fields`.
+
+The trial knows only what the export holds. `fly logs` returns about 100 recent lines, so a rare request is probably not among them. Use an export of several days from your log store if you have one. [Investigate a log export](investigate.md#what-it-reads) lists the formats. If the lines name no app, the trial takes them as the logs of the app in `scope`.
 
 ## The investigation
 

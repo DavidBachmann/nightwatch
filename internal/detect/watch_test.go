@@ -1,6 +1,7 @@
 package detect
 
 import (
+	"math/rand/v2"
 	"testing"
 	"time"
 
@@ -98,6 +99,36 @@ func TestWatchFirstSpan(t *testing.T) {
 	} {
 		if first, last, ok := tc.w.FirstSpan(tc.times); first != tc.first || last != tc.last || ok != tc.ok {
 			t.Errorf("%s = %d, %d, %t", name, first, last, ok)
+		}
+	}
+}
+
+// Add finds the same matches as a search over all matches so far. After a
+// Restart, no match counts twice.
+func TestCounter(t *testing.T) {
+	at := time.Date(2026, 12, 30, 3, 0, 0, 0, time.UTC)
+	for seed := range uint64(50) {
+		r := rand.New(rand.NewPCG(seed, 1))
+		w := Watch{Trigger: requestset.Trigger{Outcome: "denied", Count: 1 + r.IntN(4)}}
+		if w.Several() {
+			w.Within = 5
+		}
+		every, once := Counter{Watch: w}, Counter{Watch: w}
+		var times, open []time.Time
+		for next := at; len(times) < 40; next = next.Add(time.Duration(r.IntN(4)) * time.Minute) {
+			times, open = append(times, next), append(open, next)
+			n := len(times)
+			if want := n >= w.Count && next.Sub(times[n-w.Count]) <= w.Span(); every.Add(next) != want {
+				t.Fatalf("seed %d: match %d reaches the count = %t, want %t", seed, n, !want, want)
+			}
+			_, _, want := w.FirstSpan(open)
+			if got := once.Add(next); got != want {
+				t.Fatalf("seed %d: match %d opens a case = %t, want %t", seed, n, got, want)
+			}
+			if want {
+				open = nil
+				once.Restart()
+			}
 		}
 	}
 }

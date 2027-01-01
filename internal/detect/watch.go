@@ -55,5 +55,24 @@ func (w Watch) FirstSpan(times []time.Time) (first, last int, ok bool) {
 	return 0, 0, false
 }
 
+// Counter follows the matches of a rule, oldest first. It holds one count of
+// times at most.
+type Counter struct {
+	Watch Watch
+	times []time.Time
+}
+
+// Add takes the next match. It reports whether this match reaches the count.
+func (c *Counter) Add(at time.Time) bool {
+	if c.times = append(c.times, at); len(c.times) > max(c.Watch.Count, 1) {
+		c.times = c.times[1:]
+	}
+	_, _, ok := c.Watch.FirstSpan(c.times)
+	return ok
+}
+
+// Restart makes the count start again, as it does after a case.
+func (c *Counter) Restart() { c.times = c.times[:0] }
+
 // Span is the time that the matches of one count may take.
 func (w Watch) Span() time.Duration { return time.Duration(w.Within) * time.Minute }

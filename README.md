@@ -80,6 +80,16 @@ go run ./cmd/nightwatch watch check watch.json
 
 > any caller (route only) calls GET /v1/customers/export and is denied, 5 times within 10 minutes
 
+If you have a log export, the same check shows when the watch would have fired:
+
+```sh
+go run ./cmd/nightwatch watch check fixtures/guest-list-watch.json -log fixtures/guest-api.jsonl
+```
+
+> A case could open on 8 of the 8 days.
+
+This route is in daily use, so the watch needs a higher count or one caller. [Try your own export](docs/scenarios.md#try-it-on-a-log-export)
+
 **`investigate` is your own question, in plain words. The AI answers it from your logs, and says so when they can't tell.**
 
 In a live test, the page went out about a second after the fifth refusal. About a minute later, the investigator had chosen 8 queries and answered:

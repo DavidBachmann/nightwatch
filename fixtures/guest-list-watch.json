@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "name": "Guest list read",
+  "scope": {"source": "my-api", "environment": "production"},
+  "rule": {"operation": "GET /v1/guests", "route_only": true}
+}

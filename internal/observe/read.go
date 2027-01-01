@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"hash/maphash"
 	"io"
 	"math"
 	"os"
@@ -54,6 +55,17 @@ type ReadOptions struct {
 	// that ApprovedRoutes.NewRoute returns. It applies to a route template
 	// field only; a raw URL never becomes a template.
 	KeepUnapprovedRoutes bool
+	// Each, when set, receives every accepted observation in file order. The
+	// Import then holds only ImportID, Format, Stats, Problems and Proposals,
+	// so a large file needs little memory.
+	//
+	// Of the completions that conflict, Each receives the first one, because
+	// nothing can take it back later. Stats.Conflicts then counts only the
+	// later ones. The detector counts no observation with a conflict.
+	//
+	// When Stats.RejectedBy counts ReasonRawRoutes, the caller must drop what
+	// Each received.
+	Each func(Observation)
 }
 
 // Stats accounts for every line. Lines equals the sum of Ignored, Rejected,
@@ -338,6 +350,13 @@ type reader struct {
 	// line of each unique ID. groups indexes the unique IDs.
 	cands  []candidate
 	groups map[string]*group
+	// outside counts the routes of Stats.OutsideRoutes that may be proposed.
+	outside map[string]int
+
+	// requests stands in for cands and groups when opts.Each is set. It maps
+	// the hash of a request ID to the hash of its values.
+	requests map[uint64]uint64
+	seed     maphash.Seed
 }
 
 type candidate struct {
@@ -382,6 +401,9 @@ func newReader(m Mapping, opts ReadOptions) *reader {
 		unique:       m.RequestIDsUnique,
 		flyApp:       m.flyApp(),
 		groups:       map[string]*group{},
+		outside:      map[string]int{},
+		requests:     map[uint64]uint64{},
+		seed:         maphash.MakeSeed(),
 	}
 	r.stats.RejectedBy = map[string]int{}
 	switch {
@@ -545,6 +567,10 @@ func (r *reader) countRoute(o Observation) {
 // other line stands alone, because a request ID that is not confirmed
 // unique can repeat after a restart or on another worker.
 func (r *reader) add(n int, o Observation, disp disposition) {
+	if r.opts.Each != nil {
+		r.stream(n, o, disp)
+		return
+	}
 	if !r.unique || o.RequestID == "" {
 		r.cands = append(r.cands, candidate{o: o, line: n, disp: disp})
 		return
@@ -566,6 +592,98 @@ func (r *reader) add(n int, o Observation, disp disposition) {
 	if g.conflict {
 		r.problem(Problem{Line: n, Field: "request_id", Path: r.requestID.path, Code: ReasonConflict})
 	}
+}
+
+// stream is add for a reader that hands each observation on.
+func (r *reader) stream(n int, o Observation, disp disposition) {
+	if r.tooManyRoutes {
+		return
+	}
+	if o.RequestID == "" {
+		if r.accept(&o, disp) {
+			r.opts.Each(o)
+		}
+		return
+	}
+	id, values := maphash.String(r.seed, o.Key()), r.valuesHash(o, disp)
+	first, repeats := r.requests[id]
+	if r.unique && repeats {
+		if first == values {
+			r.stats.Duplicates++
+			return
+		}
+		r.stats.Conflicts++
+		r.problem(Problem{Line: n, Field: "request_id", Path: r.requestID.path, Code: ReasonConflict})
+		return
+	}
+	accepted := r.accept(&o, disp)
+	if r.unique || accepted {
+		r.requests[id] = values
+	}
+	if !accepted {
+		return
+	}
+	if repeats {
+		r.stats.PossibleOverlaps++
+	}
+	r.opts.Each(o)
+}
+
+// valuesHash is equal for two completions that sameRequest finds equal.
+func (r *reader) valuesHash(o Observation, disp disposition) uint64 {
+	rows := -1
+	if o.Rows != nil {
+		rows = *o.Rows
+	}
+	return maphash.Comparable(r.seed, struct {
+		at                                               int64
+		operation, credential, integration, tenant, refs string
+		status, rows                                     int
+		noRefs                                           bool
+		disp                                             disposition
+	}{o.Time.UnixNano(), o.Operation, o.CredentialRef, o.IntegrationRef, o.TenantRef, strings.Join(o.RecordRefs, "\x00"),
+		o.Status, rows, o.RecordRefs == nil, disp})
+}
+
+// accept counts one completion by its disposition and its outcome. It
+// reports whether the completion becomes an observation.
+func (r *reader) accept(o *Observation, disp disposition) bool {
+	switch disp {
+	case unsupportedMethod:
+		r.stats.UnsupportedMethod++
+		return false
+	case unsupportedStatus:
+		r.stats.UnsupportedStatus++
+		return false
+	case outsideRoute:
+		r.stats.OutsideRoutes++
+		if _, route, _ := strings.Cut(o.Operation, " "); route != "" {
+			r.outside[route]++
+		}
+		return false
+	case routeValue:
+		r.stats.OutsideRoutes++
+		r.stats.RouteValues++
+		return false
+	case ambiguousRoute:
+		r.stats.AmbiguousRoutes++
+		return false
+	case unapprovedRoute:
+		o.UnapprovedRoute = true
+		r.stats.UnapprovedRoutes++
+	}
+	r.stats.Accepted++
+	switch o.Outcome {
+	case OutcomeSuccess:
+		r.stats.Success++
+	case OutcomeDenied:
+		r.stats.Denied++
+	case OutcomeClientError:
+		r.stats.ClientError++
+	case OutcomeServerError:
+		r.stats.ServerError++
+	}
+	return true
 }
 
 func conflictRef(o Observation) ConflictRef {
@@ -591,7 +709,8 @@ func (r *reader) finish(importID string) Import {
 	if r.tooManyRoutes || (r.templates != nil && routesLookRaw(r.templates)) {
 		// Raw paths in a template field would turn IDs and other values into
 		// operations, so no completion of this import becomes one.
-		r.stats.Rejected += r.valid
+		r.stats = Stats{Lines: r.stats.Lines, Completions: r.stats.Completions, Ignored: r.stats.Ignored, OtherApps: r.stats.OtherApps,
+			Rejected: r.stats.Rejected + r.valid, RejectedBy: r.stats.RejectedBy}
 		r.stats.RejectedBy[ReasonRawRoutes] += r.valid
 		problems := []Problem{{Field: "route", Path: r.route.path, Code: ReasonRawRoutes}}
 		for _, p := range r.problems {
@@ -611,7 +730,6 @@ func (r *reader) finish(importID string) Import {
 	}
 	obs := make([]Observation, 0, len(r.cands))
 	idLines := map[string]int{}
-	outside := map[string]int{}
 	for _, c := range r.cands {
 		o := c.o
 		if r.unique && o.RequestID != "" {
@@ -626,29 +744,8 @@ func (r *reader) finish(importID string) Import {
 		} else {
 			o.IDScope = importID + ":" + strconv.Itoa(c.line)
 		}
-		switch c.disp {
-		case unsupportedMethod:
-			r.stats.UnsupportedMethod++
+		if !r.accept(&o, c.disp) {
 			continue
-		case unsupportedStatus:
-			r.stats.UnsupportedStatus++
-			continue
-		case outsideRoute:
-			r.stats.OutsideRoutes++
-			if _, route, _ := strings.Cut(o.Operation, " "); route != "" {
-				outside[route]++
-			}
-			continue
-		case routeValue:
-			r.stats.OutsideRoutes++
-			r.stats.RouteValues++
-			continue
-		case ambiguousRoute:
-			r.stats.AmbiguousRoutes++
-			continue
-		case unapprovedRoute:
-			o.UnapprovedRoute = true
-			r.stats.UnapprovedRoutes++
 		}
 		obs = append(obs, o)
 		if o.RequestID != "" {
@@ -656,16 +753,6 @@ func (r *reader) finish(importID string) Import {
 				r.stats.PossibleOverlaps++
 			}
 			idLines[o.RequestID]++
-		}
-		switch o.Outcome {
-		case OutcomeSuccess:
-			r.stats.Success++
-		case OutcomeDenied:
-			r.stats.Denied++
-		case OutcomeClientError:
-			r.stats.ClientError++
-		case OutcomeServerError:
-			r.stats.ServerError++
 		}
 	}
 	// The key breaks ties, so a reversed export gives the same order.
@@ -681,10 +768,9 @@ func (r *reader) finish(importID string) Import {
 		}
 		return strings.Compare(a.Operation, b.Operation)
 	})
-	r.stats.Accepted = len(obs)
 	imp.Observations = obs
 	imp.Stats = r.stats
-	imp.Proposals = proposeRoutes(outside)
+	imp.Proposals = proposeRoutes(r.outside)
 
 	allIDs := len(obs) > 0
 	for _, field := range optionalFields {

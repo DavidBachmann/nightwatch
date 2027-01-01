@@ -116,6 +116,39 @@ func TestProposeRefCandidates(t *testing.T) {
 	}
 }
 
+// A caller, tenant or integration field may be empty or null on some lines. A
+// field without any value is never proposed.
+func TestProposeEmptyRefs(t *testing.T) {
+	line := func(ref string) []byte {
+		return []byte(`{"event":"request.completed","time":1798429267412,"method":"GET","route":"/v1/items/:id","res":{"statusCode":200},` +
+			`"keyId":` + ref + `,"tenantId":` + ref + `,"integration":` + ref + `}`)
+	}
+	empty := [][]byte{line(`""`), line(`null`)}
+	if _, questions := Propose(empty); len(questions) != 0 {
+		t.Errorf("questions about fields without a value: %q", kinds(questions))
+	}
+	if _, questions := Propose(append(empty, line(`"has spaces"`), line(`"a_1"`))); len(questions) != 0 {
+		t.Errorf("questions about fields with free text: %q", kinds(questions))
+	}
+	sample := append(empty, line(`"a_1"`))
+	m, questions := Propose(sample)
+	want := []string{"trust:credential_ref:keyId", "trust:integration_ref:integration", "trust:tenant_ref:tenantId"}
+	if got := kinds(questions); !reflect.DeepEqual(got, want) {
+		t.Fatalf("questions %q, want %q", got, want)
+	}
+	m.Source, m.TrustedFields = "api", []string{"keyId", "integration", "tenantId"}
+	imp := readString(t, string(bytes.Join(sample, []byte("\n"))), m)
+	named := 0
+	for _, o := range imp.Observations {
+		if o.CredentialRef != "" || o.TenantRef != "" || o.IntegrationRef != "" {
+			named++
+		}
+	}
+	if imp.Stats.Accepted != 3 || named != 1 {
+		t.Errorf("%d of %d observations name a ref, want 1 of 3", named, imp.Stats.Accepted)
+	}
+}
+
 func TestProposeRawRouteField(t *testing.T) {
 	var sample [][]byte
 	for i := range 40 {

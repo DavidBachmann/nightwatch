@@ -34,7 +34,7 @@
 //	nightwatch resolve NW-42 -reason TEXT
 //	nightwatch test-page [-wait DURATION] [-notifier-config FILE]
 //	nightwatch watch add FILE [-app NAME] [-environment NAME] [-yes] [-by NAME]
-//	nightwatch watch check FILE [-app NAME] [-environment NAME] [-notifier-config FILE]
+//	nightwatch watch check FILE [-app NAME] [-environment NAME] [-notifier-config FILE] [-log EXPORT [-mapping FILE]]
 //	nightwatch watch list
 //	nightwatch watch test W-3 [-route resend|slack|CHANNEL] [-wait DURATION] [-notifier-config FILE]
 //	nightwatch watch enable|case-files W-3 [-release|-keep-private] [-notifier-config FILE] [-by NAME]
@@ -45,7 +45,9 @@
 // notifier like a real page, but it opens no case and wakes no investigator.
 //
 // A watch is one JSON file with the requests that open a case.
-// watch check says what the file does, with no detector and no token.
+// watch check says what the file does, with no detector and no token. With
+// -log it also tries the rule on a log export. It says when a case would have
+// opened, or why nothing matches.
 // watch add binds it to the app and environment that the live feed names,
 // previews the binding with the operation and the operations it leaves
 // out, and stores it in observe-only mode once you confirm: a match opens
