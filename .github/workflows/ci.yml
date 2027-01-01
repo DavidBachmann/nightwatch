@@ -38,7 +38,8 @@ jobs:
       fail-fast: false
       matrix:
         part: [detector-0, detector-1, detector-2, detector-3, detector-4, detector-5, detector-6, detector-7,
-               detector-8, detector-9, detector-10, detector-11, inquiry, stores, rest]
+               detector-8, detector-9, detector-10, detector-11, command-0, command-1, command-2,
+               command-3, inquiry, stores, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
