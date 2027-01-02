@@ -8,7 +8,7 @@ go run ./cmd/nightwatch simulate -scenario attack
 
 This takes about 20 seconds. Leave out `-scenario attack` to run all 13 scenarios, which takes about a minute.
 
-By default, no AI runs. A fixed script plays the investigator's model, and the output says so. The script shows that the parts work together. It does not show how well a model investigates. For that, [use a real model](#use-a-real-model) or read [the experiments](experiments.md).
+By default, no AI runs. A fixed script plays the investigator's model, and the output says so. The script shows that the parts work together. It does not show how well a model investigates. For that, [use a real model](#use-a-real-model) or read [our results with a real model](experiments.md).
 
 ## What to look for
 
@@ -75,9 +75,9 @@ Four more names run a group:
 | Name | What it runs |
 | --- | --- |
 | `surge` | `attack`, `control`, `recent-deployment`, `missing-deployment-history` and `partial-coverage` |
-| `variants` | [The handover experiment](experiments.md#does-the-investigator-narrow-the-review) |
-| `sign-in-variants` | [The sign-in experiment](experiments.md#does-it-follow-the-right-session) |
-| `watch-variants` | [The watch experiment](experiments.md#does-it-answer-a-watchs-question) |
+| `variants` | [The handover experiment](tool-tests.md#does-the-investigator-narrow-the-review) |
+| `sign-in-variants` | [The sign-in experiment](tool-tests.md#does-it-follow-the-right-session) |
+| `watch-variants` | [The watch experiment](experiments.md) |
 
 ## Use a real model
 

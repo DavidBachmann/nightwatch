@@ -44,7 +44,7 @@ const (
 
 // signInPreregistered is the outcome of every variant for the rule and the
 // scripted model with the shipped prompt, fallback and evidence service.
-// docs/experiments.md holds the same results. A change of any outcome must
+// docs/tool-tests.md holds the same results. A change of any outcome must
 // change both, on purpose.
 var signInPreregistered = []signInRow{
 	{"V1", investigatorRule, "rule: list #4 #9 #11 #13", 9, takeover, true, "met", 3, sourceRule, 16, 16, 1},

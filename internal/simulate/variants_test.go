@@ -14,7 +14,7 @@ import (
 
 // preregistered is the expected outcome of every variant of the handover
 // experiment, for the owner's flowchart (scripted) and the shipped fallback
-// (off). docs/experiments.md holds the same table. A change of any outcome
+// (off). docs/tool-tests.md holds the same table. A change of any outcome
 // must change both, on purpose.
 var preregistered = []preregisteredRow{
 	{"V0", HandoverNone, Scripted, "link,compare,history", "unexplained", 61, []string{"link_lookup", "hour_timeline", "identity_lookup"}, "", "", 0},
